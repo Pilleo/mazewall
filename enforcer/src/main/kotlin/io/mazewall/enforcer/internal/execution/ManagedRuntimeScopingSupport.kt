@@ -1,22 +1,16 @@
-package io.mazewall.enforcer.api.execution
+package io.mazewall.enforcer.internal.execution
 
 import io.mazewall.enforcer.api.CanonicalPolicyArtifact
 import io.mazewall.enforcer.api.InstallationEnvironment
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.api.Uncompiled
+import io.mazewall.enforcer.api.execution.DomainLimits
+import io.mazewall.enforcer.api.execution.InProcessDomain
+import io.mazewall.enforcer.api.execution.ManagedRuntime
+import io.mazewall.enforcer.api.execution.PreparedOperationResources
+import io.mazewall.enforcer.api.execution.PreparedStackScoping
 import io.mazewall.enforcer.api.frozenCopy
-import io.mazewall.enforcer.internal.execution.Deadline
-import io.mazewall.enforcer.internal.execution.FrozenStackScoping
-import io.mazewall.enforcer.internal.execution.HelperBinding
-import io.mazewall.enforcer.internal.execution.HelperSupportCapture
-import io.mazewall.enforcer.internal.execution.HelperSupportLifetime
-import io.mazewall.enforcer.internal.execution.LiveWorkerSlot
-import io.mazewall.enforcer.internal.execution.OwnedDomain
-import io.mazewall.enforcer.internal.execution.PreparedHelperReadPlan
-import io.mazewall.enforcer.internal.execution.ReviewedHelperSupport
-import io.mazewall.enforcer.internal.execution.ScopingPreparation
-import io.mazewall.enforcer.internal.execution.releaseCleanupSuccessful
 import io.mazewall.enforcer.internal.supervisor.SupervisorContext
 import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
 import io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap
@@ -24,6 +18,7 @@ import io.mazewall.landlock.PreparedLandlock
 import io.mazewall.platform.engine.InstallationOwner
 import io.mazewall.platform.engine.LiveCompletion
 import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.lifecycle.Deadline
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.concurrent.CancellationException
@@ -93,7 +88,7 @@ internal class BoundLiveWorkerAdmission(
         bootstrap: OwnedStackScopingBootstrap,
         domain: OwnedDomain,
     ) {
-        check(state.phase == ManagedRuntimePhase.Open && state.scopingPreparation === preparation) { "Live worker registration was not admitted" }
+        check(state.phase == ManagedRuntimePhase.Open && state.scoping.preparation === preparation) { "Live worker registration was not admitted" }
         val current = preparation.state
         check(current is ScopingPreparation.State.DomainOwned && current.domain === domain) { "Live worker registration was not admitted" }
         check((state.domains as Map<*, *>)[domain.registrationKey] === domain) { "Live worker registration was not admitted" }
@@ -199,12 +194,11 @@ internal fun admitScopingPreparationFlow(
             helperSweep.mode ||
             shared.preparations != 0 ||
             shared.domains.isNotEmpty() ||
-            shared.scopingPreparation != null
+            shared.scoping.preparation != null
         if (busy) throw RejectedExecutionException("Scoping requires one exclusive preparation")
-        shared.scopingPreparation = preparation
+        shared.scoping.preparation = preparation
         if (hasCheckedOperations) {
-            shared.checkedPreparation = preparation
-            shared.checkedProducer = Thread.currentThread()
+            shared.scoping.checkedOrigin = CheckedBootstrapOrigin(preparation, Thread.currentThread())
         }
         helperSweep.mode = true
         shared.preparations++
@@ -246,7 +240,7 @@ internal fun submitPreparedScopingClaim(
     val generation: Long
     val ready = synchronized(shared.lock) {
         requireRuntimeOpen(shared.phase == ManagedRuntimePhase.Open)
-        val current = shared.scopingPreparation
+        val current = shared.scoping.preparation
         val observed = current?.state as? ScopingPreparation.State.Ready
         require(observed != null && observed.result.value === scoping) { "Prepared scoping does not belong to this runtime" }
         require(limits == observed.frozen.bootstrap.limits) { "Prepared scoping limits do not match" }
@@ -275,7 +269,7 @@ internal fun submitPreparedScopingClaim(
         requireScopingReadyLocked(shared, preparation, ready, generation, manager)
         shared.nextGeneration = generation
         carrier.bindGeneration(generation)
-        val decisionEffects = transitionScoping(shared.scopingPreparation, preparation, event)
+        val decisionEffects = transitionScoping(shared.scoping.preparation, preparation, event)
         check(decisionEffects.size == 1 && decisionEffects[0] === ScopingPreparation.Effect.SubmitClaim)
         shared.preparations++
     }
@@ -283,7 +277,7 @@ internal fun submitPreparedScopingClaim(
         manager.execute(task)
     } catch (rejected: RejectedExecutionException) {
         synchronized(shared.lock) {
-            val decisionEffects = transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.ClaimFailed(rejected))
+            val decisionEffects = transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.ClaimFailed(rejected))
             check(decisionEffects.size == 1 && decisionEffects[0] === ScopingPreparation.Effect.Notify)
             shared.preparations--
         }
@@ -301,7 +295,7 @@ private fun requireScopingReadyLocked(
     manager: ThreadPoolExecutor,
 ) {
     requireRuntimeOpen(shared.phase == ManagedRuntimePhase.Open)
-    check(shared.scopingPreparation === preparation && preparation.state === ready) { "Prepared scoping is no longer ready" }
+    check(shared.scoping.preparation === preparation && preparation.state === ready) { "Prepared scoping is no longer ready" }
     check(shared.nextGeneration + 1L == generation) { "Prepared scoping generation changed" }
     check(!manager.isShutdown && !manager.isTerminated) { "Scoping manager is not available" }
 }
@@ -366,7 +360,7 @@ internal fun prepareAndCommitScopingDomain(
     bootstrap.planScoping(definition)
     synchronized(shared.lock) { checkClaimMayProceed(preparation, carrier, shared.phase == ManagedRuntimePhase.Open) }
     val landlock = PreparedLandlock.prepareRetainedWithPostStore(definition, preparation.environment, carrier.landlock, effects.afterTypedStore)
-    synchronized(shared.lock) { transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.LandlockPrepared(carrier.landlock)) }
+    synchronized(shared.lock) { transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.LandlockPrepared(carrier.landlock)) }
     synchronized(shared.lock) { checkClaimMayProceed(preparation, carrier, shared.phase == ManagedRuntimePhase.Open) }
     val domain = OwnedDomain(
         carrier.generation,
@@ -389,7 +383,7 @@ internal fun prepareAndCommitScopingDomain(
         releaseCleanupSuccessful(shared.domains)
         shared.domains[carrier.generation] = domain
         try {
-            val decisionEffects = transitionScoping(shared.scopingPreparation, preparation, commit)
+            val decisionEffects = transitionScoping(shared.scoping.preparation, preparation, commit)
             check(decisionEffects.size == 1 && decisionEffects[0] === ScopingPreparation.Effect.Notify)
         } finally {
             val actual = preparation.state as? ScopingPreparation.State.DomainOwned
@@ -412,10 +406,10 @@ internal fun beginScopingWaitFailureLocked(
 ): Pair<ScopingPreparation.ObservationOrigin, List<ScopingPreparation.Effect>> =
     synchronized(shared.lock) {
         val captured = ScopingPreparation.observationOrigin(preparation.state)
-        val emitted = transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.PrepareWaitFailed(ScopingPreparation.WaitObservation.Initial(failure)))
+        val emitted = transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.PrepareWaitFailed(ScopingPreparation.WaitObservation.Initial(failure)))
         if (observed !== failure) {
             transitionScoping(
-                shared.scopingPreparation,
+                shared.scoping.preparation,
                 preparation,
                 ScopingPreparation.Event.PrepareWaitFailed(ScopingPreparation.WaitObservation.HistoryObservation(failure, observed, captured)),
             )
@@ -433,7 +427,7 @@ internal fun finishScopingWaitFailureLocked(
     if (result === failure) return
     synchronized(shared.lock) {
         transitionScoping(
-            shared.scopingPreparation,
+            shared.scoping.preparation,
             preparation,
             ScopingPreparation.Event.PrepareWaitFailed(ScopingPreparation.WaitObservation.HistoryObservation(failure, result, origin)),
         )
@@ -486,7 +480,7 @@ internal fun resolveFailedScopingClaimOrigin(
         return onDomainOwned()
     }
     synchronized(shared.lock) {
-        val effects = transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.ClaimFailed(failure))
+        val effects = transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.ClaimFailed(failure))
         check(effects.size == 1 && effects[0] === ScopingPreparation.Effect.Notify)
         shared.preparations--
     }
@@ -591,12 +585,12 @@ internal fun attachCheckedScopingOwnerStep(
     preparation: ScopingPreparation,
     owner: InstallationOwner,
 ) {
-    check(shared.checkedAttachPhase === CheckedAttachPhase.RawRetained)
-    check(shared.scopingPreparation === preparation && shared.checkedClaimed && shared.checkedProducer === Thread.currentThread())
-    check(!shared.checkedUnknown && shared.checkedRawOwner === owner)
-    transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.Reserved(owner))
-    shared.checkedAttachPhase = CheckedAttachPhase.ReducerAttached
-    shared.checkedRawOwner = null
+    val scoping = shared.scoping
+    check(scoping.checkedAttachPhase is CheckedAttachPhase.RawRetained)
+    check(scoping.preparation === preparation && scoping.checkedClaimed && scoping.checkedOrigin?.producer === Thread.currentThread())
+    check(!scoping.checkedUnknown && scoping.checkedRawOwner === owner)
+    transitionScoping(scoping.preparation, preparation, ScopingPreparation.Event.Reserved(owner))
+    scoping.checkedAttachPhase = CheckedAttachPhase.ReducerAttached
 }
 
 internal fun recordResourcesClaimedLocked(
@@ -604,6 +598,6 @@ internal fun recordResourcesClaimedLocked(
     preparation: ScopingPreparation,
 ) {
     synchronized(shared.lock) {
-        transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.ResourcesClaimed)
+        transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.ResourcesClaimed)
     }
 }

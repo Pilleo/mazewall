@@ -55,4 +55,48 @@ class DeadlineTest {
         assertTrue(deadline.isExpired(now))
         assertThrows<IllegalArgumentException> { Deadline.afterMillis(-1L, now) }
     }
+
+    @Test
+    fun `afterDuration handles zero, positive, overflow saturation, and rejects negative`() {
+        val now = 10_000L
+        val zero = Deadline.afterDuration(java.time.Duration.ZERO, now)
+        assertEquals(0L, zero.remainingNanos(now))
+        assertTrue(zero.isExpired(now))
+
+        val positive = Deadline.afterDuration(java.time.Duration.ofMillis(250), now)
+        assertEquals(250_000_000L, positive.remainingNanos(now))
+        assertFalse(positive.isExpired(now))
+
+        val overflow = Deadline.afterDuration(java.time.Duration.ofSeconds(Long.MAX_VALUE), now)
+        assertEquals(Long.MAX_VALUE, overflow.remainingNanos(now))
+        assertFalse(overflow.isExpired(now))
+
+        val edgeSeconds = Long.MAX_VALUE / 1_000_000_000L
+        val edgeNanos = Long.MAX_VALUE % 1_000_000_000L
+        val exactMax = Deadline.afterDuration(java.time.Duration.ofSeconds(edgeSeconds, edgeNanos), now)
+        assertEquals(Long.MAX_VALUE, exactMax.remainingNanos(now))
+        val justOverMax = Deadline.afterDuration(java.time.Duration.ofSeconds(edgeSeconds, edgeNanos + 1L), now)
+        assertEquals(Long.MAX_VALUE, justOverMax.remainingNanos(now))
+
+        assertThrows<IllegalArgumentException> { Deadline.afterDuration(java.time.Duration.ofNanos(-1L), now) }
+    }
+
+    @Test
+    fun `join waits for thread completion within deadline`() {
+        val started = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val worker = Thread.ofPlatform().start {
+            started.countDown()
+            release.await()
+        }
+        assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        release.countDown()
+        val deadline = Deadline.afterDuration(java.time.Duration.ofSeconds(5))
+        deadline.join(worker)
+        assertFalse(worker.isAlive)
+
+        // Joining an already-terminated thread or expired deadline returns immediately.
+        Deadline.afterDuration(java.time.Duration.ZERO).join(worker)
+        assertFalse(worker.isAlive)
+    }
 }

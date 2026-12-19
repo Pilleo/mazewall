@@ -13,16 +13,7 @@ import io.mazewall.enforcer.api.StacktraceScopingPolicy
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.api.frozenCopy
 import io.mazewall.enforcer.internal.containmentFailureForCaller
-import io.mazewall.enforcer.internal.execution.ConfinedHelperConfiguration
-import io.mazewall.enforcer.internal.execution.Deadline
-import io.mazewall.enforcer.internal.execution.ExecutionTransition
-import io.mazewall.enforcer.internal.execution.FrozenStackScoping
-import io.mazewall.enforcer.internal.execution.HelperSupportLifetime
-import io.mazewall.enforcer.internal.execution.LiveWorkerSlot
-import io.mazewall.enforcer.internal.execution.OwnedDomain
-import io.mazewall.enforcer.internal.execution.ReviewedHelperSupport
-import io.mazewall.enforcer.internal.execution.RuntimeWorkerContext
-import io.mazewall.enforcer.internal.execution.ScopingPreparation
+import io.mazewall.enforcer.internal.execution.*
 import io.mazewall.enforcer.internal.supervisor.SupervisorContext
 import io.mazewall.ffi.enforcer.internal.CheckedBootstrapRequest
 import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
@@ -32,6 +23,7 @@ import io.mazewall.platform.engine.Enrollment
 import io.mazewall.platform.engine.InstallationOwner
 import io.mazewall.platform.engine.LiveSetup
 import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.lifecycle.Deadline
 import java.time.Duration
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Callable
@@ -55,12 +47,12 @@ public class ManagedRuntime private constructor(
     private val preparationTimeout: Duration,
     private val closeTimeout: Duration,
     legacyAcquisitionEffects: LegacyAcquisitionEffects,
-    private val operationsPermit: Any,
+    private val operationsPermit: RuntimeOperationsPermit,
 ) : AutoCloseable {
     private constructor(runtime: RuntimeProfile, environment: InstallationEnvironment, preparationTimeout: Duration, closeTimeout: Duration, effects: LegacyAcquisitionEffects) :
-        this(runtime, environment, preparationTimeout, closeTimeout, effects, Any())
+        this(runtime, environment, preparationTimeout, closeTimeout, effects, RuntimeOperationsPermit())
 
-    private constructor(canonical: CanonicalAcquisition, permit: Any, preparationTimeout: Duration, closeTimeout: Duration) :
+    private constructor(canonical: CanonicalAcquisition, permit: RuntimeOperationsPermit, preparationTimeout: Duration, closeTimeout: Duration) :
         this(
             RuntimeProfile.HOTSPOT_JIT.also { check(canonical.permitsBootstrap(permit)) },
             canonical.captureEnvironment(permit),
@@ -89,20 +81,7 @@ public class ManagedRuntime private constructor(
         var phase: ManagedRuntimePhase = ManagedRuntimePhase.Open
         val domains = LinkedHashMap<Long, OwnedDomain>()
         var preparations = 0
-        var scopingPreparation: ScopingPreparation? = null
-        var checkedPreparation: ScopingPreparation? = null
-        var checkedProducer: Thread? = null
-        var checkedClaimed = false
-        var checkedAttachPhase: CheckedAttachPhase = CheckedAttachPhase.Awaiting
-
-        @Volatile var checkedRawOwner: InstallationOwner? = null
-
-        @Volatile var checkedRawFailure: Throwable? = null
-
-        @Volatile var checkedAttachmentFailure: Throwable? = null
-
-        @Volatile var checkedNotificationFailure: Throwable? = null
-        var checkedUnknown = false
+        val scoping = RuntimeScopingState()
         val helperDrainFailure = AtomicReference<Throwable?>()
         var nextGeneration = 0L
     }
@@ -110,7 +89,7 @@ public class ManagedRuntime private constructor(
     private val shared = RuntimeState()
     private val lock = shared.lock
     private val id = identities.incrementAndGet()
-    private val legacyOwnershipKey = Any()
+    private val legacyOwnershipKey = LegacyOwnershipKey()
     private val helperDrainFailure = shared.helperDrainFailure
     private val managerThread = AtomicReference<Thread?>()
     private val manager = ThreadPoolExecutor(
@@ -161,7 +140,7 @@ public class ManagedRuntime private constructor(
     internal class RuntimeOperations(
         private val runtimeOwner: ManagedRuntime,
         private val shared: RuntimeState,
-        private val permit: Any,
+        private val permit: RuntimeOperationsPermit,
         private val manager: ThreadPoolExecutor,
         private val managerThread: AtomicReference<Thread?>,
         private val environment: InstallationEnvironment,
@@ -173,14 +152,14 @@ public class ManagedRuntime private constructor(
         private val opsState = RuntimeOperationsState()
         internal val canonicalBridge = CanonicalRuntimeOps(runtimeOwner, shared, permit, this, opsState, manager, managerThread, ::authenticate, ::canonicalSubmit)
 
-        private fun authenticate(candidatePermit: Any) {
+        private fun authenticate(candidatePermit: RuntimeOperationsPermit) {
             check(candidatePermit === permit && runtimeOwner.matchesOriginalState(shared, this, candidatePermit))
         }
 
         // The original manager records any failure before the waiting owner observes its outcome.
         @Suppress("TooGenericExceptionCaught")
         fun canonicalSubmit(
-            candidatePermit: Any,
+            candidatePermit: RuntimeOperationsPermit,
             owner: CanonicalAcquisition,
         ) {
             authenticate(candidatePermit)
@@ -199,7 +178,7 @@ public class ManagedRuntime private constructor(
         }
 
         fun installInitialBaseline(
-            candidatePermit: Any,
+            candidatePermit: RuntimeOperationsPermit,
             baseline: Policy<PolicyScope.ProcessWideSafe, Uncompiled>,
         ) = authenticate(candidatePermit).let {
                 installInitialBaselineFlow(shared, opsState, runtime, preparationTimeout, closeTimeout, baseline) {
@@ -208,7 +187,7 @@ public class ManagedRuntime private constructor(
             }
 
         fun installInitialBaselineOnManager(
-            candidatePermit: Any,
+            candidatePermit: RuntimeOperationsPermit,
             baseline: Policy<PolicyScope.ProcessWideSafe, Uncompiled>,
         ) {
             authenticate(candidatePermit)
@@ -216,31 +195,32 @@ public class ManagedRuntime private constructor(
             installBaselineOnManager(environment, baseline)
         }
 
-        fun managerTerminated(candidatePermit: Any): Boolean = candidatePermit === permit && runtimeOwner.matchesOriginalState(shared, this, candidatePermit) && manager.isTerminated
+        fun managerTerminated(candidatePermit: RuntimeOperationsPermit): Boolean =
+            candidatePermit === permit && runtimeOwner.matchesOriginalState(shared, this, candidatePermit) && manager.isTerminated
 
-        fun requireAdmission(candidatePermit: Any) = authenticate(candidatePermit).let { requireAdmissionOp(shared) }
+        fun requireAdmission(candidatePermit: RuntimeOperationsPermit) = authenticate(candidatePermit).let { requireAdmissionOp(shared) }
 
         fun retireFailedScopingClaim(
-            candidatePermit: Any,
+            candidatePermit: RuntimeOperationsPermit,
             preparation: ScopingPreparation,
         ) {
             authenticate(candidatePermit)
-            synchronized(lock) { check(Thread.currentThread() === managerThread.get() && shared.scopingPreparation === preparation) }
+            synchronized(lock) { check(Thread.currentThread() === managerThread.get() && shared.scoping.preparation === preparation) }
             requestScopingRelease(candidatePermit, preparation)
         }
 
         fun mayAwaitHelperSweep(
-            candidatePermit: Any,
+            candidatePermit: RuntimeOperationsPermit,
             control: RuntimeLegacyControl,
         ): Boolean = authenticate(candidatePermit).let { mayAwaitHelperSweepOp(shared, runtimeOwner.legacyControl, control) }
 
         fun mayReleaseScoping(
-            candidatePermit: Any,
+            candidatePermit: RuntimeOperationsPermit,
             preparation: ScopingPreparation,
         ): Boolean = authenticate(candidatePermit).let { mayReleaseScopingOp(shared, managerThread, preparation) }
 
         fun awaitConfinedSweep(
-            candidatePermit: Any,
+            candidatePermit: RuntimeOperationsPermit,
             control: RuntimeLegacyControl,
             deadline: Deadline,
         ) = authenticate(candidatePermit).let {
@@ -248,7 +228,7 @@ public class ManagedRuntime private constructor(
             }
 
         fun awaitScopingDrainRelease(
-            candidatePermit: Any,
+            candidatePermit: RuntimeOperationsPermit,
             control: RuntimeLegacyControl,
             preparation: ScopingPreparation,
             deadline: Deadline,
@@ -260,7 +240,7 @@ public class ManagedRuntime private constructor(
         }
 
         fun drainLegacy(
-            candidatePermit: Any,
+            candidatePermit: RuntimeOperationsPermit,
             deadline: Deadline,
         ): DrainReport =
             authenticate(candidatePermit).let {
@@ -270,7 +250,7 @@ public class ManagedRuntime private constructor(
             }
 
         private fun requestScopingRelease(
-            candidatePermit: Any,
+            candidatePermit: RuntimeOperationsPermit,
             preparation: ScopingPreparation,
         ): Future<*>? =
             authenticate(candidatePermit).let {
@@ -278,9 +258,9 @@ public class ManagedRuntime private constructor(
             }
 
         fun legacyGenerationOperation(
-            candidatePermit: Any,
-            candidate: Any,
-            candidateKey: Any,
+            candidatePermit: RuntimeOperationsPermit,
+            candidate: LegacyAcquisition,
+            candidateKey: LegacyOwnershipKey,
             action: LegacyGenerationAction,
         ): Long =
             synchronized(lock) {
@@ -289,7 +269,7 @@ public class ManagedRuntime private constructor(
             }
 
         fun closeScopingPreparation(
-            candidatePermit: Any,
+            candidatePermit: RuntimeOperationsPermit,
             preparation: ScopingPreparation,
         ) = authenticate(candidatePermit).let {
                 closeScopingPreparationFlow(shared, preparation, closeTimeout) { requestScopingRelease(candidatePermit, preparation) }
@@ -305,7 +285,7 @@ public class ManagedRuntime private constructor(
 
         internal fun openCanonical(
             canonical: CanonicalAcquisition,
-            permit: Any,
+            permit: RuntimeOperationsPermit,
             preparationTimeout: Duration,
             closeTimeout: Duration,
         ): ManagedRuntime = ManagedRuntime(canonical, permit, preparationTimeout, closeTimeout)
@@ -334,7 +314,7 @@ public class ManagedRuntime private constructor(
     internal fun matchesOriginalState(
         candidate: RuntimeState,
         candidateOps: Any?,
-        permit: Any?,
+        permit: RuntimeOperationsPermit?,
     ): Boolean = candidate === shared && permit === operationsPermit && (candidateOps == null || candidateOps === operations)
 
     internal fun admitScopingPreparation(): ScopingPreparation = admitScopingPreparationFlow(shared, environment, manager, helperSweep, checkedOperations != null)
@@ -342,14 +322,14 @@ public class ManagedRuntime private constructor(
     @Suppress("TooGenericExceptionCaught") // Retain uncertain attachment failures before rethrowing.
     internal fun attachScopingOwner(preparation: ScopingPreparation, owner: InstallationOwner) {
         synchronized(lock) {
-            if (shared.checkedPreparation !== preparation) {
-                transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.Reserved(owner))
+            if (shared.scoping.checkedOrigin?.preparation !== preparation) {
+                transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.Reserved(owner))
             } else {
                 try {
                     attachCheckedScopingOwnerStep(shared, preparation, owner)
                 } catch (failure: Throwable) {
-                    if (shared.checkedAttachmentFailure == null) shared.checkedAttachmentFailure = failure
-                    shared.checkedUnknown = true
+                    if (shared.scoping.checkedAttachmentFailure == null) shared.scoping.checkedAttachmentFailure = failure
+                    shared.scoping.checkedUnknown = true
                     throw failure
                 }
             }
@@ -370,19 +350,19 @@ public class ManagedRuntime private constructor(
     internal fun attachScopingEnrollment(
         preparation: ScopingPreparation,
         enrollment: Enrollment,
-    ) = synchronized(lock) { transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.Enrolled(enrollment)) }
+    ) = synchronized(lock) { transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.Enrolled(enrollment)) }
 
     internal fun attachSealedScopingOwner(
         preparation: ScopingPreparation,
         owner: InstallationOwner,
-    ) = synchronized(lock) { transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.Sealed(owner)) }
+    ) = synchronized(lock) { transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.Sealed(owner)) }
 
     internal fun attachScopingCapture(
         preparation: ScopingPreparation,
         owner: InstallationOwner,
         frozen: FrozenStackScoping.Live,
         result: LiveSetup.Ready<PreparedStackScoping>,
-    ) = synchronized(lock) { transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.Sealed(owner, frozen, result)) }
+    ) = synchronized(lock) { transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.Sealed(owner, frozen, result)) }
 
     internal fun publishScopingPreparation(
         preparation: ScopingPreparation,
@@ -434,7 +414,7 @@ public class ManagedRuntime private constructor(
     private class ScopingFailureBoundary(
         private val owner: ManagedRuntime,
         private val shared: RuntimeState,
-        private val opsPermit: Any,
+        private val opsPermit: RuntimeOperationsPermit,
     ) {
         init {
             check(owner.matchesOriginalState(shared, null, opsPermit))
@@ -459,7 +439,7 @@ public class ManagedRuntime private constructor(
                 claimRecorded = true
                 val domain = prepareAndCommitScopingDomain(shared, owner.id, preparation, carrier, definition, limits, effects) { committed = it }
                 domainPreparationStarted = true
-                domain.prepare(Deadline(owner.preparationTimeout), effects.afterDomainCommit)
+                domain.prepare(Deadline.afterDuration(owner.preparationTimeout), effects.afterDomainCommit)
                 return InProcessDomain(owner, domain, carrier.scoping.bootstrap.artifact.binding)
             } catch (failure: Throwable) {
                 if (claimed && !claimRecorded) {
@@ -612,7 +592,7 @@ public class ManagedRuntime private constructor(
         }
         val resource = acquisition.acquireAndCommit()
         return try {
-            resource.prepare(Deadline(preparationTimeout))
+            resource.prepare(Deadline.afterDuration(preparationTimeout))
             synchronized(lock) { requireRuntimeOpen(shared.phase == ManagedRuntimePhase.Open) }
             InProcessDomain(this, resource)
         } catch (preparationFailure: Throwable) {
@@ -676,11 +656,11 @@ public class ManagedRuntime private constructor(
         }
 
     public fun drain(timeout: Duration): DrainReport =
-        executeDrain(shared, legacyControl, Deadline(timeout), { helperSweep.mode }, legacyDrainBoundary::drainConfined) { operations.drainLegacy(operationsPermit, it) }
+        executeDrain(shared, legacyControl, Deadline.afterDuration(timeout), { helperSweep.mode }, legacyDrainBoundary::drainConfined) { operations.drainLegacy(operationsPermit, it) }
 
     internal fun matchesLegacyControl(
-        key: Any,
-        candidate: Any,
+        key: LegacyOwnershipKey,
+        candidate: LegacyControlOps,
     ): Boolean = key === legacyOwnershipKey && candidate === legacyControl
 
     @Suppress("TooGenericExceptionCaught") // The manager must retain a detached sweep's fatal failure before its future completes.
@@ -733,7 +713,7 @@ public class ManagedRuntime private constructor(
             progress = markScopingNativeUnknown(progress, failure)
             fatalFailure = (failure as? Error) ?: fatalFailure
         } finally {
-            val effects = synchronized(lock) { transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.ReleaseCompleted(progress)) }
+            val effects = synchronized(lock) { transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.ReleaseCompleted(progress)) }
             check(ScopingPreparation.Effect.Notify in effects)
         }
         rethrowScopingFailure(fatalFailure)

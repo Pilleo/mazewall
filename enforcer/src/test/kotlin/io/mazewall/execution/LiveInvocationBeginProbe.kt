@@ -1,6 +1,7 @@
 package io.mazewall.enforcer.api.execution
 
 import io.mazewall.enforcer.api.*
+import io.mazewall.enforcer.internal.execution.LiveCancellationPermit
 import io.mazewall.enforcer.internal.execution.OwnedDomain
 import io.mazewall.enforcer.internal.execution.RuntimeWorkerContext
 import io.mazewall.enforcer.internal.execution.ScopingPreparation
@@ -208,7 +209,7 @@ internal class LiveInvocationBeginProbe : ConfinedHelperRuntimeWhiteBoxHarness()
         fixture: RuntimeFixture,
         domain: OwnedDomain,
         recording: RecordingCapture,
-        cancellationPermit: Any,
+        cancellationPermit: LiveCancellationPermit,
         state: TaskBeginProbeState,
     ): io.mazewall.enforcer.internal.execution.OwnedInvocation<Int> {
         lateinit var invocation: io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>
@@ -321,7 +322,7 @@ internal class LiveInvocationBeginProbe : ConfinedHelperRuntimeWhiteBoxHarness()
         frozen: io.mazewall.enforcer.internal.execution.FrozenStackScoping.Live,
         recording: RecordingCapture,
         invocation: io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>,
-        cancellationPermit: Any,
+        cancellationPermit: LiveCancellationPermit,
     ) {
         val foreign = OwnedDomain(
             2,
@@ -337,8 +338,8 @@ internal class LiveInvocationBeginProbe : ConfinedHelperRuntimeWhiteBoxHarness()
         val foreignPermit = domainCancellationPermit(foreign)
         val unregistered = io.mazewall.enforcer.internal.execution
             .OwnedInvocation(domain, Callable { 7 }, cancellationPermit)
-        assertFailsWith<IllegalStateException> { invocation.markLiveCancellation(Any()) }
-        assertFailsWith<IllegalStateException> { domain.cancelLiveInvocation(invocation, Any()) }
+        assertFailsWith<IllegalStateException> { invocation.markLiveCancellation(LiveCancellationPermit()) }
+        assertFailsWith<IllegalStateException> { domain.cancelLiveInvocation(invocation, LiveCancellationPermit()) }
         assertFailsWith<IllegalStateException> { foreign.cancelLiveInvocation(invocation, foreignPermit) }
         assertEquals(io.mazewall.enforcer.internal.execution.OwnedInvocation.LiveCancellation.Ended, domain.cancelLiveInvocation(unregistered, cancellationPermit))
         assertEquals(io.mazewall.enforcer.internal.execution.GenerationPhase.Ready, domainPhase(domain))
@@ -391,7 +392,7 @@ internal class LiveInvocationBeginProbe : ConfinedHelperRuntimeWhiteBoxHarness()
         pending: MutableSet<Any>,
         invocation: io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>,
         second: io.mazewall.enforcer.internal.execution.OwnedInvocation<Int>,
-        cancellationPermit: Any,
+        cancellationPermit: LiveCancellationPermit,
     ): Boolean {
         when (mode) {
             "task_begin_cancel_identity" ->
@@ -677,7 +678,7 @@ internal class LiveInvocationBeginProbe : ConfinedHelperRuntimeWhiteBoxHarness()
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
                 captureSyntheticWithSupport(fixture.runtime, fixture.reviewed, fixture.resources, recording, helperContext = fixture.endpoint.context) {},
             )
-            val preparation = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val preparation = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val frozen = assertIs<ScopingPreparation.State.Ready>(preparation.state).frozen
             val domain = OwnedDomain(
                 1,

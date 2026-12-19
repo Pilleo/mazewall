@@ -1,15 +1,16 @@
-package io.mazewall.enforcer.api.execution
+package io.mazewall.enforcer.internal.execution
 
 import io.mazewall.enforcer.api.CanonicalPolicyArtifact
 import io.mazewall.enforcer.api.InstallationEnvironment
 import io.mazewall.enforcer.api.OperationBinding
-import io.mazewall.enforcer.internal.execution.Deadline
-import io.mazewall.enforcer.internal.execution.DomainDrainSnapshot
-import io.mazewall.enforcer.internal.execution.OwnedDomain
-import io.mazewall.enforcer.internal.execution.PreparedResourceSet
+import io.mazewall.enforcer.api.execution.DirectPendingException
+import io.mazewall.enforcer.api.execution.ManagedRuntime
+import io.mazewall.enforcer.api.execution.PreparedOperationResources
+import io.mazewall.ffi.enforcer.internal.PreparedPath
 import io.mazewall.landlock.PreparedLandlock
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.lifecycle.Deadline
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
@@ -21,21 +22,20 @@ import java.util.concurrent.atomic.AtomicReference
 
 internal fun matchesManagedPath(
     runtime: ManagedRuntime,
-    key: Any,
-    record: Any,
-    capture: Any,
-    slot: Any?,
+    key: LegacyOwnershipKey,
+    record: LegacyAcquisition,
+    capture: PreparedResourceSet.ManagedCapture,
+    slot: PreparedPath.ManagedSlot?,
     native: NativeEngine,
     cleanup: Boolean,
 ): Boolean =
-    record is LegacyAcquisition &&
-        record.matchesCapture(runtime, key, capture, native, cleanup) &&
-        (slot == null || (capture is PreparedResourceSet.ManagedCapture && capture.permitsSlot(slot, cleanup)))
+    record.matchesCapture(runtime, key, capture, native, cleanup) &&
+        (slot == null || capture.permitsSlot(slot, cleanup))
 
 internal class LegacyAcquisition(
     internal val runtime: ManagedRuntime,
     internal val control: LegacyControlOps,
-    internal val key: Any,
+    internal val key: LegacyOwnershipKey,
     internal val gate: Any,
     private val manager: ThreadPoolExecutor,
     internal val environment: InstallationEnvironment,
@@ -78,7 +78,7 @@ internal class LegacyAcquisition(
     }
 
     fun matchesDirectPermit(
-        candidate: Any,
+        candidate: DirectClaimPermit,
         action: DirectClaimAction,
     ): Boolean {
         if (!Thread.holdsLock(gate) || directPermit !== candidate) return false
@@ -98,7 +98,7 @@ internal class LegacyAcquisition(
         }
     }
 
-    fun matchesDirectShell(shell: Any): Boolean = Thread.holdsLock(gate) && landlock === shell
+    fun matchesDirectShell(shell: PreparedLandlock): Boolean = Thread.holdsLock(gate) && landlock === shell
 
     fun mayRetireDirectCarrier(): Boolean = Thread.holdsLock(gate) && rulesetStep == Step.COMPLETE && resourcesStep == Step.IN_FLIGHT
 
@@ -110,7 +110,7 @@ internal class LegacyAcquisition(
         }
 
     fun commitDirectClaim(
-        permit: Any,
+        permit: DirectClaimPermit,
         operation: PreparedOperationResources,
     ): Boolean {
         check(Thread.holdsLock(gate) && directPermit === permit && request.operation === operation && matchesDirectPermit(permit, DirectClaimAction.CLAIM))
@@ -124,7 +124,7 @@ internal class LegacyAcquisition(
         policy: CanonicalPolicyArtifact.Worker,
     ): Boolean = Thread.holdsLock(gate) && request.artifact?.binding === binding && request.artifact.document.policy === policy
 
-    fun isDirectAssociation(candidate: Any): Boolean =
+    fun isDirectAssociation(candidate: DirectClaimPermit): Boolean =
         Thread.holdsLock(gate) &&
             directPermit === candidate &&
             runtime.matchesLegacyControl(key, control) &&
@@ -136,8 +136,8 @@ internal class LegacyAcquisition(
     }
 
     fun directRulesetStored(
-        permit: Any,
-        shell: Any,
+        permit: DirectClaimPermit,
+        shell: PreparedLandlock,
     ) {
         requireManager()
         synchronized(gate) {
@@ -153,8 +153,8 @@ internal class LegacyAcquisition(
 
     fun matchesCapture(
         candidateRuntime: ManagedRuntime,
-        candidateKey: Any,
-        candidate: Any,
+        candidateKey: LegacyOwnershipKey,
+        candidate: PreparedResourceSet.ManagedCapture,
         native: NativeEngine,
         cleanup: Boolean,
     ): Boolean =
@@ -224,7 +224,7 @@ internal class LegacyAcquisition(
 
     fun awaitCleanup(
         deadline: Deadline,
-        permit: Any,
+        permit: LegacyDrainPermit,
     ): Boolean {
         if (deadline.remainingNanos() == 0L || !control.boundaryQuiescent(this, key, permit)) return false
         val reservation = reserveSweep(control.drainEpoch(this, key, permit), permit) ?: return false
@@ -233,7 +233,7 @@ internal class LegacyAcquisition(
 
     private fun reserveSweep(
         epoch: Long,
-        permit: Any,
+        permit: LegacyDrainPermit,
     ): Pair<FutureTask<Unit>?, Boolean>? =
         synchronized(gate) {
             val existing = sweep

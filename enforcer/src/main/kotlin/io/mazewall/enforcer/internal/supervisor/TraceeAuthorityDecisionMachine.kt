@@ -18,7 +18,7 @@ internal object TraceeAuthorityDecisionMachine {
             is SupervisorSessionEffect.ExecuteRoute -> effect.route
             is SupervisorSessionEffect.Abort -> SupervisorRoute.Abort(effect.errno, "invalid authority decision")
             is SupervisorSessionEffect.ProtocolViolation, SupervisorSessionEffect.PostTerminalObservation,
-            SupervisorSessionEffect.RequestJvmVerdict, SupervisorSessionEffect.ResolvePath, null,
+            SupervisorSessionEffect.RequestJvmVerdict, SupervisorSessionEffect.ResolvePath, SupervisorSessionEffect.None,
             ->
                 SupervisorRoute.Abort(io.mazewall.ffi.NativeConstants.EPERM, "invalid authority transition")
         }

@@ -96,8 +96,12 @@ class GenericExceptionCatchArchitectureTest {
                 item.name == "closeOwned" &&
                 params.isEmpty() &&
                 ret == "io.mazewall.ffi.enforcer.internal.PreparedPath\$HelperSlot\$CloseFailure" -> true
+            item.owner.name == "io.mazewall.ffi.enforcer.internal.PreparedPath\$DirectSlot" &&
+                item.name == "closeOwned" &&
+                params.isEmpty() &&
+                ret == "io.mazewall.ffi.enforcer.internal.PreparedPath\$DirectSlot\$CloseFailure" -> true
             item.owner.name == bootstrap -> matchesBootstrapMethod(item.name, ret, params, mr, prep, policy, liveSetup)
-            item.owner.name == "io.mazewall.enforcer.api.execution.DirectResolutionCapture" -> matchesCaptureMethod(item.name, ret, params)
+            item.owner.name == "io.mazewall.enforcer.internal.execution.DirectResolutionCapture" -> matchesCaptureMethod(item.name, ret, params)
             else -> false
         }
     }
@@ -177,11 +181,10 @@ class GenericExceptionCatchArchitectureTest {
                 "java.lang.Class",
                 "java.util.Set",
             )
-            "retire" -> ret == "io.mazewall.enforcer.api.execution.DirectResolutionCapture\$Retirement" && params.isEmpty()
-            "retireDirect" -> ret == "void" && params == listOf(
-                "io.mazewall.enforcer.api.execution.PreparedOperationResources",
-                "io.mazewall.enforcer.api.execution.DirectClaimAction",
-            )
+            "retire" -> ret == "io.mazewall.enforcer.internal.execution.DirectResolutionCapture\$Retirement" && params.isEmpty()
+            "finalizeRetireFailure" ->
+                ret == "io.mazewall.enforcer.internal.execution.DirectResolutionCapture\$Retirement\$Unknown" &&
+                    params == listOf("java.lang.Throwable")
             else -> false
         }
 
@@ -192,13 +195,13 @@ class GenericExceptionCatchArchitectureTest {
         return when (item.owner.name) {
             "io.mazewall.enforcer.api.execution.ManagedRuntimeKt" ->
                 item.name == "releaseCarrierHelper" && params == listOf("$prep\$Retained") && ret == "kotlin.Pair"
-            "io.mazewall.enforcer.api.execution.CheckedOperationsImpl" -> matchesCheckedOpMethod(item.name, ret, params, prep)
-            "io.mazewall.enforcer.api.execution.CanonicalAcquisition" -> matchesCanonicalMethod(item.name, ret, params)
+            "io.mazewall.enforcer.internal.execution.CheckedOperationsImpl" -> matchesCheckedOpMethod(item.name, ret, params, prep)
+            "io.mazewall.enforcer.internal.execution.CanonicalAcquisition" -> matchesCanonicalMethod(item.name, ret, params)
             "io.mazewall.enforcer.api.execution.ManagedRuntime\$RuntimeOperations" ->
                 item.name == "canonicalSubmit\$lambda\$0" && ret == "kotlin.Unit" && params == listOf(
                     "io.mazewall.enforcer.api.execution.ManagedRuntime\$RuntimeOperations",
-                    "java.lang.Object",
-                    "io.mazewall.enforcer.api.execution.CanonicalAcquisition",
+                    "io.mazewall.enforcer.internal.execution.RuntimeOperationsPermit",
+                    "io.mazewall.enforcer.internal.execution.CanonicalAcquisition",
                 )
             "io.mazewall.enforcer.api.execution.ManagedRuntime\$ScopingFailureBoundary" ->
                 matchesFailureBoundaryMethod(item.name, ret, params, prep)
@@ -255,7 +258,7 @@ class GenericExceptionCatchArchitectureTest {
                 "$prep\$ClaimProgress",
                 "io.mazewall.enforcer.api.PolicyDefinition",
                 "io.mazewall.enforcer.api.execution.DomainLimits",
-                "io.mazewall.enforcer.api.execution.ScopingTestEffects",
+                "io.mazewall.enforcer.internal.execution.ScopingTestEffects",
             )
             "finishFailedScopingClaim" ->
                 ret == throwable &&
@@ -270,7 +273,7 @@ class GenericExceptionCatchArchitectureTest {
         val params = item.rawParameterTypes.map { it.name }
         val ret = item.rawReturnType.name
         return when (item.owner.name) {
-            "io.mazewall.enforcer.api.execution.LegacyAcquisition" ->
+            "io.mazewall.enforcer.internal.execution.LegacyAcquisition" ->
                 (item.name == "runCleanupStage" && ret == "java.lang.Error" && params == listOf("boolean")) ||
                     (params.isEmpty() && item.name == "acquireAndCommit" && ret == "io.mazewall.enforcer.internal.execution.OwnedDomain") ||
                     (params.isEmpty() && item.name == "cleanup" && ret == "void")

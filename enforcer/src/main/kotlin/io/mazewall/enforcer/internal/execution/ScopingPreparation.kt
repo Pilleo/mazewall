@@ -34,7 +34,7 @@ internal class ScopingPreparation(
     ) {
         var helperCapture: HelperSupportCapture? = null
         var helperPlan: PreparedHelperReadPlan? = null
-        val observationIdentity = Any()
+        val observationIdentity = ScopingObservationToken()
         private var boundGeneration: Long = 0
         val generation: Long get() = boundGeneration
         val initialState = State.Claiming(this)
@@ -61,7 +61,7 @@ internal class ScopingPreparation(
         val disposition: ResourceDisposition = ResourceDisposition.Borrowed,
         val landlockStep: ReleaseStep = ReleaseStep.NotAttempted,
         val resourceStep: ReleaseStep = ReleaseStep.NotAttempted,
-        val observationIdentity: Any? = null,
+        val observationIdentity: ScopingObservationToken? = null,
         val helperCapture: HelperSupportCapture? = null,
         val helperStep: ReleaseStep = ReleaseStep.NotAttempted,
     )
@@ -100,13 +100,13 @@ internal class ScopingPreparation(
 
         data class PreparedSettled(
             val failure: Throwable?,
-            val observationIdentity: Any? = null,
+            val observationIdentity: ScopingObservationToken? = null,
         ) : State
     }
 
     internal sealed interface ObservationOrigin {
         data class Claim(
-            val identity: Any,
+            val identity: ScopingObservationToken,
         ) : ObservationOrigin
 
         data class Domain(

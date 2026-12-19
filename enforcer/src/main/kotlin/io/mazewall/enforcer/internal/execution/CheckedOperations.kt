@@ -1,6 +1,6 @@
-package io.mazewall.enforcer.api.execution
+package io.mazewall.enforcer.internal.execution
 
-import io.mazewall.enforcer.internal.execution.ScopingPreparation
+import io.mazewall.enforcer.api.execution.ManagedRuntime
 import io.mazewall.enforcer.internal.supervisor.SupervisorContext
 import io.mazewall.ffi.enforcer.internal.CheckedBootstrapAssociation
 import io.mazewall.ffi.enforcer.internal.CheckedBootstrapRequest
@@ -13,10 +13,35 @@ import io.mazewall.platform.engine.LiveSetup
 import io.mazewall.platform.engine.NativeStackContexts
 import io.mazewall.platform.engine.WorkerCapacity
 
+internal data class CheckedBootstrapOrigin(
+    val preparation: ScopingPreparation,
+    val producer: Thread,
+)
+
+internal class RuntimeScopingState {
+    var preparation: ScopingPreparation? = null
+    var checkedOrigin: CheckedBootstrapOrigin? = null
+    var checkedClaimed = false
+
+    @Volatile var checkedAttachPhase: CheckedAttachPhase = CheckedAttachPhase.Awaiting
+
+    val checkedRawOwner: InstallationOwner?
+        get() = (checkedAttachPhase as? CheckedAttachPhase.RawRetained)?.rawOwner
+
+    @Volatile var checkedRawFailure: Throwable? = null
+
+    @Volatile var checkedAttachmentFailure: Throwable? = null
+
+    @Volatile var checkedNotificationFailure: Throwable? = null
+    var checkedUnknown = false
+}
+
 internal sealed interface CheckedAttachPhase {
     data object Awaiting : CheckedAttachPhase
 
-    data object RawRetained : CheckedAttachPhase
+    data class RawRetained(
+        val rawOwner: InstallationOwner,
+    ) : CheckedAttachPhase
 
     data object ReducerAttached : CheckedAttachPhase
 }
@@ -45,7 +70,7 @@ internal class CheckedOperationsImpl(
     private val owner: ManagedRuntime,
     private val shared: ManagedRuntime.RuntimeState,
     private val association: CheckedBootstrapAssociation,
-    private val permit: Any,
+    private val permit: RuntimeOperationsPermit,
 ) : CheckedOperations {
     init {
         check(owner.matchesOriginalState(shared, null, permit))
@@ -73,20 +98,19 @@ internal class CheckedOperationsImpl(
             contexts.reserve(capacity)
         } catch (failure: InterruptedException) {
             synchronized(shared.lock) {
-                if (shared.checkedRawFailure == null) shared.checkedRawFailure = failure
-                shared.checkedUnknown = true
+                if (shared.scoping.checkedRawFailure == null) shared.scoping.checkedRawFailure = failure
+                shared.scoping.checkedUnknown = true
             }
             Thread.currentThread().interrupt()
             throw failure
         } catch (failure: Throwable) {
             synchronized(shared.lock) {
-                if (shared.checkedRawFailure == null) shared.checkedRawFailure = failure
-                shared.checkedUnknown = true
+                if (shared.scoping.checkedRawFailure == null) shared.scoping.checkedRawFailure = failure
+                shared.scoping.checkedUnknown = true
             }
             throw failure
         }
         if (result is LiveSetup.Ready) {
-            shared.checkedRawOwner = result.value
             validatePublishedOwner(preparation, result.value, contexts)
         }
         return result
@@ -99,13 +123,15 @@ internal class CheckedOperationsImpl(
         contexts: NativeStackContexts,
     ) {
         synchronized(shared.lock) {
-            shared.checkedAttachPhase = CheckedAttachPhase.RawRetained
+            val scoping = shared.scoping
+            scoping.checkedAttachPhase = CheckedAttachPhase.RawRetained(owner)
             try {
-                check(shared.checkedPreparation === preparation && shared.scopingPreparation === preparation && shared.checkedProducer === Thread.currentThread())
-                check(shared.checkedClaimed && !shared.checkedUnknown && owner.capability === contexts)
+                val origin = scoping.checkedOrigin
+                check(origin != null && origin.preparation === preparation && scoping.preparation === preparation && origin.producer === Thread.currentThread())
+                check(scoping.checkedClaimed && !scoping.checkedUnknown && owner.capability === contexts)
             } catch (failure: Throwable) {
-                if (shared.checkedAttachmentFailure == null) shared.checkedAttachmentFailure = failure
-                shared.checkedUnknown = true
+                if (scoping.checkedAttachmentFailure == null) scoping.checkedAttachmentFailure = failure
+                scoping.checkedUnknown = true
                 throw failure
             }
         }
@@ -120,12 +146,12 @@ internal class CheckedOperationsImpl(
         val proceed = synchronized(shared.lock) {
             if (!prepareCheckedAbandonGuards(shared, preparation, cause)) return@synchronized false
             try {
-                val effects = transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.ConstructionFailed(cause))
+                val effects = transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.ConstructionFailed(cause))
                 check(effects.size == 1 && effects[0] === ScopingPreparation.Effect.Notify)
                 shared.preparations--
                 true
             } catch (failure: Throwable) {
-                shared.checkedAttachmentFailure = shared.checkedAttachmentFailure ?: failure
+                shared.scoping.checkedAttachmentFailure = shared.scoping.checkedAttachmentFailure ?: failure
                 throw failure
             }
         }
@@ -133,9 +159,9 @@ internal class CheckedOperationsImpl(
         try {
             beforeNotification()
             check(preparation.constructionFinished.complete(Unit))
-            synchronized(shared.lock) { shared.checkedUnknown = false }
+            synchronized(shared.lock) { shared.scoping.checkedUnknown = false }
         } catch (failure: Throwable) {
-            synchronized(shared.lock) { if (shared.checkedNotificationFailure == null) shared.checkedNotificationFailure = failure }
+            synchronized(shared.lock) { if (shared.scoping.checkedNotificationFailure == null) shared.scoping.checkedNotificationFailure = failure }
             throw failure
         }
     }
@@ -158,7 +184,7 @@ private fun reserveCheckedScopingFlow(
             beforeClaim()
             val claimed = synchronized(shared.lock) {
                 if (mayStartChecked(shared, preparation) && checkedAwaiting(shared)) {
-                    shared.checkedClaimed = true
+                    shared.scoping.checkedClaimed = true
                     true
                 } else {
                     false
@@ -178,23 +204,28 @@ private fun reserveCheckedScopingFlow(
 private fun matchesCheckedActor(
     shared: ManagedRuntime.RuntimeState,
     preparation: ScopingPreparation,
-): Boolean =
-    shared.checkedPreparation === preparation &&
-        shared.scopingPreparation === preparation &&
+): Boolean {
+    val scoping = shared.scoping
+    val origin = scoping.checkedOrigin
+    return origin != null &&
+        origin.preparation === preparation &&
+        scoping.preparation === preparation &&
         preparation.state is ScopingPreparation.State.Constructing &&
-        shared.checkedProducer === Thread.currentThread()
+        origin.producer === Thread.currentThread()
+}
 
-private fun checkedAwaiting(shared: ManagedRuntime.RuntimeState): Boolean = !shared.checkedUnknown && shared.checkedRawOwner == null && shared.checkedAttachPhase === CheckedAttachPhase.Awaiting
+private fun checkedAwaiting(shared: ManagedRuntime.RuntimeState): Boolean =
+    !shared.scoping.checkedUnknown && shared.scoping.checkedRawOwner == null && shared.scoping.checkedAttachPhase === CheckedAttachPhase.Awaiting
 
 private fun mayStartChecked(
     shared: ManagedRuntime.RuntimeState,
     preparation: ScopingPreparation,
-): Boolean = shared.phase == ManagedRuntimePhase.Open && matchesCheckedActor(shared, preparation) && !shared.checkedClaimed && !shared.checkedUnknown
+): Boolean = shared.phase == ManagedRuntimePhase.Open && matchesCheckedActor(shared, preparation) && !shared.scoping.checkedClaimed && !shared.scoping.checkedUnknown
 
 private fun stillOwnsChecked(
     shared: ManagedRuntime.RuntimeState,
     preparation: ScopingPreparation,
-): Boolean = matchesCheckedActor(shared, preparation) && shared.preparations > 0 && shared.checkedClaimed && checkedAwaiting(shared)
+): Boolean = matchesCheckedActor(shared, preparation) && shared.preparations > 0 && shared.scoping.checkedClaimed && checkedAwaiting(shared)
 
 private fun checkedShutdownRefusal(): LiveSetup.Refused = LiveSetup.Refused(LiveFailure(LiveFailureStatus.Stale, LiveFailureReason.Shutdown))
 
@@ -203,15 +234,17 @@ private fun prepareCheckedAbandonGuards(
     preparation: ScopingPreparation,
     cause: Throwable?,
 ): Boolean {
-    check(shared.checkedPreparation === preparation && shared.scopingPreparation === preparation && shared.checkedProducer === Thread.currentThread())
-    if (shared.checkedRawFailure == null) shared.checkedRawFailure = cause
-    val retainedRaw = shared.checkedRawOwner != null || shared.checkedAttachPhase === CheckedAttachPhase.RawRetained
+    val scoping = shared.scoping
+    val origin = scoping.checkedOrigin
+    check(origin != null && origin.preparation === preparation && scoping.preparation === preparation && origin.producer === Thread.currentThread())
+    if (scoping.checkedRawFailure == null) scoping.checkedRawFailure = cause
+    val retainedRaw = scoping.checkedRawOwner != null || scoping.checkedAttachPhase is CheckedAttachPhase.RawRetained
     if (retainedRaw) {
-        shared.checkedUnknown = true
+        scoping.checkedUnknown = true
         return false
     }
-    val settledOrUnknown = shared.checkedUnknown || (preparation.state is ScopingPreparation.State.PreparedSettled && preparation.constructionFinished.isDone)
+    val settledOrUnknown = scoping.checkedUnknown || (preparation.state is ScopingPreparation.State.PreparedSettled && preparation.constructionFinished.isDone)
     if (settledOrUnknown) return false
-    shared.checkedUnknown = true
+    scoping.checkedUnknown = true
     return true
 }

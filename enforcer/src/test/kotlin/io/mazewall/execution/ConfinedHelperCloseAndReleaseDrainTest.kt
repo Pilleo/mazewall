@@ -241,7 +241,7 @@ internal class ConfinedHelperCloseAndReleaseDrainTest : ConfinedHelperRuntimeWhi
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
                 captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {},
             )
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
             val claimFailure = IllegalStateException("post-store claim failure before release")
@@ -293,7 +293,7 @@ internal class ConfinedHelperCloseAndReleaseDrainTest : ConfinedHelperRuntimeWhi
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
                 captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {},
             )
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
             val claimFailure = IllegalStateException("post-store claim failure before release")

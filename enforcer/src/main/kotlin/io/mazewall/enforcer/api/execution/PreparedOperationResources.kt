@@ -10,6 +10,9 @@ import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.api.frozenCopy
 import io.mazewall.enforcer.diagnostics.requirePlatformThread
+import io.mazewall.enforcer.internal.execution.DirectClaimAction
+import io.mazewall.enforcer.internal.execution.DirectClaimPermit
+import io.mazewall.enforcer.internal.execution.DirectResolutionCapture
 import io.mazewall.enforcer.internal.execution.PreparedResourceSet
 import io.mazewall.ffi.enforcer.internal.ImplementationArtifact
 import io.mazewall.platform.engine.LinuxNative
@@ -31,14 +34,28 @@ import java.util.HexFormat
 public class PreparedOperationResources private constructor(
     public val runtime: RuntimeProfile,
     internal val definition: PolicyDefinition<*>,
-    private val legacyNative: RuntimeSnapshot?,
-    private val legacyResources: PreparedResourceSet?,
-    private val artifact: ImplementationArtifact?,
+    private val storage: Storage,
     private val strictRecipe: Boolean,
     private val policyJson: String,
-    private val directOwner: DirectResolutionCapture?,
-    private val directMetadata: DirectResolutionCapture.Metadata?,
 ) : AutoCloseable {
+    private enum class LegacyPhase { AVAILABLE, TRANSFERRED, CLOSED }
+
+    private sealed interface Storage {
+        class Legacy(
+            val native: RuntimeSnapshot,
+            val resources: PreparedResourceSet,
+            val artifact: ImplementationArtifact,
+        ) : Storage {
+            var phase: LegacyPhase = LegacyPhase.AVAILABLE
+            var retirementStarted: Boolean = false
+        }
+
+        class Direct(
+            val owner: DirectResolutionCapture,
+            val metadata: DirectResolutionCapture.Metadata,
+        ) : Storage
+    }
+
     private constructor(
         runtime: RuntimeProfile,
         definition: PolicyDefinition<*>,
@@ -47,90 +64,113 @@ public class PreparedOperationResources private constructor(
         artifact: ImplementationArtifact,
         strictRecipe: Boolean,
         policyJson: String,
-    ) :
-        this(runtime, definition, native, resources, artifact, strictRecipe, policyJson, null, null)
+    ) : this(runtime, definition, Storage.Legacy(native, resources, artifact), strictRecipe, policyJson)
 
     private constructor(owner: DirectResolutionCapture, metadata: DirectResolutionCapture.Metadata) :
-        this(metadata.runtime, metadata.definition, null, null, null, metadata.strict, metadata.policyJson, owner, metadata) {
+        this(metadata.runtime, metadata.definition, Storage.Direct(owner, metadata), metadata.strict, metadata.policyJson) {
         check(owner.permitsPublication(metadata))
     }
 
-    internal val native: RuntimeSnapshot get() = checkNotNull(legacyNative) { "Direct result has no native alias" }
-    internal val resources: PreparedResourceSet get() = checkNotNull(legacyResources) { "Direct result has no resource alias" }
+    internal val native: RuntimeSnapshot
+        get() = when (storage) {
+            is Storage.Legacy -> storage.native
+            is Storage.Direct -> error("Direct result has no native alias")
+        }
 
-    internal fun isDirectResult(): Boolean = directOwner != null
+    internal val resources: PreparedResourceSet
+        get() = when (storage) {
+            is Storage.Legacy -> storage.resources
+            is Storage.Direct -> error("Direct result has no resource alias")
+        }
+
+    internal fun legacyArtifactForTest(): ImplementationArtifact =
+        when (storage) {
+            is Storage.Legacy -> storage.artifact
+            is Storage.Direct -> error("Direct result has no legacy artifact alias")
+        }
+
+    internal fun phaseNameForTest(): String =
+        when (storage) {
+            is Storage.Legacy -> storage.phase.name
+            is Storage.Direct -> error("Direct result has no legacy phase")
+        }
+
+    private fun directOwnerOrNull(): DirectResolutionCapture? = (storage as? Storage.Direct)?.owner
+
+    private fun requireDirectOwner(): DirectResolutionCapture =
+        when (storage) {
+            is Storage.Direct -> storage.owner
+            is Storage.Legacy -> error("Operation resources are not backed by direct capture")
+        }
+
+    internal fun isDirectResult(): Boolean = storage is Storage.Direct
 
     internal fun attachDirectPermit(
         runtime: ManagedRuntime,
-        permit: Any,
-    ): Boolean = directOwner?.attachDirectPermit(runtime, permit, this) == true
+        permit: DirectClaimPermit,
+    ): Boolean = directOwnerOrNull()?.attachDirectPermit(runtime, permit, this) == true
 
     internal fun beginDirectValidation(
         runtime: ManagedRuntime,
-        permit: Any,
+        permit: DirectClaimPermit,
         engine: RuntimeSnapshot,
-    ): Boolean = directOwner?.beginDirectValidation(runtime, permit, this, engine) == true
+    ): Boolean = directOwnerOrNull()?.beginDirectValidation(runtime, permit, this, engine) == true
 
     internal fun matchesDirectResources(
-        permit: Any,
-        resources: Any,
-    ): Boolean = directOwner?.matchesDirectResources(permit, this, resources) == true
+        permit: DirectClaimPermit,
+        resources: PreparedResourceSet,
+    ): Boolean = directOwnerOrNull()?.matchesDirectResources(permit, this, resources) == true
 
     internal fun requireDirectSource(
         runtime: ManagedRuntime,
-        permit: Any,
+        permit: DirectClaimPermit,
         resources: PreparedResourceSet,
-    ) = checkNotNull(directOwner).requireDirectSource(runtime, permit, this, resources)
+    ) = requireDirectOwner().requireDirectSource(runtime, permit, this, resources)
 
     internal fun allocateDirectLandlock(
         runtime: ManagedRuntime,
-        permit: Any,
+        permit: DirectClaimPermit,
         environment: io.mazewall.enforcer.api.InstallationEnvironment,
-    ): io.mazewall.landlock.PreparedLandlock = checkNotNull(directOwner).allocateDirectLandlock(runtime, permit, this, environment)
+    ): io.mazewall.landlock.PreparedLandlock = requireDirectOwner().allocateDirectLandlock(runtime, permit, this, environment)
 
-    internal fun awaitDirectValidators(action: DirectClaimAction) = checkNotNull(directOwner).awaitDirectValidators(this, action)
+    internal fun awaitDirectValidators(action: DirectClaimAction) = requireDirectOwner().awaitDirectValidators(this, action)
 
-    internal fun retireDirect(action: DirectClaimAction) = checkNotNull(directOwner).retireDirect(this, action)
+    internal fun retireDirect(action: DirectClaimAction) = requireDirectOwner().retireDirect(this, action)
 
-    internal fun requireDirectRetirementReady(action: DirectClaimAction) = checkNotNull(directOwner).requireDirectRetirementReady(this, action)
+    internal fun requireDirectRetirementReady(action: DirectClaimAction) = requireDirectOwner().requireDirectRetirementReady(this, action)
 
-    internal fun directRetirementPending(): Boolean = directOwner?.directRetirementPending(this) == true
+    internal fun directRetirementPending(): Boolean = directOwnerOrNull()?.directRetirementPending(this) == true
 
-    private sealed interface Phase {
-        data object Available : Phase {
-            override fun toString(): String = "AVAILABLE"
+    public val implementationClass: Class<*>
+        get() = when (storage) {
+            is Storage.Legacy -> storage.artifact.type
+            is Storage.Direct -> storage.metadata.implementation
         }
 
-        data object Transferred : Phase {
-            override fun toString(): String = "TRANSFERRED"
+    public val implementationSha256: String =
+        when (storage) {
+            is Storage.Legacy -> storage.artifact.sha256
+            is Storage.Direct -> storage.metadata.sha256
         }
 
-        data object Closed : Phase {
-            override fun toString(): String = "CLOSED"
+    public val resourceGeneration: String =
+        when (storage) {
+            is Storage.Direct -> storage.metadata.generation
+            is Storage.Legacy -> HexFormat.of().formatHex(
+                MessageDigest
+                    .getInstance("SHA-256")
+                    .digest((storage.resources.generation + "\u0000" + storage.artifact.generation + "\u0000" + implementationClass.name + "\u0000" + implementationSha256).toByteArray()),
+            )
         }
-    }
-
-    private var phase: Phase = Phase.Available
-    private var retirementStarted = false
-    public val implementationClass: Class<*> get() = artifact?.type ?: checkNotNull(directMetadata).implementation
-    public val implementationSha256: String = artifact?.sha256 ?: checkNotNull(directMetadata).sha256
-    public val resourceGeneration: String = directMetadata?.generation ?: HexFormat.of().formatHex(
-        MessageDigest
-            .getInstance(
-            "SHA-256",
-        ).digest((resources.generation + "\u0000" + checkNotNull(artifact).generation + "\u0000" + implementationClass.name + "\u0000" + implementationSha256).toByteArray()),
-    )
 
     /** Revalidates retained object identities and selected content snapshots without installing. */
     public fun validate() {
-        val owner = directOwner
-        if (owner != null) {
-            owner.validate(this)
-        } else {
-            synchronized(this) {
-                check(!retirementStarted) { "Prepared operation resource owner is closed" }
-                resources.validate()
-                checkNotNull(artifact).validate()
+        when (storage) {
+            is Storage.Direct -> storage.owner.validate(this)
+            is Storage.Legacy -> synchronized(this) {
+                check(!storage.retirementStarted) { "Prepared operation resource owner is closed" }
+                storage.resources.validate()
+                storage.artifact.validate()
             }
         }
     }
@@ -142,30 +182,32 @@ public class PreparedOperationResources private constructor(
         engine: RuntimeSnapshot,
         abi: Int,
     ) {
-        check(directOwner == null) { "Direct result runtime claim is not available" }
-        check(phase == Phase.Available && !retirementStarted) { "Prepared operation resources have already been consumed or closed" }
+        val legacy = when (storage) {
+            is Storage.Direct -> error("Direct result runtime claim is not available")
+            is Storage.Legacy -> storage
+        }
+        check(legacy.phase == LegacyPhase.AVAILABLE && !legacy.retirementStarted) { "Prepared operation resources have already been consumed or closed" }
         require(runtime == policy.runtime && policyJson == policy.toJson()) { "Prepared resources do not match reviewed policy/runtime" }
-        check(native.engineIdentity === engine.engineIdentity) { "Prepared resources belong to a different native engine" }
+        check(legacy.native.engineIdentity === engine.engineIdentity) { "Prepared resources belong to a different native engine" }
         require(
             binding.implementationSha256 == implementationSha256 && binding.resourceGeneration == resourceGeneration,
         ) { "Reviewed implementation/resource generation does not match actual acquisitions" }
         if (strictRecipe || definition.allowedFsWritePaths.isNotEmpty()) require(abi >= TRUNCATE_ABI) { "Read-only/read-write recipes require Landlock ABI 3+ for truncate coverage" }
         if (definition.requiresLandlockNet) require(abi >= io.mazewall.landlock.LandlockRules.ABI_NET) { "TCP port policies require Landlock ABI 4+ (Linux 6.7+)" }
-        validateMember(binding)
+        validateMember(binding, legacy.artifact)
         validate()
-        phase = Phase.Transferred
+        legacy.phase = LegacyPhase.TRANSFERRED
     }
 
     internal fun claimDirect(
         runtimeOwner: ManagedRuntime,
-        permit: Any,
+        permit: DirectClaimPermit,
         binding: OperationBinding,
         policy: CanonicalPolicyArtifact.Worker,
         engine: RuntimeSnapshot,
         abi: Int,
     ) {
-        val owner = checkNotNull(directOwner)
-        owner.claimDirect(runtimeOwner, permit, this, binding, policy, engine, abi)
+        requireDirectOwner().claimDirect(runtimeOwner, permit, this, binding, policy, engine, abi)
     }
 
     internal fun validateDirectClaim(
@@ -181,18 +223,24 @@ public class PreparedOperationResources private constructor(
         if (definition.requiresLandlockNet) require(abi >= io.mazewall.landlock.LandlockRules.ABI_NET) { "TCP port policies require Landlock ABI 4+ (Linux 6.7+)" }
     }
 
-    private fun validateMember(binding: OperationBinding) {
+    private fun validateMember(
+        binding: OperationBinding,
+        artifact: ImplementationArtifact,
+    ) {
         when (binding.adapter) {
-            OperationAdapter.CALLABLE -> requireMember(checkNotNull(binding.adapterIdentity["entryPoint"]))
+            OperationAdapter.CALLABLE -> requireMember(checkNotNull(binding.adapterIdentity["entryPoint"]), artifact)
             OperationAdapter.SPRING_METHOD -> {
                 require(binding.adapterIdentity["className"] == implementationClass.name) { "Reviewed target class differs from actual selected class" }
-                requireMember(checkNotNull(binding.adapterIdentity["methodDescriptor"]))
+                requireMember(checkNotNull(binding.adapterIdentity["methodDescriptor"]), artifact)
             }
             OperationAdapter.KOOG_TOOL -> throw IllegalArgumentException("Koog actual tool binding belongs to the process adapter")
         }
     }
 
-    private fun requireMember(descriptor: String) {
+    private fun requireMember(
+        descriptor: String,
+        artifact: ImplementationArtifact,
+    ) {
         val method = requireNotNull(
             implementationClass.methods.singleOrNull { method ->
             method.name + MethodType.methodType(method.returnType, method.parameterTypes.toList()).toMethodDescriptorString() ==
@@ -201,44 +249,45 @@ public class PreparedOperationResources private constructor(
         ) {
             "Reviewed JVM method descriptor does not resolve on actual implementation"
         }
-        checkNotNull(artifact).requireMemberOrigin(method.declaringClass)
+        artifact.requireMemberOrigin(method.declaringClass)
     }
 
     override fun close() {
-        val owner = directOwner
-        if (owner != null) {
-            when (val outcome = owner.retire()) {
+        when (storage) {
+            is Storage.Direct -> when (val outcome = storage.owner.retire()) {
                 is DirectResolutionCapture.Retirement.Complete -> Unit
                 is DirectResolutionCapture.Retirement.Pending -> throw DirectPendingException()
                 is DirectResolutionCapture.Retirement.Unknown -> throw DirectUnknownException(outcome.history)
                 DirectResolutionCapture.Retirement.Transferred -> Unit
             }
-        } else {
-            synchronized(this) { if (phase == Phase.Available) retireLegacy() }
+            is Storage.Legacy -> synchronized(this) { if (storage.phase == LegacyPhase.AVAILABLE) retireLegacy(storage) }
         }
     }
 
     internal fun retire() {
-        if (directOwner != null) close() else synchronized(this) { retireLegacy() }
+        when (storage) {
+            is Storage.Direct -> close()
+            is Storage.Legacy -> synchronized(this) { retireLegacy(storage) }
+        }
     }
 
     @Suppress("TooGenericExceptionCaught") // release every acquisition and report the original cleanup failure
-    private fun retireLegacy() {
-        if (phase == Phase.Closed) return
-        retirementStarted = true
+    private fun retireLegacy(legacy: Storage.Legacy) {
+        if (legacy.phase == LegacyPhase.CLOSED) return
+        legacy.retirementStarted = true
         var failure: Throwable? = null
         try {
-            resources.close()
+            legacy.resources.close()
         } catch (problem: Throwable) {
             failure = problem
         }
         try {
-            checkNotNull(artifact).close()
+            legacy.artifact.close()
         } catch (problem: Throwable) {
             failure = CleanupFailures.merge(failure, problem)
         }
         failure?.let { throw it }
-        phase = Phase.Closed
+        legacy.phase = LegacyPhase.CLOSED
     }
 
     public companion object {

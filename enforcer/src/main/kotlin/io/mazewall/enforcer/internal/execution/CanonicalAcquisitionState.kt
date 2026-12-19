@@ -1,4 +1,4 @@
-package io.mazewall.enforcer.api.execution
+package io.mazewall.enforcer.internal.execution
 
 import io.mazewall.enforcer.internal.supervisor.SupervisorContext
 import io.mazewall.enforcer.internal.supervisor.SupervisorDaemonManager
@@ -7,7 +7,9 @@ import io.mazewall.platform.fd.CleanupFailures
 internal sealed interface CanonicalAcquisitionState {
     data object New : CanonicalAcquisitionState
 
-    data object Starting : CanonicalAcquisitionState
+    data class Starting(
+        val startActor: Thread,
+    ) : CanonicalAcquisitionState
 
     data object Active : CanonicalAcquisitionState
 

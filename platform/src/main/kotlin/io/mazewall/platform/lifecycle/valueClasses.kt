@@ -122,7 +122,24 @@ public value class CloneFlags(
 public value class Deadline(
     public val nanoTime: Long,
 ) {
+    internal fun remainingNanos(): Long = remainingNanos(System.nanoTime())
+
     internal fun remainingNanos(nowNanoTime: Long): Long = (nanoTime - nowNanoTime).coerceAtLeast(0L)
+
+    internal fun join(thread: Thread) {
+        val remaining = remainingNanos()
+        if (thread.isAlive && remaining > 0L) {
+            val millis = java.util.concurrent.TimeUnit.NANOSECONDS
+                .toMillis(remaining)
+            thread.join(
+                millis,
+                (
+                    remaining - java.util.concurrent.TimeUnit.MILLISECONDS
+                .toNanos(millis)
+                ).toInt(),
+            )
+        }
+    }
 
     public fun remainingMillis(nowNanoTime: Long = System.nanoTime()): Int {
         val millis = remainingNanos(nowNanoTime) / 1_000_000L
@@ -132,6 +149,23 @@ public value class Deadline(
     public fun isExpired(nowNanoTime: Long = System.nanoTime()): Boolean = remainingNanos(nowNanoTime) == 0L
 
     public companion object {
+        internal fun afterDuration(
+            timeout: java.time.Duration,
+            nowNanoTime: Long = System.nanoTime(),
+        ): Deadline {
+            require(!timeout.isNegative) { "Timeout cannot be negative" }
+            val maxSeconds = Long.MAX_VALUE / 1_000_000_000L
+            val durationNanos =
+                if (timeout.seconds > maxSeconds ||
+                    (timeout.seconds == maxSeconds && timeout.nano > (Long.MAX_VALUE % 1_000_000_000L))
+                ) {
+                    Long.MAX_VALUE
+                } else {
+                    timeout.toNanos()
+                }
+            return Deadline(nowNanoTime + durationNanos)
+        }
+
         public fun afterMillis(
             ms: Long,
             nowNanoTime: Long = System.nanoTime(),

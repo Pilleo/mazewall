@@ -154,7 +154,7 @@ class SupervisorSessionMachineTest {
         )
 
         assertEquals(SupervisorSessionState.Terminated, failed.state)
-        assertEquals(null, failed.effect)
+        assertEquals(SupervisorSessionEffect.None, failed.effect)
     }
 
     @Test

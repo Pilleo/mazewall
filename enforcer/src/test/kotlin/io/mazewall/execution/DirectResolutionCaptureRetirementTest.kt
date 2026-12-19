@@ -2,6 +2,7 @@ package io.mazewall.enforcer.api.execution
 
 import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
+import io.mazewall.enforcer.internal.execution.DirectResolutionCapture
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.platform.engine.LinuxNative
@@ -95,17 +96,21 @@ class DirectResolutionCaptureRetirementTest {
     fun `unknown dispatched close never replays after real descriptor reuse`() {
         val previous = LinuxNative.snapshot().engineIdentity as NativeEngine
         val attempts = AtomicInteger()
+        val attemptsPerFd = java.util.IdentityHashMap<Any, Int>()
         val fault = IllegalStateException("actual close returned unknown")
         val replacement = AtomicReference<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?>()
         val native = object : NativeEngine by previous {
             override val fileSystem = object : NativeFileSystem by previous.fileSystem {
                 override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                    attempts.incrementAndGet()
-                    previous.fileSystem.close(fd).getOrThrow("actual close")
-                    val next = previous.networking.socket(1, 1 or NativeConstants.SOCK_CLOEXEC, 0).getFdOrThrow("replacement", FileDescriptorRole.UnixSocket)
-                    assertEquals(fd.value, next.value)
-                    replacement.set(next)
-                    throw fault
+                    attemptsPerFd[fd] = (attemptsPerFd[fd] ?: 0) + 1
+                    if (attempts.incrementAndGet() == 1) {
+                        previous.fileSystem.close(fd).getOrThrow("actual close")
+                        val next = previous.networking.socket(1, 1 or NativeConstants.SOCK_CLOEXEC, 0).getFdOrThrow("replacement", FileDescriptorRole.UnixSocket)
+                        assertEquals(fd.value, next.value)
+                        replacement.set(next)
+                        throw fault
+                    }
+                    return previous.fileSystem.close(fd)
                 }
             }
         }
@@ -116,8 +121,11 @@ class DirectResolutionCaptureRetirementTest {
             val owner = DirectResolutionCapture.create()
             owner.capture(policy.definition, setOf(file))
             assertSame(fault, (owner.retire() as DirectResolutionCapture.Retirement.Unknown).history)
+            val totalAfterFirst = attempts.get()
             assertSame(fault, (owner.retire() as DirectResolutionCapture.Retirement.Unknown).history)
-            assertEquals(1, attempts.get())
+            assertTrue(totalAfterFirst >= 2, "independent sibling slots must still close")
+            assertEquals(totalAfterFirst, attempts.get())
+            assertTrue(attemptsPerFd.values.all { it == 1 })
             assertTrue(checkNotNull(replacement.get()).isLiveForIo())
         } finally {
             replacement.get()?.close(previous.fileSystem)
@@ -140,13 +148,17 @@ class DirectResolutionCaptureRetirementTest {
     fun `fatal dispatched close is rethrown and retained without replay`() {
         val previous = LinuxNative.snapshot().engineIdentity as NativeEngine
         val attempts = AtomicInteger()
+        val attemptsPerFd = java.util.IdentityHashMap<Any, Int>()
         val fatal = AssertionError("fatal close result")
         val native = object : NativeEngine by previous {
             override val fileSystem = object : NativeFileSystem by previous.fileSystem {
                 override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                    attempts.incrementAndGet()
-                    previous.fileSystem.close(fd).getOrThrow("actual close")
-                    throw fatal
+                    attemptsPerFd[fd] = (attemptsPerFd[fd] ?: 0) + 1
+                    if (attempts.incrementAndGet() == 1) {
+                        previous.fileSystem.close(fd).getOrThrow("actual close")
+                        throw fatal
+                    }
+                    return previous.fileSystem.close(fd)
                 }
             }
         }
@@ -157,8 +169,11 @@ class DirectResolutionCaptureRetirementTest {
             val owner = DirectResolutionCapture.create()
             owner.capture(policy.definition, setOf(file))
             assertSame(fatal, assertFailsWith<AssertionError> { owner.retire() })
+            val totalAfterFirst = attempts.get()
             assertSame(fatal, (owner.retire() as DirectResolutionCapture.Retirement.Unknown).history)
-            assertEquals(1, attempts.get())
+            assertTrue(totalAfterFirst >= 2, "independent sibling slots must still close")
+            assertEquals(totalAfterFirst, attempts.get())
+            assertTrue(attemptsPerFd.values.all { it == 1 })
         } finally {
             LinuxNative.setEngine(previous)
         }

@@ -8,6 +8,7 @@ import dev.detekt.api.Rule
 import org.jetbrains.kotlin.analysis.api.analyze
 import org.jetbrains.kotlin.analysis.api.symbols.KaClassKind
 import org.jetbrains.kotlin.analysis.api.symbols.KaNamedClassSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaSymbolModality
 import org.jetbrains.kotlin.analysis.api.types.symbol
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtClass
@@ -15,14 +16,15 @@ import org.jetbrains.kotlin.psi.KtDeclarationWithReturnType
 import org.jetbrains.kotlin.psi.KtProperty
 
 /**
- * An enum phase plus a nullable field can be started-without-a-pid.
- * A sealed type makes that combination unrepresentable. A bare enum is fine when variants carry no data.
+ * An enum or dataless sealed lifecycle marker plus a nullable field can be started-without-a-pid.
+ * A payload-carrying sealed type makes that combination unrepresentable. A bare enum is fine when
+ * variants carry no data.
  */
 class EnumStateWithNullablePayload(
     config: Config,
 ) : Rule(
         config,
-        "A lifecycle enum stored beside a nullable payload should be a sealed type.",
+        "A lifecycle enum or dataless sealed marker stored beside a nullable payload should be a payload-carrying sealed type.",
     ),
     RequiresAnalysisApi {
     override fun visitClass(klass: KtClass) {
@@ -42,11 +44,19 @@ class EnumStateWithNullablePayload(
             val typed = declarations.map { declaration -> declaration to declaration.returnType }
             val stateMatch = typed.firstNotNullOfOrNull { (declaration, type) ->
                 val symbol = type.symbol as? KaNamedClassSymbol ?: return@firstNotNullOfOrNull null
-                if (symbol.classKind != KaClassKind.ENUM_CLASS) return@firstNotNullOfOrNull null
                 val pkg = symbol.classId?.packageFqName?.asString()
                 if (pkg != null && pkg.startsWith("java.")) return@firstNotNullOfOrNull null
                 val name = symbol.name.asString()
-                if (!isLifecycleEnumName(name)) return@firstNotNullOfOrNull null
+                if (!isLifecycleStateName(name)) return@firstNotNullOfOrNull null
+                val isDatalessLifecycleType =
+                    symbol.classKind == KaClassKind.ENUM_CLASS ||
+                        (
+                            symbol.modality == KaSymbolModality.SEALED &&
+                                symbol.sealedClassInheritors.let { inheritors ->
+                                    inheritors.isNotEmpty() && inheritors.all { it.classKind == KaClassKind.OBJECT }
+                                }
+                        )
+                if (!isDatalessLifecycleType) return@firstNotNullOfOrNull null
                 declaration to name
             } ?: return@analyze null
 
@@ -59,7 +69,7 @@ class EnumStateWithNullablePayload(
         report(
             Finding(
                 Entity.atName(klass),
-                "Enum $stateName is stored beside a nullable field. Use a sealed type so each phase carries only its own data.",
+                "Lifecycle type $stateName is stored beside a nullable field. Use a payload-carrying sealed type so each phase carries only its own data.",
             ),
         )
     }
@@ -75,5 +85,5 @@ class EnumStateWithNullablePayload(
         return body + constructor
     }
 
-    private fun isLifecycleEnumName(name: String): Boolean = name.endsWith("State") || name.endsWith("Phase")
+    private fun isLifecycleStateName(name: String): Boolean = name.endsWith("State") || name.endsWith("Phase")
 }

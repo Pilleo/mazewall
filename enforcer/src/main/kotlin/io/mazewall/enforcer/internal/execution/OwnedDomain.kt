@@ -4,7 +4,6 @@ import io.mazewall.enforcer.api.ContainedExecutors
 import io.mazewall.enforcer.api.InstallationEnvironment
 import io.mazewall.enforcer.api.InstallationReceipt
 import io.mazewall.enforcer.api.PolicyDefinition
-import io.mazewall.enforcer.api.execution.DirectClaimAction
 import io.mazewall.enforcer.api.execution.DomainLimits
 import io.mazewall.enforcer.api.execution.ExecutionDiagnosticState
 import io.mazewall.enforcer.api.execution.ExecutionDiagnostics
@@ -21,6 +20,7 @@ import io.mazewall.landlock.PreparedLandlock
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.lifecycle.Deadline
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.concurrent.ArrayBlockingQueue
@@ -77,7 +77,7 @@ internal class OwnedDomain(
     private val liveWorkers = LiveWorkers(this, lock, limits.workers, environment.native)
     private var nextWorkerSlot = 0
     private val pending = ConcurrentHashMap.newKeySet<OwnedInvocation<*>>()
-    private val liveCancellationPermit = Any()
+    private val liveCancellationPermit = LiveCancellationPermit()
     private val admission = Semaphore(limits.maxAdmissions)
     private val admitted = AtomicLong()
     private val rejected = AtomicLong()
@@ -480,7 +480,7 @@ internal class OwnedDomain(
 
     internal fun cancelLiveInvocation(
         invocation: OwnedInvocation<*>,
-        permit: Any,
+        permit: LiveCancellationPermit,
     ): OwnedInvocation.LiveCancellation =
         synchronized(lock) {
             check(permit === liveCancellationPermit && invocation.belongsTo(this)) { "Live cancellation does not own this domain" }

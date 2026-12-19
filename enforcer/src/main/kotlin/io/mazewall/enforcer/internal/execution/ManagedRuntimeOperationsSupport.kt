@@ -1,4 +1,4 @@
-package io.mazewall.enforcer.api.execution
+package io.mazewall.enforcer.internal.execution
 
 import io.mazewall.enforcer.api.ContainedExecutors
 import io.mazewall.enforcer.api.InstallationEnvironment
@@ -6,17 +6,14 @@ import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.Uncompiled
+import io.mazewall.enforcer.api.execution.DrainReport
+import io.mazewall.enforcer.api.execution.ManagedRuntime
 import io.mazewall.enforcer.api.frozenCopy
 import io.mazewall.enforcer.api.hasWorkerFilesystemIntent
 import io.mazewall.enforcer.diagnostics.requirePlatformThread
-import io.mazewall.enforcer.internal.execution.Deadline
-import io.mazewall.enforcer.internal.execution.DrainLifecycle
-import io.mazewall.enforcer.internal.execution.FrozenStackScoping
-import io.mazewall.enforcer.internal.execution.OwnedDomain
-import io.mazewall.enforcer.internal.execution.ScopingPreparation
-import io.mazewall.enforcer.internal.execution.releaseCleanupSuccessful
 import io.mazewall.enforcer.internal.supervisor.SupervisorContext
 import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.lifecycle.Deadline
 import java.time.Duration
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutionException
@@ -40,16 +37,16 @@ internal class RuntimeOperationsState {
 internal class CanonicalRuntimeOps(
     private val runtimeOwner: ManagedRuntime,
     private val shared: ManagedRuntime.RuntimeState,
-    private val permit: Any,
+    private val permit: RuntimeOperationsPermit,
     private val opsInstance: Any,
     private val opsState: RuntimeOperationsState,
     private val manager: ThreadPoolExecutor,
     private val managerThread: AtomicReference<Thread?>,
-    private val authenticate: (Any) -> Unit,
-    private val submitOp: (Any, CanonicalAcquisition) -> Unit,
+    private val authenticate: (RuntimeOperationsPermit) -> Unit,
+    private val submitOp: (RuntimeOperationsPermit, CanonicalAcquisition) -> Unit,
 ) {
     fun claimCanonicalOwner(
-        candidatePermit: Any,
+        candidatePermit: RuntimeOperationsPermit,
         owner: CanonicalAcquisition,
     ) {
         authenticate(candidatePermit)
@@ -61,26 +58,26 @@ internal class CanonicalRuntimeOps(
     }
 
     fun isCanonicalManager(
-        candidatePermit: Any,
+        candidatePermit: RuntimeOperationsPermit,
         owner: CanonicalAcquisition,
     ): Boolean =
         candidatePermit === permit && runtimeOwner.matchesOriginalState(shared, opsInstance, candidatePermit) &&
             opsState.canonicalOwner === owner && Thread.currentThread() === managerThread.get()
 
     fun reserveCanonicalDispatch(
-        candidatePermit: Any,
+        candidatePermit: RuntimeOperationsPermit,
         owner: CanonicalAcquisition,
     ): Boolean =
         candidatePermit === permit && runtimeOwner.matchesOriginalState(shared, opsInstance, candidatePermit) &&
             reserveBaselineDispatchOp(shared, opsState, managerThread, owner)
 
     fun canonicalSubmit(
-        candidatePermit: Any,
+        candidatePermit: RuntimeOperationsPermit,
         owner: CanonicalAcquisition,
     ) = submitOp(candidatePermit, owner)
 
     fun matchesDiscardedCanonical(
-        candidatePermit: Any,
+        candidatePermit: RuntimeOperationsPermit,
         owner: CanonicalAcquisition,
         task: Runnable,
     ): Boolean =
@@ -90,7 +87,7 @@ internal class CanonicalRuntimeOps(
         }
 
     fun canonicalCancel(
-        candidatePermit: Any,
+        candidatePermit: RuntimeOperationsPermit,
         owner: CanonicalAcquisition,
     ) {
         authenticate(candidatePermit)
@@ -101,7 +98,7 @@ internal class CanonicalRuntimeOps(
     }
 
     fun canonicalManagerTerminated(
-        candidatePermit: Any,
+        candidatePermit: RuntimeOperationsPermit,
         owner: CanonicalAcquisition,
     ): Boolean {
         authenticate(candidatePermit)
@@ -110,13 +107,13 @@ internal class CanonicalRuntimeOps(
     }
 
     fun canonicalTransferredHelperRetired(
-        candidatePermit: Any,
+        candidatePermit: RuntimeOperationsPermit,
         owner: CanonicalAcquisition,
         context: SupervisorContext,
     ): Boolean = checkTransferredHelperRetired(shared, canonicalManagerTerminated(candidatePermit, owner), context)
 
     fun canonicalActivate(
-        candidatePermit: Any,
+        candidatePermit: RuntimeOperationsPermit,
         owner: CanonicalAcquisition,
     ): Boolean {
         authenticate(candidatePermit)
@@ -150,13 +147,13 @@ internal fun checkTransferredHelperRetired(
 ): Boolean {
     if (!managerTerminated) return false
     return synchronized(shared.lock) {
-        val settled = shared.scopingPreparation?.state as? ScopingPreparation.State.TransferredSettled
+        val settled = shared.scoping.preparation?.state as? ScopingPreparation.State.TransferredSettled
         val domain = settled?.domain
         val live = domain?.scoping as? FrozenStackScoping.Live
         val drainingOrClosed = shared.phase == ManagedRuntimePhase.Draining || shared.phase == ManagedRuntimePhase.Closed
         drainingOrClosed &&
             shared.preparations == 0 &&
-            !shared.checkedUnknown &&
+            !shared.scoping.checkedUnknown &&
             domain != null &&
             (shared.domains as Map<*, *>)[domain.registrationKey] === domain &&
             live != null &&
@@ -239,7 +236,7 @@ internal fun requestScopingReleaseFlow(
 ): Future<*>? {
     val candidate = FutureTask(releaseTask)
     val reserved = synchronized(shared.lock) {
-        check(shared.scopingPreparation === preparation)
+        check(shared.scoping.preparation === preparation)
         val state = preparation.state as? ScopingPreparation.State.Retiring
         val settledOrStopped = state == null ||
             (
@@ -256,7 +253,7 @@ internal fun requestScopingReleaseFlow(
             )
         if (shared.phase == ManagedRuntimePhase.Closed || settledOrStopped) return null
         if (checkNotNull(state).retained.inFlight) return opsState.scopingRelease
-        val effects = transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.ReleaseRequested)
+        val effects = transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.ReleaseRequested)
         check(ScopingPreparation.Effect.SubmitRelease in effects)
         opsState.scopingRelease = candidate
         candidate
@@ -276,7 +273,7 @@ private fun submitScopingReleaseTask(
     } catch (_: RejectedExecutionException) {
         val effects = synchronized(shared.lock) {
             val state = preparation.state as ScopingPreparation.State.Retiring
-            transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.ReleaseCompleted(state.retained))
+            transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.ReleaseCompleted(state.retained))
         }
         check(ScopingPreparation.Effect.Notify in effects)
         // FutureTask cancellation wakes every waiter; no release work was accepted.
@@ -287,8 +284,8 @@ private fun submitScopingReleaseTask(
 internal fun executeLegacyGenerationOperation(
     shared: ManagedRuntime.RuntimeState,
     legacyControl: RuntimeLegacyControl,
-    candidate: Any,
-    candidateKey: Any,
+    candidate: LegacyAcquisition,
+    candidateKey: LegacyOwnershipKey,
     action: LegacyGenerationAction,
 ): Long {
     check(legacyControl.isOnManager(candidate, candidateKey))
@@ -296,7 +293,7 @@ internal fun executeLegacyGenerationOperation(
     return when (action) {
         LegacyGenerationAction.Reserve -> Math.addExact(shared.nextGeneration, 1L).also { shared.nextGeneration = it }
         is LegacyGenerationAction.Commit -> {
-            check((candidate as LegacyAcquisition).isPendingDomain(action.domain, action.ref))
+            check(candidate.isPendingDomain(action.domain, action.ref))
             check(candidate.canCommit()) { "Preparation waiter abandoned before domain commit" }
             check(shared.domains.values.none { it.failedRetirementPending() || it.cleanupFailure.get() != null }) { "Prior failed generation still has live execution or cleanup" }
             check(action.domain.generation <= shared.nextGeneration)
@@ -316,23 +313,23 @@ internal fun closeScopingPreparationFlow(
     closeTimeout: Duration,
     requestRelease: () -> Future<*>?,
 ) {
-    val deadline = Deadline(closeTimeout)
+    val deadline = Deadline.afterDuration(closeTimeout)
     val claimInFlight = synchronized(shared.lock) {
-        check(shared.scopingPreparation === preparation)
+        check(shared.scoping.preparation === preparation)
         when (val state = preparation.state) {
             is ScopingPreparation.State.Constructing -> error("Prepared stack scoping cleanup is incomplete")
             is ScopingPreparation.State.Ready -> {
-                transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.CloseRequested)
+                transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.CloseRequested)
                 false
             }
             is ScopingPreparation.State.Claiming -> {
-                val effects = transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.CloseRequested)
+                val effects = transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.CloseRequested)
                 check(effects.size == 1 && effects[0] === ScopingPreparation.Effect.ObserveClaim)
                 true
             }
             is ScopingPreparation.State.Retiring -> false
             is ScopingPreparation.State.DomainOwned -> {
-                val effects = transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.CloseRequested)
+                val effects = transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.CloseRequested)
                 check(effects.size == 1 && effects[0] === ScopingPreparation.Effect.ObserveDomain)
                 return
             }
@@ -431,11 +428,11 @@ internal fun executeConfinedSweep(
     }
     val settled = resources.filter { it.retired() }.map { ScopingPreparation.Event.DomainSettled(it, it.drainSnapshot().cleanupFailure) }
     synchronized(shared.lock) {
-        val preparation = shared.scopingPreparation
+        val preparation = shared.scoping.preparation
         val current = preparation?.state as? ScopingPreparation.State.DomainOwned
         val event = settled.firstOrNull { it.domain === current?.domain }
-        if (preparation != null && event != null) transitionScoping(shared.scopingPreparation, preparation, event)
-        if (shared.preparations == 0 && !shared.checkedUnknown && mayStopConfinedManager(shared.domains.values, shared.scopingPreparation, manager)) {
+        if (preparation != null && event != null) transitionScoping(shared.scoping.preparation, preparation, event)
+        if (shared.preparations == 0 && !shared.scoping.checkedUnknown && mayStopConfinedManager(shared.domains.values, shared.scoping.preparation, manager)) {
             manager.shutdown()
         }
     }
@@ -530,7 +527,7 @@ internal fun mayReleaseScopingOp(
     preparation: ScopingPreparation,
 ): Boolean =
     synchronized(shared.lock) {
-        Thread.currentThread() === managerThread.get() && shared.scopingPreparation === preparation &&
+        Thread.currentThread() === managerThread.get() && shared.scoping.preparation === preparation &&
             (shared.phase == ManagedRuntimePhase.Open || shared.phase == ManagedRuntimePhase.Draining)
     }
 
@@ -541,7 +538,7 @@ internal fun shouldAwaitScopingDrainRelease(
     preparation: ScopingPreparation,
 ): Boolean =
     synchronized(shared.lock) {
-        check(control === ownerControl && shared.scopingPreparation === preparation && (shared.phase == ManagedRuntimePhase.Draining || shared.phase == ManagedRuntimePhase.Closed))
+        check(control === ownerControl && shared.scoping.preparation === preparation && (shared.phase == ManagedRuntimePhase.Draining || shared.phase == ManagedRuntimePhase.Closed))
         shared.phase != ManagedRuntimePhase.Closed
     }
 

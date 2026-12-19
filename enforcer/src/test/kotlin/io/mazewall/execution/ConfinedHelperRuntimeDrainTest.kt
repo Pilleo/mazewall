@@ -1,7 +1,8 @@
 package io.mazewall.enforcer.api.execution
 
 import io.mazewall.enforcer.api.*
-import io.mazewall.enforcer.internal.execution.Deadline
+import io.mazewall.enforcer.internal.execution.RuntimeLegacyControl
+import io.mazewall.enforcer.internal.execution.RuntimeOperationsPermit
 import io.mazewall.enforcer.internal.execution.ScopingPreparation
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperProtocol.Frame
 import io.mazewall.enforcer.internal.supervisor.LiveInstallationLifetime
@@ -10,6 +11,7 @@ import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 import io.mazewall.ffi.internal.RecordingCapture
 import io.mazewall.ffi.internal.captureSynthetic
 import io.mazewall.platform.engine.LiveSetup
+import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.syscall.Arch
 import org.junit.jupiter.api.Test
 import java.lang.reflect.Modifier
@@ -97,7 +99,7 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeWhiteBoxHar
         body: (
             ManagedRuntime,
             ManagedRuntime.RuntimeOperations,
-            Any,
+            RuntimeOperationsPermit,
             RuntimeLegacyControl,
             ScopingPreparation,
             RecordingCapture,
@@ -109,7 +111,7 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeWhiteBoxHar
             captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {},
         )
         val shared = runtimeState(fixture.runtime)
-        val preparation = checkNotNull(shared.scopingPreparation)
+        val preparation = checkNotNull(shared.scoping.preparation)
         ready.value.close()
         assertIs<DrainReport.Complete>(fixture.runtime.drain(timeout))
         body(
@@ -130,7 +132,7 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeWhiteBoxHar
             val before = recording.retireCalls.get()
             val reaps = fixture.relay.reaps.get()
             val tasks = manager.taskCount
-            operations.awaitScopingDrainRelease(permit, control, preparation, Deadline(timeout))
+            operations.awaitScopingDrainRelease(permit, control, preparation, Deadline.afterDuration(timeout))
             assertIs<DrainReport.Complete>(runtime.drain(timeout))
             assertEquals(before, recording.retireCalls.get())
             assertEquals(reaps, fixture.relay.reaps.get())
@@ -144,7 +146,7 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeWhiteBoxHar
             val before = recording.retireCalls.get()
             val reaps = fixture.relay.reaps.get()
             val tasks = manager.taskCount
-            operations.awaitConfinedSweep(permit, control, Deadline(timeout))
+            operations.awaitConfinedSweep(permit, control, Deadline.afterDuration(timeout))
             assertIs<DrainReport.Complete>(runtime.drain(timeout))
             assertEquals(before, recording.retireCalls.get())
             assertEquals(reaps, fixture.relay.reaps.get())
@@ -158,7 +160,7 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeWhiteBoxHar
             val before = recording.retireCalls.get()
             val reaps = fixture.relay.reaps.get()
             val tasks = manager.taskCount
-            awaitHelperSweep(runtime, control, Deadline(timeout))
+            awaitHelperSweep(runtime, control, Deadline.afterDuration(timeout))
             assertIs<DrainReport.Complete>(runtime.drain(timeout))
             assertEquals(before, recording.retireCalls.get())
             assertEquals(reaps, fixture.relay.reaps.get())
@@ -178,19 +180,19 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeWhiteBoxHar
                     )
                     try {
                         val foreignState = runtimeState(foreignFixture.runtime)
-                        val foreignPreparation = checkNotNull(foreignState.scopingPreparation)
+                        val foreignPreparation = checkNotNull(foreignState.scoping.preparation)
                         val foreignControl = runtimeLegacyControl(foreignFixture.runtime)
-                        val deadline = Deadline(timeout)
+                        val deadline = Deadline.afterDuration(timeout)
                         val manager = runtimeManager(fixture.runtime)
                         val before = recording.retireCalls.get()
                         val reaps = fixture.relay.reaps.get()
                         val tasks = manager.taskCount
                         for (call in listOf<() -> Unit>(
-                            { operations.awaitConfinedSweep(Any(), control, deadline) },
+                            { operations.awaitConfinedSweep(RuntimeOperationsPermit(), control, deadline) },
                             { operations.awaitConfinedSweep(permit, foreignControl, deadline) },
                             { operations.awaitScopingDrainRelease(permit, foreignControl, preparation, deadline) },
                             { operations.awaitScopingDrainRelease(permit, control, foreignPreparation, deadline) },
-                            { operations.awaitScopingDrainRelease(Any(), control, preparation, deadline) },
+                            { operations.awaitScopingDrainRelease(RuntimeOperationsPermit(), control, preparation, deadline) },
                         )) {
                             assertFailsWith<IllegalStateException> { call() }
                         }
@@ -219,16 +221,16 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeWhiteBoxHar
             val tasks = manager.taskCount
             try {
                 synchronized(lock) {
-                    state.checkedUnknown = true
-                    state.checkedRawFailure = failure
+                    state.scoping.checkedUnknown = true
+                    state.scoping.checkedRawFailure = failure
                 }
                 assertSame(failure, assertIs<DrainReport.Incomplete>(runtime.drain(timeout)).cleanupFailure)
                 assertEquals(before, recording.retireCalls.get())
                 assertEquals(tasks, manager.taskCount)
             } finally {
                 synchronized(lock) {
-                    state.checkedUnknown = false
-                    state.checkedRawFailure = null
+                    state.scoping.checkedUnknown = false
+                    state.scoping.checkedRawFailure = null
                 }
             }
         }

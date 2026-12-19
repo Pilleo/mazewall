@@ -233,7 +233,7 @@ internal class LiveSessionRetirementAndNativeRetentionTest : ConfinedHelperRunti
                             DomainLimits(1, 1),
                             ready.value,
                             scopingEffects(afterDomainCommit = {
-                                val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+                                val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
                                 domainRef.set(assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.DomainOwned>(association.state).domain)
                                 committed.countDown()
                                 check(release.await(5, TimeUnit.SECONDS))
@@ -295,7 +295,7 @@ internal class LiveSessionRetirementAndNativeRetentionTest : ConfinedHelperRunti
             skipFixtureResourceClose = true
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
             val outcome = CompletableFuture<Throwable?>()
@@ -435,7 +435,7 @@ internal class LiveSessionRetirementAndNativeRetentionTest : ConfinedHelperRunti
         fixture: RuntimeFixture,
         expected: io.mazewall.platform.engine.LiveCompletion,
     ) {
-        val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+        val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
         val state = assertIs<ScopingPreparation.State.Retiring>(association.state)
         assertSame(expected, state.retained.nativeOutcome, "actual native outcome was not retained")
     }
@@ -505,7 +505,7 @@ internal class LiveSessionRetirementAndNativeRetentionTest : ConfinedHelperRunti
                 }, {})
             }
             assertSame(original, failure)
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val retiring = assertIs<ScopingPreparation.State.Retiring>(association.state)
             assertSame(preallocated.get(), retiring.retained.result)
             val wrapper = assertIs<LiveSetup.Ready<*>>(preallocated.get()).value
@@ -543,7 +543,7 @@ internal class LiveSessionRetirementAndNativeRetentionTest : ConfinedHelperRunti
                 assertTrue(returned.await(5, TimeUnit.SECONDS))
                 assertIs<LiveSetup.Ready<*>>(actualReady.get())
                 assertSame(preallocatedReady.get(), actualReady.get())
-                val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+                val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
                 val readyState = assertIs<ScopingPreparation.State.Ready>(association.state)
                 assertSame(actualReady.get(), readyState.result)
                 val wrapper = assertIs<LiveSetup.Ready<*>>(actualReady.get()).value

@@ -1,4 +1,4 @@
-package io.mazewall.enforcer.api.execution
+package io.mazewall.enforcer.internal.execution
 
 import io.mazewall.enforcer.api.CanonicalPolicyArtifact
 import io.mazewall.enforcer.api.InstallationEnvironment
@@ -8,20 +8,20 @@ import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.ReviewedOperationArtifact
 import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.Uncompiled
+import io.mazewall.enforcer.api.execution.DomainLimits
+import io.mazewall.enforcer.api.execution.DrainReport
+import io.mazewall.enforcer.api.execution.ExecutionDiagnostics
+import io.mazewall.enforcer.api.execution.InProcessDomain
+import io.mazewall.enforcer.api.execution.InvocationContextBridge
+import io.mazewall.enforcer.api.execution.InvocationHandle
+import io.mazewall.enforcer.api.execution.ManagedRuntime
+import io.mazewall.enforcer.api.execution.PreparedOperationResources
 import io.mazewall.enforcer.api.frozenCopy
 import io.mazewall.enforcer.api.hasWorkerFilesystemIntent
 import io.mazewall.enforcer.diagnostics.requirePlatformThread
-import io.mazewall.enforcer.internal.execution.Deadline
-import io.mazewall.enforcer.internal.execution.DomainDrainSnapshot
-import io.mazewall.enforcer.internal.execution.DrainLifecycle
-import io.mazewall.enforcer.internal.execution.ExecutionTransition
-import io.mazewall.enforcer.internal.execution.ExecutionTransitionGuard
-import io.mazewall.enforcer.internal.execution.OwnedDomain
-import io.mazewall.enforcer.internal.execution.RuntimeWorkerContext
-import io.mazewall.enforcer.internal.execution.ScopingPreparation
-import io.mazewall.enforcer.internal.execution.releaseCleanupSuccessful
 import io.mazewall.enforcer.state.ContainmentStateRegistry
 import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.lifecycle.Deadline
 import java.time.Duration
 import java.util.concurrent.Callable
 import java.util.concurrent.CancellationException
@@ -39,10 +39,10 @@ internal class DrainBoundary(
     private val shared: ManagedRuntime.RuntimeState,
     private val control: RuntimeLegacyControl,
     private val physicalManager: AtomicReference<Thread?>,
-    private val opsPermit: Any,
-    private val awaitConfinedSweepOp: (Any, RuntimeLegacyControl, Deadline) -> Unit,
-    private val managerTerminatedOp: (Any) -> Boolean,
-    private val awaitScopingDrainReleaseOp: (Any, RuntimeLegacyControl, ScopingPreparation, Deadline) -> Unit,
+    private val opsPermit: RuntimeOperationsPermit,
+    private val awaitConfinedSweepOp: (RuntimeOperationsPermit, RuntimeLegacyControl, Deadline) -> Unit,
+    private val managerTerminatedOp: (RuntimeOperationsPermit) -> Boolean,
+    private val awaitScopingDrainReleaseOp: (RuntimeOperationsPermit, RuntimeLegacyControl, ScopingPreparation, Deadline) -> Unit,
 ) {
     init {
         check(owner.matchesOriginalState(shared, null, opsPermit) && control.matchesState(shared) && control.matchesTaskContext(shared.lock, physicalManager))
@@ -52,8 +52,8 @@ internal class DrainBoundary(
 
     private fun scopingSnapshot(): DomainDrainSnapshot? =
         synchronized(shared.lock) {
-            shared.scopingPreparation?.let { preparation ->
-                if (shared.checkedUnknown) return@let DomainDrainSnapshot(false, 0, 1, shared.checkedRawFailure)
+            shared.scoping.preparation?.let { preparation ->
+                if (shared.scoping.checkedUnknown) return@let DomainDrainSnapshot(false, 0, 1, shared.scoping.checkedRawFailure)
                 snapshotFromScopingState(preparation.state)
             }
         }
@@ -70,7 +70,7 @@ internal class DrainBoundary(
     }
 
     private fun awaitScopingDrain(deadline: Deadline): Boolean {
-        val preparation = synchronized(shared.lock) { shared.scopingPreparation } ?: return true
+        val preparation = synchronized(shared.lock) { shared.scoping.preparation } ?: return true
         var lastObserved: ScopingPreparation.State? = null
         val before = synchronized(shared.lock) {
             val observed = observeScopingDrainLocked(shared, preparation)
@@ -95,7 +95,7 @@ internal class DrainBoundary(
         }
         return synchronized(shared.lock) {
             if (preparation.state !== lastObserved) observeScopingDrainLocked(shared, preparation)
-            !shared.checkedUnknown && preparation.state !is ScopingPreparation.State.Constructing && preparation.state !is ScopingPreparation.State.Claiming
+            !shared.scoping.checkedUnknown && preparation.state !is ScopingPreparation.State.Constructing && preparation.state !is ScopingPreparation.State.Claiming
         }
     }
 }
@@ -127,14 +127,14 @@ private fun observeScopingDrainLocked(
     preparation: ScopingPreparation,
 ): ScopingPreparation.State {
     val before = preparation.state
-    val effects = transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.DrainRequested)
+    val effects = transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.DrainRequested)
     checkScopingDrainEffects(before, effects)
     return before
 }
 
 internal fun closedDrainReport(shared: ManagedRuntime.RuntimeState): DrainReport {
-    if (shared.checkedUnknown) return DrainReport.Incomplete(0, 0, shared.checkedRawFailure)
-    val history = transferredScopingHistory(shared.scopingPreparation?.state)
+    if (shared.scoping.checkedUnknown) return DrainReport.Incomplete(0, 0, shared.scoping.checkedRawFailure)
+    val history = transferredScopingHistory(shared.scoping.preparation?.state)
     return if (history == null) DrainReport.Complete else DrainReport.Incomplete(0, 0, history)
 }
 
@@ -252,7 +252,7 @@ internal class LegacyRuntimeEnv(
     private val owner: ManagedRuntime,
     private val shared: ManagedRuntime.RuntimeState,
     private val legacyControl: RuntimeLegacyControl,
-    private val legacyOwnershipKey: Any,
+    private val legacyOwnershipKey: LegacyOwnershipKey,
     private val manager: ThreadPoolExecutor,
     private val managerThread: AtomicReference<Thread?>,
     private val environment: InstallationEnvironment,
@@ -346,7 +346,7 @@ internal fun publishScopingPreparationFlow(
 ): Boolean =
     synchronized(shared.lock) {
         if (shared.phase != ManagedRuntimePhase.Open) return@synchronized false
-        transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.Publish(ready))
+        transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.Publish(ready))
         shared.preparations--
         true
     }
@@ -362,7 +362,7 @@ internal fun abandonScopingPreparationFlow(
         return
     }
     val effects = synchronized(shared.lock) {
-        transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.ConstructionFailed(cause)).also { shared.preparations-- }
+        transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.ConstructionFailed(cause)).also { shared.preparations-- }
     }
     check(effects.size == 1 && effects[0] === ScopingPreparation.Effect.Notify)
     preparation.constructionFinished.complete(Unit)

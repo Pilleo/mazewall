@@ -1,8 +1,11 @@
-package io.mazewall.enforcer.api.execution
+package io.mazewall.enforcer.internal.execution
 
 import io.mazewall.enforcer.api.CanonicalPolicyArtifact
 import io.mazewall.enforcer.api.InstallationEnvironment
 import io.mazewall.enforcer.api.OperationBinding
+import io.mazewall.enforcer.api.execution.ManagedRuntime
+import io.mazewall.enforcer.api.execution.PreparedOperationResources
+import io.mazewall.landlock.PreparedLandlock
 import io.mazewall.platform.engine.RuntimeSnapshot
 
 internal enum class DirectClaimAction {
@@ -26,13 +29,13 @@ internal class DirectClaimPermit(
 ) : DirectPermitProof {
     fun matchesLocked(
         candidateRuntime: ManagedRuntime,
-        candidateOperation: Any,
+        candidateOperation: PreparedOperationResources,
         action: DirectClaimAction,
     ): Boolean = Thread.holdsLock(gate) && candidateRuntime === runtime && candidateOperation === operation && acquisition.matchesDirectPermit(this, action)
 
     fun matches(
         candidateRuntime: ManagedRuntime,
-        candidateOperation: Any,
+        candidateOperation: PreparedOperationResources,
         action: DirectClaimAction,
     ): Boolean = synchronized(gate) { matchesLocked(candidateRuntime, candidateOperation, action) }
 
@@ -48,7 +51,7 @@ internal class DirectClaimPermit(
         candidateRuntime: ManagedRuntime,
         candidateOperation: PreparedOperationResources,
         candidateEnvironment: InstallationEnvironment,
-        resources: Any,
+        resources: PreparedResourceSet,
     ): Boolean =
         synchronized(gate) {
             candidateEnvironment === environment &&
@@ -87,7 +90,7 @@ internal class DirectClaimPermit(
     fun matchesShell(
         candidateRuntime: ManagedRuntime,
         candidateOperation: PreparedOperationResources,
-        shell: Any,
+        shell: PreparedLandlock,
         action: DirectClaimAction,
     ): Boolean = synchronized(gate) { matchesLocked(candidateRuntime, candidateOperation, action) && acquisition.matchesDirectShell(shell) }
 
@@ -110,7 +113,7 @@ internal class DirectClaimPermit(
     fun rulesetStored(
         candidateRuntime: ManagedRuntime,
         candidateOperation: PreparedOperationResources,
-        shell: Any,
+        shell: PreparedLandlock,
     ) {
         check(candidateRuntime === runtime && candidateOperation === operation)
         acquisition.directRulesetStored(this, shell)
@@ -118,65 +121,64 @@ internal class DirectClaimPermit(
 }
 
 internal fun ManagedRuntime.matchesDirectPermit(
-    permit: Any,
-    operation: Any,
+    permit: DirectClaimPermit,
+    operation: PreparedOperationResources,
     action: DirectClaimAction,
-): Boolean = permit is DirectClaimPermit && permit.matches(this, operation, action)
+): Boolean = permit.matches(this, operation, action)
 
 internal fun ManagedRuntime.matchesDirectPermitLocked(
-    permit: Any,
-    operation: Any,
+    permit: DirectClaimPermit,
+    operation: PreparedOperationResources,
     action: DirectClaimAction,
-): Boolean = permit is DirectClaimPermit && permit.matchesLocked(this, operation, action)
+): Boolean = permit.matchesLocked(this, operation, action)
 
 internal fun ManagedRuntime.attachDirectPermit(
-    permit: Any,
+    permit: DirectClaimPermit,
     operation: PreparedOperationResources,
-): Boolean = permit is DirectClaimPermit && permit.attach(this, operation)
+): Boolean = permit.attach(this, operation)
 
 internal fun ManagedRuntime.matchesDirectResources(
-    permit: Any,
+    permit: DirectClaimPermit,
     operation: PreparedOperationResources,
     environment: InstallationEnvironment,
-    resources: Any,
-): Boolean = permit is DirectClaimPermit && permit.matchesResources(this, operation, environment, resources)
+    resources: PreparedResourceSet,
+): Boolean = permit.matchesResources(this, operation, environment, resources)
 
 internal fun ManagedRuntime.matchesDirectClaim(
-    permit: Any,
+    permit: DirectClaimPermit,
     operation: PreparedOperationResources,
     binding: OperationBinding,
     policy: CanonicalPolicyArtifact.Worker,
     engine: RuntimeSnapshot,
     abi: Int,
-): Boolean = permit is DirectClaimPermit && permit.matchesClaim(this, operation, binding, policy, engine, abi)
+): Boolean = permit.matchesClaim(this, operation, binding, policy, engine, abi)
 
 internal fun ManagedRuntime.beginDirectValidation(
-    permit: Any,
+    permit: DirectClaimPermit,
     operation: PreparedOperationResources,
     binding: OperationBinding,
     policy: CanonicalPolicyArtifact.Worker,
     engine: RuntimeSnapshot,
     abi: Int,
-): Boolean = permit is DirectClaimPermit && permit.beginValidation(this, operation, binding, policy, engine, abi)
+): Boolean = permit.beginValidation(this, operation, binding, policy, engine, abi)
 
 internal fun ManagedRuntime.matchesDirectShell(
-    permit: Any,
+    permit: DirectClaimPermit,
     operation: PreparedOperationResources,
-    shell: Any,
+    shell: PreparedLandlock,
     action: DirectClaimAction,
-): Boolean = permit is DirectClaimPermit && permit.matchesShell(this, operation, shell, action)
+): Boolean = permit.matchesShell(this, operation, shell, action)
 
 internal fun ManagedRuntime.matchesDirectCarrierRetirement(
-    permit: Any,
+    permit: DirectClaimPermit,
     operation: PreparedOperationResources,
     action: DirectClaimAction,
-): Boolean = permit is DirectClaimPermit && permit.matchesCarrierRetirement(this, operation, action)
+): Boolean = permit.matchesCarrierRetirement(this, operation, action)
 
 internal fun ManagedRuntime.directRulesetStored(
-    permit: Any,
+    permit: DirectClaimPermit,
     operation: PreparedOperationResources,
-    shell: Any,
+    shell: PreparedLandlock,
 ) {
-    check(permit is DirectClaimPermit)
     permit.rulesetStored(this, operation, shell)
 }

@@ -1,5 +1,6 @@
 package io.mazewall.enforcer.api.execution
 
+import io.mazewall.enforcer.internal.execution.ScopingObservationToken
 import io.mazewall.enforcer.internal.execution.ScopingPreparation
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
@@ -20,7 +21,7 @@ class OwnedLiveScopingTest {
 
     @Test
     fun `settled claim preserves initial waiter failure without cleanup effects`() {
-        val identity = Any()
+        val identity = ScopingObservationToken()
         val original = IllegalStateException("settled failure")
         val fatal = LinkageError("late waiter")
         val settled = ScopingPreparation.State.PreparedSettled(original, identity)
@@ -54,7 +55,7 @@ class OwnedLiveScopingTest {
 
     @Test
     fun `settled observation follows suppressed identity through cycles but never causes`() {
-        val identity = Any()
+        val identity = ScopingObservationToken()
         val original = IllegalStateException("original")
         val lookalike = IllegalStateException("original")
         val fatal = LinkageError("retained fatal")
@@ -106,9 +107,8 @@ class OwnedLiveScopingTest {
 
     @Test
     fun `settled claim accepts only matching delayed failure observation`() {
-        val identity = String(charArrayOf('o', 'w', 'n', 'e', 'r'))
-        val equalButDistinct = String(charArrayOf('o', 'w', 'n', 'e', 'r'))
-        assertEquals(identity, equalButDistinct)
+        val identity = ScopingObservationToken()
+        val equalButDistinct = ScopingObservationToken()
         assertTrue(identity !== equalButDistinct)
         val original = IllegalStateException("original wait failure")
         val fatal = LinkageError("observer failure")

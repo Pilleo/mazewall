@@ -120,9 +120,9 @@ internal class PreparedPath private constructor(
 
     internal class ManagedSlot(
         private val runtime: io.mazewall.enforcer.api.execution.ManagedRuntime,
-        private val key: Any,
-        private val record: Any,
-        private val capture: Any,
+        private val key: io.mazewall.enforcer.internal.execution.LegacyOwnershipKey,
+        private val record: io.mazewall.enforcer.internal.execution.LegacyAcquisition,
+        private val capture: io.mazewall.enforcer.internal.execution.PreparedResourceSet.ManagedCapture,
         private val native: NativeEngine,
         private val path: Path,
         private val afterStore: () -> Unit,
@@ -133,8 +133,8 @@ internal class PreparedPath private constructor(
 
         private fun requireOwner(cleanup: Boolean) {
             check(
-                io.mazewall.enforcer.api.execution
-                .matchesManagedPath(runtime, key, record, capture, this, native, cleanup),
+                io.mazewall.enforcer.internal.execution
+                    .matchesManagedPath(runtime, key, record, capture, this, native, cleanup),
             ) { "Foreign managed path slot" }
         }
 
@@ -170,37 +170,72 @@ internal class PreparedPath private constructor(
     }
 
     internal class DirectSlot(
-        private val owner: io.mazewall.enforcer.api.execution.DirectResolutionCapture,
+        private val owner: io.mazewall.enforcer.internal.execution.DirectResolutionCapture,
         private val native: NativeEngine,
         private val path: Path,
     ) {
-        private var descriptor: FileDescriptor<FileDescriptorRole.OPath, FdState.Open, FdOwnership.Owned>? = null
-        private var dispatched = false
+        private sealed interface SlotState {
+            data object NotOpened : SlotState
+
+            class Open(
+                val descriptor: FileDescriptor<FileDescriptorRole.OPath, FdState.Open, FdOwnership.Owned>,
+            ) : SlotState
+
+            data object Dispatched : SlotState
+
+            data object Complete : SlotState
+
+            class Unknown(
+                val cause: Throwable,
+            ) : SlotState
+        }
+
+        internal data class CloseFailure(
+            val cause: Throwable,
+            val newlyDispatched: Boolean,
+        )
+
+        private var state: SlotState = SlotState.NotOpened
 
         fun open(): PreparedPath {
             check(owner.permits(this, native, false))
-            check(descriptor == null && !dispatched)
+            check(state === SlotState.NotOpened)
             val requested = path.toAbsolutePath().normalize()
             val resolved = requested.toRealPath()
             val before = Files.readAttributes(resolved, BasicFileAttributes::class.java)
             require(before.isDirectory || before.isRegularFile)
             val identity = checkNotNull(before.fileKey())
-            NativeArena.ofConfined().use { arena ->
-                descriptor = native.fileSystem
-                    .open(arena.allocateFrom(resolved.toString()), OpenFlags(NativeConstants.O_PATH or NativeConstants.O_CLOEXEC or NativeConstants.O_NOFOLLOW))
-                    .getFdOrThrow("open prepared resource $requested", FileDescriptorRole.OPath)
-            }
-            return PreparedPath(requested, resolved, checkNotNull(descriptor), before.isDirectory, identity, native).also { it.validate() }
+            val opened =
+                NativeArena.ofConfined().use { arena ->
+                    native.fileSystem
+                        .open(arena.allocateFrom(resolved.toString()), OpenFlags(NativeConstants.O_PATH or NativeConstants.O_CLOEXEC or NativeConstants.O_NOFOLLOW))
+                        .getFdOrThrow("open prepared resource $requested", FileDescriptorRole.OPath)
+                }
+            state = SlotState.Open(opened)
+            return PreparedPath(requested, resolved, opened, before.isDirectory, identity, native).also { it.validate() }
         }
 
-        fun closeOwned() {
+        @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: Retain Unknown and original fatal identity after close dispatch.
+        fun closeOwned(): CloseFailure? {
             check(owner.permits(this, native, true))
-            val owned = descriptor ?: return
-            check(!dispatched)
-            dispatched = true
-            native.fileSystem.close(owned).getOrThrow("close prepared resource")
-            owned.markClosed()
-            descriptor = null
+            return when (val current = state) {
+                SlotState.NotOpened -> null
+                SlotState.Complete -> null
+                is SlotState.Unknown -> CloseFailure(current.cause, newlyDispatched = false)
+                SlotState.Dispatched -> error("Direct slot close is in progress")
+                is SlotState.Open -> {
+                    state = SlotState.Dispatched
+                    try {
+                        native.fileSystem.close(current.descriptor).getOrThrow("close prepared resource")
+                        current.descriptor.markClosed()
+                        state = SlotState.Complete
+                        null
+                    } catch (problem: Throwable) {
+                        state = SlotState.Unknown(problem)
+                        CloseFailure(problem, newlyDispatched = true)
+                    }
+                }
+            }
         }
     }
 

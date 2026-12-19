@@ -1,6 +1,7 @@
 package io.mazewall.enforcer.api.execution
 
 import io.mazewall.enforcer.api.*
+import io.mazewall.enforcer.internal.execution.ScopingObservationToken
 import io.mazewall.enforcer.internal.execution.ScopingPreparation
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.internal.RecordingCapture
@@ -38,7 +39,7 @@ internal class LiveScopingObserverFailureTest : ConfinedHelperRuntimeWhiteBoxHar
     ) = withRuntime(preparationTimeout = Duration.ofSeconds(1)) { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
             val observerFailure: Throwable = if (direct) {
@@ -91,7 +92,7 @@ internal class LiveScopingObserverFailureTest : ConfinedHelperRuntimeWhiteBoxHar
                             timeoutFailure,
                             observerFailure,
                             io.mazewall.enforcer.internal.execution.ScopingPreparation.ObservationOrigin
-                                .Claim(Any()),
+                                .Claim(ScopingObservationToken()),
                         ),
                     ),
                 )
@@ -117,7 +118,7 @@ internal class LiveScopingObserverFailureTest : ConfinedHelperRuntimeWhiteBoxHar
         withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val observed = CountDownLatch(1)
             val release = CountDownLatch(1)
             val calls = AtomicInteger()
@@ -173,7 +174,7 @@ internal class LiveScopingObserverFailureTest : ConfinedHelperRuntimeWhiteBoxHar
         withRuntime(preparationTimeout = Duration.ofSeconds(1)) { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val originalReady = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Ready>(association.state)
             val committed = CountDownLatch(1)
             val releaseManager = CountDownLatch(1)
@@ -244,7 +245,7 @@ internal class LiveScopingObserverFailureTest : ConfinedHelperRuntimeWhiteBoxHar
         withRuntime(preparationTimeout = Duration.ofSeconds(1)) { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val originalReady = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Ready>(association.state)
             val committed = CountDownLatch(1)
             val releaseManager = CountDownLatch(1)
@@ -317,7 +318,7 @@ internal class LiveScopingObserverFailureTest : ConfinedHelperRuntimeWhiteBoxHar
                             timeoutFailure,
                             observerFailure,
                             io.mazewall.enforcer.internal.execution.ScopingPreparation.ObservationOrigin
-                                .Claim(Any()),
+                                .Claim(ScopingObservationToken()),
                         ),
                     ),
                 )
@@ -358,7 +359,7 @@ internal class LiveScopingObserverFailureTest : ConfinedHelperRuntimeWhiteBoxHar
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
                 captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {},
             )
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val gate = runtimeState(fixture.runtime).lock
             val getterCalledUnderGate = java.util.concurrent.atomic
                 .AtomicBoolean()
@@ -429,7 +430,7 @@ internal class LiveScopingObserverFailureTest : ConfinedHelperRuntimeWhiteBoxHar
         withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val original = LinkageError("postcommit observer")
             try {
                 val failure = assertFails {
@@ -461,7 +462,7 @@ internal class LiveScopingObserverFailureTest : ConfinedHelperRuntimeWhiteBoxHar
         withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val original = assertIs<ScopingPreparation.State.Ready>(association.state)
             val otherWrapper = PreparedStackScoping(original.frozen.bootstrap)
             val policy = (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy
@@ -496,7 +497,7 @@ internal class LiveScopingObserverFailureTest : ConfinedHelperRuntimeWhiteBoxHar
     ) = withRuntime(preparationTimeout = Duration.ofSeconds(1)) { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val committed = CountDownLatch(1)
             val releaseManager = CountDownLatch(1)
             val observerCalls = AtomicInteger()

@@ -1,7 +1,7 @@
 ---
 status: active
 owner_packages: ["io.mazewall.landlock", "io.mazewall.enforcer.api.execution", "io.mazewall.platform.fd"]
-last_verified: 2026-12-17
+last_verified: 2026-12-19
 ---
 
 # Landlock, Prepared Workers & FD Ownership
@@ -34,6 +34,7 @@ last_verified: 2026-12-17
   - **Exploded directory roots**: Requires an explicitly reviewed directory grant (max 4,096 descendants, depth 64, 256 MiB aggregate; rejects descendant symlinks and special files).
   - **Spring Boot 4.1.1 executable JARs**: Verified `LaunchedClassLoader -> JarUrlClassLoader -> URLClassLoader`, pinned loader bytecode SHA-256, bounded ZIP32 central/local header consistency checks (rejects ZIP64/encrypted/aliased entries), and whole outer-JAR SHA-256.
 - **Owned worker retirement**: Physical I/O capture, native cancellation, and validator threads are tracked by explicit ownership handles; `close()` waits under budget or remains retryable (`Unknown`/`Pending`), never claiming closure before thread join.
+- **Direct capture per-slot retirement & JPMS encapsulation**: `DirectResolutionCapture` tracks per-slot `Open / Closed / Unknown` state in `PreparedPath.DirectSlot` so a close failure with unknown outcome is never replayed while remaining independent `O_PATH` descriptors still close instead of leaking. Internal execution machinery resides in unexported `io.mazewall.enforcer.internal.execution` and authenticates cross-boundary calls with typed identity-keyed capability tokens (`RuntimeOperationsPermit`, `LegacyOwnershipKey`, `LegacyDrainPermit`, `LiveCancellationPermit`, `ScopingObservationToken`).
 
 ## Execution Diagnostics
 
