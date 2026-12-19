@@ -1,6 +1,7 @@
 package io.mazewall.enforcer.api.execution
 
 import io.mazewall.enforcer.api.*
+import io.mazewall.enforcer.internal.execution.ScopingObservationToken
 import io.mazewall.enforcer.internal.execution.ScopingPreparation
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.internal.RecordingCapture
@@ -91,7 +92,7 @@ internal class LiveScopingObserverFailureTest : ConfinedHelperRuntimeWhiteBoxHar
                             timeoutFailure,
                             observerFailure,
                             io.mazewall.enforcer.internal.execution.ScopingPreparation.ObservationOrigin
-                                .Claim(Any()),
+                                .Claim(ScopingObservationToken()),
                         ),
                     ),
                 )
@@ -317,7 +318,7 @@ internal class LiveScopingObserverFailureTest : ConfinedHelperRuntimeWhiteBoxHar
                             timeoutFailure,
                             observerFailure,
                             io.mazewall.enforcer.internal.execution.ScopingPreparation.ObservationOrigin
-                                .Claim(Any()),
+                                .Claim(ScopingObservationToken()),
                         ),
                     ),
                 )

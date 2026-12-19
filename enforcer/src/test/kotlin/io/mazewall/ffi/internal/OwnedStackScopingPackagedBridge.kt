@@ -5,7 +5,6 @@ import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.ReviewedOperationArtifact
 import io.mazewall.enforcer.api.Uncompiled
-import io.mazewall.enforcer.api.execution.CanonicalAcquisition
 import io.mazewall.enforcer.api.execution.DomainLimits
 import io.mazewall.enforcer.api.execution.DrainReport
 import io.mazewall.enforcer.api.execution.ManagedRuntime
@@ -13,6 +12,7 @@ import io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionOwner
 import io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionStatus
 import io.mazewall.enforcer.api.execution.PreparedOperationResources
 import io.mazewall.enforcer.api.execution.PreparedStackScoping
+import io.mazewall.enforcer.internal.execution.CanonicalAcquisition
 import io.mazewall.enforcer.internal.execution.HelperSupportLifetime
 import io.mazewall.enforcer.internal.execution.ReviewedHelperSupport
 import io.mazewall.enforcer.internal.execution.ScopingPreparation
@@ -134,7 +134,7 @@ internal object OwnedStackScopingPackagedBridge {
 
         val afterReserve: () -> Unit = {
             afterReserveCalls.incrementAndGet()
-            observedRawOwner.set(checkNotNull(observedNullableField(observedField(runtime, "shared"), "checkedRawOwner")))
+            observedRawOwner.set(checkNotNull((observedField(runtime, "shared") as ManagedRuntime.RuntimeState).checkedRawOwner))
             if (mode == "after-reserve-fatal") throw fatal
             if (mode == "notification-fatal") throw earlier
             if (mode == "old-abandon-after-reserve") {
@@ -793,8 +793,9 @@ internal object OwnedStackScopingPackagedBridge {
         val future = observedField(prep, "constructionFinished") as CompletableFuture<*>
         val count = observedField(shared, "preparations") as Int
         val unknown = observedField(shared, "checkedUnknown") as Boolean
-        val raw = observedNullableField(shared, "checkedRawOwner")
-        val resourcePhase = observedField(request.resources, "phase").toString()
+        val raw = (shared as ManagedRuntime.RuntimeState).checkedRawOwner
+        val storage = observedField(request.resources, "storage")
+        val resourcePhase = observedField(storage, "phase").toString()
         check(resourcePhase == "AVAILABLE") { "resource unexpectedly transferred: $resourcePhase" }
         when (request.mode) {
             "before-claim", "reenter-abandon" -> {

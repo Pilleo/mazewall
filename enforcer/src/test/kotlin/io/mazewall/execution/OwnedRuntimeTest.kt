@@ -1,10 +1,16 @@
 package io.mazewall.enforcer.api.execution
 
 import io.mazewall.enforcer.api.*
+import io.mazewall.enforcer.internal.execution.CanonicalAcquisitionState
+import io.mazewall.enforcer.internal.execution.DirectClaimAction
+import io.mazewall.enforcer.internal.execution.DirectClaimPermit
+import io.mazewall.enforcer.internal.execution.DirectResolutionCapture
 import io.mazewall.enforcer.internal.execution.FrozenStackScoping
 import io.mazewall.enforcer.internal.execution.OwnedDomain
 import io.mazewall.enforcer.internal.execution.OwnedInvocation
+import io.mazewall.enforcer.internal.execution.RuntimeOperationsPermit
 import io.mazewall.enforcer.internal.execution.RuntimeWorkerContext
+import io.mazewall.enforcer.internal.execution.matchesDirectPermit
 import io.mazewall.enforcer.internal.ffi.RealPlatformProvider
 import io.mazewall.enforcer.internal.supervisor.SupervisorDaemonManager
 import io.mazewall.enforcer.internal.supervisor.SupervisorPrewarmBudget
@@ -66,8 +72,7 @@ class OwnedRuntimeTest : OwnedRuntimeTestBase() {
         }
         val daemon = SupervisorDaemonManager(engine, MockSocketManager(), launcher)
         val owner = ManagedRuntime.newCanonicalAcquisition()
-        owner.state = CanonicalAcquisitionState.Starting
-        owner.startActor = Thread.currentThread()
+        owner.state = CanonicalAcquisitionState.Starting(Thread.currentThread())
         try {
             System.setProperty(property, "15001")
             assertFailsWith<IllegalArgumentException> { owner.startHelperForBootstrap(daemon) }
@@ -118,16 +123,8 @@ class OwnedRuntimeTest : OwnedRuntimeTestBase() {
                 try {
                     val operation = publicOwner.resolve(RuntimeProfile.HOTSPOT_JIT, workerPolicy, loader.loadClass("fixture.DirectWorker"), emptySet())
                     val reviewed = buildReviewedDirectWorker(workerPolicy, operation)
-                    val capture = owner.javaClass
-                        .getDeclaredField("captured")
-                        .apply { isAccessible = true }
-                        .get(owner)
-                    val pin = (
-                        capture.javaClass
-                            .getDeclaredField("root")
-                            .apply { isAccessible = true }
-                            .get(capture) as PreparedPath
-                        ).descriptor
+                    val capture = checkNotNull(owner.capturedForTest())
+                    val pin = checkNotNull(capture.root).descriptor
                     val runtime = open()
                     hooks.activeRuntime.set(runtime)
                     try {
@@ -262,16 +259,8 @@ class OwnedRuntimeTest : OwnedRuntimeTestBase() {
         val raceOwner = DirectResolutionCapture.create()
         try {
             val raceOperation = raceOwner.prepare(RuntimeProfile.HOTSPOT_JIT, workerPolicy, loader.loadClass("fixture.DirectWorker"), emptySet())
-            val raceCapture = raceOwner.javaClass
-                .getDeclaredField("captured")
-                .apply { isAccessible = true }
-                .get(raceOwner)
-            val racePin = (
-                raceCapture.javaClass
-                    .getDeclaredField("root")
-                    .apply { isAccessible = true }
-                    .get(raceCapture) as PreparedPath
-                ).descriptor
+            val raceCapture = checkNotNull(raceOwner.capturedForTest())
+            val racePin = checkNotNull(raceCapture.root).descriptor
             val raceConstructor = ManagedRuntime::class.java
                 .getDeclaredConstructor(
                     RuntimeProfile::class.java,
@@ -344,12 +333,8 @@ class OwnedRuntimeTest : OwnedRuntimeTestBase() {
     private fun verifyDirectPermitAndTransferConstraints(
         ctx: DirectClaimContext,
         shell: PreparedLandlock,
-    ): Any {
-        val permit = ctx.owner.javaClass
-            .getDeclaredField("claimedPermit")
-            .apply { isAccessible = true }
-            .get(ctx.owner)
-        assertFalse(ctx.runtime.matchesDirectPermit(Any(), ctx.operation, DirectClaimAction.APPLY_WORKER))
+    ): DirectClaimPermit {
+        val permit = checkNotNull(ctx.owner.claimedPermitForTest())
         assertFalse(ctx.runtime.matchesDirectPermit(permit, ctx.operation, DirectClaimAction.APPLY_WORKER))
         val permitClass = permit.javaClass
         val originalRecord = permitClass.getDeclaredField("acquisition").apply { isAccessible = true }.get(permit)
@@ -359,7 +344,7 @@ class OwnedRuntimeTest : OwnedRuntimeTestBase() {
         val forged = permitClass.declaredConstructors
             .single()
             .apply { isAccessible = true }
-            .newInstance(ctx.runtime, originalRecord, ctx.operation, originalEnvironment, originalAbi, originalGate)
+            .newInstance(ctx.runtime, originalRecord, ctx.operation, originalEnvironment, originalAbi, originalGate) as DirectClaimPermit
         assertFalse(ctx.runtime.matchesDirectPermit(forged, ctx.operation, DirectClaimAction.CLAIM))
         assertFailsWith<IllegalStateException> { shell.requireAcquisitionReady() }
         var callbackCalls = 0
@@ -427,16 +412,9 @@ class OwnedRuntimeTest : OwnedRuntimeTestBase() {
             domain.resource.fail(IllegalStateException("controlled retirement while runtime remains open"))
             worker.join(2000)
             assertFalse(worker.isAlive)
-            val ownerGate = ctx.owner.javaClass
-                .getDeclaredField("gate")
-                .apply { isAccessible = true }
-                .get(ctx.owner)
-            val reserved = ctx.owner.javaClass
-                .getDeclaredField("runtimeRetirementReserved")
-                .apply { isAccessible = true }
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-            while (!synchronized(ownerGate) { reserved.getBoolean(ctx.owner) } && System.nanoTime() < deadline) Thread.yield()
-            assertTrue(synchronized(ownerGate) { reserved.getBoolean(ctx.owner) })
+            while (!ctx.owner.runtimeRetirementReservedForTest() && System.nanoTime() < deadline) Thread.yield()
+            assertTrue(ctx.owner.runtimeRetirementReservedForTest())
             assertDuplicateDirectClaimRejected(ctx, releaseValidation)
             assertIs<DrainReport.Incomplete>(ctx.runtime.drain(Duration.ofMillis(30)))
             worker.join(2000)
@@ -638,7 +616,7 @@ class OwnedRuntimeTest : OwnedRuntimeTestBase() {
                 .get(second)
             val boundary = Class
                 .forName("io.mazewall.enforcer.api.execution.ManagedRuntime\$ScopingFailureBoundary")
-                .getDeclaredConstructor(ManagedRuntime::class.java, shared.javaClass, Any::class.java)
+                .getDeclaredConstructor(ManagedRuntime::class.java, shared.javaClass, RuntimeOperationsPermit::class.java)
                 .apply { isAccessible = true }
             val originalPermit = ManagedRuntime::class.java
                 .getDeclaredField("operationsPermit")
@@ -769,27 +747,27 @@ class OwnedRuntimeTest : OwnedRuntimeTestBase() {
             val actual = accessor.invoke(null, runtime)
             val admission = MethodHandles
                 .lookup()
-                .unreflect(holder.getDeclaredMethod("requireAdmission", Any::class.java))
-            assertFailsWith<IllegalStateException> { admission.invokeWithArguments(actual, Any()) }
+                .unreflect(holder.getDeclaredMethod("requireAdmission", RuntimeOperationsPermit::class.java))
+            assertFailsWith<IllegalStateException> { admission.invokeWithArguments(actual, RuntimeOperationsPermit()) }
             assertFailsWith<NullPointerException> { admission.invokeWithArguments(actual, null) }
             val terminated = MethodHandles
                 .lookup()
-                .unreflect(holder.getDeclaredMethod("managerTerminated", Any::class.java))
-            assertEquals(false, terminated.invokeWithArguments(actual, Any()))
+                .unreflect(holder.getDeclaredMethod("managerTerminated", RuntimeOperationsPermit::class.java))
+            assertEquals(false, terminated.invokeWithArguments(actual, RuntimeOperationsPermit()))
             val nativeCalls = AtomicInteger()
             engine.process.onPrctl = { command ->
                 nativeCalls.incrementAndGet()
                 LinuxNative.SyscallResult.Success(if (command is PrctlCommand.GetSeccomp) 2L else 0L)
             }
             val installer = MethodHandles.lookup().unreflect(
-                holder.getDeclaredMethod("installInitialBaseline", Any::class.java, Policy::class.java),
+                holder.getDeclaredMethod("installInitialBaseline", RuntimeOperationsPermit::class.java, Policy::class.java),
             )
-            assertFailsWith<IllegalStateException> { installer.invokeWithArguments(actual, Any(), Policy.NO_EXEC_HOTSPOT) }
+            assertFailsWith<IllegalStateException> { installer.invokeWithArguments(actual, RuntimeOperationsPermit(), Policy.NO_EXEC_HOTSPOT) }
             assertEquals(0, nativeCalls.get())
             assertFailsWith<IllegalAccessException> {
                 MethodHandles
                     .lookup()
-                    .findGetter(holder, "permit", Any::class.java)
+                    .findGetter(holder, "permit", RuntimeOperationsPermit::class.java)
             }
             assertIs<ManagedRuntimeAcquisitionStatus.Active>(owner.status())
             val domain = runtime.prepare(policy(), DomainLimits(1, 1))
@@ -811,7 +789,7 @@ class OwnedRuntimeTest : OwnedRuntimeTestBase() {
         val canonical = ManagedRuntime.newCanonicalAcquisition()
         val ctor = ManagedRuntime::class.java.getConstructor(
             canonical.javaClass,
-            Any::class.java,
+            RuntimeOperationsPermit::class.java,
             Duration::class.java,
             Duration::class.java,
             kotlin.jvm.internal.DefaultConstructorMarker::class.java,
@@ -822,7 +800,7 @@ class OwnedRuntimeTest : OwnedRuntimeTestBase() {
             LinuxNative.SyscallResult.Success(0L)
         }
         val failure = assertFailsWith<InvocationTargetException> {
-            ctor.newInstance(canonical, Any(), timeout, timeout, null)
+            ctor.newInstance(canonical, RuntimeOperationsPermit(), timeout, timeout, null)
         }
         assertIs<IllegalStateException>(failure.cause)
         assertEquals(0, calls.get())

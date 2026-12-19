@@ -12,6 +12,7 @@ import io.mazewall.enforcer.api.ReviewedOperationArtifact
 import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.TrustedPolicyReview
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
+import io.mazewall.enforcer.internal.execution.CanonicalAcquisition
 import io.mazewall.enforcer.internal.execution.HelperSupportLifetime
 import io.mazewall.enforcer.internal.execution.ReviewedHelperSupport
 import io.mazewall.enforcer.internal.ffi.RealPlatformProvider

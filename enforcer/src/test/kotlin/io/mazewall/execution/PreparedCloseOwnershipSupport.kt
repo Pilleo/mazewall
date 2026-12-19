@@ -14,6 +14,7 @@ import io.mazewall.enforcer.api.TrustedPolicyReview
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.internal.execution.ConfinedHelperConfiguration
+import io.mazewall.enforcer.internal.execution.DirectResolutionCapture
 import io.mazewall.enforcer.internal.execution.FrozenStackScoping
 import io.mazewall.enforcer.internal.execution.HelperSupportLifetime
 import io.mazewall.enforcer.internal.execution.PreparedResourceSet
@@ -489,7 +490,11 @@ internal fun verifyClaimedManagerPendingSlotOutcome(
     observed: MutableList<FileDescriptor<*, FdState.Open, FdOwnership.Owned>>,
     verifyInternalState: () -> Unit,
 ) {
-    check(grants.all { it.isLiveForIo() })
+    if (directOwner != null) {
+        check(grants.all { !it.isLiveForIo() }) { "independent direct sibling grants must close instead of leaking" }
+    } else {
+        check(grants.all { it.isLiveForIo() })
+    }
     val reused = mutableListOf<PreparedPath>()
     try {
         val replacement = openReusedReplacement(jar, originalNative, artifactFd.value, 128, reused)
@@ -499,7 +504,11 @@ internal fun verifyClaimedManagerPendingSlotOutcome(
         }
         verifyInternalState()
         replacement.validate()
-        check(grants.all { it.isLiveForIo() })
+        if (directOwner != null) {
+            check(grants.all { grant -> !grant.isLiveForIo() && synchronized(observed) { observed.count { it === grant } } == 1 })
+        } else {
+            check(grants.all { it.isLiveForIo() })
+        }
         check(synchronized(observed) { observed.count { it === artifactFd } } == 1)
         operation.close()
         directOwner?.close()

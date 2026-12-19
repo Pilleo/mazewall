@@ -1,4 +1,4 @@
-package io.mazewall.enforcer.api.execution
+package io.mazewall.enforcer.internal.execution
 
 import io.mazewall.enforcer.api.CanonicalPolicyArtifact
 import io.mazewall.enforcer.api.InstallationEnvironment
@@ -8,20 +8,20 @@ import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.ReviewedOperationArtifact
 import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.Uncompiled
+import io.mazewall.enforcer.api.execution.DomainLimits
+import io.mazewall.enforcer.api.execution.DrainReport
+import io.mazewall.enforcer.api.execution.ExecutionDiagnostics
+import io.mazewall.enforcer.api.execution.InProcessDomain
+import io.mazewall.enforcer.api.execution.InvocationContextBridge
+import io.mazewall.enforcer.api.execution.InvocationHandle
+import io.mazewall.enforcer.api.execution.ManagedRuntime
+import io.mazewall.enforcer.api.execution.PreparedOperationResources
 import io.mazewall.enforcer.api.frozenCopy
 import io.mazewall.enforcer.api.hasWorkerFilesystemIntent
 import io.mazewall.enforcer.diagnostics.requirePlatformThread
-import io.mazewall.enforcer.internal.execution.Deadline
-import io.mazewall.enforcer.internal.execution.DomainDrainSnapshot
-import io.mazewall.enforcer.internal.execution.DrainLifecycle
-import io.mazewall.enforcer.internal.execution.ExecutionTransition
-import io.mazewall.enforcer.internal.execution.ExecutionTransitionGuard
-import io.mazewall.enforcer.internal.execution.OwnedDomain
-import io.mazewall.enforcer.internal.execution.RuntimeWorkerContext
-import io.mazewall.enforcer.internal.execution.ScopingPreparation
-import io.mazewall.enforcer.internal.execution.releaseCleanupSuccessful
 import io.mazewall.enforcer.state.ContainmentStateRegistry
 import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.lifecycle.Deadline
 import java.time.Duration
 import java.util.concurrent.Callable
 import java.util.concurrent.CancellationException
@@ -39,10 +39,10 @@ internal class DrainBoundary(
     private val shared: ManagedRuntime.RuntimeState,
     private val control: RuntimeLegacyControl,
     private val physicalManager: AtomicReference<Thread?>,
-    private val opsPermit: Any,
-    private val awaitConfinedSweepOp: (Any, RuntimeLegacyControl, Deadline) -> Unit,
-    private val managerTerminatedOp: (Any) -> Boolean,
-    private val awaitScopingDrainReleaseOp: (Any, RuntimeLegacyControl, ScopingPreparation, Deadline) -> Unit,
+    private val opsPermit: RuntimeOperationsPermit,
+    private val awaitConfinedSweepOp: (RuntimeOperationsPermit, RuntimeLegacyControl, Deadline) -> Unit,
+    private val managerTerminatedOp: (RuntimeOperationsPermit) -> Boolean,
+    private val awaitScopingDrainReleaseOp: (RuntimeOperationsPermit, RuntimeLegacyControl, ScopingPreparation, Deadline) -> Unit,
 ) {
     init {
         check(owner.matchesOriginalState(shared, null, opsPermit) && control.matchesState(shared) && control.matchesTaskContext(shared.lock, physicalManager))
@@ -252,7 +252,7 @@ internal class LegacyRuntimeEnv(
     private val owner: ManagedRuntime,
     private val shared: ManagedRuntime.RuntimeState,
     private val legacyControl: RuntimeLegacyControl,
-    private val legacyOwnershipKey: Any,
+    private val legacyOwnershipKey: LegacyOwnershipKey,
     private val manager: ThreadPoolExecutor,
     private val managerThread: AtomicReference<Thread?>,
     private val environment: InstallationEnvironment,

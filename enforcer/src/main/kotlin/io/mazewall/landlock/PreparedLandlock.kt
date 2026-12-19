@@ -2,10 +2,12 @@ package io.mazewall.landlock
 
 import io.mazewall.enforcer.api.InstallationEnvironment
 import io.mazewall.enforcer.api.PolicyDefinition
-import io.mazewall.enforcer.api.execution.directRulesetStored
-import io.mazewall.enforcer.api.execution.matchesDirectResources
-import io.mazewall.enforcer.api.execution.matchesDirectShell
+import io.mazewall.enforcer.internal.execution.DirectClaimAction
+import io.mazewall.enforcer.internal.execution.DirectClaimPermit
 import io.mazewall.enforcer.internal.execution.PreparedResourceSet
+import io.mazewall.enforcer.internal.execution.directRulesetStored
+import io.mazewall.enforcer.internal.execution.matchesDirectResources
+import io.mazewall.enforcer.internal.execution.matchesDirectShell
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.LandlockRulesetAttrSegment
 import io.mazewall.ffi.memory.ManagedSegment
@@ -32,7 +34,7 @@ internal class PreparedLandlock private constructor(
         resources: PreparedResourceSet,
         environment: InstallationEnvironment,
         runtime: io.mazewall.enforcer.api.execution.ManagedRuntime,
-        permit: Any,
+        permit: DirectClaimPermit,
         operation: io.mazewall.enforcer.api.execution.PreparedOperationResources,
     ) : this(resources, null, null, environment, operation) {
         check(runtime.matchesDirectResources(permit, operation, environment, resources))
@@ -44,7 +46,7 @@ internal class PreparedLandlock private constructor(
         io.mazewall.platform.fd.FileDescriptor<io.mazewall.platform.fd.FileDescriptorRole.Ruleset, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership.Owned>? = null
 
     private var directRuntime: io.mazewall.enforcer.api.execution.ManagedRuntime? = null
-    private var directPermit: Any? = null
+    private var directPermit: DirectClaimPermit? = null
     private var directDispatched = false
     private var directPreparationReserved = false
     private var directAcquisitionSettled = false
@@ -105,7 +107,7 @@ internal class PreparedLandlock private constructor(
         val runtime = checkNotNull(directRuntime)
         val permit = checkNotNull(directPermit)
         val operation = checkNotNull(claimedOperation)
-        check(runtime.matchesDirectShell(permit, operation, this, io.mazewall.enforcer.api.execution.DirectClaimAction.PREPARE_LANDLOCK))
+        check(runtime.matchesDirectShell(permit, operation, this, DirectClaimAction.PREPARE_LANDLOCK))
         check(!directPreparationReserved && !directDispatched && acquiredRuleset == null && ruleset == null)
         directPreparationReserved = true
         val environment = checkNotNull(ownedEnvironment)
@@ -121,7 +123,7 @@ internal class PreparedLandlock private constructor(
                 attr.setHandledAccessFs(Landlock.getAccessMask(abi, policy, environment.fallback))
                 attr.setHandledAccessNet(Landlock.getNetAccessMask(abi, policy))
                 attr.setScoped(0L)
-                check(runtime.matchesDirectShell(permit, operation, this@PreparedLandlock, io.mazewall.enforcer.api.execution.DirectClaimAction.PREPARE_LANDLOCK))
+                check(runtime.matchesDirectShell(permit, operation, this@PreparedLandlock, DirectClaimAction.PREPARE_LANDLOCK))
                 directDispatched = true
                 val result = environment.native.raw.syscall(
                     NativeConstants.LANDLOCK_CREATE_RULESET_NR,
@@ -149,7 +151,7 @@ internal class PreparedLandlock private constructor(
                 }
             }
         }
-        check(runtime.matchesDirectShell(permit, operation, this, io.mazewall.enforcer.api.execution.DirectClaimAction.PREPARE_LANDLOCK))
+        check(runtime.matchesDirectShell(permit, operation, this, DirectClaimAction.PREPARE_LANDLOCK))
         resources.validate()
     }
 
@@ -162,7 +164,7 @@ internal class PreparedLandlock private constructor(
         val abi = checkNotNull(ownedEnvironment)
             .platform.capabilities.matrix.landlockAbiVersion
         resources.grants.forEach { grant ->
-            check(runtime.matchesDirectShell(permit, operation, this, io.mazewall.enforcer.api.execution.DirectClaimAction.PREPARE_LANDLOCK))
+            check(runtime.matchesDirectShell(permit, operation, this, DirectClaimAction.PREPARE_LANDLOCK))
             when (val added = Landlock.addRuleToRuleset(building, grant.path.descriptor, grantAccess(grant, abi))) {
                 is Landlock.AddRuleResult.Success -> Unit
                 is Landlock.AddRuleResult.Error -> error("Add prepared Landlock resource ${grant.path.requested} failed with errno=${added.errno}")
@@ -177,14 +179,14 @@ internal class PreparedLandlock private constructor(
             synchronized(this) { resources.validate() }
         } else {
             val operation = checkNotNull(claimedOperation)
-            check(checkNotNull(directRuntime).matchesDirectShell(permit, operation, this, io.mazewall.enforcer.api.execution.DirectClaimAction.PREPARE_LANDLOCK))
+            check(checkNotNull(directRuntime).matchesDirectShell(permit, operation, this, DirectClaimAction.PREPARE_LANDLOCK))
             operation.validate()
         }
     }
 
     fun apply(onRestrictionApplied: () -> Unit): LandlockApplyResult {
         directPermit?.let { permit ->
-            check(checkNotNull(directRuntime).matchesDirectShell(permit, checkNotNull(claimedOperation), this, io.mazewall.enforcer.api.execution.DirectClaimAction.APPLY_WORKER))
+            check(checkNotNull(directRuntime).matchesDirectShell(permit, checkNotNull(claimedOperation), this, DirectClaimAction.APPLY_WORKER))
         }
         return when (val result = Landlock.tryEnforceRuleset(checkNotNull(ruleset), onRestrictionApplied = onRestrictionApplied)) {
             is LandlockRestrictOutcome.Ok -> LandlockApplyResult.Applied
@@ -192,11 +194,11 @@ internal class PreparedLandlock private constructor(
         }
     }
 
-    internal fun closeDirect(action: io.mazewall.enforcer.api.execution.DirectClaimAction) {
+    internal fun closeDirect(action: DirectClaimAction) {
         val runtime = checkNotNull(directRuntime)
         val permit = checkNotNull(directPermit)
         check(runtime.matchesDirectShell(permit, checkNotNull(claimedOperation), this, action))
-        check(action == io.mazewall.enforcer.api.execution.DirectClaimAction.ROLLBACK_RULESET || action == io.mazewall.enforcer.api.execution.DirectClaimAction.RETIRE_DOMAIN)
+        check(action == DirectClaimAction.ROLLBACK_RULESET || action == DirectClaimAction.RETIRE_DOMAIN)
         check(!directCloseDispatched)
         val fd = acquiredRuleset
         if (fd == null) {
@@ -259,7 +261,7 @@ internal class PreparedLandlock private constructor(
             resources: PreparedResourceSet,
             environment: InstallationEnvironment,
             runtime: io.mazewall.enforcer.api.execution.ManagedRuntime,
-            permit: Any,
+            permit: DirectClaimPermit,
             operation: io.mazewall.enforcer.api.execution.PreparedOperationResources,
         ): PreparedLandlock {
             return PreparedLandlock(resources, environment, runtime, permit, operation)

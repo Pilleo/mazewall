@@ -45,9 +45,15 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal sealed interface SessionGateState {
-    data object AwaitingInitialChildExec : SessionGateState
+    data object Uninitialized : SessionGateState
 
-    data object ObservingChildTree : SessionGateState
+    data class AwaitingInitialChildExec(
+        val spawnerTid: Tid,
+    ) : SessionGateState
+
+    data class ObservingChildTree(
+        val spawnerTid: Tid,
+    ) : SessionGateState
 }
 
 internal enum class GateAction {
@@ -95,8 +101,7 @@ internal class SubprocessUserNotifCollector(
     private val observations = ArrayList<ProfileObservation>()
     private val warnings = LinkedHashSet<String>()
     private val tidSocketCache = HashMap<Tid, SocketCacheEntry>()
-    private var gateState: SessionGateState = SessionGateState.AwaitingInitialChildExec
-    private var spawnerTid: Tid = Tid(-1)
+    private var gateState: SessionGateState = SessionGateState.Uninitialized
     private var droppedEvents = 0
     private var deniedIoUringAttempts = 0
     private var truncatedByLimit = false
@@ -126,7 +131,7 @@ internal class SubprocessUserNotifCollector(
         startedLatch: CountDownLatch = CountDownLatch(0),
         onReady: () -> Unit = {},
     ): SubprocessCollectionResult {
-        this.spawnerTid = spawnerTid
+        gateState = SessionGateState.AwaitingInitialChildExec(spawnerTid)
         var drainComplete = false
         try {
             NativeArena.ofConfined().use { arena ->
@@ -265,7 +270,7 @@ internal class SubprocessUserNotifCollector(
         try {
             val tid = Tid(notif.pid)
             val syscall = syscallByNumber[notif.nr]
-            val (nextGate, action) = evaluateSessionGate(gateState, tid, spawnerTid, syscall)
+            val (nextGate, action) = evaluateSessionGate(gateState, tid, syscall)
             gateState = nextGate
             replied =
                 if (action == GateAction.CONTINUE_AND_DISCARD || syscall == null) {
@@ -594,22 +599,24 @@ internal class SubprocessUserNotifCollector(
         internal fun evaluateSessionGate(
             state: SessionGateState,
             notifTid: Tid,
-            spawnerTid: Tid,
             syscall: Syscall?,
         ): Pair<SessionGateState, GateAction> =
-            if (notifTid == spawnerTid) {
-                state to GateAction.CONTINUE_AND_DISCARD
-            } else {
-                when (state) {
-                    SessionGateState.AwaitingInitialChildExec ->
-                        if (syscall == Syscall.EXECVE || syscall == Syscall.EXECVEAT) {
-                            SessionGateState.ObservingChildTree to GateAction.RECORD_AND_CONTINUE
-                        } else {
-                            SessionGateState.AwaitingInitialChildExec to GateAction.CONTINUE_AND_DISCARD
-                        }
-                    SessionGateState.ObservingChildTree ->
-                        SessionGateState.ObservingChildTree to GateAction.RECORD_AND_CONTINUE
-                }
+            when (state) {
+                SessionGateState.Uninitialized -> state to GateAction.CONTINUE_AND_DISCARD
+                is SessionGateState.AwaitingInitialChildExec ->
+                    if (notifTid == state.spawnerTid) {
+                        state to GateAction.CONTINUE_AND_DISCARD
+                    } else if (syscall == Syscall.EXECVE || syscall == Syscall.EXECVEAT) {
+                        SessionGateState.ObservingChildTree(state.spawnerTid) to GateAction.RECORD_AND_CONTINUE
+                    } else {
+                        state to GateAction.CONTINUE_AND_DISCARD
+                    }
+                is SessionGateState.ObservingChildTree ->
+                    if (notifTid == state.spawnerTid) {
+                        state to GateAction.CONTINUE_AND_DISCARD
+                    } else {
+                        state to GateAction.RECORD_AND_CONTINUE
+                    }
             }
 
         internal fun decideIoUring(mode: SubprocessIoUringMode): IoUringDecision =

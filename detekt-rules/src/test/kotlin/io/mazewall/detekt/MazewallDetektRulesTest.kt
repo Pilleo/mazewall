@@ -137,7 +137,7 @@ class MazewallDetektRulesTest {
     }
 
     @Test
-    fun `EnumStateWithNullablePayload ignores sealed state interface beside nullable field`() {
+    fun `EnumStateWithNullablePayload flags dataless sealed state interface beside nullable field`() {
         val issues = analyzeSource(
             """
             sealed interface SessionState {
@@ -148,6 +148,26 @@ class MazewallDetektRulesTest {
             class SessionOwnership(
                 var state: SessionState = SessionState.AwaitingRequest,
                 var lease: String? = null,
+            )
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "EnumStateWithNullablePayload" }
+
+        assertEquals(1, issues.size)
+        assertTrue(issues.single().message.contains("SessionState"))
+    }
+
+    @Test
+    fun `EnumStateWithNullablePayload ignores payload-carrying sealed state interface beside nullable field`() {
+        val issues = analyzeSource(
+            """
+            sealed interface SessionState {
+                data object AwaitingRequest : SessionState
+                data class Active(val lease: String) : SessionState
+            }
+
+            class SessionOwnership(
+                var state: SessionState = SessionState.AwaitingRequest,
+                var note: String? = null,
             )
             """.trimIndent(),
         ).filter { it.ruleInstance.id == "EnumStateWithNullablePayload" }

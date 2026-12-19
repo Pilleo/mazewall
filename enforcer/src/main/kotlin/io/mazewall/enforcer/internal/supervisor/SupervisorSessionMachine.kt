@@ -63,11 +63,14 @@ internal sealed interface SupervisorSessionEffect {
 
     /** An explicitly harmless observation after this single-notification session is terminal. */
     data object PostTerminalObservation : SupervisorSessionEffect
+
+    /** No further effect is required after this state transition. */
+    data object None : SupervisorSessionEffect
 }
 
 internal data class SupervisorSessionTransition(
     val state: SupervisorSessionState,
-    val effect: SupervisorSessionEffect? = null,
+    val effect: SupervisorSessionEffect = SupervisorSessionEffect.None,
 )
 
 internal object SupervisorSessionMachine {

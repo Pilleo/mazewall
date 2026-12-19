@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicReference
 internal class OwnedInvocation<T>(
     private val owner: OwnedDomain,
     private val action: Callable<T>,
-    private val cancellationPermit: Any,
+    private val cancellationPermit: LiveCancellationPermit,
 ) : Runnable,
     InvocationHandle<T> {
     private sealed interface Phase {
@@ -149,7 +149,7 @@ internal class OwnedInvocation<T>(
         return CancellationDisposition.REQUESTED
     }
 
-    internal fun markLiveCancellation(permit: Any): LiveCancellation =
+    internal fun markLiveCancellation(permit: LiveCancellationPermit): LiveCancellation =
         synchronized(lock) {
             check(permit === cancellationPermit) { "Live cancellation permit does not match" }
             when (val current = phase) {

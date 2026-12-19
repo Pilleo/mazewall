@@ -1,6 +1,6 @@
-package io.mazewall.enforcer.api.execution
+package io.mazewall.enforcer.internal.execution
 
-import io.mazewall.enforcer.internal.execution.ScopingPreparation
+import io.mazewall.enforcer.api.execution.ManagedRuntime
 import io.mazewall.enforcer.internal.supervisor.SupervisorContext
 import io.mazewall.ffi.enforcer.internal.CheckedBootstrapAssociation
 import io.mazewall.ffi.enforcer.internal.CheckedBootstrapRequest
@@ -16,7 +16,9 @@ import io.mazewall.platform.engine.WorkerCapacity
 internal sealed interface CheckedAttachPhase {
     data object Awaiting : CheckedAttachPhase
 
-    data object RawRetained : CheckedAttachPhase
+    data class RawRetained(
+        val rawOwner: InstallationOwner,
+    ) : CheckedAttachPhase
 
     data object ReducerAttached : CheckedAttachPhase
 }
@@ -45,7 +47,7 @@ internal class CheckedOperationsImpl(
     private val owner: ManagedRuntime,
     private val shared: ManagedRuntime.RuntimeState,
     private val association: CheckedBootstrapAssociation,
-    private val permit: Any,
+    private val permit: RuntimeOperationsPermit,
 ) : CheckedOperations {
     init {
         check(owner.matchesOriginalState(shared, null, permit))
@@ -86,7 +88,6 @@ internal class CheckedOperationsImpl(
             throw failure
         }
         if (result is LiveSetup.Ready) {
-            shared.checkedRawOwner = result.value
             validatePublishedOwner(preparation, result.value, contexts)
         }
         return result
@@ -99,7 +100,7 @@ internal class CheckedOperationsImpl(
         contexts: NativeStackContexts,
     ) {
         synchronized(shared.lock) {
-            shared.checkedAttachPhase = CheckedAttachPhase.RawRetained
+            shared.checkedAttachPhase = CheckedAttachPhase.RawRetained(owner)
             try {
                 check(shared.checkedPreparation === preparation && shared.scopingPreparation === preparation && shared.checkedProducer === Thread.currentThread())
                 check(shared.checkedClaimed && !shared.checkedUnknown && owner.capability === contexts)
@@ -205,7 +206,7 @@ private fun prepareCheckedAbandonGuards(
 ): Boolean {
     check(shared.checkedPreparation === preparation && shared.scopingPreparation === preparation && shared.checkedProducer === Thread.currentThread())
     if (shared.checkedRawFailure == null) shared.checkedRawFailure = cause
-    val retainedRaw = shared.checkedRawOwner != null || shared.checkedAttachPhase === CheckedAttachPhase.RawRetained
+    val retainedRaw = shared.checkedRawOwner != null || shared.checkedAttachPhase is CheckedAttachPhase.RawRetained
     if (retainedRaw) {
         shared.checkedUnknown = true
         return false

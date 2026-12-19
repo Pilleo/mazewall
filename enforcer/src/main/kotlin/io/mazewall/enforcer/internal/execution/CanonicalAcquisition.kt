@@ -1,7 +1,12 @@
-package io.mazewall.enforcer.api.execution
+package io.mazewall.enforcer.internal.execution
 
 import io.mazewall.enforcer.api.InstallationEnvironment
 import io.mazewall.enforcer.api.Platform
+import io.mazewall.enforcer.api.execution.DrainReport
+import io.mazewall.enforcer.api.execution.ManagedRuntime
+import io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionStatus
+import io.mazewall.enforcer.api.execution.RuntimeAcquisitionPendingException
+import io.mazewall.enforcer.api.execution.RuntimeAcquisitionUnknownException
 import io.mazewall.enforcer.diagnostics.requirePlatformThread
 import io.mazewall.enforcer.internal.supervisor.SupervisorContext
 import io.mazewall.enforcer.internal.supervisor.SupervisorDaemonManager
@@ -32,9 +37,10 @@ internal class CanonicalAcquisition(
     @Suppress("TooGenericExceptionCaught")
     private fun startHelper(manager: SupervisorDaemonManager): SupervisorContext {
         synchronized(gate) {
+            val current = state
             check(
-                state === CanonicalAcquisitionState.Starting &&
-                    startActor === Thread.currentThread() &&
+                current is CanonicalAcquisitionState.Starting &&
+                    current.startActor === Thread.currentThread() &&
                     helper === CanonicalHelperLifecycle.None,
             )
             helper = CanonicalHelperLifecycle.Starting(manager)
@@ -57,8 +63,7 @@ internal class CanonicalAcquisition(
     }
 
     internal val gate = Any()
-    internal val canonicalPermit = Any()
-    internal var startActor: Thread? = null
+    internal val canonicalPermit = RuntimeOperationsPermit()
     internal val taskReturned = CountDownLatch(1)
 
     @Volatile internal var original: ManagedRuntime? = null
@@ -94,26 +99,28 @@ internal class CanonicalAcquisition(
         }
     }
 
-    fun permitsBootstrap(candidatePermit: Any): Boolean =
+    fun permitsBootstrap(candidatePermit: RuntimeOperationsPermit): Boolean =
         synchronized(gate) {
+            val current = state
             candidatePermit === canonicalPermit &&
-                state === CanonicalAcquisitionState.Starting &&
-                startActor === Thread.currentThread() &&
+                current is CanonicalAcquisitionState.Starting &&
+                current.startActor === Thread.currentThread() &&
                 original == null
         }
 
-    fun captureEnvironment(candidatePermit: Any): InstallationEnvironment = captureCanonicalEnvironment(this, candidatePermit, ::startHelper)
+    fun captureEnvironment(candidatePermit: RuntimeOperationsPermit): InstallationEnvironment = captureCanonicalEnvironment(this, candidatePermit, ::startHelper)
 
     fun requireHelperContext(
         association: CheckedBootstrapAssociation,
         context: SupervisorContext,
     ) {
-        val current = helper
-        check(Thread.holdsLock(gate) && state === CanonicalAcquisitionState.Starting && startActor === Thread.currentThread() && original == null)
-        check(originalAssociation === association && current is CanonicalHelperLifecycle.Running && current.context === context)
+        val currentHelper = helper
+        val currentState = state
+        check(Thread.holdsLock(gate) && currentState is CanonicalAcquisitionState.Starting && currentState.startActor === Thread.currentThread() && original == null)
+        check(originalAssociation === association && currentHelper is CanonicalHelperLifecycle.Running && currentHelper.context === context)
     }
 
-    fun checkedAssociation(candidatePermit: Any): CheckedBootstrapAssociation? =
+    fun checkedAssociation(candidatePermit: RuntimeOperationsPermit): CheckedBootstrapAssociation? =
         if (checkedRequest == null) {
             null
         } else {
@@ -179,7 +186,7 @@ internal class CanonicalAcquisition(
             runtime = ManagedRuntime.openCanonical(this, canonicalPermit, preparationTimeout, closeTimeout)
             original = runtime
             runtime.canonicalOps.claimCanonicalOwner(canonicalPermit, this)
-            if (synchronized(gate) { state === CanonicalAcquisitionState.Starting }) {
+            if (synchronized(gate) { state is CanonicalAcquisitionState.Starting }) {
                 runtime.canonicalOps.canonicalSubmit(canonicalPermit, this)
             } else {
                 synchronized(gate) { dispatch = dispatch.markNeverStarted() }
@@ -269,7 +276,7 @@ internal class CanonicalAcquisition(
 internal fun snapshotCanonicalStatus(acquisition: CanonicalAcquisition): ManagedRuntimeAcquisitionStatus =
     when (acquisition.state) {
         CanonicalAcquisitionState.New -> ManagedRuntimeAcquisitionStatus.NotStarted
-        CanonicalAcquisitionState.Starting -> ManagedRuntimeAcquisitionStatus.Starting
+        is CanonicalAcquisitionState.Starting -> ManagedRuntimeAcquisitionStatus.Starting
         CanonicalAcquisitionState.Active -> ManagedRuntimeAcquisitionStatus.Active
         CanonicalAcquisitionState.Retiring -> ManagedRuntimeAcquisitionStatus.Pending(acquisition.failures.primary)
         CanonicalAcquisitionState.Complete -> ManagedRuntimeAcquisitionStatus.Complete(acquisition.failures.primary)
@@ -287,8 +294,7 @@ private fun beginCanonicalStart(
     requireUnrestrictedBootstrapState()
     synchronized(acquisition.gate) {
         check(acquisition.state === CanonicalAcquisitionState.New) { "Runtime acquisition is single use" }
-        acquisition.state = CanonicalAcquisitionState.Starting
-        acquisition.startActor = Thread.currentThread()
+        acquisition.state = CanonicalAcquisitionState.Starting(Thread.currentThread())
         acquisition.closeBudget = closeTimeout
         acquisition.setupInFlight = true
     }
@@ -337,7 +343,7 @@ private fun cancelCanonicalWait(
 ) {
     synchronized(acquisition.gate) {
         acquisition.failures.recordCaller(failure)
-        if (acquisition.state === CanonicalAcquisitionState.Starting) acquisition.state = CanonicalAcquisitionState.Retiring
+        if (acquisition.state is CanonicalAcquisitionState.Starting) acquisition.state = CanonicalAcquisitionState.Retiring
     }
     cancelOnRuntime()
 }
@@ -355,7 +361,7 @@ private fun publishCanonicalStartOutcome(
                 if (problem is Error) acquisition.failures.markDelivered(problem)
                 problem
             }
-            !acquisition.dispatch.finished || acquisition.state !== CanonicalAcquisitionState.Starting || !activate() -> {
+            !acquisition.dispatch.finished || acquisition.state !is CanonicalAcquisitionState.Starting || !activate() -> {
                 acquisition.state = CanonicalAcquisitionState.Retiring
                 retiredFailure.also { acquisition.failures.recordCaller(it) }
             }
@@ -373,7 +379,7 @@ private fun enterCanonicalDispatch(
     synchronized(acquisition.gate) {
         if (!acquisition.dispatch.canEnter()) {
             false
-        } else if (acquisition.state === CanonicalAcquisitionState.Starting && reserveDispatch()) {
+        } else if (acquisition.state is CanonicalAcquisitionState.Starting && reserveDispatch()) {
             acquisition.dispatch = acquisition.dispatch.markEntered()
             true
         } else {
@@ -470,7 +476,7 @@ private fun recordCanonicalMetadataFailure(
 
 private fun captureCanonicalEnvironment(
     acquisition: CanonicalAcquisition,
-    candidatePermit: Any,
+    candidatePermit: RuntimeOperationsPermit,
     startHelper: (SupervisorDaemonManager) -> SupervisorContext,
 ): InstallationEnvironment {
     val request = acquisition.checkedRequest ?: return InstallationEnvironment.capture(Platform.FallbackBehavior.FAIL)
@@ -478,10 +484,11 @@ private fun captureCanonicalEnvironment(
     val environment = InstallationEnvironment.capture(Platform.FallbackBehavior.FAIL)
     val association: CheckedBootstrapAssociation = request.check(environment.native)
     synchronized(acquisition.gate) {
+        val current = acquisition.state
         check(
             candidatePermit === acquisition.canonicalPermit &&
-                acquisition.state === CanonicalAcquisitionState.Starting &&
-                acquisition.startActor === Thread.currentThread() &&
+                current is CanonicalAcquisitionState.Starting &&
+                current.startActor === Thread.currentThread() &&
                 acquisition.original == null,
         )
         acquisition.originalAssociation = association

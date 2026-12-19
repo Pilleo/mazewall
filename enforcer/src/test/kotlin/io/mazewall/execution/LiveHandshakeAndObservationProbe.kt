@@ -1,7 +1,6 @@
 package io.mazewall.enforcer.api.execution
 
 import io.mazewall.enforcer.api.*
-import io.mazewall.enforcer.internal.execution.Deadline
 import io.mazewall.enforcer.internal.execution.LiveValidationTransport
 import io.mazewall.enforcer.internal.execution.OwnedDomain
 import io.mazewall.enforcer.internal.execution.PreparedHelperReadPlan
@@ -47,6 +46,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.seccomp.daemon.SeccompSessionHandler
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg

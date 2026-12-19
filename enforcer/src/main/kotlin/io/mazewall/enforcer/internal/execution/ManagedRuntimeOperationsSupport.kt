@@ -1,4 +1,4 @@
-package io.mazewall.enforcer.api.execution
+package io.mazewall.enforcer.internal.execution
 
 import io.mazewall.enforcer.api.ContainedExecutors
 import io.mazewall.enforcer.api.InstallationEnvironment
@@ -6,17 +6,14 @@ import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.Uncompiled
+import io.mazewall.enforcer.api.execution.DrainReport
+import io.mazewall.enforcer.api.execution.ManagedRuntime
 import io.mazewall.enforcer.api.frozenCopy
 import io.mazewall.enforcer.api.hasWorkerFilesystemIntent
 import io.mazewall.enforcer.diagnostics.requirePlatformThread
-import io.mazewall.enforcer.internal.execution.Deadline
-import io.mazewall.enforcer.internal.execution.DrainLifecycle
-import io.mazewall.enforcer.internal.execution.FrozenStackScoping
-import io.mazewall.enforcer.internal.execution.OwnedDomain
-import io.mazewall.enforcer.internal.execution.ScopingPreparation
-import io.mazewall.enforcer.internal.execution.releaseCleanupSuccessful
 import io.mazewall.enforcer.internal.supervisor.SupervisorContext
 import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.lifecycle.Deadline
 import java.time.Duration
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutionException
@@ -40,16 +37,16 @@ internal class RuntimeOperationsState {
 internal class CanonicalRuntimeOps(
     private val runtimeOwner: ManagedRuntime,
     private val shared: ManagedRuntime.RuntimeState,
-    private val permit: Any,
+    private val permit: RuntimeOperationsPermit,
     private val opsInstance: Any,
     private val opsState: RuntimeOperationsState,
     private val manager: ThreadPoolExecutor,
     private val managerThread: AtomicReference<Thread?>,
-    private val authenticate: (Any) -> Unit,
-    private val submitOp: (Any, CanonicalAcquisition) -> Unit,
+    private val authenticate: (RuntimeOperationsPermit) -> Unit,
+    private val submitOp: (RuntimeOperationsPermit, CanonicalAcquisition) -> Unit,
 ) {
     fun claimCanonicalOwner(
-        candidatePermit: Any,
+        candidatePermit: RuntimeOperationsPermit,
         owner: CanonicalAcquisition,
     ) {
         authenticate(candidatePermit)
@@ -61,26 +58,26 @@ internal class CanonicalRuntimeOps(
     }
 
     fun isCanonicalManager(
-        candidatePermit: Any,
+        candidatePermit: RuntimeOperationsPermit,
         owner: CanonicalAcquisition,
     ): Boolean =
         candidatePermit === permit && runtimeOwner.matchesOriginalState(shared, opsInstance, candidatePermit) &&
             opsState.canonicalOwner === owner && Thread.currentThread() === managerThread.get()
 
     fun reserveCanonicalDispatch(
-        candidatePermit: Any,
+        candidatePermit: RuntimeOperationsPermit,
         owner: CanonicalAcquisition,
     ): Boolean =
         candidatePermit === permit && runtimeOwner.matchesOriginalState(shared, opsInstance, candidatePermit) &&
             reserveBaselineDispatchOp(shared, opsState, managerThread, owner)
 
     fun canonicalSubmit(
-        candidatePermit: Any,
+        candidatePermit: RuntimeOperationsPermit,
         owner: CanonicalAcquisition,
     ) = submitOp(candidatePermit, owner)
 
     fun matchesDiscardedCanonical(
-        candidatePermit: Any,
+        candidatePermit: RuntimeOperationsPermit,
         owner: CanonicalAcquisition,
         task: Runnable,
     ): Boolean =
@@ -90,7 +87,7 @@ internal class CanonicalRuntimeOps(
         }
 
     fun canonicalCancel(
-        candidatePermit: Any,
+        candidatePermit: RuntimeOperationsPermit,
         owner: CanonicalAcquisition,
     ) {
         authenticate(candidatePermit)
@@ -101,7 +98,7 @@ internal class CanonicalRuntimeOps(
     }
 
     fun canonicalManagerTerminated(
-        candidatePermit: Any,
+        candidatePermit: RuntimeOperationsPermit,
         owner: CanonicalAcquisition,
     ): Boolean {
         authenticate(candidatePermit)
@@ -110,13 +107,13 @@ internal class CanonicalRuntimeOps(
     }
 
     fun canonicalTransferredHelperRetired(
-        candidatePermit: Any,
+        candidatePermit: RuntimeOperationsPermit,
         owner: CanonicalAcquisition,
         context: SupervisorContext,
     ): Boolean = checkTransferredHelperRetired(shared, canonicalManagerTerminated(candidatePermit, owner), context)
 
     fun canonicalActivate(
-        candidatePermit: Any,
+        candidatePermit: RuntimeOperationsPermit,
         owner: CanonicalAcquisition,
     ): Boolean {
         authenticate(candidatePermit)
@@ -287,8 +284,8 @@ private fun submitScopingReleaseTask(
 internal fun executeLegacyGenerationOperation(
     shared: ManagedRuntime.RuntimeState,
     legacyControl: RuntimeLegacyControl,
-    candidate: Any,
-    candidateKey: Any,
+    candidate: LegacyAcquisition,
+    candidateKey: LegacyOwnershipKey,
     action: LegacyGenerationAction,
 ): Long {
     check(legacyControl.isOnManager(candidate, candidateKey))
@@ -296,7 +293,7 @@ internal fun executeLegacyGenerationOperation(
     return when (action) {
         LegacyGenerationAction.Reserve -> Math.addExact(shared.nextGeneration, 1L).also { shared.nextGeneration = it }
         is LegacyGenerationAction.Commit -> {
-            check((candidate as LegacyAcquisition).isPendingDomain(action.domain, action.ref))
+            check(candidate.isPendingDomain(action.domain, action.ref))
             check(candidate.canCommit()) { "Preparation waiter abandoned before domain commit" }
             check(shared.domains.values.none { it.failedRetirementPending() || it.cleanupFailure.get() != null }) { "Prior failed generation still has live execution or cleanup" }
             check(action.domain.generation <= shared.nextGeneration)
@@ -316,7 +313,7 @@ internal fun closeScopingPreparationFlow(
     closeTimeout: Duration,
     requestRelease: () -> Future<*>?,
 ) {
-    val deadline = Deadline(closeTimeout)
+    val deadline = Deadline.afterDuration(closeTimeout)
     val claimInFlight = synchronized(shared.lock) {
         check(shared.scopingPreparation === preparation)
         when (val state = preparation.state) {

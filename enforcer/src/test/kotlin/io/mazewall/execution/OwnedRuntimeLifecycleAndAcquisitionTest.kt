@@ -8,12 +8,12 @@ import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.enforcer.api.PartialInstallationException
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.RuntimeProfile
-import io.mazewall.enforcer.internal.execution.Deadline
 import io.mazewall.enforcer.internal.execution.FrozenStackScoping
 import io.mazewall.enforcer.internal.execution.OwnedDomain
 import io.mazewall.enforcer.internal.execution.RuntimeWorkerContext
 import io.mazewall.ffi.internal.OwnedStackScopingPackagedBridge
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.syscall.PrctlCommand
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
@@ -510,7 +510,7 @@ class OwnedRuntimeLifecycleAndAcquisitionTest : OwnedRuntimeTestBase() {
         domain.fail(failure)
         assertTimeoutPreemptively(Duration.ofSeconds(5)) {
             val actual = assertFailsWith<IllegalStateException> {
-                domain.prepare(Deadline(Duration.ofSeconds(30)))
+                domain.prepare(Deadline.afterDuration(Duration.ofSeconds(30)))
             }
             assertSame(failure, actual)
         }
@@ -607,7 +607,7 @@ class OwnedRuntimeLifecycleAndAcquisitionTest : OwnedRuntimeTestBase() {
         } finally {
             release.countDown()
             domain.resource.beginDrain()
-            domain.resource.awaitRetirement(Deadline(timeout))
+            domain.resource.awaitRetirement(Deadline.afterDuration(timeout))
         }
     }
 

@@ -2,6 +2,7 @@ package io.mazewall.enforcer.api.execution
 
 import io.mazewall.enforcer.api.*
 import io.mazewall.enforcer.internal.execution.ScopingPreparation
+import io.mazewall.enforcer.internal.execution.transitionScoping
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.internal.RecordingCapture
 import io.mazewall.ffi.internal.captureSynthetic

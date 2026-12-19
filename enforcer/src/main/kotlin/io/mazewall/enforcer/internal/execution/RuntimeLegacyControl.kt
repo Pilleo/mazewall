@@ -1,15 +1,15 @@
-package io.mazewall.enforcer.api.execution
+package io.mazewall.enforcer.internal.execution
 
 import io.mazewall.enforcer.api.InstallationEnvironment
 import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.api.ReviewedOperationArtifact
-import io.mazewall.enforcer.internal.execution.ConfinedHelperConfiguration
-import io.mazewall.enforcer.internal.execution.Deadline
-import io.mazewall.enforcer.internal.execution.DomainDrainSnapshot
-import io.mazewall.enforcer.internal.execution.FrozenStackScoping
-import io.mazewall.enforcer.internal.execution.OwnedDomain
-import io.mazewall.enforcer.internal.execution.RuntimeWorkerContext
+import io.mazewall.enforcer.api.execution.ExecutionTransitionException
+import io.mazewall.enforcer.api.execution.InProcessDomain
+import io.mazewall.enforcer.api.execution.InvocationHandle
+import io.mazewall.enforcer.api.execution.ManagedRuntime
+import io.mazewall.enforcer.api.execution.PreparedOperationResources
 import io.mazewall.enforcer.state.ContainmentStateRegistry
+import io.mazewall.platform.lifecycle.Deadline
 import java.time.Duration
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
@@ -46,7 +46,7 @@ internal val defaultLegacyAcquisitionEffects = LegacyAcquisitionEffects(noWaitFa
 
 internal class LegacyAcquisitionRequest(
     val definition: PolicyDefinition<*>,
-    val limits: DomainLimits,
+    val limits: io.mazewall.enforcer.api.execution.DomainLimits,
     val artifact: ReviewedOperationArtifact?,
     val operation: PreparedOperationResources?,
     val frozenScoping: FrozenStackScoping.Legacy,
@@ -57,95 +57,95 @@ internal class LegacyAcquisitionRequest(
 
 internal interface LegacyControlOps {
     fun contextMatches(
-        key: Any,
+        key: LegacyOwnershipKey,
         candidateGate: Any,
-        candidateManager: Any,
-        candidateEnvironment: Any,
-        candidateEffects: Any,
+        candidateManager: ThreadPoolExecutor,
+        candidateEnvironment: InstallationEnvironment,
+        candidateEffects: LegacyAcquisitionEffects,
     ): Boolean
 
     fun isCurrent(
-        candidate: Any,
-        key: Any,
+        candidate: LegacyAcquisition,
+        key: LegacyOwnershipKey,
     ): Boolean
 
     fun isOnManager(
-        candidate: Any,
-        key: Any,
+        candidate: LegacyAcquisition,
+        key: LegacyOwnershipKey,
     ): Boolean
 
     fun matchesDirectCommitted(
-        candidate: Any,
-        key: Any,
-        permit: Any,
+        candidate: LegacyAcquisition,
+        key: LegacyOwnershipKey,
+        permit: DirectClaimPermit,
         domain: OwnedDomain,
         action: DirectClaimAction,
     ): Boolean
 
     fun boundaryQuiescent(
-        candidate: Any,
-        key: Any,
-        permit: Any,
+        candidate: LegacyAcquisition,
+        key: LegacyOwnershipKey,
+        permit: LegacyDrainPermit,
     ): Boolean
 
     fun drainEpoch(
-        candidate: Any,
-        key: Any,
-        permit: Any,
+        candidate: LegacyAcquisition,
+        key: LegacyOwnershipKey,
+        permit: LegacyDrainPermit,
     ): Long
 
     fun canReserve(
-        candidate: Any,
-        key: Any,
+        candidate: LegacyAcquisition,
+        key: LegacyOwnershipKey,
         expectedEpoch: Long,
-        permit: Any,
+        permit: LegacyDrainPermit,
     ): Boolean
 
     fun releaseClean(
-        candidate: Any,
-        key: Any,
+        candidate: LegacyAcquisition,
+        key: LegacyOwnershipKey,
     )
 
     fun acknowledgeClean(
-        candidate: Any,
-        key: Any,
+        candidate: LegacyAcquisition,
+        key: LegacyOwnershipKey,
     )
 
     fun commitDomain(
-        candidate: Any,
-        key: Any,
+        candidate: LegacyAcquisition,
+        key: LegacyOwnershipKey,
         domain: OwnedDomain,
         ref: AtomicReference<OwnedDomain?>,
     )
 
     fun nextGeneration(
-        candidate: Any,
-        key: Any,
+        candidate: LegacyAcquisition,
+        key: LegacyOwnershipKey,
     ): Long
 
     fun retireStopped(
-        candidate: Any,
-        key: Any,
+        candidate: LegacyAcquisition,
+        key: LegacyOwnershipKey,
     )
 }
 
 internal class RuntimeLegacyControl(
     private val owner: ManagedRuntime,
     private val shared: ManagedRuntime.RuntimeState,
-    private val key: Any,
+    private val key: LegacyOwnershipKey,
     private val gate: Any,
     private val worker: ThreadPoolExecutor,
     private val physicalManager: AtomicReference<Thread?>,
     private val capturedEnvironment: InstallationEnvironment,
     private val capturedEffects: LegacyAcquisitionEffects,
-    private val opsPermit: Any,
-    private val legacyGenerationOp: (Any, Any, Any, LegacyGenerationAction) -> Long,
+    private val opsPermit: RuntimeOperationsPermit,
+    private val legacyGenerationOp: (RuntimeOperationsPermit, LegacyAcquisition, LegacyOwnershipKey, LegacyGenerationAction) -> Long,
 ) : LegacyControlOps {
     private var active: LegacyAcquisition? = null
     private var quiescence = CountDownLatch(0)
     private var participants = 0
     private var epoch = 0L
-    private var drainPermit: Any? = null
+    private var drainPermit: LegacyDrainPermit? = null
 
     init {
         check(owner.matchesOriginalState(shared, null, opsPermit) && gate === shared.lock)
@@ -153,23 +153,23 @@ internal class RuntimeLegacyControl(
 
     fun matchesState(candidate: ManagedRuntime.RuntimeState): Boolean = candidate === shared && owner.matchesLegacyControl(key, this)
 
-    private fun authentic(candidateKey: Any): Boolean = candidateKey === key && owner.matchesLegacyControl(candidateKey, this)
+    private fun authentic(candidateKey: LegacyOwnershipKey): Boolean = candidateKey === key && owner.matchesLegacyControl(candidateKey, this)
 
     private fun current(
-        candidate: Any,
-        candidateKey: Any,
+        candidate: LegacyAcquisition,
+        candidateKey: LegacyOwnershipKey,
     ): Boolean = authentic(candidateKey) && active === candidate
 
     private fun managerCurrent(
-        candidate: Any,
-        candidateKey: Any,
+        candidate: LegacyAcquisition,
+        candidateKey: LegacyOwnershipKey,
     ): Boolean = current(candidate, candidateKey) && Thread.currentThread() === physicalManager.get()
 
     fun onPhysicalManager(): Boolean = Thread.currentThread() === physicalManager.get()
 
     fun matchesTaskContext(
         candidateGate: Any,
-        candidateManagerThread: Any,
+        candidateManagerThread: AtomicReference<Thread?>,
     ): Boolean = owner.matchesLegacyControl(key, this) && candidateGate === gate && candidateManagerThread === physicalManager
 
     fun beginJob() {
@@ -193,7 +193,7 @@ internal class RuntimeLegacyControl(
         check(Thread.holdsLock(gate) && owner.matchesLegacyControl(key, this) && shared.phase == ManagedRuntimePhase.Draining)
         if (participants == 0) {
             epoch++
-            drainPermit = Any()
+            drainPermit = LegacyDrainPermit()
         }
         participants++
     }
@@ -227,33 +227,32 @@ internal class RuntimeLegacyControl(
     }
 
     override fun contextMatches(
-        key: Any,
+        key: LegacyOwnershipKey,
         candidateGate: Any,
-        candidateManager: Any,
-        candidateEnvironment: Any,
-        candidateEffects: Any,
+        candidateManager: ThreadPoolExecutor,
+        candidateEnvironment: InstallationEnvironment,
+        candidateEffects: LegacyAcquisitionEffects,
     ): Boolean = authentic(key) && candidateGate === gate && candidateManager === worker && candidateEnvironment === capturedEnvironment && candidateEffects === capturedEffects
 
     override fun isCurrent(
-        candidate: Any,
-        key: Any,
+        candidate: LegacyAcquisition,
+        key: LegacyOwnershipKey,
     ): Boolean = synchronized(gate) { current(candidate, key) }
 
     override fun isOnManager(
-        candidate: Any,
-        key: Any,
+        candidate: LegacyAcquisition,
+        key: LegacyOwnershipKey,
     ): Boolean = synchronized(gate) { managerCurrent(candidate, key) }
 
     override fun matchesDirectCommitted(
-        candidate: Any,
-        key: Any,
-        permit: Any,
+        candidate: LegacyAcquisition,
+        key: LegacyOwnershipKey,
+        permit: DirectClaimPermit,
         domain: OwnedDomain,
         action: DirectClaimAction,
     ): Boolean =
         Thread.holdsLock(gate) &&
             authentic(key) &&
-            candidate is LegacyAcquisition &&
             candidate.isDirectAssociation(permit) &&
             shared.domains[domain.generation] === domain &&
             when (action) {
@@ -264,18 +263,18 @@ internal class RuntimeLegacyControl(
             }
 
     override fun boundaryQuiescent(
-        candidate: Any,
-        key: Any,
-        permit: Any,
+        candidate: LegacyAcquisition,
+        key: LegacyOwnershipKey,
+        permit: LegacyDrainPermit,
     ): Boolean =
         synchronized(gate) {
             current(candidate, key) && permit === drainPermit && shared.phase == ManagedRuntimePhase.Draining && participants > 0 && shared.preparations == 0 && quiescence.count == 0L
         }
 
     override fun drainEpoch(
-        candidate: Any,
-        key: Any,
-        permit: Any,
+        candidate: LegacyAcquisition,
+        key: LegacyOwnershipKey,
+        permit: LegacyDrainPermit,
     ): Long =
         synchronized(gate) {
             check(current(candidate, key) && permit === drainPermit && shared.phase == ManagedRuntimePhase.Draining && participants > 0)
@@ -283,10 +282,10 @@ internal class RuntimeLegacyControl(
         }
 
     override fun canReserve(
-        candidate: Any,
-        key: Any,
+        candidate: LegacyAcquisition,
+        key: LegacyOwnershipKey,
         expectedEpoch: Long,
-        permit: Any,
+        permit: LegacyDrainPermit,
     ): Boolean =
         synchronized(gate) {
             current(candidate, key) &&
@@ -299,26 +298,26 @@ internal class RuntimeLegacyControl(
         }
 
     override fun releaseClean(
-        candidate: Any,
-        key: Any,
+        candidate: LegacyAcquisition,
+        key: LegacyOwnershipKey,
     ) {
         synchronized(gate) {
-            check(managerCurrent(candidate, key) && (candidate as LegacyAcquisition).cleanForRelease())
+            check(managerCurrent(candidate, key) && candidate.cleanForRelease())
             active = null
         }
     }
 
     override fun acknowledgeClean(
-        candidate: Any,
-        key: Any,
+        candidate: LegacyAcquisition,
+        key: LegacyOwnershipKey,
     ) {
         check(Thread.holdsLock(gate))
-        if (current(candidate, key) && (candidate as LegacyAcquisition).cleanForAcknowledgment()) active = null
+        if (current(candidate, key) && candidate.cleanForAcknowledgment()) active = null
     }
 
     override fun commitDomain(
-        candidate: Any,
-        key: Any,
+        candidate: LegacyAcquisition,
+        key: LegacyOwnershipKey,
         domain: OwnedDomain,
         ref: AtomicReference<OwnedDomain?>,
     ) {
@@ -326,21 +325,21 @@ internal class RuntimeLegacyControl(
     }
 
     fun transfer(
-        candidate: Any,
-        candidateKey: Any,
+        candidate: LegacyAcquisition,
+        candidateKey: LegacyOwnershipKey,
     ) {
         check(Thread.holdsLock(gate) && managerCurrent(candidate, candidateKey))
         active = null
     }
 
     override fun nextGeneration(
-        candidate: Any,
-        key: Any,
+        candidate: LegacyAcquisition,
+        key: LegacyOwnershipKey,
     ): Long = legacyGenerationOp(opsPermit, candidate, key, LegacyGenerationAction.Reserve)
 
     override fun retireStopped(
-        candidate: Any,
-        key: Any,
+        candidate: LegacyAcquisition,
+        key: LegacyOwnershipKey,
     ) {
         val previous = synchronized(gate) {
             check(managerCurrent(candidate, key))

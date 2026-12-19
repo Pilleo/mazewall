@@ -2,9 +2,11 @@ package io.mazewall.enforcer.api.execution
 
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyDefinition
-import io.mazewall.enforcer.internal.execution.Deadline
+import io.mazewall.enforcer.internal.execution.CanonicalAcquisition
 import io.mazewall.enforcer.internal.execution.GenerationPhase
 import io.mazewall.enforcer.internal.execution.HelperSupportCapture
+import io.mazewall.enforcer.internal.execution.HelperSweepController
+import io.mazewall.enforcer.internal.execution.LiveCancellationPermit
 import io.mazewall.enforcer.internal.execution.LiveRelease
 import io.mazewall.enforcer.internal.execution.LiveValidationTransport
 import io.mazewall.enforcer.internal.execution.LiveWorkerSlot
@@ -13,7 +15,10 @@ import io.mazewall.enforcer.internal.execution.OwnedDomain
 import io.mazewall.enforcer.internal.execution.OwnedInvocation
 import io.mazewall.enforcer.internal.execution.PreparedHelperReadPlan
 import io.mazewall.enforcer.internal.execution.PreparedRetirement
+import io.mazewall.enforcer.internal.execution.RuntimeLegacyControl
+import io.mazewall.enforcer.internal.execution.RuntimeOperationsPermit
 import io.mazewall.enforcer.internal.execution.ScopingPreparation
+import io.mazewall.enforcer.internal.execution.ScopingTestEffects
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperControl
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperSession
 import io.mazewall.enforcer.internal.supervisor.LiveInstallationLifetime
@@ -30,6 +35,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.seccomp.daemon.NotificationWork
 import io.mazewall.platform.seccomp.daemon.PreludeOutcome
@@ -107,13 +113,13 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
             .apply { isAccessible = true }
             .get(runtime) as ManagedRuntime.RuntimeOperations
 
-    protected fun runtimeOperationsPermit(runtime: ManagedRuntime): Any =
+    protected fun runtimeOperationsPermit(runtime: ManagedRuntime): RuntimeOperationsPermit =
         checkNotNull(
             ManagedRuntime::class.java
                 .getDeclaredField("operationsPermit")
                 .apply { isAccessible = true }
                 .get(runtime),
-        )
+        ) as RuntimeOperationsPermit
 
     private fun domainHelperSessionField() =
         OwnedDomain::class.java
@@ -156,13 +162,13 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
         domainPhaseField().set(domain, phase)
     }
 
-    protected fun domainCancellationPermit(domain: OwnedDomain): Any =
+    protected fun domainCancellationPermit(domain: OwnedDomain): LiveCancellationPermit =
         checkNotNull(
             OwnedDomain::class.java
                 .getDeclaredField("liveCancellationPermit")
                 .apply { isAccessible = true }
                 .get(domain),
-        )
+        ) as LiveCancellationPermit
 
     protected fun domainAdmission(domain: OwnedDomain): Semaphore =
         OwnedDomain::class.java
@@ -215,7 +221,8 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
 
     private fun awaitHelperSweepMethod(): Method =
         ManagedRuntime::class.java
-            .getDeclaredMethod("awaitHelperSweep", RuntimeLegacyControl::class.java, Deadline::class.java)
+            .declaredMethods
+            .single { it.name.startsWith("awaitHelperSweep-") }
             .apply { isAccessible = true }
 
     protected fun awaitHelperSweep(
@@ -224,7 +231,7 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
         deadline: Deadline,
     ): Any? =
         try {
-            awaitHelperSweepMethod().invoke(runtime, control, deadline)
+            awaitHelperSweepMethod().invoke(runtime, control, deadline.nanoTime)
         } catch (failure: InvocationTargetException) {
             throw failure.targetException
         }
@@ -341,12 +348,7 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
                 .get(domain),
         ) as LiveRelease
 
-    protected fun preparedResourcesPhaseName(resources: PreparedOperationResources): String =
-        resources.javaClass
-            .getDeclaredField("phase")
-            .apply { isAccessible = true }
-            .get(resources)
-            .toString()
+    protected fun preparedResourcesPhaseName(resources: PreparedOperationResources): String = resources.phaseNameForTest()
 
     protected fun setPolicyDefinitionAllowedFsReadPaths(
         definition: PolicyDefinition<*>,

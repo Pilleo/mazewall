@@ -1,10 +1,10 @@
 package io.mazewall.enforcer.api.execution
 
-import io.mazewall.enforcer.internal.execution.Deadline
 import io.mazewall.enforcer.internal.execution.PreparedRetirement
 import io.mazewall.ffi.enforcer.internal.PreparedPath
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.lifecycle.Deadline
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -40,7 +40,7 @@ class PreparedRetirementTest {
             assertFalse(retirement.isCurrentReleaseActor())
         } finally {
             resume.countDown()
-            retirement.await(Deadline(Duration.ofSeconds(3)))
+            retirement.await(Deadline.afterDuration(Duration.ofSeconds(3)))
         }
         assertTrue(retirement.finished())
         assertFalse(retirement.isCurrentReleaseActor())
@@ -81,7 +81,7 @@ class PreparedRetirementTest {
         try {
             assertTrue(validationEntered.await(2, TimeUnit.SECONDS))
             retirement.request()
-            retirement.await(Deadline(Duration.ofMillis(20)))
+            retirement.await(Deadline.afterDuration(Duration.ofMillis(20)))
             assertFalse(retirement.finished())
             assertTrue(pin.descriptor.isLiveForIo())
             workerRelease.countDown()
@@ -91,7 +91,7 @@ class PreparedRetirementTest {
                 .keys
                 .single { it.name == name }
                 .interrupt()
-            retirement.await(Deadline(Duration.ofMillis(20)))
+            retirement.await(Deadline.afterDuration(Duration.ofMillis(20)))
             assertFalse(retirement.finished())
             assertTrue(pin.descriptor.isLiveForIo())
         } finally {
@@ -99,7 +99,7 @@ class PreparedRetirementTest {
             validationRelease.countDown()
             worker.join(2000)
             validator.join(2000)
-            retirement.await(Deadline(Duration.ofSeconds(3)))
+            retirement.await(Deadline.afterDuration(Duration.ofSeconds(3)))
         }
         assertTrue(retirement.finished())
         assertFalse(pin.descriptor.isLiveForIo())
@@ -134,7 +134,7 @@ class PreparedRetirementTest {
             .single { it.name == name }
             .uncaughtExceptionHandler = Thread.UncaughtExceptionHandler { _, error -> uncaught.set(error) }
         retirement.request()
-        retirement.await(Deadline(Duration.ofSeconds(3)))
+        retirement.await(Deadline.afterDuration(Duration.ofSeconds(3)))
         assertTrue(retirement.finished())
         assertFalse(first.descriptor.isLiveForIo())
         assertFalse(second.descriptor.isLiveForIo())
@@ -155,7 +155,7 @@ class PreparedRetirementTest {
         retirement.start()
         try {
             retirement.request()
-            retirement.await(Deadline(Duration.ofSeconds(3)))
+            retirement.await(Deadline.afterDuration(Duration.ofSeconds(3)))
             assertFalse(retirement.finished())
             val terminal = requireNotNull(retirement.outcome())
             assertFalse(terminal.releaseAttempted)

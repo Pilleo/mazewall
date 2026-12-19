@@ -5,6 +5,7 @@ import io.mazewall.enforcer.api.OperationAdapter
 import io.mazewall.enforcer.api.OperationBinding
 import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
+import io.mazewall.enforcer.internal.execution.DirectResolutionCapture
 import io.mazewall.enforcer.internal.execution.PreparedResourceSet
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.enforcer.internal.PreparedPath
@@ -22,6 +23,7 @@ import org.junit.jupiter.api.parallel.Isolated
 import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.IdentityHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -124,16 +126,23 @@ class DirectResolutionCaptureTest {
         check(ToolProvider.getSystemJavaCompiler().run(null, null, null, "-d", root.toString(), source.toString()) == 0)
         val previous = LinuxNative.snapshot().engineIdentity as NativeEngine
         val attempts = AtomicInteger()
+        val attemptsPerFd = IdentityHashMap<Any, Int>()
+        val targetFd = AtomicInteger(-1)
         val failure = IllegalStateException("result close unknown")
         val replacement = AtomicReference<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?>()
         val native = object : NativeEngine by previous {
             override val fileSystem = object : NativeFileSystem by previous.fileSystem {
                 override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                    attempts.incrementAndGet()
-                    previous.fileSystem.close(fd).getOrThrow("actual result close")
-                    replacement.set(previous.networking.socket(1, 1 or NativeConstants.SOCK_CLOEXEC, 0).getFdOrThrow("replacement", FileDescriptorRole.UnixSocket))
-                    assertEquals(fd.value, checkNotNull(replacement.get()).value)
-                    throw failure
+                    val call = attempts.incrementAndGet()
+                    attemptsPerFd[fd] = (attemptsPerFd[fd] ?: 0) + 1
+                    if (call == 1) {
+                        targetFd.set(fd.value)
+                        previous.fileSystem.close(fd).getOrThrow("actual result close")
+                        replacement.set(previous.networking.socket(1, 1 or NativeConstants.SOCK_CLOEXEC, 0).getFdOrThrow("replacement", FileDescriptorRole.UnixSocket))
+                        assertEquals(fd.value, checkNotNull(replacement.get()).value)
+                        throw failure
+                    }
+                    return previous.fileSystem.close(fd)
                 }
             }
         }
@@ -144,12 +153,15 @@ class DirectResolutionCaptureTest {
                 val owner = DirectResolutionCapture.create()
                 val result = owner.prepare(RuntimeProfile.HOTSPOT_JIT, policy, loader.loadClass("sample.Selected"), emptySet())
                 val first = kotlin.test.assertFailsWith<IllegalStateException> { result.close() }
+                val totalAfterFirst = attempts.get()
                 val second = kotlin.test.assertFailsWith<IllegalStateException> { result.close() }
                 kotlin.test.assertNotSame(first, second)
                 assertSame(failure, first.cause)
                 assertSame(failure, second.cause)
                 assertSame(failure, (owner.retire() as DirectResolutionCapture.Retirement.Unknown).history)
-                assertEquals(1, attempts.get())
+                assertTrue(totalAfterFirst >= 2, "sibling slots must still be closed when one slot is unknown")
+                assertEquals(totalAfterFirst, attempts.get(), "subsequent close/retire must not replay any slot")
+                assertTrue(attemptsPerFd.values.all { it == 1 }, "no slot may be attempted more than once")
                 assertTrue(checkNotNull(replacement.get()).isLiveForIo())
             }
         } finally {
@@ -254,12 +266,16 @@ class DirectResolutionCaptureTest {
         val fatal = AssertionError("new cleanup fatal")
         val primary = IllegalArgumentException("body failure")
         val attempts = AtomicInteger()
+        val attemptsPerFd = IdentityHashMap<Any, Int>()
         val native = object : NativeEngine by previous {
             override val fileSystem = object : NativeFileSystem by previous.fileSystem {
                 override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                    attempts.incrementAndGet()
-                    previous.fileSystem.close(fd).getOrThrow("actual close")
-                    throw fatal
+                    attemptsPerFd[fd] = (attemptsPerFd[fd] ?: 0) + 1
+                    if (attempts.incrementAndGet() == 1) {
+                        previous.fileSystem.close(fd).getOrThrow("actual close")
+                        throw fatal
+                    }
+                    return previous.fileSystem.close(fd)
                 }
             }
         }
@@ -277,10 +293,12 @@ class DirectResolutionCaptureTest {
                 } else {
                     kotlin.test.assertFailsWith<IllegalArgumentException> { result.use { throw primary } }
                 }
+                val totalAfterClose = attempts.get()
                 assertSame(primary, observed)
                 assertTrue(primary.suppressed.any { it === fatal })
                 assertSame(fatal, (owner.retire() as DirectResolutionCapture.Retirement.Unknown).history)
-                assertEquals(1, attempts.get())
+                assertEquals(totalAfterClose, attempts.get())
+                assertTrue(attemptsPerFd.values.all { it == 1 })
             }
         } finally {
             LinuxNative.setEngine(previous)
@@ -501,10 +519,10 @@ class DirectResolutionCaptureTest {
     }
 
     @Test
-    fun `unknown actual descendant close retains artifact root and never closes reused descriptor`() = descendantUnknown(false)
+    fun `unknown actual descendant close closes sibling root and never replays reused descriptor`() = descendantUnknown(false)
 
     @Test
-    fun `fatal actual descendant close retains original fatal and parent root`() = descendantUnknown(true)
+    fun `fatal actual descendant close retains original fatal closes sibling root and never replays`() = descendantUnknown(true)
 
     private fun descendantUnknown(fatal: Boolean) {
         val root = Files.createDirectory(directory.resolve("unknown-tree"))
@@ -566,7 +584,7 @@ class DirectResolutionCaptureTest {
                     assertSame(fault, (owner.retire() as DirectResolutionCapture.Retirement.Unknown).history)
                 }
                 val count = closes.get()
-                assertTrue(Files.isSameFile(Path.of("/proc/self/fd/${rootFd.get()}"), root))
+                kotlin.test.assertFalse(Files.exists(Path.of("/proc/self/fd/${rootFd.get()}")), "independent sibling root FD must close instead of leaking")
                 assertSame(fault, (owner.retire() as DirectResolutionCapture.Retirement.Unknown).history)
                 assertEquals(count, closes.get())
                 assertTrue(checkNotNull(replacement.get()).isLiveForIo())

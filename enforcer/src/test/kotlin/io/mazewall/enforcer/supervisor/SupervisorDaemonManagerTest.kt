@@ -5,13 +5,13 @@ import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.enforcer.api.MockProcess
 import io.mazewall.enforcer.api.MockProcessLauncher
 import io.mazewall.enforcer.api.MockSocketManager
-import io.mazewall.enforcer.api.execution.CanonicalAcquisition
-import io.mazewall.enforcer.api.execution.CanonicalAcquisitionState
 import io.mazewall.enforcer.api.execution.DrainReport
 import io.mazewall.enforcer.api.execution.ManagedRuntime
 import io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionStatus
 import io.mazewall.enforcer.diagnostics.DiagnosticEventListener
 import io.mazewall.enforcer.diagnostics.MazewallEvents
+import io.mazewall.enforcer.internal.execution.CanonicalAcquisition
+import io.mazewall.enforcer.internal.execution.CanonicalAcquisitionState
 import io.mazewall.enforcer.state.ContainerState
 import io.mazewall.enforcer.state.ContainmentStateRegistry
 import io.mazewall.ffi.NativeConstants
@@ -73,11 +73,11 @@ class SupervisorDaemonManagerTest {
             supervisorBootstrapObservations(mutableListOf()),
         )
         val owner = ManagedRuntime.newCanonicalAcquisition()
-        owner.state = CanonicalAcquisitionState.Starting
+        owner.state = CanonicalAcquisitionState.Starting(Thread.currentThread())
         owner.setupInFlight = true
         val observed = AtomicReference<Throwable>()
         val starter = Thread {
-            owner.startActor = Thread.currentThread()
+            owner.state = CanonicalAcquisitionState.Starting(Thread.currentThread())
             try {
                 owner.startHelperForBootstrap(manager)
             } catch (failure: Throwable) {
@@ -118,8 +118,7 @@ class SupervisorDaemonManagerTest {
 
     private fun startedCanonicalHelper(manager: SupervisorDaemonManager): CanonicalAcquisition {
         val owner = ManagedRuntime.newCanonicalAcquisition()
-        owner.state = CanonicalAcquisitionState.Starting
-        owner.startActor = Thread.currentThread()
+        owner.state = CanonicalAcquisitionState.Starting(Thread.currentThread())
         owner.startHelperForBootstrap(manager)
         return owner
     }
@@ -166,8 +165,7 @@ class SupervisorDaemonManagerTest {
             onUnexpectedExit = {},
         )
         val prior = owner.state
-        owner.state = CanonicalAcquisitionState.Starting
-        owner.startActor = Thread.currentThread()
+        owner.state = CanonicalAcquisitionState.Starting(Thread.currentThread())
         val previousProcessState = ContainmentStateRegistry.processState
         try {
             ContainmentStateRegistry.processState = ContainerState()

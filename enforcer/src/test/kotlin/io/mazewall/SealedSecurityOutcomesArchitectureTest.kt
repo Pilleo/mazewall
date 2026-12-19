@@ -102,8 +102,8 @@ class SealedSecurityOutcomesArchitectureTest {
                 "io.mazewall.enforcer.internal.execution.FrozenStackScoping\$Legacy",
                 "io.mazewall.enforcer.internal.execution.FrozenStackScoping\$Live",
             ),
-            "io.mazewall.enforcer.api.execution.CheckedOperations" to setOf(
-                "io.mazewall.enforcer.api.execution.CheckedOperationsImpl",
+            "io.mazewall.enforcer.internal.execution.CheckedOperations" to setOf(
+                "io.mazewall.enforcer.internal.execution.CheckedOperationsImpl",
             ),
             "io.mazewall.platform.engine.InstallationState" to setOf(
                 "io.mazewall.platform.engine.InstallationState\$Staging",

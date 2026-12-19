@@ -19,10 +19,10 @@ import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.execution.DomainLimits
 import io.mazewall.enforcer.api.execution.ManagedRuntime
 import io.mazewall.enforcer.api.execution.PreparedOperationResources
-import io.mazewall.enforcer.internal.execution.Deadline
 import io.mazewall.enforcer.internal.execution.FrozenStackScoping
 import io.mazewall.enforcer.internal.execution.HelperBinding
 import io.mazewall.enforcer.internal.execution.HelperSupportLifetime
+import io.mazewall.enforcer.internal.execution.LiveCancellationPermit
 import io.mazewall.enforcer.internal.execution.LiveValidationTransport
 import io.mazewall.enforcer.internal.execution.LiveWorkerSlot
 import io.mazewall.enforcer.internal.execution.OwnedDomain
@@ -61,6 +61,7 @@ import io.mazewall.platform.engine.WorkerOwner
 import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.seccomp.daemon.PreludeOutcome
@@ -539,7 +540,7 @@ class LiveAuthorizationFlowTest {
             val permit = domainInstance.javaClass
                 .getDeclaredField("liveCancellationPermit")
                 .apply { isAccessible = true }
-                .get(domainInstance)
+                .get(domainInstance) as LiveCancellationPermit
             val invocation = OwnedInvocation(
                 domainInstance,
                 Callable {
@@ -649,7 +650,7 @@ class LiveAuthorizationFlowTest {
             workerRelease.countDown()
             workerThread?.join(3000)
             domainInstance.beginDrain()
-            domainInstance.awaitRetirement(Deadline(Duration.ofSeconds(5)))
+            domainInstance.awaitRetirement(Deadline.afterDuration(Duration.ofSeconds(5)))
             unregisterDomainFromRuntime()
             runtime.drain(Duration.ofSeconds(5))
             loader.close()
@@ -659,7 +660,7 @@ class LiveAuthorizationFlowTest {
             workerRelease.countDown()
             workerThread?.join(3000)
             domainInstance.beginDrain()
-            domainInstance.awaitRetirement(Deadline(Duration.ofSeconds(5)))
+            domainInstance.awaitRetirement(Deadline.afterDuration(Duration.ofSeconds(5)))
             unregisterDomainFromRuntime()
             plan.close()
             resources.close()

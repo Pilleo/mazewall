@@ -36,26 +36,32 @@ class SubprocessUserNotifCollectorTest {
         val spawner = Tid(100)
         val child = Tid(200)
         val grandchild = Tid(300)
+        val awaiting = SessionGateState.AwaitingInitialChildExec(spawner)
+        val observing = SessionGateState.ObservingChildTree(spawner)
 
         assertEquals(
-            SessionGateState.AwaitingInitialChildExec to GateAction.CONTINUE_AND_DISCARD,
-            SubprocessUserNotifCollector.evaluateSessionGate(SessionGateState.AwaitingInitialChildExec, spawner, spawner, Syscall.OPENAT),
+            SessionGateState.Uninitialized to GateAction.CONTINUE_AND_DISCARD,
+            SubprocessUserNotifCollector.evaluateSessionGate(SessionGateState.Uninitialized, child, Syscall.EXECVE),
         )
         assertEquals(
-            SessionGateState.AwaitingInitialChildExec to GateAction.CONTINUE_AND_DISCARD,
-            SubprocessUserNotifCollector.evaluateSessionGate(SessionGateState.AwaitingInitialChildExec, child, spawner, Syscall.OPENAT),
+            awaiting to GateAction.CONTINUE_AND_DISCARD,
+            SubprocessUserNotifCollector.evaluateSessionGate(awaiting, spawner, Syscall.OPENAT),
         )
         assertEquals(
-            SessionGateState.ObservingChildTree to GateAction.RECORD_AND_CONTINUE,
-            SubprocessUserNotifCollector.evaluateSessionGate(SessionGateState.AwaitingInitialChildExec, child, spawner, Syscall.EXECVE),
+            awaiting to GateAction.CONTINUE_AND_DISCARD,
+            SubprocessUserNotifCollector.evaluateSessionGate(awaiting, child, Syscall.OPENAT),
         )
         assertEquals(
-            SessionGateState.ObservingChildTree to GateAction.RECORD_AND_CONTINUE,
-            SubprocessUserNotifCollector.evaluateSessionGate(SessionGateState.ObservingChildTree, grandchild, spawner, Syscall.CONNECT),
+            observing to GateAction.RECORD_AND_CONTINUE,
+            SubprocessUserNotifCollector.evaluateSessionGate(awaiting, child, Syscall.EXECVE),
         )
         assertEquals(
-            SessionGateState.ObservingChildTree to GateAction.CONTINUE_AND_DISCARD,
-            SubprocessUserNotifCollector.evaluateSessionGate(SessionGateState.ObservingChildTree, spawner, spawner, Syscall.OPENAT),
+            observing to GateAction.RECORD_AND_CONTINUE,
+            SubprocessUserNotifCollector.evaluateSessionGate(observing, grandchild, Syscall.CONNECT),
+        )
+        assertEquals(
+            observing to GateAction.CONTINUE_AND_DISCARD,
+            SubprocessUserNotifCollector.evaluateSessionGate(observing, spawner, Syscall.OPENAT),
         )
     }
 

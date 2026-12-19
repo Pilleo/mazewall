@@ -1,22 +1,16 @@
-package io.mazewall.enforcer.api.execution
+package io.mazewall.enforcer.internal.execution
 
 import io.mazewall.enforcer.api.CanonicalPolicyArtifact
 import io.mazewall.enforcer.api.InstallationEnvironment
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.api.Uncompiled
+import io.mazewall.enforcer.api.execution.DomainLimits
+import io.mazewall.enforcer.api.execution.InProcessDomain
+import io.mazewall.enforcer.api.execution.ManagedRuntime
+import io.mazewall.enforcer.api.execution.PreparedOperationResources
+import io.mazewall.enforcer.api.execution.PreparedStackScoping
 import io.mazewall.enforcer.api.frozenCopy
-import io.mazewall.enforcer.internal.execution.Deadline
-import io.mazewall.enforcer.internal.execution.FrozenStackScoping
-import io.mazewall.enforcer.internal.execution.HelperBinding
-import io.mazewall.enforcer.internal.execution.HelperSupportCapture
-import io.mazewall.enforcer.internal.execution.HelperSupportLifetime
-import io.mazewall.enforcer.internal.execution.LiveWorkerSlot
-import io.mazewall.enforcer.internal.execution.OwnedDomain
-import io.mazewall.enforcer.internal.execution.PreparedHelperReadPlan
-import io.mazewall.enforcer.internal.execution.ReviewedHelperSupport
-import io.mazewall.enforcer.internal.execution.ScopingPreparation
-import io.mazewall.enforcer.internal.execution.releaseCleanupSuccessful
 import io.mazewall.enforcer.internal.supervisor.SupervisorContext
 import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
 import io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap
@@ -24,6 +18,7 @@ import io.mazewall.landlock.PreparedLandlock
 import io.mazewall.platform.engine.InstallationOwner
 import io.mazewall.platform.engine.LiveCompletion
 import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.lifecycle.Deadline
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.concurrent.CancellationException
@@ -591,12 +586,11 @@ internal fun attachCheckedScopingOwnerStep(
     preparation: ScopingPreparation,
     owner: InstallationOwner,
 ) {
-    check(shared.checkedAttachPhase === CheckedAttachPhase.RawRetained)
+    check(shared.checkedAttachPhase is CheckedAttachPhase.RawRetained)
     check(shared.scopingPreparation === preparation && shared.checkedClaimed && shared.checkedProducer === Thread.currentThread())
     check(!shared.checkedUnknown && shared.checkedRawOwner === owner)
     transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.Reserved(owner))
     shared.checkedAttachPhase = CheckedAttachPhase.ReducerAttached
-    shared.checkedRawOwner = null
 }
 
 internal fun recordResourcesClaimedLocked(

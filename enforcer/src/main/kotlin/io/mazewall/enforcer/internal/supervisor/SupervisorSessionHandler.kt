@@ -136,7 +136,7 @@ internal class SupervisorSessionHandler internal constructor(
                 SupervisorReplyContext(context.request.id, context.response),
             )
             SupervisorSessionEffect.PostTerminalObservation -> false
-            SupervisorSessionEffect.ResolvePath, null -> false
+            SupervisorSessionEffect.ResolvePath, SupervisorSessionEffect.None -> false
         }
 
     context(arena: NativeArena)
@@ -155,7 +155,7 @@ internal class SupervisorSessionHandler internal constructor(
                         SupervisorReplyContext(context.request.id, context.response),
                     )
                     SupervisorSessionEffect.PostTerminalObservation, SupervisorSessionEffect.RequestJvmVerdict,
-                    SupervisorSessionEffect.ResolvePath, null,
+                    SupervisorSessionEffect.ResolvePath, SupervisorSessionEffect.None,
                     -> false
                 }
             }
@@ -176,7 +176,7 @@ internal class SupervisorSessionHandler internal constructor(
             is SupervisorSessionEffect.Abort -> finish(SupervisorReplyEffect.Error(effect.errno), SupervisorReplyContext(context.request.id, context.response))
             is SupervisorSessionEffect.ExecuteRoute, is SupervisorSessionEffect.ProtocolViolation,
             SupervisorSessionEffect.PostTerminalObservation, SupervisorSessionEffect.RequestJvmVerdict,
-            SupervisorSessionEffect.ResolvePath, null,
+            SupervisorSessionEffect.ResolvePath, SupervisorSessionEffect.None,
             -> Unit
         }
         recycle()

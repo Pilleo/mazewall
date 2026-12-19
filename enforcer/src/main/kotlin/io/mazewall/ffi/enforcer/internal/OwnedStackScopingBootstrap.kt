@@ -131,7 +131,7 @@ internal class CheckedBootstrapAssociation(
         private set
 
     internal fun bindHelperContext(
-        owner: io.mazewall.enforcer.api.execution.CanonicalAcquisition,
+        owner: io.mazewall.enforcer.internal.execution.CanonicalAcquisition,
         context: io.mazewall.enforcer.internal.supervisor.SupervisorContext,
     ) {
         owner.requireHelperContext(this, context)

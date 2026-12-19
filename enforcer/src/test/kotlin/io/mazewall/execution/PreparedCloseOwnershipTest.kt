@@ -13,9 +13,13 @@ import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.internal.execution.ConfinedHelperConfiguration
-import io.mazewall.enforcer.internal.execution.Deadline
+import io.mazewall.enforcer.internal.execution.DirectClaimAction
+import io.mazewall.enforcer.internal.execution.DirectResolutionCapture
 import io.mazewall.enforcer.internal.execution.DomainDrainSnapshot
 import io.mazewall.enforcer.internal.execution.FrozenStackScoping
+import io.mazewall.enforcer.internal.execution.LegacyAcquisition
+import io.mazewall.enforcer.internal.execution.LegacyDrainPermit
+import io.mazewall.enforcer.internal.execution.LegacyOwnershipKey
 import io.mazewall.enforcer.internal.execution.PreparedResourceSet
 import io.mazewall.ffi.enforcer.internal.PreparedPath
 import io.mazewall.landlock.LandlockRuleset
@@ -26,6 +30,7 @@ import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.UsesProcessDescriptors
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
@@ -234,10 +239,10 @@ class PreparedCloseOwnershipTest {
 internal object PreparedCloseOwnershipProbe {
     private val fiveSeconds: Duration = Duration.ofSeconds(5)
     private val legacyEffectsClass: Class<*> by lazy {
-        Class.forName("io.mazewall.enforcer.api.execution.LegacyAcquisitionEffects")
+        Class.forName("io.mazewall.enforcer.internal.execution.LegacyAcquisitionEffects")
     }
     private val carrierClass: Class<*> by lazy {
-        Class.forName("io.mazewall.enforcer.api.execution.LegacyAcquisition")
+        Class.forName("io.mazewall.enforcer.internal.execution.LegacyAcquisition")
     }
 
     @JvmStatic
@@ -417,9 +422,9 @@ internal object PreparedCloseOwnershipProbe {
         attempts: AtomicInteger,
     ) {
         val control = checkNotNull(readFieldFrom(ManagedRuntime::class.java, runtime, "legacyControl"))
-        val record = checkNotNull(readField(control, "active"))
-        val capture = checkNotNull(readField(record, "managedCapture"))
-        val key = checkNotNull(readFieldFrom(ManagedRuntime::class.java, runtime, "legacyOwnershipKey"))
+        val record = checkNotNull(readField(control, "active")) as LegacyAcquisition
+        val capture = checkNotNull(readField(record, "managedCapture")) as PreparedResourceSet.ManagedCapture
+        val key = checkNotNull(readFieldFrom(ManagedRuntime::class.java, runtime, "legacyOwnershipKey")) as LegacyOwnershipKey
         check(runCatching { PreparedPath.ManagedSlot(foreign, key, record, capture, environmentNative(runtime), first) {}.open() }.exceptionOrNull() is IllegalStateException)
         check(runCatching { PreparedPath.ManagedSlot(runtime, key, record, capture, environmentNative(runtime), first) {}.open() }.exceptionOrNull() is IllegalStateException)
         val definition = readField(checkNotNull(readField(record, "request")), "definition") as PolicyDefinition<*>
@@ -638,9 +643,9 @@ internal object PreparedCloseOwnershipProbe {
             verifyDirectBindingPrerequisites(spec, selected, policy, writable)
             val actualOwner = DirectResolutionCapture.create().also(onOwner)
             val operation = actualOwner.prepare(RuntimeProfile.HOTSPOT_JIT, policy, selected, if (spec.strictJar) setOf(jar) else emptySet())
-            val captured = checkNotNull(readField(actualOwner, "captured"))
-            val artifact = readField(captured, "root") as PreparedPath
-            val resources = readField(captured, "resources") as PreparedResourceSet
+            val captured = checkNotNull(actualOwner.capturedForTest())
+            val artifact = checkNotNull(captured.root)
+            val resources = captured.resources
             val strictPaths = readFieldFrom(PreparedResourceSet::class.java, resources, "strict") as List<PreparedPath>
             check(strictPaths.size == if (spec.strictJar) 1 else 0)
             if (spec.writeGrant) check(resources.grants.any { it.write && Files.isSameFile(it.path.resolved, requireNotNull(writable)) })
@@ -704,13 +709,12 @@ internal object PreparedCloseOwnershipProbe {
         directOwner: DirectResolutionCapture?,
         operation: PreparedOperationResources,
     ): Pair<FileDescriptor<*, FdState.Open, FdOwnership.Owned>, List<FileDescriptor<*, FdState.Open, FdOwnership.Owned>>> {
-        val capture = directOwner?.let { readField(it, "captured") } ?: return run {
-            val artifact = checkNotNull(readField(operation, "artifact"))
-            val artifactPath = readField(artifact, "path") as PreparedPath
+        val capture = directOwner?.capturedForTest() ?: return run {
+            val artifactPath = operation.legacyArtifactForTest().path
             artifactPath.descriptor to operation.resources.grants.map { it.path.descriptor }
         }
-        val artifactPath = readField(capture, "root") as PreparedPath
-        val grants = (readField(capture, "resources") as PreparedResourceSet).grants.map { it.path.descriptor }
+        val artifactPath = checkNotNull(capture.root)
+        val grants = capture.resources.grants.map { it.path.descriptor }
         return artifactPath.descriptor to grants
     }
 
@@ -806,7 +810,7 @@ internal object PreparedCloseOwnershipProbe {
         val runtimeLock = checkNotNull(readFieldFrom(ManagedRuntime::class.java, runtime, "lock"))
         val executor = checkNotNull(readFieldFrom(ManagedRuntime::class.java, runtime, "manager"))
         val legacy = FrozenStackScoping.Legacy(DefaultStacktraceScopingPolicy)
-        val requestClass = Class.forName("io.mazewall.enforcer.api.execution.LegacyAcquisitionRequest")
+        val requestClass = Class.forName("io.mazewall.enforcer.internal.execution.LegacyAcquisitionRequest")
         val forgedRequest = requestClass.declaredConstructors.single().apply { isAccessible = true }.newInstance(
             policy.definition,
             DomainLimits(1, 1),
@@ -819,10 +823,10 @@ internal object PreparedCloseOwnershipProbe {
         )
         val forged = runCatching {
             val control = checkNotNull(readFieldFrom(ManagedRuntime::class.java, runtime, "legacyControl"))
-            carrierConstructor.newInstance(runtime, control, Any(), runtimeLock, executor, environment, effects, forgedRequest)
+            carrierConstructor.newInstance(runtime, control, LegacyOwnershipKey(), runtimeLock, executor, environment, effects, forgedRequest)
         }.exceptionOrNull()
         check(forged is java.lang.reflect.InvocationTargetException && forged.cause is IllegalStateException && storedCount() == 0) { "forged key must fail before acquisition" }
-        val controlInterface = Class.forName("io.mazewall.enforcer.api.execution.LegacyControlOps")
+        val controlInterface = Class.forName("io.mazewall.enforcer.internal.execution.LegacyControlOps")
         val fakeControl = java.lang.reflect.Proxy
             .newProxyInstance(controlInterface.classLoader, arrayOf(controlInterface)) { _, _, _ -> error("forged control must not be invoked") }
         val realKey = checkNotNull(readFieldFrom(ManagedRuntime::class.java, runtime, "legacyOwnershipKey"))
@@ -882,8 +886,7 @@ internal object PreparedCloseOwnershipProbe {
             "zero-deadline drain must count the physically live original manager without inventing an unfinished invocation: $immediate"
         }
         if (!mode.unknown) {
-            val await = carrierClass.getDeclaredMethod("awaitCleanup", Deadline::class.java, Any::class.java).apply { isAccessible = true }
-            check(await.invoke(slot, Deadline(Duration.ofSeconds(1)), Any()) == false) { "direct carrier call without a live drain must not reserve cleanup" }
+            check(!(slot as LegacyAcquisition).awaitCleanup(Deadline.afterDuration(Duration.ofSeconds(1)), LegacyDrainPermit())) { "direct carrier call without a live drain must not reserve cleanup" }
             check(beforeCount == 1 && closes.get() == 0) { "expired drain must not dispatch a retry" }
         }
         val pins = readField(slot, "localResources") as PreparedResourceSet
@@ -941,8 +944,9 @@ internal object PreparedCloseOwnershipProbe {
                 }
                 val result = if (mode.concurrent) {
                     runConcurrentLegacyDrain(runtime, enteredSweep, releaseSweep, { before }, { state.closes.get() }) {
-                        val forgedAwait = carrierClass.getDeclaredMethod("awaitCleanup", Deadline::class.java, Any::class.java).apply { isAccessible = true }
-                        check(forgedAwait.invoke(slot, Deadline(Duration.ofSeconds(10)), Any()) == false) { "foreign deadline and permit cannot enter a live drain cohort" }
+                        check(!(slot as LegacyAcquisition).awaitCleanup(Deadline.afterDuration(Duration.ofSeconds(10)), LegacyDrainPermit())) {
+                            "foreign deadline and permit cannot enter a live drain cohort"
+                        }
                     }
                 } else {
                     runtime.drain(fiveSeconds)

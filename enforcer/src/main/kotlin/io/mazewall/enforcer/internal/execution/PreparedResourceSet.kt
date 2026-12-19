@@ -93,8 +93,8 @@ internal class PreparedResourceSet private constructor(
 
     internal class ManagedCapture(
         private val runtime: io.mazewall.enforcer.api.execution.ManagedRuntime,
-        private val key: Any,
-        private val record: Any,
+        private val key: LegacyOwnershipKey,
+        private val record: LegacyAcquisition,
         private val policy: PolicyDefinition<*>,
         private val native: NativeEngine,
         private val afterStore: () -> Unit,
@@ -105,14 +105,13 @@ internal class PreparedResourceSet private constructor(
         private var phase = Phase.NEW
 
         fun permitsSlot(
-            slot: Any,
+            slot: PreparedPath.ManagedSlot,
             cleanup: Boolean,
         ): Boolean = slots.any { it === slot } && if (cleanup) phase == Phase.CLOSING else phase == Phase.CAPTURING
 
         private fun requireOwner(cleanup: Boolean) {
             check(
-                io.mazewall.enforcer.api.execution
-                .matchesManagedPath(runtime, key, record, this, null, native, cleanup),
+                matchesManagedPath(runtime, key, record, this, null, native, cleanup),
             ) { "Foreign managed capture" }
         }
 
