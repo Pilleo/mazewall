@@ -1,7 +1,7 @@
 ---
 status: active
 owner_packages: ["io.mazewall.profiler.api", "io.mazewall.profiler.internal.engine", "io.mazewall.profiler.ffi"]
-last_verified: 2026-12-18
+last_verified: 2026-12-19
 ---
 
 # Profiler (`USER_NOTIF` & `BillOfBehavior`)
@@ -10,7 +10,7 @@ last_verified: 2026-12-18
 
 ## Tier S Architecture
 
-- **Observer-only contract**: Unlike `:enforcer` containment profiles, `Profiler.profile` issues `SECCOMP_RET_USER_NOTIF` on monitored syscalls, inspects path/flag arguments out-of-band in `ProfilerSessionHandler`, and ACKs with `SECCOMP_USER_NOTIF_FLAG_CONTINUE`.
+- **Observer-only contract**: Unlike `:enforcer` containment profiles, `Profiler.profile` issues `SECCOMP_RET_USER_NOTIF` on monitored syscalls, inspects path/flag arguments out-of-band in `ProfilerSessionHandler`, and ACKs with `SECCOMP_USER_NOTIF_FLAG_CONTINUE`. `ProfilerSessionHandler` processes notifications exclusively via the nonblocking `beginNotification` / `ControlSocketExchange` reactor path (the legacy synchronous `processNotification` path and `HandshakeSession` have been removed).
 - **Two-step process-wide `TSYNC`**: Because Linux forbids `SECCOMP_FILTER_FLAG_TSYNC | SECCOMP_FILTER_FLAG_NEW_LISTENER` in a single syscall (`EINVAL`), `processWide = true` runs:
   1. `seccomp(SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_NEW_LISTENER, realFilter)` -> yields `listenerFd`.
   2. `seccomp(SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC, dummyAllowFilter)` -> synchronizes the calling thread's filter tree (including Step 1's listener filter) across all pre-existing JVM GC/JIT threads.

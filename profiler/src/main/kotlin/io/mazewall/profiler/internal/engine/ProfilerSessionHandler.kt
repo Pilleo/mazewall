@@ -4,52 +4,28 @@ import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
-import io.mazewall.ffi.memory.fill
-import io.mazewall.ffi.memory.readByte
-import io.mazewall.ffi.memory.readInt
 import io.mazewall.ffi.memory.readLong
-import io.mazewall.ffi.memory.readShort
-import io.mazewall.ffi.memory.unwrap
-import io.mazewall.ffi.memory.writeInt
-import io.mazewall.ffi.memory.writeShort
-import io.mazewall.platform.engine.LinuxNative
-import io.mazewall.platform.engine.map
-import io.mazewall.platform.engine.onSuccess
-import io.mazewall.platform.engine.recover
-import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Deadline
-import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.seccomp.UserNotifReply
 import io.mazewall.platform.seccomp.UserNotifReplyResult
 import io.mazewall.platform.seccomp.daemon.ControlSocketExchange
 import io.mazewall.platform.seccomp.daemon.ControlSocketFailure
-import io.mazewall.platform.seccomp.daemon.LoopAction
 import io.mazewall.platform.seccomp.daemon.NotifResult
 import io.mazewall.platform.seccomp.daemon.NotificationCompletionWakeup
 import io.mazewall.platform.seccomp.daemon.NotificationProgress
 import io.mazewall.platform.seccomp.daemon.NotificationWork
 import io.mazewall.platform.seccomp.daemon.SeccompNotifHandler
 import io.mazewall.platform.seccomp.daemon.SeccompStreamEnd
-import io.mazewall.profiler.api.PathResolution
-import io.mazewall.profiler.api.PathResolutionCause
-import io.mazewall.profiler.api.PathResolutionFailure
 import io.mazewall.profiler.api.SyscallEvent
 import io.mazewall.profiler.api.SyscallEventState
-import io.mazewall.profiler.api.TraceEvent
-import io.mazewall.profiler.api.combinePathResolution
-import io.mazewall.profiler.ffi.HandshakeSession
 import io.mazewall.profiler.ffi.NativeIoOperations
 import io.mazewall.profiler.ffi.ProfilerNativeCommandWriter
-import io.mazewall.profiler.ffi.SeccompReplyResult
-import io.mazewall.profiler.ffi.SeccompResponder
-import io.mazewall.profiler.ffi.TraceEventPublisher
 import io.mazewall.profiler.ffi.controlMemory
 import io.mazewall.profiler.internal.ProfilerBypassPaths
-import java.io.IOException
 
 // @ref: docs/architecture/profiler-usernotif.md — Profiler USER_NOTIF handshake, ACK loop, and event attribution
 
@@ -59,33 +35,19 @@ import java.io.IOException
 internal class ProfilerSessionHandler(
     private val socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
     listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
-    private val publisher: TraceEventPublisher,
-    private val responder: SeccompResponder,
     private val ioOps: NativeIoOperations,
-    memoryReader: ProfilerMemoryReader,
     private val syscallMap: Map<Int, String>,
+    private val preparation: ProfilerPreparation,
     private val parser: SeccompNotificationParser = RealSeccompNotificationParser,
-    private val preparation: ProfilerPreparation? = null,
     private val onShutdown: (String) -> Unit,
-) : AutoCloseable,
-    SeccompNotifHandler {
+) : SeccompNotifHandler {
     val ledger = SessionEventLedger()
-
-    private val sessionArena = NativeArena.ofShared()
-    val ackBuf: ManagedSegment = sessionArena.allocate(ACK_BUF_SIZE)
-    val socketPollFd: ManagedSegment = sessionArena.allocate(Layouts.POLLFD)
-
-    private val resolver = SyscallPathResolver(memoryReader, ledger)
 
     var state: ProfilerState = ProfilerState.ActiveSession(socketFd, listenerFd)
         private set
 
     override fun endStream(reason: SeccompStreamEnd) {
         ProfilerNativeCommandWriter.writeStreamEnd(ioOps, socketFd, reason)
-    }
-
-    override fun close() {
-        sessionArena.close()
     }
 
     @Suppress("TooGenericExceptionCaught") // Accepted notifications must be settled even when an injected parser or reader fails.
@@ -160,7 +122,6 @@ internal class ProfilerSessionHandler(
             preparing?.close()
         }
 
-        // SUPPRESSION-RATIONALE: Preparation, publication and ACK each yield to the reactor; terminal outcomes return immediately to exclude another reply attempt.
         context(arena: NativeArena)
         private fun advance(): NotificationProgress {
             val exchange = control ?: return advancePreparation()
@@ -201,7 +162,7 @@ internal class ProfilerSessionHandler(
         private fun submitPreparation(): ProfilerPreparationJob {
             val wakeup = checkNotNull(completionWakeup) { "Notification completion wakeup was not bound" }
             ledger.record(SessionEvent.Notified(System.nanoTime(), notification.pid.toLong(), notification.nr.toLong(), notification.arch))
-            return checkNotNull(preparation) { "Profiler preparation worker is unavailable" }
+            return preparation
                 .submit(notification, syscallMap[notification.nr] ?: "SYSCALL_${notification.nr}")
                 .also {
                     preparing = it
@@ -297,209 +258,6 @@ internal class ProfilerSessionHandler(
         }
     }
 
-    /**
-     * Processes a single incoming seccomp notification.
-     *
-     * ### ⚠️ FFM Memory Safety & Lifetime Invariant:
-     * To prevent off-heap/native memory segment leaks, high GC pressure, and lifetime issues,
-     * any raw seccomp_data structural slices or other native/off-heap memory resolved inside this method
-     * **must be strictly materialized into JVM heap objects** before crossing the [TraceEvent] or
-     * [SyscallEvent] boundaries (which is done here when [SyscallPathResolver.resolve] is called
-     * and the resulting event is published via [TraceEventPublisher.sendTraceEvent]).
-     *
-     * ### 🚀 MM Optimization & Arena Reuse:
-     * This method reuses the context-passed `arena` (which is the short-lived `iterationArena`
-     * managed and closed at the end of every loop iteration in [ProfilerDaemonEngine.handleSession]).
-     * This ensures that all transient native allocations (e.g., string reading, socket polling structures)
-     * are deterministically freed when the iteration completes, completely eliminating the overhead of
-     * creating a new confined arena per notification or operation.
-     *
-     * Each early result below is a terminal exactly-one-reply classification. Keeping that classification
-     * explicit prevents ACK, notification-gone, interruption, and transport paths from replying twice.
-     */
-    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [legacy-sync-boundary] Preserved for legacy mock tests until migrated to beginNotification.
-    context(arena: NativeArena)
-    fun processNotification(
-        notif: ManagedSegment,
-        resp: ManagedSegment,
-        listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
-        // SUPPRESSION-RATIONALE: The migration signature retains this parameter; the active session owns the endpoint and never fabricates ownership.
-        @Suppress("UnusedParameter") socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
-    ): NotifResult {
-        val currentState = state as? ProfilerState.ActiveSession ?: return NotifResult.TERMINATE
-
-        val parsedNotif = parser.readNotif(notif)
-        val id = parsedNotif.id
-        val pidVal = parsedNotif.pid
-
-        val handshake = HandshakeSession.Active(id, listenerFd)
-        val reply = ReplyAttempt()
-
-        return try {
-            handleActiveNotification(
-                currentState,
-                parsedNotif,
-                handshake,
-                resp,
-                reply,
-                Deadline.afterMillis(POLL_ACK_TIMEOUT_MS.toLong()),
-            )
-        } catch (e: InterruptedException) {
-            abortOnInterrupt(e)
-        } catch (e: java.nio.channels.ClosedByInterruptException) {
-            abortOnInterrupt(e)
-        } catch (e: IOException) {
-            logSessionFailure("IOException", e)
-            failTransport(handshake, resp, pidVal, reply.attempted)
-        } catch (expectedStructuralFailure: Exception) {
-            handleStructuralException(expectedStructuralFailure, reply.attempted)
-        } catch (expectedStructuralError: Error) {
-            abortOnStructuralError(expectedStructuralError)
-        }
-    }
-
-    private fun abortOnInterrupt(failure: Exception): Nothing {
-        terminateSession()
-        Thread.currentThread().interrupt()
-        throw failure
-    }
-
-    private fun handleStructuralException(
-        failure: Exception,
-        replyAttempted: Boolean,
-    ): NotifResult {
-        terminateSession()
-        logSessionFailure("Structural or unrecoverable error", failure)
-        if (!replyAttempted) throw failure
-        return NotifResult.TERMINATE
-    }
-
-    private fun abortOnStructuralError(error: Error): Nothing {
-        terminateSession()
-        logSessionFailure("Structural or unrecoverable error", error)
-        throw error
-    }
-
-    context(arena: NativeArena)
-    private fun handleActiveNotification(
-        currentState: ProfilerState.ActiveSession,
-        notification: SeccompNotification,
-        handshake: HandshakeSession.Active,
-        response: ManagedSegment,
-        reply: ReplyAttempt,
-        deadline: Deadline,
-    ): NotifResult {
-        ledger.record(SessionEvent.Notified(System.nanoTime(), notification.pid.toLong(), notification.nr.toLong(), notification.arch))
-        val event = resolveNotificationEvent(notification.pid, notification.nr, notification.args)
-        if (isNoisePath(notification.nr, event)) {
-            state = ProfilerSessionMachine.evaluate(currentState, ProfilerSessionEvent.NoisePathBypassed).state
-            reply.attempted = true
-            val sent = with(arena.unwrap) { responder.sendSeccompContinue(handshake.acknowledged(), response.unwrap) }
-            return if (sent == SeccompReplyResult.NOTIFICATION_GONE) terminateSession() else NotifResult.HANDLED
-        }
-        val waitingState = transitionToAckWait(currentState, notification.id, event)
-        state = waitingState
-        val result = deliverAndAwaitAck(notification.pid, event, handshake, deadline)
-        return handleHandshakeResult(result, waitingState, response, notification.pid, reply)
-    }
-
-    context(arena: NativeArena)
-    private fun handleHandshakeResult(
-        result: HandshakeSession,
-        waitingState: ProfilerState,
-        response: ManagedSegment,
-        pid: Int,
-        reply: ReplyAttempt,
-    ): NotifResult =
-        when (result) {
-            is HandshakeSession.Success -> handleSuccessfulHandshake(result, waitingState, response, pid, reply)
-            is HandshakeSession.Failed -> handleFailedHandshake(result, waitingState, response, pid, reply)
-            is HandshakeSession.PassedThrough -> handlePassedThrough(result, waitingState, response, pid, reply)
-            is HandshakeSession.Active -> {
-                state = ProfilerSessionMachine.evaluate(waitingState, ProfilerSessionEvent.HandshakeFailed).state
-                NotifResult.TERMINATE
-            }
-        }
-
-    context(arena: NativeArena)
-    private fun handleSuccessfulHandshake(
-        result: HandshakeSession.Success,
-        waitingState: ProfilerState,
-        response: ManagedSegment,
-        pid: Int,
-        reply: ReplyAttempt,
-    ): NotifResult {
-        ledger.record(SessionEvent.AckReceived(System.nanoTime(), pid.toLong()))
-        state = ProfilerSessionMachine.evaluate(waitingState, ProfilerSessionEvent.AckSucceeded()).state
-        reply.attempted = true
-        val sent = with(arena.unwrap) { responder.sendSeccompContinue(result, response.unwrap) }
-        if (sent == SeccompReplyResult.NOTIFICATION_GONE) return terminateSession()
-        ledger.record(SessionEvent.ContinueReplied(System.nanoTime(), pid.toLong(), 0L))
-        result.deferredShutdownReason?.let(onShutdown)
-        return NotifResult.HANDLED
-    }
-
-    context(arena: NativeArena)
-    private fun handleFailedHandshake(
-        result: HandshakeSession.Failed,
-        waitingState: ProfilerState,
-        response: ManagedSegment,
-        pid: Int,
-        reply: ReplyAttempt,
-    ): NotifResult {
-        state = ProfilerSessionMachine.evaluate(waitingState, ProfilerSessionEvent.HandshakeFailed).state
-        reply.attempted = true
-        val sent = with(arena.unwrap) { responder.sendSeccompError(result, response.unwrap, ECONNRESET) }
-        if (sent == SeccompReplyResult.NOTIFICATION_GONE) return terminateSession()
-        ledger.record(SessionEvent.ErrorReplied(System.nanoTime(), pid.toLong(), ECONNRESET))
-        return NotifResult.TERMINATE
-    }
-
-    context(arena: NativeArena)
-    private fun handlePassedThrough(
-        result: HandshakeSession.PassedThrough,
-        waitingState: ProfilerState,
-        response: ManagedSegment,
-        pid: Int,
-        reply: ReplyAttempt,
-    ): NotifResult {
-        ledger.record(SessionEvent.AckReceived(System.nanoTime(), pid.toLong()))
-        state = ProfilerSessionMachine
-            .evaluate(waitingState, ProfilerSessionEvent.AckSucceeded(ProfilerAckOutcome.Action.PassThrough))
-            .state
-        reply.attempted = true
-        val sent = with(arena.unwrap) { responder.sendSeccompContinue(result.acknowledged(), response.unwrap) }
-        if (sent == SeccompReplyResult.NOTIFICATION_GONE) return terminateSession()
-        ledger.record(SessionEvent.ContinueReplied(System.nanoTime(), pid.toLong(), 0L))
-        return NotifResult.PASS_THROUGH
-    }
-
-    // SUPPRESSION-RATIONALE: [legacy-sync-boundary] Preserved for legacy mock tests until migrated to beginNotification; records secondary error-reply failures after session termination.
-    @Suppress("TooGenericExceptionCaught")
-    context(arena: NativeArena)
-    private fun failTransport(
-        handshake: HandshakeSession.Active,
-        response: ManagedSegment,
-        pid: Int,
-        replyAttempted: Boolean,
-    ): NotifResult {
-        terminateSession()
-        if (replyAttempted) return NotifResult.TERMINATE
-        try {
-            val reply = with(arena.unwrap) { responder.sendSeccompError(handshake.failed(), response.unwrap, ECONNRESET) }
-            if (reply == SeccompReplyResult.SENT) ledger.record(SessionEvent.ErrorReplied(System.nanoTime(), pid.toLong(), ECONNRESET))
-        } catch (interrupted: InterruptedException) {
-            Thread.currentThread().interrupt()
-            throw interrupted
-        } catch (interrupted: java.nio.channels.ClosedByInterruptException) {
-            Thread.currentThread().interrupt()
-            throw interrupted
-        } catch (expectedReplyFailure: Exception) {
-            logSessionFailure("Error reply failed", expectedReplyFailure)
-        }
-        return NotifResult.TERMINATE
-    }
-
     private fun terminateSession(): NotifResult {
         state = ProfilerSessionMachine.evaluate(state, ProfilerSessionEvent.TransportFailed).state
         return NotifResult.TERMINATE
@@ -515,24 +273,6 @@ internal class ProfilerSessionHandler(
         logger.severe { "$category (${failure.javaClass.simpleName.take(MAX_SESSION_DIAGNOSTIC_TYPE_LENGTH)}); recent events=${ledger.dump().takeLast(MAX_RECENT_SESSION_EVENTS).joinToString("; ")}" }
     }
 
-    /** Materializes native notification fields into a heap-only event before publication. */
-    context(arena: NativeArena)
-    private fun resolveNotificationEvent(
-        pid: Int,
-        syscallNr: Int,
-        args: LongArray,
-    ): SyscallEvent<SyscallEventState.Resolved> {
-        val tid = Tid(pid)
-        val syscallName = syscallMap[syscallNr] ?: "SYSCALL_$syscallNr"
-        return resolver.resolve(
-            SyscallEvent<SyscallEventState.Raw>(
-            tid = tid,
-            syscallName = syscallName,
-            args = args.toCollection(ArrayList(args.size)),
-        ),
-        )
-    }
-
     private fun transitionToAckWait(
         currentState: ProfilerState.ActiveSession,
         notificationId: Long,
@@ -541,27 +281,6 @@ internal class ProfilerSessionHandler(
         ProfilerSessionMachine
         .evaluate(currentState, ProfilerSessionEvent.NotificationReceived(notificationId, event))
         .let { ProfilerSessionMachine.evaluate(it.state, ProfilerSessionEvent.EventDelivered).state }
-
-    /**
-     * Publishes a heap event and waits for its required listener acknowledgement before the
-     * tracee may receive a kernel response. This boundary must never send a seccomp reply.
-     */
-    context(arena: NativeArena)
-    private fun deliverAndAwaitAck(
-        pid: Int,
-        event: SyscallEvent<SyscallEventState.Resolved>,
-        handshake: HandshakeSession.Active,
-        deadline: Deadline,
-    ): HandshakeSession {
-        parser.writeSocketPoll(socketPollFd, socketFd.value, NativeConstants.POLLIN)
-        with(arena.unwrap) {
-            publisher.sendTraceEvent(socketFd, event)
-        }
-        ledger.record(SessionEvent.EventSent(System.nanoTime(), pid.toLong()))
-        return with(arena.unwrap) {
-            handshake.performHandshake(socketFd, ioOps, socketPollFd.unwrap, ackBuf.unwrap, onShutdown, deadline)
-        }
-    }
 
     /**
      * Noise filter bypass logic helper.
@@ -608,8 +327,4 @@ internal class ProfilerSessionHandler(
         private val logger = java.util.logging.Logger
             .getLogger(ProfilerSessionHandler::class.java.name)
     }
-
-    private class ReplyAttempt(
-        var attempted: Boolean = false,
-    )
 }

@@ -33,10 +33,8 @@ import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.profiler.*
 import io.mazewall.profiler.api.*
 import io.mazewall.profiler.api.ObservationConstructorContract
-import io.mazewall.profiler.ffi.HandshakeSession
 import io.mazewall.profiler.ffi.ProfilerTransport
 import io.mazewall.profiler.ffi.RealProfilerTransport
-import io.mazewall.profiler.ffi.SeccompReplyResult
 import io.mazewall.profiler.ffi.TransportNativeEngine
 import io.mazewall.profiler.internal.TraceStreamEndWire
 import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
@@ -106,7 +104,7 @@ class ProfilerDaemonTest {
                 LinuxNative.SyscallResult.Success(0L)
             }
         }
-        ProfilerSessionHandler(socket, listener, transport, transport, transport, reader, mapOf(2 to "OPEN"), preparation = directProfilerPreparation(reader)) {}.use { handler ->
+        ProfilerSessionHandler(socket, listener, transport, mapOf(2 to "OPEN"), directProfilerPreparation(reader)) {}.let { handler ->
             SeccompSessionHandler(socket, listener, handler, engine = native, socketManager = transport, nanoTime = { now }).use { reactor ->
                 NativeArena.ofConfined().use { arena ->
                     with(arena) {
@@ -186,7 +184,7 @@ class ProfilerDaemonTest {
                 LinuxNative.SyscallResult.Success(0L)
             }
         }
-        ProfilerSessionHandler(socket, listener, transport, transport, transport, MockReader(), mapOf(2 to "OPEN"), preparation = preparation) {}.use { handler ->
+        ProfilerSessionHandler(socket, listener, transport, mapOf(2 to "OPEN"), preparation) {}.let { handler ->
             io.mazewall.platform.seccomp.daemon.SeccompSessionHandler(socket, listener, handler, engine = native, socketManager = transport, nanoTime = { now }).use { reactor ->
                 io.mazewall.ffi.memory.NativeArena.ofConfined().use { arena ->
                     with(arena) {
@@ -273,7 +271,7 @@ class ProfilerDaemonTest {
     ) {
         val socket = TestFileDescriptors.replace<FileDescriptorRole.UnixSocket>(10)
         val listener = TestFileDescriptors.replace<FileDescriptorRole.SeccompNotif>(20)
-        ProfilerSessionHandler(socket, listener, transport, transport, transport, reader, mapOf(2 to "OPEN"), parser, directProfilerPreparation(reader)) {}.use { handler ->
+        ProfilerSessionHandler(socket, listener, transport, mapOf(2 to "OPEN"), directProfilerPreparation(reader), parser) {}.let { handler ->
             io.mazewall.ffi.memory.NativeArena.ofConfined().use { arena ->
                 with(arena) {
                     val notif = allocate(Layouts.SECCOMP_NOTIF)
@@ -324,7 +322,7 @@ class ProfilerDaemonTest {
                 maxLen: Int,
             ): PathStringRead = throw IllegalArgumentException("private path must not appear in diagnostics")
         }
-        ProfilerSessionHandler(socket, listener, transport, transport, transport, reader, mapOf(2 to "OPEN"), preparation = directProfilerPreparation(reader)) {}.use { handler ->
+        ProfilerSessionHandler(socket, listener, transport, mapOf(2 to "OPEN"), directProfilerPreparation(reader)) {}.let { handler ->
             io.mazewall.ffi.memory.NativeArena.ofConfined().use { arena ->
                 with(arena) {
                     val notif = allocate(Layouts.SECCOMP_NOTIF)
@@ -347,7 +345,6 @@ class ProfilerDaemonTest {
                         ready.onReply(ready.reply())
                         assertTrue(handler.state is ProfilerState.Terminated)
                         assertEquals(listOf(SECCOMP_IOCTL_NOTIF_SEND), transport.ioctlCalls)
-                        assertTrue(transport.sentEvents.isEmpty())
                         assertEquals(0, transport.handshakeWrites)
                     }
                 }
@@ -366,7 +363,7 @@ class ProfilerDaemonTest {
         }
         val socket = TestFileDescriptors.replace<FileDescriptorRole.UnixSocket>(10)
         val listener = TestFileDescriptors.replace<FileDescriptorRole.SeccompNotif>(20)
-        ProfilerSessionHandler(socket, listener, transport, transport, transport, MockReader(), mapOf(2 to "OPEN"), preparation = directProfilerPreparation(MockReader())) { }.use { handler ->
+        ProfilerSessionHandler(socket, listener, transport, mapOf(2 to "OPEN"), directProfilerPreparation(MockReader())) { }.let { handler ->
             io.mazewall.ffi.memory.NativeArena.ofConfined().use { arena ->
                 with(arena) {
                 val notif = arena.allocate(Layouts.SECCOMP_NOTIF)
