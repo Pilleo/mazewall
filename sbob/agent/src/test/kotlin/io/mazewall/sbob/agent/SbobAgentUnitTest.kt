@@ -57,10 +57,88 @@ class SbobAgentUnitTest {
         val propDefaults = AgentOptions.parse(null, mapOf("sbob.agent.kernelMode" to "dry-run"))
         assertEquals(KernelMode.DRY_RUN, propDefaults.kernelMode)
 
-        for (bad in listOf("malformed", "unknownKey=1", "kernelMode=invalid", "haltOnFailure=maybe", "classpath= ")) {
+        val observeParsed =
+            AgentOptions.parse(
+                agentArgs = "kernelMode=observe,observeReport=/tmp/sbob-observe.json",
+                systemProperties = emptyMap(),
+            )
+        assertEquals(KernelMode.OBSERVE, observeParsed.kernelMode)
+        assertEquals(Path.of("/tmp/sbob-observe.json").toAbsolutePath().normalize(), observeParsed.observeReportPath)
+
+        for (bad in listOf(
+            "malformed",
+            "unknownKey=1",
+            "kernelMode=invalid",
+            "haltOnFailure=maybe",
+            "classpath= ",
+            "kernelMode=enforce,observeReport=/tmp/x.json",
+            "kernelMode=dry-run,observeReport=/tmp/x.json",
+            "kernelMode=observe,observeReport= ",
+        )) {
             val ex = assertThrows<SbobFailureException> { AgentOptions.parse(bad, emptyMap()) }
             assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, ex.exitCode)
         }
+    }
+
+    @Test
+    fun `records missing classes proxies hidden classes and violations without poisoning in observe mode`(
+        @TempDir tmp: Path,
+    ) {
+        val rawJar = buildMinimalAotJar(tmp.resolve("obs-raw.jar"))
+        val sealedJar = tmp.resolve("obs-sealed.jar")
+        JarSealer.sealFatJar(rawJar, sealedJar)
+
+        val inst = FakeInstrumentation()
+        val state =
+            SbobAgent.initializeInProcess(
+                options =
+                    AgentOptions(
+                        kernelMode = KernelMode.OBSERVE,
+                        classpathOverride = sealedJar.toString(),
+                        haltOnFailure = false,
+                        observeReportPath = tmp.resolve("observe-unit.json"),
+                    ),
+                instrumentation = inst,
+                flagInput = StartupFlagCheckInput(emptyList(), systemProperties = emptyMap()),
+                backend = FakeBackend(),
+            )
+        val recorder = checkNotNull(state.observationRecorder)
+        val transformer = inst.transformers.single()
+        val launchedLoader = object : ClassLoader(ClassLoader.getPlatformClassLoader()) {}
+
+        assertNull(
+            transformer.transform(
+                null,
+                launchedLoader,
+                "com/evil/MissingClass",
+                null,
+                null,
+                emptyClass(ClassFile.of(), "com/evil/MissingClass"),
+            ),
+        )
+        assertNull(
+            transformer.transform(
+                launchedLoader,
+                "com/acme/orders/OrderApplication",
+                String::class.java,
+                null,
+                ByteArray(8),
+            ),
+        )
+        val proxyBytes =
+            ClassFile.of().build(ClassDesc.ofInternalName("jdk/proxy1/\$Proxy99")) { cb ->
+                cb.withVersion(69, 0)
+                cb.withFlags(ClassFile.ACC_PUBLIC)
+                cb.withSuperclass(ConstantDescs.CD_Object)
+                cb.withInterfaceSymbols(ClassDesc.ofInternalName("java/lang/Runnable"))
+            }
+        assertNull(transformer.transform(null, launchedLoader, "jdk/proxy1/\$Proxy99", null, null, proxyBytes))
+        assertNull(transformer.transform(null, launchedLoader, null, null, null, emptyClass(ClassFile.of(), "com/evil/Hidden")))
+
+        assertEquals(listOf("com/evil/MissingClass"), recorder.missingClasses())
+        assertEquals(listOf(listOf("java/lang/Runnable")), recorder.missingProxyTuples())
+        assertEquals(1, recorder.unauthorizedHiddenClasses().size)
+        assertEquals(1, recorder.otherBytecodeViolations().size)
     }
 
     @Test

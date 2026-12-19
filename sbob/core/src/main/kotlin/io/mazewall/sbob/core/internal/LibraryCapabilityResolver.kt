@@ -23,6 +23,7 @@ import java.util.TreeMap
 import java.util.TreeSet
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
+// @ref: docs/decisions/ADR-006-library-capability-summaries-over-bytecode-heuristics.md
 
 /**
  * Loads built-in, offline-repository (`capability-summary.json`), and user-configured
@@ -107,6 +108,8 @@ internal object LibraryCapabilityResolver {
             val allowed = if (steadyState) summary.steadyStateEffects else summary.ceilingEffects
             return rawEffects.filterTo(LinkedHashSet()) { it in allowed }
         }
+
+        fun summaryIdForJar(jarName: String): String? = summaryByJar[jarName]?.id
 
         fun toAppliedAuditList(): List<SbobJvmProfile.AppliedLibrarySummary> =
             touchedJars
@@ -237,22 +240,25 @@ internal object LibraryCapabilityResolver {
         return matched.takeIf { (_, ver) -> summary.matchesVersion(ver) }
     }
 
+    internal fun primaryMavenCoords(origin: LibraryJarOrigin): List<String> {
+        val primary =
+            origin.mavenCoords.keys
+                .filter { coord -> extractVersionByArtifactPrefix(origin.jarName, coord.substringAfter(':')) != null }
+                .sorted()
+        return if (primary.isNotEmpty()) primary else origin.mavenCoords.keys.sorted()
+    }
+
     private fun matchViaMavenCoords(
         origin: LibraryJarOrigin,
         summary: LibraryCapabilitySummary,
     ): Pair<String, String?>? {
         val groupPrefix = summary.module.substringBefore(':') + ":"
-        val primaryEntries =
-            origin.mavenCoords.entries.filter { (coord, _) ->
-                extractVersionByArtifactPrefix(origin.jarName, coord.substringAfter(':')) != null
-            }
-        val effectiveCoords = if (primaryEntries.isNotEmpty()) primaryEntries else origin.mavenCoords.entries.toList()
-        val matchingEntries =
-            effectiveCoords.filter { (coord, _) ->
+        val effectiveCoordKeys = primaryMavenCoords(origin)
+        val preferredKey =
+            effectiveCoordKeys.firstOrNull { coord ->
                 if (summary.isGroupWildcard) coord.startsWith(groupPrefix) else coord == summary.module
-            }
-        val preferred = matchingEntries.minByOrNull { it.key } ?: return null
-        return preferred.key to preferred.value.sorted().firstOrNull()
+            } ?: return null
+        return preferredKey to origin.mavenCoords[preferredKey]?.sorted()?.firstOrNull()
     }
 
     private fun matchViaGradleJarOrigin(

@@ -1,5 +1,6 @@
 package io.mazewall.sbob.gradle
 
+import io.mazewall.sbob.core.SbobGenerator
 import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.SbobSealManifest
 import org.gradle.api.Plugin
@@ -16,6 +17,15 @@ public class SbobGradlePlugin : Plugin<Project> {
     /** Configures `sbob` extension conventions and wires tasks onto [target]. */
     public override fun apply(target: Project) {
         val ext = target.extensions.create("sbob", SbobExtension::class.java)
+        configureConventions(target, ext)
+        registerJarTasks(target, ext)
+        registerNativeAndUtilityTasks(target, ext)
+    }
+
+    private fun configureConventions(
+        target: Project,
+        ext: SbobExtension,
+    ) {
         ext.outputDir.convention(target.layout.buildDirectory.dir("generated/sbob"))
         ext.sealedOutputJar.convention(target.layout.buildDirectory.file("libs/app-sbob-sealed.jar"))
         ext.packagingLayout.convention(PackagingLayout.FAT_JAR)
@@ -25,6 +35,7 @@ public class SbobGradlePlugin : Plugin<Project> {
         ext.strictLibraryClassLoading.convention(false)
         ext.jlinkOutputDir.convention("/opt/jre-minimal")
         ext.jlinkCommandFile.convention(target.layout.buildDirectory.file("sbob/jlink-command.txt"))
+        ext.explainReportFile.convention(target.layout.buildDirectory.file("reports/sbob/explain.txt"))
         ext.sealedNativeBinary.convention(target.layout.buildDirectory.file("native/nativeCompile/app-sbob-sealed"))
         ext.detachedNativeSeal.convention(target.layout.buildDirectory.file("native/nativeCompile/app.sbob-seal"))
         ext.nativeSealDetached.convention(false)
@@ -39,7 +50,12 @@ public class SbobGradlePlugin : Plugin<Project> {
                     .flatMap { bootJarTask -> bootJarTask.archiveFile },
             )
         }
+    }
 
+    private fun registerJarTasks(
+        target: Project,
+        ext: SbobExtension,
+    ) {
         target.tasks.register("generateSbob", GenerateSbobTask::class.java) { task ->
             task.group = TASK_GROUP
             task.description = "Generates SBoB v0.4.0 artifacts from a Spring Boot 4 AOT Fat JAR."
@@ -49,13 +65,29 @@ public class SbobGradlePlugin : Plugin<Project> {
             task.profileName.set(ext.profileName)
             task.waiversFile.set(ext.waiversFile)
             task.metadataRepos.from(ext.metadataRepos)
-            task.libraryCapabilities.useBuiltinCatalog.set(ext.libraryCapabilities.useBuiltinCatalog)
-            task.libraryCapabilities.policyFile.set(ext.libraryCapabilities.policyFile)
-            task.libraryCapabilities.overrideSpecs.set(ext.libraryCapabilities.overrideSpecs)
+            wireLibraryCapabilities(task.libraryCapabilities, ext.libraryCapabilities)
             task.assertVendor.set(ext.assertVendor)
             task.strictLibraryClassLoading.set(ext.strictLibraryClassLoading)
             task.referenceDateUtc.set(ext.referenceDateUtc)
             task.outputDir.set(ext.outputDir)
+        }
+
+        target.tasks.register("explainSbob", ExplainSbobTask::class.java) { task ->
+            task.group = TASK_GROUP
+            task.description = "Writes an SBoB effect-witness explanation report with unsummarized JAR hints."
+            task.inputJar.set(ext.inputJar)
+            task.packagingLayout.set(ext.packagingLayout)
+            task.containerJarPath.set(ext.containerJarPath)
+            task.profileName.set(ext.profileName)
+            task.waiversFile.set(ext.waiversFile)
+            task.metadataRepos.from(ext.metadataRepos)
+            wireLibraryCapabilities(task.libraryCapabilities, ext.libraryCapabilities)
+            task.assertVendor.set(ext.assertVendor)
+            task.strictLibraryClassLoading.set(ext.strictLibraryClassLoading)
+            task.referenceDateUtc.set(ext.referenceDateUtc)
+            task.format.convention("text")
+            task.maxWitnessesPerEffect.convention(SbobGenerator.DEFAULT_MAX_WITNESSES_PER_EFFECT)
+            task.reportFile.set(ext.explainReportFile)
         }
 
         target.tasks.register("sealSbob", SealSbobTask::class.java) { task ->
@@ -67,16 +99,19 @@ public class SbobGradlePlugin : Plugin<Project> {
             task.profileName.set(ext.profileName)
             task.waiversFile.set(ext.waiversFile)
             task.metadataRepos.from(ext.metadataRepos)
-            task.libraryCapabilities.useBuiltinCatalog.set(ext.libraryCapabilities.useBuiltinCatalog)
-            task.libraryCapabilities.policyFile.set(ext.libraryCapabilities.policyFile)
-            task.libraryCapabilities.overrideSpecs.set(ext.libraryCapabilities.overrideSpecs)
+            wireLibraryCapabilities(task.libraryCapabilities, ext.libraryCapabilities)
             task.assertVendor.set(ext.assertVendor)
             task.embedSpringAotProperty.set(ext.embedSpringAotProperty)
             task.strictLibraryClassLoading.set(ext.strictLibraryClassLoading)
             task.referenceDateUtc.set(ext.referenceDateUtc)
             task.sealedOutputJar.set(ext.sealedOutputJar)
         }
+    }
 
+    private fun registerNativeAndUtilityTasks(
+        target: Project,
+        ext: SbobExtension,
+    ) {
         target.tasks.register("generateGraalvmSbob", GenerateGraalvmSbobTask::class.java) { task ->
             task.group = TASK_GROUP
             task.description = "Generates GraalVM Path A SBoB artifacts and foreign FFM metadata."
@@ -88,9 +123,7 @@ public class SbobGradlePlugin : Plugin<Project> {
             task.profileName.set(ext.profileName)
             task.waiversFile.set(ext.waiversFile)
             task.metadataRepos.from(ext.metadataRepos)
-            task.libraryCapabilities.useBuiltinCatalog.set(ext.libraryCapabilities.useBuiltinCatalog)
-            task.libraryCapabilities.policyFile.set(ext.libraryCapabilities.policyFile)
-            task.libraryCapabilities.overrideSpecs.set(ext.libraryCapabilities.overrideSpecs)
+            wireLibraryCapabilities(task.libraryCapabilities, ext.libraryCapabilities)
             task.assertVendor.set(ext.assertVendor)
             task.referenceDateUtc.set(ext.referenceDateUtc)
             task.outputDir.set(ext.outputDir)
@@ -114,6 +147,15 @@ public class SbobGradlePlugin : Plugin<Project> {
             task.jlinkOutputDir.set(ext.jlinkOutputDir)
             task.jlinkCommandFile.set(ext.jlinkCommandFile)
         }
+    }
+
+    private fun wireLibraryCapabilities(
+        targetSpec: LibraryCapabilitiesSpec,
+        sourceSpec: LibraryCapabilitiesSpec,
+    ) {
+        targetSpec.useBuiltinCatalog.set(sourceSpec.useBuiltinCatalog)
+        targetSpec.policyFile.set(sourceSpec.policyFile)
+        targetSpec.overrideSpecs.set(sourceSpec.overrideSpecs)
     }
 
     private companion object {

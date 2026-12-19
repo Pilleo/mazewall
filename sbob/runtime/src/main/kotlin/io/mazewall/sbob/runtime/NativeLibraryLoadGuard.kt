@@ -51,6 +51,7 @@ public class NativeLibraryGuardEvaluator(
     private val javaHome: Path? = defaultJavaHome(),
     private val libraryPathEntries: List<Path> = defaultLibraryPathEntries(),
     private val stagingRootParent: Path? = null,
+    private val observeRecorder: SbobObservationRecorder? = null,
 ) {
     private val steadyState = AtomicBoolean(false)
     private val stagingLock = Any()
@@ -66,7 +67,12 @@ public class NativeLibraryGuardEvaluator(
     public fun isSteadyState(): Boolean = steadyState.get()
 
     /** Verifies [rawPath] by SHA-256 and returns an immutable `0500` staged path safe for `dlopen`. */
-    public fun verifyAndStagePath(rawPath: String): String {
+    public fun verifyAndStagePath(rawPath: String): String =
+        runObservedOrThrow(rawPath, shaSource = rawPath) {
+            verifyAndStagePathStrict(rawPath)
+        }
+
+    private fun verifyAndStagePathStrict(rawPath: String): String {
         requireLoadAllowed(rawPath)
         if (rawPath.isBlank() || policy.allowedSha256.isEmpty()) {
             throw SecurityException("Native library path load denied by SBoB policy: '$rawPath'")
@@ -91,18 +97,55 @@ public class NativeLibraryGuardEvaluator(
      * Verifies a library name passed to `System.loadLibrary`, `Runtime.loadLibrary`, or
      * `SymbolLookup.libraryLookup(String, Arena)`.
      */
-    public fun verifyLibraryName(libName: String): String {
+    public fun verifyLibraryName(libName: String): String =
+        runObservedOrThrow(libName, shaSource = if (libName.contains('/') || libName.contains('\\')) libName else null) {
+            verifyLibraryNameStrict(libName)
+        }
+
+    private fun verifyLibraryNameStrict(libName: String): String {
         requireLoadAllowed(libName)
         if (libName.isBlank() || libName.contains("..")) {
             throw SecurityException("Invalid native library name: '$libName'")
         }
         val candidates = linkedSetOf(System.mapLibraryName(libName), libName)
         return if (libName.contains('/') || libName.contains('\\')) {
-            verifyAndStagePath(libName)
+            verifyAndStagePathStrict(libName)
         } else {
             resolveFromLibraryPathOrJdk(libName, candidates)
         }
     }
+
+    private fun runObservedOrThrow(
+        target: String,
+        shaSource: String?,
+        action: () -> String,
+    ): String {
+        val recorder = observeRecorder ?: return action()
+        return try {
+            action()
+        } catch (ex: SecurityException) {
+            val sha = shaSource?.let(::bestEffortSha256)
+            val reason = ex.message.orEmpty()
+            recorder.recordDeniedNativeLibrary(target, sha, steadyState.get(), reason)
+            System.err.println("[SBOB-AGENT OBSERVE_ONLY] Would deny native library '$target': $reason")
+            target
+        }
+    }
+
+    private fun bestEffortSha256(rawPath: String): String? =
+        try {
+            val path = Path.of(rawPath)
+            val attrs = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            if (!attrs.isSymbolicLink && attrs.isRegularFile && attrs.size() in 1L..MAX_LIBRARY_BYTES) {
+                Sha256.hex(Files.readAllBytes(path))
+            } else {
+                null
+            }
+        } catch (_: IOException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
 
     private fun requireLoadAllowed(target: String) {
         val reason =
@@ -344,7 +387,16 @@ public object NativeLibraryLoadGuard {
     /** Installs the immutable process-wide guard policy once during `premain`. */
     @JvmStatic
     public fun install(policy: NativeLibraryGuardPolicy) {
-        check(evaluatorRef.compareAndSet(null, NativeLibraryGuardEvaluator(policy))) {
+        install(policy, observeRecorder = null)
+    }
+
+    /** Installs the process-wide guard policy with an optional staging [observeRecorder]. */
+    @JvmStatic
+    public fun install(
+        policy: NativeLibraryGuardPolicy,
+        observeRecorder: SbobObservationRecorder?,
+    ) {
+        check(evaluatorRef.compareAndSet(null, NativeLibraryGuardEvaluator(policy, observeRecorder = observeRecorder))) {
             "NativeLibraryLoadGuard is already installed and cannot be replaced"
         }
     }

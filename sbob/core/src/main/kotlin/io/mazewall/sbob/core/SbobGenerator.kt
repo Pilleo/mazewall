@@ -9,82 +9,122 @@ import io.mazewall.sbob.core.internal.LoggingConfigAnalyzer
 import io.mazewall.sbob.core.internal.ReachabilityMetadataParser
 import io.mazewall.sbob.core.internal.RtaCallGraphEngine
 import io.mazewall.sbob.core.internal.RuntimeProfileProjector
+import io.mazewall.sbob.core.internal.SbobExplainBuilder
 import io.mazewall.sbob.core.internal.ScopedEntrypointAnalyzer
 import io.mazewall.sbob.core.internal.UnsoundnessGuard
+import io.mazewall.sbob.schema.ExitCode
+import io.mazewall.sbob.schema.SbobFailureException
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
+// @ref: docs/decisions/ADR-006-library-capability-summaries-over-bytecode-heuristics.md
 
 /**
  * Public entry point orchestrating Stages 0–5 of offline SBoB static analysis
  * across Fat JARs, extracted launchers, and GraalVM Path A classpaths.
  */
 public object SbobGenerator {
+    public const val DEFAULT_MAX_WITNESSES_PER_EFFECT: Int = 3
+
+    private data class DetailedAnalysis(
+        val resolvedUniverse: ClasspathUniverse,
+        val result: GeneratorResult,
+        val outcome: RtaCallGraphEngine.AnalysisOutcome,
+        val logging: LoggingConfigAnalyzer.LoggingAnalysisResult,
+        val librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries,
+    )
+
     /** Analyzes [universe] under fail-closed [options] and emits a complete [GeneratorResult]. */
     public fun analyze(
         universe: ClasspathUniverse,
         options: GeneratorOptions = GeneratorOptions(),
     ): GeneratorResult =
         JdkRuntimeIndex.open(options.targetJdkHome).use { jdkIndex ->
-            analyzeResolved(resolveMultiRelease(universe, jdkIndex), options, jdkIndex)
+            analyzeDetailed(resolveMultiRelease(universe, jdkIndex), options, jdkIndex).result
         }
+
+    /** Analyzes [universe] and returns an operator-facing [SbobExplainReport] with witness chains and JAR suggestions. */
+    public fun explain(
+        universe: ClasspathUniverse,
+        options: GeneratorOptions = GeneratorOptions(),
+        maxWitnessesPerEffect: Int = DEFAULT_MAX_WITNESSES_PER_EFFECT,
+    ): SbobExplainReport {
+        if (maxWitnessesPerEffect < 1) {
+            throw SbobFailureException(
+                ExitCode.ERR_INVALID_CONFIGURATION,
+                "maxWitnessesPerEffect must be >= 1, got $maxWitnessesPerEffect",
+            )
+        }
+        return JdkRuntimeIndex.open(options.targetJdkHome).use { jdkIndex ->
+            val detailed = analyzeDetailed(resolveMultiRelease(universe, jdkIndex), options, jdkIndex)
+            SbobExplainBuilder.build(
+                universe = detailed.resolvedUniverse,
+                result = detailed.result,
+                outcome = detailed.outcome,
+                logging = detailed.logging,
+                librarySummaries = detailed.librarySummaries,
+                maxWitnessesPerEffect = maxWitnessesPerEffect,
+            )
+        }
+    }
 
     private fun resolveMultiRelease(
         universe: ClasspathUniverse,
         jdkIndex: JdkRuntimeIndex,
     ): ClasspathUniverse = (universe as? SnapshotUniverse)?.withMultiReleaseTarget(jdkIndex.featureVersion) ?: universe
 
-    private fun analyzeResolved(
+    private fun analyzeDetailed(
         universe: ClasspathUniverse,
         options: GeneratorOptions,
         jdkIndex: JdkRuntimeIndex,
-    ): GeneratorResult {
-            val contract = ContractValidator.validate(universe, options, jdkIndex)
-            val reachability = ReachabilityMetadataParser.parse(universe, options.metadataRepos)
-            val librarySummaries = LibraryCapabilityResolver.resolve(universe, options.metadataRepos, options.libraryCapabilities)
-            val aotGraph = AotBeanGraphExtractor.extract(universe, contract)
-            val logging = LoggingConfigAnalyzer.analyze(universe)
+    ): DetailedAnalysis {
+        val contract = ContractValidator.validate(universe, options, jdkIndex)
+        val reachability = ReachabilityMetadataParser.parse(universe, options.metadataRepos)
+        val librarySummaries = LibraryCapabilityResolver.resolve(universe, options.metadataRepos, options.libraryCapabilities)
+        val aotGraph = AotBeanGraphExtractor.extract(universe, contract)
+        val logging = LoggingConfigAnalyzer.analyze(universe)
 
-            val rtaOutcome =
-                RtaCallGraphEngine.analyze(
-                    universe = universe,
-                    jdkIndex = jdkIndex,
-                    aotGraph = aotGraph,
-                    reachability = reachability,
-                    logging = logging,
-                    waivers = options.waivers,
-                    librarySummaries = librarySummaries,
-                )
+        val rtaOutcome =
+            RtaCallGraphEngine.analyze(
+                universe = universe,
+                jdkIndex = jdkIndex,
+                aotGraph = aotGraph,
+                reachability = reachability,
+                logging = logging,
+                waivers = options.waivers,
+                librarySummaries = librarySummaries,
+            )
 
-            val verifiedAudit =
-                UnsoundnessGuard.verify(
-                    findings = rtaOutcome.escapeFindings,
-                    aotGraph = aotGraph,
-                    reachability = reachability,
-                    callGraph = rtaOutcome.callGraph,
-                    waivers = options.waivers,
-                    explicitReferenceDate = options.referenceDateUtc,
-                    strictLibraryClassLoading = options.strictLibraryClassLoading,
-                )
+        val verifiedAudit =
+            UnsoundnessGuard.verify(
+                findings = rtaOutcome.escapeFindings,
+                aotGraph = aotGraph,
+                reachability = reachability,
+                callGraph = rtaOutcome.callGraph,
+                waivers = options.waivers,
+                explicitReferenceDate = options.referenceDateUtc,
+                strictLibraryClassLoading = options.strictLibraryClassLoading,
+            )
 
-            val scopedEntrypoints =
-                ScopedEntrypointAnalyzer.analyze(
-                    aotGraph = aotGraph,
-                    outcome = rtaOutcome,
-                    jdkIndex = jdkIndex,
-                    reachability = reachability,
-                    waivers = options.waivers,
-                    librarySummaries = librarySummaries,
-                )
+        val scopedEntrypoints =
+            ScopedEntrypointAnalyzer.analyze(
+                aotGraph = aotGraph,
+                outcome = rtaOutcome,
+                jdkIndex = jdkIndex,
+                reachability = reachability,
+                waivers = options.waivers,
+                librarySummaries = librarySummaries,
+            )
 
-            val jdkModules =
-                JdkModuleClosure.compute(
-                    reachableClasses = rtaOutcome.callGraph.reachableClasses,
-                    hierarchy = rtaOutcome.classHierarchy,
-                    jdkIndex = jdkIndex,
-                    layout = options.packagingLayout,
-                )
+        val jdkModules =
+            JdkModuleClosure.compute(
+                reachableClasses = rtaOutcome.callGraph.reachableClasses,
+                hierarchy = rtaOutcome.classHierarchy,
+                jdkIndex = jdkIndex,
+                layout = options.packagingLayout,
+            )
 
-            return RuntimeProfileProjector.project(
+        val result =
+            RuntimeProfileProjector.project(
                 universe = universe,
                 options = options,
                 contract = contract,
@@ -96,5 +136,6 @@ public object SbobGenerator {
                 jdkModules = jdkModules,
                 appliedLibrarySummaries = librarySummaries.toAppliedAuditList(),
             )
-        }
+        return DetailedAnalysis(universe, result, rtaOutcome, logging, librarySummaries)
+    }
 }

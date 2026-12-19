@@ -1,19 +1,21 @@
 public final class io/mazewall/sbob/agent/AgentOptions {
 	public static final field Companion Lio/mazewall/sbob/agent/AgentOptions$Companion;
 	public fun <init> ()V
-	public fun <init> (Lio/mazewall/sbob/agent/KernelMode;Ljava/lang/Boolean;Ljava/util/Set;Ljava/lang/String;Z)V
-	public synthetic fun <init> (Lio/mazewall/sbob/agent/KernelMode;Ljava/lang/Boolean;Ljava/util/Set;Ljava/lang/String;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lio/mazewall/sbob/agent/KernelMode;Ljava/lang/Boolean;Ljava/util/Set;Ljava/lang/String;ZLjava/nio/file/Path;)V
+	public synthetic fun <init> (Lio/mazewall/sbob/agent/KernelMode;Ljava/lang/Boolean;Ljava/util/Set;Ljava/lang/String;ZLjava/nio/file/Path;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Lio/mazewall/sbob/agent/KernelMode;
 	public final fun component2 ()Ljava/lang/Boolean;
 	public final fun component3 ()Ljava/util/Set;
 	public final fun component4 ()Ljava/lang/String;
 	public final fun component5 ()Z
-	public final fun copy (Lio/mazewall/sbob/agent/KernelMode;Ljava/lang/Boolean;Ljava/util/Set;Ljava/lang/String;Z)Lio/mazewall/sbob/agent/AgentOptions;
-	public static synthetic fun copy$default (Lio/mazewall/sbob/agent/AgentOptions;Lio/mazewall/sbob/agent/KernelMode;Ljava/lang/Boolean;Ljava/util/Set;Ljava/lang/String;ZILjava/lang/Object;)Lio/mazewall/sbob/agent/AgentOptions;
+	public final fun component6 ()Ljava/nio/file/Path;
+	public final fun copy (Lio/mazewall/sbob/agent/KernelMode;Ljava/lang/Boolean;Ljava/util/Set;Ljava/lang/String;ZLjava/nio/file/Path;)Lio/mazewall/sbob/agent/AgentOptions;
+	public static synthetic fun copy$default (Lio/mazewall/sbob/agent/AgentOptions;Lio/mazewall/sbob/agent/KernelMode;Ljava/lang/Boolean;Ljava/util/Set;Ljava/lang/String;ZLjava/nio/file/Path;ILjava/lang/Object;)Lio/mazewall/sbob/agent/AgentOptions;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getClasspathOverride ()Ljava/lang/String;
 	public final fun getHaltOnFailure ()Z
 	public final fun getKernelMode ()Lio/mazewall/sbob/agent/KernelMode;
+	public final fun getObserveReportPath ()Ljava/nio/file/Path;
 	public final fun getRequireReadOnlyMountOverride ()Ljava/lang/Boolean;
 	public final fun getWritableOverridePaths ()Ljava/util/Set;
 	public fun hashCode ()I
@@ -26,14 +28,17 @@ public final class io/mazewall/sbob/agent/AgentOptions$Companion {
 }
 
 public final class io/mazewall/sbob/agent/AgentRuntimeState {
-	public fun <init> (Lio/mazewall/sbob/core/VerifiedSealBundle;Lio/mazewall/sbob/agent/AgentOptions;Lio/mazewall/sbob/runtime/StageK0Receipt;)V
+	public fun <init> (Lio/mazewall/sbob/core/VerifiedSealBundle;Lio/mazewall/sbob/agent/AgentOptions;Lio/mazewall/sbob/runtime/StageK0Receipt;Lio/mazewall/sbob/runtime/SbobObservationRecorder;)V
+	public synthetic fun <init> (Lio/mazewall/sbob/core/VerifiedSealBundle;Lio/mazewall/sbob/agent/AgentOptions;Lio/mazewall/sbob/runtime/StageK0Receipt;Lio/mazewall/sbob/runtime/SbobObservationRecorder;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Lio/mazewall/sbob/core/VerifiedSealBundle;
 	public final fun component2 ()Lio/mazewall/sbob/agent/AgentOptions;
 	public final fun component3 ()Lio/mazewall/sbob/runtime/StageK0Receipt;
-	public final fun copy (Lio/mazewall/sbob/core/VerifiedSealBundle;Lio/mazewall/sbob/agent/AgentOptions;Lio/mazewall/sbob/runtime/StageK0Receipt;)Lio/mazewall/sbob/agent/AgentRuntimeState;
-	public static synthetic fun copy$default (Lio/mazewall/sbob/agent/AgentRuntimeState;Lio/mazewall/sbob/core/VerifiedSealBundle;Lio/mazewall/sbob/agent/AgentOptions;Lio/mazewall/sbob/runtime/StageK0Receipt;ILjava/lang/Object;)Lio/mazewall/sbob/agent/AgentRuntimeState;
+	public final fun component4 ()Lio/mazewall/sbob/runtime/SbobObservationRecorder;
+	public final fun copy (Lio/mazewall/sbob/core/VerifiedSealBundle;Lio/mazewall/sbob/agent/AgentOptions;Lio/mazewall/sbob/runtime/StageK0Receipt;Lio/mazewall/sbob/runtime/SbobObservationRecorder;)Lio/mazewall/sbob/agent/AgentRuntimeState;
+	public static synthetic fun copy$default (Lio/mazewall/sbob/agent/AgentRuntimeState;Lio/mazewall/sbob/core/VerifiedSealBundle;Lio/mazewall/sbob/agent/AgentOptions;Lio/mazewall/sbob/runtime/StageK0Receipt;Lio/mazewall/sbob/runtime/SbobObservationRecorder;ILjava/lang/Object;)Lio/mazewall/sbob/agent/AgentRuntimeState;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getBundle ()Lio/mazewall/sbob/core/VerifiedSealBundle;
+	public final fun getObservationRecorder ()Lio/mazewall/sbob/runtime/SbobObservationRecorder;
 	public final fun getOptions ()Lio/mazewall/sbob/agent/AgentOptions;
 	public final fun getStageK0Receipt ()Lio/mazewall/sbob/runtime/StageK0Receipt;
 	public fun hashCode ()I
@@ -43,6 +48,7 @@ public final class io/mazewall/sbob/agent/AgentRuntimeState {
 public final class io/mazewall/sbob/agent/KernelMode : java/lang/Enum {
 	public static final field DRY_RUN Lio/mazewall/sbob/agent/KernelMode;
 	public static final field ENFORCE Lio/mazewall/sbob/agent/KernelMode;
+	public static final field OBSERVE Lio/mazewall/sbob/agent/KernelMode;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/sbob/agent/KernelMode;
 	public static fun values ()[Lio/mazewall/sbob/agent/KernelMode;
@@ -58,8 +64,8 @@ public final class io/mazewall/sbob/agent/SbobAgent {
 
 public final class io/mazewall/sbob/agent/SbobClassFileTransformer : java/lang/instrument/ClassFileTransformer {
 	public static final field Companion Lio/mazewall/sbob/agent/SbobClassFileTransformer$Companion;
-	public fun <init> (Lio/mazewall/sbob/runtime/BytecodeGuardEngine;Ljava/lang/ClassLoader;Ljava/lang/ClassLoader;Lkotlin/jvm/functions/Function0;Z)V
-	public synthetic fun <init> (Lio/mazewall/sbob/runtime/BytecodeGuardEngine;Ljava/lang/ClassLoader;Ljava/lang/ClassLoader;Lkotlin/jvm/functions/Function0;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lio/mazewall/sbob/runtime/BytecodeGuardEngine;Ljava/lang/ClassLoader;Ljava/lang/ClassLoader;Lkotlin/jvm/functions/Function0;ZLio/mazewall/sbob/runtime/SbobObservationRecorder;)V
+	public synthetic fun <init> (Lio/mazewall/sbob/runtime/BytecodeGuardEngine;Ljava/lang/ClassLoader;Ljava/lang/ClassLoader;Lkotlin/jvm/functions/Function0;ZLio/mazewall/sbob/runtime/SbobObservationRecorder;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun transform (Ljava/lang/ClassLoader;Ljava/lang/String;Ljava/lang/Class;Ljava/security/ProtectionDomain;[B)[B
 	public fun transform (Ljava/lang/Module;Ljava/lang/ClassLoader;Ljava/lang/String;Ljava/lang/Class;Ljava/security/ProtectionDomain;[B)[B
 }

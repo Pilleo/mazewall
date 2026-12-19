@@ -47,7 +47,7 @@ public class SbobRuntimeContext(
                 backendOverride
                     ?: when (active.options.kernelMode) {
                         KernelMode.ENFORCE -> SbobKernelLockdown.defaultBackend()
-                        KernelMode.DRY_RUN -> DryRunSpringKernelBackend()
+                        KernelMode.DRY_RUN, KernelMode.OBSERVE -> DryRunSpringKernelBackend()
                     }
             return SbobRuntimeContext(
                 profile = active.bundle.jvmProfile,

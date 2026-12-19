@@ -11,11 +11,12 @@ import java.nio.file.Path
 public enum class KernelMode {
     ENFORCE,
     DRY_RUN,
+    OBSERVE,
 }
 
 /**
  * Parsed options governing `-javaagent` Stage K0 behavior, mount verification, writable W2 overrides,
- * and fail-closed halt posture.
+ * optional staging observe-mode report output, and fail-closed halt posture.
  */
 public data class AgentOptions(
     public val kernelMode: KernelMode = KernelMode.ENFORCE,
@@ -23,6 +24,7 @@ public data class AgentOptions(
     public val writableOverridePaths: Set<Path> = emptySet(),
     public val classpathOverride: String? = null,
     public val haltOnFailure: Boolean = true,
+    public val observeReportPath: Path? = null,
 ) {
     private class Builder {
         var kernelMode: KernelMode = KernelMode.ENFORCE
@@ -30,6 +32,7 @@ public data class AgentOptions(
         var writableOverridePaths: Set<Path> = emptySet()
         var classpathOverride: String? = null
         var haltOnFailure: Boolean = true
+        var observeReportPath: Path? = null
     }
 
     public companion object {
@@ -55,12 +58,16 @@ public data class AgentOptions(
                     applyKeyValue(builder, key, value)
                 }
             }
+            if (builder.observeReportPath != null && builder.kernelMode != KernelMode.OBSERVE) {
+                throw invalidConfig("Agent option 'observeReport' requires kernelMode=observe")
+            }
             return AgentOptions(
                 kernelMode = builder.kernelMode,
                 requireReadOnlyMountOverride = builder.requireReadOnlyMountOverride,
                 writableOverridePaths = builder.writableOverridePaths,
                 classpathOverride = builder.classpathOverride,
                 haltOnFailure = builder.haltOnFailure,
+                observeReportPath = builder.observeReportPath,
             )
         }
 
@@ -77,6 +84,9 @@ public data class AgentOptions(
             props["sbob.agent.writablePaths"]?.takeIf { it.isNotBlank() }?.let {
                 builder.writableOverridePaths = parsePaths(it)
             }
+            props["sbob.agent.observeReport"]?.takeIf { it.isNotBlank() }?.let {
+                builder.observeReportPath = parseObserveReportPath(it)
+            }
         }
 
         private fun applyKeyValue(
@@ -88,6 +98,7 @@ public data class AgentOptions(
                 "kernelMode" -> builder.kernelMode = parseKernelMode(value)
                 "requireReadOnlyMount" -> builder.requireReadOnlyMountOverride = parseBoolean(key, value)
                 "writablePaths" -> builder.writableOverridePaths = parsePaths(value)
+                "observeReport" -> builder.observeReportPath = parseObserveReportPath(value)
                 "classpath" -> {
                     if (value.isBlank()) {
                         throw invalidConfig("Agent option 'classpath' must not be blank")
@@ -99,11 +110,19 @@ public data class AgentOptions(
             }
         }
 
+        private fun parseObserveReportPath(raw: String): Path {
+            if (raw.isBlank()) {
+                throw invalidConfig("Agent option 'observeReport' must not be blank")
+            }
+            return Path.of(raw).toAbsolutePath().normalize()
+        }
+
         private fun parseKernelMode(raw: String): KernelMode =
             when (raw.lowercase()) {
                 "enforce" -> KernelMode.ENFORCE
                 "dry-run", "dry_run" -> KernelMode.DRY_RUN
-                else -> throw invalidConfig("Invalid kernelMode '$raw'; expected enforce | dry-run")
+                "observe" -> KernelMode.OBSERVE
+                else -> throw invalidConfig("Invalid kernelMode '$raw'; expected enforce | dry-run | observe")
             }
 
         private fun parseBoolean(

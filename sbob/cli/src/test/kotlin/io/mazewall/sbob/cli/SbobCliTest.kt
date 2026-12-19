@@ -212,6 +212,42 @@ class SbobCliTest {
     }
 
     @Test
+    fun `executes explain in text and json formats and rejects invalid format or max-witnesses`(
+        @TempDir tmp: Path,
+    ) {
+        val rawJar = buildMinimalBoot4AotJar(tmp.resolve("orders-explain.jar"), includeAot = true)
+        val helpOut = assertCliSuccess(listOf("explain", "--help"))
+        assertTrue(helpOut.contains("explain"))
+        assertTrue(helpOut.contains("--max-witnesses"))
+
+        val textOut = assertCliSuccess(listOf("explain", "--jar", rawJar.toString()))
+        assertTrue(textOut.contains("SBoB Explain Report"))
+        assertTrue(textOut.contains("orders-explain.jar"))
+
+        val jsonFile = tmp.resolve("reports/explain.json")
+        val jsonOut =
+            assertCliSuccess(
+                listOf(
+                    "explain",
+                    "--jar",
+                    rawJar.toString(),
+                    "--format",
+                    "json",
+                    "--output",
+                    jsonFile.toString(),
+                    "--max-witnesses",
+                    "2",
+                ),
+            )
+        assertTrue(jsonOut.contains("\"canonicalContentSha256\""))
+        assertEquals(jsonOut.trim(), Files.readString(jsonFile, StandardCharsets.UTF_8).trim())
+
+        assertCliInvalidConfig(listOf("explain", "--jar", rawJar.toString(), "--format", "xml"))
+        assertCliInvalidConfig(listOf("explain", "--jar", rawJar.toString(), "--max-witnesses", "0"))
+        assertCliInvalidConfig(listOf("explain", "--jar", rawJar.toString(), "--max-witnesses", "abc"))
+    }
+
+    @Test
     fun `fails closed on non-AOT JARs tampered seals and invalid invocations`(
         @TempDir tmp: Path,
     ) {

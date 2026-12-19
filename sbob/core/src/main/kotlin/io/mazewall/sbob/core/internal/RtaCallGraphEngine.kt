@@ -48,6 +48,8 @@ internal object RtaCallGraphEngine {
         val phaseBEffects: Set<JvmEffect>,
         val escapeFindings: List<EscapeFinding>,
         val classHierarchy: HierarchyIndex,
+        val phaseBMethodEffects: Map<MethodSignature, Set<JvmEffect>> = emptyMap(),
+        val phaseBWitnessParents: Map<MethodSignature, MethodSignature?> = emptyMap(),
     )
 
     data class RtaCallGraphView(
@@ -161,13 +163,7 @@ internal object RtaCallGraphEngine {
                 witnessParents = passA.witnessParents,
                 nativeMethods = nativeMethods,
             )
-        return AnalysisOutcome(
-            callGraph = view,
-            phaseAEffects = phaseAEffects,
-            phaseBEffects = phaseBEffects,
-            escapeFindings = passA.escapeFindings,
-            classHierarchy = hierarchy,
-        )
+        return AnalysisOutcome(view, phaseAEffects, phaseBEffects, passA.escapeFindings, hierarchy, passB.methodEffects, passB.witnessParents)
     }
 
     /** Computes bean-scoped local RTA reachable effects starting from a single enclave [entrypoint]. */
