@@ -164,32 +164,35 @@ public enum class Syscall private constructor(
     public fun numberFor(arch: Arch): Int = numberSelector(arch)
 
     public companion object {
-        private const val FAST_TABLE_MAX_NR = 512
         private val byLinuxName: Map<String, Syscall> = entries.associateBy(Syscall::linuxName)
-        private val amd64ByNumber: Array<Syscall?> = buildNumberTable(Arch.AMD64)
-        private val aarch64ByNumber: Array<Syscall?> = buildNumberTable(Arch.AARCH64)
-
-        private fun buildNumberTable(arch: Arch): Array<Syscall?> =
-            arrayOfNulls<Syscall>(FAST_TABLE_MAX_NR + 1).also { table ->
-                for (syscall in entries) {
-                    val nr = syscall.numberFor(arch)
-                    if (nr in 0..FAST_TABLE_MAX_NR) {
-                        table[nr] = syscall
+        private val byArchAndNumber: Map<Arch, Map<Int, Syscall>> =
+            mapOf(
+                Arch.AMD64 to buildMap {
+                    for (syscall in Syscall.entries) {
+                        val nr = syscall.numberFor(Arch.AMD64)
+                        if (nr >= 0) putIfAbsent(nr, syscall)
                     }
-                }
-            }
+                },
+                Arch.AARCH64 to buildMap {
+                    for (syscall in Syscall.entries) {
+                        val nr = syscall.numberFor(Arch.AARCH64)
+                        if (nr >= 0) putIfAbsent(nr, syscall)
+                    }
+                },
+            )
 
         /** Reverse lookup from an architecture-specific syscall number, or null if unknown. */
         internal fun fromNumber(
             arch: Arch,
             nr: Int,
-        ): Syscall? =
-            when {
+        ): Syscall? {
+            val table = byArchAndNumber[arch]
+            return when {
                 nr < 0 -> null
-                nr <= FAST_TABLE_MAX_NR && arch == Arch.AMD64 -> amd64ByNumber[nr]
-                nr <= FAST_TABLE_MAX_NR && arch == Arch.AARCH64 -> aarch64ByNumber[nr]
+                table != null -> table[nr]
                 else -> entries.firstOrNull { it.numberFor(arch) == nr }
             }
+        }
 
         /** Null if [name] is not a [Syscall] enum constant (e.g. recvmsg). */
         public fun tryParse(name: String): Syscall? = entries.find { it.name == name.uppercase(Locale.US) }
