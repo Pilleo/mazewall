@@ -234,15 +234,15 @@ internal class GhCliClient(
     ): Result<Int> {
         var total = 0
         for (status in listOf("in_progress", "queued")) {
-            val outcome = runGh("api", "repos/$repo/actions/runs?branch=$branch&status=$status&per_page=1")
+            val outcome = runGh("api", "repos/$repo/actions/workflows/ci.yml/runs?branch=$branch&status=$status&per_page=1")
             if (outcome.exitCode != 0) {
                 return Result.failure(IllegalStateException(formatGhError("list $status runs", outcome)))
             }
             val text = decodeStrictUtf8(outcome.stdout).getOrElse { return Result.failure(it) }
             val root = JsonParser.asMap(JsonParser.parse(text).getOrElse { return Result.failure(it) })
-                ?: return Result.failure(IllegalStateException("Expected JSON object from runs?status=$status"))
+                ?: return Result.failure(IllegalStateException("Expected JSON object from workflows/ci.yml/runs?status=$status"))
             val count = JsonParser.intField(root, "total_count")
-                ?: return Result.failure(IllegalStateException("Missing total_count from runs?status=$status"))
+                ?: return Result.failure(IllegalStateException("Missing total_count from workflows/ci.yml/runs?status=$status"))
             total += count
         }
         return Result.success(total)

@@ -40,14 +40,14 @@ internal class ProfilerService(
 ) {
     private val sessions = ConcurrentHashMap.newKeySet<ProfilerSession>()
 
-    internal fun activeSessions(): Set<ProfilerSession> = sessions.toSet()
+    internal fun activeSessions(): Set<ProfilerSession> = LinkedHashSet(sessions)
 
     private val survivingWorkers = ConcurrentHashMap.newKeySet<Thread>()
     private val cleanupLock = Any()
 
     internal fun survivingWorkers(): Set<Thread> {
         survivingWorkers.removeIf { !it.isAlive }
-        return survivingWorkers.toSet()
+        return LinkedHashSet(survivingWorkers)
     }
 
     fun openSession(
@@ -250,7 +250,7 @@ internal class ProfilerService(
     /** Closing sessions leaves the daemon serving permanent kernel filters in pass-through mode. */
     fun shutdown() {
         synchronized(cleanupLock) {
-            val closing = sessions.toList()
+            val closing = ArrayList(sessions)
             try {
                 closing.forEach { it.closeWithResult() }
             } finally {

@@ -536,6 +536,37 @@ class ProfilerServiceTest {
         }
     }
 
+    @Test
+    @Timeout(20)
+    fun `activeSessions and shutdown tolerate concurrent sole-session removal`() {
+        StreamInstaller().use { stream ->
+            val service = ProfilerService(runtime(stream))
+            val failures = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
+            val stop = AtomicBoolean(false)
+            val reader = Thread.ofPlatform().start {
+                while (!stop.get()) {
+                    try {
+                        service.activeSessions()
+                        service.shutdown()
+                    } catch (thrown: Throwable) {
+                        failures.add(thrown)
+                    }
+                }
+            }
+            try {
+                repeat(200) {
+                    val session = service.openSession()
+                    session.close()
+                }
+            } finally {
+                stop.set(true)
+                reader.join(5_000)
+                service.shutdown()
+            }
+            assertTrue(failures.isEmpty(), "Concurrent session snapshots threw: ${failures.firstOrNull()}")
+        }
+    }
+
     private fun runtime(installer: StreamInstaller): ProfilerRuntime {
         val manager = ProfilerDaemonManager(MockNativeEngine(), ProfilerTest.MockSocketManager(), ProfilerTest.MockProcessLauncher())
         val actual = LinuxNative.snapshot()

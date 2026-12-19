@@ -410,4 +410,44 @@ class ManagedRuntimeDispatcherTest {
             return null;
         });
     }
+
+    @Test void singleSlotDomainReleasesAdmissionPermitBeforeUnfinishedCountHitsZero() {
+        MockManagedRuntimeKt.withMockManagedRuntime(runtime -> {
+            var domain = domain(runtime, 1);
+            var dispatcher = new ManagedRuntimeDispatcher(runtime, domain);
+            for (int i = 0; i < 200; i++) {
+                var entered = new CountDownLatch(1);
+                var release = new CountDownLatch(1);
+                var done = new CompletableFuture<Void>();
+                var caller = Thread.ofPlatform().start(() -> {
+                    try {
+                        dispatcher.call(() -> {
+                            entered.countDown();
+                            release.await();
+                            return "ok";
+                        });
+                    } catch (Throwable thrown) {
+                        done.completeExceptionally(thrown);
+                        return;
+                    }
+                    done.complete(null);
+                });
+                try {
+                    assertTrue(entered.await(5, TimeUnit.SECONDS));
+                    release.countDown();
+                    long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                    while (domain.diagnostics().getUnfinishedInvocations() > 0 && System.nanoTime() < deadlineNanos) {
+                        Thread.onSpinWait();
+                    }
+                    assertEquals(0, domain.diagnostics().getUnfinishedInvocations());
+                    assertEquals("next", dispatcher.call(() -> "next"));
+                    caller.join(5_000);
+                    done.get(5, TimeUnit.SECONDS);
+                } catch (Exception failure) {
+                    throw new AssertionError("Iteration " + i + " failed", failure);
+                }
+            }
+            return null;
+        });
+    }
 }

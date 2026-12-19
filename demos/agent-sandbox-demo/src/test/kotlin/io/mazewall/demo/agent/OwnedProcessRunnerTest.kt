@@ -110,13 +110,15 @@ class OwnedProcessRunnerTest {
     fun `interrupted tool call cancels accepted work before fixture cleanup`() {
         val fixture = Files.createTempDirectory("agent-tool-interrupt-")
         try {
+            val childPid = fixture.resolve("child.pid")
             val started = fixture.resolve("started")
+            val armed = fixture.resolve("armed")
             val lateWrite = fixture.resolve("late-write")
             val tools = AgentTools(null, fixture.toFile())
             val caller = Thread.ofPlatform().start {
                 runCatching {
                     tools.executeDataAnalysis(
-                        "(touch '${started}'; sleep 2; touch '${lateWrite}') & wait",
+                        "(exec sh -c \"printf '%s\\n' \$\$ > '${childPid}'; touch '${started}'; while :; do sleep 0.1; test -f '${armed}' && touch '${lateWrite}'; done\") & wait",
                     )
                 }
             }
@@ -125,7 +127,9 @@ class OwnedProcessRunnerTest {
             caller.interrupt()
             caller.join(5_000)
             tools.shutdown()
-            Thread.sleep(2_200)
+            Files.writeString(armed, "go")
+            assertProcessStops(Files.readString(childPid).trim().toLong())
+            Thread.sleep(300)
 
             assertFalse(caller.isAlive)
             assertFalse(Files.exists(lateWrite), "cancelled process wrote after tool cleanup")
