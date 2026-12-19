@@ -196,7 +196,7 @@ internal class MazewallProfileManager private constructor(
 
         @Suppress("TooGenericExceptionCaught") // Attempt all retained publications before preserving original fatal/secondary failures.
         fun retryRetained(): List<ExecutorDrain> {
-            val managers = retained.toList()
+            val managers = ArrayList(retained)
             val budget = DrainBudget(managers.minOfOrNull { it.executorOwner.drainTimeout } ?: java.time.Duration.ZERO)
             val reports = ArrayList<ExecutorDrain>()
             var failure: Throwable? = null

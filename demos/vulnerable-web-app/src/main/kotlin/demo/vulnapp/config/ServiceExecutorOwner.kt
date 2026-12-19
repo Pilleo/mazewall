@@ -430,7 +430,7 @@ internal class ServiceExecutorOwner(
 
         @Suppress("TooGenericExceptionCaught") // Attempt all retained owners before propagating original fatal/secondary failures.
         fun drainRetained(): List<ExecutorDrain.Incomplete> {
-            val owners = retained.toList()
+            val owners = ArrayList(retained)
             val budget = DrainBudget(owners.minOfOrNull { it.drainTimeout } ?: Duration.ZERO)
             val reports = ArrayList<ExecutorDrain.Incomplete>()
             var failure: Throwable? = null

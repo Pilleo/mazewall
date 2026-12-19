@@ -128,7 +128,7 @@ internal class ProfilerPreparationPool(
             if (!workers.awaitTermination(CLOSE_SECONDS, TimeUnit.SECONDS)) {
                 cleanupFailures.add(IOException("Profiler preparation workers did not terminate"))
             }
-            children.toList().forEach(::reap)
+            ArrayList(children).forEach(::reap)
         } catch (failure: InterruptedException) {
             Thread.currentThread().interrupt()
             throw IOException("Interrupted closing profiler preparation pool", failure)

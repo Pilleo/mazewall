@@ -284,7 +284,7 @@ internal class OwnedDomain(
             checkNotNull(phase.failure)
         }
         if (!hasActiveLiveTask) {
-            pending.toList().forEach { it.generationFailed(first) }
+            ArrayList(pending).forEach { it.generationFailed(first) }
             if (pending.none { it.isRunning() }) {
                 executor.shutdownNow()
                 retirement?.request()
@@ -307,7 +307,7 @@ internal class OwnedDomain(
         retain { executor.shutdownNow() }
         retain { retirement?.request() }
         retain {
-            pending.toList().forEach { task ->
+            ArrayList(pending).forEach { task ->
                 retain { task.generationFailed(first) }
             }
         }
@@ -735,9 +735,12 @@ internal class OwnedDomain(
         removeQueued: Boolean = false,
     ) {
         if (removeQueued) executor.remove(task)
-        check(pending.remove(task)) { "Invocation admission already released" }
-        admission.release()
-        if (pending.isEmpty() && synchronized(lock) { phase.failure != null }) {
+        val shouldShutdown = synchronized(lock) {
+            check(pending.remove(task)) { "Invocation admission already released" }
+            admission.release()
+            pending.isEmpty() && phase.failure != null
+        }
+        if (shouldShutdown) {
             executor.shutdown()
             retirement?.request()
         }

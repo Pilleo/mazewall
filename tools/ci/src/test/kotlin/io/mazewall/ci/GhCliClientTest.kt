@@ -42,9 +42,9 @@ class GhCliClientTest {
                             ),
                             ByteArray(0),
                         )
-                    args.last().contains("status=in_progress") ->
+                    args.last().contains("workflows/ci.yml/runs") && args.last().contains("status=in_progress") ->
                         ProcessOutcome(0, utf8("""{"total_count":1}"""), ByteArray(0))
-                    args.last().contains("status=queued") ->
+                    args.last().contains("workflows/ci.yml/runs") && args.last().contains("status=queued") ->
                         ProcessOutcome(0, utf8("""{"total_count":2}"""), ByteArray(0))
                     args.last().contains("workflows/ci.yml/runs") ->
                         ProcessOutcome(

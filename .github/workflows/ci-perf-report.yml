@@ -2,7 +2,7 @@ name: CI Performance Report
 
 on:
     schedule:
-        - cron: '0 */6 * * *'
+        - cron: '30 */6 * * *'
     workflow_dispatch:
         inputs:
             runs:

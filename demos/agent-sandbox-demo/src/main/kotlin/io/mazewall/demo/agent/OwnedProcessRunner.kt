@@ -224,6 +224,7 @@ internal object OwnedProcessRunner {
             }
         }
         if (treeIsAlive(process, observed)) {
+            attempt { observeDescendants(process.toHandle(), observed) }
             observed.values.toList().asReversed().forEach { child ->
                 if (child.isAlive) attempt { child.destroyForcibly() }
             }
