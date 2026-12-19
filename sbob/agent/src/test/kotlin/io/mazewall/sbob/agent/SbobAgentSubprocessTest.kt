@@ -66,6 +66,24 @@ class SbobAgentSubprocessTest {
         val tamperRun = runChildAgent(javaBin, agentJar, emptyList(), tamperedJar)
         assertEquals(ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED.code, tamperRun.exitCode)
         assertTrue(tamperRun.stderr.contains("ERR_SBOB_INTEGRITY_VERIFICATION_FAILED"))
+
+        val observeReport = tmp.resolve("observe/report.json")
+        val observeRun =
+            runChildAgent(
+                javaBin = javaBin,
+                agentJar = agentJar,
+                jvmFlags = emptyList(),
+                appJar = sealedJar,
+                appArgs = listOf("--load-dead-gadget", "com.acme.orders.DeadGadget"),
+                agentArgs = "kernelMode=observe,observeReport=$observeReport",
+            )
+        assertEquals(0, observeRun.exitCode, "Observe mode must not poison dead gadget, stderr=${observeRun.stderr}")
+        assertTrue(observeRun.stdout.contains("UNEXPECTED_GADGET_LOADED"), "Expected gadget load to proceed in observe mode, stdout=${observeRun.stdout}")
+        assertTrue(observeRun.stderr.contains("[SBOB-AGENT OBSERVE]"), "Expected prominent observe-mode warning, stderr=${observeRun.stderr}")
+        assertTrue(Files.isRegularFile(observeReport), "Expected observeReport written on shutdown: $observeReport")
+        val reportJson = Files.readString(observeReport, StandardCharsets.UTF_8)
+        assertTrue(reportJson.contains("com/acme/orders/DeadGadget"), "Expected missing class in observe report: $reportJson")
+        assertTrue(reportJson.contains("\"type\": \"com.acme.orders.DeadGadget\""), "Expected reflection hint in observe report: $reportJson")
     }
 
     private data class ProcessOutcome(
@@ -80,11 +98,12 @@ class SbobAgentSubprocessTest {
         jvmFlags: List<String>,
         appJar: Path,
         appArgs: List<String> = emptyList(),
+        agentArgs: String = "kernelMode=dry-run",
     ): ProcessOutcome {
         val cmd =
             buildList {
                 add(javaBin)
-                add("-javaagent:$agentJar=kernelMode=dry-run")
+                add("-javaagent:$agentJar=$agentArgs")
                 addAll(jvmFlags)
                 add("-jar")
                 add(appJar.toString())

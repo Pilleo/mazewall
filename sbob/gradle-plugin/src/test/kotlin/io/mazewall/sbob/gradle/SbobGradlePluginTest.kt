@@ -228,6 +228,26 @@ class SbobGradlePluginTest {
         assertTrue(jlinkOut.startsWith("jlink --add-modules "))
         assertTrue(jlinkOut.contains("--output /opt/jre-minimal"))
 
+        val explainTask = project.tasks.getByName("explainSbob") as ExplainSbobTask
+        explainTask.explain()
+        val textReport =
+            Files.readString(
+                ext.explainReportFile
+                    .get()
+                    .asFile
+                    .toPath(),
+                StandardCharsets.UTF_8,
+            )
+        assertTrue(textReport.contains("SBoB Explain Report"))
+        assertTrue(textReport.contains("sample-raw.jar"))
+
+        val explainJsonFile = tmp.resolve("explain-report.json")
+        explainTask.format.set("json")
+        explainTask.maxWitnessesPerEffect.set(2)
+        explainTask.reportFile.set(explainJsonFile.toFile())
+        explainTask.explain()
+        assertTrue(Files.readString(explainJsonFile, StandardCharsets.UTF_8).contains("\"canonicalContentSha256\""))
+
         val nativeOutDir = tmp.resolve("native-sbob-out")
         val graalTask = project.tasks.getByName("generateGraalvmSbob") as GenerateGraalvmSbobTask
         graalTask.outputDir.set(nativeOutDir.toFile())

@@ -1,0 +1,268 @@
+package io.mazewall.sbob.core.internal
+
+import io.mazewall.sbob.core.ClasspathUniverse
+import io.mazewall.sbob.core.EffectWitness
+import io.mazewall.sbob.core.ExplanationWindow
+import io.mazewall.sbob.core.GeneratorResult
+import io.mazewall.sbob.core.LibraryJarOrigin
+import io.mazewall.sbob.core.MethodSignature
+import io.mazewall.sbob.core.SbobExplainReport
+import io.mazewall.sbob.core.SnapshotUniverse
+import io.mazewall.sbob.core.UnsummarizedLibraryReport
+import io.mazewall.sbob.schema.JvmEffect
+import java.util.TreeMap
+import java.util.TreeSet
+
+// @ref: docs/architecture/proposal-sbob-static-generator.md
+// @ref: docs/decisions/ADR-006-library-capability-summaries-over-bytecode-heuristics.md
+
+internal object SbobExplainBuilder {
+    private data class MethodOrigin(
+        val label: String,
+        val jarName: String?,
+        val matchedSummaryId: String?,
+    )
+
+    private data class ExplainContext(
+        val appClasses: Set<String>,
+        val classToJar: Map<String, String>,
+        val librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries,
+        val reachableClasses: Set<String>,
+        val logging: LoggingConfigAnalyzer.LoggingAnalysisResult,
+        val maxWitnessesPerEffect: Int,
+    )
+
+    fun build(
+        universe: ClasspathUniverse,
+        result: GeneratorResult,
+        outcome: RtaCallGraphEngine.AnalysisOutcome,
+        logging: LoggingConfigAnalyzer.LoggingAnalysisResult,
+        librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries,
+        maxWitnessesPerEffect: Int,
+    ): SbobExplainReport {
+        val snapshot = universe as? SnapshotUniverse
+        val classToJar = snapshot?.classToLibraryJar.orEmpty()
+        val ctx =
+            ExplainContext(
+                appClasses = universe.appClassNames,
+                classToJar = classToJar,
+                librarySummaries = librarySummaries,
+                reachableClasses = outcome.callGraph.reachableClasses,
+                logging = logging,
+                maxWitnessesPerEffect = maxWitnessesPerEffect,
+            )
+        val startupWitnesses =
+            collectStartupWitnesses(ctx, outcome)
+        val steadyWitnesses =
+            collectSteadyStateWitnesses(ctx, outcome)
+        val unsummarized =
+            collectUnsummarizedLibraries(snapshot, outcome, librarySummaries)
+        val profile = result.jvmProfile
+        val fx = profile.processEffects
+        return SbobExplainReport(
+            jarName = universe.jarName,
+            profileName = result.baseProfile.metadata.name,
+            canonicalContentSha256 = result.canonicalContentSha256,
+            requiredEffects = fx.required,
+            absentAndDeniedEffects = fx.absentAndDenied,
+            steadyStateDroppedEffects = fx.steadyStatePostStartupDrop,
+            steadyStateRetainedEffects = outcome.phaseBEffects.sortedBy { it.ordinal },
+            effectWitnesses = startupWitnesses + steadyWitnesses,
+            appliedLibrarySummaries = profile.audit.appliedLibrarySummaries,
+            unsummarizedLibraries = unsummarized,
+            appliedWaiverIds = profile.audit.appliedWaivers.map { it.id },
+            boundedLibraryEscapeCount = profile.audit.boundedLibraryEscapes.size,
+        )
+    }
+
+    private fun collectStartupWitnesses(
+        ctx: ExplainContext,
+        outcome: RtaCallGraphEngine.AnalysisOutcome,
+    ): List<EffectWitness> {
+        val callGraph = outcome.callGraph
+        val out = mutableListOf<EffectWitness>()
+        for (effect in outcome.phaseAEffects.sortedBy { it.ordinal }) {
+            val emitters =
+                callGraph.phaseAMethods
+                    .filter { method -> effect in callGraph.methodEffects(method) }
+            val witnesses =
+                buildWitnessesForEffect(
+                    ctx = ctx,
+                    effect = effect,
+                    phase = ExplanationWindow.STARTUP_CEILING,
+                    emitters = emitters,
+                    chainLookup = callGraph::witnessPath,
+                )
+            out.addAll(witnesses)
+        }
+        return out
+    }
+
+    private fun collectSteadyStateWitnesses(
+        ctx: ExplainContext,
+        outcome: RtaCallGraphEngine.AnalysisOutcome,
+    ): List<EffectWitness> {
+        val out = mutableListOf<EffectWitness>()
+        val phaseBMethods = outcome.phaseBMethodEffects.keys.sorted()
+        for (effect in outcome.phaseBEffects.sortedBy { it.ordinal }) {
+            val emitters =
+                phaseBMethods.filter { method -> effect in outcome.phaseBMethodEffects[method].orEmpty() }
+            val witnesses =
+                buildWitnessesForEffect(
+                    ctx = ctx,
+                    effect = effect,
+                    phase = ExplanationWindow.STEADY_STATE,
+                    emitters = emitters,
+                    chainLookup = { target -> reconstructWitness(target, outcome.phaseBWitnessParents) },
+                )
+            out.addAll(witnesses)
+        }
+        return out
+    }
+
+    private fun buildWitnessesForEffect(
+        ctx: ExplainContext,
+        effect: JvmEffect,
+        phase: ExplanationWindow,
+        emitters: List<MethodSignature>,
+        chainLookup: (MethodSignature) -> List<String>,
+    ): List<EffectWitness> {
+        val candidates =
+            emitters
+                .map { method ->
+                    val chain = chainLookup(method)
+                    val origin = resolveOrigin(method.owner, ctx)
+                    EffectWitness(
+                        effect = effect,
+                        phase = phase,
+                        emitterMethod = method.toString(),
+                        origin = origin.label,
+                        matchedSummaryId = origin.matchedSummaryId,
+                        witnessChain = chain.ifEmpty { listOf(method.toString()) },
+                    )
+                }.sortedWith(compareBy({ it.witnessChain.size }, { it.emitterMethod }))
+                .take(ctx.maxWitnessesPerEffect)
+        if (candidates.isNotEmpty()) {
+            return candidates
+        }
+        return listOfNotNull(syntheticWitnessFor(effect, phase, ctx))
+    }
+
+    private fun syntheticWitnessFor(
+        effect: JvmEffect,
+        phase: ExplanationWindow,
+        ctx: ExplainContext,
+    ): EffectWitness? {
+        if (ctx.logging.usesFileAppender && effect == JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE) {
+            return EffectWitness(
+                effect = effect,
+                phase = phase,
+                emitterMethod = "synthetic:logging-config",
+                origin = "logging-config",
+                matchedSummaryId = null,
+                witnessChain = listOf("synthetic:logging-config"),
+            )
+        }
+        for (cls in ctx.reachableClasses.sorted()) {
+            val model = JniLibraryCatalog.findBuiltinForClass(cls) ?: continue
+            val fx = if (phase == ExplanationWindow.STEADY_STATE) model.steadyStateEffects else model.phase0Effects
+            if (effect in fx) {
+                val origin = resolveOrigin(cls, ctx)
+                val label = "synthetic:jni-builtin:${model.catalogId}"
+                return EffectWitness(
+                    effect = effect,
+                    phase = phase,
+                    emitterMethod = label,
+                    origin = origin.label,
+                    matchedSummaryId = origin.matchedSummaryId,
+                    witnessChain = listOf(label),
+                )
+            }
+        }
+        return null
+    }
+
+    private fun collectUnsummarizedLibraries(
+        snapshot: SnapshotUniverse?,
+        outcome: RtaCallGraphEngine.AnalysisOutcome,
+        librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries,
+    ): List<UnsummarizedLibraryReport> {
+        snapshot ?: return emptyList()
+        val startupByJar = TreeMap<String, MutableSet<JvmEffect>>()
+        val steadyByJar = TreeMap<String, MutableSet<JvmEffect>>()
+        for (method in outcome.callGraph.phaseAMethods) {
+            val jar = snapshot.classToLibraryJar[method.owner] ?: continue
+            if (librarySummaries.summaryIdForJar(jar) != null) continue
+            val fx = outcome.callGraph.methodEffects(method)
+            if (fx.isNotEmpty()) {
+                startupByJar.computeIfAbsent(jar) { TreeSet() }.addAll(fx)
+            }
+        }
+        for ((method, fx) in outcome.phaseBMethodEffects) {
+            val jar = snapshot.classToLibraryJar[method.owner] ?: continue
+            if (librarySummaries.summaryIdForJar(jar) != null) continue
+            if (fx.isNotEmpty()) {
+                steadyByJar.computeIfAbsent(jar) { TreeSet() }.addAll(fx)
+            }
+        }
+        val affectedJars = (startupByJar.keys + steadyByJar.keys).toSortedSet()
+        return affectedJars.map { jarName ->
+            val origin = snapshot.libraryOriginsByJar[jarName]
+            val primaryCoords = origin?.let(LibraryCapabilityResolver::primaryMavenCoords).orEmpty()
+            val manifestNames = origin?.manifestModuleNames?.sorted().orEmpty()
+            UnsummarizedLibraryReport(
+                jarName = jarName,
+                mavenCoords = primaryCoords,
+                manifestModuleNames = manifestNames,
+                emittedStartupEffects = startupByJar[jarName].orEmpty().sortedBy { it.ordinal },
+                emittedSteadyStateEffects = steadyByJar[jarName].orEmpty().sortedBy { it.ordinal },
+                suggestedModule = suggestModule(jarName, origin, primaryCoords, manifestNames),
+            )
+        }
+    }
+
+    private fun suggestModule(
+        jarName: String,
+        origin: LibraryJarOrigin?,
+        primaryCoords: List<String>,
+        manifestNames: List<String>,
+    ): String {
+        primaryCoords.firstOrNull()?.let { return it }
+        manifestNames.firstOrNull()?.let { return "$it:*" }
+        val stem =
+            origin?.jarName?.removeSuffix(".jar") ?: jarName.removeSuffix(".jar")
+        val cleaned = stem.replace(TRAILING_VERSION_REGEX, "")
+        return "unknown:$cleaned"
+    }
+
+    private fun resolveOrigin(
+        internalClassName: String,
+        ctx: ExplainContext,
+    ): MethodOrigin {
+        if (internalClassName in ctx.appClasses) {
+            return MethodOrigin("application", null, null)
+        }
+        val jar = ctx.classToJar[internalClassName]
+        return if (jar != null) {
+            MethodOrigin("jar:$jar", jar, ctx.librarySummaries.summaryIdForJar(jar))
+        } else {
+            MethodOrigin("classpath:$internalClassName", null, null)
+        }
+    }
+
+    private fun reconstructWitness(
+        target: MethodSignature,
+        parents: Map<MethodSignature, MethodSignature?>,
+    ): List<String> {
+        val chain = mutableListOf<String>()
+        var current: MethodSignature? = target
+        val visited = HashSet<MethodSignature>()
+        while (current != null && visited.add(current)) {
+            chain.add(current.toString())
+            current = parents[current]
+        }
+        return chain.asReversed()
+    }
+
+    private val TRAILING_VERSION_REGEX: Regex = Regex("-[0-9].*$")
+}

@@ -5,6 +5,7 @@ import io.mazewall.sbob.runtime.BytecodeGuardEngine
 import io.mazewall.sbob.runtime.ClassLoadDecision
 import io.mazewall.sbob.runtime.ClassLoadRequest
 import io.mazewall.sbob.runtime.LoaderKind
+import io.mazewall.sbob.runtime.SbobObservationRecorder
 import java.lang.classfile.ClassFile
 import java.lang.classfile.attribute.NestHostAttribute
 import java.lang.instrument.ClassFileTransformer
@@ -23,6 +24,7 @@ public class SbobClassFileTransformer(
     private val systemClassLoader: ClassLoader? = ClassLoader.getSystemClassLoader(),
     private val hiddenCallerResolver: () -> String? = Companion::defaultHiddenCallerResolver,
     private val rewriteNativeLoadCalls: Boolean = true,
+    private val observeRecorder: SbobObservationRecorder? = null,
 ) : ClassFileTransformer {
     private val platformClassLoader: ClassLoader? = ClassLoader.getPlatformClassLoader()
 
@@ -54,31 +56,80 @@ public class SbobClassFileTransformer(
         val bytes = classfileBuffer ?: return null
         val loaderKind = classifyLoader(loader, className)
         val isHidden = className == null
-        val proxyIfaces = if (!isHidden && isDynamicProxyName(className)) extractProxyInterfaces(bytes) else null
-        val hiddenCaller = if (isHidden) hiddenCallerResolver() else null
-        val hiddenHost = if (isHidden) extractNestHost(bytes) else null
-        val request =
-            ClassLoadRequest(
-                loaderKind = loaderKind,
-                internalClassName = className,
-                classfileBytes = bytes,
-                isRedefinition = isRedefinition,
-                proxyInterfaces = proxyIfaces,
-                isHiddenClass = isHidden,
-                hiddenLookupCallerInternal = hiddenCaller,
-                hiddenNestHostInternal = hiddenHost,
-            )
+        val request = buildRequest(loaderKind, className, isHidden, isRedefinition, bytes)
         return when (val decision = guardEngine.evaluate(request)) {
-            is ClassLoadDecision.Allow ->
-                if (rewriteNativeLoadCalls && (loaderKind == LoaderKind.LAUNCHED_CLASSLOADER || isHidden)) {
-                    NativeLibraryCallSiteRewriter.rewriteIfNeeded(bytes, loader)
-                } else {
-                    null
-                }
-            is ClassLoadDecision.RejectWithPoison -> {
-                System.err.println("[SBOB-AGENT POISON_CLASS] ${decision.reason}")
-                decision.poisonBytes
-            }
+            is ClassLoadDecision.Allow -> maybeRewrite(bytes, loader, loaderKind, isHidden)
+            is ClassLoadDecision.RejectWithPoison -> handleRejection(request, decision, loader)
+        }
+    }
+
+    private fun buildRequest(
+        loaderKind: LoaderKind,
+        className: String?,
+        isHidden: Boolean,
+        isRedefinition: Boolean,
+        bytes: ByteArray,
+    ): ClassLoadRequest =
+        ClassLoadRequest(
+            loaderKind = loaderKind,
+            internalClassName = className,
+            classfileBytes = bytes,
+            isRedefinition = isRedefinition,
+            proxyInterfaces = if (!isHidden && isDynamicProxyName(className)) extractProxyInterfaces(bytes) else null,
+            isHiddenClass = isHidden,
+            hiddenLookupCallerInternal = if (isHidden) hiddenCallerResolver() else null,
+            hiddenNestHostInternal = if (isHidden) extractNestHost(bytes) else null,
+        )
+
+    private fun handleRejection(
+        request: ClassLoadRequest,
+        decision: ClassLoadDecision.RejectWithPoison,
+        loader: ClassLoader?,
+    ): ByteArray? {
+        val recorder = observeRecorder
+        if (recorder == null) {
+            System.err.println("[SBOB-AGENT POISON_CLASS] ${decision.reason}")
+            return decision.poisonBytes
+        }
+        recordObservedRejection(recorder, request, decision.reason)
+        System.err.println("[SBOB-AGENT OBSERVE_ONLY] Would reject class/proxy: ${decision.reason}")
+        return if (request.isRedefinition) {
+            null
+        } else {
+            maybeRewrite(request.classfileBytes, loader, request.loaderKind, request.isHiddenClass)
+        }
+    }
+
+    private fun maybeRewrite(
+        bytes: ByteArray,
+        loader: ClassLoader?,
+        loaderKind: LoaderKind,
+        isHidden: Boolean,
+    ): ByteArray? =
+        if (rewriteNativeLoadCalls && (loaderKind == LoaderKind.LAUNCHED_CLASSLOADER || isHidden)) {
+            NativeLibraryCallSiteRewriter.rewriteIfNeeded(bytes, loader)
+        } else {
+            null
+        }
+
+    private fun recordObservedRejection(
+        recorder: SbobObservationRecorder,
+        request: ClassLoadRequest,
+        reason: String,
+    ) {
+        when {
+            request.isRedefinition -> recorder.recordBytecodeViolation(reason)
+            request.isHiddenClass ->
+                recorder.recordUnauthorizedHiddenClass(
+                    request.hiddenLookupCallerInternal,
+                    request.hiddenNestHostInternal,
+                    reason,
+                )
+            request.proxyInterfaces != null ->
+                recorder.recordMissingProxyTuple(checkNotNull(request.proxyInterfaces))
+            request.loaderKind == LoaderKind.LAUNCHED_CLASSLOADER && request.internalClassName != null ->
+                recorder.recordMissingClass(checkNotNull(request.internalClassName))
+            else -> recorder.recordBytecodeViolation(reason)
         }
     }
 

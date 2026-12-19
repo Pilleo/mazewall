@@ -5,8 +5,9 @@ applications with mazewall's static SBoB pipeline (`io.mazewall.sbob`, `:sbob:ag
 and `:sbob:spring-boot`) on **JDK 25+** and **Linux `x86_64`**.
 
 For full design details, exit codes, and threat-model invariants, see
-[proposal-sbob-static-generator.md](../architecture/proposal-sbob-static-generator.md)
-and [ADR-001 (Landlock Before Seccomp)](../decisions/ADR-001-landlock-before-seccomp.md).
+[proposal-sbob-static-generator.md](../architecture/proposal-sbob-static-generator.md),
+[ADR-001 (Landlock Before Seccomp)](../decisions/ADR-001-landlock-before-seccomp.md), and
+[ADR-006 (Library Capability Summaries Over Bytecode Heuristics)](../decisions/ADR-006-library-capability-summaries-over-bytecode-heuristics.md).
 For GraalVM Native Image builds, see
 [proposal-sbob-graalvm-native.md](../architecture/proposal-sbob-graalvm-native.md).
 
@@ -265,6 +266,9 @@ Tomcat, HTTP clients, JDBC drivers, HikariCP, Security, Data, Hibernate ORM) can
 at startup and after Stage K1 without skipping Pass A bytecode closure or capping
 application callbacks / explicit waivers. Applied summaries and capped effects are
 recorded deterministically under `audit.appliedLibrarySummaries` in `sbob-jvm.yaml`.
+For the design rationale — including why custom Wave 6 WebFlux/Pass B bytecode heuristics
+were dropped in favor of coordinate-matched summaries — see
+[ADR-006](../decisions/ADR-006-library-capability-summaries-over-bytecode-heuristics.md).
 
 - **Gradle DSL:**
   ```kotlin
@@ -280,6 +284,47 @@ recorded deterministically under `audit.appliedLibrarySummaries` in `sbob-jvm.ya
   ```
 - **CLI flags:** `--library-capabilities <file>` and `--no-builtin-library-summaries`
   (plus `capability-summary.json` files inside `--metadata-repo` catalogs or flat overlays).
+
+### Explainability & Troubleshooting (`sbob explain` / `explainSbob`)
+
+When a sealed build succeeds with an unexpected effect (for example, an unsummarized
+third-party JAR retaining `JVM_EFFECT_PROCESS_EXEC` or blocking a steady-state drop), run
+`explain` to inspect per-effect witness chains, matched summaries, and copy-pasteable
+`sbob.libraryCapabilities` / `capability-summary.json` suggestions:
+
+```bash
+./gradlew explainSbob
+# report written to build/reports/sbob/explain.txt
+
+sbob explain --jar build/libs/app.jar --format json --output build/reports/sbob/explain.json --max-witnesses 5
+```
+
+Both commands reuse the exact same offline static pipeline (`SbobGenerator.explain`),
+attribute each witness to `application` or `jar:<name>`, and list unsummarized library
+JARs emitting startup or steady-state effects alongside their suggested `groupId:artifactId`.
+
+### Staging Observe Mode (`kernelMode=observe`)
+
+For staging soak runs before turning on strict `kernelMode=enforce`, `-javaagent` supports
+an **explicitly opt-in, non-enforcing** observe mode that logs and deduplicates missing
+classes, unauthorized proxy tuples, hidden-class violations, and denied native library
+loads in a single run instead of poisoning or throwing on the first gap:
+
+```bash
+java -javaagent:/opt/sbob/sbob-agent.jar=kernelMode=observe,observeReport=/tmp/sbob-observe.json \
+  -jar /app/orders-service-sealed.jar
+```
+
+> **Staging only — never use in production:** `kernelMode=observe` disables kernel
+> Seccomp/Landlock enforcement, bytecode poisoning, and native-library load rejection,
+> printing a prominent `[SBOB-AGENT OBSERVE]` warning at startup. It does **not** weaken
+> default `kernelMode=enforce` or `kernelMode=dry-run` behavior. Supplying `observeReport`
+> outside `kernelMode=observe` fails closed with `Exit Code 10`.
+
+On clean JVM shutdown, `observeReport` writes deterministic JSON containing deduplicated
+`missingClasses`, `missingProxyTuples`, `unauthorizedHiddenClasses`,
+`otherBytecodeViolations`, `deniedNativeLibraries`, and `suggestedReachabilityMetadata`
+ready to fold into an offline `--metadata-repo` / `reachability-metadata.json` file.
 
 ### Hibernate ORM 7+ Closed-World Configuration
 
@@ -303,8 +348,9 @@ reflectively instantiated persisters (`SingleTableEntityPersister`,
 The following items are documented for future waves (see
 [ROADMAP.md](../plans/ROADMAP.md)):
 
-- **Observe-mode tightening:** Optional runtime observation narrowing profiles
-  inside the static capability ceiling for capabilities that vary per deployment.
+- **Runtime syscall narrowing inside the static ceiling:** Staging `kernelMode=observe`
+  collects missing classes, proxies, hidden-class violations, and native-library loads;
+  automated runtime syscall-set narrowing inside the static capability ceiling remains deferred.
 - **Cryptographic Sigstore verification:** Structural binding for detached
   `META-INF/sbob/sbob-seal.yaml.sigstore.json` is reserved in `SbobSealManifest`, but
   live Fulcio/Rekor certificate-chain and signature verification is deferred.

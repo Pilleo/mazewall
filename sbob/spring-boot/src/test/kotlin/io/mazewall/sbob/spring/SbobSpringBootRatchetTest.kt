@@ -229,6 +229,16 @@ class SbobSpringBootRatchetTest {
                 val dispatcher = ctx.getBean(SbobEnclaveDispatcher::class.java)
                 assertTrue(dispatcher.executor() is DryRunEnclaveExecutor)
             }
+            resetAgentStateForTest()
+            SbobAgent.initializeInProcess(
+                options = AgentOptions(kernelMode = KernelMode.OBSERVE, classpathOverride = sealedJar.toString(), haltOnFailure = false),
+                instrumentation = NoopInstrumentation(),
+                flagInput = StartupFlagCheckInput(emptyList()),
+                backend = RecordingBackend(),
+            )
+            val observeCtx = checkNotNull(SbobRuntimeContext.fromActiveAgentOrNull())
+            assertTrue(observeCtx.backend is DryRunSpringKernelBackend)
+            assertTrue(SbobEnclaveDispatcher(observeCtx).executor() is DryRunEnclaveExecutor)
         } finally {
             resetAgentStateForTest()
         }

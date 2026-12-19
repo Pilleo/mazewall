@@ -31,6 +31,7 @@ public interface SbobExtension {
     public val referenceDateUtc: Property<String>
     public val jlinkOutputDir: Property<String>
     public val jlinkCommandFile: RegularFileProperty
+    public val explainReportFile: RegularFileProperty
     public val classesDirs: ConfigurableFileCollection
     public val dependencyJars: ConfigurableFileCollection
     public val metadataRepos: ConfigurableFileCollection

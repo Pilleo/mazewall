@@ -7,13 +7,18 @@ import io.mazewall.sbob.runtime.ArchiveLayoutDetector
 import io.mazewall.sbob.runtime.BytecodeGuardEngine
 import io.mazewall.sbob.runtime.JvmRuntimeFlagValidator
 import io.mazewall.sbob.runtime.KernelEnforcementBackend
+import io.mazewall.sbob.runtime.NativeLibraryGuardPolicy
+import io.mazewall.sbob.runtime.NativeLibraryLoadGuard
 import io.mazewall.sbob.runtime.SbobKernelLockdown
+import io.mazewall.sbob.runtime.SbobObservationRecorder
 import io.mazewall.sbob.runtime.StageK0Receipt
 import io.mazewall.sbob.runtime.StageK0Request
 import io.mazewall.sbob.runtime.StartupFlagCheckInput
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.SbobFailureException
+import java.io.IOException
 import java.lang.instrument.Instrumentation
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.jar.JarFile
@@ -25,6 +30,7 @@ public data class AgentRuntimeState(
     public val bundle: VerifiedSealBundle,
     public val options: AgentOptions,
     public val stageK0Receipt: StageK0Receipt,
+    public val observationRecorder: SbobObservationRecorder? = null,
 )
 
 /**
@@ -97,10 +103,19 @@ public object SbobAgent {
                 ?: flagInput.systemProperties["java.class.path"]
                 ?: System.getProperty("java.class.path", "")
         val bundle = ArchiveLayoutDetector.loadAndVerifyFromClasspath(rawClasspath, options.requireReadOnlyMountOverride)
+        val observeRecorder =
+            if (options.kernelMode == KernelMode.OBSERVE) {
+                System.err.println(
+                    "[SBOB-AGENT OBSERVE] Staging observe-only mode active (kernel, bytecode, and native-load enforcement DISABLED)",
+                )
+                SbobObservationRecorder()
+            } else {
+                null
+            }
         if (installNativeLibraryGuard) {
-            io.mazewall.sbob.runtime.NativeLibraryLoadGuard.install(
-                io.mazewall.sbob.runtime.NativeLibraryGuardPolicy
-                    .fromProfile(bundle.jvmProfile),
+            NativeLibraryLoadGuard.install(
+                NativeLibraryGuardPolicy.fromProfile(bundle.jvmProfile),
+                observeRecorder = observeRecorder,
             )
         }
         val effectiveFlagInput = flagInput.copy(springPropertiesContent = bundle.springPropertiesContent)
@@ -108,7 +123,7 @@ public object SbobAgent {
             backend
                 ?: when (options.kernelMode) {
                     KernelMode.ENFORCE -> SbobKernelLockdown.defaultBackend()
-                    KernelMode.DRY_RUN -> DryRunKernelBackend()
+                    KernelMode.DRY_RUN, KernelMode.OBSERVE -> DryRunKernelBackend()
                 }
         val k0Receipt =
             SbobKernelLockdown.engageStageK0(
@@ -121,17 +136,43 @@ public object SbobAgent {
             )
 
         val guardEngine = BytecodeGuardEngine(bundle)
-        val transformer = SbobClassFileTransformer(guardEngine, SbobAgent::class.java.classLoader)
+        val transformer =
+            SbobClassFileTransformer(
+                guardEngine = guardEngine,
+                agentClassLoader = SbobAgent::class.java.classLoader,
+                observeRecorder = observeRecorder,
+            )
         instrumentation.addTransformer(transformer, false)
+        registerObserveShutdownHook(options.observeReportPath, observeRecorder)
 
         val runtimeState =
             AgentRuntimeState(
                 bundle = bundle,
                 options = options,
                 stageK0Receipt = k0Receipt,
+                observationRecorder = observeRecorder,
             )
         activeStateRef = runtimeState
         return runtimeState
+    }
+
+    private fun registerObserveShutdownHook(
+        reportPath: Path?,
+        recorder: SbobObservationRecorder?,
+    ) {
+        if (reportPath == null || recorder == null) {
+            return
+        }
+        Runtime.getRuntime().addShutdownHook(
+            Thread.ofPlatform().name("sbob-observe-report-writer").unstarted {
+                try {
+                    reportPath.parent?.let { Files.createDirectories(it) }
+                    Files.writeString(reportPath, recorder.toReportJson(), StandardCharsets.UTF_8)
+                } catch (ex: IOException) {
+                    System.err.println("[SBOB-AGENT OBSERVE] Failed to write observe report '$reportPath': ${ex.message.orEmpty()}")
+                }
+            },
+        )
     }
 
     private fun parseOrHalt(agentArgs: String?): AgentOptions? =

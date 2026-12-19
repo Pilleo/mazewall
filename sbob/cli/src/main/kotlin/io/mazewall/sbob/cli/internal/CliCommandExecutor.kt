@@ -36,6 +36,7 @@ internal object CliCommandExecutor {
     ): Int {
         when (parsed.subcommand) {
             "generate" -> executeGenerate(parsed, out)
+            "explain" -> executeExplain(parsed, out)
             "seal-jar" -> executeSealJar(parsed, out)
             "seal-native" -> executeSealNative(parsed, out)
             "attach-signature" -> executeAttachSignature(parsed, out)
@@ -57,6 +58,46 @@ internal object CliCommandExecutor {
         val result = SbobGenerator.analyze(universe, options)
         val written = SbobArtifactWriter.emitArtifacts(result, outputDir)
         out.println("Generated ${written.size} SBoB artifacts in $outputDir (canonical=${result.canonicalContentSha256})")
+    }
+
+    private fun executeExplain(
+        parsed: ParsedCliArgs,
+        out: PrintWriter,
+    ) {
+        val format = (parsed.optionalSingle("format") ?: "text").lowercase()
+        val maxWitnessesRaw = parsed.optionalSingle("max-witnesses")
+        val maxWitnesses =
+            if (maxWitnessesRaw == null) {
+                SbobGenerator.DEFAULT_MAX_WITNESSES_PER_EFFECT
+            } else {
+                maxWitnessesRaw.toIntOrNull()?.takeIf { it >= 1 }
+                    ?: throw SbobFailureException(
+                        ExitCode.ERR_INVALID_CONFIGURATION,
+                        "Invalid --max-witnesses '$maxWitnessesRaw'; expected positive integer",
+                    )
+            }
+        val (universe, defaultLayout) = resolveUniverse(parsed)
+        val options = parseGeneratorOptions(parsed, defaultLayout)
+        val report = SbobGenerator.explain(universe, options, maxWitnessesPerEffect = maxWitnesses)
+        val rendered =
+            when (format) {
+                "text" -> report.toText()
+                "json" -> report.toJson()
+                else ->
+                    throw SbobFailureException(
+                        ExitCode.ERR_INVALID_CONFIGURATION,
+                        "Unsupported --format '$format'; expected text | json",
+                    )
+            }
+        parsed.optionalSingle("output")?.let { outputRaw ->
+            val dest = Path.of(outputRaw)
+            dest.parent?.let { Files.createDirectories(it) }
+            Files.writeString(dest, rendered, StandardCharsets.UTF_8)
+        }
+        out.print(rendered)
+        if (!rendered.endsWith("\n")) {
+            out.println()
+        }
     }
 
     private fun executeSealJar(
