@@ -1,0 +1,83 @@
+package io.mazewall.profiler.internal.engine
+
+import io.mazewall.ffi.Layouts
+import io.mazewall.ffi.memory.ManagedSegment
+import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.writeInt
+import io.mazewall.ffi.memory.writeLong
+import io.mazewall.platform.fd.FdOwnership
+import io.mazewall.platform.fd.FdState
+import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.platform.seccomp.SeccompNotification
+import io.mazewall.platform.seccomp.daemon.NotifResult
+import io.mazewall.platform.seccomp.daemon.NotificationProgress
+import io.mazewall.profiler.api.SyscallEvent
+import io.mazewall.profiler.api.SyscallEventState
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+
+/**
+ * Drives one notification through the production reactor path ([ProfilerSessionHandler.beginNotification])
+ * until its single terminal reply has been sent, then returns the reported [NotifResult].
+ *
+ * The handler's preparation must be completed locally (see [directProfilerPreparation]); a stalled
+ * control exchange fails through the notification [timeoutMillis] exactly as the reactor would.
+ */
+context(arena: NativeArena)
+internal fun ProfilerSessionHandler.driveNotification(
+    notif: ManagedSegment,
+    resp: ManagedSegment,
+    listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
+    socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+    timeoutMillis: Long = DEFAULT_DRIVE_TIMEOUT_MILLIS,
+): NotifResult {
+    val hardStop = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis + DRIVE_GRACE_MILLIS)
+    beginNotification(notif, resp, listenerFd, socketFd, Deadline.afterMillis(timeoutMillis)).use { work ->
+        val wakeups = Semaphore(0)
+        work.bindCompletionWakeup { wakeups.release() }
+        while (true) {
+            when (val progress = work.poll()) {
+                NotificationProgress.Await -> {
+                    check(System.nanoTime() < hardStop) { "Notification did not reach a terminal reply" }
+                    wakeups.tryAcquire(POLL_SLICE_MILLIS, TimeUnit.MILLISECONDS)
+                }
+                is NotificationProgress.Ready -> {
+                    progress.onReply(progress.reply())
+                    return progress.result
+                }
+            }
+        }
+    }
+}
+
+/** Records every event resolved by [delegate] so tests can assert the evidence handed to the listener. */
+internal class RecordingPreparation(
+    private val delegate: ProfilerPreparation,
+) : ProfilerPreparation {
+    val events: MutableList<SyscallEvent<SyscallEventState.Resolved>> = CopyOnWriteArrayList()
+
+    override fun submit(
+        notification: SeccompNotification,
+        syscallName: String,
+    ): ProfilerPreparationJob = delegate.submit(notification, syscallName).also { job -> job.result.thenAccept { events.add(it) } }
+}
+
+/** Writes the notification fields the handler parses. */
+internal fun ManagedSegment.fillNotification(
+    id: Long = 123L,
+    pid: Int = 456,
+    nr: Int = 2,
+    args: List<Long> = listOf(0x1000L),
+) {
+    writeLong(Layouts.SECCOMP_NOTIF_ID_OFFSET, id)
+    writeInt(Layouts.SECCOMP_NOTIF_PID_OFFSET, pid)
+    writeInt(Layouts.SECCOMP_NOTIF_NR_OFFSET, nr)
+    args.forEachIndexed { index, value -> writeLong(Layouts.SECCOMP_NOTIF_ARGS_OFFSET + index * Long.SIZE_BYTES, value) }
+}
+
+private const val DEFAULT_DRIVE_TIMEOUT_MILLIS = 5_000L
+private const val DRIVE_GRACE_MILLIS = 2_000L
+private const val POLL_SLICE_MILLIS = 5L

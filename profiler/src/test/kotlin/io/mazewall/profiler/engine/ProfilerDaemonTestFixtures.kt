@@ -33,10 +33,7 @@ import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.profiler.*
 import io.mazewall.profiler.api.*
 import io.mazewall.profiler.api.ObservationConstructorContract
-import io.mazewall.profiler.ffi.HandshakeSession
 import io.mazewall.profiler.ffi.ProfilerTransport
-import io.mazewall.profiler.ffi.RealProfilerTransport
-import io.mazewall.profiler.ffi.SeccompReplyResult
 import io.mazewall.profiler.ffi.TransportNativeEngine
 import io.mazewall.profiler.internal.TraceStreamEndWire
 import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
@@ -58,9 +55,6 @@ import java.nio.channels.ClosedByInterruptException
 internal open class MockTransport(
     beforeSetFlags: (FileDescriptor<*, FdState.Open, FdOwnership>) -> Unit = {},
 ) : ProfilerTransport {
-    val sentEvents = mutableListOf<SyscallEvent<SyscallEventState.Resolved>>()
-    var continueSent = false
-    var errorSent = false
     val ioctlCalls = mutableListOf<Long>()
     val replyFlags = mutableListOf<Int>()
     var nextPollResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success(1L)
@@ -69,40 +63,15 @@ internal open class MockTransport(
     var handshakeBytes: ByteArray? = null
     var handshakeWrites: Int = 0
     var rawPolls: Int = 0
-    var nextWriteResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
-        LinuxNative.SyscallResult.Success(1L)
+
+    /** Overrides the write outcome; when null every write is accepted in full. */
+    var nextWriteResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>? = null
     var nextIoctlResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success(0L)
+    var onNotifSend: (() -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>)? = null
 
     val nativeEngine = MockNativeEngine().apply { syscallResult = LinuxNative.SyscallResult.Success(20_000L) }
 
-    fun daemon(): ProfilerDaemonEngine = ProfilerDaemonEngine("/tmp/test.sock", this, MockReader(), engine = nativeEngine)
-
-    context(arena: Arena)
-    override fun sendTraceEvent(
-        socketFd: FileDescriptor<*, FdState.Open, FdOwnership>,
-        event: SyscallEvent<SyscallEventState.Resolved>,
-    ) {
-        sentEvents.add(event)
-    }
-
-    context(arena: Arena)
-    override fun sendSeccompContinue(
-        session: HandshakeSession.Success,
-        resp: MemorySegment,
-    ): SeccompReplyResult {
-        continueSent = true
-        return SeccompReplyResult.SENT
-    }
-
-    context(arena: Arena)
-    override fun sendSeccompError(
-        session: HandshakeSession.Failed,
-        resp: MemorySegment,
-        errorNr: Int,
-    ): SeccompReplyResult {
-        errorSent = true
-        return SeccompReplyResult.SENT
-    }
+    fun daemon(): ProfilerDaemonEngine = ProfilerDaemonEngine("/tmp/test.sock", this, engine = nativeEngine)
 
     override fun read(
         fd: FileDescriptor<*, FdState.Open, FdOwnership>,
@@ -123,7 +92,7 @@ internal open class MockTransport(
         count: Long,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
         handshakeWrites++
-        return nextWriteResult
+        return nextWriteResult ?: LinuxNative.SyscallResult.Success(count)
     }
 
     override fun recv(
@@ -185,7 +154,7 @@ internal open class MockTransport(
             ioctlCalls.add(request)
             if (request == SECCOMP_IOCTL_NOTIF_SEND) {
                 replyFlags.add(arg.readInt(Layouts.SECCOMP_NOTIF_RESP_FLAGS_OFFSET))
-                return nextIoctlResult
+                return onNotifSend?.invoke() ?: nextIoctlResult
             }
             if (request == SECCOMP_IOCTL_NOTIF_RECV) {
                 val argSeg = MemorySegment.ofAddress(arg.address()).reinterpret(arg.byteSize())

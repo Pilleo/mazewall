@@ -13,6 +13,7 @@ import com.tngtech.archunit.lang.SimpleConditionEvent
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses
+import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noMethods
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.api.*
@@ -77,38 +78,47 @@ class ProfilerArchitectureTest {
 
     @ArchTest
     fun `handshake ordering (0xAC Protocol)`(allClasses: com.tngtech.archunit.core.domain.JavaClasses) {
-        val requireAckBeforeContinue = object : ArchCondition<JavaMethod>("ensure performHandshake occurs before sendSeccompContinue") {
+        val requireAckBeforeReply = object : ArchCondition<JavaMethod>("poll ControlSocketExchange and decode ProfilerAckOutcome before handleAckOutcome") {
             override fun check(
                 method: JavaMethod,
                 events: ConditionEvents,
             ) {
-                var waitLine = -1
-                val continueLines = mutableListOf<Int>()
-
-                for (call in method.methodCallsFromSelf) {
-                    if (call.target.name == "performHandshake") {
-                        waitLine = call.lineNumber
-                    } else if (call.target.name == "sendSeccompContinue") {
-                        continueLines.add(call.lineNumber)
-                    }
-                }
-
-                if (waitLine != -1) {
-                    val hasContinueAfterWait = continueLines.any { it > waitLine }
-                    if (!hasContinueAfterWait) {
-                        events.add(SimpleConditionEvent.violated(method, "Method ${method.fullName} does not call sendSeccompContinue after performHandshake."))
-                    }
+                val calls = method.methodCallsFromSelf
+                val pollLine = calls.filter { it.target.owner.simpleName == "ControlSocketExchange" && it.target.name == "poll" }.minOfOrNull { it.lineNumber }
+                val decodeLine = calls
+                    .filter {
+                        it.target.owner.name
+                    .contains("ProfilerAckOutcome") && it.target.name == "decode"
+                }.minOfOrNull { it.lineNumber }
+                val handleLine = calls.filter { it.target.name == "handleAckOutcome" }.minOfOrNull { it.lineNumber }
+                val valid = pollLine != null && decodeLine != null && handleLine != null && pollLine < handleLine && decodeLine <= handleLine
+                if (!valid) {
+                    events.add(
+                        SimpleConditionEvent.violated(
+                            method,
+                            "Method ${method.fullName} must poll ControlSocketExchange and decode ProfilerAckOutcome before handleAckOutcome (poll=$pollLine, decode=$decodeLine, handle=$handleLine).",
+                        ),
+                    )
                 }
             }
         }
 
         methods()
             .that()
-            .areDeclaredIn(ProfilerSessionHandler::class.java)
+            .areDeclaredInClassesThat()
+            .haveNameMatching(".*ProfilerSessionHandler\\\$ActiveNotificationWork")
             .and()
-            .haveNameMatching("processNotification.*")
-            .should(requireAckBeforeContinue)
+            .haveNameMatching("advanceAck.*")
+            .should(requireAckBeforeReply)
             .because("We must wait for the JVM to ack the trace before continuing the thread, to avoid deadlocks.")
+            .check(allClasses)
+
+        noMethods()
+            .that()
+            .areDeclaredIn(ProfilerSessionHandler::class.java)
+            .should()
+            .haveNameMatching("processNotification.*")
+            .because("Legacy synchronous processNotification must stay deleted in favor of the nonblocking beginNotification reactor path.")
             .check(allClasses)
     }
 

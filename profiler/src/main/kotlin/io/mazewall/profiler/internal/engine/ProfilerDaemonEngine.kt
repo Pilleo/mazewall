@@ -22,28 +22,23 @@ import io.mazewall.profiler.api.combinePathResolution
 import io.mazewall.profiler.ffi.NativeIoOperations
 import io.mazewall.profiler.ffi.ProfilerTransport
 import io.mazewall.profiler.ffi.RealProfilerTransport
-import io.mazewall.profiler.ffi.SeccompResponder
-import io.mazewall.profiler.ffi.TraceEventPublisher
 import io.mazewall.profiler.ffi.TransportNativeEngine
 
 /**
  * Standalone observation daemon; structural/transport failures retain exactly-one terminal reply semantics.
  *
  * Communicates with the parent JVM via a [ProfilerTransport], sending binary [SyscallEvent]
- * structures and resolving memory using [ProfilerMemoryReader].
+ * structures whose memory is resolved off the reactor by [ProfilerPreparationPool].
  */
 internal class ProfilerDaemonEngine internal constructor(
     socketPath: String,
     private val transport: ProfilerTransport = RealProfilerTransport,
-    memoryReader: ProfilerMemoryReader = RealMemoryReader,
     engine: NativeEngine = LinuxNative,
     socketManager: SocketManager = transport,
     private val prewarmPreparation: Boolean = false,
 ) {
     public constructor(socketPath: String) : this(socketPath, RealProfilerTransport)
 
-    private val publisher: TraceEventPublisher = transport
-    private val responder: SeccompResponder = transport
     private val ioOps: NativeIoOperations = transport
     private val preparation = ProfilerPreparationPool()
 
@@ -64,10 +59,7 @@ internal class ProfilerDaemonEngine internal constructor(
             ProfilerSessionHandler(
                 socketFd = socketFd,
                 listenerFd = listenerFd,
-                publisher = publisher,
-                responder = responder,
                 ioOps = ioOps,
-                memoryReader = memoryReader,
                 syscallMap = syscallMap,
                 preparation = preparation,
                 onShutdown = { source -> triggerGlobalShutdown(source) },

@@ -7,19 +7,10 @@ internal const val AF_UNIX = 1
 internal const val SOCK_STREAM = 1
 internal const val MSG_PEEK = 2
 internal const val EINTR = 4
-internal const val POLL_ACK_TIMEOUT_MS = 60000
-internal const val POLL_TIMEOUT_MS = 500
 internal const val PROTOCOL_ACK_BYTE = 0xAC.toByte()
 internal const val SHUTDOWN_COMMAND_BYTE = 0x53.toByte() // 'S'
 internal const val PASS_THROUGH_COMMAND_BYTE = 0x54.toByte() // 'T'
 internal const val ACK_BUF_SIZE = 4L
-internal const val POLLFD_FD_OFF = 0L
-internal const val POLLFD_EVENTS_OFF = 4L
-internal const val POLLFD_REVENTS_OFF = 6L
-
-/** Linux LP64 ABI width used by the native pollfd-related protocol layout. */
-internal const val NATIVE_LONG_SIZE = 8L
-internal const val POLLFD_REVENT_DATA_OFF = NATIVE_LONG_SIZE + POLLFD_REVENTS_OFF
 
 internal const val MAX_SYSCALL_ARGS = 6
 internal const val ARG_DIR_FD = 0
