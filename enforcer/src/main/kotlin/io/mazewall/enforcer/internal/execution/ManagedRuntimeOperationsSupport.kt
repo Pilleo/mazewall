@@ -147,13 +147,13 @@ internal fun checkTransferredHelperRetired(
 ): Boolean {
     if (!managerTerminated) return false
     return synchronized(shared.lock) {
-        val settled = shared.scopingPreparation?.state as? ScopingPreparation.State.TransferredSettled
+        val settled = shared.scoping.preparation?.state as? ScopingPreparation.State.TransferredSettled
         val domain = settled?.domain
         val live = domain?.scoping as? FrozenStackScoping.Live
         val drainingOrClosed = shared.phase == ManagedRuntimePhase.Draining || shared.phase == ManagedRuntimePhase.Closed
         drainingOrClosed &&
             shared.preparations == 0 &&
-            !shared.checkedUnknown &&
+            !shared.scoping.checkedUnknown &&
             domain != null &&
             (shared.domains as Map<*, *>)[domain.registrationKey] === domain &&
             live != null &&
@@ -236,7 +236,7 @@ internal fun requestScopingReleaseFlow(
 ): Future<*>? {
     val candidate = FutureTask(releaseTask)
     val reserved = synchronized(shared.lock) {
-        check(shared.scopingPreparation === preparation)
+        check(shared.scoping.preparation === preparation)
         val state = preparation.state as? ScopingPreparation.State.Retiring
         val settledOrStopped = state == null ||
             (
@@ -253,7 +253,7 @@ internal fun requestScopingReleaseFlow(
             )
         if (shared.phase == ManagedRuntimePhase.Closed || settledOrStopped) return null
         if (checkNotNull(state).retained.inFlight) return opsState.scopingRelease
-        val effects = transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.ReleaseRequested)
+        val effects = transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.ReleaseRequested)
         check(ScopingPreparation.Effect.SubmitRelease in effects)
         opsState.scopingRelease = candidate
         candidate
@@ -273,7 +273,7 @@ private fun submitScopingReleaseTask(
     } catch (_: RejectedExecutionException) {
         val effects = synchronized(shared.lock) {
             val state = preparation.state as ScopingPreparation.State.Retiring
-            transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.ReleaseCompleted(state.retained))
+            transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.ReleaseCompleted(state.retained))
         }
         check(ScopingPreparation.Effect.Notify in effects)
         // FutureTask cancellation wakes every waiter; no release work was accepted.
@@ -315,21 +315,21 @@ internal fun closeScopingPreparationFlow(
 ) {
     val deadline = Deadline.afterDuration(closeTimeout)
     val claimInFlight = synchronized(shared.lock) {
-        check(shared.scopingPreparation === preparation)
+        check(shared.scoping.preparation === preparation)
         when (val state = preparation.state) {
             is ScopingPreparation.State.Constructing -> error("Prepared stack scoping cleanup is incomplete")
             is ScopingPreparation.State.Ready -> {
-                transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.CloseRequested)
+                transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.CloseRequested)
                 false
             }
             is ScopingPreparation.State.Claiming -> {
-                val effects = transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.CloseRequested)
+                val effects = transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.CloseRequested)
                 check(effects.size == 1 && effects[0] === ScopingPreparation.Effect.ObserveClaim)
                 true
             }
             is ScopingPreparation.State.Retiring -> false
             is ScopingPreparation.State.DomainOwned -> {
-                val effects = transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.CloseRequested)
+                val effects = transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.CloseRequested)
                 check(effects.size == 1 && effects[0] === ScopingPreparation.Effect.ObserveDomain)
                 return
             }
@@ -428,11 +428,11 @@ internal fun executeConfinedSweep(
     }
     val settled = resources.filter { it.retired() }.map { ScopingPreparation.Event.DomainSettled(it, it.drainSnapshot().cleanupFailure) }
     synchronized(shared.lock) {
-        val preparation = shared.scopingPreparation
+        val preparation = shared.scoping.preparation
         val current = preparation?.state as? ScopingPreparation.State.DomainOwned
         val event = settled.firstOrNull { it.domain === current?.domain }
-        if (preparation != null && event != null) transitionScoping(shared.scopingPreparation, preparation, event)
-        if (shared.preparations == 0 && !shared.checkedUnknown && mayStopConfinedManager(shared.domains.values, shared.scopingPreparation, manager)) {
+        if (preparation != null && event != null) transitionScoping(shared.scoping.preparation, preparation, event)
+        if (shared.preparations == 0 && !shared.scoping.checkedUnknown && mayStopConfinedManager(shared.domains.values, shared.scoping.preparation, manager)) {
             manager.shutdown()
         }
     }
@@ -527,7 +527,7 @@ internal fun mayReleaseScopingOp(
     preparation: ScopingPreparation,
 ): Boolean =
     synchronized(shared.lock) {
-        Thread.currentThread() === managerThread.get() && shared.scopingPreparation === preparation &&
+        Thread.currentThread() === managerThread.get() && shared.scoping.preparation === preparation &&
             (shared.phase == ManagedRuntimePhase.Open || shared.phase == ManagedRuntimePhase.Draining)
     }
 
@@ -538,7 +538,7 @@ internal fun shouldAwaitScopingDrainRelease(
     preparation: ScopingPreparation,
 ): Boolean =
     synchronized(shared.lock) {
-        check(control === ownerControl && shared.scopingPreparation === preparation && (shared.phase == ManagedRuntimePhase.Draining || shared.phase == ManagedRuntimePhase.Closed))
+        check(control === ownerControl && shared.scoping.preparation === preparation && (shared.phase == ManagedRuntimePhase.Draining || shared.phase == ManagedRuntimePhase.Closed))
         shared.phase != ManagedRuntimePhase.Closed
     }
 

@@ -37,7 +37,7 @@ internal class LiveScopingClaimGateAndPreAwaitTest : ConfinedHelperRuntimeWhiteB
         withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
             val closeStarted = CountDownLatch(1)
@@ -105,7 +105,7 @@ internal class LiveScopingClaimGateAndPreAwaitTest : ConfinedHelperRuntimeWhiteB
             }
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, foreign, recording) {})
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val original = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Ready>(association.state)
             val before = runtimeState(fixture.runtime).nextGeneration
             try {
@@ -126,7 +126,7 @@ internal class LiveScopingClaimGateAndPreAwaitTest : ConfinedHelperRuntimeWhiteB
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
                 captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {},
             )
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
             val creates = AtomicInteger()
@@ -164,7 +164,7 @@ internal class LiveScopingClaimGateAndPreAwaitTest : ConfinedHelperRuntimeWhiteB
         withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val original = assertIs<ScopingPreparation.State.Ready>(association.state)
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
@@ -265,7 +265,7 @@ internal class LiveScopingClaimGateAndPreAwaitTest : ConfinedHelperRuntimeWhiteB
         withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val original = assertIs<ScopingPreparation.State.Ready>(association.state)
             val gate = runtimeState(fixture.runtime).lock
             val before = runtimeState(fixture.runtime).nextGeneration
@@ -316,7 +316,7 @@ internal class LiveScopingClaimGateAndPreAwaitTest : ConfinedHelperRuntimeWhiteB
         withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
             val managerInterrupted = java.util.concurrent.atomic
@@ -367,7 +367,7 @@ internal class LiveScopingClaimGateAndPreAwaitTest : ConfinedHelperRuntimeWhiteB
         withRuntime(preparationTimeout = Duration.ofSeconds(1)) { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val busy = CountDownLatch(1)
             val releaseManager = CountDownLatch(1)
             val cleanup = CountDownLatch(1)
@@ -420,7 +420,7 @@ internal class LiveScopingClaimGateAndPreAwaitTest : ConfinedHelperRuntimeWhiteB
         withRuntime(preparationTimeout = Duration.ofSeconds(15)) { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
             val result = CompletableFuture<Throwable>()
@@ -471,7 +471,7 @@ internal class LiveScopingClaimGateAndPreAwaitTest : ConfinedHelperRuntimeWhiteB
             val recording = RecordingCapture(completeCapture = true)
             recording.pendingRetire.set(1)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val commitEntered = CountDownLatch(1)
             val releaseManager = CountDownLatch(1)
             val nativeEntered = CountDownLatch(1)
@@ -550,7 +550,7 @@ internal class LiveScopingClaimGateAndPreAwaitTest : ConfinedHelperRuntimeWhiteB
     ) = withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val busy = CountDownLatch(1)
             val releaseManager = CountDownLatch(1)
             val nativeEntered = CountDownLatch(1)
@@ -644,7 +644,7 @@ internal class LiveScopingClaimGateAndPreAwaitTest : ConfinedHelperRuntimeWhiteB
                 entered.countDown()
                 check(release.await(5, TimeUnit.SECONDS))
             }
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             try {
                 val thrown = assertFails {
                     prepareScoping(

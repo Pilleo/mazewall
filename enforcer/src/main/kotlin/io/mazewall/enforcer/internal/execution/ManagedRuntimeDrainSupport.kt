@@ -52,8 +52,8 @@ internal class DrainBoundary(
 
     private fun scopingSnapshot(): DomainDrainSnapshot? =
         synchronized(shared.lock) {
-            shared.scopingPreparation?.let { preparation ->
-                if (shared.checkedUnknown) return@let DomainDrainSnapshot(false, 0, 1, shared.checkedRawFailure)
+            shared.scoping.preparation?.let { preparation ->
+                if (shared.scoping.checkedUnknown) return@let DomainDrainSnapshot(false, 0, 1, shared.scoping.checkedRawFailure)
                 snapshotFromScopingState(preparation.state)
             }
         }
@@ -70,7 +70,7 @@ internal class DrainBoundary(
     }
 
     private fun awaitScopingDrain(deadline: Deadline): Boolean {
-        val preparation = synchronized(shared.lock) { shared.scopingPreparation } ?: return true
+        val preparation = synchronized(shared.lock) { shared.scoping.preparation } ?: return true
         var lastObserved: ScopingPreparation.State? = null
         val before = synchronized(shared.lock) {
             val observed = observeScopingDrainLocked(shared, preparation)
@@ -95,7 +95,7 @@ internal class DrainBoundary(
         }
         return synchronized(shared.lock) {
             if (preparation.state !== lastObserved) observeScopingDrainLocked(shared, preparation)
-            !shared.checkedUnknown && preparation.state !is ScopingPreparation.State.Constructing && preparation.state !is ScopingPreparation.State.Claiming
+            !shared.scoping.checkedUnknown && preparation.state !is ScopingPreparation.State.Constructing && preparation.state !is ScopingPreparation.State.Claiming
         }
     }
 }
@@ -127,14 +127,14 @@ private fun observeScopingDrainLocked(
     preparation: ScopingPreparation,
 ): ScopingPreparation.State {
     val before = preparation.state
-    val effects = transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.DrainRequested)
+    val effects = transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.DrainRequested)
     checkScopingDrainEffects(before, effects)
     return before
 }
 
 internal fun closedDrainReport(shared: ManagedRuntime.RuntimeState): DrainReport {
-    if (shared.checkedUnknown) return DrainReport.Incomplete(0, 0, shared.checkedRawFailure)
-    val history = transferredScopingHistory(shared.scopingPreparation?.state)
+    if (shared.scoping.checkedUnknown) return DrainReport.Incomplete(0, 0, shared.scoping.checkedRawFailure)
+    val history = transferredScopingHistory(shared.scoping.preparation?.state)
     return if (history == null) DrainReport.Complete else DrainReport.Incomplete(0, 0, history)
 }
 
@@ -346,7 +346,7 @@ internal fun publishScopingPreparationFlow(
 ): Boolean =
     synchronized(shared.lock) {
         if (shared.phase != ManagedRuntimePhase.Open) return@synchronized false
-        transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.Publish(ready))
+        transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.Publish(ready))
         shared.preparations--
         true
     }
@@ -362,7 +362,7 @@ internal fun abandonScopingPreparationFlow(
         return
     }
     val effects = synchronized(shared.lock) {
-        transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.ConstructionFailed(cause)).also { shared.preparations-- }
+        transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.ConstructionFailed(cause)).also { shared.preparations-- }
     }
     check(effects.size == 1 && effects[0] === ScopingPreparation.Effect.Notify)
     preparation.constructionFinished.complete(Unit)

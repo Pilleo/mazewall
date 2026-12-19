@@ -81,22 +81,7 @@ public class ManagedRuntime private constructor(
         var phase: ManagedRuntimePhase = ManagedRuntimePhase.Open
         val domains = LinkedHashMap<Long, OwnedDomain>()
         var preparations = 0
-        var scopingPreparation: ScopingPreparation? = null
-        var checkedPreparation: ScopingPreparation? = null
-        var checkedProducer: Thread? = null
-        var checkedClaimed = false
-
-        @Volatile var checkedAttachPhase: CheckedAttachPhase = CheckedAttachPhase.Awaiting
-
-        val checkedRawOwner: InstallationOwner?
-            get() = (checkedAttachPhase as? CheckedAttachPhase.RawRetained)?.rawOwner
-
-        @Volatile var checkedRawFailure: Throwable? = null
-
-        @Volatile var checkedAttachmentFailure: Throwable? = null
-
-        @Volatile var checkedNotificationFailure: Throwable? = null
-        var checkedUnknown = false
+        val scoping = RuntimeScopingState()
         val helperDrainFailure = AtomicReference<Throwable?>()
         var nextGeneration = 0L
     }
@@ -220,7 +205,7 @@ public class ManagedRuntime private constructor(
             preparation: ScopingPreparation,
         ) {
             authenticate(candidatePermit)
-            synchronized(lock) { check(Thread.currentThread() === managerThread.get() && shared.scopingPreparation === preparation) }
+            synchronized(lock) { check(Thread.currentThread() === managerThread.get() && shared.scoping.preparation === preparation) }
             requestScopingRelease(candidatePermit, preparation)
         }
 
@@ -337,14 +322,14 @@ public class ManagedRuntime private constructor(
     @Suppress("TooGenericExceptionCaught") // Retain uncertain attachment failures before rethrowing.
     internal fun attachScopingOwner(preparation: ScopingPreparation, owner: InstallationOwner) {
         synchronized(lock) {
-            if (shared.checkedPreparation !== preparation) {
-                transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.Reserved(owner))
+            if (shared.scoping.checkedOrigin?.preparation !== preparation) {
+                transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.Reserved(owner))
             } else {
                 try {
                     attachCheckedScopingOwnerStep(shared, preparation, owner)
                 } catch (failure: Throwable) {
-                    if (shared.checkedAttachmentFailure == null) shared.checkedAttachmentFailure = failure
-                    shared.checkedUnknown = true
+                    if (shared.scoping.checkedAttachmentFailure == null) shared.scoping.checkedAttachmentFailure = failure
+                    shared.scoping.checkedUnknown = true
                     throw failure
                 }
             }
@@ -365,19 +350,19 @@ public class ManagedRuntime private constructor(
     internal fun attachScopingEnrollment(
         preparation: ScopingPreparation,
         enrollment: Enrollment,
-    ) = synchronized(lock) { transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.Enrolled(enrollment)) }
+    ) = synchronized(lock) { transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.Enrolled(enrollment)) }
 
     internal fun attachSealedScopingOwner(
         preparation: ScopingPreparation,
         owner: InstallationOwner,
-    ) = synchronized(lock) { transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.Sealed(owner)) }
+    ) = synchronized(lock) { transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.Sealed(owner)) }
 
     internal fun attachScopingCapture(
         preparation: ScopingPreparation,
         owner: InstallationOwner,
         frozen: FrozenStackScoping.Live,
         result: LiveSetup.Ready<PreparedStackScoping>,
-    ) = synchronized(lock) { transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.Sealed(owner, frozen, result)) }
+    ) = synchronized(lock) { transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.Sealed(owner, frozen, result)) }
 
     internal fun publishScopingPreparation(
         preparation: ScopingPreparation,
@@ -728,7 +713,7 @@ public class ManagedRuntime private constructor(
             progress = markScopingNativeUnknown(progress, failure)
             fatalFailure = (failure as? Error) ?: fatalFailure
         } finally {
-            val effects = synchronized(lock) { transitionScoping(shared.scopingPreparation, preparation, ScopingPreparation.Event.ReleaseCompleted(progress)) }
+            val effects = synchronized(lock) { transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.ReleaseCompleted(progress)) }
             check(ScopingPreparation.Effect.Notify in effects)
         }
         rethrowScopingFailure(fatalFailure)

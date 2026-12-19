@@ -42,7 +42,7 @@ internal class LiveScopingPlanAndClaimTransferTest : ConfinedHelperRuntimeWhiteB
         withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val original = assertIs<ScopingPreparation.State.Ready>(association.state)
             try {
                 assertFailsWith<IllegalArgumentException> {
@@ -62,7 +62,7 @@ internal class LiveScopingPlanAndClaimTransferTest : ConfinedHelperRuntimeWhiteB
         withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val original = assertIs<ScopingPreparation.State.Ready>(association.state)
             try {
                 assertFailsWith<IllegalArgumentException> { fixture.runtime.prepare(Policy.NO_EXEC_HOTSPOT, DomainLimits(1, 1), ready.value) }
@@ -95,7 +95,7 @@ internal class LiveScopingPlanAndClaimTransferTest : ConfinedHelperRuntimeWhiteB
                 assertTrue(failure.message.orEmpty().contains("Direct result Live scoping is not available"))
                 assertEquals(0, getters.get())
                 assertEquals(0, nativeCalls.get())
-                assertNull(runtimeState(fixture.runtime).scopingPreparation)
+                assertNull(runtimeState(fixture.runtime).scoping.preparation)
                 direct.validate()
             } finally {
                 beforeNative = {}
@@ -142,7 +142,7 @@ internal class LiveScopingPlanAndClaimTransferTest : ConfinedHelperRuntimeWhiteB
         withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             try {
                 val frozen = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Ready>(association.state).frozen
                 val original = (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy.definition
@@ -221,7 +221,7 @@ internal class LiveScopingPlanAndClaimTransferTest : ConfinedHelperRuntimeWhiteB
         val reviewed = ReviewedOperationArtifact.load(document.toJson(), TrustedPolicyReview("operator", document.sha256(), emptySet()), document.binding)
         val recording = RecordingCapture(completeCapture = true)
         val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, reviewed, fixture.resources, recording) {})
-        val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+        val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
         try {
             val frozen = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Ready>(association.state).frozen
             val failure = assertFailsWith<IllegalArgumentException> { ContainedExecutors.augmentForScoping(changed.definition, frozen) }
@@ -251,7 +251,7 @@ internal class LiveScopingPlanAndClaimTransferTest : ConfinedHelperRuntimeWhiteB
         val reviewed = ReviewedOperationArtifact.load(document.toJson(), TrustedPolicyReview("operator", document.sha256(), emptySet()), document.binding)
         val recording = RecordingCapture(completeCapture = true)
         val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, reviewed, fixture.resources, recording) {})
-        val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+        val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
         try {
             val frozen = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Ready>(association.state).frozen
             val planned = ContainedExecutors.augmentForScoping(definition, frozen)
@@ -283,7 +283,7 @@ internal class LiveScopingPlanAndClaimTransferTest : ConfinedHelperRuntimeWhiteB
         withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSyntheticWithSupport(fixture.runtime, fixture.reviewed, fixture.resources, recording, omitHelperAuthority = true) {})
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val original = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Ready>(association.state)
             val before = runtimeState(fixture.runtime).nextGeneration
             val supportOpens = AtomicInteger()
@@ -315,7 +315,7 @@ internal class LiveScopingPlanAndClaimTransferTest : ConfinedHelperRuntimeWhiteB
         withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val supportPath = fixture.support
                 .single()
                 .path
@@ -363,7 +363,7 @@ internal class LiveScopingPlanAndClaimTransferTest : ConfinedHelperRuntimeWhiteB
         withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val original = assertIs<ScopingPreparation.State.Ready>(association.state)
             try {
                 assertFailsWith<UnsupportedOperationException> {
@@ -405,7 +405,7 @@ internal class LiveScopingPlanAndClaimTransferTest : ConfinedHelperRuntimeWhiteB
                 enteredRetirement.countDown()
                 check(releaseRetirement.await(5, TimeUnit.SECONDS))
             }
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val hook = {
                 val claiming = assertIs<ScopingPreparation.State.Claiming>(association.state)
                 val shell = claiming.acquisition.landlock
@@ -445,7 +445,7 @@ internal class LiveScopingPlanAndClaimTransferTest : ConfinedHelperRuntimeWhiteB
             val recording = RecordingCapture(completeCapture = true)
             recording.pendingRetire.set(1)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val failure = assertFailsWith<UnsupportedOperationException> {
                 fixture.runtime.prepare((fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy, DomainLimits(1, 1), ready.value)
             }
@@ -473,7 +473,7 @@ internal class LiveScopingPlanAndClaimTransferTest : ConfinedHelperRuntimeWhiteB
             val recording = RecordingCapture(completeCapture = true)
             recording.pendingInvalidate.set(1)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val failure = assertFailsWith<UnsupportedOperationException> {
                 fixture.runtime.prepare((fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy, DomainLimits(1, 1), ready.value)
             }
@@ -497,7 +497,7 @@ internal class LiveScopingPlanAndClaimTransferTest : ConfinedHelperRuntimeWhiteB
         withRuntime { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
             val queuedDone = CountDownLatch(1)
@@ -531,7 +531,7 @@ internal class LiveScopingPlanAndClaimTransferTest : ConfinedHelperRuntimeWhiteB
         withRuntime(preparationTimeout = Duration.ofSeconds(1)) { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
             val interrupted = java.util.concurrent.atomic
@@ -584,7 +584,7 @@ internal class LiveScopingPlanAndClaimTransferTest : ConfinedHelperRuntimeWhiteB
             val closeFailure = OutOfMemoryError("ruleset close unknown")
             if (!rulesetFailure) recording.invalidateFailure.set(nativeFailure)
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {})
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             if (rulesetFailure) {
                 val hook = {
                     val claiming = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Claiming>(association.state)
@@ -652,7 +652,7 @@ internal class LiveScopingPlanAndClaimTransferTest : ConfinedHelperRuntimeWhiteB
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
                 captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {},
             )
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             assertFailsWith<UnsupportedOperationException> {
                 fixture.runtime.prepare((fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy, DomainLimits(1, 1), ready.value)
             }
@@ -680,7 +680,7 @@ internal class LiveScopingPlanAndClaimTransferTest : ConfinedHelperRuntimeWhiteB
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
                 captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {},
             )
-            val association = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val claimFailure = IllegalStateException("post-store claim failure")
             val closeFailure = OutOfMemoryError("actual manager ruleset close failure")
             val entered = CountDownLatch(1)

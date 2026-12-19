@@ -121,7 +121,7 @@ internal object OwnedStackScopingPackagedBridge {
             check(release.await(10, TimeUnit.SECONDS)) { "frontier release timed out" }
         }
 
-        fun preparation(): Any = checkNotNull(observedNullableField(observedField(runtime, "shared"), "scopingPreparation"))
+        fun preparation(): Any = checkNotNull((observedField(runtime, "shared") as ManagedRuntime.RuntimeState).scoping.preparation)
 
         val beforeClaim: () -> Unit = { if (mode == "before-claim") pause() }
 
@@ -134,7 +134,7 @@ internal object OwnedStackScopingPackagedBridge {
 
         val afterReserve: () -> Unit = {
             afterReserveCalls.incrementAndGet()
-            observedRawOwner.set(checkNotNull((observedField(runtime, "shared") as ManagedRuntime.RuntimeState).checkedRawOwner))
+            observedRawOwner.set(checkNotNull((observedField(runtime, "shared") as ManagedRuntime.RuntimeState).scoping.checkedRawOwner))
             if (mode == "after-reserve-fatal") throw fatal
             if (mode == "notification-fatal") throw earlier
             if (mode == "old-abandon-after-reserve") {
@@ -600,8 +600,8 @@ internal object OwnedStackScopingPackagedBridge {
         check(report is DrainReport.Incomplete)
         check(report.unfinishedInvocations == 0 && report.liveWorkers == 0)
         check(containsOriginalFailure(report.cleanupFailure, refusal))
-        val shared = observedField(actualRuntime, "shared")
-        val preparation = observedField(shared, "scopingPreparation")
+        val shared = observedField(actualRuntime, "shared") as ManagedRuntime.RuntimeState
+        val preparation = checkNotNull(shared.scoping.preparation)
         val state = observedField(preparation, "state")
         check(state.javaClass.simpleName == "TransferredSettled")
         val domain = observedField(state, "domain")
@@ -655,7 +655,7 @@ internal object OwnedStackScopingPackagedBridge {
                     true
                 } else {
                     val state = runState.runtime
-                        ?.let { observedNullableField(observedField(it, "shared"), "scopingPreparation") }
+                        ?.let { (observedField(it, "shared") as ManagedRuntime.RuntimeState).scoping.preparation }
                         ?.let { observedField(it, "state") }
                     outcome is ManagedRuntimeAcquisitionStatus.Complete &&
                         (state == null || state.javaClass.simpleName == "PreparedSettled")
@@ -787,13 +787,14 @@ internal object OwnedStackScopingPackagedBridge {
         request: FrontierRequest,
         sync: FrontierSync,
     ) {
-        val shared = observedField(request.runtime, "shared")
-        val prep = observedField(shared, "scopingPreparation")
+        val shared = observedField(request.runtime, "shared") as ManagedRuntime.RuntimeState
+        val runtimeScoping = shared.scoping
+        val prep = checkNotNull(runtimeScoping.preparation)
         val state = observedField(prep, "state")
         val future = observedField(prep, "constructionFinished") as CompletableFuture<*>
-        val count = observedField(shared, "preparations") as Int
-        val unknown = observedField(shared, "checkedUnknown") as Boolean
-        val raw = (shared as ManagedRuntime.RuntimeState).checkedRawOwner
+        val count = shared.preparations
+        val unknown = runtimeScoping.checkedUnknown
+        val raw = runtimeScoping.checkedRawOwner
         val storage = observedField(request.resources, "storage")
         val resourcePhase = observedField(storage, "phase").toString()
         check(resourcePhase == "AVAILABLE") { "resource unexpectedly transferred: $resourcePhase" }
@@ -808,8 +809,8 @@ internal object OwnedStackScopingPackagedBridge {
                 check(state.javaClass.simpleName == "Retiring" && count == 0 && !future.isDone && unknown && raw == null)
                 val retained = observedField(state, "retained")
                 check(observedField(retained, "owner") === sync.observedRawOwner.get() && observedNullableField(retained, "resources") == null)
-                check(observedField(shared, "checkedRawFailure") === sync.earlier)
-                check(observedField(shared, "checkedNotificationFailure") === sync.fatal)
+                check(runtimeScoping.checkedRawFailure === sync.earlier)
+                check(runtimeScoping.checkedNotificationFailure === sync.fatal)
                 println("CANONICAL_NOTIFICATION_UNKNOWN_ORIGINAL_RETAINED")
                 writeCanonicalUnknownReceipt(request.mode, request.token, checkNotNull(sync.observedRawOwner.get()), sync.earlier, sync.fatal)
                 Runtime.getRuntime().halt(0) // Test process containment only; never runtime completion.
@@ -817,7 +818,7 @@ internal object OwnedStackScopingPackagedBridge {
             "old-abandon-after-reserve" -> {
                 check(state.javaClass.simpleName == "Constructing" && count == 1 && !future.isDone && unknown)
                 check(raw === sync.observedRawOwner.get())
-                check(observedField(shared, "checkedAttachmentFailure") === sync.failure.get())
+                check(runtimeScoping.checkedAttachmentFailure === sync.failure.get())
                 println("CANONICAL_OLD_ABANDON_UNKNOWN_ORIGINAL_RETAINED")
                 writeCanonicalUnknownReceipt(request.mode, request.token, checkNotNull(sync.observedRawOwner.get()), checkNotNull(sync.failure.get()), null)
                 Runtime.getRuntime().halt(0) // Test process containment only; never runtime completion.

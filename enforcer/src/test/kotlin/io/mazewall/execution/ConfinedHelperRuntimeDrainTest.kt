@@ -111,7 +111,7 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeWhiteBoxHar
             captureSynthetic(fixture.runtime, fixture.reviewed, fixture.resources, recording) {},
         )
         val shared = runtimeState(fixture.runtime)
-        val preparation = checkNotNull(shared.scopingPreparation)
+        val preparation = checkNotNull(shared.scoping.preparation)
         ready.value.close()
         assertIs<DrainReport.Complete>(fixture.runtime.drain(timeout))
         body(
@@ -180,7 +180,7 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeWhiteBoxHar
                     )
                     try {
                         val foreignState = runtimeState(foreignFixture.runtime)
-                        val foreignPreparation = checkNotNull(foreignState.scopingPreparation)
+                        val foreignPreparation = checkNotNull(foreignState.scoping.preparation)
                         val foreignControl = runtimeLegacyControl(foreignFixture.runtime)
                         val deadline = Deadline.afterDuration(timeout)
                         val manager = runtimeManager(fixture.runtime)
@@ -221,16 +221,16 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeWhiteBoxHar
             val tasks = manager.taskCount
             try {
                 synchronized(lock) {
-                    state.checkedUnknown = true
-                    state.checkedRawFailure = failure
+                    state.scoping.checkedUnknown = true
+                    state.scoping.checkedRawFailure = failure
                 }
                 assertSame(failure, assertIs<DrainReport.Incomplete>(runtime.drain(timeout)).cleanupFailure)
                 assertEquals(before, recording.retireCalls.get())
                 assertEquals(tasks, manager.taskCount)
             } finally {
                 synchronized(lock) {
-                    state.checkedUnknown = false
-                    state.checkedRawFailure = null
+                    state.scoping.checkedUnknown = false
+                    state.scoping.checkedRawFailure = null
                 }
             }
         }

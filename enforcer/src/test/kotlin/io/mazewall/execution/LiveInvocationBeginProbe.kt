@@ -678,7 +678,7 @@ internal class LiveInvocationBeginProbe : ConfinedHelperRuntimeWhiteBoxHarness()
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
                 captureSyntheticWithSupport(fixture.runtime, fixture.reviewed, fixture.resources, recording, helperContext = fixture.endpoint.context) {},
             )
-            val preparation = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val preparation = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val frozen = assertIs<ScopingPreparation.State.Ready>(preparation.state).frozen
             val domain = OwnedDomain(
                 1,

@@ -235,7 +235,7 @@ internal class LiveReceiverAndStandaloneTransportProbe : ConfinedHelperRuntimeWh
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
                 captureSyntheticWithSupport(fixture.runtime, fixture.reviewed, fixture.resources, recording, helperContext = fixture.endpoint.context) {},
             )
-            val preparation = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val preparation = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val frozen = assertIs<ScopingPreparation.State.Ready>(preparation.state).frozen
             val state = ReceiverRetirementState()
             recording.copyResult = { _, _ ->
@@ -394,7 +394,7 @@ internal class LiveReceiverAndStandaloneTransportProbe : ConfinedHelperRuntimeWh
             val prepared = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
                 captureSyntheticWithSupport(fixture.runtime, fixture.reviewed, fixture.resources, recording, helperContext = fixture.endpoint.context) {},
             )
-            val preparation = checkNotNull(runtimeState(fixture.runtime).scopingPreparation)
+            val preparation = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val frozen = assertIs<ScopingPreparation.State.Ready>(preparation.state).frozen
             val domain = OwnedDomain(
                 fixture.relay.manifest.binding.owner.domainGeneration,

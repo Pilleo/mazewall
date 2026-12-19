@@ -816,10 +816,7 @@ class LiveAuthorizationFlowTest {
                     .getDeclaredField("shared")
                     .apply { isAccessible = true }
                     .get(runtime)
-                val preparation = runtimeState.javaClass
-                    .getDeclaredField("scopingPreparation")
-                    .apply { isAccessible = true }
-                    .get(runtimeState)
+                val preparation = checkNotNull((runtimeState as ManagedRuntime.RuntimeState).scoping.preparation)
                 preparation.javaClass
                     .getDeclaredField("state")
                     .apply { isAccessible = true }
