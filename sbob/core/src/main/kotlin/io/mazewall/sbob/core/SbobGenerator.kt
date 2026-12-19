@@ -38,7 +38,7 @@ public object SbobGenerator {
         jdkIndex: JdkRuntimeIndex,
     ): GeneratorResult {
             val contract = ContractValidator.validate(universe, options, jdkIndex)
-            val reachability = ReachabilityMetadataParser.parse(universe)
+            val reachability = ReachabilityMetadataParser.parse(universe, options.metadataRepos)
             val aotGraph = AotBeanGraphExtractor.extract(universe, contract)
             val logging = LoggingConfigAnalyzer.analyze(universe)
 

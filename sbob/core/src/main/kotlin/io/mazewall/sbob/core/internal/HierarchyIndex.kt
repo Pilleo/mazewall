@@ -94,8 +94,6 @@ internal class HierarchyIndex(
                 .orEmpty()
         }
 
-    fun allMethodSignaturesMap(): Map<String, Set<MethodSignature>> = methodsByClass.keys.associateWith { methodSignaturesForClass(it) }
-
     fun subtypesOf(base: String): Set<String> =
         subtypesCache.getOrPut(base) {
             val collected = HashSet<String>()
@@ -216,5 +214,40 @@ internal class HierarchyIndex(
             }
         }
         return matched
+    }
+
+    fun resolveAllPublicMethods(startOwner: String): List<MethodSignature> {
+        val out = ArrayList<MethodSignature>()
+        val seenSignatures = HashSet<String>()
+        val visited = HashSet<String>()
+        val queue = ArrayDeque<String>()
+        queue.add(startOwner)
+        while (queue.isNotEmpty()) {
+            val cls = queue.removeFirst()
+            if (!visited.add(cls)) {
+                continue
+            }
+            for (model in methodsByClass[cls]?.values.orEmpty()) {
+                val mName = model.methodName().stringValue()
+                val mDesc = model.methodTypeSymbol().descriptorString()
+                val isPublic = (model.flags().flagsMask() and ClassFile.ACC_PUBLIC) != 0
+                if (isPublic && mName != "<init>" && mName != "<clinit>" && seenSignatures.add("$mName$mDesc")) {
+                    out.add(MethodSignature(cls, mName, mDesc))
+                }
+            }
+            queue.addAll(directSupertypes(cls))
+        }
+        return out
+    }
+
+    fun resolveAllDeclaredMethods(owner: String): List<MethodSignature> {
+        val out = ArrayList<MethodSignature>()
+        for (model in methodsByClass[owner]?.values.orEmpty()) {
+            val mName = model.methodName().stringValue()
+            if (mName != "<init>" && mName != "<clinit>") {
+                out.add(MethodSignature(owner, mName, model.methodTypeSymbol().descriptorString()))
+            }
+        }
+        return out
     }
 }

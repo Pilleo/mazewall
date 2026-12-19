@@ -647,4 +647,273 @@ class ReflectionEscapeAndWaiverTest {
         assertFalse("org/example/CondCalleeUnreached" in res.callGraph.reachableClasses)
         assertFalse("org/example/CondTargetB" in res.callGraph.reachableClasses)
     }
+
+    @Test
+    fun `enqueues allPublicMethods and allDeclaredMethods wildcards while ignoring queryAll flags`(
+        @TempDir tmp: Path,
+    ) {
+        val jar =
+            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("wildcard-reflective-methods.jar")) {
+                fun helperClass(name: String) =
+                    libClass("sample-lib.jar", name) { cb ->
+                        SyntheticSpringJarBuilder.addVoidMethod(cb, "ping", "()V") { code -> code.return_() }
+                    }
+
+                fun emitPingCall(
+                    code: java.lang.classfile.CodeBuilder,
+                    target: String,
+                ) {
+                    code.invokestatic(
+                        ClassDesc.ofInternalName(target),
+                        "ping",
+                        MethodTypeDesc.ofDescriptor("()V"),
+                    )
+                    code.return_()
+                }
+
+                val accPublic = java.lang.classfile.ClassFile.ACC_PUBLIC
+                val accPrivate = java.lang.classfile.ClassFile.ACC_PRIVATE
+                val accProtected = java.lang.classfile.ClassFile.ACC_PROTECTED
+
+                listOf(
+                    "org/example/PubBaseCallee",
+                    "org/example/PubSubCallee",
+                    "org/example/PubPrivCallee",
+                    "org/example/PubBasePrivCallee",
+                    "org/example/DeclPrivCallee",
+                    "org/example/DeclProtCallee",
+                    "org/example/DeclPubCallee",
+                    "org/example/DeclBasePrivCallee",
+                    "org/example/CondPubReachedCallee",
+                    "org/example/CondPubUnreachedCallee",
+                    "org/example/QueryPubCallee",
+                    "org/example/QueryDeclCallee",
+                ).forEach(::helperClass)
+
+                libClass("sample-lib.jar", "org/example/PubBase") { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "inheritedPub", "()V", flags = accPublic) { code ->
+                        emitPingCall(code, "org/example/PubBaseCallee")
+                    }
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "basePriv", "()V", flags = accPrivate) { code ->
+                        emitPingCall(code, "org/example/PubBasePrivCallee")
+                    }
+                }
+                libClass("sample-lib.jar", "org/example/PubSub", superClass = "org/example/PubBase") { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "ownPub", "()V", flags = accPublic) { code ->
+                        emitPingCall(code, "org/example/PubSubCallee")
+                    }
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "ownPriv", "()V", flags = accPrivate) { code ->
+                        emitPingCall(code, "org/example/PubPrivCallee")
+                    }
+                }
+                libClass("sample-lib.jar", "org/example/DeclBase") { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "basePriv", "()V", flags = accPrivate) { code ->
+                        emitPingCall(code, "org/example/DeclBasePrivCallee")
+                    }
+                }
+                libClass("sample-lib.jar", "org/example/DeclSub", superClass = "org/example/DeclBase") { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "ownPriv", "()V", flags = accPrivate) { code ->
+                        emitPingCall(code, "org/example/DeclPrivCallee")
+                    }
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "ownProt", "()V", flags = accProtected) { code ->
+                        emitPingCall(code, "org/example/DeclProtCallee")
+                    }
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "ownPub", "()V", flags = accPublic) { code ->
+                        emitPingCall(code, "org/example/DeclPubCallee")
+                    }
+                }
+                libClass("sample-lib.jar", "org/example/ReachedTrigger") { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "touch", "()V") { code -> code.return_() }
+                }
+                libClass("sample-lib.jar", "org/example/UnreachedTrigger")
+                libClass("sample-lib.jar", "org/example/CondPubReached") { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "run", "()V", flags = accPublic) { code ->
+                        emitPingCall(code, "org/example/CondPubReachedCallee")
+                    }
+                }
+                libClass("sample-lib.jar", "org/example/CondPubUnreached") { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "run", "()V", flags = accPublic) { code ->
+                        emitPingCall(code, "org/example/CondPubUnreachedCallee")
+                    }
+                }
+                libClass("sample-lib.jar", "org/example/QueryOnlyTarget") { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "pubMethod", "()V", flags = accPublic) { code ->
+                        emitPingCall(code, "org/example/QueryPubCallee")
+                    }
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "privMethod", "()V", flags = accPrivate) { code ->
+                        emitPingCall(code, "org/example/QueryDeclCallee")
+                    }
+                }
+                appClass(SyntheticSpringJarBuilder.DEFAULT_START_CLASS) { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "main", "([Ljava/lang/String;)V") { code ->
+                        code.invokestatic(
+                            ClassDesc.ofInternalName("org/example/ReachedTrigger"),
+                            "touch",
+                            MethodTypeDesc.ofDescriptor("()V"),
+                        )
+                        code.return_()
+                    }
+                }
+                resource(
+                    "META-INF/native-image/app/reachability-metadata.json",
+                    """
+                    {
+                      "reflection": [
+                        { "type": "org.example.PubSub", "allPublicMethods": true },
+                        { "type": "org.example.DeclSub", "allDeclaredMethods": true },
+                        {
+                          "type": "org.example.CondPubReached",
+                          "condition": { "typeReached": "org.example.ReachedTrigger" },
+                          "allPublicMethods": true
+                        },
+                        {
+                          "type": "org.example.CondPubUnreached",
+                          "condition": { "typeReached": "org.example.UnreachedTrigger" },
+                          "allPublicMethods": true
+                        },
+                        {
+                          "type": "org.example.QueryOnlyTarget",
+                          "queryAllPublicMethods": true,
+                          "queryAllDeclaredMethods": true
+                        }
+                      ]
+                    }
+                    """.trimIndent(),
+                )
+            }
+
+        val res = SbobGenerator.analyze(FatJarUniverse.open(jar))
+        val phaseA = res.callGraph.phaseAMethods
+        assertTrue(MethodSignature("org/example/PubBaseCallee", "ping", "()V") in phaseA)
+        assertTrue(MethodSignature("org/example/PubSubCallee", "ping", "()V") in phaseA)
+        assertFalse(MethodSignature("org/example/PubPrivCallee", "ping", "()V") in phaseA)
+        assertFalse(MethodSignature("org/example/PubBasePrivCallee", "ping", "()V") in phaseA)
+        assertTrue(MethodSignature("org/example/DeclPrivCallee", "ping", "()V") in phaseA)
+        assertTrue(MethodSignature("org/example/DeclProtCallee", "ping", "()V") in phaseA)
+        assertTrue(MethodSignature("org/example/DeclPubCallee", "ping", "()V") in phaseA)
+        assertFalse(MethodSignature("org/example/DeclBasePrivCallee", "ping", "()V") in phaseA)
+        assertTrue(MethodSignature("org/example/CondPubReachedCallee", "ping", "()V") in phaseA)
+        assertFalse(MethodSignature("org/example/CondPubUnreachedCallee", "ping", "()V") in phaseA)
+        assertFalse("org/example/CondPubUnreached" in res.callGraph.reachableClasses)
+        assertFalse(MethodSignature("org/example/QueryPubCallee", "ping", "()V") in phaseA)
+        assertFalse(MethodSignature("org/example/QueryDeclCallee", "ping", "()V") in phaseA)
+    }
+
+    @Test
+    fun `admits implementing JBoss Logging companion when logger interface is initialized`(
+        @TempDir tmp: Path,
+    ) {
+        val jar =
+            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("jboss-logging-companion.jar")) {
+                val ifaceFlags =
+                    java.lang.classfile.ClassFile.ACC_PUBLIC or
+                        java.lang.classfile.ClassFile.ACC_INTERFACE or
+                        java.lang.classfile.ClassFile.ACC_ABSTRACT
+                libClass("hib.jar", "org/example/SampleLogger") { cb ->
+                    cb.withFlags(ifaceFlags)
+                }
+                libClass("hib.jar", "org/example/SampleLogger_\$logger") { cb ->
+                    cb.withInterfaceSymbols(ClassDesc.ofInternalName("org/example/SampleLogger"))
+                    SyntheticSpringJarBuilder.addVoidMethod(
+                        cb,
+                        "<init>",
+                        "()V",
+                        flags = java.lang.classfile.ClassFile.ACC_PUBLIC,
+                    ) { code ->
+                        code.aload(0)
+                        code.invokespecial(
+                            ClassDesc.ofInternalName("java/lang/Object"),
+                            "<init>",
+                            MethodTypeDesc.ofDescriptor("()V"),
+                        )
+                        code.return_()
+                    }
+                }
+                libClass("hib.jar", "org/example/SampleLogger_\$bundle")
+                libClass("hib.jar", "org/example/DeadLogger") { cb ->
+                    cb.withFlags(ifaceFlags)
+                }
+                libClass("hib.jar", "org/example/DeadLogger_\$logger") { cb ->
+                    cb.withInterfaceSymbols(ClassDesc.ofInternalName("org/example/DeadLogger"))
+                }
+                appClass(SyntheticSpringJarBuilder.DEFAULT_START_CLASS) { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "main", "([Ljava/lang/String;)V") { code ->
+                        code.invokestatic(
+                            ClassDesc.ofInternalName("org/example/SampleLogger"),
+                            "touch",
+                            MethodTypeDesc.ofDescriptor("()V"),
+                        )
+                        code.return_()
+                    }
+                }
+            }
+
+        val res = SbobGenerator.analyze(FatJarUniverse.open(jar))
+        assertTrue("org/example/SampleLogger_\$logger" in res.callGraph.reachableClasses)
+        assertTrue(MethodSignature("org/example/SampleLogger_\$logger", "<init>", "()V") in res.callGraph.phaseAMethods)
+        assertFalse("org/example/SampleLogger_\$bundle" in res.callGraph.reachableClasses)
+        assertFalse("org/example/DeadLogger_\$logger" in res.callGraph.reachableClasses)
+    }
+
+    @Test
+    fun `closes JVMS 5_5 superinterface default method link-time types while keeping dead interfaces pruned`(
+        @TempDir tmp: Path,
+    ) {
+        val ifaceFlags =
+            java.lang.classfile.ClassFile.ACC_PUBLIC or
+                java.lang.classfile.ClassFile.ACC_INTERFACE or
+                java.lang.classfile.ClassFile.ACC_ABSTRACT
+        val jar =
+            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("superinterface-linktime.jar")) {
+                libClass("hib.jar", "org/example/RetIface") { cb -> cb.withFlags(ifaceFlags) }
+                libClass("hib.jar", "org/example/RetImpl") { cb ->
+                    cb.withInterfaceSymbols(ClassDesc.ofInternalName("org/example/RetIface"))
+                }
+                libClass("hib.jar", "org/example/OptionsIface") { cb ->
+                    cb.withFlags(ifaceFlags)
+                    cb.withMethodBody(
+                        "resolve",
+                        MethodTypeDesc.ofDescriptor("()Lorg/example/RetIface;"),
+                        java.lang.classfile.ClassFile.ACC_PUBLIC,
+                    ) { code ->
+                        code.aconst_null()
+                        code.checkcast(ClassDesc.ofInternalName("org/example/RetImpl"))
+                        code.areturn()
+                    }
+                }
+                libClass("hib.jar", "org/example/OptionsImpl") { cb ->
+                    cb.withInterfaceSymbols(ClassDesc.ofInternalName("org/example/OptionsIface"))
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "touch", "()V") { code -> code.return_() }
+                }
+                libClass("hib.jar", "org/example/DeadRet")
+                libClass("hib.jar", "org/example/DeadIface") { cb ->
+                    cb.withFlags(ifaceFlags)
+                    cb.withMethodBody(
+                        "dead",
+                        MethodTypeDesc.ofDescriptor("()Lorg/example/DeadRet;"),
+                        java.lang.classfile.ClassFile.ACC_PUBLIC,
+                    ) { code ->
+                        code.aconst_null()
+                        code.areturn()
+                    }
+                }
+                appClass(SyntheticSpringJarBuilder.DEFAULT_START_CLASS) { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "main", "([Ljava/lang/String;)V") { code ->
+                        code.invokestatic(
+                            ClassDesc.ofInternalName("org/example/OptionsImpl"),
+                            "touch",
+                            MethodTypeDesc.ofDescriptor("()V"),
+                        )
+                        code.return_()
+                    }
+                }
+            }
+
+        val res = SbobGenerator.analyze(FatJarUniverse.open(jar))
+        assertTrue("org/example/OptionsIface" in res.callGraph.reachableClasses)
+        assertTrue("org/example/RetIface" in res.callGraph.reachableClasses)
+        assertTrue("org/example/RetImpl" in res.callGraph.reachableClasses)
+        assertFalse("org/example/DeadIface" in res.callGraph.reachableClasses)
+        assertFalse("org/example/DeadRet" in res.callGraph.reachableClasses)
+    }
 }

@@ -48,19 +48,29 @@ class _ThreadingHttpServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 class UploadStagedMavenTest(unittest.TestCase):
     def _write_staged_tree(self, root: Path, version: str = "0.1.0-alpha.1") -> dict[str, bytes]:
         expected_uploads: dict[str, bytes] = {}
-        for artifact in mod.ARTIFACTS:
-            ver_dir = root / "io" / "mazewall" / artifact / version
+        for group_path, artifact in mod.ARTIFACT_COORDS:
+            ver_dir = root / group_path / artifact / version
             ver_dir.mkdir(parents=True)
-            jar_path = ver_dir / f"{artifact}-{version}.jar"
-            pom_path = ver_dir / f"{artifact}-{version}.pom"
             meta_path = ver_dir / "maven-metadata.xml"
-            jar_bytes = f"jar:{artifact}:{version}".encode("utf-8")
-            pom_bytes = f"<project><artifactId>{artifact}</artifactId></project>".encode("utf-8")
-            jar_path.write_bytes(jar_bytes)
-            pom_path.write_bytes(pom_bytes)
             meta_path.write_text("<metadata/>", encoding="utf-8")
 
-            for primary, payload in ((jar_path, jar_bytes), (pom_path, pom_bytes)):
+            pom_path = ver_dir / f"{artifact}-{version}.pom"
+            pom_bytes = f"<project><artifactId>{artifact}</artifactId></project>".encode("utf-8")
+            pom_path.write_bytes(pom_bytes)
+            primaries = [(pom_path, pom_bytes)]
+
+            if artifact != "io.mazewall.sbob.gradle.plugin":
+                jar_path = ver_dir / f"{artifact}-{version}.jar"
+                jar_bytes = f"jar:{artifact}:{version}".encode("utf-8")
+                jar_path.write_bytes(jar_bytes)
+                primaries.append((jar_path, jar_bytes))
+            if artifact == "sbob-agent":
+                agent_jar = ver_dir / f"{artifact}-{version}-agent.jar"
+                agent_bytes = f"agent:{artifact}:{version}".encode("utf-8")
+                agent_jar.write_bytes(agent_bytes)
+                primaries.append((agent_jar, agent_bytes))
+
+            for primary, payload in primaries:
                 expected_uploads[f"/{primary.relative_to(root).as_posix()}"] = payload
                 sha256_sidecar = primary.with_name(primary.name + ".sha256")
                 sha256_text = hashlib.sha256(payload).hexdigest() + "\n"

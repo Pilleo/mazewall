@@ -462,8 +462,8 @@ class SbobLiveKernelEnforcementIntegrationTest {
                     throw new AssertionError("Expected UnsatisfiedLinkError on non-ELF dummy .so");
                 } catch (UnsatisfiedLinkError expected) {
                     String msg = expected.getMessage() == null ? "" : expected.getMessage();
-                    if (!msg.contains("lib-" + expectedSha + ".so")) {
-                        throw new AssertionError("Expected staged lib-" + expectedSha + ".so in error: " + msg);
+                    if (!msg.contains("lib-" + expectedSha + "/")) {
+                        throw new AssertionError("Expected staged lib-" + expectedSha + "/ in error: " + msg);
                     }
                     System.out.println("K0_NATIVE_STAGED_OK");
                 }

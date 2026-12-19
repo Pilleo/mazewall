@@ -2,7 +2,9 @@ import io.mazewall.build.registerKernelSourceSet
 import org.gradle.api.artifacts.Configuration
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Classpath
+import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
@@ -69,6 +71,21 @@ val realBootAppRuntime: Configuration by configurations.creating {
     isCanBeResolved = true
 }
 
+val realSecurityAppRuntime: Configuration by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+
+val realWebFluxAppRuntime: Configuration by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+
+val realJpaAppRuntime: Configuration by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+
 abstract class SpringAgentBundleArgumentProvider : CommandLineArgumentProvider {
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
@@ -78,10 +95,13 @@ abstract class SpringAgentBundleArgumentProvider : CommandLineArgumentProvider {
 }
 
 abstract class RealAppClasspathArgumentProvider : CommandLineArgumentProvider {
+    @get:Input
+    abstract val propertyName: Property<String>
+
     @get:Classpath
     abstract val runtimeJars: ConfigurableFileCollection
 
-    override fun asArguments(): Iterable<String> = listOf("-Dsbob.spring.realAppClasspath=${runtimeJars.files.joinToString(File.pathSeparator) { it.absolutePath }}")
+    override fun asArguments(): Iterable<String> = listOf("-D${propertyName.get()}=${runtimeJars.files.joinToString(File.pathSeparator) { it.absolutePath }}")
 }
 
 val agentBundleProvider =
@@ -95,7 +115,26 @@ val agentBundleProvider =
 
 val realAppClasspathProvider =
     objects.newInstance(RealAppClasspathArgumentProvider::class.java).apply {
+        propertyName.set("sbob.spring.realAppClasspath")
         runtimeJars.from(tasks.named<Jar>("jar"), configurations.runtimeClasspath, realBootAppRuntime)
+    }
+
+val realSecurityAppClasspathProvider =
+    objects.newInstance(RealAppClasspathArgumentProvider::class.java).apply {
+        propertyName.set("sbob.spring.realSecurityAppClasspath")
+        runtimeJars.from(tasks.named<Jar>("jar"), configurations.runtimeClasspath, realSecurityAppRuntime)
+    }
+
+val realWebFluxAppClasspathProvider =
+    objects.newInstance(RealAppClasspathArgumentProvider::class.java).apply {
+        propertyName.set("sbob.spring.realWebFluxAppClasspath")
+        runtimeJars.from(tasks.named<Jar>("jar"), configurations.runtimeClasspath, realWebFluxAppRuntime)
+    }
+
+val realJpaAppClasspathProvider =
+    objects.newInstance(RealAppClasspathArgumentProvider::class.java).apply {
+        propertyName.set("sbob.spring.realJpaAppClasspath")
+        runtimeJars.from(tasks.named<Jar>("jar"), configurations.runtimeClasspath, realJpaAppRuntime)
     }
 
 tasks.register<Test>("integrationTest") {
@@ -112,6 +151,9 @@ tasks.register<Test>("integrationTest") {
     jvmArgs("--enable-native-access=ALL-UNNAMED")
     jvmArgumentProviders.add(agentBundleProvider)
     jvmArgumentProviders.add(realAppClasspathProvider)
+    jvmArgumentProviders.add(realSecurityAppClasspathProvider)
+    jvmArgumentProviders.add(realWebFluxAppClasspathProvider)
+    jvmArgumentProviders.add(realJpaAppClasspathProvider)
 }
 
 dependencies {
@@ -130,6 +172,23 @@ dependencies {
     realBootAppRuntime("org.springframework.boot:spring-boot-starter-jdbc")
     realBootAppRuntime("org.xerial:sqlite-jdbc:3.55.0.0")
     realBootAppRuntime(project(":sbob:annotations"))
+
+    realSecurityAppRuntime(platform(libs.spring.boot4.bom))
+    realSecurityAppRuntime("org.springframework.boot:spring-boot-starter-web")
+    realSecurityAppRuntime("org.springframework.boot:spring-boot-starter-security")
+    realSecurityAppRuntime("org.springframework.boot:spring-boot-starter-jdbc")
+    realSecurityAppRuntime("org.xerial:sqlite-jdbc:3.55.0.0")
+    realSecurityAppRuntime(project(":sbob:annotations"))
+
+    realWebFluxAppRuntime(platform(libs.spring.boot4.bom))
+    realWebFluxAppRuntime("org.springframework.boot:spring-boot-starter-webflux")
+    realWebFluxAppRuntime(project(":sbob:annotations"))
+
+    realJpaAppRuntime(platform(libs.spring.boot4.bom))
+    realJpaAppRuntime("org.springframework.boot:spring-boot-starter-web")
+    realJpaAppRuntime("org.springframework.boot:spring-boot-starter-data-jpa")
+    realJpaAppRuntime("com.h2database:h2")
+    realJpaAppRuntime(project(":sbob:annotations"))
 
     testImplementation("org.springframework.boot:spring-boot")
     testImplementation("org.springframework.boot:spring-boot-autoconfigure")

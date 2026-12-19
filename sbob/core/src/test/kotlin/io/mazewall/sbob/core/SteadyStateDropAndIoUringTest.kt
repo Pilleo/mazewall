@@ -86,4 +86,282 @@ class SteadyStateDropAndIoUringTest {
         assertTrue("io/netty/channel/uring/IoUring" in res.jvmProfile.classUniverse.phase0PreInitClasses)
         assertFalse("io_uring_setup" in checkNotNull(res.baseProfile.spec.subtract).syscalls)
     }
+
+    @Test
+    fun `models Netty 4_2 QUIC and macOS DNS native methods without process exec or fs write`(
+        @TempDir tmp: Path,
+    ) {
+        val nativeFlags =
+            java.lang.classfile.ClassFile.ACC_PUBLIC or
+                java.lang.classfile.ClassFile.ACC_STATIC or
+                java.lang.classfile.ClassFile.ACC_NATIVE
+        val jar =
+            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("netty-quic-macos-dns.jar")) {
+                libClass("netty-codec-classes-quic.jar", "io/netty/handler/codec/quic/BoringSSL") { cb ->
+                    cb.withMethod("SSLContext_new", MethodTypeDesc.ofDescriptor("()J"), nativeFlags) { }
+                }
+                libClass(
+                    "netty-resolver-dns-classes-macos.jar",
+                    "io/netty/resolver/dns/macos/MacOSDnsServerAddressStreamProvider",
+                ) { cb ->
+                    cb.withMethod("resolvers", MethodTypeDesc.ofDescriptor("()[Ljava/lang/Object;"), nativeFlags) { }
+                }
+                appClass(SyntheticSpringJarBuilder.DEFAULT_START_CLASS) { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "main", "([Ljava/lang/String;)V") { code ->
+                        code.invokestatic(
+                            ClassDesc.ofInternalName("io/netty/handler/codec/quic/BoringSSL"),
+                            "SSLContext_new",
+                            MethodTypeDesc.ofDescriptor("()J"),
+                        )
+                        code.pop2()
+                        code.invokestatic(
+                            ClassDesc.ofInternalName("io/netty/resolver/dns/macos/MacOSDnsServerAddressStreamProvider"),
+                            "resolvers",
+                            MethodTypeDesc.ofDescriptor("()[Ljava/lang/Object;"),
+                        )
+                        code.pop()
+                        code.return_()
+                    }
+                }
+            }
+
+        val res = SbobGenerator.analyze(FatJarUniverse.open(jar))
+        val effects = res.jvmProfile.processEffects
+        assertTrue(JvmEffect.JVM_EFFECT_FS_READ in effects.required)
+        assertTrue(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP in effects.required)
+        assertTrue(JvmEffect.JVM_EFFECT_NET_DATAGRAM in effects.required)
+        assertTrue(JvmEffect.JVM_EFFECT_NET_BIND_LISTEN in effects.steadyStatePostStartupDrop)
+        assertTrue(JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD in effects.steadyStatePostStartupDrop)
+        assertFalse(JvmEffect.JVM_EFFECT_PROCESS_EXEC in effects.required)
+        assertFalse(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in effects.required)
+    }
+
+    @Test
+    fun `models Netty 4_2 CleanerJava24Linker FFM downcallHandle without adding OS effects`(
+        @TempDir tmp: Path,
+    ) {
+        val jar =
+            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("netty-cleaner-ffm.jar")) {
+                libClass("netty-common.jar", "io/netty/util/internal/CleanerJava24Linker\$Holder") { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(
+                        cb,
+                        "<clinit>",
+                        "()V",
+                        flags = java.lang.classfile.ClassFile.ACC_STATIC,
+                    ) { code ->
+                        code.aconst_null()
+                        code.aconst_null()
+                        code.aconst_null()
+                        code.invokeinterface(
+                            ClassDesc.ofInternalName("java/lang/foreign/Linker"),
+                            "downcallHandle",
+                            MethodTypeDesc.ofDescriptor(
+                                "(Ljava/lang/foreign/FunctionDescriptor;[Ljava/lang/foreign/Linker\$Option;)" +
+                                    "Ljava/lang/invoke/MethodHandle;",
+                            ),
+                        )
+                        code.pop()
+                        code.return_()
+                    }
+                }
+                appClass(SyntheticSpringJarBuilder.DEFAULT_START_CLASS) { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "main", "([Ljava/lang/String;)V") { code ->
+                        code.new_(ClassDesc.ofInternalName("io/netty/util/internal/CleanerJava24Linker\$Holder"))
+                        code.dup()
+                        code.invokespecial(
+                            ClassDesc.ofInternalName("io/netty/util/internal/CleanerJava24Linker\$Holder"),
+                            "<init>",
+                            MethodTypeDesc.ofDescriptor("()V"),
+                        )
+                        code.pop()
+                        code.return_()
+                    }
+                }
+            }
+
+        val res = SbobGenerator.analyze(FatJarUniverse.open(jar))
+        val effects = res.jvmProfile.processEffects
+        assertFalse(JvmEffect.JVM_EFFECT_PROCESS_EXEC in effects.required)
+        assertFalse(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in effects.required)
+        assertFalse(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP in effects.required)
+        assertFalse(JvmEffect.JVM_EFFECT_FFI_DOWNCALL in effects.required)
+        assertTrue(
+            res.jvmProfile.audit.appliedWaivers
+                .isEmpty(),
+        )
+    }
+
+    @Test
+    fun `ignores absent IoUring Class_forName probe and drops NetUtil clinit PROCESS_EXEC in steady state`(
+        @TempDir tmp: Path,
+    ) {
+        val jar =
+            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("netty-probe-and-netutil.jar")) {
+                libClass("netty-common.jar", "io/netty/util/NetUtil") { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(
+                        cb,
+                        "<clinit>",
+                        "()V",
+                        flags = java.lang.classfile.ClassFile.ACC_STATIC,
+                    ) { code ->
+                        code.aconst_null()
+                        code.invokevirtual(
+                            ClassDesc.ofInternalName("java/lang/ProcessBuilder"),
+                            "start",
+                            MethodTypeDesc.ofDescriptor("()Ljava/lang/Process;"),
+                        )
+                        code.pop()
+                        code.return_()
+                    }
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "touch", "()V") { code ->
+                        code.return_()
+                    }
+                }
+                appClass("com/acme/orders/ProbeController") { cb ->
+                    val mapping = SyntheticSpringJarBuilder.annotation("org/springframework/web/bind/annotation/GetMapping")
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "handle", "()V", visibleAnnotations = listOf(mapping)) { code ->
+                        SyntheticSpringJarBuilder.ldcString(code, "io.netty.channel.uring.IoUring")
+                        code.invokestatic(
+                            ClassDesc.ofInternalName("java/lang/Class"),
+                            "forName",
+                            MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)Ljava/lang/Class;"),
+                        )
+                        code.pop()
+                        code.invokestatic(
+                            ClassDesc.ofInternalName("io/netty/util/NetUtil"),
+                            "touch",
+                            MethodTypeDesc.ofDescriptor("()V"),
+                        )
+                        code.return_()
+                    }
+                }
+            }
+
+        val res = SbobGenerator.analyze(FatJarUniverse.open(jar))
+        val effects = res.jvmProfile.processEffects
+        assertFalse(JvmEffect.JVM_EFFECT_IO_URING in effects.required)
+        assertFalse("io/netty/channel/uring/IoUring" in res.jvmProfile.classUniverse.phase0PreInitClasses)
+        assertTrue("io/netty/util/NetUtil" in res.jvmProfile.classUniverse.phase0PreInitClasses)
+        assertTrue(JvmEffect.JVM_EFFECT_PROCESS_EXEC in effects.steadyStatePostStartupDrop)
+    }
+
+    @Test
+    fun `does not seed Netty SingleThreadIoEventLoop Runnable pump into Pass B`(
+        @TempDir tmp: Path,
+    ) {
+        val jar =
+            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("netty-eventloop-passb.jar")) {
+                libClass("netty-transport.jar", "io/netty/channel/SingleThreadIoEventLoop") { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(
+                        cb,
+                        "runTask",
+                        "(Ljava/lang/Runnable;)V",
+                        flags = java.lang.classfile.ClassFile.ACC_PUBLIC,
+                    ) { code ->
+                        code.aload(1)
+                        code.invokeinterface(
+                            ClassDesc.ofInternalName("java/lang/Runnable"),
+                            "run",
+                            MethodTypeDesc.ofDescriptor("()V"),
+                        )
+                        code.return_()
+                    }
+                }
+                libClass("netty-transport-native-epoll.jar", "io/netty/channel/epoll/EpollIoHandler") { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "process", "()V") { code ->
+                        code.return_()
+                    }
+                }
+                appClass("com/acme/orders/StartupExecTask") { cb ->
+                    cb.withInterfaceSymbols(ClassDesc.ofInternalName("java/lang/Runnable"))
+                    SyntheticSpringJarBuilder.addVoidMethod(
+                        cb,
+                        "<init>",
+                        "()V",
+                        flags = java.lang.classfile.ClassFile.ACC_PUBLIC,
+                    ) { code ->
+                        code.aload(0)
+                        code.invokespecial(
+                            ClassDesc.ofInternalName("java/lang/Object"),
+                            "<init>",
+                            MethodTypeDesc.ofDescriptor("()V"),
+                        )
+                        code.return_()
+                    }
+                    SyntheticSpringJarBuilder.addVoidMethod(
+                        cb,
+                        "run",
+                        "()V",
+                        flags = java.lang.classfile.ClassFile.ACC_PUBLIC,
+                    ) { code ->
+                        code.aconst_null()
+                        code.invokevirtual(
+                            ClassDesc.ofInternalName("java/lang/ProcessBuilder"),
+                            "start",
+                            MethodTypeDesc.ofDescriptor("()Ljava/lang/Process;"),
+                        )
+                        code.pop()
+                        code.return_()
+                    }
+                }
+                appClass(SyntheticSpringJarBuilder.DEFAULT_START_CLASS) { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "main", "([Ljava/lang/String;)V") { code ->
+                        code.new_(ClassDesc.ofInternalName("io/netty/channel/epoll/EpollIoHandler"))
+                        code.dup()
+                        code.invokespecial(
+                            ClassDesc.ofInternalName("io/netty/channel/epoll/EpollIoHandler"),
+                            "<init>",
+                            MethodTypeDesc.ofDescriptor("()V"),
+                        )
+                        code.pop()
+                        code.new_(ClassDesc.ofInternalName("com/acme/orders/StartupExecTask"))
+                        code.dup()
+                        code.invokespecial(
+                            ClassDesc.ofInternalName("com/acme/orders/StartupExecTask"),
+                            "<init>",
+                            MethodTypeDesc.ofDescriptor("()V"),
+                        )
+                        code.invokestatic(
+                            ClassDesc.ofInternalName("io/netty/channel/SingleThreadIoEventLoop"),
+                            "runTask",
+                            MethodTypeDesc.ofDescriptor("(Ljava/lang/Runnable;)V"),
+                        )
+                        code.return_()
+                    }
+                }
+            }
+
+        val res = SbobGenerator.analyze(FatJarUniverse.open(jar))
+        val effects = res.jvmProfile.processEffects
+        assertTrue(JvmEffect.JVM_EFFECT_PROCESS_EXEC in effects.required)
+        assertTrue(JvmEffect.JVM_EFFECT_PROCESS_EXEC in effects.steadyStatePostStartupDrop)
+    }
+
+    @Test
+    fun `omits raw Netty Epoll Native from phase0PreInitClasses while retaining Epoll and NetUtil`(
+        @TempDir tmp: Path,
+    ) {
+        val jar =
+            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("epoll-preinit.jar")) {
+                libClass("netty-transport-native-epoll.jar", "io/netty/channel/epoll/Epoll")
+                libClass("netty-transport-native-epoll.jar", "io/netty/channel/epoll/Native")
+                libClass("netty-common.jar", "io/netty/util/NetUtil")
+                appClass(SyntheticSpringJarBuilder.DEFAULT_START_CLASS) { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "main", "([Ljava/lang/String;)V") { code ->
+                        for (cls in listOf("io/netty/channel/epoll/Epoll", "io/netty/channel/epoll/Native", "io/netty/util/NetUtil")) {
+                            code.new_(ClassDesc.ofInternalName(cls))
+                            code.dup()
+                            code.invokespecial(ClassDesc.ofInternalName(cls), "<init>", MethodTypeDesc.ofDescriptor("()V"))
+                            code.pop()
+                        }
+                        code.return_()
+                    }
+                }
+            }
+        val res = SbobGenerator.analyze(FatJarUniverse.open(jar))
+        val preInit = res.jvmProfile.classUniverse.phase0PreInitClasses
+        assertTrue("io/netty/channel/epoll/Epoll" in preInit)
+        assertTrue("io/netty/util/NetUtil" in preInit)
+        assertFalse("io/netty/channel/epoll/Native" in preInit)
+    }
 }

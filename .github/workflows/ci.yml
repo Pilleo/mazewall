@@ -824,7 +824,16 @@ jobs:
               run: >-
                   ./gradlew
                   :platform:publishMavenJavaPublicationToGitHubPackagesRepository
+                  :sbob:annotations:publishMavenJavaPublicationToGitHubPackagesRepository
                   :sbob:schema:publishMavenJavaPublicationToGitHubPackagesRepository
+                  :sbob:core:publishMavenJavaPublicationToGitHubPackagesRepository
+                  :sbob:graalvm-feature:publishMavenJavaPublicationToGitHubPackagesRepository
+                  :sbob:cli:publishMavenJavaPublicationToGitHubPackagesRepository
+                  :sbob:gradle-plugin:publishPluginMavenPublicationToGitHubPackagesRepository
+                  :sbob:gradle-plugin:publishSbobPluginMarkerMavenPublicationToGitHubPackagesRepository
+                  :sbob:runtime:publishMavenJavaPublicationToGitHubPackagesRepository
+                  :sbob:agent:publishMavenJavaPublicationToGitHubPackagesRepository
+                  :sbob:spring-boot:publishMavenJavaPublicationToGitHubPackagesRepository
                   :enforcer:publishMavenJavaPublicationToGitHubPackagesRepository
                   :profiler:publishMavenJavaPublicationToGitHubPackagesRepository
                   --build-cache --configuration-cache --no-daemon --console=plain

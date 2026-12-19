@@ -215,6 +215,35 @@ class NativeLibraryLoadGuardTest {
         assertThrows<SecurityException> { NativeLibraryLoadGuard.guardLibraryName("java") }
     }
 
+    @Test
+    fun `verifyAndStagePath preserves safe basenames per digest and falls back for unsafe names`(
+        @TempDir tempDir: Path,
+    ) {
+        val nettyBytes = "ELF-netty-epoll".toByteArray(StandardCharsets.UTF_8)
+        val nettySha = Sha256.hex(nettyBytes)
+        val nettyFile = Files.write(tempDir.resolve("libnetty_transport_native_epoll_x86_64.so"), nettyBytes)
+        val unsafeBytes = "ELF-unsafe-name".toByteArray(StandardCharsets.UTF_8)
+        val unsafeSha = Sha256.hex(unsafeBytes)
+        val unsafeFile = Files.write(tempDir.resolve(".hidden bad.so"), unsafeBytes)
+        val evaluator =
+            NativeLibraryGuardEvaluator(
+                policy = NativeLibraryGuardPolicy(setOf(nettySha, unsafeSha), denyAtStartup = false, denyAfterStageK1 = true),
+                stagingRootParent = tempDir.resolve("stage-names"),
+            )
+
+        val stagedNetty = Path.of(evaluator.verifyAndStagePath(nettyFile.toString()))
+        assertEquals("libnetty_transport_native_epoll_x86_64.so", stagedNetty.fileName.toString())
+        assertEquals("lib-$nettySha", stagedNetty.parent.fileName.toString())
+        assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(stagedNetty.parent)))
+        assertEquals("r-x------", PosixFilePermissions.toString(Files.getPosixFilePermissions(stagedNetty)))
+
+        val stagedUnsafe = Path.of(evaluator.verifyAndStagePath(unsafeFile.toString()))
+        assertEquals("lib-$unsafeSha.so", stagedUnsafe.fileName.toString())
+        assertEquals("lib-$unsafeSha", stagedUnsafe.parent.fileName.toString())
+        assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(stagedUnsafe.parent)))
+        assertEquals("r-x------", PosixFilePermissions.toString(Files.getPosixFilePermissions(stagedUnsafe)))
+    }
+
     private companion object {
         const val SHA_LEN: Int = 64
     }

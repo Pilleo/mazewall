@@ -31,6 +31,7 @@ public interface SbobExtension {
     public val jlinkCommandFile: RegularFileProperty
     public val classesDirs: ConfigurableFileCollection
     public val dependencyJars: ConfigurableFileCollection
+    public val metadataRepos: ConfigurableFileCollection
     public val inputNativeBinary: RegularFileProperty
     public val sealedNativeBinary: RegularFileProperty
     public val detachedNativeSeal: RegularFileProperty

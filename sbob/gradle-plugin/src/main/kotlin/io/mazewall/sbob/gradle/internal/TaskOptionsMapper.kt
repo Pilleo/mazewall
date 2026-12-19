@@ -5,6 +5,7 @@ import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.SbobWaivers
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.Path
 import java.time.LocalDate
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
@@ -20,6 +21,7 @@ internal object TaskOptionsMapper {
         val embedSpringAotProperty: Boolean = true,
         val strictLibraryClassLoading: Boolean = false,
         val referenceDateRaw: String? = null,
+        val metadataRepos: List<Path> = emptyList(),
     )
 
     fun buildOptions(request: OptionsRequest): GeneratorOptions {
@@ -41,6 +43,7 @@ internal object TaskOptionsMapper {
             referenceDateUtc = refDate,
             embedSpringAotProperty = request.embedSpringAotProperty,
             strictLibraryClassLoading = request.strictLibraryClassLoading,
+            metadataRepos = request.metadataRepos,
         )
     }
 }

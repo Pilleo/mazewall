@@ -32,6 +32,7 @@ public data class GeneratorOptions(
     public val targetJdkHome: Path? = null,
     public val embedSpringAotProperty: Boolean = true,
     public val strictLibraryClassLoading: Boolean = false,
+    public val metadataRepos: List<Path> = emptyList(),
 ) {
     public companion object {
         public const val DEFAULT_MAX_CLASSFILE_MAJOR: Int = 69

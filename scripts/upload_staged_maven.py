@@ -12,7 +12,22 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-ARTIFACTS = ("platform", "schema", "enforcer", "profiler")
+ARTIFACT_COORDS: tuple[tuple[str, str], ...] = (
+    ("io/mazewall", "platform"),
+    ("io/mazewall", "schema"),
+    ("io/mazewall", "enforcer"),
+    ("io/mazewall", "profiler"),
+    ("io/mazewall", "sbob-annotations"),
+    ("io/mazewall", "sbob-core"),
+    ("io/mazewall", "sbob-graalvm-feature"),
+    ("io/mazewall", "sbob-cli"),
+    ("io/mazewall", "sbob-gradle-plugin"),
+    ("io/mazewall/sbob", "io.mazewall.sbob.gradle.plugin"),
+    ("io/mazewall", "sbob-runtime"),
+    ("io/mazewall", "sbob-agent"),
+    ("io/mazewall", "sbob-spring-boot"),
+)
+ARTIFACTS = tuple(artifact for _, artifact in ARTIFACT_COORDS)
 CHECKSUM_ALGORITHMS = {
     ".sha256": "sha256",
     ".sha512": "sha512",
@@ -36,8 +51,8 @@ def verify_and_collect(staging_dir: Path, version: str) -> list[Path]:
         raise ValueError(f"Invalid version: {version!r}")
 
     to_upload: list[Path] = []
-    for artifact in ARTIFACTS:
-        artifact_dir = staging_dir / "io" / "mazewall" / artifact / version
+    for group_path, artifact in ARTIFACT_COORDS:
+        artifact_dir = staging_dir / group_path / artifact / version
         if not artifact_dir.is_dir():
             raise FileNotFoundError(f"Missing staged artifact directory: {artifact_dir}")
 

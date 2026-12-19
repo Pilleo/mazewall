@@ -20,7 +20,7 @@ internal data class ParsedCliArgs(
 }
 
 internal object CliArgsParser {
-    private val repeatableFlags = setOf("classes-dir", "dependency-jar", "profile")
+    private val repeatableFlags = setOf("classes-dir", "dependency-jar", "metadata-repo", "profile")
     private val switchFlags =
         setOf(
             "assert-vendor",
