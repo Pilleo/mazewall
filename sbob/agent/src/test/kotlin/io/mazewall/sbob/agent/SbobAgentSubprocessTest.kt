@@ -311,8 +311,8 @@ class SbobAgentSubprocessTest {
         assertEquals(0, authorized.exitCode, "Authorized driver load stderr=${authorized.stderr}")
         assertTrue(
             authorized.stdout.contains("STAGED_DLOPEN_REACHED:") &&
-                authorized.stdout.contains("lib-$expectedSha.so"),
-            "Expected System.load to hit TOCTOU-staged lib-$expectedSha.so, stdout=${authorized.stdout}",
+                authorized.stdout.contains("lib-$expectedSha/"),
+            "Expected System.load to hit TOCTOU-staged lib-$expectedSha/, stdout=${authorized.stdout}",
         )
 
         val tampered = runChildAgent(javaBin, agentJar, emptyList(), sealedJar, listOf("--load-tampered"))

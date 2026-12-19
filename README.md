@@ -16,6 +16,7 @@ See the [preview scope and compatibility policy](STABILITY.md).
 | You need to run an untrusted or external native CLI binary / `stdio` tool (without `CLONE_NEWUSER`) with restricted filesystem, `/proc`, environment, and L4 TCP ports. | Use [`MazewallProcess`](enforcer/README.md#confining-external-subprocesses-mazewallprocess-experimental) (`@MazewallExperimental`). Confines the child on an unrestricted ephemeral spawner without contaminating host threads; mutually exclusive with Tier 1 `NO_EXEC_HOTSPOT`. |
 | A document-processing plugin needs a separate address space and OS identity to keep host credentials out of reach. | Use a process Portal with the dedicated-identity launcher. Put the implementation on the worker classpath, send a bounded request, and grant only the needed data and read descriptors. See the [dedicated-identity deployment](docs/guides/portal-service-isolation.md#dedicated-identity-launcher-preview). |
 | You need to learn which files or syscalls a trusted workload uses before writing a policy. | Profile representative runs in a disposable test JVM. Review coverage and warnings, then independently review and test the policy before enforcement. See the [Profiler quickstart](#quickstart-profile-a-workload-in-tests). |
+| A Spring Boot 4.2+ AOT application needs an offline, sealed static capability ceiling with `-javaagent` Stage K0 + Stage K1 ratchet and explicit scoped enclaves. | Use the `io.mazewall.sbob` Gradle plugin, `:sbob:agent`, and `:sbob:spring-boot`. See the [SBoB for Spring Boot guide](docs/guides/sbob-spring-boot.md). |
 
 Owned workers share the host heap and the process descriptor table. Landlock
 can deny opening a path while a descriptor opened earlier still grants access.
@@ -421,6 +422,7 @@ without excluding `check`; any failed verification blocks the commit. See
 |---|---|
 | Install and write my first policy | [GETTING_STARTED.md](GETTING_STARTED.md) |
 | Auto-generate a policy from my workload | [profiler/README.md](profiler/README.md) |
+| Seal and enforce a Spring Boot 4.2+ AOT app with SBoB | [docs/guides/sbob-spring-boot.md](docs/guides/sbob-spring-boot.md) |
 | See it block real CVEs (Log4Shell, SSRF, XXE) | [Demo README](demos/vulnerable-web-app/README.md) |
 | Understand the threat model and what it can't stop | [docs/architecture/security-model.md](docs/architecture/security-model.md) |
 | Reproduce the documented demonstrations | [docs/REPRODUCING_RESULTS.md](docs/REPRODUCING_RESULTS.md) |
@@ -437,6 +439,8 @@ without excluding `check`; any failed verification blocks the commit. See
 | `:enforcer` | Process lockdown, worker containment, Landlock, `MazewallProcess`, and `USER_NOTIF` supervision | Process lockdown & SBOB projection in preview; worker/`MazewallProcess` experimental |
 | `:profiler` | Developer tool — profiles workloads via `USER_NOTIF` and exports SBOB v0.4.0 YAML / policy DSL | Synchronous profiling in preview; generated policies require validation |
 | `:portals:runtime`, `:portals:worker`, `:portals:codegen` | Out-of-process worker isolation over framed `AF_UNIX` RPC, `SCM_RIGHTS` read FDs, and Gradle/KotlinPoet stubs | Experimental OS-process isolation (Linux 7.0+ / Landlock ABI v8) |
+| `:sbob:annotations`, `:sbob:schema`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:cli`, `:sbob:gradle-plugin`, `:sbob:runtime`, `:sbob:agent`, `:sbob:spring-boot` | Offline static Spring Boot 4 AOT / GraalVM SBoB analysis, sealing, `-javaagent` Stage K0 guard, and Stage K1 ratchet + explicit enclaves | Preview (`W2` path-scoped Stage K1 locked to Linux 7.0+ ABI v8+ `TSYNC`) |
+| `:demos:sbob-demo` | 5-act end-to-end SBoB showcase | 🚫 Demo only |
 | `:demos:cli-demo` | Interactive CLI exploits showcase | 🚫 Demo only |
 | `:demos:agent-sandbox-demo` | Custom supervised tool compartments and offline JUnit controls | Experimental demo |
 | `demos/spring-boot-sandbox` | Finished-JAR singleton, JDBC and owned execution | Standalone published consumer |

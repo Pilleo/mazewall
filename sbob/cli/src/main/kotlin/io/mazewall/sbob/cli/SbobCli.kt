@@ -58,8 +58,8 @@ public object SbobCli {
             """
             Usage: sbob <command> [options]
             Commands:
-              generate           --jar <path> | --extracted-root <dir> | --classes-dir <dir> --start-class <cls> --output-dir <dir>
-              seal-jar           --input-jar <path> --output-jar <path> [--container-jar-path <path>] [--assert-vendor]
+              generate           --jar <path> | --extracted-root <dir> | --classes-dir <dir> --start-class <cls> --output-dir <dir> [--metadata-repo <dir>]
+              seal-jar           --input-jar <path> --output-jar <path> [--container-jar-path <path>] [--assert-vendor] [--metadata-repo <dir>]
               seal-native        --input-binary <elf> (--sbob-dir <dir> | --classes-dir <dir> --start-class <cls>) (--output-binary <elf> | --detached-seal <file>) [--objcopy <path>]
               attach-signature   --input-jar <path> --sigstore-bundle <file> --output-jar <path>
               verify-digest      --jar <path> | --extracted-root <dir> [--require-readonly-mount] | --native-binary <elf> [--detached-seal <file>]

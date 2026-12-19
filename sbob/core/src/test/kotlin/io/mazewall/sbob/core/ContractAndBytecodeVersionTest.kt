@@ -102,6 +102,11 @@ class ContractAndBytecodeVersionTest {
         val cglibJar =
             SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("cglib-aot.jar")) {
                 appClass("com/acme/orders/OrderApplication\$\$SpringCGLIB\$\$0", majorVersion = 52)
+                appClass("com/acme/orders/ItemEntity__Accessor_yksmwo", majorVersion = 52)
+                appClass("com/acme/orders/ItemEntity__Instantiator_abc123", majorVersion = 52)
+                appClass("org/hibernate/dialect/SpringDataJpaAotDialect", majorVersion = 52) { cb ->
+                    cb.withInterfaceSymbols(ClassDesc.ofInternalName("org/springframework/cglib/proxy/Factory"))
+                }
             }
         val sealedJar = tmp.resolve("cglib-sealed.jar")
         val res = JarSealer.sealFatJar(cglibJar, sealedJar)

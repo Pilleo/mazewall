@@ -55,7 +55,16 @@ jobs:
               run: >-
                   ./gradlew -PmazewallPublishVersion="$PREVIEW_VERSION" -PmazewallStagingRepository="$RUNNER_TEMP/preview-maven"
                   :platform:publishMavenJavaPublicationToStagingRepository
+                  :sbob:annotations:publishMavenJavaPublicationToStagingRepository
                   :sbob:schema:publishMavenJavaPublicationToStagingRepository
+                  :sbob:core:publishMavenJavaPublicationToStagingRepository
+                  :sbob:graalvm-feature:publishMavenJavaPublicationToStagingRepository
+                  :sbob:cli:publishMavenJavaPublicationToStagingRepository
+                  :sbob:gradle-plugin:publishPluginMavenPublicationToStagingRepository
+                  :sbob:gradle-plugin:publishSbobPluginMarkerMavenPublicationToStagingRepository
+                  :sbob:runtime:publishMavenJavaPublicationToStagingRepository
+                  :sbob:agent:publishMavenJavaPublicationToStagingRepository
+                  :sbob:spring-boot:publishMavenJavaPublicationToStagingRepository
                   :enforcer:publishMavenJavaPublicationToStagingRepository
                   :profiler:publishMavenJavaPublicationToStagingRepository
                   --build-cache --configuration-cache --no-daemon --console=plain

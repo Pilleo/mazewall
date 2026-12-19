@@ -51,6 +51,8 @@ sbob {
     profileName.set("orders-service")
     containerJarPath.set("/app/orders-service.jar")
     waiversFile.set(layout.projectDirectory.file("sbob-waivers.yaml"))
+    // Optional: offline GraalVM Reachability Metadata Repository mirror or flat overlay directory.
+    // metadataRepos.from(layout.projectDirectory.dir("graalvm-reachability-metadata"))
     assertVendor.set(true)
     // embedSpringAotProperty defaults to true (writes BOOT-INF/classes/spring.properties
     // into the sealed archive only, leaving build/resources/main untouched).
@@ -76,6 +78,26 @@ processing time, `SbobAgentApplicationContextInitializer` (registered via
 context, `SbobStageK1RatchetListener`, and `SbobEnclaveDispatcher` automatically
 whenever the `-javaagent` is present at launch.
 
+### Offline Reachability Metadata Repository (`--metadata-repo` / `sbob.metadataRepos`)
+
+Point offline builds at one or more local GraalVM Reachability Metadata Repository
+mirrors (`metadata/index.json` or unpacked release `index.json`) or flat overlay
+directories via `--metadata-repo <dir>` in `:sbob:cli` or `sbob.metadataRepos` in the
+Gradle plugin (available on `generateSbob`, `sealSbob`, and `generateGraalvmSbob`).
+
+- **Catalog resolution:** Matches `META-INF/maven/.../pom.properties` coordinates first,
+  then falls back to corroborated Gradle-built JAR basenames (`<artifactId>-<version>.jar`
+  verified against `Automatic-Module-Name`, `Bundle-SymbolicName`, or library package
+  prefixes) so libraries that omit `pom.properties` (such as Hibernate ORM 7+ and H2)
+  resolve through `tested-versions`, `default-for`, and `latest` entries along with
+  transitive `requires` closure.
+- **Flat overlays:** Directories without an `index.json` are walked recursively for
+  `reachability-metadata.json`, `reflect-config.json`, `jni-config.json`, and
+  `proxy-config.json`.
+- **Fail-closed containment:** Missing paths, non-directories, invalid JSON, malformed
+  `default-for` regexes, and symlinks or paths escaping the repository root fail closed
+  with **`Exit Code 10`**.
+
 ### Standalone Offline Plugin Verification
 
 The repository ships a standalone Gradle consumer fixture at
@@ -90,6 +112,16 @@ The repository ships a standalone Gradle consumer fixture at
 Both supported JVM layouts are verified by `SealVerifier` before `main()` runs and
 reject active HotSpot AOT Cache / AppCDS flags (`-XX:AOTCache*`, `-XX:AOTMode!=off`,
 `-XX:SharedArchiveFile*`, `-Xshare:on`) with `Exit Code 22`.
+
+### Published Agent Bundle Coordinates
+
+GitHub Packages and preview builds publish all `:sbob:*` modules using `sbob-*`
+coordinates (preserving `:sbob:schema` as `schema`), including:
+
+- Standalone `-javaagent` bundle: `io.mazewall:sbob-agent:<version>:agent` (`agent` classifier JAR)
+- Gradle plugin marker: `io.mazewall.sbob` (`io.mazewall.sbob:io.mazewall.sbob.gradle.plugin`)
+- Spring Boot integration: `io.mazewall:sbob-spring-boot:<version>` and `io.mazewall:sbob-annotations:<version>`
+- CLI generator & sealer: `io.mazewall:sbob-cli:<version>`
 
 ### `FAT_JAR` (Default)
 
@@ -205,18 +237,52 @@ thread via `ContainedThreadEnclaveExecutor`.
    accidentally skip an enclave boundary; every confined invocation is explicit at
    the call site.
 
+## Verified Spring Boot 4.2 AOT Stacks & Hibernate ORM 7+ Setup
+
+The live kernel-confined integration suites (`SbobRealSpringBootJdbcIntegrationTest`
+and `SbobRealSpringBootStacksIntegrationTest`) verify these real Spring Boot 4.2 AOT
+stacks under `-javaagent` Stage K0 and Spring Stage K1 lockdown:
+
+- **Spring Web + JDBC (`sqlite-jdbc`)** — both `FAT_JAR` and `EXTRACTED_LAUNCHER`,
+  covering HikariCP, Jackson 3 DTO records, `application/problem+json` `ProblemDetail`,
+  enclave dispatch, `/probe/exec`, and `/probe/poison`.
+- **Spring Security 7.2** — `@EnableMethodSecurity`, `@PreAuthorize`, HTTP Basic auth
+  (`401` / `403` / `200`), BCrypt, and `sqlite-jdbc`.
+- **Spring WebFlux + Reactor Netty 4.2** — Epoll native transport without Tomcat
+  under Stage K0/K1 ceiling enforcement, `@SbobScope` enclave isolation, poison-class
+  blocking, and safe `.so` basename preservation per digest for Netty's `dladdr` check
+  (with post-startup drops treated as best-effort until Wave 7 library capability summaries).
+- **Spring Data JPA + Hibernate ORM 7.4 + H2** — closed-world `NoOpBytecodeProvider`
+  (no runtime ByteBuddy `defineClass` proxies) plus offline metadata catalog resolution.
+
+### Hibernate ORM 7+ Closed-World Configuration
+
+Because Hibernate's default ByteBuddy provider emits runtime proxy classes via
+`defineClass`, configure `BytecodeProviderImpl` (no-op) via both:
+
+1. A `META-INF/services/org.hibernate.service.spi.ServiceContributor` entry registering
+   `new org.hibernate.bytecode.internal.none.BytecodeProviderImpl()` for
+   `BytecodeProvider.class` on `StandardServiceRegistryBuilder`.
+2. A `@Bean HibernatePropertiesCustomizer` setting
+   `BytecodeSettings.BYTECODE_PROVIDER_INSTANCE` to `new BytecodeProviderImpl()`.
+
+Then pass an offline GraalVM Reachability Metadata Repository (`--metadata-repo` /
+`sbob.metadataRepos`) declaring `"allPublicConstructors": true` for Hibernate's
+reflectively instantiated persisters (`SingleTableEntityPersister`,
+`JoinedSubclassEntityPersister`, `UnionSubclassEntityPersister`,
+`BasicCollectionPersister`, `OneToManyPersister`).
+
 ## Deferred Items
 
 The following items are documented for future waves (see
 [ROADMAP.md](../plans/ROADMAP.md)):
 
+- **Library capability summaries & observe-mode tightening (Wave 7):** Coordinate-matched
+  library capability summaries (replacing whole-program reactive dispatch over-approximation
+  so stacks like WebFlux + Reactor Netty achieve precise post-startup drops) plus optional
+  runtime observe-mode narrowing inside the static ceiling.
 - **Cryptographic Sigstore verification:** Structural binding for detached
   `META-INF/sbob/sbob-seal.yaml.sigstore.json` is reserved in `SbobSealManifest`, but
   live Fulcio/Rekor certificate-chain and signature verification is deferred.
-- **Offline Reachability Metadata Repository (`--metadata-repo`):** Bundling or
-  pointing offline builds at a local GraalVM Reachability Metadata mirror is deferred.
 - **Per-task `io_uring` restriction (`IORING_REGISTER_RESTRICTIONS`):** Deferred until
   Linux 7.0+ CI runners are available for live verification.
-- **Additional Spring stack fixtures:** Spring Data JPA, Spring Security, and WebFlux
-  live AOT fixtures follow once Jackson 3 DTOs, `ProblemDetail`, `EXTRACTED_LAUNCHER`,
-  and JDBC coverage stabilize.

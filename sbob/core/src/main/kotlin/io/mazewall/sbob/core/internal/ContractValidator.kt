@@ -6,6 +6,7 @@ import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.SbobFailureException
 import java.io.ByteArrayInputStream
+import java.lang.classfile.ClassFile
 import java.util.Properties
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
@@ -28,6 +29,7 @@ internal object ContractValidator {
     private const val CLASS_MAGIC_1 = 0xFE.toByte()
     private const val CLASS_MAGIC_2 = 0xBA.toByte()
     private const val CLASS_MAGIC_3 = 0xBE.toByte()
+    private const val SPRING_CGLIB_FACTORY = "org/springframework/cglib/proxy/Factory"
     private const val PROPERTIES_LAUNCHER = "org.springframework.boot.loader.launch.PropertiesLauncher"
     private const val LEGACY_PROPERTIES_LAUNCHER = "org.springframework.boot.loader.PropertiesLauncher"
     private val allowedLaunchers = setOf(
@@ -166,7 +168,7 @@ internal object ContractValidator {
         for (appClass in universe.appClassNames) {
             val bytes = universe.findClassBytes(appClass) ?: continue
             val major = readClassMajor(appClass, bytes)
-            val minMajor = if (isSpringAotCglibClass(appClass)) MIN_CGLIB_CLASSFILE_MAJOR else MIN_APP_CLASSFILE_MAJOR
+            val minMajor = if (isSpringAotGeneratedClass(appClass, major, bytes)) MIN_CGLIB_CLASSFILE_MAJOR else MIN_APP_CLASSFILE_MAJOR
             if (major < minMajor || major > maxMajor) {
                 throw SbobFailureException(
                     ExitCode.ERR_UNSUPPORTED_CLASSFILE_VERSION,
@@ -188,8 +190,31 @@ internal object ContractValidator {
         }
     }
 
-    private fun isSpringAotCglibClass(internalName: String): Boolean {
-        return "\$\$SpringCGLIB\$\$" in internalName || "\$\$FastClassBySpringCGLIB\$\$" in internalName
+    private fun isSpringAotGeneratedClass(
+        internalName: String,
+        major: Int,
+        bytes: ByteArray,
+    ): Boolean {
+        val hasGeneratedMarker =
+            "\$\$SpringCGLIB\$\$" in internalName ||
+                "\$\$FastClassBySpringCGLIB\$\$" in internalName ||
+                "__Accessor_" in internalName ||
+                "__Instantiator_" in internalName
+        if (hasGeneratedMarker) {
+            return true
+        }
+        if (major !in MIN_CGLIB_CLASSFILE_MAJOR until MIN_APP_CLASSFILE_MAJOR) {
+            return false
+        }
+        return try {
+            ClassFile
+                .of()
+                .parse(bytes)
+                .interfaces()
+                .any { it.asInternalName() == SPRING_CGLIB_FACTORY }
+        } catch (_: IllegalArgumentException) {
+            false
+        }
     }
 
     private fun readClassMajor(

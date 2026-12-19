@@ -99,6 +99,63 @@ class SbobCliTest {
 
         val helpOut = assertCliSuccess(listOf("generate", "--help"))
         assertTrue(helpOut.contains("Usage: sbob"))
+        assertTrue(helpOut.contains("--metadata-repo"))
+    }
+
+    @Test
+    fun `supports repeatable --metadata-repo on generate and seal-jar and fails closed on missing directory`(
+        @TempDir tmp: Path,
+    ) {
+        val rawJar = buildMinimalBoot4AotJar(tmp.resolve("orders-meta.jar"), includeAot = true)
+        val overlayRepo = tmp.resolve("metadata-overlay")
+        Files.createDirectories(overlayRepo)
+        Files.writeString(
+            overlayRepo.resolve("reflect-config.json"),
+            """[{"name": "com.acme.orders.OrderApp"}]""",
+            StandardCharsets.UTF_8,
+        )
+        val genOut = tmp.resolve("gen-meta")
+        assertCliSuccess(
+            listOf(
+                "generate",
+                "--jar",
+                rawJar.toString(),
+                "--output-dir",
+                genOut.toString(),
+                "--metadata-repo",
+                overlayRepo.toString(),
+            ),
+        )
+        assertTrue(Files.readString(genOut.resolve(SbobSealManifest.PATH_CLASSES_ALLOW)).contains("com/acme/orders/OrderApp"))
+
+        val sealedJar = tmp.resolve("orders-meta-sealed.jar")
+        assertCliSuccess(
+            listOf(
+                "seal-jar",
+                "--input-jar",
+                rawJar.toString(),
+                "--output-jar",
+                sealedJar.toString(),
+                "--metadata-repo",
+                overlayRepo.toString(),
+            ),
+        )
+        assertTrue("com/acme/orders/OrderApp" in SealVerifier.loadVerifiedFatJar(sealedJar).allowedClasses)
+
+        val (badCode, _, badErr) =
+            runCli(
+                listOf(
+                    "generate",
+                    "--jar",
+                    rawJar.toString(),
+                    "--output-dir",
+                    tmp.resolve("gen-bad").toString(),
+                    "--metadata-repo",
+                    tmp.resolve("missing-repo").toString(),
+                ),
+            )
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION.code, badCode)
+        assertTrue(badErr.contains("ERR_INVALID_CONFIGURATION"))
     }
 
     @Test

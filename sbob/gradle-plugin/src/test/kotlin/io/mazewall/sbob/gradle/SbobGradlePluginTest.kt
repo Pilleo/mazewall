@@ -82,6 +82,13 @@ class SbobGradlePluginTest {
         ext.strictLibraryClassLoading.set(true)
         assertTrue(genTask.strictLibraryClassLoading.get())
         assertTrue(sealTask.strictLibraryClassLoading.get())
+
+        val repoDir = Files.createDirectories(tmp.resolve("meta-repo")).toFile()
+        ext.metadataRepos.from(repoDir)
+        val graalTask = project.tasks.getByName("generateGraalvmSbob") as GenerateGraalvmSbobTask
+        assertEquals(setOf(repoDir), genTask.metadataRepos.files)
+        assertEquals(setOf(repoDir), sealTask.metadataRepos.files)
+        assertEquals(setOf(repoDir), graalTask.metadataRepos.files)
     }
 
     @Test
@@ -98,12 +105,19 @@ class SbobGradlePluginTest {
         project.pluginManager.apply("io.mazewall.sbob")
 
         val ext = project.extensions.getByType(SbobExtension::class.java)
+        val metadataRepo = Files.createDirectories(tmp.resolve("metadata-overlay"))
+        Files.writeString(
+            metadataRepo.resolve("reflect-config.json"),
+            """[{"name": "com.acme.orders.SampleApp"}]""",
+            StandardCharsets.UTF_8,
+        )
         ext.inputJar.set(inputJar.toFile())
         ext.containerJarPath.set("/app/sample.jar")
         ext.assertVendor.set(true)
         ext.startClass.set("com.acme.orders.SampleApp")
         ext.nativeBinaryPath.set("/app/sample-native")
         ext.classesDirs.from(preNativeClasses.toFile())
+        ext.metadataRepos.from(metadataRepo.toFile())
 
         val genTask = project.tasks.getByName("generateSbob") as GenerateSbobTask
         genTask.generate()

@@ -4,6 +4,7 @@ public abstract class io/mazewall/sbob/gradle/GenerateGraalvmSbobTask : org/grad
 	public abstract fun getAssertVendor ()Lorg/gradle/api/provider/Property;
 	public abstract fun getClassesDirs ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getDependencyJars ()Lorg/gradle/api/file/ConfigurableFileCollection;
+	public abstract fun getMetadataRepos ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getNativeBinaryPath ()Lorg/gradle/api/provider/Property;
 	public abstract fun getOutputDir ()Lorg/gradle/api/file/DirectoryProperty;
 	public abstract fun getProfileName ()Lorg/gradle/api/provider/Property;
@@ -19,6 +20,7 @@ public abstract class io/mazewall/sbob/gradle/GenerateSbobTask : org/gradle/api/
 	public abstract fun getAssertVendor ()Lorg/gradle/api/provider/Property;
 	public abstract fun getContainerJarPath ()Lorg/gradle/api/provider/Property;
 	public abstract fun getInputJar ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getMetadataRepos ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getOutputDir ()Lorg/gradle/api/file/DirectoryProperty;
 	public abstract fun getPackagingLayout ()Lorg/gradle/api/provider/Property;
 	public abstract fun getProfileName ()Lorg/gradle/api/provider/Property;
@@ -46,6 +48,7 @@ public abstract interface class io/mazewall/sbob/gradle/SbobExtension {
 	public abstract fun getInputNativeBinary ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getJlinkCommandFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getJlinkOutputDir ()Lorg/gradle/api/provider/Property;
+	public abstract fun getMetadataRepos ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getNativeBinaryPath ()Lorg/gradle/api/provider/Property;
 	public abstract fun getNativeSealDetached ()Lorg/gradle/api/provider/Property;
 	public abstract fun getObjcopyExecutable ()Lorg/gradle/api/provider/Property;
@@ -84,6 +87,7 @@ public abstract class io/mazewall/sbob/gradle/SealSbobTask : org/gradle/api/Defa
 	public abstract fun getContainerJarPath ()Lorg/gradle/api/provider/Property;
 	public abstract fun getEmbedSpringAotProperty ()Lorg/gradle/api/provider/Property;
 	public abstract fun getInputJar ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getMetadataRepos ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getPackagingLayout ()Lorg/gradle/api/provider/Property;
 	public abstract fun getProfileName ()Lorg/gradle/api/provider/Property;
 	public abstract fun getReferenceDateUtc ()Lorg/gradle/api/provider/Property;

@@ -71,14 +71,16 @@ public class NativeLibraryGuardEvaluator(
         if (rawPath.isBlank() || policy.allowedSha256.isEmpty()) {
             throw SecurityException("Native library path load denied by SBoB policy: '$rawPath'")
         }
-        val bytes = readAndVerifyRegularFile(Path.of(rawPath), rawPath)
+        val sourcePath = Path.of(rawPath)
+        val bytes = readAndVerifyRegularFile(sourcePath, rawPath)
         val sha = Sha256.hex(bytes)
         if (sha !in policy.allowedSha256) {
             throw SecurityException(
                 "Unauthorized native library SHA-256 '$sha' for '$rawPath'",
             )
         }
-        val staged = stagedByDigest.computeIfAbsent(sha) { stageVerifiedBytes(sha, bytes) }
+        val fileName = safeStagedFileName(sourcePath, sha)
+        val staged = stagedByDigest.computeIfAbsent(sha) { stageVerifiedBytes(sha, fileName, bytes) }
         return staged.toAbsolutePath().toString()
     }
 
@@ -203,13 +205,31 @@ public class NativeLibraryGuardEvaluator(
         }
     }
 
+    private fun safeStagedFileName(
+        sourcePath: Path,
+        sha: String,
+    ): String {
+        val candidate = sourcePath.fileName?.toString()
+        return if (candidate != null && !candidate.contains("..") && SAFE_STAGED_FILENAME_REGEX.matches(candidate)) {
+            candidate
+        } else {
+            "lib-$sha.so"
+        }
+    }
+
     private fun stageVerifiedBytes(
         sha: String,
+        fileName: String,
         bytes: ByteArray,
     ): Path {
-        val dir = getOrCreateStagingDir()
-        val target = dir.resolve("lib-$sha.so")
-        val tmp = Files.createTempFile(dir, "stage-", ".tmp")
+        val digestDir = createDigestStagingDir(sha)
+        val target = digestDir.resolve(fileName)
+        val tmp =
+            try {
+                Files.createTempFile(digestDir, "stage-", ".tmp")
+            } catch (ioe: IOException) {
+                throw SecurityException("Failed to stage verified native library '$sha': ${ioe.message.orEmpty()}", ioe)
+            }
         try {
             Files.write(tmp, bytes)
             applyPosixPermissions(tmp, STAGED_FILE_PERMS)
@@ -224,6 +244,18 @@ public class NativeLibraryGuardEvaluator(
         }
         target.toFile().deleteOnExit()
         return target
+    }
+
+    private fun createDigestStagingDir(sha: String): Path {
+        val digestDir = getOrCreateStagingDir().resolve("lib-$sha")
+        try {
+            Files.createDirectories(digestDir)
+            applyPosixPermissions(digestDir, STAGING_DIR_PERMS)
+            digestDir.toFile().deleteOnExit()
+        } catch (ioe: IOException) {
+            throw SecurityException("Failed to create staging directory for '$sha': ${ioe.message.orEmpty()}", ioe)
+        }
+        return digestDir
     }
 
     private fun getOrCreateStagingDir(): Path {
@@ -283,6 +315,7 @@ public class NativeLibraryGuardEvaluator(
         const val MAX_LIBRARY_BYTES: Long = MAX_LIBRARY_MIB * BYTES_PER_MIB
         const val STAGING_DIR_PERMS: String = "rwx------"
         const val STAGED_FILE_PERMS: String = "r-x------"
+        val SAFE_STAGED_FILENAME_REGEX: Regex = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
         fun defaultJavaHome(): Path? =
             System

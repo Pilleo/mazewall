@@ -270,6 +270,7 @@ internal object CliCommandExecutor {
             referenceDateUtc = refDate,
             targetJdkHome = parsed.optionalSingle("target-jdk-home")?.let { Path.of(it) },
             embedSpringAotProperty = embedProps,
+            metadataRepos = parsed.multi("metadata-repo").map { Path.of(it) },
         )
     }
 

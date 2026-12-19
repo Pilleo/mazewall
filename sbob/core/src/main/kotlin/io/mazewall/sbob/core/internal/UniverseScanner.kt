@@ -211,6 +211,7 @@ internal object UniverseScanner {
         private val resourcesByPath = linkedMapOf<String, MutableList<ByteArray>>()
         private val nativeLibs = mutableListOf<ClasspathUniverse.NativeLibraryEntry>()
         private val versionedClassBytes = TreeMap<String, MutableMap<Int, ByteArray>>()
+        private val libraryJarNames = sortedSetOf<String>()
 
         fun ingestTopLevelEntry(
             name: String,
@@ -235,6 +236,7 @@ internal object UniverseScanner {
             jarBytes: ByteArray,
         ) {
             canonicalEntries.putIfAbsent(jarEntryPath, jarBytes)
+            libraryJarNames.add(jarEntryPath.substringAfterLast('/'))
             val seen = HashSet<String>()
             val insertedBase = HashSet<String>()
             val versioned = HashMap<String, MutableMap<Int, ByteArray>>()
@@ -312,6 +314,7 @@ internal object UniverseScanner {
                         resourcesByPath = resourcesByPath.mapValues { it.value.toList() },
                         nativeLibraryEntries = nativeLibs.sortedBy { it.entryPath },
                         versionedClassBytes = versionedClassBytes.mapValues { (_, byVersion) -> byVersion.toSortedMap() },
+                        libraryJarNames = libraryJarNames.toSortedSet(),
                     ),
             )
 

@@ -59,6 +59,10 @@ public abstract class GenerateGraalvmSbobTask : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     public abstract val waiversFile: RegularFileProperty
 
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    public abstract val metadataRepos: ConfigurableFileCollection
+
     @get:Input
     public abstract val assertVendor: Property<Boolean>
 
@@ -88,6 +92,7 @@ public abstract class GenerateGraalvmSbobTask : DefaultTask() {
                     assertVendor = assertVendor.getOrElse(false),
                     embedSpringAotProperty = false,
                     referenceDateRaw = referenceDateUtc.orNull,
+                    metadataRepos = metadataRepos.files.map(File::toPath).sorted(),
                 ),
             )
         val result = SbobGenerator.analyze(universe, options)

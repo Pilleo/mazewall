@@ -419,28 +419,7 @@ internal object AotBeanGraphExtractor {
         return roots
     }
 
-    fun collectPhaseBRoots(
-        aotGraph: ExtractedAotGraph,
-        reachableClasses: Set<String>,
-        hierarchy: HierarchyIndex,
-    ): Set<MethodSignature> {
-        val roots = sortedSetOf<MethodSignature>()
-        roots.addAll(aotGraph.phaseBRootMethods)
-        val nettyWorkers = listOf(
-            "io/netty/channel/SingleThreadIoEventLoop",
-            "io/netty/channel/nio/NioIoHandler",
-            "io/netty/channel/epoll/EpollIoHandler",
-            "io/netty/channel/uring/IoUringIoHandler",
-            "io/netty/channel/epoll/EpollEventLoop",
-            "io/netty/channel/nio/NioEventLoop",
-        )
-        for (worker in nettyWorkers) {
-            if (worker in reachableClasses) {
-                roots.addAll(hierarchy.methodSignaturesForClass(worker))
-            }
-        }
-        return roots
-    }
+    fun collectPhaseBRoots(aotGraph: ExtractedAotGraph): Set<MethodSignature> = aotGraph.phaseBRootMethods.toSortedSet()
 
     private class ScanState {
         val phaseBMethods = sortedSetOf<MethodSignature>()

@@ -11,6 +11,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import java.nio.charset.StandardCharsets
+import java.nio.file.Path
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
@@ -45,6 +46,16 @@ internal object ReachabilityMetadataParser {
         val parameterDescriptorPrefix: String?,
     )
 
+    enum class MethodWildcard {
+        ALL_PUBLIC,
+        ALL_DECLARED,
+    }
+
+    data class ReflectiveMethodSpec(
+        val explicit: Set<ReflectiveMethodRef> = emptySet(),
+        val wildcards: Set<MethodWildcard> = emptySet(),
+    )
+
     data class ParsedMetadata(
         val unconditionalReflection: Set<String>,
         val conditionalReflectionByTrigger: Map<String, Set<String>>,
@@ -54,18 +65,24 @@ internal object ReachabilityMetadataParser {
         val unconditionalProxies: List<List<String>>,
         val jniTypes: Set<String>,
         val instantiableReflectionTypes: Set<String> = emptySet(),
-        val unconditionalReflectionMethods: Map<String, Set<ReflectiveMethodRef>> = emptyMap(),
-        val conditionalReflectionMethodsByTrigger: Map<String, Map<String, Set<ReflectiveMethodRef>>> = emptyMap(),
+        val unconditionalReflectionMethods: Map<String, ReflectiveMethodSpec> = emptyMap(),
+        val conditionalReflectionMethodsByTrigger: Map<String, Map<String, ReflectiveMethodSpec>> = emptyMap(),
     )
 
-    fun parse(universe: ClasspathUniverse): ParsedMetadata {
+    private data class ReflectionEntryAttrs(
+        val condition: String?,
+        val unsafe: Boolean,
+        val instantiable: Boolean,
+        val methods: List<ReflectiveMethodRef>,
+        val wildcards: Set<MethodWildcard>,
+    )
+
+    fun parse(
+        universe: ClasspathUniverse,
+        metadataRepos: List<Path> = emptyList(),
+    ): ParsedMetadata {
         val state = Accumulator()
-        val metadataFiles = setOf(
-            "reachability-metadata.json",
-            "reflect-config.json",
-            "jni-config.json",
-            "proxy-config.json",
-        )
+        val metadataFiles = OfflineMetadataRepoResolver.supportedFilenames
         val metadataPaths = universe
             .listResources("META-INF/native-image/")
             .filter { it.substringAfterLast('/') in metadataFiles }
@@ -74,6 +91,9 @@ internal object ReachabilityMetadataParser {
             for (rawBytes in universe.readAllResources(path)) {
                 ingestJsonDocument(String(rawBytes, StandardCharsets.UTF_8), path, filename, state)
             }
+        }
+        for (doc in OfflineMetadataRepoResolver.resolve(universe, metadataRepos)) {
+            ingestJsonDocument(doc.content, doc.sourceLabel, doc.filename, state)
         }
         return state.build()
     }
@@ -124,13 +144,29 @@ internal object ReachabilityMetadataParser {
         }
         for (element in entries) {
             val obj = element as? JsonObject ?: continue
-            val condition = extractConditionType(obj["condition"])
             val unsafe = (obj["unsafeAllocated"] as? JsonPrimitive)?.booleanOrNull == true
-            val instantiable = unsafe || hasConstructorEntry(obj)
-            val methods = extractExplicitMethods(obj)
+            val attrs =
+                ReflectionEntryAttrs(
+                    condition = extractConditionType(obj["condition"]),
+                    unsafe = unsafe,
+                    instantiable = unsafe || hasConstructorEntry(obj),
+                    methods = extractExplicitMethods(obj),
+                    wildcards = extractMethodWildcards(obj),
+                )
             val typeElem = obj["type"] ?: obj["name"] ?: continue
-            ingestTypeOrProxy(typeElem, condition, unsafe, instantiable, methods, state)
+            ingestTypeOrProxy(typeElem, attrs, state)
         }
+    }
+
+    private fun extractMethodWildcards(obj: JsonObject): Set<MethodWildcard> {
+        val out = LinkedHashSet<MethodWildcard>()
+        if ((obj["allPublicMethods"] as? JsonPrimitive)?.booleanOrNull == true) {
+            out.add(MethodWildcard.ALL_PUBLIC)
+        }
+        if ((obj["allDeclaredMethods"] as? JsonPrimitive)?.booleanOrNull == true) {
+            out.add(MethodWildcard.ALL_DECLARED)
+        }
+        return out
     }
 
     private fun extractExplicitMethods(obj: JsonObject): List<ReflectiveMethodRef> {
@@ -199,16 +235,13 @@ internal object ReachabilityMetadataParser {
 
     private fun ingestTypeOrProxy(
         typeElem: JsonElement,
-        condition: String?,
-        unsafe: Boolean,
-        instantiable: Boolean,
-        methods: List<ReflectiveMethodRef>,
+        attrs: ReflectionEntryAttrs,
         state: Accumulator,
     ) {
         when {
             typeElem is JsonPrimitive -> {
                 val internal = toInternalName(typeElem.contentOrNull) ?: return
-                state.recordReflection(condition, internal, unsafe, instantiable, methods)
+                state.recordReflection(internal, attrs)
             }
             typeElem is JsonObject -> {
                 val proxyList = (typeElem["proxy"] as? JsonArray)
@@ -216,7 +249,7 @@ internal object ReachabilityMetadataParser {
                         toInternalName((item as? JsonPrimitive)?.contentOrNull)
                     }.orEmpty()
                 if (proxyList.isNotEmpty()) {
-                    state.recordProxy(condition, proxyList)
+                    state.recordProxy(attrs.condition, proxyList)
                 }
             }
         }
@@ -280,11 +313,20 @@ internal object ReachabilityMetadataParser {
         return cleaned.takeIf { it.isNotEmpty() }?.replace('.', '/')
     }
 
+    private class MutableMethodSpec {
+        val explicit = LinkedHashSet<ReflectiveMethodRef>()
+        val wildcards = LinkedHashSet<MethodWildcard>()
+
+        fun isEmpty(): Boolean = explicit.isEmpty() && wildcards.isEmpty()
+
+        fun freeze(): ReflectiveMethodSpec = ReflectiveMethodSpec(explicit.toSet(), wildcards.toSet())
+    }
+
     private class Accumulator {
         val unconditionalReflection = sortedSetOf<String>()
         val conditionalReflection = linkedMapOf<String, MutableSet<String>>()
-        val unconditionalReflectionMethods = linkedMapOf<String, MutableSet<ReflectiveMethodRef>>()
-        val conditionalReflectionMethods = linkedMapOf<String, MutableMap<String, MutableSet<ReflectiveMethodRef>>>()
+        val unconditionalReflectionMethods = linkedMapOf<String, MutableMethodSpec>()
+        val conditionalReflectionMethods = linkedMapOf<String, MutableMap<String, MutableMethodSpec>>()
         val allTargets = sortedSetOf<String>()
         val unsafeTypes = sortedSetOf<String>()
         val instantiableTypes = sortedSetOf<String>()
@@ -293,31 +335,34 @@ internal object ReachabilityMetadataParser {
         val jniTypes = sortedSetOf<String>()
 
         fun recordReflection(
-            condition: String?,
             target: String,
-            unsafe: Boolean,
-            instantiable: Boolean,
-            methods: List<ReflectiveMethodRef> = emptyList(),
+            attrs: ReflectionEntryAttrs,
         ) {
             allTargets.add(target)
-            if (unsafe) {
+            if (attrs.unsafe) {
                 unsafeTypes.add(target)
             }
-            if (instantiable) {
+            if (attrs.instantiable) {
                 instantiableTypes.add(target)
             }
+            val hasMethodSpec = attrs.methods.isNotEmpty() || attrs.wildcards.isNotEmpty()
+            val condition = attrs.condition
             if (condition == null) {
                 unconditionalReflection.add(target)
-                if (methods.isNotEmpty()) {
-                    unconditionalReflectionMethods.computeIfAbsent(target) { LinkedHashSet() }.addAll(methods)
+                if (hasMethodSpec) {
+                    val spec = unconditionalReflectionMethods.computeIfAbsent(target) { MutableMethodSpec() }
+                    spec.explicit.addAll(attrs.methods)
+                    spec.wildcards.addAll(attrs.wildcards)
                 }
             } else {
                 conditionalReflection.computeIfAbsent(condition) { sortedSetOf() }.add(target)
-                if (methods.isNotEmpty()) {
-                    conditionalReflectionMethods
-                        .computeIfAbsent(condition) { linkedMapOf() }
-                        .computeIfAbsent(target) { LinkedHashSet() }
-                        .addAll(methods)
+                if (hasMethodSpec) {
+                    val spec =
+                        conditionalReflectionMethods
+                            .computeIfAbsent(condition) { linkedMapOf() }
+                            .computeIfAbsent(target) { MutableMethodSpec() }
+                    spec.explicit.addAll(attrs.methods)
+                    spec.wildcards.addAll(attrs.wildcards)
                 }
             }
         }
@@ -343,10 +388,11 @@ internal object ReachabilityMetadataParser {
                 unconditionalProxies = unconditionalProxies,
                 jniTypes = jniTypes,
                 instantiableReflectionTypes = instantiableTypes,
-                unconditionalReflectionMethods = unconditionalReflectionMethods.mapValues { it.value.toSet() },
+                unconditionalReflectionMethods =
+                    unconditionalReflectionMethods.filterValues { !it.isEmpty() }.mapValues { it.value.freeze() },
                 conditionalReflectionMethodsByTrigger =
                     conditionalReflectionMethods.mapValues { (_, byTarget) ->
-                        byTarget.mapValues { it.value.toSet() }
+                        byTarget.filterValues { !it.isEmpty() }.mapValues { it.value.freeze() }
                     },
             )
     }

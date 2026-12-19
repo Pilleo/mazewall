@@ -8,9 +8,10 @@ import io.mazewall.sbob.schema.SbobWaivers
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
 /**
- * Modeled third-party JNI library catalog (Netty 4.2 Epoll, Netty 4.2 io_uring, Tomcat 11 APR/OpenSSL wrapper)
- * and waiver matching. Other native drivers (sqlite-jdbc, DuckDB, RocksDB, ...) are onboarded through
- * audited `JNI_NATIVE_SUMMARY` waivers rather than unverified built-in models.
+ * Modeled third-party JNI library catalog (Netty 4.2 Epoll, io_uring, unix-common, QUIC/BoringSSL,
+ * macOS DNS resolver, and Tomcat 11 APR/OpenSSL wrapper) and waiver matching. Other native drivers
+ * (sqlite-jdbc, DuckDB, RocksDB, ...) are onboarded through audited `JNI_NATIVE_SUMMARY` waivers rather
+ * than unverified built-in models.
  */
 internal object JniLibraryCatalog {
     data class JniModel(
@@ -22,6 +23,24 @@ internal object JniLibraryCatalog {
         val phase0PreInitClass: String?,
         val jniUpcallTargets: List<String> = emptyList(),
     )
+
+    data class BuiltinFfiModel(
+        val catalogId: String,
+        val callerSignature: String,
+        val phase0Effects: Set<JvmEffect>,
+        val steadyStateEffects: Set<JvmEffect>,
+    )
+
+    val builtinFfiModels: List<BuiltinFfiModel> = listOf(
+        BuiltinFfiModel(
+            catalogId = "io.netty:netty-common:4.2:CleanerJava24Linker",
+            callerSignature = "io/netty/util/internal/CleanerJava24Linker\$Holder#<clinit>()V",
+            phase0Effects = emptySet(),
+            steadyStateEffects = emptySet(),
+        ),
+    )
+
+    fun findBuiltinFfi(callerSignature: String): BuiltinFfiModel? = builtinFfiModels.firstOrNull { it.callerSignature == callerSignature }
 
     val builtinModels: List<JniModel> = listOf(
         JniModel(
@@ -44,6 +63,22 @@ internal object JniLibraryCatalog {
             ),
             startupScratchUnpack = true,
             phase0PreInitClass = "io/netty/channel/epoll/Epoll",
+            jniUpcallTargets = listOf(
+                "io/netty/channel/ChannelException",
+                "io/netty/channel/DefaultFileRegion",
+                "io/netty/channel/epoll/LinuxSocket",
+                "io/netty/channel/epoll/Native",
+                "io/netty/channel/epoll/NativeDatagramPacketArray\$NativeDatagramPacket",
+                "io/netty/channel/epoll/NativeStaticallyReferencedJniMethods",
+                "io/netty/channel/unix/Buffer",
+                "io/netty/channel/unix/DatagramSocketAddress",
+                "io/netty/channel/unix/DomainDatagramSocketAddress",
+                "io/netty/channel/unix/ErrorsStaticallyReferencedJniMethods",
+                "io/netty/channel/unix/FileDescriptor",
+                "io/netty/channel/unix/LimitsStaticallyReferencedJniMethods",
+                "io/netty/channel/unix/PeerCredentials",
+                "io/netty/channel/unix/Socket",
+            ),
         ),
         JniModel(
             catalogId = "io.netty:netty-transport-native-io_uring:4.2",
@@ -67,6 +102,64 @@ internal object JniLibraryCatalog {
             ),
             startupScratchUnpack = true,
             phase0PreInitClass = "io/netty/channel/uring/IoUring",
+        ),
+        JniModel(
+            catalogId = "io.netty:netty-transport-native-unix-common:4.2",
+            classPrefix = "io/netty/channel/unix/",
+            phase0Effects = setOf(
+                JvmEffect.JVM_EFFECT_FS_READ,
+                JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE,
+                JvmEffect.JVM_EFFECT_NET_BIND_LISTEN,
+                JvmEffect.JVM_EFFECT_NET_ACCEPT,
+                JvmEffect.JVM_EFFECT_NET_CONNECT_TCP,
+                JvmEffect.JVM_EFFECT_NET_DATAGRAM,
+                JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET,
+            ),
+            steadyStateEffects = setOf(
+                JvmEffect.JVM_EFFECT_FS_READ,
+                JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE,
+                JvmEffect.JVM_EFFECT_NET_ACCEPT,
+                JvmEffect.JVM_EFFECT_NET_CONNECT_TCP,
+                JvmEffect.JVM_EFFECT_NET_DATAGRAM,
+                JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET,
+            ),
+            startupScratchUnpack = false,
+            phase0PreInitClass = null,
+        ),
+        JniModel(
+            catalogId = "io.netty:netty-codec-native-quic:4.2",
+            classPrefix = "io/netty/handler/codec/quic/",
+            phase0Effects = setOf(
+                JvmEffect.JVM_EFFECT_FS_READ,
+                JvmEffect.JVM_EFFECT_NET_BIND_LISTEN,
+                JvmEffect.JVM_EFFECT_NET_ACCEPT,
+                JvmEffect.JVM_EFFECT_NET_CONNECT_TCP,
+                JvmEffect.JVM_EFFECT_NET_DATAGRAM,
+                JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD,
+            ),
+            steadyStateEffects = setOf(
+                JvmEffect.JVM_EFFECT_FS_READ,
+                JvmEffect.JVM_EFFECT_NET_ACCEPT,
+                JvmEffect.JVM_EFFECT_NET_CONNECT_TCP,
+                JvmEffect.JVM_EFFECT_NET_DATAGRAM,
+            ),
+            startupScratchUnpack = false,
+            phase0PreInitClass = null,
+        ),
+        JniModel(
+            catalogId = "io.netty:netty-resolver-dns-native-macos:4.2",
+            classPrefix = "io/netty/resolver/dns/macos/",
+            phase0Effects = setOf(
+                JvmEffect.JVM_EFFECT_FS_READ,
+                JvmEffect.JVM_EFFECT_NET_DATAGRAM,
+                JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD,
+            ),
+            steadyStateEffects = setOf(
+                JvmEffect.JVM_EFFECT_FS_READ,
+                JvmEffect.JVM_EFFECT_NET_DATAGRAM,
+            ),
+            startupScratchUnpack = false,
+            phase0PreInitClass = null,
         ),
         JniModel(
             catalogId = "org.apache.tomcat.embed:tomcat-embed-core:11",
@@ -124,6 +217,15 @@ internal object JniLibraryCatalog {
         )
     }
 
+    val phase0ClinitPreInitClasses: Set<String> =
+        setOf(
+            "io/netty/channel/epoll/Native",
+            "io/netty/channel/uring/Native",
+            "io/netty/util/NetUtil",
+        )
+
+    private val phase0StandalonePreInitClasses: Set<String> = setOf("io/netty/util/NetUtil")
+
     fun collectPhase0PreInitClasses(
         reachableClasses: Set<String>,
         nativeMethods: Set<MethodSignature>,
@@ -140,6 +242,9 @@ internal object JniLibraryCatalog {
                 result.add(preInit)
             }
         }
+        if (!splitOnly) {
+            result.addAll(phase0StandalonePreInitClasses.filter { it in reachableClasses })
+        }
         for (native in nativeMethods) {
             val waiver = resolveWaiver(native.toString(), waivers) ?: continue
             if (!splitOnly || waiver.steadyStateEffects != null) {
@@ -147,6 +252,32 @@ internal object JniLibraryCatalog {
             }
         }
         return result
+    }
+
+    private val nettySteadyStateHandlers: List<String> =
+        listOf(
+            "io/netty/channel/nio/NioIoHandler",
+            "io/netty/channel/epoll/EpollIoHandler",
+            "io/netty/channel/uring/IoUringIoHandler",
+        )
+
+    fun collectNettySteadyStateEffects(
+        reachableClasses: Set<String>,
+        phaseAEffects: Set<JvmEffect>,
+        hierarchy: HierarchyIndex,
+    ): Set<JvmEffect> {
+        val out = LinkedHashSet<JvmEffect>()
+        for (handler in nettySteadyStateHandlers) {
+            if (handler in reachableClasses && hierarchy.modelOf(handler) != null) {
+                val model = findBuiltinForClass(handler)
+                if (model != null) {
+                    out.addAll(model.steadyStateEffects)
+                } else if (JvmEffect.JVM_EFFECT_NET_ACCEPT in phaseAEffects) {
+                    out.add(JvmEffect.JVM_EFFECT_NET_ACCEPT)
+                }
+            }
+        }
+        return out
     }
 
     /**

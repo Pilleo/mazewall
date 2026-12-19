@@ -209,4 +209,138 @@ internal object BytecodeLookupHelpers {
             !raw.startsWith('.') &&
             !raw.endsWith('.') &&
             raw.all { ch -> ch == '.' || ch == '$' || ch == '_' || ch.isLetterOrDigit() }
+
+    private val jbossLoggingCompanionSuffixes = listOf("_\$logger", "_\$bundle")
+
+    sealed interface EscapeCallOutcome {
+        data class InstantiateTarget(
+            val internalName: String,
+        ) : EscapeCallOutcome
+
+        data class BuiltinFfi(
+            val model: JniLibraryCatalog.BuiltinFfiModel,
+        ) : EscapeCallOutcome
+
+        data class UnboundEscape(
+            val type: RtaCallGraphEngine.EscapeType,
+            val detail: String,
+            val waiverKind: io.mazewall.sbob.schema.EscapeKind?,
+        ) : EscapeCallOutcome
+    }
+
+    fun findJbossLoggingCompanions(
+        internalName: String,
+        hierarchy: HierarchyIndex,
+    ): List<String> =
+        jbossLoggingCompanionSuffixes
+            .map { "$internalName$it" }
+            .filter { companion ->
+                val model = hierarchy.modelOf(companion)
+                model != null && model.interfaces().any { it.asInternalName() == internalName }
+            }
+
+    fun classifyEscapeCallSite(
+        caller: MethodSignature,
+        elements: List<CodeElement>,
+        index: Int,
+        callee: MethodSignature,
+        hierarchy: HierarchyIndex,
+    ): EscapeCallOutcome? =
+        when {
+            caller.owner.startsWith("io/mazewall/sbob/spring/") -> null
+            callee.owner == "java/lang/Class" && callee.name == "forName" ->
+                classifyClassForName(caller, elements, index, callee)
+            callee.owner == "org/springframework/util/ClassUtils" && callee.name in springClassUtilsLookupMethods ->
+                classifySpringClassUtils(caller, elements, index, callee, hierarchy)
+            isDefineClassCall(callee) ->
+                EscapeCallOutcome.UnboundEscape(
+                    RtaCallGraphEngine.EscapeType.DYNAMIC_DEFINE_CLASS,
+                    "Dynamic defineClass via $callee",
+                    null,
+                )
+            isUnsafeJacksonCall(callee) ->
+                EscapeCallOutcome.UnboundEscape(
+                    RtaCallGraphEngine.EscapeType.UNSAFE_JACKSON_TYPING,
+                    "Unsafe Jackson default typing via $callee",
+                    null,
+                )
+            callee.owner == "java/lang/foreign/Linker" && callee.name == "downcallHandle" ->
+                classifyFfiDowncall(caller)
+            else -> null
+        }
+
+    private fun classifyClassForName(
+        caller: MethodSignature,
+        elements: List<CodeElement>,
+        index: Int,
+        callee: MethodSignature,
+    ): EscapeCallOutcome {
+        val constantTarget = resolveForNameConstant(callee.descriptor, elements, index)
+        return if (constantTarget != null) {
+            EscapeCallOutcome.InstantiateTarget(constantTarget.replace('.', '/'))
+        } else {
+            EscapeCallOutcome.UnboundEscape(
+                RtaCallGraphEngine.EscapeType.DYNAMIC_CLASS_FOR_NAME,
+                "Non-constant Class.forName in $caller",
+                io.mazewall.sbob.schema.EscapeKind.DYNAMIC_CLASS_FOR_NAME,
+            )
+        }
+    }
+
+    private fun classifySpringClassUtils(
+        caller: MethodSignature,
+        elements: List<CodeElement>,
+        index: Int,
+        callee: MethodSignature,
+        hierarchy: HierarchyIndex,
+    ): EscapeCallOutcome? {
+        val constantTarget = findConstantClassNameInArgs(elements, index)
+        return when {
+            constantTarget != null -> {
+                val internalName = constantTarget.replace('.', '/')
+                if (callee.name != "isPresent" || hierarchy.modelOf(internalName) != null) {
+                    EscapeCallOutcome.InstantiateTarget(internalName)
+                } else {
+                    null
+                }
+            }
+            callee.name != "isPresent" ->
+                EscapeCallOutcome.UnboundEscape(
+                    RtaCallGraphEngine.EscapeType.DYNAMIC_CLASS_FOR_NAME,
+                    "Non-constant ClassUtils.${callee.name} in $caller",
+                    io.mazewall.sbob.schema.EscapeKind.DYNAMIC_CLASS_FOR_NAME,
+                )
+            else -> null
+        }
+    }
+
+    private fun classifyFfiDowncall(caller: MethodSignature): EscapeCallOutcome {
+        val builtin = JniLibraryCatalog.findBuiltinFfi(caller.toString())
+        return if (builtin != null) {
+            EscapeCallOutcome.BuiltinFfi(builtin)
+        } else {
+            EscapeCallOutcome.UnboundEscape(
+                RtaCallGraphEngine.EscapeType.FFI_DOWNCALL,
+                "Foreign linker downcallHandle in $caller",
+                io.mazewall.sbob.schema.EscapeKind.FFI_DOWNCALL,
+            )
+        }
+    }
+
+    fun findSuperinterfacesWithCode(
+        internalName: String,
+        hierarchy: HierarchyIndex,
+    ): List<String> =
+        hierarchy
+            .supertypesPlusSelf(internalName)
+            .filter { ancestor ->
+                if (ancestor == internalName) {
+                    false
+                } else {
+                    val model = hierarchy.modelOf(ancestor)
+                    model != null &&
+                        (model.flags().flagsMask() and java.lang.classfile.ClassFile.ACC_INTERFACE) != 0 &&
+                        model.methods().any { it.code().isPresent }
+                }
+            }
 }

@@ -85,6 +85,12 @@ val agentBundleJar =
         }
     }
 
+publishing {
+    publications.named<MavenPublication>("mavenJava") {
+        artifact(agentBundleJar)
+    }
+}
+
 val agentBundleElements =
     configurations.create("agentBundleElements") {
         isCanBeConsumed = true

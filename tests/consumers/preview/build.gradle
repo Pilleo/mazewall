@@ -28,7 +28,7 @@ repositories {
                 }
             }
         }
-        filter { includeGroup('io.mazewall') }
+        filter { includeGroupByRegex('io\\.mazewall.*') }
     }
     mavenCentral()
 }
@@ -38,23 +38,69 @@ configurations {
         canBeConsumed = false
         attributes.attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_API))
     }
+    sbobPreview {
+        canBeConsumed = false
+        attributes.attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_API))
+    }
+    sbobPluginPreview {
+        canBeConsumed = false
+        attributes.attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_API))
+    }
+    sbobAgentBundle {
+        canBeConsumed = false
+        transitive = false
+    }
+    sbobPluginMarker {
+        canBeConsumed = false
+        transitive = false
+    }
 }
 
 dependencies {
     implementation "io.mazewall:enforcer:${version}"
     testImplementation "io.mazewall:profiler:${version}"
     profilerOnlyCompile "io.mazewall:profiler:${version}"
+    sbobPreview "io.mazewall:sbob-annotations:${version}"
+    sbobPreview "io.mazewall:sbob-spring-boot:${version}"
+    sbobPluginPreview "io.mazewall:sbob-gradle-plugin:${version}"
+    sbobAgentBundle "io.mazewall:sbob-agent:${version}:agent@jar"
+    sbobPluginMarker "io.mazewall.sbob:io.mazewall.sbob.gradle.plugin:${version}@pom"
 }
 
 apply from: 'verify-packaged-artifacts.gradle'
 
 tasks.register('verifyPreviewClasspaths') {
     doLast {
+        def repoDir = remote ? null : new File(location)
         [compileClasspath: ['enforcer', 'platform', 'schema'],
          runtimeClasspath: ['enforcer', 'platform', 'schema'],
          profilerOnlyCompile: ['enforcer', 'platform', 'profiler', 'schema'],
-         testRuntimeClasspath: ['enforcer', 'platform', 'profiler', 'schema']].each { name, expected ->
-            verifyPublishedArtifacts(configurations[name], expected, version, remote ? null : new File(location))
+         testRuntimeClasspath: ['enforcer', 'platform', 'profiler', 'schema'],
+         sbobPreview: ['sbob-spring-boot', 'sbob-agent', 'sbob-runtime', 'sbob-core', 'sbob-annotations', 'schema', 'enforcer', 'platform'],
+         sbobPluginPreview: ['sbob-gradle-plugin', 'sbob-graalvm-feature', 'sbob-core', 'sbob-annotations', 'schema']].each { name, expected ->
+            verifyPublishedArtifacts(configurations[name], expected, version, repoDir)
+        }
+        def agentFile = configurations.sbobAgentBundle.singleFile
+        def expectedAgentName = "sbob-agent-${version}-agent.jar"
+        if (agentFile.name != expectedAgentName) {
+            throw new GradleException("sbobAgentBundle: expected ${expectedAgentName}, got ${agentFile}")
+        }
+        if (repoDir != null) {
+            def expectedAgentFile = new File(repoDir, "io/mazewall/sbob-agent/${version}/${expectedAgentName}")
+            if (agentFile.canonicalFile != expectedAgentFile.canonicalFile) {
+                throw new GradleException("sbobAgentBundle: expected ${expectedAgentFile}, got ${agentFile}")
+            }
+        }
+        new java.util.jar.JarFile(agentFile).withCloseable { jar ->
+            def premain = jar.manifest?.mainAttributes?.getValue('Premain-Class')
+            if (premain != 'io.mazewall.sbob.agent.SbobPremain') {
+                throw new GradleException("sbobAgentBundle: unexpected Premain-Class '${premain}' in ${agentFile}")
+            }
+        }
+        def markerFile = configurations.sbobPluginMarker.singleFile
+        def expectedMarkerName = "io.mazewall.sbob.gradle.plugin-${version}.pom"
+        if (markerFile.name != expectedMarkerName || !markerFile.isFile()) {
+            throw new GradleException("sbobPluginMarker: expected ${expectedMarkerName}, got ${markerFile}")
         }
     }
 }

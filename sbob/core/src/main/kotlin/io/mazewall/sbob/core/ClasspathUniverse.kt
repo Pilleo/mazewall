@@ -69,6 +69,7 @@ internal data class UniverseIndex(
     val nativeLibraryEntries: List<ClasspathUniverse.NativeLibraryEntry>,
     /** `META-INF/versions/<v>/` class overlays from `Multi-Release: true` library JARs, keyed by internal name then v. */
     val versionedClassBytes: Map<String, Map<Int, ByteArray>> = emptyMap(),
+    val libraryJarNames: Set<String> = emptySet(),
 ) {
     /**
      * Returns an index where each Multi-Release library class resolves to the highest overlay `v <= targetFeature`,
@@ -109,6 +110,7 @@ internal class SnapshotUniverse(
     override val libraryClassNames: Set<String> = index.libraryClassNames
     override val loaderClassNames: Set<String> = index.loaderClassNames
     override val nativeLibraryEntries: List<ClasspathUniverse.NativeLibraryEntry> = index.nativeLibraryEntries
+    internal val libraryJarNames: Set<String> get() = index.libraryJarNames
 
     override val allClassNames: Set<String> =
         (appClassNames + libraryClassNames + loaderClassNames).toSortedSet()

@@ -97,6 +97,25 @@ application that installs containment (or declare
 JARs launched with `java -jar`). Installing the dependency alone does not apply
 any policy; continue with the [preview quickstarts](README.md#quickstart-process-wide-lockdown) or the owned-worker evaluation below.
 
+To evaluate static SBoB sealing and enforcement for Spring Boot 4.2+ AOT locally,
+publish the `:sbob:*` modules as well (including the `-agent` classifier bundle for
+`io.mazewall:sbob-agent:<version>:agent`):
+
+```bash
+./gradlew \
+  :sbob:annotations:publishToMavenLocal \
+  :sbob:schema:publishToMavenLocal \
+  :sbob:core:publishToMavenLocal \
+  :sbob:graalvm-feature:publishToMavenLocal \
+  :sbob:cli:publishToMavenLocal \
+  :sbob:gradle-plugin:publishToMavenLocal \
+  :sbob:runtime:publishToMavenLocal \
+  :sbob:agent:publishToMavenLocal \
+  :sbob:spring-boot:publishToMavenLocal
+```
+
+Then follow the [SBoB for Spring Boot 4 AOT guide](docs/guides/sbob-spring-boot.md).
+
 ### Option 2: JitPack (on-demand builds)
 
 JitPack builds the selected Git revision on demand. Check the
