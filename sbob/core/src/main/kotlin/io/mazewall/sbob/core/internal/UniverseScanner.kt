@@ -212,6 +212,9 @@ internal object UniverseScanner {
         private val nativeLibs = mutableListOf<ClasspathUniverse.NativeLibraryEntry>()
         private val versionedClassBytes = TreeMap<String, MutableMap<Int, ByteArray>>()
         private val libraryJarNames = sortedSetOf<String>()
+        private val libraryOriginsByJar = TreeMap<String, io.mazewall.sbob.core.LibraryJarOrigin>()
+        private val classToLibraryJar = LinkedHashMap<String, String>()
+        private val versionedClassJar = LinkedHashMap<String, String>()
 
         fun ingestTopLevelEntry(
             name: String,
@@ -236,17 +239,23 @@ internal object UniverseScanner {
             jarBytes: ByteArray,
         ) {
             canonicalEntries.putIfAbsent(jarEntryPath, jarBytes)
-            libraryJarNames.add(jarEntryPath.substringAfterLast('/'))
+            val jarName = jarEntryPath.substringAfterLast('/')
+            libraryJarNames.add(jarName)
             val seen = HashSet<String>()
             val insertedBase = HashSet<String>()
             val versioned = HashMap<String, MutableMap<Int, ByteArray>>()
+            val jarCoords = TreeMap<String, MutableSet<String>>()
+            val jarManifestModules = sortedSetOf<String>()
+            val jarClasses = sortedSetOf<String>()
             var multiRelease = false
             ZipInputStream(ByteArrayInputStream(jarBytes)).use { zis ->
                 var nested = zis.nextEntry
                 while (nested != null) {
                     if (!nested.isDirectory) {
                         ZipHygieneScanner.validateEntryName(nested.name, seen)
-                        if (ingestLibraryJarEntry(nested.name, zis.readAllBytes(), versioned, insertedBase)) {
+                        val bytes = zis.readAllBytes()
+                        recordJarMetadata(nested.name, bytes, jarCoords, jarManifestModules)
+                        if (ingestLibraryJarEntry(nested.name, bytes, versioned, insertedBase, jarName, jarClasses)) {
                             multiRelease = true
                         }
                     }
@@ -255,8 +264,9 @@ internal object UniverseScanner {
                 }
             }
             if (multiRelease) {
-                mergeVersionedOverlays(versioned, insertedBase)
+                mergeVersionedOverlays(versioned, insertedBase, jarName, jarClasses)
             }
+            recordLibraryOrigin(jarName, jarCoords, jarManifestModules, jarClasses)
         }
 
         private fun ingestLibraryJarEntry(
@@ -264,6 +274,8 @@ internal object UniverseScanner {
             bytes: ByteArray,
             versioned: MutableMap<String, MutableMap<Int, ByteArray>>,
             insertedBase: MutableSet<String>,
+            jarName: String,
+            jarClasses: MutableSet<String>,
         ): Boolean {
             val overlay = parseVersionedClassEntry(entryName)
             when {
@@ -273,8 +285,15 @@ internal object UniverseScanner {
                     ingestLibraryEntry(entryName, bytes)
                     return isMr
                 }
-                else -> if (ingestLibraryEntry(entryName, bytes)) {
-                    insertedBase.add(entryName.removeSuffix(".class"))
+                else -> {
+                    if (entryName.endsWith(".class") && !entryName.endsWith("module-info.class") && !entryName.startsWith(VERSIONS_PREFIX)) {
+                        jarClasses.add(entryName.removeSuffix(".class"))
+                    }
+                    if (ingestLibraryEntry(entryName, bytes)) {
+                        val internal = entryName.removeSuffix(".class")
+                        insertedBase.add(internal)
+                        classToLibraryJar.putIfAbsent(internal, jarName)
+                    }
                 }
             }
             return false
@@ -283,14 +302,64 @@ internal object UniverseScanner {
         private fun mergeVersionedOverlays(
             versioned: Map<String, Map<Int, ByteArray>>,
             insertedBase: Set<String>,
+            jarName: String,
+            jarClasses: MutableSet<String>,
         ) {
             for ((internal, byVersion) in versioned) {
                 val ownedByThisJar = internal in insertedBase
                 val unclaimed = internal !in classBytesByName && internal !in versionedClassBytes
                 if (ownedByThisJar || unclaimed) {
+                    jarClasses.add(internal)
                     versionedClassBytes.getOrPut(internal) { TreeMap() }.putAll(byVersion)
+                    if (unclaimed) {
+                        versionedClassJar.putIfAbsent(internal, jarName)
+                    }
                 }
             }
+        }
+
+        private fun recordJarMetadata(
+            entryName: String,
+            bytes: ByteArray,
+            jarCoords: MutableMap<String, MutableSet<String>>,
+            jarManifestModules: MutableSet<String>,
+        ) {
+            if (entryName == JAR_MANIFEST) {
+                OfflineMetadataRepoResolver.extractManifestModuleNames(bytes, jarManifestModules)
+            } else if (entryName.startsWith("META-INF/maven/") && entryName.endsWith("/pom.properties")) {
+                OfflineMetadataRepoResolver.parsePomProperties(bytes)?.let { (coord, ver) ->
+                    jarCoords.computeIfAbsent(coord) { sortedSetOf() }.add(ver)
+                }
+            }
+        }
+
+        private fun recordLibraryOrigin(
+            jarName: String,
+            jarCoords: Map<String, Set<String>>,
+            jarManifestModules: Set<String>,
+            jarClasses: Set<String>,
+        ) {
+            val prev = libraryOriginsByJar[jarName]
+            if (prev == null) {
+                libraryOriginsByJar[jarName] =
+                    io.mazewall.sbob.core.LibraryJarOrigin(
+                        jarName = jarName,
+                        mavenCoords = jarCoords.mapValues { it.value.toSortedSet() },
+                        manifestModuleNames = jarManifestModules.toSortedSet(),
+                        classNames = jarClasses.toSortedSet(),
+                    )
+                return
+            }
+            val mergedCoords = TreeMap<String, MutableSet<String>>()
+            prev.mavenCoords.forEach { (k, v) -> mergedCoords.computeIfAbsent(k) { sortedSetOf() }.addAll(v) }
+            jarCoords.forEach { (k, v) -> mergedCoords.computeIfAbsent(k) { sortedSetOf() }.addAll(v) }
+            libraryOriginsByJar[jarName] =
+                io.mazewall.sbob.core.LibraryJarOrigin(
+                    jarName = jarName,
+                    mavenCoords = mergedCoords,
+                    manifestModuleNames = (prev.manifestModuleNames + jarManifestModules).toSortedSet(),
+                    classNames = (prev.classNames + jarClasses).toSortedSet(),
+                )
         }
 
         fun build(): ClasspathUniverse =
@@ -315,6 +384,9 @@ internal object UniverseScanner {
                         nativeLibraryEntries = nativeLibs.sortedBy { it.entryPath },
                         versionedClassBytes = versionedClassBytes.mapValues { (_, byVersion) -> byVersion.toSortedMap() },
                         libraryJarNames = libraryJarNames.toSortedSet(),
+                        libraryOriginsByJar = libraryOriginsByJar.toMap(),
+                        classToLibraryJar = classToLibraryJar.toMap(),
+                        versionedClassJar = versionedClassJar.toMap(),
                     ),
             )
 

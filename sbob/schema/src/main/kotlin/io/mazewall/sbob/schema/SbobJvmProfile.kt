@@ -137,6 +137,7 @@ public data class SbobJvmProfile(
         public val appliedWaivers: List<AppliedWaiver> = emptyList(),
         public val referenceDateUtc: String? = null,
         public val boundedLibraryEscapes: List<String> = emptyList(),
+        public val appliedLibrarySummaries: List<AppliedLibrarySummary> = emptyList(),
     )
 
     /** Summary of an applied build-time waiver committed inside `sbob-jvm.yaml`. */
@@ -147,6 +148,19 @@ public data class SbobJvmProfile(
         public val expiresOnUtc: String? = null,
         /** Sorted native method signatures covered by a class-wide or prefix waiver (empty for exact waivers). */
         public val coveredMethods: List<String> = emptyList(),
+    )
+
+    /** Audit record of a coordinate-matched library capability summary applied during static analysis. */
+    @Serializable
+    public data class AppliedLibrarySummary(
+        public val id: String,
+        public val module: String,
+        public val matchedJar: String,
+        public val matchedVersion: String? = null,
+        public val ceilingEffects: List<JvmEffect> = emptyList(),
+        public val steadyStateEffects: List<JvmEffect> = emptyList(),
+        public val cappedEffects: List<JvmEffect> = emptyList(),
+        public val sha256: String,
     )
 
     /** Encodes this profile into deterministic YAML. */
@@ -300,6 +314,21 @@ internal object SbobJvmProfileCodec {
         if (audit.boundedLibraryEscapes.isNotEmpty()) {
             out["boundedLibraryEscapes"] = audit.boundedLibraryEscapes
         }
+        if (audit.appliedLibrarySummaries.isNotEmpty()) {
+            out["appliedLibrarySummaries"] = audit.appliedLibrarySummaries.map(::encodeAppliedLibrarySummary)
+        }
+        return out
+    }
+
+    private fun encodeAppliedLibrarySummary(summary: SbobJvmProfile.AppliedLibrarySummary): Map<String, Any?> {
+        val out = linkedMapOf<String, Any?>("id" to summary.id, "module" to summary.module, "matchedJar" to summary.matchedJar)
+        summary.matchedVersion?.let { out["matchedVersion"] = it }
+        out["ceilingEffects"] = summary.ceilingEffects.map { it.name }
+        out["steadyStateEffects"] = summary.steadyStateEffects.map { it.name }
+        if (summary.cappedEffects.isNotEmpty()) {
+            out["cappedEffects"] = summary.cappedEffects.map { it.name }
+        }
+        out["sha256"] = summary.sha256
         return out
     }
 
@@ -422,12 +451,26 @@ internal object SbobJvmProfileCodec {
                 coveredMethods = entry.optionalStringList("coveredMethods"),
             )
         }
+        val summaries = map.optionalMapList("appliedLibrarySummaries").map(::decodeAppliedLibrarySummary)
         return SbobJvmProfile.Audit(
             appliedWaivers = waivers,
             referenceDateUtc = map.optionalString("referenceDateUtc"),
             boundedLibraryEscapes = map.optionalStringList("boundedLibraryEscapes"),
+            appliedLibrarySummaries = summaries,
         )
     }
+
+    private fun decodeAppliedLibrarySummary(entry: Map<String, Any?>): SbobJvmProfile.AppliedLibrarySummary =
+        SbobJvmProfile.AppliedLibrarySummary(
+            id = entry.requireString("id", "appliedLibrarySummaries"),
+            module = entry.requireString("module", "appliedLibrarySummaries"),
+            matchedJar = entry.requireString("matchedJar", "appliedLibrarySummaries"),
+            matchedVersion = entry.optionalString("matchedVersion"),
+            ceilingEffects = entry.optionalStringList("ceilingEffects").map { enumValue<JvmEffect>(it) },
+            steadyStateEffects = entry.optionalStringList("steadyStateEffects").map { enumValue<JvmEffect>(it) },
+            cappedEffects = entry.optionalStringList("cappedEffects").map { enumValue<JvmEffect>(it) },
+            sha256 = requireValidHash(entry.requireString("sha256", "appliedLibrarySummaries"), "appliedLibrarySummaries.sha256"),
+        )
 
     private fun requireValidHash(
         value: String,

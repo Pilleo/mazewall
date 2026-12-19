@@ -20,6 +20,7 @@ internal object ScopedEntrypointAnalyzer {
         jdkIndex: JdkRuntimeIndex,
         reachability: ReachabilityMetadataParser.ParsedMetadata,
         waivers: SbobWaivers,
+        librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries = LibraryCapabilityResolver.ResolvedLibrarySummaries.EMPTY,
     ): List<SbobJvmProfile.ScopedEntrypoint> {
         val reachable = outcome.callGraph.reachableClasses
         val seenIds = HashSet<String>()
@@ -41,6 +42,7 @@ internal object ScopedEntrypointAnalyzer {
                     reachability = reachability,
                     processInstantiated = outcome.callGraph.instantiatedTypes,
                     waivers = waivers,
+                    librarySummaries = librarySummaries,
                 ).sortedBy { it.ordinal }
 
             val envelope =

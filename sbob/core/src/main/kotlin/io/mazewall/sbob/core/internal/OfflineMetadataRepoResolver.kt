@@ -35,6 +35,8 @@ internal object OfflineMetadataRepoResolver {
     private const val MIN_TWO_SEGMENT_GROUP_PARTS = 3
     private val json = Json { ignoreUnknownKeys = true }
 
+    const val CAPABILITY_SUMMARY_FILENAME: String = "capability-summary.json"
+
     val supportedFilenames: Set<String> =
         setOf(
             "reachability-metadata.json",
@@ -46,6 +48,13 @@ internal object OfflineMetadataRepoResolver {
     data class MetadataDocument(
         val sourceLabel: String,
         val filename: String,
+        val content: String,
+        val defaultModule: String? = null,
+    )
+
+    data class CapabilitySummaryDocument(
+        val sourceLabel: String,
+        val defaultModule: String?,
         val content: String,
     )
 
@@ -72,6 +81,20 @@ internal object OfflineMetadataRepoResolver {
     fun resolve(
         universe: ClasspathUniverse,
         metadataRepos: List<Path>,
+    ): List<MetadataDocument> = resolveForFilenames(universe, metadataRepos, supportedFilenames)
+
+    fun resolveCapabilitySummaries(
+        universe: ClasspathUniverse,
+        metadataRepos: List<Path>,
+    ): List<CapabilitySummaryDocument> =
+        resolveForFilenames(universe, metadataRepos, setOf(CAPABILITY_SUMMARY_FILENAME)).map { doc ->
+            CapabilitySummaryDocument(doc.sourceLabel, doc.defaultModule, doc.content)
+        }
+
+    private fun resolveForFilenames(
+        universe: ClasspathUniverse,
+        metadataRepos: List<Path>,
+        targetFilenames: Set<String>,
     ): List<MetadataDocument> {
         if (metadataRepos.isEmpty()) {
             return emptyList()
@@ -85,7 +108,7 @@ internal object OfflineMetadataRepoResolver {
             )
         val documents = mutableListOf<MetadataDocument>()
         for (repo in metadataRepos) {
-            resolveSingleRepo(repo, artifactIndex, documents)
+            resolveSingleRepo(repo, artifactIndex, targetFilenames, documents)
         }
         return documents
     }
@@ -93,6 +116,7 @@ internal object OfflineMetadataRepoResolver {
     private fun resolveSingleRepo(
         repo: Path,
         artifactIndex: UniverseArtifactIndex,
+        targetFilenames: Set<String>,
         out: MutableList<MetadataDocument>,
     ) {
         if (!Files.isDirectory(repo)) {
@@ -103,10 +127,10 @@ internal object OfflineMetadataRepoResolver {
         val releaseCatalog = repo.resolve("index.json")
         when {
             Files.exists(gitCatalog, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(gitCatalog) ->
-                resolveCatalogRepo(repoRoot, repo.resolve("metadata"), gitCatalog, artifactIndex, out)
+                resolveCatalogRepo(repoRoot, repo.resolve("metadata"), gitCatalog, artifactIndex, targetFilenames, out)
             Files.exists(releaseCatalog, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(releaseCatalog) ->
-                resolveCatalogRepo(repoRoot, repo, releaseCatalog, artifactIndex, out)
-            else -> collectFlatOverlay(repo, repoRoot, out)
+                resolveCatalogRepo(repoRoot, repo, releaseCatalog, artifactIndex, targetFilenames, out)
+            else -> collectFlatOverlay(repo, repoRoot, targetFilenames, out)
         }
     }
 
@@ -115,6 +139,7 @@ internal object OfflineMetadataRepoResolver {
         catalogRoot: Path,
         indexFile: Path,
         artifactIndex: UniverseArtifactIndex,
+        targetFilenames: Set<String>,
         out: MutableList<MetadataDocument>,
     ) {
         val safeIndex = resolveContained(repoRoot, indexFile, indexFile.toString())
@@ -129,7 +154,7 @@ internal object OfflineMetadataRepoResolver {
                 continue
             }
             val versions = resolvedCoords[entry.module].orEmpty()
-            collectModuleMetadata(repoRoot, moduleDir, versions, out)
+            collectModuleMetadata(repoRoot, moduleDir, entry.module, versions, targetFilenames, out)
         }
     }
 
@@ -162,12 +187,14 @@ internal object OfflineMetadataRepoResolver {
     private fun collectModuleMetadata(
         repoRoot: Path,
         moduleDir: Path,
+        defaultModule: String,
         artifactVersions: Set<String>,
+        targetFilenames: Set<String>,
         out: MutableList<MetadataDocument>,
     ) {
         val moduleIndex = moduleDir.resolve("index.json")
         if (!Files.exists(moduleIndex, LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(moduleIndex)) {
-            readMetadataFilesInDir(repoRoot, moduleDir, out)
+            readMetadataFilesInDir(repoRoot, moduleDir, defaultModule, targetFilenames, out)
             return
         }
         val safeModuleIndex = resolveContained(repoRoot, moduleIndex, moduleIndex.toString())
@@ -186,7 +213,7 @@ internal object OfflineMetadataRepoResolver {
         for (dirName in selectedDirs) {
             val versionDir = resolveContained(repoRoot, moduleDir.resolve(dirName), dirName)
             if (Files.isDirectory(versionDir, LinkOption.NOFOLLOW_LINKS)) {
-                readMetadataFilesInDir(repoRoot, versionDir, out)
+                readMetadataFilesInDir(repoRoot, versionDir, defaultModule, targetFilenames, out)
             }
         }
     }
@@ -219,6 +246,8 @@ internal object OfflineMetadataRepoResolver {
     private fun readMetadataFilesInDir(
         repoRoot: Path,
         dir: Path,
+        defaultModule: String,
+        targetFilenames: Set<String>,
         out: MutableList<MetadataDocument>,
     ) {
         val candidates =
@@ -227,11 +256,11 @@ internal object OfflineMetadataRepoResolver {
             }
         for (candidate in candidates) {
             val name = candidate.fileName.toString()
-            if (name in supportedFilenames) {
+            if (name in targetFilenames) {
                 val safeFile = resolveContained(repoRoot, candidate, name)
                 if (Files.isRegularFile(safeFile, LinkOption.NOFOLLOW_LINKS)) {
                     val label = repoRoot.relativize(safeFile).invariantSeparatorsPathString
-                    out.add(MetadataDocument(label, name, Files.readString(safeFile, StandardCharsets.UTF_8)))
+                    out.add(MetadataDocument(label, name, Files.readString(safeFile, StandardCharsets.UTF_8), defaultModule))
                 }
             }
         }
@@ -240,6 +269,7 @@ internal object OfflineMetadataRepoResolver {
     private fun collectFlatOverlay(
         repo: Path,
         repoRoot: Path,
+        targetFilenames: Set<String>,
         out: MutableList<MetadataDocument>,
     ) {
         val discovered =
@@ -254,7 +284,7 @@ internal object OfflineMetadataRepoResolver {
             }
             if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
                 val name = path.fileName.toString()
-                if (name in supportedFilenames) {
+                if (name in targetFilenames) {
                     val safeFile = resolveContained(repoRoot, path, path.toString())
                     val rel = repoRoot.relativize(safeFile).invariantSeparatorsPathString
                     files.add(rel to safeFile)
@@ -354,7 +384,7 @@ internal object OfflineMetadataRepoResolver {
         return coords
     }
 
-    private fun parsePomProperties(rawBytes: ByteArray): Pair<String, String>? {
+    internal fun parsePomProperties(rawBytes: ByteArray): Pair<String, String>? {
         val props = Properties()
         val loaded =
             try {
@@ -444,27 +474,34 @@ internal object OfflineMetadataRepoResolver {
     private fun collectManifestModuleNames(universe: ClasspathUniverse): Set<String> {
         val names = TreeSet<String>()
         for (raw in universe.readAllResources("META-INF/MANIFEST.MF")) {
-            val attrs =
-                try {
-                    ByteArrayInputStream(raw).use(::Manifest).mainAttributes
-                } catch (_: IOException) {
-                    continue
-                } catch (_: IllegalArgumentException) {
-                    continue
-                }
-            attrs
-                .getValue("Automatic-Module-Name")
-                ?.trim()
-                ?.takeIf(String::isNotEmpty)
-                ?.let(names::add)
-            attrs
-                .getValue("Bundle-SymbolicName")
-                ?.substringBefore(';')
-                ?.trim()
-                ?.takeIf(String::isNotEmpty)
-                ?.let(names::add)
+            extractManifestModuleNames(raw, names)
         }
         return names
+    }
+
+    internal fun extractManifestModuleNames(
+        raw: ByteArray,
+        names: MutableSet<String>,
+    ) {
+        val attrs =
+            try {
+                ByteArrayInputStream(raw).use(::Manifest).mainAttributes
+            } catch (_: IOException) {
+                return
+            } catch (_: IllegalArgumentException) {
+                return
+            }
+        attrs
+            .getValue("Automatic-Module-Name")
+            ?.trim()
+            ?.takeIf(String::isNotEmpty)
+            ?.let(names::add)
+        attrs
+            .getValue("Bundle-SymbolicName")
+            ?.substringBefore(';')
+            ?.trim()
+            ?.takeIf(String::isNotEmpty)
+            ?.let(names::add)
     }
 
     private fun invalidRepo(

@@ -85,6 +85,7 @@ internal object RtaCallGraphEngine {
         reachability: ReachabilityMetadataParser.ParsedMetadata,
         logging: LoggingConfigAnalyzer.LoggingAnalysisResult,
         waivers: SbobWaivers,
+        librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries = LibraryCapabilityResolver.ResolvedLibrarySummaries.EMPTY,
     ): AnalysisOutcome {
         val hierarchy = HierarchyIndex(universe, jdkIndex)
         val syntheticReflectiveEdges = AotBeanGraphExtractor.buildSyntheticReflectionMap(aotGraph, waivers)
@@ -103,6 +104,7 @@ internal object RtaCallGraphEngine {
                 waivers = waivers,
                 seeds = seeds,
                 appClasses = universe.appClassNames,
+                librarySummaries = librarySummaries,
             )
 
         val phaseARoots = AotBeanGraphExtractor.collectPhaseARoots(aotGraph, logging, hierarchy)
@@ -176,6 +178,7 @@ internal object RtaCallGraphEngine {
         reachability: ReachabilityMetadataParser.ParsedMetadata,
         processInstantiated: Set<String>,
         waivers: SbobWaivers,
+        librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries = LibraryCapabilityResolver.ResolvedLibrarySummaries.EMPTY,
     ): Set<JvmEffect> {
         val ctx =
             PassContext(
@@ -186,8 +189,14 @@ internal object RtaCallGraphEngine {
                 waivers = waivers,
                 seeds = PassSeeds.NONE,
                 appClasses = emptySet(),
+                librarySummaries = librarySummaries,
             )
-        return PassRunner(ctx, initialInstantiated = processInstantiated, steadyStateNativeOnly = true).run(setOf(entrypoint)).effects
+        return PassRunner(
+            ctx,
+            initialInstantiated = processInstantiated,
+            steadyStateNativeOnly = true,
+            readOnlySummaries = true,
+        ).run(setOf(entrypoint)).effects
     }
 
     /** Types instantiated and classes whose methods are enqueued at the start of every pass. */
@@ -209,6 +218,7 @@ internal object RtaCallGraphEngine {
         val waivers: SbobWaivers,
         val seeds: PassSeeds,
         val appClasses: Set<String>,
+        val librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries = LibraryCapabilityResolver.ResolvedLibrarySummaries.EMPTY,
     )
 
     private data class PassOutput(
@@ -231,6 +241,7 @@ internal object RtaCallGraphEngine {
         private val steadyStateNativeOnly: Boolean,
         private val phase0SkipClasses: Set<String> = emptySet(),
         private val phase0ClinitSkipClasses: Set<String> = emptySet(),
+        private val readOnlySummaries: Boolean = false,
     ) {
         private val recordGraphDetails: Boolean = !steadyStateNativeOnly
         private val hierarchy = ctx.hierarchy
@@ -240,6 +251,7 @@ internal object RtaCallGraphEngine {
         private val waivers = ctx.waivers
         private val seeds = ctx.seeds
         private val appClasses = ctx.appClasses
+        private val librarySummaries = ctx.librarySummaries
         private val visited = HashSet<MethodSignature>()
         private val queue = ArrayDeque<MethodSignature>()
         private val witnessParents = LinkedHashMap<MethodSignature, MethodSignature?>()
@@ -441,9 +453,13 @@ internal object RtaCallGraphEngine {
                 .resolveMethodHierarchy(internalName, "<clinit>", "()V")
                 ?.takeIf { it.owner == internalName }
                 ?.let { enqueueMethod(it, caller) }
+            if (!steadyStateNativeOnly && !readOnlySummaries) {
+                librarySummaries.markTouched(internalName)
+            }
             if (model != null) {
                 JniLibraryCatalog.findBuiltinForClass(internalName)?.let { builtin ->
-                    effects.addAll(if (steadyStateNativeOnly) builtin.steadyStateEffects else builtin.phase0Effects)
+                    val raw = if (steadyStateNativeOnly) builtin.steadyStateEffects else builtin.phase0Effects
+                    effects.addAll(librarySummaries.cap(internalName, raw, steadyStateNativeOnly, readOnlySummaries))
                 }
             }
         }
@@ -536,7 +552,7 @@ internal object RtaCallGraphEngine {
                 )
             } else {
                 val fx = if (steadyStateNativeOnly) jniModel.steadyStateEffects else jniModel.phase0Effects
-                recordEffects(sig, fx)
+                recordEffects(sig, fx, bypassSummaryCap = JniLibraryCatalog.findBuiltinForClass(sig.owner) == null)
                 if (!steadyStateNativeOnly &&
                     jniModel.jniUpcallTargets.isNotEmpty() &&
                     jniUpcallsSeeded.add(jniModel.catalogId)
@@ -755,7 +771,7 @@ internal object RtaCallGraphEngine {
             val callerStr = caller.toString()
             for (waiver in waivers.waivers) {
                 if (waiver.escapeKind == escapeKind && waiver.caller == callerStr) {
-                    recordEffects(caller, waiver.declaredEffects)
+                    recordEffects(caller, waiver.declaredEffects, bypassSummaryCap = true)
                 }
             }
         }
@@ -763,10 +779,17 @@ internal object RtaCallGraphEngine {
         private fun recordEffects(
             caller: MethodSignature,
             fx: Set<JvmEffect>,
+            bypassSummaryCap: Boolean = false,
         ) {
-            if (fx.isNotEmpty()) {
-                effects.addAll(fx)
-                methodEffects.computeIfAbsent(caller) { sortedSetOf() }.addAll(fx)
+            val effective =
+                if (bypassSummaryCap) {
+                    fx
+                } else {
+                    librarySummaries.cap(caller.owner, fx, steadyStateNativeOnly, readOnlySummaries)
+                }
+            if (effective.isNotEmpty()) {
+                effects.addAll(effective)
+                methodEffects.computeIfAbsent(caller) { sortedSetOf() }.addAll(effective)
             }
         }
     }

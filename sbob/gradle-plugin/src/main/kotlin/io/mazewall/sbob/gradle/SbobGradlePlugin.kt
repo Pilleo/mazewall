@@ -29,6 +29,8 @@ public class SbobGradlePlugin : Plugin<Project> {
         ext.detachedNativeSeal.convention(target.layout.buildDirectory.file("native/nativeCompile/app.sbob-seal"))
         ext.nativeSealDetached.convention(false)
         ext.objcopyExecutable.convention("objcopy")
+        ext.libraryCapabilities.useBuiltinCatalog.convention(true)
+        ext.libraryCapabilities.overrideSpecs.convention(emptyList())
 
         target.plugins.withId("org.springframework.boot") { _ ->
             ext.inputJar.convention(
@@ -47,6 +49,9 @@ public class SbobGradlePlugin : Plugin<Project> {
             task.profileName.set(ext.profileName)
             task.waiversFile.set(ext.waiversFile)
             task.metadataRepos.from(ext.metadataRepos)
+            task.libraryCapabilities.useBuiltinCatalog.set(ext.libraryCapabilities.useBuiltinCatalog)
+            task.libraryCapabilities.policyFile.set(ext.libraryCapabilities.policyFile)
+            task.libraryCapabilities.overrideSpecs.set(ext.libraryCapabilities.overrideSpecs)
             task.assertVendor.set(ext.assertVendor)
             task.strictLibraryClassLoading.set(ext.strictLibraryClassLoading)
             task.referenceDateUtc.set(ext.referenceDateUtc)
@@ -62,6 +67,9 @@ public class SbobGradlePlugin : Plugin<Project> {
             task.profileName.set(ext.profileName)
             task.waiversFile.set(ext.waiversFile)
             task.metadataRepos.from(ext.metadataRepos)
+            task.libraryCapabilities.useBuiltinCatalog.set(ext.libraryCapabilities.useBuiltinCatalog)
+            task.libraryCapabilities.policyFile.set(ext.libraryCapabilities.policyFile)
+            task.libraryCapabilities.overrideSpecs.set(ext.libraryCapabilities.overrideSpecs)
             task.assertVendor.set(ext.assertVendor)
             task.embedSpringAotProperty.set(ext.embedSpringAotProperty)
             task.strictLibraryClassLoading.set(ext.strictLibraryClassLoading)
@@ -80,6 +88,9 @@ public class SbobGradlePlugin : Plugin<Project> {
             task.profileName.set(ext.profileName)
             task.waiversFile.set(ext.waiversFile)
             task.metadataRepos.from(ext.metadataRepos)
+            task.libraryCapabilities.useBuiltinCatalog.set(ext.libraryCapabilities.useBuiltinCatalog)
+            task.libraryCapabilities.policyFile.set(ext.libraryCapabilities.policyFile)
+            task.libraryCapabilities.overrideSpecs.set(ext.libraryCapabilities.overrideSpecs)
             task.assertVendor.set(ext.assertVendor)
             task.referenceDateUtc.set(ext.referenceDateUtc)
             task.outputDir.set(ext.outputDir)

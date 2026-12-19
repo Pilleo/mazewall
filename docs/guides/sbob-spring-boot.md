@@ -249,11 +249,37 @@ stacks under `-javaagent` Stage K0 and Spring Stage K1 lockdown:
 - **Spring Security 7.2** — `@EnableMethodSecurity`, `@PreAuthorize`, HTTP Basic auth
   (`401` / `403` / `200`), BCrypt, and `sqlite-jdbc`.
 - **Spring WebFlux + Reactor Netty 4.2** — Epoll native transport without Tomcat
-  under Stage K0/K1 ceiling enforcement, `@SbobScope` enclave isolation, poison-class
-  blocking, and safe `.so` basename preservation per digest for Netty's `dladdr` check
-  (with post-startup drops treated as best-effort until Wave 7 library capability summaries).
+  under Stage K0/K1 enforcement, denying `JVM_EFFECT_PROCESS_EXEC` at the ceiling
+  (live `/probe/exec` blocked), dropping `JVM_EFFECT_NET_BIND_LISTEN` and
+  `JVM_EFFECT_NATIVE_LIB_LOAD` in steady state via coordinate-matched Netty capability
+  summaries, verifying `@SbobScope` enclave isolation and poison-class blocking, and
+  preserving safe `.so` basenames per digest for Netty's `dladdr` check.
 - **Spring Data JPA + Hibernate ORM 7.4 + H2** — closed-world `NoOpBytecodeProvider`
   (no runtime ByteBuddy `defineClass` proxies) plus offline metadata catalog resolution.
+
+### Library Capability Summaries
+
+Built-in, offline-repository (`capability-summary.json`), and user-defined coordinate
+summaries cap what well-known library families (parsers, logging, reactive core, Netty,
+Tomcat, HTTP clients, JDBC drivers, HikariCP, Security, Data, Hibernate ORM) can emit
+at startup and after Stage K1 without skipping Pass A bytecode closure or capping
+application callbacks / explicit waivers. Applied summaries and capped effects are
+recorded deterministically under `audit.appliedLibrarySummaries` in `sbob-jvm.yaml`.
+
+- **Gradle DSL:**
+  ```kotlin
+  sbob {
+      libraryCapabilities {
+          useBuiltinCatalog.set(true)
+          // policyFile.set(layout.projectDirectory.file("sbob-library-capabilities.yaml"))
+          allow("ch.qos.logback:*", io.mazewall.sbob.schema.JvmEffect.JVM_EFFECT_NET_CONNECT_TCP)
+          // allowStartupOnly("com.example:lib", io.mazewall.sbob.schema.JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
+          // disable("com.example:raw-lib")
+      }
+  }
+  ```
+- **CLI flags:** `--library-capabilities <file>` and `--no-builtin-library-summaries`
+  (plus `capability-summary.json` files inside `--metadata-repo` catalogs or flat overlays).
 
 ### Hibernate ORM 7+ Closed-World Configuration
 
@@ -277,10 +303,8 @@ reflectively instantiated persisters (`SingleTableEntityPersister`,
 The following items are documented for future waves (see
 [ROADMAP.md](../plans/ROADMAP.md)):
 
-- **Library capability summaries & observe-mode tightening (Wave 7):** Coordinate-matched
-  library capability summaries (replacing whole-program reactive dispatch over-approximation
-  so stacks like WebFlux + Reactor Netty achieve precise post-startup drops) plus optional
-  runtime observe-mode narrowing inside the static ceiling.
+- **Observe-mode tightening:** Optional runtime observation narrowing profiles
+  inside the static capability ceiling for capabilities that vary per deployment.
 - **Cryptographic Sigstore verification:** Structural binding for detached
   `META-INF/sbob/sbob-seal.yaml.sigstore.json` is reserved in `SbobSealManifest`, but
   live Fulcio/Rekor certificate-chain and signature verification is deferred.

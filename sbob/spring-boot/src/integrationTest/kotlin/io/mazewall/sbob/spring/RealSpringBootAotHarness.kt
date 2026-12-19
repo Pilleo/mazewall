@@ -227,7 +227,6 @@ internal object RealSpringBootAotHarness {
         verified: VerifiedSealBundle,
         reachableClasses: Set<String>,
         deadGadgetClass: String = "com/acme/orders/DeadRceGadget",
-        requireProcessExecSecured: Boolean = true,
     ) {
         val profile = verified.jvmProfile
         assertFalse(deadGadgetClass in reachableClasses, "$deadGadgetClass must be pruned from C_AOT")
@@ -235,16 +234,14 @@ internal object RealSpringBootAotHarness {
         val enclave = profile.scopedEntrypoints.firstOrNull { it.id == "pure-compute-enclave" }
         assertNotNull(enclave, "Expected pure-compute-enclave in scopedEntrypoints")
         assertTrue(JvmEffect.JVM_EFFECT_FS_READ in checkNotNull(enclave).deniedEffects)
-        if (requireProcessExecSecured) {
-            val processExecSecured =
-                JvmEffect.JVM_EFFECT_PROCESS_EXEC in profile.processEffects.absentAndDenied ||
-                    JvmEffect.JVM_EFFECT_PROCESS_EXEC in profile.processEffects.steadyStatePostStartupDrop
-            assertTrue(
-                processExecSecured,
-                "Expected JVM_EFFECT_PROCESS_EXEC in absentAndDenied or steadyStatePostStartupDrop; " +
-                    "required=${profile.processEffects.required}, drops=${profile.processEffects.steadyStatePostStartupDrop}",
-            )
-        }
+        val processExecSecured =
+            JvmEffect.JVM_EFFECT_PROCESS_EXEC in profile.processEffects.absentAndDenied ||
+                JvmEffect.JVM_EFFECT_PROCESS_EXEC in profile.processEffects.steadyStatePostStartupDrop
+        assertTrue(
+            processExecSecured,
+            "Expected JVM_EFFECT_PROCESS_EXEC in absentAndDenied or steadyStatePostStartupDrop; " +
+                "required=${profile.processEffects.required}, drops=${profile.processEffects.steadyStatePostStartupDrop}",
+        )
     }
 
     fun startConfinedServer(
@@ -293,16 +290,13 @@ internal object RealSpringBootAotHarness {
         paths: FixturePaths,
         requireLandlock: Boolean,
         deadGadgetBinaryName: String = "com.acme.orders.DeadRceGadget",
-        verifyProcessExecBlocked: Boolean = true,
     ) {
         val encodedRead = URLEncoder.encode(paths.readableFile.toString(), StandardCharsets.UTF_8)
         assertEquals(
             "COMPUTE=HELLO|ENCLAVE_READ_BLOCKED|HOST_READ=HOST_CONTEXT_READ_OK",
             httpGet(http, "$baseUrl/enclave?value=hello&readPath=$encodedRead"),
         )
-        if (verifyProcessExecBlocked) {
-            assertEquals("EXEC_BLOCKED", httpGet(http, "$baseUrl/probe/exec"))
-        }
+        assertEquals("EXEC_BLOCKED", httpGet(http, "$baseUrl/probe/exec"))
         val encodedPoisonClass = URLEncoder.encode(deadGadgetBinaryName, StandardCharsets.UTF_8)
         assertEquals("POISON_BLOCKED", httpGet(http, "$baseUrl/probe/poison?className=$encodedPoisonClass"))
 

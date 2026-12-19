@@ -206,6 +206,94 @@ class SchemaCodecAndModelTest {
         }
     }
 
+    @Test
+    fun `library capability policy round trips YAML and fails closed on invalid coordinates regex or subset`() {
+        val summary =
+            LibraryCapabilitySummary(
+                id = "custom:http",
+                module = "com.example:http-client",
+                versionPattern = "2\\..*",
+                packagePrefixes = listOf("com/example/http/"),
+                ceilingEffects = setOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_NET_CONNECT_TCP),
+                steadyStateEffects = setOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP),
+                rationale = "HTTP client only",
+            )
+        val policy =
+            LibraryCapabilityPolicy(
+                useBuiltinCatalog = false,
+                customSummaries = listOf(summary),
+                overrides =
+                    listOf(
+                        LibraryCapabilityOverride(
+                            module = "ch.qos.logback:*",
+                            allowEffects = setOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP),
+                            allowStartupOnlyEffects = setOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE),
+                            justification = "Allow syslog appender",
+                        ),
+                        LibraryCapabilityOverride(
+                            module = "org.demo:raw",
+                            disableSummary = true,
+                        ),
+                    ),
+            )
+        val yaml = policy.toYaml()
+        assertEquals(policy, LibraryCapabilityPolicy.fromYaml(yaml))
+        assertTrue(summary.matchesVersion("2.3.1"))
+        assertFalse(summary.matchesVersion("1.9.0"))
+        assertFalse(summary.matchesVersion(null))
+        assertTrue(Sha256.isValidHex(summary.auditDigest()))
+        assertTrue(LibraryCapabilitySummary(id = "any", module = "com.example:*").isGroupWildcard)
+        assertTrue(LibraryCapabilitySummary(id = "any", module = "com.example:*").matchesVersion(null))
+
+        assertThrows(SbobFailureException::class.java) { LibraryCapabilitySummary(id = " ", module = "a:b") }
+        assertThrows(SbobFailureException::class.java) { LibraryCapabilitySummary(id = "bad", module = "no-colon") }
+        assertThrows(SbobFailureException::class.java) { LibraryCapabilitySummary(id = "bad", module = "a:b:c") }
+        assertThrows(SbobFailureException::class.java) { LibraryCapabilitySummary(id = "bad", module = "a:*foo") }
+        assertThrows(SbobFailureException::class.java) { LibraryCapabilitySummary(id = "bad", module = "a*:b") }
+        assertThrows(SbobFailureException::class.java) { LibraryCapabilitySummary(id = "bad", module = "a:b", versionPattern = "[unclosed") }
+        assertThrows(SbobFailureException::class.java) {
+            LibraryCapabilitySummary(
+                id = "bad-sub",
+                module = "a:b",
+                ceilingEffects = setOf(JvmEffect.JVM_EFFECT_FS_READ),
+                steadyStateEffects = setOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC),
+            )
+        }
+        assertThrows(SbobFailureException::class.java) {
+            LibraryCapabilityPolicy.fromYaml("customSummaries:\n  - id: x\n    module: a:b\n    ceilingEffects: [NO_SUCH_EFFECT]\n")
+        }
+    }
+
+    @Test
+    fun `sbob jvm profile omits appliedLibrarySummaries when empty and round trips entries when present`() {
+        val sampleHash = Sha256.hexUtf8("lib-summary")
+        val emptyProfile = sampleJvmProfile(sampleHash, waivers = emptyList(), referenceDateUtc = null)
+        assertFalse(emptyProfile.toYaml().contains("appliedLibrarySummaries"))
+
+        val withSummary =
+            emptyProfile.copy(
+                audit =
+                    emptyProfile.audit.copy(
+                        appliedLibrarySummaries =
+                            listOf(
+                                SbobJvmProfile.AppliedLibrarySummary(
+                                    id = "builtin:io.netty:netty-common",
+                                    module = "io.netty:netty-common",
+                                    matchedJar = "netty-common-4.2.20.Final.jar",
+                                    matchedVersion = "4.2.20.Final",
+                                    ceilingEffects = listOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD),
+                                    steadyStateEffects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                                    cappedEffects = listOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC),
+                                    sha256 = sampleHash,
+                                ),
+                            ),
+                    ),
+            )
+        val yaml = withSummary.toYaml()
+        assertTrue(yaml.contains("appliedLibrarySummaries"))
+        assertEquals(withSummary, SbobJvmProfile.fromYaml(yaml))
+    }
+
     private fun sampleJvmProfile(
         hash: String,
         waivers: List<SbobJvmProfile.AppliedWaiver>,

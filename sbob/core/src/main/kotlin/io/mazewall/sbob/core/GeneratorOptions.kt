@@ -2,6 +2,7 @@ package io.mazewall.sbob.core
 
 import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.LandlockTsyncPolicy
+import io.mazewall.sbob.schema.LibraryCapabilityPolicy
 import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.ProfilePolicy
 import io.mazewall.sbob.schema.RuntimeProfileDocument
@@ -33,6 +34,7 @@ public data class GeneratorOptions(
     public val embedSpringAotProperty: Boolean = true,
     public val strictLibraryClassLoading: Boolean = false,
     public val metadataRepos: List<Path> = emptyList(),
+    public val libraryCapabilities: LibraryCapabilityPolicy = LibraryCapabilityPolicy(),
 ) {
     public companion object {
         public const val DEFAULT_MAX_CLASSFILE_MAJOR: Int = 69

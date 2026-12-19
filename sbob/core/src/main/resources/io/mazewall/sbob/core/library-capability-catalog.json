@@ -1,0 +1,581 @@
+[
+  {
+    "id": "builtin:tools.jackson.core:*",
+    "module": "tools.jackson.core:*",
+    "ceilingEffects": [],
+    "rationale": "Jackson 3 parser and databind operate on streams passed by caller without opening OS resources"
+  },
+  {
+    "id": "builtin:com.fasterxml.jackson.core:*",
+    "module": "com.fasterxml.jackson.core:*",
+    "ceilingEffects": [],
+    "rationale": "Jackson 2 core and annotations perform in-memory parsing and serialization only"
+  },
+  {
+    "id": "builtin:com.fasterxml.jackson.datatype:*",
+    "module": "com.fasterxml.jackson.datatype:*",
+    "ceilingEffects": [],
+    "rationale": "Jackson datatype modules perform in-memory serialization only"
+  },
+  {
+    "id": "builtin:com.fasterxml.jackson.module:*",
+    "module": "com.fasterxml.jackson.module:*",
+    "ceilingEffects": [],
+    "rationale": "Jackson language modules perform in-memory serialization only"
+  },
+  {
+    "id": "builtin:com.fasterxml.jackson.dataformat:*",
+    "module": "com.fasterxml.jackson.dataformat:*",
+    "ceilingEffects": [],
+    "rationale": "Jackson dataformat codecs perform in-memory parsing and encoding only"
+  },
+  {
+    "id": "builtin:com.google.code.gson:gson",
+    "module": "com.google.code.gson:gson",
+    "ceilingEffects": [],
+    "rationale": "Gson performs in-memory JSON parsing and serialization only"
+  },
+  {
+    "id": "builtin:org.yaml:snakeyaml",
+    "module": "org.yaml:snakeyaml",
+    "ceilingEffects": [],
+    "rationale": "SnakeYAML parses YAML from caller-supplied readers and strings only"
+  },
+  {
+    "id": "builtin:org.glassfish.jaxb:*",
+    "module": "org.glassfish.jaxb:*",
+    "packagePrefixes": ["org/glassfish/jaxb/", "com/sun/xml/bind/"],
+    "ceilingEffects": [],
+    "rationale": "JAXB runtime marshals and unmarshals XML over caller-supplied streams"
+  },
+  {
+    "id": "builtin:jakarta.xml.bind:*",
+    "module": "jakarta.xml.bind:*",
+    "ceilingEffects": [],
+    "rationale": "Jakarta XML Binding API performs no direct OS operations"
+  },
+  {
+    "id": "builtin:com.sun.istack:*",
+    "module": "com.sun.istack:*",
+    "ceilingEffects": [],
+    "rationale": "istack XML support helpers perform in-memory operations only"
+  },
+  {
+    "id": "builtin:org.eclipse.angus:angus-activation",
+    "module": "org.eclipse.angus:angus-activation",
+    "ceilingEffects": [],
+    "rationale": "Jakarta Activation MIME helpers perform in-memory data handling"
+  },
+  {
+    "id": "builtin:org.antlr:antlr4-runtime",
+    "module": "org.antlr:antlr4-runtime",
+    "ceilingEffects": [],
+    "rationale": "ANTLR runtime parses caller-supplied token streams in memory"
+  },
+  {
+    "id": "builtin:io.projectreactor:reactor-core",
+    "module": "io.projectreactor:reactor-core",
+    "packagePrefixes": ["reactor/core/", "reactor/util/"],
+    "ceilingEffects": [],
+    "rationale": "Reactor Core provides reactive scheduling and operators without direct OS I/O"
+  },
+  {
+    "id": "builtin:org.reactivestreams:reactive-streams",
+    "module": "org.reactivestreams:reactive-streams",
+    "ceilingEffects": [],
+    "rationale": "Reactive Streams API interfaces perform no OS operations"
+  },
+  {
+    "id": "builtin:io.micrometer:micrometer-commons",
+    "module": "io.micrometer:micrometer-commons",
+    "ceilingEffects": [],
+    "rationale": "Micrometer commons helpers perform in-memory checks only"
+  },
+  {
+    "id": "builtin:io.micrometer:micrometer-observation",
+    "module": "io.micrometer:micrometer-observation",
+    "ceilingEffects": [],
+    "rationale": "Micrometer observation registry coordinates in-memory spans and timers"
+  },
+  {
+    "id": "builtin:org.hibernate.validator:hibernate-validator",
+    "module": "org.hibernate.validator:hibernate-validator",
+    "ceilingEffects": [],
+    "rationale": "Jakarta Bean Validation executes pure constraint checks"
+  },
+  {
+    "id": "builtin:org.mapstruct:mapstruct",
+    "module": "org.mapstruct:mapstruct",
+    "ceilingEffects": [],
+    "rationale": "MapStruct annotations perform no runtime OS operations"
+  },
+  {
+    "id": "builtin:org.jspecify:jspecify",
+    "module": "org.jspecify:jspecify",
+    "ceilingEffects": [],
+    "rationale": "JSpecify nullness annotations perform no runtime OS operations"
+  },
+  {
+    "id": "builtin:jakarta.annotation:jakarta.annotation-api",
+    "module": "jakarta.annotation:jakarta.annotation-api",
+    "ceilingEffects": [],
+    "rationale": "Jakarta annotations perform no runtime OS operations"
+  },
+  {
+    "id": "builtin:ch.qos.logback:*",
+    "module": "ch.qos.logback:*",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ"],
+    "rationale": "Logback reads config files; file writes are added by LoggingConfigAnalyzer when configured, and network appenders require explicit opt-in"
+  },
+  {
+    "id": "builtin:org.slf4j:*",
+    "module": "org.slf4j:*",
+    "ceilingEffects": [],
+    "rationale": "SLF4J facade and bridges delegate to the configured logging backend"
+  },
+  {
+    "id": "builtin:org.apache.logging.log4j:log4j-api",
+    "module": "org.apache.logging.log4j:log4j-api",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ"],
+    "rationale": "Log4j API reads logging properties without network, exec, or native access"
+  },
+  {
+    "id": "builtin:org.apache.logging.log4j:log4j-to-slf4j",
+    "module": "org.apache.logging.log4j:log4j-to-slf4j",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ"],
+    "rationale": "Log4j-to-SLF4J bridge forwards events to SLF4J"
+  },
+  {
+    "id": "builtin:org.apache.logging.log4j:log4j-core",
+    "module": "org.apache.logging.log4j:log4j-core",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ"],
+    "rationale": "Log4j Core reads config; file writes come from LoggingConfigAnalyzer and network/JNDI appenders are denied by default"
+  },
+  {
+    "id": "builtin:commons-logging:commons-logging",
+    "module": "commons-logging:commons-logging",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ"],
+    "rationale": "Apache Commons Logging reads configuration resources and delegates logging"
+  },
+  {
+    "id": "builtin:org.jboss.logging:jboss-logging",
+    "module": "org.jboss.logging:jboss-logging",
+    "ceilingEffects": [],
+    "rationale": "JBoss Logging facade delegates to the configured logging backend"
+  },
+  {
+    "id": "builtin:io.netty:netty-common",
+    "module": "io.netty:netty-common",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_FS_WRITE_MUTATE", "JVM_EFFECT_NATIVE_LIB_LOAD"],
+    "steadyStateEffects": ["JVM_EFFECT_FS_READ"],
+    "rationale": "Netty common loads native libs at startup; excludes macOS-only NativeLibraryLoader#tryExec and BSD sysctl PROCESS_EXEC"
+  },
+  {
+    "id": "builtin:io.netty:netty-buffer",
+    "module": "io.netty:netty-buffer",
+    "ceilingEffects": [],
+    "rationale": "Netty ByteBuf memory pool performs in-process buffer management only"
+  },
+  {
+    "id": "builtin:io.netty:netty-codec-base",
+    "module": "io.netty:netty-codec-base",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_FS_WRITE_MUTATE"],
+    "rationale": "Netty codec base frames and decodes channel buffers"
+  },
+  {
+    "id": "builtin:io.netty:netty-codec-compression",
+    "module": "io.netty:netty-codec-compression",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_FS_WRITE_MUTATE"],
+    "rationale": "Netty compression codecs operate on channel buffers"
+  },
+  {
+    "id": "builtin:io.netty:netty-codec-http",
+    "module": "io.netty:netty-codec-http",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_FS_WRITE_MUTATE"],
+    "rationale": "Netty HTTP codec parses HTTP and optionally spools multipart uploads"
+  },
+  {
+    "id": "builtin:io.netty:netty-codec-http2",
+    "module": "io.netty:netty-codec-http2",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_FS_WRITE_MUTATE"],
+    "rationale": "Netty HTTP/2 codec frames streams over Netty channels"
+  },
+  {
+    "id": "builtin:io.netty:netty-codec-http3",
+    "module": "io.netty:netty-codec-http3",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_FS_WRITE_MUTATE"],
+    "rationale": "Netty HTTP/3 codec frames streams over QUIC channels"
+  },
+  {
+    "id": "builtin:io.netty:netty-codec-socks",
+    "module": "io.netty:netty-codec-socks",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_FS_WRITE_MUTATE"],
+    "rationale": "Netty SOCKS codec handles protocol framing"
+  },
+  {
+    "id": "builtin:io.netty:netty-codec-dns",
+    "module": "io.netty:netty-codec-dns",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_FS_WRITE_MUTATE"],
+    "rationale": "Netty DNS codec encodes and decodes DNS wire packets"
+  },
+  {
+    "id": "builtin:io.netty:netty-handler",
+    "module": "io.netty:netty-handler",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_FS_WRITE_MUTATE", "JVM_EFFECT_NET_CONNECT_TCP"],
+    "rationale": "Netty handlers manage TLS/files/outbound connections; excludes dev-only KeytoolSelfSignedCertGenerator PROCESS_EXEC"
+  },
+  {
+    "id": "builtin:io.netty:netty-handler-proxy",
+    "module": "io.netty:netty-handler-proxy",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_FS_WRITE_MUTATE", "JVM_EFFECT_NET_CONNECT_TCP"],
+    "rationale": "Netty proxy handlers establish outbound proxied TCP connections"
+  },
+  {
+    "id": "builtin:io.netty:netty-resolver",
+    "module": "io.netty:netty-resolver",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_DATAGRAM", "JVM_EFFECT_NET_CONNECT_TCP"],
+    "rationale": "Netty resolver reads hosts config and performs name resolution"
+  },
+  {
+    "id": "builtin:io.netty:netty-resolver-dns",
+    "module": "io.netty:netty-resolver-dns",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_DATAGRAM", "JVM_EFFECT_NET_CONNECT_TCP"],
+    "rationale": "Netty DNS resolver uses UDP/TCP queries and reads resolv.conf"
+  },
+  {
+    "id": "builtin:io.netty:netty-resolver-dns-classes-macos",
+    "module": "io.netty:netty-resolver-dns-classes-macos",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_DATAGRAM", "JVM_EFFECT_NATIVE_LIB_LOAD"],
+    "steadyStateEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_DATAGRAM"],
+    "rationale": "Netty macOS DNS resolver loads its native library at startup only"
+  },
+  {
+    "id": "builtin:io.netty:netty-resolver-dns-native-macos",
+    "module": "io.netty:netty-resolver-dns-native-macos",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_DATAGRAM", "JVM_EFFECT_NATIVE_LIB_LOAD"],
+    "steadyStateEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_DATAGRAM"],
+    "rationale": "Netty macOS DNS native bundle loads its library at startup only"
+  },
+  {
+    "id": "builtin:io.netty:netty-transport",
+    "module": "io.netty:netty-transport",
+    "ceilingEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_FS_WRITE_MUTATE",
+      "JVM_EFFECT_NET_BIND_LISTEN",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_DATAGRAM",
+      "JVM_EFFECT_NET_UNIX_SOCKET"
+    ],
+    "steadyStateEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_FS_WRITE_MUTATE",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_DATAGRAM",
+      "JVM_EFFECT_NET_UNIX_SOCKET"
+    ],
+    "rationale": "Netty transport binds server sockets during startup and retains accept/connect/datagram/unix I/O in steady state"
+  },
+  {
+    "id": "builtin:io.netty:netty-transport-classes-epoll",
+    "module": "io.netty:netty-transport-classes-epoll",
+    "ceilingEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_FS_WRITE_MUTATE",
+      "JVM_EFFECT_NET_BIND_LISTEN",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_DATAGRAM",
+      "JVM_EFFECT_NET_UNIX_SOCKET",
+      "JVM_EFFECT_NATIVE_LIB_LOAD"
+    ],
+    "steadyStateEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_DATAGRAM",
+      "JVM_EFFECT_NET_UNIX_SOCKET"
+    ],
+    "rationale": "Netty Epoll transport binds and loads native libs at startup and drops both in steady state"
+  },
+  {
+    "id": "builtin:io.netty:netty-transport-native-epoll",
+    "module": "io.netty:netty-transport-native-epoll",
+    "ceilingEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_FS_WRITE_MUTATE",
+      "JVM_EFFECT_NET_BIND_LISTEN",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_DATAGRAM",
+      "JVM_EFFECT_NET_UNIX_SOCKET",
+      "JVM_EFFECT_NATIVE_LIB_LOAD"
+    ],
+    "steadyStateEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_DATAGRAM",
+      "JVM_EFFECT_NET_UNIX_SOCKET"
+    ],
+    "rationale": "Netty Epoll native library unpacks and binds at startup and drops both in steady state"
+  },
+  {
+    "id": "builtin:io.netty:netty-transport-classes-io_uring",
+    "module": "io.netty:netty-transport-classes-io_uring",
+    "ceilingEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_FS_WRITE_MUTATE",
+      "JVM_EFFECT_NET_BIND_LISTEN",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_DATAGRAM",
+      "JVM_EFFECT_NET_UNIX_SOCKET",
+      "JVM_EFFECT_NATIVE_LIB_LOAD",
+      "JVM_EFFECT_IO_URING"
+    ],
+    "steadyStateEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_DATAGRAM",
+      "JVM_EFFECT_NET_UNIX_SOCKET",
+      "JVM_EFFECT_IO_URING"
+    ],
+    "rationale": "Netty io_uring transport binds and loads native libs at startup while retaining io_uring I/O"
+  },
+  {
+    "id": "builtin:io.netty:netty-transport-native-io_uring",
+    "module": "io.netty:netty-transport-native-io_uring",
+    "ceilingEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_FS_WRITE_MUTATE",
+      "JVM_EFFECT_NET_BIND_LISTEN",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_DATAGRAM",
+      "JVM_EFFECT_NET_UNIX_SOCKET",
+      "JVM_EFFECT_NATIVE_LIB_LOAD",
+      "JVM_EFFECT_IO_URING"
+    ],
+    "steadyStateEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_DATAGRAM",
+      "JVM_EFFECT_NET_UNIX_SOCKET",
+      "JVM_EFFECT_IO_URING"
+    ],
+    "rationale": "Netty io_uring native library unpacks and binds at startup while retaining io_uring I/O"
+  },
+  {
+    "id": "builtin:io.netty:netty-transport-native-unix-common",
+    "module": "io.netty:netty-transport-native-unix-common",
+    "ceilingEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_FS_WRITE_MUTATE",
+      "JVM_EFFECT_NET_BIND_LISTEN",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_DATAGRAM",
+      "JVM_EFFECT_NET_UNIX_SOCKET"
+    ],
+    "steadyStateEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_FS_WRITE_MUTATE",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_DATAGRAM",
+      "JVM_EFFECT_NET_UNIX_SOCKET"
+    ],
+    "rationale": "Netty unix-common binds at startup and retains steady-state socket operations"
+  },
+  {
+    "id": "builtin:io.netty:netty-codec-classes-quic",
+    "module": "io.netty:netty-codec-classes-quic",
+    "ceilingEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_NET_BIND_LISTEN",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_DATAGRAM",
+      "JVM_EFFECT_NATIVE_LIB_LOAD"
+    ],
+    "steadyStateEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_DATAGRAM"
+    ],
+    "rationale": "Netty QUIC codec loads native BoringSSL and binds at startup"
+  },
+  {
+    "id": "builtin:io.netty:netty-codec-native-quic",
+    "module": "io.netty:netty-codec-native-quic",
+    "ceilingEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_NET_BIND_LISTEN",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_DATAGRAM",
+      "JVM_EFFECT_NATIVE_LIB_LOAD"
+    ],
+    "steadyStateEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_DATAGRAM"
+    ],
+    "rationale": "Netty QUIC native bundle loads native BoringSSL and binds at startup"
+  },
+  {
+    "id": "builtin:io.projectreactor.netty:*",
+    "module": "io.projectreactor.netty:*",
+    "packagePrefixes": ["reactor/netty/"],
+    "ceilingEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_FS_WRITE_MUTATE",
+      "JVM_EFFECT_NET_BIND_LISTEN",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_DATAGRAM",
+      "JVM_EFFECT_NET_UNIX_SOCKET",
+      "JVM_EFFECT_JVM_ATTACH_JMX"
+    ],
+    "steadyStateEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_FS_WRITE_MUTATE",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_DATAGRAM",
+      "JVM_EFFECT_NET_UNIX_SOCKET",
+      "JVM_EFFECT_JVM_ATTACH_JMX"
+    ],
+    "rationale": "Reactor Netty binds listeners at startup and retains steady-state network I/O and JMX metrics"
+  },
+  {
+    "id": "builtin:org.apache.tomcat.embed:tomcat-embed-core",
+    "module": "org.apache.tomcat.embed:tomcat-embed-core",
+    "ceilingEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_FS_WRITE_MUTATE",
+      "JVM_EFFECT_NET_BIND_LISTEN",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_UNIX_SOCKET",
+      "JVM_EFFECT_NATIVE_LIB_LOAD",
+      "JVM_EFFECT_JVM_ATTACH_JMX"
+    ],
+    "steadyStateEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_FS_WRITE_MUTATE",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_UNIX_SOCKET",
+      "JVM_EFFECT_JVM_ATTACH_JMX"
+    ],
+    "rationale": "Tomcat core binds and loads optional APR libs at startup; excludes legacy CGIServlet PROCESS_EXEC"
+  },
+  {
+    "id": "builtin:org.apache.tomcat.embed:tomcat-embed-el",
+    "module": "org.apache.tomcat.embed:tomcat-embed-el",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_CONNECT_TCP"],
+    "rationale": "Tomcat Expression Language engine performs no exec, bind, or native load"
+  },
+  {
+    "id": "builtin:org.apache.tomcat.embed:tomcat-embed-websocket",
+    "module": "org.apache.tomcat.embed:tomcat-embed-websocket",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_CONNECT_TCP"],
+    "rationale": "Tomcat WebSocket client/server codec reuses container sockets"
+  },
+  {
+    "id": "builtin:com.squareup.okhttp3:*",
+    "module": "com.squareup.okhttp3:*",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_CONNECT_TCP"],
+    "rationale": "OkHttp client opens outbound TCP/TLS connections and reads TLS/cache files"
+  },
+  {
+    "id": "builtin:org.apache.httpcomponents.client5:*",
+    "module": "org.apache.httpcomponents.client5:*",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_CONNECT_TCP"],
+    "rationale": "Apache HttpClient 5 opens outbound TCP/TLS connections and reads TLS config"
+  },
+  {
+    "id": "builtin:org.apache.httpcomponents.core5:*",
+    "module": "org.apache.httpcomponents.core5:*",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_CONNECT_TCP"],
+    "rationale": "Apache HttpCore 5 supports outbound HTTP connections"
+  },
+  {
+    "id": "builtin:org.postgresql:postgresql",
+    "module": "org.postgresql:postgresql",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_CONNECT_TCP", "JVM_EFFECT_NET_UNIX_SOCKET"],
+    "rationale": "PostgreSQL JDBC driver reads TLS certs and connects over TCP or Unix socket"
+  },
+  {
+    "id": "builtin:com.mysql:mysql-connector-j",
+    "module": "com.mysql:mysql-connector-j",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_CONNECT_TCP", "JVM_EFFECT_NET_UNIX_SOCKET"],
+    "rationale": "MySQL JDBC driver reads TLS certs and connects over TCP or Unix socket"
+  },
+  {
+    "id": "builtin:org.mariadb.jdbc:mariadb-java-client",
+    "module": "org.mariadb.jdbc:mariadb-java-client",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_CONNECT_TCP", "JVM_EFFECT_NET_UNIX_SOCKET"],
+    "rationale": "MariaDB JDBC driver reads TLS certs and connects over TCP or Unix socket"
+  },
+  {
+    "id": "builtin:com.microsoft.sqlserver:mssql-jdbc",
+    "module": "com.microsoft.sqlserver:mssql-jdbc",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_CONNECT_TCP"],
+    "rationale": "SQL Server JDBC driver reads TLS certs and connects over TCP"
+  },
+  {
+    "id": "builtin:com.h2database:h2",
+    "module": "com.h2database:h2",
+    "packagePrefixes": ["org/h2/"],
+    "ceilingEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_FS_WRITE_MUTATE",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_JVM_ATTACH_JMX"
+    ],
+    "rationale": "Embedded/client H2 database driver; excludes CLI tools Server/Upgrade/Profiler/SourceCompiler PROCESS_EXEC and server bind"
+  },
+  {
+    "id": "builtin:org.xerial:sqlite-jdbc",
+    "module": "org.xerial:sqlite-jdbc",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_FS_WRITE_MUTATE", "JVM_EFFECT_NATIVE_LIB_LOAD"],
+    "steadyStateEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_FS_WRITE_MUTATE"],
+    "rationale": "SQLite JDBC unpacks its native library at startup and mutates local database files"
+  },
+  {
+    "id": "builtin:com.zaxxer:HikariCP",
+    "module": "com.zaxxer:HikariCP",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_JVM_ATTACH_JMX"],
+    "rationale": "HikariCP pool delegates network I/O to its JDBC driver and registers optional JMX MBeans"
+  },
+  {
+    "id": "builtin:org.springframework.security:*",
+    "module": "org.springframework.security:*",
+    "packagePrefixes": ["org/springframework/security/"],
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_CONNECT_TCP"],
+    "rationale": "Spring Security handles auth, crypto, and optional outbound OAuth2/JWKS/LDAP calls"
+  },
+  {
+    "id": "builtin:org.springframework.data:*",
+    "module": "org.springframework.data:*",
+    "packagePrefixes": ["org/springframework/data/"],
+    "ceilingEffects": ["JVM_EFFECT_FS_READ"],
+    "rationale": "Spring Data repository abstractions delegate I/O to the backing store driver"
+  },
+  {
+    "id": "builtin:org.hibernate.orm:hibernate-core",
+    "module": "org.hibernate.orm:hibernate-core",
+    "packagePrefixes": ["org/hibernate/"],
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_FS_WRITE_MUTATE", "JVM_EFFECT_NET_CONNECT_TCP"],
+    "rationale": "Hibernate ORM reads mapping resources and delegates SQL I/O to the JDBC driver"
+  }
+]

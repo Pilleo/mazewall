@@ -108,14 +108,12 @@ class SbobRealSpringBootStacksIntegrationTest {
                         profileName = "real-webflux-orders",
                     ),
             )
-        // Netty's macOS-only NativeLibraryLoader#tryExec places PROCESS_EXEC in the Pass A ceiling,
-        // and post-startup drops on reactive/Netty stacks are best-effort until Wave 7 library capability summaries.
-        RealSpringBootAotHarness.verifyCommonProfileInvariants(
-            built.verified,
-            built.reachableClasses,
-            requireProcessExecSecured = false,
-        )
+        RealSpringBootAotHarness.verifyCommonProfileInvariants(built.verified, built.reachableClasses)
         val absent = built.verified.jvmProfile.processEffects.absentAndDenied
+        assertTrue(
+            JvmEffect.JVM_EFFECT_PROCESS_EXEC in absent,
+            "Expected JVM_EFFECT_PROCESS_EXEC in absentAndDenied, got $absent",
+        )
         assertTrue(
             JvmEffect.JVM_EFFECT_IO_URING in absent,
             "Expected JVM_EFFECT_IO_URING in absentAndDenied, got $absent",
@@ -123,6 +121,26 @@ class SbobRealSpringBootStacksIntegrationTest {
         assertTrue(
             JvmEffect.JVM_EFFECT_FFI_DOWNCALL in absent,
             "Expected JVM_EFFECT_FFI_DOWNCALL in absentAndDenied, got $absent",
+        )
+        val drops = built.verified.jvmProfile.processEffects.steadyStatePostStartupDrop
+        assertTrue(
+            JvmEffect.JVM_EFFECT_NET_BIND_LISTEN in drops,
+            "Expected JVM_EFFECT_NET_BIND_LISTEN in steadyStatePostStartupDrop, got $drops",
+        )
+        assertTrue(
+            JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD in drops,
+            "Expected JVM_EFFECT_NATIVE_LIB_LOAD in steadyStatePostStartupDrop, got $drops",
+        )
+        val summaries = built.verified.jvmProfile.audit.appliedLibrarySummaries
+        val nettyCommon = summaries.firstOrNull { it.id == "builtin:io.netty:netty-common" }
+        assertTrue(nettyCommon != null, "Expected builtin:io.netty:netty-common in appliedLibrarySummaries: ${summaries.map { it.id }}")
+        assertTrue(
+            JvmEffect.JVM_EFFECT_PROCESS_EXEC in checkNotNull(nettyCommon).cappedEffects,
+            "Expected JVM_EFFECT_PROCESS_EXEC in netty-common cappedEffects: ${nettyCommon.cappedEffects}",
+        )
+        assertTrue(
+            summaries.any { it.id == "builtin:io.netty:netty-transport" },
+            "Expected builtin:io.netty:netty-transport in appliedLibrarySummaries: ${summaries.map { it.id }}",
         )
         assertTrue(
             built.verified.jvmProfile.nativeLibraries.bundledLoadAllowed
@@ -154,13 +172,7 @@ class SbobRealSpringBootStacksIntegrationTest {
                 val ctype = badReq.headers().firstValue("content-type").orElse("")
                 assertTrue(ctype.contains("application/problem+json"), "Expected problem+json Content-Type, got '$ctype'")
 
-                RealSpringBootAotHarness.verifySecurityProbes(
-                    server.http,
-                    server.baseUrl,
-                    paths,
-                    requireLandlock,
-                    verifyProcessExecBlocked = false,
-                )
+                RealSpringBootAotHarness.verifySecurityProbes(server.http, server.baseUrl, paths, requireLandlock)
             }
     }
 

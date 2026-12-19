@@ -60,6 +60,13 @@ internal data class UniverseIdentity(
     val isSignedOuterJar: Boolean,
 )
 
+internal data class LibraryJarOrigin(
+    val jarName: String,
+    val mavenCoords: Map<String, Set<String>>,
+    val manifestModuleNames: Set<String>,
+    val classNames: Set<String>,
+)
+
 internal data class UniverseIndex(
     val appClassNames: Set<String>,
     val libraryClassNames: Set<String>,
@@ -70,6 +77,9 @@ internal data class UniverseIndex(
     /** `META-INF/versions/<v>/` class overlays from `Multi-Release: true` library JARs, keyed by internal name then v. */
     val versionedClassBytes: Map<String, Map<Int, ByteArray>> = emptyMap(),
     val libraryJarNames: Set<String> = emptySet(),
+    val libraryOriginsByJar: Map<String, LibraryJarOrigin> = emptyMap(),
+    val classToLibraryJar: Map<String, String> = emptyMap(),
+    val versionedClassJar: Map<String, String> = emptyMap(),
 ) {
     /**
      * Returns an index where each Multi-Release library class resolves to the highest overlay `v <= targetFeature`,
@@ -81,12 +91,20 @@ internal data class UniverseIndex(
         }
         val bytes = LinkedHashMap(classBytesByName)
         val libs = libraryClassNames.toSortedSet()
+        val classJars = LinkedHashMap(classToLibraryJar)
         for ((internal, byVersion) in versionedClassBytes) {
             val selected = byVersion.filterKeys { it <= targetFeature }.maxByOrNull { it.key } ?: continue
             bytes[internal] = selected.value
             libs.add(internal)
+            versionedClassJar[internal]?.let { jar -> classJars.putIfAbsent(internal, jar) }
         }
-        return copy(classBytesByName = bytes, libraryClassNames = libs, versionedClassBytes = emptyMap())
+        return copy(
+            classBytesByName = bytes,
+            libraryClassNames = libs,
+            versionedClassBytes = emptyMap(),
+            classToLibraryJar = classJars,
+            versionedClassJar = emptyMap(),
+        )
     }
 }
 
@@ -111,6 +129,8 @@ internal class SnapshotUniverse(
     override val loaderClassNames: Set<String> = index.loaderClassNames
     override val nativeLibraryEntries: List<ClasspathUniverse.NativeLibraryEntry> = index.nativeLibraryEntries
     internal val libraryJarNames: Set<String> get() = index.libraryJarNames
+    internal val libraryOriginsByJar: Map<String, LibraryJarOrigin> get() = index.libraryOriginsByJar
+    internal val classToLibraryJar: Map<String, String> get() = index.classToLibraryJar
 
     override val allClassNames: Set<String> =
         (appClassNames + libraryClassNames + loaderClassNames).toSortedSet()

@@ -1,10 +1,12 @@
 package io.mazewall.sbob.gradle
 
 import io.mazewall.sbob.schema.PackagingLayout
+import org.gradle.api.Action
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Nested
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
@@ -32,9 +34,17 @@ public interface SbobExtension {
     public val classesDirs: ConfigurableFileCollection
     public val dependencyJars: ConfigurableFileCollection
     public val metadataRepos: ConfigurableFileCollection
+
+    @get:Nested
+    public val libraryCapabilities: LibraryCapabilitiesSpec
     public val inputNativeBinary: RegularFileProperty
     public val sealedNativeBinary: RegularFileProperty
     public val detachedNativeSeal: RegularFileProperty
     public val nativeSealDetached: Property<Boolean>
     public val objcopyExecutable: Property<String>
+
+    /** Configures built-in, custom, and overridden library capability summaries. */
+    public fun libraryCapabilities(action: Action<in LibraryCapabilitiesSpec>) {
+        action.execute(libraryCapabilities)
+    }
 }
