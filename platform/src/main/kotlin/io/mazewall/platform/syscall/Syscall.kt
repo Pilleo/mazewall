@@ -164,7 +164,32 @@ public enum class Syscall private constructor(
     public fun numberFor(arch: Arch): Int = numberSelector(arch)
 
     public companion object {
+        private const val FAST_TABLE_MAX_NR = 512
         private val byLinuxName: Map<String, Syscall> = entries.associateBy(Syscall::linuxName)
+        private val amd64ByNumber: Array<Syscall?> = buildNumberTable(Arch.AMD64)
+        private val aarch64ByNumber: Array<Syscall?> = buildNumberTable(Arch.AARCH64)
+
+        private fun buildNumberTable(arch: Arch): Array<Syscall?> =
+            arrayOfNulls<Syscall>(FAST_TABLE_MAX_NR + 1).also { table ->
+                for (syscall in entries) {
+                    val nr = syscall.numberFor(arch)
+                    if (nr in 0..FAST_TABLE_MAX_NR) {
+                        table[nr] = syscall
+                    }
+                }
+            }
+
+        /** Reverse lookup from an architecture-specific syscall number, or null if unknown. */
+        internal fun fromNumber(
+            arch: Arch,
+            nr: Int,
+        ): Syscall? =
+            when {
+                nr < 0 -> null
+                nr <= FAST_TABLE_MAX_NR && arch == Arch.AMD64 -> amd64ByNumber[nr]
+                nr <= FAST_TABLE_MAX_NR && arch == Arch.AARCH64 -> aarch64ByNumber[nr]
+                else -> entries.firstOrNull { it.numberFor(arch) == nr }
+            }
 
         /** Null if [name] is not a [Syscall] enum constant (e.g. recvmsg). */
         public fun tryParse(name: String): Syscall? = entries.find { it.name == name.uppercase(Locale.US) }

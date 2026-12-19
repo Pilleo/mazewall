@@ -130,7 +130,15 @@ internal class PortalWorkerDriver(
                 )
             PortalWorkerEvent.DispatchFailed(PortalPayload(PortalRemoteFailureCodec.encode(failure)))
         }
-        val sending = PortalWorkerMachine.evaluate(state, dispatchEvent) as PortalWorkerTransition.Send
+        val sending = when (val replyTransition = PortalWorkerMachine.evaluate(state, dispatchEvent)) {
+            is PortalWorkerTransition.Send -> replyTransition
+            is PortalWorkerTransition.Dispatch,
+            is PortalWorkerTransition.ProtocolViolation,
+            is PortalWorkerTransition.Await,
+            is PortalWorkerTransition.Close,
+            is PortalWorkerTransition.PostTerminalObservation,
+            -> error("Expected Send transition for dispatch outcome, got $replyTransition")
+        }
         state = sending.state
         try {
             transport.send(sending.frame)

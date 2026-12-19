@@ -1,6 +1,5 @@
 package io.mazewall.profiler.ffi
 
-import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.unwrap
@@ -12,6 +11,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.seccomp.daemon.SeccompStreamEnd
+import io.mazewall.platform.socket.NonblockingUnixStream
 import io.mazewall.profiler.internal.TraceStreamEndWire
 
 /** Owns the short-lived native buffer used for one-byte profiler control commands. */
@@ -25,8 +25,7 @@ internal object ProfilerNativeCommandWriter {
         socket: FileDescriptor<*, FdState.Open, FdOwnership>,
         reason: SeccompStreamEnd,
     ) {
-        val flags = io.raw.fcntl(socket, NativeConstants.F_GETFL, 0).getOrThrow("read trace socket flags")
-        io.raw.fcntl(socket, NativeConstants.F_SETFL, flags or NativeConstants.O_NONBLOCK).getOrThrow("set trace socket nonblocking")
+        NonblockingUnixStream.setNonblocking(io.raw, socket).getOrThrow("set trace socket nonblocking")
         val bytes = TraceStreamEndWire.encode(reason)
         NativeArena.ofConfined().use { arena ->
             val buffer = arena.allocate(bytes.size.toLong())

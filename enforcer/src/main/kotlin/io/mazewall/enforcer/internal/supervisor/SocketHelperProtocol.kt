@@ -1,10 +1,10 @@
 package io.mazewall.enforcer.internal.supervisor
 
+import io.mazewall.platform.socket.BoundedWireReader
+import io.mazewall.platform.socket.BoundedWireWriter
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.charset.CodingErrorAction
 
 /** Private serial protocol. Every variable-sized allocation is bounded before allocation. */
 internal object SocketHelperProtocol {
@@ -35,11 +35,7 @@ internal object SocketHelperProtocol {
         input: DataInputStream,
         range: IntRange,
         label: String,
-    ): Int {
-        val value = input.readInt()
-        if (value !in range) throw IOException("Invalid helper $label $value")
-        return value
-    }
+    ): Int = BoundedWireReader(input).readBoundedInt(range, "helper $label")
 
     fun writeOperation(
         output: DataOutputStream,
@@ -56,9 +52,7 @@ internal object SocketHelperProtocol {
             }
             is SocketOperation.OpenAt2 -> {
                 output.writeByte(OPEN_OPERATION)
-                val path = operation.path.toByteArray(Charsets.UTF_8)
-                output.writeInt(path.size)
-                output.write(path)
+                BoundedWireWriter(output).writeUtf8(operation.path, MAX_PATH_BYTES, "helper path")
                 output.writeLong(operation.flags)
                 output.writeLong(operation.mode)
                 output.writeLong(operation.resolve)
@@ -83,14 +77,7 @@ internal object SocketHelperProtocol {
     }
 
     private fun readOpen(input: DataInputStream): SocketOperation.OpenAt2 {
-        val length = readBounded(input, 0..MAX_PATH_BYTES, "path length")
-        val bytes = ByteArray(length).also(input::readFully)
-        val path = Charsets.UTF_8
-            .newDecoder()
-            .onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT)
-            .decode(ByteBuffer.wrap(bytes))
-            .toString()
+        val path = BoundedWireReader(input).readUtf8(MAX_PATH_BYTES, "helper path")
         if (path.startsWith('/') || '\u0000' in path) throw IOException("Invalid helper relative path")
         return SocketOperation.OpenAt2(path, input.readLong(), input.readLong(), input.readLong())
     }
@@ -99,14 +86,8 @@ internal object SocketHelperProtocol {
         output: DataOutputStream,
         bytes: ByteArray,
     ) {
-        require(bytes.size <= MAX_ADDRESS_BYTES)
-        output.writeInt(bytes.size)
-        output.write(bytes)
+        BoundedWireWriter(output).writeBytes(bytes, MAX_ADDRESS_BYTES, "helper bytes")
     }
 
-    fun readBytes(input: DataInputStream): ByteArray {
-        val length = input.readInt()
-        if (length !in 0..MAX_ADDRESS_BYTES) throw IOException("Invalid helper byte count $length")
-        return ByteArray(length).also(input::readFully)
-    }
+    fun readBytes(input: DataInputStream): ByteArray = BoundedWireReader(input).readBytes(MAX_ADDRESS_BYTES, "helper byte count")
 }

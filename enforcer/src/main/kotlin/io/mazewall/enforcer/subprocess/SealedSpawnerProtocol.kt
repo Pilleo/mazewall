@@ -10,6 +10,8 @@ import io.mazewall.enforcer.api.ProcessDegradedPolicy
 import io.mazewall.enforcer.api.ProcessNetworkPolicy
 import io.mazewall.enforcer.api.ProcessSandboxSpec
 import io.mazewall.enforcer.api.SealedCommandTemplate
+import io.mazewall.platform.socket.BoundedWireReader
+import io.mazewall.platform.socket.BoundedWireWriter
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -17,7 +19,6 @@ import java.io.DataOutputStream
 import java.io.EOFException
 import java.io.IOException
 import java.lang.ProcessBuilder.Redirect
-import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 
 internal enum class SpawnerErrorCode(
@@ -563,87 +564,39 @@ internal object SealedSpawnerProtocol {
         out: DataOutputStream,
         map: Map<String, String>,
     ) {
-        writeBoundedSize(out, map.size)
-        map.forEach { (k, v) ->
-            writeString(out, k)
-            writeString(out, v)
-        }
+        BoundedWireWriter(out).writeStringMap(map, MAX_LIST_ITEMS, MAX_STRING_BYTES, "wire map")
     }
 
-    private fun readStringMap(input: DataInputStream): Map<String, String> {
-        val count = readBoundedSize(input)
-        val map = LinkedHashMap<String, String>(count)
-        repeat(count) {
-            map[readString(input)] = readString(input)
-        }
-        return map
-    }
+    private fun readStringMap(input: DataInputStream): Map<String, String> = BoundedWireReader(input).readStringMap(MAX_LIST_ITEMS, MAX_STRING_BYTES, "wire map")
 
     private inline fun <T> writeList(
         out: DataOutputStream,
         items: List<T>,
         writer: (T) -> Unit,
     ) {
-        writeBoundedSize(out, items.size)
-        for (item in items) {
-            writer(item)
-        }
+        BoundedWireWriter(out).writeList(items, MAX_LIST_ITEMS, "collection") { _, item -> writer(item) }
     }
 
     private inline fun <T> readList(
         input: DataInputStream,
         reader: () -> T,
-    ): List<T> {
-        val count = readBoundedSize(input)
-        val result = ArrayList<T>(count)
-        repeat(count) {
-            result.add(reader())
-        }
-        return result
-    }
+    ): List<T> = BoundedWireReader(input).readList(MAX_LIST_ITEMS, "wire collection") { reader() }
 
     private fun writeBoundedSize(
         out: DataOutputStream,
         size: Int,
     ) {
-        require(size in 0..MAX_LIST_ITEMS) { "Collection size out of bounds: $size" }
-        out.writeInt(size)
+        BoundedWireWriter(out).writeBoundedSize(size, MAX_LIST_ITEMS, "Collection")
     }
 
-    private fun readBoundedSize(input: DataInputStream): Int {
-        val size = input.readInt()
-        if (size !in 0..MAX_LIST_ITEMS) {
-            throw IOException("Wire collection size out of bounds: $size")
-        }
-        return size
-    }
+    private fun readBoundedSize(input: DataInputStream): Int = BoundedWireReader(input).readBoundedInt(0..MAX_LIST_ITEMS, "wire collection size")
 
     private fun writeString(
         out: DataOutputStream,
         value: String,
     ) {
-        val bytes = value.toByteArray(StandardCharsets.UTF_8)
-        require(bytes.size <= MAX_STRING_BYTES) { "String exceeds $MAX_STRING_BYTES UTF-8 bytes" }
-        out.writeInt(bytes.size)
-        out.write(bytes)
+        BoundedWireWriter(out).writeUtf8(value, MAX_STRING_BYTES, "String")
     }
 
-    private fun readString(input: DataInputStream): String {
-        val len = input.readInt()
-        if (len !in 0..MAX_STRING_BYTES) {
-            throw IOException("Wire string length out of bounds: $len")
-        }
-        val bytes = ByteArray(len)
-        input.readFully(bytes)
-        return try {
-            StandardCharsets.UTF_8
-                .newDecoder()
-                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
-                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
-                .decode(java.nio.ByteBuffer.wrap(bytes))
-                .toString()
-        } catch (failure: java.nio.charset.CharacterCodingException) {
-            throw IOException("Invalid UTF-8 in wire string", failure)
-        }
-    }
+    private fun readString(input: DataInputStream): String = BoundedWireReader(input).readUtf8(MAX_STRING_BYTES, "wire string")
 }

@@ -4,6 +4,9 @@ import io.mazewall.enforcer.api.ContainmentViolationException
 import io.mazewall.enforcer.api.DefaultStacktraceScopingPolicy
 import io.mazewall.enforcer.api.StacktraceScopingPolicy
 import io.mazewall.ffi.enforcer.networking.SupervisorValidationChannel
+import io.mazewall.platform.daemon.DiagnosticLevel
+import io.mazewall.platform.daemon.DiagnosticSink
+import io.mazewall.platform.socket.NonblockingUnixStream
 
 /**
  * Loads every type the JVM validation ACK path needs **before** seccomp is installed.
@@ -34,6 +37,10 @@ internal object ValidationListenerPreload {
             SupervisorValidationChannel.ValidationPollOutcome.Failure.TimedOut::class.java.name,
             SupervisorValidationChannel.ValidationPollOutcome.Failure.PeerClosed::class.java.name,
             SupervisorValidationChannel.ValidationPollOutcome.Failure.PollError::class.java.name,
+            NonblockingUnixStream::class.java.name,
+            NonblockingUnixStream.Companion::class.java.name,
+            DiagnosticSink::class.java.name,
+            DiagnosticLevel::class.java.name,
             ContainmentViolationException::class.java.name,
             io.mazewall.enforcer.ContainmentViolationException::class.java.name,
             SupervisorSessionHandler::class.java.name,

@@ -5,6 +5,8 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.enforcer.memory.SupervisorProcessMemoryReader
 import io.mazewall.ffi.enforcer.networking.SupervisorValidationChannel
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.platform.daemon.DiagnosticLevel
+import io.mazewall.platform.daemon.DiagnosticSink
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FdOwnership
@@ -32,6 +34,7 @@ internal class JVMValidationListener(
     private val native: NativeEngine,
     private val onUnexpectedTermination: (Throwable) -> Unit = {},
     private val launch: (Thread) -> Unit = Thread::start,
+    private val diagnostics: DiagnosticSink = DiagnosticSink.STDERR,
 ) {
     private val closed = AtomicBoolean(false)
     private val activeChannel = AtomicReference<SupervisorValidationChannel?>()
@@ -42,6 +45,7 @@ internal class JVMValidationListener(
         private const val SLOW_AUTH_THRESHOLD_MS = 500L
         private const val SLOW_TOTAL_THRESHOLD_MS = 1000L
         private const val MAX_EXEC_PATH_BYTES = 4096
+        private const val DIAGNOSTIC_TAG = "JVM-VALIDATION"
     }
 
     @Suppress("TooGenericExceptionCaught") // The listener owns the socket on entry, including failed startup.
@@ -80,7 +84,7 @@ internal class JVMValidationListener(
         channel: SupervisorValidationChannel,
         readyLatch: CountDownLatch,
     ) {
-        System.err.println("[JVM-VALIDATION] validation reactor thread started")
+        diagnostics.emit(DiagnosticLevel.INFO, DIAGNOSTIC_TAG, "validation reactor thread started")
         var failure: Throwable? = null
         try {
             val dis = DataInputStream(BufferedInputStream(channel.inputStream))
@@ -146,7 +150,12 @@ internal class JVMValidationListener(
         channel: SupervisorValidationChannel,
         request: ValidationRequest,
     ) {
-        System.err.println("[JVM-VALIDATION] Received request: id=${request.id}, pid=${request.pid}, arch=${request.arch}, ppid=${request.parentPid}, nr=${request.syscall}, args=${request.arguments}")
+        diagnostics
+            .emit(
+                DiagnosticLevel.INFO,
+                DIAGNOSTIC_TAG,
+                "Received request: id=${request.id}, pid=${request.pid}, arch=${request.arch}, ppid=${request.parentPid}, nr=${request.syscall}, args=${request.arguments}",
+            )
         val traceeArch = Arch.fromAudit(request.arch)
         val syscallResolution = SupervisorSyscallResolver.resolve(request.syscall, traceeArch)
         val startMs = System.currentTimeMillis()
@@ -184,9 +193,9 @@ internal class JVMValidationListener(
         readyLatch: CountDownLatch,
     ): Boolean {
         // Read handshake ACK
-        System.err.println("[JVM-VALIDATION] reading handshake ACK...")
+        diagnostics.emit(DiagnosticLevel.INFO, DIAGNOSTIC_TAG, "reading handshake ACK...")
         val ack = dis.readUnsignedByte()
-        System.err.println("[JVM-VALIDATION] handshake ACK received: $ack")
+        diagnostics.emit(DiagnosticLevel.INFO, DIAGNOSTIC_TAG, "handshake ACK received: $ack")
         when (val handshake = SupervisorValidationDecoder.handshake(ack)) {
             SupervisorValidationDecodeResult.HandshakeAccepted -> Unit
             is SupervisorValidationDecodeResult.ProtocolViolation -> {
@@ -298,7 +307,7 @@ internal class JVMValidationListener(
             null
         }
         if (execPath != null) {
-            System.err.println("[JVM-VALIDATION] sending exec path to daemon: $execPath")
+            diagnostics.emit(DiagnosticLevel.INFO, DIAGNOSTIC_TAG, "sending exec path to daemon: $execPath")
         }
         channel.sendResponse(id, verdict, execPath)
         if (isAllowed && (nr == traceeArch.execve || nr == traceeArch.execveat)) {

@@ -10,6 +10,8 @@ import io.mazewall.ffi.networking.SeccompConnectionEffect
 import io.mazewall.ffi.networking.SeccompConnectionEvent
 import io.mazewall.ffi.networking.SeccompConnectionMachine
 import io.mazewall.ffi.networking.SeccompConnectionOutcome
+import io.mazewall.platform.daemon.DiagnosticLevel
+import io.mazewall.platform.daemon.DiagnosticSink
 import io.mazewall.platform.daemon.UnixListenDaemonEffect
 import io.mazewall.platform.daemon.UnixListenDaemonEvent
 import io.mazewall.platform.daemon.UnixListenDaemonMachine
@@ -60,6 +62,7 @@ internal class SeccompDaemonEngine(
     ) -> LinuxNative.SyscallResult<Long, *> = engine.memory::write,
     private val hooks: SeccompConnectionHooks = SeccompConnectionHooks(),
 ) {
+    private val diagnostics: DiagnosticSink get() = hooks.diagnostics
     internal val connectionExecutor: ExecutorService = Executors.newFixedThreadPool(maxConnections) { r ->
         Thread(r).apply {
             isDaemon = true
@@ -138,6 +141,7 @@ internal class SeccompDaemonEngine(
         private const val CONNECTION_WORKER_DRAIN_TIMEOUT_MS = 5_000L
         private const val PROTOCOL_ACK_BYTE = 0xAC.toByte()
         private const val HANDSHAKE_ACK_TIMEOUT_MS = 30_000L
+        private const val DIAGNOSTIC_TAG = "SECCOMP-DAEMON"
         private const val PRELUDE_TIMEOUT_MS = 5_000L
     }
 
@@ -180,7 +184,7 @@ internal class SeccompDaemonEngine(
     private val failPoll: (String, Int) -> Nothing = { where, errno ->
         val failure = IllegalStateException("seccomp daemon $where poll failed with errno=$errno")
         if (fatalPollFailure.compareAndSet(null, failure)) {
-            System.err.println("[SECCOMP-DAEMON] ${failure.message ?: failure.javaClass.simpleName}")
+            diagnostics.emit(DiagnosticLevel.ERROR, DIAGNOSTIC_TAG, failure.message ?: failure.javaClass.simpleName)
             recordCleanup(SeccompCleanupOutcome.Incomplete(listOf(failure), emptyList()))
             triggerGlobalShutdown(checkNotNull(failure.message))
         }
@@ -197,11 +201,11 @@ internal class SeccompDaemonEngine(
                 UnixListenDaemonOutcome.Terminated,
                 -> Unit
                 is UnixListenDaemonOutcome.BenignObservation ->
-                    System.err.println("[SECCOMP-DAEMON] Lifecycle observation: ${outcome.name}")
+                    diagnostics.emit(DiagnosticLevel.INFO, DIAGNOSTIC_TAG, "Lifecycle observation: ${outcome.name}")
                 is UnixListenDaemonOutcome.ProtocolViolation ->
-                    System.err.println("[SECCOMP-DAEMON] Lifecycle protocol violation: ${outcome.state} + ${outcome.event}")
+                    diagnostics.emit(DiagnosticLevel.ERROR, DIAGNOSTIC_TAG, "Lifecycle protocol violation: ${outcome.state} + ${outcome.event}")
                 is UnixListenDaemonOutcome.PostTerminalObservation ->
-                    System.err.println("[SECCOMP-DAEMON] Post-terminal lifecycle observation: ${outcome.event}")
+                    diagnostics.emit(DiagnosticLevel.INFO, DIAGNOSTIC_TAG, "Post-terminal lifecycle observation: ${outcome.event}")
             }
         }
     }
@@ -213,13 +217,13 @@ internal class SeccompDaemonEngine(
     private fun executeEffect(effect: UnixListenDaemonEffect) {
             when (effect) {
                 is UnixListenDaemonEffect.LogListening ->
-                    System.err.println("[SECCOMP-DAEMON] Listening on ${effect.socketPath} (fd=${effect.serverFd})")
+                    diagnostics.emit(DiagnosticLevel.INFO, DIAGNOSTIC_TAG, "Listening on ${effect.socketPath} (fd=${effect.serverFd})")
                 is UnixListenDaemonEffect.PublishReady -> {
                     println(readySentinel)
                     System.out.flush()
                 }
                 is UnixListenDaemonEffect.LogShutdown ->
-                    System.err.println("[SECCOMP-DAEMON] Initiating graceful shutdown. Source: ${effect.source}.")
+                    diagnostics.emit(DiagnosticLevel.INFO, DIAGNOSTIC_TAG, "Initiating graceful shutdown. Source: ${effect.source}.")
                 is UnixListenDaemonEffect.CloseServer -> {
                     failedServerCloses.addIfAbsent(effect.serverFd)
                     SeccompCleanupInterpreter.closeResources(listOf({ closeServer(effect.serverFd) }), ::recordCleanup)
@@ -232,12 +236,12 @@ internal class SeccompDaemonEngine(
                     try {
                         if (!connectionExecutor.awaitTermination(CONNECTION_WORKER_DRAIN_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
                             cleanupFailures += IllegalStateException("Connection workers did not terminate before descriptor cleanup")
-                            System.err.println("[SECCOMP-DAEMON] Connection workers did not terminate before owned descriptor cleanup")
+                            diagnostics.emit(DiagnosticLevel.ERROR, DIAGNOSTIC_TAG, "Connection workers did not terminate before owned descriptor cleanup")
                         }
                     } catch (_: InterruptedException) {
                         Thread.currentThread().interrupt()
                         cleanupFailures += InterruptedException("Interrupted while waiting for connection workers")
-                        System.err.println("[SECCOMP-DAEMON] Interrupted while waiting for connection workers to terminate")
+                        diagnostics.emit(DiagnosticLevel.ERROR, DIAGNOSTIC_TAG, "Interrupted while waiting for connection workers to terminate")
                     }
                 }
                 is UnixListenDaemonEffect.CloseTrackedConnections -> {
@@ -371,7 +375,7 @@ internal class SeccompDaemonEngine(
             is SeccompCleanupOutcome.Incomplete -> {
                 outcome.failures.forEach { failure ->
                     if (cleanupFailures.none { it === failure }) cleanupFailures.add(failure)
-                    System.err.println("[SECCOMP-DAEMON] Incomplete cleanup: $failure")
+                    diagnostics.emit(DiagnosticLevel.ERROR, DIAGNOSTIC_TAG, "Incomplete cleanup: $failure")
                 }
             }
         }
@@ -535,17 +539,19 @@ internal class SeccompDaemonEngine(
         try {
             runOwnedProtocol(record, socketFd, connection)
         } catch (expectedInterrupt: InterruptedException) {
-            System.err.println("[SECCOMP-DAEMON] Connection handler interrupted: ${expectedInterrupt.message ?: expectedInterrupt.javaClass.simpleName}")
+            diagnostics.emit(DiagnosticLevel.INFO, DIAGNOSTIC_TAG, "Connection handler interrupted: ${expectedInterrupt.message ?: expectedInterrupt.javaClass.simpleName}")
             interrupted = true
         } catch (expectedInterruptedChannel: java.nio.channels.ClosedByInterruptException) {
-            System.err.println("[SECCOMP-DAEMON] Connection handler channel closed by interrupt: ${expectedInterruptedChannel.message ?: expectedInterruptedChannel.javaClass.simpleName}")
+            diagnostics
+                .emit(DiagnosticLevel.INFO, DIAGNOSTIC_TAG, "Connection handler channel closed by interrupt: ${expectedInterruptedChannel.message ?: expectedInterruptedChannel.javaClass.simpleName}")
             interrupted = true
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failedClose: NativeCloseFailure) {
             recordCleanup(SeccompCleanupOutcome.Incomplete(listOf(failedClose), emptyList()))
         } catch (expectedConnectionFailure: Exception) {
-            System.err.println("[SECCOMP-DAEMON-WARN] Connection handler terminated with exception: ${expectedConnectionFailure.message ?: expectedConnectionFailure.javaClass.simpleName}")
+            diagnostics
+                .emit(DiagnosticLevel.WARN, DIAGNOSTIC_TAG, "Connection handler terminated with exception: ${expectedConnectionFailure.message ?: expectedConnectionFailure.javaClass.simpleName}")
         } finally {
             try {
                 val current = synchronized(admissionGate) { record.currentOrNull ?: connection }
@@ -654,22 +660,22 @@ internal class SeccompDaemonEngine(
             SeccompConnectionOutcome.Terminated,
             -> Unit
             is SeccompConnectionOutcome.ProtocolViolation ->
-                System.err.println("[SECCOMP-DAEMON] Terminating malformed connection protocol: ${outcome.state} + ${outcome.event}")
+                diagnostics.emit(DiagnosticLevel.ERROR, DIAGNOSTIC_TAG, "Terminating malformed connection protocol: ${outcome.state} + ${outcome.event}")
         }
         for (effect in transition.effects) {
             when (effect) {
                 is SeccompConnectionEffect.RegisterListener -> {
-                    System.err.println("[SECCOMP-DAEMON] Received listener FD: ${effect.listenerFd.value}")
+                    diagnostics.emit(DiagnosticLevel.INFO, DIAGNOSTIC_TAG, "Received listener FD: ${effect.listenerFd.value}")
                     activeListeners.add(effect.listenerFd)
                 }
                 is SeccompConnectionEffect.LogAck ->
-                    System.err.println("[SECCOMP-DAEMON] Sending handshake ACK to socket ${connection.socketFd.value}")
+                    diagnostics.emit(DiagnosticLevel.INFO, DIAGNOSTIC_TAG, "Sending handshake ACK to socket ${connection.socketFd.value}")
                 is SeccompConnectionEffect.RunSession -> {
                     val active = connection as SeccompConnection.Active
-                    System.err.println("[SECCOMP-DAEMON] Starting session reactor for listener ${active.listenerFd.value}")
+                    diagnostics.emit(DiagnosticLevel.INFO, DIAGNOSTIC_TAG, "Starting session reactor for listener ${active.listenerFd.value}")
                     checkNotNull(record) { "Session requires an admitted original connection" }
                     handleSession(active, record)
-                    System.err.println("[SECCOMP-DAEMON] Session reactor finished. Closing connection.")
+                    diagnostics.emit(DiagnosticLevel.INFO, DIAGNOSTIC_TAG, "Session reactor finished. Closing connection.")
                 }
                 is SeccompConnectionEffect.CloseRejectedListener ->
                     SeccompCleanupInterpreter.closeResources(

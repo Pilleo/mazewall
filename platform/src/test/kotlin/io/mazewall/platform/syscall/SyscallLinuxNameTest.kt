@@ -29,4 +29,21 @@ class SyscallLinuxNameTest {
         assertNull(Syscall.fromLinuxName("Openat"))
         assertNull(Syscall.fromLinuxName(""))
     }
+
+    @Test
+    fun `fromNumber round-trips all available syscalls on AMD64 and AARCH64`() {
+        for (arch in listOf(Arch.AMD64, Arch.AARCH64)) {
+            val seenNumbers = HashSet<Int>()
+            for (entry in Syscall.entries) {
+                val nr = entry.numberFor(arch)
+                if (nr >= 0) {
+                    if (seenNumbers.add(nr)) {
+                        assertEquals(entry, Syscall.fromNumber(arch, nr), "Reverse lookup failed for $entry ($nr) on $arch")
+                    }
+                }
+            }
+            assertNull(Syscall.fromNumber(arch, -1))
+            assertNull(Syscall.fromNumber(arch, 9999))
+        }
+    }
 }

@@ -10,8 +10,8 @@ internal object SupervisorSyscallResolver {
         number: Int,
         arch: Arch,
     ): SupervisorSyscallResolution =
-        Syscall.entries
-            .firstOrNull { it.numberFor(arch) == number }
+        Syscall
+            .fromNumber(arch, number)
             ?.let(SupervisorSyscallResolution::Known)
             ?: SupervisorSyscallResolution.Unknown(SyscallNumber(number), arch)
 }
