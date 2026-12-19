@@ -1,7 +1,12 @@
 package io.mazewall.sbob.gradle.internal
 
 import io.mazewall.sbob.core.GeneratorOptions
+import io.mazewall.sbob.schema.ExitCode
+import io.mazewall.sbob.schema.JvmEffect
+import io.mazewall.sbob.schema.LibraryCapabilityOverride
+import io.mazewall.sbob.schema.LibraryCapabilityPolicy
 import io.mazewall.sbob.schema.PackagingLayout
+import io.mazewall.sbob.schema.SbobFailureException
 import io.mazewall.sbob.schema.SbobWaivers
 import java.io.File
 import java.nio.file.Files
@@ -22,6 +27,9 @@ internal object TaskOptionsMapper {
         val strictLibraryClassLoading: Boolean = false,
         val referenceDateRaw: String? = null,
         val metadataRepos: List<Path> = emptyList(),
+        val useBuiltinLibrarySummaries: Boolean = true,
+        val libraryCapabilitiesFile: File? = null,
+        val libraryCapabilityOverrides: List<String> = emptyList(),
     )
 
     fun buildOptions(request: OptionsRequest): GeneratorOptions {
@@ -44,6 +52,54 @@ internal object TaskOptionsMapper {
             embedSpringAotProperty = request.embedSpringAotProperty,
             strictLibraryClassLoading = request.strictLibraryClassLoading,
             metadataRepos = request.metadataRepos,
+            libraryCapabilities = buildLibraryPolicy(request),
         )
     }
+
+    private fun buildLibraryPolicy(request: OptionsRequest): LibraryCapabilityPolicy {
+        val policyPath = request.libraryCapabilitiesFile?.toPath()
+        val base =
+            if (policyPath != null && Files.isRegularFile(policyPath)) {
+                LibraryCapabilityPolicy.fromYaml(Files.readString(policyPath))
+            } else {
+                LibraryCapabilityPolicy()
+            }
+        val mergedOverrides = base.overrides + request.libraryCapabilityOverrides.map(::parseOverrideSpec)
+        return base.copy(
+            useBuiltinCatalog = base.useBuiltinCatalog && request.useBuiltinLibrarySummaries,
+            overrides = mergedOverrides,
+        )
+    }
+
+    private fun parseOverrideSpec(raw: String): LibraryCapabilityOverride {
+        val parts = raw.split('|', limit = OVERRIDE_SPEC_PARTS)
+        if (parts.size != OVERRIDE_SPEC_PARTS) {
+            throw invalidSpec("Malformed library capability override '$raw'")
+        }
+        val action = parts[0]
+        val module = parts[1]
+        val effects = parseEffects(parts[2], raw)
+        return when (action) {
+            "ALLOW" -> LibraryCapabilityOverride(module = module, allowEffects = effects)
+            "ALLOW_STARTUP" -> LibraryCapabilityOverride(module = module, allowStartupOnlyEffects = effects)
+            "DISABLE" -> LibraryCapabilityOverride(module = module, disableSummary = true)
+            else -> throw invalidSpec("Unknown library capability override action '$action'")
+        }
+    }
+
+    private fun parseEffects(
+        rawEffects: String,
+        fullSpec: String,
+    ): Set<JvmEffect> =
+        rawEffects
+            .split(',')
+            .filter(String::isNotBlank)
+            .map { name ->
+                JvmEffect.entries.firstOrNull { it.name == name }
+                    ?: throw invalidSpec("Unsupported JvmEffect '$name' in library capability override '$fullSpec'")
+            }.toSet()
+
+    private fun invalidSpec(message: String): SbobFailureException = SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, message)
+
+    private const val OVERRIDE_SPEC_PARTS = 3
 }

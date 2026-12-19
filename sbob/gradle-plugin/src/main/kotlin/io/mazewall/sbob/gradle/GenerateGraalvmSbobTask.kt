@@ -15,6 +15,7 @@ import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.Nested
 import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.PathSensitive
@@ -63,6 +64,9 @@ public abstract class GenerateGraalvmSbobTask : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     public abstract val metadataRepos: ConfigurableFileCollection
 
+    @get:Nested
+    public abstract val libraryCapabilities: LibraryCapabilitiesSpec
+
     @get:Input
     public abstract val assertVendor: Property<Boolean>
 
@@ -93,6 +97,9 @@ public abstract class GenerateGraalvmSbobTask : DefaultTask() {
                     embedSpringAotProperty = false,
                     referenceDateRaw = referenceDateUtc.orNull,
                     metadataRepos = metadataRepos.files.map(File::toPath).sorted(),
+                    useBuiltinLibrarySummaries = libraryCapabilities.useBuiltinCatalog.getOrElse(true),
+                    libraryCapabilitiesFile = libraryCapabilities.policyFile.orNull?.asFile,
+                    libraryCapabilityOverrides = libraryCapabilities.overrideSpecs.getOrElse(emptyList()),
                 ),
             )
         val result = SbobGenerator.analyze(universe, options)

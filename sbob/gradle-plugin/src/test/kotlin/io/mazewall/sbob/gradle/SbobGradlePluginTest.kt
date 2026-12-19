@@ -1,8 +1,11 @@
 package io.mazewall.sbob.gradle
 
 import io.mazewall.sbob.core.SealVerifier
+import io.mazewall.sbob.gradle.internal.TaskOptionsMapper
+import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.RuntimeKind
+import io.mazewall.sbob.schema.SbobFailureException
 import io.mazewall.sbob.schema.SbobJvmProfile
 import io.mazewall.sbob.schema.SbobSealManifest
 import org.gradle.api.Plugin
@@ -11,6 +14,7 @@ import org.gradle.api.tasks.bundling.Jar
 import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -89,6 +93,70 @@ class SbobGradlePluginTest {
         assertEquals(setOf(repoDir), genTask.metadataRepos.files)
         assertEquals(setOf(repoDir), sealTask.metadataRepos.files)
         assertEquals(setOf(repoDir), graalTask.metadataRepos.files)
+
+        val capsFile = Files.writeString(tmp.resolve("lib-caps.yaml"), "useBuiltinCatalog: true\noverrides: []\n").toFile()
+        ext.libraryCapabilities { caps ->
+            caps.useBuiltinCatalog.set(false)
+            caps.policyFile.set(capsFile)
+            caps.allow("ch.qos.logback:*", JvmEffect.JVM_EFFECT_NET_CONNECT_TCP)
+            caps.allowStartupOnly("io.netty:netty-common", JvmEffect.JVM_EFFECT_PROCESS_EXEC)
+            caps.disable("org.demo:raw")
+        }
+        assertFalse(genTask.libraryCapabilities.useBuiltinCatalog.get())
+        assertEquals(
+            capsFile,
+            genTask.libraryCapabilities.policyFile
+                .get()
+                .asFile,
+        )
+        assertEquals(
+            3,
+            sealTask.libraryCapabilities.overrideSpecs
+                .get()
+                .size,
+        )
+        assertEquals(
+            3,
+            graalTask.libraryCapabilities.overrideSpecs
+                .get()
+                .size,
+        )
+
+        val mapped =
+            TaskOptionsMapper.buildOptions(
+                TaskOptionsMapper.OptionsRequest(
+                    layout = PackagingLayout.FAT_JAR,
+                    useBuiltinLibrarySummaries = false,
+                    libraryCapabilitiesFile = capsFile,
+                    libraryCapabilityOverrides = ext.libraryCapabilities.overrideSpecs.get(),
+                ),
+            )
+        assertFalse(mapped.libraryCapabilities.useBuiltinCatalog)
+        assertEquals(3, mapped.libraryCapabilities.overrides.size)
+        assertThrows(SbobFailureException::class.java) {
+            TaskOptionsMapper.buildOptions(
+                TaskOptionsMapper.OptionsRequest(
+                    layout = PackagingLayout.FAT_JAR,
+                    libraryCapabilityOverrides = listOf("BAD_FORMAT"),
+                ),
+            )
+        }
+        assertThrows(SbobFailureException::class.java) {
+            TaskOptionsMapper.buildOptions(
+                TaskOptionsMapper.OptionsRequest(
+                    layout = PackagingLayout.FAT_JAR,
+                    libraryCapabilityOverrides = listOf("NOPE|a:b|"),
+                ),
+            )
+        }
+        assertThrows(SbobFailureException::class.java) {
+            TaskOptionsMapper.buildOptions(
+                TaskOptionsMapper.OptionsRequest(
+                    layout = PackagingLayout.FAT_JAR,
+                    libraryCapabilityOverrides = listOf("ALLOW|a:b|NO_SUCH_EFFECT"),
+                ),
+            )
+        }
     }
 
     @Test

@@ -36,6 +36,7 @@ internal object RuntimeProfileProjector {
         audit: UnsoundnessGuard.VerifiedAudit,
         scopedEntrypoints: List<SbobJvmProfile.ScopedEntrypoint>,
         jdkModules: SbobJvmProfile.JdkModules,
+        appliedLibrarySummaries: List<SbobJvmProfile.AppliedLibrarySummary> = emptyList(),
     ): GeneratorResult {
         val classesAllow = formatSortedLines(outcome.callGraph.reachableClasses)
         val proxiesAllow = formatProxyTuples(outcome.callGraph.dynamicProxyTuples)
@@ -62,6 +63,7 @@ internal object RuntimeProfileProjector {
                 scopedEntrypoints = scopedEntrypoints,
                 jdkModules = jdkModules,
                 digests = digests,
+                appliedLibrarySummaries = appliedLibrarySummaries,
             )
         val jvmBytes = jvmProfile.toYaml().toByteArray(StandardCharsets.UTF_8)
         val jvmProfileSha256 = Sha256.hex(jvmBytes)
@@ -120,6 +122,7 @@ internal object RuntimeProfileProjector {
         scopedEntrypoints: List<SbobJvmProfile.ScopedEntrypoint>,
         jdkModules: SbobJvmProfile.JdkModules,
         digests: CompanionDigests,
+        appliedLibrarySummaries: List<SbobJvmProfile.AppliedLibrarySummary>,
     ): SbobJvmProfile {
         val required = outcome.phaseAEffects.sortedBy { it.ordinal }
         val absent = JvmEffect.entries.filter { it !in outcome.phaseAEffects }
@@ -186,6 +189,7 @@ internal object RuntimeProfileProjector {
                     appliedWaivers = audit.appliedWaivers,
                     referenceDateUtc = audit.effectiveReferenceDateUtc,
                     boundedLibraryEscapes = audit.boundedLibraryEscapes,
+                    appliedLibrarySummaries = appliedLibrarySummaries,
                 ),
         )
     }

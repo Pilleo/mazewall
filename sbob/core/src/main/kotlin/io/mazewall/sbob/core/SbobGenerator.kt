@@ -4,6 +4,7 @@ import io.mazewall.sbob.core.internal.AotBeanGraphExtractor
 import io.mazewall.sbob.core.internal.ContractValidator
 import io.mazewall.sbob.core.internal.JdkModuleClosure
 import io.mazewall.sbob.core.internal.JdkRuntimeIndex
+import io.mazewall.sbob.core.internal.LibraryCapabilityResolver
 import io.mazewall.sbob.core.internal.LoggingConfigAnalyzer
 import io.mazewall.sbob.core.internal.ReachabilityMetadataParser
 import io.mazewall.sbob.core.internal.RtaCallGraphEngine
@@ -39,6 +40,7 @@ public object SbobGenerator {
     ): GeneratorResult {
             val contract = ContractValidator.validate(universe, options, jdkIndex)
             val reachability = ReachabilityMetadataParser.parse(universe, options.metadataRepos)
+            val librarySummaries = LibraryCapabilityResolver.resolve(universe, options.metadataRepos, options.libraryCapabilities)
             val aotGraph = AotBeanGraphExtractor.extract(universe, contract)
             val logging = LoggingConfigAnalyzer.analyze(universe)
 
@@ -50,6 +52,7 @@ public object SbobGenerator {
                     reachability = reachability,
                     logging = logging,
                     waivers = options.waivers,
+                    librarySummaries = librarySummaries,
                 )
 
             val verifiedAudit =
@@ -70,6 +73,7 @@ public object SbobGenerator {
                     jdkIndex = jdkIndex,
                     reachability = reachability,
                     waivers = options.waivers,
+                    librarySummaries = librarySummaries,
                 )
 
             val jdkModules =
@@ -90,6 +94,7 @@ public object SbobGenerator {
                 audit = verifiedAudit,
                 scopedEntrypoints = scopedEntrypoints,
                 jdkModules = jdkModules,
+                appliedLibrarySummaries = librarySummaries.toAppliedAuditList(),
             )
         }
 }

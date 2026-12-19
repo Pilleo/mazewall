@@ -159,6 +159,59 @@ class SbobCliTest {
     }
 
     @Test
+    fun `supports --library-capabilities and --no-builtin-library-summaries and fails closed when file missing`(
+        @TempDir tmp: Path,
+    ) {
+        val rawJar = buildMinimalBoot4AotJar(tmp.resolve("orders-cap.jar"), includeAot = true)
+        val policyFile = tmp.resolve("lib-caps.yaml")
+        Files.writeString(
+            policyFile,
+            """
+            schemaVersion: "1.5.4"
+            useBuiltinCatalog: true
+            customSummaries: []
+            overrides:
+              - module: "ch.qos.logback:*"
+                allowEffects: [JVM_EFFECT_NET_CONNECT_TCP]
+            """.trimIndent(),
+            StandardCharsets.UTF_8,
+        )
+        val helpOut = assertCliSuccess(listOf("generate", "--help"))
+        assertTrue(helpOut.contains("--library-capabilities"))
+        assertTrue(helpOut.contains("--no-builtin-library-summaries"))
+
+        val genOut = tmp.resolve("gen-caps")
+        assertCliSuccess(
+            listOf(
+                "generate",
+                "--jar",
+                rawJar.toString(),
+                "--output-dir",
+                genOut.toString(),
+                "--library-capabilities",
+                policyFile.toString(),
+                "--no-builtin-library-summaries",
+            ),
+        )
+        assertTrue(Files.isRegularFile(genOut.resolve(SbobSealManifest.PATH_JVM_YAML)))
+
+        val (missingCode, _, missingErr) =
+            runCli(
+                listOf(
+                    "generate",
+                    "--jar",
+                    rawJar.toString(),
+                    "--output-dir",
+                    tmp.resolve("gen-missing-caps").toString(),
+                    "--library-capabilities",
+                    tmp.resolve("absent-caps.yaml").toString(),
+                ),
+            )
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION.code, missingCode)
+        assertTrue(missingErr.contains("ERR_INVALID_CONFIGURATION"))
+    }
+
+    @Test
     fun `fails closed on non-AOT JARs tampered seals and invalid invocations`(
         @TempDir tmp: Path,
     ) {

@@ -25,6 +25,7 @@ internal object CliArgsParser {
         setOf(
             "assert-vendor",
             "help",
+            "no-builtin-library-summaries",
             "require-readonly-mount",
         )
 

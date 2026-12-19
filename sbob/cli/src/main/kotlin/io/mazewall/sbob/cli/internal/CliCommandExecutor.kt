@@ -14,6 +14,7 @@ import io.mazewall.sbob.graalvm.PointsToUniverseExtractor
 import io.mazewall.sbob.graalvm.RtaVsPointsToBenchmark
 import io.mazewall.sbob.graalvm.SbobArtifactWriter
 import io.mazewall.sbob.schema.ExitCode
+import io.mazewall.sbob.schema.LibraryCapabilityPolicy
 import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.SbobFailureException
 import io.mazewall.sbob.schema.SbobJvmProfile
@@ -258,6 +259,7 @@ internal object CliCommandExecutor {
                         .atOffset(java.time.ZoneOffset.UTC)
                         .toLocalDate()
                 }
+        val libraryCapabilities = parseLibraryCapabilities(parsed)
         val embedProps = parsed.optionalSingle("embed-spring-aot-property")?.equals("false", ignoreCase = true) != true
         return GeneratorOptions(
             packagingLayout = parseLayout(parsed, defaultLayout),
@@ -271,7 +273,20 @@ internal object CliCommandExecutor {
             targetJdkHome = parsed.optionalSingle("target-jdk-home")?.let { Path.of(it) },
             embedSpringAotProperty = embedProps,
             metadataRepos = parsed.multi("metadata-repo").map { Path.of(it) },
+            libraryCapabilities = libraryCapabilities,
         )
+    }
+
+    private fun parseLibraryCapabilities(parsed: ParsedCliArgs): LibraryCapabilityPolicy {
+        val base =
+            parsed.optionalSingle("library-capabilities")?.let { pathRaw ->
+                val path = Path.of(pathRaw)
+                if (!Files.isRegularFile(path)) {
+                    throw SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, "Missing library capabilities file: $path")
+                }
+                LibraryCapabilityPolicy.fromYaml(Files.readString(path))
+            } ?: LibraryCapabilityPolicy()
+        return if (parsed.hasFlag("no-builtin-library-summaries")) base.copy(useBuiltinCatalog = false) else base
     }
 
     private fun parseLayout(
