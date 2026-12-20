@@ -159,24 +159,25 @@ public class RealNativeStackContexts private constructor(
 
         fun register(): LiveSetup<WorkerOwner> {
             require(worker == null && validAdapter() && Thread.currentThread() === thread && !thread.isVirtual && state === ReceiptState.New)
-            return perform(LiveStackOperation.Register) { recoverWorker() }
+            return perform(::recoverWorker) { currentTid -> LiveStackCommand.Register(owner, enrollment.generation, currentTid) }
         }
 
         fun begin(): LiveSetup<TaskLease> {
             val originalWorker = requireNotNull(worker)
             require(validAdapter() && Thread.currentThread() === thread && !thread.isVirtual && state === ReceiptState.New)
             require(runtime.process.gettid() == originalWorker.tid) { "Task worker TID differs from current thread" }
-            return perform(LiveStackOperation.Begin) { recoverTask() }
+            return perform(::recoverTask) { LiveStackCommand.Begin(originalWorker) }
         }
 
         private fun <T> perform(
-            operation: LiveStackOperation,
             finish: () -> LiveSetup<T>,
+            buildCommand: (Tid) -> LiveStackCommand.Lifecycle,
         ): LiveSetup<T> {
             val result = adapter.setup(owner) {
-                val currentTid = resolveReceiptTid(operation)
-                executeReceiptOperation(operation, currentTid)
-                afterValidated(operation.wire)
+                val currentTid = resolveReceiptTid()
+                val command = buildCommand(currentTid)
+                executeReceiptOperation(command, currentTid)
+                afterValidated(command.operation.wire)
                 finish()
             }
             Reference.reachabilityFence(retained)
@@ -186,21 +187,22 @@ public class RealNativeStackContexts private constructor(
             }
         }
 
-        private fun resolveReceiptTid(operation: LiveStackOperation): Tid =
-            if (operation == LiveStackOperation.Register) {
+        private fun resolveReceiptTid(): Tid =
+            if (worker == null) {
                 state = ReceiptState.Preparing
                 bridge.prepareWorker()
                 runtime.process.gettid().also { preparedTid -> require(preparedTid.value > 0) }
             } else {
-                checkNotNull(worker).tid
+                worker.tid
             }
 
         private fun executeReceiptOperation(
-            operation: LiveStackOperation,
+            command: LiveStackCommand.Lifecycle,
             currentTid: Tid,
         ) {
+            val operation = command.operation
             Arena.ofConfined().use { arena ->
-                val request = LiveStackProtocolCodec.request(process, arena, operation, owner, worker, generation = enrollment.generation, tid = currentTid)
+                val request = LiveStackProtocolCodec.request(process, arena, command)
                 val input = request.toArray(JAVA_INT)
                 val output = arena.allocate(LiveStackLayouts.receipt)
                 state = ReceiptState.Attempting
@@ -215,7 +217,7 @@ public class RealNativeStackContexts private constructor(
                     state = ReceiptState.Terminal
                     throw NativeRefusal(LiveStackProtocolCodec.failure(raw, reason))
                 }
-                LiveStackProtocolCodec.validateReceipt(output, operation, process, owner, worker, null, null, enrollment.generation, currentTid)
+                LiveStackProtocolCodec.validateReceipt(output, process, command)
                 state = ReceiptState.Validated(currentTid, rawId)
             }
         }
@@ -294,7 +296,7 @@ public class RealNativeStackContexts private constructor(
 
     override fun reserve(capacity: WorkerCapacity): LiveSetup<InstallationOwner> =
         setup(null) {
-            val receipt = lifecycle(LiveStackOperation.Reserve, capacity = capacity)
+            val receipt = lifecycle(LiveStackCommand.Reserve(capacity))
             InstallationOwner(this, process, InstallationId(receipt.installation), capacity)
         }
 
@@ -336,7 +338,7 @@ public class RealNativeStackContexts private constructor(
         setup(owner) {
             require(enrollment.owner === owner && owner.state === InstallationState.Staging)
             bridge.checkSeal(owner.installation.value, enrollment.generation.value)
-            lifecycle(LiveStackOperation.Seal, owner, generation = enrollment.generation)
+            lifecycle(LiveStackCommand.Seal(owner, enrollment.generation))
             owner.sealed(enrollment)
         }
 
@@ -348,29 +350,29 @@ public class RealNativeStackContexts private constructor(
             bridge.prepareWorker()
             val tid = runtime.process.gettid()
             require(tid.value > 0)
-            val receipt = lifecycle(LiveStackOperation.Register, owner, generation = state.enrollment.generation, tid = tid)
+            val receipt = lifecycle(LiveStackCommand.Register(owner, state.enrollment.generation, tid))
             WorkerOwner(owner, WorkerId(receipt.worker), tid)
         }
 
     override fun beginCurrent(worker: WorkerOwner): LiveSetup<TaskLease> =
         setup(worker.owner) {
-            val receipt = lifecycle(LiveStackOperation.Begin, worker.owner, worker)
+            val receipt = lifecycle(LiveStackCommand.Begin(worker))
             TaskLease(worker, TaskId(receipt.task))
         }
 
     override fun endCurrent(task: TaskLease): LiveCompletion =
         completion(task.worker.owner) {
-            lifecycle(LiveStackOperation.End, task.worker.owner, task.worker, task)
+            lifecycle(LiveStackCommand.End(task))
         }
 
-    override fun invalidate(owner: InstallationOwner): LiveCompletion = completion(owner) { lifecycle(LiveStackOperation.Invalidate, owner) }
+    override fun invalidate(owner: InstallationOwner): LiveCompletion = completion(owner) { lifecycle(LiveStackCommand.Invalidate(owner)) }
 
     override fun retireWorker(worker: WorkerOwner): LiveCompletion =
         completion(worker.owner) {
-            lifecycle(LiveStackOperation.RetireWorker, worker.owner, worker)
+            lifecycle(LiveStackCommand.RetireWorker(worker))
         }
 
-    override fun retireInstallation(owner: InstallationOwner): LiveCompletion = completion(owner) { lifecycle(LiveStackOperation.RetireInstallation, owner) }
+    override fun retireInstallation(owner: InstallationOwner): LiveCompletion = completion(owner) { lifecycle(LiveStackCommand.RetireInstallation(owner)) }
 
     override fun copy(
         task: TaskLease,
@@ -381,7 +383,7 @@ public class RealNativeStackContexts private constructor(
         val retained = binding
         return try {
             Arena.ofConfined().use { arena ->
-                val request = LiveStackProtocolCodec.request(process, arena, LiveStackOperation.Copy, task.worker.owner, task.worker, task, invocation = expectedInvocation)
+                val request = LiveStackProtocolCodec.request(process, arena, LiveStackCommand.Copy(task, expectedInvocation))
                 val input = request.toArray(JAVA_INT)
                 val output = arena.allocate(LiveStackLayouts.snapshot)
                 val raw = retained.transport.copy(request, LiveStackLayouts.requestBytes, output, LiveStackLayouts.snapshotBytes)
@@ -508,25 +510,18 @@ public class RealNativeStackContexts private constructor(
         val failed = Corruption(LiveFailure(LiveFailureStatus.InternalFailure, LiveFailureReason.Malformed, cause), owner)
         if (corruption.compareAndSet(null, failed) && owner != null) {
             // Retain the real cleanup owner and outcome; corrupt payload never mints authority.
-            failed.invalidation.set(completion(owner) { lifecycle(LiveStackOperation.Invalidate, owner) })
+            failed.invalidation.set(completion(owner) { lifecycle(LiveStackCommand.Invalidate(owner)) })
         }
         // The first latch owns invalidation; each caller must retain its own failure cause.
         return failed
     }
 
-    private fun lifecycle(
-        operation: LiveStackOperation,
-        owner: InstallationOwner? = null,
-        worker: WorkerOwner? = null,
-        task: TaskLease? = null,
-        capacity: WorkerCapacity? = null,
-        generation: CodeGeneration? = null,
-        tid: Tid? = null,
-    ): LiveReceipt {
+    private fun lifecycle(command: LiveStackCommand.Lifecycle): LiveReceipt {
         val retained = binding
+        val operation = command.operation
         return try {
             Arena.ofConfined().use { arena ->
-                val request = LiveStackProtocolCodec.request(process, arena, operation, owner, worker, task, capacity, generation, tid)
+                val request = LiveStackProtocolCodec.request(process, arena, command)
                 val input = request.toArray(JAVA_INT)
                 val output = arena.allocate(LiveStackLayouts.receipt)
                 val raw = retained.transport.lifecycle(request, LiveStackLayouts.requestBytes, output, LiveStackLayouts.receiptBytes)
@@ -537,7 +532,7 @@ public class RealNativeStackContexts private constructor(
                     LiveStackProtocolCodec.zeroPayload(output)
                     throw NativeRefusal(LiveStackProtocolCodec.failure(raw, reason))
                 }
-                LiveStackProtocolCodec.decodeReceipt(output, operation, process, owner, worker, task, capacity, generation, tid)
+                LiveStackProtocolCodec.decodeReceipt(output, process, command)
             }
         } finally {
             Reference.reachabilityFence(retained)
@@ -545,6 +540,10 @@ public class RealNativeStackContexts private constructor(
     }
 
     public companion object {
+        init {
+            Class.forName(LiveStackProtocolCodec::class.java.name)
+        }
+
         private val noAfterValidated: (Int) -> Unit = {}
         private val identityFailure = LiveFailure(LiveFailureStatus.Stale, LiveFailureReason.IdentityMismatch)
 

@@ -82,49 +82,83 @@ internal data class CanonicalDispatchState(
             (neverStarted || returned || terminated)
 }
 
+private class FailureSlot {
+    @Volatile
+    var failure: Throwable? = null
+        private set
+
+    private var delivered = false
+
+    var unknown: Boolean = false
+        private set
+
+    fun overwrite(cause: Throwable) {
+        failure = cause
+    }
+
+    fun recordFirst(
+        cause: Throwable,
+        markUnknown: Boolean = false,
+    ) {
+        if (failure == null) failure = cause
+        if (markUnknown) unknown = true
+    }
+
+    fun markUnknown() {
+        unknown = true
+    }
+
+    fun markDeliveredIfSame(error: Error) {
+        if (failure === error) delivered = true
+    }
+
+    fun undeliveredErrorOrNull(): Error? {
+        val current = failure
+        return if (current is Error && !delivered) current else null
+    }
+}
+
 internal class CanonicalFailureLedger {
-    @Volatile
-    var installFailure: Throwable? = null
-        private set
+    private val install = FailureSlot()
+    private val caller = FailureSlot()
+    private val cleanup = FailureSlot()
+    private val metadata = FailureSlot()
+    private val allSlots = arrayOf(install, caller, cleanup, metadata)
+    private val mergeableSlots = arrayOf(install, caller, cleanup)
 
-    @Volatile
-    var callerFailure: Throwable? = null
-        private set
+    val installFailure: Throwable?
+        get() = install.failure
 
-    @Volatile
-    var cleanupFailure: Throwable? = null
-        private set
+    val callerFailure: Throwable?
+        get() = caller.failure
 
-    @Volatile
-    var metadataFailure: Throwable? = null
-        private set
+    val cleanupFailure: Throwable?
+        get() = cleanup.failure
+
+    val metadataFailure: Throwable?
+        get() = metadata.failure
 
     @Volatile
     var primary: Throwable? = null
         private set
 
-    private var installDelivered = false
-    private var callerDelivered = false
-    private var cleanupDelivered = false
-    private var metadataDelivered = false
+    val installUnknown: Boolean
+        get() = install.unknown
 
-    var installUnknown: Boolean = false
-        private set
+    val cleanupUnknown: Boolean
+        get() = cleanup.unknown
 
-    var cleanupUnknown: Boolean = false
-        private set
-
-    var metadataUnknown: Boolean = false
-        private set
+    val metadataUnknown: Boolean
+        get() = metadata.unknown
 
     val isHistoryOnlyHelperEligible: Boolean
-        get() = cleanupUnknown && !metadataUnknown && !installUnknown
+        get() = cleanup.unknown && !metadata.unknown && !install.unknown
 
     val retirementTerminalUnknown: Boolean
-        get() = installFailure != null || installUnknown || cleanupUnknown || metadataUnknown
+        get() = install.failure != null || install.unknown || cleanup.unknown || metadata.unknown
 
     val claimBlockedByUnknown: Boolean
-        get() = cleanupUnknown || metadataUnknown
+        get() = cleanup.unknown || metadata.unknown
 
     fun selectPrimary(failure: Throwable) {
         val prior = primary
@@ -136,57 +170,42 @@ internal class CanonicalFailureLedger {
     }
 
     fun recordInstall(failure: Throwable) {
-        installFailure = failure
+        install.overwrite(failure)
         selectPrimary(failure)
     }
 
     fun recordCaller(failure: Throwable) {
-        if (callerFailure == null) callerFailure = failure
+        caller.recordFirst(failure)
         selectPrimary(failure)
     }
 
     fun recordCleanup(failure: Throwable) {
-        if (cleanupFailure == null) cleanupFailure = failure
+        cleanup.recordFirst(failure, markUnknown = true)
         selectPrimary(failure)
-        cleanupUnknown = true
     }
 
     fun recordMetadata(failure: Throwable) {
-        if (metadataFailure == null) metadataFailure = failure
+        metadata.recordFirst(failure, markUnknown = true)
         selectPrimary(failure)
-        metadataUnknown = true
     }
 
     fun markInstallUnknown() {
-        installUnknown = true
+        install.markUnknown()
     }
 
     fun markDelivered(failure: Error) {
-        if (installFailure === failure) installDelivered = true
-        if (callerFailure === failure) callerDelivered = true
-        if (cleanupFailure === failure) cleanupDelivered = true
-        if (metadataFailure === failure) metadataDelivered = true
-    }
-
-    fun nextUndeliveredError(): Error? {
-        val install = installFailure
-        val caller = callerFailure
-        val cleanup = cleanupFailure
-        val metadata = metadataFailure
-        return when {
-            install is Error && !installDelivered -> install
-            caller is Error && !callerDelivered -> caller
-            cleanup is Error && !cleanupDelivered -> cleanup
-            metadata is Error && !metadataDelivered -> metadata
-            else -> null
+        for (slot in allSlots) {
+            slot.markDeliveredIfSame(failure)
         }
     }
 
+    fun nextUndeliveredError(): Error? = allSlots.firstNotNullOfOrNull { it.undeliveredErrorOrNull() }
+
     fun mergePrimaryWithFailures(selected: Throwable): Throwable {
         var merged = selected
-        installFailure?.let { merged = CleanupFailures.merge(merged, it) }
-        callerFailure?.let { merged = CleanupFailures.merge(merged, it) }
-        cleanupFailure?.let { merged = CleanupFailures.merge(merged, it) }
+        for (slot in mergeableSlots) {
+            slot.failure?.let { merged = CleanupFailures.merge(merged, it) }
+        }
         return merged
     }
 
@@ -197,5 +216,5 @@ internal class CanonicalFailureLedger {
         if (primary === selected) primary = merged
     }
 
-    fun unknownHistory(): Throwable = primary ?: installFailure ?: IllegalStateException("Runtime acquisition outcome is unknown")
+    fun unknownHistory(): Throwable = primary ?: install.failure ?: IllegalStateException("Runtime acquisition outcome is unknown")
 }
