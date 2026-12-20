@@ -2,10 +2,15 @@ package io.mazewall.portal
 
 import io.mazewall.enforcer.api.ContainmentChildLaunch
 import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.fd.FdOwnership
+import io.mazewall.platform.fd.FdState
+import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.NativeCloseFailure
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.SocketManager
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ArrayBlockingQueue
@@ -22,6 +27,195 @@ import java.util.logging.Logger
 internal const val BROKER_POLL_SLICE_MS = 50
 internal const val WORKER_REAP_TIMEOUT_MS = 2_000L
 private const val OUTPUT_PUMP_JOIN_TIMEOUT_MS = 1_000L
+
+private typealias UnixSocketFd = FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>
+
+internal sealed interface ResourceSlot<out T : Any> {
+    data object Pending : ResourceSlot<Nothing>
+
+    data class Live<out T : Any>(
+        val value: T,
+    ) : ResourceSlot<T>
+
+    data object Retired : ResourceSlot<Nothing>
+
+    val isRetired: Boolean get() = this is Retired
+    val liveOrNull: T? get() = (this as? Live)?.value
+}
+
+internal sealed interface ProcessLifecycle {
+    data object Pending : ProcessLifecycle
+
+    data class Running(
+        val handle: PortalWorkerLaunchHandle,
+    ) : ProcessLifecycle
+
+    data class Destroyed(
+        val handle: PortalWorkerLaunchHandle,
+    ) : ProcessLifecycle
+
+    data object Reaped : ProcessLifecycle
+
+    val isReaped: Boolean get() = this is Reaped
+}
+
+internal sealed interface ChannelTarget {
+    data class Peer(
+        val socket: UnixSocketFd,
+    ) : ChannelTarget
+
+    data class Bound(
+        val channel: PortalChannel,
+    ) : ChannelTarget
+}
+
+internal class WorkerRetirementTracker(
+    var channel: ResourceSlot<ChannelTarget> = ResourceSlot.Pending,
+    var server: ResourceSlot<UnixSocketFd> = ResourceSlot.Pending,
+    var process: ProcessLifecycle = ProcessLifecycle.Pending,
+    var cgroup: ResourceSlot<PortalCgroupHandle> = ResourceSlot.Pending,
+    var pump: ResourceSlot<PortalWorkerOutput> = ResourceSlot.Pending,
+    var endpointRetired: Boolean = false,
+) {
+    val allRetired: Boolean
+        get() = channel.isRetired && server.isRetired && process.isReaped && cgroup.isRetired && pump.isRetired && endpointRetired
+
+    fun retireChannel(
+        cleanup: CleanupCollector,
+        resource: String,
+        sockets: SocketManager,
+        deadline: Deadline?,
+        finalizeAbsent: Boolean,
+    ) {
+        when (val current = channel) {
+            ResourceSlot.Retired -> Unit
+            ResourceSlot.Pending -> if (finalizeAbsent) channel = ResourceSlot.Retired
+            is ResourceSlot.Live -> {
+                val action: () -> Unit = when (val target = current.value) {
+                    is ChannelTarget.Bound -> ({ target.channel.retire(deadline) })
+                    is ChannelTarget.Peer -> ({ sockets.close(target.socket) })
+                }
+                WorkerResourceRetirement.retireChannel(cleanup, resource, action) {
+                    channel = ResourceSlot.Retired
+                }
+            }
+        }
+    }
+
+    fun retireServer(
+        cleanup: CleanupCollector,
+        resource: String,
+        sockets: SocketManager,
+        finalizeAbsent: Boolean,
+    ) {
+        when (val current = server) {
+            ResourceSlot.Retired -> Unit
+            ResourceSlot.Pending -> if (finalizeAbsent) server = ResourceSlot.Retired
+            is ResourceSlot.Live ->
+                WorkerResourceRetirement.retireServer(cleanup, resource, sockets, current.value) {
+                    server = ResourceSlot.Retired
+                }
+        }
+    }
+
+    fun retireProcess(
+        cleanup: CleanupCollector,
+        label: String,
+        deadline: Deadline?,
+        unreapedMessage: () -> String,
+        finalizeAbsent: Boolean,
+    ) {
+        when (val current = process) {
+            ProcessLifecycle.Reaped -> return
+            ProcessLifecycle.Pending -> {
+                if (finalizeAbsent) process = ProcessLifecycle.Reaped
+                return
+            }
+            is ProcessLifecycle.Running ->
+                attemptInterruptibleRetirement(cleanup, label) {
+                    current.handle.terminate(deadline)
+                    process = ProcessLifecycle.Destroyed(current.handle)
+                }
+            is ProcessLifecycle.Destroyed -> Unit
+        }
+        val destroyed = process as? ProcessLifecycle.Destroyed ?: return
+        attemptInterruptibleRetirement(cleanup, "$label reap") {
+            val exited = destroyed.handle.awaitExit(deadline.retirementWaitMillis(WORKER_REAP_TIMEOUT_MS), TimeUnit.MILLISECONDS)
+            if (checkRetiredOrInterrupted(exited, unreapedMessage)) {
+                process = ProcessLifecycle.Reaped
+            }
+        }
+    }
+
+    fun retireCgroup(
+        cleanup: CleanupCollector,
+        resource: String,
+        controller: PortalCgroupController,
+        finalizeAbsent: Boolean,
+    ) {
+        when (val current = cgroup) {
+            ResourceSlot.Retired -> Unit
+            ResourceSlot.Pending -> if (finalizeAbsent) cgroup = ResourceSlot.Retired
+            is ResourceSlot.Live ->
+                WorkerResourceRetirement.retireCgroup(cleanup, resource, controller, current.value) {
+                    cgroup = ResourceSlot.Retired
+                }
+        }
+    }
+
+    fun retirePump(
+        cleanup: CleanupCollector,
+        label: String,
+        output: InputStream?,
+        deadline: Deadline?,
+        unstoppedMessage: () -> String,
+        finalizeAbsent: Boolean,
+    ) {
+        when (val current = pump) {
+            ResourceSlot.Retired -> Unit
+            ResourceSlot.Pending -> if (finalizeAbsent) pump = ResourceSlot.Retired
+            is ResourceSlot.Live ->
+                WorkerResourceRetirement.retirePump(
+                    cleanup = cleanup,
+                    label = label,
+                    output = output,
+                    pump = current.value,
+                    deadline = deadline,
+                    unstoppedMessage = unstoppedMessage,
+                ) { stopped ->
+                    if (stopped) pump = ResourceSlot.Retired
+                }
+        }
+    }
+
+    fun retireEndpoint(
+        cleanup: CleanupCollector,
+        label: String,
+        audit: AutoCloseable?,
+        auditCanary: Path?,
+        landlockCanary: Path?,
+        endpoint: PrivateUnixEndpoint?,
+        finalizeAbsent: Boolean,
+    ) {
+        if (endpointRetired) return
+        if (!finalizeAbsent) {
+            audit?.let { session -> cleanup.attempt("$label audit session") { session.close() } }
+            return
+        }
+        if (
+            WorkerResourceRetirement.retireEndpointResources(
+                cleanup = cleanup,
+                label = label,
+                audit = audit,
+                auditCanary = auditCanary,
+                landlockCanary = landlockCanary,
+                endpoint = endpoint,
+            )
+        ) {
+            endpointRetired = true
+        }
+    }
+}
 
 internal class BrokerRegistries(
     val idle: ArrayBlockingQueue<WorkerSlot>,
@@ -46,94 +240,38 @@ internal class SlotDestroyer(
         slot.retirementLock.withRetirementDeadlineOrInterrupted(deadline) {
             if (slot.fullyRetired) return@withRetirementDeadlineOrInterrupted true
             val cleanup = CleanupCollector()
-            retireChannelAndServer(slot, cleanup, deadline)
-            retireProcess(slot, cleanup, deadline)
-            retireCgroupAndPump(slot, cleanup, deadline)
-            retireEndpoint(slot, cleanup)
-            val attemptFailure = recordCleanupOutcome(slot, cleanup)
-            if (slot.fullyRetired) finalizeRetiredSlot(slot)
-            attemptFailure?.let(::raiseBrokerFailure)
-            slot.fullyRetired
-        } ?: false
-
-    private fun retireChannelAndServer(
-        slot: WorkerSlot,
-        cleanup: CleanupCollector,
-        deadline: Deadline?,
-    ) {
-        if (!slot.channelRetired) {
-            WorkerResourceRetirement.retireChannel(cleanup, "worker RPC channel", { slot.channel.retire(deadline) }) {
-                slot.channelRetired = true
-            }
-        }
-        if (slot.serverRetired) return
-        val server = slot.server
-        if (server == null) {
-            slot.serverRetired = true
-        } else {
-            WorkerResourceRetirement.retireServer(cleanup, "worker listener socket", sockets, server) {
-                slot.serverRetired = true
-            }
-        }
-    }
-
-    private fun retireProcess(
-        slot: WorkerSlot,
-        cleanup: CleanupCollector,
-        deadline: Deadline?,
-    ) {
-        WorkerResourceRetirement.retireProcess(
-            cleanup = cleanup,
-            label = "worker process",
-            process = slot.process,
-            deadline = deadline,
-            isDestroyed = { slot.processDestroyed },
-            markDestroyed = { slot.processDestroyed = true },
-            isReaped = { slot.processReaped },
-            markReaped = { slot.processReaped = it },
-            unreapedMessage = { "portal worker did not exit after forced termination" },
-        )
-    }
-
-    private fun retireCgroupAndPump(
-        slot: WorkerSlot,
-        cleanup: CleanupCollector,
-        deadline: Deadline?,
-    ) {
-        if (!slot.cgroupRetired) {
-            WorkerResourceRetirement.retireCgroup(cleanup, "worker cgroup", cgroupController, slot.cgroup) {
-                slot.cgroupRetired = true
-            }
-        }
-        if (slot.pumpRetired) return
-        WorkerResourceRetirement.retirePump(
-            cleanup = cleanup,
-            label = "worker output",
-            output = slot.process.output,
-            pump = slot.pump,
-            deadline = deadline,
-            unstoppedMessage = { "portal worker output pump did not exit" },
-        ) { slot.pumpRetired = it }
-    }
-
-    private fun retireEndpoint(
-        slot: WorkerSlot,
-        cleanup: CleanupCollector,
-    ) {
-        if (slot.endpointRetired) return
-        if (
-            WorkerResourceRetirement.retireEndpointResources(
+            slot.retirement.retireChannel(cleanup, "worker RPC channel", sockets, deadline, finalizeAbsent = true)
+            slot.retirement.retireServer(cleanup, "worker listener socket", sockets, finalizeAbsent = true)
+            slot.retirement.retireProcess(
+                cleanup = cleanup,
+                label = "worker process",
+                deadline = deadline,
+                unreapedMessage = { "portal worker did not exit after forced termination" },
+                finalizeAbsent = true,
+            )
+            slot.retirement.retireCgroup(cleanup, "worker cgroup", cgroupController, finalizeAbsent = true)
+            slot.retirement.retirePump(
+                cleanup = cleanup,
+                label = "worker output",
+                output = slot.process.output,
+                deadline = deadline,
+                unstoppedMessage = { "portal worker output pump did not exit" },
+                finalizeAbsent = true,
+            )
+            slot.retirement.retireEndpoint(
                 cleanup = cleanup,
                 label = "worker",
                 audit = slot.audit,
                 auditCanary = null,
                 landlockCanary = null,
                 endpoint = slot.endpoint,
+                finalizeAbsent = true,
             )
-        ) {
-            slot.endpointRetired = true
-        }
-    }
+            val attemptFailure = recordCleanupOutcome(slot, cleanup)
+            if (slot.fullyRetired) finalizeRetiredSlot(slot)
+            attemptFailure?.let(::raiseBrokerFailure)
+            slot.fullyRetired
+        } ?: false
 
     private fun recordCleanupOutcome(
         slot: WorkerSlot,

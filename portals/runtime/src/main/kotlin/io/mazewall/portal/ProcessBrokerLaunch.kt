@@ -44,15 +44,15 @@ internal class WorkerSlot(
 
     // Guarded by retirementLock. A completed retry still owes the original failure to the call.
     var retirementFailure: Throwable? = null
-    var channelRetired: Boolean = false
-    var serverRetired: Boolean = false
-    var processDestroyed: Boolean = false
-    var processReaped: Boolean = false
-    var pumpRetired: Boolean = false
-    var endpointRetired: Boolean = false
-    var cgroupRetired: Boolean = false
+    val retirement = WorkerRetirementTracker(
+        channel = ResourceSlot.Live(ChannelTarget.Bound(channel)),
+        server = server?.let { ResourceSlot.Live(it) } ?: ResourceSlot.Retired,
+        process = ProcessLifecycle.Running(process),
+        cgroup = cgroup?.let { ResourceSlot.Live(it) } ?: ResourceSlot.Retired,
+        pump = ResourceSlot.Live(pump),
+    )
     val fullyRetired: Boolean
-        get() = channelRetired && serverRetired && processDestroyed && processReaped && pumpRetired && endpointRetired && cgroupRetired
+        get() = retirement.allRetired
 }
 
 internal class BrokerSpawnContext(
@@ -106,7 +106,7 @@ private fun acquireWorkerResources(
 ): AcquiredWorker {
     check(active()) { "portal worker acquisition cancelled" }
     val server = ep?.let { context.sockets.createUnixServer(it.path) }
-    attempt.retirementLock.withLock { attempt.server = server }
+    attempt.attachServer(server)
     check(active()) { "portal worker acquisition cancelled" }
     val instanceId = UUID.randomUUID()
     val parentSession = instanceId.toString().replace("-", "")
@@ -115,7 +115,7 @@ private fun acquireWorkerResources(
     val canaries = WorkerCanaries(auditCanary, landlockCanary)
     val prepared = context.preparer.prepare(ep, instanceId, parentSession, canaries, deadline, active)
     val process = prepared.process
-    attempt.retirementLock.withLock { attempt.process = process }
+    attempt.attachProcess(process)
     val cgroup = if (prepared.isolated == null) {
         attempt.attachCgroup(context.cgroupController, context.cgroupRoot, process.brokerPid, context.workerProfile)
     } else {
@@ -123,25 +123,22 @@ private fun acquireWorkerResources(
     }
     check(active()) { "portal worker acquisition cancelled" }
     val pump = PortalWorkerOutput(process.output)
-    attempt.retirementLock.withLock { attempt.pump = pump }
+    attempt.attachPump(pump)
     val peer = prepared.isolated?.workerSocket
         ?: context.handshake.acceptWithin(checkNotNull(server), process, checkNotNull(ep).path, deadline, active)
-    attempt.retirementLock.withLock { attempt.peer = peer }
+    attempt.attachPeer(peer)
     check(process.isAlive) { "portal worker exited during handshake" }
     check(active()) { "portal worker acquisition cancelled" }
     if (prepared.preExec != null) {
         PortalPreExecLauncher.verifyDirectWorkerPeerCredentials(peer, process.brokerPid)
     }
     val channel = PortalChannel(peer, context.sockets, context.limits.maxRequestBytes, context.limits.maxResponseBytes, context.limits.maxCapabilities)
-    attempt.retirementLock.withLock {
-        attempt.channel = channel
-        attempt.peer = null
-    }
+    attempt.upgradePeerToChannel(channel)
     val audit = if (prepared.canary != null) {
         checkNotNull(context.policy.audit)
             .watch(prepared.instanceId, process.brokerPid, requireNotNull(prepared.group), prepared.canary)
             .also { session ->
-                attempt.retirementLock.withLock { attempt.audit = session }
+                attempt.attachAudit(session)
                 session.awaitWatch(deadline)
             }
     } else {
@@ -160,12 +157,7 @@ private fun acquireWorkerResources(
     prepared.canary?.let(Files::deleteIfExists)
     prepared.preExec?.landlockCanary?.let(::verifyAndDeleteLandlockCanary)
     val slot = WorkerSlot(process, channel, attempt.endpoint, server, pump, cgroup, audit)
-    attempt.retirementLock.withLock {
-        check(active() && !attempt.retirementRequested) { "portal worker acquisition cancelled before publication" }
-        attempt.acquisitionFinished = true
-        state.registries.provisionalSlots.add(slot)
-        attempt.transferred = true
-    }
+    attempt.tryTransfer(active) { state.registries.provisionalSlots.add(slot) }
     state.spawned.incrementAndGet()
     val gen = prepared.expectedGeneration
     state.onGeneration(ExecutionGeneration.PortalInputs(gen.inputs, gen.manifests, gen.runtime))
@@ -188,9 +180,9 @@ private fun io.mazewall.platform.fd.ResourceRetirement.rollbackSpawnFailure(
 ) {
     val failedLifecycle = PortalWorkerLifecycle(PortalWorkerLifecycleState.STARTUP_FAILED, detail = failure.message?.take(MAX_STARTUP_DIAGNOSTIC_CHARS))
     synchronized(state.registries.lifecycleGate) { state.onFailedLifecycle(failedLifecycle) }
-    attempt.retirementLock.withLock { attempt.acquisitionFinished = true }
+    attempt.finishAcquisition()
     attempt { context.retirement.retireStartupAttempt(attempt, state.registries.provisionalAttempts) }
-    attempt.pump?.snapshot()?.let { diagnostics ->
+    attempt.pumpSnapshot()?.let { diagnostics ->
         record(IllegalStateException("portal worker startup diagnostics: $diagnostics"))
     }
 }
@@ -500,155 +492,140 @@ internal class StartupRetirement(
         deadline: Deadline? = null,
     ): Boolean =
         attempt.retirementLock.withRetirementDeadlineOrInterrupted(deadline) {
-            if (attempt.transferred) return@withRetirementDeadlineOrInterrupted true
-            attempt.retirementRequested = true
-            val cleanup = CleanupCollector()
-            retireChannel(attempt, cleanup, deadline)
-            retireProcess(attempt, cleanup, deadline)
-            retireCgroup(attempt, cleanup)
-            retirePump(attempt, cleanup, deadline)
-            retireServer(attempt, cleanup)
-            retireEndpoint(attempt, cleanup)
-            val outcome = cleanup.outcome()
-            outcome.failures.forEach { logger.log(Level.WARNING, "failed to release ${it.resource}", it.cause) }
-            if (attempt.fullyRetired) provisionalAttempts.remove(attempt)
-            outcome.failureOrNull()?.let { throw it }
-            attempt.fullyRetired
-        } ?: false
-
-    private fun retireChannel(
-        attempt: StartupAttempt,
-        cleanup: CleanupCollector,
-        deadline: Deadline?,
-    ) {
-        if (attempt.channelRetired) return
-        val action: (() -> Unit)? = when {
-            attempt.channel != null -> ({ attempt.channel?.retire(deadline) })
-            attempt.peer != null -> ({ attempt.peer?.let(sockets::close) })
-            else -> null
-        }
-        if (action == null && attempt.acquisitionFinished) {
-            attempt.channelRetired = true
-            return
-        }
-        if (action == null) return
-        WorkerResourceRetirement.retireChannel(cleanup, "provisional worker channel", action) { attempt.channelRetired = true }
-    }
-
-    private fun retireProcess(
-        attempt: StartupAttempt,
-        cleanup: CleanupCollector,
-        deadline: Deadline?,
-    ) {
-        val process = attempt.process
-        if (process == null) {
-            if (!attempt.processDestroyed && attempt.acquisitionFinished) {
-                attempt.processDestroyed = true
-                attempt.processReaped = true
+            val finalizeAbsent = when (attempt.phase) {
+                AttemptPhase.Transferred -> return@withRetirementDeadlineOrInterrupted true
+                is AttemptPhase.Acquiring -> {
+                    attempt.requestRetirement()
+                    false
+                }
+                AttemptPhase.Retiring -> true
             }
-            return
-        }
-        WorkerResourceRetirement.retireProcess(
-            cleanup = cleanup,
-            label = "provisional worker process",
-            process = process,
-            deadline = deadline,
-            isDestroyed = { attempt.processDestroyed },
-            markDestroyed = { attempt.processDestroyed = true },
-            isReaped = { attempt.processReaped },
-            markReaped = { attempt.processReaped = it },
-            unreapedMessage = { "provisional portal worker did not exit" },
-        )
-    }
-
-    private fun retireCgroup(
-        attempt: StartupAttempt,
-        cleanup: CleanupCollector,
-    ) {
-        if (attempt.cgroupRetired) return
-        val cgroup = attempt.cgroup
-        if (cgroup == null && attempt.acquisitionFinished) {
-            attempt.cgroupRetired = true
-            return
-        }
-        if (cgroup == null) return
-        WorkerResourceRetirement.retireCgroup(cleanup, "provisional worker cgroup", cgroups, cgroup) {
-            attempt.cgroupRetired = true
-        }
-    }
-
-    private fun retirePump(
-        attempt: StartupAttempt,
-        cleanup: CleanupCollector,
-        deadline: Deadline?,
-    ) {
-        if (attempt.pumpRetired) return
-        val pump = attempt.pump
-        if (pump == null && attempt.acquisitionFinished) {
-            attempt.pumpRetired = true
-            return
-        }
-        if (pump == null) return
-        WorkerResourceRetirement.retirePump(
-            cleanup = cleanup,
-            label = "provisional worker output",
-            output = attempt.process?.output,
-            pump = pump,
-            deadline = deadline,
-            unstoppedMessage = { "provisional portal worker output pump did not exit" },
-        ) { attempt.pumpRetired = it }
-    }
-
-    private fun retireServer(
-        attempt: StartupAttempt,
-        cleanup: CleanupCollector,
-    ) {
-        if (attempt.serverRetired) return
-        val server = attempt.server
-        if (server == null && attempt.acquisitionFinished) {
-            attempt.serverRetired = true
-            return
-        }
-        if (server == null) return
-        WorkerResourceRetirement.retireServer(cleanup, "provisional worker listener", sockets, server) {
-            attempt.serverRetired = true
-        }
-    }
-
-    private fun retireEndpoint(
-        attempt: StartupAttempt,
-        cleanup: CleanupCollector,
-    ) {
-        if (attempt.endpointRetired) return
-        // Do not close the endpoint or mark it retired while acquisition may still publish audit/canary handles.
-        if (!attempt.acquisitionFinished) {
-            attempt.audit?.let { session -> cleanup.attempt("provisional worker audit session") { session.close() } }
-            return
-        }
-        if (
-            WorkerResourceRetirement.retireEndpointResources(
+            val cleanup = CleanupCollector()
+            attempt.retirement.retireChannel(cleanup, "provisional worker channel", sockets, deadline, finalizeAbsent)
+            attempt.retirement.retireProcess(
+                cleanup = cleanup,
+                label = "provisional worker process",
+                deadline = deadline,
+                unreapedMessage = { "provisional portal worker did not exit" },
+                finalizeAbsent = finalizeAbsent,
+            )
+            attempt.retirement.retireCgroup(cleanup, "provisional worker cgroup", cgroups, finalizeAbsent)
+            attempt.retirement.retirePump(
+                cleanup = cleanup,
+                label = "provisional worker output",
+                output = attempt.processOutput,
+                deadline = deadline,
+                unstoppedMessage = { "provisional portal worker output pump did not exit" },
+                finalizeAbsent = finalizeAbsent,
+            )
+            attempt.retirement.retireServer(cleanup, "provisional worker listener", sockets, finalizeAbsent)
+            attempt.retirement.retireEndpoint(
                 cleanup = cleanup,
                 label = "provisional worker",
                 audit = attempt.audit,
                 auditCanary = attempt.auditCanary,
                 landlockCanary = attempt.landlockCanary,
                 endpoint = attempt.endpoint,
+                finalizeAbsent = finalizeAbsent,
             )
-        ) {
-            attempt.endpointRetired = true
-        }
-    }
+            val outcome = cleanup.outcome()
+            outcome.failures.forEach { logger.log(Level.WARNING, "failed to release ${it.resource}", it.cause) }
+            if (attempt.fullyRetired) provisionalAttempts.remove(attempt)
+            outcome.failureOrNull()?.let { throw it }
+            attempt.fullyRetired
+        } ?: false
+}
+
+internal sealed interface AttemptPhase {
+    data class Acquiring(
+        val retirementRequested: Boolean = false,
+    ) : AttemptPhase
+
+    data object Retiring : AttemptPhase
+
+    data object Transferred : AttemptPhase
 }
 
 internal class StartupAttempt(
     val endpoint: PrivateUnixEndpoint?,
 ) {
     val retirementLock = ReentrantLock()
+    val retirement = WorkerRetirementTracker()
+    var phase: AttemptPhase = AttemptPhase.Acquiring()
+        private set
     var audit: PortalAuditSession? = null
     var auditCanary: Path? = null
     var landlockCanary: Path? = null
-    var server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
-    var process: PortalWorkerLaunchHandle? = null
+    var processOutput: java.io.InputStream? = null
+        private set
+    private var diagnosticsPump: PortalWorkerOutput? = null
+
+    val endpointRetired: Boolean
+        get() = retirement.endpointRetired
+    val fullyRetired: Boolean
+        get() = phase is AttemptPhase.Retiring && retirement.allRetired
+
+    fun attachServer(server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?) {
+        retirementLock.withLock {
+            if (server != null) retirement.server = ResourceSlot.Live(server)
+        }
+    }
+
+    fun attachProcess(process: PortalWorkerLaunchHandle) {
+        retirementLock.withLock {
+            processOutput = process.output
+            retirement.process = ProcessLifecycle.Running(process)
+        }
+    }
+
+    fun attachPump(pump: PortalWorkerOutput) {
+        retirementLock.withLock {
+            diagnosticsPump = pump
+            retirement.pump = ResourceSlot.Live(pump)
+        }
+    }
+
+    fun attachPeer(peer: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
+        retirementLock.withLock { retirement.channel = ResourceSlot.Live(ChannelTarget.Peer(peer)) }
+    }
+
+    fun upgradePeerToChannel(channel: PortalChannel) {
+        retirementLock.withLock { retirement.channel = ResourceSlot.Live(ChannelTarget.Bound(channel)) }
+    }
+
+    fun attachAudit(session: PortalAuditSession) {
+        retirementLock.withLock { audit = session }
+    }
+
+    fun requestRetirement() {
+        val current = phase
+        if (current is AttemptPhase.Acquiring && !current.retirementRequested) {
+            phase = AttemptPhase.Acquiring(retirementRequested = true)
+        }
+    }
+
+    fun finishAcquisition() {
+        retirementLock.withLock {
+            if (phase is AttemptPhase.Acquiring) phase = AttemptPhase.Retiring
+        }
+    }
+
+    fun tryTransfer(
+        active: () -> Boolean,
+        onTransfer: () -> Unit,
+    ) {
+        retirementLock.withLock {
+            val current = phase
+            check(active() && current is AttemptPhase.Acquiring && !current.retirementRequested) {
+                "portal worker acquisition cancelled before publication"
+            }
+            phase = AttemptPhase.Retiring
+            onTransfer()
+            phase = AttemptPhase.Transferred
+        }
+    }
+
+    fun pumpSnapshot(): PortalWorkerDiagnostics? = diagnosticsPump?.snapshot()
 
     fun createAuditCanary(
         monitor: PortalAuditMonitor?,
@@ -668,24 +645,6 @@ internal class StartupAttempt(
         }
     }
 
-    var cgroup: PortalCgroupHandle? = null
-        private set
-    var pump: PortalWorkerOutput? = null
-    var peer: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
-    var channel: PortalChannel? = null
-    var acquisitionFinished = false
-    var retirementRequested = false
-    var transferred = false
-    var channelRetired = false
-    var serverRetired = false
-    var processDestroyed = false
-    var processReaped = false
-    var cgroupRetired = false
-    var pumpRetired = false
-    var endpointRetired = false
-    val fullyRetired: Boolean
-        get() = acquisitionFinished && channelRetired && serverRetired && processDestroyed && processReaped && cgroupRetired && pumpRetired && endpointRetired
-
     fun attachCgroup(
         controller: PortalCgroupController,
         root: Path?,
@@ -694,7 +653,9 @@ internal class StartupAttempt(
     ): PortalCgroupHandle? {
         val attached = controller.attachRequired(root, pid, profile)
         // Retain ownership before verification so rejection can reap the worker and remove its group.
-        retirementLock.withLock { cgroup = attached }
+        retirementLock.withLock {
+            if (attached != null) retirement.cgroup = ResourceSlot.Live(attached)
+        }
         profile.maxTasks?.let { controller.verifyTaskCount(checkNotNull(attached), it) }
         return attached
     }
