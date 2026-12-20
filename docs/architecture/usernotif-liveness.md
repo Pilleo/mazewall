@@ -1,7 +1,7 @@
 ---
 status: active
 owner_packages: ["io.mazewall.platform.seccomp.daemon", "io.mazewall.enforcer.internal.supervisor"]
-last_verified: 2026-12-15
+last_verified: 2026-12-20
 ---
 
 # Seccomp USER_NOTIF Liveness & Supervisor Proxy
@@ -25,6 +25,7 @@ last_verified: 2026-12-15
 
 - When mediation grants access to a resource (e.g., supervisor broker opening a verified path), use `SECCOMP_IOCTL_NOTIF_ADDFD` with `SECCOMP_ADDFD_FLAG_SEND` so fd installation and syscall completion occur atomically inside the kernel.
 - Never allow tracee-supplied path buffers read before `ID_VALID` re-check to authorize host opens; verify canonical roots (`O_PATH` / `openat2` + `RESOLVE_BENEATH`) before issuing `ADDFD`.
+- For Live stack scoping, supervisor-owned `ConfinedHelperControl.LiveAdmission` commits monotonic single-use `(invocation, publication)` consumption only when atomic `SECCOMP_IOCTL_NOTIF_ADDFD | SECCOMP_ADDFD_FLAG_SEND` succeeds (`Sent`), keeping `inFlight` held until reply completion and leaving consumption unadvanced on `NotificationGone` (`ENOENT`) or pre-`ADDFD` `ID_VALID` failure so legitimate `ERESTARTSYS`/`EINTR` retries succeed while replays fail closed with `-EPERM`.
 
 ## Clean Shutdown & Retirement
 

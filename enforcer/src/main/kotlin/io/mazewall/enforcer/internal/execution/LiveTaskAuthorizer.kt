@@ -51,10 +51,21 @@ internal object LiveTaskAuthorizer {
         val revalidated = if (narrowed) secondSnapshot(lease, first) else null
         val matched =
             revalidated != null &&
+                revalidated.invocation == first.invocation &&
+                revalidated.publication == first.publication &&
+                revalidated.invocation.value > 0L &&
+                revalidated.publication.value > 0L &&
                 matchLiveArguments(lease, revalidated, expectedArgs) == LiveArgumentMatch.Match &&
                 isCurrent()
         return if (matched && target != null) {
-            LiveAuthorizationVerdict.AuthorizeRead(target.purpose, target.index, target.suffix, route.openFlags)
+            LiveAuthorizationVerdict.AuthorizeRead(
+                target.purpose,
+                target.index,
+                target.suffix,
+                route.openFlags,
+                first.invocation.value,
+                first.publication.value,
+            )
         } else {
             LiveAuthorizationVerdict.Deny
         }

@@ -242,6 +242,8 @@ class LiveDaemonHandoffTest {
                             0,
                             "allowed.txt",
                             NativeConstants.O_CLOEXEC,
+                            invocationId = 1L,
+                            publicationId = 1L,
                         ),
                     )
                 }
@@ -339,6 +341,21 @@ class LiveDaemonHandoffTest {
             ): Boolean {
                 finishCalls.incrementAndGet()
                 return !success
+            }
+
+            override fun admitPublication(
+                serial: Long,
+                invocationId: Long,
+                publicationId: Long,
+            ): Boolean = true
+
+            override fun consumeAndFinish(
+                serial: Long,
+                invocationId: Long,
+                publicationId: Long,
+            ): Boolean {
+                finishCalls.incrementAndGet()
+                return true
             }
 
             override fun beginLiveRead(
