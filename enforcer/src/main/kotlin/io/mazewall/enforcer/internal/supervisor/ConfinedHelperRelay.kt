@@ -150,8 +150,9 @@ internal class ConfinedHelperRelay(
     private fun transition(event: ConfinedHelperEvent) {
         val next = ConfinedHelperMachine.evaluate(state, event)
         state = next.state
-        next.effects.forEach(::interpret)
+        // Publish ready state before sending Frame.Ready so a Live listener connecting upon receiving Ready always observes setupReady == true.
         if (event is ConfinedHelperEvent.Sealed && next.state is ConfinedHelperState.Ready) publishReady()
+        next.effects.forEach(::interpret)
         if (next.state is ConfinedHelperState.Ready && next.state.active == null) localDeadline = null
     }
 
