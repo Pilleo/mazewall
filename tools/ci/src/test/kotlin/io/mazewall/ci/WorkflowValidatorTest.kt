@@ -198,6 +198,7 @@ class WorkflowValidatorTest {
                 "tools_ci",
                 "spring_demos",
                 "consumers",
+                "tier_e",
                 "any",
             ).associateWith { key -> mapOf("value" to "\${{ steps.exec.outputs.$key }}") }
 

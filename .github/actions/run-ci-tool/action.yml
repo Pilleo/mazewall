@@ -44,6 +44,9 @@ outputs:
     consumers:
         description: Whether packaged consumer checks should run
         value: ${{ steps.exec.outputs.consumers }}
+    tier_e:
+        description: Whether Tier E host quality checks should run
+        value: ${{ steps.exec.outputs.tier_e }}
     any:
         description: Whether any integrations-and-consumers sub-check should run
         value: ${{ steps.exec.outputs.any }}

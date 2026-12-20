@@ -208,7 +208,7 @@ Mode B repurposes `libmazewall_stack_agent.so` (`live-stack=only` or `live-stack
 
 ### Peer Review Decisions (`2026-12-20`)
 
-1. **CI Coverage for `:profiler-tier-e`:** Add a lightweight host-only PR job running `-PincludeTierE=true :profiler-tier-e:{compileKotlin,unitCheck,ktlintCheck,detektMain}` when `profiler-tier-e/**`, `profiler/native/**`, or `platform/**` changes. Keep the 13.5m `rootfulContainerTest` suite off default PR CI.
+1. **CI Coverage for `:profiler-tier-e` (Done):** Wired a host-only gate into `integrations-and-consumers` (`integrations_tier_e`) running `-PincludeTierE=true` compilation across all 6 source sets, `unitCheck`, `ktlintCheck`, `detektMain`, and `detektTooling` (with `clang` BTF generation) when `profiler-tier-e/**`, `profiler/native/**`, `platform/**`, `enforcer/**`, Kotlin `profiler/**`, `test-support/**`, or build/config files change. The 13.5m `rootfulContainerTest` suite stays off default PR CI.
 2. **Tooling Footprint vs. Detekt Debt:** Prune superseded 2026-08/09 benchmark subcommands from `profiler-tier-e/src/tooling/` (retaining `agent-run` and active verification fixtures), then fix remaining violations so `:profiler-tier-e:detektTooling` passes cleanly.
 3. **Split Native Agent Artifacts:** Factor shared JVMTI/`NativeMethodBind` code into a common CMake static target and emit two separate `.so` artifacts: minimal `libmazewall_live_stack.so` (Mode B TCB insulated from Mode A hash churn) and `libmazewall_tier_e_profiler.so` (Mode A).
 4. **Permanent Boundary Confirmation:** Reaffirm Mode A as permanently `policy_eligibility = false`; route all enforcement investments through Mode B (`FrozenStackScoping.Live` + Landlock/Seccomp `USER_NOTIF` + `ADDFD`).

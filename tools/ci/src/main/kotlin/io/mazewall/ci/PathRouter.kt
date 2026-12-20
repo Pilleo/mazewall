@@ -48,6 +48,7 @@ internal data class RoutingDecision(
     val runToolsCi: Boolean = true,
     val runSpringDemos: Boolean = true,
     val runConsumers: Boolean = true,
+    val runTierE: Boolean = true,
     val reason: String,
 ) {
     fun githubOutputPairs(scope: RoutingScope): List<Pair<String, String>> =
@@ -77,7 +78,8 @@ internal data class RoutingDecision(
                 "tools_ci" to runToolsCi.toString(),
                 "spring_demos" to runSpringDemos.toString(),
                 "consumers" to runConsumers.toString(),
-                "any" to (runBuildLogic || runToolsCi || runSpringDemos || runConsumers).toString(),
+                "tier_e" to runTierE.toString(),
+                "any" to (runBuildLogic || runToolsCi || runSpringDemos || runConsumers || runTierE).toString(),
             )
             RoutingScope.ALL -> {
                 val baselineNormalized = normalizedBaselineTasks()
@@ -95,7 +97,8 @@ internal data class RoutingDecision(
                     "integrations_tools_ci" to runToolsCi.toString(),
                     "integrations_spring_demos" to runSpringDemos.toString(),
                     "integrations_consumers" to runConsumers.toString(),
-                    "integrations_any" to (runBuildLogic || runToolsCi || runSpringDemos || runConsumers).toString(),
+                    "integrations_tier_e" to runTierE.toString(),
+                    "integrations_any" to (runBuildLogic || runToolsCi || runSpringDemos || runConsumers || runTierE).toString(),
                 )
             }
         }
@@ -116,11 +119,11 @@ internal data class RoutingDecision(
                 "Detected baseline kernel targets: run=${normalized.isNotEmpty()}, tasks=$tasksStr, verify_baseline=$verifyBaselineResults ($reason)"
             }
             RoutingScope.INTEGRATIONS ->
-                "Detected integration targets: build_logic=$runBuildLogic, tools_ci=$runToolsCi, spring_demos=$runSpringDemos, consumers=$runConsumers ($reason)"
+                "Detected integration targets: build_logic=$runBuildLogic, tools_ci=$runToolsCi, spring_demos=$runSpringDemos, consumers=$runConsumers, tier_e=$runTierE ($reason)"
             RoutingScope.ALL -> {
                 val baselineStr = normalizedBaselineTasks().joinToString(" ") { it.taskPath }.ifEmpty { "<none>" }
                 val mutationStr = mutationTasks.joinToString(" ") { it.taskPath }.ifEmpty { "<none>" }
-                "CI plan ($reason): native=$runNative, go=$runGo, jvm_enricher=$runJvmEnricher, confined=$runConfined, baseline=[$baselineStr], mutation=[$mutationStr], integrations=(build_logic=$runBuildLogic, tools_ci=$runToolsCi, spring_demos=$runSpringDemos, consumers=$runConsumers)"
+                "CI plan ($reason): native=$runNative, go=$runGo, jvm_enricher=$runJvmEnricher, confined=$runConfined, baseline=[$baselineStr], mutation=[$mutationStr], integrations=(build_logic=$runBuildLogic, tools_ci=$runToolsCi, spring_demos=$runSpringDemos, consumers=$runConsumers, tier_e=$runTierE)"
             }
         }
 
@@ -151,7 +154,6 @@ internal object PathRouter {
         "scripts/",
         "profiler/hotspot-agentless/",
         "profiler/jvm-enricher/",
-        "profiler-tier-e/",
     )
 
     private val PUBLISH_ONLY_EXACT = setOf(
@@ -289,6 +291,7 @@ internal object PathRouter {
         var runToolsCi = false
         var runSpringDemos = false
         var runConsumers = false
+        var runTierE = false
         val pitSet = linkedSetOf<PitModule>()
         val baselineSet = linkedSetOf<BaselineKernelTarget>()
 
@@ -306,6 +309,7 @@ internal object PathRouter {
                     runToolsCi = true,
                     runSpringDemos = true,
                     runConsumers = true,
+                    runTierE = true,
                     reason = "malformed changed path",
                 )
             }
@@ -319,6 +323,7 @@ internal object PathRouter {
                 runToolsCi = true
                 runSpringDemos = true
                 runConsumers = true
+                runTierE = true
                 pitSet.addAll(PitModule.entries)
                 baselineSet.add(BaselineKernelTarget.FULL)
                 continue
@@ -341,10 +346,11 @@ internal object PathRouter {
             pitSet.addAll(classifyMutationPath(rawPath))
             baselineSet.addAll(classifyBaselineKernelPath(rawPath))
             val integrationsFlags = classifyIntegrationsPath(rawPath)
-            runBuildLogic = runBuildLogic || integrationsFlags.first
-            runToolsCi = runToolsCi || integrationsFlags.second
-            runSpringDemos = runSpringDemos || integrationsFlags.third
-            runConsumers = runConsumers || integrationsFlags.fourth
+            runBuildLogic = runBuildLogic || integrationsFlags.buildLogic
+            runToolsCi = runToolsCi || integrationsFlags.toolsCi
+            runSpringDemos = runSpringDemos || integrationsFlags.springDemos
+            runConsumers = runConsumers || integrationsFlags.consumers
+            runTierE = runTierE || integrationsFlags.tierE
 
             if (triggersConfined(rawPath)) {
                 runConfined = true
@@ -371,23 +377,25 @@ internal object PathRouter {
             runToolsCi = runToolsCi,
             runSpringDemos = runSpringDemos,
             runConsumers = runConsumers,
+            runTierE = runTierE,
             reason = reason,
         )
     }
 
     private data class IntegrationsFlags(
-        val first: Boolean,
-        val second: Boolean,
-        val third: Boolean,
-        val fourth: Boolean,
+        val buildLogic: Boolean,
+        val toolsCi: Boolean,
+        val springDemos: Boolean,
+        val consumers: Boolean,
+        val tierE: Boolean,
     )
 
     private fun classifyIntegrationsPath(path: String): IntegrationsFlags {
         if (path == "gradlew" || path == "gradlew.bat" || path.startsWith("gradle/")) {
-            return IntegrationsFlags(true, true, true, true)
+            return IntegrationsFlags(buildLogic = true, toolsCi = true, springDemos = true, consumers = true, tierE = true)
         }
         if (path.startsWith("build-logic/")) {
-            return IntegrationsFlags(true, false, true, true)
+            return IntegrationsFlags(buildLogic = true, toolsCi = false, springDemos = true, consumers = true, tierE = true)
         }
         if (
             path in MUTATION_ALL_EXACT ||
@@ -399,25 +407,27 @@ internal object PathRouter {
             path.startsWith("test-support/") ||
             isKotlinProfilerPath(path)
         ) {
-            return IntegrationsFlags(false, false, true, true)
+            return IntegrationsFlags(buildLogic = false, toolsCi = false, springDemos = true, consumers = true, tierE = true)
+        }
+        if (path.startsWith("profiler-tier-e/") || path.startsWith("profiler/native/")) {
+            return IntegrationsFlags(buildLogic = false, toolsCi = false, springDemos = false, consumers = false, tierE = true)
         }
         if (path.startsWith("portals/") || path.startsWith("integrations/spring/") || path.startsWith("demos/") || path.startsWith("sbob/")) {
-            return IntegrationsFlags(false, false, true, false)
+            return IntegrationsFlags(buildLogic = false, toolsCi = false, springDemos = true, consumers = false, tierE = false)
         }
         if (path.startsWith("tests/consumers/sbob-plugin/")) {
-            return IntegrationsFlags(false, false, true, false)
+            return IntegrationsFlags(buildLogic = false, toolsCi = false, springDemos = true, consumers = false, tierE = false)
         }
         if (path.startsWith("tests/consumers/") || path.startsWith("tests/repository/")) {
-            return IntegrationsFlags(false, false, false, true)
+            return IntegrationsFlags(buildLogic = false, toolsCi = false, springDemos = false, consumers = true, tierE = false)
         }
         if (
             path in SAFE_SKIP_EXACT ||
-            path.startsWith("profiler/native/") ||
             INTEGRATIONS_SAFE_SKIP_PREFIXES.any(path::startsWith)
         ) {
-            return IntegrationsFlags(false, false, false, false)
+            return IntegrationsFlags(buildLogic = false, toolsCi = false, springDemos = false, consumers = false, tierE = false)
         }
-        return IntegrationsFlags(true, true, true, true)
+        return IntegrationsFlags(buildLogic = true, toolsCi = true, springDemos = true, consumers = true, tierE = true)
     }
 
     private fun isKotlinProfilerPath(path: String): Boolean =

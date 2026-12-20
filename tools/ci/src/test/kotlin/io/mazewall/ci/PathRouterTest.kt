@@ -63,6 +63,7 @@ class PathRouterTest {
                 "integrations_tools_ci" to "false",
                 "integrations_spring_demos" to "false",
                 "integrations_consumers" to "false",
+                "integrations_tier_e" to "false",
                 "integrations_any" to "false",
             ),
             emptyDecision.githubOutputPairs(RoutingScope.ALL).toMap(),
@@ -400,15 +401,65 @@ class PathRouterTest {
                 "infra/dev/Containerfile",
                 "scripts/ci_cache_key.sh",
                 "profiler/hotspot-agentless/main.go",
-                "profiler/native/src/agent.cpp",
-                "profiler-tier-e/src/main/kotlin/io/mazewall/profiler/tierE/TierE.kt",
+                "profiler-tier-e/README.md",
                 ".github/workflows/_publish-preview.yml",
             ),
         )
         assertEquals(
-            listOf("build_logic" to "false", "tools_ci" to "false", "spring_demos" to "false", "consumers" to "false", "any" to "false"),
+            listOf(
+                "build_logic" to "false",
+                "tools_ci" to "false",
+                "spring_demos" to "false",
+                "consumers" to "false",
+                "tier_e" to "false",
+                "any" to "false",
+            ),
             safeSkip.githubOutputPairs(RoutingScope.INTEGRATIONS),
         )
+
+        val tierEOnly = PathRouter.classifyPaths(listOf("profiler-tier-e/src/main/kotlin/io/mazewall/profiler/tierE/TierE.kt"))
+        assertEquals(
+            listOf(
+                "build_logic" to "false",
+                "tools_ci" to "false",
+                "spring_demos" to "false",
+                "consumers" to "false",
+                "tier_e" to "true",
+                "any" to "true",
+            ),
+            tierEOnly.githubOutputPairs(RoutingScope.INTEGRATIONS),
+        )
+        assertFalse(tierEOnly.runNative || tierEOnly.runGo || tierEOnly.runJvmEnricher || tierEOnly.runConfined)
+        assertEquals(emptyList<PitModule>(), tierEOnly.mutationTasks)
+        assertEquals(emptyList<BaselineKernelTarget>(), tierEOnly.baselineKernelTasks)
+
+        val nativeSrcOnly = PathRouter.classifyPaths(listOf("profiler/native/src/agent.cpp"))
+        assertTrue(nativeSrcOnly.runNative && nativeSrcOnly.runTierE)
+        assertFalse(nativeSrcOnly.runBuildLogic || nativeSrcOnly.runToolsCi || nativeSrcOnly.runSpringDemos || nativeSrcOnly.runConsumers || nativeSrcOnly.runConfined)
+
+        for (tierETrigger in listOf(
+            "platform/src/main/kotlin/Native.kt",
+            "enforcer/src/main/kotlin/Policy.kt",
+            "profiler/src/main/kotlin/Profiler.kt",
+            "build-logic/src/main/kotlin/BuildPolicy.kt",
+            "detekt-rules/src/main/kotlin/Rule.kt",
+        )) {
+            assertTrue(PathRouter.classifyPaths(listOf(tierETrigger)).runTierE, "Expected runTierE=true for $tierETrigger")
+        }
+
+        for (tierESkip in listOf(
+            "demos/cli-demo/src/main/kotlin/Main.kt",
+            "portals/runtime/src/main/kotlin/Codec.kt",
+            "sbob/core/src/main/kotlin/Core.kt",
+            "tests/consumers/kotlin-api/build.gradle",
+            "profiler/hotspot-agentless/main.go",
+            "profiler/jvm-enricher/cmd/mw-jvm-enricher/main.go",
+            "profiler-tier-e/README.md",
+        )) {
+            assertFalse(PathRouter.classifyPaths(listOf(tierESkip)).runTierE, "Expected runTierE=false for $tierESkip")
+        }
+
+        assertTrue(PathRouter.classify(PrDiffResult.FailClosed("non-PR")).runTierE)
 
         val consumerOnly = PathRouter.classifyPaths(listOf("tests/consumers/kotlin-api/build.gradle"))
         assertFalse(consumerOnly.runBuildLogic || consumerOnly.runToolsCi || consumerOnly.runSpringDemos)
@@ -438,7 +489,7 @@ class PathRouterTest {
         )) {
             val d = PathRouter.classifyPaths(listOf(allTrue))
             assertTrue(
-                d.runBuildLogic && d.runToolsCi && d.runSpringDemos && d.runConsumers,
+                d.runBuildLogic && d.runToolsCi && d.runSpringDemos && d.runConsumers && d.runTierE,
                 "Expected all integration flags true for $allTrue",
             )
         }
@@ -540,6 +591,7 @@ class PathRouterTest {
                 "tools_ci" to "false",
                 "spring_demos" to "false",
                 "consumers" to "false",
+                "tier_e" to "false",
                 "any" to "false",
             ),
             enricherOnly.githubOutputPairs(RoutingScope.INTEGRATIONS).toMap(),
