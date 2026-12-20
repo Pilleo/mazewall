@@ -147,7 +147,7 @@ internal class LiveWorkerAdmission(
                 Thread.currentThread() === slot.thread &&
                 !Thread.currentThread().isVirtual
             check(admitted) { "Live worker registration was not admitted" }
-            slot.registrationReserved = true
+            slot.reserveRegistration()
         }
     }
 

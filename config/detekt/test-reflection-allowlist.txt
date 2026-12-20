@@ -5,11 +5,11 @@
 # Run ./gradlew shrinkTestReflectionRatchet after reducing or eliminating reflection sites.
 # Remaining entries represent the permanent security-encapsulation, forgery-proof, and white-box
 # fault-injection floor (keeping capability tokens private and unforgeable in exported packages).
-# max_total_sites = 77
-enforcer/src/test/kotlin/io/mazewall/execution/ConfinedHelperRuntimeWhiteBoxHarness.kt = 15
-enforcer/src/test/kotlin/io/mazewall/execution/ManagedRuntimeWhiteBox.kt = 4
+# max_total_sites = 63
+enforcer/src/test/kotlin/io/mazewall/execution/ConfinedHelperRuntimeWhiteBoxHarness.kt = 8
+enforcer/src/test/kotlin/io/mazewall/execution/ManagedRuntimeWhiteBox.kt = 2
 enforcer/src/test/kotlin/io/mazewall/execution/OwnedRuntimeTest.kt = 5
-enforcer/src/test/kotlin/io/mazewall/execution/PreparedCloseOwnershipTest.kt = 7
+enforcer/src/test/kotlin/io/mazewall/execution/PreparedCloseOwnershipTest.kt = 2
 enforcer/src/test/kotlin/io/mazewall/ffi/internal/OwnedStackScopingPackagedBridge.kt = 9
 enforcer/src/test/kotlin/io/mazewall/ffi/internal/OwnedStackScopingTestFixture.kt = 9
 integrations/spring/mazewall-spring-boot/src/test/java/io/mazewall/spring/AdvisorPlacementTest.java = 1

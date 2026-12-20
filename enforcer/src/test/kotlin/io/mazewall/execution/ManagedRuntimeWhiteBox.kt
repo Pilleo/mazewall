@@ -2,6 +2,8 @@ package io.mazewall.enforcer.api.execution
 
 import io.mazewall.enforcer.api.InstallationEnvironment
 import io.mazewall.enforcer.api.RuntimeProfile
+import io.mazewall.enforcer.internal.execution.LegacyAcquisitionEffects
+import io.mazewall.enforcer.internal.execution.defaultLegacyAcquisitionEffects
 import java.time.Duration
 
 /** Shared white-box reflection helpers for tests inspecting private [ManagedRuntime] fields/constructors. */
@@ -36,13 +38,6 @@ internal object ManagedRuntimeWhiteBox {
         environment: InstallationEnvironment,
         prepareTimeout: Duration,
         drainTimeout: Duration,
-    ): ManagedRuntime =
-        ManagedRuntime::class.java
-            .getDeclaredConstructor(
-                RuntimeProfile::class.java,
-                InstallationEnvironment::class.java,
-                Duration::class.java,
-                Duration::class.java,
-            ).apply { isAccessible = true }
-            .newInstance(profile, environment, prepareTimeout, drainTimeout)
+        effects: LegacyAcquisitionEffects = defaultLegacyAcquisitionEffects,
+    ): ManagedRuntime = ManagedRuntime(profile, environment, prepareTimeout, drainTimeout, effects)
 }

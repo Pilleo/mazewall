@@ -114,18 +114,7 @@ class GenericExceptionCatchArchitectureTest {
         val ret = item.rawReturnType.name
         val prep = "io.mazewall.enforcer.internal.execution.ScopingPreparation"
         return when (item.owner.name) {
-            "io.mazewall.enforcer.api.execution.ManagedRuntimeKt" ->
-                item.name == "releaseCarrierHelper" && params == listOf("$prep\$Retained") && ret == "kotlin.Pair"
             "io.mazewall.enforcer.internal.execution.CheckedOperationsImpl" -> matchesCheckedOpMethod(item.name, ret, params, prep)
-            "io.mazewall.enforcer.internal.execution.CanonicalAcquisition" -> matchesCanonicalMethod(item.name, ret, params)
-            "io.mazewall.enforcer.api.execution.ManagedRuntime\$RuntimeOperations" ->
-                item.name == "canonicalSubmit\$lambda\$0" && ret == "kotlin.Unit" && params == listOf(
-                    "io.mazewall.enforcer.api.execution.ManagedRuntime\$RuntimeOperations",
-                    "io.mazewall.enforcer.internal.execution.RuntimeOperationsPermit",
-                    "io.mazewall.enforcer.internal.execution.CanonicalAcquisition",
-                )
-            "io.mazewall.enforcer.api.execution.ManagedRuntime\$ScopingFailureBoundary" ->
-                matchesFailureBoundaryMethod(item.name, ret, params, prep)
             else -> false
         }
     }
@@ -144,56 +133,10 @@ class GenericExceptionCatchArchitectureTest {
             else -> false
         }
 
-    private fun matchesCanonicalMethod(
-        name: String,
-        ret: String,
-        params: List<String>,
-    ): Boolean =
-        when (name) {
-            "start" ->
-                ret == "io.mazewall.enforcer.api.execution.ManagedRuntime" &&
-                params == listOf("java.time.Duration", "java.time.Duration")
-            "retire" ->
-                ret == "io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionStatus" &&
-                params == listOf("java.time.Duration")
-            "startHelper" ->
-                ret == "io.mazewall.enforcer.internal.supervisor.SupervisorContext" &&
-                params == listOf("io.mazewall.enforcer.internal.supervisor.SupervisorDaemonManager")
-            "retireStartedHelper", "mergeHistory" -> ret == "void" && params.isEmpty()
-            else -> false
-        }
-
-    private fun matchesFailureBoundaryMethod(
-        name: String,
-        ret: String,
-        params: List<String>,
-        prep: String,
-    ): Boolean {
-        val throwable = "java.lang.Throwable"
-        return when (name) {
-            "executeScopingClaim" -> ret == "io.mazewall.enforcer.api.execution.InProcessDomain" && params == listOf(
-                prep,
-                "$prep\$ClaimProgress",
-                "io.mazewall.enforcer.api.PolicyDefinition",
-                "io.mazewall.enforcer.api.execution.DomainLimits",
-                "io.mazewall.enforcer.internal.execution.ScopingTestEffects",
-            )
-            "finishFailedScopingClaim" ->
-                ret == throwable &&
-                params == listOf(prep, "io.mazewall.enforcer.internal.execution.OwnedDomain", throwable)
-            "recordScopingWaitFailure" -> ret == throwable && params == listOf(prep, throwable, "kotlin.jvm.functions.Function0")
-            "invokeWaitFailureObserver" -> ret == throwable && params == listOf("kotlin.jvm.functions.Function0", throwable)
-            else -> false
-        }
-    }
-
     private fun isAcquisitionOrWaitCatchSite(item: JavaMethod): Boolean {
         val params = item.rawParameterTypes.map { it.name }
         val ret = item.rawReturnType.name
         return when (item.owner.name) {
-            "io.mazewall.enforcer.internal.execution.LegacyAcquisition" ->
-                (item.name == "runCleanupStage" && ret == "java.lang.Error" && params == listOf("boolean")) ||
-                    (params.isEmpty() && item.name == "acquireAndCommit" && ret == "io.mazewall.enforcer.internal.execution.OwnedDomain")
             "io.mazewall.enforcer.internal.execution.OwnedResultAwait" ->
                 item.name == "await" && params == listOf("kotlin.coroutines.Continuation")
             "io.mazewall.enforcer.internal.ContainmentFailureKt" ->
@@ -233,7 +176,7 @@ class GenericExceptionCatchArchitectureTest {
             listOf(
                 "io.mazewall.platform.fd.ResourceRetirement",
                 "io.mazewall.platform.fd.ResourceRetirement\$Companion",
-                "io.mazewall.enforcer.api.execution.ManagedRuntime",
+                "io.mazewall.enforcer.internal.execution.FailureBoundary",
                 "io.mazewall.enforcer.internal.execution.OwnedDomain",
                 "io.mazewall.enforcer.internal.execution.OwnedInvocation",
                 "io.mazewall.enforcer.internal.execution.PreparedRetirement",

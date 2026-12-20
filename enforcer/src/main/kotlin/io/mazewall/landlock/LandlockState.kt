@@ -17,7 +17,6 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.close
-import io.mazewall.platform.fd.use
 
 /**
  * States representing the configuration and application of a Landlock ruleset.
@@ -25,11 +24,6 @@ import io.mazewall.platform.fd.use
 internal sealed interface LandlockState {
     /** The Landlock ruleset configuration session has not started. */
     data object Uninitialized : LandlockState
-
-    /** Querying the kernel for the highest Landlock ABI version and determining policies. */
-    data class QueryingAbi(
-        val abi: Int,
-    ) : LandlockState
 
     /** Creating the ruleset file descriptor via landlock_create_ruleset. */
     data class CreatingRuleset(
@@ -192,7 +186,6 @@ internal object LandlockInstall {
                     is LandlockState.ConfiguringRuleset -> listOf(LandlockInstallEffect.CloseFd(state.rulesetFd))
                     is LandlockState.Enforcing -> listOf(LandlockInstallEffect.CloseFd(state.rulesetFd))
                     LandlockState.Uninitialized,
-                    is LandlockState.QueryingAbi,
                     is LandlockState.CreatingRuleset,
                     LandlockState.Applied,
                     is LandlockState.Failed,
@@ -388,15 +381,21 @@ internal class LandlockSession(
 
     private fun applySupportedRuleset(abi: Int): LandlockApplyResult {
         val (filesystemAccess, networkAccess) = accessMasks(abi)
-        val createRuleset = transition(LandlockInstallEvent.Begin(abi, filesystemAccess, networkAccess))
-            .single() as LandlockInstallEffect.CreateRuleset
+        val createRuleset =
+            when (val effect = transition(LandlockInstallEvent.Begin(abi, filesystemAccess, networkAccess)).single()) {
+                is LandlockInstallEffect.CreateRuleset -> effect
+                is LandlockInstallEffect.AddRules,
+                is LandlockInstallEffect.RestrictSelf,
+                is LandlockInstallEffect.CloseFd,
+                -> error("Unexpected Landlock install effect: $effect")
+            }
         NativeArena.ofConfined().use { arena ->
             val created = with(arena) {
                 Landlock.tryCreateRuleset(createRuleset.filesystemAccess, createRuleset.networkAccess, createRuleset.abi, native, ipcScope)
             }
             return when (created) {
                 is LandlockFdOutcome.Err -> failNativeStep("landlock_create_ruleset", created.errno)
-                is LandlockFdOutcome.Ok -> created.fd.use(native.fileSystem) { rulesetFd -> applyRulesAndRestrict(rulesetFd, abi, arena) }
+                is LandlockFdOutcome.Ok -> applyRulesAndRestrict(created.fd, abi, arena)
             }
         }
     }
@@ -407,11 +406,23 @@ internal class LandlockSession(
         arena: NativeArena,
     ): LandlockApplyResult {
         val ruleset = LandlockRuleset<RulesetState.Building>(rulesetFd, native)
-        val addRules = transition(LandlockInstallEvent.RulesetCreated(ruleset, abi, policy))
-            .single() as LandlockInstallEffect.AddRules
+        val addRules =
+            when (val effect = transition(LandlockInstallEvent.RulesetCreated(ruleset, abi, policy)).single()) {
+                is LandlockInstallEffect.AddRules -> effect
+                is LandlockInstallEffect.CreateRuleset,
+                is LandlockInstallEffect.RestrictSelf,
+                is LandlockInstallEffect.CloseFd,
+                -> error("Unexpected Landlock install effect: $effect")
+            }
         val added = LandlockLifecycle.RulesetCreated(addRules.ruleset, addRules.abi, addRules.policy).addRules(arena)
-        val restrictSelf = transition(LandlockInstallEvent.RulesAdded(added.ruleset, processWide))
-            .single() as LandlockInstallEffect.RestrictSelf
+        val restrictSelf =
+            when (val effect = transition(LandlockInstallEvent.RulesAdded(added.ruleset, processWide)).single()) {
+                is LandlockInstallEffect.RestrictSelf -> effect
+                is LandlockInstallEffect.CreateRuleset,
+                is LandlockInstallEffect.AddRules,
+                is LandlockInstallEffect.CloseFd,
+                -> error("Unexpected Landlock install effect: $effect")
+            }
         return when (val restricted = added.tryRestrictSelf(restrictSelf.processWide, onRestrictionApplied)) {
             is LandlockRestrictOutcome.Err -> failNativeStep("landlock_restrict_self", restricted.errno)
             is LandlockRestrictOutcome.Ok -> {

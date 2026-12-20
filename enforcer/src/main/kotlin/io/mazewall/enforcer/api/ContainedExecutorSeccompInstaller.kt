@@ -32,7 +32,7 @@ internal object ContainedExecutorSeccompInstaller {
         scopingPolicy: InstallationScoping,
         attempt: InstallationAttempt,
         coordinator: SupervisorSeccompNotifInstaller.UncontainedCoordinator? = null,
-    ): Any? {
+    ): SupervisorSession? {
         val state = if (processWide) ContainmentStateRegistry.processState else ContainmentStateRegistry.threadState
         return when (val decision = FilterInstallationPlanner.plan(combinedPolicy, state)) {
             is FilterInstallationPlanner.PlanDecision.AlreadySatisfied -> {
@@ -56,11 +56,11 @@ internal object ContainedExecutorSeccompInstaller {
     }
 
     fun resolveSupervisorRegistration(
-        session: Any?,
+        session: SupervisorSession?,
         scopingPolicy: InstallationScoping,
         native: NativeEngine,
     ): SupervisorSession {
-        if (session is SupervisorSession) return session
+        if (session != null) return session
         return when (scopingPolicy) {
             is InstallationScoping.Legacy -> SupervisorInstaller.acquireCapturedTaskSession(scopingPolicy.captured, native)
             is InstallationScoping.Live -> error("Live supervision requires its original listener")
@@ -103,7 +103,7 @@ internal object ContainedExecutorSeccompInstaller {
         attempt: InstallationAttempt,
         warnOnUnsafePrctl: Boolean = toInstall.allowUnsafePrctl,
         coordinator: SupervisorSeccompNotifInstaller.UncontainedCoordinator? = null,
-    ): AutoCloseable? {
+    ): SupervisorSession? {
         val arch = Arch.current()
         if (toInstall.hasSupervisedSyscalls) {
             if (processWide) {

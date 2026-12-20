@@ -35,7 +35,6 @@ internal class CanonicalAcquisition(
     internal val startedHelperContext: SupervisorContext?
         get() = helper.contextOrNull
 
-    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record helper bootstrap failure (incl. IE/Error) on ledger as Unknown before rethrowing.
     private fun startHelper(manager: SupervisorDaemonManager): SupervisorContext {
         synchronized(gate) {
             val current = state
@@ -46,21 +45,21 @@ internal class CanonicalAcquisition(
             )
             helper = CanonicalHelperLifecycle.Starting(manager)
         }
-        return try {
-            manager.prepareConfinedReadBootstrap().also { context ->
-                synchronized(gate) {
-                    check(helper is CanonicalHelperLifecycle.Starting)
-                    helper = CanonicalHelperLifecycle.Running(manager, context)
+        return FailureBoundary.runCatchingAll(
+            action = {
+                manager.prepareConfinedReadBootstrap().also { context ->
+                    synchronized(gate) {
+                        check(helper is CanonicalHelperLifecycle.Starting)
+                        helper = CanonicalHelperLifecycle.Running(manager, context)
+                    }
                 }
-            }
-        } catch (failure: InterruptedException) {
-            recordCanonicalCleanupFailure(this, failure)
-            Thread.currentThread().interrupt()
-            throw failure
-        } catch (failure: Throwable) {
-            recordCanonicalCleanupFailure(this, failure)
-            throw failure
-        }
+            },
+            onFailure = { failure ->
+                recordCanonicalCleanupFailure(this, failure)
+                if (failure is InterruptedException) Thread.currentThread().interrupt()
+                throw failure
+            },
+        )
     }
 
     internal val gate = Any()
@@ -164,37 +163,37 @@ internal class CanonicalAcquisition(
         taskReturned.countDown()
     }
 
-    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Isolate failure-ledger merge throws into metadataFailure and Unknown so retire() finishes.
     private fun mergeHistory() {
         val selected = failures.primary ?: return
-        try {
+        FailureBoundary
+            .captureThrowable {
             val merged = failures.mergePrimaryWithFailures(selected)
             synchronized(gate) { failures.updatePrimaryIfSame(selected, merged) }
-        } catch (failure: Throwable) {
-            recordCanonicalMetadataFailure(this, failure)
-        }
+        }?.let { failure -> recordCanonicalMetadataFailure(this, failure) }
     }
 
-    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record canonical bootstrap failure (incl. Error identity) on ledger before rethrowing.
     fun start(
         preparationTimeout: Duration,
         closeTimeout: Duration,
     ): ManagedRuntime {
         beginCanonicalStart(this, preparationTimeout, closeTimeout)
-        val runtime: ManagedRuntime
-        try {
-            runtime = ManagedRuntime.openCanonical(this, canonicalPermit, preparationTimeout, closeTimeout)
-            original = runtime
-            runtime.canonicalOps.claimCanonicalOwner(canonicalPermit, this)
+        var createdRuntime: ManagedRuntime? = null
+        val bootstrapFailure = FailureBoundary.captureThrowable {
+            val rt = ManagedRuntime.openCanonical(this, canonicalPermit, preparationTimeout, closeTimeout)
+            createdRuntime = rt
+            original = rt
+            rt.canonicalOps.claimCanonicalOwner(canonicalPermit, this)
             if (synchronized(gate) { state is CanonicalAcquisitionState.Starting }) {
-                runtime.canonicalOps.canonicalSubmit(canonicalPermit, this)
+                rt.canonicalOps.canonicalSubmit(canonicalPermit, this)
             } else {
                 synchronized(gate) { dispatch = dispatch.markNeverStarted() }
             }
-        } catch (failure: Throwable) {
-            failCanonicalBootstrap(this, failure)
-            throw failure
         }
+        if (bootstrapFailure != null) {
+            failCanonicalBootstrap(this, bootstrapFailure)
+            throw bootstrapFailure
+        }
+        val runtime = checkNotNull(createdRuntime)
         completeCanonicalStart(this, preparationTimeout, { runtime.canonicalOps.canonicalCancel(canonicalPermit, this) }) {
             runtime.canonicalOps.canonicalActivate(canonicalPermit, this)
         }
@@ -208,7 +207,6 @@ internal class CanonicalAcquisition(
         terminated: Boolean,
     ) = publishCanonicalRetirementState(this, report, terminated)
 
-    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record drain/probe failures on ledger so retire() returns Unknown without losing Errors.
     fun retire(timeout: Duration): ManagedRuntimeAcquisitionStatus {
         requirePositiveTimeout(timeout)
         val (runtime, immediate) = retireCanonicalHistoryOnly(
@@ -221,23 +219,25 @@ internal class CanonicalAcquisition(
             if (runtime == null) {
                 retireUnstartedCanonical(this, ::retireStartedHelper)
             } else {
-                val report = try {
-                    runtime.drain(timeout)
-                } catch (failure: Throwable) {
-                    recordCanonicalCleanupFailure(this, failure)
-                    null
-                }
+                val report = FailureBoundary.runCatchingAll(
+                    action = { runtime.drain(timeout) },
+                    onFailure = { failure ->
+                        recordCanonicalCleanupFailure(this, failure)
+                        null
+                    },
+                )
                 val terminated = if (report == null) {
                     mergeHistory()
                     null
                 } else {
                     recordIncompleteDrainFailure(this, report)
-                    try {
-                        runtime.canonicalOps.canonicalManagerTerminated(canonicalPermit, this)
-                    } catch (failure: Throwable) {
-                        recordCanonicalMetadataFailure(this, failure)
-                        null
-                    }
+                    FailureBoundary.runCatchingAll(
+                        action = { runtime.canonicalOps.canonicalManagerTerminated(canonicalPermit, this) },
+                        onFailure = { failure ->
+                            recordCanonicalMetadataFailure(this, failure)
+                            null
+                        },
+                    )
                 }
                 finalizeCanonicalTermination(report, terminated, ::mergeHistory, ::retireStartedHelper, ::publishRetirement)
             }
@@ -247,24 +247,20 @@ internal class CanonicalAcquisition(
         return synchronized(gate) { snapshotCanonicalStatus(this) }
     }
 
-    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record helper-stop failures as Unknown, restore interrupt flag, and rethrow Errors.
     private fun retireStartedHelper() {
         val manager = synchronized(gate) {
             val current = helper as? CanonicalHelperLifecycle.Running ?: return
             helper = CanonicalHelperLifecycle.Stopped(current.manager, current.context)
             current.manager
         }
-        try {
+        FailureBoundary
+            .captureThrowable {
             manager.stop()
             manager.requireConfinedHelperRetired()
-        } catch (failure: InterruptedException) {
+        }?.let { failure ->
             recordCanonicalCleanupFailure(this, failure)
-            Thread.currentThread().interrupt()
-        } catch (failure: Error) {
-            recordCanonicalCleanupFailure(this, failure)
-            throw failure
-        } catch (failure: Throwable) {
-            recordCanonicalCleanupFailure(this, failure)
+            if (failure is InterruptedException) Thread.currentThread().interrupt()
+            if (failure is Error) throw failure
         }
     }
 

@@ -47,9 +47,9 @@ public class ManagedRuntime private constructor(
     private val preparationTimeout: Duration,
     private val closeTimeout: Duration,
     legacyAcquisitionEffects: LegacyAcquisitionEffects,
-    private val operationsPermit: RuntimeOperationsPermit,
+    internal val operationsPermit: RuntimeOperationsPermit,
 ) : AutoCloseable {
-    private constructor(runtime: RuntimeProfile, environment: InstallationEnvironment, preparationTimeout: Duration, closeTimeout: Duration, effects: LegacyAcquisitionEffects) :
+    internal constructor(runtime: RuntimeProfile, environment: InstallationEnvironment, preparationTimeout: Duration, closeTimeout: Duration, effects: LegacyAcquisitionEffects) :
         this(runtime, environment, preparationTimeout, closeTimeout, effects, RuntimeOperationsPermit())
 
     private constructor(canonical: CanonicalAcquisition, permit: RuntimeOperationsPermit, preparationTimeout: Duration, closeTimeout: Duration) :
@@ -89,7 +89,7 @@ public class ManagedRuntime private constructor(
     private val shared = RuntimeState()
     private val lock = shared.lock
     private val id = identities.incrementAndGet()
-    private val legacyOwnershipKey = LegacyOwnershipKey()
+    internal val legacyOwnershipKey = LegacyOwnershipKey()
     private val helperDrainFailure = shared.helperDrainFailure
     private val managerThread = AtomicReference<Thread?>()
     private val manager = ThreadPoolExecutor(
@@ -109,11 +109,11 @@ public class ManagedRuntime private constructor(
         },
         ThreadPoolExecutor.AbortPolicy(),
     )
-    private val helperSweep = HelperSweepController(shared, manager)
+    internal val helperSweep = HelperSweepController(shared, manager)
     private val operations = RuntimeOperations(this, shared, operationsPermit, manager, managerThread, environment, preparationTimeout, closeTimeout, runtime)
     internal val canonicalOps: CanonicalRuntimeOps get() = operations.canonicalBridge
     private val scopingFailureBoundary = ScopingFailureBoundary(this, shared, operationsPermit)
-    private val legacyControl = RuntimeLegacyControl(
+    internal val legacyControl = RuntimeLegacyControl(
         this,
         shared,
         legacyOwnershipKey,
@@ -156,7 +156,6 @@ public class ManagedRuntime private constructor(
             check(candidatePermit === permit && runtimeOwner.matchesOriginalState(shared, this, candidatePermit))
         }
 
-        @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [host-boundary] Record every baseline Throwable on CanonicalAcquisition before waiter observes completion.
         fun canonicalSubmit(
             candidatePermit: RuntimeOperationsPermit,
             owner: CanonicalAcquisition,
@@ -165,12 +164,10 @@ public class ManagedRuntime private constructor(
             val task = FutureTask {
                 check(canonicalBridge.isCanonicalManager(candidatePermit, owner))
                 if (owner.entered(runtimeOwner)) {
-                    try {
+                    val failure = FailureBoundary.captureThrowable {
                         installBaselineOnManager(environment, Policy.NO_EXEC_HOTSPOT)
-                        owner.finished(runtimeOwner, null)
-                    } catch (failure: Throwable) {
-                        owner.finished(runtimeOwner, failure)
                     }
+                    owner.finished(runtimeOwner, failure)
                 }
             }
             enqueueCanonicalTaskOp(shared, opsState, owner, task, manager) { owner.returned(runtimeOwner) }
@@ -321,15 +318,18 @@ public class ManagedRuntime private constructor(
 
     internal fun admitScopingPreparation(): ScopingPreparation = admitScopingPreparationFlow(shared, environment, manager, helperSweep, checkedOperations != null)
 
-    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record first checked-attachment Throwable and set checkedUnknown under lock before rethrowing.
-    internal fun attachScopingOwner(preparation: ScopingPreparation, owner: InstallationOwner) {
+    internal fun attachScopingOwner(
+        preparation: ScopingPreparation,
+        owner: InstallationOwner,
+    ) {
         synchronized(lock) {
             if (shared.scoping.checkedOrigin?.preparation !== preparation) {
                 transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.Reserved(owner))
             } else {
-                try {
+                FailureBoundary
+                    .captureThrowable {
                     attachCheckedScopingOwnerStep(shared, preparation, owner)
-                } catch (failure: Throwable) {
+                }?.let { failure ->
                     if (shared.scoping.checkedAttachmentFailure == null) shared.scoping.checkedAttachmentFailure = failure
                     shared.scoping.checkedUnknown = true
                     throw failure
@@ -388,8 +388,12 @@ public class ManagedRuntime private constructor(
         return prepareScoping(policy, limits, scoping, defaultScopingEffects)
     }
 
-    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record every wait failure in ScopingPreparation without cancelling accepted manager work.
-    private fun prepareScoping(policy: Policy<*, Uncompiled>, limits: DomainLimits, scoping: PreparedStackScoping, effects: ScopingTestEffects): InProcessDomain {
+    internal fun prepareScoping(
+        policy: Policy<*, Uncompiled>,
+        limits: DomainLimits,
+        scoping: PreparedStackScoping,
+        effects: ScopingTestEffects,
+    ): InProcessDomain {
         val (preparation, task) = submitPreparedScopingClaim(
             this,
             shared,
@@ -399,17 +403,25 @@ public class ManagedRuntime private constructor(
             scoping,
             scopingFailureBoundary::refuseMissingHelperSupport,
         ) { prep, carrier, def -> scopingFailureBoundary.executeScopingClaim(prep, carrier, def, limits, effects) }
-        val cause = try {
-            effects.beforeWait()
-            return task.get(preparationTimeout.toNanos(), TimeUnit.NANOSECONDS)
-        } catch (interrupted: InterruptedException) {
-            Thread.currentThread().interrupt()
-            interrupted
-        } catch (failed: ExecutionException) {
-            failed.cause ?: failed
-        } catch (failure: Throwable) {
-            failure
-        }
+        var preparedDomain: InProcessDomain? = null
+        val cause = FailureBoundary.runCatchingAll(
+            action = {
+                effects.beforeWait()
+                preparedDomain = task.get(preparationTimeout.toNanos(), TimeUnit.NANOSECONDS)
+                null
+            },
+            onFailure = { failure ->
+                when (failure) {
+                    is InterruptedException -> {
+                        Thread.currentThread().interrupt()
+                        failure
+                    }
+                    is ExecutionException -> failure.cause ?: failure
+                    else -> failure
+                }
+            },
+        )
+        if (cause == null) return checkNotNull(preparedDomain)
         throw scopingFailureBoundary.recordScopingWaitFailure(preparation, cause, effects.waitFailureObserver)
     }
 
@@ -422,7 +434,6 @@ public class ManagedRuntime private constructor(
             check(owner.matchesOriginalState(shared, null, opsPermit))
         }
 
-        @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record claim failure and abort unstarted retirement without mutating manager interrupt state.
         fun executeScopingClaim(
             preparation: ScopingPreparation,
             carrier: ScopingPreparation.ClaimProgress,
@@ -435,32 +446,35 @@ public class ManagedRuntime private constructor(
             var claimRecorded = false
             var domainPreparationStarted = false
             try {
-                prepareScopingClaimResources(shared, preparation, carrier)
-                claimed = true
-                recordResourcesClaimedLocked(shared, preparation)
-                claimRecorded = true
-                val domain = prepareAndCommitScopingDomain(shared, owner.id, preparation, carrier, definition, limits, effects) { committed = it }
-                domainPreparationStarted = true
-                domain.prepare(Deadline.afterDuration(owner.preparationTimeout), effects.afterDomainCommit)
-                return InProcessDomain(owner, domain, carrier.scoping.bootstrap.artifact.binding)
-            } catch (failure: Throwable) {
-                if (claimed && !claimRecorded) {
-                    try {
+                return FailureBoundary.runCatchingAll(
+                    action = {
+                        prepareScopingClaimResources(shared, preparation, carrier)
+                        claimed = true
                         recordResourcesClaimedLocked(shared, preparation)
-                    } catch (recordFailure: Throwable) {
-                        throw CleanupFailures.merge(failure, recordFailure)
-                    }
-                }
-                var retainedFailure = failure
-                val committedDomain = committed
-                if (committedDomain != null && !domainPreparationStarted) {
-                    try {
-                        committedDomain.liveHelperRetirement.abortBeforePrepare()
-                    } catch (cleanupFailure: Throwable) {
-                        retainedFailure = CleanupFailures.merge(retainedFailure, cleanupFailure)
-                    }
-                }
-                throw finishFailedScopingClaim(preparation, committed, retainedFailure)
+                        claimRecorded = true
+                        val domain = prepareAndCommitScopingDomain(shared, owner.id, preparation, carrier, definition, limits, effects) { committed = it }
+                        domainPreparationStarted = true
+                        domain.prepare(Deadline.afterDuration(owner.preparationTimeout), effects.afterDomainCommit)
+                        InProcessDomain(owner, domain, carrier.scoping.bootstrap.artifact.binding)
+                    },
+                    onFailure = { failure ->
+                        if (claimed && !claimRecorded) {
+                            FailureBoundary
+                                .captureThrowable {
+                                recordResourcesClaimedLocked(shared, preparation)
+                            }?.let { recordFailure -> throw CleanupFailures.merge(failure, recordFailure) }
+                        }
+                        val committedDomain = committed
+                        val retainedFailure = if (committedDomain != null && !domainPreparationStarted) {
+                            FailureBoundary.foldFailure(failure) {
+                                committedDomain.liveHelperRetirement.abortBeforePrepare()
+                            } ?: failure
+                        } else {
+                            failure
+                        }
+                        throw finishFailedScopingClaim(preparation, committed, retainedFailure)
+                    },
+                )
             } finally {
                 preparation.claimFinished.complete(Unit)
             }
@@ -468,22 +482,25 @@ public class ManagedRuntime private constructor(
 
         fun refuseMissingHelperSupport(): Nothing = throw UnsupportedOperationException("Reviewed helper support is unavailable")
 
-        @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Merge claim and origin/retirement failures fatal-first without mutating manager interrupt state.
-        private fun finishFailedScopingClaim(preparation: ScopingPreparation, domain: OwnedDomain?, failure: Throwable): Throwable =
-            try {
-                resolveFailedScopingClaimOrigin(
-                    shared,
-                    preparation,
-                    domain,
-                    failure,
-                    { recordScopingWaitFailure(preparation, failure, noWaitFailureObserver) },
-                    { owner.operations.retireFailedScopingClaim(opsPermit, preparation) },
-                )
-            } catch (problem: Throwable) {
-                CleanupFailures.merge(failure, problem)
-            }
+        private fun finishFailedScopingClaim(
+            preparation: ScopingPreparation,
+            domain: OwnedDomain?,
+            failure: Throwable,
+        ): Throwable =
+            FailureBoundary.runCatchingAll(
+                action = {
+                    resolveFailedScopingClaimOrigin(
+                        shared,
+                        preparation,
+                        domain,
+                        failure,
+                        { recordScopingWaitFailure(preparation, failure, noWaitFailureObserver) },
+                        { owner.operations.retireFailedScopingClaim(opsPermit, preparation) },
+                    )
+                },
+                onFailure = { problem -> CleanupFailures.merge(failure, problem) },
+            )
 
-        @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Fold FailDomain Throwables into wait-failure history without interrupting caller on remote IE.
         fun recordScopingWaitFailure(
             preparation: ScopingPreparation,
             failure: Throwable,
@@ -493,24 +510,18 @@ public class ManagedRuntime private constructor(
             val (origin, effects) = beginScopingWaitFailureLocked(shared, preparation, failure, result)
             effects.filterIsInstance<ScopingPreparation.Effect.FailDomain>().forEach { effect ->
                 result = invokeWaitFailureObserver(observer, result)
-                try {
+                result = FailureBoundary.foldFailure(result) {
                     effect.domain.fail(effect.cause)
-                } catch (problem: Throwable) {
-                    result = CleanupFailures.merge(result, problem)
-                }
+                } ?: result
             }
             finishScopingWaitFailureLocked(shared, preparation, failure, result, origin)
             return result
         }
 
-        @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Fold observer Throwables into prior failure without aborting transaction or altering interrupt state.
-        private fun invokeWaitFailureObserver(observer: () -> Unit, prior: Throwable): Throwable =
-            try {
-                observer()
-                prior
-            } catch (failure: Throwable) {
-                CleanupFailures.merge(prior, failure)
-            }
+        private fun invokeWaitFailureObserver(
+            observer: () -> Unit,
+            prior: Throwable,
+        ): Throwable = FailureBoundary.foldFailure(prior, observer) ?: prior
     }
 
     /** Prepare configured review metadata. Actual implementation identity requires the resource-owner overload. */
@@ -565,8 +576,7 @@ public class ManagedRuntime private constructor(
         return prepareDefinition(policy.definition.frozenCopy(), limits, frozenScoping = FrozenStackScoping.Legacy(scopingPolicy))
     }
 
-    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record exact preparation failure on committed OwnedDomain without mutating caller interrupt state.
-    private fun prepareDefinition(
+    internal fun prepareDefinition(
         definition: PolicyDefinition<*>,
         limits: DomainLimits,
         artifact: ReviewedOperationArtifact? = null,
@@ -577,32 +587,32 @@ public class ManagedRuntime private constructor(
         val resourceRef = AtomicReference<OwnedDomain?>()
         val request = LegacyAcquisitionRequest(definition, limits, artifact, resources, frozenScoping, confined, resourceRef, legacyEnv.domainThreadPrefix())
         val (acquisition, prepared) = legacyEnv.submit(request, helperSweep.mode, { helperSweep.mode = true }, ::prepareOnManager)
-        return try {
-            awaitLegacyPreparation(prepared, preparationTimeout, acquisition)
-        } catch (preparationFailure: Exception) {
-            resourceRef.get()?.fail(preparationFailure)
-            throw preparationFailure
-        } catch (preparationFatal: Error) {
-            resourceRef.get()?.fail(preparationFatal)
-            throw preparationFatal
-        }
+        return FailureBoundary.runCatchingAll(
+            action = { awaitLegacyPreparation(prepared, preparationTimeout, acquisition) },
+            onFailure = { failure ->
+                resourceRef.get()?.fail(failure)
+                throw failure
+            },
+        )
     }
 
-    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record exact manager preparation Throwable on committed OwnedDomain before rethrowing.
     private fun prepareOnManager(acquisition: LegacyAcquisition): InProcessDomain {
         synchronized(lock) {
             requireRuntimeOpen(shared.phase == ManagedRuntimePhase.Open)
             legacyControl.attach(acquisition)
         }
         val resource = acquisition.acquireAndCommit()
-        return try {
-            resource.prepare(Deadline.afterDuration(preparationTimeout))
-            synchronized(lock) { requireRuntimeOpen(shared.phase == ManagedRuntimePhase.Open) }
-            InProcessDomain(this, resource)
-        } catch (preparationFailure: Throwable) {
-            resource.fail(preparationFailure)
-            throw preparationFailure
-        }
+        return FailureBoundary.runCatchingAll(
+            action = {
+                resource.prepare(Deadline.afterDuration(preparationTimeout))
+                synchronized(lock) { requireRuntimeOpen(shared.phase == ManagedRuntimePhase.Open) }
+                InProcessDomain(this, resource)
+            },
+            onFailure = { failure ->
+                resource.fail(failure)
+                throw failure
+            },
+        )
     }
 
     /** Capture declared metadata now, outside lifecycle locks and before submission/admission. */
@@ -615,13 +625,16 @@ public class ManagedRuntime private constructor(
         return captureInvocationFlow(this, domain, contexts, action)
     }
 
-    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Quarantine OwnedDomain with the exact revalidation failure Throwable before rethrowing.
-    public fun <T> submit(domain: InProcessDomain, action: Callable<T>): InvocationHandle<T> {
+    public fun <T> submit(
+        domain: InProcessDomain,
+        action: Callable<T>,
+    ): InvocationHandle<T> {
         val (immediate, validation) = prepareDomainSubmissionValidation(this, shared, manager, domain, action)
         if (immediate != null) return immediate
-        try {
+        FailureBoundary
+            .captureThrowable {
             awaitPreparation(checkNotNull(validation), preparationTimeout)
-        } catch (failure: Throwable) {
+        }?.let { failure ->
             domain.resource.fail(failure)
             throw failure
         }
@@ -643,21 +656,31 @@ public class ManagedRuntime private constructor(
             ExecutionTransition.Reject -> rejectTransition()
         }
 
-    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [host-boundary] Classify nested user-body Throwables and retain observed violation/Error on active invocation.
+    internal fun <T> callInlineForTest(
+        permit: RuntimeOperationsPermit,
+        action: Callable<T>,
+    ): T {
+        check(permit === operationsPermit)
+        return callInline(action)
+    }
+
     private fun <T> callInline(action: Callable<T>): T =
-        try {
-            RuntimeWorkerContext.invocation?.refuseUnhealthyInstallation()
-            action.call()
-        } catch (bodyFailure: Throwable) {
-            val classified = containmentFailureForCaller(bodyFailure)
-            val invocation = RuntimeWorkerContext.invocation
-            if (classified is Error) {
-                invocation?.retainInlineFatal(classified)
-            } else if (classified is ContainmentViolationException) {
-                invocation?.recordObservedFailure(classified)
-            }
-            throw classified
-        }
+        FailureBoundary.runCatchingAll(
+            action = {
+                RuntimeWorkerContext.invocation?.refuseUnhealthyInstallation()
+                action.call()
+            },
+            onFailure = { bodyFailure ->
+                val classified = containmentFailureForCaller(bodyFailure)
+                val invocation = RuntimeWorkerContext.invocation
+                if (classified is Error) {
+                    invocation?.retainInlineFatal(classified)
+                } else if (classified is ContainmentViolationException) {
+                    invocation?.recordObservedFailure(classified)
+                }
+                throw classified
+            },
+        )
 
     public fun drain(timeout: Duration): DrainReport =
         executeDrain(shared, legacyControl, Deadline.afterDuration(timeout), { helperSweep.mode }, legacyDrainBoundary::drainConfined) { operations.drainLegacy(operationsPermit, it) }
@@ -667,55 +690,64 @@ public class ManagedRuntime private constructor(
         candidate: LegacyControlOps,
     ): Boolean = key === legacyOwnershipKey && candidate === legacyControl
 
-    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Retain per-domain retry failures and escaping sweep Error before FutureTask completes.
-    private fun awaitHelperSweep(control: RuntimeLegacyControl, deadline: Deadline): Future<*>? =
+    internal fun awaitHelperSweep(
+        control: RuntimeLegacyControl,
+        deadline: Deadline,
+    ): Future<*>? =
         helperSweep.awaitSweep(deadline, { operations.mayAwaitHelperSweep(operationsPermit, control) }) { retry, liveRetryEligible ->
             FutureTask {
-                try {
+                FailureBoundary
+                    .captureThrowable {
                     executeConfinedSweep(shared, manager, deadline, retry, liveRetryEligible) { res ->
-                        try {
+                        FailureBoundary
+                            .captureThrowable {
                             res.retryConfinedRetirement(ConfinedDeadline.mint(environment.native, deadline::remainingNanos))
-                        } catch (failure: Exception) {
+                        }?.let { failure ->
+                            if (failure is Error) throw failure
                             retainHelperDrainFailure(lock, helperDrainFailure, failure)
                         }
                     }
-                } catch (failure: Throwable) {
+                }?.let { failure ->
                     retainHelperDrainFailure(lock, helperDrainFailure, failure)
                     throw failure
                 }
             }
         }
 
-    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Commit NATIVE_UNKNOWN/RESOURCES_UNKNOWN stage and merged history before rethrowing Errors.
     private fun releaseScopingOnManager(preparation: ScopingPreparation) {
         var progress = claimRetainedForScopingRelease(shared, preparation) { operations.mayReleaseScoping(operationsPermit, preparation) }
         var fatalFailure: Error? = null
         try {
-            progress = runNativeScopingReleaseSteps(progress)
-            val helperResult = releaseCarrierHelper(progress)
-            progress = helperResult.first
-            fatalFailure = helperResult.second
-            if (canReleaseScopingLandlock(progress)) {
-                try {
-                    progress.landlock?.close()
-                    progress = progress.copy(landlockStep = ScopingPreparation.ReleaseStep.Complete)
-                } catch (failure: Throwable) {
-                    progress = markScopingLandlockUnknown(progress, failure)
-                    fatalFailure = (failure as? Error) ?: fatalFailure
+            FailureBoundary
+                .captureThrowable {
+                progress = runNativeScopingReleaseSteps(progress)
+                val helperResult = releaseCarrierHelper(progress)
+                progress = helperResult.first
+                fatalFailure = helperResult.second
+                if (canReleaseScopingLandlock(progress)) {
+                    FailureBoundary
+                        .captureThrowable {
+                        progress.landlock?.close()
+                        progress = progress.copy(landlockStep = ScopingPreparation.ReleaseStep.Complete)
+                    }?.let { failure ->
+                        progress = markScopingLandlockUnknown(progress, failure)
+                        fatalFailure = (failure as? Error) ?: fatalFailure
+                    }
                 }
-            }
-            if (progress.step == ScopingPreparation.ReleaseStage.RESOURCES) {
-                try {
-                    closeRetainedScopingResources(progress)
-                    progress = progress.copy(step = ScopingPreparation.ReleaseStage.SETTLED, resourceStep = ScopingPreparation.ReleaseStep.Complete)
-                } catch (failure: Throwable) {
-                    progress = markScopingResourceUnknown(progress, failure)
-                    fatalFailure = (failure as? Error) ?: fatalFailure
+                if (progress.step == ScopingPreparation.ReleaseStage.RESOURCES) {
+                    FailureBoundary
+                        .captureThrowable {
+                        closeRetainedScopingResources(progress)
+                        progress = progress.copy(step = ScopingPreparation.ReleaseStage.SETTLED, resourceStep = ScopingPreparation.ReleaseStep.Complete)
+                    }?.let { failure ->
+                        progress = markScopingResourceUnknown(progress, failure)
+                        fatalFailure = (failure as? Error) ?: fatalFailure
+                    }
                 }
+            }?.let { failure ->
+                progress = markScopingNativeUnknown(progress, failure)
+                fatalFailure = (failure as? Error) ?: fatalFailure
             }
-        } catch (failure: Throwable) {
-            progress = markScopingNativeUnknown(progress, failure)
-            fatalFailure = (failure as? Error) ?: fatalFailure
         } finally {
             val effects = synchronized(lock) { transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.ReleaseCompleted(progress)) }
             check(ScopingPreparation.Effect.Notify in effects)
@@ -731,23 +763,19 @@ public class ManagedRuntime private constructor(
     }
 }
 
-@Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record helperStep=Unknown and merged history, returning fatal Error for post-publication rethrow.
 private fun releaseCarrierHelper(initial: ScopingPreparation.Retained): Pair<ScopingPreparation.Retained, Error?> {
     if (initial.step != ScopingPreparation.ReleaseStage.RESOURCES || initial.helperStep != ScopingPreparation.ReleaseStep.NotAttempted) return initial to null
-    return try {
-        initial.helperCapture?.close()
-        initial.copy(helperStep = ScopingPreparation.ReleaseStep.Complete) to null
-    } catch (fatal: Error) {
-        initial.copy(
-            step = ScopingPreparation.ReleaseStage.RESOURCES_UNKNOWN,
-            helperStep = ScopingPreparation.ReleaseStep.Unknown,
-            failure = CleanupFailures.merge(initial.failure, fatal),
-        ) to fatal
-    } catch (failure: Throwable) {
-        initial.copy(
-            step = ScopingPreparation.ReleaseStage.RESOURCES_UNKNOWN,
-            helperStep = ScopingPreparation.ReleaseStep.Unknown,
-            failure = CleanupFailures.merge(initial.failure, failure),
-        ) to null
-    }
+    return FailureBoundary.runCatchingAll(
+        action = {
+            initial.helperCapture?.close()
+            initial.copy(helperStep = ScopingPreparation.ReleaseStep.Complete) to null
+        },
+        onFailure = { failure ->
+            initial.copy(
+                step = ScopingPreparation.ReleaseStage.RESOURCES_UNKNOWN,
+                helperStep = ScopingPreparation.ReleaseStep.Unknown,
+                failure = CleanupFailures.merge(initial.failure, failure),
+            ) to (failure as? Error)
+        },
+    )
 }

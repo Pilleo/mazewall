@@ -319,12 +319,9 @@ internal class LiveReceiverAndStandaloneTransportProbe : ConfinedHelperRuntimeWh
             try {
                 val owner = frozen.bootstrap.sealed
                 val registration = recording.contexts.prepareWorkerReceipt(owner)
-                slot.receipt = registration
-                slot.registrationAttempted = true
                 val registered = assertIs<LiveSetup.Ready<WorkerOwner>>(recording.contexts.registerCurrent(owner, registration)).value
                 slot.tid = registered.tid
-                slot.worker = registered
-                slot.registrationReserved = true
+                slot.bindRegisteredForTest(registered, registration)
                 RuntimeWorkerContext.enter(domain, frozen)
                 RuntimeWorkerContext.bindLiveWorker(registered)
                 try {
