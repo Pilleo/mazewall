@@ -106,6 +106,7 @@ foreach(probe_case false true throw pending prepared active dispatch-owner)
     set_tests_properties(live_stack_agent_probe_preparation_${probe_case} PROPERTIES TIMEOUT 90)
 endforeach()
 add_test(NAME live_stack_agent_options COMMAND live_stack_agent_test options)
+add_test(NAME live_stack_agent_bind_exclusion COMMAND live_stack_agent_test bind-exclusion)
 add_test(NAME live_stack_agent_startup COMMAND live_stack_agent_test startup)
 add_test(NAME live_stack_agent_guard COMMAND live_stack_agent_test guard)
 add_test(NAME live_stack_agent_guard_component COMMAND live_stack_agent_test guard-component)
@@ -510,6 +511,24 @@ add_test(
     COMMAND "${Java_JAVA_EXECUTABLE}" "--add-opens=java.base/sun.nio.fs=ALL-UNNAMED" "-agentpath:$<TARGET_FILE:mazewall_stack_agent>=benchmark-phases,capture-profile=jdk25-unix-openat0" -cp "${AGENT_TEST_CLASSES}" OpenatProfileWorkload
 )
 set_tests_properties(agent_capture_profile_jdk25_openat PROPERTIES PASS_REGULAR_EXPRESSION "mazewall-stack-agent:.*stack-captures=[1-9][0-9]*")
+
+add_test(
+    NAME agent_capture_profile_openat_bind_exclusion
+    COMMAND "${Java_JAVA_EXECUTABLE}" "--add-opens=java.base/sun.nio.fs=ALL-UNNAMED" "-agentpath:$<TARGET_FILE:mazewall_stack_agent>=benchmark-phases,capture-profile=jdk25-unix-openat0" -cp "${AGENT_TEST_CLASSES}" OpenatProfileWorkload
+)
+set_tests_properties(agent_capture_profile_openat_bind_exclusion PROPERTIES
+    PASS_REGULAR_EXPRESSION "proxied-binds=1 stack-captures=10 stack-failures=0.*marker_admission_clear_count=10 marker_exact_set_count=10 marker_exit_clear_count=10"
+    FAIL_REGULAR_EXPRESSION "capture-profile-binding=(unix-open0|unix-close0|file-read0|file-write0) admitted=0 excluded=[1-9]|capture-profile-binding=(unix-open0|unix-close0|file-read0|file-write0) admitted=[1-9]"
+    TIMEOUT 30)
+
+add_test(
+    NAME agent_capture_bindings_file_io_exclusion
+    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_stack_agent>=benchmark-phases,capture-bindings=unix-open0" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 5
+)
+set_tests_properties(agent_capture_bindings_file_io_exclusion PROPERTIES
+    PASS_REGULAR_EXPRESSION "proxied-binds=1 stack-captures=[1-9][0-9]* stack-failures=0"
+    FAIL_REGULAR_EXPRESSION "capture-profile-binding=(unix-unlink0|file-read0|file-write0) admitted=0 excluded=[1-9]|capture-profile-binding=(unix-unlink0|file-read0|file-write0) admitted=[1-9]"
+    TIMEOUT 30)
 
 add_test(
     NAME agent_capture_yield_sidecar

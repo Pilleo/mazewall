@@ -592,12 +592,150 @@ void startup() {
         unready();
     });
 }
+struct MockBindSpec {
+    const char* owner;
+    const char* name;
+    const char* descriptor;
+};
+const MockBindSpec* active_mock_bind = nullptr;
+jvmtiError JNICALL mock_get_method_name(jvmtiEnv*, jmethodID, char** name_ptr, char** sig_ptr, char** generic_ptr) {
+    assert(active_mock_bind != nullptr);
+    if (name_ptr != nullptr) *name_ptr = const_cast<char*>(active_mock_bind->name);
+    if (sig_ptr != nullptr) *sig_ptr = const_cast<char*>(active_mock_bind->descriptor);
+    if (generic_ptr != nullptr) *generic_ptr = nullptr;
+    return JVMTI_ERROR_NONE;
+}
+jvmtiError JNICALL mock_get_declaring_class(jvmtiEnv*, jmethodID, jclass* declaring_class_ptr) {
+    *declaring_class_ptr = reinterpret_cast<jclass>(0x1234);
+    return JVMTI_ERROR_NONE;
+}
+jvmtiError JNICALL mock_get_class_signature(jvmtiEnv*, jclass, char** sig_ptr, char** generic_ptr) {
+    assert(active_mock_bind != nullptr);
+    if (sig_ptr != nullptr) *sig_ptr = const_cast<char*>(active_mock_bind->owner);
+    if (generic_ptr != nullptr) *generic_ptr = nullptr;
+    return JVMTI_ERROR_NONE;
+}
+jvmtiError JNICALL mock_deallocate(jvmtiEnv*, unsigned char*) {
+    return JVMTI_ERROR_NONE;
+}
+jvmtiError JNICALL mock_get_class_loader(jvmtiEnv*, jclass, jobject* classloader_ptr) {
+    *classloader_ptr = nullptr;
+    return JVMTI_ERROR_INTERNAL;
+}
+void* invoke_mock_bind(jvmtiEnv* jvmti, JNIEnv* env, const MockBindSpec& spec, void* sentinel) {
+    active_mock_bind = &spec;
+    void* new_address = sentinel;
+    void* original = reinterpret_cast<void*>(0x4321);
+    on_native_method_bind(jvmti, env, nullptr, reinterpret_cast<jmethodID>(0x5678), original, &new_address);
+    active_mock_bind = nullptr;
+    return new_address;
+}
+void bind_exclusion() {
+    static const MockBindSpec unix_open0{"Lsun/nio/fs/UnixNativeDispatcher;", "open0", "(JII)I"};
+    static const MockBindSpec unix_openat0{"Lsun/nio/fs/UnixNativeDispatcher;", "openat0", "(IJII)I"};
+    static const MockBindSpec unix_close0{"Lsun/nio/fs/UnixNativeDispatcher;", "close0", "(I)V"};
+    static const MockBindSpec file_read0{"Lsun/nio/ch/UnixFileDispatcherImpl;", "read0", "(Ljava/io/FileDescriptor;JI)I"};
+    static const MockBindSpec file_write0{"Lsun/nio/ch/UnixFileDispatcherImpl;", "write0", "(Ljava/io/FileDescriptor;JI)I"};
+    static const MockBindSpec socket_read0{"Lsun/nio/ch/SocketDispatcher;", "read0", "(Ljava/io/FileDescriptor;JI)I"};
+    static const MockBindSpec socket_write0{"Lsun/nio/ch/SocketDispatcher;", "write0", "(Ljava/io/FileDescriptor;JI)I"};
+    static const MockBindSpec net_connect0{"Lsun/nio/ch/Net;", "connect0", "(ZLjava/io/FileDescriptor;Ljava/net/InetAddress;I)I"};
+    static const MockBindSpec lookalike_openat0{"Lsun/nio/fs/UnixNativeDispatcher;", "openat0", "(III)I"};
+
+    const auto make_env = [](JNINativeInterface_& jni_table, jvmtiInterface_1_& jvmti_table) {
+        jni_table = {};
+        jni_table.ExceptionCheck = exception_check;
+        jni_table.DeleteLocalRef = delete_local;
+        jvmti_table = {};
+        jvmti_table.GetMethodName = mock_get_method_name;
+        jvmti_table.GetMethodDeclaringClass = mock_get_declaring_class;
+        jvmti_table.GetClassSignature = mock_get_class_signature;
+        jvmti_table.Deallocate = mock_deallocate;
+        jvmti_table.GetClassLoader = mock_get_class_loader;
+    };
+    void* const sentinel = reinterpret_cast<void*>(0xdeadbeef);
+
+    isolated([&] {
+        JNINativeInterface_ jni_table{};
+        jvmtiInterface_1_ jvmti_table{};
+        make_env(jni_table, jvmti_table);
+        JNIEnv env{&jni_table};
+        jvmtiEnv jvmti{&jvmti_table};
+        assert(invoke_mock_bind(&jvmti, &env, unix_open0, sentinel) == reinterpret_cast<void*>(proxy_unix_open0));
+        assert(invoke_mock_bind(&jvmti, &env, unix_openat0, sentinel) == reinterpret_cast<void*>(proxy_unix_openat0));
+        assert(invoke_mock_bind(&jvmti, &env, file_read0, sentinel) == reinterpret_cast<void*>(proxy_file_read0));
+        assert(invoke_mock_bind(&jvmti, &env, socket_write0, sentinel) == reinterpret_cast<void*>(proxy_socket_write0));
+        assert(proxied_bind_count.load() == 4);
+        assert(invoke_mock_bind(&jvmti, &env, lookalike_openat0, sentinel) == sentinel);
+        assert(proxied_bind_count.load() == 4);
+    });
+    isolated([&] {
+        assert(parse_options("benchmark-phases,capture-profile=jdk25-unix-openat0"));
+        JNINativeInterface_ jni_table{};
+        jvmtiInterface_1_ jvmti_table{};
+        make_env(jni_table, jvmti_table);
+        JNIEnv env{&jni_table};
+        jvmtiEnv jvmti{&jvmti_table};
+        assert(invoke_mock_bind(&jvmti, &env, unix_openat0, sentinel) == reinterpret_cast<void*>(proxy_unix_openat0));
+        assert(invoke_mock_bind(&jvmti, &env, unix_open0, sentinel) == sentinel);
+        assert(invoke_mock_bind(&jvmti, &env, unix_close0, sentinel) == sentinel);
+        assert(invoke_mock_bind(&jvmti, &env, file_read0, sentinel) == sentinel);
+        assert(invoke_mock_bind(&jvmti, &env, file_write0, sentinel) == sentinel);
+        assert(invoke_mock_bind(&jvmti, &env, socket_read0, sentinel) == sentinel);
+        assert(invoke_mock_bind(&jvmti, &env, socket_write0, sentinel) == sentinel);
+        assert(invoke_mock_bind(&jvmti, &env, net_connect0, sentinel) == sentinel);
+        assert(invoke_mock_bind(&jvmti, &env, lookalike_openat0, sentinel) == sentinel);
+        assert(proxied_bind_count.load() == 1);
+        assert(original_unix_open0.load() == nullptr);
+        assert(original_file_read0.load() == nullptr);
+    });
+    isolated([&] {
+        assert(parse_options("benchmark-phases,capture-bindings=unix-open0+file-read0"));
+        JNINativeInterface_ jni_table{};
+        jvmtiInterface_1_ jvmti_table{};
+        make_env(jni_table, jvmti_table);
+        JNIEnv env{&jni_table};
+        jvmtiEnv jvmti{&jvmti_table};
+        assert(invoke_mock_bind(&jvmti, &env, unix_open0, sentinel) == reinterpret_cast<void*>(proxy_unix_open0));
+        assert(invoke_mock_bind(&jvmti, &env, file_read0, sentinel) == reinterpret_cast<void*>(proxy_file_read0));
+        assert(invoke_mock_bind(&jvmti, &env, unix_openat0, sentinel) == sentinel);
+        assert(invoke_mock_bind(&jvmti, &env, file_write0, sentinel) == sentinel);
+        assert(proxied_bind_count.load() == 2);
+    });
+    isolated([&] {
+        assert(parse_options("live-stack=shared,benchmark-phases,capture-profile=jdk25-unix-openat0"));
+        JNINativeInterface_ jni_table{};
+        jvmtiInterface_1_ jvmti_table{};
+        make_env(jni_table, jvmti_table);
+        JNIEnv env{&jni_table};
+        jvmtiEnv jvmti{&jvmti_table};
+        assert(invoke_mock_bind(&jvmti, &env, unix_open0, sentinel) == reinterpret_cast<void*>(proxy_unix_open0));
+        assert(invoke_mock_bind(&jvmti, &env, unix_openat0, sentinel) == reinterpret_cast<void*>(proxy_unix_openat0));
+        assert(invoke_mock_bind(&jvmti, &env, unix_close0, sentinel) == sentinel);
+        assert(invoke_mock_bind(&jvmti, &env, file_read0, sentinel) == sentinel);
+        assert(invoke_mock_bind(&jvmti, &env, file_write0, sentinel) == sentinel);
+        assert(proxied_bind_count.load() == 2);
+    });
+    isolated([&] {
+        assert(parse_options("live-stack=only"));
+        JNINativeInterface_ jni_table{};
+        jvmtiInterface_1_ jvmti_table{};
+        make_env(jni_table, jvmti_table);
+        JNIEnv env{&jni_table};
+        jvmtiEnv jvmti{&jvmti_table};
+        assert(invoke_mock_bind(&jvmti, &env, unix_open0, sentinel) == reinterpret_cast<void*>(proxy_unix_open0));
+        assert(invoke_mock_bind(&jvmti, &env, unix_openat0, sentinel) == reinterpret_cast<void*>(proxy_unix_openat0));
+        assert(invoke_mock_bind(&jvmti, &env, unix_close0, sentinel) == sentinel);
+        assert(invoke_mock_bind(&jvmti, &env, file_read0, sentinel) == sentinel);
+        assert(proxied_bind_count.load() == 2);
+    });
+}
 }
 int main(int argc, char** argv) {
     const rlimit no_core{0, 0};
     assert(setrlimit(RLIMIT_CORE, &no_core) == 0);
     assert(argc == 2);
     if (std::strcmp(argv[1], "options") == 0) options();
+    else if (std::strcmp(argv[1], "bind-exclusion") == 0) bind_exclusion();
     else if (std::strcmp(argv[1], "guard") == 0) guard_outcomes();
     else if (std::strcmp(argv[1], "capture") == 0) capture_acquisition();
     else if (std::strncmp(argv[1], "guard-component", 15) == 0) {
