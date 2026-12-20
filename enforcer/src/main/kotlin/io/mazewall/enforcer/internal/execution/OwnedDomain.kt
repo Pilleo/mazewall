@@ -63,6 +63,10 @@ internal class OwnedDomain(
     private val helperPreparationEnded = CountDownLatch(if (confined != null || liveHelperContext != null) 1 else 0)
     internal val preparedOperationForTest: PreparedOperationResources?
         get() = preparedOperation
+    internal val environmentForTest: InstallationEnvironment
+        get() = environment
+    internal val helperPreparationEndedForTest: CountDownLatch
+        get() = helperPreparationEnded
     internal val liveHelperContextForTest: io.mazewall.enforcer.internal.supervisor.SupervisorContext?
         get() = liveHelperContext
     internal val admittedCountForTest: Long
@@ -468,7 +472,7 @@ internal class OwnedDomain(
         }
     }
 
-    private fun requireHelperReady(deadline: ConfinedDeadline) {
+    internal fun requireHelperReady(deadline: ConfinedDeadline) {
         if (confined == null && liveHelperContext == null) return
         val owners = synchronized(lock) { requireNotNull(helperPlan) to requireNotNull(helperSession) }
         owners.second.requireReady(owners.first.manifest.binding, deadline)
@@ -745,7 +749,7 @@ internal class OwnedDomain(
 
 private val noAfterDomainCommit: () -> Unit = {}
 
-private fun requireSupportedScopingStart(scoping: FrozenStackScoping) {
+internal fun requireSupportedScopingStart(scoping: FrozenStackScoping) {
     when (scoping) {
         is FrozenStackScoping.Legacy -> Unit
         is FrozenStackScoping.Live -> throw UnsupportedOperationException("Live stack scoping dispatcher is not available")

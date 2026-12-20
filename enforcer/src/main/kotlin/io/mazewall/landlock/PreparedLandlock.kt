@@ -13,7 +13,7 @@ import io.mazewall.ffi.memory.LandlockRulesetAttrSegment
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.engine.getFdOrThrow
-import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.fd.ResourceRetirement
 
 /** One immutable ruleset and pinned object set, reused by every worker in a physical generation. */
 internal class PreparedLandlock private constructor(
@@ -218,7 +218,6 @@ internal class PreparedLandlock private constructor(
         fd.markClosed()
     }
 
-    @Suppress("TooGenericExceptionCaught") // attempt every owned close; never mask cleanup failure
     @Synchronized
     override fun close() {
         check(directPermit == null) { "Direct shell requires guarded close" }
@@ -236,24 +235,18 @@ internal class PreparedLandlock private constructor(
             ResourceOwnership.Owned -> Unit
         }
         val ruleset = checkNotNull(ruleset)
-        var failure: Throwable? = null
-        try {
+        val cleanup = ResourceRetirement()
+        cleanup.attempt {
             if (ruleset.fd.isLiveForIo()) {
                 val result = ruleset.native.fileSystem.close(ruleset.fd)
                 ruleset.fd.markClosed()
                 result.getOrThrow("close prepared Landlock ruleset")
             }
-        } catch (problem: Throwable) {
-            failure = problem
         }
         if (claimedOperation == null) {
-            try {
-                resources.close()
-            } catch (problem: Throwable) {
-                failure = CleanupFailures.merge(failure, problem)
-            }
+            cleanup.attempt { resources.close() }
         }
-        failure?.let { throw it }
+        cleanup.finish()
     }
 
     companion object {

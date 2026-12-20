@@ -24,7 +24,6 @@ internal class SupervisorNotificationSession(
     private val active = mutableSetOf<NotificationWork>()
     private var closed = false
 
-    @Suppress("TooGenericExceptionCaught") // Acquisition transaction rolls back capacity and helper ownership before rethrowing.
     fun begin(
         notification: SeccompNotification,
         response: ManagedSegment,
@@ -37,37 +36,39 @@ internal class SupervisorNotificationSession(
                 override fun poll(): NotificationProgress = NotificationProgress.Ready({ replies.rejectOverload(SupervisorReplyContext(notification.id, response)) })
             }
         var acquired: SupervisorRouteDispatcher? = null
-        try {
-            val delegate = if (authority != null) {
-                authority.invoke(notification, response, deadline)
-            } else {
-                val dispatcher = SupervisorRouteDispatcher(engine, descriptors, helpers).also { acquired = it }
-                SupervisorNotificationWork(notification, response, deadline, preparation, exchange, dispatcher, replies, reportUncaught)
-            }
-            return object : NotificationWork {
-                private var retired = false
-
-                context(arena: NativeArena)
-                override fun poll(): NotificationProgress = delegate.poll()
-
-                override fun close() {
-                    if (retired) return
-                    retired = true
-                    val cleanup = SocketCleanup()
-                    cleanup.attempt { delegate.close() }
-                    cleanup.attempt { acquired?.cancel() }
-                    cleanup.attempt { capacity.close() }
-                    active -= this
-                    cleanup.rethrow()
+        return io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
+            action = {
+                val delegate = if (authority != null) {
+                    authority.invoke(notification, response, deadline)
+                } else {
+                    val dispatcher = SupervisorRouteDispatcher(engine, descriptors, helpers).also { acquired = it }
+                    SupervisorNotificationWork(notification, response, deadline, preparation, exchange, dispatcher, replies, reportUncaught)
                 }
-            }.also { active += it }
-        } catch (failure: Throwable) {
-            val cleanup = SocketCleanup(failure)
-            cleanup.attempt { acquired?.cancel() }
-            cleanup.attempt { capacity.close() }
-            cleanup.rethrow()
-            throw failure
-        }
+                object : NotificationWork {
+                    private var retired = false
+
+                    context(arena: NativeArena)
+                    override fun poll(): NotificationProgress = delegate.poll()
+
+                    override fun close() {
+                        if (retired) return
+                        retired = true
+                        val cleanup = SocketCleanup()
+                        cleanup.attempt { delegate.close() }
+                        cleanup.attempt { acquired?.cancel() }
+                        cleanup.attempt { capacity.close() }
+                        active -= this
+                        cleanup.rethrow()
+                    }
+                }.also { active += it }
+            },
+            rollback = {
+                val cleanup = SocketCleanup()
+                cleanup.attempt { acquired?.cancel() }
+                cleanup.attempt { capacity.close() }
+                cleanup.rethrow()
+            },
+        )
     }
 
     override fun close() {

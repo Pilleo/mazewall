@@ -122,39 +122,17 @@ class SupervisorOpenHelperIntegrationTest {
         return owned
     }
 
-    @Suppress("TooGenericExceptionCaught", "InstanceOfCheckForException") // Merge acquisition and every independent rollback before rethrowing.
     private fun <T> rollbackHandoff(
         owned: T,
         primary: Throwable,
         rollback: List<(T) -> Unit>,
     ): Nothing {
-        var outcome: Throwable = primary
-        var interrupted = Thread.interrupted() || primary is InterruptedException
-        try {
-            rollback.forEach { release ->
-                runRollbackStep(owned, release) { interrupted = true }?.let { failure ->
-                    outcome = CleanupFailures.merge(outcome, failure)
-                }
-            }
-            throw outcome
-        } finally {
-            if (interrupted) Thread.currentThread().interrupt()
-        }
+        val retirement = io.mazewall.platform.fd
+            .ResourceRetirement()
+        retirement.record(primary)
+        rollback.forEach { release -> retirement.attempt { release(owned) } }
+        throw checkNotNull(retirement.finishFailure())
     }
-
-    @Suppress("TooGenericExceptionCaught", "InstanceOfCheckForException") // Defer interrupt flag until all owners drain.
-    private fun <T> runRollbackStep(
-        owned: T,
-        release: (T) -> Unit,
-        onInterrupt: () -> Unit,
-    ): Throwable? =
-        try {
-            runCatching { release(owned) }.exceptionOrNull()?.also { failure ->
-                if (failure is InterruptedException) onInterrupt()
-            }
-        } finally {
-            if (Thread.interrupted()) onInterrupt()
-        }
 
     private fun processRollback(): List<(Process) -> Unit> =
         listOf(

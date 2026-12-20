@@ -147,11 +147,7 @@ class SupervisorDaemonEngineTest {
             if (unknown) {
                 val newer = checkNotNull(replacement.get())
                 assertEquals(socket.value, newer.value)
-                val delegate = SupervisorDaemonEngine::class.java
-                    .getDeclaredField("delegate")
-                    .apply { isAccessible = true }
-                    .get(daemon) as io.mazewall.platform.seccomp.daemon.SeccompDaemonEngine
-                kotlin.test.assertIs<io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome.Incomplete>(delegate.retryCleanup())
+                kotlin.test.assertIs<io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome.Incomplete>(daemon.retryCleanupForTest())
                 assertEquals(1, closes.get())
                 assertTrue(newer.isLiveForIo())
             }
@@ -395,69 +391,59 @@ class SupervisorDaemonEngineTest {
         }
 
         val mockSocket = object : TestSocketManager(5) {}
-        val engine = SupervisorDaemonEngine("/tmp/test.sock", engine = mockEngine, socketManager = mockSocket)
+        val throwingExecutor =
+            object : java.util.concurrent.ExecutorService {
+                override fun execute(command: Runnable) {
+                    throw OutOfMemoryError("Simulated OOM")
+                }
+
+                override fun submit(task: Runnable): java.util.concurrent.Future<*> {
+                    throw OutOfMemoryError("Simulated OOM")
+                }
+
+                override fun <T> submit(task: java.util.concurrent.Callable<T>): java.util.concurrent.Future<T> {
+                    throw OutOfMemoryError("Simulated OOM")
+                }
+
+                override fun <T> submit(
+                    task: Runnable,
+                    result: T,
+                ): java.util.concurrent.Future<T> {
+                    throw OutOfMemoryError("Simulated OOM")
+                }
+
+                override fun shutdown() {}
+
+                override fun shutdownNow(): List<Runnable> = emptyList()
+
+                override fun isShutdown(): Boolean = false
+
+                override fun isTerminated(): Boolean = false
+
+                override fun awaitTermination(
+                    timeout: Long,
+                    unit: java.util.concurrent.TimeUnit,
+                ): Boolean = true
+
+                override fun <T> invokeAll(tasks: Collection<java.util.concurrent.Callable<T>>): List<java.util.concurrent.Future<T>> = emptyList()
+
+                override fun <T> invokeAll(
+                    tasks: Collection<java.util.concurrent.Callable<T>>,
+                    timeout: Long,
+                    unit: java.util.concurrent.TimeUnit,
+                ): List<java.util.concurrent.Future<T>> = emptyList()
+
+                override fun <T> invokeAny(tasks: Collection<java.util.concurrent.Callable<T>>): T = throw UnsupportedOperationException()
+
+                override fun <T> invokeAny(
+                    tasks: Collection<java.util.concurrent.Callable<T>>,
+                    timeout: Long,
+                    unit: java.util.concurrent.TimeUnit,
+                ): T = throw UnsupportedOperationException()
+            }
+        val engine = SupervisorDaemonEngine("/tmp/test.sock", engine = mockEngine, socketManager = mockSocket, connectionExecutor = throwingExecutor)
         val serverFd = TestFileDescriptors
             .replace<FileDescriptorRole.UnixSocket>(5)
-
-        // Reflection to inject throwing ExecutorService
-        val delegateField = SupervisorDaemonEngine::class.java.getDeclaredField("delegate")
-        delegateField.isAccessible = true
-        val delegate = delegateField.get(engine)
-
-        val executorField = io.mazewall.platform.seccomp.daemon.SeccompDaemonEngine::class.java.getDeclaredField("connectionExecutor")
-        executorField.isAccessible = true
-        executorField.set(
-            delegate,
-            object : java.util.concurrent.ExecutorService {
-            override fun execute(command: Runnable) {
-                throw OutOfMemoryError("Simulated OOM")
-            }
-
-            override fun submit(task: Runnable): java.util.concurrent.Future<*> {
-                throw OutOfMemoryError("Simulated OOM")
-            }
-
-            override fun <T> submit(task: java.util.concurrent.Callable<T>): java.util.concurrent.Future<T> {
-                throw OutOfMemoryError("Simulated OOM")
-            }
-
-            override fun <T> submit(
-                task: Runnable,
-                result: T,
-            ): java.util.concurrent.Future<T> {
-                throw OutOfMemoryError("Simulated OOM")
-            }
-
-            override fun shutdown() {}
-
-            override fun shutdownNow(): List<Runnable> = emptyList()
-
-            override fun isShutdown(): Boolean = false
-
-            override fun isTerminated(): Boolean = false
-
-            override fun awaitTermination(
-                timeout: Long,
-                unit: java.util.concurrent.TimeUnit,
-            ): Boolean = true
-
-            override fun <T> invokeAll(tasks: Collection<java.util.concurrent.Callable<T>>): List<java.util.concurrent.Future<T>> = emptyList()
-
-            override fun <T> invokeAll(
-                tasks: Collection<java.util.concurrent.Callable<T>>,
-                timeout: Long,
-                unit: java.util.concurrent.TimeUnit,
-            ): List<java.util.concurrent.Future<T>> = emptyList()
-
-            override fun <T> invokeAny(tasks: Collection<java.util.concurrent.Callable<T>>): T = throw UnsupportedOperationException()
-
-            override fun <T> invokeAny(
-                tasks: Collection<java.util.concurrent.Callable<T>>,
-                timeout: Long,
-                unit: java.util.concurrent.TimeUnit,
-            ): T = throw UnsupportedOperationException()
-        },
-        )
 
         var caughtError = false
         try {

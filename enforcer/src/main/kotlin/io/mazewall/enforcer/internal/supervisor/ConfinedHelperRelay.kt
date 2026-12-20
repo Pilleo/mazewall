@@ -42,35 +42,32 @@ internal class ConfinedHelperRelay(
     val operationDeadline: ConfinedDeadline? get() = localDeadline
     val terminal: Boolean get() = state is ConfinedHelperState.Terminal
 
-    // SUPPRESSION-RATIONALE: [cleanup-boundary] Relay failure tears down owned helper resources before rethrowing primary or cleanup failure.
-    @Suppress("TooGenericExceptionCaught")
     fun accept(event: ConfinedRelayEvent) {
-        try {
-            if (event !is ConfinedRelayEvent.Cancel) localDeadline?.let(channel::checkDeadline)
-            when (event) {
-                is ConfinedRelayEvent.ParentFrame -> {
-                    tick()
-                    val cap = ConfinedDeadline(minOf(localDeadline?.nanos ?: event.localDeadline.nanos, event.localDeadline.nanos))
-                    localDeadline = cap.accept(event.frame.deadline, channel.checkDeadline(cap))
-                    val frame = event.frame
-                    val receipt = earlyReceipt(frame)
-                    if (receipt != null) {
-                        check(pendingReceipt == null) { "Duplicate pending confined receipt" }
-                        // Descriptor delivery precedes the helper's asynchronous forwarding acknowledgment.
-                        pendingReceipt = receipt
-                    } else {
-                        transition(ConfinedHelperEvent.ParentFrame(frame))
+        io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
+            action = {
+                if (event !is ConfinedRelayEvent.Cancel) localDeadline?.let(channel::checkDeadline)
+                when (event) {
+                    is ConfinedRelayEvent.ParentFrame -> {
+                        tick()
+                        val cap = ConfinedDeadline(minOf(localDeadline?.nanos ?: event.localDeadline.nanos, event.localDeadline.nanos))
+                        localDeadline = cap.accept(event.frame.deadline, channel.checkDeadline(cap))
+                        val frame = event.frame
+                        val receipt = earlyReceipt(frame)
+                        if (receipt != null) {
+                            check(pendingReceipt == null) { "Duplicate pending confined receipt" }
+                            // Descriptor delivery precedes the helper's asynchronous forwarding acknowledgment.
+                            pendingReceipt = receipt
+                        } else {
+                            transition(ConfinedHelperEvent.ParentFrame(frame))
+                        }
                     }
+                    is ConfinedRelayEvent.StageCompleted -> completed(event.stage)
+                    ConfinedRelayEvent.Tick -> tick()
+                    is ConfinedRelayEvent.Cancel -> terminate(event.cause)
                 }
-                is ConfinedRelayEvent.StageCompleted -> completed(event.stage)
-                ConfinedRelayEvent.Tick -> tick()
-                is ConfinedRelayEvent.Cancel -> terminate(event.cause)
-            }
-        } catch (expectedRelayFailure: Throwable) {
-            val cleanup = SocketCleanup(expectedRelayFailure)
-            cleanup.attempt { terminate(expectedRelayFailure) }
-            cleanup.rethrow()
-        }
+            },
+            rollback = { expectedRelayFailure -> terminate(expectedRelayFailure) },
+        )
     }
 
     private fun earlyReceipt(frame: Frame): Frame.Result? {

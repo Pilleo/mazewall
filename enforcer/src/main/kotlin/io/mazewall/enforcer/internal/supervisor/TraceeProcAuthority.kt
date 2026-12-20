@@ -165,37 +165,42 @@ internal class TraceeProcAuthority private constructor(
             if (!condition) throw TraceeAuthorityFailure(NativeConstants.ESRCH)
         }
 
-        @Suppress("TooGenericExceptionCaught") // Roll back every acquired descriptor on construction failure.
         context(arena: NativeArena)
-        fun capture(tid: Int, engine: NativeEngine): TraceeProcAuthority {
+        fun capture(
+            tid: Int,
+            engine: NativeEngine,
+        ): TraceeProcAuthority {
             require(tid > 0)
             val proc = own(engine.fileSystem.open(arena.allocateFrom("/proc/$tid"), OpenFlags(NativeConstants.O_PATH or NativeConstants.O_CLOEXEC)), engine)
             var pidfd: SupervisorOwnedFd? = null
-            try {
-                val status = readFile(proc, "status", MAX_STATUS_BYTES, engine)
-                val tgid = field(status, "Tgid:")
-                requireMatchingTask(field(status, "Pid:") == tid)
-                val ppid = field(status, "PPid:")
-                val exactThread = tid != tgid
-                pidfd = own(
-                    engine.process.pidfdOpen(
-                        if (exactThread) tid else tgid,
-                        if (exactThread) NativeConstants.PIDFD_THREAD else 0,
-                    ),
-                    engine,
-                )
-                // A surviving pinned /proc/task directory cannot alias a reused task.
-                // Recheck after pidfd acquisition before any memory/import operation.
-                val verified = readFile(proc, "status", MAX_STATUS_BYTES, engine)
-                requireMatchingTask(field(verified, "Tgid:") == tgid && field(verified, "Pid:") == tid)
-                return TraceeProcAuthority(engine, proc, TraceeTaskIdentity(tid, tgid, pidfd), ppid)
-            } catch (failure: Throwable) {
-                val cleanup = SocketCleanup(failure)
-                cleanup.attempt { pidfd?.close() }
-                cleanup.attempt(proc::close)
-                cleanup.rethrow()
-                throw failure
-            }
+            return io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
+                action = {
+                    val status = readFile(proc, "status", MAX_STATUS_BYTES, engine)
+                    val tgid = field(status, "Tgid:")
+                    requireMatchingTask(field(status, "Pid:") == tid)
+                    val ppid = field(status, "PPid:")
+                    val exactThread = tid != tgid
+                    val acquiredPidfd = own(
+                        engine.process.pidfdOpen(
+                            if (exactThread) tid else tgid,
+                            if (exactThread) NativeConstants.PIDFD_THREAD else 0,
+                        ),
+                        engine,
+                    )
+                    pidfd = acquiredPidfd
+                    // A surviving pinned /proc/task directory cannot alias a reused task.
+                    // Recheck after pidfd acquisition before any memory/import operation.
+                    val verified = readFile(proc, "status", MAX_STATUS_BYTES, engine)
+                    requireMatchingTask(field(verified, "Tgid:") == tgid && field(verified, "Pid:") == tid)
+                    TraceeProcAuthority(engine, proc, TraceeTaskIdentity(tid, tgid, acquiredPidfd), ppid)
+                },
+                rollback = {
+                    val cleanup = SocketCleanup()
+                    cleanup.attempt { pidfd?.close() }
+                    cleanup.attempt(proc::close)
+                    cleanup.rethrow()
+                },
+            )
         }
 
         private fun field(

@@ -14,16 +14,16 @@ import io.mazewall.ffi.enforcer.networking.SupervisorSeccompNotifInstaller
 import io.mazewall.ffi.enforcer.networking.SupervisorValidationChannel
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.syscall.Arch
 import java.io.DataInputStream
+import java.io.IOException
 import java.util.logging.Logger
 
 internal object SupervisorInstaller {
     private const val EXEC_REWRITE_REQUEST_WORDS = 6
     private val logger = Logger.getLogger(SupervisorInstaller::class.java.name)
 
-    // SUPPRESSION-RATIONALE: [host-boundary] Always deny exec register rewrite ack even if reading/acknowledging parent stream fails.
-    @Suppress("TooGenericExceptionCaught")
     internal fun completeParentExecRewrite(
         dis: DataInputStream,
         channel: SupervisorValidationChannel,
@@ -31,7 +31,9 @@ internal object SupervisorInstaller {
     ) {
         try {
             repeat(EXEC_REWRITE_REQUEST_WORDS) { dis.readLong() }
-        } catch (expectedRewriteFailure: Exception) {
+        } catch (expectedRewriteFailure: IOException) {
+            targetLogger.warning("parent exec register rewrite failed: ${expectedRewriteFailure.message ?: expectedRewriteFailure.javaClass.simpleName}")
+        } catch (expectedRewriteFailure: IllegalStateException) {
             targetLogger.warning("parent exec register rewrite failed: ${expectedRewriteFailure.message ?: expectedRewriteFailure.javaClass.simpleName}")
         }
         // Do not ptrace a task blocked in USER_NOTIF (deadlocks). CONTINUE uses the
@@ -40,13 +42,17 @@ internal object SupervisorInstaller {
         // so always deny exec rewrite requests.
         try {
             channel.sendExecRewriteAck(false)
-        } catch (expectedDenyAckTransportFailure: Exception) {
+        } catch (expectedDenyAckTransportFailure: IOException) {
+            targetLogger.warning("parent exec register rewrite deny ack failed: ${expectedDenyAckTransportFailure.message ?: expectedDenyAckTransportFailure.javaClass.simpleName}")
+        } catch (expectedDenyAckTransportFailure: IllegalStateException) {
             targetLogger.warning("parent exec register rewrite deny ack failed: ${expectedDenyAckTransportFailure.message ?: expectedDenyAckTransportFailure.javaClass.simpleName}")
         }
     }
 
     private val installations = ThreadLocal.withInitial { mutableListOf<SupervisorInstallationLifetime>() }
     private val liveInstallations = ThreadLocal.withInitial { mutableListOf<LiveInstallationLifetime>() }
+
+    internal fun threadInstallationsForTest(): List<SupervisorInstallationLifetime> = installations.get().toList()
 
     internal fun prepareConfinedHelper(
         plan: PreparedHelperReadPlan,
@@ -73,9 +79,7 @@ internal object SupervisorInstaller {
         return null
     }
 
-    @Suppress("TooGenericExceptionCaught") // rollback releases acquired leases, then preserves the original failure
-    internal fun acquireTaskSession(scopingPolicy: StacktraceScopingPolicy): SupervisorSession =
-        acquireTaskSession(scopingPolicy, LinuxNative.snapshot())
+    internal fun acquireTaskSession(scopingPolicy: StacktraceScopingPolicy): SupervisorSession = acquireTaskSession(scopingPolicy, LinuxNative.snapshot())
 
     /** Reuses this thread's installed filters with native authority captured by the caller. */
     internal fun acquireTaskSession(
@@ -83,7 +87,6 @@ internal object SupervisorInstaller {
         native: NativeEngine,
     ): SupervisorSession = acquireCapturedTaskSession(CapturedScopingPolicy.capture(scopingPolicy), native)
 
-    @Suppress("TooGenericExceptionCaught") // Rollback must preserve every original failure after unregistering acquired runtimes.
     internal fun acquireCapturedTaskSession(
         capturedScoping: CapturedScopingPolicy,
         native: NativeEngine,
@@ -95,15 +98,19 @@ internal object SupervisorInstaller {
         val runtimes = owners.map { it.runtime }
         check(runtimes.isNotEmpty()) { "Supervised filter has no installation runtime on this thread" }
         val acquired = mutableListOf<SupervisorRuntimeContext>()
-        try {
-            runtimes.forEach {
-                it.register(tid)
-                acquired.add(it)
-            }
-        } catch (failure: Throwable) {
-            acquired.forEach { it.unregister(tid) }
-            throw failure
-        }
+        ResourceRetirement.runWithRollback(
+            action = {
+                runtimes.forEach {
+                    it.register(tid)
+                    acquired.add(it)
+                }
+            },
+            rollback = {
+                val cleanup = SocketCleanup()
+                acquired.forEach { cleanup.attempt { it.unregister(tid) } }
+                cleanup.rethrow()
+            },
+        )
         return SupervisorSession { acquired.forEach { it.unregister(tid) } }
     }
 
@@ -133,7 +140,6 @@ internal object SupervisorInstaller {
         )
 
     /** Dormant until the production Live dispatcher guard is released. */
-    @Suppress("TooGenericExceptionCaught") // A permanent filter retains its lifetime on every failure, including fatal errors.
     internal fun installLiveSupervisedFilterForThread(
         policy: PolicyDefinition<*>,
         receipt: LiveValidationTransport,
@@ -147,36 +153,36 @@ internal object SupervisorInstaller {
         val filter = BpfFilter.build(Arch.current(), policy)
         val lifetime = LiveInstallationLifetime(Thread.currentThread(), native, receipt)
         var applied = false
-        try {
-            lifetime.start()
-            SupervisorSeccompNotifInstaller.installLiveOwned(
-                native,
-                userNotifSupported,
-                receipt.socketPath,
-                filter,
-                receipt,
-                {
-                    applied = true
-                    onFilterApplied()
-                },
-                SeccompInstallationGate.Direct,
-            ) { socket, ready -> lifetime.attach(socket, ready) }
-            lifetime.requireReusable()
-            liveInstallations.get().add(lifetime)
-            return SupervisorSession { lifetime.closeAndAwait() }
-        } catch (failure: Throwable) {
-            if (applied) {
+        return ResourceRetirement.runWithFailureRollback(
+            action = {
+                lifetime.start()
+                SupervisorSeccompNotifInstaller.installLiveOwned(
+                    native,
+                    userNotifSupported,
+                    receipt.socketPath,
+                    filter,
+                    receipt,
+                    {
+                        applied = true
+                        onFilterApplied()
+                    },
+                    SeccompInstallationGate.Direct,
+                ) { socket, ready -> lifetime.attach(socket, ready) }
+                lifetime.requireReusable()
                 liveInstallations.get().add(lifetime)
-                lifetime.fail(failure)
-            } else {
-                lifetime.close()
-            }
-            throw failure
-        }
+                SupervisorSession { lifetime.closeAndAwait() }
+            },
+            rollback = { cause ->
+                if (applied) {
+                    liveInstallations.get().add(lifetime)
+                    lifetime.fail(cause)
+                } else {
+                    lifetime.close()
+                }
+            },
+        )
     }
 
-    // SUPPRESSION-RATIONALE: [cleanup-boundary] Rolls back or marks applied installation lifetime/session before rethrowing Exception or Error.
-    @Suppress("TooGenericExceptionCaught")
     internal fun installCapturedSupervisedFilterForThread(
         policy: PolicyDefinition<*>,
         capturedScoping: CapturedScopingPolicy,
@@ -207,52 +213,47 @@ internal object SupervisorInstaller {
             previousLease?.close()
         }
         var applied = false
-        try {
-            previousLease = if (ownedInstallations.isEmpty()) null else acquireCapturedTaskSession(capturedScoping, native)
-            lifetime.start()
-            runtime.register(tid)
-            SupervisorSeccompNotifInstaller.installOwned(
-                native = native,
-                userNotifSupported = userNotifSupported,
-                socketPath = context.socketPath,
-                filter = filter,
-                processWide = false,
-                onFilterApplied = {
-                    applied = true
-                    onFilterApplied()
-                },
-            ) { socketFd, readyLatch ->
-                val listener = JVMValidationListener(
-                    socketFd,
-                    capturedScoping.dispatch,
-                    runtime,
-                    native,
-                    onUnexpectedTermination = { cause -> lifetime.fail(cause) },
-                )
-                lifetime.attach(AutoCloseable { listener.requestStop() })
-                listener.start(readyLatch)
-            }
-            lifetime.requireReusable()
-            ownedInstallations.add(lifetime)
-            return session
-        } catch (expectedInstallFailure: Exception) {
-            if (applied) {
+        return ResourceRetirement.runWithFailureRollback(
+            action = {
+                previousLease = if (ownedInstallations.isEmpty()) null else acquireCapturedTaskSession(capturedScoping, native)
+                lifetime.start()
+                runtime.register(tid)
+                SupervisorSeccompNotifInstaller.installOwned(
+                    native = native,
+                    userNotifSupported = userNotifSupported,
+                    socketPath = context.socketPath,
+                    filter = filter,
+                    processWide = false,
+                    onFilterApplied = {
+                        applied = true
+                        onFilterApplied()
+                    },
+                ) { socketFd, readyLatch ->
+                    val listener = JVMValidationListener(
+                        socketFd,
+                        capturedScoping.dispatch,
+                        runtime,
+                        native,
+                        onUnexpectedTermination = { cause -> lifetime.fail(cause) },
+                    )
+                    lifetime.attach(AutoCloseable { listener.requestStop() })
+                    listener.start(readyLatch)
+                }
+                lifetime.requireReusable()
                 ownedInstallations.add(lifetime)
-                lifetime.fail(expectedInstallFailure)
-            } else {
-                lifetime.close()
-            }
-            session.close()
-            throw expectedInstallFailure
-        } catch (expectedInstallError: Error) {
-            if (applied) {
-                ownedInstallations.add(lifetime)
-                lifetime.fail(expectedInstallError)
-            } else {
-                lifetime.close()
-            }
-            session.close()
-            throw expectedInstallError
-        }
+                session
+            },
+            rollback = { cause ->
+                attempt {
+                    if (applied) {
+                        ownedInstallations.add(lifetime)
+                        lifetime.fail(cause)
+                    } else {
+                        lifetime.close()
+                    }
+                }
+                attempt(session::close)
+            },
+        )
     }
 }

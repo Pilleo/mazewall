@@ -18,7 +18,6 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.NewFdFlags
-import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.seccomp.UserNotifReply
 import io.mazewall.platform.seccomp.UserNotifReplyResult
 import io.mazewall.platform.seccomp.daemon.NotificationProgress
@@ -39,8 +38,6 @@ internal class SupervisorReplyInterpreter(
     private val engine: NativeEngine,
     private val listener: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
     private val rewrite: SupervisorExecRewriteExchange,
-    @Suppress("UnusedPrivateProperty") private val descriptors: TraceeDescriptorImporter,
-    @Suppress("UnusedPrivateProperty") private val readOnlyNul: (Tid) -> Long? = { tid -> NativeArena.ofConfined().use { arena -> with(arena) { TraceeReadOnlyNul.find(tid) } } },
 ) {
     fun isNotificationValid(id: Long): Boolean =
         NativeArena.ofConfined().use { arena ->

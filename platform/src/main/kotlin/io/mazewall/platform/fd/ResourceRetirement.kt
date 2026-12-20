@@ -9,21 +9,29 @@ public class ResourceRetirement {
     public companion object {
         /**
          * Preserve the startup failure unless rollback discovers a fatal failure.
+         */
+        public fun <T> runWithRollback(
+            action: () -> T,
+            rollback: () -> Unit,
+        ): T = runWithFailureRollback(action) { rollback() }
+
+        /**
+         * Preserve the startup failure unless rollback discovers a fatal failure, passing the primary failure to [rollback].
          *
          * SUPPRESSION-RATIONALE: [cleanup-boundary] Capture primary failure so rollback always executes
          * and merges fatal Error precedence via CleanupFailures.
          */
         @Suppress("TooGenericExceptionCaught")
-        public fun <T> runWithRollback(
+        public fun <T> runWithFailureRollback(
             action: () -> T,
-            rollback: () -> Unit,
+            rollback: ResourceRetirement.(Throwable) -> Unit,
         ): T {
             return try {
                 action()
             } catch (startupFailure: Throwable) {
                 val cleanup = ResourceRetirement()
                 cleanup.record(startupFailure)
-                cleanup.attempt(rollback)
+                cleanup.attempt { cleanup.rollback(startupFailure) }
                 throw checkNotNull(cleanup.finishFailure())
             }
         }

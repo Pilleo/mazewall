@@ -40,6 +40,35 @@ internal class ConfinedHelperRejection(
             else -> ConfinedHelperRejection(fallback, null, cause)
         }
 
+        fun <T> classifyObservation(
+            fallback: ConfinedRejectReason = ConfinedRejectReason.Ancestry,
+            action: () -> T,
+        ): T =
+            try {
+                action()
+            } catch (failure: IOException) {
+                rethrowClassified(failure, fallback)
+            } catch (failure: IllegalArgumentException) {
+                rethrowClassified(failure, fallback)
+            } catch (failure: IllegalStateException) {
+                rethrowClassified(failure, fallback)
+            } catch (failure: NoSuchElementException) {
+                rethrowClassified(failure, fallback)
+            } catch (failure: SecurityException) {
+                rethrowClassified(failure, fallback)
+            } catch (failure: ArithmeticException) {
+                rethrowClassified(failure, fallback)
+            } catch (failure: UnsupportedOperationException) {
+                rethrowClassified(failure, fallback)
+            } catch (failure: TimeoutException) {
+                rethrowClassified(failure, fallback)
+            }
+
+        private fun rethrowClassified(
+            failure: Exception,
+            fallback: ConfinedRejectReason,
+        ): Nothing = throw classify(failure, fallback)
+
         private fun nativeReason(errno: Int): ConfinedRejectReason = if (errno == EPERM || errno == EACCES) ConfinedRejectReason.Permission else ConfinedRejectReason.RuntimeClosure
     }
 }

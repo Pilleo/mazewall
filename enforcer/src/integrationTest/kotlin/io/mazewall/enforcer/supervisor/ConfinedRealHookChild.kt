@@ -1,6 +1,5 @@
 package io.mazewall.enforcer.internal.supervisor
 
-import io.mazewall.platform.process.ChildStdoutPump
 import io.mazewall.platform.process.RealProcessLauncher
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -30,10 +29,7 @@ internal object ConfinedRealHookChild {
         val manager = SupervisorDaemonManager(processLauncher = RealProcessLauncher)
         val context = manager.prepareConfinedReadBootstrap()
         val helper = checkNotNull(context.confinedHelper)
-        val resourcesField = manager.javaClass.getDeclaredField("ownedResources").apply { isAccessible = true }
-        val resources = checkNotNull(resourcesField.get(manager))
-        val pumpField = resources.javaClass.getDeclaredField("pump").apply { isAccessible = true }
-        val pump = (checkNotNull(pumpField.get(resources)) as ChildStdoutPump).thread
+        val pump = checkNotNull(manager.outputPumpThreadForTest)
         val hook = context.shutdownHook
         val hookFailure = AtomicReference<Throwable?>()
         hook.uncaughtExceptionHandler = Thread.UncaughtExceptionHandler { _, failure -> hookFailure.compareAndSet(null, failure) }

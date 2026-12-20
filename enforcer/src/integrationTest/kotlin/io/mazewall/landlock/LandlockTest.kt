@@ -815,7 +815,6 @@ class LandlockTest : BaseIntegrationTest() {
         }
     }
 
-    @Suppress("unused")
     fun testTcpConnectPortScoping(
         allowedPortStr: String,
         deniedPortStr: String,

@@ -52,6 +52,7 @@ public class SeccompConnectionHooks(
     )? = null,
     public val afterConnectionClosed: ((FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>, SeccompCleanupOutcome) -> Unit)? = null,
     public val diagnostics: DiagnosticSink = DiagnosticSink.STDERR,
+    public val connectionExecutor: java.util.concurrent.ExecutorService? = null,
 )
 
 /** Result of the bounded daemon handshake acknowledgement write. */

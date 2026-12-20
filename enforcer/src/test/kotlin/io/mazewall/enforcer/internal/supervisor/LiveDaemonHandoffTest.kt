@@ -76,7 +76,6 @@ class LiveDaemonHandoffTest {
                 native,
                 listener,
                 SupervisorExecRewriteExchange(native, socket),
-                TraceeDescriptorImporter(native),
             )
             NativeArena.ofConfined().use { arena ->
                 val notif = arena.allocate(Layouts.SECCOMP_NOTIF)
@@ -180,7 +179,6 @@ class LiveDaemonHandoffTest {
                         native,
                         actualListener,
                         SupervisorExecRewriteExchange(native, actualSocket),
-                        TraceeDescriptorImporter(native),
                     )
                     val handler = LiveListenerHandler(actualListener, replies)
                     NativeArena.ofConfined().use { arena ->
@@ -358,7 +356,6 @@ class LiveDaemonHandoffTest {
             native,
             listener,
             SupervisorExecRewriteExchange(native, socket),
-            TraceeDescriptorImporter(native),
         )
         val handler = LiveListenerHandler(listener, replies, native, admission, authorizeEffects = true)
         NativeArena.ofConfined().use { arena ->

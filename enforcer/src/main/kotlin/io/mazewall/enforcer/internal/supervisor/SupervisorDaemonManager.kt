@@ -88,6 +88,17 @@ internal class SupervisorDaemonManager
 
     internal fun confinedRetirementViewForTest(): HelperSecurityObservation.RetirementView? = synchronized(daemonLock) { confinedRetirementView }
 
+    internal val outputPumpThreadForTest: Thread?
+        get() = ownedResources?.pump?.thread
+
+    internal fun overrideRunningConfinedContextForTest(context: SupervisorContext) {
+        synchronized(daemonLock) {
+            check(daemonHandle is DaemonHandle.Running) { "Expected running daemon handle" }
+            daemonHandle = DaemonHandle.Running(context)
+            confinedOriginalContext = context
+        }
+    }
+
     private var confinedCommitted = false
     private var confinedStartupFailure: Throwable? = null
     private var confinedPtracerFailure: Throwable? = null
@@ -245,7 +256,7 @@ internal class SupervisorDaemonManager
         return context
     }
 
-    @Suppress("TooGenericExceptionCaught") // Retain the original rollback result before independent bookkeeping cleanup.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Retires uncommitted confined ptracer bookkeeping on any startup Throwable before rethrowing.
     private fun runConfinedStartup(startup: ChildStartupTransaction): SupervisorContext =
         try {
             startup.runStartup(::startDaemon)
@@ -255,7 +266,7 @@ internal class SupervisorDaemonManager
             if (process != null && !confinedCommitted) retireFailedStartupPtracer(process, failure) else throw failure
         }
 
-    @Suppress("TooGenericExceptionCaught") // Preserve arbitrary bookkeeping and metadata failures after child rollback.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Isolates ptracer-retire and addSuppressed metadata Throwables while keeping fatal Error precedence.
     private fun retireFailedStartupPtracer(process: Process, startupFailure: Throwable): Nothing {
         val bookkeepingFailure = try {
             DaemonPtracer.retire(engine, process)
@@ -355,15 +366,12 @@ internal class SupervisorDaemonManager
         return context
     }
 
-    @Suppress("TooGenericExceptionCaught") // Acquired-child observation failures retain typed errno and their original cause.
     private fun observeConfined(
         pid: Pid,
         tid: Tid,
     ): HelperSecurityObservation.Observation =
-        try {
+        ConfinedHelperRejection.classifyObservation {
             observations.observeAncestry(pid, tid, HelperSecurityObservation.Lineage.Bootstrap)
-        } catch (observationFailure: Exception) {
-            throw ConfinedHelperRejection.classify(observationFailure, ConfinedRejectReason.Ancestry)
         }
 
     /** EOF can precede process exit; the owned output thread remains the lifetime observer. */
@@ -390,7 +398,6 @@ internal class SupervisorDaemonManager
      * (issue-20260823-172000). Sleep-based waiting is replaced by a liveness poll so shutdown
      * success is observable and fast daemons are not delayed by a fixed 100ms.
      */
-    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Shutdown signal delivery failures are logged at FINE so daemon process exit is still awaited.
     private fun triggerDaemonShutdown(
         socketPath: String,
         process: Process,
@@ -402,7 +409,13 @@ internal class SupervisorDaemonManager
         }
         try {
             sendShutdownCommand(socketPath)
-        } catch (expectedTransportFailure: Exception) {
+        } catch (expectedTransportFailure: java.io.IOException) {
+            logger.log(java.util.logging.Level.FINE, "Daemon shutdown command could not be delivered", expectedTransportFailure)
+        } catch (expectedTransportFailure: IllegalStateException) {
+            logger.log(java.util.logging.Level.FINE, "Daemon shutdown command could not be delivered", expectedTransportFailure)
+        } catch (expectedTransportFailure: IllegalArgumentException) {
+            logger.log(java.util.logging.Level.FINE, "Daemon shutdown command could not be delivered", expectedTransportFailure)
+        } catch (expectedTransportFailure: SecurityException) {
             logger.log(java.util.logging.Level.FINE, "Daemon shutdown command could not be delivered", expectedTransportFailure)
         }
         awaitDaemonExit(process)

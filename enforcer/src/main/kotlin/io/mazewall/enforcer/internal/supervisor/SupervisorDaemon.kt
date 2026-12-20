@@ -23,21 +23,17 @@ internal object SupervisorDaemon {
     private val logger: java.util.logging.Logger = java.util.logging.Logger
         .getLogger(SupervisorDaemon::class.java.name)
 
-    @Suppress("TooGenericExceptionCaught") // Startup observation refuses unsupported ancestry and preserves permission failures.
     internal fun observeConfinedBootstrap(
         parentPid: Pid,
         native: NativeEngine,
         observations: HelperSecurityObservation = HelperSecurityObservation(),
-    ): SocketHelperProcess.ConfinedStartup {
-        try {
+    ): SocketHelperProcess.ConfinedStartup =
+        ConfinedHelperRejection.classifyObservation {
             val pid = Pid(ProcessHandle.current().pid().toInt())
             val self = observations.observeAncestry(pid, native.process.gettid(), HelperSecurityObservation.Lineage.Bootstrap)
             val parent = observations.observeAncestry(parentPid, Tid(parentPid.value), HelperSecurityObservation.Lineage.Bootstrap)
-            return SocketHelperProcess.ConfinedStartup(parent, self).also(SocketHelperProcess.ConfinedStartup::requireCommon)
-        } catch (observationFailure: Exception) {
-            throw ConfinedHelperRejection.classify(observationFailure, ConfinedRejectReason.Ancestry)
+            SocketHelperProcess.ConfinedStartup(parent, self).also(SocketHelperProcess.ConfinedStartup::requireCommon)
         }
-    }
 
     internal fun provisioning(args: Array<String>): PoolProvisioning {
         require(args.size == 1 || (args.size == 2 && args[1] == "--confined-read-v1")) { "Usage: SupervisorDaemon <socket_path> [--confined-read-v1]" }
@@ -74,7 +70,7 @@ internal object SupervisorDaemon {
         if (exitCode != 0) exitProcess(exitCode)
     }
 
-    @Suppress("TooGenericExceptionCaught") // Daemon main boundary must fail closed on any uncaught startup/run error.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [daemon-boundary] Sidecar main boundary logs any uncaught Throwable and returns non-zero exit code fail-closed.
     internal fun runEngine(
         engine: SupervisorDaemonEngine,
         stdin: InputStream = System.`in`,

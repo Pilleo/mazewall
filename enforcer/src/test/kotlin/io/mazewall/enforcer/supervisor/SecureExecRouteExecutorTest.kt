@@ -70,8 +70,6 @@ class SecureExecRouteExecutorTest {
                 fixture.engine,
                 fixture.listener,
                 SupervisorExecRewriteExchange(fixture.engine, fixture.socket),
-                TraceeDescriptorImporter(fixture.engine) { it },
-                { 12288 },
             )
             assertEquals(ReplyExecutionResult.ReplySucceeded, with(arena) { interpreter.execute(effect, SupervisorReplyContext(42, context.response)) })
         }

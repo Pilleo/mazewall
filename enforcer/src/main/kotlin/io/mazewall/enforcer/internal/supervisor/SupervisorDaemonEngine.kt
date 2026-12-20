@@ -4,11 +4,11 @@ import io.mazewall.platform.daemon.UnixListenDaemonState
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.*
-import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.seccomp.daemon.SeccompConnectionHooks
 import io.mazewall.platform.seccomp.daemon.SeccompDaemonEngine
 import io.mazewall.platform.socket.SocketManager
@@ -20,6 +20,7 @@ internal class SupervisorDaemonEngine(
     socketManager: SocketManager = io.mazewall.platform.socket.RealSocketManager,
     private val socketHelpers: SocketHelperPool = SocketHelperPool(factory = SocketHelperProcess::start),
     private val confinedBootstrap: SocketHelperProcess.ConfinedStartup? = null,
+    connectionExecutor: java.util.concurrent.ExecutorService? = null,
 ) {
     private val admission = SupervisorAdmission()
     private var confinedControl: ConfinedHelperControl? = null
@@ -56,11 +57,11 @@ internal class SupervisorDaemonEngine(
                     engine,
                     listener,
                     SupervisorExecRewriteExchange(engine, socket),
-                    TraceeDescriptorImporter(engine),
                 )
                 LiveListenerHandler(listener, replies, engine, original, authorizeEffects = true)
             },
             afterConnectionClosed = confinedBootstrap?.let { { socket, outcome -> requireNotNull(confinedControl).connectionClosed(socket, outcome) } },
+            connectionExecutor = connectionExecutor,
         ),
     )
 
@@ -107,28 +108,16 @@ internal class SupervisorDaemonEngine(
         return delegate.processConnectionStep(arena, connection, socketFd, pollFdManaged)
     }
 
+    internal fun retryCleanupForTest(): io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome = delegate.retryCleanup()
+
     fun triggerGlobalShutdown(source: String = "unknown") {
         closeHelpersAfter { delegate.triggerGlobalShutdown(source) }
     }
 
-    // SUPPRESSION-RATIONALE: [cleanup-boundary] Folds helper-pool close failures into primary action failure via CleanupFailures.merge.
-    @Suppress("TooGenericExceptionCaught")
     private fun closeHelpersAfter(action: () -> Unit) {
-        val failure =
-            try {
-                action()
-                null
-            } catch (thrown: Throwable) {
-                thrown
-            }
-        val cleanup =
-            try {
-                socketHelpers.close()
-                null
-            } catch (thrown: Throwable) {
-                thrown
-            }
-        if (cleanup != null) throw CleanupFailures.merge(failure, cleanup)
-        if (failure != null) throw failure
+        ResourceRetirement.runWithCleanup(
+            action = action,
+            cleanup = { attempt(socketHelpers::close) },
+        )
     }
 }

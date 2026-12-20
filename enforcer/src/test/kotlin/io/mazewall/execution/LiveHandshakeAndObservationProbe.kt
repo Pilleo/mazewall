@@ -676,7 +676,7 @@ internal class LiveHandshakeAndObservationProbe : ConfinedHelperRuntimeWhiteBoxH
             val native = object : NativeEngine by fixture.relay.native {
                 override val raw = raw
             }
-            val replies = SupervisorReplyInterpreter(native, received, SupervisorExecRewriteExchange(native, live.accepted), TraceeDescriptorImporter(native))
+            val replies = SupervisorReplyInterpreter(native, received, SupervisorExecRewriteExchange(native, live.accepted))
             val actual = LiveListenerHandler(received, replies, native, liveAdmission)
             val capturedWork = AtomicReference<io.mazewall.platform.seccomp.daemon.NotificationWork>()
             val handler = object : io.mazewall.platform.seccomp.daemon.SeccompNotifHandler by actual {

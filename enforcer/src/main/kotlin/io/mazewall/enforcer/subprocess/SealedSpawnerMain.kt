@@ -46,8 +46,8 @@ internal object SealedSpawnerMain {
 
     @JvmStatic
     @JvmName("main")
-    @Suppress("UnusedParameter")
     internal fun main(args: Array<String>) {
+        require(args.isEmpty()) { "SealedSpawnerMain does not accept arguments (received ${args.size})" }
         val engine = LinuxNative.snapshot()
         val arch = Arch.current()
         val selfPid = ProcessHandle.current().pid().toInt()

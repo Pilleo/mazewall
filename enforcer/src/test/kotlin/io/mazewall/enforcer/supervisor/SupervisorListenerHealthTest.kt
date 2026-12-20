@@ -6,7 +6,6 @@ import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.ffi.memory.writeByte
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.engine.LinuxNative
-import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.*
@@ -20,15 +19,6 @@ import java.util.concurrent.TimeUnit
 import kotlin.test.*
 
 class SupervisorListenerHealthTest {
-    @Test fun `supervisor installer accepts an explicit native engine`() {
-        assertTrue(
-            SupervisorInstaller::class.java.declaredMethods
-                .filter { it.name == "installSupervisedFilterForThread" }
-                .any { NativeEngine::class.java in it.parameterTypes },
-            "Supervisor installation must not resolve native authority from a mutable global",
-        )
-    }
-
     @Test fun `failed thread start closes its accepted socket`() {
         var closes = 0
         val native = MockNativeEngine().apply {

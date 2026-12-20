@@ -12,6 +12,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.ResourceRetirement
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -74,64 +75,43 @@ internal class LiveInstallationLifetime(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // One socket rollback preserves every failure and interrupted status.
     fun attach(
         socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         ready: CountDownLatch,
     ) {
         var receiver: ReceiverRetirement? = null
         var thread: Thread? = null
-        try {
-            receiver = ReceiverRetirement()
-            receipt?.registerReceiver(receiver, socket)
-            thread = Thread({ runReceiver(socket, ready) }, "live-validation-listener-${socket.value}").apply { isDaemon = true }
-            reactor = thread
-            thread.start()
-            receiver.started(thread)
-        } catch (problem: Throwable) {
-            rollbackFailedAttach(problem, socket, ready, receiver, thread)
-        }
+        ResourceRetirement.runWithFailureRollback(
+            action = {
+                receiver = ReceiverRetirement()
+                receipt?.registerReceiver(receiver, socket)
+                thread = Thread({ runReceiver(socket, ready) }, "live-validation-listener-${socket.value}").apply { isDaemon = true }
+                reactor = thread
+                thread.start()
+                receiver.started(thread)
+            },
+            rollback = { _ ->
+                val started = thread != null && thread.state != Thread.State.NEW
+                if (!started) {
+                    attempt { native.fileSystem.close(socket).getOrThrow("close failed Live listener startup") }
+                }
+                val retained = checkNotNull(failure)
+                try {
+                    fail(retained)
+                } finally {
+                    ready.countDown()
+                    if (started) {
+                        checkNotNull(receiver).started(checkNotNull(thread))
+                    } else {
+                        completed.countDown()
+                        receiver?.unstartedClosed()
+                    }
+                }
+            },
+        )
     }
 
-    @Suppress("InstanceOfCheckForException") // Preserves InterruptedException flag after rollback cleanup.
-    private fun rollbackFailedAttach(
-        problem: Throwable,
-        socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
-        ready: CountDownLatch,
-        receiver: ReceiverRetirement?,
-        thread: Thread?,
-    ): Nothing {
-        val started = thread != null && thread.state != Thread.State.NEW
-        val retained = if (started) problem else closeUnstartedSocket(socket, problem)
-        if (problem is InterruptedException) Thread.currentThread().interrupt()
-        try {
-            fail(retained)
-        } finally {
-            ready.countDown()
-            if (started) {
-                checkNotNull(receiver).started(checkNotNull(thread))
-            } else {
-                completed.countDown()
-                receiver?.unstartedClosed()
-            }
-        }
-        throw retained
-    }
-
-    @Suppress("TooGenericExceptionCaught", "InstanceOfCheckForException") // Rollback preserves primary attach error and interruption on close failure.
-    private fun closeUnstartedSocket(
-        socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
-        retained: Throwable,
-    ): Throwable =
-        try {
-            native.fileSystem.close(socket).getOrThrow("close failed Live listener startup")
-            retained
-        } catch (cleanup: Throwable) {
-            if (cleanup is InterruptedException) Thread.currentThread().interrupt()
-            CleanupFailures.merge(retained, cleanup)
-        }
-
-    @Suppress("TooGenericExceptionCaught") // The receiver retains all failures before publishing completion.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [host-boundary] Receiver thread-top captures every Throwable (incl. Error) to poison lifetime and release latches.
     private fun runReceiver(
         socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         ready: CountDownLatch,
@@ -175,17 +155,11 @@ internal class LiveInstallationLifetime(
         } catch (caught: Throwable) {
             problem = caught
         } finally {
-            try {
-                endpoint?.revoke()
-            } catch (cleanup: Throwable) {
-                problem = CleanupFailures.merge(problem, cleanup)
-            }
-            try {
-                native.fileSystem.close(socket).getOrThrow("close Live validation socket")
-            } catch (cleanup: Throwable) {
-                problem = CleanupFailures.merge(problem, cleanup)
-            }
-            problem?.let(::fail)
+            val cleanup = ResourceRetirement()
+            problem?.let(cleanup::record)
+            cleanup.attempt { endpoint?.revoke() }
+            cleanup.attempt { native.fileSystem.close(socket).getOrThrow("close Live validation socket") }
+            cleanup.finishFailure()?.let(::fail)
             ready.countDown()
             completed.countDown()
         }
@@ -238,19 +212,12 @@ internal class LiveInstallationLifetime(
         }
     }
 
-    // SUPPRESSION-RATIONALE: [cleanup-boundary] Folds endpoint revocation failures into the lifetime failure without losing primary causes.
-    @Suppress("TooGenericExceptionCaught")
     fun fail(cause: Throwable) {
         stopped.set(true)
-        val cleanup =
-            try {
-                endpoint?.revoke()
-                null
-            } catch (thrown: Throwable) {
-                thrown
-            }
-        if (cleanup is InterruptedException) Thread.currentThread().interrupt()
-        val retained = if (cleanup == null) cause else CleanupFailures.merge(cause, cleanup)
+        val cleanup = ResourceRetirement()
+        cleanup.attempt { endpoint?.revoke() }
+        val revokeFailure = cleanup.finishFailure()
+        val retained = if (revokeFailure == null) cause else CleanupFailures.merge(cause, revokeFailure)
         synchronized(this) { failure = CleanupFailures.merge(failure, retained) }
     }
 

@@ -165,14 +165,7 @@ internal class TraceeAuthorityNotificationWork(
         cleanup.rethrow()
     }
 
-    @Suppress("TooGenericExceptionCaught") // Future callbacks capture Throwable; late disposal must report fatal cleanup too.
     private fun disposeWhenDone(pending: CompletableFuture<SocketHelperResult>) {
-        pending.whenComplete { result, _ ->
-            try {
-                result?.dispose()
-            } catch (failure: Throwable) {
-                reportUncaught(failure)
-            }
-        }
+        pending.disposeWhenComplete(reportUncaught) { it.dispose() }
     }
 }

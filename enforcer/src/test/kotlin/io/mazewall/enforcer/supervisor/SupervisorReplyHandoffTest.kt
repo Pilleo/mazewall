@@ -111,6 +111,5 @@ class SupervisorReplyHandoffTest {
         }
     }
 
-    private fun interpreter(fixture: SupervisorBoundaryFixture) =
-        SupervisorReplyInterpreter(fixture.engine, fixture.listener, SupervisorExecRewriteExchange(fixture.engine, fixture.socket), TraceeDescriptorImporter(fixture.engine) { it }, { 12288 })
+    private fun interpreter(fixture: SupervisorBoundaryFixture) = SupervisorReplyInterpreter(fixture.engine, fixture.listener, SupervisorExecRewriteExchange(fixture.engine, fixture.socket))
 }

@@ -95,7 +95,6 @@ internal class ConfinedHelperSession(
         check(state is State.Ready && !stopping.get()) { "Confined helper stopped during Live handoff" }
     }
 
-    @Suppress("TooGenericExceptionCaught") // A failed readiness observation quarantines the session before worker installation.
     fun requireReady(
         binding: ConfinedBinding,
         deadline: ConfinedDeadline,
@@ -106,66 +105,96 @@ internal class ConfinedHelperSession(
             check(current is State.Ready && !stopping.get() && binding == plan.manifest.binding) {
                 "Confined helper is not Ready for this generation"
             }
-            try {
-                plan.validate()
-                authenticate(current.connection.socket)
-                val connected = current.connection.channel
-                check(connected.pollFrame(deadline) == null) { "Unsolicited confined helper response after Ready" }
-                connected.checkDeadline(deadline)
-            } catch (failure: Throwable) {
-                state = State.Stopped
-                val cleanup = SocketCleanup()
-                cleanup.attempt { throw failure }
-                cleanup.attempt { closeSocket(current.connection.socket) }
-                cleanup.rethrow()
-            }
+            io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
+                action = {
+                    plan.validate()
+                    authenticate(current.connection.socket)
+                    val connected = current.connection.channel
+                    check(connected.pollFrame(deadline) == null) { "Unsolicited confined helper response after Ready" }
+                    connected.checkDeadline(deadline)
+                },
+                rollback = {
+                    state = State.Stopped
+                    closeSocket(current.connection.socket)
+                },
+            )
         } finally {
             lock.unlock()
         }
     }
 
-    @Suppress("TooGenericExceptionCaught", "InstanceOfCheckForException") // One ownership rollback retains the original fatal identity before refusing ordinary failures.
     fun prepare(deadline: ConfinedDeadline): ConfinedHelperPreparation {
-        try {
-            acquire(deadline)
-        } catch (failure: Exception) {
-            stopping.set(true)
-            if (failure is InterruptedException) Thread.currentThread().interrupt()
-            val rejection = ConfinedHelperRejection.classify(failure, ConfinedRejectReason.RuntimeClosure)
-            return ConfinedHelperPreparation.Rejected(rejection.reason, rejection)
-        }
-        try {
-            check(state is State.Unprepared) { "Confined parent setup is already spent" }
-            state = State.Preparing
-            var openSocket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
-            var activeTransfer: SupervisorOwnedFd? = null
-            try {
-                val connection = runPreparationHandshake(
-                    deadline = deadline,
-                    onSocket = { openSocket = it },
-                    onTransfer = { activeTransfer = it },
-                )
-                state = State.Ready(connection)
-                return ConfinedHelperPreparation.Ready(plan.manifest.binding, this)
-            } catch (failure: Throwable) {
-                state = State.Stopped
-                val cleanup = SocketCleanup()
-                cleanup.attempt { throw failure }
-                cleanup.attempt {
-                    activeTransfer?.close()
-                    activeTransfer = null
-                }
-                cleanup.attempt {
-                    openSocket?.let(::closeSocket)
-                    openSocket = null
-                }
-                if (cleanup.failure is Error) cleanup.rethrow()
-                val rejection = ConfinedHelperRejection.classify(requireNotNull(cleanup.failure), ConfinedRejectReason.RuntimeClosure)
-                return ConfinedHelperPreparation.Rejected(rejection.reason, rejection)
-            }
+        val acquireFailure = acquireForPrepare(deadline)
+        if (acquireFailure != null) return acquireFailure
+        return try {
+            executePreparation(deadline)
         } finally {
             lock.unlock()
         }
+    }
+
+    private fun acquireForPrepare(deadline: ConfinedDeadline): ConfinedHelperPreparation.Rejected? =
+        try {
+            acquire(deadline)
+            null
+        } catch (interrupted: InterruptedException) {
+            stopping.set(true)
+            Thread.currentThread().interrupt()
+            rejectPreparation(interrupted)
+        } catch (failure: TimeoutException) {
+            stopping.set(true)
+            rejectPreparation(failure)
+        } catch (failure: ConfinedHelperRejection) {
+            stopping.set(true)
+            rejectPreparation(failure)
+        } catch (failure: IllegalArgumentException) {
+            stopping.set(true)
+            rejectPreparation(failure)
+        } catch (failure: IllegalStateException) {
+            stopping.set(true)
+            rejectPreparation(failure)
+        }
+
+    // SUPPRESSION-RATIONALE: [host-boundary] Classify non-fatal preparation/rollback Exceptions as Rejected while letting fatal Errors escape.
+    @Suppress("TooGenericExceptionCaught")
+    private fun executePreparation(deadline: ConfinedDeadline): ConfinedHelperPreparation {
+        check(state is State.Unprepared) { "Confined parent setup is already spent" }
+        state = State.Preparing
+        var openSocket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
+        var activeTransfer: SupervisorOwnedFd? = null
+        return try {
+            io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
+                action = {
+                    val connection = runPreparationHandshake(
+                        deadline = deadline,
+                        onSocket = { openSocket = it },
+                        onTransfer = { activeTransfer = it },
+                    )
+                    state = State.Ready(connection)
+                    ConfinedHelperPreparation.Ready(plan.manifest.binding, this)
+                },
+                rollback = {
+                    state = State.Stopped
+                    val cleanup = SocketCleanup()
+                    cleanup.attempt {
+                        activeTransfer?.close()
+                        activeTransfer = null
+                    }
+                    cleanup.attempt {
+                        openSocket?.let(::closeSocket)
+                        openSocket = null
+                    }
+                    cleanup.rethrow()
+                },
+            )
+        } catch (failure: Exception) {
+            rejectPreparation(failure)
+        }
+    }
+
+    private fun rejectPreparation(failure: Exception): ConfinedHelperPreparation.Rejected {
+        val rejection = ConfinedHelperRejection.classify(failure, ConfinedRejectReason.RuntimeClosure)
+        return ConfinedHelperPreparation.Rejected(rejection.reason, rejection)
     }
 
     private fun runPreparationHandshake(
@@ -197,7 +226,6 @@ internal class ConfinedHelperSession(
         return connection
     }
 
-    @Suppress("TooGenericExceptionCaught") // A failed receipt never releases the plan; failed socket close retains its exact owner.
     fun retire(deadline: ConfinedDeadline) {
         stopping.set(true)
         acquire(deadline)
@@ -208,25 +236,23 @@ internal class ConfinedHelperSession(
             val readyChannel = (current as? State.Ready)?.connection?.channel
             var recordedReceipt = (current as? State.ReceiptRecorded)?.receipt
             state = State.Stopped
-            try {
-                if (recordedReceipt == null) {
-                    val connection = acquireRetireConnection(activeSocket, readyChannel, deadline) { activeSocket = it }
-                    val receipt = requestRetirement(connection, deadline)
-                    recordedReceipt = receipt
-                    state = State.ReceiptRecorded(receipt)
-                }
-                activeSocket?.let(::closeSocket)
-                activeSocket = null
-                state = State.Retired(recordedReceipt)
-            } catch (failure: Throwable) {
-                val cleanup = SocketCleanup()
-                cleanup.attempt { throw failure }
-                cleanup.attempt {
+            io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
+                action = {
+                    if (recordedReceipt == null) {
+                        val connection = acquireRetireConnection(activeSocket, readyChannel, deadline) { activeSocket = it }
+                        val receipt = requestRetirement(connection, deadline)
+                        recordedReceipt = receipt
+                        state = State.ReceiptRecorded(receipt)
+                    }
                     activeSocket?.let(::closeSocket)
                     activeSocket = null
-                }
-                cleanup.rethrow()
-            }
+                    state = State.Retired(recordedReceipt)
+                },
+                rollback = {
+                    activeSocket?.let(::closeSocket)
+                    activeSocket = null
+                },
+            )
         } finally {
             lock.unlock()
         }
@@ -297,9 +323,8 @@ internal class ConfinedHelperSession(
         return ActiveConnection(acquired, connected)
     }
 
-    @Suppress("TooGenericExceptionCaught") // Peer and ancestry refusal preserves native permission errno and original observation evidence.
     private fun authenticate(acquired: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
-        try {
+        ConfinedHelperRejection.classifyObservation {
             val bootstrap = requireNotNull(context.confinedBootstrap)
             requireNotNull(context.confinedHelper)
             bootstrap.requireCommon()
@@ -318,8 +343,6 @@ internal class ConfinedHelperSession(
                     parent.ancestry.canonical == plan.manifest.ancestry.canonical,
             ) { "Confined parent ancestry differs" }
             parent.requireLineage(bootstrap.parent, lineage)
-        } catch (failure: Exception) {
-            throw ConfinedHelperRejection.classify(failure, ConfinedRejectReason.Ancestry)
         }
     }
 

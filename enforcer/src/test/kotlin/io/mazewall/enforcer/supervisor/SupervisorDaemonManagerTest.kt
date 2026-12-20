@@ -175,23 +175,7 @@ class SupervisorDaemonManagerTest {
             owner.state = prior
         }
         val context = relayContext.copy(daemonProcess = process)
-        val handleField = manager.javaClass
-            .getDeclaredField("handleRef")
-            .apply { isAccessible = true }
-
-        @Suppress("UNCHECKED_CAST")
-        val handle = handleField.get(manager) as AtomicReference<Any>
-        val running = handle
-            .get()
-            .javaClass
-            .getDeclaredConstructor(SupervisorContext::class.java)
-            .apply { isAccessible = true }
-            .newInstance(context)
-        handle.set(running)
-        manager.javaClass
-            .getDeclaredField("confinedOriginalContext")
-            .apply { isAccessible = true }
-            .set(manager, context)
+        manager.overrideRunningConfinedContextForTest(context)
         owner.overrideStartedHelperContextForTest(context)
         gone.set(true)
         return SyntheticHistoryHelper(manager, process, context, entered, release, stops)

@@ -487,16 +487,8 @@ class ConfinedHelperReadinessIntegrationTest {
         helperPid: Long,
     ) {
         // Qualification drives the retained parent's idle channel; public read routing belongs to B5/B6.
-        fun field(
-            owner: Any,
-            name: String,
-        ): Any =
-            owner.javaClass.getDeclaredField(name).let {
-            it.isAccessible = true
-            requireNotNull(it.get(owner))
-        }
-        val plan = field(domain.resource, "helperPlan") as PreparedHelperReadPlan
-        val session = field(domain.resource, "helperSession") as ConfinedHelperSession
+        val plan = requireNotNull(domain.resource.helperPlan)
+        val session = requireNotNull(domain.resource.helperSession)
         val channel = session.readyChannel()
         val deadline = ConfinedDeadline.mint(native) { 5_000_000_000 }
         val binding = plan.manifest.binding

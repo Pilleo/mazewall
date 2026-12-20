@@ -248,22 +248,21 @@ class PolicyBuilderContractTest {
         return pids
     }
 
-    @Suppress("UNCHECKED_CAST")
     private fun assertUnmodifiableCollections(definition: PolicyDefinition<*>) {
         assertThrows(UnsupportedOperationException::class.java) {
-            (definition.syscallActions as MutableMap<Syscall, SeccompAction>)[Syscall.READ] = SeccompAction.ACT_ALLOW
+            (definition.syscallActions as MutableMap<*, *>).clear()
         }
         assertThrows(UnsupportedOperationException::class.java) {
-            (definition.allowedFsReadPaths as MutableSet<SandboxedPath>).add(SandboxedPath.of("/root", allowNonExistent = true))
+            (definition.allowedFsReadPaths as MutableSet<*>).clear()
         }
         assertThrows(UnsupportedOperationException::class.java) {
-            (definition.allowedFsWritePaths as MutableSet<SandboxedPath>).add(SandboxedPath.of("/root", allowNonExistent = true))
+            (definition.allowedFsWritePaths as MutableSet<*>).clear()
         }
         assertThrows(UnsupportedOperationException::class.java) {
-            (definition.customViolationPhrases as MutableList<String>).add("mutated")
+            (definition.customViolationPhrases as MutableList<*>).clear()
         }
         assertThrows(UnsupportedOperationException::class.java) {
-            (definition.customViolationRegexes as MutableList<Regex>).add(Regex("mutated"))
+            (definition.customViolationRegexes as MutableList<*>).clear()
         }
     }
 }
