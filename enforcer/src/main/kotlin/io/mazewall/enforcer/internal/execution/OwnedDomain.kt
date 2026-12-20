@@ -537,8 +537,8 @@ internal class OwnedDomain(
         }
 
         fun close() {
-            if (helperPinsClosed) return
             synchronized(lock) {
+                if (helperPinsClosed) return
                 check(helperPreparationEnded.count == 0L && physicalWorkersStopped(executor, threads))
                 check(helperRelease == HelperRelease.Retained)
                 helperRelease = HelperRelease.Releasing
@@ -555,11 +555,22 @@ internal class OwnedDomain(
         }
 
         fun retireSessionAndPins(deadline: ConfinedDeadline) {
-            helperSession?.retire(deadline)
-            if (!helperPinsClosed) {
-                val plan = helperPlan
-                if (plan == null) helperCapture?.close() else plan.close()
-                helperPinsClosed = true
+            val session: ConfinedHelperSession?
+            val pinsClosed: Boolean
+            val plan: PreparedHelperReadPlan?
+            val capture: HelperSupportCapture?
+            synchronized(lock) {
+                session = helperSession
+                pinsClosed = helperPinsClosed
+                plan = helperPlan
+                capture = helperCapture
+            }
+            session?.retire(deadline)
+            if (!pinsClosed) {
+                if (plan == null) capture?.close() else plan.close()
+                synchronized(lock) {
+                    helperPinsClosed = true
+                }
             }
         }
     }

@@ -97,7 +97,7 @@ class ProfilerDaemonSessionHandshakeTest {
         }
     }
 
-    private fun sendCount(transport: MockTransport): Int = transport.ioctlCalls.count { it == SECCOMP_IOCTL_NOTIF_SEND }
+    private fun sendCount(transport: MockTransport): Int = transport.ioctlCalls.count { it == NativeConstants.SECCOMP_IOCTL_NOTIF_SEND }
 
     private fun Driven.ledgerHas(kind: Class<out SessionEvent>): Boolean = handler.ledger.dump().any { kind.isInstance(it) }
 

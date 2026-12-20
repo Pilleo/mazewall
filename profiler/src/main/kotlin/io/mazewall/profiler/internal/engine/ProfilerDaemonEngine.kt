@@ -88,7 +88,6 @@ internal class ProfilerDaemonEngine internal constructor(
         get() = delegate.cleanupOutcome
 
     companion object {
-        private const val DAEMON_READY_SENTINEL = "MAZEWALL_DAEMON_READY"
         private const val MAX_CONNECTIONS = 200
     }
 

@@ -17,6 +17,8 @@ import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.api.profilerCleanupOutcome
 import io.mazewall.profiler.api.throwIfIncomplete
 import io.mazewall.profiler.ffi.ProfilerNativeCommandWriter
+import io.mazewall.profiler.internal.engine.PASS_THROUGH_COMMAND_BYTE
+import io.mazewall.profiler.internal.engine.PROTOCOL_ACK_BYTE
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -27,6 +29,7 @@ import java.io.InputStream
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.logging.Logger
 
@@ -95,8 +98,6 @@ internal class ProfilerTraceListener(
 
     @Volatile private var collectionOutcome = CollectionOutcome.COLLECTING
 
-    // SUPPRESSION-RATIONALE: [cleanup-boundary] Persist pre-dispatch native dependency failures for the session owner.
-
     /**
      * Closes the underlying socket file descriptor exactly once in a thread-safe and idempotent manner.
      *
@@ -109,7 +110,7 @@ internal class ProfilerTraceListener(
      * the underlying native close system call) is executed at most once, eliminating native double-close
      * vulnerabilities and preventing file descriptor recycling corruption inside the JVM.
      */
-    @Suppress("TooGenericExceptionCaught")
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Persist pre-dispatch native dependency failures for the session owner.
     private fun closeSocketOnce() {
         synchronized(socketCloseLock) {
             if (socketClosed.get()) return
@@ -162,9 +163,10 @@ internal class ProfilerTraceListener(
     var drainComplete: Boolean = false
         private set
 
-    @Volatile
-    var droppedEvents: Int = 0
-        private set
+    private val droppedEventsCounter = AtomicInteger(0)
+
+    val droppedEvents: Int
+        get() = droppedEventsCounter.get()
 
     @Volatile
     internal var ackWriteFailure: TraceCommandWriteResult? = null
@@ -174,9 +176,6 @@ internal class ProfilerTraceListener(
         .AtomicBoolean(false)
 
     companion object {
-        private const val PROTOCOL_ACK_BYTE = 0xAC.toByte()
-
-        private const val PASS_THROUGH_COMMAND_BYTE = 0x54.toByte()
         private const val JOIN_TIMEOUT_MS = 5000L
         private const val INTERRUPT_JOIN_TIMEOUT_MS = 500L
     }
@@ -456,7 +455,7 @@ internal class ProfilerTraceListener(
                 droppedEvents == 0 &&
                 state is TraceListenerState.Drained
             if (!collectorJoined) {
-                droppedEvents += 1
+                droppedEventsCounter.incrementAndGet()
             }
         } finally {
             // Step 3: Retire the descriptor once and retain unfinished thread owners.
@@ -588,7 +587,7 @@ internal class ProfilerTraceListener(
             is TraceEventDecodeResult.ProtocolViolation -> {
                 // A complete TID header identifies an outstanding notification. Settle it before
                 // rejecting the frame, just as processEvent settles accepted events in its finally.
-                droppedEvents += 1
+                droppedEventsCounter.incrementAndGet()
                 sendAck()
                 throw java.io.IOException(decoded.reason)
             }
@@ -624,7 +623,7 @@ internal class ProfilerTraceListener(
         if (next is TraceListenerState.ProtocolViolation) {
             // Retirement may already be draining. Preserve lost evidence before propagating so
             // close cannot mistake joined threads for a complete event stream.
-            droppedEvents += 1
+            droppedEventsCounter.incrementAndGet()
             drainComplete = false
             throw TraceListenerProtocolException(next.reason)
         }
@@ -676,7 +675,7 @@ internal class ProfilerTraceListener(
             is TraceCommandWriteResult.Threw -> java.io.IOException("Profiler ACK write threw", result.cause)
         }
         ackWriteFailure = result
-        droppedEvents += 1
+        droppedEventsCounter.incrementAndGet()
         drainComplete = false
         // The daemon is still waiting for this ACK. Closing immediately exposes failure even if
         // another complete frame is buffered locally; no subsequent frame may be processed.

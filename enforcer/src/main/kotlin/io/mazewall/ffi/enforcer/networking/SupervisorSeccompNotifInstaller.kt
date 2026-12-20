@@ -11,6 +11,7 @@ import io.mazewall.enforcer.state.*
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.enforcer.ScopedBpfProgram
 import io.mazewall.ffi.memory.ConfinedSegment
+import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.networking.SupervisorSocketUtils
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
@@ -42,6 +43,26 @@ public object SupervisorSeccompNotifInstaller {
     private val defaultConnect: (String) -> FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> = { SupervisorSocketUtils.connectDescriptorWithRetry(it) }
     private val defaultSend: (Int, Int) -> Boolean = { socket, listener -> SupervisorSocketUtils.sendDescriptor(socket, listener) }
 
+    private fun seccompSetModeFilter(
+        native: NativeEngine,
+        arch: Arch,
+        flags: Long,
+        prog: ManagedSegment,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+        while (true) {
+            val result = native.raw.syscall(
+                arch.seccompSyscallNumber.toLong(),
+                NativeArg.LongArg(NativeConstants.SECCOMP_SET_MODE_FILTER.toLong()),
+                NativeArg.LongArg(flags),
+                NativeArg.MemoryArg(prog),
+            )
+            if (result is LinuxNative.SyscallResult.Error && result.errno == NativeConstants.EINTR) {
+                continue
+            }
+            return result
+        }
+    }
+
     private fun synchronizeProcessFilter(
         native: NativeEngine,
         arch: Arch,
@@ -50,12 +71,7 @@ public object SupervisorSeccompNotifInstaller {
     ) {
         val tsyncRes = ScopedBpfProgram.withProgram(dummyBpf, native) { dummyProg ->
             installationGate.commit {
-                native.raw.syscall(
-                    arch.seccompSyscallNumber.toLong(),
-                    NativeArg.LongArg(NativeConstants.SECCOMP_SET_MODE_FILTER.toLong()),
-                    NativeArg.LongArg(NativeConstants.SECCOMP_FILTER_FLAG_TSYNC.toLong()),
-                    NativeArg.MemoryArg(dummyProg),
-                )
+                seccompSetModeFilter(native, arch, NativeConstants.SECCOMP_FILTER_FLAG_TSYNC.toLong(), dummyProg)
             }
         }
         when (tsyncRes) {
@@ -75,41 +91,17 @@ public object SupervisorSeccompNotifInstaller {
         }
     }
 
-    /** Every ownership boundary must retain even a direct Throwable before reporting failure. */
-    internal class CoordinatorCleanup(
-        initial: Throwable? = null,
+    internal fun reportCoordinatorOutcome(
+        retirement: ResourceRetirement,
+        handshake: SeccompInstallHandshake,
     ) {
-        var failure: Throwable? = initial
-            private set
-        private var fatal: Error? = null
-
-        @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Retain every Throwable (incl. Error/IE) across irreversible install and FD cleanup.
-        fun attempt(action: () -> Unit) {
-            try {
-                action()
-            } catch (interrupted: InterruptedException) {
-                Thread.currentThread().interrupt()
-                failure = CleanupFailures.merge(failure, interrupted)
-            } catch (problem: Error) {
-                if (fatal == null) fatal = problem
-                failure = CleanupFailures.merge(failure, problem)
-            } catch (problem: Throwable) {
-                failure = CleanupFailures.merge(failure, problem)
-            }
-        }
-
-        fun report(handshake: SeccompInstallHandshake) {
-            failure?.let(handshake::fail)
-            val fatalError = fatal
-            if (fatalError != null) {
-                // Preserve any earlier absorbing failure alongside a later fatal cleanup.
-                attempt(handshake::checkActive)
-                throw fatalError
-            }
-        }
-
-        fun rethrow() {
-            failure?.let { throw it }
+        val reported = retirement.finishFailure() ?: return
+        handshake.fail(reported)
+        if (reported is Error) {
+            // Preserve any earlier absorbing failure alongside a later fatal cleanup.
+            retirement.attempt(handshake::checkActive)
+            retirement.finishFailure()
+            throw reported
         }
     }
 
@@ -166,7 +158,7 @@ public object SupervisorSeccompNotifInstaller {
         private val hooks: CoordinatorHooks,
     ) {
         fun run() {
-            val coordinator = CoordinatorCleanup()
+            val coordinator = ResourceRetirement()
             coordinator.attempt {
                 val transport = SeccompInstallTransport(native, handshake)
                 handshake.await(handshake.installed)
@@ -176,7 +168,7 @@ public object SupervisorSeccompNotifInstaller {
                 transferAndStartListener(transport, socketFd)
                 handshake.advance(SeccompInstallStage.Ready)
             }
-            coordinator.report(handshake)
+            reportCoordinatorOutcome(coordinator, handshake)
         }
 
         private fun transferAndStartListener(
@@ -184,7 +176,7 @@ public object SupervisorSeccompNotifInstaller {
             socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         ) {
             var socketTransferred = false
-            val connection = CoordinatorCleanup()
+            val connection = ResourceRetirement()
             connection.attempt {
                 handshake.checkActive()
                 // Claim the listener only once the coordinator is ready to use it.
@@ -199,7 +191,7 @@ public object SupervisorSeccompNotifInstaller {
             if (!socketTransferred) {
                 connection.attempt { native.fileSystem.close(socketFd).getOrThrow("close failed coordinator socket") }
             }
-            connection.rethrow()
+            connection.finish()
         }
 
         private fun sendAndCloseListener(
@@ -207,7 +199,7 @@ public object SupervisorSeccompNotifInstaller {
             socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
             fdRef: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
         ) {
-            val transfer = CoordinatorCleanup()
+            val transfer = ResourceRetirement()
             transfer.attempt {
                 val sent = when (mode) {
                     ValidationMode.Legacy -> if (hooks.send === defaultSend) transport.send(socketFd, fdRef.value) else hooks.send(socketFd.value, fdRef.value)
@@ -216,7 +208,7 @@ public object SupervisorSeccompNotifInstaller {
                 check(sent) { "Failed to send seccomp listener FD to daemon" }
             }
             transfer.attempt { native.fileSystem.close(fdRef).getOrThrow("close transferred seccomp listener") }
-            transfer.rethrow()
+            transfer.finish()
         }
     }
 
@@ -504,11 +496,7 @@ public object SupervisorSeccompNotifInstaller {
         requireUserNotif(userNotifSupported)
 
         // Mandatory for non-privileged seccomp
-        native.process
-            .prctl(
-                io.mazewall.platform.syscall.PrctlCommand
-                .SetNoNewPrivs(true),
-            ).getOrThrow("prctl(PR_SET_NO_NEW_PRIVS)")
+        PureJavaBpfEngine.lockNoNewPrivileges(native)
 
         val arch = Arch.current()
 
@@ -531,19 +519,14 @@ public object SupervisorSeccompNotifInstaller {
             coordinator,
         )
 
-        val installation = CoordinatorCleanup()
+        val installation = ResourceRetirement()
         installation.attempt {
             handshake.checkActive()
 
             // Install seccomp user notifier filter (applied to the current tracee thread)
             val r = ScopedBpfProgram.withProgram(filter, native) { prog ->
                 installationGate.commit {
-                    native.raw.syscall(
-                        arch.seccompSyscallNumber.toLong(),
-                        NativeArg.LongArg(NativeConstants.SECCOMP_SET_MODE_FILTER.toLong()),
-                        NativeArg.LongArg(NativeConstants.SECCOMP_FILTER_FLAG_NEW_LISTENER),
-                        NativeArg.MemoryArg(prog),
-                    )
+                    seccompSetModeFilter(native, arch, NativeConstants.SECCOMP_FILTER_FLAG_NEW_LISTENER, prog)
                 }
             }
 
@@ -569,7 +552,7 @@ public object SupervisorSeccompNotifInstaller {
                 synchronizeProcessFilter(native, arch, dummyBpf, installationGate)
             }
         }
-        installation.failure?.let { throw cleanupFailedInstallation(handshake, listenerFdVal, native, it) }
+        installation.finishFailure()?.let { throw cleanupFailedInstallation(handshake, listenerFdVal, native, it) }
     }
 
     private fun requireUserNotif(supported: Boolean) {
@@ -584,10 +567,11 @@ public object SupervisorSeccompNotifInstaller {
     ): Throwable {
         handshake.fail(failure)
         handshake.installed.countDown()
-        val cleanup = CoordinatorCleanup(failure)
+        val cleanup = ResourceRetirement()
+        cleanup.record(failure)
         cleanup.attempt { listener.getAndSet(null)?.let { native.fileSystem.close(it).getOrThrow("close failed seccomp listener") } }
         // Even a coordinator that never ran cannot erase a completed kernel installation.
         cleanup.attempt(handshake::publishApplied)
-        return checkNotNull(cleanup.failure)
+        return checkNotNull(cleanup.finishFailure())
     }
 }

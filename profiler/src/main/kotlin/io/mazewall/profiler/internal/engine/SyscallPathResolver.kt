@@ -64,7 +64,7 @@ internal class SyscallPathResolver(
         }
         val operands = pathOperands(syscallName)
         val results = operands.mapIndexed { index, operand ->
-            val dirfd = operand.dirFdRegister?.let { args.getOrNull(it) } ?: AT_FDCWD_VAL
+            val dirfd = operand.dirFdRegister?.let { args.getOrNull(it) } ?: NativeConstants.AT_FDCWD.toLong()
             readOperand(tid, index, args.getOrNull(operand.register), dirfd, operand.dirFdRegister != null && args.getOrNull(operand.dirFdRegister) == null)
         }
         return combinePathResolution(results.flatMap { it.paths }, results.flatMap { it.failures })
@@ -165,7 +165,7 @@ internal class SyscallPathResolver(
         dirfd: Long,
     ): TraceeMemoryReader.LinkTarget =
         when {
-            dirfd.toInt() == AT_FDCWD_INT_VAL -> memoryReader.resolveLinkResult(tid, "cwd")
+            dirfd.toInt() == NativeConstants.AT_FDCWD -> memoryReader.resolveLinkResult(tid, "cwd")
             dirfd.toInt() >= 0 -> memoryReader.resolveLinkResult(tid, "fd/${dirfd.toInt()}")
             else -> TraceeMemoryReader.LinkTarget.Unreadable
         }

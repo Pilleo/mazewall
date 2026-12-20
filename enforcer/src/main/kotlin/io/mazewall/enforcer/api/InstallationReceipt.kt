@@ -160,10 +160,16 @@ public class InstallationReceipt private constructor(
         }
 
         internal fun preloadForSeccompInstall() {
-            Outcome::class.java.name
-            Outcome.Installed::class.java.name
-            Outcome.Failed::class.java.name
-            Outcome.Bypassed::class.java.name
+            val names =
+                listOf(
+                    Outcome::class.java.name,
+                    Outcome.Installed::class.java.name,
+                    Outcome.Failed::class.java.name,
+                    Outcome.Bypassed::class.java.name,
+                )
+            for (name in names) {
+                Class.forName(name)
+            }
         }
 
         private fun outcomeFromFlags(

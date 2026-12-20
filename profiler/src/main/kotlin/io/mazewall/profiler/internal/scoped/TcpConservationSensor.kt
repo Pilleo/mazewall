@@ -290,12 +290,11 @@ internal class TcpConservationSensor(
         private const val BYTE_MASK = 0xFF
         private const val ALIGN_4 = 4L
         private const val ALIGN_8 = 8L
-        private const val EOPNOTSUPP = 95
         private val NON_TCP_OR_RACED_ERRNOS = setOf(
             NativeConstants.EBADF,
             NativeConstants.ENOTSOCK,
             NativeConstants.ENOPROTOOPT,
-            EOPNOTSUPP,
+            NativeConstants.EOPNOTSUPP,
         )
     }
 }

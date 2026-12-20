@@ -15,6 +15,7 @@ import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
 import io.mazewall.profiler.ffi.ProfilerNativeCommandWriter
+import io.mazewall.profiler.internal.engine.SHUTDOWN_COMMAND_BYTE
 import java.nio.file.Path
 import java.time.Duration
 import java.util.logging.Logger
@@ -45,7 +46,6 @@ internal class ProfilerDaemonManager(
     private var pendingStartup: ChildStartupTransaction? = null
 
     public companion object {
-        private const val SHUTDOWN_COMMAND_BYTE = 0x53.toByte() // 'S'
         private const val SHUTDOWN_WAIT_MS = 100L
         private const val LATCH_TIMEOUT_SECONDS = 30L
         private const val SESSION_SHUTDOWN_GRACE_SECONDS = 30L

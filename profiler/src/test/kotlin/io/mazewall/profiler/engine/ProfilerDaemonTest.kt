@@ -90,13 +90,13 @@ class ProfilerDaemonTest {
         val native = MockNativeEngine().apply {
             onIoctl = { _, command, buffer ->
                 when (command) {
-                    SECCOMP_IOCTL_NOTIF_RECV -> {
+                    NativeConstants.SECCOMP_IOCTL_NOTIF_RECV -> {
                         buffer.writeLong(Layouts.SECCOMP_NOTIF_ID_OFFSET, 123)
                         buffer.writeInt(Layouts.SECCOMP_NOTIF_PID_OFFSET, 456)
                         buffer.writeInt(Layouts.SECCOMP_NOTIF_NR_OFFSET, 2)
                         buffer.writeLong(Layouts.SECCOMP_NOTIF_ARGS_OFFSET, 0x1000)
                     }
-                    SECCOMP_IOCTL_NOTIF_SEND -> replies.add(buffer.readInt(Layouts.SECCOMP_NOTIF_RESP_ERROR_OFFSET))
+                    NativeConstants.SECCOMP_IOCTL_NOTIF_SEND -> replies.add(buffer.readInt(Layouts.SECCOMP_NOTIF_RESP_ERROR_OFFSET))
                     else -> error("Unexpected ioctl")
                 }
                 LinuxNative.SyscallResult.Success(0L)
@@ -123,7 +123,7 @@ class ProfilerDaemonTest {
                         if (expectAck) {
                             transport.ackByte = PROTOCOL_ACK_BYTE
                             assertEquals(LoopAction.Continue, reactor.handleActiveListener(poll))
-                            assertEquals(listOf(SECCOMP_IOCTL_NOTIF_SEND), transport.ioctlCalls)
+                            assertEquals(listOf(NativeConstants.SECCOMP_IOCTL_NOTIF_SEND), transport.ioctlCalls)
                             assertEquals(listOf(NativeConstants.SECCOMP_USER_NOTIF_FLAG_CONTINUE.toInt()), transport.replyFlags)
                             assertEquals(listOf(0, 1), writes)
                             assertEquals(1, terminalFrames)
@@ -171,12 +171,12 @@ class ProfilerDaemonTest {
         val native = MockNativeEngine().apply {
             onIoctl = { _, command, buffer ->
                 when (command) {
-                    SECCOMP_IOCTL_NOTIF_RECV -> {
+                    NativeConstants.SECCOMP_IOCTL_NOTIF_RECV -> {
                         buffer.writeLong(Layouts.SECCOMP_NOTIF_ID_OFFSET, 123)
                         buffer.writeInt(Layouts.SECCOMP_NOTIF_PID_OFFSET, 456)
                         buffer.writeInt(Layouts.SECCOMP_NOTIF_NR_OFFSET, 2)
                     }
-                    SECCOMP_IOCTL_NOTIF_SEND -> replies++
+                    NativeConstants.SECCOMP_IOCTL_NOTIF_SEND -> replies++
                     else -> error("Unexpected ioctl")
                 }
                 LinuxNative.SyscallResult.Success(0L)
@@ -216,10 +216,6 @@ class ProfilerDaemonTest {
         LinuxNative.resetToDefault()
     }
 
-    private companion object {
-        private const val PROTOCOL_ACK_BYTE = 0xAC.toByte()
-    }
-
     @Test
     fun `reactor noise reply failure is terminal without publication or another attempt`() {
         for (errno in listOf(2, 1)) {
@@ -236,7 +232,7 @@ class ProfilerDaemonTest {
                 val ready = work.poll() as io.mazewall.platform.seccomp.daemon.NotificationProgress.Ready
                 ready.onReply(ready.reply())
                 assertTrue(handler.state is ProfilerState.Terminated)
-                assertEquals(listOf(SECCOMP_IOCTL_NOTIF_SEND), transport.ioctlCalls)
+                assertEquals(listOf(NativeConstants.SECCOMP_IOCTL_NOTIF_SEND), transport.ioctlCalls)
                 assertEquals(0, transport.handshakeWrites)
                 assertTrue(handler.ledger.dump().none { it is SessionEvent.EventSent || it is SessionEvent.AckReceived })
                 assertThrows(IllegalStateException::class.java) { work.poll() }
@@ -342,7 +338,7 @@ class ProfilerDaemonTest {
                         assertEquals(NotifResult.TERMINATE, ready.result)
                         ready.onReply(ready.reply())
                         assertTrue(handler.state is ProfilerState.Terminated)
-                        assertEquals(listOf(SECCOMP_IOCTL_NOTIF_SEND), transport.ioctlCalls)
+                        assertEquals(listOf(NativeConstants.SECCOMP_IOCTL_NOTIF_SEND), transport.ioctlCalls)
                         assertEquals(0, transport.handshakeWrites)
                     }
                 }
@@ -391,7 +387,7 @@ class ProfilerDaemonTest {
                     assertEquals(1, completionSignals)
                     assertTrue(transport.ioctlCalls.isEmpty())
                     assertEquals(io.mazewall.platform.seccomp.UserNotifReplyResult.Sent, ready.reply())
-                    assertEquals(listOf(SECCOMP_IOCTL_NOTIF_SEND), transport.ioctlCalls)
+                    assertEquals(listOf(NativeConstants.SECCOMP_IOCTL_NOTIF_SEND), transport.ioctlCalls)
                 }
             }
             }
