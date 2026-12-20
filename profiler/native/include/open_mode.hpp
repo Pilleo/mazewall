@@ -12,7 +12,7 @@ inline constexpr uint32_t open_needs_mode_tmpfile = static_cast<uint32_t>(O_TMPF
 static_assert(open_needs_mode_creat == 0x40u && open_needs_mode_tmpfile == 0x410000u);
 
 // glibc open64/openat64 zero mode unless O_CREAT or full O_TMPFILE is set.
-inline uint32_t effective_open_mode(jint flags, jint mode) noexcept {
+__attribute__((visibility("hidden"))) inline uint32_t effective_open_mode(jint flags, jint mode) noexcept {
     const auto raw_flags = static_cast<uint32_t>(flags);
     const bool needs_mode = (raw_flags & open_needs_mode_creat) != 0u ||
         (raw_flags & open_needs_mode_tmpfile) == open_needs_mode_tmpfile;
