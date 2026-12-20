@@ -43,39 +43,44 @@ public object PortalWorkerMain {
         require("--complete-profile" !in args) {
             "Use :portals:worker:runPortalProfileDiagnostics for standalone --complete-profile launches"
         }
-        val preExec = parsePreExecArgs(args)
-        if (preExec.enabled) {
-            var preExecReceipt: PreExecWorkerContainmentReceipt? = null
-            start(
-                args = args,
-                preExecLandlock = true,
-                requiredPolicy = PortalWorkerContainment::expectedWorkerPolicy,
-                requireLandlockSignalScope = false,
-                policyBaselineProvider = {
-                    PortalWorkerReady.preExecBaselineForAbi(requireNotNull(preExecReceipt).landlockAbi)
-                },
-                installContainment = {
-                    PortalWorkerContainment
-                        .installOnPreExecLandlockedDedicatedProcess(preExec.canary)
-                        .also { receipt ->
-                            preExecReceipt = receipt
-                            if (receipt.signalScopedByLandlock) {
-                                receipt.installationReceipt.requireProcessWideSignalIsolation()
-                            }
-                        }.installationReceipt
-                },
-            )
-        } else {
-            start(args, requiredPolicy = ::staticWorkerPolicy, installContainment = ::installWorkerContainment)
+        when (val preExec = parsePreExecArgs(args)) {
+            is PreExecMode.Enabled -> {
+                var preExecReceipt: PreExecWorkerContainmentReceipt? = null
+                start(
+                    args = args,
+                    preExecLandlock = true,
+                    requiredPolicy = PortalWorkerContainment::expectedWorkerPolicy,
+                    requireLandlockSignalScope = false,
+                    policyBaselineProvider = {
+                        PortalWorkerReady.preExecBaselineForAbi(requireNotNull(preExecReceipt).landlockAbi)
+                    },
+                    installContainment = {
+                        PortalWorkerContainment
+                            .installOnPreExecLandlockedDedicatedProcess(preExec.canary)
+                            .also { receipt ->
+                                preExecReceipt = receipt
+                                if (receipt.signalScopedByLandlock) {
+                                    receipt.installationReceipt.requireProcessWideSignalIsolation()
+                                }
+                            }.installationReceipt
+                    },
+                )
+            }
+            PreExecMode.Disabled -> {
+                start(args, requiredPolicy = ::staticWorkerPolicy, installContainment = ::installWorkerContainment)
+            }
         }
     }
 
-    private data class PreExecWorkerArgs(
-        val enabled: Boolean,
-        val canary: Path?,
-    )
+    private sealed interface PreExecMode {
+        data object Disabled : PreExecMode
 
-    private fun parsePreExecArgs(args: Array<String>): PreExecWorkerArgs {
+        data class Enabled(
+            val canary: Path?,
+        ) : PreExecMode
+    }
+
+    private fun parsePreExecArgs(args: Array<String>): PreExecMode {
         val preExecCount = args.count { it == "--pre-exec-landlock" }
         require(preExecCount <= 1) { "duplicate --pre-exec-landlock flag" }
         val canaryCount = args.count { it == "--landlock-canary" }
@@ -93,8 +98,9 @@ public object PortalWorkerMain {
             }
         if (enabled) {
             require("--isolated-launch-id" !in args) { "--pre-exec-landlock cannot be combined with --isolated-launch-id" }
+            return PreExecMode.Enabled(canary = canary)
         }
-        return PreExecWorkerArgs(enabled = enabled, canary = canary)
+        return PreExecMode.Disabled
     }
 
     @Suppress("SpreadOperator") // SUPPRESSION-RATIONALE: [abi-freeze] ProfilingResult returns frozen Array; ContainedExecutors exposes vararg only.

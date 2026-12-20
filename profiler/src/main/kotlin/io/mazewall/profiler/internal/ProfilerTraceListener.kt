@@ -552,23 +552,25 @@ internal class ProfilerTraceListener(
         }
         advanceListener(TraceListenerEvent.HeaderRead(tidValue))
         val decoded = TraceEventDecoder.decodeBody(dis, tidValue)
-        if (decoded is TraceEventDecodeResult.ProtocolViolation) {
-            // A complete TID header identifies an outstanding notification. Settle it before
-            // rejecting the frame, just as processEvent settles accepted events in its finally.
-            droppedEvents += 1
-            sendAck()
-            throw java.io.IOException(decoded.reason)
+        val eventResult = when (decoded) {
+            is TraceEventDecodeResult.ProtocolViolation -> {
+                // A complete TID header identifies an outstanding notification. Settle it before
+                // rejecting the frame, just as processEvent settles accepted events in its finally.
+                droppedEvents += 1
+                sendAck()
+                throw java.io.IOException(decoded.reason)
+            }
+            is TraceEventDecodeResult.Event -> decoded
         }
-        decoded as TraceEventDecodeResult.Event
-        val diagnosticRecord = BenchmarkRawSyscallDiagnostics.record(tidValue, decoded.event.syscallName, decoded.rawArguments)
-        advanceListener(TraceListenerEvent.SyscallRead(tidValue, decoded.syscallNameLength))
-        advanceListener(TraceListenerEvent.ArgumentsRead(tidValue, decoded.event.syscallName, decoded.argumentCount))
+        val diagnosticRecord = BenchmarkRawSyscallDiagnostics.record(tidValue, eventResult.event.syscallName, eventResult.rawArguments)
+        advanceListener(TraceListenerEvent.SyscallRead(tidValue, eventResult.syscallNameLength))
+        advanceListener(TraceListenerEvent.ArgumentsRead(tidValue, eventResult.event.syscallName, eventResult.argumentCount))
         // NOTE: This protocol is strictly synchronous. The daemon suspends the tracee thread
         // in kernel space using seccomp and awaits an ACK from this listener thread. While the
         // tracee thread is suspended in the kernel, we can safely and reliably capture its JVM
         // stack trace (via captureStackTrace) without the thread moving past the active syscall frame.
         // Once the stack trace is captured, we send the ACK to unblock the tracee.
-        return DecodedTraceEvent(decoded.event, diagnosticRecord)
+        return DecodedTraceEvent(eventResult.event, diagnosticRecord)
     }
 
     private fun readTerminal(dis: DataInputStream) {

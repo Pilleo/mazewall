@@ -31,29 +31,48 @@ public data class ProfileOptions(
  * USER_NOTIF daemon sessions use [Profiler]. [Profiler.profile] is a facade over one session.
  * eBPF live attach fails closed.
  */
+private sealed interface ResolvedMode {
+    val strategy: ProfileStrategy
+
+    data class UserNotif(
+        val hybridNoUring: Boolean,
+    ) : ResolvedMode {
+        override val strategy: ProfileStrategy
+            get() = if (hybridNoUring) ProfileStrategy.HYBRID_NO_URING else ProfileStrategy.USER_NOTIF
+    }
+
+    data object Ebpf : ResolvedMode {
+        override val strategy: ProfileStrategy = ProfileStrategy.EBPF
+    }
+
+    data class HotSpot(
+        val options: HotSpotOptions?,
+    ) : ResolvedMode {
+        override val strategy: ProfileStrategy = ProfileStrategy.HOTSPOT_AGENTLESS
+    }
+}
+
 public class MazewallProfiler private constructor(
     private val options: ProfileOptions,
     private val environment: ProfileEnvironment,
-    private val resolved: ProfileStrategy,
+    private val mode: ResolvedMode,
     private val reason: String,
-    private val hotSpotOptions: HotSpotOptions?,
     private val hotSpotFactory: HotSpotSessionFactory,
     private val userNotifRunner: UserNotifRunner,
 ) : AutoCloseable {
+    private val resolved: ProfileStrategy get() = mode.strategy
     private var closed = false
     private var lastSnapshot: ProfilingResult<Unit>? = null
     private var hotSpotSession: HotSpotProfilingSession? = null
 
     public fun <T> profile(block: () -> T): ProfilingResult<T> {
         check(!closed) { "MazewallProfiler is closed" }
-        if (resolved == ProfileStrategy.HOTSPOT_AGENTLESS) {
-            return profile(checkNotNull(hotSpotOptions) { "HotSpotOptions are required for workload profiling" }, block)
+        return when (val current = mode) {
+            is ResolvedMode.HotSpot ->
+                profile(checkNotNull(current.options) { "HotSpotOptions are required for workload profiling" }, block)
+            ResolvedMode.Ebpf -> profileEbpfOnly(block)
+            is ResolvedMode.UserNotif -> attachCoverage(userNotifRunner.profile(options.processWide, options.captureStacks, block))
         }
-        if (resolved == ProfileStrategy.EBPF) {
-            return profileEbpfOnly(block)
-        }
-        val raw = userNotifRunner.profile(options.processWide, options.captureStacks, block)
-        return attachCoverage(raw)
     }
 
     /** Separate immutable configuration keeps existing ProfileOptions constructor/copy descriptors intact. */
@@ -62,7 +81,7 @@ public class MazewallProfiler private constructor(
         block: () -> T,
     ): ProfilingResult<T> {
         check(!closed) { "MazewallProfiler is closed" }
-        require(resolved == ProfileStrategy.HOTSPOT_AGENTLESS) { "HotSpotOptions require explicit HOTSPOT_AGENTLESS" }
+        require(mode is ResolvedMode.HotSpot) { "HotSpotOptions require explicit HOTSPOT_AGENTLESS" }
         val pid = Pid(ProcessHandle.current().pid().toInt())
         return attach(pid, hotSpotOptions).use { session ->
             val value = block()
@@ -78,7 +97,7 @@ public class MazewallProfiler private constructor(
         hotSpotOptions: HotSpotOptions,
     ): HotSpotProfilingSession {
         check(!closed) { "MazewallProfiler is closed" }
-        require(resolved == ProfileStrategy.HOTSPOT_AGENTLESS) { "Attach requires explicit HOTSPOT_AGENTLESS" }
+        require(mode is ResolvedMode.HotSpot) { "Attach requires explicit HOTSPOT_AGENTLESS" }
         return hotSpotFactory.attach(pid, hotSpotOptions).also { hotSpotSession = it }
     }
 
@@ -277,7 +296,15 @@ public class MazewallProfiler private constructor(
                 ioUringDisabled = options.ioUringDisabled,
             )
             val (resolved, reason) = resolve(options.strategy, env.ebpfLoad)
-            return MazewallProfiler(options, env, resolved, reason, hotSpotOptions, factory, userNotifRunner)
+            val mode = when (resolved) {
+                ProfileStrategy.HOTSPOT_AGENTLESS -> ResolvedMode.HotSpot(hotSpotOptions)
+                ProfileStrategy.EBPF -> ResolvedMode.Ebpf
+                ProfileStrategy.HYBRID_NO_URING -> ResolvedMode.UserNotif(hybridNoUring = true)
+                ProfileStrategy.USER_NOTIF -> ResolvedMode.UserNotif(hybridNoUring = false)
+                ProfileStrategy.STRACE, ProfileStrategy.SUBPROCESS_USER_NOTIF, ProfileStrategy.AUTO ->
+                    error("Unexpected strategy resolved for MazewallProfiler session: $resolved")
+            }
+            return MazewallProfiler(options, env, mode, reason, factory, userNotifRunner)
         }
 
         internal fun resolve(

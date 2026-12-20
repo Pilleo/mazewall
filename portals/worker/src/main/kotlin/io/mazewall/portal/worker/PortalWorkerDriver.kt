@@ -84,42 +84,51 @@ internal class PortalWorkerDriver(
             Capability.closeAll(received.capabilities)
             return
         }
-        var result: ByteArray? = null
-        var dispatchFailure: Throwable? = null
-        try {
-            result = dispatcher.dispatch(
-                dispatch.request.method,
-                dispatch.request.payload.copyToByteArray(),
-                received.capabilities,
-            )
-        } catch (failure: Throwable) {
-            dispatchFailure = unwrapInvocation(failure)
-        }
+        val outcome =
+            try {
+                DispatchOutcome.Succeeded(
+                    dispatcher.dispatch(
+                        dispatch.request.method,
+                        dispatch.request.payload.copyToByteArray(),
+                        received.capabilities,
+                    ),
+                )
+            } catch (failure: Throwable) {
+                DispatchOutcome.Failed(unwrapInvocation(failure))
+            }
         val capabilityRetirement = ResourceRetirement()
         capabilityRetirement.attempt { Capability.closeAll(received.capabilities) }
         val capabilityFailure = capabilityRetirement.finishFailure()
-        val actualFailure = dispatchFailure
-        if (actualFailure != null && (actualFailure !is Exception || actualFailure is PortalMalformedPayloadException)) {
-            state = PortalWorkerMachine.evaluate(state, PortalWorkerEvent.FatalDispatchFailed).state
-            capabilityFailure?.takeIf { it !== actualFailure }?.let(actualFailure::addSuppressed)
-            raiseWorkerFailure(actualFailure)
-        }
-        if (capabilityFailure != null) {
-            state = PortalWorkerMachine.evaluate(state, PortalWorkerEvent.FatalDispatchFailed).state
-            actualFailure?.takeIf { it !== capabilityFailure }?.let(capabilityFailure::addSuppressed)
-            raiseWorkerFailure(capabilityFailure)
-        }
-        val dispatchEvent = if (actualFailure == null) {
-            PortalWorkerEvent.DispatchSucceeded(PortalPayload(checkNotNull(result)))
-        } else {
-            val rawMessage = actualFailure.message ?: actualFailure::class.java.simpleName
-            val failure =
-                PortalRemoteFailure(
-                    actualFailure::class.java.name,
-                    rawMessage.take(MAX_ERROR_MESSAGE_LENGTH),
-                )
-            PortalWorkerEvent.DispatchFailed(PortalPayload(PortalRemoteFailureCodec.encode(failure)))
-        }
+        val dispatchEvent =
+            when (outcome) {
+                is DispatchOutcome.Succeeded -> {
+                    if (capabilityFailure != null) {
+                        state = PortalWorkerMachine.evaluate(state, PortalWorkerEvent.FatalDispatchFailed).state
+                        raiseWorkerFailure(capabilityFailure)
+                    }
+                    PortalWorkerEvent.DispatchSucceeded(PortalPayload(outcome.payload))
+                }
+                is DispatchOutcome.Failed -> {
+                    val actualFailure = outcome.cause
+                    if (actualFailure !is Exception || actualFailure is PortalMalformedPayloadException) {
+                        state = PortalWorkerMachine.evaluate(state, PortalWorkerEvent.FatalDispatchFailed).state
+                        capabilityFailure?.takeIf { it !== actualFailure }?.let(actualFailure::addSuppressed)
+                        raiseWorkerFailure(actualFailure)
+                    }
+                    if (capabilityFailure != null) {
+                        state = PortalWorkerMachine.evaluate(state, PortalWorkerEvent.FatalDispatchFailed).state
+                        if (actualFailure !== capabilityFailure) capabilityFailure.addSuppressed(actualFailure)
+                        raiseWorkerFailure(capabilityFailure)
+                    }
+                    val rawMessage = actualFailure.message ?: actualFailure::class.java.simpleName
+                    val failure =
+                        PortalRemoteFailure(
+                            actualFailure::class.java.name,
+                            rawMessage.take(MAX_ERROR_MESSAGE_LENGTH),
+                        )
+                    PortalWorkerEvent.DispatchFailed(PortalPayload(PortalRemoteFailureCodec.encode(failure)))
+                }
+            }
         val sending = when (val replyTransition = PortalWorkerMachine.evaluate(state, dispatchEvent)) {
             is PortalWorkerTransition.Send -> replyTransition
             is PortalWorkerTransition.Dispatch,
@@ -152,6 +161,16 @@ internal class PortalWorkerDriver(
         } else {
             failure
         }
+    }
+
+    private sealed interface DispatchOutcome {
+        data class Succeeded(
+            val payload: ByteArray,
+        ) : DispatchOutcome
+
+        data class Failed(
+            val cause: Throwable,
+        ) : DispatchOutcome
     }
 
     private companion object {

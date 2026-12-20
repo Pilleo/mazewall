@@ -19,6 +19,7 @@ class ProfilerAckPreloadTest {
             ExecArgvResolution::class,
             OpenFlagsEvidence::class,
             AddressFamily::class,
+            io.mazewall.profiler.compiler.ClassifiedEndpoint::class,
         )
         for (root in roots) {
             for (type in listOf(root) + root.sealedSubclasses) {
@@ -38,5 +39,7 @@ class ProfilerAckPreloadTest {
         assertTrue(ProfilerAckPreload.requiredBinaryNames.any { it.endsWith("ProfilingResult") })
         assertTrue(ProfilerAckPreload.requiredBinaryNames.any { it.contains("TraceListenerState") })
         assertTrue(ProfilerAckPreload.requiredBinaryNames.any { it.endsWith("TraceEvent\$Open") || it.endsWith("TraceEvent.Open") })
+        assertTrue(io.mazewall.profiler.compiler.LinuxOpenFlags::class.java.name in ProfilerAckPreload.requiredBinaryNames)
+        assertTrue(io.mazewall.profiler.compiler.OpenAccessMode::class.java.name in ProfilerAckPreload.requiredBinaryNames)
     }
 }

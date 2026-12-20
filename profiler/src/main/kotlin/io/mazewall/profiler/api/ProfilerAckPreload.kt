@@ -6,6 +6,11 @@ import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.seccomp.daemon.SeccompStreamEnd
 import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.compiler.BobCompiler
+import io.mazewall.profiler.compiler.ClassifiedEndpoint
+import io.mazewall.profiler.compiler.EndpointClassifier
+import io.mazewall.profiler.compiler.ExplicitTransportProtocol
+import io.mazewall.profiler.compiler.LinuxOpenFlags
+import io.mazewall.profiler.compiler.OpenAccessMode
 import io.mazewall.profiler.internal.ConnectResolutionWire
 import io.mazewall.profiler.internal.PathResolutionWire
 import io.mazewall.profiler.internal.ProcessContextWire
@@ -16,15 +21,19 @@ import io.mazewall.profiler.internal.TraceEventQueue
 import io.mazewall.profiler.internal.TraceListenerEvent
 import io.mazewall.profiler.internal.TraceListenerState
 import io.mazewall.profiler.internal.TraceStreamEndWire
+import io.mazewall.profiler.internal.shouldDeduplicateTraceEvent
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import java.util.logging.Logger
 
 /**
  * Initializes ACK/result types before USER_NOTIF is installed.
  * Dummy file I/O is not used: that does not load these classes and swallows failures.
  */
 internal object ProfilerAckPreload {
+    private const val WARMUP_PORT = 53
+
     internal val requiredBinaryNames: List<String> =
         listOf(
             ProfilingResult::class.java.name,
@@ -101,6 +110,16 @@ internal object ProfilerAckPreload {
             io.mazewall.profiler.compiler.ObservedOpenDetail::class.java.name,
             io.mazewall.profiler.compiler.ObservedExecDetail::class.java.name,
             io.mazewall.profiler.compiler.ObservedTransportProtocol::class.java.name,
+            LinuxOpenFlags::class.java.name,
+            LinuxOpenFlags.ArchFlagBits::class.java.name,
+            OpenAccessMode::class.java.name,
+            EndpointClassifier::class.java.name,
+            ExplicitTransportProtocol::class.java.name,
+            ClassifiedEndpoint::class.java.name,
+            ClassifiedEndpoint.UnixPath::class.java.name,
+            ClassifiedEndpoint.UnixAbstract::class.java.name,
+            ClassifiedEndpoint.Netlink::class.java.name,
+            ClassifiedEndpoint.Inet::class.java.name,
             NetworkEndpoint::class.java.name,
             OpenFlagsEvidence::class.java.name,
             OpenFlagsEvidence.Complete::class.java.name,
@@ -151,5 +170,23 @@ internal object ProfilerAckPreload {
             queue.close()
             consumer.join()
         }
+        val openWarmup = TraceEvent.Open(Tid(1), "OPENAT", "/warmup", 0L, 0)
+        shouldDeduplicateTraceEvent(
+            event = openWarmup,
+            pathCache = LinkedHashMap(),
+            maxDedupEntries = 1,
+            logger = Logger.getLogger(ProfilerAckPreload::class.java.name),
+            now = 0L,
+        )
+        BobCompiler.compileObservations(
+            listOf(
+                ProfileObservation.fromTraceEvent(openWarmup),
+                ProfileObservation.Connect(
+                    ObservationCorrelation(0, Tid(1)),
+                    ObservationSource.USER_NOTIF,
+                    NetworkEndpoint("udp:127.0.0.1", WARMUP_PORT),
+                ),
+            ),
+        )
     }
 }

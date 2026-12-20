@@ -10,7 +10,7 @@ import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.socket.RealSocketManager
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 internal data class PortalIsolatedLauncherEndpoint(
     val socketPath: Path,
@@ -90,39 +90,76 @@ internal object PortalIsolatedLauncherClient {
 
 internal class PortalIsolatedLaunchAcquisition(
     val receipt: PortalIsolatedLaunchReceipt,
-    private var service: PortalChannel?,
-    private var worker: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?,
+    service: PortalChannel,
+    worker: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
 ) : AutoCloseable {
-    private val closed = AtomicBoolean()
+    private sealed interface AcquisitionState {
+        data class Open(
+            val service: PortalChannel,
+            val worker: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        ) : AcquisitionState
+
+        data class ServiceOnly(
+            val service: PortalChannel,
+        ) : AcquisitionState
+
+        data object Claimed : AcquisitionState
+
+        data object Closed : AcquisitionState
+    }
+
+    private val state = AtomicReference<AcquisitionState>(AcquisitionState.Open(service, worker))
 
     fun workerChannel(): PortalChannel {
-        check(!closed.get()) { "isolated launch acquisition is closed" }
-        return PortalChannel(checkNotNull(worker) { "worker channel already transferred" }).also {
-            worker = null
+        while (true) {
+            when (val current = state.get()) {
+                is AcquisitionState.Open -> {
+                    if (state.compareAndSet(current, AcquisitionState.ServiceOnly(current.service))) {
+                        return PortalChannel(current.worker)
+                    }
+                }
+                is AcquisitionState.ServiceOnly,
+                AcquisitionState.Claimed,
+                -> error("worker channel already transferred")
+                AcquisitionState.Closed -> error("isolated launch acquisition is closed")
+            }
         }
     }
 
     fun claimLaunch(): PortalIsolatedLaunchClaim {
-        check(!closed.get()) { "isolated launch acquisition is closed" }
-        val claimedWorker = checkNotNull(worker) { "worker channel already transferred" }
-        val claimedService = checkNotNull(service) { "service channel already transferred" }
-        worker = null
-        service = null
-        return PortalIsolatedLaunchClaim(
-            IsolatedPortalWorkerLaunch(receipt, claimedService),
-            claimedWorker,
-        )
+        while (true) {
+            when (val current = state.get()) {
+                is AcquisitionState.Open -> {
+                    if (state.compareAndSet(current, AcquisitionState.Claimed)) {
+                        return PortalIsolatedLaunchClaim(
+                            IsolatedPortalWorkerLaunch(receipt, current.service),
+                            current.worker,
+                        )
+                    }
+                }
+                is AcquisitionState.ServiceOnly -> error("worker channel already transferred")
+                AcquisitionState.Claimed -> error("service channel already transferred")
+                AcquisitionState.Closed -> error("isolated launch acquisition is closed")
+            }
+        }
     }
 
     override fun close() {
-        if (!closed.compareAndSet(false, true)) return
+        val previous = state.getAndSet(AcquisitionState.Closed)
+        if (previous === AcquisitionState.Closed) return
         val cleanup = CleanupCollector()
-        val ownedWorker = worker
-        worker = null
-        ownedWorker?.let { fd -> cleanup.attempt("isolated worker socket") { RealSocketManager.close(fd) } }
-        val ownedService = service
-        service = null
-        ownedService?.let { channel -> cleanup.attempt("isolated launcher service channel") { channel.close() } }
+        when (previous) {
+            is AcquisitionState.Open -> {
+                cleanup.attempt("isolated worker socket") { RealSocketManager.close(previous.worker) }
+                cleanup.attempt("isolated launcher service channel") { previous.service.close() }
+            }
+            is AcquisitionState.ServiceOnly -> {
+                cleanup.attempt("isolated launcher service channel") { previous.service.close() }
+            }
+            AcquisitionState.Claimed,
+            AcquisitionState.Closed,
+            -> Unit
+        }
         cleanup.outcome().failureOrNull()?.let { throw it }
     }
 }

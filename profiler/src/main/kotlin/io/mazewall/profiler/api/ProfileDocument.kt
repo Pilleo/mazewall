@@ -115,7 +115,7 @@ private fun ProfilingCoverage.encode(): JsonObject =
                     add(
                         buildJsonObject {
                             put("operandIndex", failure.operandIndex)
-                            put("reason", failure.reason::class.simpleName ?: error("unnamed path failure reason"))
+                            put("reason", encodePathFailureReason(failure.reason))
                             put("detail", failure.detail)
                             failure.cause?.let { cause ->
                                 put(
@@ -197,6 +197,14 @@ private fun JsonElement.decodePathFailure(): PathResolutionFailure {
         cause = cause,
     )
 }
+
+private fun encodePathFailureReason(reason: PathResolutionFailure.Reason): String =
+    when (reason) {
+        PathResolutionFailure.Reason.VmReadDenied -> "VmReadDenied"
+        PathResolutionFailure.Reason.Missing -> "Missing"
+        PathResolutionFailure.Reason.DirFdUnresolved -> "DirFdUnresolved"
+        PathResolutionFailure.Reason.Truncated -> "Truncated"
+    }
 
 private fun JsonObject.required(name: String): JsonElement = requireNotNull(this[name]) { "Profile document is missing '$name'" }
 

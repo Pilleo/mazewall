@@ -41,7 +41,7 @@ internal data class PortalGeneratedSources(
 )
 
 @OptIn(DelicateKotlinPoetApi::class)
-public object PortalStubGenerator {
+internal object PortalStubGenerator {
     private const val GENERATED_ID_MODULUS = 1_000_000_000
     private const val GENERATED_ID_OFFSET = 1_000
     private val processBroker = ClassName("io.mazewall.portal", "ProcessBroker")
@@ -53,17 +53,17 @@ public object PortalStubGenerator {
     private val readFd = capability.nestedClass("ReadFd")
     private val codecReader = portalCodec.nestedClass("Reader")
 
-    public fun generate(service: Class<*>): List<FileSpec> {
+    fun generate(service: Class<*>): List<FileSpec> {
         val sources = generate(ResolvedPortalContract.compile(service))
         return listOf(sources.hostStub, sources.workerDispatcher)
     }
 
-    internal fun generate(schema: PortalServiceSchema): PortalGeneratedSources {
+    fun generate(schema: PortalServiceSchema): PortalGeneratedSources {
         val schemaId = PortalWireSchema.fingerprint(schema)
         return PortalGeneratedSources(hostStub(schema, schemaId), dispatcher(schema, schemaId))
     }
 
-    public fun write(
+    fun write(
         service: Class<*>,
         stubDir: File,
         dispatcherDir: File,
@@ -73,7 +73,7 @@ public object PortalStubGenerator {
         sources.workerDispatcher.writeTo(dispatcherDir)
     }
 
-    internal fun methodId(
+    fun methodId(
         service: Class<*>,
         method: Method,
     ): Int {

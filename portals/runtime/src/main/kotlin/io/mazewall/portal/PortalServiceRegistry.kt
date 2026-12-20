@@ -7,7 +7,7 @@ package io.mazewall.portal
  * reject ambiguous or internally inconsistent metadata before a child process
  * is started.
  */
-public class PortalServiceRegistry(
+internal class PortalServiceRegistry(
     manifests: Collection<PortalServiceManifest>,
 ) {
     private val byId: Map<PortalServiceId, PortalServiceManifest> = manifests.associateBy { it.serviceId }
@@ -27,7 +27,7 @@ public class PortalServiceRegistry(
     }
 
     /** Finds the sole implementation of [type], rejecting an implicit choice. */
-    public fun <T : Any> resolve(type: Class<T>): PortalServiceManifest {
+    fun <T : Any> resolve(type: Class<T>): PortalServiceManifest {
         val candidates = byContract[type.name].orEmpty()
         return when (candidates.size) {
             0 -> throw PortalServiceNotFoundException(type.name)
@@ -37,7 +37,7 @@ public class PortalServiceRegistry(
     }
 
     /** Finds an explicitly selected implementation and verifies its contract. */
-    public fun <T : Any> resolve(
+    fun <T : Any> resolve(
         type: Class<T>,
         id: PortalServiceId,
     ): PortalServiceManifest {
@@ -48,7 +48,7 @@ public class PortalServiceRegistry(
         return manifest
     }
 
-    public fun all(): List<PortalServiceManifest> = byId.values.sortedBy { it.serviceId.value }
+    fun all(): List<PortalServiceManifest> = byId.values.sortedBy { it.serviceId.value }
 
-    internal fun resolve(id: PortalServiceId): PortalServiceManifest = byId[id] ?: throw PortalIsolationException("no portal service manifest with ID ${id.value}")
+    fun resolve(id: PortalServiceId): PortalServiceManifest = byId[id] ?: throw PortalIsolationException("no portal service manifest with ID ${id.value}")
 }

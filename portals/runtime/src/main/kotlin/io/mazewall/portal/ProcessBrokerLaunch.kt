@@ -19,11 +19,6 @@ import io.mazewall.platform.socket.SocketManager
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
-import java.util.concurrent.ExecutionException
-import java.util.concurrent.Executors
-import java.util.concurrent.Future
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
 import java.util.logging.Level
@@ -474,86 +469,24 @@ internal class StartupHandshake(
         socketPath: String,
         deadline: Deadline,
         active: () -> Boolean,
-    ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
-        val executor = Executors.newVirtualThreadPerTaskExecutor()
-        val handoff = AcceptedSocketHandoff(sockets::close)
-        acceptedHandoffs.add(handoff)
-        return try {
-            executor.use {
-                val accepted = executor.submit { publishAcceptedSocket(listener, handoff) }
-                io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
-                    action = { awaitClaim(handoff, accepted, process, deadline, active).also { acceptedHandoffs.remove(handoff) } },
-                    rollback = { abandon(handoff, accepted, process, socketPath) },
-                )
-            }
-        } finally {
-            // A task cancelled before dispatch never runs the producer's finally.
-            if (executor.isTerminated) {
-                handoff.completeProducer()
-                if (handoff.fullyRetired) acceptedHandoffs.remove(handoff)
-            }
-        }
-    }
-
-    private fun publishAcceptedSocket(
-        listener: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
-        handoff: AcceptedSocketHandoff,
-    ) {
-        try {
-            handoff.publish(sockets.accept(listener))
-        } finally {
-            handoff.completeProducer()
-        }
-    }
-
-    private fun awaitClaim(
-        handoff: AcceptedSocketHandoff,
-        accepted: Future<*>,
-        process: PortalWorkerLaunchHandle,
-        deadline: Deadline,
-        active: () -> Boolean,
-    ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
-        while (true) {
-            check(active()) { "portal worker connection cancelled" }
-            handoff.claim()?.let { return it }
-            check(process.isAlive) { "portal worker exited before connecting" }
-            val remaining = deadline.remainingMillis()
-            check(remaining > 0) { "portal worker connection timed out" }
-            awaitAcceptance(accepted, remaining)
-        }
-    }
-
-    private fun awaitAcceptance(
-        accepted: Future<*>,
-        remaining: Int,
-    ) {
-        try {
-            accepted.get(minOf(remaining, BROKER_POLL_SLICE_MS).toLong(), TimeUnit.MILLISECONDS)
-        } catch (_: TimeoutException) {
-            return
-        } catch (failed: ExecutionException) {
-            throw (failed.cause ?: failed)
-        }
-    }
-
-    private fun io.mazewall.platform.fd.ResourceRetirement.abandon(
-        handoff: AcceptedSocketHandoff,
-        accepted: Future<*>,
-        process: PortalWorkerLaunchHandle,
-        socketPath: String,
-    ) {
-        attempt { handoff.cancel() }
-        attempt { process.terminate() }
-        try {
-            java.nio.channels.SocketChannel
-                .open(java.net.UnixDomainSocketAddress.of(socketPath))
-                .use { }
-        } catch (pokeFailure: java.io.IOException) {
-            record(pokeFailure)
-        }
-        accepted.cancel(true)
-        attempt { retireHandoff(handoff) }
-    }
+    ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> =
+        AcceptedSocketHandoff.acceptWithin(
+            listener = listener,
+            socketPath = socketPath,
+            deadline = deadline,
+            sockets = sockets,
+            label = "portal worker",
+            pollSliceMs = BROKER_POLL_SLICE_MS,
+            isAlive = { process.isAlive },
+            terminate = process::terminate,
+            hooks = AcceptedSocketHandoff.AcceptHooks(
+                active = active,
+                onCreated = acceptedHandoffs::add,
+                onClaimed = acceptedHandoffs::remove,
+                onRollback = { retirement, handoff -> retirement.attempt { retireHandoff(handoff) } },
+                onFinallyTerminated = { handoff -> if (handoff.fullyRetired) acceptedHandoffs.remove(handoff) },
+            ),
+        )
 }
 
 internal class StartupRetirement(

@@ -11,19 +11,13 @@ import io.mazewall.platform.process.destroyForciblyWithDescendants
 import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.RealSocketManager
 import java.io.File
-import java.io.IOException
-import java.net.UnixDomainSocketAddress
-import java.nio.channels.SocketChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import java.time.Instant
 import java.util.UUID
-import java.util.concurrent.ExecutionException
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 
 /** Linux implementation whose privilege is limited to launch setup and owned-resource cleanup. */
 internal class PortalIsolatedLinuxLauncherBackend(
@@ -134,65 +128,17 @@ internal class PortalIsolatedLinuxLauncherBackend(
         endpoint: WorkerEndpoint,
         process: Process,
         deadline: Deadline,
-    ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
-        val handoff = AcceptedSocketHandoff(RealSocketManager::close)
-        val executor = Executors.newVirtualThreadPerTaskExecutor()
-        return try {
-            executor.use {
-                val accepted =
-                    executor.submit {
-                        try {
-                            handoff.publish(RealSocketManager.accept(endpoint.listener))
-                        } finally {
-                            handoff.completeProducer()
-                        }
-                    }
-                io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
-                    action = { awaitAccepted(handoff, accepted, process, deadline) },
-                    rollback = { primaryFailure ->
-                        attempt { handoff.cancel() }
-                        attempt { process.destroyForciblyWithDescendants() }
-                        pokeAcceptLoop(endpoint.socketPath, failure ?: primaryFailure)
-                        accepted.cancel(true)
-                    },
-                )
-            }
-        } finally {
-            if (executor.isTerminated) handoff.completeProducer()
-        }
-    }
-
-    private fun pokeAcceptLoop(
-        socketPath: Path,
-        primaryFailure: Throwable,
-    ) {
-        try {
-            SocketChannel.open(UnixDomainSocketAddress.of(socketPath)).use { }
-        } catch (pokeFailure: IOException) {
-            primaryFailure.addSuppressed(pokeFailure)
-        }
-    }
-
-    private fun awaitAccepted(
-        handoff: AcceptedSocketHandoff,
-        accepted: java.util.concurrent.Future<*>,
-        process: Process,
-        deadline: Deadline,
-    ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
-        while (true) {
-            handoff.claim()?.let { return it }
-            check(process.isAlive) { "isolated worker exited before connecting" }
-            val remaining = deadline.remainingMillis()
-            check(remaining > 0) { "isolated worker connection timed out" }
-            try {
-                accepted.get(minOf(remaining, ACCEPT_POLL_MS).toLong(), TimeUnit.MILLISECONDS)
-            } catch (_: TimeoutException) {
-                // Re-check the process and shared deadline.
-            } catch (failed: ExecutionException) {
-                throw (failed.cause ?: failed)
-            }
-        }
-    }
+    ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> =
+        AcceptedSocketHandoff.acceptWithin(
+            listener = endpoint.listener,
+            socketPath = endpoint.socketPath.toString(),
+            deadline = deadline,
+            sockets = RealSocketManager,
+            label = "isolated worker",
+            pollSliceMs = ACCEPT_POLL_MS,
+            isAlive = process::isAlive,
+            terminate = process::destroyForciblyWithDescendants,
+        )
 
     private fun releaseCgroup(handle: PortalCgroupHandle) {
         val deadline = Deadline.afterMillis(PROCESS_EXIT_TIMEOUT_MS)

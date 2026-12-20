@@ -97,29 +97,6 @@ internal object StraceLogParser {
         "RENAMEAT2" to intArrayOf(1, 3),
     )
 
-    private val openFlagValues = mapOf(
-        "O_RDONLY" to 0L,
-        "O_WRONLY" to 1L,
-        "O_RDWR" to 2L,
-        "O_ACCMODE" to 3L,
-        "O_CREAT" to 0x40L,
-        "O_EXCL" to 0x80L,
-        "O_NOCTTY" to 0x100L,
-        "O_TRUNC" to 0x200L,
-        "O_APPEND" to 0x400L,
-        "O_NONBLOCK" to 0x800L,
-        "O_DSYNC" to 0x1000L,
-        "O_ASYNC" to 0x2000L,
-        "O_DIRECT" to 0x4000L,
-        "O_LARGEFILE" to 0x8000L,
-        "O_DIRECTORY" to 0x10000L,
-        "O_NOFOLLOW" to 0x20000L,
-        "O_CLOEXEC" to 0x80000L,
-        "O_SYNC" to 0x101000L,
-        "O_PATH" to NativeConstants.O_PATH.toLong(),
-        "O_TMPFILE" to 0x410000L,
-    )
-
     public class StraceParseResult(
         observations: List<ProfileObservation>,
         public val droppedRecords: Int,
@@ -315,7 +292,7 @@ internal object StraceLogParser {
         var value = 0L
         val unknown = linkedSetOf<String>()
         raw.split('|').map(String::trim).filter(String::isNotEmpty).forEach { token ->
-            val parsed = openFlagValues[token] ?: token.parseInteger()
+            val parsed = LinuxOpenFlags.flagValue(token) ?: token.parseInteger()
             if (parsed == null) unknown += token else value = value or parsed
         }
         return if (unknown.isEmpty()) OpenFlagsEvidence.Complete(value) else OpenFlagsEvidence.Incomplete(value, unknown)

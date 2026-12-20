@@ -14,6 +14,8 @@ import io.mazewall.platform.fd.close
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.seccomp.UserNotifValidation
 import io.mazewall.profiler.api.NetworkEndpoint
+import io.mazewall.profiler.compiler.EndpointClassifier
+import io.mazewall.profiler.compiler.ExplicitTransportProtocol
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -71,20 +73,13 @@ internal object SubprocessSocketInspector {
     fun tagEndpoint(
         endpoint: NetworkEndpoint,
         kind: SocketKind,
-    ): NetworkEndpoint {
-        val host = endpoint.host
-        val isLocal = host.startsWith("unix:") || host.startsWith("unix-abstract:") || host.startsWith("netlink:")
-        return if (isLocal) {
-            endpoint
-        } else {
-            when (kind) {
-                SocketKind.Udp -> NetworkEndpoint("udp:$host", endpoint.port)
-                SocketKind.Sctp -> NetworkEndpoint("sctp:$host", endpoint.port)
-                SocketKind.Raw -> NetworkEndpoint("raw:$host", endpoint.port)
-                SocketKind.Tcp, SocketKind.LocalOrNetlink, SocketKind.Unknown -> endpoint
-            }
+    ): NetworkEndpoint =
+        when (kind) {
+            SocketKind.Udp -> EndpointClassifier.tag(endpoint, ExplicitTransportProtocol.UDP)
+            SocketKind.Sctp -> EndpointClassifier.tag(endpoint, ExplicitTransportProtocol.SCTP)
+            SocketKind.Raw -> EndpointClassifier.tag(endpoint, ExplicitTransportProtocol.RAW)
+            SocketKind.Tcp, SocketKind.LocalOrNetlink, SocketKind.Unknown -> endpoint
         }
-    }
 
     context(arena: NativeArena)
     fun inspectRemoteSocketKind(
