@@ -19,6 +19,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.HexFormat
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 
 internal data class HelperBinding(
     val ownerPid: Pid,
@@ -81,22 +84,31 @@ internal class PreparedHelperReadPlan private constructor(
     internal val supportOwner: HelperSupportCapture? = null,
 ) : AutoCloseable {
     val binding: HelperBinding get() = manifest.binding.owner
+    private val rwLock = ReentrantReadWriteLock()
     private var closed = false
 
-    @Synchronized
-    internal fun isClosedForTest(): Boolean = closed
+    internal fun isClosedForTest(): Boolean = rwLock.read { closed }
 
-    @Synchronized
-    fun validate() {
+    internal fun validateDescriptors() = rwLock.read { validateDescriptorsLocked() }
+
+    private fun validateDescriptorsLocked() {
         validateOwners()
-        support.forEach { (pin, digest) ->
-            check(PreparedResourceSet.contentDigest(pin) == digest) { "Reviewed helper support content changed: ${pin.requested}" }
-            pin.validate()
-        }
         (listOf(application) + support.map { it.first }).zip(manifest.capabilities).forEach { (pin, capability) ->
             check(HelperSecurityObservation().observeRoot(pin.descriptor) == capability.identity) { "Helper descriptor differs from captured manifest" }
         }
     }
+
+    fun validate() =
+        rwLock.read {
+            validateOwners()
+            support.forEach { (pin, digest) ->
+                check(PreparedResourceSet.contentDigest(pin) == digest) { "Reviewed helper support content changed: ${pin.requested}" }
+                pin.validate()
+            }
+            (listOf(application) + support.map { it.first }).zip(manifest.capabilities).forEach { (pin, capability) ->
+                check(HelperSecurityObservation().observeRoot(pin.descriptor) == capability.identity) { "Helper descriptor differs from captured manifest" }
+            }
+        }
 
     private fun validateOwners() {
         check(!closed) { "Helper support owner has retired" }
@@ -105,39 +117,39 @@ internal class PreparedHelperReadPlan private constructor(
         support.forEach { it.first.validate() }
     }
 
-    @Synchronized
-    fun duplicateForTransfer(index: Int): SupervisorOwnedFd {
-        require(index in manifest.capabilities.indices)
-        // Full-set hashes bracket setup; later roots recheck their own bytes before transfer.
-        if (index == 0) validate() else validateOwners()
-        val pin = if (index == 0) application else support[index - 1].first
-        if (index > 0) {
-            check(PreparedResourceSet.contentDigest(pin) == support[index - 1].second) { "Reviewed helper support content changed" }
-            pin.validate()
-            check(HelperSecurityObservation().observeRoot(pin.descriptor) == manifest.capabilities[index].identity)
-        }
-        return duplicateHelperResource(pin.descriptor, native)
-    }
-
-    @Synchronized
-    fun duplicateForTransfer(native: NativeEngine): List<SupervisorOwnedFd> {
-        check(native === this.native) { "Helper transfer cannot switch native owner" }
-        validate()
-        val owned = mutableListOf<SupervisorOwnedFd>()
-        return ResourceRetirement.runWithRollback({
-            (listOf(application) + support.map { it.first }).forEach { path ->
-                owned.add(duplicateHelperResource(path.descriptor, native))
+    fun duplicateForTransfer(index: Int): SupervisorOwnedFd =
+        rwLock.read {
+            require(index in manifest.capabilities.indices)
+            // Application directory checks descriptor identity only; each support root re-hashes its bytes right before transfer.
+            if (index == 0) validateDescriptorsLocked() else validateOwners()
+            val pin = if (index == 0) application else support[index - 1].first
+            if (index > 0) {
+                check(PreparedResourceSet.contentDigest(pin) == support[index - 1].second) { "Reviewed helper support content changed" }
+                pin.validate()
+                check(HelperSecurityObservation().observeRoot(pin.descriptor) == manifest.capabilities[index].identity)
             }
-            java.util.List.copyOf(owned)
-        }, { retire(owned) })
-    }
+            duplicateHelperResource(pin.descriptor, native)
+        }
 
-    @Synchronized
-    fun resolveLiveRead(rawPath: String): LiveReadTarget? {
-        if (closed) return null
-        val candidate = parseAbsoluteNoDotPath(rawPath) ?: return null
-        return resolveApplicationRead(candidate) ?: resolveSupportRead(candidate)
-    }
+    fun duplicateForTransfer(native: NativeEngine): List<SupervisorOwnedFd> =
+        rwLock.read {
+            check(native === this.native) { "Helper transfer cannot switch native owner" }
+            validate()
+            val owned = mutableListOf<SupervisorOwnedFd>()
+            ResourceRetirement.runWithRollback({
+                (listOf(application) + support.map { it.first }).forEach { path ->
+                    owned.add(duplicateHelperResource(path.descriptor, native))
+                }
+                java.util.List.copyOf(owned)
+            }, { retire(owned) })
+        }
+
+    fun resolveLiveRead(rawPath: String): LiveReadTarget? =
+        rwLock.read {
+            if (closed) return@read null
+            val candidate = parseAbsoluteNoDotPath(rawPath) ?: return@read null
+            resolveApplicationRead(candidate) ?: resolveSupportRead(candidate)
+        }
 
     private fun resolveApplicationRead(candidate: Path): LiveReadTarget? {
         if (!candidate.startsWith(application.resolved) || candidate == application.resolved) return null
@@ -164,12 +176,12 @@ internal class PreparedHelperReadPlan private constructor(
         }
     }
 
-    @Synchronized
-    override fun close() {
-        supportOwner?.requireCleanupActor()
-        closed = true
-        if (supportOwner == null) retire(support.map { it.first }) else supportOwner.close()
-    }
+    override fun close() =
+        rwLock.write {
+            supportOwner?.requireCleanupActor()
+            closed = true
+            if (supportOwner == null) retire(support.map { it.first }) else supportOwner.close()
+        }
 
     companion object {
         fun capture(
@@ -242,7 +254,7 @@ internal class PreparedHelperReadPlan private constructor(
                 val capabilities = listOf(HelperCapability(0, HelperPurpose.Application, observation.observeRoot(app.single().path.descriptor), "0".repeat(64))) +
                     pins.mapIndexed { index, (pin, digest) -> HelperCapability(index + 1, HelperPurpose.RuntimeSupport, observation.observeRoot(pin.descriptor), digest) }
                 val manifest = ConfinedManifest.create(binding, ancestry, capabilities)
-                PreparedHelperReadPlan(manifest, policy, resources, app.single().path, java.util.List.copyOf(pins), native, owner).also { it.validate() }
+                PreparedHelperReadPlan(manifest, policy, resources, app.single().path, java.util.List.copyOf(pins), native, owner).also { it.validateDescriptors() }
             }
             return if (owner == null) ResourceRetirement.runWithRollback(capture, { retire(owned) }) else capture()
         }

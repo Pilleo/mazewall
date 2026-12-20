@@ -458,11 +458,17 @@ public object ContainedExecutors {
         scopingPolicy: InstallationScoping,
         attempt: InstallationAttempt,
     ): io.mazewall.enforcer.api.InstallationReceipt {
-        val landlockApplied =
+        val preArmed =
+            if (!processWide && policy.enforceLandlock && policy.hasSupervisedSyscalls) {
+                io.mazewall.ffi.enforcer.networking.SupervisorSeccompNotifInstaller.UncontainedCoordinator
+                    .start()
+            } else {
+                null
+            }
+        val run: (io.mazewall.ffi.enforcer.networking.SupervisorSeccompNotifInstaller.UncontainedCoordinator?) -> io.mazewall.enforcer.api.InstallationReceipt = { coordinator ->
             when (val landlockStep = applyLandlockIfNecessary(processWide, policy, attempt)) {
-                LandlockStep.Applied -> true
                 is LandlockStep.Bypassed ->
-                    return io.mazewall.enforcer.api.InstallationReceipt.bypassed(
+                    io.mazewall.enforcer.api.InstallationReceipt.bypassed(
                         processWide = processWide,
                         requestedPolicy = requestedPolicy,
                         reason = landlockStep.reason,
@@ -471,9 +477,13 @@ public object ContainedExecutors {
                         progress = attempt.snapshot(),
                         cetOutcome = attempt.cetOutcome,
                     )
-                LandlockStep.Unchanged -> scopeLandlockApplied(processWide)
+                LandlockStep.Applied ->
+                    installSeccompFilter(processWide, policy, scopingPolicy, true, attempt, coordinator)
+                LandlockStep.Unchanged ->
+                    installSeccompFilter(processWide, policy, scopingPolicy, scopeLandlockApplied(processWide), attempt, coordinator)
             }
-        return installSeccompFilter(processWide, policy, scopingPolicy, landlockApplied, attempt)
+        }
+        return if (preArmed != null) preArmed.use(run) else run(null)
     }
 
     private fun installSeccompFilter(
@@ -482,6 +492,7 @@ public object ContainedExecutors {
         scopingPolicy: InstallationScoping,
         landlockApplied: Boolean,
         attempt: InstallationAttempt,
+        coordinator: io.mazewall.ffi.enforcer.networking.SupervisorSeccompNotifInstaller.UncontainedCoordinator? = null,
     ): io.mazewall.enforcer.api.InstallationReceipt {
         // FAST PATH: Check if the current thread state already satisfies the policy without locking
         val fastState = installationState(processWide)
@@ -494,7 +505,7 @@ public object ContainedExecutors {
         }
 
         return ContainmentStateRegistry.withProcessWriteLock {
-            val session = ContainedExecutorSeccompInstaller.installPlannedFilter(processWide, combinedPolicy, scopingPolicy, attempt)
+            val session = ContainedExecutorSeccompInstaller.installPlannedFilter(processWide, combinedPolicy, scopingPolicy, attempt, coordinator)
             val supervisorRegistration =
                 if (!processWide && combinedPolicy.hasSupervisedSyscalls) {
                     ContainedExecutorSeccompInstaller.resolveSupervisorRegistration(session, scopingPolicy, attempt.native)

@@ -212,10 +212,10 @@ internal class OwnedDomain(
         RuntimeWorkerContext.enter(this, scoping)
         try {
             try {
+                if (confined != null || liveHelperContext != null) requireHelperReady(ConfinedDeadline.mint(environment.native) { HELPER_TIMEOUT_NANOS })
                 if (scoping is FrozenStackScoping.Live) RuntimeWorkerContext.bindLiveWorker(liveWorkers.register(slot, scoping))
                 val validation = if (scoping is FrozenStackScoping.Live) liveWorkerAdmission.reserveLiveValidation(slot) else null
                 requireSupportedScopingStart(scoping)
-                if (confined != null || liveHelperContext != null) requireHelperReady(ConfinedDeadline.mint(environment.native) { HELPER_TIMEOUT_NANOS })
                 receipt = ContainedExecutors.installOnCurrentThread(policy, scoping, environment, preparedLandlock, validation)
                 receipt.requireInstalled()
             } catch (installationFailure: Throwable) {

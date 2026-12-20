@@ -61,6 +61,7 @@ internal class LiveInstallationLifetime(
 
     @Synchronized
     fun start() {
+        if (watcher != null) return
         watcher = Thread({
             try {
                 owner.join()
