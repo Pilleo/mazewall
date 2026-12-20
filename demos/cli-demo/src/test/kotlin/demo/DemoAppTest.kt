@@ -35,7 +35,6 @@ class DemoAppTest {
         io.mazewall.enforcer.api.IsolatedProcessTester.runIsolatedMethod(javaClass.name, "networkBody")
     }
 
-    @Suppress("unused")
     fun networkBody() {
         val report = runNoNetwork()
         assertTrue(report.passed, report.render())
@@ -55,7 +54,6 @@ class DemoAppTest {
         io.mazewall.enforcer.api.IsolatedProcessTester.runIsolatedMethod(javaClass.name, "unsafeAndSafeBody")
     }
 
-    @Suppress("unused")
     fun unsafeAndSafeBody() {
         assertTrue(runUnsafe().passed)
         val safe = runSafe()
@@ -69,7 +67,6 @@ class DemoAppTest {
         io.mazewall.enforcer.api.IsolatedProcessTester.runIsolatedMethod(javaClass.name, "malformedBody")
     }
 
-    @Suppress("unused")
     fun malformedBody() {
         // This won't trigger the JNDI logic, so it's a simple success path
         SafeRunner.run("not-jndi")
@@ -81,7 +78,6 @@ class DemoAppTest {
         io.mazewall.enforcer.api.IsolatedProcessTester.runIsolatedMethod(javaClass.name, "blockedBody")
     }
 
-    @Suppress("unused")
     fun blockedBody() {
         val failure = assertFailsWith<ContainmentViolationException> {
             SafeRunner.run($$"${jndi:ldap://test?cmd=ls}")

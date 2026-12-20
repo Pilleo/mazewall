@@ -41,7 +41,6 @@ class ProfilerIntegrationTest : BaseIntegrationTest() {
             .runIsolatedMethod(javaClass.name, "processWideNetworkBody")
     }
 
-    @Suppress("unused")
     fun processWideNetworkBody() = assertNativeConnect(true)
 
     private fun assertNativeConnect(processWide: Boolean) {
@@ -512,7 +511,6 @@ LinuxNative.raw.syscall(
             .runIsolatedMethod(javaClass.name, "untrackedDescendantBody")
     }
 
-    @Suppress("unused")
     fun untrackedDescendantBody() {
         val targetFile = File("/etc/hostname")
         assertTrue(targetFile.exists())

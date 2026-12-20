@@ -5,8 +5,6 @@ import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.api.*
-import io.mazewall.profiler.api.ObservationConstructorContract
-import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors

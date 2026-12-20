@@ -8,8 +8,6 @@ import io.mazewall.platform.lifecycle.TestFileDescriptors
 import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.*
 import io.mazewall.profiler.api.*
-import io.mazewall.profiler.api.ObservationConstructorContract
-import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test

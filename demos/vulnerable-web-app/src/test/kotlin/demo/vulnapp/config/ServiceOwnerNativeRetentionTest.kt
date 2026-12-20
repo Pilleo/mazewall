@@ -31,7 +31,6 @@ class ServiceOwnerNativeRetentionTest {
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, "lateRuntimeBody")
     }
 
-    @Suppress("unused")
     fun lateRuntimeBody() {
         val acquired = CountDownLatch(1)
         val release = CountDownLatch(1)
@@ -87,7 +86,6 @@ class ServiceOwnerNativeRetentionTest {
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, "nativeFailureBody")
     }
 
-    @Suppress("unused")
     fun nativeFailureBody() {
         val root = Files.createTempDirectory("owned-native-cleanup-")
         val release = CountDownLatch(1)

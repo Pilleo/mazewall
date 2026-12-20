@@ -38,7 +38,6 @@ class ProfilePresentationTest {
         println("NEXT: policies apply on owned workers; understand their caller, admission and lifetime.")
     }
 
-    @Suppress("unused")
     fun profileBody() {
         val report = runProfileAndEnforce()
         val positive = report.results.single { it.name == "contained legitimate workload" }

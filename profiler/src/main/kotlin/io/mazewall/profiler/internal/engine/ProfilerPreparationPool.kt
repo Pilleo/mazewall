@@ -73,7 +73,7 @@ internal class ProfilerPreparationPool(
         }
     }
 
-    // Prewarm must reap failed worker children on all exception/error paths before propagating.
+    // SUPPRESSION-RATIONALE: [worker-boundary] Prewarm must reap failed worker children on all exception/error paths before propagating.
     @Suppress("TooGenericExceptionCaught")
     private fun prewarmWorker(
         barrier: CountDownLatch,
@@ -166,7 +166,8 @@ internal class ProfilerPreparationPool(
             jobs.remove(this)
         }
 
-        @Suppress("TooGenericExceptionCaught") // Complete the request and retire the process on all failure paths; fatal identity is rethrown.
+        // SUPPRESSION-RATIONALE: [worker-boundary] Complete the request and retire the process on all failure paths; fatal identity is rethrown.
+        @Suppress("TooGenericExceptionCaught")
         override fun run() {
             if (result.isDone) return
             poolFailure.get()?.let {
@@ -212,7 +213,8 @@ internal class ProfilerPreparationPool(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // Unconfirmed cleanup must revoke capacity even for unexpected process API failures.
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Unconfirmed cleanup must revoke capacity even for unexpected process API failures.
+    @Suppress("TooGenericExceptionCaught")
     private fun reap(
         process: Process,
         primary: Throwable? = null,

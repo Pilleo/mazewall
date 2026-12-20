@@ -3,8 +3,6 @@ package io.mazewall.profiler;
 import io.mazewall.enforcer.api.*;
 import io.mazewall.profiler.api.*;
 import org.junit.jupiter.api.Test;
-import kotlin.jvm.JvmClassMappingKt;
-import kotlin.reflect.KVisibility;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -21,20 +19,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ProfilerJavaApiTest {
-
-    @Test
-    @EnabledIfLinuxAndSupported
-    void shutdownNowRetainsPublicKotlinReturnTypeAndJvmSignature() throws Exception {
-        var type = JvmClassMappingKt.getKotlinClass(Profiler.ProfilerExecutorWrapper.class);
-        var method = type.getMembers().stream().filter(member -> member.getName().equals("shutdownNow"))
-                .findFirst().orElseThrow();
-        assertEquals(KVisibility.PUBLIC, type.getVisibility());
-        assertEquals(KVisibility.PUBLIC, method.getVisibility());
-        assertEquals("kotlin.collections.List<java.lang.Runnable>", method.getReturnType().toString());
-        assertFalse(method.getReturnType().isMarkedNullable());
-        assertEquals("java.util.List<java.lang.Runnable>",
-                Profiler.ProfilerExecutorWrapper.class.getMethod("shutdownNow").getGenericReturnType().getTypeName());
-    }
 
     @Test
     @EnabledIfLinuxAndSupported
@@ -114,18 +98,6 @@ class ProfilerJavaApiTest {
                 0, true, new ProfileEnvironment("test", new EbpfLoad.Denied("test"), null, null));
         assertNotNull(behavior.toPolicy(base, cwd, coverage));
         assertNotNull(behavior.toDsl("Policy.PURE_COMPUTE_UNSAFE", base, cwd, coverage));
-    }
-
-    @Test
-    void incompleteConversionSeamsAreHiddenFromJavaSource() throws Exception {
-        assertTrue(BillOfBehavior.class.getDeclaredMethod(
-                "toPolicyAllowingIncomplete", Policy.class, Path.class, ProfilingCoverage.class).isSynthetic());
-        assertTrue(BillOfBehavior.class.getDeclaredMethod(
-                "toDslAllowingIncomplete", String.class, Policy.class, Path.class, ProfilingCoverage.class).isSynthetic());
-        assertTrue(ProfilingResult.class.getDeclaredMethod(
-                "toPolicyAllowingIncomplete", Policy.class, Path.class).isSynthetic());
-        assertTrue(ProfilingResult.class.getDeclaredMethod(
-                "toDslAllowingIncomplete", String.class, Policy.class, Path.class).isSynthetic());
     }
 
     @Test

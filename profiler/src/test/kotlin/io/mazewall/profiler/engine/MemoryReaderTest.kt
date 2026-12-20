@@ -9,8 +9,6 @@ import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.*
 import io.mazewall.profiler.api.*
-import io.mazewall.profiler.api.ObservationConstructorContract
-import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
 import io.mazewall.testing.withNativeEngine
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test

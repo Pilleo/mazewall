@@ -14,11 +14,23 @@ object TestFileDescriptors {
         arena: NativeArena? = null,
     ): FileDescriptor<R, FdState.Open, FdOwnership.Owned> = FileDescriptor.acquired(value, role, arena)
 
-    @Suppress("UNCHECKED_CAST")
-    fun <R : FileDescriptorRole> replace(
+    inline fun <reified R : FileDescriptorRole> replace(
         value: Int,
         arena: NativeArena? = null,
-    ): FileDescriptor<R, FdState.Open, FdOwnership.Owned> = FileDescriptor.acquired(value, FileDescriptorRole.Generic, arena) as FileDescriptor<R, FdState.Open, FdOwnership.Owned>
+    ): FileDescriptor<R, FdState.Open, FdOwnership.Owned> = adopt(value, roleFor(R::class.java), arena)
+
+    fun <R : FileDescriptorRole> roleFor(roleClass: Class<R>): R =
+        roleClass.cast(
+            when (roleClass) {
+                FileDescriptorRole.Generic::class.java -> FileDescriptorRole.Generic
+                FileDescriptorRole.Ruleset::class.java -> FileDescriptorRole.Ruleset
+                FileDescriptorRole.OPath::class.java -> FileDescriptorRole.OPath
+                FileDescriptorRole.SeccompNotif::class.java -> FileDescriptorRole.SeccompNotif
+                FileDescriptorRole.UnixSocket::class.java -> FileDescriptorRole.UnixSocket
+                FileDescriptorRole.Pid::class.java -> FileDescriptorRole.Pid
+                else -> FileDescriptorRole.Generic
+            },
+        )
 }
 
 fun LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>.testAcquisition(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =

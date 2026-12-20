@@ -5,7 +5,6 @@ import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.*
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.*
-import io.mazewall.profiler.api.ObservationConstructorContract
 import io.mazewall.profiler.api.PathResolution
 import io.mazewall.profiler.api.PathResolutionFailure
 import io.mazewall.profiler.api.SyscallEvent
@@ -13,7 +12,6 @@ import io.mazewall.profiler.api.SyscallEventState
 import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.compiler.BobCompiler
 import io.mazewall.profiler.compiler.StraceLogParser
-import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
@@ -52,19 +50,29 @@ class ProfilerSessionApiTest {
         val log = directory.resolve("recorded.log")
         java.nio.file.Files
             .writeString(log, "kind=uring tid=1 opcode=IORING_OP_OPENAT path=/tmp/sidecar\n")
-        MazewallProfiler.open(ProfileOptions(ProfileStrategy.USER_NOTIF, captureStacks = false, ebpfEventLog = log)).use { profiler ->
-            // Exercise the real final-result augmentation without installing a USER_NOTIF filter.
-            val attach = MazewallProfiler::class.java.getDeclaredMethod("attachCoverage", ProfilingResult::class.java)
-            attach.isAccessible = true
-            val result = attach.invoke(profiler, raw) as ProfilingResult<*>
-            assertEquals("observed", result.value)
-            assertTrue(result.behavior.opens.contains("/tmp/sidecar"))
-            assertTrue(result.coverage.warnings.any { it.contains("recorded eBPF") })
-            assertFalse(result.coverage.complete)
-            assertEquals(listOf(failure), result.coverage.pathFailures)
-            assertEquals(listOf(failure), profiler.snapshot().coverage.pathFailures)
-            assertEquals(result.coverage, profiler.snapshot().coverage)
-        }
+        MazewallProfiler
+            .open(
+                options = ProfileOptions(ProfileStrategy.USER_NOTIF, captureStacks = false, ebpfEventLog = log),
+                hotSpotOptions = null,
+                factory = io.mazewall.profiler.internal.hotspot.RealHotSpotSessionFactory,
+                userNotifRunner = object : io.mazewall.profiler.internal.UserNotifRunner {
+                    override fun <T> profile(
+                        processWide: Boolean,
+                        captureStackTraces: Boolean,
+                        block: () -> T,
+                    ): ProfilingResult<T> = raw.withValue(block())
+                },
+            ).use { profiler ->
+                // Exercise the real final-result augmentation without installing a USER_NOTIF filter.
+                val result = profiler.profile { "observed" }
+                assertEquals("observed", result.value)
+                assertTrue(result.behavior.opens.contains("/tmp/sidecar"))
+                assertTrue(result.coverage.warnings.any { it.contains("recorded eBPF") })
+                assertFalse(result.coverage.complete)
+                assertEquals(listOf(failure), result.coverage.pathFailures)
+                assertEquals(listOf(failure), profiler.snapshot().coverage.pathFailures)
+                assertEquals(result.coverage, profiler.snapshot().coverage)
+            }
     }
 
     @Test

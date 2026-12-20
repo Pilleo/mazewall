@@ -19,7 +19,6 @@ import io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
 import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.api.*
 import io.mazewall.profiler.api.EbpfLoad
-import io.mazewall.profiler.api.ObservationConstructorContract
 import io.mazewall.profiler.api.PathResolutionQuality
 import io.mazewall.profiler.api.ProfileEnvironment
 import io.mazewall.profiler.api.ProfileObservation
@@ -28,7 +27,6 @@ import io.mazewall.profiler.api.ProfilingCoverage
 import io.mazewall.profiler.api.StackAttribution
 import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.compiler.BobCompiler
-import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -283,17 +281,10 @@ class ProfilerTraceListenerTest {
                     io.mazewall.profiler.api.PathResolution.NotApplicable,
             ),
             )
-            val process =
-                ProfilerTraceListener::class.java
-                    .getDeclaredMethod(
-                        "processEvent",
-                        TraceEvent::class.java,
-                        BenchmarkRawSyscallDiagnostics.Record::class.java,
-                    ).apply { isAccessible = true }
             val thrown = org.junit.jupiter.api.Assertions
-                .assertThrows(java.lang.reflect.InvocationTargetException::class.java) { process.invoke(listener, event, null) }
+                .assertThrows(Throwable::class.java) { listener.processEvent(event, null) }
             org.junit.jupiter.api.Assertions
-                .assertSame(original, thrown.cause)
+                .assertSame(original, thrown)
             assertEquals(1, original.suppressed.size)
             assertEquals(
                 1,

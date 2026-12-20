@@ -50,7 +50,8 @@ internal class ProfilerSessionHandler(
         ProfilerNativeCommandWriter.writeStreamEnd(ioOps, socketFd, reason)
     }
 
-    @Suppress("TooGenericExceptionCaught") // Accepted notifications must be settled even when an injected parser or reader fails.
+    // SUPPRESSION-RATIONALE: [protocol-boundary] Accepted notifications must be settled even when an injected parser or reader fails.
+    @Suppress("TooGenericExceptionCaught")
     context(arena: NativeArena)
     override fun beginNotification(
         notif: ManagedSegment,
@@ -103,7 +104,8 @@ internal class ProfilerSessionHandler(
             completionWakeup = wakeup
         }
 
-        @Suppress("TooGenericExceptionCaught") // Preparation or parser failures must terminate cleanly via a single reply.
+        // SUPPRESSION-RATIONALE: [protocol-boundary] Preparation or parser failures must terminate cleanly via a single reply.
+        @Suppress("TooGenericExceptionCaught")
         context(arena: NativeArena)
         override fun poll(): NotificationProgress {
             check(!completed) { "Notification work is already terminal" }

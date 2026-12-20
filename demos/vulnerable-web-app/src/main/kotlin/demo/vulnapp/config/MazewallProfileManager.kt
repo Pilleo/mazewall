@@ -36,8 +36,10 @@ internal class MazewallProfileManager private constructor(
     @Volatile private var publicationPath: Path? = null
     private var publication: Publication? = null
 
+    // SUPPRESSION-RATIONALE: [worker-boundary] Retained IO owner delivers original ordinary/fatal failure after physical thread end.
+
     /** The IO/cleanup attempt remains owned when its caller's entry budget expires. */
-    @Suppress("TooGenericExceptionCaught") // Retained IO owner delivers original ordinary/fatal failure after physical thread end.
+    @Suppress("TooGenericExceptionCaught")
     private class Publication(
         action: () -> ExecutorDrain,
     ) {
@@ -89,8 +91,12 @@ internal class MazewallProfileManager private constructor(
         return Paths.get("sbob.yaml").toAbsolutePath()
     }
 
-    @Suppress("TooGenericExceptionCaught") // Every recoverable profiler shutdown failure must enter integrity evidence.
-    internal fun publish(path: Path, budget: DrainBudget = DrainBudget(executorOwner.drainTimeout)): ExecutorDrain {
+    // SUPPRESSION-RATIONALE: [worker-boundary] Captures failed publication thread startup into the retained CompletableFuture owner.
+    @Suppress("TooGenericExceptionCaught")
+    internal fun publish(
+        path: Path,
+        budget: DrainBudget = DrainBudget(executorOwner.drainTimeout),
+    ): ExecutorDrain {
         val attempt = synchronized(stateLock) {
             val current = publication
             check(!published.get() || current?.reported?.get() == false) { "profile evidence was already published" }
@@ -129,7 +135,8 @@ internal class MazewallProfileManager private constructor(
         return outcome
     }
 
-    @Suppress("TooGenericExceptionCaught") // Collector/artifact boundary retains original native/fatal failures and typed drain context.
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Collector/artifact boundary retains original native/fatal failures and typed drain context.
+    @Suppress("TooGenericExceptionCaught")
     private fun publishEffects(
         path: Path,
         budget: DrainBudget,
@@ -171,8 +178,9 @@ internal class MazewallProfileManager private constructor(
         }
     }
 
+    // SUPPRESSION-RATIONALE: [host-boundary] Publication failures are logged with their target and propagated unchanged.
     @PreDestroy
-    @Suppress("TooGenericExceptionCaught") // Publication failures are logged with their target and propagated unchanged.
+    @Suppress("TooGenericExceptionCaught")
     fun onShutdown() {
         if (collectors.isEmpty() || published.get()) return
         val path = resolveSbobPath(System.getProperty("mazewall.sbob.path"))
@@ -194,7 +202,8 @@ internal class MazewallProfileManager private constructor(
     companion object {
         private val retained = ConcurrentHashMap.newKeySet<MazewallProfileManager>()
 
-        @Suppress("TooGenericExceptionCaught") // Attempt all retained publications before preserving original fatal/secondary failures.
+        // SUPPRESSION-RATIONALE: [cleanup-boundary] Attempt all retained publications before preserving original fatal/secondary failures.
+        @Suppress("TooGenericExceptionCaught")
         fun retryRetained(): List<ExecutorDrain> {
             val managers = ArrayList(retained)
             val budget = DrainBudget(managers.minOfOrNull { it.executorOwner.drainTimeout } ?: java.time.Duration.ZERO)

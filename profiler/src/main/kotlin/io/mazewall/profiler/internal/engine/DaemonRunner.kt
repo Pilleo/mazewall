@@ -19,7 +19,8 @@ internal class RealDaemonRunner(
     private val registerShutdownHook: (Thread) -> Unit = Runtime.getRuntime()::addShutdownHook,
     private val removeShutdownHook: (Thread) -> Unit = Runtime.getRuntime()::removeShutdownHook,
 ) : DaemonRunner {
-    @Suppress("TooGenericExceptionCaught") // Daemon main boundary must fail closed on any uncaught startup/run error.
+    // SUPPRESSION-RATIONALE: [daemon-boundary] Daemon main boundary must fail closed on any uncaught startup/run error.
+    @Suppress("TooGenericExceptionCaught")
     override fun runDaemon(args: Array<String>) {
         if (args.isEmpty()) {
             System.err.println("Usage: ProfilerDaemon <socket_path>")

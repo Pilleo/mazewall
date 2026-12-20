@@ -82,7 +82,6 @@ class AgentHttpCompatibilityTest {
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, "protectedHttpBody")
     }
 
-    @Suppress("unused")
     fun protectedHttpBody() {
         Supervision.prepareSupervisor()
         val timeout = java.time.Duration.ofSeconds(10)

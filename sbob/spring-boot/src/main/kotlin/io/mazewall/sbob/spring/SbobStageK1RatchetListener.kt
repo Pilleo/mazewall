@@ -35,7 +35,6 @@ public class SbobStageK1RatchetListener(
     }
 
     /** Executes idempotent ADR-001 Stage K1 lockdown against [context]. */
-    @Suppress("TooGenericExceptionCaught")
     public fun ratchetRootContext(context: ApplicationContext): StageK1Receipt {
         runtimeContext.stageK1Receipt()?.let { return it }
         val activeProfiles = context.environment.activeProfiles.toList()
@@ -59,7 +58,7 @@ public class SbobStageK1RatchetListener(
                 )
             runtimeContext.recordStageK1(receipt)
             receipt
-        } catch (ex: Throwable) {
+        } catch (ex: SbobFailureException) {
             handleRatchetFailure(ex)
         }
     }

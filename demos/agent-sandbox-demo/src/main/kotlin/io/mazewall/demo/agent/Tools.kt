@@ -31,15 +31,20 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
-class AgentTools(
+class AgentTools internal constructor(
     private val runtime: ManagedRuntime?,
-    private val workspaceDir: File
+    private val workspaceDir: File,
+    private val invocations: MutableSet<InvocationHandle<*>>,
 ) : AutoCloseable {
+    constructor(
+        runtime: ManagedRuntime?,
+        workspaceDir: File,
+    ) : this(runtime, workspaceDir, ConcurrentHashMap.newKeySet())
+
     // Thread pools representing separate agent compartments (Thread-Level Compartmentalization)
     private val webRawExecutor = if (runtime == null) Executors.newSingleThreadExecutor() else null
     private val fileRawExecutor = if (runtime == null) Executors.newSingleThreadExecutor() else null
     private val analysisRawExecutor = if (runtime == null) Executors.newSingleThreadExecutor() else null
-    private val invocations: MutableSet<InvocationHandle<*>> = ConcurrentHashMap.newKeySet()
     private val admissionLock = Any()
     private var closing = false
 

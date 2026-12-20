@@ -14,25 +14,36 @@ internal fun interface HotSpotSessionFactory {
 }
 
 internal object RealHotSpotSessionFactory : HotSpotSessionFactory {
-    @Suppress("TooGenericExceptionCaught") // Preserve admission failure and any acquired cleanup owner.
     fun observe(
         target: HotSpotObservationTarget,
         options: HotSpotOptions,
+    ): PublicSession = admit("HotSpot observation admission refused") { HotSpotBackend().observe(target, options.internalOptions) }
+
+    override fun attach(
+        pid: Pid,
+        options: HotSpotOptions,
+    ): PublicSession = admit("HotSpot admission refused") { HotSpotBackend().attach(pid, options.internalOptions) }
+
+    private fun admit(
+        message: String,
+        open: () -> HotSpotProfilingSession,
     ): PublicSession =
         try {
-        PublicSession(HotSpotBackend().observe(target, options.internalOptions))
-    } catch (failure: HotSpotSessionFailure) {
-        throw HotSpotProfilingException.from(failure)
-    } catch (failure: Exception) {
-        throw HotSpotProfilingException("HotSpot observation admission refused", failure, null, null, emptyList(), "", 0)
-    }
+            PublicSession(open())
+        } catch (failure: HotSpotSessionFailure) {
+            throw HotSpotProfilingException.from(failure)
+        } catch (failure: java.io.IOException) {
+            refuse(message, failure)
+        } catch (failure: IllegalArgumentException) {
+            refuse(message, failure)
+        } catch (failure: IllegalStateException) {
+            refuse(message, failure)
+        } catch (failure: SecurityException) {
+            refuse(message, failure)
+        }
 
-    @Suppress("TooGenericExceptionCaught") // Admission has no child lease before the backend creates one; preserve the original cause.
-    override fun attach(pid: Pid, options: HotSpotOptions): PublicSession = try {
-        PublicSession(HotSpotBackend().attach(pid, options.internalOptions))
-    } catch (failure: HotSpotSessionFailure) {
-        throw HotSpotProfilingException.from(failure)
-    } catch (failure: Exception) {
-        throw HotSpotProfilingException("HotSpot admission refused", failure, null, null, emptyList(), "", 0)
-    }
+    private fun refuse(
+        message: String,
+        cause: Throwable,
+    ): Nothing = throw HotSpotProfilingException(message, cause, null, null, emptyList(), "", 0)
 }

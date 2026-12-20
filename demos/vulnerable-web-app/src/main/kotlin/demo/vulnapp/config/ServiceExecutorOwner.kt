@@ -176,7 +176,8 @@ internal class ProfiledServiceExecutor(
     @Volatile private var collector: (() -> Unit)? = null
     private var closing: CollectorClose? = null
 
-    @Suppress("TooGenericExceptionCaught") // Owned cleanup thread retains original ordinary/fatal failure before physical retirement.
+    // SUPPRESSION-RATIONALE: [worker-boundary] Owned cleanup thread retains original ordinary/fatal failure before physical retirement.
+    @Suppress("TooGenericExceptionCaught")
     private class CollectorClose(
         val action: () -> Unit,
     ) {
@@ -233,7 +234,8 @@ internal class ProfiledServiceExecutor(
         accepting.set(false)
     }
 
-    @Suppress("TooGenericExceptionCaught") // A failed cleanup-thread start stays an owned, retryable original failure.
+    // SUPPRESSION-RATIONALE: [worker-boundary] A failed cleanup-thread start stays an owned, retryable original failure.
+    @Suppress("TooGenericExceptionCaught")
     internal fun awaitDrain(budget: DrainBudget): ExecutorDrain {
         val stopped = try {
             raw.awaitTermination(budget.remaining().toNanos(), TimeUnit.NANOSECONDS)
@@ -350,7 +352,8 @@ internal class ServiceExecutorOwner(
 
     fun stopAdmissionAndDrain(): ExecutorDrain = stopAdmissionAndDrain(DrainBudget(drainTimeout))
 
-    @Suppress("TooGenericExceptionCaught") // All exact owners get a cleanup attempt before preserving original fatal identity.
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] All exact owners get a cleanup attempt before preserving original fatal identity.
+    @Suppress("TooGenericExceptionCaught")
     internal fun stopAdmissionAndDrain(budget: DrainBudget): ExecutorDrain {
         synchronized(stateLock) {
             if (result == ExecutorDrain.Complete) return ExecutorDrain.Complete
@@ -428,7 +431,8 @@ internal class ServiceExecutorOwner(
         // Spring discards destroyed singletons even when their destruction callback fails.
         private val retained = ConcurrentHashMap.newKeySet<ServiceExecutorOwner>()
 
-        @Suppress("TooGenericExceptionCaught") // Attempt all retained owners before propagating original fatal/secondary failures.
+        // SUPPRESSION-RATIONALE: [cleanup-boundary] Attempt all retained owners before propagating original fatal/secondary failures.
+        @Suppress("TooGenericExceptionCaught")
         fun drainRetained(): List<ExecutorDrain.Incomplete> {
             val owners = ArrayList(retained)
             val budget = DrainBudget(owners.minOfOrNull { it.drainTimeout } ?: Duration.ZERO)

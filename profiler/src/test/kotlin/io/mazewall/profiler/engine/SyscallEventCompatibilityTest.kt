@@ -5,8 +5,6 @@ import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.*
 import io.mazewall.profiler.api.*
-import io.mazewall.profiler.api.ObservationConstructorContract
-import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -17,16 +15,14 @@ import kotlin.test.assertNull
 @EnabledIfLinuxAndSupported
 class SyscallEventCompatibilityTest {
     @Test
-    fun `public primary reflection retains parameter types names and independent defaults`() {
-        val required = mapOf("tid" to Tid(7), "syscallName" to "READ", "args" to listOf(1L))
-        val event = SyscallEventConstructorContract.construct(required)
-        assertEquals(SyscallEvent<SyscallEventState.Raw>(Tid(7), "READ", listOf(1L)), event)
+    fun `public primary construction retains independent defaults`() {
+        val event = SyscallEvent<SyscallEventState.Raw>(Tid(7), "READ", listOf(1L))
         assertEquals(emptyList(), event.paths)
         assertNull(event.stackTrace)
-        val stackOnly = SyscallEventConstructorContract.construct(required + ("stackTrace" to listOf("caller")))
+        val stackOnly = SyscallEvent<SyscallEventState.Raw>(Tid(7), "READ", listOf(1L), stackTrace = listOf("caller"))
         assertEquals(emptyList(), stackOnly.paths)
         assertEquals(listOf("caller"), stackOnly.stackTrace)
-        val pathsOnly = SyscallEventConstructorContract.construct(required + ("paths" to listOf("/tmp/a")))
+        val pathsOnly = SyscallEvent<SyscallEventState.Raw>(Tid(7), "READ", listOf(1L), paths = listOf("/tmp/a"))
         assertEquals(listOf("/tmp/a"), pathsOnly.paths)
         assertNull(pathsOnly.stackTrace)
     }

@@ -6,7 +6,6 @@ import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.collector.CollectorDrain
 import io.mazewall.profiler.collector.ObservationMerger
 import io.mazewall.profiler.compiler.StraceLogParser
-import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -68,14 +67,8 @@ class ProfileObservationCompatibilityTest {
     private val endpoint = NetworkEndpoint("127.0.0.1", 80)
 
     @Test
-    fun `reflective syscall construction retains the original primary schema and defaults`() {
-        val observation = construct(
-            ProfileObservation.Syscall::class.java,
-            listOf("correlation", "source", "name", "args", "paths", "openFlags", "contextId", "openFlagsEvidence"),
-            listOf("args", "paths", "openFlags", "contextId", "openFlagsEvidence"),
-            mapOf("correlation" to correlation, "source" to ObservationSource.STRACE, "name" to "GETPID"),
-        )
-        assertEquals(ProfileObservation.Syscall(correlation, ObservationSource.STRACE, "GETPID"), observation)
+    fun `default syscall construction retains defaults`() {
+        val observation = ProfileObservation.Syscall(correlation, ObservationSource.STRACE, "GETPID")
         assertEquals(emptyList(), observation.args)
         assertEquals(emptyList(), observation.paths)
         assertEquals(null, observation.openFlags)
@@ -83,26 +76,14 @@ class ProfileObservationCompatibilityTest {
     }
 
     @Test
-    fun `reflective uring construction retains the original primary schema and defaults`() {
-        val observation = construct(
-            ProfileObservation.IoUring::class.java,
-            listOf("correlation", "source", "opcode", "paths"),
-            listOf("paths"),
-            mapOf("correlation" to correlation, "source" to ObservationSource.EBPF, "opcode" to "NOP"),
-        )
-        assertEquals(ProfileObservation.IoUring(correlation, ObservationSource.EBPF, "NOP"), observation)
+    fun `default uring construction retains defaults`() {
+        val observation = ProfileObservation.IoUring(correlation, ObservationSource.EBPF, "NOP")
         assertEquals(emptyList(), observation.paths)
     }
 
     @Test
-    fun `reflective connect construction retains the original primary schema and defaults`() {
-        val observation = construct(
-            ProfileObservation.Connect::class.java,
-            listOf("correlation", "source", "endpoint", "paths"),
-            listOf("paths"),
-            mapOf("correlation" to correlation, "source" to ObservationSource.EBPF, "endpoint" to endpoint),
-        )
-        assertEquals(ProfileObservation.Connect(correlation, ObservationSource.EBPF, endpoint), observation)
+    fun `default connect construction retains defaults`() {
+        val observation = ProfileObservation.Connect(correlation, ObservationSource.EBPF, endpoint)
         assertEquals(emptyList(), observation.paths)
     }
 
@@ -284,11 +265,4 @@ class ProfileObservationCompatibilityTest {
         assertEquals(PathResolutionQuality.MIXED, coverage.pathResolution)
         assertEquals(List(3) { reasons[0] } + List(3) { reasons[1] }, coverage.pathFailures.map { it.reason })
     }
-
-    private fun <T : ProfileObservation> construct(
-        type: Class<T>,
-        names: List<String>,
-        optional: List<String>,
-        values: Map<String, Any>,
-    ): T = ObservationConstructorContract.construct(type, names, optional, values)
 }

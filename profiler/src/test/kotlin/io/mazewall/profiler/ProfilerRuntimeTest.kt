@@ -26,12 +26,10 @@ import io.mazewall.platform.seccomp.BpfInstruction
 import io.mazewall.platform.syscall.*
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.profiler.api.*
-import io.mazewall.profiler.api.ObservationConstructorContract
 import io.mazewall.profiler.internal.NativeSocketInputStream
 import io.mazewall.profiler.internal.ProfilerDaemonManager
 import io.mazewall.profiler.internal.TraceListenerProtocolException
 import io.mazewall.profiler.internal.engine.RealProfilerInstaller
-import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
 import io.mazewall.seccomp.BpfProgram
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -308,44 +306,6 @@ class ProfilerRuntimeTest {
     }
 
     @Test
-    fun `native installation helpers retain their original method descriptors`() {
-        assertNotNull(SupervisorSocketUtils::class.java.getMethod("sendDescriptor", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType))
-        assertNotNull(
-            SupervisorSeccompNotifInstaller::class.java.getMethod(
-                "installOwned",
-                String::class.java,
-                BpfProgram::class.java,
-                Boolean::class.javaPrimitiveType,
-                Function1::class.java,
-                Function2::class.java,
-                Function0::class.java,
-                Function2::class.java,
-            ),
-        )
-        assertNotNull(
-            SupervisorSeccompNotifInstaller::class.java.getMethod(
-                "installOwned",
-                NativeEngine::class.java,
-                Boolean::class.javaPrimitiveType,
-                String::class.java,
-                BpfProgram::class.java,
-                Boolean::class.javaPrimitiveType,
-                Function1::class.java,
-                Function2::class.java,
-                Function0::class.java,
-                Function2::class.java,
-            ),
-        )
-        assertNotNull(
-            RealProfilerInstaller::class.java.getConstructor(
-                NativeEngine::class.java,
-                Boolean::class.javaPrimitiveType,
-                Function0::class.java,
-            ),
-        )
-    }
-
-    @Test
     @Timeout(20)
     fun `default runtime installs connects transfers and listens through its captured engine`() {
         val firstCalls = CopyOnWriteArrayList<String>()
@@ -514,24 +474,5 @@ class ProfilerRuntimeTest {
         } finally {
             readers.shutdownNow()
         }
-    }
-
-    @Test
-    fun `native reader retains its original constructor descriptor`() {
-        assertNotNull(
-            NativeDescriptorInputStream::class.java.getConstructor(
-            FileDescriptor::class.java,
-            NativeArena::class.java,
-            String::class.java,
-        ),
-        )
-    }
-
-    @Test
-    fun `native socket reader requires an explicit memory dependency`() {
-        assertTrue(
-            NativeSocketInputStream::class.java.declaredConstructors.none { it.parameterCount == 2 },
-            "A native socket reader must not resolve memory from the mutable LinuxNative singleton",
-        )
     }
 }

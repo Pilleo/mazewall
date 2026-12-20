@@ -32,11 +32,9 @@ import io.mazewall.platform.syscall.*
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.profiler.*
 import io.mazewall.profiler.api.*
-import io.mazewall.profiler.api.ObservationConstructorContract
 import io.mazewall.profiler.ffi.ProfilerTransport
 import io.mazewall.profiler.ffi.TransportNativeEngine
 import io.mazewall.profiler.internal.TraceStreamEndWire
-import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -71,7 +69,13 @@ internal open class MockTransport(
 
     val nativeEngine = MockNativeEngine().apply { syscallResult = LinuxNative.SyscallResult.Success(20_000L) }
 
-    fun daemon(): ProfilerDaemonEngine = ProfilerDaemonEngine("/tmp/test.sock", this, engine = nativeEngine)
+    fun daemon(connectionExecutor: java.util.concurrent.ExecutorService? = null): ProfilerDaemonEngine =
+        ProfilerDaemonEngine(
+            socketPath = "/tmp/test.sock",
+            transport = this,
+            engine = nativeEngine,
+            connectionExecutor = connectionExecutor,
+        )
 
     override fun read(
         fd: FileDescriptor<*, FdState.Open, FdOwnership>,

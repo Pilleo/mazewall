@@ -25,7 +25,6 @@ class WorkspaceExampleTest {
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, "workspaceBody")
     }
 
-    @Suppress("unused")
     fun workspaceBody() {
         DemoFixture.create("workspace-example").use { fixture ->
             val workspace = Files.createDirectory(fixture.root.resolve("workspace"))

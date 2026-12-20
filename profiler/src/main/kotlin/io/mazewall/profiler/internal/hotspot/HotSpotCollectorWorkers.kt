@@ -1,5 +1,6 @@
 package io.mazewall.profiler.internal.hotspot
 
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.process.ProcessLauncher
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
@@ -89,18 +90,18 @@ internal class HotSpotCollectorWorkers(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // Retain every failed close and continue independent retirement.
     private fun closeOwned(
         closed: AtomicBoolean,
         close: () -> Unit,
     ) {
-        if (!closed.get()) {
-            try {
-                close()
-                closed.set(true)
-            } catch (failure: Throwable) {
-                callbacks.event(HotSpotSessionEvent.Failure(failure))
-            }
+        if (closed.get()) return
+        val retirement = ResourceRetirement()
+        retirement.attempt {
+            close()
+            closed.set(true)
+        }
+        retirement.finishFailure()?.let { failure ->
+            callbacks.event(HotSpotSessionEvent.Failure(failure))
         }
     }
 
@@ -114,7 +115,8 @@ internal class HotSpotCollectorWorkers(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // Never hide worker failure or its live child/pipe leases, including fatal errors.
+    // SUPPRESSION-RATIONALE: [worker-boundary] Never hide worker failure or its live child/pipe leases, including fatal errors.
+    @Suppress("TooGenericExceptionCaught")
     private fun worker(
         role: String,
         action: () -> Unit,

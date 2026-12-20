@@ -112,10 +112,10 @@ internal object HotSpotObservedExample {
             try {
                 action()
             } catch (
+                // SUPPRESSION-RATIONALE: [cleanup-boundary] Record every Throwable (including Error) via CleanupFailures.merge.
                 @Suppress("TooGenericExceptionCaught")
                 caught: Throwable,
             ) {
-                // Session rollback helper records every Throwable (including Error) via CleanupFailures.merge.
                 record(stage, caught)
             }
         }
@@ -128,22 +128,20 @@ internal object HotSpotObservedExample {
         }
 
         try {
-            val acquired = MazewallProfiler.observeHotSpot(target, options)
-            session = acquired
-            publishObservationReady()
-            Thread.sleep(window)
-            result = acquired.finish()
-            writeEvidence()
-        } catch (
-            @Suppress("TooGenericExceptionCaught")
-            caught: Throwable,
-        ) {
-            // Session rollback boundary must close owned session and retain diagnostics on any Throwable.
-            record("primary", caught)
-            originalOwnership = session?.pendingOwnership ?: (caught as? HotSpotProfilingException)?.pendingOwnership
-            if (result == null) {
-                result = (caught as? HotSpotProfilingException)?.partialResult
-                attempt("partial_evidence_output", ::writeEvidence)
+            attempt("primary") {
+                val acquired = MazewallProfiler.observeHotSpot(target, options)
+                session = acquired
+                publishObservationReady()
+                Thread.sleep(window)
+                result = acquired.finish()
+                writeEvidence()
+            }
+            failures.firstOrNull { it.first == "primary" }?.second?.let { caught ->
+                originalOwnership = session?.pendingOwnership ?: (caught as? HotSpotProfilingException)?.pendingOwnership
+                if (result == null) {
+                    result = (caught as? HotSpotProfilingException)?.partialResult
+                    attempt("partial_evidence_output", ::writeEvidence)
+                }
             }
         } finally {
             finalizeCollection(

@@ -1,6 +1,7 @@
 package io.mazewall.profiler.internal
 
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /** JVM hooks run concurrently; a child must outlive sessions owned by application shutdown. */
@@ -13,9 +14,9 @@ internal class ProfilerDaemonLifetime {
     ) {
         fun acquire(): State =
             when (admission) {
-            Admission.OPEN -> copy(sessions = Math.incrementExact(sessions))
-            Admission.CLOSING -> error("Profiler daemon is shutting down")
-        }
+                Admission.OPEN -> copy(sessions = Math.incrementExact(sessions))
+                Admission.CLOSING -> error("Profiler daemon is shutting down")
+            }
 
         fun release(): State {
             check(sessions > 0) { "Profiler session lease already retired" }
@@ -23,41 +24,41 @@ internal class ProfilerDaemonLifetime {
         }
     }
 
-    // SUPPRESSION-RATIONALE: JVM monitor wait/notifyAll synchronization on private gate; Lock.lock() is banned.
-    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
-    private val gate = Object()
+    private val gate = Any()
+    private val drained = CountDownLatch(1)
     private var state = State(Admission.OPEN, 0)
 
     fun acquire(): AutoCloseable =
         synchronized(gate) {
-        state = state.acquire()
-        var released = false
-        AutoCloseable {
-            synchronized(gate) {
-                if (!released) {
-                    state = state.release()
-                    released = true
-                    gate.notifyAll()
+            state = state.acquire()
+            var released = false
+            AutoCloseable {
+                synchronized(gate) {
+                    if (!released) {
+                        state = state.release()
+                        released = true
+                        if (state.admission == Admission.CLOSING && state.sessions == 0) {
+                            drained.countDown()
+                        }
+                    }
                 }
             }
         }
-    }
 
-    fun awaitSessions(timeout: Duration): Boolean =
-        synchronized(gate) {
+    fun awaitSessions(timeout: Duration): Boolean {
         require(!timeout.isNegative)
-        state = state.copy(admission = Admission.CLOSING)
-        val deadline = System.nanoTime() + timeout.toNanos()
-        while (state.sessions > 0) {
-            val remaining = deadline - System.nanoTime()
-            if (remaining <= 0) return@synchronized false
-            try {
-                TimeUnit.NANOSECONDS.timedWait(gate, remaining)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-                return@synchronized false
+        synchronized(gate) {
+            state = state.copy(admission = Admission.CLOSING)
+            if (state.sessions == 0) {
+                drained.countDown()
+                return true
             }
         }
-        true
+        return try {
+            drained.await(timeout.toNanos(), TimeUnit.NANOSECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
     }
 }
