@@ -223,17 +223,15 @@ internal object SupervisorInstaller {
                 previousLease = if (ownedInstallations.isEmpty()) null else acquireCapturedTaskSession(capturedScoping, native)
                 lifetime.start()
                 runtime.register(tid)
-                SupervisorSeccompNotifInstaller.installOwned(
+                SupervisorSeccompNotifInstaller.installOwnedForThread(
                     native = native,
                     userNotifSupported = userNotifSupported,
                     socketPath = context.socketPath,
                     filter = filter,
-                    processWide = false,
                     onFilterApplied = {
                         applied = true
                         onFilterApplied()
                     },
-                    installationGate = io.mazewall.ffi.enforcer.networking.SeccompInstallationGate.Direct,
                     coordinator = coordinator,
                 ) { socketFd, readyLatch ->
                     val listener = JVMValidationListener(

@@ -400,16 +400,12 @@ public object SupervisorSeccompNotifInstaller {
         )
     }
 
-    internal fun installOwned(
+    internal fun installOwnedForThread(
         native: NativeEngine,
         userNotifSupported: Boolean,
         socketPath: String,
         filter: BpfProgram<BpfStatus.Verified>,
-        processWide: Boolean,
-        connectWithRetry: (String) -> FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> = defaultConnect,
-        sendDescriptor: (Int, Int) -> Boolean = defaultSend,
         onFilterApplied: () -> Unit,
-        installationGate: SeccompInstallationGate,
         coordinator: UncontainedCoordinator?,
         onSocketConnected: (socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>, readyLatch: CountDownLatch) -> Unit,
     ) {
@@ -418,12 +414,12 @@ public object SupervisorSeccompNotifInstaller {
             userNotifSupported,
             socketPath,
             filter,
-            processWide,
-            CoordinatorHooks(connectWithRetry, sendDescriptor, latchListener(onSocketConnected)),
-            onFilterApplied,
-            installationGate,
-            ValidationMode.Legacy,
-            coordinator,
+            processWide = false,
+            hooks = CoordinatorHooks(defaultConnect, defaultSend, latchListener(onSocketConnected)),
+            onFilterApplied = onFilterApplied,
+            installationGate = SeccompInstallationGate.Direct,
+            mode = ValidationMode.Legacy,
+            coordinator = coordinator,
         )
     }
 
