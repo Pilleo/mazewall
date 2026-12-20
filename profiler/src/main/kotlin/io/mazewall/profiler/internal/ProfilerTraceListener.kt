@@ -95,6 +95,8 @@ internal class ProfilerTraceListener(
 
     @Volatile private var collectionOutcome = CollectionOutcome.COLLECTING
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Persist pre-dispatch native dependency failures for the session owner.
+
     /**
      * Closes the underlying socket file descriptor exactly once in a thread-safe and idempotent manner.
      *
@@ -107,7 +109,7 @@ internal class ProfilerTraceListener(
      * the underlying native close system call) is executed at most once, eliminating native double-close
      * vulnerabilities and preventing file descriptor recycling corruption inside the JVM.
      */
-    @Suppress("TooGenericExceptionCaught") // Persist pre-dispatch native dependency failures for the session owner.
+    @Suppress("TooGenericExceptionCaught")
     private fun closeSocketOnce() {
         synchronized(socketCloseLock) {
             if (socketClosed.get()) return
@@ -179,7 +181,8 @@ internal class ProfilerTraceListener(
         private const val INTERRUPT_JOIN_TIMEOUT_MS = 500L
     }
 
-    @Suppress("TooGenericExceptionCaught") // Persist arena close errors independently of thread termination and socket cleanup.
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Persist arena close errors independently of thread termination and socket cleanup.
+    @Suppress("TooGenericExceptionCaught")
     private fun closeArenaOnce(arena: NativeArena): Throwable? {
         if (!arenaClosed.compareAndSet(false, true)) return null
         return try {
@@ -194,47 +197,53 @@ internal class ProfilerTraceListener(
                     listOf(IllegalStateException("Profiler listener arena cleanup aborted", failure)),
                     emptyList(),
                 )
-            failure
+            throw failure
         }
     }
 
     /**
      * Starts the background listener and collector threads transactionally.
      */
-    @Suppress("TooGenericExceptionCaught") // Roll back native arena, socket, and started threads on any Exception or Error during startup.
     fun start(reportStartup: ListenerStartupReporter) {
         check(!closed.get()) { "Listener is already closed" }
 
         val coordinator = StartupCoordinator(reportStartup)
         val arenaRef = AtomicReference<NativeArena?>()
         var readerStarted = false
-        try {
-            val allocatedArena = startupHooks.openArena().also { arenaRef.set(it) }
-            val inputStream = startupHooks.createInputStream(socketFd, allocatedArena, native.memory)
+        ResourceRetirement.runWithFailureRollback(
+            action = {
+                val allocatedArena = startupHooks.openArena().also { arenaRef.set(it) }
+                val inputStream = startupHooks.createInputStream(socketFd, allocatedArena, native.memory)
 
-            workerThread =
-                startupHooks.startThread("trace-listener-${socketFd.value}") {
-                    runReaderWorker(inputStream, allocatedArena, coordinator::report)
-                }
-            readerStarted = true
+                workerThread =
+                    startupHooks.startThread("trace-listener-${socketFd.value}") {
+                        runReaderWorker(inputStream, allocatedArena, coordinator::report)
+                    }
+                readerStarted = true
 
-            collectorThread =
-                startupHooks.startThread("trace-collector-${socketFd.value}") {
-                    runCollectorWorker()
+                collectorThread =
+                    startupHooks.startThread("trace-collector-${socketFd.value}") {
+                        runCollectorWorker()
+                    }
+                if (coordinator.markSettled()) {
+                    reportStartup(SeccompListenerStartup.Ready)
                 }
-            if (coordinator.markSettled()) {
-                reportStartup(SeccompListenerStartup.Ready)
-            }
-        } catch (startupFailure: Throwable) {
-            coordinator.markFailed()
-            rollbackFailedStart(
-                startupFailure = startupFailure,
-                reportOnce = coordinator::report,
-                readerStarted = readerStarted,
-                allocatedArena = arenaRef.get(),
-            )
-            throw startupFailure
-        }
+            },
+            rollback = { startupFailure ->
+                coordinator.markFailed()
+                attempt { coordinator.report(SeccompListenerStartup.Failed(startupFailure)) }
+                val allocatedArena = arenaRef.get()
+                if (readerStarted) {
+                    attempt { closeWithResult() }
+                    if (allocatedArena != null) attempt { closeArenaOnce(allocatedArena)?.let(::record) }
+                } else {
+                    eventQueue.close()
+                    if (allocatedArena != null) attempt { closeArenaOnce(allocatedArena)?.let(::record) }
+                    closed.set(true)
+                    attempt { closeSocketOnce() }
+                }
+            },
+        )
     }
 
     private class StartupCoordinator(
@@ -284,7 +293,8 @@ internal class ProfilerTraceListener(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // Preserve worker/cleanup fatal errors after independent arena close and latch countdown.
+    // SUPPRESSION-RATIONALE: [worker-boundary] Preserve worker/cleanup fatal errors after independent arena close and latch countdown.
+    @Suppress("TooGenericExceptionCaught")
     private fun runReaderWorker(
         inputStream: InputStream,
         allocatedArena: NativeArena,
@@ -313,25 +323,13 @@ internal class ProfilerTraceListener(
         primaryFailure?.let { throw it }
     }
 
-    @Suppress("TooGenericExceptionCaught") // Isolate socket cleanup errors from arena release and termination signaling.
     private fun cleanupReaderResources(allocatedArena: NativeArena): Throwable? {
-        var fatalCleanup: Throwable? = null
+        val retirement = ResourceRetirement()
         if (closed.compareAndSet(false, true)) {
-            try {
-                closeSocketOnce()
-            } catch (failure: Throwable) {
-                fatalCleanup = failure
-            }
+            retirement.attempt { closeSocketOnce() }
         }
-        closeArenaOnce(allocatedArena)?.let { arenaFailure ->
-            val current = fatalCleanup
-            if (current == null) {
-                fatalCleanup = arenaFailure
-            } else if (current !== arenaFailure) {
-                current.addSuppressed(arenaFailure)
-            }
-        }
-        return fatalCleanup
+        retirement.attempt { closeArenaOnce(allocatedArena)?.let(retirement::record) }
+        return retirement.finishFailure()
     }
 
     // SUPPRESSION-RATIONALE: [collector-boundary] Record FAILED outcome and release latch if the background collector thread crashes.
@@ -369,46 +367,6 @@ internal class ProfilerTraceListener(
             }
             collectorTerminatedLatch.countDown()
         }
-    }
-
-    @Suppress("TooGenericExceptionCaught") // Preserve primary startup throwable while rolling back arena, socket, and reader.
-    private fun rollbackFailedStart(
-        startupFailure: Throwable,
-        reportOnce: ListenerStartupReporter,
-        readerStarted: Boolean,
-        allocatedArena: NativeArena?,
-    ) {
-        reportOnce(SeccompListenerStartup.Failed(startupFailure))
-        if (readerStarted) {
-            suppressFailure(startupFailure) { closeWithResult() }
-            closeArenaSuppressed(allocatedArena, startupFailure)
-        } else {
-            eventQueue.close()
-            closeArenaSuppressed(allocatedArena, startupFailure)
-            closed.set(true)
-            suppressFailure(startupFailure) { closeSocketOnce() }
-        }
-    }
-
-    @Suppress("TooGenericExceptionCaught") // Rollback helpers retain the primary failure across Exception or Error cleanup paths.
-    private fun suppressFailure(
-        primary: Throwable,
-        action: () -> Unit,
-    ) {
-        try {
-            action()
-        } catch (rollbackFailure: Throwable) {
-            if (rollbackFailure !== primary) primary.addSuppressed(rollbackFailure)
-        }
-    }
-
-    private fun closeArenaSuppressed(
-        allocatedArena: NativeArena?,
-        primary: Throwable,
-    ) {
-        val arena = allocatedArena ?: return
-        val arenaFailure = closeArenaOnce(arena) ?: return
-        if (arenaFailure !== primary) primary.addSuppressed(arenaFailure)
     }
 
     /**
@@ -551,24 +509,23 @@ internal class ProfilerTraceListener(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // Transfer all startup failures to the waiting installer before unwinding the reader.
     private fun openTraceStream(
         inputStream: InputStream,
         reportStartup: ListenerStartupReporter,
     ): DataInputStream {
-        val stream = try {
-            DataInputStream(BufferedInputStream(inputStream)).also {
-                val ack = it.readByte()
-                if (ack != PROTOCOL_ACK_BYTE) {
-                    advanceListener(TraceListenerEvent.HandshakeRejected)
-                    throw TraceListenerProtocolException("Invalid handshake ACK from daemon: $ack")
+        val stream = ResourceRetirement.runWithFailureRollback(
+            action = {
+                DataInputStream(BufferedInputStream(inputStream)).also {
+                    val ack = it.readByte()
+                    if (ack != PROTOCOL_ACK_BYTE) {
+                        advanceListener(TraceListenerEvent.HandshakeRejected)
+                        throw TraceListenerProtocolException("Invalid handshake ACK from daemon: $ack")
+                    }
+                    advanceListener(TraceListenerEvent.HandshakeReceived)
                 }
-                advanceListener(TraceListenerEvent.HandshakeReceived)
-            }
-        } catch (failure: Throwable) {
-            reportStartup(SeccompListenerStartup.Failed(failure))
-            throw failure
-        }
+            },
+            rollback = { failure -> reportStartup(SeccompListenerStartup.Failed(failure)) },
+        )
         reportStartup(SeccompListenerStartup.Ready)
         return stream
     }
@@ -639,26 +596,19 @@ internal class ProfilerTraceListener(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // Preserve fatal identity while settling the independent ACK obligation.
-    private fun processEvent(
+    internal fun processEvent(
         event: TraceEvent,
         diagnosticRecord: BenchmarkRawSyscallDiagnostics.Record?,
     ) {
-         var primary: Throwable? = null
-         try {
-             processAndQueueEvent(event, diagnosticRecord)
-        } catch (failure: Throwable) {
-            primary = failure
-        }
-        try {
-            sendAck()
-            BenchmarkRawSyscallDiagnostics.activeCapture()?.listenerAcknowledged(diagnosticRecord)
-        } catch (ackFailure: Throwable) {
-            val processingFailure = primary
-            if (processingFailure == null) throw ackFailure
-            if (processingFailure !== ackFailure) processingFailure.addSuppressed(ackFailure)
-        }
-        primary?.let { throw it }
+        ResourceRetirement.runWithCleanup(
+            action = { processAndQueueEvent(event, diagnosticRecord) },
+            cleanup = {
+                attempt {
+                    sendAck()
+                    BenchmarkRawSyscallDiagnostics.activeCapture()?.listenerAcknowledged(diagnosticRecord)
+                }
+            },
+        )
     }
 
     private fun processAndQueueEvent(

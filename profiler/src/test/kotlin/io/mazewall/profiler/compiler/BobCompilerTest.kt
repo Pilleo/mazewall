@@ -6,13 +6,11 @@ import io.mazewall.platform.syscall.*
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.*
-import io.mazewall.profiler.api.ObservationConstructorContract
 import io.mazewall.profiler.api.ObservationCorrelation
 import io.mazewall.profiler.api.ObservationSource
 import io.mazewall.profiler.api.OpenFlagsEvidence
 import io.mazewall.profiler.api.ProfileObservation
 import io.mazewall.profiler.api.TraceEvent
-import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource

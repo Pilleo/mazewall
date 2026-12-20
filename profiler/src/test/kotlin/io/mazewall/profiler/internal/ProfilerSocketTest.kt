@@ -14,29 +14,12 @@ import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.testAcquisition
 import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.api.*
-import io.mazewall.profiler.api.ObservationConstructorContract
-import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class ProfilerSocketTest {
-    @Test
-    fun `socket operations require an explicit native engine`() {
-        val methods = ProfilerSocket::class.java.declaredMethods
-            .filterNot { it.name.endsWith("\$default") }
-
-        assertFalse(
-            methods.any { it.name == "connectDescriptorWithRetry" && it.parameterCount == 3 },
-            "connection setup must not snapshot the process-global native engine",
-        )
-        assertFalse(
-            methods.any { it.name == "sendDescriptor" && it.parameterCount == 2 },
-            "descriptor sending must not snapshot the process-global native engine",
-        )
-    }
-
     @Test
     fun `test connectWithRetry delegates and specifies SOCK_CLOEXEC`() {
         var socketTypeArg = 0

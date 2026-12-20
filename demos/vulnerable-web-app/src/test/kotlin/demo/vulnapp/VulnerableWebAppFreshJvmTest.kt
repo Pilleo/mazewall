@@ -36,7 +36,6 @@ class VulnerableWebAppFreshJvmTest {
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, "multipartStorageBody")
     }
 
-    @Suppress("unused")
     fun multipartStorageBody() {
         val root = Files.createTempDirectory("web-multipart-storage-")
         val bindings = ServiceResourceBindings(Files.createDirectory(root.resolve("data")), Files.createDirectory(root.resolve("uploads")))
@@ -63,7 +62,6 @@ class VulnerableWebAppFreshJvmTest {
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, "networkCeilingBody")
     }
 
-    @Suppress("unused")
     fun networkCeilingBody() {
         val root = Files.createTempDirectory("web-network-ceiling-")
         val target = root.resolve("sbob.yaml")
@@ -162,7 +160,6 @@ class VulnerableWebAppFreshJvmTest {
         }
     }
 
-    @Suppress("unused")
     fun unprotectedBody() {
         val root = Files.createTempDirectory("mazewall-web-unprotected-")
         val bindings = ServiceResourceBindings(Files.createDirectory(root.resolve("data")), Files.createDirectory(root.resolve("uploads")))
@@ -194,7 +191,6 @@ class VulnerableWebAppFreshJvmTest {
         }
     }
 
-    @Suppress("unused")
     fun protectedBody() {
         val root = Files.createTempDirectory("mazewall-web-protected-")
         val marker = root.resolve("marker")
@@ -275,7 +271,6 @@ class VulnerableWebAppFreshJvmTest {
         }
     }
 
-    @Suppress("unused")
     fun profileIncompleteEvidenceBody(rootText: String) {
         val root = java.nio.file.Path
             .of(rootText)
@@ -306,7 +301,6 @@ class VulnerableWebAppFreshJvmTest {
         }
     }
 
-    @Suppress("unused")
     fun profileBody() {
         val root = Files.createTempDirectory("mazewall-web-profile-")
         val bindings = ServiceResourceBindings(Files.createDirectory(root.resolve("data")), Files.createDirectory(root.resolve("uploads")))

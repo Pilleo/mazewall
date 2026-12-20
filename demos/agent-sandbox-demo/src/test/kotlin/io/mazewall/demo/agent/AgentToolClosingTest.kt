@@ -42,7 +42,6 @@ class AgentToolClosingTest {
         }
     }
 
-    @Suppress("unused")
     fun latePublicationBody() {
         System.setProperty("jdk.lang.Process.launchMechanism", "vfork")
         Supervision.prepareSupervisor()
@@ -51,8 +50,8 @@ class AgentToolClosingTest {
         val timeout = Duration.ofSeconds(10)
         ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, baseline, timeout, timeout).use { runtime ->
             AgentDemoFixture.create().use { fixture ->
-                AgentTools(runtime, fixture.workspace).use { tools ->
-                    val publication = holdPublication(tools)
+                val publication = HeldPublication(java.util.concurrent.ConcurrentHashMap.newKeySet())
+                AgentTools(runtime, fixture.workspace, publication).use { tools ->
                     val callers = Executors.newFixedThreadPool(2)
                     val marker = File(fixture.root, "race-child-pid")
                     try {
@@ -90,13 +89,6 @@ class AgentToolClosingTest {
                 }
             }
         }
-    }
-
-    private fun holdPublication(tools: AgentTools): HeldPublication {
-        val field = AgentTools::class.java.getDeclaredField("invocations").apply { isAccessible = true }
-        @Suppress("UNCHECKED_CAST")
-        val original = field.get(tools) as MutableSet<InvocationHandle<*>>
-        return HeldPublication(original).also { field.set(tools, it) }
     }
 
     private fun runtimeDraining(runtime: ManagedRuntime): Boolean {

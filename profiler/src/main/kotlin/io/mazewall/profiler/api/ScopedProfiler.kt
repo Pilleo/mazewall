@@ -3,7 +3,7 @@
 package io.mazewall.profiler.api
 
 import io.mazewall.enforcer.api.MazewallExperimental
-import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.profiler.internal.scoped.ScopedBehaviorRunner
 import org.jetbrains.annotations.ApiStatus
 import java.util.concurrent.Callable
@@ -36,13 +36,7 @@ public object ScopedProfiler {
         options: ScopeOptions = ScopeOptions.defaults(),
     ): ScopeHandle = ScopedBehaviorRunner.beginScope(name, options)
 
-    /**
-     * Captures a [ScopedBillOfBehavior] for [block]; aborts the scope if [block] throws.
-     *
-     * SUPPRESSION-RATIONALE: [cleanup-boundary] Preserve the primary workload failure and fold any abort
-     * error via CleanupFailures.merge so cleanup never masks the original exception or Error.
-     */
-    @Suppress("TooGenericExceptionCaught")
+    /** Captures a [ScopedBillOfBehavior] for [block]; aborts the scope if [block] throws. */
     @JvmStatic
     @JvmOverloads
     public fun captureScope(
@@ -51,21 +45,11 @@ public object ScopedProfiler {
         block: ThrowingRunnable,
     ): ScopedBillOfBehavior {
         val handle = beginScope(name, options)
-        try {
-            block.run()
-        } catch (blockFailure: Throwable) {
-            throw abortAndMerge(handle, blockFailure)
-        }
+        ResourceRetirement.runWithRollback({ block.run() }, handle::abort)
         return handle.end()
     }
 
-    /**
-     * Value-returning counterpart to [captureScope] using JDK [Callable].
-     *
-     * SUPPRESSION-RATIONALE: [cleanup-boundary] Preserve the primary workload failure and fold any abort
-     * error via CleanupFailures.merge so cleanup never masks the original exception or Error.
-     */
-    @Suppress("TooGenericExceptionCaught")
+    /** Value-returning counterpart to [captureScope] using JDK [Callable]. */
     @JvmStatic
     @JvmOverloads
     public fun <T> captureScopeValue(
@@ -74,24 +58,7 @@ public object ScopedProfiler {
         block: Callable<T>,
     ): ScopedCaptureResult<T> {
         val handle = beginScope(name, options)
-        val value = try {
-            block.call()
-        } catch (blockFailure: Throwable) {
-            throw abortAndMerge(handle, blockFailure)
-        }
+        val value = ResourceRetirement.runWithRollback({ block.call() }, handle::abort)
         return ScopedCaptureResult(value, handle.end())
     }
-
-    // SUPPRESSION-RATIONALE: [cleanup-boundary] Merge abort failures into the primary Throwable via CleanupFailures.merge.
-    @Suppress("TooGenericExceptionCaught")
-    private fun abortAndMerge(
-        handle: ScopeHandle,
-        primary: Throwable,
-    ): Throwable =
-        try {
-            handle.abort()
-            primary
-        } catch (abortFailure: Throwable) {
-            CleanupFailures.merge(primary, abortFailure)
-        }
 }

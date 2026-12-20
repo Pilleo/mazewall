@@ -39,7 +39,6 @@ class OwnedServiceOperationTest {
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, "resourceBody")
     }
 
-    @Suppress("unused")
     fun resourceBody() {
         val root = Files.createTempDirectory("owned-web-resource-")
         val allowed = Files.createDirectory(root.resolve("allowed"))
@@ -84,7 +83,6 @@ class OwnedServiceOperationTest {
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, "networkDenialBody")
     }
 
-    @Suppress("unused")
     fun networkDenialBody() {
         ServerSocket().use { listener ->
             listener.bind(InetSocketAddress(InetAddress.getLoopbackAddress(), 0))
@@ -114,7 +112,6 @@ class OwnedServiceOperationTest {
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, "retainedBody")
     }
 
-    @Suppress("unused")
     fun retainedBody() {
         val owner = ServiceExecutorOwner(Duration.ofMillis(40))
         val operation = owner.prepare(WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build())
@@ -163,7 +160,6 @@ class OwnedServiceOperationTest {
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, "identityBody")
     }
 
-    @Suppress("unused")
     fun identityBody() {
         val owner = ServiceExecutorOwner(Duration.ofSeconds(5))
         try {

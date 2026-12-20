@@ -48,7 +48,6 @@ class OwnedRuntimePresentationTest {
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, body)
     }
 
-    @Suppress("unused")
     fun contextBody() {
         val declared = ThreadLocal<String>()
         val worker = AtomicReference<Thread>()
@@ -95,7 +94,6 @@ class OwnedRuntimePresentationTest {
         println("CLEANUP: actual worker retired\nNEXT: bound how much work the domain accepts and retain it through cancellation.")
     }
 
-    @Suppress("unused")
     fun retirementBody() {
         val entered = CountDownLatch(1)
         val cleaning = CountDownLatch(1)

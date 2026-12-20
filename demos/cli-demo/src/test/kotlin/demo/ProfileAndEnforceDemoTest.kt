@@ -20,7 +20,6 @@ class ProfileAndEnforceDemoTest {
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, "compiledFileBody")
     }
 
-    @Suppress("unused")
     fun compiledFileBody() {
         DemoFixture.create().use { fixture ->
             val file = fixture.root.resolve("config").toFile().apply { writeText("before") }
@@ -71,7 +70,6 @@ class ProfileAndEnforceDemoTest {
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, "profileBody")
     }
 
-    @Suppress("unused")
     fun profileBody() {
         val report = runProfileAndEnforce()
         assertTrue(report.results.single { it.name == "contained legitimate workload" }.passed, report.summary())

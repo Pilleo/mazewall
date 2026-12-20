@@ -163,7 +163,8 @@ internal class ProfilerSession(
         if (dispose) closeWithResult()
     }
 
-    @Suppress("TooGenericExceptionCaught") // Record aborted cleanup before propagating the original fatal error.
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Record aborted cleanup before propagating the original fatal error.
+    @Suppress("TooGenericExceptionCaught")
     fun closeWithResult(): SeccompCleanupOutcome {
         synchronized(lifecycleLock) {
             if (!closed.getAndSet(true)) {

@@ -36,6 +36,7 @@ internal class ProfilerDaemonEngine internal constructor(
     engine: NativeEngine = LinuxNative,
     socketManager: SocketManager = transport,
     private val prewarmPreparation: Boolean = false,
+    connectionExecutor: java.util.concurrent.ExecutorService? = null,
 ) {
     public constructor(socketPath: String) : this(socketPath, RealProfilerTransport)
 
@@ -71,7 +72,10 @@ internal class ProfilerDaemonEngine internal constructor(
         raw = transport.raw,
         handshakeWriter = { fd, buffer, count -> transport.write(fd, buffer.native, count) },
         hooks = io.mazewall.platform.seccomp.daemon
-            .SeccompConnectionHooks(connectionAcceptor = transport::accept),
+            .SeccompConnectionHooks(
+                connectionAcceptor = transport::accept,
+                connectionExecutor = connectionExecutor,
+            ),
     )
 
     @JvmField
@@ -104,6 +108,8 @@ internal class ProfilerDaemonEngine internal constructor(
     internal fun handleNewConnection(serverFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
         delegate.handleNewConnection(serverFd)
     }
+
+    internal fun retryCleanupForTest(): io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome = delegate.retryCleanup()
 
     fun triggerGlobalShutdown(source: String = "unknown") {
         delegate.triggerGlobalShutdown(source)

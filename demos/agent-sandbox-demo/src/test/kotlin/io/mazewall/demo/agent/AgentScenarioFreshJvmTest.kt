@@ -57,7 +57,6 @@ class AgentScenarioFreshJvmTest {
         }
     }
 
-    @Suppress("unused")
     fun publicConnectBody() {
         System.setProperty("jdk.lang.Process.launchMechanism", "vfork")
         Supervision.prepareSupervisor()
@@ -88,7 +87,6 @@ class AgentScenarioFreshJvmTest {
         }
     }
 
-    @Suppress("unused")
     fun forkBody() {
         System.setProperty("jdk.lang.Process.launchMechanism", "fork")
         // FORK-mode launch bypassed these callbacks; glibc may use allowed CLONE, but the fixture is not a syscall trace.
@@ -100,7 +98,6 @@ class AgentScenarioFreshJvmTest {
         assertTrue(failure.cause.message.orEmpty().contains("requires VFORK"))
     }
 
-    @Suppress("unused")
     fun cancellationBody() {
         System.setProperty("jdk.lang.Process.launchMechanism", "vfork")
         Supervision.prepareSupervisor()
@@ -143,39 +140,33 @@ class AgentScenarioFreshJvmTest {
         }
     }
 
-    @Suppress("unused")
     fun legitimateBody() {
         System.setProperty("jdk.lang.Process.launchMechanism", "vfork")
         val result = runAgentScenario("rce_legit", useMazewall = true)
         assertTrue(result.passed, result.render())
     }
 
-    @Suppress("unused")
     fun legitimateFileBody() {
         System.setProperty("jdk.lang.Process.launchMechanism", "vfork")
         val result = runAgentScenario("file_legit", useMazewall = true)
         assertTrue(result.passed, result.render())
     }
 
-    @Suppress("unused")
     fun ssrfBody() {
         System.setProperty("jdk.lang.Process.launchMechanism", "vfork")
         assertProtectedAttack(runAgentScenario("ssrf", useMazewall = true))
     }
 
-    @Suppress("unused")
     fun pathTraversalBody() {
         System.setProperty("jdk.lang.Process.launchMechanism", "vfork")
         assertProtectedAttack(runAgentScenario("path_traversal", useMazewall = true))
     }
 
-    @Suppress("unused")
     fun maliciousRceBody() {
         System.setProperty("jdk.lang.Process.launchMechanism", "vfork")
         assertProtectedAttack(runAgentScenario("rce_malicious", useMazewall = true))
     }
 
-    @Suppress("unused")
     fun inconclusiveAttackBody() {
         assertProtectedAttack(
             AgentScenarioResult(

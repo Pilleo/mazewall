@@ -10,6 +10,7 @@ import io.mazewall.profiler.collector.CollectorDrain
 import io.mazewall.profiler.collector.EbpfCollector
 import io.mazewall.profiler.collector.ObservationMerger
 import io.mazewall.profiler.compiler.BobCompiler
+import io.mazewall.profiler.internal.UserNotifRunner
 import io.mazewall.profiler.internal.hotspot.HotSpotSessionFactory
 import io.mazewall.profiler.internal.hotspot.RealHotSpotSessionFactory
 import java.nio.file.Files
@@ -37,6 +38,7 @@ public class MazewallProfiler private constructor(
     private val reason: String,
     private val hotSpotOptions: HotSpotOptions?,
     private val hotSpotFactory: HotSpotSessionFactory,
+    private val userNotifRunner: UserNotifRunner,
 ) : AutoCloseable {
     private var closed = false
     private var lastSnapshot: ProfilingResult<Unit>? = null
@@ -50,7 +52,7 @@ public class MazewallProfiler private constructor(
         if (resolved == ProfileStrategy.EBPF) {
             return profileEbpfOnly(block)
         }
-        val raw = Profiler.profile(options.processWide, options.captureStacks, block)
+        val raw = userNotifRunner.profile(options.processWide, options.captureStacks, block)
         return attachCoverage(raw)
     }
 
@@ -246,6 +248,7 @@ public class MazewallProfiler private constructor(
             options: ProfileOptions,
             hotSpotOptions: HotSpotOptions?,
             factory: HotSpotSessionFactory,
+            userNotifRunner: UserNotifRunner = DefaultUserNotifRunner,
         ): MazewallProfiler {
             if (options.strategy == ProfileStrategy.HOTSPOT_AGENTLESS) {
                 require(options.processWide && options.captureStacks && options.ebpfEventLog == null && options.ioUringDisabled == null) {
@@ -274,7 +277,7 @@ public class MazewallProfiler private constructor(
                 ioUringDisabled = options.ioUringDisabled,
             )
             val (resolved, reason) = resolve(options.strategy, env.ebpfLoad)
-            return MazewallProfiler(options, env, resolved, reason, hotSpotOptions, factory)
+            return MazewallProfiler(options, env, resolved, reason, hotSpotOptions, factory, userNotifRunner)
         }
 
         internal fun resolve(
@@ -341,4 +344,12 @@ public class MazewallProfiler private constructor(
             return out
         }
     }
+}
+
+private object DefaultUserNotifRunner : UserNotifRunner {
+    override fun <T> profile(
+        processWide: Boolean,
+        captureStackTraces: Boolean,
+        block: () -> T,
+    ): ProfilingResult<T> = Profiler.profile(processWide, captureStackTraces, block)
 }

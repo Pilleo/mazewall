@@ -347,7 +347,8 @@ class PortalWorkerPolicyNativeTest : BaseIntegrationTest() {
             println("TASK5A_CONTROLS nativeImageMappings=false contradictionRejected=true legacyRejected=true recordedRejected=true")
         }
 
-        @Suppress("UNCHECKED_CAST") // Both closed policy scopes are ThreadLocalOnly; the public component array is star-projected.
+        // SUPPRESSION-RATIONALE: [type-erasure-proof] Both closed policy scopes are ThreadLocalOnly; the public component array is star-projected.
+        @Suppress("UNCHECKED_CAST")
         private fun workerPolicy(policy: Policy<*, Uncompiled>): Policy<PolicyScope.ThreadLocalOnly, Uncompiled> = policy as Policy<PolicyScope.ThreadLocalOnly, Uncompiled>
 
         private fun observeCollectors(prior: Set<Thread>): Map<Thread, Array<StackTraceElement>> {

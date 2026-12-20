@@ -25,9 +25,11 @@ internal object ProcHotSpotTargetIdentity : HotSpotTargetIdentity {
         return text
             .substring(end + 1)
             .trim()
-            .split(Regex("\\s+"))[START_TICKS_FIELD]
-            .toULong()
-            .also { require(it > 0uL) { "Target generation is missing" } }
+            .split(Regex("\\s+"))
+            .getOrNull(START_TICKS_FIELD)
+            ?.toULongOrNull()
+            ?.also { require(it > 0uL) { "Target generation is missing" } }
+            ?: error("Invalid target proc stat")
     }
 }
 

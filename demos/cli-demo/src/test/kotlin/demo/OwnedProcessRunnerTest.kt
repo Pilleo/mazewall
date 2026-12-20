@@ -86,7 +86,6 @@ class OwnedProcessRunnerTest {
         io.mazewall.enforcer.api.IsolatedProcessTester.runIsolatedMethod(javaClass.name, "interruptedRunnersBody")
     }
 
-    @Suppress("unused")
     fun interruptedRunnersBody() {
         listOf<(()-> String) -> Unit>(UnsafeRunner::runAction, SafeRunner::runContained).forEach { runner ->
             val started = CountDownLatch(1)

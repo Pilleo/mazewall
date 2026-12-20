@@ -207,8 +207,6 @@ internal object StraceProcessTree {
         return OwnedStraceProcess(process, verifiedPgid)
     }
 
-    // Preserve InterruptedException as the primary failure when forced retirement also throws.
-    @Suppress("TooGenericExceptionCaught")
     @Throws(InterruptedException::class)
     fun await(
         owned: OwnedStraceProcess,
@@ -221,13 +219,10 @@ internal object StraceProcessTree {
                 error("$description timed out after ${timeout.toSeconds()}s")
             }
         } catch (interrupted: InterruptedException) {
-            try {
-                terminate(owned)
-            } catch (cleanup: Throwable) {
-                interrupted.addSuppressed(cleanup)
-            }
-            Thread.currentThread().interrupt()
-            throw interrupted
+            val retirement = ResourceRetirement()
+            retirement.record(interrupted)
+            retirement.attempt { terminate(owned) }
+            throw checkNotNull(retirement.finishFailure())
         }
     }
 

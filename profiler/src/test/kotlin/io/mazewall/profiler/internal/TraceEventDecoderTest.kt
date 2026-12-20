@@ -3,13 +3,11 @@ import io.mazewall.platform.engine.*
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.api.*
-import io.mazewall.profiler.api.ObservationConstructorContract
 import io.mazewall.profiler.api.PathResolution
 import io.mazewall.profiler.api.PathResolutionFailure
 import io.mazewall.profiler.api.ProfileObservation
 import io.mazewall.profiler.api.SyscallEvent
 import io.mazewall.profiler.api.SyscallEventState
-import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test

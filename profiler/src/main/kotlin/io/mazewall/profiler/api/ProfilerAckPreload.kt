@@ -1,5 +1,7 @@
 package io.mazewall.profiler.api
 
+import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.seccomp.daemon.SeccompStreamEnd
 import io.mazewall.profiler.api.TraceEvent
@@ -68,6 +70,9 @@ internal object ProfilerAckPreload {
             ProcessContextWire::class.java.name,
             TraceStreamEndWire::class.java.name,
             SeccompStreamEnd::class.java.name,
+            ResourceRetirement::class.java.name,
+            ResourceRetirement.Companion::class.java.name,
+            CleanupFailures::class.java.name,
             SyscallEvent::class.java.name,
             PathResolution::class.java.name,
             PathResolution.NotApplicable::class.java.name,

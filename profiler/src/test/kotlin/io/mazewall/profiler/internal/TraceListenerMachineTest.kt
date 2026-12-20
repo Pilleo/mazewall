@@ -3,9 +3,7 @@ import io.mazewall.platform.engine.*
 import io.mazewall.platform.seccomp.daemon.SeccompStreamEnd
 import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.api.*
-import io.mazewall.profiler.api.ObservationConstructorContract
 import io.mazewall.profiler.api.TraceEvent
-import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test

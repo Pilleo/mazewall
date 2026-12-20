@@ -17,12 +17,10 @@ import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noMethods
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.api.*
-import io.mazewall.profiler.api.ObservationConstructorContract
 import io.mazewall.profiler.api.SyscallEvent
 import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.internal.engine.ProfilerDaemonEngine
 import io.mazewall.profiler.internal.engine.ProfilerSessionHandler
-import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
 
 class ProfilerCompiledTestOutputs : ImportOption {
     override fun includes(location: Location): Boolean =

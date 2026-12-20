@@ -32,7 +32,7 @@ class IsolatedProcessTesterLifecycleTest {
         val result = runnerProcess(RunnerSuccess::class.java.name, "ordinaryFailure")
         kotlin.test.assertEquals(2, result.first)
         assertTrue(result.second.contains("java.lang.IllegalStateException: ordinary invocation receipt"))
-        assertFalse(result.second.contains("java.lang.reflect.InvocationTargetException"), "reflection wrapper must not obscure the invoked cause")
+        assertFalse(result.second.contains("InvocationTargetException"), "reflection wrapper must not obscure the invoked cause")
     }
 
     @Test
@@ -40,7 +40,7 @@ class IsolatedProcessTesterLifecycleTest {
         val result = runnerProcess(RunnerSuccess::class.java.name, "fatalFailure")
         kotlin.test.assertEquals(2, result.first)
         assertTrue(result.second.contains("java.lang.AssertionError: invoked fatal receipt"))
-        assertFalse(result.second.contains("java.lang.reflect.InvocationTargetException"))
+        assertFalse(result.second.contains("InvocationTargetException"))
     }
 
     @Test

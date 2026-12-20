@@ -43,6 +43,7 @@ fun main() {
 
             runtime.openReadOnly(secondary, inputs, "input").use { reject(service, it) }
             runtime.openReadOnly(primary, DigestPortalStub.GRANT_ROOT_ARCHIVE, "input").use { wrong ->
+                // SUPPRESSION-RATIONALE: [type-erasure-proof] Intentionally forge wrong grant type parameter to verify runtime rejection.
                 @Suppress("UNCHECKED_CAST")
                 val forged = wrong as PortalReadGrant<DigestPortalStub.GrantRoot_INPUTS>
                 val rejected = operation.submit(forged)

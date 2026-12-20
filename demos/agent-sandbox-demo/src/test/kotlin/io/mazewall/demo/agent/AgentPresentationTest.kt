@@ -51,7 +51,6 @@ class AgentPresentationTest {
         return ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, baseline, Duration.ofSeconds(30), Duration.ofSeconds(5))
     }
 
-    @Suppress("unused")
     fun privateNetworkBody() {
         System.setProperty("jdk.lang.Process.launchMechanism", "vfork")
         val serverFailure = AtomicReference<Throwable>()
@@ -96,7 +95,6 @@ class AgentPresentationTest {
         println("CLEANUP: HTTP helper, listener, tool workers and private fixture retired\nNEXT: destination checks are one rule; exact call-path authorization is another.")
     }
 
-    @Suppress("unused")
     fun authorizedBody() {
         openRuntime().use { runtime ->
             AgentDemoFixture.create().use { fixture ->

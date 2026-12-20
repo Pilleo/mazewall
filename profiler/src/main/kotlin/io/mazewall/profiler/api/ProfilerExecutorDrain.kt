@@ -36,15 +36,19 @@ internal class ProfilerExecutorDrain(
             completion
         }
 
-    @Suppress("TooGenericExceptionCaught") // Preserve all cleanup failures for the awaiting caller.
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Publish every cleanup failure to awaiting callers; rethrow fatal Errors.
+    @Suppress("TooGenericExceptionCaught")
     private fun retire(completion: CompletableFuture<SeccompCleanupOutcome>) {
         try {
             while (!executor.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS)) {
                 // Repeat only after an elapsed wait, never on Future completion or cancellation.
             }
             completion.complete(session.closeWithResult())
-        } catch (failure: Throwable) {
+        } catch (failure: Exception) {
             completion.completeExceptionally(failure)
+        } catch (failure: Error) {
+            completion.completeExceptionally(failure)
+            throw failure
         }
     }
 

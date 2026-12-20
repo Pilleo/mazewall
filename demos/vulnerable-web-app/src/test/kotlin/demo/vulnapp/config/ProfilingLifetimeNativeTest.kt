@@ -25,7 +25,6 @@ class ProfilingLifetimeNativeTest {
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, "lateBody")
     }
 
-    @Suppress("unused")
     fun lateBody() {
         val root = Files.createTempDirectory("web-profiler-lifetime-")
         val raw = Executors.newSingleThreadExecutor()

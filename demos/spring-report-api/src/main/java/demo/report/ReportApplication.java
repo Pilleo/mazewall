@@ -323,8 +323,11 @@ public final class ReportApplication {
         java.util.Objects.requireNonNull(budget);
         if (budget.isZero() || budget.isNegative() || budget.toNanos() <= 0) throw new IllegalArgumentException("Positive bounded runtime budget required");
     }
-    @SuppressWarnings("unchecked")
-    private static <T extends Throwable> void throwExact(Throwable failure) throws T { throw (T) failure; }
+    private static void throwExact(Throwable failure) throws Exception {
+        if (failure instanceof Error error) throw error;
+        if (failure instanceof Exception exception) throw exception;
+        throw new RuntimeException(failure);
+    }
 
     public static void main(String[] args) throws Exception {
         if (args.length < 2 || args.length > 3 || Thread.currentThread().isVirtual()) throw new IllegalArgumentException("Usage: measure <deploymentDirectory> | serve <deploymentDirectory> <loopbackPort>");

@@ -78,7 +78,6 @@ private class HotSpotRootfulExtension :
 @EnabledIfHotSpotRootfulAvailable
 @EnabledIfEnvironmentVariable(named = "MW_HOTSPOT_NATIVE_ACCEPTANCE", matches = "true")
 @Timeout(value = 3, unit = TimeUnit.MINUTES)
-@Suppress("FunctionNaming", "MagicNumber") // Descriptive backtick test names and small deterministic fixture token/operation counts.
 class HotSpotPublicIntegrationTest {
     @Test
     fun `collector command retirement is independent of fixture container teardown`(

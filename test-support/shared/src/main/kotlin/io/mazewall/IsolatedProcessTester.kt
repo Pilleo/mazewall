@@ -3,6 +3,7 @@ package io.mazewall.enforcer.api
 import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.lifecycle.TestProcessLauncher
 import java.io.File
+import java.lang.reflect.InvocationTargetException
 import java.time.Duration
 import java.util.concurrent.TimeUnit
 
@@ -372,7 +373,7 @@ object IsolatedTestRunner {
     /** Per-invocation classification boundary; direct non-Exception failures are never reported as exit 2. */
     fun invocationFailure(failure: Throwable): Throwable =
         when (failure) {
-        is java.lang.reflect.InvocationTargetException -> failure.cause ?: failure
+        is InvocationTargetException -> failure.cause ?: failure
         is Exception -> failure
         else -> throw failure
     }
@@ -382,10 +383,10 @@ object IsolatedTestRunner {
         @JvmStatic
         fun main(args: Array<String>) {
             check(args.isEmpty())
-            val wrapper = java.lang.reflect.InvocationTargetException(null)
+            val wrapper = InvocationTargetException(null)
             check(invocationFailure(wrapper) === wrapper)
             val cause = IllegalStateException("actual wrapper cause receipt")
-            check(invocationFailure(java.lang.reflect.InvocationTargetException(cause)) === cause)
+            check(invocationFailure(InvocationTargetException(cause)) === cause)
             val fatal = AssertionError("direct fatal identity receipt")
             val observed = runCatching { invocationFailure(fatal) }.exceptionOrNull()
             check(observed === fatal)

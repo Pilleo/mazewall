@@ -78,14 +78,14 @@ internal class ProfilerService(
         )
     }
 
-    @Suppress("TooGenericExceptionCaught") // Transfer every workload failure across the dedicated worker boundary.
     fun <T> profile(
         processWide: Boolean = false,
         captureStackTraces: Boolean = true,
         block: () -> T,
     ): ProfilingResult<T> = profile(processWide, captureStackTraces, ProfilerExecutionLimits.DEFAULT, block)
 
-    @Suppress("TooGenericExceptionCaught") // Transfer every workload failure and cleanly retire interrupted workers.
+    // SUPPRESSION-RATIONALE: [worker-boundary] Transfer every workload failure and cleanly retire interrupted workers.
+    @Suppress("TooGenericExceptionCaught")
     fun <T> profile(
         processWide: Boolean = false,
         captureStackTraces: Boolean = true,
@@ -159,19 +159,19 @@ internal class ProfilerService(
         return session.result(result.get())
     }
 
-    @Suppress("TooGenericExceptionCaught") // Preserve primary cancellation or deadline failure while closing session.
     private fun retireSessionQuietly(
         session: ProfilerSession,
         primaryFailure: Throwable,
     ): SeccompCleanupOutcome {
-        return try {
-            session.closeWithResult()
-        } catch (cleanupFailure: Throwable) {
+        val cleanup = ResourceRetirement()
+        var outcome = session.cleanupOutcome
+        cleanup.attempt { outcome = session.closeWithResult() }
+        cleanup.finishFailure()?.let { cleanupFailure ->
             if (cleanupFailure !== primaryFailure) {
                 primaryFailure.addSuppressed(cleanupFailure)
             }
-            session.cleanupOutcome
         }
+        return outcome
     }
 
     private fun retireWorker(

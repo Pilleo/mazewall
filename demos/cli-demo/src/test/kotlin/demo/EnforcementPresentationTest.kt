@@ -55,7 +55,6 @@ class EnforcementPresentationTest {
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, body)
     }
 
-    @Suppress("unused")
     fun unrestrictedBody() {
         val result = runUnsafe()
         assertIs<ScenarioOutcome.Completed>(result.outcome)
@@ -64,7 +63,6 @@ class EnforcementPresentationTest {
         println("NEXT: declare the OS behavior this operation actually needs. This payload is synthetic, not a real Log4j CVE fixture.")
     }
 
-    @Suppress("unused")
     fun processBody() {
         DemoFixture.create("presentation-no-exec").use { fixture ->
             // This command has no external input and can only create our acquired marker.
@@ -86,7 +84,6 @@ class EnforcementPresentationTest {
         println("CLEANUP: owned runtime and marker fixture retired\nNEXT: narrower worker contracts can also remove network access.")
     }
 
-    @Suppress("unused")
     fun networkBody() {
         val loopback = InetAddress.getLoopbackAddress()
         ServerSocket(0, 1, loopback).use { listener ->
@@ -114,7 +111,6 @@ class EnforcementPresentationTest {
         println("CLEANUP: listener closed and owned runtime drained\nNEXT: syscall rules do not describe which file may be read; use Landlock.")
     }
 
-    @Suppress("unused")
     fun filesystemBody() {
         WorkspaceExample.main(emptyArray())
         println("NEXT: discover required behavior by profiling the actual workload.")

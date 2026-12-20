@@ -7,7 +7,6 @@ import io.mazewall.profiler.*
 import io.mazewall.profiler.api.*
 import io.mazewall.profiler.api.BillOfBehavior
 import io.mazewall.profiler.api.EbpfLoad
-import io.mazewall.profiler.api.ObservationConstructorContract
 import io.mazewall.profiler.api.ObservationSource
 import io.mazewall.profiler.api.OpenFlagsEvidence
 import io.mazewall.profiler.api.PathResolutionQuality
@@ -16,7 +15,6 @@ import io.mazewall.profiler.api.ProfileObservation
 import io.mazewall.profiler.api.ProfileStrategy
 import io.mazewall.profiler.api.ProfilingCoverage
 import io.mazewall.profiler.api.StackAttribution
-import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

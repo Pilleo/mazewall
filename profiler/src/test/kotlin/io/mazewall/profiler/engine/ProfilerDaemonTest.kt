@@ -32,12 +32,10 @@ import io.mazewall.platform.syscall.*
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.profiler.*
 import io.mazewall.profiler.api.*
-import io.mazewall.profiler.api.ObservationConstructorContract
 import io.mazewall.profiler.ffi.ProfilerTransport
 import io.mazewall.profiler.ffi.RealProfilerTransport
 import io.mazewall.profiler.ffi.TransportNativeEngine
 import io.mazewall.profiler.internal.TraceStreamEndWire
-import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -443,11 +441,9 @@ class ProfilerDaemonTest {
             daemon.triggerGlobalShutdown("test")
             daemon.handleConnection(later)
             assertTrue(later.isLiveForIo(), "cutoff leaves the caller-owned socket open")
-            val delegateField = ProfilerDaemonEngine::class.java.getDeclaredField("delegate").apply { isAccessible = true }
-            val delegate = delegateField.get(daemon) as io.mazewall.platform.seccomp.daemon.SeccompDaemonEngine
             val outcome = org.junit.jupiter.api.Assertions.assertInstanceOf(
                 io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome.Incomplete::class.java,
-                delegate.cleanupOutcome,
+                daemon.cleanupOutcome,
             )
             assertTrue(
                 outcome.failures
@@ -456,7 +452,7 @@ class ProfilerDaemonTest {
                 .contains("EACCES"),
             )
             assertTrue(outcome.retryableOwnership.isEmpty())
-            delegate.retryCleanup()
+            daemon.retryCleanupForTest()
             assertEquals(1, attempts)
         } finally {
             LinuxNative.resetToDefault()
@@ -486,40 +482,18 @@ class ProfilerDaemonTest {
             }
         }
 
-        val engine = transport.daemon()
-
-        // Use reflection to replace clientSockets with a list that throws an OutOfMemoryError on add
-        val throwingList = object : java.util.concurrent.CopyOnWriteArrayList<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>>() {
-            override fun add(element: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>): Boolean {
+        val engine = transport.daemon(
+            connectionExecutor = throwingConnectionExecutor {
                 throw OutOfMemoryError("Simulated OOM on thread spawn limit")
-            }
-        }
-
-        val delegateField = ProfilerDaemonEngine::class.java.getDeclaredField("delegate")
-        delegateField.isAccessible = true
-        val delegate = delegateField.get(engine) as io.mazewall.platform.seccomp.daemon.SeccompDaemonEngine
-
-        val clientSocketsField = io.mazewall.platform.seccomp.daemon.SeccompDaemonEngine::class.java.getDeclaredField("clientSockets")
-        clientSocketsField.isAccessible = true
-        clientSocketsField.set(delegate, throwingList)
-
-        // Call handleNewConnection using reflection
-        val handleNewConnectionMethod = ProfilerDaemonEngine::class.java.getDeclaredMethod(
-            "handleNewConnection",
-            FileDescriptor::class.java,
+            },
         )
-        handleNewConnectionMethod.isAccessible = true
 
         // Because we threw OutOfMemoryError (which is an Error), handleNewConnection should rethrow it.
-        // Reflection wraps it in InvocationTargetException.
-        val exception = org.junit.jupiter.api.assertThrows<java.lang.reflect.InvocationTargetException> {
-            handleNewConnectionMethod.invoke(
-                engine,
-                TestFileDescriptors
-                .replace<FileDescriptorRole.UnixSocket>(99),
+        org.junit.jupiter.api.assertThrows<OutOfMemoryError> {
+            engine.handleNewConnection(
+                TestFileDescriptors.replace<FileDescriptorRole.UnixSocket>(99),
             )
         }
-        assertTrue(exception.cause is OutOfMemoryError, "Cause should be OutOfMemoryError")
 
         // Verify that the accepted client FD (mock transport accept returns 100) was closed
         assertTrue(closedFds.contains(100), "Socket FD 100 should have been closed to prevent leak")
@@ -534,40 +508,40 @@ class ProfilerDaemonTest {
             }
         }
 
-        val engine = transport.daemon()
-
-        // Use reflection to replace clientSockets with a list that throws an IllegalStateException on add
-        val throwingList = object : java.util.concurrent.CopyOnWriteArrayList<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>>() {
-            override fun add(element: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>): Boolean {
+        val engine = transport.daemon(
+            connectionExecutor = throwingConnectionExecutor {
                 error("Simulated client registration failure")
-            }
-        }
-
-        val delegateField = ProfilerDaemonEngine::class.java.getDeclaredField("delegate")
-        delegateField.isAccessible = true
-        val delegate = delegateField.get(engine) as io.mazewall.platform.seccomp.daemon.SeccompDaemonEngine
-
-        val clientSocketsField = io.mazewall.platform.seccomp.daemon.SeccompDaemonEngine::class.java.getDeclaredField("clientSockets")
-        clientSocketsField.isAccessible = true
-        clientSocketsField.set(delegate, throwingList)
-
-        // Call handleNewConnection using reflection
-        val handleNewConnectionMethod = ProfilerDaemonEngine::class.java.getDeclaredMethod(
-            "handleNewConnection",
-            FileDescriptor::class.java,
+            },
         )
-        handleNewConnectionMethod.isAccessible = true
 
         // Generic Exception should be swallowed, so this shouldn't throw.
         org.junit.jupiter.api.assertDoesNotThrow {
-            handleNewConnectionMethod.invoke(
-                engine,
-                TestFileDescriptors
-                .replace<FileDescriptorRole.UnixSocket>(99),
+            engine.handleNewConnection(
+                TestFileDescriptors.replace<FileDescriptorRole.UnixSocket>(99),
             )
         }
 
         // Verify that the accepted client FD (100) was closed
         assertTrue(closedFds.contains(100), "Socket FD 100 should have been closed on generic exception")
     }
+
+    private fun throwingConnectionExecutor(onExecute: () -> Unit): java.util.concurrent.ExecutorService =
+        object : java.util.concurrent.AbstractExecutorService() {
+            override fun shutdown() = Unit
+
+            override fun shutdownNow(): MutableList<Runnable> = mutableListOf()
+
+            override fun isShutdown(): Boolean = false
+
+            override fun isTerminated(): Boolean = false
+
+            override fun awaitTermination(
+                timeout: Long,
+                unit: java.util.concurrent.TimeUnit,
+            ): Boolean = true
+
+            override fun execute(command: Runnable) {
+                onExecute()
+            }
+        }
 }

@@ -8,8 +8,6 @@ import io.mazewall.platform.lifecycle.TestFileDescriptors
 import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.*
 import io.mazewall.profiler.api.*
-import io.mazewall.profiler.api.ObservationConstructorContract
-import io.mazewall.profiler.internal.engine.SyscallEventConstructorContract
 import io.mazewall.testing.awaitCondition
 import io.mazewall.testing.awaitOrFail
 import org.junit.jupiter.api.Test
@@ -22,16 +20,6 @@ import kotlin.test.assertTrue
 class ProfilerInstallerTest {
     private val native = MockNativeEngine().apply {
         syscallResult = LinuxNative.SyscallResult.Success(100L)
-    }
-
-    @Test
-    fun `installer accepts only an explicitly captured native context`() {
-        assertTrue(
-            ProfilerInstaller::class.java.declaredMethods
-                .filter { it.name == "installProfilingFilterForThread" }
-                .all { it.parameterTypes.firstOrNull() == ProfilerInstallationContext::class.java },
-            "ProfilerInstaller must not resolve a mutable LinuxNative singleton during installation",
-        )
     }
 
     @Test
