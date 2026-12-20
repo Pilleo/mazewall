@@ -36,6 +36,7 @@ import io.mazewall.ffi.internal.RecordingCapture
 import io.mazewall.ffi.internal.captureSyntheticStage2
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.PollFdSegment
+import io.mazewall.ffi.networking.SupervisorSocketUtils
 import io.mazewall.platform.engine.InvocationId
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.LiveArgumentMatch
@@ -629,12 +630,15 @@ internal class LiveDispatcherB7QualificationTest {
                     is PreludeOutcome.LiveListener -> {
                         val admission = assertIs<ConfinedHelperControl.LiveAdmission>(outcome.admission)
                         admission.attach(socket)
-                        val listener = RealSocketManager.recvDescriptor(socket, FileDescriptorRole.SeccompNotif)
-                            ?: error("missing listener fd over SCM_RIGHTS")
-                        ConfinedHelperChannel(native, socket, { stopped.get() }, { true }).send(
-                            byteArrayOf(0xac.toByte()),
-                            ConfinedDeadline.mint(native) { 5_000_000_000L },
-                        )
+                        val listenerChannel = ConfinedHelperChannel(native, socket, { stopped.get() }, { true })
+                        val listenerDeadline = ConfinedDeadline.mint(native) { 5_000_000_000L }
+                        val listener =
+                            SupervisorSocketUtils.recvDescriptor(socket, FileDescriptorRole.SeccompNotif, native) {
+                                check(listenerChannel.pollObservationInput(listenerDeadline)) {
+                                    "timed out waiting for listener fd over SCM_RIGHTS"
+                                }
+                            } ?: error("missing listener fd over SCM_RIGHTS")
+                        listenerChannel.send(byteArrayOf(0xac.toByte()), listenerDeadline)
                         liveListeners.add(LiveListenerSlot(socket, listener, admission))
                     }
                     else -> Unit
@@ -648,8 +652,10 @@ internal class LiveDispatcherB7QualificationTest {
         fun awaitLiveListeners(expected: Int): Boolean {
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
             while (liveListeners.size < expected && System.nanoTime() < deadline) {
+                daemonFailure.get()?.let { throw AssertionError("B7DaemonRelay failed while awaiting listener", it) }
                 LockSupport.parkNanos(1_000_000L)
             }
+            daemonFailure.get()?.let { throw AssertionError("B7DaemonRelay failed while awaiting listener", it) }
             return liveListeners.size >= expected
         }
 
