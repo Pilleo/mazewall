@@ -1,5 +1,6 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.fd.CleanupFailures
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
@@ -104,7 +105,7 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
                 try {
                     entry.retire()
                 } catch (cleanup: Throwable) {
-                    primary = rollbackFailure(failure, cleanup)
+                    primary = CleanupFailures.merge(failure, cleanup)
                 }
                 entry.ready.completeExceptionally(primary)
                 throw primary
@@ -149,7 +150,7 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
         try {
             retireAvailable(owners, attempted, failures)
             joinAcquisitions(owners, attempted, failures, deadline)
-            val primary = aggregate(failures)
+            val primary = failures.fold<Throwable, Throwable?>(null) { acc, next -> CleanupFailures.merge(acc, next) }
             cycle.failure = primary
             publishClose(owners, primary)
             primary?.let { throw it }
@@ -200,13 +201,6 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
         cleanup.outcome().failureOrNull()?.let(failures::add)
     }
 
-    private fun aggregate(failures: List<Throwable>): Throwable? {
-        val distinct = failures.distinctBy { IdentityFailure(it) }
-        val primary = distinct.firstOrNull { it is Error } ?: distinct.firstOrNull()
-        distinct.filter { it !== primary }.forEach { primary?.addSuppressed(it) }
-        return primary
-    }
-
     private fun publishClose(
         owners: List<Entry<T>>,
         failure: Throwable?,
@@ -233,27 +227,5 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
             Thread.currentThread().interrupt()
             throw interrupted
         }
-    }
-
-    private fun rollbackFailure(
-        startup: Throwable,
-        cleanup: Throwable,
-    ): Throwable {
-        if (startup === cleanup) return startup
-        return if (cleanup is Error && startup !is Error) {
-            cleanup.addSuppressed(startup)
-            cleanup
-        } else {
-            startup.addSuppressed(cleanup)
-            startup
-        }
-    }
-
-    private class IdentityFailure(
-        private val failure: Throwable,
-    ) {
-        override fun equals(other: Any?): Boolean = other is IdentityFailure && other.failure === failure
-
-        override fun hashCode(): Int = System.identityHashCode(failure)
     }
 }

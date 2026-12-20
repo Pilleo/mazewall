@@ -18,8 +18,7 @@ internal class ProfilerSessionMachineTest {
     @org.junit.jupiter.api.Test
     fun `terminal states reject new protocol input`() {
         val transition = ProfilerSessionMachine.evaluate(ProfilerState.Terminated(), ProfilerSessionEvent.AckSucceeded())
-        assertTrue(transition.protocolViolation)
-        assertTrue(transition.terminate)
+        assertEquals(SessionDirective.Terminate(protocolViolation = true), transition.directive)
     }
 
     companion object {
@@ -42,8 +41,7 @@ internal class ProfilerSessionMachineTest {
             val initialState: ProfilerState,
             val event: ProfilerSessionEvent,
             val expectedStateType: Class<out ProfilerState>,
-            val expectedTerminate: Boolean = false,
-            val expectedPassThrough: Boolean = false,
+            val expectedDirective: SessionDirective = SessionDirective.Continue,
         ) {
             override fun toString(): String = name
         }
@@ -69,7 +67,7 @@ internal class ProfilerSessionMachineTest {
                 initialState = active,
                 event = ProfilerSessionEvent.NoisePathBypassed,
                 expectedStateType = ProfilerState.ActiveSession::class.java,
-                expectedPassThrough = true,
+                expectedDirective = SessionDirective.BypassNoise,
             ),
             SessionTestCase(
                 name = "notified event delivered becomes waiting for ack",
@@ -88,21 +86,21 @@ internal class ProfilerSessionMachineTest {
                 initialState = waiting,
                 event = ProfilerSessionEvent.HandshakeFailed,
                 expectedStateType = ProfilerState.Terminated::class.java,
-                expectedTerminate = true,
+                expectedDirective = SessionDirective.Terminate(protocolViolation = false),
             ),
             SessionTestCase(
                 name = "handshake failure from notified terminates session",
                 initialState = notified,
                 event = ProfilerSessionEvent.HandshakeFailed,
                 expectedStateType = ProfilerState.Terminated::class.java,
-                expectedTerminate = true,
+                expectedDirective = SessionDirective.Terminate(protocolViolation = false),
             ),
             SessionTestCase(
                 name = "transport failure terminates an active session",
                 initialState = active,
                 event = ProfilerSessionEvent.TransportFailed,
                 expectedStateType = ProfilerState.Terminated::class.java,
-                expectedTerminate = true,
+                expectedDirective = SessionDirective.Terminate(protocolViolation = false),
             ),
             SessionTestCase(
                 name = "pass-through request keeps the notification waiting",
@@ -115,14 +113,14 @@ internal class ProfilerSessionMachineTest {
                 initialState = waiting.copy(passThroughRequested = true),
                 event = ProfilerSessionEvent.AckSucceeded(),
                 expectedStateType = ProfilerState.PassThrough::class.java,
-                expectedPassThrough = true,
+                expectedDirective = SessionDirective.EnterPassThrough,
             ),
             SessionTestCase(
                 name = "handshake failure terminates pending pass-through",
                 initialState = waiting.copy(passThroughRequested = true),
                 event = ProfilerSessionEvent.HandshakeFailed,
                 expectedStateType = ProfilerState.Terminated::class.java,
-                expectedTerminate = true,
+                expectedDirective = SessionDirective.Terminate(protocolViolation = false),
             ),
             SessionTestCase(
                 name = "ACK with shutdown takes precedence over pending pass-through",
@@ -180,8 +178,7 @@ internal class ProfilerSessionMachineTest {
             testCase.expectedStateType.isInstance(transition.state),
             "Expected ${testCase.expectedStateType.simpleName} but got ${transition.state.javaClass.simpleName}",
         )
-        assertEquals(testCase.expectedTerminate, transition.terminate)
-        assertEquals(testCase.expectedPassThrough, transition.passThrough)
+        assertEquals(testCase.expectedDirective, transition.directive)
     }
 
     @ParameterizedTest(name = "{0}")
@@ -189,8 +186,7 @@ internal class ProfilerSessionMachineTest {
     fun `verify non-applicable profiler events terminate as protocol violations`(testCase: ProtocolViolationCase) {
         val transition = ProfilerSessionMachine.evaluate(testCase.initialState, testCase.event)
         assertTrue(transition.state is ProfilerState.Terminated)
-        assertTrue(transition.terminate)
-        assertTrue(transition.protocolViolation)
+        assertEquals(SessionDirective.Terminate(protocolViolation = true), transition.directive)
     }
 
     @ParameterizedTest
@@ -198,6 +194,6 @@ internal class ProfilerSessionMachineTest {
     fun `post terminal observation is explicitly benign`(state: ProfilerState.Terminated) {
         val transition = ProfilerSessionMachine.evaluate(state, ProfilerSessionEvent.PostTerminalObserved)
         assertEquals(state, transition.state)
-        assertEquals(false, transition.protocolViolation)
+        assertEquals(SessionDirective.Continue, transition.directive)
     }
 }

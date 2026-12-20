@@ -1,6 +1,5 @@
 package io.mazewall.portal
 
-import io.mazewall.platform.fd.CleanupFailures
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
@@ -9,22 +8,38 @@ import java.nio.file.Path
 
 /** Explicit, bounded copy of a caller-owned input stream for worker-local reconstruction. */
 public class PortalInputSnapshot private constructor(
-    private val contents: ByteArray?,
-    private val spill: Path?,
+    private val backing: Backing,
     public val size: Int,
 ) : AutoCloseable {
+    private sealed interface Backing {
+        class InMemory(
+            val contents: ByteArray,
+        ) : Backing
+
+        class Spilled(
+            val path: Path,
+        ) : Backing
+    }
+
     /**
      * Returns a fresh worker-local view; this never exposes or closes the caller stream.
      * The caller owns the returned stream and must close it, or use [useStream].
      */
-    public fun openStream(): InputStream = contents?.inputStream() ?: Files.newInputStream(requireNotNull(spill))
+    public fun openStream(): InputStream =
+        when (val current = backing) {
+            is Backing.InMemory -> current.contents.inputStream()
+            is Backing.Spilled -> Files.newInputStream(current.path)
+        }
 
     public inline fun <T> useStream(block: (InputStream) -> T): T = openStream().use(block)
 
     public fun bytes(): ByteArray = useStream(InputStream::readBytes)
 
     override fun close() {
-        spill?.let(Files::deleteIfExists)
+        when (val current = backing) {
+            is Backing.InMemory -> Unit
+            is Backing.Spilled -> Files.deleteIfExists(current.path)
+        }
     }
 
     public data class Options(
@@ -84,7 +99,12 @@ public class PortalInputSnapshot private constructor(
                     val completedSpill = output
                     output = null
                     completedSpill?.close()
-                    if (spill == null) PortalInputSnapshot(memory.toByteArray(), null, size) else PortalInputSnapshot(null, spill, size)
+                    val completedSpillPath = spill
+                    if (completedSpillPath == null) {
+                        PortalInputSnapshot(Backing.InMemory(memory.toByteArray()), size)
+                    } else {
+                        PortalInputSnapshot(Backing.Spilled(completedSpillPath), size)
+                    }
                 },
                 rollback = {
                     attempt { output?.close() }

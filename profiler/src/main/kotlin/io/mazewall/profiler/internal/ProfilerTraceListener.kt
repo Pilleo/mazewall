@@ -246,27 +246,51 @@ internal class ProfilerTraceListener(
         )
     }
 
+    private enum class StartupState {
+        INITIAL,
+        SETTLED,
+        READY_PENDING,
+        FAILED_UNREPORTED,
+        REPORTED,
+    }
+
     private class StartupCoordinator(
         private val reportStartup: ListenerStartupReporter,
     ) {
         private val lock = Any()
-        private var reported = false
-        private var settled = false
-        private var failed = false
-        private var readyPending = false
+        private var state = StartupState.INITIAL
 
         fun report(status: SeccompListenerStartup) {
             val toEmit =
                 synchronized(lock) {
                     when (status) {
-                        is SeccompListenerStartup.Ready -> {
-                            readyPending = true
-                            claimIf { settled && !failed }?.let { status }
-                        }
-                        is SeccompListenerStartup.Failed -> {
-                            failed = true
-                            claimIf { true }?.let { status }
-                        }
+                        is SeccompListenerStartup.Ready ->
+                            when (state) {
+                                StartupState.INITIAL -> {
+                                    state = StartupState.READY_PENDING
+                                    null
+                                }
+                                StartupState.SETTLED -> {
+                                    state = StartupState.REPORTED
+                                    status
+                                }
+                                StartupState.READY_PENDING,
+                                StartupState.FAILED_UNREPORTED,
+                                StartupState.REPORTED,
+                                -> null
+                            }
+                        is SeccompListenerStartup.Failed ->
+                            when (state) {
+                                StartupState.REPORTED -> null
+                                StartupState.INITIAL,
+                                StartupState.SETTLED,
+                                StartupState.READY_PENDING,
+                                StartupState.FAILED_UNREPORTED,
+                                -> {
+                                    state = StartupState.REPORTED
+                                    status
+                                }
+                            }
                     }
                 }
             if (toEmit != null) {
@@ -276,20 +300,28 @@ internal class ProfilerTraceListener(
 
         fun markSettled(): Boolean =
             synchronized(lock) {
-                settled = true
-                readyPending && !failed && claimIf { true } != null
+                when (state) {
+                    StartupState.INITIAL -> {
+                        state = StartupState.SETTLED
+                        false
+                    }
+                    StartupState.READY_PENDING -> {
+                        state = StartupState.REPORTED
+                        true
+                    }
+                    StartupState.SETTLED,
+                    StartupState.FAILED_UNREPORTED,
+                    StartupState.REPORTED,
+                    -> false
+                }
             }
 
         fun markFailed() {
             synchronized(lock) {
-                failed = true
+                if (state != StartupState.REPORTED) {
+                    state = StartupState.FAILED_UNREPORTED
+                }
             }
-        }
-
-        private inline fun claimIf(condition: () -> Boolean): Unit? {
-            if (!condition() || reported) return null
-            reported = true
-            return Unit
         }
     }
 
