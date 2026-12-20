@@ -199,8 +199,8 @@ Mode B repurposes `libmazewall_stack_agent.so` (`live-stack=only` or `live-stack
 | Scope | Environment / Branch | Result (`2026-12-20`) |
 |---|---|---|
 | Mode B (Plan B: PR #740 + PR #742) | `master` (`6b39e1cf2`), CI Run `50672396634` | **9/9 CI green**; 130/130 native `ctest`; host B7 qualification passing; confined Docker B7 E2E passing (`B7_REAL_KERNEL_E2E_PASSED`) |
-| Mode A Compile & Host Tests (A-0) | `feat/tier-e-plan-a` (`-PincludeTierE=true`) | 6/6 source sets compile; **1048/1048** `test` (1 skipped); **20/20** `installedDistributionTest`; `ktlintCheck`, `detektMain`, `installDist`, `validateDocRefs`, `validateBacklog` pass |
-| Mode A Tooling Static Analysis | `feat/tier-e-plan-a` `:profiler-tier-e:detektTooling` | **68 pre-existing errors** in frozen `src/tooling/` (55 `NullableToStringCall`, 6 `IgnoredReturnValue`, 3 `CastNullableToNonNullableType`, 2 `HasPlatformType`, 2 `ForbiddenImport`) |
+| Mode A Compile & Host Tests (A-0/A-2) | `feat/tier-e-stage-a2` (`-PincludeTierE=true`) | 6/6 source sets compile; **909/909** `test` (1 skipped); **20/20** `installedDistributionTest`; `ktlintCheck`, `detektMain`, `detektTooling`, `installDist`, `validateDocRefs`, `validateBacklog` pass |
+| Mode A Tooling Static Analysis (A-2) | `feat/tier-e-stage-a2` `:profiler-tier-e:detektTooling` | **PASS (0 errors)** after pruning 55 superseded benchmark/matrix files (+ 43 obsolete tests, 2 Sep-2026 resource dirs) and fixing remaining violations |
 | Mode A Real-Kernel `agent-run` (A-1) | `mazewall-tier-e-rootful:latest` (kernel `7.2.11-x64v3-xanmod1`) | **PASS** (`exit=0`, `stack-captures=19`, `stack-failures=0`, `droppedEvents=0`, `OPENAT`/`READ`/`UNLINK`/`WRITE` with stacks, `complete=false`) |
 | Mode A Rootful Suite (A-1) | `:profiler-tier-e:rootfulContainerTest --rerun` | **26/26 PASS** (0 failed, 0 skipped, 13m35s; no leaked containers) |
 | Mode A `freshJvmTest` (A-1) | `mazewall-tier-e-rootful:latest` (separate JVMs) | **4/4 PASS** (`TierEEndToEndIntegrationTest` 3/3, `TierEDaemonNativeWorkflowIntegrationTest` 1/1; 0 failed, 0 skipped) |

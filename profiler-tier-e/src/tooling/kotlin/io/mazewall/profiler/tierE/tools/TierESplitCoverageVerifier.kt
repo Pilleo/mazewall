@@ -38,13 +38,13 @@ public object TierESplitCoverageVerifier {
                 val bytes = Files.readAllBytes(file)
                 (json.parseToJsonElement(String(bytes, Charsets.UTF_8)) as? JsonObject) to bytes
             } catch (failure: IOException) {
-                admission += "${file.fileName}: ${failure.message}"
+                admission += "${file.fileName}: ${failure.message ?: "unknown"}"
                 null to null
             } catch (failure: SerializationException) {
-                admission += "${file.fileName}: ${failure.message}"
+                admission += "${file.fileName}: ${failure.message ?: "unknown"}"
                 null to null
             } catch (failure: SecurityException) {
-                admission += "${file.fileName}: ${failure.message}"
+                admission += "${file.fileName}: ${failure.message ?: "unknown"}"
                 null to null
             }
         val (oracle, oracleBytes) = read(oracleFile)

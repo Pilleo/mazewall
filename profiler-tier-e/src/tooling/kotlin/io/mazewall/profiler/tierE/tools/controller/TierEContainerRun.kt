@@ -38,16 +38,16 @@ public class TierEContainerRun(
                     val result = execute(endpoint.command("stop", "-t", "2", name), Duration.ofSeconds(10), null)
                     if (result.exitCode != 0) failures += "$name stop failed: ${result.output}"
                 } catch (failure: IOException) {
-                    failures += "$name stop failed: ${failure.message}"
+                    failures += "$name stop failed: ${failure.message ?: "unknown"}"
                 } catch (failure: InterruptedException) {
                     Thread.currentThread().interrupt()
-                    failures += "$name stop failed: ${failure.message}"
+                    failures += "$name stop failed: ${failure.message ?: "unknown"}"
                 } catch (failure: IllegalStateException) {
-                    failures += "$name stop failed: ${failure.message}"
+                    failures += "$name stop failed: ${failure.message ?: "unknown"}"
                 } catch (failure: IllegalArgumentException) {
-                    failures += "$name stop failed: ${failure.message}"
+                    failures += "$name stop failed: ${failure.message ?: "unknown"}"
                 } catch (failure: SecurityException) {
-                    failures += "$name stop failed: ${failure.message}"
+                    failures += "$name stop failed: ${failure.message ?: "unknown"}"
                 }
             }
             if (failures.isNotEmpty()) error("Unsettled creation; exact containers retained: ${failures.joinToString("; ")}")
@@ -159,13 +159,13 @@ public class TierEContainerRun(
             val log = artifacts.resolve("$suffix.owner.log")
             if (Files.exists(log)) Files.createTempFile(artifacts, "$suffix.owner-", ".log") else log
         } catch (failure: IOException) {
-            failures += "$name log staging failed: ${failure.message}; stopped container retained for recovery: $name"
+            failures += "$name log staging failed: ${failure.message ?: "unknown"}; stopped container retained for recovery: $name"
             null
         } catch (failure: SecurityException) {
-            failures += "$name log staging failed: ${failure.message}; stopped container retained for recovery: $name"
+            failures += "$name log staging failed: ${failure.message ?: "unknown"}; stopped container retained for recovery: $name"
             null
         } catch (failure: UnsupportedOperationException) {
-            failures += "$name log staging failed: ${failure.message}; stopped container retained for recovery: $name"
+            failures += "$name log staging failed: ${failure.message ?: "unknown"}; stopped container retained for recovery: $name"
             null
         }
 
@@ -176,21 +176,21 @@ public class TierEContainerRun(
         failures: MutableList<String>,
         onInterrupted: () -> Unit,
     ) {
-        failures += "$name cleanup failed: ${failure.message}; retained for recovery: $name"
+        failures += "$name cleanup failed: ${failure.message ?: "unknown"}; retained for recovery: $name"
         try {
             val stopped = invoke(endpoint.command("stop", "-t", "2", name), Duration.ofSeconds(10), null)
             if (stopped.exitCode != 0 && !missing(stopped.output)) failures += "$name stop attempt failed: ${stopped.output}"
         } catch (retry: IOException) {
-            failures += "$name stop attempt failed: ${retry.message}"
+            failures += "$name stop attempt failed: ${retry.message ?: "unknown"}"
         } catch (retry: InterruptedException) {
             onInterrupted()
-            failures += "$name stop attempt failed: ${retry.message}"
+            failures += "$name stop attempt failed: ${retry.message ?: "unknown"}"
         } catch (retry: IllegalStateException) {
-            failures += "$name stop attempt failed: ${retry.message}"
+            failures += "$name stop attempt failed: ${retry.message ?: "unknown"}"
         } catch (retry: IllegalArgumentException) {
-            failures += "$name stop attempt failed: ${retry.message}"
+            failures += "$name stop attempt failed: ${retry.message ?: "unknown"}"
         } catch (retry: SecurityException) {
-            failures += "$name stop attempt failed: ${retry.message}"
+            failures += "$name stop attempt failed: ${retry.message ?: "unknown"}"
         }
     }
 
@@ -218,17 +218,17 @@ public class TierEContainerRun(
             Files.walk(shared).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::delete) }
             if (Files.exists(marker, NOFOLLOW_LINKS)) Files.delete(marker)
         } catch (failure: IOException) {
-            failures += "Shared fixture scratch cleanup failed: ${failure.message}; recovery path: $marker"
+            failures += "Shared fixture scratch cleanup failed: ${failure.message ?: "unknown"}; recovery path: $marker"
         } catch (failure: UncheckedIOException) {
-            failures += "Shared fixture scratch cleanup failed: ${failure.message}; recovery path: $marker"
+            failures += "Shared fixture scratch cleanup failed: ${failure.message ?: "unknown"}; recovery path: $marker"
         } catch (failure: IllegalStateException) {
-            failures += "Shared fixture scratch cleanup failed: ${failure.message}; recovery path: $marker"
+            failures += "Shared fixture scratch cleanup failed: ${failure.message ?: "unknown"}; recovery path: $marker"
         } catch (failure: IllegalArgumentException) {
-            failures += "Shared fixture scratch cleanup failed: ${failure.message}; recovery path: $marker"
+            failures += "Shared fixture scratch cleanup failed: ${failure.message ?: "unknown"}; recovery path: $marker"
         } catch (failure: SecurityException) {
-            failures += "Shared fixture scratch cleanup failed: ${failure.message}; recovery path: $marker"
+            failures += "Shared fixture scratch cleanup failed: ${failure.message ?: "unknown"}; recovery path: $marker"
         } catch (failure: UnsupportedOperationException) {
-            failures += "Shared fixture scratch cleanup failed: ${failure.message}; recovery path: $marker"
+            failures += "Shared fixture scratch cleanup failed: ${failure.message ?: "unknown"}; recovery path: $marker"
         }
     }
 

@@ -127,15 +127,8 @@ class TierETrustworthySettingsTest {
                 .getValue("pilot_rates")
                 .jsonPrimitive.content,
             )
-            val stage = selected.capacity!!.plan(1000, 1, 1, "pilot")
+            val stage = selected.capacity.plan(1000, 1, 1, "pilot")
             assertEquals(1, stage.batches)
-            val settings = TierEProfileExperimentRunner.stageSettings(selected.trustworthy, selected.capacity!!, stage, false)
-            assertEquals(1000, settings.sustainedRate)
-            assertEquals(1000, settings.iterations)
-            assertEquals(1, settings.batches)
-            assertEquals(0, settings.warmups)
-            assertEquals("tier-e-sustained-collector", settings.scope)
-            assertTrue(settings.benchmarkJavaOptions.contains("benchmark-max-retained-records="))
             Files.writeString(profile, document.replace("\"collector_cpu\":1", "\"collector_cpu\":0"))
             assertThrows(IllegalArgumentException::class.java) { TierEExperimentProfile.load(profile) }
             Files.writeString(profile, document.replace("\"stage_seconds\":1", "\"stage_seconds\":1,\"unknown\":true"))
@@ -180,10 +173,6 @@ class TierETrustworthySettingsTest {
         ),
         )
         assertTrue(settings.rawSysEnterAudit)
-        assertTrue(
-            "-Dmazewall.tier-e.benchmark-raw-sys-enter-audit=true" in
-            TierETrustworthyGuestCommand.java(settings, 0, 2),
-        )
         val exact = TierETrustworthySettings.load(
             mapOf(
             "MAZEWALL_TIER_E_BENCHMARK_SCOPE" to "tier-e-sustained-collector",
@@ -192,7 +181,6 @@ class TierETrustworthySettingsTest {
         ),
         )
         assertTrue(exact.exactAdmissionAudit)
-        assertTrue("-Dmazewall.tier-e.benchmark-exact-admission-audit=true" in TierETrustworthyGuestCommand.java(exact, 0, 2))
         assertThrows(IllegalArgumentException::class.java) {
             TierETrustworthySettings.load(mapOf("MAZEWALL_TIER_E_BENCHMARK_RAW_SYS_ENTER_AUDIT" to "maybe"))
         }

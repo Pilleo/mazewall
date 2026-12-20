@@ -7,10 +7,6 @@ class TierENativeCompatibilityTest {
     @Test
     fun `native cache overloads retain existing developer tooling JVM entrypoints`() {
         for ((type, name, parameters) in listOf(
-            Triple(TierETrustworthyRunner::class.java, "run", 6),
-            Triple(TierENodeNoiseProbe::class.java, "run", 9),
-            Triple(TierEProfileExperimentRunner::class.java, "run", 4),
-            Triple(TierERootfulPhaseProbe::class.java, "run", 3),
             Triple(TierERootfulGateRunner::class.java, "run", 6),
         )) {
             assertTrue(

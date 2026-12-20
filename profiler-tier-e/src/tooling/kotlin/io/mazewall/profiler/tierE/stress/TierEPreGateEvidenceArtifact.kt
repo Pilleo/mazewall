@@ -54,7 +54,7 @@ internal object TierEPreGateEvidenceArtifact {
         try {
             Files.newBufferedWriter(temporary, StandardCharsets.UTF_8, TRUNCATE_EXISTING).use { output ->
                 val binding = if (versionFive) {
-                    "\tdeclared_sha256=$oracleSha256\tmain_program_sha256=$mainProgramSha256\traw_program_sha256=$rawProgramSha256"
+                    "\tdeclared_sha256=${oracleSha256 ?: "null"}\tmain_program_sha256=${mainProgramSha256 ?: "null"}\traw_program_sha256=${rawProgramSha256 ?: "null"}"
                 } else {
                     ""
                 }

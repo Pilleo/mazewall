@@ -262,7 +262,7 @@ internal object TierEMatchedReport {
             "\"workload_total_ns\":${timing.workloadNanos}",
             "\"profiled_operations_per_second\":${operationsPerSecond(result.batches.sumOf { it.operations }, timing.workloadNanos)}",
             "\"lifecycle_overhead_ns\":${timing.lifecycleOverheadNanos}",
-            "\"cpu_ns\":${result.cpuNanos}",
+            "\"cpu_ns\":${result.cpuNanos ?: "null"}",
             "\"cpu_time_available\":${result.cpuNanos != null}",
             "\"peak_rss_bytes\":${result.peakRssBytes}",
             "\"workload_correctness\":\"${result.verdict.workloadCorrectness}\"",

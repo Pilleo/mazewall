@@ -123,7 +123,7 @@ public class TierETrustworthyContainerOwner(
         )
         retained = true
         if (stopFailure != null) throw stopFailure
-        check(stopped == null || stopped.exitCode == 0) { "Tier E runner stop failed: ${stopped?.output}" }
+        check(stopped == null || stopped.exitCode == 0) { "Tier E runner stop failed: ${stopped?.output.orEmpty()}" }
     }
 
     public fun finish(allowRetire: Boolean) {
