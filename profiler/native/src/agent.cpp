@@ -1650,7 +1650,11 @@ void JNICALL on_native_method_bind(
 #endif
         mazewall::live::jni::BindingUpdate update(env, jvmti, method, owner, selected);
         (void)replace_binding(kind, address, new_address);
-    } else if (live_startup_mode != LiveStartupMode::Only) {
+    } else if (live_startup_mode != LiveStartupMode::Only && capture_profile.admits(kind)) {
+        // capture_profile is immutable after Agent_OnLoad. Leave excluded bindings
+        // unbound so they pay zero proxy trampoline and zero uprobe/USDT marker traps,
+        // while BindingManifest::classify still validates every signature above and
+        // Mode B (Only/Shared) still unconditionally binds open0/openat0.
         (void)replace_binding(kind, address, new_address);
     }
 
