@@ -80,7 +80,7 @@ internal class ConfinedHelperSession(
 
     internal fun authenticateLiveSocket(target: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
         check(state is State.Ready && !stopping.get()) { "Confined helper is not Ready" }
-        plan.validate()
+        plan.validateDescriptors()
         authenticate(target)
         check(state is State.Ready && !stopping.get()) { "Confined helper was stopped" }
     }
@@ -91,7 +91,7 @@ internal class ConfinedHelperSession(
         deadline: ConfinedDeadline,
     ) {
         check(state is State.Ready && !stopping.get()) { "Confined helper was stopped" }
-        ConfinedHelperChannel(native, target, { stopping.get() || cancelled() }, context.daemonProcess::isAlive).send(bytes, deadline)
+        ConfinedHelperChannel(native, target, { Thread.currentThread().isInterrupted || stopping.get() || cancelled() }, context.daemonProcess::isAlive).send(bytes, deadline)
         check(state is State.Ready && !stopping.get()) { "Confined helper stopped during Live handoff" }
     }
 
@@ -107,7 +107,7 @@ internal class ConfinedHelperSession(
             }
             io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
                 action = {
-                    plan.validate()
+                    plan.validateDescriptors()
                     authenticate(current.connection.socket)
                     val connected = current.connection.channel
                     check(connected.pollFrame(deadline) == null) { "Unsolicited confined helper response after Ready" }
@@ -221,7 +221,7 @@ internal class ConfinedHelperSession(
         }
         connected.sendFrame(ConfinedHelperProtocol.Frame.Root(ConfinedHelperProtocol.RootTag.Complete, binding, plan.manifest.capabilities.size, deadline))
         expect(connected, ConfinedHelperProtocol.Frame.Control(ConfinedHelperProtocol.ControlTag.Ready, binding, deadline), deadline)
-        plan.validate()
+        plan.validateDescriptors()
         connected.checkDeadline(deadline)
         return connection
     }

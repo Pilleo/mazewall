@@ -9,6 +9,7 @@ import io.mazewall.enforcer.state.ContainerState
 import io.mazewall.enforcer.state.ContainmentRegistryEffect
 import io.mazewall.enforcer.state.ContainmentRegistryEffectInterpreter
 import io.mazewall.enforcer.state.ContainmentStateRegistry
+import io.mazewall.ffi.enforcer.networking.SupervisorSeccompNotifInstaller
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.seccomp.InstallSelfVerifier
@@ -30,6 +31,7 @@ internal object ContainedExecutorSeccompInstaller {
         combinedPolicy: PolicyDefinition<*>,
         scopingPolicy: InstallationScoping,
         attempt: InstallationAttempt,
+        coordinator: SupervisorSeccompNotifInstaller.UncontainedCoordinator? = null,
     ): Any? {
         val state = if (processWide) ContainmentStateRegistry.processState else ContainmentStateRegistry.threadState
         return when (val decision = FilterInstallationPlanner.plan(combinedPolicy, state)) {
@@ -47,6 +49,7 @@ internal object ContainedExecutorSeccompInstaller {
                     scopingPolicy,
                     attempt,
                     warnOnUnsafePrctl = combinedPolicy.allowUnsafePrctl,
+                    coordinator = coordinator,
                 )
             }
         }
@@ -99,6 +102,7 @@ internal object ContainedExecutorSeccompInstaller {
         scopingPolicy: InstallationScoping,
         attempt: InstallationAttempt,
         warnOnUnsafePrctl: Boolean = toInstall.allowUnsafePrctl,
+        coordinator: SupervisorSeccompNotifInstaller.UncontainedCoordinator? = null,
     ): AutoCloseable? {
         val arch = Arch.current()
         if (toInstall.hasSupervisedSyscalls) {
@@ -124,6 +128,7 @@ internal object ContainedExecutorSeccompInstaller {
                         onApplied,
                         attempt.native,
                         attempt.platform.capabilities.matrix.seccompUserNotifSupported,
+                        coordinator,
                     )
                 is InstallationScoping.Live ->
                     SupervisorInstaller.installLiveSupervisedFilterForThread(
@@ -132,6 +137,7 @@ internal object ContainedExecutorSeccompInstaller {
                         onApplied,
                         attempt.native,
                         attempt.platform.capabilities.matrix.seccompUserNotifSupported,
+                        coordinator,
                     )
             }
         }

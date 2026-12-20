@@ -18,7 +18,7 @@ last_verified: 2026-12-15
 ## Listener Installation vs `TSYNC`
 
 - The Linux kernel rejects combining `SECCOMP_FILTER_FLAG_TSYNC` with `SECCOMP_FILTER_FLAG_NEW_LISTENER` (`EINVAL`). Never combine them in one `seccomp(2)` call.
-- **Enforcer Supervisor**: Installs thread-local `NEW_LISTENER` filters per worker or uses explicit handoff via `SCM_RIGHTS` over `PrivateUnixEndpoint`.
+- **Enforcer Supervisor**: Installs thread-local `NEW_LISTENER` filters per worker or uses explicit handoff via `SCM_RIGHTS` over `PrivateUnixEndpoint`. When worker Landlock is enabled (`!processWide && policy.enforceLandlock && policy.hasSupervisedSyscalls`), `ContainedExecutors` pre-arms the one-shot `seccomp-install-coordinator` daemon thread before `landlock_restrict_self` (preserving ADR-001 Landlock-before-Seccomp ordering on the worker) so the coordinator, validation listener, and owner watcher threads retain Tier-1-only credentials without inheriting worker Landlock.
 - **Profiler Two-Step `TSYNC`**: For process-wide profiling, Step 1 installs the real filter with `NEW_LISTENER` (returning the listener FD), and Step 2 installs a single-instruction dummy `SECCOMP_RET_ALLOW` filter with `TSYNC` to propagate the full filter tree onto existing GC/JIT threads.
 
 ## Safe `ADDFD` Mediation

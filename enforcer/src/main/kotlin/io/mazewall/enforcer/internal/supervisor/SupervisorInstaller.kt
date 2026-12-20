@@ -146,6 +146,7 @@ internal object SupervisorInstaller {
         onFilterApplied: () -> Unit,
         native: NativeEngine,
         userNotifSupported: Boolean,
+        coordinator: SupervisorSeccompNotifInstaller.UncontainedCoordinator? = null,
     ): SupervisorSession {
         requireReusableInstallations()
         check(installations.get().isEmpty() && liveInstallations.get().isEmpty()) { "Live supervision requires a fresh platform thread" }
@@ -155,7 +156,6 @@ internal object SupervisorInstaller {
         var applied = false
         return ResourceRetirement.runWithFailureRollback(
             action = {
-                lifetime.start()
                 SupervisorSeccompNotifInstaller.installLiveOwned(
                     native,
                     userNotifSupported,
@@ -167,7 +167,11 @@ internal object SupervisorInstaller {
                         onFilterApplied()
                     },
                     SeccompInstallationGate.Direct,
-                ) { socket, ready -> lifetime.attach(socket, ready) }
+                    coordinator,
+                ) { socket, ready ->
+                    lifetime.start()
+                    lifetime.attach(socket, ready)
+                }
                 lifetime.requireReusable()
                 liveInstallations.get().add(lifetime)
                 SupervisorSession { lifetime.closeAndAwait() }
@@ -189,6 +193,7 @@ internal object SupervisorInstaller {
         onFilterApplied: () -> Unit,
         native: NativeEngine,
         userNotifSupported: Boolean,
+        coordinator: SupervisorSeccompNotifInstaller.UncontainedCoordinator? = null,
     ): SupervisorSession {
         requireReusableInstallations()
         check(liveInstallations.get().isEmpty()) { "Cannot install Legacy supervision over a Live listener" }
@@ -218,16 +223,16 @@ internal object SupervisorInstaller {
                 previousLease = if (ownedInstallations.isEmpty()) null else acquireCapturedTaskSession(capturedScoping, native)
                 lifetime.start()
                 runtime.register(tid)
-                SupervisorSeccompNotifInstaller.installOwned(
+                SupervisorSeccompNotifInstaller.installOwnedForThread(
                     native = native,
                     userNotifSupported = userNotifSupported,
                     socketPath = context.socketPath,
                     filter = filter,
-                    processWide = false,
                     onFilterApplied = {
                         applied = true
                         onFilterApplied()
                     },
+                    coordinator = coordinator,
                 ) { socketFd, readyLatch ->
                     val listener = JVMValidationListener(
                         socketFd,

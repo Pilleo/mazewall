@@ -27,6 +27,7 @@ import io.mazewall.seccomp.*
 import java.lang.foreign.MemorySegment
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -219,6 +220,81 @@ public object SupervisorSeccompNotifInstaller {
         }
     }
 
+    /** Pre-armed pre-Landlock daemon thread so coordinator and listener threads keep Tier-1-only credentials. */
+    internal class UncontainedCoordinator private constructor() : AutoCloseable {
+        private val started = CountDownLatch(1)
+        private val armed = CountDownLatch(1)
+        private val claimed = AtomicBoolean(false)
+        private val action = AtomicReference<(() -> Unit)?>(null)
+        private val thread: Thread = Thread
+            .ofPlatform()
+            .daemon(true)
+            .inheritInheritableThreadLocals(false)
+            .name("seccomp-install-coordinator")
+            .unstarted {
+                started.countDown()
+                awaitUninterruptibly(armed)
+                action.get()?.invoke()
+            }
+
+        private fun begin(): UncontainedCoordinator {
+            thread.start()
+            awaitUninterruptibly(started)
+            return this
+        }
+
+        fun dispatch(task: () -> Unit): Thread {
+            check(claimed.compareAndSet(false, true)) { "Uncontained coordinator already spent" }
+            action.set(task)
+            armed.countDown()
+            return thread
+        }
+
+        override fun close() {
+            if (claimed.compareAndSet(false, true)) {
+                armed.countDown()
+                joinUninterruptibly(thread)
+            }
+        }
+
+        internal fun isAliveForTest(): Boolean = thread.isAlive
+
+        companion object {
+            fun start(): UncontainedCoordinator = UncontainedCoordinator().begin()
+
+            private fun awaitUninterruptibly(latch: CountDownLatch) {
+                var interrupted = false
+                try {
+                    while (true) {
+                        try {
+                            latch.await()
+                            return
+                        } catch (_: InterruptedException) {
+                            interrupted = true
+                        }
+                    }
+                } finally {
+                    if (interrupted) Thread.currentThread().interrupt()
+                }
+            }
+
+            private fun joinUninterruptibly(target: Thread) {
+                var interrupted = false
+                try {
+                    while (target.isAlive) {
+                        try {
+                            target.join()
+                        } catch (_: InterruptedException) {
+                            interrupted = true
+                        }
+                    }
+                } finally {
+                    if (interrupted) Thread.currentThread().interrupt()
+                }
+            }
+        }
+    }
+
     private fun startCoordinator(
         native: NativeEngine,
         socketPath: String,
@@ -226,14 +302,21 @@ public object SupervisorSeccompNotifInstaller {
         handshake: SeccompInstallHandshake,
         mode: ValidationMode,
         hooks: CoordinatorHooks,
-    ): Thread =
-        Thread {
+        coordinator: UncontainedCoordinator?,
+    ): Thread {
+        val task: () -> Unit = {
             CoordinatorSession(native, socketPath, listenerFdVal, handshake, mode, hooks).run()
-        }.apply {
-            isDaemon = true
-            name = "seccomp-install-coordinator"
-            start()
         }
+        return if (coordinator != null) {
+            coordinator.dispatch(task)
+        } else {
+            Thread(task).apply {
+                isDaemon = true
+                name = "seccomp-install-coordinator"
+                start()
+            }
+        }
+    }
 
     public fun installOwned(
         socketPath: String,
@@ -313,6 +396,30 @@ public object SupervisorSeccompNotifInstaller {
             onFilterApplied,
             installationGate,
             ValidationMode.Legacy,
+            coordinator = null,
+        )
+    }
+
+    internal fun installOwnedForThread(
+        native: NativeEngine,
+        userNotifSupported: Boolean,
+        socketPath: String,
+        filter: BpfProgram<BpfStatus.Verified>,
+        onFilterApplied: () -> Unit,
+        coordinator: UncontainedCoordinator?,
+        onSocketConnected: (socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>, readyLatch: CountDownLatch) -> Unit,
+    ) {
+        installOwnedInternal(
+            native,
+            userNotifSupported,
+            socketPath,
+            filter,
+            processWide = false,
+            hooks = CoordinatorHooks(defaultConnect, defaultSend, latchListener(onSocketConnected)),
+            onFilterApplied = onFilterApplied,
+            installationGate = SeccompInstallationGate.Direct,
+            mode = ValidationMode.Legacy,
+            coordinator = coordinator,
         )
     }
 
@@ -351,6 +458,7 @@ public object SupervisorSeccompNotifInstaller {
             onFilterApplied,
             installationGate,
             ValidationMode.Legacy,
+            coordinator = null,
         )
     }
 
@@ -363,6 +471,7 @@ public object SupervisorSeccompNotifInstaller {
         receipt: LiveValidationTransport,
         onFilterApplied: () -> Unit,
         installationGate: SeccompInstallationGate,
+        coordinator: UncontainedCoordinator? = null,
         onSocketConnected: (FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>, CountDownLatch) -> Unit,
     ) {
         installOwnedInternal(
@@ -375,6 +484,7 @@ public object SupervisorSeccompNotifInstaller {
             onFilterApplied,
             installationGate,
             ValidationMode.Live(receipt),
+            coordinator,
         )
     }
 
@@ -388,6 +498,7 @@ public object SupervisorSeccompNotifInstaller {
         onFilterApplied: () -> Unit,
         installationGate: SeccompInstallationGate,
         mode: ValidationMode,
+        coordinator: UncontainedCoordinator?,
     ) {
         validateNotVirtual()
         requireUserNotif(userNotifSupported)
@@ -417,6 +528,7 @@ public object SupervisorSeccompNotifInstaller {
             handshake,
             mode,
             hooks,
+            coordinator,
         )
 
         val installation = CoordinatorCleanup()

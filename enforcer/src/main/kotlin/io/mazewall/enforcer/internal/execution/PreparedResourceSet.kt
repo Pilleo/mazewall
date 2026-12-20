@@ -259,7 +259,7 @@ internal class PreparedResourceSet private constructor(
         internal fun contentDigest(path: PreparedPath): String =
             java.nio.file.Files.newInputStream(path.descriptorPath()).use { input ->
                 val digest = MessageDigest.getInstance("SHA-256")
-                val buffer = ByteArray(8192)
+                val buffer = ByteArray(65536)
                 var count = input.read(buffer)
                 var bytes = 0L
                 while (count >= 0) {
