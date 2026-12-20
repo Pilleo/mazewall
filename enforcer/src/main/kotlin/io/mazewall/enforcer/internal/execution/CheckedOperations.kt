@@ -88,7 +88,7 @@ internal class CheckedOperationsImpl(
         afterClaim: () -> Unit,
     ): LiveSetup<InstallationOwner> = reserveCheckedScopingFlow(shared, association, preparation, request, capacity, beforeClaim, afterClaim, ::reserveCheckedOwner)
 
-    @Suppress("TooGenericExceptionCaught") // An ambiguous Reserve is retained and never replayed.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record native reserve failure (incl. IE/Error) as checkedUnknown before rethrowing.
     private fun reserveCheckedOwner(
         preparation: ScopingPreparation,
         contexts: NativeStackContexts,
@@ -116,7 +116,6 @@ internal class CheckedOperationsImpl(
         return result
     }
 
-    @Suppress("TooGenericExceptionCaught") // Preserve the exact post-publication attachment failure.
     private fun validatePublishedOwner(
         preparation: ScopingPreparation,
         owner: InstallationOwner,
@@ -125,11 +124,15 @@ internal class CheckedOperationsImpl(
         synchronized(shared.lock) {
             val scoping = shared.scoping
             scoping.checkedAttachPhase = CheckedAttachPhase.RawRetained(owner)
-            try {
-                val origin = scoping.checkedOrigin
-                check(origin != null && origin.preparation === preparation && scoping.preparation === preparation && origin.producer === Thread.currentThread())
-                check(scoping.checkedClaimed && !scoping.checkedUnknown && owner.capability === contexts)
-            } catch (failure: Throwable) {
+            val origin = scoping.checkedOrigin
+            val originMatches =
+                origin != null &&
+                    origin.preparation === preparation &&
+                    scoping.preparation === preparation &&
+                    origin.producer === Thread.currentThread()
+            val ownerMatches = scoping.checkedClaimed && !scoping.checkedUnknown && owner.capability === contexts
+            if (!originMatches || !ownerMatches) {
+                val failure = IllegalStateException("Published checked scoping owner failed validation")
                 if (scoping.checkedAttachmentFailure == null) scoping.checkedAttachmentFailure = failure
                 scoping.checkedUnknown = true
                 throw failure
@@ -137,7 +140,7 @@ internal class CheckedOperationsImpl(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // Preserve the original failure and keep uncertain construction counted.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record transition/notification failures (incl. Error) while keeping checkedUnknown.
     override fun abandon(
         preparation: ScopingPreparation,
         cause: Throwable?,

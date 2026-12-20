@@ -48,10 +48,16 @@ internal class PreparedPath private constructor(
         }
     }
 
-    internal class HelperSlot(
-        private val capture: io.mazewall.enforcer.internal.execution.HelperSupportCapture,
+    internal data class SlotCloseFailure(
+        val cause: Throwable,
+        val newlyDispatched: Boolean,
+    )
+
+    private class TrackedOPathSlot(
         private val native: NativeEngine,
         private val path: Path,
+        private val closeLabel: String,
+        private val inProgressMessage: String,
     ) {
         private sealed interface SlotState {
             data object NotOpened : SlotState
@@ -71,13 +77,7 @@ internal class PreparedPath private constructor(
 
         private var state: SlotState = SlotState.NotOpened
 
-        internal data class CloseFailure(
-            val cause: Throwable,
-            val newlyDispatched: Boolean,
-        )
-
         fun open(): PreparedPath {
-            check(capture.permits(this, native, cleanup = false)) { "Foreign helper support slot" }
             check(state === SlotState.NotOpened)
             val requested = path.toAbsolutePath().normalize()
             val resolved = requested.toRealPath()
@@ -94,27 +94,43 @@ internal class PreparedPath private constructor(
             return PreparedPath(requested, resolved, opened, before.isDirectory, identity, native).also { it.validate() }
         }
 
-        @Suppress("TooGenericExceptionCaught") // Retain Unknown and original fatal identity after close dispatch.
-        fun closeOwned(): CloseFailure? {
-            check(capture.permits(this, native, cleanup = true)) { "Foreign helper support cleanup" }
-            return when (val current = state) {
+        @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record close failure into SlotState.Unknown without replay so sibling slots close.
+        fun closeOwned(): SlotCloseFailure? =
+            when (val current = state) {
                 SlotState.NotOpened -> null
                 SlotState.Complete -> null
-                is SlotState.Unknown -> CloseFailure(current.cause, false)
-                SlotState.Dispatched -> error("Helper support close is in progress")
+                is SlotState.Unknown -> SlotCloseFailure(current.cause, newlyDispatched = false)
+                SlotState.Dispatched -> error(inProgressMessage)
                 is SlotState.Open -> {
                     state = SlotState.Dispatched
                     try {
-                        native.fileSystem.close(current.descriptor).getOrThrow("close helper support $path")
+                        native.fileSystem.close(current.descriptor).getOrThrow(closeLabel)
                         current.descriptor.markClosed()
                         state = SlotState.Complete
                         null
                     } catch (problem: Throwable) {
                         state = SlotState.Unknown(problem)
-                        CloseFailure(problem, true)
+                        SlotCloseFailure(problem, newlyDispatched = true)
                     }
                 }
             }
+    }
+
+    internal class HelperSlot(
+        private val capture: io.mazewall.enforcer.internal.execution.HelperSupportCapture,
+        private val native: NativeEngine,
+        path: Path,
+    ) {
+        private val slot = TrackedOPathSlot(native, path, "close helper support $path", "Helper support close is in progress")
+
+        fun open(): PreparedPath {
+            check(capture.permits(this, native, cleanup = false)) { "Foreign helper support slot" }
+            return slot.open()
+        }
+
+        fun closeOwned(): SlotCloseFailure? {
+            check(capture.permits(this, native, cleanup = true)) { "Foreign helper support cleanup" }
+            return slot.closeOwned()
         }
     }
 
@@ -127,7 +143,8 @@ internal class PreparedPath private constructor(
         private val path: Path,
         private val afterStore: () -> Unit,
     ) {
-        private var descriptor: FileDescriptor<FileDescriptorRole.OPath, FdState.Open, FdOwnership.Owned>? = null
+        internal var descriptor: FileDescriptor<FileDescriptorRole.OPath, FdState.Open, FdOwnership.Owned>? = null
+            private set
         private var dispatched = false
         private var started = false
 
@@ -172,70 +189,18 @@ internal class PreparedPath private constructor(
     internal class DirectSlot(
         private val owner: io.mazewall.enforcer.internal.execution.DirectResolutionCapture,
         private val native: NativeEngine,
-        private val path: Path,
+        path: Path,
     ) {
-        private sealed interface SlotState {
-            data object NotOpened : SlotState
-
-            class Open(
-                val descriptor: FileDescriptor<FileDescriptorRole.OPath, FdState.Open, FdOwnership.Owned>,
-            ) : SlotState
-
-            data object Dispatched : SlotState
-
-            data object Complete : SlotState
-
-            class Unknown(
-                val cause: Throwable,
-            ) : SlotState
-        }
-
-        internal data class CloseFailure(
-            val cause: Throwable,
-            val newlyDispatched: Boolean,
-        )
-
-        private var state: SlotState = SlotState.NotOpened
+        private val slot = TrackedOPathSlot(native, path, "close prepared resource", "Direct slot close is in progress")
 
         fun open(): PreparedPath {
             check(owner.permits(this, native, false))
-            check(state === SlotState.NotOpened)
-            val requested = path.toAbsolutePath().normalize()
-            val resolved = requested.toRealPath()
-            val before = Files.readAttributes(resolved, BasicFileAttributes::class.java)
-            require(before.isDirectory || before.isRegularFile)
-            val identity = checkNotNull(before.fileKey())
-            val opened =
-                NativeArena.ofConfined().use { arena ->
-                    native.fileSystem
-                        .open(arena.allocateFrom(resolved.toString()), OpenFlags(NativeConstants.O_PATH or NativeConstants.O_CLOEXEC or NativeConstants.O_NOFOLLOW))
-                        .getFdOrThrow("open prepared resource $requested", FileDescriptorRole.OPath)
-                }
-            state = SlotState.Open(opened)
-            return PreparedPath(requested, resolved, opened, before.isDirectory, identity, native).also { it.validate() }
+            return slot.open()
         }
 
-        @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: Retain Unknown and original fatal identity after close dispatch.
-        fun closeOwned(): CloseFailure? {
+        fun closeOwned(): SlotCloseFailure? {
             check(owner.permits(this, native, true))
-            return when (val current = state) {
-                SlotState.NotOpened -> null
-                SlotState.Complete -> null
-                is SlotState.Unknown -> CloseFailure(current.cause, newlyDispatched = false)
-                SlotState.Dispatched -> error("Direct slot close is in progress")
-                is SlotState.Open -> {
-                    state = SlotState.Dispatched
-                    try {
-                        native.fileSystem.close(current.descriptor).getOrThrow("close prepared resource")
-                        current.descriptor.markClosed()
-                        state = SlotState.Complete
-                        null
-                    } catch (problem: Throwable) {
-                        state = SlotState.Unknown(problem)
-                        CloseFailure(problem, newlyDispatched = true)
-                    }
-                }
-            }
+            return slot.closeOwned()
         }
     }
 

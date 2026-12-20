@@ -141,9 +141,12 @@ internal class RuntimeLegacyControl(
     private val opsPermit: RuntimeOperationsPermit,
     private val legacyGenerationOp: (RuntimeOperationsPermit, LegacyAcquisition, LegacyOwnershipKey, LegacyGenerationAction) -> Long,
 ) : LegacyControlOps {
-    private var active: LegacyAcquisition? = null
-    private var quiescence = CountDownLatch(0)
-    private var participants = 0
+    internal var active: LegacyAcquisition? = null
+        private set
+    internal var quiescence: CountDownLatch = CountDownLatch(0)
+        private set
+    internal var participants: Int = 0
+        private set
     private var epoch = 0L
     private var drainPermit: LegacyDrainPermit? = null
 
@@ -361,6 +364,8 @@ internal class LegacyPreparationTask(
     init {
         check(jobControl.matchesState(shared) && jobControl.matchesTaskContext(gate, physicalManager))
     }
+
+    internal fun belongsToControlForTest(expected: RuntimeLegacyControl): Boolean = jobControl === expected
 
     override fun run() {
         check(jobControl.matchesTaskContext(gate, physicalManager) && Thread.currentThread() === physicalManager.get())

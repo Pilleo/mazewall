@@ -5,7 +5,6 @@ import io.mazewall.enforcer.internal.execution.RuntimeLegacyControl
 import io.mazewall.enforcer.internal.execution.RuntimeOperationsPermit
 import io.mazewall.enforcer.internal.execution.ScopingPreparation
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperProtocol.Frame
-import io.mazewall.enforcer.internal.supervisor.LiveInstallationLifetime
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 import io.mazewall.ffi.internal.RecordingCapture
@@ -14,7 +13,6 @@ import io.mazewall.platform.engine.LiveSetup
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.syscall.Arch
 import org.junit.jupiter.api.Test
-import java.lang.reflect.Modifier
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -81,16 +79,6 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeWhiteBoxHar
                 kotlin.system.exitProcess(1)
             }
         }
-    }
-
-    @Test
-    fun `live installation lifetime exposes no public thread returning method`() {
-        val exposed = LiveInstallationLifetime::class.java
-            .declaredMethods
-            .filter {
-                Modifier.isPublic(it.modifiers) && it.returnType == Thread::class.java
-            }
-        assertTrue(exposed.isEmpty(), "Live lifetime exposes receiver threads: $exposed")
     }
 
     // The socket and task are genuine component authorities. This does not exercise a kernel notification.

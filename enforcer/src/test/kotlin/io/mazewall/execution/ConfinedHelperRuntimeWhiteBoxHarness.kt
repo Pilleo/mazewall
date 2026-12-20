@@ -6,6 +6,7 @@ import io.mazewall.enforcer.internal.execution.CanonicalAcquisition
 import io.mazewall.enforcer.internal.execution.GenerationPhase
 import io.mazewall.enforcer.internal.execution.HelperSupportCapture
 import io.mazewall.enforcer.internal.execution.HelperSweepController
+import io.mazewall.enforcer.internal.execution.LegacyPreparationTask
 import io.mazewall.enforcer.internal.execution.LiveCancellationPermit
 import io.mazewall.enforcer.internal.execution.LiveRelease
 import io.mazewall.enforcer.internal.execution.LiveValidationTransport
@@ -14,16 +15,15 @@ import io.mazewall.enforcer.internal.execution.LiveWorkers
 import io.mazewall.enforcer.internal.execution.OwnedDomain
 import io.mazewall.enforcer.internal.execution.OwnedInvocation
 import io.mazewall.enforcer.internal.execution.PreparedHelperReadPlan
-import io.mazewall.enforcer.internal.execution.PreparedRetirement
 import io.mazewall.enforcer.internal.execution.RuntimeLegacyControl
 import io.mazewall.enforcer.internal.execution.RuntimeOperationsPermit
 import io.mazewall.enforcer.internal.execution.ScopingPreparation
 import io.mazewall.enforcer.internal.execution.ScopingTestEffects
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperControl
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperSession
-import io.mazewall.enforcer.internal.supervisor.LiveInstallationLifetime
-import io.mazewall.enforcer.internal.supervisor.SocketHelperPool
+import io.mazewall.enforcer.internal.supervisor.SupervisorDaemonManager
 import io.mazewall.enforcer.internal.supervisor.SupervisorOwnedFd
+import io.mazewall.enforcer.internal.supervisor.liveObservationOfForTest
 import io.mazewall.ffi.enforcer.networking.SeccompInstallHandshake
 import io.mazewall.ffi.enforcer.networking.SupervisorSeccompNotifInstaller
 import io.mazewall.ffi.memory.NativeArena
@@ -41,7 +41,6 @@ import io.mazewall.platform.seccomp.daemon.NotificationWork
 import io.mazewall.platform.seccomp.daemon.PreludeOutcome
 import io.mazewall.platform.socket.RealSocketManager
 import java.lang.reflect.InvocationTargetException
-import java.lang.reflect.Method
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Semaphore
@@ -55,98 +54,50 @@ import kotlin.test.assertTrue
 
 /** Shared white-box state inspection and synthetic transfer harness for confined helper drain tests. */
 internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRuntimeHarness() {
-    protected fun runtimeState(runtime: ManagedRuntime): ManagedRuntime.RuntimeState =
+    private fun readRuntimeField(
+        runtime: ManagedRuntime,
+        name: String,
+    ): Any? =
         ManagedRuntime::class.java
-            .getDeclaredField("shared")
+            .getDeclaredField(name)
             .apply { isAccessible = true }
-            .get(runtime) as ManagedRuntime.RuntimeState
+            .get(runtime)
 
-    protected fun runtimeManager(runtime: ManagedRuntime): ThreadPoolExecutor =
-        ManagedRuntime::class.java
-            .getDeclaredField("manager")
-            .apply { isAccessible = true }
-            .get(runtime) as ThreadPoolExecutor
+    protected fun runtimeState(runtime: ManagedRuntime): ManagedRuntime.RuntimeState = readRuntimeField(runtime, "shared") as ManagedRuntime.RuntimeState
 
-    private fun domainHelperPlanField() =
-        OwnedDomain::class.java
-            .getDeclaredField("helperPlan")
-            .apply { isAccessible = true }
+    protected fun runtimeManager(runtime: ManagedRuntime): ThreadPoolExecutor = readRuntimeField(runtime, "manager") as ThreadPoolExecutor
 
-    protected fun domainHelperPlan(domain: OwnedDomain): PreparedHelperReadPlan = domainHelperPlanField().get(domain) as PreparedHelperReadPlan
+    protected fun domainHelperPlan(domain: OwnedDomain): PreparedHelperReadPlan = checkNotNull(domain.helperPlan)
 
     protected fun setDomainHelperPlan(
         domain: OwnedDomain,
         plan: PreparedHelperReadPlan?,
     ) {
-        domainHelperPlanField().set(domain, plan)
+        domain.helperPlan = plan
     }
 
-    protected fun domainHelperCapture(domain: OwnedDomain): HelperSupportCapture =
-        OwnedDomain::class.java
-            .getDeclaredField("helperCapture")
-            .apply { isAccessible = true }
-            .get(domain) as HelperSupportCapture
+    protected fun domainHelperCapture(domain: OwnedDomain): HelperSupportCapture = checkNotNull(domain.helperCapture)
 
-    protected fun preparedLandlockRuleset(landlock: PreparedLandlock): Any? =
-        PreparedLandlock::class.java
-            .getDeclaredField("acquiredRuleset")
-            .apply { isAccessible = true }
-            .get(landlock)
+    protected fun preparedLandlockRuleset(landlock: PreparedLandlock): Any? = landlock.acquiredRulesetForTest
 
-    protected fun preparedStackScopingBootstrap(wrapper: Any): Any =
-        checkNotNull(
-            wrapper::class.java
-                .getDeclaredField("bootstrap")
-                .apply { isAccessible = true }
-                .get(wrapper),
-        )
+    protected fun runtimeLegacyControl(runtime: ManagedRuntime): RuntimeLegacyControl = readRuntimeField(runtime, "legacyControl") as RuntimeLegacyControl
 
-    protected fun runtimeLegacyControl(runtime: ManagedRuntime): RuntimeLegacyControl =
-        ManagedRuntime::class.java
-            .getDeclaredField("legacyControl")
-            .apply { isAccessible = true }
-            .get(runtime) as RuntimeLegacyControl
+    protected fun runtimeOperations(runtime: ManagedRuntime): ManagedRuntime.RuntimeOperations = readRuntimeField(runtime, "operations") as ManagedRuntime.RuntimeOperations
 
-    protected fun runtimeOperations(runtime: ManagedRuntime): ManagedRuntime.RuntimeOperations =
-        ManagedRuntime::class.java
-            .getDeclaredField("operations")
-            .apply { isAccessible = true }
-            .get(runtime) as ManagedRuntime.RuntimeOperations
-
-    protected fun runtimeOperationsPermit(runtime: ManagedRuntime): RuntimeOperationsPermit =
-        checkNotNull(
-            ManagedRuntime::class.java
-                .getDeclaredField("operationsPermit")
-                .apply { isAccessible = true }
-                .get(runtime),
-        ) as RuntimeOperationsPermit
-
-    private fun domainHelperSessionField() =
-        OwnedDomain::class.java
-            .getDeclaredField("helperSession")
-            .apply { isAccessible = true }
+    protected fun runtimeOperationsPermit(runtime: ManagedRuntime): RuntimeOperationsPermit = checkNotNull(readRuntimeField(runtime, "operationsPermit")) as RuntimeOperationsPermit
 
     protected fun setDomainHelperSession(
         domain: OwnedDomain,
         session: ConfinedHelperSession?,
     ) {
-        domainHelperSessionField().set(domain, session)
+        domain.helperSession = session
     }
 
-    protected fun domainHelperSession(domain: OwnedDomain): ConfinedHelperSession? = domainHelperSessionField().get(domain) as? ConfinedHelperSession
+    protected fun domainHelperSession(domain: OwnedDomain): ConfinedHelperSession? = domain.helperSession
 
-    protected fun domainLiveWorkers(domain: OwnedDomain): LiveWorkers =
-        OwnedDomain::class.java
-            .getDeclaredField("liveWorkers")
-            .apply { isAccessible = true }
-            .get(domain) as LiveWorkers
+    protected fun domainLiveWorkers(domain: OwnedDomain): LiveWorkers = domain.liveWorkers
 
-    @Suppress("UNCHECKED_CAST")
-    protected fun domainThreads(domain: OwnedDomain): MutableList<Thread> =
-        OwnedDomain::class.java
-            .getDeclaredField("threads")
-            .apply { isAccessible = true }
-            .get(domain) as MutableList<Thread>
+    protected fun domainThreads(domain: OwnedDomain): MutableList<Thread> = domain.threads
 
     private fun domainPhaseField() =
         OwnedDomain::class.java
@@ -170,12 +121,9 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
                 .get(domain),
         ) as LiveCancellationPermit
 
-    protected fun domainAdmission(domain: OwnedDomain): Semaphore =
-        OwnedDomain::class.java
-            .getDeclaredField("admission")
-            .apply { isAccessible = true }
-            .get(domain) as Semaphore
+    protected fun domainAdmission(domain: OwnedDomain): Semaphore = domain.admission
 
+    // SUPPRESSION-RATIONALE: [security-encapsulation-proof] OwnedDomain.pending stays private; EnforcerEncapsulationArchitectureTest enforces no accessor exists.
     @Suppress("UNCHECKED_CAST")
     protected fun domainPending(domain: OwnedDomain): MutableSet<Any> =
         OwnedDomain::class.java
@@ -183,19 +131,9 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
             .apply { isAccessible = true }
             .get(domain) as MutableSet<Any>
 
-    protected fun lifetimeReactor(lifetime: LiveInstallationLifetime): Thread? =
-        LiveInstallationLifetime::class.java
-            .getDeclaredField("reactor")
-            .apply { isAccessible = true }
-            .get(lifetime) as? Thread
+    protected fun isPlanClosed(plan: PreparedHelperReadPlan): Boolean = plan.isClosedForTest()
 
-    protected fun isPlanClosed(plan: PreparedHelperReadPlan): Boolean =
-        PreparedHelperReadPlan::class.java
-            .getDeclaredField("closed")
-            .apply { isAccessible = true }
-            .getBoolean(plan)
-
-    private fun scopingMethod(): Method =
+    private fun scopingMethod() =
         ManagedRuntime::class.java
             .getDeclaredMethod("prepareScoping", Policy::class.java, DomainLimits::class.java, PreparedStackScoping::class.java, ScopingTestEffects::class.java)
             .apply { isAccessible = true }
@@ -213,13 +151,9 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
             throw failure.targetException
         }
 
-    protected fun invocationTaskEnd(invocation: OwnedInvocation<*>): Any? =
-        OwnedInvocation::class.java
-            .getDeclaredField("taskEnd")
-            .apply { isAccessible = true }
-            .get(invocation)
+    protected fun invocationTaskEnd(invocation: OwnedInvocation<*>): Any? = invocation.taskEnd
 
-    private fun awaitHelperSweepMethod(): Method =
+    private fun awaitHelperSweepMethod() =
         ManagedRuntime::class.java
             .declaredMethods
             .single { it.name.startsWith("awaitHelperSweep-") }
@@ -243,39 +177,16 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
         beforeWait: () -> Unit = {},
     ): ScopingTestEffects = ScopingTestEffects(afterTypedStore, waitFailureObserver, afterDomainCommit, beforeWait)
 
-    protected fun notificationWorkObservation(work: NotificationWork): Any? =
-        work.javaClass
-            .getDeclaredField("observation")
-            .apply { isAccessible = true }
-            .get(work)
+    protected fun notificationWorkObservation(work: NotificationWork): Any? = liveObservationOfForTest(work)
 
     protected fun canonicalOwnerHelperManager(owner: CanonicalAcquisition): Any? = owner.helperManager
 
-    protected fun confinedHelperManagerOriginalContext(manager: Any): Any? =
-        manager.javaClass
-            .getDeclaredField("confinedOriginalContext")
-            .apply { isAccessible = true }
-            .get(manager)
+    protected fun confinedHelperManagerOriginalContext(manager: Any): Any? = (manager as SupervisorDaemonManager).confinedOriginalContextForTest()
 
     protected fun clearLiveWorkerSlotPublication(
         slot: LiveWorkerSlot,
         beforeUnlock: () -> Unit = {},
-    ) {
-        val gate =
-            checkNotNull(
-                LiveWorkerSlot::class.java
-                    .getDeclaredField("gate")
-                    .apply { isAccessible = true }
-                    .get(slot),
-            )
-        synchronized(gate) {
-            LiveWorkerSlot::class.java
-                .getDeclaredField("publication")
-                .apply { isAccessible = true }
-                .set(slot, null)
-            beforeUnlock()
-        }
-    }
+    ) = slot.clearPublicationForTest(beforeUnlock)
 
     protected fun callRuntimeInline(
         runtime: ManagedRuntime,
@@ -294,59 +205,19 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
         invocation: OwnedInvocation<*>,
         slot: LiveWorkerSlot,
         lease: TaskLease?,
-    ) {
-        val endMethod =
-            invocation.javaClass.declaredMethods
-                .single { it.name == "endLiveTask" }
-                .apply { isAccessible = true }
-        try {
-            endMethod.invoke(invocation, slot, lease)
-        } catch (failure: InvocationTargetException) {
-            throw failure.targetException
-        }
-    }
+    ) = invocation.endLiveTask(slot, checkNotNull(lease))
 
-    protected fun invocationTaskReceipt(invocation: OwnedInvocation<*>): Any? =
-        OwnedInvocation::class.java
-            .getDeclaredField("taskReceipt")
-            .apply { isAccessible = true }
-            .get(invocation)
+    protected fun invocationTaskReceipt(invocation: OwnedInvocation<*>): Any? = invocation.taskReceipt
 
-    protected fun runtimeHelperSweep(runtime: ManagedRuntime): HelperSweepController =
-        ManagedRuntime::class.java
-            .getDeclaredField("helperSweep")
-            .apply { isAccessible = true }
-            .get(runtime) as HelperSweepController
+    protected fun runtimeHelperSweep(runtime: ManagedRuntime): HelperSweepController = readRuntimeField(runtime, "helperSweep") as HelperSweepController
 
-    protected fun helperCaptureOwner(capture: HelperSupportCapture): Any =
-        checkNotNull(
-            capture.javaClass
-                .getDeclaredField("owner")
-                .apply { isAccessible = true }
-                .get(capture),
-        )
+    protected fun helperCaptureOwner(capture: HelperSupportCapture): Any = capture.ownerIdentityForTest
 
-    protected fun helperCaptureClaimCarrier(capture: HelperSupportCapture): ScopingPreparation.ClaimProgress {
-        val owner = helperCaptureOwner(capture)
-        return owner.javaClass
-            .getDeclaredField("carrier")
-            .apply { isAccessible = true }
-            .get(owner) as ScopingPreparation.ClaimProgress
-    }
+    protected fun helperCaptureClaimCarrier(capture: HelperSupportCapture): ScopingPreparation.ClaimProgress = capture.claimCarrierForTest
 
-    protected fun helperPlanSupportOwner(plan: PreparedHelperReadPlan): Any? =
-        plan.javaClass
-            .getDeclaredField("supportOwner")
-            .apply { isAccessible = true }
-            .get(plan)
+    protected fun helperPlanSupportOwner(plan: PreparedHelperReadPlan): Any? = plan.supportOwner
 
-    protected fun domainLiveRelease(domain: OwnedDomain): LiveRelease =
-        checkNotNull(
-            domain.javaClass
-                .getDeclaredField("liveRelease")
-                .apply { isAccessible = true }
-                .get(domain),
-        ) as LiveRelease
+    protected fun domainLiveRelease(domain: OwnedDomain): LiveRelease = checkNotNull(domain.liveReleaseForTest)
 
     protected fun preparedResourcesPhaseName(resources: PreparedOperationResources): String = resources.phaseNameForTest()
 
@@ -360,11 +231,7 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
             .set(definition, paths)
     }
 
-    protected fun legacyControlParticipants(control: RuntimeLegacyControl): Int =
-        control.javaClass
-            .getDeclaredField("participants")
-            .apply { isAccessible = true }
-            .getInt(control)
+    protected fun legacyControlParticipants(control: RuntimeLegacyControl): Int = control.participants
 
     protected fun queuedPreparationQuiescence(
         fixture: RuntimeFixture,
@@ -377,80 +244,21 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
             assertEquals(1, manager.queue.size)
             assertSame(queued, manager.queue.single())
             val control = runtimeLegacyControl(fixture.runtime)
-            val jobControl =
-                queued.javaClass
-                    .getDeclaredField("jobControl")
-                    .apply { isAccessible = true }
-                    .get(queued)
-            assertSame(control, jobControl)
-            val quiescence =
-                control.javaClass
-                    .getDeclaredField("quiescence")
-                    .apply { isAccessible = true }
-                    .get(control) as CountDownLatch
-            quiescence.also { assertEquals(1L, it.count) }
+            assertTrue(assertIs<LegacyPreparationTask>(queued).belongsToControlForTest(control))
+            control.quiescence.also { assertEquals(1L, it.count) }
         }
     }
 
-    @Suppress("UNCHECKED_CAST")
-    protected fun confinedReapAttempt(fixture: RuntimeFixture): CountDownLatch {
-        val pool = fixture.relay.pool
-        val gate =
-            checkNotNull(
-                SocketHelperPool::class.java
-                    .getDeclaredField("gate")
-                    .apply { isAccessible = true }
-                    .get(pool),
-            )
-        return synchronized(gate) {
-            // This fixture owns one prestarted pool and one confined session.
-            val sessions =
-                SocketHelperPool::class.java
-                    .getDeclaredField("sessions")
-                    .apply { isAccessible = true }
-                    .get(pool) as Set<*>
-            val session = requireNotNull(sessions.single())
-            val jobs =
-                session.javaClass
-                    .getDeclaredField("jobs")
-                    .apply { isAccessible = true }
-                    .get(session) as Set<*>
-            val job = requireNotNull(jobs.single())
-            val work =
-                assertIs<SocketHelperPool.Work.Confined>(
-                    job.javaClass
-                        .getDeclaredField("work")
-                        .apply { isAccessible = true }
-                        .get(job),
-                )
-            val confined =
-                session.javaClass
-                    .getDeclaredField("confined")
-                    .apply { isAccessible = true }
-                    .get(session)
-            assertSame(confined, work)
-            val reaping =
-                job.javaClass
-                    .getDeclaredField("reaping")
-                    .apply { isAccessible = true }
-                    .get(job) as CountDownLatch
-            reaping.also { assertEquals(1L, it.count) }
-        }
-    }
+    protected fun confinedReapAttempt(fixture: RuntimeFixture): CountDownLatch =
+        fixture.relay.pool
+        .singleConfinedReapLatchForTest()
+        .also { assertEquals(1L, it.count) }
 
     protected fun dedicatedRetirementThread(runtime: ManagedRuntime): Thread {
         val state = runtimeState(runtime)
         return synchronized(state.lock) {
             val domain = assertIs<OwnedDomain>(state.domains.values.single())
-            val retirement =
-                OwnedDomain::class.java
-                    .getDeclaredField("retirement")
-                    .apply { isAccessible = true }
-                    .get(domain) as PreparedRetirement
-            PreparedRetirement::class.java
-                .getDeclaredField("thread")
-                .apply { isAccessible = true }
-                .get(retirement) as Thread
+            checkNotNull(domain.retirement).thread
         }
     }
 

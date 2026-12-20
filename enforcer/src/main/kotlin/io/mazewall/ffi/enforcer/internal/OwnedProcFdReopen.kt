@@ -14,6 +14,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.OpenFlags
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
@@ -48,8 +49,6 @@ internal class OwnedProcFdReopen(
         }
     }
 
-    // SUPPRESSION-RATIONALE: [cleanup-boundary] Closes reopened descriptor if post-open identity check fails and preserves primary failure.
-    @Suppress("TooGenericExceptionCaught")
     fun reopenRegular(
         pinned: SupervisorOwnedFd,
         proc: SupervisorOwnedFd,
@@ -63,16 +62,12 @@ internal class OwnedProcFdReopen(
             )
         }
         if (result is SupervisorDescriptorResult.Opened) {
-            try {
-                require(regularKey(pinned) == before && regularKey(result.descriptor) == before) { "Pinned/readable object identity changed" }
-            } catch (expectedIdentityFailure: Throwable) {
-                try {
-                    result.descriptor.close()
-                } catch (expectedCloseFailure: Throwable) {
-                    expectedIdentityFailure.addSuppressed(expectedCloseFailure)
-                }
-                throw expectedIdentityFailure
-            }
+            ResourceRetirement.runWithRollback(
+                action = {
+                    require(regularKey(pinned) == before && regularKey(result.descriptor) == before) { "Pinned/readable object identity changed" }
+                },
+                rollback = result.descriptor::close,
+            )
         }
         return result
     }

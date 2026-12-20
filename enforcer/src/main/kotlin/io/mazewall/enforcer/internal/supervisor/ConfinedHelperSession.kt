@@ -58,7 +58,9 @@ internal class ConfinedHelperSession(
             val receipt: ConfinedHelperProtocol.Frame.Retired,
         ) : State
 
-        data object Retired : State
+        class Retired(
+            val receipt: ConfinedHelperProtocol.Frame.Retired,
+        ) : State
     }
 
     private val lock = ReentrantLock()
@@ -66,6 +68,8 @@ internal class ConfinedHelperSession(
 
     @Volatile private var state: State = State.Unprepared
     val retired: Boolean get() = state is State.Retired
+    internal val retiredReceiptForTest: ConfinedHelperProtocol.Frame.Retired?
+        get() = (state as? State.Retired)?.receipt
 
     internal fun readyChannel(): ConfinedHelperChannel = checkNotNull((state as? State.Ready)?.connection?.channel) { "Confined helper is not Ready" }
 
@@ -213,7 +217,7 @@ internal class ConfinedHelperSession(
                 }
                 activeSocket?.let(::closeSocket)
                 activeSocket = null
-                state = State.Retired
+                state = State.Retired(recordedReceipt)
             } catch (failure: Throwable) {
                 val cleanup = SocketCleanup()
                 cleanup.attempt { throw failure }

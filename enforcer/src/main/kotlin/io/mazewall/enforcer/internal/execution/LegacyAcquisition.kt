@@ -59,7 +59,8 @@ internal class LegacyAcquisition(
     internal var resourcesStep = Step.NOT_ATTEMPTED
     internal var failure: Throwable? = null
     private var initialFailure: Throwable? = null
-    private var rawCleanupFailure: Throwable? = null
+    internal var rawCleanupFailure: Throwable? = null
+        private set
     private var rawProofFailure: Throwable? = null
     private var rawMetadataFailure: Throwable? = null
     internal var historyBlocked = false
@@ -194,7 +195,7 @@ internal class LegacyAcquisition(
             DomainDrainSnapshot(rulesetStep == Step.COMPLETE && resourcesStep == Step.COMPLETE, 0, 0, failure)
         }
 
-    @Suppress("TooGenericExceptionCaught") // The original carrier retains every acquisition before rethrowing its failure.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record acquisition failure under gate before staged cleanup and reconciled rethrow.
     fun acquireAndCommit(): OwnedDomain {
         requireManager()
         synchronized(gate) {
@@ -420,7 +421,7 @@ internal class LegacyAcquisition(
         if (second != null) throw second
     }
 
-    @Suppress("TooGenericExceptionCaught") // Preserve the original failure and disposition before fallible reconciliation.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Isolate per-stage cleanup/proof/metadata failures so sibling stages finish before rethrowing Errors.
     private fun runCleanupStage(ruleset: Boolean): Error? {
         if (!reserveCleanup(ruleset)) return null
         var dispatched = false

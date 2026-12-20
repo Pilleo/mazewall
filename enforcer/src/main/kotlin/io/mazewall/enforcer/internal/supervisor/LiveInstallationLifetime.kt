@@ -35,6 +35,16 @@ internal class LiveInstallationLifetime(
 
     @Volatile private var reactor: Thread? = null
 
+    internal fun hasReactorForTest(): Boolean = reactor != null
+
+    internal fun isReactorAliveForTest(): Boolean = reactor?.isAlive == true
+
+    internal fun awaitReactorExitForTest(timeoutMillis: Long): Boolean {
+        val current = reactor ?: return true
+        current.join(timeoutMillis)
+        return !current.isAlive
+    }
+
     @Volatile private var endpoint: LiveObservationEndpoint? = null
 
     @Synchronized

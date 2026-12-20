@@ -45,7 +45,7 @@ internal class OwnedDomain(
     val limits: DomainLimits,
     private val policy: PolicyDefinition<*>,
     private val environment: InstallationEnvironment,
-    private val preparedLandlock: PreparedLandlock?,
+    internal val preparedLandlock: PreparedLandlock?,
     private val preparedOperation: PreparedOperationResources?,
     name: String,
     internal val scoping: FrozenStackScoping,
@@ -61,10 +61,21 @@ internal class OwnedDomain(
     private val bootstrap = Thread.currentThread()
     private val liveHelperContext = (scoping as? FrozenStackScoping.Live)?.bootstrap?.helperContext
     private val helperPreparationEnded = CountDownLatch(if (confined != null || liveHelperContext != null) 1 else 0)
-    private var helperPlan: PreparedHelperReadPlan? = liveCarrier?.helperPlan
-    private var helperCapture: HelperSupportCapture? = liveCarrier?.helperCapture
+    internal val preparedOperationForTest: PreparedOperationResources?
+        get() = preparedOperation
+    internal val liveHelperContextForTest: io.mazewall.enforcer.internal.supervisor.SupervisorContext?
+        get() = liveHelperContext
+    internal val admittedCountForTest: Long
+        get() = admitted.get()
+
+    internal val liveReleaseForTest: LiveRelease?
+        get() = synchronized(lock) { liveRelease }
+
+    internal var helperPlan: PreparedHelperReadPlan? = liveCarrier?.helperPlan
+    internal var helperCapture: HelperSupportCapture? = liveCarrier?.helperCapture
+        private set
     private var helperCleanupActor: Thread? = null
-    private var helperSession: ConfinedHelperSession? = null
+    internal var helperSession: ConfinedHelperSession? = null
     private var helperRelease = if (confined == null && liveCarrier == null) HelperRelease.Released else HelperRelease.Retained
     private var helperPinsClosed = false
     private var operationClosed = false
@@ -73,12 +84,14 @@ internal class OwnedDomain(
     private var directReleased = false
     private var directRulesetComplete = false
     private val startup = CountDownLatch(limits.workers)
-    private val threads = CopyOnWriteArrayList<Thread>()
-    private val liveWorkers = LiveWorkers(this, lock, limits.workers, environment.native)
+
+    @Volatile
+    internal var threads: CopyOnWriteArrayList<Thread> = CopyOnWriteArrayList()
+    internal val liveWorkers = LiveWorkers(this, lock, limits.workers, environment.native)
     private var nextWorkerSlot = 0
     private val pending = ConcurrentHashMap.newKeySet<OwnedInvocation<*>>()
     private val liveCancellationPermit = LiveCancellationPermit()
-    private val admission = Semaphore(limits.maxAdmissions)
+    internal val admission = Semaphore(limits.maxAdmissions)
     private val admitted = AtomicLong()
     private val rejected = AtomicLong()
     internal val invocationMetrics = DomainInvocationMetrics()
@@ -123,7 +136,7 @@ internal class OwnedDomain(
         helperPlanProvider = { helperPlan },
     )
     internal val liveHelperRetirement = LiveHelperRetirement()
-    private val retirement: PreparedRetirement? = if (preparedLandlock != null || preparedOperation != null || confined != null) {
+    internal val retirement: PreparedRetirement? = if (preparedLandlock != null || preparedOperation != null || confined != null) {
         PreparedRetirement(name + "resource-retirement", {
             awaitPhysicalWorkers(helperPreparationEnded, executor, threads)
             liveWorkerAdmission.awaitReceivers()
@@ -185,7 +198,7 @@ internal class OwnedDomain(
         validateResources()
     }
 
-    @Suppress("TooGenericExceptionCaught") // startup/retirement boundary preserves fatal identity and owns executor bookkeeping
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [host-boundary] Record worker startup/body/receipt failures, retire executor, rethrow only Errors.
     private fun runWorker(
         runnable: Runnable,
         slot: LiveWorkerSlot,
@@ -272,8 +285,6 @@ internal class OwnedDomain(
             null
         }
 
-    // SUPPRESSION-RATIONALE: [cleanup-boundary] Retain all domain teardown step failures, preserve interrupt flag, and promote fatal Errors.
-    @Suppress("TooGenericExceptionCaught")
     fun fail(problem: Throwable) {
         var hasActiveLiveTask = false
         val first = synchronized(lock) {
@@ -291,31 +302,16 @@ internal class OwnedDomain(
             }
             return
         }
-        var cleanup: Throwable? = null
-        var interrupted = false
-
-        fun retain(block: () -> Unit) {
-            try {
-                block()
-            } catch (failure: Throwable) {
-                interrupted = interrupted || failure.wasInterrupted()
-                cleanup = CleanupFailures.merge(cleanup, failure)
-            }
-        }
-
-        retain(::invalidateLiveAdmission)
-        retain { executor.shutdownNow() }
-        retain { retirement?.request() }
-        retain {
-            ArrayList(pending).forEach { task ->
-                retain { task.generationFailed(first) }
-            }
-        }
-        val failure = cleanup
+        val cleanup = ResourceRetirement()
+        cleanup.attempt(::invalidateLiveAdmission)
+        cleanup.attempt { executor.shutdownNow() }
+        cleanup.attempt { retirement?.request() }
+        cleanup.attempt { ArrayList(pending).forEach { task -> cleanup.attempt { task.generationFailed(first) } } }
+        val failure = cleanup.failure
         try {
             if (failure != null) recordCleanupFailure(cleanupFailure, failure)
         } finally {
-            if (interrupted) Thread.currentThread().interrupt()
+            cleanup.finishFailure()
         }
         if (failure is Error) throw failure
     }
@@ -548,7 +544,7 @@ internal class OwnedDomain(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // Commit exact Unknown and history before propagating any live cleanup failure.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Commit Unknown/Retained under lock without interrupting retry actor on historical IE.
     private fun releaseLiveResources(allowPendingRetry: Boolean = false) {
         check(liveWorkerAdmission.receiversExited()) { "Live receiver still owns its resources" }
         val live = scoping as FrozenStackScoping.Live
@@ -568,7 +564,7 @@ internal class OwnedDomain(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // Failed helper reap retains every original; later retries keep the first cleanup failure.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record confined-retirement failure before resetting state without interrupting retry actor on IE.
     private fun releaseConfinedResources(deadline: ConfinedDeadline) {
         val claimed = synchronized(lock) {
             when (helperRelease) {
@@ -631,7 +627,7 @@ internal class OwnedDomain(
         if (lost) fail(IllegalStateException("Live observation endpoint was lost"))
     }
 
-    @Suppress("TooGenericExceptionCaught") // Retain the single original invalidate outcome before exposing a cleanup failure.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record invalidate failure (invalidate=Unknown) and restore interrupt before publishing Retained.
     private fun invalidateLiveAdmission() {
         val live = scoping as? FrozenStackScoping.Live ?: return
         var progress = synchronized(lock) {

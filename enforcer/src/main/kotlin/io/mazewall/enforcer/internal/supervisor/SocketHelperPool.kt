@@ -84,6 +84,11 @@ internal class SocketHelperPool private constructor(
     private var prewarmed = false
     private var spent = false
 
+    internal fun singleConfinedReapLatchForTest(): CountDownLatch =
+        synchronized(gate) {
+            sessions.single().singleConfinedReapLatchForTest()
+        }
+
     fun confinedProcessIdentity(): ProcessIdentity =
         synchronized(gate) {
             check(provisioning == PoolProvisioning.PrestartedConfined && prewarmed && !spent && !closed) { "Confined identity requires its unused prestarted slot" }
@@ -421,6 +426,12 @@ internal class SocketHelperPool private constructor(
             retired = true
         }
 
+        internal fun singleConfinedReapLatchForTest(): CountDownLatch {
+            val job = jobs.single()
+            check(job.workForTest() === confined) { "Expected single confined job" }
+            return checkNotNull(job.reapingForTest()) { "Expected active reap latch" }
+        }
+
         internal fun isClosed(): Boolean = retired || closed
     }
 
@@ -432,6 +443,11 @@ internal class SocketHelperPool private constructor(
         val finished = CountDownLatch(1)
         private var helper: SocketHelper? = null
         private var reaping: CountDownLatch? = null
+
+        internal fun reapingForTest(): CountDownLatch? = reaping
+
+        internal fun workForTest(): Work = work
+
         private var cancelled = false
         private var retirementFailure: Throwable? = null
         private var retirementFailureObserved = false

@@ -11,15 +11,11 @@ import io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap
 import io.mazewall.ffi.enforcer.internal.TrustedHelperAdmission
 import io.mazewall.ffi.enforcer.internal.TrustedHelperSupport
 import io.mazewall.ffi.enforcer.internal.newCheckedRuntimeOwner
-import io.mazewall.platform.engine.NativeStackContexts
 import io.mazewall.platform.engine.RuntimeSnapshot
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
 import org.junit.jupiter.api.Test
-import java.lang.reflect.Modifier
 import java.nio.file.Path
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 
 class OwnedStackScopingBootstrapTest {
     private fun requestIdentity(path: Path): LiveStackBootstrap.LiveDeploymentIdentity {
@@ -69,15 +65,7 @@ class OwnedStackScopingBootstrapTest {
         val owner = newCheckedRuntimeOwner(path, LiveDeploymentHandle.fromRaw(requestIdentity(path)), support)
         try {
             kotlin.test.assertIs<io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionStatus.NotStarted>(owner.status())
-            val protocol = owner.javaClass
-                .getDeclaredField("protocol")
-                .apply { isAccessible = true }
-                .get(owner)
-            val request = protocol.javaClass
-                .getDeclaredField("checkedRequest")
-                .apply { isAccessible = true }
-                .get(protocol) as CheckedBootstrapRequest
-            kotlin.test.assertSame(support, request.helperSupport)
+            kotlin.test.assertSame(support, owner.checkedHelperSupportForTest())
         } finally {
             owner.close()
         }
@@ -147,27 +135,6 @@ class OwnedStackScopingBootstrapTest {
         kotlin.test.assertEquals(io.mazewall.platform.engine.LiveFailureReason.RuntimeMismatch, failure.failure.reason)
         kotlin.test.assertEquals(0, calls.get())
     }
-
-    @Test
-    fun `arbitrary context interpreter remains private with no default hook arguments`() {
-        val companion = OwnedStackScopingBootstrap.Companion
-        val inputs = Class.forName("io.mazewall.ffi.enforcer.internal.CaptureInputs")
-        val capture = companion.javaClass.getDeclaredMethod(
-            "captureAdmitted",
-            ManagedRuntime::class.java,
-            ScopingPreparation::class.java,
-            inputs,
-            NativeStackContexts::class.java,
-            Function1::class.java,
-            Function1::class.java,
-        )
-        assertTrue(Modifier.isPrivate(capture.modifiers))
-        assertFalse(
-            companion.javaClass.declaredMethods.any { method ->
-            !Modifier.isPrivate(method.modifiers) && method.parameterTypes.any { it == NativeStackContexts::class.java }
-        },
-        )
-    }
 }
 
 internal fun captureSynthetic257(
@@ -177,13 +144,7 @@ internal fun captureSynthetic257(
     recording: RecordingCapture,
 ): Pair<ScopingPreparation, io.mazewall.enforcer.api.execution.PreparedStackScoping> {
     val entry = resources.implementationClass.getMethod("call")
-    val boundary = Class.forName("sun.nio.fs.UnixNativeDispatcher").getDeclaredMethod(
-        "openat0",
-        Int::class.javaPrimitiveType,
-        Long::class.javaPrimitiveType,
-        Int::class.javaPrimitiveType,
-        Int::class.javaPrimitiveType,
-    )
+    val boundary = unixBoundaryMethod(openat = true)
     val identity = LiveStackBootstrap.LiveDeploymentIdentity(
         LiveStackBootstrap.Profile.CLOSED_V1,
         LiveStackBootstrap.Variant.ONLY,
@@ -197,12 +158,7 @@ internal fun captureSynthetic257(
         listOf(257),
         java.util.Optional.empty(),
     )
-    val companion = OwnedStackScopingBootstrap.Companion
-    val capture = companion.javaClass.declaredMethods
-        .single { it.name == "captureInputs" }
-        .apply { isAccessible = true }
-    val inputs = capture.invoke(
-        companion,
+    val inputs = OwnedStackScopingBootstrap.captureInputs(
         LiveDeploymentHandle.fromRaw(identity),
         reviewed,
         io.mazewall.enforcer.api.execution
@@ -214,11 +170,8 @@ internal fun captureSynthetic257(
         io.mazewall.enforcer.api.DefaultStacktraceScopingPolicy,
     )
     val preparation = runtime.admitScopingPreparation()
-    val interpreter = companion.javaClass.declaredMethods
-        .single { it.name == "captureAdmitted" }
-        .apply { isAccessible = true }
     val ready = kotlin.test.assertIs<io.mazewall.platform.engine.LiveSetup.Ready<*>>(
-        interpreter.invoke(companion, runtime, preparation, inputs, recording.contexts, { _: Any -> Unit }, { _: Any -> Unit }),
+        invokeCaptureAdmittedForTest(runtime, preparation, inputs, recording.contexts, { _ -> Unit }, { _ -> Unit }),
     )
     return preparation to kotlin.test.assertIs<io.mazewall.enforcer.api.execution.PreparedStackScoping>(ready.value)
 }

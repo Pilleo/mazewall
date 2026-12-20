@@ -1,7 +1,7 @@
 package io.mazewall.ffi.enforcer.internal
 
 import io.mazewall.platform.engine.NativeEngine
-import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.fd.ResourceRetirement
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -44,20 +44,11 @@ internal class ImplementationArtifact private constructor(
         requireSelectedBytes(selected, pinned)
     }
 
-    @Suppress("TooGenericExceptionCaught") // all genuine tree/container acquisitions receive a release attempt
     override fun close() {
-        var failure: Throwable? = null
-        try {
-            tree?.close()
-        } catch (problem: Throwable) {
-            failure = problem
-        }
-        try {
-            path.close()
-        } catch (problem: Throwable) {
-            failure = CleanupFailures.merge(failure, problem)
-        }
-        failure?.let { throw it }
+        val cleanup = ResourceRetirement()
+        tree?.let { cleanup.attempt(it::close) }
+        cleanup.attempt(path::close)
+        cleanup.finish()
     }
 
     companion object {
@@ -143,7 +134,6 @@ internal class ImplementationArtifact private constructor(
             }
         }
 
-        @Suppress("TooGenericExceptionCaught") // rollback cannot erase a fatal original/cleanup outcome
         fun resolve(
             type: Class<*>,
             native: NativeEngine,
@@ -152,35 +142,34 @@ internal class ImplementationArtifact private constructor(
             val origin = DeploymentOrigin.of(type)
             val path = PreparedPath.open(origin.requested, native)
             var tree: ExplodedArtifact? = null
-            try {
-                require(
-                    path.directory ||
-                    path.resolved.fileName
-                    .toString()
-                    .endsWith(".jar"),
-                ) { "Implementation requires a finished JAR or reviewed exploded root" }
-                requireBudget(path)
-                origin.validate(type, path)
-                if (path.directory) {
-                    require(directoryAllowed(path.resolved)) { "Exploded implementation requires an explicitly reviewed existing directory read grant" }
-                    tree = ExplodedArtifact.capture(path, native)
-                }
-                val digest = tree?.sha256 ?: ArtifactBytes.digest(path.descriptorPath())
-                return ImplementationArtifact(type, path, digest, origin, tree, origin.loaderInputs(type)).also { it.validate() }
-            } catch (failure: Throwable) {
-                var primary = failure
-                try {
-                    tree?.close()
-                } catch (cleanup: Throwable) {
-                    primary = CleanupFailures.merge(primary, cleanup)
-                }
-                try {
-                    path.close()
-                } catch (cleanup: Throwable) {
-                    primary = CleanupFailures.merge(primary, cleanup)
-                }
-                throw primary
-            }
+            var committed = false
+            return ResourceRetirement.runWithCleanup(
+                action = {
+                    require(
+                        path.directory ||
+                            path.resolved.fileName
+                                .toString()
+                                .endsWith(".jar"),
+                    ) { "Implementation requires a finished JAR or reviewed exploded root" }
+                    requireBudget(path)
+                    origin.validate(type, path)
+                    if (path.directory) {
+                        require(directoryAllowed(path.resolved)) { "Exploded implementation requires an explicitly reviewed existing directory read grant" }
+                        tree = ExplodedArtifact.capture(path, native)
+                    }
+                    val digest = tree?.sha256 ?: ArtifactBytes.digest(path.descriptorPath())
+                    ImplementationArtifact(type, path, digest, origin, tree, origin.loaderInputs(type)).also {
+                        it.validate()
+                        committed = true
+                    }
+                },
+                cleanup = {
+                    if (!committed) {
+                        tree?.let { attempt(it::close) }
+                        attempt(path::close)
+                    }
+                },
+            )
         }
 
         private fun requireBudget(path: PreparedPath) {

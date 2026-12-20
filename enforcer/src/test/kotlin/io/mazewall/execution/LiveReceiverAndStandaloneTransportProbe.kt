@@ -186,7 +186,7 @@ internal class LiveReceiverAndStandaloneTransportProbe : ConfinedHelperRuntimeWh
             assertNotNull(state.callerResult.get(1, TimeUnit.SECONDS))
             val report = assertIs<DrainReport.Incomplete>(fixture.runtime.drain(Duration.ofMillis(500)))
             assertNotNull(report.cleanupFailure)
-            assertTrue(checkNotNull(lifetimeReactor(lifetime)).isAlive)
+            assertTrue(lifetime.isReactorAliveForTest())
             org.junit.jupiter.api.Assertions.assertAll(
                 "original resources remain owned while receiver is alive",
                 { assertFalse(isPlanClosed(originalPlan), "original helper plan closed") },
@@ -199,9 +199,7 @@ internal class LiveReceiverAndStandaloneTransportProbe : ConfinedHelperRuntimeWh
         } finally {
             state.copyRelease.countDown()
             state.taskRelease.countDown()
-            val receiver = lifetimeReactor(lifetime)
-            receiver?.join(10000)
-            check(receiver == null || !receiver.isAlive)
+            check(lifetime.awaitReactorExitForTest(10000))
         }
         assertReceiverRetirementSettled(fixture, frozen, originalPlan, recording, invalidations)
     }
@@ -373,7 +371,7 @@ internal class LiveReceiverAndStandaloneTransportProbe : ConfinedHelperRuntimeWh
         assertEquals("Live receiver has no current retirement owner", failure.message)
         assertEquals(0L, ready.count)
         assertEquals(1, closes.get())
-        assertNull(lifetimeReactor(lifetime))
+        assertFalse(lifetime.hasReactorForTest())
         val closeFailure = assertFailsWith<IllegalStateException> { lifetime.closeAndAwait() }
         assertSame(failure, closeFailure)
         assertEquals(1, closes.get())
@@ -515,9 +513,7 @@ internal class LiveReceiverAndStandaloneTransportProbe : ConfinedHelperRuntimeWh
             try {
                 if (poisoned) assertFails { lifetime.closeAndAwait() } else lifetime.closeAndAwait()
             } finally {
-                val reactor = lifetimeReactor(lifetime)
-                reactor?.join(5000)
-                check(reactor == null || !reactor.isAlive)
+                check(lifetime.awaitReactorExitForTest(5000))
             }
         }
     }

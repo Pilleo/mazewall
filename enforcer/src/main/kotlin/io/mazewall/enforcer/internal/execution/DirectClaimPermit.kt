@@ -33,6 +33,8 @@ internal class DirectClaimPermit(
         action: DirectClaimAction,
     ): Boolean = Thread.holdsLock(gate) && candidateRuntime === runtime && candidateOperation === operation && acquisition.matchesDirectPermit(this, action)
 
+    internal fun forgeDuplicateForTest(): DirectClaimPermit = DirectClaimPermit(runtime, acquisition, operation, environment, abi, gate)
+
     fun matches(
         candidateRuntime: ManagedRuntime,
         candidateOperation: PreparedOperationResources,

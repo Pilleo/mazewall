@@ -156,8 +156,7 @@ public class ManagedRuntime private constructor(
             check(candidatePermit === permit && runtimeOwner.matchesOriginalState(shared, this, candidatePermit))
         }
 
-        // The original manager records any failure before the waiting owner observes its outcome.
-        @Suppress("TooGenericExceptionCaught")
+        @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [host-boundary] Record every baseline Throwable on CanonicalAcquisition before waiter observes completion.
         fun canonicalSubmit(
             candidatePermit: RuntimeOperationsPermit,
             owner: CanonicalAcquisition,
@@ -292,20 +291,23 @@ public class ManagedRuntime private constructor(
 
         /** Open during trusted platform-thread bootstrap, before entering a narrower worker domain. */
         @JvmStatic
-        @Suppress("TooGenericExceptionCaught") // startup resource boundary drains before preserving original native/fatal failure
-        public fun open(runtime: RuntimeProfile, baseline: Policy<PolicyScope.ProcessWideSafe, Uncompiled>, preparationTimeout: Duration, closeTimeout: Duration): ManagedRuntime {
+        public fun open(
+            runtime: RuntimeProfile,
+            baseline: Policy<PolicyScope.ProcessWideSafe, Uncompiled>,
+            preparationTimeout: Duration,
+            closeTimeout: Duration,
+        ): ManagedRuntime {
             validateOpenBaseline(runtime, baseline, preparationTimeout, closeTimeout)
             val owner = ManagedRuntime(runtime, preparationTimeout, closeTimeout)
-            try {
-                owner.installOrdinaryBaseline(baseline)
-            } catch (startupFailure: Exception) {
-                owner.drain(closeTimeout).let { if (it is DrainReport.Incomplete) startupFailure.addSuppressed(IncompleteDrainException(it)) }
-                throw startupFailure
-            } catch (startupFatal: Error) {
-                owner.drain(closeTimeout).let { if (it is DrainReport.Incomplete) startupFatal.addSuppressed(IncompleteDrainException(it)) }
-                throw startupFatal
-            }
-            return owner
+            return io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
+                action = {
+                    owner.installOrdinaryBaseline(baseline)
+                    owner
+                },
+                rollback = {
+                    owner.drain(closeTimeout).let { if (it is DrainReport.Incomplete) throw IncompleteDrainException(it) }
+                },
+            )
         }
     }
 
@@ -319,7 +321,7 @@ public class ManagedRuntime private constructor(
 
     internal fun admitScopingPreparation(): ScopingPreparation = admitScopingPreparationFlow(shared, environment, manager, helperSweep, checkedOperations != null)
 
-    @Suppress("TooGenericExceptionCaught") // Retain uncertain attachment failures before rethrowing.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record first checked-attachment Throwable and set checkedUnknown under lock before rethrowing.
     internal fun attachScopingOwner(preparation: ScopingPreparation, owner: InstallationOwner) {
         synchronized(lock) {
             if (shared.scoping.checkedOrigin?.preparation !== preparation) {
@@ -386,7 +388,7 @@ public class ManagedRuntime private constructor(
         return prepareScoping(policy, limits, scoping, defaultScopingEffects)
     }
 
-    @Suppress("TooGenericExceptionCaught") // A failed wait must retain its original cause without cancelling accepted work.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record every wait failure in ScopingPreparation without cancelling accepted manager work.
     private fun prepareScoping(policy: Policy<*, Uncompiled>, limits: DomainLimits, scoping: PreparedStackScoping, effects: ScopingTestEffects): InProcessDomain {
         val (preparation, task) = submitPreparedScopingClaim(
             this,
@@ -420,7 +422,7 @@ public class ManagedRuntime private constructor(
             check(owner.matchesOriginalState(shared, null, opsPermit))
         }
 
-        @Suppress("TooGenericExceptionCaught") // Every claim failure retains acquired originals before quiescence and rethrows.
+        @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record claim failure and abort unstarted retirement without mutating manager interrupt state.
         fun executeScopingClaim(
             preparation: ScopingPreparation,
             carrier: ScopingPreparation.ClaimProgress,
@@ -466,7 +468,7 @@ public class ManagedRuntime private constructor(
 
         fun refuseMissingHelperSupport(): Nothing = throw UnsupportedOperationException("Reviewed helper support is unavailable")
 
-        @Suppress("TooGenericExceptionCaught") // Preserve original claim failure while retaining cleanup failures.
+        @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Merge claim and origin/retirement failures fatal-first without mutating manager interrupt state.
         private fun finishFailedScopingClaim(preparation: ScopingPreparation, domain: OwnedDomain?, failure: Throwable): Throwable =
             try {
                 resolveFailedScopingClaimOrigin(
@@ -481,7 +483,7 @@ public class ManagedRuntime private constructor(
                 CleanupFailures.merge(failure, problem)
             }
 
-        @Suppress("TooGenericExceptionCaught") // A reserved exact-domain failure must preserve any handler failure.
+        @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Fold FailDomain Throwables into wait-failure history without interrupting caller on remote IE.
         fun recordScopingWaitFailure(
             preparation: ScopingPreparation,
             failure: Throwable,
@@ -501,7 +503,7 @@ public class ManagedRuntime private constructor(
             return result
         }
 
-        @Suppress("TooGenericExceptionCaught") // Observer failure cannot replace or prevent the original failure transaction.
+        @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Fold observer Throwables into prior failure without aborting transaction or altering interrupt state.
         private fun invokeWaitFailureObserver(observer: () -> Unit, prior: Throwable): Throwable =
             try {
                 observer()
@@ -544,8 +546,10 @@ public class ManagedRuntime private constructor(
         return InProcessDomain(this, prepareDefinition(configuration.policy.definition.frozenCopy(), limits, artifact, resources, confined = configuration).resource, artifact.binding)
     }
 
-    @Suppress("TooGenericExceptionCaught") // preparation boundary retires its generation and preserves original failure
-    public fun prepare(policy: Policy<*, Uncompiled>, limits: DomainLimits): InProcessDomain {
+    public fun prepare(
+        policy: Policy<*, Uncompiled>,
+        limits: DomainLimits,
+    ): InProcessDomain {
         operations.requireAdmission(operationsPermit)
         return prepareDefinition(policy.definition.frozenCopy(), limits)
     }
@@ -561,7 +565,7 @@ public class ManagedRuntime private constructor(
         return prepareDefinition(policy.definition.frozenCopy(), limits, frozenScoping = FrozenStackScoping.Legacy(scopingPolicy))
     }
 
-    @Suppress("TooGenericExceptionCaught") // preparation boundary retains manager-owned resources until physical retirement
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record exact preparation failure on committed OwnedDomain without mutating caller interrupt state.
     private fun prepareDefinition(
         definition: PolicyDefinition<*>,
         limits: DomainLimits,
@@ -584,7 +588,7 @@ public class ManagedRuntime private constructor(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // manager resource boundary retires preparation on every original failure
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record exact manager preparation Throwable on committed OwnedDomain before rethrowing.
     private fun prepareOnManager(acquisition: LegacyAcquisition): InProcessDomain {
         synchronized(lock) {
             requireRuntimeOpen(shared.phase == ManagedRuntimePhase.Open)
@@ -611,7 +615,7 @@ public class ManagedRuntime private constructor(
         return captureInvocationFlow(this, domain, contexts, action)
     }
 
-    @Suppress("TooGenericExceptionCaught") // failed resource revalidation quarantines this generation and rethrows original failure
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Quarantine OwnedDomain with the exact revalidation failure Throwable before rethrowing.
     public fun <T> submit(domain: InProcessDomain, action: Callable<T>): InvocationHandle<T> {
         val (immediate, validation) = prepareDomainSubmissionValidation(this, shared, manager, domain, action)
         if (immediate != null) return immediate
@@ -639,7 +643,7 @@ public class ManagedRuntime private constructor(
             ExecutionTransition.Reject -> rejectTransition()
         }
 
-    @Suppress("TooGenericExceptionCaught") // nested body boundary uses canonical classification and retains observed enforcement failure
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [host-boundary] Classify nested user-body Throwables and retain observed violation/Error on active invocation.
     private fun <T> callInline(action: Callable<T>): T =
         try {
             RuntimeWorkerContext.invocation?.refuseUnhealthyInstallation()
@@ -663,7 +667,7 @@ public class ManagedRuntime private constructor(
         candidate: LegacyControlOps,
     ): Boolean = key === legacyOwnershipKey && candidate === legacyControl
 
-    @Suppress("TooGenericExceptionCaught") // The manager must retain a detached sweep's fatal failure before its future completes.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Retain per-domain retry failures and escaping sweep Error before FutureTask completes.
     private fun awaitHelperSweep(control: RuntimeLegacyControl, deadline: Deadline): Future<*>? =
         helperSweep.awaitSweep(deadline, { operations.mayAwaitHelperSweep(operationsPermit, control) }) { retry, liveRetryEligible ->
             FutureTask {
@@ -682,7 +686,7 @@ public class ManagedRuntime private constructor(
             }
         }
 
-    @Suppress("TooGenericExceptionCaught")
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Commit NATIVE_UNKNOWN/RESOURCES_UNKNOWN stage and merged history before rethrowing Errors.
     private fun releaseScopingOnManager(preparation: ScopingPreparation) {
         var progress = claimRetainedForScopingRelease(shared, preparation) { operations.mayReleaseScoping(operationsPermit, preparation) }
         var fatalFailure: Error? = null
@@ -727,7 +731,7 @@ public class ManagedRuntime private constructor(
     }
 }
 
-@Suppress("TooGenericExceptionCaught") // Preserve original fatal, Unknown, cause and interruption history.
+@Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record helperStep=Unknown and merged history, returning fatal Error for post-publication rethrow.
 private fun releaseCarrierHelper(initial: ScopingPreparation.Retained): Pair<ScopingPreparation.Retained, Error?> {
     if (initial.step != ScopingPreparation.ReleaseStage.RESOURCES || initial.helperStep != ScopingPreparation.ReleaseStep.NotAttempted) return initial to null
     return try {

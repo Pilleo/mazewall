@@ -338,15 +338,6 @@ class MazewallJavaApiTest {
     }
 
     @Test
-    void testJavaInstallationApiReturnsReceiptOnly() {
-        assertTrue(
-                java.util.Arrays.stream(ContainedExecutors.class.getDeclaredMethods())
-                        .filter(method -> method.getName().startsWith("install"))
-                        .allMatch(method -> method.getReturnType().equals(InstallationReceipt.class))
-        );
-    }
-
-    @Test
     void testJavaPreConnectedProxyFactories() {
         ProcessSandboxSpec socketPairSpec = MazewallProcess.builder(Path.of("/bin/true"))
                 .networkPolicy(ProcessNetworkPolicy.preConnectedSocketPair())

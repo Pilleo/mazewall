@@ -4,7 +4,7 @@ import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.api.frozenCopy
 import io.mazewall.ffi.enforcer.internal.PreparedPath
 import io.mazewall.platform.engine.NativeEngine
-import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.fd.ResourceRetirement
 import java.io.File
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -13,7 +13,7 @@ import java.util.HexFormat
 /** Exact object acquisitions. Read allowances are distinct from explicit read-only recipes. */
 internal class PreparedResourceSet private constructor(
     val grants: List<Grant>,
-    private val strict: List<PreparedPath>,
+    internal val strict: List<PreparedPath>,
     private val digests: Map<PreparedPath, String>,
     private val definition: PolicyDefinition<*>,
     private val native: NativeEngine,
@@ -77,18 +77,11 @@ internal class PreparedResourceSet private constructor(
         (it.path.resolved == path || path.startsWith(it.path.resolved))
     }
 
-    @Suppress("TooGenericExceptionCaught") // every acquisition has one close attempt; retain all cleanup failures
     @Synchronized
     override fun close() {
-        var failure: Throwable? = null
-        (grants.map { it.path } + strict).asReversed().forEach {
-            try {
-                it.close()
-            } catch (problem: Throwable) {
-                failure = CleanupFailures.merge(failure, problem)
-            }
-        }
-        failure?.let { throw it }
+        val cleanup = ResourceRetirement()
+        (grants.map { it.path } + strict).asReversed().forEach { path -> cleanup.attempt(path::close) }
+        cleanup.finish()
     }
 
     internal class ManagedCapture(
@@ -101,7 +94,8 @@ internal class PreparedResourceSet private constructor(
     ) {
         private enum class Phase { NEW, CAPTURING, CLOSING }
 
-        private var slots: List<PreparedPath.ManagedSlot> = emptyList()
+        internal var slots: List<PreparedPath.ManagedSlot> = emptyList()
+            private set
         private var phase = Phase.NEW
 
         fun permitsSlot(
@@ -185,7 +179,6 @@ internal class PreparedResourceSet private constructor(
             }
         }
 
-        @Suppress("TooGenericExceptionCaught") // unwind partial acquisition without erasing original failure
         fun capture(
             policy: PolicyDefinition<*>,
             native: NativeEngine,
@@ -194,52 +187,53 @@ internal class PreparedResourceSet private constructor(
             val frozen = policy.frozenCopy()
             require(frozen.enforceLandlock) { "Prepared resource contracts require filesystem containment" }
             val owned = mutableListOf<PreparedPath>()
-            try {
-                val reads = frozen.allowedFsReadPaths.map { Path.of(it.value).toAbsolutePath().normalize() }.toSet()
-                val writes = frozen.allowedFsWritePaths.map { Path.of(it.value).toAbsolutePath().normalize() }.toSet()
-                val executes = frozen.allowedFsExecutePaths.map { Path.of(it.value).toAbsolutePath().normalize() }.toSet()
-                val explicit =
-                    if (frozen.enforceFilesystemLandlock) {
-                        (reads + writes + executes).map { path ->
-                            val pinned = PreparedPath.open(path, native).also { owned.add(it) }
-                            Grant(pinned, path in reads, path in writes, path in executes, GrantPurpose.Explicit)
+            var committed = false
+            return ResourceRetirement.runWithCleanup(
+                action = {
+                    val reads = frozen.allowedFsReadPaths.map { Path.of(it.value).toAbsolutePath().normalize() }.toSet()
+                    val writes = frozen.allowedFsWritePaths.map { Path.of(it.value).toAbsolutePath().normalize() }.toSet()
+                    val executes = frozen.allowedFsExecutePaths.map { Path.of(it.value).toAbsolutePath().normalize() }.toSet()
+                    val explicit =
+                        if (frozen.enforceFilesystemLandlock) {
+                            (reads + writes + executes).map { path ->
+                                val pinned = PreparedPath.open(path, native).also { owned.add(it) }
+                                Grant(pinned, path in reads, path in writes, path in executes, GrantPurpose.Explicit)
+                            }
+                        } else {
+                            emptyList()
                         }
-                    } else {
-                        emptyList()
+                    val strict = readOnlyPaths.map { path -> PreparedPath.open(path, native).also { owned.add(it) } }
+                    strict.forEach { path ->
+                        require(explicit.any { it.read && contains(it.path, path) }) { "Read-only recipe lacks an explicit read allowance: ${path.requested}" }
+                        require(explicit.none { it.write && (contains(it.path, path) || contains(path, it.path)) }) {
+                            "Writable resource contradicts read-only recipe: ${path.requested}"
+                        }
+                        if (writes.isNotEmpty()) requireNoWritableAliases(path)
                     }
-                val strict = readOnlyPaths.map { path -> PreparedPath.open(path, native).also { owned.add(it) } }
-                strict.forEach { path ->
-                    require(explicit.any { it.read && contains(it.path, path) }) { "Read-only recipe lacks an explicit read allowance: ${path.requested}" }
-                    require(explicit.none { it.write && (contains(it.path, path) || contains(path, it.path)) }) {
-                        "Writable resource contradicts read-only recipe: ${path.requested}"
+                    val automatic =
+                        if (frozen.enforceFilesystemLandlock) {
+                            val runtime = linkedSetOf(Path.of(checkNotNull(System.getProperty("java.home"))))
+                            System
+                                .getProperty("java.class.path", "")
+                                .split(File.pathSeparator)
+                                .filter { it.isNotEmpty() }
+                                .forEach { runtime.add(Path.of(it)) }
+                            runtime.map { path -> Grant(PreparedPath.open(path, native).also { owned.add(it) }, true, false, true, GrantPurpose.AutomaticRuntime) }
+                        } else {
+                            emptyList()
+                        }
+                    val digests = strict.filter { !it.directory }.associateWith { contentDigest(it) }
+                    PreparedResourceSet(java.util.List.copyOf(explicit + automatic), strict, digests, frozen, native).also {
+                        it.validate()
+                        committed = true
                     }
-                    if (writes.isNotEmpty()) requireNoWritableAliases(path)
-                }
-                val automatic =
-                    if (frozen.enforceFilesystemLandlock) {
-                        val runtime = linkedSetOf(Path.of(checkNotNull(System.getProperty("java.home"))))
-                        System
-                            .getProperty("java.class.path", "")
-                            .split(File.pathSeparator)
-                            .filter { it.isNotEmpty() }
-                            .forEach { runtime.add(Path.of(it)) }
-                        runtime.map { path -> Grant(PreparedPath.open(path, native).also { owned.add(it) }, true, false, true, GrantPurpose.AutomaticRuntime) }
-                    } else {
-                        emptyList()
+                },
+                cleanup = {
+                    if (!committed) {
+                        owned.asReversed().forEach { path -> attempt(path::close) }
                     }
-                val digests = strict.filter { !it.directory }.associateWith { contentDigest(it) }
-                return PreparedResourceSet(java.util.List.copyOf(explicit + automatic), strict, digests, frozen, native).also { it.validate() }
-            } catch (failure: Throwable) {
-                var primary = failure
-                owned.asReversed().forEach { path ->
-                    try {
-                    path.close()
-                } catch (cleanup: Throwable) {
-                    primary = CleanupFailures.merge(primary, cleanup)
-                }
-                }
-                throw primary
-            }
+                },
+            )
         }
 
         private fun contains(

@@ -385,9 +385,7 @@ internal class LiveHandshakeAndObservationProbe : ConfinedHelperRuntimeWhiteBoxH
                 lifetime.closeAndAwait()
             } finally {
                 latches.copyRelease.countDown()
-                val reactor = lifetimeReactor(lifetime)
-                reactor?.join(5000)
-                check(reactor == null || !reactor.isAlive) { "Original receiver did not physically exit" }
+                check(lifetime.awaitReactorExitForTest(5000)) { "Original receiver did not physically exit" }
             }
         }
     }
