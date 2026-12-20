@@ -1,7 +1,7 @@
 ---
 status: active
 owner_packages: ["io.mazewall.platform", "io.mazewall.enforcer", "io.mazewall.profiler", "io.mazewall.portal"]
-last_verified: 2026-12-17
+last_verified: 2026-12-20
 ---
 
 # Mazewall Architecture Overview
@@ -26,10 +26,10 @@ Mazewall is a Linux JVM sandboxing and syscall-observability library built on JD
 ## Public API & Package Boundary
 
 - **Enforcer (`io.mazewall.enforcer.api`, `.execution`, `.policy`)**: `ContainedExecutors` installs permanent process-wide Tier 1 baselines and thread-scoped Tier 2 policies; experimental `@MazewallExperimental` `MazewallProcess` / `SandboxedProcess` launches external OS binaries on ephemeral platform threads under `NO_NEW_PRIVS` + Landlock + companion Seccomp-BPF + scrubbed environments; `ManagedRuntime` / `PreparedOperationResources` bind reviewed artifacts (`ByteArray`/`JAR`/`Boot 4.1.1`/exploded roots) and `O_PATH` descriptors; `PolicyPresets` (`NO_EXEC_HOTSPOT`, `NO_NETWORK`, `PURE_COMPUTE`, `READ_ONLY`, `NO_EXEC`) express closed-set rules.
-- **Profiler (`io.mazewall.profiler.api`)**: `Profiler.profile` records observed syscalls and filesystem accesses via `USER_NOTIF` into immutable `BillOfBehavior` profiles (never silently widening enforcement).
+- **Profiler (`io.mazewall.profiler.api`)**: `Profiler.profile` records observed syscalls and filesystem accesses via `USER_NOTIF` into immutable `BillOfBehavior` profiles (never silently widening enforcement); experimental `@MazewallExperimental` `ScopedProfiler` captures low-overhead Layer 1 `TCP_INFO` `ScopedBillOfBehavior` windows.
 - **Portals (`io.mazewall.portal`)**: `PortalRuntime` and generated stubs isolate untrusted first-party JVM components in child processes with strict payload/FD budgets.
 - **FFM & JPMS Boundary**: Raw `java.lang.foreign`, `io.mazewall.ffi.*`, and `io.mazewall.platform.engine` stay encapsulated inside `:platform` and guarded `:enforcer` adapters (`io.mazewall.ffi.enforcer.*`) via qualified `module-info.java` exports; `ArchitectureTest` rejects FFM imports from public API or application packages, and modular applications grant native FFM access explicitly with `--enable-native-access=io.mazewall.platform`.
-- **Verified `jdeps` Runtime Closures**: `io.mazewall.platform` depends solely on `java.base`, `java.management`, and `kotlin.stdlib`; `io.mazewall.enforcer` depends on `io.mazewall.platform`, `io.mazewall.sbob.schema` (`snakeyaml-engine`), `java.base`, `java.logging`, `java.management`, `kotlin.stdlib`, and `kotlinx.serialization.{core,json}` (plus optional `requires static` on `kotlinx.coroutines.core` and `org.jetbrains.annotations`), keeping profiler/reflection/HTTP stacks out of enforcement artifacts.
+- **Verified `jdeps` Runtime Closures**: `io.mazewall.platform` depends solely on `java.base`, `java.management`, and `kotlin.stdlib`; `io.mazewall.enforcer` depends on `io.mazewall.platform`, `io.mazewall.sbob.schema` (`snakeyaml-engine`), `java.base`, `java.logging`, `java.management`, `kotlin.stdlib`, and `kotlinx.serialization.{core,json}` (plus optional `requires static` on `kotlinx.coroutines.core` and `org.jetbrains.annotations`), keeping profiler/reflection/HTTP stacks out of enforcement artifacts; `io.mazewall.profiler` declares optional `requires static jdk.jfr` for optional slow-path `ScopedBillOfBehavior` socket attribution so minimal `jlink` runtimes remain bootable without `jdk.jfr`.
 
 ## OS Process & Trust-Boundary Topology
 
@@ -82,6 +82,7 @@ flowchart LR
 - [Landlock, Prepared Workers & FD Ownership](enforcer-landlock-workers.md)
 - [USER_NOTIF Liveness & Supervisor Proxy](usernotif-liveness.md)
 - [Profiler (`USER_NOTIF` / `BillOfBehavior`)](profiler-usernotif.md)
+- [Scoped SBoB Profiling & Transaction I/O Verification](scoped-sbob-profiling.md)
 - [Process Portals (`:portals:*`)](portals.md)
 - [Tier E (Frozen Reference)](profiler-tier-e.md)
 - [Testing & Verification Strategy](testing-strategy.md)

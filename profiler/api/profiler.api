@@ -87,6 +87,24 @@ public final class io/mazewall/profiler/api/BillOfBehavior$Companion {
 	public final fun empty ()Lio/mazewall/profiler/api/BillOfBehavior;
 }
 
+public abstract interface class io/mazewall/profiler/api/CallAttribution {
+}
+
+public final class io/mazewall/profiler/api/CallAttribution$JfrStackTrace : io/mazewall/profiler/api/CallAttribution {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFrames ()Ljava/util/List;
+	public final fun getThreadName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/profiler/api/CallAttribution$NativeOrUnmatched : io/mazewall/profiler/api/CallAttribution {
+	public static final field INSTANCE Lio/mazewall/profiler/api/CallAttribution$NativeOrUnmatched;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class io/mazewall/profiler/api/EbpfCapability {
 	public static final field INSTANCE Lio/mazewall/profiler/api/EbpfCapability;
 	public final fun probe (Ljava/nio/file/Path;Ljava/nio/file/Path;Ljava/nio/file/Path;Ljava/nio/file/Path;Ljava/lang/Integer;)Lio/mazewall/profiler/api/EbpfLoad;
@@ -225,6 +243,13 @@ public final class io/mazewall/profiler/api/IncompleteProfileException : java/la
 	public fun <init> (Lio/mazewall/profiler/api/ProfilingCoverage;Ljava/lang/String;)V
 	public synthetic fun <init> (Lio/mazewall/profiler/api/ProfilingCoverage;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getCoverage ()Lio/mazewall/profiler/api/ProfilingCoverage;
+}
+
+public final class io/mazewall/profiler/api/IoUringActivityKind : java/lang/Enum {
+	public static final field PRE_EXISTING_FD Lio/mazewall/profiler/api/IoUringActivityKind;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/profiler/api/IoUringActivityKind;
+	public static fun values ()[Lio/mazewall/profiler/api/IoUringActivityKind;
 }
 
 public final class io/mazewall/profiler/api/IoUringVisibility : java/lang/Enum {
@@ -831,6 +856,126 @@ public final class io/mazewall/profiler/api/SandboxedProcessOutcome {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class io/mazewall/profiler/api/SbobAssertionError : java/lang/AssertionError {
+	public fun <init> (Ljava/lang/String;)V
+}
+
+public abstract interface class io/mazewall/profiler/api/SbobEffect {
+}
+
+public final class io/mazewall/profiler/api/SbobEffect$IoUringActivity : io/mazewall/profiler/api/SbobEffect {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFd ()I
+	public final fun getKind ()Lio/mazewall/profiler/api/IoUringActivityKind;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/profiler/api/SbobEffect$TcpTransfer : io/mazewall/profiler/api/SbobEffect {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAttribution ()Lio/mazewall/profiler/api/CallAttribution;
+	public final fun getBytesDelta ()J
+	public final fun getRemoteHost ()Ljava/lang/String;
+	public final fun getRemotePort ()I
+	public final fun getSocketKey ()Lio/mazewall/profiler/api/SocketIdentity;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/profiler/api/SbobEffect$VanishedSocket : io/mazewall/profiler/api/SbobEffect {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getRemoteHost ()Ljava/lang/String;
+	public final fun getRemotePort ()I
+	public final fun getSocketKey ()Lio/mazewall/profiler/api/SocketIdentity;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class io/mazewall/profiler/api/ScopeHandle : java/lang/AutoCloseable {
+	public abstract fun abort ()V
+	public fun close ()V
+	public abstract fun end ()Lio/mazewall/profiler/api/ScopedBillOfBehavior;
+}
+
+public final class io/mazewall/profiler/api/ScopeHandle$DefaultImpls {
+	public static fun close (Lio/mazewall/profiler/api/ScopeHandle;)V
+}
+
+public final class io/mazewall/profiler/api/ScopeOptions {
+	public static final field Companion Lio/mazewall/profiler/api/ScopeOptions$Companion;
+	public static final fun builder ()Lio/mazewall/profiler/api/ScopeOptions$Builder;
+	public static final fun defaults ()Lio/mazewall/profiler/api/ScopeOptions;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDetectEphemeralViaJfr ()Z
+	public final fun getExcludeInJvmListeningSockets ()Z
+	public final fun getExcludedEndpoints ()Ljava/util/Set;
+	public final fun getVanishedSocketPolicy ()Lio/mazewall/profiler/api/VanishedSocketPolicy;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/profiler/api/ScopeOptions$Builder {
+	public final fun build ()Lio/mazewall/profiler/api/ScopeOptions;
+	public final fun detectEphemeralViaJfr (Z)Lio/mazewall/profiler/api/ScopeOptions$Builder;
+	public final fun excludeEndpoint (Lio/mazewall/profiler/api/NetworkEndpoint;)Lio/mazewall/profiler/api/ScopeOptions$Builder;
+	public final fun excludeInJvmListeningSockets (Z)Lio/mazewall/profiler/api/ScopeOptions$Builder;
+	public final fun excludedEndpoints (Ljava/util/Set;)Lio/mazewall/profiler/api/ScopeOptions$Builder;
+	public final fun vanishedSocketPolicy (Lio/mazewall/profiler/api/VanishedSocketPolicy;)Lio/mazewall/profiler/api/ScopeOptions$Builder;
+}
+
+public final class io/mazewall/profiler/api/ScopeOptions$Companion {
+	public final fun builder ()Lio/mazewall/profiler/api/ScopeOptions$Builder;
+	public final fun defaults ()Lio/mazewall/profiler/api/ScopeOptions;
+}
+
+public final class io/mazewall/profiler/api/ScopedBillOfBehavior {
+	public final fun assertMaxActiveSockets (I)Lio/mazewall/profiler/api/ScopedBillOfBehavior;
+	public final fun assertMaxActiveSockets (II)Lio/mazewall/profiler/api/ScopedBillOfBehavior;
+	public static synthetic fun assertMaxActiveSockets$default (Lio/mazewall/profiler/api/ScopedBillOfBehavior;IIILjava/lang/Object;)Lio/mazewall/profiler/api/ScopedBillOfBehavior;
+	public final fun assertNoTcp ()Lio/mazewall/profiler/api/ScopedBillOfBehavior;
+	public final fun assertNone (Ljava/util/function/Predicate;)Lio/mazewall/profiler/api/ScopedBillOfBehavior;
+	public final fun assertOnly (Ljava/util/function/Predicate;)Lio/mazewall/profiler/api/ScopedBillOfBehavior;
+	public final fun assertOnlyTcpTo (Ljava/lang/String;I)Lio/mazewall/profiler/api/ScopedBillOfBehavior;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEffects ()Ljava/util/List;
+	public final fun getJfrRingWrapped ()Z
+	public final fun getScopeName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/profiler/api/ScopedCaptureResult {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBehavior ()Lio/mazewall/profiler/api/ScopedBillOfBehavior;
+	public final fun getValue ()Ljava/lang/Object;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/profiler/api/ScopedProfiler {
+	public static final field INSTANCE Lio/mazewall/profiler/api/ScopedProfiler;
+	public static final fun beginScope (Ljava/lang/String;)Lio/mazewall/profiler/api/ScopeHandle;
+	public static final fun beginScope (Ljava/lang/String;Lio/mazewall/profiler/api/ScopeOptions;)Lio/mazewall/profiler/api/ScopeHandle;
+	public static synthetic fun beginScope$default (Ljava/lang/String;Lio/mazewall/profiler/api/ScopeOptions;ILjava/lang/Object;)Lio/mazewall/profiler/api/ScopeHandle;
+	public static final fun captureScope (Ljava/lang/String;Lio/mazewall/profiler/api/ScopeOptions;Lio/mazewall/profiler/api/ThrowingRunnable;)Lio/mazewall/profiler/api/ScopedBillOfBehavior;
+	public static final fun captureScope (Ljava/lang/String;Lio/mazewall/profiler/api/ThrowingRunnable;)Lio/mazewall/profiler/api/ScopedBillOfBehavior;
+	public static synthetic fun captureScope$default (Ljava/lang/String;Lio/mazewall/profiler/api/ScopeOptions;Lio/mazewall/profiler/api/ThrowingRunnable;ILjava/lang/Object;)Lio/mazewall/profiler/api/ScopedBillOfBehavior;
+	public static final fun captureScopeValue (Ljava/lang/String;Lio/mazewall/profiler/api/ScopeOptions;Ljava/util/concurrent/Callable;)Lio/mazewall/profiler/api/ScopedCaptureResult;
+	public static final fun captureScopeValue (Ljava/lang/String;Ljava/util/concurrent/Callable;)Lio/mazewall/profiler/api/ScopedCaptureResult;
+	public static synthetic fun captureScopeValue$default (Ljava/lang/String;Lio/mazewall/profiler/api/ScopeOptions;Ljava/util/concurrent/Callable;ILjava/lang/Object;)Lio/mazewall/profiler/api/ScopedCaptureResult;
+	public static final fun isSupported ()Z
+	public static final fun isSupported (Lio/mazewall/profiler/api/ScopeOptions;)Z
+	public static synthetic fun isSupported$default (Lio/mazewall/profiler/api/ScopeOptions;ILjava/lang/Object;)Z
+}
+
+public final class io/mazewall/profiler/api/SocketIdentity {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getInode ()J
+	public final fun getSoCookie ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class io/mazewall/profiler/api/SocketType {
 	public static final synthetic fun box-impl (I)Lio/mazewall/profiler/api/SocketType;
 	public static fun constructor-impl (I)I
@@ -1015,6 +1160,10 @@ public abstract interface class io/mazewall/profiler/api/SyscallEventState$Raw :
 }
 
 public abstract interface class io/mazewall/profiler/api/SyscallEventState$Resolved : io/mazewall/profiler/api/SyscallEventState {
+}
+
+public abstract interface class io/mazewall/profiler/api/ThrowingRunnable {
+	public abstract fun run ()V
 }
 
 public abstract class io/mazewall/profiler/api/TraceEvent {
@@ -1291,5 +1440,13 @@ public final class io/mazewall/profiler/api/UringOp$Write : io/mazewall/profiler
 	public fun isFilesystemMutation ()Z
 	public fun isPathBearing ()Z
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/profiler/api/VanishedSocketPolicy : java/lang/Enum {
+	public static final field FAIL_CLOSED Lio/mazewall/profiler/api/VanishedSocketPolicy;
+	public static final field JFR_DISAMBIGUATED Lio/mazewall/profiler/api/VanishedSocketPolicy;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/profiler/api/VanishedSocketPolicy;
+	public static fun values ()[Lio/mazewall/profiler/api/VanishedSocketPolicy;
 }
 

@@ -86,6 +86,7 @@ internal object RawNativeTransfer {
         register(arch.clock_gettime) { a -> a.bytes(ARG_1, TIMESPEC_SIZE, writable = true) }
         register(arch.mprotect) { a -> a.bytes(ARG_0, a.number(ARG_1)) }
         register(arch.pkeyMprotect) { a -> a.bytes(ARG_0, a.number(ARG_1)) }
+        register(arch.fstat) { a -> a.bytes(ARG_1, Layouts.statLayoutFor(arch).byteSize(), writable = true) }
         register(arch.readlink) { a ->
             a.path(ARG_0)
             a.bytes(ARG_1, a.number(ARG_2), writable = true)

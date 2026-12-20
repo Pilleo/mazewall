@@ -161,11 +161,19 @@ internal open class MockNativeFileSystem : NativeFileSystem {
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
         dirfd.ebadfUnlessDirfd() ?: (onOpenat2?.invoke(dirfd, path, how, size) ?: openResult).testAcquisition()
 
+    public var onFstat: ((fd: FileDescriptor<*, FdState.Open, FdOwnership>, statBuf: ManagedSegment) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>)? = null
+
     override fun readlink(
         path: ManagedSegment,
         buf: ManagedSegment,
         bufsiz: Long,
     ) = readlinkResult
+
+    override fun fstat(
+        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        statBuf: ManagedSegment,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+        fd.ebadfUnlessLive() ?: onFstat?.invoke(fd, statBuf) ?: LinuxNative.SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
 
     override fun mmap(
         addr: Long,
@@ -210,6 +218,8 @@ internal open class MockNativeNetworking : NativeNetworking {
     public var onListen: (sockfd: FileDescriptor<*, FdState.Open, FdOwnership>, backlog: Int) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _ -> listenResult }
     public var onShutdown: (sockfd: FileDescriptor<*, FdState.Open, FdOwnership>, how: Int) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _ -> shutdownResult }
     public var onGetsockopt: (sockfd: FileDescriptor<*, FdState.Open, FdOwnership>, level: Int, optname: Int, optval: ManagedSegment, optlen: ManagedSegment) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _, _, _, _ -> getsockoptResult }
+    public var onGetpeername: (sockfd: FileDescriptor<*, FdState.Open, FdOwnership>, addr: ManagedSegment, addrlen: ManagedSegment) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _, _ -> LinuxNative.SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L) }
+    public var onGetsockname: (sockfd: FileDescriptor<*, FdState.Open, FdOwnership>, addr: ManagedSegment, addrlen: ManagedSegment) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _, _ -> LinuxNative.SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L) }
 
     override fun socketpair(
         domain: Int,
@@ -289,6 +299,18 @@ internal open class MockNativeNetworking : NativeNetworking {
         optval: ManagedSegment,
         optlen: ManagedSegment,
     ) = sockfd.ebadfUnlessLive() ?: onGetsockopt(sockfd, level, optname, optval, optlen)
+
+    override fun getpeername(
+        sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        addr: ManagedSegment,
+        addrlen: ManagedSegment,
+    ) = sockfd.ebadfUnlessLive() ?: onGetpeername(sockfd, addr, addrlen)
+
+    override fun getsockname(
+        sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        addr: ManagedSegment,
+        addrlen: ManagedSegment,
+    ) = sockfd.ebadfUnlessLive() ?: onGetsockname(sockfd, addr, addrlen)
 
     override fun shutdown(
         sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
@@ -484,7 +506,6 @@ internal open class MockNativeMemory : NativeMemory {
     public var processVmWritevResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(0L)
     public var readResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(0L)
     public var writeResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(0L)
-
     public var onRead: (fd: FileDescriptor<*, FdState.Open, FdOwnership>, buf: ManagedSegment, count: Long) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _, _ -> readResult }
     public var onWrite: (fd: FileDescriptor<*, FdState.Open, FdOwnership>, buf: ManagedSegment, count: Long) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _, _ -> writeResult }
 

@@ -1,5 +1,6 @@
 package io.mazewall.ffi.internal
 
+import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.syscall.Arch
@@ -46,6 +47,31 @@ class RawNativeTransferTest {
                         NativeArg.LongArg(999L),
                         NativeArg.LongArg(0L),
                         NativeArg.MemoryArg(buf),
+                    ),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `fstat schema accepts STAT_SIZE buffer and rejects undersized buffer`() {
+        val arch = Arch.current()
+        NativeArena.ofConfined().use { arena ->
+            val okBuf = arena.allocate(Layouts.statLayoutFor(arch))
+            RawNativeTransfer.validate(
+                nr = arch.fstat.toLong(),
+                args = arrayOf(
+                    NativeArg.LongArg(3L),
+                    NativeArg.MemoryArg(okBuf),
+                ),
+            )
+            val tinyBuf = arena.allocate(Layouts.STAT_SIZE - 1L)
+            assertThrows<IllegalArgumentException> {
+                RawNativeTransfer.validate(
+                    nr = arch.fstat.toLong(),
+                    args = arrayOf(
+                        NativeArg.LongArg(3L),
+                        NativeArg.MemoryArg(tinyBuf),
                     ),
                 )
             }

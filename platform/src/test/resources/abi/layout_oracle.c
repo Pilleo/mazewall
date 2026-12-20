@@ -9,6 +9,7 @@
 #include <linux/landlock.h>
 #include <linux/openat2.h>
 #include <linux/seccomp.h>
+#include <linux/tcp.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/ioctl.h>
@@ -18,6 +19,7 @@
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/uio.h>
 #include <sys/un.h>
 #include <sys/wait.h>
@@ -88,7 +90,19 @@ int main(void) {
     CONST(FIOASYNC); CONST(FIOSETOWN); CONST(SIOCSPGRP);
     CONST(AF_UNSPEC); CONST(AF_UNIX); CONST(AF_NETLINK); CONST(SOCK_STREAM); CONST(SOCK_SEQPACKET);
     CONST(SOCK_NONBLOCK); CONST(SOCK_CLOEXEC);
-    CONST(IPPROTO_UDP); CONST(IPPROTO_SCTP);
+    CONST(IPPROTO_TCP); CONST(IPPROTO_UDP); CONST(IPPROTO_SCTP);
+    CONST(TCP_INFO); CONST(SO_COOKIE);
+    CONST(ENOTSOCK); CONST(ENOPROTOOPT);
+    CONST(S_IFMT); CONST(S_IFSOCK);
+    SIZE(tcp_info);
+    OFFSET(tcp_info, tcpi_state);
+    OFFSET(tcp_info, tcpi_notsent_bytes);
+    OFFSET(tcp_info, tcpi_bytes_sent);
+    OFFSET(tcp_info, tcpi_bytes_retrans);
+    SIZE(stat);
+    OFFSET(stat, st_dev);
+    OFFSET(stat, st_ino);
+    OFFSET(stat, st_mode);
     CONST(SECCOMP_IOCTL_NOTIF_ID_VALID);
 #ifdef PIDFD_THREAD
     CONST(PIDFD_THREAD);

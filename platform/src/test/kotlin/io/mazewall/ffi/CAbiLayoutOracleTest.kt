@@ -33,6 +33,30 @@ class CAbiLayoutOracleTest {
         assertLandlockRulesetPrefix(actual)
         assertSubprocessOracleContracts(actual)
         assertStage5ProfilerOracleConstants(actual)
+        assertScopedTcpInfoAndStatPrefix(actual)
+    }
+
+    private fun assertScopedTcpInfoAndStatPrefix(actual: Map<String, Long>) {
+        val tcpInfoSize = actual.getValue("size.tcp_info")
+        assertTrue(
+            tcpInfoSize >= Layouts.TCP_INFO_PREFIX_SIZE,
+            "host tcp_info ($tcpInfoSize) is smaller than prefix (${Layouts.TCP_INFO_PREFIX_SIZE})",
+        )
+        assertEquals(Layouts.TCP_INFO_STATE_OFFSET, actual.getValue("offset.tcp_info.tcpi_state"))
+        assertEquals(Layouts.TCP_INFO_NOTSENT_BYTES_OFFSET, actual.getValue("offset.tcp_info.tcpi_notsent_bytes"))
+        assertEquals(Layouts.TCP_INFO_BYTES_SENT_OFFSET, actual.getValue("offset.tcp_info.tcpi_bytes_sent"))
+        assertEquals(Layouts.TCP_INFO_BYTES_RETRANS_OFFSET, actual.getValue("offset.tcp_info.tcpi_bytes_retrans"))
+        assertEquals(NativeConstants.IPPROTO_TCP.toLong(), actual.getValue("const.IPPROTO_TCP"))
+        assertEquals(NativeConstants.TCP_INFO.toLong(), actual.getValue("const.TCP_INFO"))
+        assertEquals(NativeConstants.SO_COOKIE.toLong(), actual.getValue("const.SO_COOKIE"))
+        assertEquals(NativeConstants.ENOTSOCK.toLong(), actual.getValue("const.ENOTSOCK"))
+        assertEquals(NativeConstants.ENOPROTOOPT.toLong(), actual.getValue("const.ENOPROTOOPT"))
+        assertEquals(NativeConstants.S_IFMT.toLong(), actual.getValue("const.S_IFMT"))
+        assertEquals(NativeConstants.S_IFSOCK.toLong(), actual.getValue("const.S_IFSOCK"))
+        assertEquals(Layouts.STAT_SIZE, actual.getValue("size.stat"))
+        assertEquals(Layouts.STAT_DEV_OFFSET, actual.getValue("offset.stat.st_dev"))
+        assertEquals(Layouts.STAT_INO_OFFSET, actual.getValue("offset.stat.st_ino"))
+        assertEquals(Layouts.STAT_MODE_OFFSET, actual.getValue("offset.stat.st_mode"))
     }
 
     private fun assertStage5ProfilerOracleConstants(actual: Map<String, Long>) {

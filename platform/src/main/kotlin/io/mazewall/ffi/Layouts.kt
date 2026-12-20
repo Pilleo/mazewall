@@ -319,6 +319,53 @@ internal object Layouts {
     val EPOLL_EVENT_EVENTS_OFFSET: Long by lazy { EPOLL_EVENT.byteOffset(MemoryLayout.PathElement.groupElement("events")) }
     val EPOLL_EVENT_DATA_OFFSET: Long by lazy { EPOLL_EVENT.byteOffset(MemoryLayout.PathElement.groupElement("data")) }
 
+    /**
+     * Fixed 216-byte prefix of Linux `<linux/tcp.h>` `struct tcp_info` through `tcpi_bytes_retrans`
+     * (stable since Linux 4.18; kernel-version append-only tail is verified via `sizeof >= 216`).
+     */
+    val TCP_INFO_PREFIX: StructLayout = MemoryLayout.structLayout(
+        ValueLayout.JAVA_BYTE.withName("tcpi_state"),
+        MemoryLayout.paddingLayout(143),
+        NATIVE_INT.withName("tcpi_notsent_bytes"),
+        MemoryLayout.paddingLayout(52),
+        NATIVE_LONG.withName("tcpi_bytes_sent"),
+        NATIVE_LONG.withName("tcpi_bytes_retrans"),
+    )
+    const val TCP_INFO_PREFIX_SIZE: Long = 216L
+    const val TCP_INFO_ALLOC_SIZE: Long = 512L
+    val TCP_INFO_STATE_OFFSET: Long = TCP_INFO_PREFIX.byteOffset(MemoryLayout.PathElement.groupElement("tcpi_state"))
+    val TCP_INFO_NOTSENT_BYTES_OFFSET: Long = TCP_INFO_PREFIX.byteOffset(MemoryLayout.PathElement.groupElement("tcpi_notsent_bytes"))
+    val TCP_INFO_BYTES_SENT_OFFSET: Long = TCP_INFO_PREFIX.byteOffset(MemoryLayout.PathElement.groupElement("tcpi_bytes_sent"))
+    val TCP_INFO_BYTES_RETRANS_OFFSET: Long = TCP_INFO_PREFIX.byteOffset(MemoryLayout.PathElement.groupElement("tcpi_bytes_retrans"))
+
+    /** Architecture-specific `struct stat` (`st_dev`, `st_ino`, `st_mode` prefix). */
+    val STAT_X86_64: StructLayout = MemoryLayout.structLayout(
+        NATIVE_LONG.withName("st_dev"),
+        NATIVE_LONG.withName("st_ino"),
+        NATIVE_LONG.withName("st_nlink"),
+        NATIVE_INT.withName("st_mode"),
+        MemoryLayout.paddingLayout(116),
+    )
+    val STAT_AARCH64: StructLayout = MemoryLayout.structLayout(
+        NATIVE_LONG.withName("st_dev"),
+        NATIVE_LONG.withName("st_ino"),
+        NATIVE_INT.withName("st_mode"),
+        MemoryLayout.paddingLayout(108),
+    )
+
+    fun statLayoutFor(arch: Arch): StructLayout =
+        when (arch) {
+            Arch.AMD64 -> STAT_X86_64
+            Arch.AARCH64 -> STAT_AARCH64
+            else -> throw UnsupportedOperationException("stat layout is unavailable for ${arch.name}")
+        }
+
+    val STAT: StructLayout by lazy { statLayoutFor(Arch.current()) }
+    val STAT_SIZE: Long by lazy { STAT.byteSize() }
+    val STAT_DEV_OFFSET: Long by lazy { STAT.byteOffset(MemoryLayout.PathElement.groupElement("st_dev")) }
+    val STAT_INO_OFFSET: Long by lazy { STAT.byteOffset(MemoryLayout.PathElement.groupElement("st_ino")) }
+    val STAT_MODE_OFFSET: Long by lazy { STAT.byteOffset(MemoryLayout.PathElement.groupElement("st_mode")) }
+
     // Oversized opaque buffer bounds for libc structs (verified <= in layout_oracle.c).
     const val POSIX_SPAWNATTR_SIZE: Long = 512L
     const val POSIX_SPAWN_FILE_ACTIONS_SIZE: Long = 256L

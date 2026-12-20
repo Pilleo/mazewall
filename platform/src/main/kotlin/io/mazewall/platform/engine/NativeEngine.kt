@@ -145,6 +145,12 @@ internal interface NativeFileSystem {
         bufsiz: Long,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
+    fun fstat(
+        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        statBuf: ManagedSegment,
+    ): SyscallResult<Long, SyscallHandledState.Unhandled> =
+        SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
+
     fun mmap(
         addr: Long,
         length: Long,
@@ -227,6 +233,20 @@ internal interface NativeNetworking {
         optname: Int,
         optval: ManagedSegment,
         optlen: ManagedSegment,
+    ): SyscallResult<Long, SyscallHandledState.Unhandled> =
+        SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
+
+    fun getpeername(
+        sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        addr: ManagedSegment,
+        addrlen: ManagedSegment,
+    ): SyscallResult<Long, SyscallHandledState.Unhandled> =
+        SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
+
+    fun getsockname(
+        sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        addr: ManagedSegment,
+        addrlen: ManagedSegment,
     ): SyscallResult<Long, SyscallHandledState.Unhandled> =
         SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
 
