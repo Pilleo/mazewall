@@ -17,9 +17,10 @@ publishing {
     }
 }
 
-val graalHostedApi: SourceSet by sourceSets.creating {
-    java.setSrcDirs(listOf("src/graalHostedApi/java"))
-}
+val graalHostedApi: SourceSet =
+    sourceSets.create("graalHostedApi") {
+        java.setSrcDirs(listOf("src/graalHostedApi/java"))
+    }
 
 kotlin {
     jvmToolchain(25)

@@ -462,8 +462,8 @@ val sbobJpmsModules =
         )
     }
 for (path in sbobJpmsModulePaths) {
-    findProject(path)?.let { targetProject ->
-        dependencies.add(sbobJpmsModules.name, targetProject)
+    if (findProject(path) != null) {
+        dependencies.add(sbobJpmsModules.name, dependencies.project(path))
     }
 }
 val verifyJpmsModules =
