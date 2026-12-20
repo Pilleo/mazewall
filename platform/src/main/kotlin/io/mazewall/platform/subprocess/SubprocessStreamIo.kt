@@ -40,6 +40,23 @@ internal object SubprocessStreamIo {
         data object WaitEagain : WriteStep
     }
 
+    init {
+        val preloaded = arrayOf(
+            ReadStep::class.java,
+            ReadStep.Bytes::class.java,
+            ReadStep.Eof::class.java,
+            ReadStep.RetryImmediate::class.java,
+            ReadStep.WaitEagain::class.java,
+            WriteStep::class.java,
+            WriteStep.Written::class.java,
+            WriteStep.RetryImmediate::class.java,
+            WriteStep.WaitEagain::class.java,
+        )
+        for (type in preloaded) {
+            Class.forName(type.name)
+        }
+    }
+
     fun readSingleByte(readChunk: (ByteArray, Int, Int) -> Int): Int {
         val single = ByteArray(1)
         val count = readChunk(single, 0, 1)

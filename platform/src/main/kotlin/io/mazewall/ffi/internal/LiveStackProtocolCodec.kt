@@ -37,7 +37,91 @@ import java.lang.foreign.ValueLayout.JAVA_INT
 import java.lang.foreign.ValueLayout.JAVA_LONG
 
 @MazewallInternal
+public sealed interface LiveStackCommand {
+    public val operation: LiveStackOperation
+
+    public sealed interface Lifecycle : LiveStackCommand
+
+    public class Reserve(
+        public val capacity: WorkerCapacity,
+    ) : Lifecycle {
+        override val operation: LiveStackOperation = LiveStackOperation.Reserve
+    }
+
+    public class Seal(
+        public val owner: InstallationOwner,
+        public val generation: CodeGeneration,
+    ) : Lifecycle {
+        override val operation: LiveStackOperation = LiveStackOperation.Seal
+    }
+
+    public class Register(
+        public val owner: InstallationOwner,
+        public val generation: CodeGeneration,
+        public val tid: Tid,
+    ) : Lifecycle {
+        override val operation: LiveStackOperation = LiveStackOperation.Register
+    }
+
+    public class Begin(
+        public val worker: WorkerOwner,
+    ) : Lifecycle {
+        override val operation: LiveStackOperation = LiveStackOperation.Begin
+    }
+
+    public class End(
+        public val task: TaskLease,
+    ) : Lifecycle {
+        override val operation: LiveStackOperation = LiveStackOperation.End
+    }
+
+    public class Invalidate(
+        public val owner: InstallationOwner,
+    ) : Lifecycle {
+        override val operation: LiveStackOperation = LiveStackOperation.Invalidate
+    }
+
+    public class RetireWorker(
+        public val worker: WorkerOwner,
+    ) : Lifecycle {
+        override val operation: LiveStackOperation = LiveStackOperation.RetireWorker
+    }
+
+    public class RetireInstallation(
+        public val owner: InstallationOwner,
+    ) : Lifecycle {
+        override val operation: LiveStackOperation = LiveStackOperation.RetireInstallation
+    }
+
+    public class Copy(
+        public val task: TaskLease,
+        public val invocation: InvocationId? = null,
+    ) : LiveStackCommand {
+        override val operation: LiveStackOperation = LiveStackOperation.Copy
+    }
+}
+
+@MazewallInternal
 public object LiveStackProtocolCodec {
+    init {
+        val preloaded = arrayOf(
+            LiveStackCommand::class.java,
+            LiveStackCommand.Lifecycle::class.java,
+            LiveStackCommand.Reserve::class.java,
+            LiveStackCommand.Seal::class.java,
+            LiveStackCommand.Register::class.java,
+            LiveStackCommand.Begin::class.java,
+            LiveStackCommand.End::class.java,
+            LiveStackCommand.Invalidate::class.java,
+            LiveStackCommand.RetireWorker::class.java,
+            LiveStackCommand.RetireInstallation::class.java,
+            LiveStackCommand.Copy::class.java,
+        )
+        for (type in preloaded) {
+            Class.forName(type.name)
+        }
+    }
+
     private val commonPairs = setOf(
         STATUS_OK to REASON_NONE,
         STATUS_INVALID_ARGUMENT to REASON_MALFORMED,
@@ -278,17 +362,10 @@ public object LiveStackProtocolCodec {
     public fun request(
         process: ProcessIdentity,
         arena: Arena,
-        operation: LiveStackOperation,
-        owner: InstallationOwner?,
-        worker: WorkerOwner? = null,
-        task: TaskLease? = null,
-        capacity: WorkerCapacity? = null,
-        generation: CodeGeneration? = null,
-        tid: Tid? = null,
-        invocation: InvocationId? = null,
+        command: LiveStackCommand,
     ): MemorySegment =
         arena.allocate(LiveStackLayouts.request).also { request ->
-            writeRequestFields(request, process, operation, owner, worker, task, capacity, generation, tid, invocation)
+            writeRequestFields(request, process, command)
         }
 
     public fun matchRequest(
@@ -299,15 +376,7 @@ public object LiveStackProtocolCodec {
         arguments: LiveMatchArguments,
     ): MemorySegment =
         arena.allocate(LiveStackLayouts.matchRequest).also { request ->
-            writeRequestFields(
-                target = request,
-                process = process,
-                operation = LiveStackOperation.Copy,
-                owner = task.worker.owner,
-                worker = task.worker,
-                task = task,
-                invocation = snapshot.invocation,
-            )
+            writeRequestFields(request, process, LiveStackCommand.Copy(task, snapshot.invocation))
             request.set(JAVA_LONG, LiveStackLayouts.matchRequestExpectedPublication, snapshot.publication.value)
             arguments.encode { kind, dirfdBits, pathBits, flagsBits, modeBits ->
                 request.set(JAVA_INT, LiveStackLayouts.matchRequestKind, kind)
@@ -321,16 +390,10 @@ public object LiveStackProtocolCodec {
 
     public fun decodeReceipt(
         output: MemorySegment,
-        operation: LiveStackOperation,
         process: ProcessIdentity,
-        owner: InstallationOwner?,
-        worker: WorkerOwner?,
-        task: TaskLease?,
-        capacity: WorkerCapacity?,
-        generation: CodeGeneration?,
-        tid: Tid?,
+        command: LiveStackCommand.Lifecycle,
     ): LiveReceipt {
-        validateReceipt(output, operation, process, owner, worker, task, capacity, generation, tid)
+        validateReceipt(output, process, command)
         return LiveReceipt(
             output.get(JAVA_LONG, LiveStackLayouts.receiptInstallation),
             output.get(JAVA_LONG, LiveStackLayouts.receiptWorker),
@@ -340,29 +403,19 @@ public object LiveStackProtocolCodec {
 
     public fun validateReceipt(
         output: MemorySegment,
-        operation: LiveStackOperation,
         process: ProcessIdentity,
-        owner: InstallationOwner?,
-        worker: WorkerOwner?,
-        task: TaskLease?,
-        capacity: WorkerCapacity?,
-        generation: CodeGeneration?,
-        tid: Tid?,
+        command: LiveStackCommand.Lifecycle,
     ) {
         nativeCheck(
             output.get(JAVA_LONG, LiveStackLayouts.receiptCookie) == process.cookie.value.toLong() &&
                 output.get(JAVA_LONG, LiveStackLayouts.receiptStartTicks) == process.startTicks.value.toLong(),
         )
         nativeCheck(output.get(JAVA_INT, LiveStackLayouts.receiptPid) == process.pid.value)
-        validateIds(output, operation, owner, worker, task)
-        val expectedGeneration = generation?.value ?: worker?.enrollment?.generation?.value ?: 0
+        validateIds(output, command)
+        val expectedGeneration = expectedGeneration(command)
         nativeCheck(output.get(JAVA_LONG, LiveStackLayouts.receiptGeneration) == expectedGeneration && output.get(JAVA_LONG, LiveStackLayouts.receiptInvocation) == 0L)
-        nativeCheck(output.get(JAVA_INT, LiveStackLayouts.receiptTid) == (tid?.value ?: worker?.tid?.value ?: 0))
-        val retainedCapacity = when (operation) {
-            LiveStackOperation.Reserve -> checkNotNull(capacity).value
-            LiveStackOperation.Seal, LiveStackOperation.Register, LiveStackOperation.RetireWorker -> checkNotNull(owner).capacity.value
-            LiveStackOperation.Copy, LiveStackOperation.Begin, LiveStackOperation.End, LiveStackOperation.Invalidate, LiveStackOperation.RetireInstallation -> 0
-        }
+        nativeCheck(output.get(JAVA_INT, LiveStackLayouts.receiptTid) == expectedTid(command))
+        val retainedCapacity = expectedReceiptCapacity(command)
         nativeCheck(output.get(JAVA_INT, LiveStackLayouts.receiptCapacity) == retainedCapacity && output.get(JAVA_INT, LiveStackLayouts.receiptSlots) == retainedCapacity)
     }
 
@@ -391,46 +444,55 @@ public object LiveStackProtocolCodec {
     private fun writeRequestFields(
         target: MemorySegment,
         process: ProcessIdentity,
-        operation: LiveStackOperation,
-        owner: InstallationOwner?,
-        worker: WorkerOwner? = null,
-        task: TaskLease? = null,
-        capacity: WorkerCapacity? = null,
-        generation: CodeGeneration? = null,
-        tid: Tid? = null,
-        invocation: InvocationId? = null,
+        command: LiveStackCommand,
     ) {
         target.fill(0)
         target.set(JAVA_INT, LiveStackLayouts.requestVersion, LIVE_ABI_VERSION)
         target.set(JAVA_INT, LiveStackLayouts.requestSize, LiveStackLayouts.requestBytes)
-        target.set(JAVA_INT, LiveStackLayouts.requestOperation, operation.wire)
+        target.set(JAVA_INT, LiveStackLayouts.requestOperation, command.operation.wire)
         target.set(JAVA_LONG, LiveStackLayouts.requestCookie, process.cookie.value.toLong())
         target.set(JAVA_LONG, LiveStackLayouts.requestStartTicks, process.startTicks.value.toLong())
-        target.set(JAVA_LONG, LiveStackLayouts.requestInstallation, owner?.installation?.value ?: 0)
-        target.set(JAVA_LONG, LiveStackLayouts.requestWorker, worker?.worker?.value ?: 0)
-        target.set(JAVA_LONG, LiveStackLayouts.requestTask, task?.task?.value ?: 0)
-        target.set(JAVA_LONG, LiveStackLayouts.requestGeneration, generation?.value ?: worker?.enrollment?.generation?.value ?: 0)
-        target.set(JAVA_LONG, LiveStackLayouts.requestInvocation, invocation?.value ?: 0)
+        target.set(JAVA_LONG, LiveStackLayouts.requestInstallation, requestInstallation(command))
+        target.set(JAVA_LONG, LiveStackLayouts.requestWorker, requestWorker(command))
+        target.set(JAVA_LONG, LiveStackLayouts.requestTask, requestTask(command))
+        target.set(JAVA_LONG, LiveStackLayouts.requestGeneration, expectedGeneration(command))
+        target.set(JAVA_LONG, LiveStackLayouts.requestInvocation, if (command is LiveStackCommand.Copy) command.invocation?.value ?: 0L else 0L)
         target.set(JAVA_INT, LiveStackLayouts.requestPid, process.pid.value)
-        target.set(JAVA_INT, LiveStackLayouts.requestTid, tid?.value ?: worker?.tid?.value ?: 0)
-        target.set(JAVA_INT, LiveStackLayouts.requestCapacity, capacity?.value ?: 0)
+        target.set(JAVA_INT, LiveStackLayouts.requestTid, expectedTid(command))
+        target.set(JAVA_INT, LiveStackLayouts.requestCapacity, if (command is LiveStackCommand.Reserve) command.capacity.value else 0)
     }
 
     private fun validateIds(
         output: MemorySegment,
-        operation: LiveStackOperation,
-        owner: InstallationOwner?,
-        worker: WorkerOwner?,
-        task: TaskLease?,
+        command: LiveStackCommand.Lifecycle,
     ) {
         val installation = output.get(JAVA_LONG, LiveStackLayouts.receiptInstallation)
         val workerId = output.get(JAVA_LONG, LiveStackLayouts.receiptWorker)
         val taskId = output.get(JAVA_LONG, LiveStackLayouts.receiptTask)
-        nativeCheck(if (operation == LiveStackOperation.Reserve) semanticId(installation) else installation == checkNotNull(owner).installation.value)
-        nativeCheck(if (operation == LiveStackOperation.Register) semanticId(workerId) else workerId == (worker?.worker?.value ?: 0))
-        nativeCheck(if (operation == LiveStackOperation.Begin) semanticId(taskId) else taskId == (task?.task?.value ?: 0))
-        if (operation == LiveStackOperation.Register) nativeCheck(workerId !in knownIds(checkNotNull(owner), null, null))
-        if (operation == LiveStackOperation.Begin) nativeCheck(taskId !in knownIds(checkNotNull(owner), worker, null))
+        when (command) {
+            is LiveStackCommand.Reserve -> nativeCheck(semanticId(installation) && workerId == 0L && taskId == 0L)
+            is LiveStackCommand.Seal -> nativeCheck(installation == command.owner.installation.value && workerId == 0L && taskId == 0L)
+            is LiveStackCommand.Register -> {
+                nativeCheck(installation == command.owner.installation.value && semanticId(workerId) && taskId == 0L)
+                nativeCheck(workerId !in knownIds(command.owner, null, null))
+            }
+            is LiveStackCommand.Begin -> {
+                nativeCheck(installation == command.worker.owner.installation.value && workerId == command.worker.worker.value && semanticId(taskId))
+                nativeCheck(taskId !in knownIds(command.worker.owner, command.worker, null))
+            }
+            is LiveStackCommand.End -> nativeCheck(
+                installation == command.task.worker.owner.installation.value &&
+                    workerId == command.task.worker.worker.value &&
+                    taskId == command.task.task.value,
+            )
+            is LiveStackCommand.Invalidate -> nativeCheck(installation == command.owner.installation.value && workerId == 0L && taskId == 0L)
+            is LiveStackCommand.RetireWorker -> nativeCheck(
+                installation == command.worker.owner.installation.value &&
+                    workerId == command.worker.worker.value &&
+                    taskId == 0L,
+            )
+            is LiveStackCommand.RetireInstallation -> nativeCheck(installation == command.owner.installation.value && workerId == 0L && taskId == 0L)
+        }
     }
 
     private fun knownIds(
@@ -499,3 +561,85 @@ public data class VerifiedEnrollmentTuple(
     val classTokens: List<Long>,
     val methodTokens: List<Long>,
 )
+
+private fun requestInstallation(command: LiveStackCommand): Long =
+    when (command) {
+        is LiveStackCommand.Reserve -> 0L
+        is LiveStackCommand.Seal -> command.owner.installation.value
+        is LiveStackCommand.Register -> command.owner.installation.value
+        is LiveStackCommand.Begin -> command.worker.owner.installation.value
+        is LiveStackCommand.End -> command.task.worker.owner.installation.value
+        is LiveStackCommand.Invalidate -> command.owner.installation.value
+        is LiveStackCommand.RetireWorker -> command.worker.owner.installation.value
+        is LiveStackCommand.RetireInstallation -> command.owner.installation.value
+        is LiveStackCommand.Copy -> command.task.worker.owner.installation.value
+    }
+
+private fun requestWorker(command: LiveStackCommand): Long =
+    when (command) {
+        is LiveStackCommand.Reserve,
+        is LiveStackCommand.Seal,
+        is LiveStackCommand.Register,
+        is LiveStackCommand.Invalidate,
+        is LiveStackCommand.RetireInstallation,
+        -> 0L
+        is LiveStackCommand.Begin -> command.worker.worker.value
+        is LiveStackCommand.RetireWorker -> command.worker.worker.value
+        is LiveStackCommand.End -> command.task.worker.worker.value
+        is LiveStackCommand.Copy -> command.task.worker.worker.value
+    }
+
+private fun requestTask(command: LiveStackCommand): Long =
+    when (command) {
+        is LiveStackCommand.End -> command.task.task.value
+        is LiveStackCommand.Copy -> command.task.task.value
+        is LiveStackCommand.Reserve,
+        is LiveStackCommand.Seal,
+        is LiveStackCommand.Register,
+        is LiveStackCommand.Begin,
+        is LiveStackCommand.Invalidate,
+        is LiveStackCommand.RetireWorker,
+        is LiveStackCommand.RetireInstallation,
+        -> 0L
+    }
+
+private fun expectedGeneration(command: LiveStackCommand): Long =
+    when (command) {
+        is LiveStackCommand.Reserve,
+        is LiveStackCommand.Invalidate,
+        is LiveStackCommand.RetireInstallation,
+        -> 0L
+        is LiveStackCommand.Seal -> command.generation.value
+        is LiveStackCommand.Register -> command.generation.value
+        is LiveStackCommand.Begin -> command.worker.enrollment.generation.value
+        is LiveStackCommand.RetireWorker -> command.worker.enrollment.generation.value
+        is LiveStackCommand.End -> command.task.worker.enrollment.generation.value
+        is LiveStackCommand.Copy -> command.task.worker.enrollment.generation.value
+    }
+
+private fun expectedTid(command: LiveStackCommand): Int =
+    when (command) {
+        is LiveStackCommand.Reserve,
+        is LiveStackCommand.Seal,
+        is LiveStackCommand.Invalidate,
+        is LiveStackCommand.RetireInstallation,
+        -> 0
+        is LiveStackCommand.Register -> command.tid.value
+        is LiveStackCommand.Begin -> command.worker.tid.value
+        is LiveStackCommand.RetireWorker -> command.worker.tid.value
+        is LiveStackCommand.End -> command.task.worker.tid.value
+        is LiveStackCommand.Copy -> command.task.worker.tid.value
+    }
+
+private fun expectedReceiptCapacity(command: LiveStackCommand.Lifecycle): Int =
+    when (command) {
+        is LiveStackCommand.Reserve -> command.capacity.value
+        is LiveStackCommand.Seal -> command.owner.capacity.value
+        is LiveStackCommand.Register -> command.owner.capacity.value
+        is LiveStackCommand.RetireWorker -> command.worker.owner.capacity.value
+        is LiveStackCommand.Begin,
+        is LiveStackCommand.End,
+        is LiveStackCommand.Invalidate,
+        is LiveStackCommand.RetireInstallation,
+        -> 0
+    }

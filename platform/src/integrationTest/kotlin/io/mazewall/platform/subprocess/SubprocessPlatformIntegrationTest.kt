@@ -184,7 +184,8 @@ class SubprocessPlatformIntegrationTest {
         val warmup = CompletableFuture<Unit>()
         Thread.ofVirtual().start {
             try {
-                launch("/bin/sh", "-c", "sleep 0.02; echo warmup").use { child ->
+                launch("/bin/sh", "-c", "sleep 0.02; cat").use { child ->
+                    child.stdin.write("warmup\n".toByteArray(StandardCharsets.UTF_8))
                     child.stdin.close()
                     assertEquals("warmup\n", child.stdout.readAllBytes().toString(StandardCharsets.UTF_8))
                     assertEquals(0, child.reaper.waitFor())
