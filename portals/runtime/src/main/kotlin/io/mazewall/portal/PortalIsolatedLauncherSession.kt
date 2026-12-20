@@ -56,7 +56,7 @@ internal class PortalIsolatedLauncherSession(
     private val active: () -> Boolean = { true },
 ) {
     fun serve(controlSocket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
-        val ownership = SessionOwnership()
+        val runtime = SessionRuntime()
         io.mazewall.platform.fd.ResourceRetirement.runWithCleanup(
             action = {
                 PortalChannel(
@@ -65,16 +65,16 @@ internal class PortalIsolatedLauncherSession(
                     sendPayloadLimit = MAX_RECEIPT_BYTES,
                     receivePayloadLimit = MAX_REQUEST_BYTES,
                     capabilityLimit = 0,
-                ).use { control -> conduct(controlSocket, control, ownership) }
+                ).use { control -> conduct(controlSocket, control, runtime) }
             },
-            cleanup = { retire(ownership, this) },
+            cleanup = { retire(runtime, this) },
         )
     }
 
     private fun conduct(
         controlSocket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         control: PortalChannel,
-        ownership: SessionOwnership,
+        runtime: SessionRuntime,
     ) {
         val peer = UnixPeerCredentials.observe(LinuxNative, controlSocket)
         require(peer.uid == registry.brokerUid && peer.gid == registry.brokerGid) {
@@ -99,17 +99,37 @@ internal class PortalIsolatedLauncherSession(
         require(request.startupTimeoutMs <= entry.startupTimeoutMs) {
             "isolated launcher request exceeds the registered startup timeout"
         }
-        ownership.state = advance(ownership.state, PortalIsolatedLauncherSessionEvent.RequestAuthenticated(request.digest()))
-        ownership.lease = credentials.acquire()
-        val launchId = UUID.randomUUID()
-        val worker = backend.prepare(entry, request, checkNotNull(ownership.lease).credentials, launchId, startupDeadline)
-        ownership.worker = worker
-        require(worker.launchId == launchId) { "isolated launcher backend changed launch identity" }
-        ownership.state = advance(ownership.state, PortalIsolatedLauncherSessionEvent.WorkerPrepared(launchId))
-        deliver(controlSocket, control, request, worker, startupDeadline)
-        ownership.state = advance(ownership.state, PortalIsolatedLauncherSessionEvent.HandoffDelivered)
-        control.awaitPeerClose(active = active)
-        ownership.state = advance(ownership.state, PortalIsolatedLauncherSessionEvent.ControlClosed)
+        runtime.advance(PortalIsolatedLauncherSessionEvent.RequestAuthenticated(request.digest()))
+        while (runtime.pendingEffects.isNotEmpty()) {
+            val effect = runtime.nextEffect()
+            when (effect) {
+                PortalIsolatedLauncherSessionEffect.PrepareWorker -> {
+                    val lease = credentials.acquire()
+                    runtime.resources = SessionResources.LeaseHeld(lease)
+                    val launchId = UUID.randomUUID()
+                    val worker = backend.prepare(entry, request, lease.credentials, launchId, startupDeadline)
+                    runtime.resources = SessionResources.WorkerPrepared(lease, worker)
+                    require(worker.launchId == launchId) { "isolated launcher backend changed launch identity" }
+                    runtime.advance(PortalIsolatedLauncherSessionEvent.WorkerPrepared(launchId))
+                }
+                PortalIsolatedLauncherSessionEffect.DeliverHandoff -> {
+                    val prepared = runtime.resources as? SessionResources.WorkerPrepared
+                        ?: error("handoff delivery requires a prepared worker")
+                    deliver(controlSocket, control, request, prepared.worker, startupDeadline)
+                    runtime.advance(PortalIsolatedLauncherSessionEvent.HandoffDelivered)
+                }
+                PortalIsolatedLauncherSessionEffect.AwaitControlClose -> {
+                    control.awaitPeerClose(active = active)
+                    runtime.advance(PortalIsolatedLauncherSessionEvent.ControlClosed)
+                }
+                PortalIsolatedLauncherSessionEffect.RetireWorker,
+                PortalIsolatedLauncherSessionEffect.ReleaseCredential,
+                -> {
+                    runtime.deferEffect(effect)
+                    return
+                }
+            }
+        }
     }
 
     private fun deliver(
@@ -138,51 +158,101 @@ internal class PortalIsolatedLauncherSession(
     }
 
     private fun retire(
-        ownership: SessionOwnership,
+        runtime: SessionRuntime,
         retirement: io.mazewall.platform.fd.ResourceRetirement,
     ) {
-        if (ownership.state != PortalIsolatedLauncherSessionState.Retiring && ownership.state != PortalIsolatedLauncherSessionState.Retired) {
+        if (runtime.state != PortalIsolatedLauncherSessionState.Retiring && runtime.state != PortalIsolatedLauncherSessionState.Retired) {
             val reason = retirement.failure ?: IllegalStateException("isolated launcher session ended before retirement")
-            ownership.state = transitionToRetiring(ownership.state, reason)
+            runtime.advance(PortalIsolatedLauncherSessionEvent.Failed(reason.message ?: reason.javaClass.name))
         }
-        if (ownership.state == PortalIsolatedLauncherSessionState.Retiring) {
-            retirement.attempt {
-                ownership.worker?.retire(sockets)
-                ownership.state = advance(ownership.state, PortalIsolatedLauncherSessionEvent.WorkerRetired)
-            }
-        }
-        if (ownership.state == PortalIsolatedLauncherSessionState.Retired || ownership.worker == null) {
-            retirement.attempt {
-                ownership.lease?.close()
+        while (runtime.pendingEffects.isNotEmpty()) {
+            when (runtime.nextEffect()) {
+                PortalIsolatedLauncherSessionEffect.RetireWorker -> retireWorkerEffect(runtime, retirement)
+                PortalIsolatedLauncherSessionEffect.ReleaseCredential -> releaseCredentialEffect(runtime, retirement)
+                PortalIsolatedLauncherSessionEffect.PrepareWorker,
+                PortalIsolatedLauncherSessionEffect.DeliverHandoff,
+                PortalIsolatedLauncherSessionEffect.AwaitControlClose,
+                -> error("unexpected forward effect during retirement")
             }
         }
     }
 
-    private class SessionOwnership(
-        var state: PortalIsolatedLauncherSessionState = PortalIsolatedLauncherSessionState.AwaitingRequest,
-        var lease: PortalIsolatedCredentialLease? = null,
-        var worker: PortalIsolatedPreparedWorker? = null,
-    )
-
-    private fun advance(
-        state: PortalIsolatedLauncherSessionState,
-        event: PortalIsolatedLauncherSessionEvent,
-    ): PortalIsolatedLauncherSessionState = PortalIsolatedLauncherSessionMachine.evaluate(state, event).requireAdvanced().state
-
-    private fun transitionToRetiring(
-        state: PortalIsolatedLauncherSessionState,
-        failure: Throwable,
-    ): PortalIsolatedLauncherSessionState =
-        when (state) {
-            PortalIsolatedLauncherSessionState.Retiring,
-            PortalIsolatedLauncherSessionState.Retired,
-            -> state
-            PortalIsolatedLauncherSessionState.AwaitingRequest,
-            is PortalIsolatedLauncherSessionState.Preparing,
-            is PortalIsolatedLauncherSessionState.Prepared,
-            is PortalIsolatedLauncherSessionState.HandedOff,
-            -> advance(state, PortalIsolatedLauncherSessionEvent.Failed(failure.message ?: failure.javaClass.name))
+    private fun retireWorkerEffect(
+        runtime: SessionRuntime,
+        retirement: io.mazewall.platform.fd.ResourceRetirement,
+    ) {
+        when (val current = runtime.resources) {
+            SessionResources.None -> runtime.advance(PortalIsolatedLauncherSessionEvent.WorkerRetired)
+            is SessionResources.LeaseHeld -> {
+                runtime.resources = SessionResources.WorkerRetired(current.lease)
+                runtime.advance(PortalIsolatedLauncherSessionEvent.WorkerRetired)
+            }
+            is SessionResources.WorkerPrepared ->
+                retirement.attempt {
+                    current.worker.retire(sockets)
+                    runtime.resources = SessionResources.WorkerRetired(current.lease)
+                    runtime.advance(PortalIsolatedLauncherSessionEvent.WorkerRetired)
+                }
+            is SessionResources.WorkerRetired,
+            SessionResources.Released,
+            -> Unit
         }
+    }
+
+    private fun releaseCredentialEffect(
+        runtime: SessionRuntime,
+        retirement: io.mazewall.platform.fd.ResourceRetirement,
+    ) {
+        when (val current = runtime.resources) {
+            SessionResources.None,
+            SessionResources.Released,
+            -> runtime.resources = SessionResources.Released
+            is SessionResources.WorkerRetired -> {
+                retirement.attempt { current.lease.close() }
+                runtime.resources = SessionResources.Released
+            }
+            is SessionResources.LeaseHeld,
+            is SessionResources.WorkerPrepared,
+            -> error("cannot release credential before worker retirement")
+        }
+    }
+
+    private sealed interface SessionResources {
+        data object None : SessionResources
+
+        class LeaseHeld(
+            val lease: PortalIsolatedCredentialLease,
+        ) : SessionResources
+
+        class WorkerPrepared(
+            val lease: PortalIsolatedCredentialLease,
+            val worker: PortalIsolatedPreparedWorker,
+        ) : SessionResources
+
+        class WorkerRetired(
+            val lease: PortalIsolatedCredentialLease,
+        ) : SessionResources
+
+        data object Released : SessionResources
+    }
+
+    private class SessionRuntime(
+        var state: PortalIsolatedLauncherSessionState = PortalIsolatedLauncherSessionState.AwaitingRequest,
+        var resources: SessionResources = SessionResources.None,
+        var pendingEffects: List<PortalIsolatedLauncherSessionEffect> = emptyList(),
+    ) {
+        fun advance(event: PortalIsolatedLauncherSessionEvent) {
+            val advanced = PortalIsolatedLauncherSessionMachine.evaluate(state, event).requireAdvanced()
+            state = advanced.state
+            pendingEffects = pendingEffects + advanced.effects
+        }
+
+        fun nextEffect(): PortalIsolatedLauncherSessionEffect = pendingEffects.first().also { pendingEffects = pendingEffects.drop(1) }
+
+        fun deferEffect(effect: PortalIsolatedLauncherSessionEffect) {
+            pendingEffects = listOf(effect) + pendingEffects
+        }
+    }
 
     private companion object {
         const val MAX_REQUEST_BYTES = 672

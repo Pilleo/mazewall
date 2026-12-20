@@ -33,7 +33,7 @@ class StartupRetirementTest {
         val landlockCanary = attempt.createLandlockCanary(UUID.randomUUID())
         val auditCanary = Files.createFile(endpoint.dir.resolve("audit-${UUID.randomUUID()}"))
         attempt.auditCanary = auditCanary
-        attempt.acquisitionFinished = true
+        attempt.finishAcquisition()
 
         assertTrue(retirement.retireStartupAttempt(attempt, provisional))
         assertTrue(attempt.endpointRetired)

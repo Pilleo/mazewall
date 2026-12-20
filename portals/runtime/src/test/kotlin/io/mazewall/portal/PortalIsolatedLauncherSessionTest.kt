@@ -145,6 +145,77 @@ class PortalIsolatedLauncherSessionTest {
         RealSocketManager.close(server)
     }
 
+    @Test
+    fun `backend prepare failure still releases acquired credential lease`() {
+        val uid = currentIdentity("unix:uid")
+        val gid = currentIdentity("unix:gid")
+        val registry = registry(uid, gid)
+        val pool = PortalIsolatedCredentialPool(61_297, 71_297, 1) { _, _ -> true }
+        val backend =
+            PortalIsolatedLauncherBackend { _, _, _, _, _ ->
+                error("backend launch boom")
+            }
+        val server = RealSocketManager.createUnixServer(registry.socketPath.toString())
+        val service = Thread.ofPlatform().start {
+            assertFails {
+                PortalIsolatedLauncherSession(registry, pool, backend).serve(RealSocketManager.accept(server))
+            }
+        }
+        assertFails {
+            PortalIsolatedLauncherClient.acquire(PortalIsolatedLauncherEndpoint(registry.socketPath, uid, gid), request(registry))
+        }
+        service.join(5_000)
+        assertFalse(service.isAlive)
+        assertEquals(PortalIsolatedWorkerCredentials(61_297, 71_297), pool.acquire().use { it.credentials })
+        RealSocketManager.close(server)
+    }
+
+    @Test
+    fun `worker retire failure retains credential lease and propagates failure`() {
+        val uid = currentIdentity("unix:uid")
+        val gid = currentIdentity("unix:gid")
+        val registry = registry(uid, gid)
+        val pool = PortalIsolatedCredentialPool(61_297, 71_297, 1) { _, _ -> true }
+        val workerPeer = AtomicReference<PortalChannel>()
+        val backend =
+            PortalIsolatedLauncherBackend { _, request, _, launchId, _ ->
+                NativeArena.ofConfined().use { arena ->
+                    val pair = arena.allocate(2L * Int.SIZE_BYTES)
+                    val result = LinuxNative.networking.socketpair(1, 1 or NativeConstants.SOCK_CLOEXEC, 0, pair)
+                    result.getOrThrow("isolated session socketpair")
+                    val delivered = result.getFdOrThrow("isolated delivered worker socket", FileDescriptorRole.UnixSocket)
+                    val peer = result.getFdOrThrow("isolated worker peer", FileDescriptorRole.UnixSocket)
+                    workerPeer.set(PortalChannel(peer))
+                    PortalIsolatedPreparedWorker(
+                        launchId = launchId,
+                        brokerVisiblePid = ProcessHandle.current().pid(),
+                        workerPid = 1,
+                        generation = request.generation,
+                        workerSocket = delivered,
+                        retireAction = { error("worker retire boom") },
+                    )
+                }
+            }
+        val server = RealSocketManager.createUnixServer(registry.socketPath.toString())
+        val failure = AtomicReference<Throwable>()
+        val service = Thread.ofPlatform().start {
+            try {
+                PortalIsolatedLauncherSession(registry, pool, backend).serve(RealSocketManager.accept(server))
+            } catch (problem: Throwable) {
+                failure.set(problem)
+            }
+        }
+        PortalIsolatedLauncherClient
+            .acquire(PortalIsolatedLauncherEndpoint(registry.socketPath, uid, gid), request(registry))
+            .close()
+        service.join(5_000)
+        assertFalse(service.isAlive)
+        assertTrue(failure.get() is IllegalStateException)
+        assertFails { pool.acquire() }
+        workerPeer.get().close()
+        RealSocketManager.close(server)
+    }
+
     private fun registry(
         brokerUid: Long,
         brokerGid: Long,
