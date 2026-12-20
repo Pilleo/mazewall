@@ -32,7 +32,6 @@ internal class PortalIsolatedLinuxLauncherBackend(
     private val cgroupRoot = requireNotNull(registry.cgroupRoot) { "isolated launcher requires a cgroup v2 root" }
     private val endpointRoot = registry.socketPath.parent.resolve("workers")
 
-    @Suppress("TooGenericExceptionCaught")
     override fun prepare(
         entry: PortalIsolatedLauncherEntry,
         request: PortalIsolatedLaunchRequest,
@@ -45,82 +44,92 @@ internal class PortalIsolatedLinuxLauncherBackend(
         var pump: PortalWorkerOutput? = null
         var worker: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
         var cgroup: PortalCgroupHandle? = null
-        try {
-            val classpath = entry.classpath.joinToString(File.pathSeparator)
-            val manifests = PortalWorkerGeneration.readManifests(classpath)
-            require(manifests.isNotEmpty() && manifests.all { it.policyProfile == entry.profile && it.isolationGroup == entry.isolationGroup }) {
-                "isolated launcher registry does not match worker manifests"
-            }
-            val serviceGeneration =
-                PortalWorkerGeneration.capture(
-                    classpath,
-                    entry.workerBundle,
-                    manifests,
-                    expectedArtifactDigest = entry.workerArtifact,
-                )
-            require(serviceGeneration.manifests == request.generation.manifests) {
-                "isolated launcher worker manifests do not match the broker request"
-            }
-            endpoint = WorkerEndpoint.create(endpointRoot, credentials)
-            val command =
-                PortalIsolatedLaunchCommand.build(
-                    registry.javaPath,
-                    registry.unsharePath,
-                    registry.setprivPath,
-                    entry,
-                    request,
-                    serviceGeneration,
-                    credentials,
-                    endpoint.socketPath,
-                    launchId,
-                )
-            process =
-                ProcessBuilder(command)
-                    .redirectErrorStream(true)
-                    .also { it.environment().clear() }
-                    .start()
-            pump = PortalWorkerOutput(process.inputStream)
-            worker = acceptWorker(endpoint, process, deadline)
-            val peer = UnixPeerCredentials.observe(LinuxNative, worker)
-            require(peer.uid == credentials.uid && peer.gid == credentials.gid) {
-                "isolated worker peer credentials do not match its lease"
-            }
-            val observation = PortalIsolatedWorkerObservation.observe(peer.pid, credentials, process.pid())
-            isolatedLaunchContract().checkDescriptors(peer.pid)
-            isolatedLaunchContract().checkStdio(peer.pid)
-            cgroup = RealPortalCgroupController.createAndAttachOwned(cgroupRoot, peer.pid, entry.workerProfile)
-            entry.workerProfile.maxTasks?.let { RealPortalCgroupController.verifyTaskCount(cgroup, it) }
-            endpoint.closeListener()
-            return PortalIsolatedPreparedWorker(
-                launchId = launchId,
-                brokerVisiblePid = peer.pid,
-                workerPid = observation.workerPid,
-                generation = serviceGeneration,
-                workerSocket = worker,
-                retireAction = WorkerLifetime(process, observation, pump, cgroup, endpoint)::retire,
-            )
-        } catch (failure: Throwable) {
-            val cleanup = CleanupCollector()
-            worker?.let { cleanup.attempt("isolated worker socket") { RealSocketManager.close(it) } }
-            process?.let { child ->
-                cleanup.attempt("isolated worker process termination") { child.destroyForciblyWithDescendants() }
-                cleanup.attempt("isolated worker process reap") { check(child.waitFor(PROCESS_EXIT_TIMEOUT_MS, TimeUnit.MILLISECONDS)) }
-            }
-            pump?.let { output ->
-                cleanup.attempt("isolated worker output pump") {
-                    output.thread.join(OUTPUT_JOIN_TIMEOUT_MS)
-                    check(!output.thread.isAlive) { "isolated worker output pump did not exit" }
+        return io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
+            action = {
+                val classpath = entry.classpath.joinToString(File.pathSeparator)
+                val manifests = PortalWorkerGeneration.readManifests(classpath)
+                require(manifests.isNotEmpty() && manifests.all { it.policyProfile == entry.profile && it.isolationGroup == entry.isolationGroup }) {
+                    "isolated launcher registry does not match worker manifests"
                 }
-                failure.addSuppressed(IllegalStateException("isolated worker startup diagnostics: ${output.snapshot()}"))
-            }
-            cgroup?.let { handle -> cleanup.attempt("isolated worker cgroup") { releaseCgroup(handle) } }
-            endpoint?.let { owner -> cleanup.attempt("isolated worker endpoint") { owner.close() } }
-            cleanup.outcome().failureOrNull()?.let(failure::addSuppressed)
-            throw failure
-        }
+                val serviceGeneration =
+                    PortalWorkerGeneration.capture(
+                        classpath,
+                        entry.workerBundle,
+                        manifests,
+                        expectedArtifactDigest = entry.workerArtifact,
+                    )
+                require(serviceGeneration.manifests == request.generation.manifests) {
+                    "isolated launcher worker manifests do not match the broker request"
+                }
+                val openedEndpoint = WorkerEndpoint.create(endpointRoot, credentials).also { endpoint = it }
+                val command =
+                    PortalIsolatedLaunchCommand.build(
+                        registry.javaPath,
+                        registry.unsharePath,
+                        registry.setprivPath,
+                        entry,
+                        request,
+                        serviceGeneration,
+                        credentials,
+                        openedEndpoint.socketPath,
+                        launchId,
+                    )
+                val startedProcess =
+                    ProcessBuilder(command)
+                        .redirectErrorStream(true)
+                        .also { it.environment().clear() }
+                        .start()
+                        .also { process = it }
+                val startedPump = PortalWorkerOutput(startedProcess.inputStream).also { pump = it }
+                val acceptedWorker = acceptWorker(openedEndpoint, startedProcess, deadline).also { worker = it }
+                val peer = UnixPeerCredentials.observe(LinuxNative, acceptedWorker)
+                require(peer.uid == credentials.uid && peer.gid == credentials.gid) {
+                    "isolated worker peer credentials do not match its lease"
+                }
+                val observation = PortalIsolatedWorkerObservation.observe(peer.pid, credentials, startedProcess.pid())
+                isolatedLaunchContract().checkDescriptors(peer.pid)
+                isolatedLaunchContract().checkStdio(peer.pid)
+                val ownedCgroup = RealPortalCgroupController.createAndAttachOwned(cgroupRoot, peer.pid, entry.workerProfile).also { cgroup = it }
+                entry.workerProfile.maxTasks?.let { RealPortalCgroupController.verifyTaskCount(ownedCgroup, it) }
+                openedEndpoint.closeListener()
+                PortalIsolatedPreparedWorker(
+                    launchId = launchId,
+                    brokerVisiblePid = peer.pid,
+                    workerPid = observation.workerPid,
+                    generation = serviceGeneration,
+                    workerSocket = acceptedWorker,
+                    retireAction = WorkerLifetime(startedProcess, observation, startedPump, ownedCgroup, openedEndpoint)::retire,
+                )
+            },
+            rollback = {
+                rollbackPrepare(worker, process, pump, cgroup, endpoint)
+            },
+        )
     }
 
-    @Suppress("TooGenericExceptionCaught") // Cancellation races require one transactional accept/handoff boundary.
+    private fun io.mazewall.platform.fd.ResourceRetirement.rollbackPrepare(
+        worker: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?,
+        process: Process?,
+        pump: PortalWorkerOutput?,
+        cgroup: PortalCgroupHandle?,
+        endpoint: WorkerEndpoint?,
+    ) {
+        worker?.let { attempt { RealSocketManager.close(it) } }
+        process?.let { child ->
+            attempt { child.destroyForciblyWithDescendants() }
+            attempt { check(child.waitFor(PROCESS_EXIT_TIMEOUT_MS, TimeUnit.MILLISECONDS)) }
+        }
+        pump?.let { output ->
+            attempt {
+                output.thread.join(OUTPUT_JOIN_TIMEOUT_MS)
+                check(!output.thread.isAlive) { "isolated worker output pump did not exit" }
+            }
+            record(IllegalStateException("isolated worker startup diagnostics: ${output.snapshot()}"))
+        }
+        cgroup?.let { handle -> attempt { releaseCgroup(handle) } }
+        endpoint?.let { owner -> attempt { owner.close() } }
+    }
+
     private fun acceptWorker(
         endpoint: WorkerEndpoint,
         process: Process,
@@ -128,8 +137,7 @@ internal class PortalIsolatedLinuxLauncherBackend(
     ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
         val handoff = AcceptedSocketHandoff(RealSocketManager::close)
         val executor = Executors.newVirtualThreadPerTaskExecutor()
-        var claimed: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
-        try {
+        return try {
             executor.use {
                 val accepted =
                     executor.submit {
@@ -139,24 +147,19 @@ internal class PortalIsolatedLinuxLauncherBackend(
                             handoff.completeProducer()
                         }
                     }
-                try {
-                    claimed = awaitAccepted(handoff, accepted, process, deadline)
-                } catch (failure: Throwable) {
-                    val retirement = io.mazewall.platform.fd
-                        .ResourceRetirement()
-                    retirement.record(failure)
-                    retirement.attempt { handoff.cancel() }
-                    process.destroyForciblyWithDescendants()
-                    pokeAcceptLoop(endpoint.socketPath, retirement.failure ?: failure)
-                    accepted.cancel(true)
-                    retirement.finish()
-                    throw failure
-                }
+                io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
+                    action = { awaitAccepted(handoff, accepted, process, deadline) },
+                    rollback = { primaryFailure ->
+                        attempt { handoff.cancel() }
+                        attempt { process.destroyForciblyWithDescendants() }
+                        pokeAcceptLoop(endpoint.socketPath, failure ?: primaryFailure)
+                        accepted.cancel(true)
+                    },
+                )
             }
         } finally {
             if (executor.isTerminated) handoff.completeProducer()
         }
-        return checkNotNull(claimed) { "isolated worker accept ended without a descriptor" }
     }
 
     private fun pokeAcceptLoop(
@@ -254,7 +257,6 @@ internal class PortalIsolatedLinuxLauncherBackend(
         }
 
         companion object {
-            @Suppress("TooGenericExceptionCaught") // Endpoint creation rolls back every partially acquired native/filesystem owner.
             fun create(
                 root: Path,
                 credentials: PortalIsolatedWorkerCredentials,
@@ -270,21 +272,19 @@ internal class PortalIsolatedLinuxLauncherBackend(
                     "isolated worker socket path exceeds sockaddr_un"
                 }
                 var listener: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
-                try {
-                    listener = RealSocketManager.createUnixServer(socketPath.toString())
-                    Files.setPosixFilePermissions(socketPath, PosixFilePermissions.fromString("rw-------"))
-                    setOwner(socketPath, credentials)
-                    return WorkerEndpoint(directory, socketPath, listener)
-                } catch (failure: Throwable) {
-                    val retirement = io.mazewall.platform.fd
-                        .ResourceRetirement()
-                    retirement.record(failure)
-                    listener?.let { fd -> retirement.attempt { RealSocketManager.close(fd) } }
-                    retirement.attempt { Files.deleteIfExists(socketPath) }
-                    retirement.attempt { Files.deleteIfExists(directory) }
-                    retirement.finish()
-                    throw failure
-                }
+                return io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
+                    action = {
+                        val opened = RealSocketManager.createUnixServer(socketPath.toString()).also { listener = it }
+                        Files.setPosixFilePermissions(socketPath, PosixFilePermissions.fromString("rw-------"))
+                        setOwner(socketPath, credentials)
+                        WorkerEndpoint(directory, socketPath, opened)
+                    },
+                    rollback = {
+                        listener?.let { fd -> attempt { RealSocketManager.close(fd) } }
+                        attempt { Files.deleteIfExists(socketPath) }
+                        attempt { Files.deleteIfExists(directory) }
+                    },
+                )
             }
 
             private fun setOwner(

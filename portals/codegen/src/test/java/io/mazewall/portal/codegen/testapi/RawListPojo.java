@@ -9,6 +9,7 @@ public final class RawListPojo {
         this.items = items;
     }
 
+    // SUPPRESSION-RATIONALE: [type-erasure-proof] Negative-control Java fixture intentionally returns raw List for BoundaryTypes rejection test.
     @SuppressWarnings("rawtypes")
     public List getItems() {
         return items;

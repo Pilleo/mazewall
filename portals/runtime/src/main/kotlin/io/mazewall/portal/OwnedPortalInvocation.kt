@@ -99,7 +99,7 @@ internal class OwnedPortalInvocation<T>(
         if (delivered.completeExceptionally(failure)) owner.recordDelivery()
     }
 
-    @Suppress("TooGenericExceptionCaught") // Fatal host mapping failure still retains exact process retirement ownership.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [worker-boundary] Capture every mapping Throwable (incl. Error) to deliver on CompletableFuture and still retire.
     override fun run() {
         val body = synchronized(lock) {
             if (state != State.Queued) return

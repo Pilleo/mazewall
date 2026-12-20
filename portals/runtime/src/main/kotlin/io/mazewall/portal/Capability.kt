@@ -104,25 +104,19 @@ public class Capability private constructor() {
          * Retire every supplied owner and return the owners whose close failed before native
          * dispatch. Callers must retain [CapabilityRetirementOutcome.retained] and retry them.
          */
-        @Suppress("TooGenericExceptionCaught")
         internal fun retireAll(capabilities: List<ReadFd>): CapabilityRetirementOutcome {
-            val failures = mutableListOf<CleanupFailure>()
+            val cleanup = CleanupCollector()
             capabilities.forEachIndexed { index, capability ->
-                try {
-                    capability.close()
-                } catch (next: Throwable) {
-                    failures += CleanupFailure("portal capability[$index]", next)
-                }
+                cleanup.attempt("portal capability[$index]") { capability.close() }
             }
             return CapabilityRetirementOutcome(
-                failures = failures.toList(),
+                failures = cleanup.outcome().failures,
                 retained = capabilities.filterNot(ReadFd::isRetired),
             )
         }
 
         /** Release every in-process owner, preserving fatal failures and avoiding skipped descriptors. */
         @MazewallInternal
-        @Suppress("TooGenericExceptionCaught", "InstanceOfCheckForException") // Cleanup must drain all owners and prefer fatal failures.
         public fun closeAll(capabilities: List<ReadFd>) {
             retireAll(capabilities).failureOrNull()?.let { throw it }
         }

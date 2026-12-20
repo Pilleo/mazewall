@@ -40,4 +40,6 @@ internal class PortalWorkerProcessReceiptLifetime : PortalWorkerReceiptLifetime 
 
     // Neither main failure nor other shutdown work constitutes physical process end.
     override fun executionEnded(receipt: InstallationReceipt) = Unit
+
+    internal fun isRetaining(expected: InstallationReceipt): Boolean = receipt.get() === expected
 }

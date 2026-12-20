@@ -137,12 +137,12 @@ internal class AcceptedSocketHandoff(
 
     private fun completePendingRetirement(
         pending: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
-        failure: Throwable?,
+        settled: Boolean,
     ) {
         synchronized(this) {
             val current = state
             if (current !is HandoffState.CancelledHolding || current.descriptor !== pending) return
-            state = if (failure == null || failure is NativeCloseFailure) {
+            state = if (settled) {
                 HandoffState.CancelledSettled(current.producerDone)
             } else {
                 current.copy(retiring = false)
@@ -156,18 +156,16 @@ internal class AcceptedSocketHandoff(
             PendingRetirement.None -> return true
             is PendingRetirement.Owned -> claim.descriptor
         }
-
-        // SUPPRESSION-RATIONALE: [cleanup-boundary] Record retirement failure before completing pending state and rethrowing.
-        @Suppress("TooGenericExceptionCaught")
-        val failure =
-            try {
-                retire(pending)
-                null
-            } catch (cause: Throwable) {
-                cause
-            }
-        completePendingRetirement(pending, failure)
-        if (failure != null) throw failure
+        var settled = false
+        try {
+            retire(pending)
+            settled = true
+        } catch (nativeFailure: NativeCloseFailure) {
+            settled = true
+            throw nativeFailure
+        } finally {
+            completePendingRetirement(pending, settled)
+        }
         return true
     }
 }

@@ -18,12 +18,10 @@ import kotlin.test.assertTrue
 
 /** Explicit disposable-host gate; normal integrationTest excludes this root/systemd qualification. */
 class PortalIsolatedLauncherQualificationTest {
-    @TempDir
-    @Suppress("LateinitUsage") // JUnit owns the temporary-directory lifecycle.
-    lateinit var directory: Path
-
     @Test
-    fun `production launcher isolates a packaged worker and owns replacement retirement`() {
+    fun `production launcher isolates a packaged worker and owns replacement retirement`(
+        @TempDir directory: Path,
+    ) {
         require(Runtime.version().feature() == 25) { "isolated launcher qualification requires JDK 25" }
         require(command("/usr/bin/sudo", "-n", "/usr/bin/true").exitCode == 0) {
             "isolated launcher qualification requires passwordless disposable-host sudo"
@@ -251,7 +249,7 @@ class PortalIsolatedLauncherQualificationTest {
             println("SERVICE_RESTART_RETIRED crashed=${observed.workerPid} replacement=$replacementPid")
         }
 
-        @Suppress("TooGenericExceptionCaught") // Any child-start failure needs the captured process output and forced retirement.
+        // Any child-start failure needs the captured process output and forced retirement.
         private fun startPersistentBroker(cache: Path): ObservedBroker {
             Files.createDirectories(cache)
             val child =

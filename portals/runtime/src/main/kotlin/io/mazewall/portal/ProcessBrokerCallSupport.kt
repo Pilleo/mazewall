@@ -30,7 +30,7 @@ internal class BrokerCallContext(
     val recordTiming: (PortalInvocationTiming) -> Unit,
 )
 
-@Suppress("TooGenericExceptionCaught") // Fatal admitted calls retire their exact checked-out process before propagation.
+@Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Checked-out RPC synchronously destroys worker on Error and wraps transport Exceptions in PortalCallException.
 internal fun <T> callAdmittedFlow(
     context: BrokerCallContext,
     method: PortalMethod,
@@ -150,7 +150,6 @@ private fun retireUnreturnedSlot(
     scheduleRecycle(slot)
 }
 
-@Suppress("TooGenericExceptionCaught") // Fatal call cleanup attaches suppressed cleanup failures without masking the Error.
 private fun retireFatalUnreturnedSlot(
     returnedToPool: Boolean,
     slot: WorkerSlot,
@@ -165,9 +164,10 @@ private fun retireFatalUnreturnedSlot(
     retirement.record(fatal)
     retirement.attempt { destroySlotNow(slot) }
     retirement.attempt { scheduleRecycle(slot) }
+    retirement.finishFailure()
 }
 
-@Suppress("TooGenericExceptionCaught") // Separates protocol validation failures from trusted host exceptions while keeping checkout owned.
+@Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [host-boundary] Isolate host decodeReply Exceptions so healthy workers return to pool while protocol/fatal failures retire them.
 private fun <T> validateCheckedOutReply(
     payloadBytes: ByteArray,
     decodeReply: (ByteArray) -> T,

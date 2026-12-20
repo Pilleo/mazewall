@@ -1,4 +1,4 @@
-@file:Suppress("ForbiddenImport") // Validate generated method identity against the registered service contract.
+@file:Suppress("ForbiddenImport") // SUPPRESSION-RATIONALE: [reflection-boundary] Generated operation validation requires java.lang.reflect.Method/Modifier.
 
 package io.mazewall.portal
 

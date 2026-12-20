@@ -173,7 +173,7 @@ internal class WorkerOwnership(
     )
     private var replacementAttempts = emptyList<Long>() // Owned by the serial maintenance executor.
 
-    // SUPPRESSION-RATIONALE: [worker-boundary] Serial maintenance executor logs replenishment failures instead of terminating the pool.
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Log shutdown-fallback slot destroy failure without masking caller RPC failure; broker.close retries.
     @Suppress("TooGenericExceptionCaught")
     fun scheduleRecycle(dead: WorkerSlot) {
         if (policy.instanceMode == PortalInstanceMode.STATEFUL_SINGLETON) {

@@ -146,7 +146,7 @@ internal class PortalGenerationCaptures {
         }
 
         @Synchronized
-        @Suppress("TooGenericExceptionCaught") // Failed cancellation-thread acquisition must publish its actual outcome and end boundary.
+        @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record failed cancellation-thread start (incl. OOME), release cancellationEnded, and rethrow.
         fun cancel() {
             if (!cancelled.compareAndSet(false, true)) return
             if (thread.state == Thread.State.NEW) {

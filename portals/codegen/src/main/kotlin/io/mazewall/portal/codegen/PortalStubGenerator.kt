@@ -1,4 +1,4 @@
-@file:Suppress("ForbiddenImport") // Source generation consumes the resolved Java contract model.
+@file:Suppress("ForbiddenImport") // SUPPRESSION-RATIONALE: [host-boundary] Codegen stub/dispatcher emitter consumes java.lang.reflect Method/Type contract metadata.
 
 package io.mazewall.portal.codegen
 

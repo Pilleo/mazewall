@@ -294,6 +294,7 @@ class PortalConventionsFunctionalTest {
                 public Digest sameGroup(PortalRuntime runtime) {
                     return runtime.get(PortalGroups.GROUP_DIGEST, PortalGroups.SERVICE_DIGEST);
                 }
+                // SUPPRESSION-RATIONALE: [type-erasure-proof] Deliberate raw PortalGroup cast tests runtime isolation-group rejection.
                 @SuppressWarnings({"rawtypes", "unchecked"})
                 public static void main(String[] args) {
                     try (var runtime = PortalRuntime.open(PortalRuntimeConfig.loadBaseline())) {

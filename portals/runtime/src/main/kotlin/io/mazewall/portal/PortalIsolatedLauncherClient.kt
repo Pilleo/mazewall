@@ -24,7 +24,6 @@ internal data class PortalIsolatedLauncherEndpoint(
 }
 
 internal object PortalIsolatedLauncherClient {
-    @Suppress("TooGenericExceptionCaught") // Startup is transactional; preserve the primary failure while retiring every acquired owner.
     fun acquire(
         endpoint: PortalIsolatedLauncherEndpoint,
         request: PortalIsolatedLaunchRequest,
@@ -34,56 +33,55 @@ internal object PortalIsolatedLauncherClient {
         val socket = RealSocketManager.connect(endpoint.socketPath.toString())
         var channel: PortalChannel? = null
         var worker: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
-        try {
-            val peer = UnixPeerCredentials.observe(LinuxNative, socket)
-            require(peer.uid == endpoint.expectedUid && peer.gid == endpoint.expectedGid) {
-                "isolated launcher peer credentials do not match configuration"
-            }
-            channel =
-                PortalChannel(
-                    socket,
-                    RealSocketManager,
-                    sendPayloadLimit = MAX_REQUEST_BYTES,
-                    receivePayloadLimit = MAX_RECEIPT_BYTES,
-                    capabilityLimit = 0,
-                )
-            channel.send(
-                PortalFrame(
-                    PortalKind.Request,
-                    0,
-                    PortalIsolatedLaunchRequest.METHOD,
-                    request.encode(),
-                    0,
-                ),
-                deadline,
-            )
-            val response = channel.receive(deadline).first
-            require(
-                response.kind == PortalKind.Response &&
-                    response.requestId == 0 &&
-                    response.method == PortalIsolatedLaunchReceipt.METHOD &&
-                    response.fdCount == 0,
-            ) { "invalid isolated launcher response" }
-            val receipt = PortalIsolatedLaunchReceipt.decode(response.payload.copyToByteArray(), request)
-            worker =
-                channel.receiveDescriptor(
-                    FileDescriptorRole.UnixSocket,
+        return io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
+            action = {
+                val peer = UnixPeerCredentials.observe(LinuxNative, socket)
+                require(peer.uid == endpoint.expectedUid && peer.gid == endpoint.expectedGid) {
+                    "isolated launcher peer credentials do not match configuration"
+                }
+                val openedChannel =
+                    PortalChannel(
+                        socket,
+                        RealSocketManager,
+                        sendPayloadLimit = MAX_REQUEST_BYTES,
+                        receivePayloadLimit = MAX_RECEIPT_BYTES,
+                        capabilityLimit = 0,
+                    ).also { channel = it }
+                openedChannel.send(
+                    PortalFrame(
+                        PortalKind.Request,
+                        0,
+                        PortalIsolatedLaunchRequest.METHOD,
+                        request.encode(),
+                        0,
+                    ),
                     deadline,
                 )
-            return PortalIsolatedLaunchAcquisition(receipt, channel, worker)
-        } catch (failure: Throwable) {
-            val retirement = io.mazewall.platform.fd
-                .ResourceRetirement()
-            retirement.record(failure)
-            worker?.let { fd -> retirement.attempt { RealSocketManager.close(fd) } }
-            if (channel != null) {
-                retirement.attempt { channel.close() }
-            } else {
-                retirement.attempt { RealSocketManager.close(socket) }
-            }
-            retirement.finish()
-            throw failure
-        }
+                val response = openedChannel.receive(deadline).first
+                require(
+                    response.kind == PortalKind.Response &&
+                        response.requestId == 0 &&
+                        response.method == PortalIsolatedLaunchReceipt.METHOD &&
+                        response.fdCount == 0,
+                ) { "invalid isolated launcher response" }
+                val receipt = PortalIsolatedLaunchReceipt.decode(response.payload.copyToByteArray(), request)
+                val receivedWorker =
+                    openedChannel
+                        .receiveDescriptor(
+                        FileDescriptorRole.UnixSocket,
+                        deadline,
+                    ).also { worker = it }
+                PortalIsolatedLaunchAcquisition(receipt, openedChannel, receivedWorker)
+            },
+            rollback = {
+                worker?.let { fd -> attempt { RealSocketManager.close(fd) } }
+                if (channel != null) {
+                    attempt { channel.close() }
+                } else {
+                    attempt { RealSocketManager.close(socket) }
+                }
+            },
+        )
     }
 
     private const val MAX_REQUEST_BYTES = 672
@@ -116,25 +114,16 @@ internal class PortalIsolatedLaunchAcquisition(
         )
     }
 
-    @Suppress("TooGenericExceptionCaught") // Close must attempt both independent owners and retain both failures.
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        var failure: Throwable? = null
-        worker?.let {
-            try {
-                RealSocketManager.close(it)
-            } catch (cleanup: Throwable) {
-                failure = cleanup
-            }
-            worker = null
-        }
-        try {
-            service?.close()
-            service = null
-        } catch (cleanup: Throwable) {
-            failure?.addSuppressed(cleanup) ?: run { failure = cleanup }
-        }
-        failure?.let { throw it }
+        val cleanup = CleanupCollector()
+        val ownedWorker = worker
+        worker = null
+        ownedWorker?.let { fd -> cleanup.attempt("isolated worker socket") { RealSocketManager.close(fd) } }
+        val ownedService = service
+        service = null
+        ownedService?.let { channel -> cleanup.attempt("isolated launcher service channel") { channel.close() } }
+        cleanup.outcome().failureOrNull()?.let { throw it }
     }
 }
 

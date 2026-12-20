@@ -53,7 +53,6 @@ public class PortalInputSnapshot private constructor(
             options: Options,
         ): PortalInputSnapshot = capture(source, options) { Files.newOutputStream(it) }
 
-        @Suppress("TooGenericExceptionCaught") // Capture owns every spilled resource, including on fatal errors.
         internal fun capture(
             source: InputStream,
             options: Options,
@@ -63,34 +62,35 @@ public class PortalInputSnapshot private constructor(
             var output: OutputStream? = null
             var spill: Path? = null
             var size = 0
-            try {
-                val buffer = ByteArray(8_192)
-                while (true) {
-                    val read = source.read(buffer)
-                    if (read < 0) break
-                    if (read == 0) continue
-                    require(size <= options.maximumBytes - read) {
-                        "portal input snapshot exceeds configured limit of ${options.maximumBytes} bytes"
+            return io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
+                action = {
+                    val buffer = ByteArray(8_192)
+                    while (true) {
+                        val read = source.read(buffer)
+                        if (read < 0) break
+                        if (read == 0) continue
+                        require(size <= options.maximumBytes - read) {
+                            "portal input snapshot exceeds configured limit of ${options.maximumBytes} bytes"
+                        }
+                        if (output == null && options.spillDirectory != null && size + read > options.inMemoryThreshold) {
+                            Files.createDirectories(options.spillDirectory)
+                            spill = Files.createTempFile(options.spillDirectory, "portal-input-", ".spill")
+                            output = openSpill(spill)
+                            memory.writeTo(output)
+                        }
+                        (output ?: memory).write(buffer, 0, read)
+                        size += read
                     }
-                    if (output == null && options.spillDirectory != null && size + read > options.inMemoryThreshold) {
-                        Files.createDirectories(options.spillDirectory)
-                        spill = Files.createTempFile(options.spillDirectory, "portal-input-", ".spill")
-                        output = openSpill(spill)
-                        memory.writeTo(output)
-                    }
-                    (output ?: memory).write(buffer, 0, read)
-                    size += read
-                }
-                val completedSpill = output
-                output = null
-                completedSpill?.close()
-                return if (spill == null) PortalInputSnapshot(memory.toByteArray(), null, size) else PortalInputSnapshot(null, spill, size)
-            } catch (failure: Throwable) {
-                val cleanup = CleanupCollector()
-                cleanup.attempt("input snapshot spill stream") { output?.close() }
-                cleanup.attempt("input snapshot spill file") { spill?.let(Files::deleteIfExists) }
-                throw cleanup.outcome().failures.fold(failure) { primary, problem -> CleanupFailures.merge(primary, problem.cause) }
-            }
+                    val completedSpill = output
+                    output = null
+                    completedSpill?.close()
+                    if (spill == null) PortalInputSnapshot(memory.toByteArray(), null, size) else PortalInputSnapshot(null, spill, size)
+                },
+                rollback = {
+                    attempt { output?.close() }
+                    attempt { spill?.let(Files::deleteIfExists) }
+                },
+            )
         }
     }
 }

@@ -1,5 +1,3 @@
-@file:Suppress("ForbiddenImport") // Source generation consumes the resolved Java contract model.
-
 package io.mazewall.portal.codegen
 
 import com.squareup.kotlinpoet.CodeBlock

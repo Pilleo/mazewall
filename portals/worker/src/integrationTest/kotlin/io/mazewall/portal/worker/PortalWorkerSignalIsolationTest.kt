@@ -105,7 +105,6 @@ internal object PortalSignalIsolationFixtureMain {
         Reference.reachabilityFence(receipt)
     }
 
-    @Suppress("ExplicitGarbageCollectionCall") // The fixture verifies GC after signal scoping.
     private fun probe(recipientPid: Long) {
         val self = ProcessHandle.current()
         val broker = self.parent().orElseThrow()
@@ -141,6 +140,7 @@ internal object PortalSignalIsolationFixtureMain {
         check(selfDeliveries.poll(10, SECONDS) == PortalSignalFixture.signal)
         check(late.join(Duration.ofSeconds(10)))
         verifyThreadInterruption()
+        // Verify GC safepoints still complete after Landlock signal scoping.
         System.gc()
         check(collectors.sumOf { it.collectionCount } > initialCollections) { "explicit GC did not complete" }
         println("SCOPED_SIGNALS_OK")

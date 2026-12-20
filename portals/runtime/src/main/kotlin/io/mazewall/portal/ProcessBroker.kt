@@ -3,6 +3,7 @@ package io.mazewall.portal
 import io.mazewall.enforcer.api.execution.ExecutionDiagnosticState
 import io.mazewall.enforcer.api.execution.ExecutionDiagnostics
 import io.mazewall.enforcer.api.execution.ExecutionGeneration
+import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.process.ProcessLauncher
@@ -208,7 +209,6 @@ public class ProcessBroker internal constructor(
 
     @Volatile private var lifecycle: ProcessBrokerLifecycle = ProcessBrokerLifecycle.New
 
-    @Suppress("TooGenericExceptionCaught") // Transaction rollback must run for every acquisition failure.
     public fun start() {
         synchronized(registries.lifecycleGate) {
             val transition = ProcessBrokerLifecycleMachine.evaluate(lifecycle, ProcessBrokerLifecycleEvent.StartRequested)
@@ -222,28 +222,31 @@ public class ProcessBroker internal constructor(
         val deadline = Deadline.afterMillis(limits.startupTimeoutMs)
         val acquired = ArrayList<AcquiredWorker>(limits.workers)
         try {
-            repeat(limits.workers) {
-                check(lifecycle == ProcessBrokerLifecycle.Starting && !startupCancelled) { "broker startup cancelled" }
-                val worker = spawnWorker(deadline) { lifecycle == ProcessBrokerLifecycle.Starting && !startupCancelled }
-                acquired += worker
-                check(lifecycle == ProcessBrokerLifecycle.Starting && !startupCancelled) { "broker startup cancelled" }
-            }
-            synchronized(registries.lifecycleGate) {
-                check(lifecycle == ProcessBrokerLifecycle.Starting) { "broker closed during startup" }
-                acquired.forEach(workerOwnership::publishSlot)
-                lifecycle = ProcessBrokerLifecycleMachine.evaluate(lifecycle, ProcessBrokerLifecycleEvent.StartupSucceeded).state
-            }
-        } catch (failure: Throwable) {
-            val cleanup = CleanupCollector()
-            acquired.forEach { worker -> cleanup.attempt("startup worker rollback") { slotDestroyer.destroySlot(worker.slot) } }
-            synchronized(registries.lifecycleGate) {
-                if (lifecycle == ProcessBrokerLifecycle.Starting) {
-                    lifecycle = ProcessBrokerLifecycleMachine
-                        .evaluate(lifecycle, ProcessBrokerLifecycleEvent.StartupFailed(failure.message ?: "worker startup failed"))
-                        .state
-                }
-            }
-            throwWithCleanupFailure(failure, cleanup.outcome().failureOrNull())
+            io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
+                action = {
+                    repeat(limits.workers) {
+                        check(lifecycle == ProcessBrokerLifecycle.Starting && !startupCancelled) { "broker startup cancelled" }
+                        val worker = spawnWorker(deadline) { lifecycle == ProcessBrokerLifecycle.Starting && !startupCancelled }
+                        acquired += worker
+                        check(lifecycle == ProcessBrokerLifecycle.Starting && !startupCancelled) { "broker startup cancelled" }
+                    }
+                    synchronized(registries.lifecycleGate) {
+                        check(lifecycle == ProcessBrokerLifecycle.Starting) { "broker closed during startup" }
+                        acquired.forEach(workerOwnership::publishSlot)
+                        lifecycle = ProcessBrokerLifecycleMachine.evaluate(lifecycle, ProcessBrokerLifecycleEvent.StartupSucceeded).state
+                    }
+                },
+                rollback = { failure ->
+                    acquired.forEach { worker -> attempt { slotDestroyer.destroySlot(worker.slot) } }
+                    synchronized(registries.lifecycleGate) {
+                        if (lifecycle == ProcessBrokerLifecycle.Starting) {
+                            lifecycle = ProcessBrokerLifecycleMachine
+                                .evaluate(lifecycle, ProcessBrokerLifecycleEvent.StartupFailed(failure.message ?: "worker startup failed"))
+                                .state
+                        }
+                    }
+                },
+            )
         } finally {
             startupCompletion?.countDown()
         }
@@ -503,7 +506,6 @@ public class ProcessBroker internal constructor(
             }
         }
 
-        @Suppress("TooGenericExceptionCaught") // Must retire duplicated grants and byte leases on every outcome, including fatal errors.
         private fun executeWithSnapshotResources(
             resources: PortalSnapshotResources,
             grants: List<Capability.ReadFd>,
@@ -560,6 +562,7 @@ public class ProcessBroker internal constructor(
             throw PortalCallException("interrupted while waiting for an idle portal worker", PortalInvocationEvidence.NOT_STARTED, interrupted)
         }
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Capture any teardown Throwable without clearing interrupts so lifecycle and close waiters settle.
     @Suppress("TooGenericExceptionCaught")
     override fun close() {
         operations.assertExternalClose()
@@ -586,7 +589,7 @@ public class ProcessBroker internal constructor(
                 )
             }
         } catch (unexpected: Throwable) {
-            failure = unexpected
+            failure = cleanup.outcome().failureOrNull()?.let { CleanupFailures.merge(it, unexpected) } ?: unexpected
         } finally {
             synchronized(registries.lifecycleGate) {
                 lifecycle = ProcessBrokerLifecycleMachine

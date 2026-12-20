@@ -1,0 +1,92 @@
+package io.mazewall.portal.worker
+
+import io.mazewall.platform.process.JvmChildProcess
+import io.mazewall.platform.process.JvmChildSpec
+import io.mazewall.platform.process.RealProcessLauncher
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.system.exitProcess
+
+class WorkerPhysicalReceiptLifetimeTest {
+    @Test
+    fun `genuine unsupervised receipt remains rooted while held shutdown and guest execute until parent observes reap`() {
+        val child =
+            JvmChildProcess.start(
+                RealProcessLauncher,
+                JvmChildSpec(
+                    mainClass = HeldShutdownWorkerMain::class.java.name,
+                    classpath = System.getProperty("java.class.path"),
+                ),
+            )
+        val output = LinkedBlockingQueue<String>(64)
+        val pump = Thread.ofPlatform().daemon(true).start {
+            child.inputStream.bufferedReader().useLines { lines -> lines.forEach { output.offer(it.take(1024)) } }
+        }
+        try {
+            val observed = mutableListOf<String>()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+            while (observed.none { it == "HELD_SHUTDOWN_ACTUAL_UNSUPERVISED_RECEIPT_RETAINED" } && System.nanoTime() < deadline) {
+                output.poll(100, TimeUnit.MILLISECONDS)?.let(observed::add)
+            }
+            assertTrue(observed.contains("GENUINE_REQUIRED_NATIVE_RECEIPT_UNSUPERVISED_NO_LEASE_PROOF"), observed.toString())
+            assertTrue(observed.contains("NONDAEMON_GUEST_EXECUTING_DURING_SHUTDOWN"), observed.toString())
+            assertTrue(observed.contains("HELD_SHUTDOWN_ACTUAL_UNSUPERVISED_RECEIPT_RETAINED"), observed.toString())
+            assertTrue(child.isAlive, "held guest/hook work is not physical end")
+            child.destroyForcibly()
+            assertTrue(child.waitFor(5, TimeUnit.SECONDS), "parent must observe physical process reap")
+            assertFalse(child.isAlive)
+            // This is OS process/native resource reclamation. The static baseline has no
+            // supervisor lease; no Java receipt-close or supervised-registration proof is claimed.
+        } finally {
+            if (child.isAlive) child.destroyForcibly()
+            child.waitFor(5, TimeUnit.SECONDS)
+            pump.join(5000)
+        }
+    }
+}
+
+internal object HeldShutdownWorkerMain {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val actual = PortalWorkerMain.installWorkerContainment()
+        actual.requireInstalled()
+        check(
+            actual.processWide &&
+                actual.landlockApplied &&
+                actual.progress?.seccompApplied == true &&
+                !actual.requestedPolicy.hasSupervisedSyscalls,
+        ) {
+            "required unsupervised native receipt missing"
+        }
+        val owner = PortalWorkerProcessReceiptLifetime()
+        owner.retain(actual)
+        val shutting = AtomicBoolean()
+        Runtime.getRuntime().addShutdownHook(
+            Thread({
+                shutting.set(true)
+                Thread.sleep(1000) // Other shutdown hooks can finish while this guest remains alive.
+                check(owner.isRetaining(actual)) { "actual receipt owner cleared before process end" }
+                println("HELD_SHUTDOWN_ACTUAL_UNSUPERVISED_RECEIPT_RETAINED")
+                System.out.flush()
+                Thread.sleep(30000)
+            }, "held-guest-shutdown"),
+        )
+        Thread {
+            while (!shutting.get()) Thread.yield()
+            println("NONDAEMON_GUEST_EXECUTING_DURING_SHUTDOWN")
+            System.out.flush()
+            Thread.sleep(30000)
+        }.apply {
+            name = "live-guest"
+            start()
+        }
+        owner.executionEnded(actual)
+        println("GENUINE_REQUIRED_NATIVE_RECEIPT_UNSUPERVISED_NO_LEASE_PROOF")
+        System.out.flush()
+        exitProcess(0)
+    }
+}

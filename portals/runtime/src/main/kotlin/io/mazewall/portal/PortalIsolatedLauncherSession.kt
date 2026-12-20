@@ -38,21 +38,12 @@ internal class PortalIsolatedPreparedWorker(
         if (socketClosed.compareAndSet(false, true)) sockets.close(workerSocket)
     }
 
-    @Suppress("TooGenericExceptionCaught") // Socket and backend lifetime are independent owners and both must retire.
     fun retire(sockets: SocketManager = RealSocketManager) {
         check(retired.compareAndSet(false, true)) { "isolated prepared worker already retired" }
-        var failure: Throwable? = null
-        try {
-            closeWorkerSocket(sockets)
-        } catch (cleanup: Throwable) {
-            failure = cleanup
-        }
-        try {
-            retireAction()
-        } catch (cleanup: Throwable) {
-            failure?.addSuppressed(cleanup) ?: run { failure = cleanup }
-        }
-        failure?.let { throw it }
+        val cleanup = CleanupCollector()
+        cleanup.attempt("isolated prepared worker socket") { closeWorkerSocket(sockets) }
+        cleanup.attempt("isolated prepared worker backend") { retireAction() }
+        cleanup.outcome().failureOrNull()?.let { throw it }
     }
 }
 
@@ -64,25 +55,20 @@ internal class PortalIsolatedLauncherSession(
     private val sockets: SocketManager = RealSocketManager,
     private val active: () -> Boolean = { true },
 ) {
-    @Suppress("TooGenericExceptionCaught") // Session failure and every cleanup failure retain one ordered ownership result.
     fun serve(controlSocket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
         val ownership = SessionOwnership()
-        var primaryFailure: Throwable? = null
-        try {
-            PortalChannel(
-                controlSocket,
-                sockets,
-                sendPayloadLimit = MAX_RECEIPT_BYTES,
-                receivePayloadLimit = MAX_REQUEST_BYTES,
-                capabilityLimit = 0,
-            ).use { control -> conduct(controlSocket, control, ownership) }
-        } catch (failure: Throwable) {
-            primaryFailure = failure
-            ownership.state = transitionToRetiring(ownership.state, failure)
-        } finally {
-            primaryFailure = retire(ownership, primaryFailure)
-        }
-        primaryFailure?.let { throw it }
+        io.mazewall.platform.fd.ResourceRetirement.runWithCleanup(
+            action = {
+                PortalChannel(
+                    controlSocket,
+                    sockets,
+                    sendPayloadLimit = MAX_RECEIPT_BYTES,
+                    receivePayloadLimit = MAX_REQUEST_BYTES,
+                    capabilityLimit = 0,
+                ).use { control -> conduct(controlSocket, control, ownership) }
+            },
+            cleanup = { retire(ownership, this) },
+        )
     }
 
     private fun conduct(
@@ -151,31 +137,25 @@ internal class PortalIsolatedLauncherSession(
         worker.closeWorkerSocket(sockets)
     }
 
-    @Suppress("TooGenericExceptionCaught") // Worker and credential cleanup are independent and both must be attempted.
     private fun retire(
         ownership: SessionOwnership,
-        primaryFailure: Throwable?,
-    ): Throwable? {
-        var failure = primaryFailure
+        retirement: io.mazewall.platform.fd.ResourceRetirement,
+    ) {
         if (ownership.state != PortalIsolatedLauncherSessionState.Retiring && ownership.state != PortalIsolatedLauncherSessionState.Retired) {
-            ownership.state = transitionToRetiring(ownership.state, IllegalStateException("isolated launcher session ended before retirement"))
+            val reason = retirement.failure ?: IllegalStateException("isolated launcher session ended before retirement")
+            ownership.state = transitionToRetiring(ownership.state, reason)
         }
         if (ownership.state == PortalIsolatedLauncherSessionState.Retiring) {
-            try {
+            retirement.attempt {
                 ownership.worker?.retire(sockets)
                 ownership.state = advance(ownership.state, PortalIsolatedLauncherSessionEvent.WorkerRetired)
-            } catch (cleanup: Throwable) {
-                failure?.addSuppressed(cleanup) ?: run { failure = cleanup }
             }
         }
         if (ownership.state == PortalIsolatedLauncherSessionState.Retired || ownership.worker == null) {
-            try {
+            retirement.attempt {
                 ownership.lease?.close()
-            } catch (cleanup: Throwable) {
-                failure?.addSuppressed(cleanup) ?: run { failure = cleanup }
             }
         }
-        return failure
     }
 
     private class SessionOwnership(

@@ -5,7 +5,7 @@
 # Run ./gradlew shrinkTestReflectionRatchet after reducing or eliminating reflection sites.
 # Remaining entries represent the permanent security-encapsulation, forgery-proof, and white-box
 # fault-injection floor (keeping capability tokens private and unforgeable in exported packages).
-# max_total_sites = 128
+# max_total_sites = 119
 enforcer/src/test/kotlin/io/mazewall/enforcer/internal/supervisor/LiveAuthorizationFlowTest.kt = 2
 enforcer/src/test/kotlin/io/mazewall/execution/ConfinedHelperRuntimeWhiteBoxHarness.kt = 17
 enforcer/src/test/kotlin/io/mazewall/execution/OwnedRuntimeTest.kt = 9
@@ -14,9 +14,7 @@ enforcer/src/test/kotlin/io/mazewall/ffi/internal/OwnedStackScopingPackagedBridg
 enforcer/src/test/kotlin/io/mazewall/ffi/internal/OwnedStackScopingTestFixture.kt = 9
 platform/src/test/kotlin/io/mazewall/ffi/internal/RealNativeStackContextsTest.kt = 2
 platform/src/test/kotlin/io/mazewall/platform/engine/NativeStackContextCompatibilityTest.kt = 1
-portals/codegen/src/test/kotlin/io/mazewall/portal/codegen/PortalCodegenFunctionalTest.kt = 6
-portals/runtime/src/integrationTest/kotlin/io/mazewall/portal/WorkerPhysicalReceiptLifetimeTest.kt = 2
-portals/runtime/src/test/kotlin/io/mazewall/portal/PreparedPortalOperationVisibilityTest.kt = 3
+portals/codegen/src/test/kotlin/io/mazewall/portal/codegen/PortalCodegenFunctionalTest.kt = 2
 portals/worker/src/test/kotlin/io/mazewall/portal/worker/PortalWorkerDriverTest.kt = 1
 portals/worker/src/test/kotlin/io/mazewall/portal/worker/PortalWorkerStartupTest.kt = 2
 profiler/src/test/java/io/mazewall/profiler/ProfilerJavaApiTest.java = 5

@@ -18,24 +18,14 @@ internal class PortalIsolatedLauncherLock private constructor(
     private val channel: FileChannel,
     private val lock: FileLock,
 ) : AutoCloseable {
-    @Suppress("TooGenericExceptionCaught") // File lock and channel are independent native owners.
     override fun close() {
-        var failure: Throwable? = null
-        try {
-            lock.close()
-        } catch (cleanup: Throwable) {
-            failure = cleanup
-        }
-        try {
-            channel.close()
-        } catch (cleanup: Throwable) {
-            failure?.addSuppressed(cleanup) ?: run { failure = cleanup }
-        }
-        failure?.let { throw it }
+        val cleanup = CleanupCollector()
+        cleanup.attempt("isolated launcher lock") { lock.close() }
+        cleanup.attempt("isolated launcher lock channel") { channel.close() }
+        cleanup.outcome().failureOrNull()?.let { throw it }
     }
 
     companion object {
-        @Suppress("TooGenericExceptionCaught") // A failed validation must still close the newly opened channel.
         fun acquire(
             socketPath: Path,
             expectedOwnerUid: Long,
@@ -51,34 +41,30 @@ internal class PortalIsolatedLauncherLock private constructor(
                     ),
                     PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")),
                 )
-            try {
-                require(!Files.isSymbolicLink(lockPath) && Files.isRegularFile(lockPath, NOFOLLOW_LINKS)) {
-                    "isolated launcher lock is not a real regular file"
-                }
-                require(identity(lockPath, "unix:uid") == expectedOwnerUid) {
-                    "isolated launcher lock has an unexpected owner"
-                }
-                require(Files.getPosixFilePermissions(lockPath, NOFOLLOW_LINKS).none { it in WRITABLE_BY_OTHERS }) {
-                    "isolated launcher lock is writable by another identity"
-                }
-                val lock =
-                    try {
-                        channel.tryLock()
-                    } catch (_: OverlappingFileLockException) {
-                        null
+            return io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
+                action = {
+                    require(!Files.isSymbolicLink(lockPath) && Files.isRegularFile(lockPath, NOFOLLOW_LINKS)) {
+                        "isolated launcher lock is not a real regular file"
                     }
-                return PortalIsolatedLauncherLock(
-                    channel,
-                    checkNotNull(lock) { "another isolated launcher owns the service lock" },
-                )
-            } catch (failure: Throwable) {
-                val retirement = io.mazewall.platform.fd
-                    .ResourceRetirement()
-                retirement.record(failure)
-                retirement.attempt { channel.close() }
-                retirement.finish()
-                throw failure
-            }
+                    require(identity(lockPath, "unix:uid") == expectedOwnerUid) {
+                        "isolated launcher lock has an unexpected owner"
+                    }
+                    require(Files.getPosixFilePermissions(lockPath, NOFOLLOW_LINKS).none { it in WRITABLE_BY_OTHERS }) {
+                        "isolated launcher lock is writable by another identity"
+                    }
+                    val lock =
+                        try {
+                            channel.tryLock()
+                        } catch (_: OverlappingFileLockException) {
+                            null
+                        }
+                    PortalIsolatedLauncherLock(
+                        channel,
+                        checkNotNull(lock) { "another isolated launcher owns the service lock" },
+                    )
+                },
+                rollback = { channel.close() },
+            )
         }
 
         private val WRITABLE_BY_OTHERS =
