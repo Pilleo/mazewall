@@ -3,9 +3,13 @@
 #include <vector>
 #include <utility>
 
-enum class ProjectionVersion { T4V1, T4V2 };
+enum class ProjectionVersion { T4V1, T4V2, T4V3 };
 enum class ProjectionProfile { Closed, Retransform };
 enum class ProjectionBranch { Absent, Present };
+struct ConditionalImageCheck {
+    std::string soname;
+    bool present = false;
+};
 struct ParsedProjection {
     ProjectionVersion version = ProjectionVersion::T4V1;
     ProjectionProfile profile = ProjectionProfile::Closed;
@@ -14,6 +18,7 @@ struct ParsedProjection {
     std::vector<std::string> roles;
     std::vector<std::string> paths;
     std::vector<std::string> builds;
+    std::vector<ConditionalImageCheck> conditionals;
     int mask = 0;
 };
 inline bool projection_path(const std::string& value) {

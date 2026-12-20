@@ -35,6 +35,8 @@ public final class LiveStackContextWorkload {
             require(control0(41, 0, legacy) == 0, "legacy 21 remains legacy");
             legacy[0] = "mazewall-observed-java/1";
             require(control0(41, 0, legacy) == 2, "protected magic cannot enter legacy dispatch");
+            legacy[0] = "mazewall-observed-java/2";
+            require(control0(41, 0, legacy) == 2, "protected v2 magic cannot enter legacy dispatch");
             long mappings = control0(42, 0, null), initialized = control0(2, 0, null), refs = control0(21, 0, null);
             for (int branch = 0; branch < 4; ++branch) {
                 var v2 = new ArrayList<String>(List.of("mazewall-t4/2", "closed", (branch & 1) != 0 ? "zip-present" : "zip-absent", (branch & 2) != 0 ? "simd-present" : "simd-absent", "1"));

@@ -264,8 +264,9 @@ final class LiveStackBootstrap {
 
     // Routing only: the captured native snapshot, never this value, authorizes managed preparation.
     private static boolean managedIdentity(LiveDeploymentIdentity identity) {
-        if (identity == null || identity.artifacts().size() > 64) return true;
-        return identity.artifacts().stream().anyMatch(a -> managedRoles().contains(a.role()) && !a.role().equals("helper"));
+        if (identity == null || identity.artifacts().size() > 128) return true;
+        return identity.artifacts().stream().anyMatch(a ->
+            a.role().equals("enforcer") || (managedRoles().contains(a.role()) && !a.role().equals("helper")));
     }
 
     // Observation only; native selects this callback only after capturing a protected startup binding.
@@ -275,6 +276,15 @@ final class LiveStackBootstrap {
             throw new UnsupportedOperationException("live deployment: profile/variant or incomplete fixture");
         }
         return ProductionDeploymentVerifier.observe(identity);
+    }
+
+    // Observation only; native selects this callback only after capturing a protected v2 startup binding.
+    private static String[] managedDeploymentInputsV2(LiveDeploymentIdentity identity, int startupVariant, String[] witnessNames) {
+        if (identity == null || identity.profile() != Profile.CLOSED_V1 || identity.variant().ordinal() != startupVariant
+                || identity.retransformFixture().isPresent() || !managedIdentity(identity)) {
+            throw new UnsupportedOperationException("live deployment: profile/variant or incomplete fixture");
+        }
+        return ProductionDeploymentVerifier.observeV2(identity, witnessNames);
     }
 
     // Invoked by the registered preparation native, before any enrollment gate.

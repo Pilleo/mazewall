@@ -1,7 +1,7 @@
 ---
 status: proposal
 owner_packages: ["io.mazewall.enforcer.api.execution", "io.mazewall.profiler.tierE"]
-last_verified: 2026-12-15
+last_verified: 2026-12-20
 ---
 
 # Proposed live stack scoping contract
@@ -9,6 +9,16 @@ last_verified: 2026-12-15
 > Durable pause/resume context: Tier E pause/resume handoff (`archive/pre-doc-prune`: `docs/internals/evidence/tier-e-pause-handoff-20261114.md`). It records accepted bounded evidence, remaining qualification gates, and the unreleased next-step contract.
 
 **PROPOSED / GUARDED CANDIDATE EVIDENCE / NOT QUALIFIED.** This is the canonical B1 contract frozen for implementation review, not an available API or support qualification. Independent T2/T3 reviews passed; T4 qualification and later implementation/integration remain required, and B3/B4 can find the mechanism unsupported. The original B1 publication executed no tests; the bounded implementation evidence below does not qualify the proposal. It does not unblock or qualify A4. Earlier checkpoint descriptions below are historical; the G1 section records the current prerequisite correction.
+
+### Manifest v2 & runtime-agnostic protected verifier checkpoint (2026-12-20)
+
+Added bounded, fail-closed **Manifest v2** support (`MAZEWALL-MANIFEST 2` / `mazewall-observed-java/2` / native-only `T4V3`) alongside untouched v1 (`MAZEWALL-MANIFEST 1` / `mazewall-observed-java/1`) across `profiler/native/src/{live_startup_binding.hpp,live_distribution_manifest.cpp,live_startup_capture.cpp,live_java_observation.cpp,live_stack_projection.hpp,live_stack_checked_projection.{hpp,cpp},live_stack_jni.cpp}` and `platform/src/main/java/io/mazewall/ffi/internal/{ProductionDeploymentVerifier.java,LiveStackBootstrap.java}`:
+
+- Supports any verified Linux `amd64` JDK 25 runtime with manifest-declared ELF `BINDING`, `DISPATCH` (`jni`/`jvmti`), `DEPENDENCY`, and `CONDITIONAL` soname checks (no compiled-in Temurin `25.0.5+8-LTS` hashes or GOT/JNI offsets in v2).
+- Supports variable ordered classpaths (`2..64` JARs, accommodating `:sbob:schema` and `snakeyaml-engine`) and manifest-declared witnesses (`5..64`, requiring the 5 core Mazewall witnesses with zero hardcoded test-fixture class names).
+- Uses a closed allowlist of JVM arguments (mandatory security flags each exactly once; optional `-Xlog`, `-XX:ErrorFile`, `-Xmx`, `-Xms`, `-XX:+UnlockExperimentalVMOptions`, `--add-opens=java.base/sun.nio.fs=ALL-UNNAMED`, `-XX:-CreateCoredumpOnCrash` at most once each; all other flags refused).
+- Keeps `T4V3` strictly native-constructed from a verified `startup_snapshot()` (external `"mazewall-t4/3"` and `"mazewall-observed-java/2"` legacy strings remain refused).
+- Keeps `LiveStackBootstrap` at zero declared fields, preserves `MAZEWALL_MANAGED_T4_FIXTURE` isolation, and keeps **both production Live activation guards closed** (`ContainedExecutors.kt:155`, `OwnedDomain.kt:755`) pending Phase B-2 (B7 real-kernel E2E qualification).
 
 ### Latest bounded main-producer checkpoint (2026-11-11)
 
@@ -587,3 +597,19 @@ This is an internal/friend-module contract within the fixed two-module trusted J
 The current controlled test used explicit protected startup binding and explicit openat fixture preparation; it does not establish natural or unprepared readiness. The normal producer observed counted Ready and original local retirement after the B6 dispatcher refusal, while acquisition reported `Unknown` with that refusal. Both claim orderings and reentrant abandon passed the original-owner/count/future/resource assertions. The after-Reserve fatal case preserved the exact fatal and reported acquisition `Unknown`. Notification-fatal and old-abandon-after-Reserve retained the original owner and incomplete/unknown state; their dedicated test processes used intentional halt containment after a flushed token-bound receipt. Those halts are neither natural retirement nor runtime `Complete`.
 
 Issues 335 and 569 remain open pending one combined full gate. Current focused results: 56/56 owning host tests and 32/32 Architecture tests; static/ABI and warning ratchet passed. Some checks were cached or up-to-date and both SpotBugs test tasks were skipped, not passes. The controlled evidence does not qualify all B5, B6+, helper activation, operator custody/no-writer lifetime, original 20+20, G4/G5, P5/P6, T4 or vendor/JFR gates. The 45 historical full-build skips and three issue 752 `ENOSYS` shutdown failures retain their existing limits. One earlier intermediate preimage capture was missed; the original was retained and the lapse is documented in the checkpoint evidence.
+
+## Phase B-2 (B7) Qualification Checkpoint (2026-12-20)
+
+This checkpoint records the Phase B-2 (B7) end-to-end qualification on `feat/tier-e-plan-b` (rebased on `origin/master` `ffa8c9e7d`).
+
+- **Manifest v2 & standalone JVMTI probe tool:** Added `MAZEWALL-MANIFEST 2` and runtime-agnostic protected deployment verification (`ProductionDeploymentVerifier.observeV2`), plus the standalone probe `profiler/native/tools/live_manifest_probe.cpp` (`libmazewall_manifest_probe.so`, `live_manifest_probe_v2_test`). `libmazewall_stack_agent.so` exports and `DT_NEEDED` remain unchanged (`open_boundary_export_test`, `live_stack_context_export_test`, `marker_export_test`).
+- **Prerequisite PR #740 (`ffa8c9e7d`):** Moved worker helper readiness verification ahead of `liveWorkers.register` (preventing 194 MiB SHA-256 verification from executing under HotSpot `interp_only_mode`), reduced redundant full-byte SHA-256 passes in `PreparedHelperReadPlan`, and introduced pre-Landlock `UncontainedCoordinator` spawning so coordinator threads never inherit worker Landlock restrictions (preserving `ADR-001` and `ADR-004`).
+- **Controlled guard unlock:** Unlocked Live worker dispatch in `OwnedDomain.kt` (`if (liveHelperContext == null) requireSupportedScopingStart(scoping)`) and `ContainedExecutors.kt` while keeping direct/helperless/unvalidated Live calls fail-closed (`UnsupportedOperationException("Live stack scoping dispatcher is not available")`).
+- **Real-kernel OpenJDK 25 + Kotlin 2.x fixes:**
+  - `effective_open_mode(flags, mode)` in `profiler/native/src/agent.cpp` matches glibc `open64`/`openat64` `__OPEN_NEEDS_MODE(oflag)` (`O_CREAT` / full `O_TMPFILE`): normalizes `mode_bits` to `0` when neither `O_CREAT` nor full `O_TMPFILE` is set so `java.nio.file.Files.*` calls (`UnixFileSystemProvider.newFileChannel` passing `mode = 0666` with `O_RDONLY`) match kernel `openat(..., mode = 0)`, while preserving exact `mode_bits` matching when `O_CREAT` or `O_TMPFILE` is set and keeping `LiveObservationProtocol.parseLiveOpen`'s kernel `rawMode == 0` enforcement unchanged.
+  - Eliminated unenrollable hidden `$$Lambda` and synthetic bridge frames on Live worker executor tails: replaced the `ThreadFactory` lambda with `OwnedDomain.WorkerRunnable`, changed `OwnedDomain.runWorker` to unmangled `fun` on the `internal` class (eliminating `access$runWorker`), added `enterInvocation`/`exitInvocation`/`enterLiveTask`/`exitLiveTask` to `RuntimeWorkerContext`, and flattened `OwnedInvocation.deliverLiveTask`.
+- **Verification evidence:**
+  - Host native `ctest` (`-LE host-excluded`): **130/130 passed**, including `open_mode_normalization_case` (`open0`/`openat0`), `live_manifest_probe_v2_test`, and all export/`DT_NEEDED` tests.
+  - Host JVM qualification: `LiveDispatcherB7QualificationTest` passed (including full prepare -> submit -> `ADDFD_SEND` -> drain -> `CLOSED`, multi-worker concurrent reuse, mid-task cancellation, adversarial denials with zero `CONTINUE`, direct-install refusal guard, and zero-lambda executor tail check).
+  - Real-kernel confined Docker E2E (`mazewall-tier-e-rootful:latest`, `--read-only`, `CAP_CHECKPOINT_RESTORE` only via `setpriv`, `infra/dev/confined-helper-seccomp.json`, `libmazewall_stack_agent.so=live-stack=only`): exited `0` in 23s (`owner.start` 13.2s, `prepareOwnedStackScoping` 55ms, `runtime.prepare` 3.35s) and printed `B7_CHECK_ALLOWED_OK:b7-real-kernel-ok`, `B7_CHECK_OUTSIDE_DENIED:null`, `B7_CHECK_CORRIDOR_DENIED:io.mazewall.enforcer.api.ContainmentViolationException: Task reported a containment policy violation`, and `B7_REAL_KERNEL_E2E_PASSED`.
+- **Known follow-up outside this step:** Opt-in pre-B7 packaged fixture tests (`OwnedStackScopingPackagedBridge.kt:581-634` `helperMode`, gated on `-Dmazewall.managed.t4.fixture.classpath`) still assert the pre-B7 `UnsupportedOperationException` refusal and require separate alignment when that fixture is migrated.

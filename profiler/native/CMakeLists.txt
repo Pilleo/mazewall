@@ -62,17 +62,23 @@ target_compile_options(live_java_observation_test PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(live_java_observation_test PRIVATE ${JNI_LIBRARIES})
 add_test(NAME live_java_observation_test COMMAND live_java_observation_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/live_startup_manifest_valid.txt")
 set_tests_properties(live_java_observation_test PROPERTIES TIMEOUT 60)
+add_test(NAME live_java_observation_v2_test COMMAND live_java_observation_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/live_startup_manifest_v2_valid.txt" --v2)
+set_tests_properties(live_java_observation_v2_test PROPERTIES TIMEOUT 60)
 add_executable(live_startup_capture_fault_test tests/live_startup_capture_fault_test.cpp src/live_startup_binding.cpp src/live_distribution_manifest.cpp src/live_startup_capture.cpp src/private_sha256.cpp)
 target_include_directories(live_startup_capture_fault_test PRIVATE src)
 target_compile_options(live_startup_capture_fault_test PRIVATE -Wall -Wextra -Werror)
 target_link_options(live_startup_capture_fault_test PRIVATE -Wl,--wrap=open -Wl,--wrap=openat -Wl,--wrap=close -Wl,--wrap=fstat -Wl,--wrap=read)
 add_test(NAME live_startup_capture_fault_test COMMAND live_startup_capture_fault_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/live_startup_manifest_valid.txt" /tmp)
 set_tests_properties(live_startup_capture_fault_test PROPERTIES TIMEOUT 60)
+add_test(NAME live_startup_capture_fault_v2_test COMMAND live_startup_capture_fault_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/live_startup_manifest_v2_valid.txt" /tmp)
+set_tests_properties(live_startup_capture_fault_v2_test PROPERTIES TIMEOUT 60)
 add_executable(live_startup_binding_test tests/live_startup_binding_test.cpp src/live_startup_binding.cpp src/live_distribution_manifest.cpp src/live_startup_capture.cpp src/private_sha256.cpp)
 target_include_directories(live_startup_binding_test PRIVATE src)
 target_compile_options(live_startup_binding_test PRIVATE -Wall -Wextra -Werror)
 add_test(NAME live_startup_binding_test COMMAND live_startup_binding_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/live_startup_manifest_valid.txt")
 set_tests_properties(live_startup_binding_test PROPERTIES TIMEOUT 60)
+add_test(NAME live_startup_binding_v2_test COMMAND live_startup_binding_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/live_startup_manifest_v2_valid.txt" --v2)
+set_tests_properties(live_startup_binding_v2_test PROPERTIES TIMEOUT 60)
 add_executable(private_sha256_test tests/private_sha256_test.cpp src/private_sha256.cpp)
 target_include_directories(private_sha256_test PRIVATE src)
 target_compile_options(private_sha256_test PRIVATE -Wall -Wextra -Werror)
@@ -690,3 +696,44 @@ set_tests_properties(
 add_executable(live_stack_projection_test tests/live_stack_projection_test.cpp src/live_stack_checked_projection.cpp)
 target_compile_options(live_stack_projection_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 add_test(NAME live_stack_projection_test COMMAND live_stack_projection_test)
+
+add_library(mazewall_manifest_probe SHARED tools/live_manifest_probe.cpp src/private_sha256.cpp)
+target_include_directories(mazewall_manifest_probe PRIVATE src ${JNI_INCLUDE_DIRS})
+target_compile_options(mazewall_manifest_probe PRIVATE -Wall -Wextra -Werror)
+target_link_libraries(mazewall_manifest_probe PRIVATE ${CMAKE_DL_LIBS})
+set_target_properties(mazewall_manifest_probe PROPERTIES OUTPUT_NAME mazewall_manifest_probe)
+
+add_executable(live_manifest_probe_v2_test tests/live_manifest_probe_v2_test.cpp src/live_startup_binding.cpp src/live_distribution_manifest.cpp src/live_startup_capture.cpp src/private_sha256.cpp)
+target_include_directories(live_manifest_probe_v2_test PRIVATE src)
+target_compile_options(live_manifest_probe_v2_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+
+set(MANIFEST_PROBE_WORK "${CMAKE_CURRENT_BINARY_DIR}/manifest-probe-v2-test")
+add_custom_command(
+    OUTPUT "${MANIFEST_PROBE_WORK}/LiveManifestProbeDriver.class"
+           "${MANIFEST_PROBE_WORK}/helper.jar"
+           "${MANIFEST_PROBE_WORK}/enforcer.jar"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${MANIFEST_PROBE_WORK}/src/helper/io/mazewall/ffi/internal"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${MANIFEST_PROBE_WORK}/src/enforcer/io/mazewall/ffi/enforcer/internal"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${MANIFEST_PROBE_WORK}/classes/helper"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${MANIFEST_PROBE_WORK}/classes/enforcer"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${MANIFEST_PROBE_WORK}/out"
+    COMMAND "${Java_JAVAC_EXECUTABLE}" -d "${MANIFEST_PROBE_WORK}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/LiveManifestProbeDriver.java"
+    COMMAND /bin/sh -c "printf 'package io.mazewall.ffi.internal; public class LiveStackBootstrap {}' > '${MANIFEST_PROBE_WORK}/src/helper/io/mazewall/ffi/internal/LiveStackBootstrap.java' && printf 'package io.mazewall.ffi.internal; public class ProductionDeploymentVerifier {}' > '${MANIFEST_PROBE_WORK}/src/helper/io/mazewall/ffi/internal/ProductionDeploymentVerifier.java' && printf 'package io.mazewall.ffi.internal; public class RealNativeStackContexts {}' > '${MANIFEST_PROBE_WORK}/src/helper/io/mazewall/ffi/internal/RealNativeStackContexts.java' && printf 'package io.mazewall.ffi.enforcer.internal; public class OwnedStackScopingBootstrap {}' > '${MANIFEST_PROBE_WORK}/src/enforcer/io/mazewall/ffi/enforcer/internal/OwnedStackScopingBootstrap.java' && printf 'package io.mazewall.ffi.enforcer.internal; public class OwnedStackScopingBootstrapKt {}' > '${MANIFEST_PROBE_WORK}/src/enforcer/io/mazewall/ffi/enforcer/internal/OwnedStackScopingBootstrapKt.java'"
+    COMMAND "${Java_JAVAC_EXECUTABLE}" -d "${MANIFEST_PROBE_WORK}/classes/helper"
+        "${MANIFEST_PROBE_WORK}/src/helper/io/mazewall/ffi/internal/LiveStackBootstrap.java"
+        "${MANIFEST_PROBE_WORK}/src/helper/io/mazewall/ffi/internal/ProductionDeploymentVerifier.java"
+        "${MANIFEST_PROBE_WORK}/src/helper/io/mazewall/ffi/internal/RealNativeStackContexts.java"
+    COMMAND "${Java_JAVAC_EXECUTABLE}" -d "${MANIFEST_PROBE_WORK}/classes/enforcer"
+        "${MANIFEST_PROBE_WORK}/src/enforcer/io/mazewall/ffi/enforcer/internal/OwnedStackScopingBootstrap.java"
+        "${MANIFEST_PROBE_WORK}/src/enforcer/io/mazewall/ffi/enforcer/internal/OwnedStackScopingBootstrapKt.java"
+    COMMAND "${Java_JAR_EXECUTABLE}" cf "${MANIFEST_PROBE_WORK}/helper.jar" -C "${MANIFEST_PROBE_WORK}/classes/helper" . -C "${MANIFEST_PROBE_WORK}" LiveManifestProbeDriver.class
+    COMMAND "${Java_JAR_EXECUTABLE}" cf "${MANIFEST_PROBE_WORK}/enforcer.jar" -C "${MANIFEST_PROBE_WORK}/classes/enforcer" .
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/LiveManifestProbeDriver.java"
+    VERBATIM
+)
+add_custom_target(manifest_probe_v2_fixtures ALL DEPENDS "${MANIFEST_PROBE_WORK}/helper.jar" "${MANIFEST_PROBE_WORK}/enforcer.jar")
+add_test(
+    NAME live_manifest_probe_v2_test
+    COMMAND /bin/sh -c "set -e; printf 'out_dir=${MANIFEST_PROBE_WORK}/out\\ntarget_agent=$<TARGET_FILE:mazewall_stack_agent>\\nsource=probe:ctest\\ncp_role=0:helper\\ncp_role=1:enforcer\\nwitness=io.mazewall.ffi.internal.LiveStackBootstrap:helper\\nwitness=io.mazewall.ffi.internal.ProductionDeploymentVerifier:helper\\nwitness=io.mazewall.ffi.internal.RealNativeStackContexts:helper\\nwitness=io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap:enforcer\\nwitness=io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt:enforcer\\n' > '${MANIFEST_PROBE_WORK}/spec.conf'; '${Java_JAVA_EXECUTABLE}' -XX:+DisableAttachMechanism -XX:-EnableDynamicAgentLoading -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI --enable-native-access=ALL-UNNAMED --add-opens=java.base/sun.nio.fs=ALL-UNNAMED '-agentpath:$<TARGET_FILE:mazewall_manifest_probe>=${MANIFEST_PROBE_WORK}/spec.conf' -cp '${MANIFEST_PROBE_WORK}/helper.jar:${MANIFEST_PROBE_WORK}/enforcer.jar' LiveManifestProbeDriver io.mazewall.ffi.internal.LiveStackBootstrap io.mazewall.ffi.internal.ProductionDeploymentVerifier io.mazewall.ffi.internal.RealNativeStackContexts io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt; '$<TARGET_FILE:live_manifest_probe_v2_test>' '${MANIFEST_PROBE_WORK}/out'"
+)
+set_tests_properties(live_manifest_probe_v2_test PROPERTIES TIMEOUT 60)

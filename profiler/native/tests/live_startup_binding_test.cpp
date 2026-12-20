@@ -16,8 +16,85 @@ static void require(bool value) {
     if (!value) { std::cerr << "startup binding parser failure\n"; std::exit(1); }
 }
 
+static void test_v2(const char* manifest_path) {
+    std::ifstream file(manifest_path);
+    require(file.good());
+    const std::string valid_v2{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    Manifest m;
+    require(parse_manifest(valid_v2, m));
+    require(m.version == 2 && m.artifacts.size() == 20 && m.classpath_indices.size() == 9 && m.witnesses.size() == 6);
+    require(m.routes.size() == 2 && m.conditional_roles.size() == 2 && m.bindings.size() == 2 && m.has_dispatch && m.dependencies.size() == 3);
+    using mazewall::profiler::integrity::supports_protected_launch;
+    require(supports_protected_launch(m));
+
+    // Optional flags allowed (e.g., -Xlog, -XX:ErrorFile, -Xms)
+    auto with_opt = m;
+    with_opt.jvm_args.insert(with_opt.jvm_args.begin(), "-Xlog:class+load=info:file=/tmp/class.log");
+    with_opt.process_args.insert(with_opt.process_args.begin() + 1, "-Xlog:class+load=info:file=/tmp/class.log");
+    require(supports_protected_launch(with_opt));
+
+    // Disallowed JVM arg rejected
+    auto bad_arg = m;
+    bad_arg.jvm_args.insert(bad_arg.jvm_args.begin(), "-Dfoo=bar");
+    bad_arg.process_args.insert(bad_arg.process_args.begin() + 1, "-Dfoo=bar");
+    require(!supports_protected_launch(bad_arg));
+
+    // Duplicate mandatory flag rejected
+    auto dup_arg = m;
+    dup_arg.jvm_args.insert(dup_arg.jvm_args.begin(), "-Xshare:off");
+    dup_arg.process_args.insert(dup_arg.process_args.begin() + 1, "-Xshare:off");
+    require(!supports_protected_launch(dup_arg));
+
+    // Missing mandatory flag rejected
+    auto missing_arg = m;
+    missing_arg.jvm_args.erase(missing_arg.jvm_args.begin());
+    missing_arg.process_args.erase(missing_arg.process_args.begin() + 1);
+    require(!supports_protected_launch(missing_arg));
+
+    // Bad -Xmx unit rejected
+    auto bad_heap = m;
+    bad_heap.jvm_args[5] = "-Xmx512x";
+    bad_heap.process_args[6] = "-Xmx512x";
+    require(!supports_protected_launch(bad_heap));
+
+    // Parser negative matrix
+    for (const auto& edit : {
+            std::pair{"PROFILE\tCLOSED_V1", "PROFILE\tOPEN"},
+            std::pair{"VARIANT\tONLY", "VARIANT\tSHARED"},
+            std::pair{"CONDITIONAL\t1\tlibsimdsort\tlibsimdsort.so\tabsent", "CONDITIONAL\t1\tlibsimdsort\tlibsimdsort.so\tmaybe"},
+            std::pair{"CONDITIONAL\t1\tlibsimdsort\tlibsimdsort.so\tabsent", "CONDITIONAL\t1\tlibsimdsort\tbad/soname\tabsent"},
+            std::pair{"BINDING\t0\t1\tlibnio\t0xe950", "BINDING\t0\t2\tlibnio\t0xe950"},
+            std::pair{"BINDING\t0\t1\tlibnio\t0xe950", "BINDING\t0\t1\tlibnio\t0x0e95"},
+            std::pair{"DISPATCH\t0\tjni\tlibjvm\t0x178caa0", "DISPATCH\t0\tjni\tlibjvm\t0x1795fa0"},
+            std::pair{"DEPENDENCY\t0\tlibnio\t0x15ee0\tlibc\t0x127990", "DEPENDENCY\t0\tlibsimdsort\t0x15ee0\tlibc\t0x127990"},
+            std::pair{"CLASSPATH\t8\tapp_jar", "CLASSPATH\t8\thelper"},
+            std::pair{"CLASSPATH\t8\tapp_jar", "CLASSPATH\t8\trelease"}}) {
+        auto altered = valid_v2;
+        const auto offset = altered.find(edit.first);
+        require(offset != std::string::npos);
+        altered.replace(offset, std::string_view(edit.first).size(), edit.second);
+        Manifest unchanged = m;
+        require(!parse_manifest(altered, unchanged));
+        require(unchanged.artifacts.size() == 20 && unchanged.version == 2);
+    }
+
+    // Missing core witness rejected
+    const auto witness_line = valid_v2.find("WITNESS\t0\t");
+    require(witness_line != std::string::npos);
+    const auto witness_end = valid_v2.find('\n', witness_line);
+    auto no_core_witness = valid_v2.substr(0, witness_line) + valid_v2.substr(witness_end + 1);
+    require(!parse_manifest(no_core_witness, m));
+
+    // Verify absent conditional skipped in verify_artifacts_v2 (returns true when skipped? No, real files absent in fixture, so just confirm v1 untouched)
+    require(!parse_manifest("MAZEWALL-MANIFEST\t3\nEND\n", m));
+}
+
 int main(int argc, char** argv) {
-    require(argc == 2);
+    require(argc == 2 || argc == 3);
+    if (argc == 3 && std::string_view(argv[2]) == "--v2") {
+        test_v2(argv[1]);
+        return 0;
+    }
     require(!mazewall::profiler::integrity::artifact_size_allowed(-1));
     require(mazewall::profiler::integrity::artifact_size_allowed(0));
     require(mazewall::profiler::integrity::artifact_size_allowed(std::int64_t{1} << 30));

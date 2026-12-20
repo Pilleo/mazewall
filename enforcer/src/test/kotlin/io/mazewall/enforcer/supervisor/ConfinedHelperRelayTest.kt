@@ -98,6 +98,7 @@ class ConfinedHelperRelayTest {
         private val observed = CompletableFuture<ConfinedHelperJob>()
         private val activeRead = AtomicReference<ConfinedReadExchange>()
         private val reaps = AtomicInteger()
+        private val readyPublishedAtOutgoingBytes = AtomicInteger(-1)
         private var creates = 0
         private val cap = ConfinedDeadline(5_000_000_000)
         private val localCap = ConfinedDeadline(2_000_000_000)
@@ -111,10 +112,16 @@ class ConfinedHelperRelayTest {
                 pool.prewarm()
                 session = pool.reserveConfined(manifest, cap)
                 assertTrue(entered.await(2, TimeUnit.SECONDS))
-                relay = ConfinedHelperRelay(parent.channel, session, {}, { capability, fd ->
-                    assertTrue(capability.index in 0..1)
-                    assertEquals(813, fd.handle.value)
-                })
+                relay = ConfinedHelperRelay(
+                    parent.channel,
+                    session,
+                    {},
+                    { capability, fd ->
+                        assertTrue(capability.index in 0..1)
+                        assertEquals(813, fd.handle.value)
+                    },
+                    { readyPublishedAtOutgoingBytes.set(parent.outgoing.size()) },
+                )
                 if (!runSetupPhase(case)) return
                 val beforeReceipt = runReadPhase(case) ?: return
                 if (!runEarlyPhase(case, beforeReceipt)) return
@@ -238,7 +245,14 @@ class ConfinedHelperRelayTest {
             helper.input(ConfinedHelperProtocol.encode(Frame.Control(ControlTag.Ready, binding, cap)))
             relay.accept(ConfinedRelayEvent.ParentFrame(Frame.Root(RootTag.Complete, binding, 2, cap), cap))
             advance()
+            val beforeReadyOutgoing = parent.outgoing.size()
             relay.accept(ConfinedRelayEvent.Tick)
+            assertEquals(
+                beforeReadyOutgoing,
+                readyPublishedAtOutgoingBytes.get(),
+                "publishReady must run before Frame.Ready is written to parent",
+            )
+            assertTrue(parent.outgoing.size() > beforeReadyOutgoing, "Frame.Ready must be written to parent")
 
             val opened = ConfinedHelperProtocol.encode(Frame.Result(ResultTag.Opened, binding, 1, cap))
             helper.receiveRightsAt = helper.receivedBytes + opened.size

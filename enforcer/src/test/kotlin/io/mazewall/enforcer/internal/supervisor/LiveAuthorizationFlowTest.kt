@@ -172,7 +172,7 @@ class LiveAuthorizationFlowTest {
     }
 
     @Test
-    fun `Live helper readiness symmetry holds while production Live activation guards stay closed`() {
+    fun `Live helper readiness symmetry holds while unchecked or helperless Live activation guards stay closed`() {
         val workDir = Files.createTempDirectory(directory, "b5-symmetry")
         val appDir = Files.createDirectory(workDir.resolve("app"))
         val supportJar = Files.writeString(workDir.resolve("support.jar"), "reviewed")

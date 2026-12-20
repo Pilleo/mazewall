@@ -207,14 +207,19 @@ internal class LiveHelperRelayHarness(
     workDir: Path,
     private val helperOpenCount: AtomicInteger,
     private val daemonClosedGenericFds: CopyOnWriteArrayList<FileDescriptor<*, *, *>>,
+    private val observations: HelperSecurityObservation = HelperSecurityObservation(),
 ) : AutoCloseable {
     private val pid = Pid(Math.toIntExact(ProcessHandle.current().pid()))
-    private val bootstrapObs = HelperSecurityObservation().observeAncestry(pid, real.process.gettid(), HelperSecurityObservation.Lineage.Bootstrap)
+    private val bootstrapObs = HelperSecurityObservation().observeAncestry(
+        pid,
+        io.mazewall.platform.lifecycle
+        .Tid(pid.value),
+        HelperSecurityObservation.Lineage.Bootstrap,
+    )
     private val procFd = PreparedPath.open(Path.of("/proc/self/fd"), real)
     private val reopen = OwnedProcFdReopen(real) { Files.readAttributes(it, BasicFileAttributes::class.java) }
-    private val observations = HelperSecurityObservation()
     private val socketPath = workDir.resolve("stage2-helper.sock").toString()
-    private val serverSocket = RealSocketManager.createUnixServer(socketPath)
+    internal val serverSocket = RealSocketManager.createUnixServer(socketPath)
     private val acceptThread = AtomicReference<Thread?>()
     private val acceptedDaemonSockets = CopyOnWriteArrayList<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>>()
     private val helperLoopThread = AtomicReference<Thread?>()

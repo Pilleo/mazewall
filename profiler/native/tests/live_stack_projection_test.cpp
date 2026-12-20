@@ -94,4 +94,48 @@ int main() {
         bad = in; bad[5 + 3 * 18] = bad[5]; assert(!parse_t4_v2(bad, out));
         assert(out.version == ProjectionVersion::T4V2 && out.roles == roles);
     }
+    // T4V3 is strictly native-constructed from verified Manifest v2 snapshots.
+    {
+        ParsedProjection v3;
+        v3.version = ProjectionVersion::T4V3;
+        v3.profile = ProjectionProfile::Closed;
+        v3.mask = 3;
+        v3.roles = {"agent", "java", "libjvm", "libjava", "libnio", "libc", "loader", "libzip"};
+        for (const auto& role : v3.roles) {
+            v3.paths.push_back("/native/" + role);
+            v3.builds.emplace_back("abcd");
+        }
+        assert(t4_checked_shape(v3));
+        // Arbitrary role order still resolves legacy ELF slots.
+        std::swap(v3.roles[0], v3.roles[7]);
+        std::swap(v3.paths[0], v3.paths[7]);
+        std::swap(v3.builds[0], v3.builds[7]);
+        assert(t4_checked_shape(v3));
+        size_t agent_idx = 0;
+        assert(t4_legacy_image_index(v3, 0, agent_idx) && agent_idx == 7);
+        // Missing mandatory core ELF role rejected.
+        auto missing = v3;
+        missing.roles.pop_back();
+        missing.paths.pop_back();
+        missing.builds.pop_back();
+        assert(!t4_checked_shape(missing));
+        // Duplicate role rejected.
+        auto dup_role = v3;
+        dup_role.roles[0] = "libnio";
+        assert(!t4_checked_shape(dup_role));
+        // Duplicate path rejected.
+        auto dup_path = v3;
+        dup_path.paths[0] = dup_path.paths[1];
+        assert(!t4_checked_shape(dup_path));
+        // Non-closed profile rejected.
+        auto non_closed = v3;
+        non_closed.profile = ProjectionProfile::Retransform;
+        assert(!t4_checked_shape(non_closed));
+        // External "mazewall-t4/3" strings stay rejected.
+        std::vector<std::string> ext{"mazewall-t4/3", "closed", "zip-absent", "simd-absent", "1"};
+        for (const auto& role : v3.roles) { ext.push_back(role); ext.push_back("/native/" + role); ext.emplace_back("ab"); }
+        ParsedProjection dummy;
+        assert(!parse_t4_v1(ext, dummy));
+        assert(!parse_t4_v2(ext, dummy));
+    }
 }

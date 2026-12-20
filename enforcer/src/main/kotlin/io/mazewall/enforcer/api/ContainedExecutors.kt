@@ -152,8 +152,11 @@ public object ContainedExecutors {
             is io.mazewall.enforcer.internal.execution.FrozenStackScoping.Legacy -> installInternal(false, policy, scoping.policy, environment, preparedLandlock)
             is io.mazewall.enforcer.internal.execution.FrozenStackScoping.Live -> {
                 augmentForScoping(policy, scoping)
-                requireLiveScopingDispatcherAvailable()
-                installInternal(false, policy, environment = environment, preparedLandlock = preparedLandlock, live = scoping to requireNotNull(liveValidation))
+                val validation = liveValidation
+                if (validation == null || scoping.bootstrap.helperContext == null) {
+                    requireLiveScopingDispatcherAvailable()
+                }
+                installInternal(false, policy, environment = environment, preparedLandlock = preparedLandlock, live = scoping to requireNotNull(validation))
             }
         }
     }

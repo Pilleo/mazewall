@@ -1,0 +1,843 @@
+#include "../src/private_sha256.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cerrno>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <dlfcn.h>
+#include <elf.h>
+#include <fcntl.h>
+#include <fstream>
+#include <jni.h>
+#include <jvmti.h>
+#include <limits.h>
+#include <link.h>
+#include <map>
+#include <set>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <utility>
+#include <vector>
+
+namespace {
+
+JavaVM* g_vm = nullptr;
+jvmtiEnv* g_jvmti = nullptr;
+std::string g_spec_path;
+std::string g_self_path;
+
+struct Spec {
+    std::string out_dir;
+    std::string target_agent;
+    std::string source = "probe:local";
+    std::string dump_class = "LiveManifestProbeDriver";
+    std::vector<std::pair<std::string, std::string>> witnesses;
+    std::map<std::size_t, std::string> cp_roles;
+};
+
+struct MappedElf {
+    std::string role;
+    std::string path;
+    std::string sha256;
+    std::string build_id;
+    std::uintptr_t base = 0;
+    const ElfW(Phdr)* phdrs = nullptr;
+    ElfW(Half) phnum = 0;
+    std::vector<std::pair<std::uintptr_t, std::uintptr_t>> exec_ranges;
+};
+
+std::string to_hex_lower(std::uintptr_t value) {
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "0x%lx", static_cast<unsigned long>(value));
+    return buf;
+}
+
+std::string bytes_to_hex(const unsigned char* data, std::size_t size) {
+    constexpr char alphabet[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(size * 2);
+    for (std::size_t i = 0; i < size; ++i) {
+        out.push_back(alphabet[data[i] >> 4]);
+        out.push_back(alphabet[data[i] & 0x0f]);
+    }
+    return out;
+}
+
+std::string base64url_encode(std::string_view input) {
+    constexpr char table[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    std::string out;
+    out.reserve(((input.size() + 2) / 3) * 4);
+    std::uint32_t acc = 0;
+    unsigned bits = 0;
+    for (unsigned char c : input) {
+        acc = (acc << 8) | c;
+        bits += 8;
+        while (bits >= 6) {
+            bits -= 6;
+            out.push_back(table[(acc >> bits) & 0x3f]);
+        }
+    }
+    if (bits > 0) {
+        out.push_back(table[(acc << (6 - bits)) & 0x3f]);
+    }
+    return out;
+}
+
+std::string sha256_bytes(std::string_view bytes) {
+    mazewall::profiler::integrity::Sha256 sha;
+    std::array<std::uint8_t, 32> digest{};
+    if (!sha.update(reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size())
+            || !sha.finish(digest)) {
+        return {};
+    }
+    return bytes_to_hex(digest.data(), digest.size());
+}
+
+bool sha256_file(const std::string& path, std::string& out_hex) {
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    mazewall::profiler::integrity::Sha256 sha;
+    std::array<std::uint8_t, 65536> buf{};
+    bool ok = true;
+    while (true) {
+        const ssize_t n = ::read(fd, buf.data(), buf.size());
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            ok = false;
+            break;
+        }
+        if (n == 0) break;
+        if (!sha.update(buf.data(), static_cast<std::size_t>(n))) {
+            ok = false;
+            break;
+        }
+    }
+    ::close(fd);
+    if (!ok) return false;
+    std::array<std::uint8_t, 32> digest{};
+    if (!sha.finish(digest)) return false;
+    out_hex = bytes_to_hex(digest.data(), digest.size());
+    return true;
+}
+
+bool read_elf_build_id_from_file(const std::string& path, std::string& out_hex) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+    std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (data.size() < sizeof(Elf64_Ehdr)) return false;
+    Elf64_Ehdr ehdr{};
+    std::memcpy(&ehdr, data.data(), sizeof(ehdr));
+    if (std::memcmp(ehdr.e_ident, ELFMAG, SELFMAG) != 0 || ehdr.e_ident[EI_CLASS] != ELFCLASS64) {
+        return false;
+    }
+    if (ehdr.e_phoff > data.size() || ehdr.e_phnum == 0) return false;
+    const std::size_t ph_bytes = static_cast<std::size_t>(ehdr.e_phnum) * sizeof(Elf64_Phdr);
+    if (ehdr.e_phoff + ph_bytes > data.size()) return false;
+    for (Elf64_Half i = 0; i < ehdr.e_phnum; ++i) {
+        Elf64_Phdr ph{};
+        std::memcpy(&ph, data.data() + ehdr.e_phoff + static_cast<std::size_t>(i) * sizeof(Elf64_Phdr), sizeof(ph));
+        if (ph.p_type != PT_NOTE || ph.p_offset > data.size() || ph.p_filesz > data.size() - ph.p_offset) {
+            continue;
+        }
+        std::size_t pos = ph.p_offset;
+        const std::size_t end = ph.p_offset + ph.p_filesz;
+        while (pos + sizeof(Elf64_Nhdr) <= end) {
+            Elf64_Nhdr nh{};
+            std::memcpy(&nh, data.data() + pos, sizeof(nh));
+            pos += sizeof(nh);
+            const std::size_t namesz = (static_cast<std::size_t>(nh.n_namesz) + 3u) & ~std::size_t(3);
+            const std::size_t descsz = (static_cast<std::size_t>(nh.n_descsz) + 3u) & ~std::size_t(3);
+            if (namesz > end - pos || descsz > end - pos - namesz) break;
+            if (nh.n_type == NT_GNU_BUILD_ID && nh.n_namesz == 4
+                    && std::memcmp(data.data() + pos, "GNU", 4) == 0 && nh.n_descsz > 0) {
+                out_hex = bytes_to_hex(reinterpret_cast<const unsigned char*>(data.data() + pos + namesz), nh.n_descsz);
+                return true;
+            }
+            pos += namesz + descsz;
+        }
+    }
+    return false;
+}
+
+bool read_build_id_from_phdr(std::uintptr_t base, const ElfW(Phdr)* phdrs, ElfW(Half) phnum, std::string& out_hex) {
+    for (ElfW(Half) i = 0; i < phnum; ++i) {
+        const auto& ph = phdrs[i];
+        if (ph.p_type != PT_NOTE || ph.p_memsz > 65536 || base > UINTPTR_MAX - ph.p_vaddr) continue;
+        const std::uintptr_t start = base + ph.p_vaddr;
+        std::size_t pos = 0;
+        while (pos + sizeof(ElfW(Nhdr)) <= ph.p_memsz) {
+            ElfW(Nhdr) nh{};
+            std::memcpy(&nh, reinterpret_cast<const void*>(start + pos), sizeof(nh));
+            pos += sizeof(nh);
+            const std::size_t namesz = (static_cast<std::size_t>(nh.n_namesz) + 3u) & ~std::size_t(3);
+            const std::size_t descsz = (static_cast<std::size_t>(nh.n_descsz) + 3u) & ~std::size_t(3);
+            if (namesz > ph.p_memsz - pos || descsz > ph.p_memsz - pos - namesz) break;
+            if (nh.n_type == NT_GNU_BUILD_ID && nh.n_namesz == 4
+                    && std::memcmp(reinterpret_cast<const void*>(start + pos), "GNU", 4) == 0 && nh.n_descsz > 0) {
+                out_hex = bytes_to_hex(reinterpret_cast<const unsigned char*>(start + pos + namesz), nh.n_descsz);
+                return true;
+            }
+            pos += namesz + descsz;
+        }
+    }
+    return false;
+}
+
+std::string sanitize_role(const std::string& path, bool is_exe, std::set<std::string>& used_roles) {
+    if (is_exe) {
+        used_roles.insert("java");
+        return "java";
+    }
+    const auto slash = path.find_last_of('/');
+    std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
+    if (name == "libjvm.so") {
+        used_roles.insert("libjvm");
+        return "libjvm";
+    }
+    if (name == "libjava.so") {
+        used_roles.insert("libjava");
+        return "libjava";
+    }
+    if (name == "libnio.so") {
+        used_roles.insert("libnio");
+        return "libnio";
+    }
+    if (name.starts_with("libc.so")) {
+        used_roles.insert("libc");
+        return "libc";
+    }
+    if (name.starts_with("ld-linux")) {
+        used_roles.insert("loader");
+        return "loader";
+    }
+    const auto so_pos = name.find(".so");
+    if (so_pos != std::string::npos) {
+        name = name.substr(0, so_pos);
+    }
+    std::string role;
+    for (char c : name) {
+        const unsigned char uc = static_cast<unsigned char>(c);
+        const char lc = static_cast<char>(std::tolower(uc));
+        if ((lc >= 'a' && lc <= 'z') || (lc >= '0' && lc <= '9')
+                || lc == '_' || lc == '+' || lc == '.' || lc == '-') {
+            role.push_back(lc);
+        } else {
+            role.push_back('_');
+        }
+    }
+    if (role.empty()) role = "elf_lib";
+    if (role.size() > 48) role.resize(48);
+    if (used_roles.insert(role).second) return role;
+    for (int suffix = 2; suffix < 1000; ++suffix) {
+        std::string candidate = role;
+        const std::string tag = "_" + std::to_string(suffix);
+        if (candidate.size() + tag.size() > 48) candidate.resize(48 - tag.size());
+        candidate += tag;
+        if (used_roles.insert(candidate).second) return candidate;
+    }
+    return role;
+}
+
+bool in_exec_range(const MappedElf& img, std::uintptr_t addr) {
+    if (addr < img.base) return false;
+    for (const auto& [low, high] : img.exec_ranges) {
+        if (addr >= low && addr < high) return true;
+    }
+    return false;
+}
+
+bool find_openat_bss_slot(
+    const MappedElf& libnio,
+    std::uintptr_t openat0_addr,
+    const std::vector<MappedElf>& elfs,
+    std::uintptr_t& out_slot_offset,
+    std::uintptr_t& out_target_addr) {
+    void* libc_openat = ::dlsym(RTLD_DEFAULT, "openat64");
+    if (!libc_openat) libc_openat = ::dlsym(RTLD_DEFAULT, "openat");
+    const std::uintptr_t expected_target = reinterpret_cast<std::uintptr_t>(libc_openat);
+    const auto* code = reinterpret_cast<const unsigned char*>(openat0_addr);
+    for (std::size_t i = 0; i + 7 <= 96; ++i) {
+        if ((code[i] == 0x48 || code[i] == 0x4c) && code[i + 1] == 0x8b && (code[i + 2] & 0xc7) == 0x05) {
+            std::int32_t disp = 0;
+            std::memcpy(&disp, code + i + 3, sizeof(disp));
+            const std::uintptr_t next_ip = openat0_addr + i + 7;
+            const std::uintptr_t slot_addr = static_cast<std::uintptr_t>(
+                static_cast<std::intptr_t>(next_ip) + static_cast<std::intptr_t>(disp));
+            if (slot_addr <= libnio.base) continue;
+            std::uintptr_t stored = 0;
+            std::memcpy(&stored, reinterpret_cast<const void*>(slot_addr), sizeof(stored));
+            if (expected_target != 0 && stored == expected_target) {
+                out_slot_offset = slot_addr - libnio.base;
+                out_target_addr = stored;
+                return true;
+            }
+            for (const auto& e : elfs) {
+                if (e.role == "libc" && in_exec_range(e, stored)) {
+                    out_slot_offset = slot_addr - libnio.base;
+                    out_target_addr = stored;
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+bool find_got_slot(
+    const MappedElf& owner,
+    const std::vector<std::string>& symbol_names,
+    std::uintptr_t& out_slot_offset,
+    std::uintptr_t& out_target_addr) {
+    const ElfW(Dyn)* dyn = nullptr;
+    for (ElfW(Half) i = 0; i < owner.phnum; ++i) {
+        if (owner.phdrs[i].p_type == PT_DYNAMIC) {
+            dyn = reinterpret_cast<const ElfW(Dyn)*>(owner.base + owner.phdrs[i].p_vaddr);
+            break;
+        }
+    }
+    if (!dyn) return false;
+    const ElfW(Sym)* symtab = nullptr;
+    const char* strtab = nullptr;
+    const ElfW(Rela)* jmprel = nullptr;
+    std::size_t jmprel_sz = 0;
+    const ElfW(Rela)* rela = nullptr;
+    std::size_t rela_sz = 0;
+    std::size_t rela_ent = sizeof(ElfW(Rela));
+    for (const ElfW(Dyn)* d = dyn; d->d_tag != DT_NULL; ++d) {
+        switch (d->d_tag) {
+            case DT_SYMTAB: symtab = reinterpret_cast<const ElfW(Sym)*>(d->d_un.d_ptr); break;
+            case DT_STRTAB: strtab = reinterpret_cast<const char*>(d->d_un.d_ptr); break;
+            case DT_JMPREL: jmprel = reinterpret_cast<const ElfW(Rela)*>(d->d_un.d_ptr); break;
+            case DT_PLTRELSZ: jmprel_sz = d->d_un.d_val; break;
+            case DT_RELA: rela = reinterpret_cast<const ElfW(Rela)*>(d->d_un.d_ptr); break;
+            case DT_RELASZ: rela_sz = d->d_un.d_val; break;
+            case DT_RELAENT: rela_ent = d->d_un.d_val; break;
+            default: break;
+        }
+    }
+    if (!symtab || !strtab || rela_ent == 0) return false;
+    auto scan_table = [&](const ElfW(Rela)* table, std::size_t byte_size) -> bool {
+        if (!table || byte_size == 0) return false;
+        const std::size_t count = byte_size / rela_ent;
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto* entry = reinterpret_cast<const ElfW(Rela)*>(
+                reinterpret_cast<const char*>(table) + i * rela_ent);
+            const auto rtype = ELF64_R_TYPE(entry->r_info);
+            if (rtype != R_X86_64_JUMP_SLOT && rtype != R_X86_64_GLOB_DAT) continue;
+            const auto sym_idx = ELF64_R_SYM(entry->r_info);
+            const char* sym_name = strtab + symtab[sym_idx].st_name;
+            for (const auto& wanted : symbol_names) {
+                if (wanted == sym_name) {
+                    std::uintptr_t target = 0;
+                    std::memcpy(&target, reinterpret_cast<const void*>(owner.base + entry->r_offset), sizeof(target));
+                    out_slot_offset = entry->r_offset;
+                    out_target_addr = target;
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    return scan_table(jmprel, jmprel_sz) || scan_table(rela, rela_sz);
+}
+
+bool parse_spec(const std::string& path, Spec& spec, std::string& err) {
+    std::ifstream in(path);
+    if (!in) { err = "cannot open spec file: " + path; return false; }
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.empty() || line[0] == '#') continue;
+        const auto eq = line.find('=');
+        if (eq == std::string::npos) { err = "invalid spec line: " + line; return false; }
+        const std::string key = line.substr(0, eq);
+        const std::string val = line.substr(eq + 1);
+        if (key == "out_dir") {
+            spec.out_dir = val;
+        } else if (key == "target_agent") {
+            spec.target_agent = val;
+        } else if (key == "source") {
+            spec.source = val;
+        } else if (key == "dump_class") {
+            spec.dump_class = val;
+        } else if (key == "witness") {
+            const auto colon = val.find(':');
+            if (colon == std::string::npos) { err = "invalid witness spec: " + val; return false; }
+            spec.witnesses.emplace_back(val.substr(0, colon), val.substr(colon + 1));
+        } else if (key == "cp_role") {
+            const auto colon = val.find(':');
+            if (colon == std::string::npos) { err = "invalid cp_role spec: " + val; return false; }
+            spec.cp_roles[std::stoull(val.substr(0, colon))] = val.substr(colon + 1);
+        } else {
+            err = "unknown spec key: " + key;
+            return false;
+        }
+    }
+    if (spec.out_dir.empty() || spec.target_agent.empty()) {
+        err = "spec requires out_dir and target_agent";
+        return false;
+    }
+    return true;
+}
+
+bool write_file_all(const std::string& path, const std::string& content) {
+    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0) return false;
+    std::size_t off = 0;
+    while (off < content.size()) {
+        const ssize_t n = ::write(fd, content.data() + off, content.size() - off);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            ::close(fd);
+            return false;
+        }
+        off += static_cast<std::size_t>(n);
+    }
+    return ::close(fd) == 0;
+}
+
+std::string get_system_property(JNIEnv* env, const char* key) {
+    jclass sys_cls = env->FindClass("java/lang/System");
+    if (!sys_cls || env->ExceptionCheck()) return {};
+    jmethodID get_prop = env->GetStaticMethodID(sys_cls, "getProperty", "(Ljava/lang/String;)Ljava/lang/String;");
+    if (!get_prop || env->ExceptionCheck()) { env->DeleteLocalRef(sys_cls); return {}; }
+    jstring jkey = env->NewStringUTF(key);
+    jstring jval = static_cast<jstring>(env->CallStaticObjectMethod(sys_cls, get_prop, jkey));
+    env->DeleteLocalRef(jkey);
+    env->DeleteLocalRef(sys_cls);
+    if (!jval || env->ExceptionCheck()) {
+        if (jval) env->DeleteLocalRef(jval);
+        return {};
+    }
+    const char* chars = env->GetStringUTFChars(jval, nullptr);
+    std::string result = chars ? chars : "";
+    if (chars) env->ReleaseStringUTFChars(jval, chars);
+    env->DeleteLocalRef(jval);
+    return result;
+}
+
+bool get_vm_input_args(JNIEnv* env, std::vector<std::string>& out) {
+    jclass mf_cls = env->FindClass("java/lang/management/ManagementFactory");
+    if (!mf_cls || env->ExceptionCheck()) return false;
+    jmethodID get_rt = env->GetStaticMethodID(mf_cls, "getRuntimeMXBean", "()Ljava/lang/management/RuntimeMXBean;");
+    if (!get_rt || env->ExceptionCheck()) { env->DeleteLocalRef(mf_cls); return false; }
+    jobject rt = env->CallStaticObjectMethod(mf_cls, get_rt);
+    env->DeleteLocalRef(mf_cls);
+    if (!rt || env->ExceptionCheck()) return false;
+    jclass rt_cls = env->GetObjectClass(rt);
+    jmethodID get_args = env->GetMethodID(rt_cls, "getInputArguments", "()Ljava/util/List;");
+    jobject list = env->CallObjectMethod(rt, get_args);
+    env->DeleteLocalRef(rt_cls);
+    env->DeleteLocalRef(rt);
+    if (!list || env->ExceptionCheck()) return false;
+    jclass list_cls = env->GetObjectClass(list);
+    jmethodID size_m = env->GetMethodID(list_cls, "size", "()I");
+    jmethodID get_m = env->GetMethodID(list_cls, "get", "(I)Ljava/lang/Object;");
+    const jint n = env->CallIntMethod(list, size_m);
+    for (jint i = 0; i < n; ++i) {
+        jstring item = static_cast<jstring>(env->CallObjectMethod(list, get_m, i));
+        if (!item || env->ExceptionCheck()) {
+            env->DeleteLocalRef(list_cls);
+            env->DeleteLocalRef(list);
+            return false;
+        }
+        const char* chars = env->GetStringUTFChars(item, nullptr);
+        out.emplace_back(chars ? chars : "");
+        if (chars) env->ReleaseStringUTFChars(item, chars);
+        env->DeleteLocalRef(item);
+    }
+    env->DeleteLocalRef(list_cls);
+    env->DeleteLocalRef(list);
+    return true;
+}
+
+bool read_cmdline(std::vector<std::string>& out) {
+    const int fd = ::open("/proc/self/cmdline", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    std::string raw;
+    std::array<char, 4096> buf{};
+    while (true) {
+        const ssize_t n = ::read(fd, buf.data(), buf.size());
+        if (n < 0) { if (errno == EINTR) continue; ::close(fd); return false; }
+        if (n == 0) break;
+        raw.append(buf.data(), static_cast<std::size_t>(n));
+    }
+    ::close(fd);
+    std::size_t off = 0;
+    while (off < raw.size()) {
+        const auto end = raw.find('\0', off);
+        if (end == std::string::npos) break;
+        if (end > off) out.push_back(raw.substr(off, end - off));
+        off = end + 1;
+    }
+    return !out.empty();
+}
+
+std::string rewrite_agent_arg(const std::string& arg, const std::string& target_agent) {
+    const std::string probe_prefix = "-agentpath:" + g_self_path + "=";
+    if (arg.starts_with(probe_prefix)) {
+        return "-agentpath:" + target_agent + "=live-stack=only";
+    }
+    return arg;
+}
+
+void throw_runtime(JNIEnv* env, const std::string& message) {
+    jclass cls = env->FindClass("java/lang/RuntimeException");
+    if (cls) {
+        env->ThrowNew(cls, message.c_str());
+        env->DeleteLocalRef(cls);
+    }
+}
+
+struct PhdrContext {
+    std::vector<MappedElf>* elfs;
+    std::set<std::string>* used_roles;
+    std::set<std::string>* seen_paths;
+    std::string exe_path;
+};
+
+int collect_elf_cb(dl_phdr_info* info, std::size_t, void* data) {
+    auto& ctx = *static_cast<PhdrContext*>(data);
+    const bool is_exe = info->dlpi_name[0] == '\0';
+    const char* raw = is_exe ? "/proc/self/exe" : info->dlpi_name;
+    char resolved[PATH_MAX];
+    if (!::realpath(raw, resolved)) return 0;
+    std::string path(resolved);
+    if (path == g_self_path) return 0;
+    if (!ctx.seen_paths->insert(path).second) return 0;
+    std::string build_id;
+    if (!read_build_id_from_phdr(info->dlpi_addr, info->dlpi_phdr, info->dlpi_phnum, build_id)) {
+        return 0;
+    }
+    std::string sha;
+    if (!sha256_file(path, sha)) return 0;
+    MappedElf elf;
+    elf.role = sanitize_role(path, is_exe, *ctx.used_roles);
+    elf.path = path;
+    elf.sha256 = sha;
+    elf.build_id = build_id;
+    elf.base = info->dlpi_addr;
+    elf.phdrs = info->dlpi_phdr;
+    elf.phnum = info->dlpi_phnum;
+    for (ElfW(Half) i = 0; i < info->dlpi_phnum; ++i) {
+        const auto& ph = info->dlpi_phdr[i];
+        if (ph.p_type == PT_LOAD && (ph.p_flags & PF_X) != 0) {
+            elf.exec_ranges.emplace_back(info->dlpi_addr + ph.p_vaddr, info->dlpi_addr + ph.p_vaddr + ph.p_memsz);
+        }
+    }
+    ctx.elfs->push_back(std::move(elf));
+    return 0;
+}
+
+bool dump_manifest(JNIEnv* env, std::string& err) {
+    Spec spec;
+    if (!parse_spec(g_spec_path, spec, err)) return false;
+
+    char target_resolved[PATH_MAX];
+    if (!::realpath(spec.target_agent.c_str(), target_resolved)) {
+        err = "cannot realpath target_agent: " + spec.target_agent;
+        return false;
+    }
+    spec.target_agent = target_resolved;
+
+    std::string agent_sha, agent_build;
+    if (!sha256_file(spec.target_agent, agent_sha)
+            || !read_elf_build_id_from_file(spec.target_agent, agent_build)) {
+        err = "cannot read target_agent sha256/build-id: " + spec.target_agent;
+        return false;
+    }
+
+    const std::string rt_ver = get_system_property(env, "java.runtime.version");
+    const std::string vm_name = get_system_property(env, "java.vm.name");
+    const std::string vendor = get_system_property(env, "java.vendor");
+    const std::string os_name = get_system_property(env, "os.name");
+    const std::string os_arch = get_system_property(env, "os.arch");
+    const std::string java_home_raw = get_system_property(env, "java.home");
+    const std::string cp_raw = get_system_property(env, "java.class.path");
+    char java_home_buf[PATH_MAX];
+    if (!::realpath(java_home_raw.c_str(), java_home_buf)) {
+        err = "cannot realpath java.home: " + java_home_raw;
+        return false;
+    }
+    const std::string java_home(java_home_buf);
+
+    std::vector<std::string> proc_args;
+    std::vector<std::string> jvm_args;
+    if (!read_cmdline(proc_args) || !get_vm_input_args(env, jvm_args)) {
+        err = "cannot read cmdline or JVM input arguments";
+        return false;
+    }
+    for (auto& a : proc_args) a = rewrite_agent_arg(a, spec.target_agent);
+    for (auto& a : jvm_args) a = rewrite_agent_arg(a, spec.target_agent);
+
+    std::set<std::string> used_roles{"agent", "release", "modules"};
+    std::set<std::string> seen_paths{spec.target_agent};
+    std::vector<MappedElf> elfs;
+    PhdrContext ctx{&elfs, &used_roles, &seen_paths, ""};
+    dl_iterate_phdr(collect_elf_cb, &ctx);
+
+    auto find_elf = [&](std::string_view role) -> const MappedElf* {
+        for (const auto& e : elfs) if (e.role == role) return &e;
+        return nullptr;
+    };
+    const MappedElf* libjvm = find_elf("libjvm");
+    const MappedElf* libnio = find_elf("libnio");
+    const MappedElf* libjava = find_elf("libjava");
+    const MappedElf* libc = find_elf("libc");
+    const MappedElf* loader = find_elf("loader");
+    const MappedElf* java_exe = find_elf("java");
+    if (!libjvm || !libnio || !libjava || !libc || !loader || !java_exe) {
+        err = "missing one of core ELFs (java/libjvm/libjava/libnio/libc/loader)";
+        return false;
+    }
+
+    // Rewrite argv[0] to resolved java executable path if needed
+    proc_args[0] = java_exe->path;
+
+    // Resolve open0 and openat0 entry offsets in libnio.so
+    void* libnio_handle = ::dlopen(libnio->path.c_str(), RTLD_NOW | RTLD_NOLOAD);
+    if (!libnio_handle) { err = "dlopen RTLD_NOLOAD libnio failed"; return false; }
+    void* open0_sym = ::dlsym(libnio_handle, "Java_sun_nio_fs_UnixNativeDispatcher_open0");
+    void* openat0_sym = ::dlsym(libnio_handle, "Java_sun_nio_fs_UnixNativeDispatcher_openat0");
+    ::dlclose(libnio_handle);
+    if (!open0_sym || !openat0_sym) { err = "missing open0/openat0 symbols in libnio"; return false; }
+    const std::uintptr_t open0_off = reinterpret_cast<std::uintptr_t>(open0_sym) - libnio->base;
+    const std::uintptr_t openat0_off = reinterpret_cast<std::uintptr_t>(openat0_sym) - libnio->base;
+
+    // Dispatch table offsets in libjvm.so
+    const std::uintptr_t jni_off = reinterpret_cast<std::uintptr_t>(env->functions) - libjvm->base;
+    const std::uintptr_t jvmti_off = reinterpret_cast<std::uintptr_t>(g_jvmti->functions) - libjvm->base;
+
+    struct DepRow {
+        std::string owner;
+        std::uintptr_t slot_off;
+        std::string target;
+        std::uintptr_t target_off;
+    };
+    std::vector<DepRow> deps;
+    auto find_target_elf = [&](std::uintptr_t addr) -> const MappedElf* {
+        for (const auto& e : elfs) {
+            if (in_exec_range(e, addr)) return &e;
+        }
+        return nullptr;
+    };
+
+    const std::array<std::vector<std::string>, 4> libnio_syms{{
+        {"open64", "open"},
+        {"openat64", "openat"},
+        {"__errno_location"},
+        {"JNU_NewObjectByName"},
+    }};
+    for (const auto& names : libnio_syms) {
+        std::uintptr_t slot_off = 0, target_addr = 0;
+        bool found = find_got_slot(*libnio, names, slot_off, target_addr);
+        if (!found && names.front() == "openat64") {
+            found = find_openat_bss_slot(*libnio, reinterpret_cast<std::uintptr_t>(openat0_sym), elfs, slot_off, target_addr);
+        }
+        if (!found) {
+            err = "cannot find libnio GOT/bss slot for " + names.front();
+            return false;
+        }
+        const MappedElf* target = find_target_elf(target_addr);
+        if (!target) {
+            err = "resolved GOT target for " + names.front() + " not in any mapped ELF exec range (is lazy PLT unresolved?)";
+            return false;
+        }
+        deps.push_back(DepRow{"libnio", slot_off, target->role, target_addr - target->base});
+    }
+
+    constexpr std::array<std::uintptr_t, 6> jni_slots{0x30, 0x68, 0xb8, 0xd0, 0xe8, 0x108};
+    for (std::uintptr_t slot : jni_slots) {
+        std::uintptr_t target_addr = 0;
+        std::memcpy(&target_addr, reinterpret_cast<const void*>(libjvm->base + jni_off + slot), sizeof(target_addr));
+        if (!in_exec_range(*libjvm, target_addr)) {
+            err = "JNI table slot " + to_hex_lower(slot) + " target outside libjvm exec range";
+            return false;
+        }
+        deps.push_back(DepRow{"libjvm", jni_off + slot, "libjvm", target_addr - libjvm->base});
+    }
+
+    // Parse classpath entries
+    std::vector<std::string> cp_paths;
+    {
+        std::size_t off = 0;
+        while (off <= cp_raw.size()) {
+            const auto colon = cp_raw.find(':', off);
+            const auto item = cp_raw.substr(off, colon == std::string::npos ? std::string::npos : colon - off);
+            if (!item.empty()) {
+                char buf[PATH_MAX];
+                if (!::realpath(item.c_str(), buf)) {
+                    err = "cannot realpath classpath entry: " + item;
+                    return false;
+                }
+                cp_paths.emplace_back(buf);
+            }
+            if (colon == std::string::npos) break;
+            off = colon + 1;
+        }
+    }
+    if (cp_paths.size() < 2) {
+        err = "classpath must have at least 2 entries";
+        return false;
+    }
+
+    std::vector<std::string> cp_role_names;
+    cp_role_names.reserve(cp_paths.size());
+    for (std::size_t i = 0; i < cp_paths.size(); ++i) {
+        auto it = spec.cp_roles.find(i);
+        std::string r = (it != spec.cp_roles.end()) ? it->second : ("cp_jar_" + std::to_string(i));
+        if (!used_roles.insert(r).second) {
+            err = "duplicate classpath role: " + r;
+            return false;
+        }
+        cp_role_names.push_back(std::move(r));
+    }
+
+    // Build Manifest v2
+    std::ostringstream out;
+    out << "MAZEWALL-MANIFEST\t2\n";
+    out << "PROFILE\tCLOSED_V1\n";
+    out << "VARIANT\tONLY\n";
+    out << "SOURCE\t" << base64url_encode(spec.source) << "\n";
+    out << "RUNTIME\truntime_version\t" << base64url_encode(rt_ver) << "\n";
+    out << "RUNTIME\tvm_name\t" << base64url_encode(vm_name) << "\n";
+    out << "RUNTIME\tvendor\t" << base64url_encode(vendor) << "\n";
+    out << "RUNTIME\tos_name\t" << base64url_encode(os_name) << "\n";
+    out << "RUNTIME\tos_arch\t" << base64url_encode(os_arch) << "\n";
+    for (std::size_t i = 0; i < proc_args.size(); ++i) {
+        out << "PROCESSARGV\t" << i << "\t" << base64url_encode(proc_args[i]) << "\n";
+    }
+    for (std::size_t i = 0; i < jvm_args.size(); ++i) {
+        out << "JVMARG\t" << i << "\t" << base64url_encode(jvm_args[i]) << "\n";
+    }
+
+    std::size_t art_idx = 0;
+    // 0: agent
+    out << "ARTIFACT\t" << art_idx++ << "\tagent\telf\t"
+        << base64url_encode(spec.target_agent) << "\t" << agent_sha << "\t"
+        << agent_build << "\t" << base64url_encode(spec.source) << "\n";
+    // Mapped ELFs
+    for (const auto& e : elfs) {
+        out << "ARTIFACT\t" << art_idx++ << "\t" << e.role << "\telf\t"
+            << base64url_encode(e.path) << "\t" << e.sha256 << "\t"
+            << e.build_id << "\t" << base64url_encode(spec.source) << "\n";
+    }
+    // Non-ELF runtime files: release, modules
+    for (const auto& [rname, rel] : {std::pair{"release", "/release"}, std::pair{"modules", "/lib/modules"}}) {
+        char pbuf[PATH_MAX];
+        if (!::realpath((java_home + rel).c_str(), pbuf)) {
+            err = std::string("cannot realpath ") + rel;
+            return false;
+        }
+        std::string fsha;
+        if (!sha256_file(pbuf, fsha)) {
+            err = std::string("cannot hash ") + pbuf;
+            return false;
+        }
+        out << "ARTIFACT\t" << art_idx++ << "\t" << rname << "\tfile\t"
+            << base64url_encode(pbuf) << "\t" << fsha << "\tsha256:" << fsha
+            << "\t" << base64url_encode(spec.source) << "\n";
+    }
+    // Classpath JARs
+    for (std::size_t i = 0; i < cp_paths.size(); ++i) {
+        std::string fsha;
+        if (!sha256_file(cp_paths[i], fsha)) {
+            err = "cannot hash classpath jar: " + cp_paths[i];
+            return false;
+        }
+        out << "ARTIFACT\t" << art_idx++ << "\t" << cp_role_names[i] << "\tfile\t"
+            << base64url_encode(cp_paths[i]) << "\t" << fsha << "\tsha256:" << fsha
+            << "\t" << base64url_encode(spec.source) << "\n";
+    }
+    for (std::size_t i = 0; i < cp_role_names.size(); ++i) {
+        out << "CLASSPATH\t" << i << "\t" << cp_role_names[i] << "\n";
+    }
+    for (std::size_t i = 0; i < spec.witnesses.size(); ++i) {
+        out << "WITNESS\t" << i << "\t" << base64url_encode(spec.witnesses[i].first)
+            << "\t" << spec.witnesses[i].second << "\n";
+    }
+    out << "ROUTE\t0\t2\n";
+    out << "ROUTE\t1\t257\n";
+    out << "BINDING\t0\t1\tlibnio\t" << to_hex_lower(open0_off) << "\n";
+    out << "BINDING\t1\t2\tlibnio\t" << to_hex_lower(openat0_off) << "\n";
+    out << "DISPATCH\t0\tjni\tlibjvm\t" << to_hex_lower(jni_off) << "\n";
+    out << "DISPATCH\t1\tjvmti\tlibjvm\t" << to_hex_lower(jvmti_off) << "\n";
+    for (std::size_t i = 0; i < deps.size(); ++i) {
+        out << "DEPENDENCY\t" << i << "\t" << deps[i].owner << "\t"
+            << to_hex_lower(deps[i].slot_off) << "\t" << deps[i].target << "\t"
+            << to_hex_lower(deps[i].target_off) << "\n";
+    }
+    out << "END\n";
+
+    const std::string manifest = out.str();
+    const std::string manifest_sha = sha256_bytes(manifest);
+    const std::string binding =
+        "MAZEWALL-BINDING\t1\nMANIFEST\tL2V0Yy9tYXpld2FsbC9saXZlL2Rpc3RyaWJ1dGlvbi52MQ\t"
+        + manifest_sha + "\nEND\n";
+
+    if (!write_file_all(spec.out_dir + "/distribution.v1", manifest)
+            || !write_file_all(spec.out_dir + "/startup-binding.v1", binding)) {
+        err = "cannot write manifest/binding to " + spec.out_dir;
+        return false;
+    }
+    return true;
+}
+
+void JNICALL native_dump(JNIEnv* env, jclass) {
+    std::string err;
+    if (!dump_manifest(env, err)) {
+        throw_runtime(env, "mazewall_manifest_probe: " + err);
+    }
+}
+
+void JNICALL on_vm_init(jvmtiEnv*, JNIEnv* env, jthread) {
+    Spec spec;
+    std::string err;
+    const std::string dump_class = parse_spec(g_spec_path, spec, err) ? spec.dump_class : "LiveManifestProbeDriver";
+    jclass cls = env->FindClass(dump_class.c_str());
+    if (!cls) {
+        env->ExceptionClear();
+        return;
+    }
+    static JNINativeMethod method = {
+        const_cast<char*>("dump0"),
+        const_cast<char*>("()V"),
+        reinterpret_cast<void*>(&native_dump),
+    };
+    env->RegisterNatives(cls, &method, 1);
+    env->DeleteLocalRef(cls);
+}
+
+}  // namespace
+
+extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM* vm, char* options, void*) {
+    if (!options || options[0] == '\0') return JNI_ERR;
+    g_vm = vm;
+    g_spec_path = options;
+
+    Dl_info self_info{};
+    if (!::dladdr(reinterpret_cast<void*>(&Agent_OnLoad), &self_info) || !self_info.dli_fname) {
+        return JNI_ERR;
+    }
+    char self_buf[PATH_MAX];
+    if (!::realpath(self_info.dli_fname, self_buf)) return JNI_ERR;
+    g_self_path = self_buf;
+
+    if (vm->GetEnv(reinterpret_cast<void**>(&g_jvmti), JVMTI_VERSION_1_2) != JNI_OK || !g_jvmti) {
+        return JNI_ERR;
+    }
+    jvmtiEventCallbacks cb{};
+    cb.VMInit = &on_vm_init;
+    if (g_jvmti->SetEventCallbacks(&cb, sizeof(cb)) != JVMTI_ERROR_NONE) return JNI_ERR;
+    if (g_jvmti->SetEventNotificationMode(JVMTI_ENABLE, JVMTI_EVENT_VM_INIT, nullptr) != JVMTI_ERROR_NONE) {
+        return JNI_ERR;
+    }
+    return JNI_OK;
+}

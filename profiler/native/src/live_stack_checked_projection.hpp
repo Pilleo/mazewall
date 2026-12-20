@@ -29,14 +29,35 @@ struct Image {
     size_t count;
     struct stat file;
 };
+struct TargetBinding {
+    uint32_t binding = 0;
+    size_t image_index = 0;
+    uintptr_t entry_offset = 0;
+};
+struct TargetDispatch {
+    size_t image_index = 0;
+    uintptr_t jni_offset = 0;
+    uintptr_t jvmti_offset = 0;
+};
+struct TargetDependency {
+    size_t owner_index = 0;
+    uintptr_t slot_offset = 0;
+    size_t target_index = 0;
+    uintptr_t target_offset = 0;
+};
 struct Deployment {
     bool strict_close = false;
+    bool use_manifest_targets = false;
     int inspection_error = 0;
     std::array<std::string, 10> paths, builds;
     std::array<Image, 10> images{};
     std::vector<Mapping> mappings;
     std::vector<std::string> t4_paths, t4_builds;
     std::vector<Image> t4_images;
+    std::vector<ConditionalImageCheck> t4_conditionals;
+    std::vector<TargetBinding> manifest_bindings;
+    TargetDispatch manifest_dispatch{};
+    std::vector<TargetDependency> manifest_dependencies;
     ProjectionBranch t4_zip = ProjectionBranch::Absent, t4_simd = ProjectionBranch::Absent;
     ProjectionProfile t4_profile = ProjectionProfile::Closed;
 };

@@ -62,6 +62,7 @@ internal class LiveInvocationBeginProbe : ConfinedHelperRuntimeWhiteBoxHarness()
                     helperContext = historyHelper.context,
                 ) {},
             )
+            recording.afterRegisterFailure.set(UnsupportedOperationException("controlled post-registration failure"))
             val outcome = CompletableFuture<Throwable?>()
             val caller = Thread.ofPlatform().start {
                 outcome.complete(
