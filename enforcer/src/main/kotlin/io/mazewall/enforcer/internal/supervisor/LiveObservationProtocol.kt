@@ -42,8 +42,11 @@ internal sealed interface LiveAuthorizationVerdict {
         val index: Int,
         val suffix: String,
         val openFlags: Int,
+        val invocationId: Long,
+        val publicationId: Long,
     ) : LiveAuthorizationVerdict {
         init {
+            require(invocationId > 0L && publicationId > 0L) { "Invalid Live publication token" }
             require((openFlags and LiveObservationProtocol.LIVE_ALLOWED_OPEN_FLAGS.inv()) == 0) { "Invalid Live open flags" }
             val encoded = try {
                 suffix.encodeToByteArray(throwOnInvalidSequence = true)
@@ -73,6 +76,8 @@ internal sealed interface LiveAuthorizationHeader {
         val index: Int,
         val openFlags: Int,
         val suffixLength: Int,
+        val invocationId: Long,
+        val publicationId: Long,
     ) : LiveAuthorizationHeader
 }
 
@@ -83,7 +88,7 @@ internal object LiveObservationProtocol {
     const val RESPONSE_BYTES = REQUEST_BYTES + Int.SIZE_BYTES
     const val REQUEST_OBSERVE = 1
     const val REQUEST_AUTHORIZE = 2
-    const val AUTHORIZATION_HEADER_BYTES = REQUEST_BYTES + Int.SIZE_BYTES * 5
+    const val AUTHORIZATION_HEADER_BYTES = REQUEST_BYTES + Int.SIZE_BYTES * 5 + Long.SIZE_BYTES * 2
     const val MAX_LIVE_SUFFIX_BYTES = 4095
     const val MAX_LIVE_RUNTIME_CAPABILITIES = 64
     private const val O_LARGEFILE_X64 = 0x8000
@@ -255,6 +260,8 @@ internal object LiveObservationProtocol {
                     .putInt(0)
                     .putInt(0)
                     .putInt(0)
+                    .putLong(0L)
+                    .putLong(0L)
                     .array()
             is LiveAuthorizationVerdict.AuthorizeRead -> {
                 val suffixBytes = verdict.suffix.encodeToByteArray(throwOnInvalidSequence = true)
@@ -266,6 +273,8 @@ internal object LiveObservationProtocol {
                     .putInt(verdict.index)
                     .putInt(verdict.openFlags)
                     .putInt(suffixBytes.size)
+                    .putLong(verdict.invocationId)
+                    .putLong(verdict.publicationId)
                     .put(suffixBytes)
                     .array()
             }
@@ -279,32 +288,62 @@ internal object LiveObservationProtocol {
         require(request.size == REQUEST_BYTES && header.size == AUTHORIZATION_HEADER_BYTES)
         require(header.copyOfRange(0, REQUEST_BYTES).contentEquals(request)) { "Mismatched Live authorization request" }
         val buffer = ByteBuffer.wrap(header, REQUEST_BYTES, AUTHORIZATION_HEADER_BYTES - REQUEST_BYTES)
-        val outcome = buffer.int
+        return when (buffer.int) {
+            OUTCOME_DENY -> parseDeniedHeader(buffer)
+            OUTCOME_ALLOW -> parseAuthorizedHeader(buffer, expectedOpenFlags)
+            else -> throw IllegalArgumentException("Unknown Live authorization outcome")
+        }
+    }
+
+    private fun parseDeniedHeader(buffer: ByteBuffer): LiveAuthorizationHeader.Denied {
         val purposeWire = buffer.int
         val index = buffer.int
         val openFlags = buffer.int
         val suffixLength = buffer.int
-        return when (outcome) {
-            OUTCOME_DENY -> {
-                require(purposeWire == 0 && index == 0 && openFlags == 0 && suffixLength == 0) { "Malformed Live denial header" }
-                LiveAuthorizationHeader.Denied
-            }
-            OUTCOME_ALLOW -> {
-                val purpose = requireNotNull(HelperPurpose.entries.find { it.wire == purposeWire }) { "Unknown Live purpose" }
-                require(
-                    openFlags == expectedOpenFlags &&
-                        (openFlags and LIVE_ALLOWED_OPEN_FLAGS.inv()) == 0 &&
-                        suffixLength in 1..MAX_LIVE_SUFFIX_BYTES,
-                ) { "Invalid Live authorization header" }
-                val validIndex = when (purpose) {
-                    HelperPurpose.Application -> index == 0
-                    HelperPurpose.RuntimeSupport -> index in 1..MAX_LIVE_RUNTIME_CAPABILITIES
-                }
-                require(validIndex) { "Invalid Live authorization resource index" }
-                LiveAuthorizationHeader.Authorized(purpose = purpose, index = index, openFlags = openFlags, suffixLength = suffixLength)
-            }
-            else -> throw IllegalArgumentException("Unknown Live authorization outcome")
+        val invocationId = buffer.long
+        val publicationId = buffer.long
+        require(
+            purposeWire == 0 &&
+                index == 0 &&
+                openFlags == 0 &&
+                suffixLength == 0 &&
+                invocationId == 0L &&
+                publicationId == 0L,
+        ) { "Malformed Live denial header" }
+        return LiveAuthorizationHeader.Denied
+    }
+
+    private fun parseAuthorizedHeader(
+        buffer: ByteBuffer,
+        expectedOpenFlags: Int,
+    ): LiveAuthorizationHeader.Authorized {
+        val purposeWire = buffer.int
+        val index = buffer.int
+        val openFlags = buffer.int
+        val suffixLength = buffer.int
+        val invocationId = buffer.long
+        val publicationId = buffer.long
+        val purpose = requireNotNull(HelperPurpose.entries.find { it.wire == purposeWire }) { "Unknown Live purpose" }
+        require(
+            openFlags == expectedOpenFlags &&
+                (openFlags and LIVE_ALLOWED_OPEN_FLAGS.inv()) == 0 &&
+                suffixLength in 1..MAX_LIVE_SUFFIX_BYTES &&
+                invocationId > 0L &&
+                publicationId > 0L,
+        ) { "Invalid Live authorization header" }
+        val validIndex = when (purpose) {
+            HelperPurpose.Application -> index == 0
+            HelperPurpose.RuntimeSupport -> index in 1..MAX_LIVE_RUNTIME_CAPABILITIES
         }
+        require(validIndex) { "Invalid Live authorization resource index" }
+        return LiveAuthorizationHeader.Authorized(
+            purpose = purpose,
+            index = index,
+            openFlags = openFlags,
+            suffixLength = suffixLength,
+            invocationId = invocationId,
+            publicationId = publicationId,
+        )
     }
 
     fun parseAuthorizationVerdict(
@@ -317,6 +356,13 @@ internal object LiveObservationProtocol {
         } catch (_: CharacterCodingException) {
             throw IllegalArgumentException("Malformed UTF-8 Live authorization suffix")
         }
-        return LiveAuthorizationVerdict.AuthorizeRead(header.purpose, header.index, suffix, header.openFlags)
+        return LiveAuthorizationVerdict.AuthorizeRead(
+            header.purpose,
+            header.index,
+            suffix,
+            header.openFlags,
+            header.invocationId,
+            header.publicationId,
+        )
     }
 }

@@ -77,6 +77,17 @@ internal class ConfinedHelperControl(
         private var attached = false
         private var inFlight = false
         private var sequence = 0L
+        private var lastConsumedInvocation = 0L
+        private var lastConsumedPublication = 0L
+
+        private fun isFreshPublication(
+            invocationId: Long,
+            publicationId: Long,
+        ): Boolean =
+            invocationId > 0L &&
+                publicationId > 0L &&
+                invocationId > lastConsumedInvocation &&
+                publicationId > lastConsumedPublication
 
         fun attach(candidate: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
             synchronized(gate) {
@@ -108,6 +119,41 @@ internal class ConfinedHelperControl(
                 inFlight = false
                 val accepted = success && active && attached && setupReady && reason.get() == null
                 if (!accepted) active = false
+                accepted
+            }
+
+        override fun admitPublication(
+            serial: Long,
+            invocationId: Long,
+            publicationId: Long,
+        ): Boolean =
+            synchronized(gate) {
+                val sessionValid = active && attached && setupReady && reason.get() == null && inFlight && sequence == serial
+                if (!sessionValid) {
+                    active = false
+                    return@synchronized false
+                }
+                isFreshPublication(invocationId, publicationId)
+            }
+
+        override fun consumeAndFinish(
+            serial: Long,
+            invocationId: Long,
+            publicationId: Long,
+        ): Boolean =
+            synchronized(gate) {
+                if (!inFlight || sequence != serial) {
+                    active = false
+                    return@synchronized false
+                }
+                inFlight = false
+                val accepted = active && attached && setupReady && reason.get() == null && isFreshPublication(invocationId, publicationId)
+                if (accepted) {
+                    lastConsumedInvocation = invocationId
+                    lastConsumedPublication = publicationId
+                } else {
+                    active = false
+                }
                 accepted
             }
 

@@ -31,6 +31,18 @@ internal interface LiveNotificationAdmission {
         success: Boolean,
     ): Boolean
 
+    fun admitPublication(
+        serial: Long,
+        invocationId: Long,
+        publicationId: Long,
+    ): Boolean
+
+    fun consumeAndFinish(
+        serial: Long,
+        invocationId: Long,
+        publicationId: Long,
+    ): Boolean
+
     fun beginLiveRead(
         serial: Long,
         purpose: HelperPurpose,
@@ -125,6 +137,8 @@ private class LiveNotificationWork(
 
         class AwaitHelperRead(
             val authorizedFlags: Int,
+            val invocationId: Long,
+            val publicationId: Long,
             val exchange: ConfinedReadExchange,
         ) : AuthorizationState
     }
@@ -143,6 +157,7 @@ private class LiveNotificationWork(
     private var pendingDescriptor: SupervisorOwnedFd? = null
     private val descriptorHandedOff = AtomicBoolean(false)
     private var finished = false
+    private var readyReturned = false
     private var failure: Throwable? = null
     private var observation: LiveObservation? = null
     internal val observationForTest: LiveObservation?
@@ -150,7 +165,7 @@ private class LiveNotificationWork(
 
     context(arena: NativeArena)
     override fun poll(): NotificationProgress {
-        check(!finished)
+        check(!finished && !readyReturned)
         val cleanup = SocketCleanup()
         var progress: NotificationProgress? = null
         cleanup.attempt { progress = if (authorizeEffects) advanceAuthorize() else advanceObserve() }
@@ -244,7 +259,7 @@ private class LiveNotificationWork(
     private fun pollSuffix(state: AuthorizationState.AwaitSuffix): NotificationProgress {
         val suffixBytes = state.exchange.poll() ?: return NotificationProgress.Await
         val verdict = LiveObservationProtocol.parseAuthorizationVerdict(state.header, suffixBytes)
-        if (!replies.isNotificationValid(notification.id)) {
+        if (!replies.isNotificationValid(notification.id) || !admission.admitPublication(serial, verdict.invocationId, verdict.publicationId)) {
             val accepted = admission.finish(serial, true)
             observation = LiveObservation.ObservationDenied
             finished = true
@@ -258,7 +273,7 @@ private class LiveNotificationWork(
             finished = true
             terminalError(NativeConstants.EPERM, NotifResult.TERMINATE)
         } else {
-            val next = AuthorizationState.AwaitHelperRead(verdict.openFlags, read)
+            val next = AuthorizationState.AwaitHelperRead(verdict.openFlags, verdict.invocationId, verdict.publicationId, read)
             authorizationState = next
             pollHelperRead(next)
         }
@@ -284,7 +299,7 @@ private class LiveNotificationWork(
                 finished = true
                 terminalError(errno, if (accepted) NotifResult.HANDLED else NotifResult.TERMINATE)
             }
-            is SupervisorDescriptorResult.Opened -> handleOpenedDescriptor(outcome.descriptor, state.authorizedFlags)
+            is SupervisorDescriptorResult.Opened -> handleOpenedDescriptor(outcome.descriptor, state.authorizedFlags, state.invocationId, state.publicationId)
         }
     }
 
@@ -292,21 +307,23 @@ private class LiveNotificationWork(
     private fun handleOpenedDescriptor(
         descriptor: SupervisorOwnedFd,
         authorizedFlags: Int,
+        invocationId: Long,
+        publicationId: Long,
     ): NotificationProgress {
         descriptorHandedOff.compareAndSet(false, true)
         pendingDescriptor = descriptor
-        val accepted = admission.finish(serial, true)
-        val valid = accepted && replies.isNotificationValid(notification.id)
+        val valid = replies.isNotificationValid(notification.id) && admission.admitPublication(serial, invocationId, publicationId)
         return if (!valid) {
             pendingDescriptor = null
             descriptor.close()
+            val accepted = admission.finish(serial, true)
             observation = LiveObservation.ObservationDenied
             finished = true
             terminalError(NativeConstants.EPERM, if (accepted) NotifResult.HANDLED else NotifResult.TERMINATE)
         } else {
             observation = LiveObservation.ObservationMatched
-            finished = true
-            terminalAddFd(descriptor, authorizedFlags)
+            readyReturned = true
+            terminalAddFd(descriptor, authorizedFlags, invocationId, publicationId)
         }
     }
 
@@ -337,9 +354,12 @@ private class LiveNotificationWork(
     private fun terminalAddFd(
         descriptor: SupervisorOwnedFd,
         openFlags: Int,
-    ): NotificationProgress =
-        NotificationProgress.Ready(
-            {
+        invocationId: Long,
+        publicationId: Long,
+    ): NotificationProgress {
+        var addFdSent = false
+        return NotificationProgress.Ready(
+            reply = {
                 val owned = if (pendingDescriptor === descriptor) {
                     pendingDescriptor = null
                     descriptor
@@ -352,12 +372,37 @@ private class LiveNotificationWork(
                     SupervisorReplyEffect.Error()
                 }
                 when (val outcome = replies.execute(effect, SupervisorReplyContext(notification.id, response))) {
-                    ReplyExecutionResult.ReplySucceeded -> UserNotifReplyResult.Sent
+                    ReplyExecutionResult.ReplySucceeded -> {
+                        addFdSent = owned != null
+                        UserNotifReplyResult.Sent
+                    }
                     is ReplyExecutionResult.ReplyFailed -> outcome.outcome
                 }
             },
-            NotifResult.HANDLED,
+            result = NotifResult.HANDLED,
+            onReply = { outcome -> completeAddFdReply(outcome, addFdSent, invocationId, publicationId) },
         )
+    }
+
+    private fun completeAddFdReply(
+        outcome: UserNotifReplyResult,
+        addFdSent: Boolean,
+        invocationId: Long,
+        publicationId: Long,
+    ) {
+        if (finished) return
+        finished = true
+        when (outcome) {
+            UserNotifReplyResult.Sent ->
+                if (addFdSent) {
+                    admission.consumeAndFinish(serial, invocationId, publicationId)
+                } else {
+                    admission.finish(serial, false)
+                }
+            UserNotifReplyResult.NotificationGone -> admission.finish(serial, true)
+            is UserNotifReplyResult.Failed -> admission.finish(serial, false)
+        }
+    }
 
     override fun close() {
         val cleanup = SocketCleanup(failure)

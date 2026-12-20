@@ -71,14 +71,36 @@ class LiveObservationProtocolAndPlanTest {
         assertFailsWith<IllegalArgumentException> {
             LiveObservationProtocol.parseAuthorizationHeader(authBytes, tamperedDeny, NativeConstants.O_CLOEXEC)
         }
+        val tamperedDenyInvocation = denyWire.copyOf().also {
+            ByteBuffer.wrap(it).putLong(LiveObservationProtocol.REQUEST_BYTES + Int.SIZE_BYTES * 5, 1L)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            LiveObservationProtocol.parseAuthorizationHeader(authBytes, tamperedDenyInvocation, NativeConstants.O_CLOEXEC)
+        }
+        val tamperedDenyPublication = denyWire.copyOf().also {
+            ByteBuffer.wrap(it).putLong(LiveObservationProtocol.REQUEST_BYTES + Int.SIZE_BYTES * 5 + Long.SIZE_BYTES, 1L)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            LiveObservationProtocol.parseAuthorizationHeader(authBytes, tamperedDenyPublication, NativeConstants.O_CLOEXEC)
+        }
 
-        val allowVerdict = LiveAuthorizationVerdict.AuthorizeRead(HelperPurpose.Application, 0, "sub/hello.txt", NativeConstants.O_CLOEXEC)
+        val allowVerdict = LiveAuthorizationVerdict.AuthorizeRead(
+            HelperPurpose.Application,
+            0,
+            "sub/hello.txt",
+            NativeConstants.O_CLOEXEC,
+            invocationId = 11L,
+            publicationId = 12L,
+        )
         val allowWire = LiveObservationProtocol.authorizationResponse(authBytes, allowVerdict)
+        val headerBytes = allowWire.copyOfRange(0, LiveObservationProtocol.AUTHORIZATION_HEADER_BYTES)
         val header = LiveObservationProtocol.parseAuthorizationHeader(
             authBytes,
-            allowWire.copyOfRange(0, LiveObservationProtocol.AUTHORIZATION_HEADER_BYTES),
+            headerBytes,
             NativeConstants.O_CLOEXEC,
         ) as LiveAuthorizationHeader.Authorized
+        assertEquals(11L, header.invocationId)
+        assertEquals(12L, header.publicationId)
         assertEquals(
             allowVerdict,
             LiveObservationProtocol.parseAuthorizationVerdict(
@@ -86,10 +108,22 @@ class LiveObservationProtocolAndPlanTest {
                 allowWire.copyOfRange(LiveObservationProtocol.AUTHORIZATION_HEADER_BYTES, allowWire.size),
             ),
         )
+        val zeroInvocationHeader = headerBytes.copyOf().also {
+            ByteBuffer.wrap(it).putLong(LiveObservationProtocol.REQUEST_BYTES + Int.SIZE_BYTES * 5, 0L)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            LiveObservationProtocol.parseAuthorizationHeader(authBytes, zeroInvocationHeader, NativeConstants.O_CLOEXEC)
+        }
+        val zeroPublicationHeader = headerBytes.copyOf().also {
+            ByteBuffer.wrap(it).putLong(LiveObservationProtocol.REQUEST_BYTES + Int.SIZE_BYTES * 5 + Long.SIZE_BYTES, 0L)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            LiveObservationProtocol.parseAuthorizationHeader(authBytes, zeroPublicationHeader, NativeConstants.O_CLOEXEC)
+        }
         assertFailsWith<IllegalArgumentException> {
             LiveObservationProtocol.parseAuthorizationHeader(
                 authBytes,
-                allowWire.copyOfRange(0, LiveObservationProtocol.AUTHORIZATION_HEADER_BYTES),
+                headerBytes,
                 0,
             )
         }
@@ -97,13 +131,19 @@ class LiveObservationProtocolAndPlanTest {
             LiveObservationProtocol.parseAuthorizationVerdict(header, byteArrayOf(0xff.toByte(), 0xfe.toByte()))
         }
         assertFailsWith<IllegalArgumentException> {
-            LiveAuthorizationVerdict.AuthorizeRead(HelperPurpose.Application, 0, "../escape", 0)
+            LiveAuthorizationVerdict.AuthorizeRead(HelperPurpose.Application, 0, "../escape", 0, 1L, 1L)
         }
         assertFailsWith<IllegalArgumentException> {
-            LiveAuthorizationVerdict.AuthorizeRead(HelperPurpose.RuntimeSupport, 0, ".", 0)
+            LiveAuthorizationVerdict.AuthorizeRead(HelperPurpose.RuntimeSupport, 0, ".", 0, 1L, 1L)
         }
         assertFailsWith<IllegalArgumentException> {
-            LiveAuthorizationVerdict.AuthorizeRead(HelperPurpose.RuntimeSupport, 1, "bad.txt", 0)
+            LiveAuthorizationVerdict.AuthorizeRead(HelperPurpose.RuntimeSupport, 1, "bad.txt", 0, 1L, 1L)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            LiveAuthorizationVerdict.AuthorizeRead(HelperPurpose.Application, 0, "ok.txt", 0, 0L, 1L)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            LiveAuthorizationVerdict.AuthorizeRead(HelperPurpose.Application, 0, "ok.txt", 0, 1L, 0L)
         }
 
         val badNotifs = listOf(
