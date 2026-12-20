@@ -104,15 +104,7 @@ ReadResult process_cmdline() {
         throw;
     }
 }
-bool supported_launch(const Manifest& manifest) {
-    if (manifest.artifacts.size() != 30 || manifest.jvm_args.size() != 9
-            || manifest.process_args.size() < manifest.jvm_args.size() + 4
-            || manifest.process_args.size() > 128
-            || manifest.process_args[0] != manifest.artifacts[static_cast<std::size_t>(ArtifactRole::Java)].path) return false;
-    constexpr std::string_view log_prefix = "-Xlog:class+load=info:file=";
-    const auto& log = manifest.jvm_args[0];
-    if (!log.starts_with(log_prefix)) return false;
-    const auto path = std::string_view(log).substr(log_prefix.size());
+bool safe_log_path(std::string_view path) {
     if (path.size() < 2 || path.front() != '/' || path.back() == '/' || path.find("//") != path.npos) return false;
     std::size_t start = 1;
     while (start < path.size()) {
@@ -127,6 +119,113 @@ bool supported_launch(const Manifest& manifest) {
         }
         start = end + 1;
     }
+    return true;
+}
+bool valid_heap_size_arg(std::string_view arg, std::string_view prefix) {
+    if (!arg.starts_with(prefix)) return false;
+    const auto rest = arg.substr(prefix.size());
+    if (rest.size() < 2 || rest.size() > 10) return false;
+    const char unit = rest.back();
+    if (unit != 'k' && unit != 'K' && unit != 'm' && unit != 'M' && unit != 'g' && unit != 'G') return false;
+    const auto digits = rest.substr(0, rest.size() - 1);
+    if (digits.empty() || digits.size() > 9) return false;
+    return std::all_of(digits.begin(), digits.end(), [](char c) { return c >= '0' && c <= '9'; });
+}
+bool valid_main_class(const std::string& main) {
+    if (main.empty()) return false;
+    bool component_start = true;
+    for (char c : main) {
+        if (c == '.') { if (component_start) return false; component_start = true; continue; }
+        const bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '$';
+        if (!letter && (component_start || c < '0' || c > '9')) return false;
+        component_start = false;
+    }
+    return !component_start;
+}
+bool find_role(const Manifest& manifest, std::string_view name, std::size_t& index) {
+    for (std::size_t i = 0; i < manifest.artifacts.size(); ++i) {
+        if (manifest.artifacts[i].role_name == name) { index = i; return true; }
+    }
+    return false;
+}
+bool is_absent_conditional(const Manifest& manifest, const std::string& role_name) {
+    for (const auto& entry : manifest.conditional_roles) {
+        if (entry.role == role_name && !entry.present) return true;
+    }
+    return false;
+}
+bool supported_launch_v2(const Manifest& manifest) {
+    std::size_t java_idx = 0, agent_idx = 0;
+    if (!find_role(manifest, "java", java_idx) || !find_role(manifest, "agent", agent_idx)) return false;
+    if (manifest.artifacts.size() < 9 || manifest.artifacts.size() > 128
+            || manifest.classpath_indices.size() < 2 || manifest.classpath_indices.size() > 64
+            || manifest.jvm_args.size() < 6 || manifest.jvm_args.size() > 64
+            || manifest.process_args.size() < manifest.jvm_args.size() + 4
+            || manifest.process_args.size() > 128
+            || manifest.process_args[0] != manifest.artifacts[java_idx].path) return false;
+    const auto& agent_path = manifest.artifacts[agent_idx].path;
+    if (agent_path.find('=') != std::string::npos) return false;
+    for (std::size_t i = 0; i < manifest.jvm_args.size(); ++i) {
+        if (manifest.process_args[1 + i] != manifest.jvm_args[i]) return false;
+    }
+    const auto expected_agent = "-agentpath:" + agent_path + "=live-stack=only";
+    const std::array<std::string, 6> mandatory{
+        "-XX:+DisableAttachMechanism", "-XX:-EnableDynamicAgentLoading", "-Xshare:off",
+        "-XX:-EnableJVMCI", "--enable-native-access=ALL-UNNAMED", expected_agent};
+    std::array<unsigned, 6> mandatory_seen{};
+    unsigned seen_unlock = 0, seen_add_opens = 0, seen_no_core = 0;
+    unsigned seen_xlog = 0, seen_error_file = 0, seen_xmx = 0, seen_xms = 0;
+    constexpr std::string_view log_prefix = "-Xlog:class+load=info:file=";
+    constexpr std::string_view err_prefix = "-XX:ErrorFile=";
+    for (const auto& arg : manifest.jvm_args) {
+        bool matched = false;
+        for (std::size_t i = 0; i < mandatory.size(); ++i) {
+            if (arg == mandatory[i]) { ++mandatory_seen[i]; matched = true; break; }
+        }
+        if (matched) continue;
+        if (arg == "-XX:+UnlockExperimentalVMOptions") { if (++seen_unlock > 1) return false; }
+        else if (arg == "--add-opens=java.base/sun.nio.fs=ALL-UNNAMED") { if (++seen_add_opens > 1) return false; }
+        else if (arg == "-XX:-CreateCoredumpOnCrash") { if (++seen_no_core > 1) return false; }
+        else if (arg.starts_with(log_prefix)) {
+            if (++seen_xlog > 1 || !safe_log_path(std::string_view(arg).substr(log_prefix.size()))) return false;
+        } else if (arg.starts_with(err_prefix)) {
+            if (++seen_error_file > 1 || !safe_log_path(std::string_view(arg).substr(err_prefix.size()))) return false;
+        } else if (valid_heap_size_arg(arg, "-Xmx")) {
+            if (++seen_xmx > 1) return false;
+        } else if (valid_heap_size_arg(arg, "-Xms")) {
+            if (++seen_xms > 1) return false;
+        } else {
+            return false;
+        }
+    }
+    for (unsigned count : mandatory_seen) if (count != 1) return false;
+    const auto cp_index = manifest.jvm_args.size() + 1;
+    if (manifest.process_args[cp_index] != "-cp") return false;
+    std::string classpath;
+    for (const auto idx : manifest.classpath_indices) {
+        if (idx >= manifest.artifacts.size()) return false;
+        const auto& entry = manifest.artifacts[idx].path;
+        if (entry.find(':') != std::string::npos || entry.find('*') != std::string::npos) return false;
+        if (!classpath.empty()) classpath.push_back(':');
+        classpath += entry;
+    }
+    if (manifest.process_args[cp_index + 1] != classpath) return false;
+    if (!valid_main_class(manifest.process_args[cp_index + 2])) return false;
+    for (std::size_t i = cp_index + 3; i < manifest.process_args.size(); ++i)
+        if (manifest.process_args[i].empty() || manifest.process_args[i][0] == '@') return false;
+    return true;
+}
+bool supported_launch(const Manifest& manifest) {
+    if (manifest.version == 2) return supported_launch_v2(manifest);
+    if (manifest.artifacts.size() != 30 || manifest.jvm_args.size() != 9
+            || manifest.process_args.size() < manifest.jvm_args.size() + 4
+            || manifest.process_args.size() > 128
+            || manifest.process_args[0] != manifest.artifacts[static_cast<std::size_t>(ArtifactRole::Java)].path) return false;
+    constexpr std::string_view log_prefix = "-Xlog:class+load=info:file=";
+    const auto& log = manifest.jvm_args[0];
+    if (!log.starts_with(log_prefix)) return false;
+    const auto path = std::string_view(log).substr(log_prefix.size());
+    if (!safe_log_path(path)) return false;
     const auto& agent_path = manifest.artifacts[static_cast<std::size_t>(ArtifactRole::Agent)].path;
     if (agent_path.find('=') != std::string::npos) return false;
     const auto expected_agent = "-agentpath:" + agent_path + "=live-stack=only";
@@ -147,16 +246,7 @@ bool supported_launch(const Manifest& manifest) {
         classpath += entry;
     }
     if (manifest.process_args[cp_index + 1] != classpath) return false;
-    const auto& main = manifest.process_args[cp_index + 2];
-    if (main.empty()) return false;
-    bool component_start = true;
-    for (char c : main) {
-        if (c == '.') { if (component_start) return false; component_start = true; continue; }
-        const bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '$';
-        if (!letter && (component_start || c < '0' || c > '9')) return false;
-        component_start = false;
-    }
-    if (component_start) return false;
+    if (!valid_main_class(manifest.process_args[cp_index + 2])) return false;
     for (std::size_t i = cp_index + 3; i < manifest.process_args.size(); ++i)
         if (manifest.process_args[i].empty() || manifest.process_args[i][0] == '@') return false;
     return true;
@@ -273,7 +363,30 @@ bool measure_artifact(const Artifact& artifact, struct stat& identity) {
 bool artifact_size_allowed(std::int64_t size) noexcept {
     return size >= 0 && static_cast<std::uint64_t>(size) <= (std::uint64_t{1} << 30);
 }
+bool verify_artifacts_v2(const Manifest& manifest, std::vector<FileIdentity>& measured) {
+    if (manifest.artifacts.size() < 9 || manifest.artifacts.size() > 128) return false;
+    std::vector<std::pair<dev_t, ino_t>> identities;
+    std::vector<FileIdentity> candidate;
+    identities.reserve(manifest.artifacts.size());
+    candidate.reserve(manifest.artifacts.size());
+    for (std::size_t i = 0; i < manifest.artifacts.size(); ++i) {
+        const auto& artifact = manifest.artifacts[i];
+        if (artifact.is_elf && is_absent_conditional(manifest, artifact.role_name)) {
+            candidate.push_back(FileIdentity{0, 0});
+            continue;
+        }
+        struct stat identity{};
+        if (!measure_artifact(artifact, identity)) return false;
+        const auto key = std::make_pair(identity.st_dev, identity.st_ino);
+        if (std::find(identities.begin(), identities.end(), key) != identities.end()) return false;
+        identities.push_back(key);
+        candidate.push_back(FileIdentity{static_cast<std::uint64_t>(identity.st_dev), static_cast<std::uint64_t>(identity.st_ino)});
+    }
+    measured = std::move(candidate);
+    return true;
+}
 bool verify_artifacts(const Manifest& manifest, std::vector<FileIdentity>& measured) {
+    if (manifest.version == 2) return verify_artifacts_v2(manifest, measured);
     if (manifest.artifacts.size() != 30) return false;
     constexpr std::array<std::pair<ArtifactRole, std::string_view>, 8> fixed{{
         {ArtifactRole::Java, "1bf1aaef01e4f8d7c85d913c60fb2ee4624cbe54d4053254c59657b7ea913b25"},

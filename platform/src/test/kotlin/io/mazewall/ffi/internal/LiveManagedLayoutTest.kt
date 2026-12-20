@@ -204,4 +204,36 @@ class LiveManagedLayoutTest {
             }
         }
     }
+
+    @Test
+    fun `observeV2 fails closed on missing duplicate and blank witnesses and preserves zero helper fields`() {
+        assertEquals(0, LiveStackBootstrap::class.java.declaredFields.size)
+        val valid = identity()
+        val coreWitnesses = arrayOf(
+            "io.mazewall.ffi.internal.LiveStackBootstrap",
+            "io.mazewall.ffi.internal.ProductionDeploymentVerifier",
+            "io.mazewall.ffi.internal.RealNativeStackContexts",
+            "io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap",
+            "io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt",
+        )
+        assertThrows(UnsupportedOperationException::class.java) {
+            ProductionDeploymentVerifier.observeV2(null, coreWitnesses)
+        }
+        assertThrows(UnsupportedOperationException::class.java) {
+            ProductionDeploymentVerifier.observeV2(valid, emptyArray())
+        }
+        assertThrows(UnsupportedOperationException::class.java) {
+            ProductionDeploymentVerifier.observeV2(valid, coreWitnesses.drop(1).toTypedArray())
+        }
+        assertThrows(UnsupportedOperationException::class.java) {
+            ProductionDeploymentVerifier.observeV2(valid, coreWitnesses + coreWitnesses.first())
+        }
+        assertThrows(UnsupportedOperationException::class.java) {
+            ProductionDeploymentVerifier.observeV2(valid, coreWitnesses + "")
+        }
+        // Valid witnesses still fail closed on unconfigured JVM launch arguments.
+        assertThrows(UnsupportedOperationException::class.java) {
+            ProductionDeploymentVerifier.observeV2(valid, coreWitnesses)
+        }
+    }
 }

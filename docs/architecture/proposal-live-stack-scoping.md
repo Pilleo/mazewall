@@ -1,7 +1,7 @@
 ---
 status: proposal
 owner_packages: ["io.mazewall.enforcer.api.execution", "io.mazewall.profiler.tierE"]
-last_verified: 2026-12-15
+last_verified: 2026-12-20
 ---
 
 # Proposed live stack scoping contract
@@ -9,6 +9,16 @@ last_verified: 2026-12-15
 > Durable pause/resume context: Tier E pause/resume handoff (`archive/pre-doc-prune`: `docs/internals/evidence/tier-e-pause-handoff-20261114.md`). It records accepted bounded evidence, remaining qualification gates, and the unreleased next-step contract.
 
 **PROPOSED / GUARDED CANDIDATE EVIDENCE / NOT QUALIFIED.** This is the canonical B1 contract frozen for implementation review, not an available API or support qualification. Independent T2/T3 reviews passed; T4 qualification and later implementation/integration remain required, and B3/B4 can find the mechanism unsupported. The original B1 publication executed no tests; the bounded implementation evidence below does not qualify the proposal. It does not unblock or qualify A4. Earlier checkpoint descriptions below are historical; the G1 section records the current prerequisite correction.
+
+### Manifest v2 & runtime-agnostic protected verifier checkpoint (2026-12-20)
+
+Added bounded, fail-closed **Manifest v2** support (`MAZEWALL-MANIFEST 2` / `mazewall-observed-java/2` / native-only `T4V3`) alongside untouched v1 (`MAZEWALL-MANIFEST 1` / `mazewall-observed-java/1`) across `profiler/native/src/{live_startup_binding.hpp,live_distribution_manifest.cpp,live_startup_capture.cpp,live_java_observation.cpp,live_stack_projection.hpp,live_stack_checked_projection.{hpp,cpp},live_stack_jni.cpp}` and `platform/src/main/java/io/mazewall/ffi/internal/{ProductionDeploymentVerifier.java,LiveStackBootstrap.java}`:
+
+- Supports any verified Linux `amd64` JDK 25 runtime with manifest-declared ELF `BINDING`, `DISPATCH` (`jni`/`jvmti`), `DEPENDENCY`, and `CONDITIONAL` soname checks (no compiled-in Temurin `25.0.5+8-LTS` hashes or GOT/JNI offsets in v2).
+- Supports variable ordered classpaths (`2..64` JARs, accommodating `:sbob:schema` and `snakeyaml-engine`) and manifest-declared witnesses (`5..64`, requiring the 5 core Mazewall witnesses with zero hardcoded test-fixture class names).
+- Uses a closed allowlist of JVM arguments (mandatory security flags each exactly once; optional `-Xlog`, `-XX:ErrorFile`, `-Xmx`, `-Xms`, `-XX:+UnlockExperimentalVMOptions`, `--add-opens=java.base/sun.nio.fs=ALL-UNNAMED`, `-XX:-CreateCoredumpOnCrash` at most once each; all other flags refused).
+- Keeps `T4V3` strictly native-constructed from a verified `startup_snapshot()` (external `"mazewall-t4/3"` and `"mazewall-observed-java/2"` legacy strings remain refused).
+- Keeps `LiveStackBootstrap` at zero declared fields, preserves `MAZEWALL_MANAGED_T4_FIXTURE` isolation, and keeps **both production Live activation guards closed** (`ContainedExecutors.kt:155`, `OwnedDomain.kt:755`) pending Phase B-2 (B7 real-kernel E2E qualification).
 
 ### Latest bounded main-producer checkpoint (2026-11-11)
 

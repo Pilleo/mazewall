@@ -19,9 +19,37 @@ struct Artifact final {
     std::string sha256;
     std::string build_id;
     std::string provenance;
+    std::string role_name;
+    bool is_elf = false;
 };
-struct Witness final { std::string name; ArtifactRole role; };
+struct Witness final {
+    std::string name;
+    ArtifactRole role;
+    std::size_t artifact_index = 0;
+};
+struct ConditionalImageEntry final {
+    std::string role;
+    std::string soname;
+    bool present = false;
+};
+struct BindingEntry final {
+    std::uint32_t binding = 0;
+    std::size_t artifact_index = 0;
+    std::uintptr_t entry_offset = 0;
+};
+struct DispatchEntry final {
+    std::size_t artifact_index = 0;
+    std::uintptr_t jni_offset = 0;
+    std::uintptr_t jvmti_offset = 0;
+};
+struct DependencyEntry final {
+    std::size_t owner_index = 0;
+    std::uintptr_t slot_offset = 0;
+    std::size_t target_index = 0;
+    std::uintptr_t target_offset = 0;
+};
 struct Manifest final {
+    std::uint32_t version = 1;
     std::string source;
     std::array<std::string, 5> runtime;
     std::vector<std::string> process_args;
@@ -29,6 +57,13 @@ struct Manifest final {
     std::vector<Artifact> artifacts;
     std::vector<Witness> witnesses;
     std::array<bool, 2> conditional_images{};
+    std::vector<std::size_t> classpath_indices;
+    std::vector<ConditionalImageEntry> conditional_roles;
+    std::vector<std::uint32_t> routes;
+    std::vector<BindingEntry> bindings;
+    DispatchEntry dispatch{};
+    bool has_dispatch = false;
+    std::vector<DependencyEntry> dependencies;
 };
 struct StartupSnapshot final { Binding binding; Manifest manifest; };
 enum class CaptureDisposition { Absent, Invalid, Ready };

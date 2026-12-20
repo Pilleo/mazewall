@@ -28,7 +28,40 @@ bool t4_legacy_image_index(const ParsedProjection& projection, size_t legacy_slo
     return true;
 }
 
+bool t4_role_name_valid(std::string_view name) noexcept {
+    if (name.empty() || name.size() > 48) return false;
+    for (char c : name) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+            || c == '_' || c == '+' || c == '.' || c == '-';
+        if (!ok) return false;
+    }
+    return true;
+}
+
 bool t4_checked_shape(const ParsedProjection& projection) {
+    if (projection.version == ProjectionVersion::T4V3) {
+        if (projection.profile != ProjectionProfile::Closed || projection.mask < 1 || projection.mask > 3) return false;
+        const size_t size = projection.roles.size();
+        if (size < 7 || size > 64 || projection.paths.size() != size || projection.builds.size() != size) return false;
+        static constexpr std::array<std::string_view, 7> core_elf{
+            "agent", "java", "libjvm", "libjava", "libnio", "libc", "loader",
+        };
+        for (size_t n = 0; n < size; ++n) {
+            if (!t4_role_name_valid(projection.roles[n])
+                    || !projection_path(projection.paths[n])
+                    || !projection_build(projection.builds[n])) return false;
+            for (size_t prior = 0; prior < n; ++prior) {
+                if (projection.roles[prior] == projection.roles[n]
+                        || projection.paths[prior] == projection.paths[n]) return false;
+            }
+        }
+        for (auto required_role : core_elf) {
+            size_t count = 0;
+            for (const auto& actual : projection.roles) if (actual == required_role) ++count;
+            if (count != 1) return false;
+        }
+        return true;
+    }
     static constexpr std::array<std::string_view, 18> required{
         "agent", "java", "libjvm", "libjava", "libnio", "libc", "loader", "libstdc++", "libgcc_s", "libm",
         "libdl", "libpthread", "librt", "libnet", "libjli", "libjimage", "libmanagement", "libmanagement_ext",
@@ -201,7 +234,37 @@ int inspect_conditional(dl_phdr_info* info, size_t, void* data) noexcept {
     if (std::strcmp(name, "libinstrument.so") == 0) found.instrument = true;
     return 0;
 }
+struct ManifestConditionalProbe {
+    const std::vector<ConditionalImageCheck>* checks = nullptr;
+    std::vector<bool> observed;
+};
+int inspect_manifest_conditional(dl_phdr_info* info, size_t, void* data) noexcept {
+    auto& probe = *static_cast<ManifestConditionalProbe*>(data);
+    const char* name = std::strrchr(info->dlpi_name, '/');
+    name = name ? name + 1 : info->dlpi_name;
+    for (size_t i = 0; i < probe.checks->size(); ++i) {
+        if (std::strcmp(name, (*probe.checks)[i].soname.c_str()) == 0) probe.observed[i] = true;
+    }
+    return 0;
+}
 bool conditional_images(const Deployment& d, std::string* problem) {
+    if (d.use_manifest_targets) {
+        ManifestConditionalProbe probe{&d.t4_conditionals, std::vector<bool>(d.t4_conditionals.size(), false)};
+        const int result = dl_iterate_phdr(inspect_manifest_conditional, &probe);
+        if (result != 0) {
+            if (problem) *problem = "conditional loader result=" + std::to_string(result);
+            return false;
+        }
+        for (size_t i = 0; i < d.t4_conditionals.size(); ++i) {
+            if (probe.observed[i] != d.t4_conditionals[i].present) {
+                if (problem) *problem = "conditional image mismatch soname=" + d.t4_conditionals[i].soname +
+                    " actual=" + std::to_string(probe.observed[i]) +
+                    " expected=" + std::to_string(d.t4_conditionals[i].present);
+                return false;
+            }
+        }
+        return true;
+    }
     ConditionalImages found;
     const int result = dl_iterate_phdr(inspect_conditional, &found);
     const bool expected_zip = d.t4_zip == ProjectionBranch::Present;
@@ -284,6 +347,7 @@ bool inspect_t4_images(const ParsedProjection& projection, Deployment& out, std:
     out.t4_zip = projection.zip;
     out.t4_simd = projection.simd;
     out.t4_profile = projection.profile;
+    out.t4_conditionals = projection.conditionals;
     out.t4_images.reserve(projection.roles.size());
     for (size_t n = 0; n < projection.roles.size(); ++n) {
         Deployment probe;
