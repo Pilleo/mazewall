@@ -72,7 +72,7 @@ class TierEAllTargetDaemonIntegrationTest {
         private val collector = "$runId-collector"
         private val target = "$runId-target"
         private val bin = "/installed/bin"
-        private val agent = native.resolve("libmazewall_stack_agent.so").toString()
+        private val agent = native.resolve("libmazewall_tier_e_profiler.so").toString()
         private var sequence = 0
         private var daemon: Process? = null
         private var daemonLaunchAttempted = false

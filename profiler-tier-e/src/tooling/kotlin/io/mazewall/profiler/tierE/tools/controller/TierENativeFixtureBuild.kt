@@ -124,14 +124,14 @@ public object TierENativeFixtureBuild {
                             "--build",
                             directory.toString(),
                             "--target",
-                            "mazewall_stack_agent",
+                            "mazewall_tier_e_profiler",
                             "agent_workload_test_classes",
                             "-j2",
                         ),
                         Duration.ofMinutes(5),
                     )
                     check(built.exitCode == 0) { "Native fixture build failed: ${built.output}" }
-                    check(Files.isRegularFile(directory.resolve("libmazewall_stack_agent.so"))) {
+                    check(Files.isRegularFile(directory.resolve("libmazewall_tier_e_profiler.so"))) {
                         "Native fixture agent missing after build: $directory"
                     }
                     check(Files.isRegularFile(directory.resolve("agent-test-classes/AgentCoverageWorkload.class"))) {

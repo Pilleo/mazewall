@@ -256,7 +256,8 @@ public final class LiveStackContextWorkload {
     private static LiveStackBootstrap.LiveDeploymentIdentity candidate(String[] args, Path output) throws Exception {
         Path root = Path.of(args[2]).toRealPath();
         var md = java.security.MessageDigest.getInstance("SHA-256");
-        for (String source : List.of("profiler/native/src/agent.cpp", "profiler/native/src/live_stack_jni.cpp",
+        for (String source : List.of("profiler/native/src/agent.cpp", "profiler/native/src/live_stack_agent.cpp",
+                "profiler/native/include/open_mode.hpp", "profiler/native/src/live_stack_jni.cpp",
                 "profiler/native/include/live_stack_jni.hpp", "profiler/native/src/live_stack_context.cpp",
                 "profiler/native/CMakeLists.txt", "platform/src/main/java/io/mazewall/ffi/internal/LiveStackBootstrap.java")) {
             md.update(source.getBytes(java.nio.charset.StandardCharsets.UTF_8));

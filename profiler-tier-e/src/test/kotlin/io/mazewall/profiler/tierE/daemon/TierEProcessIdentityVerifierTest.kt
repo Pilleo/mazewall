@@ -16,7 +16,7 @@ class TierEProcessIdentityVerifierTest {
         pid = 4242,
         sessionTag = 0x4d5a,
         processIncarnation = 9_876L,
-        markerPath = Path.of("/collector/agent/libmazewall_stack_agent.so"),
+        markerPath = Path.of("/collector/agent/libmazewall_tier_e_profiler.so"),
         markerOffset = 0x20,
         artifactFileName = "orders.mzse",
     )

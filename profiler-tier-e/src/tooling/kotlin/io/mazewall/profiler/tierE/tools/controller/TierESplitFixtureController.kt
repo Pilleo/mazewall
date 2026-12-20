@@ -304,9 +304,9 @@ public object TierESplitFixtureController {
             "unclosed", "session-mismatch" -> Files.write(shared.resolve("definitions/$artifactFile"), TierEFixtureEnvelope.create(negativeArtifact))
         }
         val nativeDir = native ?: TierENativeFixtureBuild.prepare(root, config.build.nativeBuildDir)
-        val library = nativeDir.resolve("libmazewall_stack_agent.so")
+        val library = nativeDir.resolve("libmazewall_tier_e_profiler.so")
         check(Files.isRegularFile(library)) { "Native Tier E agent missing" }
-        Files.copy(library, shared.resolve("libmazewall_stack_agent.so"))
+        Files.copy(library, shared.resolve("libmazewall_tier_e_profiler.so"))
         val classes = nativeDir.resolve("agent-test-classes")
         Files.walk(classes).use { paths ->
             paths.forEach { file ->
@@ -336,7 +336,7 @@ public object TierESplitFixtureController {
                 properties,
                 "version=${if (markerVersion == "v2") 2 else 1}\nregistration_id=split-fixture\n" +
                 "pid=$pid\nsession_tag=4d5a\nprocess_incarnation=$starttime\n" +
-                "marker_path=/shared/libmazewall_stack_agent.so\nmarker_offset=$markerOffset\nartifact_file=$artifactFile\n" +
+                "marker_path=/shared/libmazewall_tier_e_profiler.so\nmarker_offset=$markerOffset\nartifact_file=$artifactFile\n" +
                 if (markerVersion == "v2") "marker_proof_file=orders.marker-proof\n" else "",
             )
         }
@@ -377,7 +377,7 @@ public object TierESplitFixtureController {
                 "/shared/start",
                 "/shared/target-host-pid",
                 "/shared/control.sock",
-                "/shared/libmazewall_stack_agent.so",
+                "/shared/libmazewall_tier_e_profiler.so",
                 markerOffset,
                 "4d5a",
                 "/shared/benchmark-oracle.json",
@@ -388,7 +388,7 @@ public object TierESplitFixtureController {
                 "gate:/shared/start",
                 "/shared/coverage-oracle.json",
                 "/shared/control.sock",
-                "/shared/libmazewall_stack_agent.so",
+                "/shared/libmazewall_tier_e_profiler.so",
                 markerOffset,
                 "4d5a",
                 "defer-terminal",
@@ -401,14 +401,14 @@ public object TierESplitFixtureController {
                 "platform",
                 "100",
                 "/shared/control.sock",
-                "/shared/libmazewall_stack_agent.so",
+                "/shared/libmazewall_tier_e_profiler.so",
                 markerOffset,
                 "4d5a",
                 "defer-terminal",
                 "/shared/target-host-pid",
             )
         }
-        val agentArgument = if (config.scenario.baseline) emptyList() else listOf("-agentpath:/shared/libmazewall_stack_agent.so=$options")
+        val agentArgument = if (config.scenario.baseline) emptyList() else listOf("-agentpath:/shared/libmazewall_tier_e_profiler.so=$options")
         val classpath = if (config.scenario.benchmark) "/workspace/profiler-tier-e/build/install/tier-e-daemon/lib/*" else "/shared/agent-test-classes"
         val targetCpu = if (pinCpus) listOf("--cpuset-cpus", config.measurement.workloadCpu.toString()) else emptyList()
         val collectorCpu = if (pinCpus) listOf("--cpuset-cpus", config.measurement.collectorCpu.toString()) else emptyList()

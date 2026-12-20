@@ -17,7 +17,7 @@ class TierEMarkerVersionProofTest {
         pid = 4242,
         sessionTag = 0x4d5a,
         processIncarnation = 9876,
-        markerPath = Path.of("/collector/agent/libmazewall_stack_agent.so"),
+        markerPath = Path.of("/collector/agent/libmazewall_tier_e_profiler.so"),
         markerOffset = 0x20,
         artifactFileName = "orders.mzse",
         markerProofFileName = "orders.marker-proof",

@@ -16,7 +16,7 @@ class TierERootfulGateRunnerTest {
         assertTrue("-PincludeTierE=true" in command)
         assertTrue(command.contains(":profiler-tier-e:freshJvmTest"))
         assertFalse(command.contains("--rerun-tasks"))
-        assertTrue(command.contains("TIER_E_AGENT_LIBRARY=/workspace/profiler/native/build/libmazewall_stack_agent.so"))
+        assertTrue(command.contains("TIER_E_AGENT_LIBRARY=/workspace/profiler/native/build/libmazewall_tier_e_profiler.so"))
     }
 
     @Test
