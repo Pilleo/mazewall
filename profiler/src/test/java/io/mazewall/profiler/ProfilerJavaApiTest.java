@@ -140,4 +140,38 @@ class ProfilerJavaApiTest {
             directExecutor.shutdown();
         }
     }
+
+    @Test
+    void scopedBillOfBehaviorJavaApiIsCallable() throws Exception {
+        var options = ScopeOptions.builder()
+                .vanishedSocketPolicy(VanishedSocketPolicy.FAIL_CLOSED)
+                .excludeEndpoint(new NetworkEndpoint("127.0.0.1", 9999))
+                .excludeInJvmListeningSockets(true)
+                .detectEphemeralViaJfr(false)
+                .build();
+        assertEquals(VanishedSocketPolicy.FAIL_CLOSED, options.getVanishedSocketPolicy());
+        assertEquals(1, options.getExcludedEndpoints().size());
+
+        boolean supported = ScopedProfiler.isSupported(options);
+        if (!supported) {
+            return;
+        }
+
+        try (var handle = ScopedProfiler.beginScope("java-try-with-resources", options)) {
+            handle.abort();
+            handle.abort(); // Idempotent
+        }
+
+        var sbob = ScopedProfiler.captureScope("java-run", options, () -> {
+            // Checked-exception lambda signature works cleanly from Java.
+        });
+        sbob.assertNoTcp()
+                .assertOnly(effect -> true)
+                .assertNone(effect -> false)
+                .assertOnlyTcpTo("127.0.0.1", 5432);
+
+        var valueResult = ScopedProfiler.captureScopeValue("java-val", options, () -> 42);
+        assertEquals(42, valueResult.getValue());
+        valueResult.getBehavior().assertNoTcp();
+    }
 }

@@ -1,0 +1,242 @@
+package io.mazewall.profiler.internal.scoped
+
+import jdk.jfr.Category
+import jdk.jfr.Enabled
+import jdk.jfr.Event
+import jdk.jfr.Label
+import jdk.jfr.Name
+import jdk.jfr.Recording
+import jdk.jfr.StackTrace
+import jdk.jfr.consumer.RecordedEvent
+import jdk.jfr.consumer.RecordingFile
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+
+/** Factory isolated in its own file so `jdk.jfr` classes are verified only when `jdk.jfr` is present. */
+internal fun createJfrBackend(): JfrBackend = JfrBackendImpl()
+
+@Name("io.mazewall.ScopeFence")
+@Label("Mazewall Scope Fence")
+@Category("Mazewall")
+@StackTrace(false)
+@Enabled(true)
+private class ScopeFenceEvent : Event() {
+    @JvmField
+    var scopeSeq: Long = 0L
+
+    @JvmField
+    var phase: Int = 0
+}
+
+internal data class RawJfrEvent(
+    val typeName: String,
+    val startTime: Instant,
+    val endTime: Instant,
+    val fenceSeq: Long = 0L,
+    val fencePhase: Int = 0,
+    val socketWrite: JfrSocketWriteEvent? = null,
+)
+
+/**
+ * Pure causal filter over decoded JFR events for unit testing without spawning a real `Recording`.
+ *
+ * Uses [ScopeFenceEvent] (`PHASE_BEGIN` / `PHASE_END`) timestamps in JFR's own monotonic clock domain,
+ * eliminating `CLOCK_REALTIME` vs TSC skew and cross-scope bleed.
+ */
+internal object JfrFenceFilter {
+    const val PHASE_BEGIN: Int = 1
+    const val PHASE_END: Int = 2
+    const val FENCE_EVENT_NAME: String = "io.mazewall.ScopeFence"
+    const val DATA_LOSS_EVENT_NAME: String = "jdk.DataLoss"
+    const val SOCKET_WRITE_EVENT_NAME: String = "jdk.SocketWrite"
+
+    internal fun filter(
+        events: List<RawJfrEvent>,
+        scopeSeq: Long,
+    ): JfrWindowDump {
+        val beginTs = events.firstFenceBegin(scopeSeq)
+        val endTs = events.lastFenceEnd(scopeSeq)
+        val dataLossSeen = events.any { it.typeName == DATA_LOSS_EVENT_NAME }
+        if (beginTs == null || endTs == null || dataLossSeen) {
+            return JfrWindowDump(emptyList(), ringWrapped = true)
+        }
+        val matched = events
+            .asSequence()
+            .filter { it.typeName == SOCKET_WRITE_EVENT_NAME }
+            .mapNotNull { it.socketWrite }
+            .filter { !it.endTime.isBefore(beginTs) && !it.startTime.isAfter(endTs) }
+            .toList()
+        return JfrWindowDump(matched, ringWrapped = false)
+    }
+
+    private fun List<RawJfrEvent>.firstFenceBegin(scopeSeq: Long): Instant? =
+        asSequence()
+            .filter { it.typeName == FENCE_EVENT_NAME && it.fenceSeq == scopeSeq && it.fencePhase == PHASE_BEGIN }
+            .map { it.startTime }
+            .minOrNull()
+
+    private fun List<RawJfrEvent>.lastFenceEnd(scopeSeq: Long): Instant? =
+        asSequence()
+            .filter { it.typeName == FENCE_EVENT_NAME && it.fenceSeq == scopeSeq && it.fencePhase == PHASE_END }
+            .map { it.endTime }
+            .maxOrNull()
+}
+
+private class JfrBackendImpl : JfrBackend {
+    private val lock = Any()
+    private val activeScopes = AtomicInteger(0)
+    private val dumpSeq = AtomicLong(0L)
+    private val dumpsSinceRotation = AtomicInteger(0)
+    private var lastEventCount: Int = 0
+    private var recording: Recording = startNewRecording()
+
+    override fun enterScope(scopeSeq: Long) {
+        activeScopes.incrementAndGet()
+        emitFence(scopeSeq, JfrFenceFilter.PHASE_BEGIN)
+    }
+
+    override fun markScopeEnd(scopeSeq: Long) {
+        emitFence(scopeSeq, JfrFenceFilter.PHASE_END)
+    }
+
+    override fun dumpScope(scopeSeq: Long): JfrWindowDump? {
+        val current = synchronized(lock) { recording }
+        val tmpDir = Path.of(System.getProperty("java.io.tmpdir", "/tmp"))
+        val tmp = tmpDir.resolve("mazewall-sbob-jfr-${ProcessHandle.current().pid()}-${dumpSeq.incrementAndGet()}.jfr")
+        return try {
+            current.dump(tmp)
+            val rawEvents = readRawEvents(tmp)
+            synchronized(lock) {
+                lastEventCount = rawEvents.size
+                dumpsSinceRotation.incrementAndGet()
+            }
+            JfrFenceFilter.filter(rawEvents, scopeSeq)
+        } catch (_: IOException) {
+            // Read-only or full /tmp: degrade attribution gracefully without dropping TCP_INFO violations.
+            null
+        } finally {
+            try {
+                Files.deleteIfExists(tmp)
+            } catch (_: IOException) {
+                // Best-effort temp file cleanup.
+            }
+        }
+    }
+
+    override fun releaseScope() {
+        val remaining = activeScopes.decrementAndGet().coerceAtLeast(0)
+        if (remaining == 0) {
+            maybeRotateRecording()
+        }
+    }
+
+    private fun emitFence(
+        scopeSeq: Long,
+        phase: Int,
+    ) {
+        val event = ScopeFenceEvent()
+        event.scopeSeq = scopeSeq
+        event.phase = phase
+        event.commit()
+    }
+
+    private fun maybeRotateRecording() {
+        val old: Recording? = synchronized(lock) {
+            val shouldRotate = activeScopes.get() == 0 &&
+                (lastEventCount >= ROTATION_EVENT_THRESHOLD || dumpsSinceRotation.get() >= ROTATION_DUMP_THRESHOLD)
+            if (!shouldRotate) {
+                null
+            } else {
+                val previous = recording
+                recording = startNewRecording()
+                lastEventCount = 0
+                dumpsSinceRotation.set(0)
+                previous
+            }
+        }
+        if (old != null) {
+            try {
+                old.stop()
+            } finally {
+                old.close()
+            }
+        }
+    }
+
+    private fun startNewRecording(): Recording =
+        Recording().apply {
+            name = "mazewall-scoped-sbob-socket-write"
+            isToDisk = false
+            enable(ScopeFenceEvent::class.java)
+            enable(JfrFenceFilter.DATA_LOSS_EVENT_NAME)
+            enable(JfrFenceFilter.SOCKET_WRITE_EVENT_NAME)
+                .withThreshold(Duration.ZERO)
+                .withStackTrace()
+            start()
+        }
+
+    private fun readRawEvents(file: Path): List<RawJfrEvent> {
+        val out = mutableListOf<RawJfrEvent>()
+        RecordingFile(file).use { reader ->
+            while (reader.hasMoreEvents()) {
+                val event = reader.readEvent()
+                toRawEvent(event)?.let { out += it }
+            }
+        }
+        return out
+    }
+
+    private fun toRawEvent(event: RecordedEvent): RawJfrEvent? =
+        when (val name = event.eventType.name) {
+            JfrFenceFilter.FENCE_EVENT_NAME -> RawJfrEvent(
+                typeName = name,
+                startTime = event.startTime,
+                endTime = event.endTime,
+                fenceSeq = event.getLong("scopeSeq"),
+                fencePhase = event.getInt("phase"),
+            )
+            JfrFenceFilter.DATA_LOSS_EVENT_NAME -> RawJfrEvent(
+                typeName = name,
+                startTime = event.startTime,
+                endTime = event.endTime,
+            )
+            JfrFenceFilter.SOCKET_WRITE_EVENT_NAME -> parseSocketWrite(event)?.let { write ->
+                RawJfrEvent(
+                    typeName = name,
+                    startTime = event.startTime,
+                    endTime = event.endTime,
+                    socketWrite = write,
+                )
+            }
+            else -> null
+        }
+
+    private fun parseSocketWrite(event: RecordedEvent): JfrSocketWriteEvent? {
+        val rawAddr = event.getString("address") ?: return null
+        val frames = event.stackTrace
+            ?.frames
+            ?.take(MAX_FRAMES)
+            ?.map { "${it.method.type.name}.${it.method.name}:${it.lineNumber}" }
+            .orEmpty()
+        return JfrSocketWriteEvent(
+            startTime = event.startTime,
+            endTime = event.endTime,
+            address = normalizeIpHost(rawAddr),
+            port = event.getInt("port"),
+            bytesWritten = event.getLong("bytesWritten"),
+            threadName = event.thread?.javaName ?: "unknown",
+            topFrames = frames,
+        )
+    }
+
+    private companion object {
+        private const val MAX_FRAMES = 8
+        private const val ROTATION_EVENT_THRESHOLD = 8_192
+        private const val ROTATION_DUMP_THRESHOLD = 64
+    }
+}

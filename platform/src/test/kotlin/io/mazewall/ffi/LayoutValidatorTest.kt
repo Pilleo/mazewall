@@ -103,6 +103,39 @@ class LayoutValidatorTest {
     }
 
     @Test
+    fun `statLayoutFor models x86_64 and aarch64 layouts and rejects unknown arch`() {
+        val x86 = Layouts.statLayoutFor(Arch.AMD64)
+        assertEquals(144L, x86.byteSize())
+        assertEquals(8L, x86.byteAlignment())
+        assertEquals(0L, x86.byteOffset(MemoryLayout.PathElement.groupElement("st_dev")))
+        assertEquals(8L, x86.byteOffset(MemoryLayout.PathElement.groupElement("st_ino")))
+        assertEquals(24L, x86.byteOffset(MemoryLayout.PathElement.groupElement("st_mode")))
+
+        val arm64 = Layouts.statLayoutFor(Arch.AARCH64)
+        assertEquals(128L, arm64.byteSize())
+        assertEquals(8L, arm64.byteAlignment())
+        assertEquals(0L, arm64.byteOffset(MemoryLayout.PathElement.groupElement("st_dev")))
+        assertEquals(8L, arm64.byteOffset(MemoryLayout.PathElement.groupElement("st_ino")))
+        assertEquals(16L, arm64.byteOffset(MemoryLayout.PathElement.groupElement("st_mode")))
+
+        val unknownArch = Arch.AMD64.copy(name = "riscv64")
+        assertThrows(UnsupportedOperationException::class.java) {
+            Layouts.statLayoutFor(unknownArch)
+        }
+    }
+
+    @Test
+    fun `tcpInfoPrefix layout matches fixed 216-byte Linux UAPI prefix`() {
+        val tcpInfo = Layouts.TCP_INFO_PREFIX
+        assertEquals(216L, tcpInfo.byteSize())
+        assertEquals(8L, tcpInfo.byteAlignment())
+        assertEquals(0L, tcpInfo.byteOffset(MemoryLayout.PathElement.groupElement("tcpi_state")))
+        assertEquals(144L, tcpInfo.byteOffset(MemoryLayout.PathElement.groupElement("tcpi_notsent_bytes")))
+        assertEquals(200L, tcpInfo.byteOffset(MemoryLayout.PathElement.groupElement("tcpi_bytes_sent")))
+        assertEquals(208L, tcpInfo.byteOffset(MemoryLayout.PathElement.groupElement("tcpi_bytes_retrans")))
+    }
+
+    @Test
     fun `subprocess segment wrappers round-trip fields inside confined arena`() {
         NativeArena.ofConfined().use { arena ->
             with(arena) {

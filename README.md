@@ -17,6 +17,7 @@ See the [preview scope and compatibility policy](STABILITY.md).
 | A document-processing plugin needs a separate address space and OS identity to keep host credentials out of reach. | Use a process Portal with the dedicated-identity launcher. Put the implementation on the worker classpath, send a bounded request, and grant only the needed data and read descriptors. See the [dedicated-identity deployment](docs/guides/portal-service-isolation.md#dedicated-identity-launcher-preview). |
 | You need to learn which files or syscalls a trusted workload uses before writing a policy. | Profile representative runs in a disposable test JVM. Review coverage and warnings, then independently review and test the policy before enforcement. See the [Profiler quickstart](#quickstart-profile-a-workload-in-tests). |
 | A Spring Boot 4.2+ AOT application needs an offline, sealed static capability ceiling with `-javaagent` Stage K0 + Stage K1 ratchet and explicit scoped enclaves. | Use the `io.mazewall.sbob` Gradle plugin, `:sbob:agent`, and `:sbob:spring-boot`. See the [SBoB for Spring Boot guide](docs/guides/sbob-spring-boot.md). |
+| You want CI tests to catch leaked HTTP/gRPC calls, synchronous dual-writes, or 2nd HikariCP sockets inside DB transactions. | Use [`ScopedProfiler`](#quickstart-verify-transaction-tcp-io-scopedbillofbehavior-experimental) (`ScopedProfiler.captureScope`, `@MazewallExperimental`). Zero `-javaagent`; works under container `RuntimeDefault` seccomp. |
 
 Owned workers share the host heap and the process descriptor table. Landlock
 can deny opening a path while a descriptor opened earlier still grants access.
@@ -144,6 +145,49 @@ fun profileInTests(workload: () -> Unit) {
 
 Review coverage and warnings before using the report to design a policy.
 See the [Profiler guide](profiler/README.md#quick-start).
+
+## Quickstart: Verify transaction TCP I/O (`ScopedBillOfBehavior`, experimental)
+
+Database `ROLLBACK` only undoes SQL changes on one connection. `ScopedProfiler`
+verifies what TCP traffic crossed the Linux OS boundary during a test block using
+`TCP_INFO` byte conservation (works under Docker/K8s/GHA `RuntimeDefault` seccomp
+without `seccomp(2)` or `ptrace(2)`).
+
+Requires `--enable-native-access=io.mazewall.platform` on modular JDK 25+ runs, and
+`@OptIn(MazewallExperimental::class)` from Kotlin. Observations are JVM-wide across
+`/proc/self/fd`; serialize parallel tests with `@ResourceLock`.
+
+```java
+@Test
+void placeOrderDoesNotLeakTcpSideEffects() {
+    Assumptions.assumeTrue(ScopedProfiler.isSupported()); // SKIPPED if unsupported
+
+    var txSbob = ScopedProfiler.captureScope("tx", () ->
+        checkoutService.placeOrder(cart)
+    );
+
+    txSbob.assertOnlyTcpTo(postgres.getHost(), postgres.getFirstMappedPort())
+          .assertMaxActiveSockets(postgres.getFirstMappedPort(), 1);
+}
+```
+
+For Spring Boot / `DataSourceTransactionManager` suites, attach a compact
+`TransactionExecutionListener` (full working HikariCP + TCP H2 example in
+[ScopedTransactionGuardIntegrationTest.kt](demos/vulnerable-web-app/src/test/kotlin/demo/vulnapp/ScopedTransactionGuardIntegrationTest.kt)):
+
+- `beforeBegin`: if `tx.isNewTransaction && ScopedProfiler.isSupported()`, push `ScopedProfiler.beginScope("tx")` onto a `ThreadLocal<Deque<ScopeHandle>>`
+- `afterBegin`: if `tx.isNewTransaction` and startup failed, pop and `abort()`
+- `afterCommit` / `afterRollback`: if `tx.isNewTransaction`, pop, call `end().assertOnlyTcpTo("127.0.0.1", dbPort).assertMaxActiveSockets(dbPort, 1)`
+
+Note: default options perform zero JFR `/tmp` dumps on clean no-TCP scopes; when TCP transfers occur (or with opt-in `JFR_DISAMBIGUATED` / `detectEphemeralViaJfr(true)`), `jdk.jfr` dumps and deletes a temporary `.jfr` file in `java.io.tmpdir`. See [docs/architecture/scoped-sbob-profiling.md](docs/architecture/scoped-sbob-profiling.md) for caveats and coverage.
+
+### Tested with Mazewall
+
+Mazewall dogfoods `ScopedProfiler` inside its own verification suites:
+
+- [ScopedBillOfBehaviorTcpOnlyKernelTest.kt](profiler/src/freshJvmTest/kotlin/io/mazewall/profiler/ScopedBillOfBehaviorTcpOnlyKernelTest.kt) — verifies warm keep-alive transfers, raw FFM `write(2)` (`NativeOrUnmatched`), 2nd-socket detection, vanished sockets (`FAIL_CLOSED` vs `JFR_DISAMBIGUATED`), opt-in ephemeral JFR detection, and zero JFR temp dumps on clean scopes.
+- [ScopedFdHygieneFreshJvmTest.kt](profiler/src/freshJvmTest/kotlin/io/mazewall/profiler/ScopedFdHygieneFreshJvmTest.kt) — asserts zero leaked `/proc/self/fd` `(st_dev, st_ino)` descriptors across aborted scopes, JFR dumps, and `MazewallProcess` completions, timeouts, and spawn failures.
+- [ScopedTransactionGuardIntegrationTest.kt](demos/vulnerable-web-app/src/test/kotlin/demo/vulnapp/ScopedTransactionGuardIntegrationTest.kt) — real HikariCP + TCP H2 + Spring `TransactionExecutionListener` catching warm mid-TX HTTP leaks, dirty rollback leaks, and `REQUIRES_NEW` 2nd-socket checkouts.
 
 ## Experimental containment and integrations
 

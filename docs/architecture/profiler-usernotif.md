@@ -1,7 +1,7 @@
 ---
 status: active
 owner_packages: ["io.mazewall.profiler.api", "io.mazewall.profiler.internal.engine", "io.mazewall.profiler.ffi"]
-last_verified: 2026-12-19
+last_verified: 2026-12-20
 ---
 
 # Profiler (`USER_NOTIF` & `BillOfBehavior`)
@@ -35,6 +35,11 @@ last_verified: 2026-12-19
 - **3-rule `CLONE_VFORK` gate (`SubprocessUserNotifCollector`)**: Discards events from `spawnerTid`, skips pre-`execve` child setup until the child's first `EXECVE`/`EXECVEAT`, then records child + descendant filesystem opens/mutations, execs, sockets/`CONNECT`/`BIND`, and `io_uring_*`.
 - **Drain & `io_uring` contract**: Polls `[notifFd, stopEventFd]` checking `POLLIN` before `POLLHUP`, performs one `receiveOne` per wakeup, guards remote reads (`process_vm_readv`, `readlink`, `pidfdGetFd` + `getsockopt`) with `SECCOMP_IOCTL_NOTIF_ID_VALID` before/after, and defaults `SubprocessIoUringMode.DENY` to `-EPERM` (yielding `BLOCKED`/`DISABLED_FOR_HYBRID` with `complete = true`; `ALLOW` records `IO_URING_*` -> `BLIND`/`complete = false`).
 - **Pure compiler (`SubprocessSpecCompiler`)**: Shared identically by `ProfilingResult.toProcessSandboxSpec` and `ProfileDocument.toProcessSandboxSpec`. Classifies `/proc/*` and `/dev/fd/*` before canonicalization, strips baseline `SAFE_CHAR_DEVICES`/`SYSTEM_LIB_DIRS`/`PT_INTERP`, omits `#!` scripts and `ENOENT` probes with warnings, inspects writes with `NOFOLLOW_LINKS` + nearest existing ancestor promotion under the Forbidden Promotion Ceiling (`/` and depth-1 dirs, `/var/tmp`, `/dev/shm`, `/var/lock`, `/run/lock`, `/usr/local`, `user.home`), and maps observed TCP endpoints into `ProcessNetworkPolicy`.
+
+## Scoped SBoB Profiling (`ScopedProfiler` / `ScopedBillOfBehavior`)
+
+- Experimental `@MazewallExperimental` + `@ApiStatus.Experimental` multi-window Layer 1 verification lives inside `:profiler` (`io.mazewall.profiler.api`).
+- Uses fail-closed `TCP_INFO` 216-byte `<linux/tcp.h>` prefix conservation keyed by `(SO_COOKIE, st_ino)` with double-`fstat` `(st_dev, st_ino)` stability checks, `VanishedSocketPolicy.FAIL_CLOSED` by default, and optional slow-path `jdk.jfr` attribution fenced by `io.mazewall.ScopeFence`. Layer 2 (`FULL_OS` `USER_NOTIF`) is planned as a follow-up PR. See [scoped-sbob-profiling.md](scoped-sbob-profiling.md).
 
 ## Upstream Status
 

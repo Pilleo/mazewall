@@ -143,6 +143,41 @@ internal object LayoutValidator {
             assertOffset("events", OFFSET_ZERO)
             assertOffset("data", EPOLL_EVENT_AARCH64_DATA_OFFSET)
         }
+
+        validateScopedSocketLayouts()
+    }
+
+    private fun validateScopedSocketLayouts() {
+        validateLayout(
+            Layouts.TCP_INFO_PREFIX,
+            expectedSize = TCP_INFO_PREFIX_BYTES,
+            expectedAlignment = ALIGN_8,
+        ) {
+            assertOffset("tcpi_state", OFFSET_ZERO)
+            assertOffset("tcpi_notsent_bytes", TCP_INFO_NOTSENT_OFFSET)
+            assertOffset("tcpi_bytes_sent", TCP_INFO_BYTES_SENT_OFFSET)
+            assertOffset("tcpi_bytes_retrans", TCP_INFO_BYTES_RETRANS_OFFSET)
+        }
+
+        validateLayout(
+            Layouts.STAT_X86_64,
+            expectedSize = STAT_X86_64_BYTES,
+            expectedAlignment = ALIGN_8,
+        ) {
+            assertOffset("st_dev", OFFSET_ZERO)
+            assertOffset("st_ino", STAT_INO_OFFSET)
+            assertOffset("st_mode", STAT_X86_64_MODE_OFFSET)
+        }
+
+        validateLayout(
+            Layouts.STAT_AARCH64,
+            expectedSize = STAT_AARCH64_BYTES,
+            expectedAlignment = ALIGN_8,
+        ) {
+            assertOffset("st_dev", OFFSET_ZERO)
+            assertOffset("st_ino", STAT_INO_OFFSET)
+            assertOffset("st_mode", STAT_AARCH64_MODE_OFFSET)
+        }
     }
 
     private const val OFFSET_ZERO: Long = 0L
@@ -160,6 +195,15 @@ internal object LayoutValidator {
     private const val EPOLL_EVENT_X86_64_DATA_OFFSET: Long = 4L
     private const val EPOLL_EVENT_AARCH64_BYTES: Long = 16L
     private const val EPOLL_EVENT_AARCH64_DATA_OFFSET: Long = 8L
+    private const val TCP_INFO_PREFIX_BYTES: Long = 216L
+    private const val TCP_INFO_NOTSENT_OFFSET: Long = 144L
+    private const val TCP_INFO_BYTES_SENT_OFFSET: Long = 200L
+    private const val TCP_INFO_BYTES_RETRANS_OFFSET: Long = 208L
+    private const val STAT_X86_64_BYTES: Long = 144L
+    private const val STAT_AARCH64_BYTES: Long = 128L
+    private const val STAT_INO_OFFSET: Long = 8L
+    private const val STAT_X86_64_MODE_OFFSET: Long = 24L
+    private const val STAT_AARCH64_MODE_OFFSET: Long = 16L
 
     internal fun validateLayout(
         layout: StructLayout,

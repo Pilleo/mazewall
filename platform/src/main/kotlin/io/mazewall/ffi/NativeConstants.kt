@@ -111,6 +111,9 @@ internal object NativeConstants {
     const val DEFAULT_FILE_CREATE_MODE = 438 // 0666 octal
     const val O_DIRECTORY = 0x00010000
 
+    const val S_IFMT = 0xF000
+    const val S_IFSOCK = 0xC000
+
     /** pidfd_open(2): acquire a pidfd for the exact thread rather than its thread-group leader. */
     const val PIDFD_THREAD = 0x80
 
@@ -173,6 +176,9 @@ internal object NativeConstants {
     const val SO_TYPE = 3
     const val SO_PROTOCOL = 38
     const val SO_DOMAIN = 39
+    const val SO_COOKIE = 57
+    const val TCP_INFO = 11
+    const val TCP_LISTEN = 10
     const val AF_UNSPEC = 0
     const val AF_UNIX = 1
     const val AF_INET = 2
@@ -207,6 +213,8 @@ internal object NativeConstants {
     const val ECONNREFUSED = 111
     const val EALREADY = 114
     const val EINPROGRESS = 115
+    const val ENOTSOCK = 88
+    const val ENOPROTOOPT = 92
 
     // Socket shutdown(2) modes
     const val SHUT_RD = 0

@@ -141,6 +141,20 @@ internal object SubprocessSyscallInvoker {
         optlen: MemorySegment,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = intCall { handle.invokeExact(it, sockfd, level, optname, optval, optlen) as Int }
 
+    fun getpeername(
+        handle: MethodHandle,
+        sockfd: Int,
+        addr: MemorySegment,
+        addrlen: MemorySegment,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = intCall { handle.invokeExact(it, sockfd, addr, addrlen) as Int }
+
+    fun getsockname(
+        handle: MethodHandle,
+        sockfd: Int,
+        addr: MemorySegment,
+        addrlen: MemorySegment,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = intCall { handle.invokeExact(it, sockfd, addr, addrlen) as Int }
+
     fun shutdown(
         handle: MethodHandle,
         sockfd: Int,

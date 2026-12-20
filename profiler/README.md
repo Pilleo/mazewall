@@ -100,6 +100,20 @@ The profiler handles all of this by observing the actual execution.
 
 ---
 
+## Scoped SBoB & Transaction Verification (`ScopedProfiler`, experimental)
+
+For multi-window CI tests that verify TCP OS-boundary atomicity (catching leaked HTTP/gRPC calls, synchronous dual-writes, and second HikariCP sockets inside transactions), use `ScopedProfiler.captureScope` / `ScopedProfiler.captureScopeValue` / `ScopedProfiler.beginScope`:
+
+- **Layer 1 (`TCP_INFO` conservation):** `/proc/self/fd` + `fstat` (`st_dev`, `st_ino`) + `SO_COOKIE` + 216-byte `<linux/tcp.h>` `TCP_INFO` prefix. Works under container `RuntimeDefault` seccomp without `seccomp(2)` or `ptrace(2)`.
+- **Optional slow-path JFR (`requires static jdk.jfr`):** In-memory `Recording` (`isToDisk = false`, rotated when idle) fenced by `io.mazewall.ScopeFence`. Clean zero-delta scopes with default options perform zero JFR `/tmp` dumps; `dumpScope()` writes and deletes a temp `.jfr` file in `java.io.tmpdir` only when TCP transfers occur, `JFR_DISAMBIGUATED` sees a vanished socket, or `detectEphemeralViaJfr(true)` is enabled.
+- **`VanishedSocketPolicy`:** `FAIL_CLOSED` by default (emits `VanishedSocket`); opt-in `JFR_DISAMBIGUATED` sums matching `jdk.SocketWrite` events and fails closed if the `PHASE_BEGIN` fence was evicted or `jdk.DataLoss` occurred.
+- **Assertions:** `assertNoTcp()`, `assertOnly(predicate)`, `assertNone(predicate)`, `assertOnlyTcpTo(host, port)`, and `assertMaxActiveSockets(port, max = 1)`.
+- **Caveats:** JVM-wide capture (serialize parallel tests with `@ResourceLock`); async/buffered writes flushing after `end()` escape the window. Layer 2 (`FULL_OS` `USER_NOTIF`) is planned as a follow-up PR.
+
+See [docs/architecture/scoped-sbob-profiling.md](../docs/architecture/scoped-sbob-profiling.md) for architecture details and the Spring `TransactionExecutionListener` recipe.
+
+---
+
 ## Profiling Tiers
 
 Three profiling strategies are available depending on your environment and what you need to discover:

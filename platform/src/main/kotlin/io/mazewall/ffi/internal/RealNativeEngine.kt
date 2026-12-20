@@ -135,6 +135,13 @@ internal object RealNativeEngine : NativeEngine, RawSyscallOperations, NativeSta
         return if (createsDescriptor) result.recordDescriptorAcquisition() else result
     }
 
+    /** Zero-allocation fast path for internal wrappers that already validated bounds and FD liveness. */
+    internal fun invokeValidatedSyscall2(
+        nr: Long,
+        a1: Long,
+        a2: Long,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = SyscallInvoker.syscall(SYSCALL, nr, a1, a2, 0L, 0L, 0L, 0L)
+
     private fun isDescriptorCreatingSyscall(
         arch: io.mazewall.platform.syscall.Arch,
         nr: Long,
@@ -360,6 +367,19 @@ internal object RealNativeFileSystem : NativeFileSystem {
         NativeTransfer.bytes(buf, bufsiz, writable = true)
         return SyscallInvoker.readlink(READLINK, path.native, buf.native, bufsiz)
     }
+
+    override fun fstat(
+        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        statBuf: ManagedSegment,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+        NativeTransfer.bytes(statBuf, Layouts.STAT_SIZE, writable = true)
+        fd.ebadfUnlessLive()?.let { return it }
+        val nr = io.mazewall.platform.syscall.Arch
+            .current()
+            .fstat
+            .toLong()
+        return RealNativeEngine.invokeValidatedSyscall2(nr, fd.value.toLong(), statBuf.address())
+    }
 }
 
 internal object RealNativeNetworking : NativeNetworking {
@@ -472,6 +492,28 @@ internal object RealNativeNetworking : NativeNetworking {
             FunctionDescriptor.of(
                 ValueLayout.JAVA_INT,
                 ValueLayout.JAVA_INT,
+                ValueLayout.JAVA_INT,
+                ValueLayout.JAVA_INT,
+                ValueLayout.ADDRESS,
+                ValueLayout.ADDRESS,
+            ),
+            Linker.Option.captureCallState("errno"),
+        )
+    private val GETPEERNAME: MethodHandle =
+        RealNativeHelper.downcall(
+            "getpeername",
+            FunctionDescriptor.of(
+                ValueLayout.JAVA_INT,
+                ValueLayout.JAVA_INT,
+                ValueLayout.ADDRESS,
+                ValueLayout.ADDRESS,
+            ),
+            Linker.Option.captureCallState("errno"),
+        )
+    private val GETSOCKNAME: MethodHandle =
+        RealNativeHelper.downcall(
+            "getsockname",
+            FunctionDescriptor.of(
                 ValueLayout.JAVA_INT,
                 ValueLayout.JAVA_INT,
                 ValueLayout.ADDRESS,
@@ -607,6 +649,26 @@ internal object RealNativeNetworking : NativeNetworking {
         NativeTransfer.socketAddress(optval, optlen)
         sockfd.ebadfUnlessLive()?.let { return it }
         return SubprocessSyscallInvoker.getsockopt(GETSOCKOPT, sockfd.value, level, optname, optval.native, optlen.native)
+    }
+
+    override fun getpeername(
+        sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        addr: ManagedSegment,
+        addrlen: ManagedSegment,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+        NativeTransfer.socketAddress(addr, addrlen)
+        sockfd.ebadfUnlessLive()?.let { return it }
+        return SubprocessSyscallInvoker.getpeername(GETPEERNAME, sockfd.value, addr.native, addrlen.native)
+    }
+
+    override fun getsockname(
+        sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        addr: ManagedSegment,
+        addrlen: ManagedSegment,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+        NativeTransfer.socketAddress(addr, addrlen)
+        sockfd.ebadfUnlessLive()?.let { return it }
+        return SubprocessSyscallInvoker.getsockname(GETSOCKNAME, sockfd.value, addr.native, addrlen.native)
     }
 
     override fun shutdown(
