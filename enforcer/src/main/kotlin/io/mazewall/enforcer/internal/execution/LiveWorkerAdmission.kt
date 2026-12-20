@@ -17,9 +17,62 @@ private const val MAX_LIVE_VALIDATION_ATTEMPTS = 200
 private const val LIVE_PRELUDE_BYTES = 149
 private const val LIVE_PRELUDE_MAGIC = 0xe5.toByte()
 
-private class ReceiverRetirementState(
-    val receivers: List<LiveReceiverRetirement?>,
-    val retired: Boolean,
+private typealias LiveSocketFd = FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>
+
+private sealed interface ValidationSlot {
+    val receiptOrNull: LiveValidationTransport?
+
+    object Empty : ValidationSlot {
+        override val receiptOrNull: LiveValidationTransport? = null
+    }
+
+    class Reserved(
+        val receipt: LiveValidationTransport,
+        val worker: WorkerOwner,
+    ) : ValidationSlot {
+        override val receiptOrNull: LiveValidationTransport = receipt
+    }
+
+    class Authenticating(
+        val receipt: LiveValidationTransport,
+        val worker: WorkerOwner,
+    ) : ValidationSlot {
+        override val receiptOrNull: LiveValidationTransport = receipt
+    }
+
+    sealed interface SentSocket : ValidationSlot {
+        val receipt: LiveValidationTransport
+        val worker: WorkerOwner
+        val socket: LiveSocketFd
+
+        override val receiptOrNull: LiveValidationTransport
+            get() = receipt
+    }
+
+    class Sent(
+        override val receipt: LiveValidationTransport,
+        override val worker: WorkerOwner,
+        override val socket: LiveSocketFd,
+    ) : SentSocket
+
+    class ReceiverRegistered(
+        override val receipt: LiveValidationTransport,
+        override val worker: WorkerOwner,
+        override val socket: LiveSocketFd,
+        val receiver: LiveReceiverRetirement,
+    ) : SentSocket
+}
+
+private class LiveBindingContext(
+    val live: FrozenStackScoping.Live,
+    val plan: PreparedHelperReadPlan,
+    val session: ConfinedHelperSession,
+)
+
+private class AdmittedLiveValidation(
+    val index: Int,
+    val binding: LiveBindingContext,
+    val worker: WorkerOwner,
 )
 
 internal data class LiveHelperBindingSnapshot(
@@ -40,47 +93,49 @@ internal class LiveWorkerAdmission(
     private val isPreparing: () -> Boolean,
     private val helperSnapshot: () -> LiveHelperBindingSnapshot,
 ) {
-    private val liveValidation = arrayOfNulls<LiveValidationTransport>(capacity)
-    private val liveValidationWorkers = arrayOfNulls<WorkerOwner>(capacity)
-    private var receiverRetirement = ReceiverRetirementState(List(capacity) { null }, retired = true)
-    private val liveValidationSpent = BooleanArray(capacity)
-    private val liveValidationSent = BooleanArray(capacity)
-    private val liveValidationSockets =
-        arrayOfNulls<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>>(capacity)
+    private val slots = Array<ValidationSlot>(capacity) { ValidationSlot.Empty }
+    private var receiverEpoch: Long = 0L
+    private var receiversRetired: Boolean = true
 
     internal fun registerReceiver(
         receipt: LiveValidationTransport,
         receiver: LiveReceiverRetirement,
-        socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        socket: LiveSocketFd,
     ) {
         synchronized(lock) {
-            val index = liveValidation.indexOfFirst { it === receipt }
+            val index = findSlotIndex(receipt)
             val state = helperSnapshot()
             check(index >= 0 && state.liveRetirement && isPreparing()) { "Live receiver has no current retirement owner" }
             val slot = liveWorkers.slot(index)
-            val validReceiver = receiverRetirement.receivers[index] == null &&
-                liveValidationSent[index] &&
-                liveValidationSockets[index] === socket
-            check(validReceiver && matchesOriginalWorker(slot, index, state)) { "Live receiver no longer belongs to its original worker" }
-            val updated = receiverRetirement.receivers.toMutableList()
-            updated[index] = receiver
-            receiverRetirement = ReceiverRetirementState(updated.toList(), retired = false)
+            val entry = slots[index] as? ValidationSlot.Sent
+            check(entry != null && entry.socket === socket && matchesOriginalWorker(slot, entry.worker, state)) {
+                "Live receiver no longer belongs to its original worker"
+            }
+            slots[index] = ValidationSlot.ReceiverRegistered(entry.receipt, entry.worker, entry.socket, receiver)
+            receiversRetired = false
+            receiverEpoch++
         }
     }
 
-    internal fun receiversExited(): Boolean = synchronized(lock) { receiverRetirement.retired }
+    internal fun receiversExited(): Boolean = synchronized(lock) { receiversRetired }
 
     internal fun awaitReceivers() {
         // Workers have physically stopped; registration cannot succeed after this snapshot.
-        val retained = synchronized(lock) { receiverRetirement }
-        retained.receivers.filterNotNull().forEach { receiver ->
+        val epoch: Long
+        val receivers: List<LiveReceiverRetirement>
+        synchronized(lock) {
+            epoch = receiverEpoch
+            receivers = slots.mapNotNull { (it as? ValidationSlot.ReceiverRegistered)?.receiver }
+        }
+        receivers.forEach { receiver ->
             receiver.awaitPhysicalExit()
             check(receiver.physicallyExited()) { "Live receiver has not physically exited" }
             receiver.failure()?.let { recordCleanupFailure(cleanupFailure, it) }
         }
         synchronized(lock) {
-            check(receiverRetirement === retained) { "Live receiver owner changed during retirement" }
-            receiverRetirement = ReceiverRetirementState(retained.receivers, retired = true)
+            check(receiverEpoch == epoch) { "Live receiver owner changed during retirement" }
+            receiverEpoch++
+            receiversRetired = true
         }
     }
 
@@ -106,76 +161,69 @@ internal class LiveWorkerAdmission(
                 slot.index in 0 until MAX_LIVE_VALIDATION_ATTEMPTS &&
                 slot.thread === Thread.currentThread() &&
                 !Thread.currentThread().isVirtual
-            check(validSlot && worker === RuntimeWorkerContext.liveWorker && worker != null && state.helperSession != null && state.helperPlan != null && liveValidation[slot.index] == null) {
+            check(validSlot && worker === RuntimeWorkerContext.liveWorker && worker != null && state.helperSession != null && state.helperPlan != null && slots[slot.index] === ValidationSlot.Empty) {
                 "Live validation was not admitted by its original worker"
             }
-            val plan = checkNotNull(state.helperPlan)
-            val session = checkNotNull(state.helperSession)
-            val live = scoping as FrozenStackScoping.Live
-            check(
-                plan.manifest.binding.owner.domainGeneration == generation &&
-                    worker.owner === live.bootstrap.sealed &&
-                    session.matchesOriginal(plan, checkNotNull(originalContext)),
-            ) { "Live validation original binding differs" }
-            liveValidationWorkers[slot.index] = worker
-            liveValidation[slot.index] = candidate
+            val binding = requireLiveBinding(state)
+            check(worker.owner === binding.live.bootstrap.sealed) { "Live validation original binding differs" }
+            slots[slot.index] = ValidationSlot.Reserved(candidate, worker)
         }
         return candidate
     }
 
     internal fun consumeLiveValidation(
         receipt: LiveValidationTransport,
-        socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        socket: LiveSocketFd,
         deadline: ConfinedDeadline,
     ) {
-        var admittedIndex = -1
-        val (session, binding, worker) = synchronized(lock) {
-            val index = liveValidation.indexOfFirst { it === receipt }
-            check(index >= 0 && !liveValidationSpent[index] && isPreparing()) { "Live validation receipt is not current" }
+        val admitted = synchronized(lock) {
+            val index = findSlotIndex(receipt)
+            val reserved = checkNotNull(if (index >= 0 && isPreparing()) slots[index] as? ValidationSlot.Reserved else null) {
+                "Live validation receipt is not current"
+            }
             val slot = liveWorkers.slot(index)
             val currentWorker = checkNotNull(slot.worker)
             val live = scoping as FrozenStackScoping.Live
-            check(slot.thread?.isAlive == true && currentWorker === liveValidationWorkers[index] && currentWorker.owner === live.bootstrap.sealed && currentWorker.tid == slot.tid) {
+            check(slot.thread?.isAlive == true && currentWorker === reserved.worker && currentWorker.owner === live.bootstrap.sealed && currentWorker.tid == slot.tid) {
                 "Live validation worker is no longer registered"
             }
-            liveValidationSpent[index] = true
-            admittedIndex = index
-            val state = helperSnapshot()
-            val plan = checkNotNull(state.helperPlan)
-            val currentSession = checkNotNull(state.helperSession)
-            check(plan.manifest.binding.owner.domainGeneration == generation && currentSession.matchesOriginal(plan, checkNotNull(originalContext))) {
-                "Live validation original binding differs"
-            }
-            Triple(currentSession, plan.manifest.binding, currentWorker)
+            // Burn the one-shot receipt before binding checks so a mismatch cannot be retried.
+            slots[index] = ValidationSlot.Authenticating(reserved.receipt, reserved.worker)
+            val binding = requireLiveBinding(helperSnapshot())
+            AdmittedLiveValidation(index, binding, currentWorker)
         }
-        val bytes = encodePrelude(binding, worker, admittedIndex)
-        session.authenticateLiveSocket(socket)
+        val bytes = encodePrelude(admitted.binding.plan.manifest.binding, admitted.worker, admitted.index)
+        admitted.binding.session.authenticateLiveSocket(socket)
         synchronized(lock) {
             val currentSession = helperSnapshot().helperSession
-            check(isPreparing() && currentSession === session && liveValidation[admittedIndex] === receipt && liveWorkers.slot(admittedIndex).worker === worker) {
+            val auth = slots[admitted.index] as? ValidationSlot.Authenticating
+            check(isPreparing() && currentSession === admitted.binding.session && auth != null && auth.receipt === receipt && liveWorkers.slot(admitted.index).worker === admitted.worker) {
                 "Live validation was revoked during authentication"
             }
         }
-        session.sendAuthenticatedLivePrelude(socket, bytes, deadline)
+        admitted.binding.session.sendAuthenticatedLivePrelude(socket, bytes, deadline)
         synchronized(lock) {
             val currentSession = helperSnapshot().helperSession
-            check(isPreparing() && currentSession === session) { "Live validation was revoked during handoff" }
-            liveValidationSent[admittedIndex] = true
-            liveValidationSockets[admittedIndex] = socket
+            val auth = slots[admitted.index] as? ValidationSlot.Authenticating
+            check(isPreparing() && currentSession === admitted.binding.session && auth != null && auth.receipt === receipt) {
+                "Live validation was revoked during handoff"
+            }
+            slots[admitted.index] = ValidationSlot.Sent(auth.receipt, auth.worker, socket)
         }
     }
 
     internal fun installObservation(
         receipt: LiveValidationTransport,
-        socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        socket: LiveSocketFd,
     ): LiveObservationEndpoint =
         synchronized(lock) {
-            val index = liveValidation.indexOfFirst { it === receipt }
-            check(index >= 0 && isPreparing() && liveValidationSent[index] && liveValidationSockets[index] === socket)
+            val index = findSlotIndex(receipt)
+            val sent = if (index >= 0 && isPreparing()) slots[index] as? ValidationSlot.SentSocket else null
+            check(sent != null && sent.socket === socket)
             val slot = liveWorkers.slot(index)
             val state = helperSnapshot()
             val live = scoping as FrozenStackScoping.Live
-            check(slot.endpoint === LiveEndpointState.NotInstalled && slot.worker?.enrollment === live.bootstrap.enrollment && matchesOriginalWorker(slot, index, state)) {
+            check(slot.endpoint === LiveEndpointState.NotInstalled && slot.worker?.enrollment === live.bootstrap.enrollment && matchesOriginalWorker(slot, sent.worker, state)) {
                 "Live observation endpoint no longer belongs to its original worker"
             }
             LiveObservationEndpoint(domain, slot, socket).also { slot.endpoint = LiveEndpointState.Installed(it) }
@@ -183,37 +231,49 @@ internal class LiveWorkerAdmission(
 
     internal fun requireLiveValidation(receipt: LiveValidationTransport) {
         synchronized(lock) {
-            val index = liveValidation.indexOfFirst { it === receipt }
-            check(index >= 0 && liveValidationSent[index] && isPreparing()) { "Live validation receipt is not current" }
+            val index = findSlotIndex(receipt)
+            val sent = checkNotNull(if (index >= 0 && isPreparing()) slots[index] as? ValidationSlot.SentSocket else null) {
+                "Live validation receipt is not current"
+            }
             val slot = liveWorkers.slot(index)
-            val state = helperSnapshot()
-            check(matchesOriginalWorker(slot, index, state)) { "Live validation worker is no longer registered" }
+            check(matchesOriginalWorker(slot, sent.worker, helperSnapshot())) { "Live validation worker is no longer registered" }
         }
     }
 
     internal fun liveValidationSocketPath(receipt: LiveValidationTransport): String =
         synchronized(lock) {
-            val index = liveValidation.indexOfFirst { it === receipt }
-            check(index >= 0 && isPreparing() && !liveValidationSent[index]) { "Live validation receipt is not current" }
+            val index = findSlotIndex(receipt)
+            val current = if (index >= 0 && isPreparing()) slots[index] else null
+            check(current is ValidationSlot.Reserved || current is ValidationSlot.Authenticating) { "Live validation receipt is not current" }
             check(liveWorkers.slot(index).thread?.isAlive == true && helperSnapshot().helperSession != null)
             checkNotNull(originalContext).socketPath
         }
 
-    private fun matchesOriginalWorker(
-        slot: LiveWorkerSlot,
-        index: Int,
-        state: LiveHelperBindingSnapshot,
-    ): Boolean {
+    private fun findSlotIndex(receipt: LiveValidationTransport): Int = slots.indexOfFirst { it.receiptOrNull === receipt }
+
+    private fun requireLiveBinding(state: LiveHelperBindingSnapshot): LiveBindingContext {
         val live = scoping as FrozenStackScoping.Live
         val plan = checkNotNull(state.helperPlan)
         val session = checkNotNull(state.helperSession)
+        val context = checkNotNull(originalContext)
+        check(plan.manifest.binding.owner.domainGeneration == generation && session.matchesOriginal(plan, context)) {
+            "Live validation original binding differs"
+        }
+        return LiveBindingContext(live, plan, session)
+    }
+
+    private fun matchesOriginalWorker(
+        slot: LiveWorkerSlot,
+        expectedWorker: WorkerOwner,
+        state: LiveHelperBindingSnapshot,
+    ): Boolean {
+        val binding = requireLiveBinding(state)
         val worker = slot.worker
-        val workerMatches = slot.thread?.isAlive == true &&
+        return slot.thread?.isAlive == true &&
             worker != null &&
-            worker === liveValidationWorkers[index] &&
-            worker.owner === live.bootstrap.sealed &&
+            worker === expectedWorker &&
+            worker.owner === binding.live.bootstrap.sealed &&
             worker.tid == slot.tid
-        return workerMatches && plan.manifest.binding.owner.domainGeneration == generation && session.matchesOriginal(plan, checkNotNull(originalContext))
     }
 
     private fun encodePrelude(
@@ -238,5 +298,24 @@ internal class LiveWorkerAdmission(
             .putLong(worker.worker.value)
             .putLong((admittedIndex + 1).toLong())
             .array()
+    }
+
+    companion object {
+        init {
+            val preloaded = arrayOf(
+                ValidationSlot::class.java,
+                ValidationSlot.Empty::class.java,
+                ValidationSlot.Reserved::class.java,
+                ValidationSlot.Authenticating::class.java,
+                ValidationSlot.SentSocket::class.java,
+                ValidationSlot.Sent::class.java,
+                ValidationSlot.ReceiverRegistered::class.java,
+                LiveBindingContext::class.java,
+                AdmittedLiveValidation::class.java,
+            )
+            for (type in preloaded) {
+                Class.forName(type.name)
+            }
+        }
     }
 }
