@@ -94,6 +94,50 @@ build_runner_image() (
     -t mazewall-test-runner -f "$context/Containerfile" "$context"
 )
 
+# Fail-open LRU pruning for local container-Gradle caches keyed by 12-hex toolchain_key.
+# Skips CI runs, symlinks, non-hex directories, and entries not owned by the caller.
+prune_stale_container_gradle_caches() (
+  local parent_dir=$1 active_key=$2 keep_count="${3:-${MAZEWALL_CONTAINER_CACHE_KEEP:-2}}"
+  if [[ -n "${CI:-}" || -n "${GITHUB_ACTIONS:-}" ]]; then
+    return 0
+  fi
+  if [[ ! "$keep_count" =~ ^[1-9][0-9]*$ ]]; then
+    keep_count=2
+  fi
+  if [[ ! -d "$parent_dir" || -L "$parent_dir" || ! -O "$parent_dir" ]]; then
+    return 0
+  fi
+  if [[ ! "$active_key" =~ ^[0-9a-f]{12}$ ]]; then
+    return 0
+  fi
+  local max_siblings=$((keep_count - 1))
+  local entry base mtime name idx=0
+  local -a entries=()
+  shopt -s nullglob
+  for entry in "$parent_dir"/*; do
+    base=${entry##*/}
+    if [[ "$base" == "$active_key" || ! "$base" =~ ^[0-9a-f]{12}$ ]]; then
+      continue
+    fi
+    if [[ ! -d "$entry" || -L "$entry" || ! -O "$entry" ]]; then
+      continue
+    fi
+    mtime=$(stat -c '%Y' "$entry" 2>/dev/null || true)
+    if [[ "$mtime" =~ ^[0-9]+$ ]]; then
+      entries+=("${mtime} ${base}")
+    fi
+  done
+  if (( ${#entries[@]} <= max_siblings )); then
+    return 0
+  fi
+  while IFS=' ' read -r _ name; do
+    idx=$((idx + 1))
+    if (( idx > max_siblings )) && [[ "$name" =~ ^[0-9a-f]{12}$ ]]; then
+      rm -rf -- "${parent_dir:?}/${name:?}" 2>/dev/null || true
+    fi
+  done < <(printf '%s\n' "${entries[@]}" | sort -rn -k1,1 -k2,2)
+)
+
 run_confined_build_lane() {
   local canonical_root containerfile_sha image_sha image_id project_key toolchain_key confined_gradle_home
   local docker_sock="${MAZEWALL_DOCKER_SOCK:-/var/run/docker.sock}"
@@ -110,5 +154,8 @@ run_confined_build_lane() {
   toolchain_key=$(sha256sum "$canonical_root/gradle/wrapper/gradle-wrapper.properties" "$canonical_root/infra/dev/Containerfile" | sha256sum | cut -c1-12)
   confined_gradle_home="${XDG_CACHE_HOME:-$HOME/.cache}/mazewall/container-gradle/docker/$(id -u)/${project_key}/${toolchain_key}"
   mkdir -p "$confined_gradle_home"
+  if [[ -O "$confined_gradle_home" ]]; then
+    prune_stale_container_gradle_caches "${confined_gradle_home%/*}" "$toolchain_key"
+  fi
   "$canonical_root/scripts/run_confined_helper_tests.sh" --image "$image_id" --gradle-home "$confined_gradle_home"
 }

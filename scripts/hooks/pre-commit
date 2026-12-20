@@ -297,10 +297,11 @@ if [[ "$SPLIT_CONFINED_LANE" == true ]]; then
       LOCK_WAIT_S=$((LOCK_WAIT_S + TIMED_STAGE_WAIT_S))
       CONFINED_S=$TIMED_STAGE_RUN_S
       if (( confined_rc != 0 )); then
+        cp -f /tmp/mazewall-precommit-confined.log /tmp/mazewall-precommit-confined-last-fail.log 2>/dev/null || true
         echo "--- Confined helper lane failure ---"
         tail -30 /tmp/mazewall-precommit-confined.log || true
         echo "------------------------------------"
-        echo "ERROR: CONFINED kernel lane failed. Commit aborted. Full log: /tmp/mazewall-precommit-confined.log"
+        echo "ERROR: CONFINED kernel lane failed. Commit aborted. Full log: /tmp/mazewall-precommit-confined.log (preserved at /tmp/mazewall-precommit-confined-last-fail.log)"
         exit 1
       fi
       if [[ -s "$CONFINED_FP" ]]; then

@@ -193,4 +193,36 @@ if [[ $status != 1 ]] ||
     exit 1
 fi
 
-printf 'Container runner validated bind paths, local endpoints, and preflight/post-run ownership checks.\n'
+# Verify fail-open local LRU GC keeps the active key + 1 newest sibling outside CI,
+# leaves non-hex directories and symlinks untouched, and skips pruning in CI.
+parent_cache_dir="${cache_home%/*}"
+mkdir -p \
+    "$parent_cache_dir/000000000001" \
+    "$parent_cache_dir/000000000002" \
+    "$parent_cache_dir/000000000003" \
+    "$parent_cache_dir/keep-me"
+touch -d '3 days ago' "$parent_cache_dir/000000000001"
+touch -d '2 days ago' "$parent_cache_dir/000000000002"
+touch -d '1 day ago' "$parent_cache_dir/000000000003"
+ln -s "$parent_cache_dir/keep-me" "$parent_cache_dir/000000000004"
+
+env -u CI -u GITHUB_ACTIONS FIXTURE_ENDPOINT=unix:///tmp/local-fixture.sock \
+    "$runner" :enforcer:test > "$fixture/cache-gc.log" 2>&1
+[[ -d "$cache_home" ]] || { echo 'LRU GC removed active cache dir' >&2; exit 1; }
+[[ -d "$parent_cache_dir/000000000003" ]] || { echo 'LRU GC removed newest sibling cache dir' >&2; exit 1; }
+[[ ! -e "$parent_cache_dir/000000000001" && ! -e "$parent_cache_dir/000000000002" ]] || {
+    echo 'LRU GC failed to prune stale 12-hex sibling cache dirs' >&2
+    exit 1
+}
+[[ -d "$parent_cache_dir/keep-me" && -L "$parent_cache_dir/000000000004" ]] || {
+    echo 'LRU GC touched non-hex directory or symlink' >&2
+    exit 1
+}
+
+mkdir -p "$parent_cache_dir/000000000005"
+touch -d '5 days ago' "$parent_cache_dir/000000000005"
+CI=true FIXTURE_ENDPOINT=unix:///tmp/local-fixture.sock \
+    "$runner" :enforcer:test > "$fixture/cache-gc-ci.log" 2>&1
+[[ -d "$parent_cache_dir/000000000005" ]] || { echo 'LRU GC must not prune in CI' >&2; exit 1; }
+
+printf 'Container runner validated bind paths, local endpoints, LRU GC, and preflight/post-run ownership checks.\n'

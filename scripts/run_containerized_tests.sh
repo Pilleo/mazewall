@@ -195,6 +195,7 @@ mkdir -p "${CACHE_HOME}"
     echo 'container-specific cache must be caller-owned' >&2; exit 1;
 }
 verify_caller_owned_caches preflight || exit 1
+prune_stale_container_gradle_caches "${CACHE_HOME%/*}" "${TOOLCHAIN_KEY}"
 
 USER_NAMESPACE=host
 if [[ "${CONTAINER_ENGINE}" == podman ]]; then

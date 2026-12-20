@@ -61,30 +61,35 @@ tasks.named<Jar>("jar") {
     }
 }
 
-val agentBundle: Configuration by configurations.creating {
-    isCanBeConsumed = false
-    isCanBeResolved = true
-}
+val agentBundle: Configuration =
+    configurations.create("agentBundle") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+    }
 
-val realBootAppRuntime: Configuration by configurations.creating {
-    isCanBeConsumed = false
-    isCanBeResolved = true
-}
+val realBootAppRuntime: Configuration =
+    configurations.create("realBootAppRuntime") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+    }
 
-val realSecurityAppRuntime: Configuration by configurations.creating {
-    isCanBeConsumed = false
-    isCanBeResolved = true
-}
+val realSecurityAppRuntime: Configuration =
+    configurations.create("realSecurityAppRuntime") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+    }
 
-val realWebFluxAppRuntime: Configuration by configurations.creating {
-    isCanBeConsumed = false
-    isCanBeResolved = true
-}
+val realWebFluxAppRuntime: Configuration =
+    configurations.create("realWebFluxAppRuntime") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+    }
 
-val realJpaAppRuntime: Configuration by configurations.creating {
-    isCanBeConsumed = false
-    isCanBeResolved = true
-}
+val realJpaAppRuntime: Configuration =
+    configurations.create("realJpaAppRuntime") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+    }
 
 abstract class SpringAgentBundleArgumentProvider : CommandLineArgumentProvider {
     @get:InputFile

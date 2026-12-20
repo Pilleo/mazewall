@@ -81,10 +81,10 @@ internal data class PrunePlan(
 
 internal object MasterCachePruner {
     const val DEFAULT_MIN_AGE_MINUTES = 120L
-    const val HIGH_WATER_MARK_BYTES = 7_500_000_000L
+    const val HIGH_WATER_MARK_BYTES = 7_000_000_000L
     const val WARN_THRESHOLD_BYTES = 8_500_000_000L
-    const val OPAQUE_MIN_KEEP = 4
-    const val OPAQUE_MIN_AGE_HOURS = 6L
+    const val OPAQUE_MIN_KEEP = 3
+    const val OPAQUE_MIN_AGE_HOURS = 2L
 
     private val CONTAINER_BUILD_CACHE_RE =
         Regex("""^container-gradle-build-cache-v2-([^-]+)-([^-]+)-([0-9a-f]{16})-[0-9a-f]+-[0-9a-f]+-[0-9a-f]{40}$""")
