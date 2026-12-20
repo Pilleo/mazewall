@@ -464,6 +464,9 @@ RUNNER
     [[ $status == 1 ]] || fail "$label: failed confined lane did not abort commit"
     [[ ! -e $case_dir/repo/enforcer/build/confined-lane/last-success.txt ]] || fail "$label: failed confined lane left last-success.txt behind"
     grep -q 'ERROR: CONFINED kernel lane failed. Commit aborted.' "$case_dir/commit.log" || fail 'missing confined lane failure diagnostic'
+    grep -Fq 'preserved at /tmp/mazewall-precommit-confined-last-fail.log' "$case_dir/commit.log" || fail 'missing preserved confined failure log path'
+    [[ -s /tmp/mazewall-precommit-confined-last-fail.log ]] || fail 'preserved confined failure log missing or empty'
+    grep -Fq 'mock confined runner failure' /tmp/mazewall-precommit-confined-last-fail.log || fail 'preserved confined failure log missing failure output'
     [[ $(git -C "$case_dir/repo" rev-parse HEAD) == "$(cat "$case_dir/original-head")" ]] || fail 'failed confined lane advanced HEAD'
     echo "PASS: $label — failed CONFINED container lane aborted commit cleanly"
   fi

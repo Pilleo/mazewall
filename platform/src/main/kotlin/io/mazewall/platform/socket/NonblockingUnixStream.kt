@@ -169,8 +169,8 @@ internal class NonblockingUnixStream(
 
     internal companion object {
         const val DEFAULT_POLL_SLICE_MS = 50
-        private val FATAL_POLL_EVENTS = NativeConstants.POLLERR.toInt() or NativeConstants.POLLNVAL.toInt()
-        private val POLL_HANGUP = NativeConstants.POLLHUP.toInt()
+        private val POLL_INVALID = NativeConstants.POLLNVAL.toInt()
+        private val POLL_ERROR_OR_HANGUP = NativeConstants.POLLERR.toInt() or NativeConstants.POLLHUP.toInt()
 
         fun setNonblocking(
             raw: RawSyscallOperations,
@@ -183,9 +183,13 @@ internal class NonblockingUnixStream(
 
         /**
          * Authoritative `poll(2)` readiness classification:
-         * 1. `POLLERR` or `POLLNVAL` is always fatal (even alongside `POLLIN`).
-         * 2. `POLLIN` when waiting for `POLLIN` is ready even with `POLLHUP` so buffered data drains.
-         * 3. `POLLHUP` without readable data is fatal.
+         * 1. `POLLNVAL` is always fatal (invalid descriptor, never readable or writable).
+         * 2. `POLLIN` when waiting for `POLLIN` is ready even alongside `POLLHUP` or `POLLERR`:
+         *    on Linux `AF_UNIX` streams, a peer that sends a final frame and closes while unread
+         *    bytes remain in its own receive queue sets `POLLIN | POLLERR | POLLHUP` (`revents=25`).
+         *    Letting `read(2)` proceed drains buffered peer data first and then surfaces
+         *    `ECONNRESET` or EOF fail-closed.
+         * 3. `POLLERR` or `POLLHUP` without readable `POLLIN` (including all `POLLOUT` waits) is fatal.
          * 4. Otherwise the expected event bit must be set.
          */
         fun isPollEventReady(
@@ -193,9 +197,9 @@ internal class NonblockingUnixStream(
             expectedEvent: Short,
         ): Boolean =
             when {
-                (reventsRaw and FATAL_POLL_EVENTS) != 0 -> false
+                (reventsRaw and POLL_INVALID) != 0 -> false
                 expectedEvent == NativeConstants.POLLIN && (reventsRaw and NativeConstants.POLLIN.toInt()) != 0 -> true
-                (reventsRaw and POLL_HANGUP) != 0 -> false
+                (reventsRaw and POLL_ERROR_OR_HANGUP) != 0 -> false
                 else -> (reventsRaw and expectedEvent.toInt()) != 0
             }
     }

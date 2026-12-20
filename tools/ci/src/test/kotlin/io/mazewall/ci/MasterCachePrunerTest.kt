@@ -121,7 +121,7 @@ class MasterCachePrunerTest {
     }
 
     @Test
-    fun `protects top-4 opaque setup-gradle subcaches and trims older overflow above 7_5 GB`() {
+    fun `protects top-3 opaque setup-gradle subcaches and 2h age floor above 7_0 GB`() {
         val caches =
             (1L..6L).map { idx ->
                 entry(
@@ -129,16 +129,26 @@ class MasterCachePrunerTest {
                     key = "gradle-build-cache-v2-${idx.toString().padStart(32, 'a')}",
                     size = 1_500_000_000L,
                     createdHoursAgo = 10L + idx,
-                    accessedHoursAgo = idx, // id=1..4 most recently accessed, id=5,6 older >= 6h
+                    accessedHoursAgo = idx, // id=1..3 most recently accessed, id=4..6 older >= 4h
                 )
-            }
-        // Explicitly set 5L and 6L accessed >= 7h ago, 1..4 within 1..4h. Total = 9.0 GB > 7.5 GB.
-        val plan = MasterCachePruner.planPrune(caches, "master", now, highWaterMarkBytes = 7_500_000_000L)
+            } +
+                entry(
+                    id = 7L,
+                    key = "gradle-build-cache-v2-${"7".padStart(32, 'a')}",
+                    size = 500_000_000L,
+                    createdHoursAgo = 1L,
+                    accessedHoursAgo = 1L, // beyond top-3 but protected by < 2h age floor
+                )
+        // Total = 9.5 GB > 7.0 GB. Order of overflow trimming (oldest accessed first): id=6, then id=5.
+        // After deleting 6 (1.5 GB) and 5 (1.5 GB): 9.5 - 3.0 = 6.5 GB <= 7.0 GB, so id=4 is kept.
+        val plan = MasterCachePruner.planPrune(caches, "master", now)
         val byId = plan.decisions.associateBy { it.entry.id }
         assertFalse(byId.getValue(1L).delete)
-        assertFalse(byId.getValue(4L).delete)
-        assertTrue(byId.getValue(6L).delete) // oldest accessed trimmed to drop 9.0 -> 7.5 GB
-        assertFalse(byId.getValue(5L).delete) // stops once <= 7.5 GB
+        assertFalse(byId.getValue(3L).delete)
+        assertFalse(byId.getValue(7L).delete) // < 2h age floor protects recent entry beyond top-3
+        assertTrue(byId.getValue(6L).delete)
+        assertTrue(byId.getValue(5L).delete)
+        assertFalse(byId.getValue(4L).delete) // stops once <= 7.0 GB
     }
 
     @Test

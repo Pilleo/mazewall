@@ -272,6 +272,52 @@ class NonblockingUnixStreamTest {
         }
     }
 
+    @Test
+    fun `readExact drains buffered bytes on POLLIN POLLERR POLLHUP and fails closed on subsequent ECONNRESET`() {
+        val revents25 = (NativeConstants.POLLIN.toInt() or NativeConstants.POLLERR.toInt() or NativeConstants.POLLHUP.toInt()).toShort()
+        val raw = FakeRaw(onPoll = { pfd, _ ->
+            pfd.setRevents(revents25)
+            LinuxNative.SyscallResult.Success(1L)
+        })
+        var readCalls = 0
+        val payload = byteArrayOf(11, 22, 33, 44)
+        val memory = FakeMemory(onRead = { buf, _ ->
+            readCalls++
+            if (readCalls == 1) {
+                ManagedSegment.copy(payload, 0, buf, 0L, payload.size)
+                LinuxNative.SyscallResult.Success(payload.size.toLong())
+            } else {
+                LinuxNative.SyscallResult.Error(NativeConstants.ECONNRESET, -1L)
+            }
+        })
+        val stream = NonblockingUnixStream(raw, memory, socket)
+        val drained =
+            stream.readExact(
+                size = payload.size,
+                deadline = Deadline.afterMillis(1_000),
+                idleAllowed = false,
+                checkAbort = {},
+                onTimeout = { throw TimeoutException() },
+                onIdlePeerClosed = { throw IdleClosed() },
+                onIoFailure = { throw IOException(it) },
+            )
+        assertContentEquals(payload, drained)
+
+        val failure =
+            assertFailsWith<IOException> {
+                stream.readExact(
+                    size = 4,
+                    deadline = Deadline.afterMillis(1_000),
+                    idleAllowed = false,
+                    checkAbort = {},
+                    onTimeout = { throw TimeoutException() },
+                    onIdlePeerClosed = { throw IdleClosed() },
+                    onIoFailure = { throw IOException(it) },
+                )
+            }
+        assertEquals("transfer errno=${NativeConstants.ECONNRESET}", failure.message)
+    }
+
     private class IdleClosed : RuntimeException()
 
     companion object {
@@ -283,8 +329,16 @@ class NonblockingUnixStreamTest {
                 Arguments.of(NativeConstants.POLLIN, NativeConstants.POLLIN.toInt() or NativeConstants.POLLHUP.toInt(), true),
                 Arguments.of(NativeConstants.POLLOUT, NativeConstants.POLLOUT.toInt() or NativeConstants.POLLHUP.toInt(), false),
                 Arguments.of(NativeConstants.POLLIN, NativeConstants.POLLHUP.toInt(), false),
-                Arguments.of(NativeConstants.POLLIN, NativeConstants.POLLIN.toInt() or NativeConstants.POLLERR.toInt(), false),
+                Arguments.of(NativeConstants.POLLIN, NativeConstants.POLLIN.toInt() or NativeConstants.POLLERR.toInt(), true),
+                Arguments.of(
+                    NativeConstants.POLLIN,
+                    NativeConstants.POLLIN.toInt() or NativeConstants.POLLERR.toInt() or NativeConstants.POLLHUP.toInt(),
+                    true,
+                ),
+                Arguments.of(NativeConstants.POLLIN, NativeConstants.POLLERR.toInt(), false),
+                Arguments.of(NativeConstants.POLLIN, NativeConstants.POLLERR.toInt() or NativeConstants.POLLHUP.toInt(), false),
                 Arguments.of(NativeConstants.POLLIN, NativeConstants.POLLIN.toInt() or NativeConstants.POLLNVAL.toInt(), false),
+                Arguments.of(NativeConstants.POLLOUT, NativeConstants.POLLOUT.toInt() or NativeConstants.POLLERR.toInt(), false),
                 Arguments.of(NativeConstants.POLLOUT, NativeConstants.POLLERR.toInt(), false),
                 Arguments.of(NativeConstants.POLLOUT, NativeConstants.POLLNVAL.toInt(), false),
                 Arguments.of(NativeConstants.POLLIN, 0, false),
