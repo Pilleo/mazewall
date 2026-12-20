@@ -36,6 +36,7 @@ jobs:
             integrations_tools_ci: ${{ steps.plan.outputs.integrations_tools_ci }}
             integrations_spring_demos: ${{ steps.plan.outputs.integrations_spring_demos }}
             integrations_consumers: ${{ steps.plan.outputs.integrations_consumers }}
+            integrations_tier_e: ${{ steps.plan.outputs.integrations_tier_e }}
             integrations_any: ${{ steps.plan.outputs.integrations_any }}
         steps:
             - name: Checkout Code
@@ -147,6 +148,25 @@ jobs:
             - name: Run Tools CI Checks
               if: needs.prepare-ci-tool.outputs.integrations_tools_ci == 'true'
               run: ./gradlew -p tools/ci check --build-cache --no-daemon --console=plain
+            - name: Run Tier E Host Quality Checks
+              if: needs.prepare-ci-tool.outputs.integrations_tier_e == 'true'
+              run: |
+                  set -euo pipefail
+                  if ! command -v clang >/dev/null 2>&1; then
+                      sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends clang
+                  fi
+                  ./gradlew -PincludeTierE=true \
+                      :profiler-tier-e:compileKotlin \
+                      :profiler-tier-e:compileToolingKotlin \
+                      :profiler-tier-e:compileTestKotlin \
+                      :profiler-tier-e:compileIntegrationTestKotlin \
+                      :profiler-tier-e:compileFreshJvmTestKotlin \
+                      :profiler-tier-e:compileRootfulContainerTestKotlin \
+                      :profiler-tier-e:unitCheck \
+                      :profiler-tier-e:ktlintCheck \
+                      :profiler-tier-e:detektMain \
+                      :profiler-tier-e:detektTooling \
+                      --max-workers=2 --build-cache --configuration-cache --console=plain
             - name: Run Spring Integration and Demo Checks
               if: needs.prepare-ci-tool.outputs.integrations_spring_demos == 'true'
               run: >-
