@@ -207,8 +207,6 @@ class GenericExceptionCatchArchitectureTest {
 
         private val ALLOWED_BOUNDARY_METHODS =
             mapOf(
-                "io.mazewall.seccomp.PureJavaBpfEngine" to setOf("installInternal"),
-                "io.mazewall.seccomp.ProcessFilterInstaller" to setOf("install\$io_mazewall_enforcer"),
                 "io.mazewall.landlock.LandlockSession" to setOf("tryApplyRuleset"),
                 "io.mazewall.enforcer.api.ContainedExecutors" to setOf("installInternal"),
                 "io.mazewall.enforcer.internal.ContainedExecutorWrapper" to setOf("runTask"),

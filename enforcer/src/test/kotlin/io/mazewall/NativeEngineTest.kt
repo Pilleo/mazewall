@@ -24,15 +24,34 @@ import org.junit.jupiter.params.provider.MethodSource
 
 @GuardProcessDescriptors
 class NativeEngineTest {
+    internal class IoctlCase<P : IoctlPayload>(
+        val command: IoctlCommand<P>,
+        val payload: io.mazewall.ffi.TypedSegment<P>,
+    ) {
+        fun invoke(fd: FileDescriptor<*, FdState.Open, FdOwnership>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.raw.ioctl(fd, command, payload)
+    }
+
     companion object {
         @JvmStatic
         @JvmName("ioctlCommands")
         internal fun ioctlCommands() =
             listOf(
-            IoctlCommand.SECCOMP_IOCTL_NOTIF_RECV,
-            IoctlCommand.SECCOMP_IOCTL_NOTIF_SEND,
-            IoctlCommand.SECCOMP_IOCTL_NOTIF_ADDFD,
-        )
+                IoctlCase(
+                    IoctlCommand.SECCOMP_IOCTL_NOTIF_RECV,
+                    io.mazewall.ffi.memory.ManagedSegment.NULL
+                        .typed(),
+                ),
+                IoctlCase(
+                    IoctlCommand.SECCOMP_IOCTL_NOTIF_SEND,
+                    io.mazewall.ffi.memory.ManagedSegment.NULL
+                        .typed(),
+                ),
+                IoctlCase(
+                    IoctlCommand.SECCOMP_IOCTL_NOTIF_ADDFD,
+                    io.mazewall.ffi.memory.ManagedSegment.NULL
+                        .typed(),
+                ),
+            )
     }
 
     @AfterEach
@@ -43,7 +62,7 @@ class NativeEngineTest {
 
     @ParameterizedTest
     @MethodSource("ioctlCommands")
-    internal fun `strongly typed ioctl signature delegates correctly and integrates with MockNativeEngine`(command: IoctlCommand<*, *>) {
+    internal fun `strongly typed ioctl signature delegates correctly and integrates with MockNativeEngine`(case: IoctlCase<*>) {
         val mock = MockNativeEngine()
         var lastCommandCode = -1L
         mock.onIoctl = { _, request, _ ->
@@ -54,11 +73,9 @@ class NativeEngineTest {
         LinuxNative.setEngine(mock)
 
         val dummyFd = FileDescriptor.generic(100)
-        val dummySegment = io.mazewall.ffi.memory.ManagedSegment.NULL
-
-        val result = LinuxNative.raw.ioctl(dummyFd, command as IoctlCommand<Any, Any>, dummySegment.typed<IoctlPayload.SeccompNotif>())
+        val result = case.invoke(dummyFd)
         assertEquals(99L, result.getOrThrow("test"))
-        assertEquals(command.code, lastCommandCode)
+        assertEquals(case.command.code, lastCommandCode)
     }
 
     @Test

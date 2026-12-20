@@ -114,8 +114,9 @@ internal object SubprocessStdioPreparation {
         bindings: MutableList<Dup2Binding>,
         hostStdinOpen: Boolean,
         minSafeFd: Int,
-    ): OwnedPipeFd? =
-        when (redirect.type()) {
+    ): OwnedPipeFd? {
+        val redirectType: Redirect.Type = redirect.type()
+        return when (redirectType) {
             Redirect.Type.PIPE -> {
                 val (readEnd, writeEnd) = createPipePair(engine)
                 configurePipeNonBlocking(engine, writeEnd, closeOnFailure = listOf(readEnd, writeEnd))
@@ -141,8 +142,10 @@ internal object SubprocessStdioPreparation {
                 bindings.add(Dup2Binding(normalized.value, STDIN_FD))
                 null
             }
-            else -> throw IllegalArgumentException("Unsupported stdin redirect type: ${redirect.type()}")
+            Redirect.Type.WRITE, Redirect.Type.APPEND ->
+                throw IllegalArgumentException("Unsupported stdin redirect type: $redirectType")
         }
+    }
 
     private fun prepareOutputRedirect(
         redirect: Redirect,

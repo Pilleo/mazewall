@@ -63,7 +63,8 @@ public class SeccompSessionHandler(
 
     public fun completionRetirementSnapshot(): SessionRetirement? = synchronized(retirementGate) { completionRetirement }
 
-    @Suppress("TooGenericExceptionCaught") // retain any fake or native wakeup failure as unknown
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Retain any fake or native wakeup failure as unknown.
+    @Suppress("TooGenericExceptionCaught")
     public fun retireCompletion(): SessionRetirement {
         synchronized(retirementGate) {
             when (val current = completionRetirement) {
@@ -375,14 +376,14 @@ public class SeccompSessionHandler(
         current: PendingNotification,
         reply: () -> UserNotifReplyResult,
     ): UserNotifReplyResult {
-        var outcome: UserNotifReplyResult? = null
-        try {
-            outcome = reply()
-        } finally {
-            if (outcome == null) NotificationLivenessMetrics.counters.replyThrew()
-            NotificationLivenessMetrics.counters.replyLatency(nanoTime() - current.startedAtNanos)
-        }
-        val completed = checkNotNull(outcome)
+        var threw = true
+        val completed =
+            try {
+                reply().also { threw = false }
+            } finally {
+                if (threw) NotificationLivenessMetrics.counters.replyThrew()
+                NotificationLivenessMetrics.counters.replyLatency(nanoTime() - current.startedAtNanos)
+            }
         NotificationLivenessMetrics.counters.reply(completed)
         return completed
     }
@@ -435,12 +436,7 @@ public class SeccompSessionHandler(
                         onShutdown("Parent Command")
                         true
                     } else if (command == PASS_THROUGH_COMMAND_BYTE) {
-                        notifHandler.endStream(SeccompStreamEnd.PASS_THROUGH)
-                        isPassThrough = true
-                        // Disable polling on socketFd by setting its fd to -1
-                        val pfd2 = PollFdSegment.of(pollFds.asSlice(Layouts.POLLFD_SIZE, Layouts.POLLFD_SIZE))
-                        pfd2.setFd(-1)
-                        closeControlSocket()
+                        enterPassThrough(pollFds)
                         false
                     } else {
                         false

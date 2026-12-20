@@ -138,15 +138,14 @@ internal class LiveInstallationLifetime(
                 val parsed = LiveObservationProtocol.parseRequest(request, sequence)
                 sequence = parsed.sequence
                 when (parsed.kind) {
-                    LiveObservationProtocol.REQUEST_OBSERVE -> {
+                    LiveObservationKind.Observe -> {
                         val matched = endpoint?.observe(parsed.tid) ?: false
                         channel.send(LiveObservationProtocol.response(request, matched), deadline)
                     }
-                    LiveObservationProtocol.REQUEST_AUTHORIZE -> {
+                    LiveObservationKind.Authorize -> {
                         val verdict = endpoint?.authorize(parsed) ?: LiveAuthorizationVerdict.Deny
                         channel.send(LiveObservationProtocol.authorizationResponse(request, verdict), deadline)
                     }
-                    else -> throw IllegalArgumentException("Unsupported Live observation kind")
                 }
             }
         } catch (interrupted: InterruptedException) {

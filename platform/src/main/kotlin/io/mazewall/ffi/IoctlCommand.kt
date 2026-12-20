@@ -24,20 +24,20 @@ public value class TypedSegment<out P : IoctlPayload>(
 public fun <P : IoctlPayload> ManagedSegment.typed(): TypedSegment<P> = TypedSegment(this)
 
 @MazewallInternal
-public class IoctlCommand<Req, Res>(
+public class IoctlCommand<P : IoctlPayload>(
     public val code: Long,
 ) {
     public companion object {
-        public val SECCOMP_IOCTL_NOTIF_RECV: IoctlCommand<TypedSegment<IoctlPayload.SeccompNotif>, TypedSegment<IoctlPayload.SeccompNotif>> =
+        public val SECCOMP_IOCTL_NOTIF_RECV: IoctlCommand<IoctlPayload.SeccompNotif> =
             IoctlCommand(NativeConstants.SECCOMP_IOCTL_NOTIF_RECV)
 
-        public val SECCOMP_IOCTL_NOTIF_SEND: IoctlCommand<TypedSegment<IoctlPayload.SeccompNotifResp>, TypedSegment<IoctlPayload.SeccompNotifResp>> =
+        public val SECCOMP_IOCTL_NOTIF_SEND: IoctlCommand<IoctlPayload.SeccompNotifResp> =
             IoctlCommand(NativeConstants.SECCOMP_IOCTL_NOTIF_SEND)
 
-        public val SECCOMP_IOCTL_NOTIF_ID_VALID: IoctlCommand<TypedSegment<IoctlPayload.SeccompNotifId>, TypedSegment<IoctlPayload.SeccompNotifId>> =
+        public val SECCOMP_IOCTL_NOTIF_ID_VALID: IoctlCommand<IoctlPayload.SeccompNotifId> =
             IoctlCommand(NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID)
 
-        public val SECCOMP_IOCTL_NOTIF_ADDFD: IoctlCommand<TypedSegment<IoctlPayload.SeccompNotifAddFd>, TypedSegment<IoctlPayload.SeccompNotifAddFd>> =
+        public val SECCOMP_IOCTL_NOTIF_ADDFD: IoctlCommand<IoctlPayload.SeccompNotifAddFd> =
             IoctlCommand(NativeConstants.SECCOMP_IOCTL_NOTIF_ADDFD)
     }
 }

@@ -246,21 +246,11 @@ internal object LandlockRules {
         return when (res) {
             is LinuxNative.SyscallResult.Success -> Landlock.AddRuleResult.Success
             is LinuxNative.SyscallResult.Error -> {
-                if (res.errno == NativeConstants.ENOSYS ||
-                    res.errno == NativeConstants.EOPNOTSUPP ||
-                    res.errno == NativeConstants.ENOPKG
-                ) {
-                    val errnoName =
-                        when (res.errno) {
-                            NativeConstants.ENOSYS -> "ENOSYS"
-                            NativeConstants.EOPNOTSUPP -> "EOPNOTSUPP"
-                            NativeConstants.ENOPKG -> "ENOPKG"
-                            else -> "UNKNOWN"
-                        }
-                    throw UnsupportedKernelFeatureException(
-                        "landlock_add_rule failed with $errnoName. Landlock network port rules require Linux 6.7+ (ABI v4+).",
-                    )
-                }
+                throwIfUnsupportedLandlock(
+                    "landlock_add_rule",
+                    res.errno,
+                    "Landlock network port rules require Linux 6.7+ (ABI v4+).",
+                )
                 Landlock.AddRuleResult.Error(res.errno)
             }
         }

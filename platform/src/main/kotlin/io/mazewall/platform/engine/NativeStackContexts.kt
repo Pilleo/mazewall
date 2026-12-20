@@ -1,4 +1,4 @@
-// Actual Executable identity is the enrollment contract, not reflective access to implementation internals.
+// SUPPRESSION-RATIONALE: [host-boundary] Actual Executable identity is the enrollment contract, not reflective access to implementation internals.
 @file:Suppress("ForbiddenImport")
 
 package io.mazewall.platform.engine

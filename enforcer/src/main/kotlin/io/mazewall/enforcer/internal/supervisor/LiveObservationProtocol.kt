@@ -4,11 +4,23 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 import io.mazewall.platform.seccomp.SeccompNotification
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 
+internal enum class LiveObservationKind {
+    Observe,
+    Authorize,
+}
+
+internal data class ParsedLiveOpen(
+    val syscall: Syscall,
+    val pathAddr: Long,
+    val openFlags: Int,
+)
+
 internal class LiveObservationRequest(
-    val kind: Int,
+    val kind: LiveObservationKind,
     val sequence: Long,
     val notificationId: Long,
     val deadline: ConfinedDeadline,
@@ -53,13 +65,16 @@ internal sealed interface LiveAuthorizationVerdict {
     }
 }
 
-internal data class LiveAuthorizationHeader(
-    val authorized: Boolean,
-    val purpose: HelperPurpose?,
-    val index: Int,
-    val openFlags: Int,
-    val suffixLength: Int,
-)
+internal sealed interface LiveAuthorizationHeader {
+    data object Denied : LiveAuthorizationHeader
+
+    data class Authorized(
+        val purpose: HelperPurpose,
+        val index: Int,
+        val openFlags: Int,
+        val suffixLength: Int,
+    ) : LiveAuthorizationHeader
+}
 
 /** Fixed Live-only correlation & authorization frame. Session authority is the authenticated socket owner. */
 internal object LiveObservationProtocol {
@@ -142,7 +157,7 @@ internal object LiveObservationProtocol {
         previous: Long,
     ): Long {
         val parsed = parseRequest(request, previous)
-        require(parsed.kind == REQUEST_OBSERVE) { "Invalid Live observation kind" }
+        require(parsed.kind == LiveObservationKind.Observe) { "Invalid Live observation kind" }
         return parsed.sequence
     }
 
@@ -153,8 +168,12 @@ internal object LiveObservationProtocol {
         require(request.size == REQUEST_BYTES)
         val bytes = ByteBuffer.wrap(request)
         require(bytes.int == MAGIC && bytes.int == VERSION) { "Invalid Live observation header" }
-        val kind = bytes.int
-        require((kind == REQUEST_OBSERVE || kind == REQUEST_AUTHORIZE) && bytes.int == REQUEST_BYTES) {
+        val kind = when (bytes.int) {
+            REQUEST_OBSERVE -> LiveObservationKind.Observe
+            REQUEST_AUTHORIZE -> LiveObservationKind.Authorize
+            else -> throw IllegalArgumentException("Invalid Live observation kind or length")
+        }
+        require(bytes.int == REQUEST_BYTES) {
             "Invalid Live observation kind or length"
         }
         val sequence = bytes.long
@@ -182,36 +201,45 @@ internal object LiveObservationProtocol {
             .putInt(if (matched) OUTCOME_ALLOW else OUTCOME_DENY)
             .array()
 
-    fun expectedOpenFlags(notification: SeccompNotification): Int? {
-        if (notification.arch != Arch.AUDIT_ARCH_X86_64 || notification.args.size != ARG_COUNT) return null
+    fun parseLiveOpen(
+        arch: Int,
+        nr: Int,
+        args: LongArray,
+    ): ParsedLiveOpen? {
+        if (arch != Arch.AUDIT_ARCH_X86_64 || args.size != ARG_COUNT) return null
         val atFdcwdUnsigned = NativeConstants.AT_FDCWD.toLong() and 0xffff_ffffL
-        val validRoute: Boolean
+        val syscall: Syscall
+        val dirfdOk: Boolean
         val pathAddr: Long
         val rawFlags: Long
         val rawMode: Long
-        when (notification.nr) {
+        when (nr) {
             Arch.AMD64.open -> {
-                validRoute = true
-                pathAddr = notification.args[0]
-                rawFlags = notification.args[1]
-                rawMode = notification.args[SYSCALL_ARG_INDEX_2]
+                syscall = Syscall.OPEN
+                dirfdOk = true
+                pathAddr = args[0]
+                rawFlags = args[1]
+                rawMode = args[SYSCALL_ARG_INDEX_2]
             }
             Arch.AMD64.openat -> {
-                val dirfd = notification.args[0]
-                validRoute = dirfd == NativeConstants.AT_FDCWD.toLong() || dirfd == atFdcwdUnsigned
-                pathAddr = notification.args[1]
-                rawFlags = notification.args[SYSCALL_ARG_INDEX_2]
-                rawMode = notification.args[SYSCALL_ARG_INDEX_3]
+                syscall = Syscall.OPENAT
+                val dirfd = args[0]
+                dirfdOk = dirfd == NativeConstants.AT_FDCWD.toLong() || dirfd == atFdcwdUnsigned
+                pathAddr = args[1]
+                rawFlags = args[SYSCALL_ARG_INDEX_2]
+                rawMode = args[SYSCALL_ARG_INDEX_3]
             }
             else -> return null
         }
-        val validScalars = validRoute &&
+        val valid = dirfdOk &&
             pathAddr != 0L &&
             rawMode == 0L &&
             (rawFlags ushr HIGH_UINT_SHIFT) == 0L &&
             (rawFlags.toInt() and LIVE_ALLOWED_OPEN_FLAGS.inv()) == 0
-        return if (validScalars) rawFlags.toInt() else null
+        return if (valid) ParsedLiveOpen(syscall, pathAddr, rawFlags.toInt()) else null
     }
+
+    fun expectedOpenFlags(notification: SeccompNotification): Int? = parseLiveOpen(notification.arch, notification.nr, notification.args)?.openFlags
 
     fun authorizationResponse(
         request: ByteArray,
@@ -259,7 +287,7 @@ internal object LiveObservationProtocol {
         return when (outcome) {
             OUTCOME_DENY -> {
                 require(purposeWire == 0 && index == 0 && openFlags == 0 && suffixLength == 0) { "Malformed Live denial header" }
-                LiveAuthorizationHeader(authorized = false, purpose = null, index = 0, openFlags = 0, suffixLength = 0)
+                LiveAuthorizationHeader.Denied
             }
             OUTCOME_ALLOW -> {
                 val purpose = requireNotNull(HelperPurpose.entries.find { it.wire == purposeWire }) { "Unknown Live purpose" }
@@ -273,22 +301,22 @@ internal object LiveObservationProtocol {
                     HelperPurpose.RuntimeSupport -> index in 1..MAX_LIVE_RUNTIME_CAPABILITIES
                 }
                 require(validIndex) { "Invalid Live authorization resource index" }
-                LiveAuthorizationHeader(authorized = true, purpose = purpose, index = index, openFlags = openFlags, suffixLength = suffixLength)
+                LiveAuthorizationHeader.Authorized(purpose = purpose, index = index, openFlags = openFlags, suffixLength = suffixLength)
             }
             else -> throw IllegalArgumentException("Unknown Live authorization outcome")
         }
     }
 
     fun parseAuthorizationVerdict(
-        header: LiveAuthorizationHeader,
+        header: LiveAuthorizationHeader.Authorized,
         suffixBytes: ByteArray,
     ): LiveAuthorizationVerdict.AuthorizeRead {
-        require(header.authorized && suffixBytes.size == header.suffixLength)
+        require(suffixBytes.size == header.suffixLength)
         val suffix = try {
             suffixBytes.decodeToString(throwOnInvalidSequence = true)
         } catch (_: CharacterCodingException) {
             throw IllegalArgumentException("Malformed UTF-8 Live authorization suffix")
         }
-        return LiveAuthorizationVerdict.AuthorizeRead(requireNotNull(header.purpose), header.index, suffix, header.openFlags)
+        return LiveAuthorizationVerdict.AuthorizeRead(header.purpose, header.index, suffix, header.openFlags)
     }
 }

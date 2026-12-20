@@ -239,11 +239,13 @@ internal class SupervisorBoundaryFixture {
             SyscallArguments(
                 path,
                 address,
-                openHow = OpenHow(
-                    io.mazewall.platform.lifecycle
-                .OpenFlags(0),
-                    0,
-                    0,
+                openHow = OpenHowDecode.Parsed(
+                    OpenHow(
+                        io.mazewall.platform.lifecycle
+                            .OpenFlags(0),
+                        0,
+                        0,
+                    ),
                 ),
             ),
             arena.allocate(Layouts.SECCOMP_NOTIF_RESP),

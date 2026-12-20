@@ -65,11 +65,7 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
     private fun readRuntimeField(
         runtime: ManagedRuntime,
         name: String,
-    ): Any? =
-        ManagedRuntime::class.java
-            .getDeclaredField(name)
-            .apply { isAccessible = true }
-            .get(runtime)
+    ): Any? = ManagedRuntimeWhiteBox.readField(runtime, name)
 
     protected fun runtimeState(runtime: ManagedRuntime): ManagedRuntime.RuntimeState = readRuntimeField(runtime, "shared") as ManagedRuntime.RuntimeState
 

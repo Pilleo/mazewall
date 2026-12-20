@@ -21,8 +21,7 @@ internal object SupervisorArgumentExtractor {
         var path: String? = null
         var sockaddr: ByteArray? = null
         var dirfd = TraceeDirFd.CurrentWorkingDirectory
-        var openHow: OpenHow? = null
-        var openHowErrno: Int? = null
+        var openHow: OpenHowDecode = OpenHowDecode.Absent
         when (nr) {
             arch.open -> path = readString(tid, args[0])
             arch.openat -> {
@@ -32,9 +31,7 @@ internal object SupervisorArgumentExtractor {
             arch.openat2 -> {
                 dirfd = TraceeDirFd(args[0].toInt())
                 path = readString(tid, args[1])
-                val decoded = decodeOpenHow(if (args.size > 3) args[3] else 0L) { length -> readBytes(tid, args[2], length) }
-                openHow = decoded.how
-                openHowErrno = decoded.errno
+                openHow = decodeOpenHow(if (args.size > OPENAT2_SIZE_ARG_INDEX) args[OPENAT2_SIZE_ARG_INDEX] else 0L) { length -> readBytes(tid, args[2], length) }
             }
             arch.connect -> args[2].toInt().takeIf { it in 1..MAX_ADDRESS_LENGTH }?.let { sockaddr = readBytes(tid, args[1], it) }
             arch.accept, arch.accept4 -> dirfd = TraceeDirFd(args[0].toInt())
@@ -44,20 +41,15 @@ internal object SupervisorArgumentExtractor {
                 path = readString(tid, args[1])
             }
         }
-        return SyscallArguments(path, sockaddr, dirfd, openHow, openHowErrno)
+        return SyscallArguments(path, sockaddr, dirfd, openHow)
     }
-
-    private data class DecodedOpenHow(
-        val how: OpenHow? = null,
-        val errno: Int? = null,
-    )
 
     // Linux openat2 rejects usize < 24 and usize > PAGE_SIZE before open, and rejects a nonzero extension tail.
     // VALID_OPEN_FLAGS has no bits above 31, so a high flag bit is EINVAL rather than a narrowed open.
     private fun decodeOpenHow(
         size: Long,
         readBytes: (Int) -> ByteArray?,
-    ): DecodedOpenHow = openHowSizeErrno(size)?.let { DecodedOpenHow(errno = it) } ?: decodeCompleteOpenHow(readBytes(size.toInt()))
+    ): OpenHowDecode = openHowSizeErrno(size)?.let(OpenHowDecode::Rejected) ?: decodeCompleteOpenHow(readBytes(size.toInt()))
 
     private fun openHowSizeErrno(size: Long): Int? =
         when {
@@ -66,7 +58,7 @@ internal object SupervisorArgumentExtractor {
             else -> null
         }
 
-    private fun decodeCompleteOpenHow(bytes: ByteArray?): DecodedOpenHow {
+    private fun decodeCompleteOpenHow(bytes: ByteArray?): OpenHowDecode {
         val body = bytes?.takeIf { it.size >= Layouts.OPEN_HOW_SIZE }
         val tailRejected = body?.drop(Layouts.OPEN_HOW_SIZE.toInt())?.any { it != 0.toByte() } == true
         val buffer = if (body != null && !tailRejected) ByteBuffer.wrap(body).order(ByteOrder.nativeOrder()) else null
@@ -80,13 +72,15 @@ internal object SupervisorArgumentExtractor {
                 )
             }
         return when {
-            tailRejected -> DecodedOpenHow(errno = NativeConstants.E2BIG)
-            flags ushr FLAG_HIGH_SHIFT != 0L -> DecodedOpenHow(errno = NativeConstants.EINVAL)
-            else -> DecodedOpenHow(how = how)
+            tailRejected -> OpenHowDecode.Rejected(NativeConstants.E2BIG)
+            flags ushr FLAG_HIGH_SHIFT != 0L -> OpenHowDecode.Rejected(NativeConstants.EINVAL)
+            how != null -> OpenHowDecode.Parsed(how)
+            else -> OpenHowDecode.Absent
         }
     }
 
     private const val MAX_ADDRESS_LENGTH = 128
+    private const val OPENAT2_SIZE_ARG_INDEX = 3
     private const val PAGE_SIZE = 4096L
     private const val FLAG_HIGH_SHIFT = 32
 }

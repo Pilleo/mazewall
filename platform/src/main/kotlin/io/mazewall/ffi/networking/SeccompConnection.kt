@@ -59,6 +59,7 @@ public sealed class SeccompConnection(
         return result
     }
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Record descriptor close failures without hiding primary connection errors.
     @Suppress("TooGenericExceptionCaught")
     private fun closeDescriptor(
         fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>,

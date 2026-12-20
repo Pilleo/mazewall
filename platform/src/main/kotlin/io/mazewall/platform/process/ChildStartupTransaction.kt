@@ -93,7 +93,6 @@ public class ChildStartupTransaction private constructor(
 
     public fun registerShutdownHook(): Unit = registerShutdownHook {}
 
-    @Suppress("TooGenericExceptionCaught") // Preserve the original registration failure before rollback.
     public fun registerShutdownHook(beforeClose: () -> Unit) {
         check(!committed && !resources.isClosed && resources.hook == null) { "Startup closed or shutdown hook already acquired" }
         val hook = Thread({
@@ -105,12 +104,10 @@ public class ChildStartupTransaction private constructor(
         }, "mazewall-child-shutdown")
         val state = confinedState
         if (state != null) state.dispatchedHook = hook
-        try {
-            resources.launcher.addShutdownHook(hook)
-        } catch (failure: Throwable) {
-            state?.recordRegistration(failure)
-            throw failure
-        }
+        ResourceRetirement.runWithFailureRollback(
+            action = { resources.launcher.addShutdownHook(hook) },
+            rollback = { failure -> state?.recordRegistration(failure) },
+        )
         resources.hook = hook
     }
 
@@ -150,7 +147,8 @@ public class ChildStartupTransaction private constructor(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // Retain arbitrary original cleanup failure before the independent removal.
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Retain arbitrary original cleanup failure before the independent removal.
+    @Suppress("TooGenericExceptionCaught")
     private fun closeAfterFailedRegistration(state: ConfinedHookState) {
         try {
             resources.close()
@@ -208,7 +206,8 @@ public class ChildStartupTransaction private constructor(
             if (failure is Error) firstFatal.compareAndSet(null, failure)
         }
 
-        @Suppress("TooGenericExceptionCaught") // Retain the original arbitrary removal failure before folding.
+        // SUPPRESSION-RATIONALE: [cleanup-boundary] Retain the original arbitrary removal failure before folding.
+        @Suppress("TooGenericExceptionCaught")
         fun remove(launcher: ProcessLauncher): Boolean {
             val hook = checkNotNull(dispatchedHook)
             var interrupted = false
@@ -238,8 +237,12 @@ public class ChildStartupTransaction private constructor(
             return firstFatal.get() ?: cleanup ?: removal ?: metadataFailure.get()
         }
 
-        @Suppress("TooGenericExceptionCaught") // Preserve raw metadata failure without retrying a broken fold.
-        private fun fold(cleanup: Throwable, removal: Throwable) {
+        // SUPPRESSION-RATIONALE: [cleanup-boundary] Preserve raw metadata failure without retrying a broken fold.
+        @Suppress("TooGenericExceptionCaught")
+        private fun fold(
+            cleanup: Throwable,
+            removal: Throwable,
+        ) {
             if (foldDispatched.compareAndSet(false, true)) {
                 try {
                     CleanupFailures.merge(cleanup, removal)
@@ -271,12 +274,15 @@ public class ChildProcessResources internal constructor(
 
 @MazewallInternal
     public var child: Process? = null
+        internal set
 
-@MazewallInternal
+    @MazewallInternal
     public var pump: ChildStdoutPump? = null
+        internal set
 
-@MazewallInternal
+    @MazewallInternal
     public var hook: Thread? = null
+        internal set
     private val closed = AtomicBoolean()
     private var retired = false
     private var reaped = false

@@ -183,19 +183,15 @@ internal class SupervisorSessionHandler internal constructor(
         return false
     }
 
-    // SUPPRESSION-RATIONALE: [cleanup-boundary] Records terminal failure state before rethrowing exception/Error from terminal reply.
-    @Suppress("TooGenericExceptionCaught")
     context(arena: NativeArena)
     private fun finish(
         effect: SupervisorReplyEffect,
         context: SupervisorReplyContext,
     ): Boolean =
-        try {
-            completeReply(context.id, replies.execute(effect, context))
-        } catch (expectedTerminalFailure: Throwable) {
-            routeCompletion.recordTerminalFailure(context.id, expectedTerminalFailure)
-            throw expectedTerminalFailure
-        }
+        io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
+            action = { completeReply(context.id, replies.execute(effect, context)) },
+            rollback = { failure -> routeCompletion.recordTerminalFailure(context.id, failure) },
+        )
 
     private fun completeReply(
         id: Long,

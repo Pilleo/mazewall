@@ -202,21 +202,13 @@ internal class MazewallProfileManager private constructor(
     companion object {
         private val retained = ConcurrentHashMap.newKeySet<MazewallProfileManager>()
 
-        // SUPPRESSION-RATIONALE: [cleanup-boundary] Attempt all retained publications before preserving original fatal/secondary failures.
-        @Suppress("TooGenericExceptionCaught")
         fun retryRetained(): List<ExecutorDrain> {
             val managers = ArrayList(retained)
             val budget = DrainBudget(managers.minOfOrNull { it.executorOwner.drainTimeout } ?: java.time.Duration.ZERO)
             val reports = ArrayList<ExecutorDrain>()
-            var failure: Throwable? = null
-            managers.forEach { manager ->
-                try {
-                    reports.add(manager.publish(checkNotNull(manager.publicationPath), budget))
-                } catch (caught: Throwable) {
-                    failure = mergeCleanupFailure(failure, caught)
-                }
+            forEachRetainingCleanupFailures(managers) { manager ->
+                reports.add(manager.publish(checkNotNull(manager.publicationPath), budget))
             }
-            failure?.let { throw it }
             return reports
         }
 

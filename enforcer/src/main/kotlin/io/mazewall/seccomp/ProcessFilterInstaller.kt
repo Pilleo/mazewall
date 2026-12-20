@@ -15,6 +15,7 @@ import io.mazewall.enforcer.subprocess.SealedSpawnerRegistry
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.RuntimeSnapshot
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.SeccompAction
@@ -101,7 +102,6 @@ internal object ProcessFilterInstaller {
     internal fun denyProcessCreationDefinition(allowExecutableMappings: Boolean): PolicyDefinition<PolicyScope.ProcessWideSafe> =
         policyDefinition(DENY_PROCESS_CREATION_BLOCKED_SYSCALLS, allowExecutableMappings)
 
-    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Quarantine process containment state on every install Throwable (incl. Error) before rethrowing.
     internal fun install(
         policy: PolicyDefinition<PolicyScope.ProcessWideSafe>,
         native: NativeEngine? = null,
@@ -109,21 +109,17 @@ internal object ProcessFilterInstaller {
     ): InstalledProcessFilter =
         ContainmentStateRegistry.withProcessWriteLock {
             validateInstallPreconditions(policy, cmdlineTokens)
-            try {
-                executeProcessInstall(policy, native)
-            } catch (expectedIncompatible: IncompatiblePolicyException) {
-                throw expectedIncompatible
-            } catch (expectedInstallFailure: Throwable) {
-                quarantineAndRethrow(expectedInstallFailure)
-            }
+            ResourceRetirement.runWithFailureRollback(
+                action = { executeProcessInstall(policy, native) },
+                rollback = { failure ->
+                    if (failure !is IncompatiblePolicyException) {
+                        ContainmentRegistryEffectInterpreter.apply(
+                            ContainmentRegistryEffect.InstallationFailed(processWide = true, failure = failure),
+                        )
+                    }
+                },
+            )
         }
-
-    private fun quarantineAndRethrow(failure: Throwable): Nothing {
-        ContainmentRegistryEffectInterpreter.apply(
-            ContainmentRegistryEffect.InstallationFailed(processWide = true, failure = failure),
-        )
-        throw failure
-    }
 
     private fun validateInstallPreconditions(
         policy: PolicyDefinition<PolicyScope.ProcessWideSafe>,

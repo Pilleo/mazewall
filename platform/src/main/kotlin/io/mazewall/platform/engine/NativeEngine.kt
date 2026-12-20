@@ -63,18 +63,11 @@ public interface RawSyscallOperations {    public fun syscall(
         a4: io.mazewall.platform.syscall.NativeArg,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    public fun <Req, Res> ioctl(
+    public fun <P : io.mazewall.ffi.IoctlPayload> ioctl(
         fd: FileDescriptor<*, FdState.Open, FdOwnership>,
-        command: IoctlCommand<Req, Res>,
-        arg: Req,
-    ): SyscallResult<Long, SyscallHandledState.Unhandled> {
-        val segment = when (arg) {
-            is io.mazewall.ffi.TypedSegment<*> -> arg.segment
-            is ManagedSegment -> arg
-            else -> throw IllegalArgumentException("Unsupported ioctl argument type")
-        }
-        return ioctl(fd, command.code, segment)
-    }
+        command: IoctlCommand<P>,
+        arg: io.mazewall.ffi.TypedSegment<P>,
+    ): SyscallResult<Long, SyscallHandledState.Unhandled> = ioctl(fd, command.code, arg.segment)
 
     public fun ioctl(
         fd: FileDescriptor<*, FdState.Open, FdOwnership>,

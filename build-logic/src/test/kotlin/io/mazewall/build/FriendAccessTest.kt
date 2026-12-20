@@ -41,6 +41,7 @@ class FriendAccessTest {
         assertFalse(parseCapCheckpointRestore("CapEff:\tnot-hex\n"))
     }
 
+    // SUPPRESSION-RATIONALE: [abi-compatibility] Verify deprecated grantFriendAccess guard rejects non-tier-e projects.
     @Test
     @Suppress("DEPRECATION")
     fun `grantFriendAccess rejects non-tier-e projects`() {

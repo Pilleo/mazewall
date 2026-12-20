@@ -151,24 +151,12 @@ class OwnedRuntimeTest : OwnedRuntimeTestBase() {
         }
     }
 
-    private fun newRuntimeForDirectTest(capturedEnv: InstallationEnvironment): ManagedRuntime =
-        ManagedRuntime::class.java
-            .getDeclaredConstructor(
-                RuntimeProfile::class.java,
-                InstallationEnvironment::class.java,
-                Duration::class.java,
-                Duration::class.java,
-            ).apply { isAccessible = true }
-            .newInstance(RuntimeProfile.HOTSPOT_JIT, capturedEnv, timeout, timeout)
+    private fun newRuntimeForDirectTest(capturedEnv: InstallationEnvironment): ManagedRuntime = ManagedRuntimeWhiteBox.newManagedRuntime(RuntimeProfile.HOTSPOT_JIT, capturedEnv, timeout, timeout)
 
     private fun readPrivateRuntimeField(
         runtime: ManagedRuntime,
         name: String,
-    ): Any? =
-        ManagedRuntime::class.java
-            .getDeclaredField(name)
-            .apply { isAccessible = true }
-            .get(runtime)
+    ): Any? = ManagedRuntimeWhiteBox.readField(runtime, name)
 
     private fun probeTypedGapAndSwapEngine(
         hooks: DirectClaimHooks,

@@ -307,8 +307,10 @@ public object ContainedExecutors {
         }
         ContainmentRegistryEffectInterpreter.apply(ContainmentRegistryEffect.InstallationFailed(processWide, failure))
         val landlockInForce = attempt.landlockApplied || scopeLandlockApplied(processWide)
-        if (fallback != Platform.FallbackBehavior.FAIL) {
-            if (fallback == Platform.FallbackBehavior.WARN_AND_BYPASS) {
+        when (fallback) {
+            Platform.FallbackBehavior.FAIL -> throw failure
+            Platform.FallbackBehavior.SILENT_BYPASS -> Unit
+            Platform.FallbackBehavior.WARN_AND_BYPASS -> {
                 val failureMessage = expectedInstallFailure.message ?: expectedInstallFailure.javaClass.simpleName
                 when {
                     progress.seccompApplied -> logger.warning("Installation failed after Seccomp applied: $failureMessage. The filter remains installed; completed stages=$progress.")
@@ -319,17 +321,16 @@ public object ContainedExecutors {
                     else -> logger.warning("Seccomp installation failed: $failureMessage. The receipt reports bypass; required execution will reject it.")
                 }
             }
-            return io.mazewall.enforcer.api.InstallationReceipt.failed(
-                processWide = processWide,
-                requestedPolicy = policy,
-                cause = failure,
-                fallback = fallback,
-                landlockApplied = landlockInForce,
-                progress = progress,
-                cetOutcome = attempt.cetOutcome,
-            )
         }
-        throw failure
+        return io.mazewall.enforcer.api.InstallationReceipt.failed(
+            processWide = processWide,
+            requestedPolicy = policy,
+            cause = failure,
+            fallback = fallback,
+            landlockApplied = landlockInForce,
+            progress = progress,
+            cetOutcome = attempt.cetOutcome,
+        )
     }
 
     private fun requireLiveScopingDispatcherAvailable() {

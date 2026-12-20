@@ -43,7 +43,7 @@ public final class ManagedRuntimeDispatcher implements InvocationDispatcher {
         };
     }
 
-    // Callable has a narrower throws clause than MethodInvocation; retain original Throwable identity.
+    // SUPPRESSION-RATIONALE: [host-boundary] Callable has a narrower throws clause than MethodInvocation; retain original Throwable identity.
     @SuppressWarnings("unchecked")
     private static <T, E extends Throwable> T raise(Throwable failure) throws E {
         throw (E) failure;

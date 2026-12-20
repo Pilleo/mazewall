@@ -220,8 +220,8 @@ internal class CaptureInputs(
         .routeSubset
         .map { route ->
         when (route) {
-            2 -> io.mazewall.platform.syscall.Syscall.OPEN
-            257 -> io.mazewall.platform.syscall.Syscall.OPENAT
+            io.mazewall.platform.syscall.Arch.AMD64.open -> io.mazewall.platform.syscall.Syscall.OPEN
+            io.mazewall.platform.syscall.Arch.AMD64.openat -> io.mazewall.platform.syscall.Syscall.OPENAT
             else -> error("Unsupported route")
         }
     }.toSet()

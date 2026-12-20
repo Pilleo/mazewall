@@ -1,5 +1,3 @@
-@file:Suppress("UseOrEmpty")
-
 package io.mazewall.profiler.api
 
 import io.mazewall.enforcer.api.Policy
@@ -432,7 +430,7 @@ public class BillOfBehavior(
                     paths = event.paths,
                     args = if (event is TraceEvent.Generic) event.args else emptyList(),
                     openFlagsEvidenceValue = (event as? TraceEvent.Open)?.openFlagsEvidence?.value,
-                    openFlagsUnknownSymbols = ((event as? TraceEvent.Open)?.openFlagsEvidence as? OpenFlagsEvidence.Incomplete)?.unknownSymbols ?: emptySet(),
+                    openFlagsUnknownSymbols = ((event as? TraceEvent.Open)?.openFlagsEvidence as? OpenFlagsEvidence.Incomplete)?.unknownSymbols.orEmpty(),
                     stackTrace = frames.map { frame ->
                         StackFrameDto(
                             classLoader = frame.classLoaderName,

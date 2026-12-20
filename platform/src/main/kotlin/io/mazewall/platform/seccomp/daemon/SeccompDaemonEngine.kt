@@ -412,7 +412,8 @@ public class SeccompDaemonEngine(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // Cleanup publishes retained ownership before rethrowing the exact fatal cause.
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Cleanup publishes retained ownership before rethrowing the exact fatal cause.
+    @Suppress("TooGenericExceptionCaught")
     private fun cleanupConnection(connection: SeccompConnection) {
         synchronized(connection) {
             incompleteConnections.addIfAbsent(connection)
