@@ -8,6 +8,8 @@ last_verified: 2026-12-16
 
 > **Frozen Scope (`REJECT_DEFAULT_PROMOTION`, `policy_eligibility = false`):** Tier E is retained as a frozen experimental eBPF + JVMTI syscall attribution engine. It is **not** a containment or policy-authorization mechanism, and default promotion to production enforcement remains rejected. For the complete historical design specification, appendices, and 2026-08/09 benchmark matrices, check out tag `archive/pre-doc-prune` (`docs/internals/designs/profiler/tier-e-design.md`, `tier-e-split-privilege-deployment.md`, `tier-e-testing-migration.md`).
 
+For a consolidated peer-review overview covering both the observational profiler and enforced Live Stack Scoping (`FrozenStackScoping.Live`), see [Tier E Architecture Description](tier-e-architecture.md).
+
 ## Architectural Overview
 
 Tier E attributes Linux kernel `raw_tp/sys_enter` syscall events back to explicit semantic scopes declared in Java (`MazewallContext.withContext(ContextId.of(...))`) without blocking threads like `SECCOMP_RET_USER_NOTIF`:

@@ -1,0 +1,208 @@
+---
+status: experimental
+owner_packages: ["io.mazewall.profiler.tierE", "io.mazewall.enforcer", "io.mazewall.platform.lifecycle"]
+last_verified: 2026-12-20
+---
+
+# Tier E Architecture Description
+
+This document gives reviewers a single end-to-end architectural view of **Tier E** in Mazewall as of `2026-12-20`. It covers both Tier E modes, their trust boundaries, native/eBPF/FFM internals, wire formats, security invariants, current verification evidence, and open review questions.
+
+For historical design rationale and deferred decisions, see [profiler-tier-e.md](profiler-tier-e.md) and [ADR-003](../decisions/ADR-003-loom-virtual-thread-prohibition.md). For the full Live Stack Scoping ABI specification and formal concurrency proofs, see [proposal-live-stack-scoping.md](proposal-live-stack-scoping.md).
+
+## 1. Executive Summary: The Two Modes of Tier E
+
+"Tier E" spans **two strictly separated modes** that share one native JVMTI agent binary (`libmazewall_stack_agent.so` in `profiler/native/`), with opposite trust boundaries:
+
+- **Mode A — Tier E Observational Profiler (`:profiler-tier-e`, opt-in `-PincludeTierE=true`, unpublished):** Uses eBPF + JVMTI to attribute Linux `raw_tp/sys_enter` syscalls back to Java stack frames without blocking application threads. It is **strictly observational** (`policy_eligibility = false`, `REJECT_DEFAULT_PROMOTION`): its output must never feed Seccomp, Landlock, or authorization logic.
+- **Mode B — Tier E Live Stack Scoping (`FrozenStackScoping.Live` in `:enforcer`):** Uses the same native agent in `live-stack=only` or `live-stack=shared` mode to enforce fail-closed JNI `open0`/`openat0` stack-corridor checks inside confined workers, paired with Landlock + Seccomp `USER_NOTIF` + `SECCOMP_IOCTL_NOTIF_ADDFD`. It uses **zero eBPF, zero ring buffer, zero USDT, and zero dictionary files**.
+
+| Dimension | Mode A: Observational Profiler | Mode B: Live Stack Scoping |
+|---|---|---|
+| Primary Modules | `:profiler-tier-e` + `profiler/native/` | `:enforcer` + `:platform` + `profiler/native/` |
+| Kernel Mechanism | `uprobe`/USDT + `raw_tp/sys_enter` + eBPF maps | Landlock LSM + Seccomp `USER_NOTIF` + `ADDFD` |
+| Trust Boundary | Target is untrusted; metadata is advisory only | Two-module trusted JVM + confined helper relay |
+| `policy_eligibility` | **`false`** (never feeds policy) | Enforces `open0`/`openat0` corridor inside Tier 2 |
+| Blocking Semantics | Non-blocking (ring buffer drain post-entry) | Synchronous trap; denied calls return `EPERM` |
+| Project Loom (`ADR-003`) | Prohibited (`Thread.isVirtual()` fails closed) | Prohibited (`Thread.isVirtual()` fails closed) |
+| Status (`2026-12-20`) | Frozen; A-0/A-1 passing on `feat/tier-e-plan-a` | B7 real-kernel qualified on `master` (PR #742) |
+
+## 2. System Topology & Module Ownership
+
+```mermaid
+flowchart LR
+    subgraph Target["Unprivileged Target JVM (--cap-drop=ALL, no-new-privileges)"]
+        App["Java Application (Platform Threads Only)"]
+        Agent["libmazewall_stack_agent.so (JVMTI NativeMethodBind)"]
+        Marker["mazewall_stack_marker / v2 (USDT or uprobe)"]
+        Dict["MZSE v2 / MZSD Dictionary Writer"]
+        LiveSlot["LiveStackContext Slot (live-stack=only/shared)"]
+        Worker["OwnedDomain + RuntimeWorkerContext"]
+        App --> Agent
+        Agent --> Marker
+        Agent --> Dict
+        Worker --> Agent
+        Agent --> LiveSlot
+    end
+
+    subgraph Kernel["Linux Kernel (x86_64, Initial PID NS)"]
+        Uprobe["PROG_KPROBE (uprobe/USDT)"]
+        SysEnter["raw_tp/sys_enter"]
+        TaskStore["BPF_MAP_TYPE_TASK_STORAGE + BTF"]
+        RingBuf["BPF_MAP_TYPE_RINGBUF (88 B Events)"]
+        Lsm["Landlock + Seccomp USER_NOTIF + ADDFD"]
+        Uprobe --> TaskStore
+        TaskStore --> SysEnter
+        SysEnter --> RingBuf
+    end
+
+    subgraph Collector["Privileged Collector (--privileged --pid=host)"]
+        Engine["TierEbpfEngine (Pure-Kotlin FFM bpf(2))"]
+        Joiner["TierEProfilerSession + InvocationDictionaryJoiner"]
+        Daemon["tier-e-daemon / tier-e-tools / tier-e-target-helper"]
+        Evidence["*.events.jsonl + *.tier-e.json (0600/0640)"]
+        RingBuf --> Engine
+        Engine --> Joiner
+        Dict --> Joiner
+        Joiner --> Daemon
+        Daemon --> Evidence
+    end
+
+    subgraph Supervisor["Live Mode Supervisor & Confined Helper"]
+        FFM["RealNativeStackContexts (FFM Copy)"]
+        Relay["ConfinedHelperRelay (AF_UNIX + ADDFD)"]
+        LiveSlot -. "Read & Validate Snapshot" .- FFM
+        Lsm -- "USER_NOTIF" --> Relay
+        FFM --> Relay
+    end
+
+    Marker -. "Trap on Entry/Exit" .- Uprobe
+    Worker -. "open0 / openat0" .- Lsm
+```
+
+| Component | Repository Path | Responsibility |
+|---|---|---|
+| Native JVMTI Agent | `profiler/native/src/agent.cpp`, `profiler/native/include/binding_manifest.hpp` | Exact 12-method HotSpot `NativeMethodBind` proxies, stack capture, USDT/uprobe markers, `MZSE v2`/`MZSD` writer, and `live-stack` ABI hooks |
+| Manifest v2 Probe | `profiler/native/tools/live_manifest_probe.cpp` | Standalone JVMTI probe (`libmazewall_manifest_probe.so`) verifying `MAZEWALL-MANIFEST 2` JDK/`libnio` bindings |
+| BTF Schema | `profiler-tier-e/src/main/c/btf/invocation_state.c` | Defines `mazewall_invocation_state` (24 B) and `mazewall_invocation_state_v2` (32 B) for `TASK_STORAGE` |
+| eBPF Bytecode & Engine | `profiler-tier-e/src/main/kotlin/io/mazewall/profiler/tierE/engine/` | Pure-Kotlin eBPF emitter (`TierEBpfProgramBuilder`), FFM `bpf(2)` loader (`TierEbpfEngine`, `TierEBpfMapAllocator`) |
+| Ring Buffer Decoder | `profiler-tier-e/src/main/kotlin/io/mazewall/profiler/tierE/ringbuf/` | `BpfRingBufferReader` and 88-byte `SyscallInvocationEvent` decoder |
+| Attribution & Join | `profiler-tier-e/src/main/kotlin/io/mazewall/profiler/internal/attribution/` | `AgentDefinitionFile`, `SnapshotEnvelope`, `InvocationDictionaryJoiner`, `TierEProfilerSession` |
+| Split-Privilege Daemon | `profiler-tier-e/src/main/kotlin/io/mazewall/profiler/tierE/daemon/` | `ControlProtocol`, `TierETargetRegistration`, `TierEProcessIdentityVerifier`, `tier-e-target-helper`, evidence sinks |
+| Agent CLI & Tooling | `profiler-tier-e/src/main/kotlin/io/mazewall/profiler/tierE/api/`, `src/tooling/` | `TierEAgentProfiler`, `tier-e-tools agent-run`, split-fixture controllers, benchmark/matrix harnesses |
+| Experiment Configs | `profiler/config/tier-e/` | JSON profiles (`smoke.json`, `coverage.json`, `fault-recovery.json`, `trustworthy.json`, etc.) |
+| Live Scoping Host | `enforcer/...`, `platform/...` (`RealNativeStackContexts.kt`) | `FrozenStackScoping.Live`, `ProductionDeploymentVerifier.observeV2`, `OwnedDomain`, `ConfinedHelperRelay` |
+
+Core `:profiler` remains decoupled from `:profiler-tier-e`; `:profiler-tier-e` is opt-in (`-PincludeTierE=true`) and unpublished.
+
+## 3. Observational Profiler Architecture (`:profiler-tier-e`)
+
+### 3.1 Target-Side JVMTI Agent & Dictionary Format
+
+The native agent attaches via `-agentpath:<abs-path>/libmazewall_stack_agent.so=...` and intercepts HotSpot native bindings using `JVMTI` `NativeMethodBind` against an exact 12-method allowlist in [binding_manifest.hpp](../../profiler/native/include/binding_manifest.hpp):
+
+- `sun/nio/fs/UnixNativeDispatcher`: `open0(JII)I`, `openat0(IJII)I`, `close0(I)V`, `unlink0(J)V`
+- `sun/nio/ch/UnixFileDispatcherImpl`: `read0(Ljava/io/FileDescriptor;JI)I`, `write0(Ljava/io/FileDescriptor;JI)I`, `closeIntFD(I)V`
+- `sun/nio/ch/SocketDispatcher`: `read0(Ljava/io/FileDescriptor;JI)I`, `write0(Ljava/io/FileDescriptor;JI)I`
+- `sun/nio/ch/Net`: `socket0(ZZZZ)I`, `connect0(ZLjava/io/FileDescriptor;Ljava/net/InetAddress;I)I`, `accept(Ljava/io/FileDescriptor;Ljava/io/FileDescriptor;[Ljava/net/InetSocketAddress;)I`
+
+Lookalike method signatures are rejected (`BindingKind::unsupported`). When an admitted binding is invoked in observational mode, the proxy captures the stack via `GetStackTrace`, resolves a canonical ID guarded by `SymbolizationGeneration` (invalidated on class redefinition/retransformation), mints a monotonic `invocation_id`, calls `mazewall_stack_marker(invocation_id, flags)` (or `mazewall_stack_marker_v2(invocation_id, stack_trace_id, flags)`), executes the original JNI function, and clears the marker on exit.
+
+On `x86_64`, `AUTO` selects ELF `.note.stapsdt` USDT probes (`MAZEWALL_TIER_E_USDT_MARKER`), retaining plain symbol uprobe as explicit/fallback mode.
+
+The agent writes a binary **`MZSD`** record stream (versions 1–3) decoded by [AgentDefinitionFile.kt](../../profiler-tier-e/src/main/kotlin/io/mazewall/profiler/internal/attribution/AgentDefinitionFile.kt):
+- Record types: `STACK`, `INVOCATION`, `INLINE_INVOCATION` (v3), `EXECUTION` (v2+), and `STATS` (carrying `agentLosses` plus `virtualPinnedScopes` / `virtualPinnedNanos`).
+- Wrapped in **`MZSE v2`** ([SnapshotEnvelope.kt](../../profiler-tier-e/src/main/kotlin/io/mazewall/profiler/internal/attribution/SnapshotEnvelope.kt)), a 40-byte little-endian header: magic `"MZSE"`, version `2`, flags (`CLOSED = 1`), `sessionEpoch` (8 B), `publicationId` (8 B), `watermark` (8 B), and `payloadLength` (8 B).
+- Optional `live-definitions` mode publishes periodic 100 ms snapshots to accelerate visibility, but only a closed artifact (`CLOSED` flag) after verified producer exit is terminal.
+
+### 3.2 Pure-Kotlin eBPF Engine & Maps
+
+Tier E does **not** link `libbpf` or compile a C eBPF object. [TierEBpfProgramBuilder.kt](../../profiler-tier-e/src/main/kotlin/io/mazewall/profiler/tierE/engine/TierEBpfProgramBuilder.kt) emits eBPF bytecode directly in Kotlin, and [TierEbpfEngine.kt](../../profiler-tier-e/src/main/kotlin/io/mazewall/profiler/tierE/engine/TierEbpfEngine.kt) + [TierEBpfMapAllocator.kt](../../profiler-tier-e/src/main/kotlin/io/mazewall/profiler/tierE/engine/TierEBpfMapAllocator.kt) call `bpf(2)` via JDK 25 FFM downcalls using BTF compiled from [invocation_state.c](../../profiler-tier-e/src/main/c/btf/invocation_state.c).
+
+| BPF Map | Type | Key / Value Size | Purpose |
+|---|---|---|---|
+| `invocationStorage` | `BPF_MAP_TYPE_TASK_STORAGE` (`BPF_F_NO_PREALLOC`) | `4 B` / `24 B` (v1) or `32 B` (v2) | Per-OS-task active `invocation_id`, `sequence`, `flags`, optional `stack_trace_id` |
+| `ring` | `BPF_MAP_TYPE_RINGBUF` | `0` / `0` (sized by `ringCapacity`) | Streams 88-byte `SyscallInvocationEvent` records to userspace |
+| `session` | `BPF_MAP_TYPE_ARRAY` | `4 B` / config size (1 entry) | Holds `sessionTag`, `targetTgid`, `markerAttached`, `markerGeneration`, capture admission flag |
+| `loss` | `BPF_MAP_TYPE_ARRAY` | `4 B` / `8 B` | Explicit drop, marker-failure, ambient-inactive, task-storage-unavailable, and stale-generation counters |
+| `inFlight` | `BPF_MAP_TYPE_PERCPU_ARRAY` | `4 B` / `8 B` | Tracks active `sys_enter` handlers for quiescence before teardown |
+| `contextMetric` | `BPF_MAP_TYPE_LRU_HASH` | `8 B` / `8 B` | Bounded per-context diagnostic counters |
+| `coverageEdge` | `BPF_MAP_TYPE_LRU_HASH` (optional) | `16 B` / `8 B` | Kernel deduplication for `UNIQUE_STACK_SYSCALL` mode |
+| `recoveryEdge` | `BPF_MAP_TYPE_HASH` (optional) | configurable | Marker-v2 coverage recovery edge map |
+
+Two kernel programs cooperate:
+1. **Marker Program (`PROG_KPROBE`):** Attached to `mazewall_stack_marker` / `v2` (USDT or symbol uprobe) inside the target's mapped `.so`; writes or clears the active `invocation_id` in `invocationStorage` for `bpf_get_current_task_btf()`.
+2. **Syscall Program (`raw_tp/sys_enter`):** Checks host TGID (`bpf_get_current_pid_tgid() >> 32`) against `session.targetTgid`, reads `invocationStorage`, and reserves/submits an 88-byte little-endian `SyscallInvocationEvent` ([SyscallInvocationEvent.kt](../../profiler-tier-e/src/main/kotlin/io/mazewall/profiler/tierE/ringbuf/SyscallInvocationEvent.kt)): `ktimeNs` (0), `tgid` (8), `tid` (12), `syscallNr` (16), `flags` (20), `invocationId` (24), `sequence` (32), and 6×`u64` `args` (40..87). Any missing storage, detached marker, stale generation, or ring reservation failure increments an explicit counter or sets diagnostic flag bits (`FLAG_TASK_STORAGE_UNAVAILABLE`, `FLAG_MARKER_DETACHED`, `FLAG_STALE_MARKER_GENERATION`, `FLAG_INACTIVE_INVOCATION`, `FLAG_MARKER_STATE_UNAVAILABLE`, `FLAG_ARGUMENT_READ_FAILED`).
+
+### 3.3 Split-Privilege Protocol, Join Semantics & Operator CLI
+
+```mermaid
+sequenceDiagram
+    participant Op as Operator / tier-e-target-helper
+    participant Target as Target JVM (unprivileged)
+    participant Daemon as tier-e-daemon (--privileged --pid=host)
+    participant Kernel as Linux Kernel (eBPF)
+
+    Op->>Op: Write target.reg (v1: host pid, process_incarnation, session_tag, marker_path, offset, artifact_file)
+    Daemon->>Kernel: Load BTF, create BPF maps, load marker + sys_enter programs
+    Op->>Daemon: AF_UNIX ATTACH <pid> <auto|uprobe|usdt> <agent.so> <offset> <session-hex>
+    Daemon->>Daemon: Exact match via TierETargetRegistrationResolver + verify /proc/<pid>/stat starttime
+    Daemon->>Kernel: Attach uprobe/USDT + raw_tp/sys_enter, enable admission
+    loop Active Execution
+        Target->>Kernel: Invoke marker & syscalls
+        Kernel-->>Daemon: 88 B SyscallInvocationEvent via RINGBUF
+    end
+    Target->>Target: Write closed MZSE v2 artifact on exit
+    Daemon->>Daemon: Verify process_incarnation (EXITED vs REUSED -> INCOMPLETE)
+    Daemon->>Daemon: Open artifact NOFOLLOW_LINKS, single-read SHA-256 + sessionEpoch check
+    Daemon->>Daemon: Join strictly by invocation_id (never timestamps)
+    Daemon->>Daemon: Write 0600/0640 *.events.jsonl + *.tier-e.json (policy_eligibility=false)
+    Daemon->>Kernel: Quiesce in-flight handlers, close BPF/perf FDs
+```
+
+- **Control Protocol v1 ([ControlProtocol.kt](../../profiler-tier-e/src/main/kotlin/io/mazewall/profiler/tierE/daemon/ControlProtocol.kt)):** Line-oriented `AF_UNIX` commands (`ATTACH`, `DETACH`, `STATUS`, `SHUTDOWN`) returning `OK ...` / `ERR ...`. An untrusted client cannot pick an arbitrary PID, `.so`, or artifact: `TierETargetRegistrationResolver` enforces an exact match against the operator-owned registration file ([TierETargetRegistration.kt](../../profiler-tier-e/src/main/kotlin/io/mazewall/profiler/tierE/daemon/TierETargetRegistration.kt)).
+- **Join & Retirement:** Observations join to stack definitions strictly by `invocation_id` (never by timestamps). `TierEProcessIdentityVerifier` re-reads `/proc/<pid>/stat` starttime at terminalization to distinguish `EXITED` from `REUSED` (PID reuse marks evidence incomplete).
+- **Single-Command Developer Mode:** `tier-e-tools agent-run` ([TierEAgentProfiler.kt](../../profiler-tier-e/src/main/kotlin/io/mazewall/profiler/tierE/api/TierEAgentProfiler.kt), [TIER_E_AGENT.md](../../profiler-tier-e/TIER_E_AGENT.md)) spawns a child JVM with a `ready-gate` handshake, collects into an owned temp dir, deletes the temp dir on return or throw, and emits `ProfileDocument` JSON with `coverage.complete = false`. Calling `toPolicy()` throws `IncompleteProfileException`.
+
+## 4. Enforced Live Stack Scoping Architecture (`FrozenStackScoping.Live`)
+
+Mode B repurposes `libmazewall_stack_agent.so` (`live-stack=only` or `live-stack=shared`) as a **fail-closed runtime enforcement seam** inside `:enforcer`. It shares zero runtime dependency with `:profiler-tier-e`.
+
+1. **Deployment Verification (`MAZEWALL-MANIFEST 2`):** Before enrolling any worker, `ProductionDeploymentVerifier.observeV2` verifies the pinned JDK, `libnio`, and agent artifact hashes/symbols against a manifest produced by the standalone JVMTI probe `libmazewall_manifest_probe.so` ([live_manifest_probe.cpp](../../profiler/native/tools/live_manifest_probe.cpp)). `libmazewall_stack_agent.so` exports and `DT_NEEDED` stay unchanged.
+2. **Clean Executor Tails:** Confined platform workers execute through `OwnedDomain.WorkerRunnable` -> unmangled `OwnedDomain.runWorker` -> `RuntimeWorkerContext.{enter,exit}*` -> flattened `OwnedInvocation.deliverLiveTask`, eliminating unenrollable hidden `$$Lambda` and synthetic `access$runWorker` bridge frames.
+3. **Mode Normalization:** `effective_open_mode(flags, mode)` in [agent.cpp](../../profiler/native/src/agent.cpp) matches glibc `open64`/`openat64` `__OPEN_NEEDS_MODE(oflag)` (`O_CREAT` or full `O_TMPFILE`): non-creating calls like `Files.readString` (OpenJDK 25 passes `mode = 0666` with `O_RDONLY`) normalize `mode_bits` to `0` to match the kernel `openat` syscall argument while preserving exact mode checks when creating files.
+4. **Synchronous Trap & `ADDFD` Injection:**
+   - The JNI proxy records enrolled corridor frames and invocation metadata into a lock-free `LiveStackContext` slot.
+   - Seccomp `USER_NOTIF` traps `open0`/`openat0` (never `CONTINUE` on path opens).
+   - The supervisor copies the snapshot via `RealNativeStackContexts` (FFM confined arena), validates exact `(pid, startTicks, cookie, installation, worker, tid, task, codeGeneration, invocation, publication, corridor, mode)`, opens the approved regular file via the confined helper (`ConfinedHelperRelay`, which publishes `setupReady = true` before emitting `Frame.Ready`), and injects the FD via `SECCOMP_IOCTL_NOTIF_ADDFD`.
+   - Any `Busy`, `Stale`, `Absent`, `Incomplete`, retransformation/redefinition, or direct/helperless Live call fails closed (`EPERM` or `UnsupportedOperationException`).
+
+## 5. Security Invariants & Threat Model
+
+1. **Untrusted profiler metadata (`policy_eligibility = false`):** A compromised tracee can emit arbitrary `ContextId` or marker values. Mode A output is strictly diagnostic and never authorizes Seccomp, Landlock, or capability decisions.
+2. **Fail-unknown degradation:** Every uncertain window (pre-attach syscalls, ring-buffer drops, storage-create failure, missing/unclosed dictionary) degrades explicitly to `ContextId.UNKNOWN = 0`, `NO_ACTIVE_INVOCATION`, or `INCOMPLETE` — never to a neighbor context or timestamp guess.
+3. **Platform threads only (`ADR-003`):** `Thread.isVirtual()` fails closed at scope entry. Both eBPF `task_storage` and Landlock/Seccomp bind to kernel OS tasks (`carrier LWP`), so parking a virtual thread mid-scope would leak state onto unrelated virtual threads.
+4. **Initial PID namespace required:** `bpf_get_current_pid_tgid()` reports host-global TGIDs. Both registration files and privileged Docker runs require `--pid=host`; `HostPidGate` refuses non-initial PID namespaces before launching.
+5. **Split-privilege registration & artifact hygiene:** Operator-owned registration files bind host `pid` + `process_incarnation` + `session_tag` + `.so` path/offset. Dictionary artifacts are opened with `NOFOLLOW_LINKS`, bounded single-read hashed, and checked for matching `sessionEpoch`; evidence files are written `0600` (or `0640` for selected group) with ACL sanitization.
+6. **Live Stack Scoping fail-closed boundary:** Zero `CONTINUE` on path opens; any `Instrumentation.retransformClasses` or `redefineClasses` event permanently invalidates the enrolled generation; direct/helperless Live installs are refused.
+7. **Architecture qualification:** `x86_64` is the qualified ABI. Non-`x86_64` ABIs remain unqualified for Tier E eBPF/USDT.
+
+## 6. Current Verification State & Open Review Questions
+
+| Scope | Environment / Branch | Result (`2026-12-20`) |
+|---|---|---|
+| Mode B (Plan B: PR #740 + PR #742) | `master` (`6b39e1cf2`), CI Run `50672396634` | **9/9 CI green**; 130/130 native `ctest`; host B7 qualification passing; confined Docker B7 E2E passing (`B7_REAL_KERNEL_E2E_PASSED`) |
+| Mode A Compile & Host Tests (A-0) | `feat/tier-e-plan-a` (`-PincludeTierE=true`) | 6/6 source sets compile; **1048/1048** `test` (1 skipped); **20/20** `installedDistributionTest`; `ktlintCheck`, `detektMain`, `installDist`, `validateDocRefs`, `validateBacklog` pass |
+| Mode A Tooling Static Analysis | `feat/tier-e-plan-a` `:profiler-tier-e:detektTooling` | **68 pre-existing errors** in frozen `src/tooling/` (55 `NullableToStringCall`, 6 `IgnoredReturnValue`, 3 `CastNullableToNonNullableType`, 2 `HasPlatformType`, 2 `ForbiddenImport`) |
+| Mode A Real-Kernel `agent-run` (A-1) | `mazewall-tier-e-rootful:latest` (kernel `7.2.11-x64v3-xanmod1`) | **PASS** (`exit=0`, `stack-captures=19`, `stack-failures=0`, `droppedEvents=0`, `OPENAT`/`READ`/`UNLINK`/`WRITE` with stacks, `complete=false`) |
+| Mode A Rootful Suite (A-1) | `:profiler-tier-e:rootfulContainerTest --rerun` | **26/26 PASS** (0 failed, 0 skipped, 13m35s; no leaked containers) |
+| Mode A `freshJvmTest` (A-1) | `mazewall-tier-e-rootful:latest` (separate JVMs) | **4/4 PASS** (`TierEEndToEndIntegrationTest` 3/3, `TierEDaemonNativeWorkflowIntegrationTest` 1/1; 0 failed, 0 skipped) |
+| Mode A Differential Smoke (A-1) | `TierEDifferentialSmoke` (100 iters, vs `USER_NOTIF`) | **PASS** (`resolved=514/514`, `wrong=0`, `lost=0`, `tierENs=95.8ms`, `userNotifNs=2.44s`, **25.48x speedup**; `go` absent from image) |
+
+### Open Questions for Peer Review
+
+1. **CI Coverage for `:profiler-tier-e`:** Should we add a host-only CI job running `-PincludeTierE=true :profiler-tier-e:unitCheck` (plus compile/ktlint) so API drift like `clock_gettime -> clockGettime` cannot silently break `:profiler-tier-e` again?
+2. **Tooling Footprint vs. Detekt Debt:** `profiler-tier-e/src/tooling/` holds 127 files (~30 CLI subcommands) with 68 pre-existing `detektTooling` errors. Should we prune obsolete benchmark subcommands around `agent-run`, or fix detekt across the entire tooling set?
+3. **Single vs. Split Native Agent Artifact:** Both Mode A (observational) and Mode B (Live enforcement) currently compile into one `libmazewall_stack_agent.so` gated by startup flags (`live-stack=only`/`shared` vs diagnostic). Is keeping one binary preferable for maintenance, or should they split to minimize the Live enforcement attack surface?
+4. **Permanent Boundary Confirmation:** Confirm that `:profiler-tier-e` remains permanently frozen/observational (`policy_eligibility = false`), with all future enforcement work staying solely on `FrozenStackScoping.Live` + Landlock/Seccomp `USER_NOTIF` + `ADDFD`.
+5. **Non-`x86_64` Support:** Confirm whether `aarch64` stays explicitly out of scope for Tier E eBPF/USDT.
