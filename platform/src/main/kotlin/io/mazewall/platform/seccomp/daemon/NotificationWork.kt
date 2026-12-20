@@ -12,12 +12,12 @@ import java.util.concurrent.atomic.AtomicBoolean
  * arranges disposal of late results; it must not wait for arbitrary code to finish.
  */
 @MazewallInternal
-internal interface NotificationWork : AutoCloseable {
+public interface NotificationWork : AutoCloseable {
     /**
      * Registers the reactor-owned completion signal before the first [poll].
      * Worker threads may signal readiness, but only the reactor may claim a reply lease.
      */
-    fun bindCompletionWakeup(wakeup: NotificationCompletionWakeup) {}
+    public fun bindCompletionWakeup(wakeup: NotificationCompletionWakeup) {}
 
     context(arena: NativeArena)
     public fun poll(): NotificationProgress
@@ -26,12 +26,13 @@ internal interface NotificationWork : AutoCloseable {
 }
 
 /** A bounded, session-local signal used only to wake the reactor after preparation completes. */
-internal fun interface NotificationCompletionWakeup {
-    fun signal()
+@MazewallInternal
+public fun interface NotificationCompletionWakeup {
+    public fun signal()
 }
 
 @MazewallInternal
-internal sealed interface NotificationProgress {
+public sealed interface NotificationProgress {
     public data object Await : NotificationProgress
 
     /** Only the reactor invokes [reply], after claiming its single terminal lease. */
@@ -43,8 +44,9 @@ internal sealed interface NotificationProgress {
 }
 
 /** A failed/gone reply still consumes the lease; it can never be followed by denial. */
-internal class NotificationReplyLease {
+@MazewallInternal
+public class NotificationReplyLease {
     private val claimed = AtomicBoolean(false)
 
-    fun claim(): Boolean = claimed.compareAndSet(false, true)
+    public fun claim(): Boolean = claimed.compareAndSet(false, true)
 }

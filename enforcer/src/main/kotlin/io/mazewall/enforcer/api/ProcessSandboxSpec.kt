@@ -72,7 +72,8 @@ public class ProcessSandboxSpec internal constructor(
         }
     }
 
-    internal fun withCompiledRules(
+    @io.mazewall.platform.lifecycle.MazewallInternal
+    public fun withCompiledRules(
         readOnlyPaths: Set<Path>,
         readWritePaths: Set<Path>,
         extraExecutables: Set<Path>,

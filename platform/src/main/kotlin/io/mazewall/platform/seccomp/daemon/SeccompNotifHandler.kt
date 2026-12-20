@@ -8,22 +8,25 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.platform.lifecycle.MazewallInternal
 
-internal enum class NotifResult {
+@MazewallInternal
+public enum class NotifResult {
     HANDLED,
     TERMINATE,
     PASS_THROUGH,
 }
 
 /** A normal producer boundary, distinct from transport, reply and reactor failure. */
-internal enum class SeccompStreamEnd { PRODUCER_EXIT, PASS_THROUGH }
+@MazewallInternal
+public enum class SeccompStreamEnd { PRODUCER_EXIT, PASS_THROUGH }
 
 /**
  * Strategy interface for processing seccomp user notifications inside [SeccompSessionHandler].
  */
 @io.mazewall.platform.lifecycle.MazewallInternal
-internal interface SeccompNotifHandler {
-    public fun endStream(reason: SeccompStreamEnd) = Unit
+public interface SeccompNotifHandler {
+    public fun endStream(reason: SeccompStreamEnd): Unit = Unit
 
     context(arena: NativeArena)
     public fun beginNotification(

@@ -16,78 +16,86 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.socket.SocketManager
 import java.util.Collections
 import java.util.IdentityHashMap
 
 /** Private control traffic shares the accepted socket owner, never its listener. */
-internal sealed interface PreludeOutcome {
-    data object LegacyListener : PreludeOutcome
+@MazewallInternal
+public sealed interface PreludeOutcome {
+    public data object LegacyListener : PreludeOutcome
 
-    data object Handled : PreludeOutcome
+    public data object Handled : PreludeOutcome
 
-    class LiveListener(
-        val admission: LiveListenerAdmission,
+    public class LiveListener(
+        public val admission: LiveListenerAdmission,
     ) : PreludeOutcome
 }
 
 /** Connection-owned one-shot admission; its producer retains the original setup. */
-internal interface LiveListenerAdmission : AutoCloseable
+@MazewallInternal
+public interface LiveListenerAdmission : AutoCloseable
 
-internal class SeccompConnectionHooks(
-    val connectionAcceptor: (
+@MazewallInternal
+public class SeccompConnectionHooks(
+    public val connectionAcceptor: (
         (FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) -> FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>
     )? = null,
-    val beforeListener: ((FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>, Deadline) -> PreludeOutcome)? = null,
-    val liveListenerFactory: (
+    public val beforeListener: ((FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>, Deadline) -> PreludeOutcome)? = null,
+    public val liveListenerFactory: (
         (
             LiveListenerAdmission,
             FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
             FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
         ) -> SeccompNotifHandler
     )? = null,
-    val afterConnectionClosed: ((FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>, SeccompCleanupOutcome) -> Unit)? = null,
-    val diagnostics: DiagnosticSink = DiagnosticSink.STDERR,
+    public val afterConnectionClosed: ((FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>, SeccompCleanupOutcome) -> Unit)? = null,
+    public val diagnostics: DiagnosticSink = DiagnosticSink.STDERR,
 )
 
 /** Result of the bounded daemon handshake acknowledgement write. */
-internal sealed interface HandshakeWriteOutcome {
-    data object Sent : HandshakeWriteOutcome
+@MazewallInternal
+public sealed interface HandshakeWriteOutcome {
+    public data object Sent : HandshakeWriteOutcome
 
     /** The socket was not writable; the reactor must poll before trying again. */
-    data object RetryAfterPoll : HandshakeWriteOutcome
+    public data object RetryAfterPoll : HandshakeWriteOutcome
 
-    data object TimedOut : HandshakeWriteOutcome
+    public data object TimedOut : HandshakeWriteOutcome
 
-    data class Failed(
+    public data class Failed(
         val errno: Int,
     ) : HandshakeWriteOutcome
 }
 
 /** Deadlines follow connection objects, never recyclable integer descriptor values. */
-internal class HandshakeDeadlineRegistry {
+@MazewallInternal
+public class HandshakeDeadlineRegistry {
     private val deadlines = Collections.synchronizedMap(IdentityHashMap<SeccompConnection, Deadline>())
 
-    fun getOrCreate(
+    public fun getOrCreate(
         connection: SeccompConnection,
         create: () -> Deadline,
     ): Deadline = synchronized(deadlines) { deadlines[connection] ?: create().also { deadlines[connection] = it } }
 
-    fun remove(connection: SeccompConnection): Deadline? = deadlines.remove(connection)
+    public fun remove(connection: SeccompConnection): Deadline? = deadlines.remove(connection)
 
-    val size: Int get() = deadlines.size
+    public val size: Int get() = deadlines.size
 }
 
-internal sealed interface SeccompConnectionStep {
-    data object Stay : SeccompConnectionStep
+@MazewallInternal
+public sealed interface SeccompConnectionStep {
+    public data object Stay : SeccompConnectionStep
 
-    data class Emit(
+    public data class Emit(
         val event: SeccompConnectionEvent,
     ) : SeccompConnectionStep
 }
 
 /** Drives one nonblocking poll/accept/ACK step for an admitted seccomp connection. */
-internal class SeccompConnectionStepper(
+@MazewallInternal
+public class SeccompConnectionStepper(
     private val raw: RawSyscallOperations,
     private val socketManager: SocketManager,
     private val handshakeDeadlines: HandshakeDeadlineRegistry,
@@ -101,7 +109,7 @@ internal class SeccompConnectionStepper(
         Deadline,
     ) -> HandshakeWriteOutcome,
 ) {
-    fun nextStep(
+    public fun nextStep(
         arena: NativeArena,
         connection: SeccompConnection,
         socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,

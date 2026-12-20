@@ -6,12 +6,14 @@ import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeMemory
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.platform.lifecycle.MazewallInternal
 
 /**
  * Wait until a stream socket is readable, bounded by [timeoutMs].
  * Implemented by the caller via poll so [SocketIo] does not take [io.mazewall.RawSyscallOperations].
  */
-internal fun interface SocketPoll {
+@MazewallInternal
+public fun interface SocketPoll {
     public fun poll(timeoutMs: Int): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>
 }
 
@@ -19,7 +21,8 @@ internal fun interface SocketPoll {
  * Stream sockets do not preserve message boundaries. Callers must loop until
  * [total] bytes move or a non-[EINTR] error / zero-length transfer occurs.
  */
-internal object SocketIo {
+@MazewallInternal
+public object SocketIo {
     public fun writeFully(
         memory: NativeMemory,
         fd: FileDescriptor<*, FdState.Open, FdOwnership>,

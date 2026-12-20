@@ -15,7 +15,7 @@ import java.util.WeakHashMap
  * independent supervisor and profiler sessions cannot share this single exception.
  */
 @MazewallInternal
-internal object DaemonPtracer {
+public object DaemonPtracer {
     private val selected = WeakHashMap<NativeProcess, Process>()
 
     @Synchronized

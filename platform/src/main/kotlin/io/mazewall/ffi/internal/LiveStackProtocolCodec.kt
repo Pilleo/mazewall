@@ -27,6 +27,7 @@ import io.mazewall.platform.engine.PublicationId
 import io.mazewall.platform.engine.TaskLease
 import io.mazewall.platform.engine.WorkerCapacity
 import io.mazewall.platform.engine.WorkerOwner
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
 import java.lang.foreign.Arena
@@ -35,7 +36,8 @@ import java.lang.foreign.ValueLayout.JAVA_BYTE
 import java.lang.foreign.ValueLayout.JAVA_INT
 import java.lang.foreign.ValueLayout.JAVA_LONG
 
-internal object LiveStackProtocolCodec {
+@MazewallInternal
+public object LiveStackProtocolCodec {
     private val commonPairs = setOf(
         STATUS_OK to REASON_NONE,
         STATUS_INVALID_ARGUMENT to REASON_MALFORMED,
@@ -129,12 +131,12 @@ internal object LiveStackProtocolCodec {
         REASON_RETRANSFORM_UNAVAILABLE to LiveUnsupportedReason.RetransformUnavailable,
     )
 
-    fun deploymentProcess(tuple: LongArray): ProcessIdentity {
+    public fun deploymentProcess(tuple: LongArray): ProcessIdentity {
         nativeCheck(tuple.size == PROCESS_TUPLE_SIZE && tuple[COOKIE_INDEX] != 0L && tuple[START_TICKS_INDEX] != 0L && tuple[PID_INDEX] in 1..Int.MAX_VALUE.toLong())
         return ProcessIdentity(Pid(tuple[PID_INDEX].toInt()), ProcessCookie(tuple[COOKIE_INDEX].toULong()), ProcessStartTicks(tuple[START_TICKS_INDEX].toULong()))
     }
 
-    fun header(
+    public fun header(
         output: MemorySegment,
         bytes: Int,
         raw: Int,
@@ -148,7 +150,7 @@ internal object LiveStackProtocolCodec {
         return output.get(JAVA_INT, LiveStackLayouts.reasonOffset)
     }
 
-    fun validateInfoPayload(
+    public fun validateInfoPayload(
         output: MemorySegment,
         process: ProcessIdentity,
         mask: Int,
@@ -168,7 +170,7 @@ internal object LiveStackProtocolCodec {
         nativeCheck(mask in 1..ALL_BINDINGS && output.get(JAVA_INT, LiveStackLayouts.infoBindings) == mask && output.get(JAVA_INT, LiveStackLayouts.infoReserved) == 0)
     }
 
-    fun validateEnrollmentTuple(
+    public fun validateEnrollmentTuple(
         tuple: LongArray,
         installationId: Long,
         classCount: Int,
@@ -185,33 +187,33 @@ internal object LiveStackProtocolCodec {
         return VerifiedEnrollmentTuple(tuple[GENERATION_INDEX], classTokens, methodTokens)
     }
 
-    fun zeroPayload(output: MemorySegment) {
+    public fun zeroPayload(output: MemorySegment) {
         for (offset in LiveStackLayouts.payloadOffset until output.byteSize()) nativeCheck(output.get(JAVA_BYTE, offset) == 0.toByte())
     }
 
-    fun semanticId(value: Long): Boolean = value in 1..LIVE_MAX_ID
+    public fun semanticId(value: Long): Boolean = value in 1..LIVE_MAX_ID
 
-    fun nativeCheck(valid: Boolean) {
+    public fun nativeCheck(valid: Boolean) {
         if (!valid) throw MalformedResult()
     }
 
-    fun legalInfoPair(
+    public fun legalInfoPair(
         status: Int,
         reason: Int,
     ): Boolean = (status to reason) in infoPairs
 
-    fun legalOperationPair(
+    public fun legalOperationPair(
         operation: LiveStackOperation,
         status: Int,
         reason: Int,
     ): Boolean = (status to reason) in operationPairs.getValue(operation)
 
-    fun failure(
+    public fun failure(
         status: Int,
         reason: Int,
     ): LiveFailure = LiveFailure(requireEntry(failureStatuses[status]), requireEntry(failureReasons[reason]))
 
-    fun readFailure(
+    public fun readFailure(
         status: Int,
         reason: Int,
     ): LiveRead =
@@ -227,7 +229,7 @@ internal object LiveStackProtocolCodec {
             else -> throw MalformedResult()
         }
 
-    fun pendingReasonForBusyFailure(reason: LiveFailureReason): LivePendingReason =
+    public fun pendingReasonForBusyFailure(reason: LiveFailureReason): LivePendingReason =
         when (reason) {
             LiveFailureReason.SlotContended -> LivePendingReason.SlotContended
             LiveFailureReason.NotPhysicallyRetired -> LivePendingReason.NotPhysicallyRetired
@@ -240,7 +242,7 @@ internal object LiveStackProtocolCodec {
             -> throw MalformedResult()
         }
 
-    fun refusedReadForFailure(failure: LiveFailure): LiveRead =
+    public fun refusedReadForFailure(failure: LiveFailure): LiveRead =
         when (failure.reason) {
             LiveFailureReason.MissingBinding -> LiveRead.Unsupported(LiveUnsupportedReason.MissingBinding)
             LiveFailureReason.RuntimeMismatch -> LiveRead.Unsupported(LiveUnsupportedReason.RuntimeMismatch)
@@ -259,7 +261,7 @@ internal object LiveStackProtocolCodec {
             -> LiveRead.Incomplete(LiveIncompleteReason.NativeFailure)
         }
 
-    fun decodeMatchStatus(
+    public fun decodeMatchStatus(
         output: MemorySegment,
         raw: Int,
     ): LiveArgumentMatch {
@@ -273,7 +275,7 @@ internal object LiveStackProtocolCodec {
         }
     }
 
-    fun request(
+    public fun request(
         process: ProcessIdentity,
         arena: Arena,
         operation: LiveStackOperation,
@@ -289,7 +291,7 @@ internal object LiveStackProtocolCodec {
             writeRequestFields(request, process, operation, owner, worker, task, capacity, generation, tid, invocation)
         }
 
-    fun matchRequest(
+    public fun matchRequest(
         process: ProcessIdentity,
         arena: Arena,
         task: TaskLease,
@@ -317,7 +319,7 @@ internal object LiveStackProtocolCodec {
             request.set(JAVA_LONG, LiveStackLayouts.matchRequestReserved, 0L)
         }
 
-    fun decodeReceipt(
+    public fun decodeReceipt(
         output: MemorySegment,
         operation: LiveStackOperation,
         process: ProcessIdentity,
@@ -336,7 +338,7 @@ internal object LiveStackProtocolCodec {
         )
     }
 
-    fun validateReceipt(
+    public fun validateReceipt(
         output: MemorySegment,
         operation: LiveStackOperation,
         process: ProcessIdentity,
@@ -364,7 +366,7 @@ internal object LiveStackProtocolCodec {
         nativeCheck(output.get(JAVA_INT, LiveStackLayouts.receiptCapacity) == retainedCapacity && output.get(JAVA_INT, LiveStackLayouts.receiptSlots) == retainedCapacity)
     }
 
-    fun decodeSnapshot(
+    public fun decodeSnapshot(
         output: MemorySegment,
         process: ProcessIdentity,
         bindingMask: Int,
@@ -491,7 +493,8 @@ internal object LiveStackProtocolCodec {
     }
 }
 
-internal data class VerifiedEnrollmentTuple(
+@MazewallInternal
+public data class VerifiedEnrollmentTuple(
     val generation: Long,
     val classTokens: List<Long>,
     val methodTokens: List<Long>,

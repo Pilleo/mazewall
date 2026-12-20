@@ -17,15 +17,20 @@ import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.fd.use
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.syscall.ErrnoMapping
 import java.io.IOException
 
-internal const val MIN_SAFE_CHILD_FD: Int = 3
-internal const val STDERR_FD: Int = 2
+@MazewallInternal
+public const val MIN_SAFE_CHILD_FD: Int = 3
+
+@MazewallInternal
+public const val STDERR_FD: Int = 2
 
 /** Mapping of a normalized child descriptor (`sourceFd >= MIN_SAFE_CHILD_FD`) to a lower child slot (`< minUnreservedFd`). */
-internal data class Dup2Binding(
+@MazewallInternal
+public data class Dup2Binding(
     val sourceFd: Int,
     val targetFd: Int,
 ) {
@@ -39,8 +44,9 @@ internal data class Dup2Binding(
 }
 
 /** Strategy to close non-`O_CLOEXEC` descriptors above FD 2 strictly after all `adddup2` actions. */
-internal sealed interface ChildCloseStrategy {
-    data class CloseFrom(
+@MazewallInternal
+public sealed interface ChildCloseStrategy {
+    public data class CloseFrom(
         val lowFd: Int = MIN_SAFE_CHILD_FD,
     ) : ChildCloseStrategy {
         init {
@@ -48,7 +54,7 @@ internal sealed interface ChildCloseStrategy {
         }
     }
 
-    data class ExplicitCloses(
+    public data class ExplicitCloses(
         val fds: List<Int>,
     ) : ChildCloseStrategy {
         init {
@@ -56,7 +62,7 @@ internal sealed interface ChildCloseStrategy {
         }
     }
 
-    data class CloseRangeUnshare(
+    public data class CloseRangeUnshare(
         val lowFd: Int = MIN_SAFE_CHILD_FD,
     ) : ChildCloseStrategy {
         init {
@@ -72,7 +78,8 @@ internal sealed interface ChildCloseStrategy {
  * `addclosefrom_np` or explicit `addclose` actions, and all temporary source FDs sit at
  * `>= minUnreservedFd` so child target slots `0 until minUnreservedFd` are never clobbered.
  */
-internal data class SubprocessFileActionsPlan(
+@MazewallInternal
+public data class SubprocessFileActionsPlan(
     val workingDir: String,
     val dup2Bindings: List<Dup2Binding>,
     val closeStrategy: ChildCloseStrategy,
@@ -110,7 +117,7 @@ internal data class SubprocessFileActionsPlan(
         }
     }
 
-    fun applyTo(
+    public fun applyTo(
         engine: NativeEngine,
         arena: NativeArena,
         actions: ManagedSegment,
@@ -146,7 +153,8 @@ internal data class SubprocessFileActionsPlan(
  * clobbering across multiple `adddup2` calls and guaranteeing `oldfd != newfd` (so `dup2`
  * clears `FD_CLOEXEC`).
  */
-internal fun <R : FileDescriptorRole> normalizeChildStdioFd(
+@MazewallInternal
+public fun <R : FileDescriptorRole> normalizeChildStdioFd(
     engine: NativeEngine,
     fd: FileDescriptor<R, FdState.Open, FdOwnership.Owned>,
     role: R,
@@ -173,13 +181,15 @@ private fun <R : FileDescriptorRole> closeOriginalAfterDup(
     )
 
 /** Probes whether host FD [fdNum] is currently open (`fcntl(fd, F_GETFD) >= 0`). */
-internal fun isHostFdOpen(
+@MazewallInternal
+public fun isHostFdOpen(
     engine: NativeEngine,
     fdNum: Int,
 ): Boolean = engine.raw.fcntl(FileDescriptor.generic(fdNum), NativeConstants.F_GETFD, 0L).isSuccess()
 
 /** Probes whether [fdNum] is currently open in this process without `FD_CLOEXEC`. */
-internal fun isFdMissingCloseOnExec(
+@MazewallInternal
+public fun isFdMissingCloseOnExec(
     engine: NativeEngine,
     fdNum: Int,
 ): Boolean {
@@ -189,7 +199,8 @@ internal fun isFdMissingCloseOnExec(
 }
 
 /** Duplicates [hostFd] into an owned descriptor with `FD_CLOEXEC` at slot `>= minSafeFd`. */
-internal fun duplicateHostFdToSafeSlot(
+@MazewallInternal
+public fun duplicateHostFdToSafeSlot(
     engine: NativeEngine,
     hostFd: Int,
     minSafeFd: Int = MIN_SAFE_CHILD_FD,
@@ -199,7 +210,8 @@ internal fun duplicateHostFdToSafeSlot(
         .getFdOrThrow("fcntl($hostFd, F_DUPFD_CLOEXEC)", FileDescriptorRole.Generic)
 
 /** Marks a descriptor `O_NONBLOCK` for Loom-safe `epoll` I/O. */
-internal fun <R : FileDescriptorRole> configureNonBlockingFd(
+@MazewallInternal
+public fun <R : FileDescriptorRole> configureNonBlockingFd(
     engine: NativeEngine,
     fd: FileDescriptor<R, FdState.Open, FdOwnership.Owned>,
 ) {
@@ -210,7 +222,8 @@ internal fun <R : FileDescriptorRole> configureNonBlockingFd(
 }
 
 /** Clears `O_NONBLOCK` on a descriptor handed to a child expecting standard blocking I/O. */
-internal fun <R : FileDescriptorRole> clearNonBlockingFd(
+@MazewallInternal
+public fun <R : FileDescriptorRole> clearNonBlockingFd(
     engine: NativeEngine,
     fd: FileDescriptor<R, FdState.Open, FdOwnership.Owned>,
 ) {
@@ -223,7 +236,8 @@ internal fun <R : FileDescriptorRole> clearNonBlockingFd(
 }
 
 /** Marks a parent pipe end `O_NONBLOCK` for Loom-safe `epoll` I/O. */
-internal fun configureNonBlockingPipeFd(
+@MazewallInternal
+public fun configureNonBlockingPipeFd(
     engine: NativeEngine,
     pipeFd: FileDescriptor<FileDescriptorRole.Pipe, FdState.Open, FdOwnership.Owned>,
 ) {
@@ -238,7 +252,8 @@ internal fun configureNonBlockingPipeFd(
  * fails fast instead of pinning a Virtual Thread carrier, then clears `O_NONBLOCK` before
  * child handoff.
  */
-internal fun connectUnixSocketNoFollow(
+@MazewallInternal
+public fun connectUnixSocketNoFollow(
     engine: NativeEngine,
     socketPath: String,
 ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
@@ -309,7 +324,8 @@ private fun connectOnceViaProcFd(
  * - clears inherited signal mask (`sigemptyset`)
  * - restores `SIGPIPE` default disposition (`SIG_DFL`) so HotSpot's `SIG_IGN` does not leak
  */
-internal fun configureDefaultSpawnAttr(
+@MazewallInternal
+public fun configureDefaultSpawnAttr(
     engine: NativeEngine,
     arena: NativeArena,
     attr: ManagedSegment,
@@ -334,7 +350,8 @@ internal fun configureDefaultSpawnAttr(
 }
 
 /** Parameters for launching one child via [SubprocessSpawnHelper]. */
-internal data class SubprocessSpawnRequest(
+@MazewallInternal
+public data class SubprocessSpawnRequest(
     val engine: NativeEngine,
     val executablePath: String,
     val argvStrings: List<String>,
@@ -343,15 +360,17 @@ internal data class SubprocessSpawnRequest(
 )
 
 /** Allows `beforeSpawn` callbacks to append extra child-close FDs under [ChildCloseStrategy.ExplicitCloses]. */
-internal fun interface ExtraChildCloseSink {
-    fun addExtraClose(fd: Int)
+@MazewallInternal
+public fun interface ExtraChildCloseSink {
+    public fun addExtraClose(fd: Int)
 }
 
 /** Thread-confined native `posix_spawn` invocation helper. */
-internal object SubprocessSpawnHelper {
+@MazewallInternal
+public object SubprocessSpawnHelper {
     private const val PID_BYTES = 4L
 
-    fun spawn(
+    public fun spawn(
         engine: NativeEngine,
         executablePath: String,
         argvStrings: List<String>,
@@ -362,12 +381,12 @@ internal object SubprocessSpawnHelper {
             SubprocessSpawnRequest(engine, executablePath, argvStrings, envpStrings, fileActionsPlan),
         )
 
-    fun spawn(
+    public fun spawn(
         request: SubprocessSpawnRequest,
         beforeSpawn: () -> Unit = {},
     ): Int = spawnWithCloseSink(request) { _ -> beforeSpawn() }
 
-    fun spawnWithCloseSink(
+    public fun spawnWithCloseSink(
         request: SubprocessSpawnRequest,
         beforeSpawn: (ExtraChildCloseSink) -> Unit,
     ): Int {

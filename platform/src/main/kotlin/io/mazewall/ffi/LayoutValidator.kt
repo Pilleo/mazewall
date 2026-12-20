@@ -1,5 +1,6 @@
 package io.mazewall.ffi
 
+import io.mazewall.platform.lifecycle.MazewallInternal
 import java.lang.foreign.MemoryLayout
 import java.lang.foreign.StructLayout
 
@@ -8,8 +9,9 @@ import java.lang.foreign.StructLayout
  * to ensure they match target ABI expectations.
  */
 
-internal object LayoutValidator {
-    fun validate() {
+@MazewallInternal
+public object LayoutValidator {
+    public fun validate() {
         validateLayout(Layouts.SOCK_FILTER, expectedSize = 8, expectedAlignment = 4) {
             assertOffset("code", 0)
             assertOffset("jt", 2)
@@ -205,7 +207,7 @@ internal object LayoutValidator {
     private const val STAT_X86_64_MODE_OFFSET: Long = 24L
     private const val STAT_AARCH64_MODE_OFFSET: Long = 16L
 
-    internal fun validateLayout(
+    public fun validateLayout(
         layout: StructLayout,
         expectedSize: Long,
         expectedAlignment: Long,
@@ -220,10 +222,10 @@ internal object LayoutValidator {
         LayoutValidationScope(layout).block()
     }
 
-    internal class LayoutValidationScope(
+    public class LayoutValidationScope(
         private val layout: StructLayout,
     ) {
-        fun assertOffset(
+        public fun assertOffset(
             fieldName: String,
             expectedOffset: Long,
         ) {

@@ -4,8 +4,10 @@ package io.mazewall.platform.lifecycle
  * Type-safe wrapper for system call numbers.
  */
 @JvmInline
-internal value class SyscallNumber(
-    internal val nr: Int,
+@MazewallInternal
+public value class SyscallNumber(
+@MazewallInternal
+    public val nr: Int,
 ) {
     override fun toString(): String = "nr($nr)"
 }
@@ -14,8 +16,10 @@ internal value class SyscallNumber(
  * Type-safe wrapper for POSIX error numbers.
  */
 @JvmInline
-internal value class Errno(
-    internal val value: Int,
+@MazewallInternal
+public value class Errno(
+@MazewallInternal
+    public val value: Int,
 ) {
     override fun toString(): String = "errno($value)"
 }
@@ -122,11 +126,14 @@ public value class CloneFlags(
 public value class Deadline(
     public val nanoTime: Long,
 ) {
-    internal fun remainingNanos(): Long = remainingNanos(System.nanoTime())
+    @MazewallInternal
+    public fun remainingNanos(): Long = remainingNanos(System.nanoTime())
 
-    internal fun remainingNanos(nowNanoTime: Long): Long = (nanoTime - nowNanoTime).coerceAtLeast(0L)
+@MazewallInternal
+    public fun remainingNanos(nowNanoTime: Long): Long = (nanoTime - nowNanoTime).coerceAtLeast(0L)
 
-    internal fun join(thread: Thread) {
+@MazewallInternal
+    public fun join(thread: Thread) {
         val remaining = remainingNanos()
         if (thread.isAlive && remaining > 0L) {
             val millis = java.util.concurrent.TimeUnit.NANOSECONDS
@@ -149,7 +156,8 @@ public value class Deadline(
     public fun isExpired(nowNanoTime: Long = System.nanoTime()): Boolean = remainingNanos(nowNanoTime) == 0L
 
     public companion object {
-        internal fun afterDuration(
+        @MazewallInternal
+        public fun afterDuration(
             timeout: java.time.Duration,
             nowNanoTime: Long = System.nanoTime(),
         ): Deadline {

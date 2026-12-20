@@ -35,10 +35,14 @@ abstract class CapCheckpointRestoreValueSource : ValueSource<Boolean, ValueSourc
 }
 
 /** Grants internal Kotlin visibility across [friendProjectPaths] using packaged JAR artifacts. */
+@Deprecated("Retired for active modules; retained only for frozen :profiler-tier-e.")
 fun Project.grantFriendAccess(
     compilationNames: Set<String>,
     vararg friendProjectPaths: String,
 ) {
+    require(path == ":profiler-tier-e") {
+        "Cross-module grantFriendAccess is retired for $path; use JPMS qualified exports and @MazewallInternal public APIs instead."
+    }
     val targetProject = this
     val allowedFriends = friendProjectPaths.toSet()
     val jarElement = objects.named(LibraryElements::class.java, LibraryElements.JAR)

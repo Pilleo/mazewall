@@ -1,6 +1,7 @@
 package io.mazewall.platform.fd
 
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.lifecycle.MazewallInternal
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Single-use evidence attached by the native boundary to a descriptor acquisition result. */
@@ -11,19 +12,23 @@ public class NativeDescriptorReceipt private constructor(
     private val consumed = AtomicBoolean()
 
     @JvmSynthetic
-    internal fun <R : FileDescriptorRole> consume(role: R): FileDescriptor<R, FdState.Open, FdOwnership.Owned> {
+    @MazewallInternal
+    public fun <R : FileDescriptorRole> consume(role: R): FileDescriptor<R, FdState.Open, FdOwnership.Owned> {
         check(consumed.compareAndSet(false, true)) { "Native descriptor acquisition receipt has already been consumed" }
         return FileDescriptor.withRole(descriptor, role)
     }
 
-    internal companion object {
+    @MazewallInternal
+    public companion object {
         @JvmSynthetic
-        internal fun acquired(value: Int): NativeDescriptorReceipt = NativeDescriptorReceipt(value)
+        @MazewallInternal
+        public fun acquired(value: Int): NativeDescriptorReceipt = NativeDescriptorReceipt(value)
     }
 }
 
 @JvmSynthetic
-internal fun LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>.recordDescriptorAcquisition(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+@MazewallInternal
+public fun LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>.recordDescriptorAcquisition(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
     if (this is LinuxNative.SyscallResult.Success) {
         require(value in 0L..Int.MAX_VALUE.toLong()) { "Native descriptor result is outside the int range: $value" }
         descriptorReceipts = listOf(NativeDescriptorReceipt.acquired(value.toInt()))

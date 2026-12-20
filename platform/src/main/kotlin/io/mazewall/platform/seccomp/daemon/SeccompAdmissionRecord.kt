@@ -5,9 +5,11 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.lifecycle.MazewallInternal
 
-internal sealed interface SeccompAdmissionState {
-    val socketOrNull: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?
+@MazewallInternal
+public sealed interface SeccompAdmissionState {
+    public val socketOrNull: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?
         get() =
             when (this) {
                 Reserved -> null
@@ -17,7 +19,7 @@ internal sealed interface SeccompAdmissionState {
                 is Running -> socket
             }
 
-    val currentOrNull: SeccompConnection?
+    public val currentOrNull: SeccompConnection?
         get() =
             when (this) {
                 is QueuedRetirement -> current
@@ -25,10 +27,10 @@ internal sealed interface SeccompAdmissionState {
                 Reserved, is Bound, is Starting -> null
             }
 
-    val sessionOrNull: SeccompSessionHandler?
+    public val sessionOrNull: SeccompSessionHandler?
         get() = (this as? Running)?.session
 
-    val isSocketUnknown: Boolean
+    public val isSocketUnknown: Boolean
         get() =
             when (this) {
                 is QueuedRetirement -> socketUnknown
@@ -36,14 +38,14 @@ internal sealed interface SeccompAdmissionState {
                 Reserved, is Bound, is Starting -> false
             }
 
-    val isRetirementComplete: Boolean
+    public val isRetirementComplete: Boolean
         get() =
             when (this) {
                 is Running -> retirement is SessionRetirement.Complete
                 Reserved, is Bound, is Starting, is QueuedRetirement -> true
             }
 
-    fun withSocketUnknown(): SeccompAdmissionState =
+    public fun withSocketUnknown(): SeccompAdmissionState =
         when (this) {
             Reserved -> Reserved
             is Bound -> QueuedRetirement(socket, socketUnknown = true)
@@ -52,23 +54,23 @@ internal sealed interface SeccompAdmissionState {
             is Running -> copy(socketUnknown = true)
         }
 
-    data object Reserved : SeccompAdmissionState
+    public data object Reserved : SeccompAdmissionState
 
-    data class Bound(
+    public data class Bound(
         val socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
     ) : SeccompAdmissionState
 
-    data class QueuedRetirement(
+    public data class QueuedRetirement(
         val socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         val current: SeccompConnection? = null,
         val socketUnknown: Boolean = false,
     ) : SeccompAdmissionState
 
-    data class Starting(
+    public data class Starting(
         val socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
     ) : SeccompAdmissionState
 
-    data class Running(
+    public data class Running(
         val socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         val current: SeccompConnection,
         val reactor: Thread,
@@ -81,15 +83,16 @@ internal sealed interface SeccompAdmissionState {
 }
 
 /** Identity-keyed slot (`===`) for tracking connection admission and retirement invariants. */
-internal class SeccompAdmissionRecord(
-    var state: SeccompAdmissionState = SeccompAdmissionState.Reserved,
+@MazewallInternal
+public class SeccompAdmissionRecord(
+    public var state: SeccompAdmissionState = SeccompAdmissionState.Reserved,
 ) {
-    val socketOrNull: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?
+    public val socketOrNull: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?
         get() = state.socketOrNull
 
-    val currentOrNull: SeccompConnection?
+    public val currentOrNull: SeccompConnection?
         get() = state.currentOrNull
 
-    val sessionOrNull: SeccompSessionHandler?
+    public val sessionOrNull: SeccompSessionHandler?
         get() = state.sessionOrNull
 }

@@ -293,10 +293,6 @@ public final class io/mazewall/portal/PortalDescriptorIdentity$Companion {
 	public final fun measure (Ljava/nio/file/Path;)Lio/mazewall/portal/PortalDescriptorIdentity;
 }
 
-public abstract interface annotation class io/mazewall/portal/PortalGeneratedContract : java/lang/annotation/Annotation {
-	public abstract fun schemaId ()Ljava/lang/String;
-}
-
 public final class io/mazewall/portal/PortalGeneratedNames {
 	public static final field INSTANCE Lio/mazewall/portal/PortalGeneratedNames;
 	public static final fun dispatcherBinaryName (Ljava/lang/Class;)Ljava/lang/String;
@@ -540,10 +536,6 @@ public final class io/mazewall/portal/PortalMethod$Sleep : io/mazewall/portal/Po
 }
 
 public final class io/mazewall/portal/PortalOperation {
-	public fun <init> (Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;Lio/mazewall/portal/PortalMethod$Generated;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)V
-	public synthetic fun <init> (Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;Lio/mazewall/portal/PortalMethod$Generated;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun <init> (Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;Lio/mazewall/portal/PortalMethod$Generated;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)V
-	public synthetic fun <init> (Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;Lio/mazewall/portal/PortalMethod$Generated;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 }
 
 public abstract interface class io/mazewall/portal/PortalOperationCall {
@@ -566,7 +558,6 @@ public final class io/mazewall/portal/PortalReadGrant : java/lang/AutoCloseable 
 }
 
 public final class io/mazewall/portal/PortalReadRoot {
-	public fun <init> (Ljava/lang/String;)V
 }
 
 public final class io/mazewall/portal/PortalRemoteCallException : io/mazewall/portal/PortalCallException {
@@ -981,8 +972,6 @@ public final class io/mazewall/portal/ProcessBroker : java/lang/AutoCloseable {
 	public final fun echo (Ljava/lang/String;)Ljava/lang/String;
 	public final fun invoke (Lio/mazewall/portal/PortalMethod;[B[Lio/mazewall/portal/Capability$ReadFd;)[B
 	public final fun invokeEncoded (Lio/mazewall/portal/PortalMethod;[Lio/mazewall/portal/Capability$ReadFd;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
-	public final fun invokeReconstructed (Lio/mazewall/portal/PortalMethod;[Lio/mazewall/portal/Capability$ReadFd;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
-	public static synthetic fun invokeReconstructed$default (Lio/mazewall/portal/ProcessBroker;Lio/mazewall/portal/PortalMethod;[Lio/mazewall/portal/Capability$ReadFd;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun invokeValidated (Lio/mazewall/portal/PortalMethod;[B[Lio/mazewall/portal/Capability$ReadFd;Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
 	public final fun newRequestWriter ()Lio/mazewall/portal/PortalRequestWriter;
 	public final fun openReadOnly-EowjWXk (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/portal/Capability$ReadFd;

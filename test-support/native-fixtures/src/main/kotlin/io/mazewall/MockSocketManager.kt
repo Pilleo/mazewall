@@ -11,7 +11,7 @@ import io.mazewall.platform.socket.SocketManager
 import io.mazewall.platform.syscall.*
 import java.util.concurrent.atomic.AtomicInteger
 
-internal class MockSocketManager : SocketManager {
+class MockSocketManager : SocketManager {
     public var connectCalled: Boolean = false
     public var lastConnectPath: String? = null
     public var closeCalledCount: AtomicInteger = AtomicInteger(0)

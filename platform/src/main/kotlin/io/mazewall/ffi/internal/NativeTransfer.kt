@@ -2,10 +2,12 @@ package io.mazewall.ffi.internal
 
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.native
+import io.mazewall.platform.lifecycle.MazewallInternal
 
 /** Checks bounded local memory before its address or a size_t crosses the FFM boundary. */
-internal object NativeTransfer {
-    fun ioctl(
+@MazewallInternal
+public object NativeTransfer {
+    public fun ioctl(
         request: Long,
         segment: ManagedSegment,
     ) {
@@ -16,7 +18,7 @@ internal object NativeTransfer {
         bytes(segment, size, writable = true)
     }
 
-    fun bytes(
+    public fun bytes(
         segment: ManagedSegment,
         count: Long = segment.byteSize(),
         writable: Boolean = false,
@@ -30,7 +32,7 @@ internal object NativeTransfer {
         require(!writable || !native.isReadOnly) { "Native output buffer is read-only" }
     }
 
-    fun elements(
+    public fun elements(
         segment: ManagedSegment,
         count: Long,
         elementSize: Long,
@@ -40,7 +42,7 @@ internal object NativeTransfer {
         bytes(segment, count * elementSize, writable)
     }
 
-    fun path(segment: ManagedSegment) {
+    public fun path(segment: ManagedSegment) {
         bytes(segment)
         require(segment.byteSize() > 0) { "Native path is empty" }
         var offset = 0L
@@ -51,7 +53,7 @@ internal object NativeTransfer {
         throw IllegalArgumentException("Native path has no terminator")
     }
 
-    fun socketAddress(
+    public fun socketAddress(
         address: ManagedSegment,
         length: ManagedSegment,
     ) {

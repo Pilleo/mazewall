@@ -1,5 +1,6 @@
 package io.mazewall.ffi.memory
 
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.lifecycle.OpenFlags
 import java.lang.foreign.Arena
 import java.lang.foreign.MemoryLayout
@@ -9,9 +10,10 @@ import java.lang.foreign.ValueLayout
 /**
  * An opaque wrapper for [java.lang.foreign.Arena] to isolate FFM from domain logic.
  */
-internal class NativeArena internal constructor(
-    internal val arena: Arena,
-    internal val isShared: Boolean,
+@MazewallInternal
+public class NativeArena internal constructor(
+    public val arena: Arena,
+    public val isShared: Boolean,
 ) : AutoCloseable {
     override fun close() {
         if (!arena.scope().isAlive) return
@@ -57,8 +59,9 @@ internal class NativeArena internal constructor(
     }
 }
 
+@MazewallInternal
 context(arena: NativeArena)
-internal fun openPath(
+public fun openPath(
     path: String,
     flags: io.mazewall.platform.lifecycle.OpenFlags,
     native: io.mazewall.platform.engine.NativeEngine = io.mazewall.platform.engine.LinuxNative
@@ -69,8 +72,9 @@ internal fun openPath(
         .open(segment, flags)
 }
 
+@MazewallInternal
 context(arena: NativeArena)
-internal fun allocateBpfProgram(filters: List<io.mazewall.platform.seccomp.BpfInstruction>): ManagedSegment {
+public fun allocateBpfProgram(filters: List<io.mazewall.platform.seccomp.BpfInstruction>): ManagedSegment {
     return io.mazewall.platform.engine.LinuxNative.memory
         .newSockFProg(filters)
 }

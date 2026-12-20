@@ -1,20 +1,25 @@
 package io.mazewall.ffi.enforcer.networking
 
 import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.platform.lifecycle.MazewallInternal
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 internal enum class SeccompInstallStage { Prepared, Applied, Transferred, Ready }
 
-internal sealed interface SeccompListenerStartup {
-    data object Ready : SeccompListenerStartup
+@MazewallInternal
+public sealed interface SeccompListenerStartup {
+    @MazewallInternal
+    public data object Ready : SeccompListenerStartup
 
-    data class Failed(
-        val cause: Throwable,
+    @MazewallInternal
+    public data class Failed(
+        public val cause: Throwable,
     ) : SeccompListenerStartup
 }
 
-internal typealias ListenerStartupReporter = (SeccompListenerStartup) -> Unit
+@MazewallInternal
+public typealias ListenerStartupReporter = (SeccompListenerStartup) -> Unit
 
 internal sealed interface SeccompInstallState {
     val stage: SeccompInstallStage

@@ -12,6 +12,7 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.process.snapshotDescendants
 import java.util.Optional
 import java.util.concurrent.CompletableFuture
@@ -21,10 +22,11 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.locks.ReentrantLock
 
 /** Closed reap lifecycle state for a child process monitored via `pidfd_open` + `waitid`. */
-internal sealed interface ReapState {
-    data object Alive : ReapState
+@MazewallInternal
+public sealed interface ReapState {
+    public data object Alive : ReapState
 
-    data class Reaped(
+    public data class Reaped(
         val exitCode: Int,
     ) : ReapState
 }
@@ -35,7 +37,8 @@ internal sealed interface ReapState {
  * - Normal exit (`CLD_EXITED`): low 8 bits of `si_status` (`siStatus and 0xFF`)
  * - Signal termination (`CLD_KILLED` / `CLD_DUMPED`): `128 + si_status`
  */
-internal fun decodeWaitidExitCode(
+@MazewallInternal
+public fun decodeWaitidExitCode(
     siCode: Int,
     siStatus: Int,
 ): Int =
@@ -55,7 +58,8 @@ private const val SIGNAL_EXIT_OFFSET = 128
  * delivery against PGID reuse via [reaperLock], and completes [exitFuture] on the poller's
  * off-reactor executor.
  */
-internal class SubprocessReaper private constructor(
+@MazewallInternal
+public class SubprocessReaper private constructor(
     private val engine: NativeEngine,
     private val poller: SubprocessEpollPoller,
     private val childPid: Int,
@@ -71,16 +75,16 @@ internal class SubprocessReaper private constructor(
 
     public val pid: Long get() = childPid.toLong()
 
-    fun isAlive(): Boolean = state is ReapState.Alive
+    public fun isAlive(): Boolean = state is ReapState.Alive
 
-    fun exitValue(): Int =
+    public fun exitValue(): Int =
         when (val current = state) {
             ReapState.Alive -> throw IllegalThreadStateException("Process $childPid has not exited")
             is ReapState.Reaped -> current.exitCode
         }
 
     @Throws(InterruptedException::class)
-    fun waitFor(): Int =
+    public fun waitFor(): Int =
         try {
             exitFuture.get()
         } catch (execution: ExecutionException) {
@@ -88,7 +92,7 @@ internal class SubprocessReaper private constructor(
         }
 
     @Throws(InterruptedException::class)
-    fun waitFor(
+    public fun waitFor(
         timeout: Long,
         unit: TimeUnit,
     ): Boolean {
@@ -103,18 +107,18 @@ internal class SubprocessReaper private constructor(
         }
     }
 
-    fun onExitFuture(): CompletableFuture<Int> = exitFuture
+    public fun onExitFuture(): CompletableFuture<Int> = exitFuture
 
-    fun destroy() {
+    public fun destroy() {
         signalLocked(NativeConstants.SIGTERM, killGroupAndDescendants = false)
     }
 
-    fun destroyForcibly() {
+    public fun destroyForcibly() {
         signalLocked(NativeConstants.SIGKILL, killGroupAndDescendants = true)
     }
 
     /** Test/poller hook invoked when `pidfd` becomes readable in `epoll`. */
-    internal fun onPidfdReadable() {
+    public fun onPidfdReadable() {
         var reapedCode: Int? = null
         withReaperLock {
             if (state !is ReapState.Alive) return@withReaperLock
@@ -205,10 +209,10 @@ internal class SubprocessReaper private constructor(
         )
     }
 
-    companion object {
+    public companion object {
         private const val REAPER_LOCK_TIMEOUT_SECONDS = 5L
 
-        fun attach(
+        public fun attach(
             engine: NativeEngine,
             poller: SubprocessEpollPoller,
             childPid: Int,

@@ -27,7 +27,7 @@ private const val MIN_NON_STDIO_FD = 3L
  * Shared seccomp USER_NOTIF listener installation and TOCTOU notification validation.
  */
 @MazewallInternal
-internal object UserNotifValidation {
+public object UserNotifValidation {
     public fun isNotificationValid(
         raw: RawSyscallOperations,
         listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership>,

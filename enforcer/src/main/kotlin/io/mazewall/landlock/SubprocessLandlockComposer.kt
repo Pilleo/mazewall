@@ -124,23 +124,29 @@ internal object SystemTlsCertDiscovery {
  * Builds per-subprocess Landlock rulesets with single-binary `PT_INTERP` pinning,
  * `ProcAccess`, ABI-negotiated L4 TCP port scoping, and ABI v6 signal/abstract-UNIX scoping.
  */
-internal object SubprocessLandlockComposer {
+@io.mazewall.platform.lifecycle.MazewallInternal
+public object SubprocessLandlockComposer {
     private const val ABI_MIN_LANDLOCK = 1
     private const val ABI_REFER = 2
     private const val ABI_TRUNCATE = 3
     private const val ABI_NET = 4
     private const val ABI_IPC_SCOPING = 6
 
-    internal val SYSTEM_LIB_DIRS: List<Path> = listOf("/lib", "/lib64", "/usr/lib", "/usr/lib64").map(Path::of)
-    internal val LD_SO_CACHE: Path = Path.of("/etc/ld.so.cache")
+    @io.mazewall.platform.lifecycle.MazewallInternal
+    public val SYSTEM_LIB_DIRS: List<Path> = listOf("/lib", "/lib64", "/usr/lib", "/usr/lib64").map(Path::of)
+
+    @io.mazewall.platform.lifecycle.MazewallInternal
+    public val LD_SO_CACHE: Path = Path.of("/etc/ld.so.cache")
     internal val READ_WRITE_CHAR_DEVICES: List<Path> = listOf("/dev/null", "/dev/zero").map(Path::of)
     internal val READ_ONLY_CHAR_DEVICES: List<Path> = listOf("/dev/urandom", "/dev/random").map(Path::of)
-    internal val SAFE_CHAR_DEVICES: List<Path> = READ_WRITE_CHAR_DEVICES + READ_ONLY_CHAR_DEVICES
+
+    @io.mazewall.platform.lifecycle.MazewallInternal
+    public val SAFE_CHAR_DEVICES: List<Path> = READ_WRITE_CHAR_DEVICES + READ_ONLY_CHAR_DEVICES
     internal val PROC_SYSINFO_FILES: List<Path> = listOf("/proc/cpuinfo", "/proc/meminfo").map(Path::of)
 
     private val logger = Logger.getLogger(SubprocessLandlockComposer::class.java.name)
 
-    fun prepare(
+    internal fun prepare(
         spec: ProcessSandboxSpec,
         executableLinkages: Map<Path, ElfLinkage>,
         abi: Int,
@@ -176,7 +182,7 @@ internal object SubprocessLandlockComposer {
     }
 
     /** Prepares the irreversible Layer 1 Landlock ceiling for a pure-JVM `SealedProcessSpawner` helper. */
-    fun prepareSealedHelperCeiling(
+    internal fun prepareSealedHelperCeiling(
         config: SealedHelperLandlockConfig,
         abi: Int,
         native: NativeEngine,

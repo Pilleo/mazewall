@@ -1,10 +1,6 @@
-import io.mazewall.build.grantFriendAccess
-
 plugins {
     id("mazewall.test-support-conventions")
 }
-
-grantFriendAccess(setOf("main"), ":platform", ":enforcer", ":test-support:native-fixtures")
 
 dependencies {
     api(project(":enforcer"))

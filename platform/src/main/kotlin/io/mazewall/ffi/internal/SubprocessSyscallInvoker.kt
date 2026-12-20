@@ -1,6 +1,7 @@
 package io.mazewall.ffi.internal
 
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.lifecycle.MazewallInternal
 import java.lang.foreign.MemorySegment
 import java.lang.invoke.MethodHandle
 
@@ -9,50 +10,51 @@ import java.lang.invoke.MethodHandle
  * [SyscallInvoker] within its Detekt function baseline while maintaining atomic errno
  * capture on POSIX syscalls and direct positive return-code handling on `posix_spawn*`.
  */
-internal object SubprocessSyscallInvoker {
-    fun initOrDestroyAttrOrActions(
+@MazewallInternal
+public object SubprocessSyscallInvoker {
+    public fun initOrDestroyAttrOrActions(
         handle: MethodHandle,
         buffer: MemorySegment,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = directErrorCall { handle.invokeExact(buffer) as Int }
 
-    fun spawnAttrSetFlags(
+    public fun spawnAttrSetFlags(
         handle: MethodHandle,
         attr: MemorySegment,
         flags: Short,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = directErrorCall { handle.invokeExact(attr, flags) as Int }
 
-    fun spawnAttrSetPgroup(
+    public fun spawnAttrSetPgroup(
         handle: MethodHandle,
         attr: MemorySegment,
         pgroup: Int,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = directErrorCall { handle.invokeExact(attr, pgroup) as Int }
 
-    fun spawnAttrSetSigset(
+    public fun spawnAttrSetSigset(
         handle: MethodHandle,
         attr: MemorySegment,
         sigset: MemorySegment,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = directErrorCall { handle.invokeExact(attr, sigset) as Int }
 
-    fun spawnFileActionsAddDup2(
+    public fun spawnFileActionsAddDup2(
         handle: MethodHandle,
         actions: MemorySegment,
         fildes: Int,
         newfildes: Int,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = directErrorCall { handle.invokeExact(actions, fildes, newfildes) as Int }
 
-    fun spawnFileActionsAddInt(
+    public fun spawnFileActionsAddInt(
         handle: MethodHandle,
         actions: MemorySegment,
         fd: Int,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = directErrorCall { handle.invokeExact(actions, fd) as Int }
 
-    fun spawnFileActionsAddPath(
+    public fun spawnFileActionsAddPath(
         handle: MethodHandle,
         actions: MemorySegment,
         path: MemorySegment,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = directErrorCall { handle.invokeExact(actions, path) as Int }
 
-    fun posixSpawn(
+    public fun posixSpawn(
         handle: MethodHandle,
         pidOut: MemorySegment,
         executablePath: MemorySegment,
@@ -65,29 +67,29 @@ internal object SubprocessSyscallInvoker {
             handle.invokeExact(pidOut, executablePath, fileActions, attrp, argv, envp) as Int
         }
 
-    fun sigEmptySet(
+    public fun sigEmptySet(
         handle: MethodHandle,
         set: MemorySegment,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = intCall { handle.invokeExact(it, set) as Int }
 
-    fun sigAddSet(
+    public fun sigAddSet(
         handle: MethodHandle,
         set: MemorySegment,
         signum: Int,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = intCall { handle.invokeExact(it, set, signum) as Int }
 
-    fun pipe2(
+    public fun pipe2(
         handle: MethodHandle,
         fds: MemorySegment,
         flags: Int,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = intCall { handle.invokeExact(it, fds, flags) as Int }
 
-    fun epollCreate1(
+    public fun epollCreate1(
         handle: MethodHandle,
         flags: Int,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = intCall { handle.invokeExact(it, flags) as Int }
 
-    fun epollCtl(
+    public fun epollCtl(
         handle: MethodHandle,
         epfd: Int,
         op: Int,
@@ -95,7 +97,7 @@ internal object SubprocessSyscallInvoker {
         event: MemorySegment,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = intCall { handle.invokeExact(it, epfd, op, fd, event) as Int }
 
-    fun epollWait(
+    public fun epollWait(
         handle: MethodHandle,
         epfd: Int,
         events: MemorySegment,
@@ -103,7 +105,7 @@ internal object SubprocessSyscallInvoker {
         timeoutMillis: Int,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = intCall { handle.invokeExact(it, epfd, events, maxEvents, timeoutMillis) as Int }
 
-    fun waitid(
+    public fun waitid(
         handle: MethodHandle,
         idtype: Int,
         id: Int,
@@ -111,7 +113,7 @@ internal object SubprocessSyscallInvoker {
         options: Int,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = intCall { handle.invokeExact(it, idtype, id, siginfo, options) as Int }
 
-    fun pidfdSendSignal(
+    public fun pidfdSendSignal(
         handle: MethodHandle,
         pidfd: Int,
         signal: Int,
@@ -119,20 +121,20 @@ internal object SubprocessSyscallInvoker {
         flags: Int,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = intCall { handle.invokeExact(it, pidfd, signal, info, flags) as Int }
 
-    fun closeRange(
+    public fun closeRange(
         handle: MethodHandle,
         first: Int,
         last: Int,
         flags: Int,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = intCall { handle.invokeExact(it, first, last, flags) as Int }
 
-    fun eventfd(
+    public fun eventfd(
         handle: MethodHandle,
         initval: Int,
         flags: Int,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = intCall { handle.invokeExact(it, initval, flags) as Int }
 
-    fun getsockopt(
+    public fun getsockopt(
         handle: MethodHandle,
         sockfd: Int,
         level: Int,
@@ -141,21 +143,21 @@ internal object SubprocessSyscallInvoker {
         optlen: MemorySegment,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = intCall { handle.invokeExact(it, sockfd, level, optname, optval, optlen) as Int }
 
-    fun getpeername(
+    public fun getpeername(
         handle: MethodHandle,
         sockfd: Int,
         addr: MemorySegment,
         addrlen: MemorySegment,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = intCall { handle.invokeExact(it, sockfd, addr, addrlen) as Int }
 
-    fun getsockname(
+    public fun getsockname(
         handle: MethodHandle,
         sockfd: Int,
         addr: MemorySegment,
         addrlen: MemorySegment,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = intCall { handle.invokeExact(it, sockfd, addr, addrlen) as Int }
 
-    fun shutdown(
+    public fun shutdown(
         handle: MethodHandle,
         sockfd: Int,
         how: Int,

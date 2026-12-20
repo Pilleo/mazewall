@@ -7,7 +7,7 @@ import io.mazewall.ffi.memory.readLong
 import io.mazewall.platform.lifecycle.MazewallInternal
 
 @MazewallInternal
-internal data class SeccompNotification(
+public data class SeccompNotification(
     val id: Long,
     val pid: Int,
     val arch: Int,
@@ -35,7 +35,7 @@ internal data class SeccompNotification(
 }
 
 @MazewallInternal
-internal object SeccompNotifications {
+public object SeccompNotifications {
     public const val ARG_COUNT: Int = 6
 
     public fun read(notif: ManagedSegment): SeccompNotification {

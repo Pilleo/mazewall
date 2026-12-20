@@ -7,6 +7,7 @@ import io.mazewall.enforcer.engine.*
 import io.mazewall.enforcer.state.*
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
@@ -25,7 +26,8 @@ import java.util.logging.Logger
  * allowing new inspections (e.g., for `openat2`) to be added to the BPF build loop
  * without modifying the core [BpfFilter] logic.
  */
-internal object BpfFilter {
+@MazewallInternal
+public object BpfFilter {
     private val logger = Logger.getLogger(BpfFilter::class.java.name)
 
     // Eagerly initialized so seccomp filters blocking openat never trigger comparator classloads mid-compile.
@@ -38,7 +40,7 @@ internal object BpfFilter {
     internal const val SECCOMP_DATA_ARCH_OFFSET = 4
     private val SECCOMP_DATA_ARGS_OFFSET = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt()
 
-    fun build(
+    public fun build(
         arch: Arch,
         policy: PolicyDefinition<*>,
         profilingMode: Boolean = false,

@@ -10,6 +10,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.close
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.syscall.ErrnoMapping
 import java.io.IOException
 import java.io.InputStream
@@ -24,13 +25,15 @@ import java.io.InterruptedIOException
  * on [close], so [java.io.InputStream.use] is safe. [NativeStreamOwnership.OwnsArena]
  * and [NativeStreamOwnership.OwnsDescriptorAndArena] close those owners from [close].
  */
-internal enum class NativeStreamOwnership {
+@MazewallInternal
+public enum class NativeStreamOwnership {
     Borrowed,
     OwnsArena,
     OwnsDescriptorAndArena,
 }
 
-internal open class NativeDescriptorInputStream(
+@MazewallInternal
+public open class NativeDescriptorInputStream(
     private val socketFd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>,
     private val arena: NativeArena,
     private val description: String = "native descriptor",

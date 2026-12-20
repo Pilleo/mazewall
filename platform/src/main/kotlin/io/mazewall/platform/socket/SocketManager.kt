@@ -5,12 +5,14 @@ import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.*
+import io.mazewall.platform.lifecycle.MazewallInternal
 
 /**
  * Interface for socket creation and connection handling.
  * Decoupling this allows for mocking socket interactions in tests.
  */
-internal interface SocketManager {
+@MazewallInternal
+public interface SocketManager {
     public fun createUnixServer(socketPath: String): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>
 
     public fun accept(serverFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>
@@ -42,8 +44,9 @@ internal interface SocketManager {
 /**
  * Real implementation of [SocketManager] using [LinuxNative].
  */
-internal object RealSocketManager : SocketManager by NativeSocketManager(LinuxNative) {
-    internal fun capture(native: NativeEngine): SocketManager = NativeSocketManager(native)
+@MazewallInternal
+public object RealSocketManager : SocketManager by NativeSocketManager(LinuxNative) {
+    public fun capture(native: NativeEngine): SocketManager = NativeSocketManager(native)
 }
 
 /** One transport owner for acquisition, transfer and descriptor retirement. */

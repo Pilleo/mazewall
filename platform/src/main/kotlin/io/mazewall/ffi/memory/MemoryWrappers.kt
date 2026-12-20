@@ -2,6 +2,7 @@ package io.mazewall.ffi.memory
 
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.lifecycle.threadLocal
 import io.mazewall.platform.seccomp.BpfInstruction
 import java.lang.foreign.Arena
@@ -17,7 +18,8 @@ private val JAVA_LONG_NATIVE = ValueLayout.JAVA_LONG.withOrder(java.nio.ByteOrde
  * Type-safe wrapper for `struct sock_filter`.
  */
 @JvmInline
-internal value class SockFilterSegment private constructor(
+@MazewallInternal
+public value class SockFilterSegment private constructor(
     private val segment: MemorySegment,
 ) {
     public fun getCode(): Short = segment.get(JAVA_SHORT_NATIVE, Layouts.SOCK_FILTER_CODE_OFFSET)
@@ -49,7 +51,7 @@ internal value class SockFilterSegment private constructor(
         public fun allocate(): SockFilterSegment = SockFilterSegment(arena.allocate(Layouts.SOCK_FILTER))
 
         context(arena: Arena)
-        internal fun packProgram(filters: List<BpfInstruction>): ManagedSegment {
+        public fun packProgram(filters: List<BpfInstruction>): ManagedSegment {
             require(filters.size <= NativeConstants.BPF_MAXINSNS) {
                 "BPF program exceeds kernel maximum instruction limit of ${NativeConstants.BPF_MAXINSNS} instructions"
             }
@@ -73,7 +75,8 @@ internal value class SockFilterSegment private constructor(
  * Type-safe wrapper for `struct landlock_ruleset_attr`.
  */
 @JvmInline
-internal value class LandlockRulesetAttrSegment(
+@MazewallInternal
+public value class LandlockRulesetAttrSegment(
     public val segment: MemorySegment,
 ) {
     public val managed: ManagedSegment get() = ConfinedSegment(segment)
@@ -109,7 +112,8 @@ internal value class LandlockRulesetAttrSegment(
  * Type-safe wrapper for `struct landlock_path_beneath_attr`.
  */
 @JvmInline
-internal value class LandlockPathBeneathAttrSegment(
+@MazewallInternal
+public value class LandlockPathBeneathAttrSegment(
     public val segment: MemorySegment,
 ) {
     public val managed: ManagedSegment get() = ConfinedSegment(segment)
@@ -139,7 +143,8 @@ internal value class LandlockPathBeneathAttrSegment(
  * Type-safe wrapper for `struct pollfd`.
  */
 @JvmInline
-internal value class PollFdSegment(
+@MazewallInternal
+public value class PollFdSegment(
     public val segment: MemorySegment,
 ) {
     public val managed: ManagedSegment get() = ConfinedSegment(segment)
@@ -174,7 +179,8 @@ internal value class PollFdSegment(
  * Type-safe wrapper for errno capture state.
  */
 @JvmInline
-internal value class ErrnoSegment(
+@MazewallInternal
+public value class ErrnoSegment(
     public val segment: MemorySegment,
 ) {
     public val managed: ManagedSegment get() = ConfinedSegment(segment)
@@ -182,7 +188,8 @@ internal value class ErrnoSegment(
     public fun getErrno(): Int = segment.get(JAVA_INT_NATIVE, Layouts.ERRNO_OFFSET)
 
     public companion object {
-        private val carrierPool = ThreadLocal.withInitial {
+        @PublishedApi
+        internal val carrierPool: ThreadLocal<MemorySegment?> = ThreadLocal.withInitial {
             if (Thread.currentThread().isVirtual) {
                 null
             } else {
@@ -197,7 +204,7 @@ internal value class ErrnoSegment(
          * confined segment backed by a lexical arena because a confined segment cannot safely be
          * pooled or transferred between virtual-thread executions.
          */
-        internal inline fun <T> withCapturedState(block: (ErrnoSegment) -> T): T {
+        public inline fun <T> withCapturedState(block: (ErrnoSegment) -> T): T {
             if (!Thread.currentThread().isVirtual) {
                 return block(ErrnoSegment(checkNotNull(carrierPool.get())))
             }
@@ -215,7 +222,8 @@ internal value class ErrnoSegment(
  * Type-safe wrapper for `struct seccomp_notif_addfd`.
  */
 @JvmInline
-internal value class SeccompNotifAddFdSegment(
+@MazewallInternal
+public value class SeccompNotifAddFdSegment(
     public val segment: MemorySegment,
 ) {
     public val managed: ManagedSegment get() = ConfinedSegment(segment)
@@ -262,7 +270,8 @@ internal value class SeccompNotifAddFdSegment(
  * Type-safe wrapper for `struct iovec`.
  */
 @JvmInline
-internal value class IovecSegment(
+@MazewallInternal
+public value class IovecSegment(
     public val segment: MemorySegment,
 ) {
     public val managed: ManagedSegment get() = ConfinedSegment(segment)
@@ -291,7 +300,8 @@ internal value class IovecSegment(
  * Type-safe wrapper for `struct msghdr`.
  */
 @JvmInline
-internal value class MsghdrSegment(
+@MazewallInternal
+public value class MsghdrSegment(
     public val segment: MemorySegment,
 ) {
     public val managed: ManagedSegment get() = ConfinedSegment(segment)
@@ -348,7 +358,8 @@ internal value class MsghdrSegment(
  * Type-safe wrapper for `struct cmsghdr`.
  */
 @JvmInline
-internal value class CmsghdrSegment(
+@MazewallInternal
+public value class CmsghdrSegment(
     public val segment: MemorySegment,
 ) {
     public val managed: ManagedSegment get() = ConfinedSegment(segment)
@@ -404,7 +415,8 @@ internal value class CmsghdrSegment(
  * Type-safe wrapper for `struct sockaddr_un`.
  */
 @JvmInline
-internal value class SockaddrUnSegment(
+@MazewallInternal
+public value class SockaddrUnSegment(
     public val segment: MemorySegment,
 ) {
     public val managed: ManagedSegment get() = ConfinedSegment(segment)
@@ -427,7 +439,8 @@ internal value class SockaddrUnSegment(
  * Type-safe wrapper for supervisor response packet (header + optional exec path).
  */
 @JvmInline
-internal value class SupervisorResponseSegment(
+@MazewallInternal
+public value class SupervisorResponseSegment(
     public val segment: MemorySegment,
 ) {
     public val managed: ManagedSegment get() = ConfinedSegment(segment)
@@ -480,63 +493,77 @@ internal value class SupervisorResponseSegment(
     }
 }
 
-internal fun MemorySegment.readByte(offset: Long): Byte = this.get(ValueLayout.JAVA_BYTE, offset)
+@MazewallInternal
+public fun MemorySegment.readByte(offset: Long): Byte = this.get(ValueLayout.JAVA_BYTE, offset)
 
-internal fun MemorySegment.writeByte(
+@MazewallInternal
+public fun MemorySegment.writeByte(
     offset: Long,
     value: Byte,
 ) {
     this.set(ValueLayout.JAVA_BYTE, offset, value)
 }
 
-internal fun MemorySegment.readShort(offset: Long): Short = this.get(JAVA_SHORT_NATIVE, offset)
+@MazewallInternal
+public fun MemorySegment.readShort(offset: Long): Short = this.get(JAVA_SHORT_NATIVE, offset)
 
-internal fun MemorySegment.writeShort(
+@MazewallInternal
+public fun MemorySegment.writeShort(
     offset: Long,
     value: Short,
 ) {
     this.set(JAVA_SHORT_NATIVE, offset, value)
 }
 
-internal fun MemorySegment.readInt(offset: Long): Int = this.get(JAVA_INT_NATIVE, offset)
+@MazewallInternal
+public fun MemorySegment.readInt(offset: Long): Int = this.get(JAVA_INT_NATIVE, offset)
 
-internal fun MemorySegment.writeInt(
+@MazewallInternal
+public fun MemorySegment.writeInt(
     offset: Long,
     value: Int,
 ) {
     this.set(JAVA_INT_NATIVE, offset, value)
 }
 
-internal fun MemorySegment.readIntUnaligned(offset: Long): Int = this.get(ValueLayout.JAVA_INT_UNALIGNED, offset)
+@MazewallInternal
+public fun MemorySegment.readIntUnaligned(offset: Long): Int = this.get(ValueLayout.JAVA_INT_UNALIGNED, offset)
 
-internal fun MemorySegment.writeIntUnaligned(
+@MazewallInternal
+public fun MemorySegment.writeIntUnaligned(
     offset: Long,
     value: Int,
 ) {
     this.set(ValueLayout.JAVA_INT_UNALIGNED, offset, value)
 }
 
-internal fun MemorySegment.readLong(offset: Long): Long = this.get(JAVA_LONG_NATIVE, offset)
+@MazewallInternal
+public fun MemorySegment.readLong(offset: Long): Long = this.get(JAVA_LONG_NATIVE, offset)
 
-internal fun MemorySegment.writeLong(
+@MazewallInternal
+public fun MemorySegment.writeLong(
     offset: Long,
     value: Long,
 ) {
     this.set(JAVA_LONG_NATIVE, offset, value)
 }
 
-internal fun MemorySegment.readLongUnaligned(offset: Long): Long = this.get(ValueLayout.JAVA_LONG_UNALIGNED, offset)
+@MazewallInternal
+public fun MemorySegment.readLongUnaligned(offset: Long): Long = this.get(ValueLayout.JAVA_LONG_UNALIGNED, offset)
 
-internal fun MemorySegment.writeLongUnaligned(
+@MazewallInternal
+public fun MemorySegment.writeLongUnaligned(
     offset: Long,
     value: Long,
 ) {
     this.set(ValueLayout.JAVA_LONG_UNALIGNED, offset, value)
 }
 
-internal fun MemorySegment.readAddress(offset: Long): MemorySegment = this.get(ValueLayout.ADDRESS, offset)
+@MazewallInternal
+public fun MemorySegment.readAddress(offset: Long): MemorySegment = this.get(ValueLayout.ADDRESS, offset)
 
-internal fun MemorySegment.writeAddress(
+@MazewallInternal
+public fun MemorySegment.writeAddress(
     offset: Long,
     value: MemorySegment,
 ) {
@@ -548,28 +575,32 @@ private val JAVA_INT_BE_UNALIGNED = ValueLayout.JAVA_INT.withOrder(java.nio.Byte
 private val JAVA_LONG_BE = ValueLayout.JAVA_LONG.withOrder(java.nio.ByteOrder.BIG_ENDIAN)
 private val JAVA_LONG_BE_UNALIGNED = ValueLayout.JAVA_LONG.withOrder(java.nio.ByteOrder.BIG_ENDIAN).withByteAlignment(1)
 
-internal fun MemorySegment.writeIntBigEndian(
+@MazewallInternal
+public fun MemorySegment.writeIntBigEndian(
     offset: Long,
     value: Int,
 ) {
     this.set(JAVA_INT_BE, offset, value)
 }
 
-internal fun MemorySegment.writeIntBigEndianUnaligned(
+@MazewallInternal
+public fun MemorySegment.writeIntBigEndianUnaligned(
     offset: Long,
     value: Int,
 ) {
     this.set(JAVA_INT_BE_UNALIGNED, offset, value)
 }
 
-internal fun MemorySegment.writeLongBigEndian(
+@MazewallInternal
+public fun MemorySegment.writeLongBigEndian(
     offset: Long,
     value: Long,
 ) {
     this.set(JAVA_LONG_BE, offset, value)
 }
 
-internal fun MemorySegment.writeLongBigEndianUnaligned(
+@MazewallInternal
+public fun MemorySegment.writeLongBigEndianUnaligned(
     offset: Long,
     value: Long,
 ) {
@@ -578,7 +609,8 @@ internal fun MemorySegment.writeLongBigEndianUnaligned(
 
 private const val STRERROR_MAX_BYTES = 1024L
 
-internal fun getSystemStrerror(errno: Int): String? {
+@MazewallInternal
+public fun getSystemStrerror(errno: Int): String? {
     val linker = java.lang.foreign.Linker
         .nativeLinker()
     val stdlib = linker.defaultLookup()

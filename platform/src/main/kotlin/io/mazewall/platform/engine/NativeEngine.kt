@@ -1,5 +1,7 @@
 package io.mazewall.platform.engine
 
+
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.process.*
 import io.mazewall.platform.syscall.*
 
@@ -27,8 +29,8 @@ import io.mazewall.platform.seccomp.BpfInstruction
  * parameters exclusively. Callers are responsible for managing the lifecycles of their
  * own transient arenas (e.g., using iteration-level scopes in high-throughput reactor loops).
  */
-internal interface NativeEngine {
-    public val fileSystem: NativeFileSystem
+@MazewallInternal
+public interface NativeEngine {    public val fileSystem: NativeFileSystem
     public val networking: NativeNetworking
     public val process: NativeProcess
     public val memory: NativeMemory
@@ -42,8 +44,8 @@ internal interface NativeEngine {
  * Use with caution: these methods bypass high-level domain abstractions and
  * are intended for use only by core enforcer logic or specialized low-level components.
  */
-internal interface RawSyscallOperations {
-    fun syscall(
+@MazewallInternal
+public interface RawSyscallOperations {    public fun syscall(
         nr: Long,
         a1: io.mazewall.platform.syscall.NativeArg = io.mazewall.platform.syscall.NativeArg.LongArg(0L),
         a2: io.mazewall.platform.syscall.NativeArg = io.mazewall.platform.syscall.NativeArg.LongArg(0L),
@@ -53,7 +55,7 @@ internal interface RawSyscallOperations {
         a6: io.mazewall.platform.syscall.NativeArg = io.mazewall.platform.syscall.NativeArg.LongArg(0L),
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun syscall4(
+    public fun syscall4(
         nr: Long,
         a1: io.mazewall.platform.syscall.NativeArg,
         a2: io.mazewall.platform.syscall.NativeArg,
@@ -61,7 +63,7 @@ internal interface RawSyscallOperations {
         a4: io.mazewall.platform.syscall.NativeArg,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun <Req, Res> ioctl(
+    public fun <Req, Res> ioctl(
         fd: FileDescriptor<*, FdState.Open, FdOwnership>,
         command: IoctlCommand<Req, Res>,
         arg: Req,
@@ -74,64 +76,64 @@ internal interface RawSyscallOperations {
         return ioctl(fd, command.code, segment)
     }
 
-    fun ioctl(
+    public fun ioctl(
         fd: FileDescriptor<*, FdState.Open, FdOwnership>,
         request: Long,
         arg: ManagedSegment,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun ioctl(
+    public fun ioctl(
         fd: FileDescriptor<*, FdState.Open, FdOwnership>,
         request: Long,
         arg: Long,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun fcntl(
+    public fun fcntl(
         fd: FileDescriptor<*, FdState.Open, FdOwnership>,
         cmd: Int,
         arg: Long,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun poll(
+    public fun poll(
         fds: ManagedSegment,
         nfds: Long,
         timeout: Int,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 }
 
-internal interface NativeFileSystem {
-    /** Optional capability; unsupported engines must not silently retain inherited access ACLs. */
-    fun removeExtendedAttribute(
+@MazewallInternal
+public interface NativeFileSystem {    /** Optional capability; unsupported engines must not silently retain inherited access ACLs. */
+    public fun removeExtendedAttribute(
         path: ManagedSegment,
         name: ManagedSegment,
     ): SyscallResult<Long, SyscallHandledState.Unhandled> =
         SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
 
-    fun open(
+    public fun open(
         path: ManagedSegment,
         flags: io.mazewall.platform.lifecycle.OpenFlags,
     ): SyscallResult<Long, SyscallHandledState.Unhandled> = open(path, flags, 0)
 
-    fun open(
+    public fun open(
         path: ManagedSegment,
         flags: io.mazewall.platform.lifecycle.OpenFlags,
         mode: Int,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun openat(
+    public fun openat(
         dirfd: FileDescriptor<*, FdState.Open, FdOwnership>,
         path: ManagedSegment,
         flags: io.mazewall.platform.lifecycle.OpenFlags,
     ): SyscallResult<Long, SyscallHandledState.Unhandled> = openat(dirfd, path, flags, 0)
 
-    fun openat(
+    public fun openat(
         dirfd: FileDescriptor<*, FdState.Open, FdOwnership>,
         path: ManagedSegment,
         flags: io.mazewall.platform.lifecycle.OpenFlags,
         mode: Int,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun openat2(
+    public fun openat2(
         dirfd: FileDescriptor<*, FdState.Open, FdOwnership>,
         path: ManagedSegment,
         how: ManagedSegment,
@@ -139,19 +141,19 @@ internal interface NativeFileSystem {
     ): SyscallResult<Long, SyscallHandledState.Unhandled> =
         SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
 
-    fun readlink(
+    public fun readlink(
         path: ManagedSegment,
         buf: ManagedSegment,
         bufsiz: Long,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun fstat(
+    public fun fstat(
         fd: FileDescriptor<*, FdState.Open, FdOwnership>,
         statBuf: ManagedSegment,
     ): SyscallResult<Long, SyscallHandledState.Unhandled> =
         SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
 
-    fun mmap(
+    public fun mmap(
         addr: Long,
         length: Long,
         prot: io.mazewall.platform.lifecycle.MmapProt,
@@ -161,73 +163,73 @@ internal interface NativeFileSystem {
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
     /** Prepare first, then atomically claim the generation before any close attempt; never restore it. */
-    fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): SyscallResult<Long, SyscallHandledState.Unhandled>
+    public fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): SyscallResult<Long, SyscallHandledState.Unhandled>
 }
 
-internal interface NativeNetworking {
-    fun socketpair(
+@MazewallInternal
+public interface NativeNetworking {    public fun socketpair(
         domain: Int,
         type: Int,
         protocol: Int,
         sv: ManagedSegment,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun socket(
+    public fun socket(
         domain: Int,
         type: Int,
         protocol: Int,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun bind(
+    public fun bind(
         sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
         addr: ManagedSegment,
         addrlen: Int,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun listen(
+    public fun listen(
         sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
         backlog: Int,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun accept(
+    public fun accept(
         sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
         addr: ManagedSegment,
         addrlen: ManagedSegment,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun accept4(
+    public fun accept4(
         sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
         addr: ManagedSegment,
         addrlen: ManagedSegment,
         flags: Int,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun connect(
+    public fun connect(
         sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
         addr: ManagedSegment,
         addrlen: Int,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun sendmsg(
+    public fun sendmsg(
         sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
         msg: ManagedSegment,
         flags: Int,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun recvmsg(
+    public fun recvmsg(
         sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
         msg: ManagedSegment,
         flags: Int,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun recv(
+    public fun recv(
         sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
         buf: ManagedSegment,
         len: Long,
         flags: Int,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun getsockopt(
+    public fun getsockopt(
         sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
         level: Int,
         optname: Int,
@@ -236,76 +238,76 @@ internal interface NativeNetworking {
     ): SyscallResult<Long, SyscallHandledState.Unhandled> =
         SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
 
-    fun getpeername(
+    public fun getpeername(
         sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
         addr: ManagedSegment,
         addrlen: ManagedSegment,
     ): SyscallResult<Long, SyscallHandledState.Unhandled> =
         SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
 
-    fun getsockname(
+    public fun getsockname(
         sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
         addr: ManagedSegment,
         addrlen: ManagedSegment,
     ): SyscallResult<Long, SyscallHandledState.Unhandled> =
         SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
 
-    fun shutdown(
+    public fun shutdown(
         sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
         how: Int,
     ): SyscallResult<Long, SyscallHandledState.Unhandled> =
         SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
 }
 
-internal interface NativeProcess {
-    fun gettid(): io.mazewall.platform.lifecycle.Tid
+@MazewallInternal
+public interface NativeProcess {    public fun gettid(): io.mazewall.platform.lifecycle.Tid
 
-    fun setOpenFileLimit(
+    public fun setOpenFileLimit(
         soft: Long,
         hard: Long,
     ): SyscallResult<Long, SyscallHandledState.Unhandled> =
         SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
 
-    fun getOpenFileLimit(
+    public fun getOpenFileLimit(
         softAndHardOut: ManagedSegment,
     ): SyscallResult<Long, SyscallHandledState.Unhandled> =
         SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
 
-    fun prctl(command: io.mazewall.platform.syscall.PrctlCommand): SyscallResult<Long, SyscallHandledState.Unhandled>
+    public fun prctl(command: io.mazewall.platform.syscall.PrctlCommand): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun pidfdOpen(
+    public fun pidfdOpen(
         pid: Int,
         flags: Int,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun pidfdGetFd(
+    public fun pidfdGetFd(
         pidfd: FileDescriptor<*, FdState.Open, FdOwnership>,
         targetFd: Int,
         flags: Int,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun archPrctl(code: Int, addr: Long): SyscallResult<Long, SyscallHandledState.Unhandled>
+    public fun archPrctl(code: Int, addr: Long): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun archPrctl(code: Int, addr: ManagedSegment): SyscallResult<Long, SyscallHandledState.Unhandled>
+    public fun archPrctl(code: Int, addr: ManagedSegment): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun kill(
+    public fun kill(
         pidOrNegPgid: Int,
         signal: Int,
     ): SyscallResult<Long, SyscallHandledState.Unhandled> =
         SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
 
-    fun getpgid(pid: Int): SyscallResult<Long, SyscallHandledState.Unhandled> =
+    public fun getpgid(pid: Int): SyscallResult<Long, SyscallHandledState.Unhandled> =
         SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
 
-    fun getpgrp(): SyscallResult<Long, SyscallHandledState.Unhandled> =
+    public fun getpgrp(): SyscallResult<Long, SyscallHandledState.Unhandled> =
         SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
 
-    fun getppid(): SyscallResult<Long, SyscallHandledState.Unhandled> =
+    public fun getppid(): SyscallResult<Long, SyscallHandledState.Unhandled> =
         SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
 }
 
-internal interface NativeMemory {
-    fun processVmReadv(
+@MazewallInternal
+public interface NativeMemory {    public fun processVmReadv(
         pid: io.mazewall.platform.lifecycle.Pid,
         localIov: ManagedSegment,
         liovcnt: Long,
@@ -314,7 +316,7 @@ internal interface NativeMemory {
         flags: Long,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun processVmWritev(
+    public fun processVmWritev(
         pid: io.mazewall.platform.lifecycle.Pid,
         localIov: ManagedSegment,
         liovcnt: Long,
@@ -323,19 +325,19 @@ internal interface NativeMemory {
         flags: Long,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun read(
+    public fun read(
         fd: FileDescriptor<*, FdState.Open, FdOwnership>,
         buf: ManagedSegment,
         count: Long,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun write(
+    public fun write(
         fd: FileDescriptor<*, FdState.Open, FdOwnership>,
         buf: ManagedSegment,
         count: Long,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    context(arena: NativeArena)
+    public context(arena: NativeArena)
     fun newSockFProg(
         filters: List<BpfInstruction>,
     ): ManagedSegment

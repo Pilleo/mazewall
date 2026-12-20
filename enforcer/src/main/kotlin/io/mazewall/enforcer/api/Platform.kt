@@ -14,6 +14,7 @@ import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.LinuxNative.SyscallHandledState
 import io.mazewall.platform.engine.LinuxNative.SyscallResult
 import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.syscall.Arch
 import java.util.logging.Logger
 import kotlin.contracts.ExperimentalContracts
@@ -47,7 +48,8 @@ public object Platform {
     public val featureMatrix: KernelFeatureMatrix
         get() = featureSnapshot.matrix
 
-    internal val featureSnapshot: KernelFeatureSnapshot
+    @MazewallInternal
+    public val featureSnapshot: KernelFeatureSnapshot
         get() {
             val current = cachedSnapshot
             if (current != null) return current
@@ -77,7 +79,8 @@ public object Platform {
 
     /** Swaps the active platform provider for testing and fault injection. */
     @JvmStatic
-    internal fun setProvider(newProvider: PlatformProvider) {
+    @MazewallInternal
+    public fun setProvider(newProvider: PlatformProvider) {
         synchronized(this) {
             provider = newProvider
             providerGeneration++

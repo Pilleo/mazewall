@@ -9,7 +9,7 @@ import io.mazewall.platform.engine.NativeEngine
  * This scope is intentionally limited to the native-engine seam. Tests that alter
  * module-specific state must keep that setup and cleanup beside the scenario.
  */
-internal inline fun <T> withNativeEngine(
+inline fun <T> withNativeEngine(
     engine: NativeEngine,
     block: () -> T,
 ): T {

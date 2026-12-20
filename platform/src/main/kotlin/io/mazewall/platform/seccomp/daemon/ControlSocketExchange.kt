@@ -16,7 +16,7 @@ import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.socket.NonblockingUnixStream
 
 @MazewallInternal
-internal class ControlSocketFailure(
+public class ControlSocketFailure(
     public val errno: Int,
 ) : java.io.IOException("Control socket exchange failed: errno=$errno")
 
@@ -26,7 +26,7 @@ internal class ControlSocketFailure(
  * the reactor without renewing the notification deadline. Only heap bytes survive a poll.
  */
 @MazewallInternal
-internal class ControlSocketExchange(
+public class ControlSocketExchange(
     private val raw: RawSyscallOperations,
     private val memory: NativeMemory,
     private val socket: FileDescriptor<*, FdState.Open, FdOwnership>,

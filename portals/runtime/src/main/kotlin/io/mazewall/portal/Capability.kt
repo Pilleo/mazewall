@@ -11,6 +11,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.platform.lifecycle.MazewallInternal
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -37,7 +38,8 @@ public class Capability private constructor() {
         internal val isRetired: Boolean get() = lock.withLock { retired }
 
         /** The descriptor must not escape this borrow. Close waits until the action returns. */
-        internal fun <T> borrow(action: (FileDescriptor<FileDescriptorRole.Granted, FdState.Open, FdOwnership>) -> T): T =
+        @MazewallInternal
+        public fun <T> borrow(action: (FileDescriptor<FileDescriptorRole.Granted, FdState.Open, FdOwnership>) -> T): T =
             lock.withLock {
             check(!closed) { "capability is closed" }
             action(fd)
@@ -119,15 +121,16 @@ public class Capability private constructor() {
         }
 
         /** Release every in-process owner, preserving fatal failures and avoiding skipped descriptors. */
-        @io.mazewall.platform.lifecycle.MazewallInternal
+        @MazewallInternal
         @Suppress("TooGenericExceptionCaught", "InstanceOfCheckForException") // Cleanup must drain all owners and prefer fatal failures.
-        internal fun closeAll(capabilities: List<ReadFd>) {
+        public fun closeAll(capabilities: List<ReadFd>) {
             retireAll(capabilities).failureOrNull()?.let { throw it }
         }
 
         /** Adopt a granted FD received by the worker. Not a host `InputStream`. */
         @JvmStatic
-        internal fun readFd(fd: FileDescriptor<FileDescriptorRole.Granted, FdState.Open, FdOwnership.Owned>): ReadFd = ReadFd(fd)
+        @MazewallInternal
+        public fun readFd(fd: FileDescriptor<FileDescriptorRole.Granted, FdState.Open, FdOwnership.Owned>): ReadFd = ReadFd(fd)
     }
 }
 

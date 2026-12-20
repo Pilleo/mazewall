@@ -1,5 +1,6 @@
 package io.mazewall.platform.socket
 
+import io.mazewall.platform.lifecycle.MazewallInternal
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
@@ -13,10 +14,11 @@ import java.nio.charset.StandardCharsets
  * range-checked before allocation and UTF-8 decoding rejects malformed sequences.
  */
 @JvmInline
-internal value class BoundedWireReader(
-    val input: DataInputStream,
+@MazewallInternal
+public value class BoundedWireReader(
+    public val input: DataInputStream,
 ) {
-    fun readBoundedInt(
+    public fun readBoundedInt(
         range: IntRange,
         label: String,
     ): Int {
@@ -25,7 +27,7 @@ internal value class BoundedWireReader(
         return value
     }
 
-    fun readBytes(
+    public fun readBytes(
         maxBytes: Int,
         label: String = "bytes",
     ): ByteArray {
@@ -33,12 +35,12 @@ internal value class BoundedWireReader(
         return ByteArray(length).also(input::readFully)
     }
 
-    fun readUtf8(
+    public fun readUtf8(
         maxBytes: Int,
         label: String = "string",
     ): String = decodeStrictUtf8(readBytes(maxBytes, label), label)
 
-    fun readNullableUtf8(
+    public fun readNullableUtf8(
         maxBytes: Int,
         label: String = "string",
     ): String? {
@@ -48,7 +50,7 @@ internal value class BoundedWireReader(
         return decodeStrictUtf8(bytes, label)
     }
 
-    inline fun <T> readList(
+    public inline fun <T> readList(
         maxItems: Int,
         label: String = "list",
         readItem: (BoundedWireReader) -> T,
@@ -61,7 +63,7 @@ internal value class BoundedWireReader(
         return result
     }
 
-    fun readStringMap(
+    public fun readStringMap(
         maxItems: Int,
         maxStringBytes: Int,
         label: String = "map",
@@ -96,10 +98,11 @@ internal value class BoundedWireReader(
  * Bounded binary wire writer over [DataOutputStream], matching [BoundedWireReader] length framing.
  */
 @JvmInline
-internal value class BoundedWireWriter(
-    val output: DataOutputStream,
+@MazewallInternal
+public value class BoundedWireWriter(
+    public val output: DataOutputStream,
 ) {
-    fun writeBoundedSize(
+    public fun writeBoundedSize(
         size: Int,
         maxItems: Int,
         label: String = "collection",
@@ -108,7 +111,7 @@ internal value class BoundedWireWriter(
         output.writeInt(size)
     }
 
-    fun writeBytes(
+    public fun writeBytes(
         bytes: ByteArray,
         maxBytes: Int,
         label: String = "bytes",
@@ -118,7 +121,7 @@ internal value class BoundedWireWriter(
         output.write(bytes)
     }
 
-    fun writeUtf8(
+    public fun writeUtf8(
         value: String,
         maxBytes: Int,
         label: String = "string",
@@ -129,7 +132,7 @@ internal value class BoundedWireWriter(
         output.write(bytes)
     }
 
-    fun writeNullableUtf8(
+    public fun writeNullableUtf8(
         value: String?,
         maxBytes: Int,
         label: String = "string",
@@ -141,7 +144,7 @@ internal value class BoundedWireWriter(
         }
     }
 
-    inline fun <T> writeList(
+    public inline fun <T> writeList(
         items: List<T>,
         maxItems: Int,
         label: String = "list",
@@ -153,7 +156,7 @@ internal value class BoundedWireWriter(
         }
     }
 
-    fun writeStringMap(
+    public fun writeStringMap(
         map: Map<String, String>,
         maxItems: Int,
         maxStringBytes: Int,
@@ -166,7 +169,7 @@ internal value class BoundedWireWriter(
         }
     }
 
-    fun flush() {
+    public fun flush() {
         output.flush()
     }
 }

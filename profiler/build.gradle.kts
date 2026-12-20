@@ -1,6 +1,5 @@
 import io.mazewall.build.FocusedTestTasks
 import io.mazewall.build.configureJpmsModule
-import io.mazewall.build.grantFriendAccess
 import io.mazewall.build.registerKernelSourceSet
 import org.gradle.api.specs.Specs
 import org.gradle.language.jvm.tasks.ProcessResources
@@ -20,7 +19,13 @@ kotlin {
     jvmToolchain(25)
     explicitApi()
     @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
-    abiValidation()
+    abiValidation {
+        filters {
+            exclude {
+                annotatedWith.add("io.mazewall.platform.lifecycle.MazewallInternal")
+            }
+        }
+    }
 }
 
 configureJpmsModule("io.mazewall.profiler")
@@ -146,18 +151,6 @@ configurations.named("toolingImplementation") {
 // Associate integration tests with main and test to allow accessing internal members and test utilities
 val kotlinExtension = extensions.getByType<org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension>()
 val kotlinCompilations = kotlinExtension.target.compilations
-grantFriendAccess(
-    setOf("main", "test", "integrationTest", "freshJvmTest", "tooling"),
-    ":platform",
-    ":enforcer",
-)
-grantFriendAccess(
-    setOf("test", "integrationTest", "freshJvmTest"),
-    ":test-support:shared",
-    ":test-support:native-fixtures",
-    ":test-support:enforcer-fixtures",
-    ":test-support:containers",
-)
 kotlinCompilations.named("test") {
     associateWith(kotlinCompilations.getByName("tooling"))
     associateWith(kotlinCompilations.getByName("triage"))

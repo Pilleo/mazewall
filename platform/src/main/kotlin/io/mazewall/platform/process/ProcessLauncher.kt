@@ -1,5 +1,6 @@
 package io.mazewall.platform.process
 
+import io.mazewall.platform.lifecycle.MazewallInternal
 import java.io.IOException
 import java.nio.file.Path
 import java.nio.file.attribute.FileAttribute
@@ -8,42 +9,44 @@ import java.nio.file.attribute.FileAttribute
  * Interface for OS process and filesystem operations.
  * Decoupling this allows for mocking process spawning and file operations in tests.
  */
-internal interface ProcessLauncher {
-    fun startProcess(
+@MazewallInternal
+public interface ProcessLauncher {
+    public fun startProcess(
         args: List<String>,
         redirectErrorStream: Boolean = true,
     ): Process
 
-    fun startProcess(
+    public fun startProcess(
         args: List<String>,
         redirectErrorStream: Boolean,
         preparation: JvmLaunchPreparation,
     ): Process = throw UnsupportedOperationException("launcher does not support required operator preparation")
 
-    fun addShutdownHook(hook: Thread)
+    public fun addShutdownHook(hook: Thread)
 
-    fun removeShutdownHook(hook: Thread)
+    public fun removeShutdownHook(hook: Thread)
 
-    fun createTempDirectory(
+    public fun createTempDirectory(
         prefix: String,
         vararg attrs: FileAttribute<*>,
     ): Path
 
-    fun createTempDirectory(
+    public fun createTempDirectory(
         dir: Path,
         prefix: String,
         vararg attrs: FileAttribute<*>,
     ): Path
 
-    fun deleteIfExists(path: Path): Boolean
+    public fun deleteIfExists(path: Path): Boolean
 
-    fun exists(path: Path): Boolean
+    public fun exists(path: Path): Boolean
 }
 
 /**
  * Real implementation of [ProcessLauncher] using standard Java APIs.
  */
-internal object RealProcessLauncher : ProcessLauncher {
+@MazewallInternal
+public object RealProcessLauncher : ProcessLauncher {
     override fun startProcess(
         args: List<String>,
         redirectErrorStream: Boolean,

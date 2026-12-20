@@ -12,13 +12,15 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.platform.lifecycle.MazewallInternal
 
 /**
  * Shared nonblocking Unix stream socket helpers: `O_NONBLOCK` configuration,
  * authoritative `poll(2)` revents classification, bounded readiness waits, and
  * full-frame read/write loops.
  */
-internal class NonblockingUnixStream(
+@MazewallInternal
+public class NonblockingUnixStream(
     private val raw: RawSyscallOperations,
     private val memory: NativeMemory,
     private val socket: FileDescriptor<*, FdState.Open, FdOwnership>,
@@ -28,7 +30,7 @@ internal class NonblockingUnixStream(
         require(pollSliceMillis > 0) { "pollSliceMillis must be positive" }
     }
 
-    fun awaitReady(
+    public fun awaitReady(
         event: Short,
         deadline: Deadline?,
         checkAbort: () -> Unit,
@@ -83,7 +85,7 @@ internal class NonblockingUnixStream(
         return minOf(remaining, pollSliceMillis)
     }
 
-    fun writeAll(
+    public fun writeAll(
         bytes: ByteArray,
         deadline: Deadline?,
         checkAbort: () -> Unit,
@@ -108,7 +110,7 @@ internal class NonblockingUnixStream(
         }
     }
 
-    fun readExact(
+    public fun readExact(
         size: Int,
         deadline: Deadline?,
         idleAllowed: Boolean,
@@ -167,12 +169,12 @@ internal class NonblockingUnixStream(
         return 0
     }
 
-    internal companion object {
-        const val DEFAULT_POLL_SLICE_MS = 50
+    public companion object {
+        public const val DEFAULT_POLL_SLICE_MS: Int = 50
         private val POLL_INVALID = NativeConstants.POLLNVAL.toInt()
         private val POLL_ERROR_OR_HANGUP = NativeConstants.POLLERR.toInt() or NativeConstants.POLLHUP.toInt()
 
-        fun setNonblocking(
+        public fun setNonblocking(
             raw: RawSyscallOperations,
             fd: FileDescriptor<*, FdState.Open, FdOwnership>,
         ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
@@ -192,7 +194,7 @@ internal class NonblockingUnixStream(
          * 3. `POLLERR` or `POLLHUP` without readable `POLLIN` (including all `POLLOUT` waits) is fatal.
          * 4. Otherwise the expected event bit must be set.
          */
-        fun isPollEventReady(
+        public fun isPollEventReady(
             reventsRaw: Int,
             expectedEvent: Short,
         ): Boolean =

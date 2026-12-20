@@ -1,14 +1,17 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.lifecycle.MazewallInternal
+
 /** Parent sends this only after required parent-side resource setup has succeeded. */
-internal data class PortalParentAuthorization(
-    val session: String,
-    val childPid: Long,
-    val launch: String,
-    val resources: String = "none",
-    val isolatedLaunch: PortalIsolatedLaunchIdentity? = null,
+@MazewallInternal
+public data class PortalParentAuthorization(
+    public val session: String,
+    public val childPid: Long,
+    public val launch: String,
+    public val resources: String = "none",
+    public val isolatedLaunch: PortalIsolatedLaunchIdentity? = null,
 ) {
-    constructor(session: String, childPid: Long) : this(session, childPid, PortalLaunchProfile().contract().identity)
+    public constructor(session: String, childPid: Long) : this(session, childPid, PortalLaunchProfile().contract().identity)
 
     init {
         require(session.matches(Regex("[0-9a-f]{32}"))) { "invalid parent startup session" }
@@ -17,7 +20,7 @@ internal data class PortalParentAuthorization(
         require(resources == "none" || resources.matches(Regex("[0-9a-f]{64}"))) { "invalid parent resource identity" }
     }
 
-    fun frame(): PortalFrame = PortalFrame(PortalKind.Request, 0, METHOD, record(), 0)
+    public fun frame(): PortalFrame = PortalFrame(PortalKind.Request, 0, METHOD, record(), 0)
 
     private fun record(): ByteArray {
         val version = if (isolatedLaunch == null) 2 else 3
@@ -25,12 +28,13 @@ internal data class PortalParentAuthorization(
         return "format=$version\nsession=$session\nchildPid=$childPid\n${identity}launch=$launch\nresources=$resources\n".toByteArray(Charsets.US_ASCII)
     }
 
-    fun acknowledgement(): PortalFrame = PortalFrame(PortalKind.Response, 0, METHOD, frame().payload, 0)
+    public fun acknowledgement(): PortalFrame = PortalFrame(PortalKind.Response, 0, METHOD, frame().payload, 0)
 
-    companion object {
-        val METHOD = PortalInternalMethods.PARENT_AUTHORIZATION
+    @MazewallInternal
+    public companion object {
+        public val METHOD: PortalMethod.Generated = PortalInternalMethods.PARENT_AUTHORIZATION
 
-        fun accept(
+        public fun accept(
             frame: PortalFrame,
             expectedSession: String,
             actualPid: Long,
@@ -44,7 +48,7 @@ internal data class PortalParentAuthorization(
             PortalKind.Request,
         )
 
-        fun acceptAcknowledgement(
+        public fun acceptAcknowledgement(
             frame: PortalFrame,
             expectedSession: String,
             actualPid: Long,
@@ -58,7 +62,7 @@ internal data class PortalParentAuthorization(
             PortalKind.Response,
         )
 
-        fun acceptIsolated(
+        public fun acceptIsolated(
             frame: PortalFrame,
             expectedSession: String,
             actualPid: Long,
@@ -170,8 +174,9 @@ internal data class PortalParentAuthorization(
 internal enum class PortalParentGatePhase { WAITING, AUTHORIZED, REJECTED }
 
 /** Required membership is observed in procfs on both sides after genuine parent setup. */
-internal object PortalParentResources {
-    fun measure(
+@MazewallInternal
+public object PortalParentResources {
+    public fun measure(
         pid: Long,
         required: Boolean,
         maxOpenFiles: Int? = null,
@@ -182,7 +187,7 @@ internal object PortalParentResources {
         return launchDigest("${membership}nofile=${files.soft}:${files.hard}\n")
     }
 
-    fun measureBrokerPreExec(
+    public fun measureBrokerPreExec(
         pid: Long,
         requireCgroup: Boolean,
         maxOpenFiles: Int? = null,
@@ -192,7 +197,7 @@ internal object PortalParentResources {
         return preExecDigest(requireCgroup, files)
     }
 
-    fun measureWorkerPreExec(
+    public fun measureWorkerPreExec(
         requireCgroup: Boolean,
         maxOpenFiles: Int? = null,
     ): String {

@@ -153,7 +153,7 @@ class OwnerBoundDomainLifecycleTest {
                     default -> invoke(RealPlatformProvider.INSTANCE, method, args);
                 });
         linuxType.getMethod("setEngine", nativeEngine).invoke(linux, engine);
-        Platform.class.getMethod("setProvider$io_mazewall_enforcer", PlatformProvider.class).invoke(null, provider);
+        Platform.class.getMethod("setProvider", PlatformProvider.class).invoke(null, provider);
         var source = dir.resolve("DirectWorker.java");
         Files.writeString(source, "package fixture; public class DirectWorker { public int call() { return 7; } }");
         assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null, "-d", dir.toString(), source.toString()));

@@ -11,7 +11,7 @@ import java.util.concurrent.CancellationException
 
 /** Cleanup status for daemon/session owners; retry uses the original connection. */
 @MazewallInternal
-internal sealed interface SeccompCleanupOutcome {
+public sealed interface SeccompCleanupOutcome {
     public data object Complete : SeccompCleanupOutcome
 
     public data class Incomplete(
@@ -22,7 +22,7 @@ internal sealed interface SeccompCleanupOutcome {
 
 /** Interprets close results without discarding failed descriptor ownership. */
 @MazewallInternal
-internal object SeccompCleanupInterpreter {
+public object SeccompCleanupInterpreter {
     public fun close(connection: SeccompConnection): SeccompCleanupOutcome = close(connection) { }
 
     /** Publishes the outcome to its owner before cancellation propagates or interruption is restored. */
@@ -46,9 +46,9 @@ internal object SeccompCleanupInterpreter {
         }
 
     /** Independent releases all run; cancellation propagates after remaining releases. */
-    internal fun closeResources(vararg releases: () -> Unit): SeccompCleanupOutcome = closeResources(releases.asList())
+    public fun closeResources(vararg releases: () -> Unit): SeccompCleanupOutcome = closeResources(releases.asList())
 
-    internal fun closeResources(
+    public fun closeResources(
         releases: Iterable<() -> Unit>,
         recordOutcome: (SeccompCleanupOutcome) -> Unit = { },
     ): SeccompCleanupOutcome {

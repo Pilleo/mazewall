@@ -1,21 +1,24 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.lifecycle.MazewallInternal
+
 /** Socket control evidence, never a stdout sentinel or an echo of parent protection flags. */
-internal data class PortalWorkerReady(
-    val session: String,
-    val childPid: Long,
-    val generation: PortalWorkerGeneration,
-    val launch: String = PortalLaunchProfile().contract().identity,
-    val resources: String = "none",
-    val isolatedLaunch: PortalIsolatedLaunchIdentity? = null,
-    val policyBaseline: String = BASELINE,
+@MazewallInternal
+public data class PortalWorkerReady(
+    public val session: String,
+    public val childPid: Long,
+    public val generation: PortalWorkerGeneration,
+    public val launch: String = PortalLaunchProfile().contract().identity,
+    public val resources: String = "none",
+    public val isolatedLaunch: PortalIsolatedLaunchIdentity? = null,
+    public val policyBaseline: String = BASELINE,
 ) {
     init {
         require(session.matches(Regex("[0-9a-f]{32}")) && childPid > 0) { "invalid ready session or child PID" }
         require(policyBaseline in ALLOWED_BASELINES) { "unsupported worker ready policy baseline: $policyBaseline" }
     }
 
-    fun frame(): PortalFrame = PortalFrame(PortalKind.Response, 0, METHOD, record().toByteArray(Charsets.US_ASCII), 0)
+    public fun frame(): PortalFrame = PortalFrame(PortalKind.Response, 0, METHOD, record().toByteArray(Charsets.US_ASCII), 0)
 
     private fun record(): String {
         val version = if (isolatedLaunch == null) 2 else 3
@@ -31,22 +34,23 @@ internal data class PortalWorkerReady(
         }
     }
 
-    companion object {
-        const val BASELINE = "hotspot-jit-filesystem-no-process-no-network-signal-scope-v3"
-        const val BASELINE_PRE_EXEC_ABI6 = "hotspot-jit-pre-exec-landlock-signal-scope-v4"
-        const val BASELINE_PRE_EXEC_ABI1 = "hotspot-jit-pre-exec-landlock-seccomp-signal-v4"
+    @MazewallInternal
+    public companion object {
+        public const val BASELINE: String = "hotspot-jit-filesystem-no-process-no-network-signal-scope-v3"
+        public const val BASELINE_PRE_EXEC_ABI6: String = "hotspot-jit-pre-exec-landlock-signal-scope-v4"
+        public const val BASELINE_PRE_EXEC_ABI1: String = "hotspot-jit-pre-exec-landlock-seccomp-signal-v4"
         private const val ABI_IPC_SCOPING = 6
         private val ALLOWED_BASELINES = setOf(BASELINE, BASELINE_PRE_EXEC_ABI6, BASELINE_PRE_EXEC_ABI1)
-        val METHOD = PortalInternalMethods.WORKER_READY
+        public val METHOD: PortalMethod.Generated = PortalInternalMethods.WORKER_READY
 
-        fun preExecBaselineForAbi(abi: Int): String = if (abi >= ABI_IPC_SCOPING) BASELINE_PRE_EXEC_ABI6 else BASELINE_PRE_EXEC_ABI1
+        public fun preExecBaselineForAbi(abi: Int): String = if (abi >= ABI_IPC_SCOPING) BASELINE_PRE_EXEC_ABI6 else BASELINE_PRE_EXEC_ABI1
 
         private const val ASCII_LF = 10
         private const val ASCII_PRINTABLE_MIN = 32
         private const val ASCII_PRINTABLE_MAX = 126
         private val HEX_DIGEST = Regex("[0-9a-f]{64}")
 
-        fun accept(
+        public fun accept(
             frame: PortalFrame,
             expected: PortalWorkerReady,
         ): PortalWorkerReady {

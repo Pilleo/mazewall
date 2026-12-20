@@ -14,6 +14,7 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.NativeCloseFailure
 import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
@@ -23,28 +24,33 @@ import java.util.concurrent.locks.ReentrantLock
 
 /** Thrown when a portal read deadline expires. Distinct from fatal socket errors so idle
  *  workers can keep polling (issue: pooled-worker 30s self-exit). */
-internal class PortalReadTimeoutException : java.io.IOException("portal read timed out")
+@MazewallInternal
+public class PortalReadTimeoutException : java.io.IOException("portal read timed out")
 
-internal class PortalIncompleteFrameException : java.io.IOException("portal frame incomplete at deadline")
+@MazewallInternal
+public class PortalIncompleteFrameException : java.io.IOException("portal frame incomplete at deadline")
 
 /** Clean peer shutdown before receiving the first byte of a new frame. */
-internal class PortalPeerClosedException : java.io.EOFException("portal peer closed between frames")
+@MazewallInternal
+public class PortalPeerClosedException : java.io.EOFException("portal peer closed between frames")
 
 /**
  * Owns the supplied socket and descriptors received but not yet delivered to a caller.
  * Successful receive transfers capabilities to its caller; sending borrows capabilities only.
  * Close rejects new I/O, retires all retained owners, and permits retry after pre-native failure.
  */
-internal class PortalChannel(
+@MazewallInternal
+public class PortalChannel(
     private val socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
     private val sockets: SocketManager = RealSocketManager,
     private val sendPayloadLimit: Int = PortalFrame.MAX_PAYLOAD,
     private val receivePayloadLimit: Int = PortalFrame.MAX_PAYLOAD,
     private val capabilityLimit: Int = PortalFrame.MAX_FDS,
 ) : AutoCloseable {
-    internal companion object {
-        const val DEFAULT_TIMEOUT_MS = 30_000L
-        const val MAX_CONTROL_BYTES = 640
+    @MazewallInternal
+    public companion object {
+        public const val DEFAULT_TIMEOUT_MS: Long = 30_000L
+        public const val MAX_CONTROL_BYTES: Int = 640
         private const val CONTROL_CLOSE_POLL_MS = 1_000L
     }
 
@@ -60,7 +66,8 @@ internal class PortalChannel(
         require(capabilityLimit in 0..PortalFrame.MAX_FDS)
     }
 
-    internal fun checkStartupDescriptors(launch: PortalLaunchContract) {
+    @MazewallInternal
+    public fun checkStartupDescriptors(launch: PortalLaunchContract) {
         if (launch.requiresStrictDescriptors) PortalStartupDescriptors.check(socket)
     }
 
@@ -68,7 +75,7 @@ internal class PortalChannel(
      * Sends a frame without `SCM_RIGHTS`. Worker replies use this path.
      * Capability grants go through [sendCapabilities] (broker → worker only).
      */
-    fun send(
+    public fun send(
         frame: PortalFrame,
         deadline: Deadline = Deadline.afterMillis(DEFAULT_TIMEOUT_MS),
     ) {
@@ -94,15 +101,16 @@ internal class PortalChannel(
         }
     }
 
-    fun receive(timeoutMs: Long = DEFAULT_TIMEOUT_MS): Pair<PortalFrame, List<Capability.ReadFd>> = receive(Deadline.afterMillis(timeoutMs))
+    public fun receive(timeoutMs: Long = DEFAULT_TIMEOUT_MS): Pair<PortalFrame, List<Capability.ReadFd>> = receive(Deadline.afterMillis(timeoutMs))
 
-    fun receive(deadline: Deadline): Pair<PortalFrame, List<Capability.ReadFd>> {
+    public fun receive(deadline: Deadline): Pair<PortalFrame, List<Capability.ReadFd>> {
         return receiveBounded(deadline, receivePayloadLimit, capabilityLimit)
     }
 
     internal fun receiveReply(deadline: Deadline): PortalFrame = receiveBounded(deadline, receivePayloadLimit, fdLimit = 0, replyOnly = true).first
 
-    internal fun sendControl(
+    @MazewallInternal
+    public fun sendControl(
         frame: PortalFrame,
         deadline: Deadline,
     ) {
@@ -112,7 +120,8 @@ internal class PortalChannel(
         terminalOnFailure(deadline) { writeFrame(frame, deadline) }
     }
 
-    internal fun receiveControl(deadline: Deadline): PortalFrame = receiveBounded(deadline, MAX_CONTROL_BYTES, 0).first
+    @MazewallInternal
+    public fun receiveControl(deadline: Deadline): PortalFrame = receiveBounded(deadline, MAX_CONTROL_BYTES, 0).first
 
     internal fun <R : FileDescriptorRole> receiveDescriptor(
         role: R,
@@ -172,7 +181,7 @@ internal class PortalChannel(
         }
     }
 
-    override fun close() = retire(null)
+    public override fun close(): Unit = retire(null)
 
     @Suppress("TooGenericExceptionCaught") // Drain every independent owner and retain unfinished retirement for another close.
     internal fun retire(deadline: Deadline?) {
@@ -253,10 +262,16 @@ internal class PortalChannel(
 
 private fun raisePortalFailure(failure: Throwable): Nothing = throw failure
 
+@MazewallInternal
+public fun openGrantedRead(
+    rootDir: Path,
+    relative: String,
+): Capability.ReadFd = openGrantedRead(rootDir, relative, null)
+
 internal fun openGrantedRead(
     rootDir: Path,
     relative: String,
-    provenance: PortalGrantProvenance? = null,
+    provenance: PortalGrantProvenance?,
 ): Capability.ReadFd {
     require(relative.isNotEmpty()) { "relative path required" }
     require(!relative.startsWith("/")) { "absolute paths are not granted; pass a path relative to root" }

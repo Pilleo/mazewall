@@ -13,7 +13,7 @@ import io.mazewall.platform.syscall.PrctlCommand
 import java.time.Duration
 
 /** Real owned workers with native installation mocked; never evidence of kernel enforcement. */
-internal fun <T> withMockManagedRuntime(block: (ManagedRuntime) -> T): T {
+fun <T> withMockManagedRuntime(block: (ManagedRuntime) -> T): T {
     val engine = MockNativeEngine().apply {
         process.onPrctl = { command -> LinuxNative.SyscallResult.Success(if (command is PrctlCommand.GetSeccomp) 2L else 0L) }
     }

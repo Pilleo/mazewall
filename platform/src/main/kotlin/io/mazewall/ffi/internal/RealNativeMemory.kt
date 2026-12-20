@@ -12,6 +12,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.ebadfUnlessLive
 import io.mazewall.platform.lifecycle.CloneFlags
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.lifecycle.MemoryAddress
 import io.mazewall.platform.lifecycle.MmapFlags
 import io.mazewall.platform.lifecycle.MmapProt
@@ -28,8 +29,9 @@ import java.lang.foreign.ValueLayout
 import java.lang.invoke.MethodHandle
 import java.lang.invoke.MethodHandles
 
-internal object MemorySyscallInvoker {
-    fun processVmReadv(
+@MazewallInternal
+public object MemorySyscallInvoker {
+    public fun processVmReadv(
         handle: MethodHandle,
         pid: Int,
         localIov: MemorySegment,
@@ -39,7 +41,7 @@ internal object MemorySyscallInvoker {
         flags: Long,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = longCall { handle.invokeExact(it, pid, localIov, liovcnt, remoteIov, riovcnt, flags) as Long }
 
-    fun processVmWritev(
+    public fun processVmWritev(
         handle: MethodHandle,
         pid: Int,
         localIov: MemorySegment,
@@ -49,14 +51,14 @@ internal object MemorySyscallInvoker {
         flags: Long,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = longCall { handle.invokeExact(it, pid, localIov, liovcnt, remoteIov, riovcnt, flags) as Long }
 
-    fun read(
+    public fun read(
         handle: MethodHandle,
         fd: Int,
         buf: MemorySegment,
         count: Long,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = longCall { handle.invokeExact(it, fd, buf, count) as Long }
 
-    fun write(
+    public fun write(
         handle: MethodHandle,
         fd: Int,
         buf: MemorySegment,
@@ -64,7 +66,8 @@ internal object MemorySyscallInvoker {
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = longCall { handle.invokeExact(it, fd, buf, count) as Long }
 }
 
-internal object RealNativeMemory : NativeMemory {
+@MazewallInternal
+public object RealNativeMemory : NativeMemory {
     private val PROCESS_VM_READV: MethodHandle =
         RealNativeHelper.downcall(
             "process_vm_readv",
@@ -182,11 +185,12 @@ internal object RealNativeMemory : NativeMemory {
     override fun newSockFProg(filters: List<BpfInstruction>): ManagedSegment = with(arena.arena) { SockFilterSegment.packProgram(filters) }
 }
 
-internal object RealNativeHelper {
+@MazewallInternal
+public object RealNativeHelper {
     private val linker: Linker = Linker.nativeLinker()
     private val stdlib: SymbolLookup = linker.defaultLookup()
 
-    fun result(
+    public fun result(
         ret: Long,
         errno: Int,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
@@ -196,7 +200,7 @@ internal object RealNativeHelper {
             LinuxNative.SyscallResult.Success(ret)
         }
 
-    fun toLong(value: Any?): Long =
+    public fun toLong(value: Any?): Long =
         when (value) {
             null -> 0L
             is Long -> value
@@ -215,7 +219,7 @@ internal object RealNativeHelper {
             else -> throw IllegalArgumentException("Unsupported type for conversion to Long: ${value::class.simpleName ?: value::class.java.name}")
         }
 
-    fun downcall(
+    public fun downcall(
         name: String,
         fd: FunctionDescriptor,
         vararg options: Linker.Option,

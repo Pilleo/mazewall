@@ -150,6 +150,7 @@ public object ErrnoMapping {
     }
 
     /** Matches the localized native reason when a Linux NIO provider exposes no errno. */
-    @MazewallInternal
+
+@MazewallInternal
     public fun isDirectoryNotEmptyReason(reason: String?): Boolean = reason != null && reason == getSystemStrerror(ENOTEMPTY)
 }

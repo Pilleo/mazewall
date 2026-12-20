@@ -1,5 +1,6 @@
 package io.mazewall.ffi.memory
 
+import io.mazewall.platform.lifecycle.MazewallInternal
 import kotlin.contracts.ExperimentalContracts
 import kotlin.contracts.InvocationKind
 import kotlin.contracts.contract
@@ -12,7 +13,8 @@ import kotlin.contracts.contract
  * preventing segments from being easily leaked outside the scope.
  */
 @OptIn(ExperimentalContracts::class)
-internal inline fun <T> nativeScope(crossinline block: NativeArena.() -> T): T {
+@MazewallInternal
+public inline fun <T> nativeScope(crossinline block: NativeArena.() -> T): T {
     contract {
         callsInPlace(block, InvocationKind.EXACTLY_ONCE)
     }

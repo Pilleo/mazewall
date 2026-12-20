@@ -4,6 +4,7 @@ import io.mazewall.platform.engine.LinuxNative.SyscallResult
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.lifecycle.MmapFlags
 import io.mazewall.platform.lifecycle.MmapProt
 import io.mazewall.platform.syscall.Arch
@@ -11,10 +12,11 @@ import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.Syscall
 
 /** Owns one mmap/munmap pair. Failed munmap stays mapped for a later close. */
-internal class NativeMapping(
+@MazewallInternal
+public class NativeMapping(
     private val native: RawSyscallOperations,
-    val address: Long,
-    val length: Long,
+    public val address: Long,
+    public val length: Long,
 ) : AutoCloseable {
     private var unmapped = false
 
@@ -28,8 +30,8 @@ internal class NativeMapping(
         }
     }
 
-    internal companion object {
-        fun map(
+    public companion object {
+        public fun map(
             native: RawSyscallOperations,
             fd: Int,
             length: Long,
@@ -58,7 +60,8 @@ internal class NativeMapping(
     }
 }
 
-internal fun NativeEngine.mapMemory(
+@MazewallInternal
+public fun NativeEngine.mapMemory(
     length: Long,
     prot: MmapProt,
     flags: MmapFlags,

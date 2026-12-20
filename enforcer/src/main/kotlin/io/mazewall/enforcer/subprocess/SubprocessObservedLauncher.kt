@@ -64,7 +64,10 @@ internal sealed interface ListenerHandoffState {
  * Enforces an exhaustive state machine so every delivered listener FD is closed either once
  * by the collector thread (after [claimForCollector]) or once by the spawn thread on abort.
  */
-internal class ListenerFdSlot internal constructor() {
+@io.mazewall.platform.lifecycle.MazewallInternal
+public class ListenerFdSlot
+    @io.mazewall.platform.lifecycle.MazewallInternal
+    public constructor() {
     private val state = AtomicReference<ListenerHandoffState>(ListenerHandoffState.Waiting)
     private val deliveredOrAborted = CountDownLatch(1)
     private val collectorReady = CountDownLatch(1)
@@ -79,7 +82,7 @@ internal class ListenerFdSlot internal constructor() {
         deliveredOrAborted.countDown()
     }
 
-    fun awaitAndClaim(): Pair<OwnedNotifFd, Tid>? {
+    public fun awaitAndClaim(): Pair<OwnedNotifFd, Tid>? {
         deliveredOrAborted.await()
         while (true) {
             when (val current: ListenerHandoffState = state.get()) {
@@ -96,7 +99,7 @@ internal class ListenerFdSlot internal constructor() {
         }
     }
 
-    fun signalCollectorReady() {
+    public fun signalCollectorReady() {
         collectorReady.countDown()
     }
 
@@ -106,7 +109,8 @@ internal class ListenerFdSlot internal constructor() {
 
     internal fun isClaimed(): Boolean = state.get() === ListenerHandoffState.Claimed
 
-    internal fun abortAndCloseIfUnclaimed(engine: NativeEngine) {
+    @io.mazewall.platform.lifecycle.MazewallInternal
+    public fun abortAndCloseIfUnclaimed(engine: NativeEngine) {
         try {
             retireUnclaimedLoop(engine)
         } finally {
@@ -140,7 +144,8 @@ internal class ListenerFdSlot internal constructor() {
     }
 }
 
-internal data class ObservedSubprocessLaunch(
+@io.mazewall.platform.lifecycle.MazewallInternal
+public data class ObservedSubprocessLaunch(
     val process: SandboxedProcess,
     val spawnerTid: Tid,
     val spawnerThread: Thread,
@@ -189,7 +194,8 @@ private data class ObservedSpawnInputs(
  * on a dedicated platform thread immediately prior to `posix_spawn`.
  */
 @OptIn(MazewallExperimental::class)
-internal object SubprocessObservedLauncher {
+@io.mazewall.platform.lifecycle.MazewallInternal
+public object SubprocessObservedLauncher {
     private val spawnCounter = AtomicLong(0L)
 
     init {
@@ -228,7 +234,7 @@ internal object SubprocessObservedLauncher {
     }
 
     @Throws(IOException::class)
-    fun startWithUserNotif(
+    public fun startWithUserNotif(
         spec: ProcessSandboxSpec,
         filterProgram: BpfProgram<BpfStatus.Verified>,
         listenerSlot: ListenerFdSlot,

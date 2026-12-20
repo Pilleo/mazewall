@@ -4,6 +4,7 @@ import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.native
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import java.lang.foreign.ValueLayout
@@ -12,7 +13,8 @@ import java.util.Collections
 private typealias TransferSchema = (RawNativeTransfer.Arguments) -> Unit
 
 /** Explicit top-level pointer schemas; unknown managed arguments never reach syscall(2). */
-internal object RawNativeTransfer {
+@MazewallInternal
+public object RawNativeTransfer {
     private const val ARG_0 = 0
     private const val ARG_1 = 1
     private const val ARG_2 = 2
@@ -40,7 +42,7 @@ internal object RawNativeTransfer {
     private val amd64Schemas: Map<Long, TransferSchema> = buildSchemas(Arch.AMD64)
     private val aarch64Schemas: Map<Long, TransferSchema> = buildSchemas(Arch.AARCH64)
 
-    fun validate(
+    public fun validate(
         nr: Long,
         args: Array<NativeArg>,
     ) {
@@ -48,7 +50,7 @@ internal object RawNativeTransfer {
         validate(nr, args, Arch.current())
     }
 
-    internal fun validate(
+    public fun validate(
         nr: Long,
         args: Array<NativeArg>,
         arch: Arch,
@@ -198,18 +200,18 @@ internal object RawNativeTransfer {
         check(put(nr, schema) == null) { "Duplicate raw native transfer schema for syscall $nr" }
     }
 
-    internal class Arguments(
+    public class Arguments(
         private val args: Array<NativeArg>,
     ) {
         private val checked = BooleanArray(args.size)
 
-        fun number(index: Int): Long {
+        public fun number(index: Int): Long {
             val arg = args[index]
             require(arg !is NativeArg.MemoryArg || (arg.value.address() == 0L && arg.value.byteSize() == 0L)) { "Managed pointer supplied as syscall scalar argument ${index + 1}" }
             return arg.asLong
         }
 
-        fun memory(index: Int): ManagedSegment? {
+        public fun memory(index: Int): ManagedSegment? {
             val arg = args[index]
             if (arg is NativeArg.MemoryArg) {
                 checked[index] = true
@@ -220,7 +222,7 @@ internal object RawNativeTransfer {
             return null
         }
 
-        fun bytes(
+        public fun bytes(
             index: Int,
             count: Long,
             writable: Boolean = false,
@@ -228,7 +230,7 @@ internal object RawNativeTransfer {
             memory(index)?.let { segment -> NativeTransfer.bytes(segment, count, writable) }
         }
 
-        fun elements(
+        public fun elements(
             index: Int,
             count: Long,
             size: Long,
@@ -237,11 +239,11 @@ internal object RawNativeTransfer {
             memory(index)?.let { segment -> NativeTransfer.elements(segment, count, size, writable) }
         }
 
-        fun path(index: Int) {
+        public fun path(index: Int) {
             memory(index)?.let(NativeTransfer::path)
         }
 
-        fun socketAddress(
+        public fun socketAddress(
             address: Int,
             length: Int,
         ) {
@@ -253,7 +255,7 @@ internal object RawNativeTransfer {
             }
         }
 
-        fun requireComplete() {
+        public fun requireComplete() {
             args.forEachIndexed { index, arg ->
                 if (arg is NativeArg.MemoryArg && !checked[index]) {
                     // Historical callers also use MemoryArg(NULL) for scalar zero/unused slots.

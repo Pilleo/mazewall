@@ -1,6 +1,7 @@
 package io.mazewall.ffi.memory
 
 import io.mazewall.ffi.Layouts
+import io.mazewall.platform.lifecycle.MazewallInternal
 import java.lang.foreign.MemoryLayout
 import java.util.concurrent.ConcurrentLinkedQueue
 
@@ -11,7 +12,8 @@ import java.util.concurrent.ConcurrentLinkedQueue
  * to the caller. Closing either pool with outstanding leases fails without changing its state.
  * Overflow allocations are retained: [poolSize] is a preallocation count, not a retention limit.
  */
-internal class SegmentPool private constructor(
+@MazewallInternal
+public class SegmentPool private constructor(
     private val layout: MemoryLayout?,
     public val byteSize: Long,
     private val poolSize: Int,
@@ -42,7 +44,7 @@ internal class SegmentPool private constructor(
     }
 
     @Synchronized
-    internal fun checkedSegment(lease: SegmentLease): ManagedSegment {
+    public fun checkedSegment(lease: SegmentLease): ManagedSegment {
         require(lease.owner === this) { "Segment lease belongs to another pool" }
         check(checkedOut[lease.generation] === lease) { "Segment lease is closed" }
         check(arena.isAlive) { "SegmentPool arena is closed" }
@@ -50,7 +52,7 @@ internal class SegmentPool private constructor(
     }
 
     @Synchronized
-    internal fun returnLease(lease: SegmentLease) {
+    public fun returnLease(lease: SegmentLease) {
         require(lease.owner === this && lease.buffer.byteSize() == byteSize) {
             "Segment lease does not belong to this pool or has the wrong size"
         }

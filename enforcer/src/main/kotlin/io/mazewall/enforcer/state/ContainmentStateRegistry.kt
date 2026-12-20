@@ -1,5 +1,6 @@
 package io.mazewall.enforcer.state
 
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.lifecycle.threadLocal
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
@@ -13,7 +14,8 @@ import java.util.concurrent.locks.ReentrantReadWriteLock
  * Internal registry for tracking seccomp and Landlock state applied globally to the process
  * and locally to individual threads.
  */
-internal object ContainmentStateRegistry {
+@MazewallInternal
+public object ContainmentStateRegistry {
     // -------------------------------------------------------------------------
     // Process-wide global state
     // -------------------------------------------------------------------------
@@ -58,14 +60,14 @@ internal object ContainmentStateRegistry {
     /**
      * The current global security state of the process.
      */
-    var processState: ContainerState
+    public var processState: ContainerState
         get() = processStateRef.get()
         set(value) = processStateRef.set(value)
 
     /**
      * Atomically updates the global security state.
      */
-    fun updateProcessState(block: (ContainerState) -> ContainerState) {
+    public fun updateProcessState(block: (ContainerState) -> ContainerState) {
         processStateRef.updateAndGet { block(it) }
     }
 
@@ -91,7 +93,7 @@ internal object ContainmentStateRegistry {
     /**
      * The current security state of the active thread.
      */
-    var threadState: ContainerState
+    public var threadState: ContainerState
         get() = threadHolder.state
         set(value) {
             val h = threadHolder
@@ -101,7 +103,7 @@ internal object ContainmentStateRegistry {
         }
 
     /** Captures the installing thread's holder before a coordinator is started. */
-    fun captureThreadPublication(next: ContainerState): () -> Unit {
+    public fun captureThreadPublication(next: ContainerState): () -> Unit {
         val holder = threadHolder
         return {
             holder.state = next.withRetainedInstallationEvidence(holder.state.installationEvidence)
@@ -117,7 +119,7 @@ internal object ContainmentStateRegistry {
     /**
      * Fast path to resolve the current merged security state of the active thread.
      */
-    fun resolveCurrentState(): ContainerState {
+    public fun resolveCurrentState(): ContainerState {
         val h = threadHolder
         val ts = h.state
         val ps = processState
@@ -178,7 +180,7 @@ internal object ContainmentStateRegistry {
      * to the OS thread (LWP). Clearing them would cause synchronization loss
      * between JVM state and kernel state, leading to redundant filter installations.
      */
-    fun sanitizeThreadState(): Nothing {
+    public fun sanitizeThreadState(): Nothing {
         throw UnsupportedOperationException(
             "Sanitization of thread state is intentionally disabled. " +
                 "OS-level sandbox restrictions are permanent for the thread's lifetime.",

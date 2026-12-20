@@ -1,6 +1,7 @@
 package io.mazewall.portal
 
 import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.platform.lifecycle.MazewallInternal
 import java.io.InputStream
 import java.nio.channels.Channels
 import java.nio.channels.FileChannel
@@ -8,24 +9,25 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 
 /** Cooperative work bounds; blocking operations additionally belong to a physical capture task. */
-internal class PortalMeasurementBudget(
+@MazewallInternal
+public class PortalMeasurementBudget(
     private val deadline: Deadline? = null,
     private val active: () -> Boolean = { true },
 ) {
     private var bytes = 0L
     private var entries = 0
 
-    fun check() {
+    public fun check() {
         check(active() && !Thread.currentThread().isInterrupted) { "portal generation capture cancelled" }
         check(deadline == null || deadline.remainingMillis() > 0) { "portal generation capture deadline expired" }
     }
 
-    fun entry() {
+    public fun entry() {
         check()
         require(++entries <= MAX_ENTRIES) { "portal generation enumeration exceeds $MAX_ENTRIES entries" }
     }
 
-    fun read(
+    public fun read(
         input: InputStream,
         buffer: ByteArray,
     ): Int {
@@ -37,7 +39,7 @@ internal class PortalMeasurementBudget(
         return count
     }
 
-    fun <T> file(
+    public fun <T> file(
         path: Path,
         action: (InputStream) -> T,
     ): T {
@@ -48,11 +50,12 @@ internal class PortalMeasurementBudget(
         }
     }
 
-    companion object {
-        const val MAX_ENTRIES = 16384
-        const val MAX_BYTES = 512L * 1024 * 1024
-        const val MAX_CLASSPATH_ENTRIES = 256
-        const val MAX_CLASSPATH_CHARS = 1024 * 1024
-        const val MAX_DEPTH = 16
+    @MazewallInternal
+    public companion object {
+        public const val MAX_ENTRIES: Int = 16384
+        public const val MAX_BYTES: Long = 512L * 1024 * 1024
+        public const val MAX_CLASSPATH_ENTRIES: Int = 256
+        public const val MAX_CLASSPATH_CHARS: Int = 1024 * 1024
+        public const val MAX_DEPTH: Int = 16
     }
 }

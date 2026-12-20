@@ -7,37 +7,43 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.Syscall
 
 /** bpf(2) command path. The native adapter attaches a receipt to descriptor-producing results. */
-internal interface NativeBpf {
-    fun command(
+@MazewallInternal
+public interface NativeBpf {
+    public fun command(
         cmd: Long,
         attr: ManagedSegment,
         size: Long,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 }
 
-internal fun NativeBpf.openDescriptor(
+@MazewallInternal
+public fun NativeBpf.openDescriptor(
     cmd: BpfDescriptorCommand,
     attr: ManagedSegment,
     size: Long,
     context: String,
 ): FileDescriptor<FileDescriptorRole.Bpf, FdState.Open, FdOwnership.Owned> = command(cmd.code, attr, size).getFdOrThrow(context, FileDescriptorRole.Bpf)
 
-internal fun RawSyscallOperations.asBpf(): NativeBpf = RawBackedBpf(this)
+@MazewallInternal
+public fun RawSyscallOperations.asBpf(): NativeBpf = RawBackedBpf(this)
 
-internal fun RawSyscallOperations.bpf(
+@MazewallInternal
+public fun RawSyscallOperations.bpf(
     cmd: Long,
     attr: ManagedSegment,
     size: Long,
 ): SyscallResult<Long, SyscallHandledState.Unhandled> = asBpf().command(cmd, attr, size)
 
 /** bpf(2) commands whose success value is a new file descriptor. */
-internal enum class BpfDescriptorCommand(
-    val code: Long,
+@MazewallInternal
+public enum class BpfDescriptorCommand(
+    public val code: Long,
 ) {
     MAP_CREATE(0L),
     PROG_LOAD(5L),
@@ -52,14 +58,15 @@ internal enum class BpfDescriptorCommand(
     ITER_CREATE(33L),
     ;
 
-    companion object {
+    public companion object {
         private val byCode = entries.associateBy { it.code }
 
-        fun fromCode(code: Long): BpfDescriptorCommand? = byCode[code]
+        public fun fromCode(code: Long): BpfDescriptorCommand? = byCode[code]
     }
 }
 
-internal fun isBpfFdReturningCommand(cmd: Long): Boolean = BpfDescriptorCommand.fromCode(cmd) != null
+@MazewallInternal
+public fun isBpfFdReturningCommand(cmd: Long): Boolean = BpfDescriptorCommand.fromCode(cmd) != null
 
 private class RawBackedBpf(
     private val raw: RawSyscallOperations,

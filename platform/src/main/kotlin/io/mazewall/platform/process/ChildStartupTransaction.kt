@@ -9,20 +9,23 @@ import java.util.concurrent.atomic.AtomicReference
 
 /** Acquires one child JVM's resources; ownership transfers only after readiness is verified. */
 @MazewallInternal
-internal class ChildStartupTransaction private constructor(
+public class ChildStartupTransaction private constructor(
     launcher: ProcessLauncher,
     directoryPrefix: String,
     socketName: String,
     confined: Boolean,
 ) : AutoCloseable {
-    internal constructor(
+    @MazewallInternal
+    public constructor(
         launcher: ProcessLauncher,
         directoryPrefix: String,
         socketName: String,
     ) : this(launcher, directoryPrefix, socketName, false)
 
-    internal companion object {
-        internal fun confined(
+@MazewallInternal
+    public companion object {
+        @MazewallInternal
+        public fun confined(
             launcher: ProcessLauncher,
             directoryPrefix: String,
             socketName: String,
@@ -62,14 +65,15 @@ internal class ChildStartupTransaction private constructor(
             JvmChildProcess.startStdoutPump(resources.process, sentinel, onLine, threadName, onStreamClosed)
         }
 
-    internal fun startBoundedOutputPump(
-        sentinel: String,
-        maxLineChars: Int,
-        onLine: (String) -> Unit,
-        onOversizedLine: () -> Unit,
-        threadName: String,
-        onStreamClosed: () -> Unit,
-    ): Unit =
+@MazewallInternal
+    public fun startBoundedOutputPump(
+    sentinel: String,
+    maxLineChars: Int,
+    onLine: (String) -> Unit,
+    onOversizedLine: () -> Unit,
+    threadName: String,
+    onStreamClosed: () -> Unit,
+): Unit =
         acquireOutputPump {
             JvmChildProcess.startBoundedStdoutPump(
                 resources.process,
@@ -87,7 +91,7 @@ internal class ChildStartupTransaction private constructor(
         resources.pump = startPump()
     }
 
-    public fun registerShutdownHook() = registerShutdownHook {}
+    public fun registerShutdownHook(): Unit = registerShutdownHook {}
 
     @Suppress("TooGenericExceptionCaught") // Preserve the original registration failure before rollback.
     public fun registerShutdownHook(beforeClose: () -> Unit) {
@@ -256,17 +260,23 @@ internal class ChildStartupTransaction private constructor(
  * after successful retirement. Managers retain their independent lifecycle policies.
  */
 @MazewallInternal
-internal class ChildProcessResources internal constructor(
-    internal val launcher: ProcessLauncher,
+public class ChildProcessResources internal constructor(
+@MazewallInternal
+    public val launcher: ProcessLauncher,
     public val endpoint: PrivateUnixEndpoint,
 ) : AutoCloseable {
     private companion object {
         const val PUMP_JOIN_TIMEOUT_MS = 1_000L
     }
 
-    internal var child: Process? = null
-    internal var pump: ChildStdoutPump? = null
-    internal var hook: Thread? = null
+@MazewallInternal
+    public var child: Process? = null
+
+@MazewallInternal
+    public var pump: ChildStdoutPump? = null
+
+@MazewallInternal
+    public var hook: Thread? = null
     private val closed = AtomicBoolean()
     private var retired = false
     private var reaped = false

@@ -15,6 +15,7 @@ import io.mazewall.platform.fd.ebadfUnlessDirfd
 import io.mazewall.platform.fd.ebadfUnlessLive
 import io.mazewall.platform.fd.ebadfUnlessMmapBacking
 import io.mazewall.platform.fd.recordDescriptorAcquisition
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.process.*
 import io.mazewall.platform.syscall.*
 import java.lang.foreign.FunctionDescriptor
@@ -31,7 +32,8 @@ import java.lang.invoke.MethodHandle
  * Captured error states are optimized using thread-local segments via [ErrnoSegment].
  */
 
-internal object RealNativeEngine : NativeEngine, RawSyscallOperations, NativeStackContextProvider {
+@MazewallInternal
+public object RealNativeEngine : NativeEngine, RawSyscallOperations, NativeStackContextProvider {
     override val stackContexts: NativeStackContexts = UnsupportedNativeStackContexts
     override val fileSystem: NativeFileSystem = RealNativeFileSystem
     override val networking: NativeNetworking = RealNativeNetworking
@@ -136,7 +138,7 @@ internal object RealNativeEngine : NativeEngine, RawSyscallOperations, NativeSta
     }
 
     /** Zero-allocation fast path for internal wrappers that already validated bounds and FD liveness. */
-    internal fun invokeValidatedSyscall2(
+    public fun invokeValidatedSyscall2(
         nr: Long,
         a1: Long,
         a2: Long,
@@ -225,7 +227,8 @@ internal object RealNativeEngine : NativeEngine, RawSyscallOperations, NativeSta
     }
 }
 
-internal object RealNativeFileSystem : NativeFileSystem {
+@MazewallInternal
+public object RealNativeFileSystem : NativeFileSystem {
     private val LREMOVEXATTR: MethodHandle =
         RealNativeHelper.downcall(
             "lremovexattr",
@@ -382,7 +385,8 @@ internal object RealNativeFileSystem : NativeFileSystem {
     }
 }
 
-internal object RealNativeNetworking : NativeNetworking {
+@MazewallInternal
+public object RealNativeNetworking : NativeNetworking {
     private val SOCKETPAIR: MethodHandle =
         RealNativeHelper.downcall(
             "socketpair",

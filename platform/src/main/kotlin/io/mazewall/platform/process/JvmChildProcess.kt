@@ -9,10 +9,13 @@ import java.util.concurrent.TimeUnit
 /** Which `-javaagent:` flags from this JVM to copy onto a child. */
 @MazewallInternal
 public sealed interface JavaAgentSelection {
+    @MazewallInternal
     public data object None : JavaAgentSelection
 
+    @MazewallInternal
     public data object All : JavaAgentSelection
 
+    @MazewallInternal
     public data object JacocoOnly : JavaAgentSelection
 }
 
@@ -40,7 +43,8 @@ public data class JvmChildSpec(
 public data class ChildStdoutPump(
     val ready: CountDownLatch,
     val thread: Thread,
-    internal val readinessObserved: java.util.concurrent.atomic.AtomicBoolean = java.util.concurrent.atomic
+@MazewallInternal
+    public val readinessObserved: java.util.concurrent.atomic.AtomicBoolean = java.util.concurrent.atomic
         .AtomicBoolean(true),
 )
 
@@ -48,7 +52,7 @@ public data class ChildStdoutPump(
  * Shared `java` command-line construction for mazewall child JVMs.
  */
 @MazewallInternal
-internal object JvmChildProcess {
+public object JvmChildProcess {
     public fun commandLine(spec: JvmChildSpec): List<String> {
         val javaBin = System.getProperty("java.home") + "/bin/java"
         val classpath = spec.classpath ?: System.getProperty("java.class.path")
@@ -98,15 +102,16 @@ internal object JvmChildProcess {
         onStreamClosed: () -> Unit = {},
     ): ChildStdoutPump = startStdoutPump(process, readySentinel, onLine, threadName, onStreamClosed, BufferedReader::readLine)
 
-    internal fun startBoundedStdoutPump(
-        process: Process,
-        readySentinel: String,
-        maxLineChars: Int,
-        onLine: (String) -> Unit,
-        onOversizedLine: () -> Unit,
-        threadName: String,
-        onStreamClosed: () -> Unit,
-    ): ChildStdoutPump {
+@MazewallInternal
+    public fun startBoundedStdoutPump(
+    process: Process,
+    readySentinel: String,
+    maxLineChars: Int,
+    onLine: (String) -> Unit,
+    onOversizedLine: () -> Unit,
+    threadName: String,
+    onStreamClosed: () -> Unit,
+): ChildStdoutPump {
         require(maxLineChars > 0)
         val boundedReader = BoundedOutputReader(maxLineChars, onOversizedLine)
         return startStdoutPump(process, readySentinel, onLine, threadName, onStreamClosed, boundedReader::readLine)
@@ -205,7 +210,8 @@ internal object JvmChildProcess {
         INHERITED_JVM_OPTION_KEYS.forEach { env.remove(it) }
     }
 
-    internal fun selectedJavaAgents(selection: JavaAgentSelection): List<String> {
+@MazewallInternal
+    public fun selectedJavaAgents(selection: JavaAgentSelection): List<String> {
         val jvmArgs =
             java.lang.management.ManagementFactory
                 .getRuntimeMXBean()

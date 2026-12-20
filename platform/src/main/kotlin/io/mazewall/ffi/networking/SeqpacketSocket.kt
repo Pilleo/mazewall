@@ -21,13 +21,15 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.close
+import io.mazewall.platform.lifecycle.MazewallInternal
 import java.io.IOException
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
 
-internal class SeqpacketMessage(
-    val payload: ByteArray,
-    val descriptors: List<FileDescriptor<FileDescriptorRole.Generic, FdState.Open, FdOwnership.Owned>>,
+@MazewallInternal
+public class SeqpacketMessage(
+    public val payload: ByteArray,
+    public val descriptors: List<FileDescriptor<FileDescriptorRole.Generic, FdState.Open, FdOwnership.Owned>>,
 )
 
 /**
@@ -35,12 +37,13 @@ internal class SeqpacketMessage(
  * Host->helper requests can use [writePacket] (plain `write(2)`) so `NO_NETWORK`/`DEFAULT_SAFE` policies work,
  * while helper->host replies use [sendPacket]/[recvPacket] with strict multi-`cmsghdr` validation.
  */
-internal object SeqpacketSocket {
-    const val MAX_PACKET_FDS: Int = 8
+@MazewallInternal
+public object SeqpacketSocket {
+    public const val MAX_PACKET_FDS: Int = 8
     private const val DEFAULT_MIN_DUP_FD = 4
     private const val MAX_CONTROL_EXTRA_BYTES = 128L
 
-    fun createPair(
+    public fun createPair(
         engine: NativeEngine = LinuxNative.snapshot(),
     ): Pair<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>, FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>> =
         NativeArena.ofConfined().use { arena ->
@@ -55,7 +58,7 @@ internal object SeqpacketSocket {
         }
 
     @Suppress("TooGenericExceptionCaught") // Must close duplicated socket before propagating close errors, including fatal Errors.
-    fun adoptInherited(
+    public fun adoptInherited(
         engine: NativeEngine,
         rawFd: Int,
         minDupFd: Int = DEFAULT_MIN_DUP_FD,
@@ -92,7 +95,7 @@ internal object SeqpacketSocket {
         }
     }
 
-    fun writePacket(
+    public fun writePacket(
         engine: NativeEngine,
         socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership>,
         payload: ByteArray,
@@ -111,7 +114,7 @@ internal object SeqpacketSocket {
         }
     }
 
-    fun sendPacket(
+    public fun sendPacket(
         engine: NativeEngine,
         socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership>,
         payload: ByteArray,
@@ -128,7 +131,7 @@ internal object SeqpacketSocket {
         }
     }
 
-    fun recvPacket(
+    public fun recvPacket(
         engine: NativeEngine,
         socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership>,
         maxPayloadBytes: Int,

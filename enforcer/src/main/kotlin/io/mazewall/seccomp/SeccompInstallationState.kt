@@ -10,6 +10,7 @@ import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.syscall.Arch
 
 /**
@@ -19,14 +20,16 @@ import io.mazewall.platform.syscall.Arch
  * PrivilegesLocked (3) < SystemCallApplied/FallbackPrctlApplied (4) < Verified (5).
  * State merges retain the stronger state; the equal applied states retain the first operand.
  */
-internal sealed interface SeccompInstallationState {
-    val rank: Int
+@MazewallInternal
+public sealed interface SeccompInstallationState {
+    public val rank: Int
 
     /** The Seccomp installation process has not started. */
-    data object Uninitialized : SeccompInstallationState {
+    @MazewallInternal
+    public data object Uninitialized : SeccompInstallationState {
         override val rank: Int = 0
 
-        fun buildFilter(
+        internal fun buildFilter(
             arena: NativeArena,
             sandbox: CompiledSandbox<*>,
             native: NativeEngine = LinuxNative.snapshot(),
@@ -38,12 +41,13 @@ internal sealed interface SeccompInstallationState {
     }
 
     /** The BPF program filter has been successfully constructed in memory. */
-    data class FilterBuilt(
-        val program: ManagedSegment,
+    @MazewallInternal
+    public data class FilterBuilt(
+        public val program: ManagedSegment,
     ) : SeccompInstallationState {
         override val rank: Int = 2
 
-        fun lockPrivileges(
+        public fun lockPrivileges(
             native: NativeEngine = LinuxNative.snapshot(),
             isLinux: Boolean = SeccompPlatformProbe.isLinux(),
         ): PrivilegesLocked {
@@ -55,12 +59,13 @@ internal sealed interface SeccompInstallationState {
     }
 
     /** The thread or process has set `no_new_privs`. */
-    data class PrivilegesLocked(
-        val program: ManagedSegment,
+    @MazewallInternal
+    public data class PrivilegesLocked(
+        public val program: ManagedSegment,
     ) : SeccompInstallationState {
         override val rank: Int = 3
 
-        fun applyFilter(
+        public fun applyFilter(
             arch: Arch,
             useTsync: Boolean,
             native: NativeEngine = LinuxNative.snapshot(),
@@ -70,8 +75,9 @@ internal sealed interface SeccompInstallationState {
     }
 
     /** Common interface for applied filter states. */
-    sealed interface FilterApplied : SeccompInstallationState {
-        fun verify(
+    @MazewallInternal
+    public sealed interface FilterApplied : SeccompInstallationState {
+        public fun verify(
             definition: PolicyDefinition<*>,
             native: NativeEngine = LinuxNative.snapshot(),
         ): Verified {
@@ -81,25 +87,29 @@ internal sealed interface SeccompInstallationState {
     }
 
     /** The Seccomp filter was successfully applied via the modern `seccomp(2)` syscall. */
-    data object SystemCallApplied : FilterApplied {
+    @MazewallInternal
+    public data object SystemCallApplied : FilterApplied {
         override val rank: Int = 4
     }
 
     /** The Seccomp filter was successfully applied via the fallback `prctl(2)` command. */
-    data object FallbackPrctlApplied : FilterApplied {
+    @MazewallInternal
+    public data object FallbackPrctlApplied : FilterApplied {
         override val rank: Int = 4
     }
 
     /** The Seccomp installation was verified successfully. */
-    data object Verified : SeccompInstallationState {
+    @MazewallInternal
+    public data object Verified : SeccompInstallationState {
         override val rank: Int = 5
     }
 
     /** The installation process failed at a specific step. */
-    data class Failed(
-        val step: String,
-        val errno: Int,
-        val error: Throwable,
+    @MazewallInternal
+    public data class Failed(
+        public val step: String,
+        public val errno: Int,
+        public val error: Throwable,
     ) : SeccompInstallationState {
         override val rank: Int = 1
     }

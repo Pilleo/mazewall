@@ -1,19 +1,28 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.lifecycle.MazewallInternal
+
 /** Pure authority for publishing and retiring a broker worker pool. */
-internal sealed interface ProcessBrokerLifecycle {
-    data object New : ProcessBrokerLifecycle
+@MazewallInternal
+public sealed interface ProcessBrokerLifecycle {
+    @MazewallInternal
+    public data object New : ProcessBrokerLifecycle
 
-    data object Starting : ProcessBrokerLifecycle
+    @MazewallInternal
+    public data object Starting : ProcessBrokerLifecycle
 
-    data object Running : ProcessBrokerLifecycle
+    @MazewallInternal
+    public data object Running : ProcessBrokerLifecycle
 
-    data object Closing : ProcessBrokerLifecycle
+    @MazewallInternal
+    public data object Closing : ProcessBrokerLifecycle
 
-    data object Closed : ProcessBrokerLifecycle
+    @MazewallInternal
+    public data object Closed : ProcessBrokerLifecycle
 
-    data class Failed(
-        val reason: String,
+    @MazewallInternal
+    public data class Failed(
+        public val reason: String,
     ) : ProcessBrokerLifecycle
 }
 

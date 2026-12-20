@@ -15,6 +15,7 @@ import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.NativeDescriptorReceipt
 import io.mazewall.platform.fd.ebadfUnlessLive
 import io.mazewall.platform.fd.recordDescriptorAcquisition
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import java.lang.foreign.FunctionDescriptor
@@ -22,7 +23,8 @@ import java.lang.foreign.Linker
 import java.lang.foreign.ValueLayout
 import java.lang.invoke.MethodHandle
 
-internal object RealNativeSubprocess : NativeSubprocess {
+@MazewallInternal
+public object RealNativeSubprocess : NativeSubprocess {
     private val POSIX_SPAWNATTR_INIT: MethodHandle =
         RealNativeHelper.downcall(
             "posix_spawnattr_init",

@@ -32,7 +32,7 @@ import io.mazewall.platform.seccomp.BpfInstruction
  * of the core interfaces. Memory signatures use [ManagedSegment]s explicitly, allowing
  * clean mocking without under-the-hood arena creation.
  */
-internal open class MockNativeEngine(
+open class MockNativeEngine(
     override val fileSystem: MockNativeFileSystem = MockNativeFileSystem(),
     override val networking: MockNativeNetworking = MockNativeNetworking(),
     override val process: MockNativeProcess = MockNativeProcess(),
@@ -113,7 +113,7 @@ internal open class MockNativeEngine(
     ) = onPoll(fds, nfds, timeout)
 }
 
-internal open class MockNativeFileSystem : NativeFileSystem {
+open class MockNativeFileSystem : NativeFileSystem {
     public var openResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(100L)
     public var readlinkResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(0L)
     public var closeResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(0L)
@@ -192,7 +192,7 @@ internal open class MockNativeFileSystem : NativeFileSystem {
         }
 }
 
-internal open class MockNativeNetworking : NativeNetworking {
+open class MockNativeNetworking : NativeNetworking {
     public var socketpairResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(0L)
     public var socketResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(0L)
     public var bindResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(0L)
@@ -318,7 +318,7 @@ internal open class MockNativeNetworking : NativeNetworking {
     ) = sockfd.ebadfUnlessLive() ?: onShutdown(sockfd, how)
 }
 
-internal open class MockNativeProcess : NativeProcess {
+open class MockNativeProcess : NativeProcess {
     public var tid: io.mazewall.platform.lifecycle.Tid = io.mazewall.platform.lifecycle.Tid(1234)
     public var prctlResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(0L)
     public var lastPrctlCommand: io.mazewall.platform.syscall.PrctlCommand? = null
@@ -382,7 +382,7 @@ internal open class MockNativeProcess : NativeProcess {
     override fun getOpenFileLimit(softAndHardOut: ManagedSegment) = onGetOpenFileLimit(softAndHardOut)
 }
 
-internal open class MockNativeSubprocess : NativeSubprocess {
+open class MockNativeSubprocess : NativeSubprocess {
     public var capabilities: SpawnCapabilities = SpawnCapabilities(hasAddChdirNp = true, hasAddCloseFromNp = true)
     public var spawnedPid: Int = 4242
     public var onPosixSpawnAttrInit: (ManagedSegment) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { LinuxNative.SyscallResult.Success(0L) }
@@ -501,7 +501,7 @@ internal open class MockNativeSubprocess : NativeSubprocess {
     override fun eventfd(initval: Int, flags: Int) = onEventfd(initval, flags).testAcquisition()
 }
 
-internal open class MockNativeMemory : NativeMemory {
+open class MockNativeMemory : NativeMemory {
     public var processVmReadvResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(0L)
     public var processVmWritevResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(0L)
     public var readResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(0L)

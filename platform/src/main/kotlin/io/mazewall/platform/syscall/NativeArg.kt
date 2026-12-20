@@ -15,12 +15,14 @@ import io.mazewall.platform.lifecycle.Uid
  * A sealed interface representing valid argument types that can be passed to native system calls.
  * This ensures that parameters are validated at compile-time, replacing the error-prone 'Any?' type.
  */
-internal sealed interface NativeArg {
+@io.mazewall.platform.lifecycle.MazewallInternal
+public sealed interface NativeArg {
     /**
      * Converts this argument to a native [Long] representation suitable for FFM downcalls.
      */
     public val asLong: Long
 
+    @io.mazewall.platform.lifecycle.MazewallInternal
     @JvmInline
     public value class LongArg(
         public val value: Long,
@@ -28,6 +30,7 @@ internal sealed interface NativeArg {
         override val asLong: Long get() = value
     }
 
+    @io.mazewall.platform.lifecycle.MazewallInternal
     @JvmInline
     public value class IntArg(
         public val value: Int,
@@ -35,6 +38,7 @@ internal sealed interface NativeArg {
         override val asLong: Long get() = value.toLong()
     }
 
+    @io.mazewall.platform.lifecycle.MazewallInternal
     @JvmInline
     public value class MemoryArg(
         public val value: ManagedSegment,
@@ -42,6 +46,7 @@ internal sealed interface NativeArg {
         override val asLong: Long get() = value.address()
     }
 
+    @io.mazewall.platform.lifecycle.MazewallInternal
     @JvmInline
     public value class FdArg(
         public val fd: FileDescriptor<*, FdState.Open, FdOwnership>,
@@ -55,6 +60,7 @@ internal sealed interface NativeArg {
             }
     }
 
+    @io.mazewall.platform.lifecycle.MazewallInternal
     @JvmInline
     public value class PidArg(
         public val pid: Pid,
@@ -62,6 +68,7 @@ internal sealed interface NativeArg {
         override val asLong: Long get() = pid.value.toLong()
     }
 
+    @io.mazewall.platform.lifecycle.MazewallInternal
     @JvmInline
     public value class UidArg(
         public val uid: Uid,
@@ -69,6 +76,7 @@ internal sealed interface NativeArg {
         override val asLong: Long get() = uid.value.toLong()
     }
 
+    @io.mazewall.platform.lifecycle.MazewallInternal
     @JvmInline
     public value class AddrArg(
         public val addr: MemoryAddress,
@@ -76,6 +84,7 @@ internal sealed interface NativeArg {
         override val asLong: Long get() = addr.value
     }
 
+    @io.mazewall.platform.lifecycle.MazewallInternal
     @JvmInline
     public value class OpenFlagsArg(
         public val flags: OpenFlags,
@@ -83,6 +92,7 @@ internal sealed interface NativeArg {
         override val asLong: Long get() = flags.value.toLong()
     }
 
+    @io.mazewall.platform.lifecycle.MazewallInternal
     @JvmInline
     public value class MmapProtArg(
         public val prot: MmapProt,
@@ -90,6 +100,7 @@ internal sealed interface NativeArg {
         override val asLong: Long get() = prot.value.toLong()
     }
 
+    @io.mazewall.platform.lifecycle.MazewallInternal
     @JvmInline
     public value class MmapFlagsArg(
         public val flags: MmapFlags,
@@ -97,6 +108,7 @@ internal sealed interface NativeArg {
         override val asLong: Long get() = flags.value.toLong()
     }
 
+    @io.mazewall.platform.lifecycle.MazewallInternal
     @JvmInline
     public value class CloneFlagsArg(
         public val flags: CloneFlags,
@@ -104,6 +116,7 @@ internal sealed interface NativeArg {
         override val asLong: Long get() = flags.value
     }
 
+    @io.mazewall.platform.lifecycle.MazewallInternal
     public data object NullArg : NativeArg {
         override val asLong: Long get() = 0L
     }

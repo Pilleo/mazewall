@@ -1,5 +1,6 @@
 package io.mazewall.ffi.memory
 
+import io.mazewall.platform.lifecycle.MazewallInternal
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
 
@@ -10,7 +11,8 @@ import java.lang.foreign.ValueLayout
  * and scope-aware. It prevents passing segments with incorrect layouts or invalid
  * lifecycles to native system calls, mitigating memory corruption risks at the JVM boundary.
  */
-internal sealed interface ManagedSegment {
+@MazewallInternal
+public sealed interface ManagedSegment {
     /**
      * Returns the raw native address of this segment.
      */
@@ -75,8 +77,9 @@ internal sealed interface ManagedSegment {
  * A segment that is confined to a single thread and a deterministic lifecycle ([Arena]).
  */
 @JvmInline
-internal value class ConfinedSegment(
-    internal val native: MemorySegment,
+@MazewallInternal
+public value class ConfinedSegment(
+    public val native: MemorySegment,
 ) : ManagedSegment {
     override fun address(): Long = native.address()
 
@@ -92,8 +95,9 @@ internal value class ConfinedSegment(
  * A segment that can be shared across multiple threads.
  */
 @JvmInline
-internal value class SharedSegment(
-    internal val native: MemorySegment,
+@MazewallInternal
+public value class SharedSegment(
+    public val native: MemorySegment,
 ) : ManagedSegment {
     override fun address(): Long = native.address()
 
@@ -108,60 +112,76 @@ internal value class SharedSegment(
 /**
  * Internal access to the raw FFM segment for use within the FFI boundary.
  */
-internal val ManagedSegment.native: MemorySegment
-    get() = when (this) {
+@MazewallInternal
+public val ManagedSegment.native: MemorySegment get() = when (this) {
         is ConfinedSegment -> this.native
         is SharedSegment -> this.native
     }
 
-internal fun ManagedSegment.readByte(offset: Long): Byte = this.native.readByte(offset)
+@MazewallInternal
+public fun ManagedSegment.readByte(offset: Long): Byte = this.native.readByte(offset)
 
-internal fun ManagedSegment.writeByte(
+@MazewallInternal
+public fun ManagedSegment.writeByte(
     offset: Long,
     value: Byte,
 ): Unit = this.native.writeByte(offset, value)
 
-internal fun ManagedSegment.readShort(offset: Long): Short = this.native.readShort(offset)
+@MazewallInternal
+public fun ManagedSegment.readShort(offset: Long): Short = this.native.readShort(offset)
 
-internal fun ManagedSegment.writeShort(
+@MazewallInternal
+public fun ManagedSegment.writeShort(
     offset: Long,
     value: Short,
 ): Unit = this.native.writeShort(offset, value)
 
-internal fun ManagedSegment.readInt(offset: Long): Int = this.native.readInt(offset)
+@MazewallInternal
+public fun ManagedSegment.readInt(offset: Long): Int = this.native.readInt(offset)
 
-internal fun ManagedSegment.writeInt(
+@MazewallInternal
+public fun ManagedSegment.writeInt(
     offset: Long,
     value: Int,
 ): Unit = this.native.writeInt(offset, value)
 
-internal fun ManagedSegment.readIntUnaligned(offset: Long): Int = this.native.readIntUnaligned(offset)
+@MazewallInternal
+public fun ManagedSegment.readIntUnaligned(offset: Long): Int = this.native.readIntUnaligned(offset)
 
-internal fun ManagedSegment.writeIntUnaligned(
+@MazewallInternal
+public fun ManagedSegment.writeIntUnaligned(
     offset: Long,
     value: Int,
 ): Unit = this.native.writeIntUnaligned(offset, value)
 
-internal fun ManagedSegment.readLong(offset: Long): Long = this.native.readLong(offset)
+@MazewallInternal
+public fun ManagedSegment.readLong(offset: Long): Long = this.native.readLong(offset)
 
-internal fun ManagedSegment.writeLong(
+@MazewallInternal
+public fun ManagedSegment.writeLong(
     offset: Long,
     value: Long,
 ): Unit = this.native.writeLong(offset, value)
 
-internal fun ManagedSegment.readLongUnaligned(offset: Long): Long = this.native.readLongUnaligned(offset)
+@MazewallInternal
+public fun ManagedSegment.readLongUnaligned(offset: Long): Long = this.native.readLongUnaligned(offset)
 
-internal fun ManagedSegment.writeLongUnaligned(
+@MazewallInternal
+public fun ManagedSegment.writeLongUnaligned(
     offset: Long,
     value: Long,
 ): Unit = this.native.writeLongUnaligned(offset, value)
 
-internal fun ManagedSegment.fill(value: Byte) {
+@MazewallInternal
+public fun ManagedSegment.fill(value: Byte) {
     this.native.fill(value)
 }
 
-internal val NativeArena.unwrap: java.lang.foreign.Arena get() = this.arena
+@MazewallInternal
+public val NativeArena.unwrap: java.lang.foreign.Arena get() = this.arena
 
-internal val ManagedSegment.unwrap: java.lang.foreign.MemorySegment get() = this.native
+@MazewallInternal
+public val ManagedSegment.unwrap: java.lang.foreign.MemorySegment get() = this.native
 
-internal fun ManagedSegment.readString(offset: Long): String = this.native.getString(offset)
+@MazewallInternal
+public fun ManagedSegment.readString(offset: Long): String = this.native.getString(offset)
