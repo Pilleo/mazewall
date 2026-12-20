@@ -10,9 +10,7 @@ data class ClassCoverageFloor(
 object JacocoCoveragePolicy {
     val JACOCO_EXCLUDES =
         listOf(
-            "**/io/mazewall/enforcer/JvmFloorWorkload*",
             "**/io/mazewall/enforcer/internal/supervisor/JVMValidationListener*",
-            "**/io/mazewall/ffi/networking/SupervisorSeccompNotifInstaller*",
             "**/io/mazewall/enforcer/internal/supervisor/SupervisorSessionHandler*",
             "**/io/mazewall/enforcer/internal/supervisor/SupervisorDaemonEngine*",
             "**/io/mazewall/enforcer/internal/supervisor/SupervisorInstaller*",

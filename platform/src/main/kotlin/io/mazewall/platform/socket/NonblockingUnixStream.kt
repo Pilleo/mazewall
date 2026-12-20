@@ -42,19 +42,20 @@ public class NonblockingUnixStream(
             pfd.setFd(socket.value)
             pfd.setEvents(event)
             while (true) {
-                if (pollOnce(pfd, event, deadline, checkAbort, onTimeout, onPollFailure)) return
+                if (pollOnce(pfd.managed, event, deadline, checkAbort, onTimeout, onPollFailure)) return
             }
         }
     }
 
     private fun pollOnce(
-        pfd: PollFdSegment,
+        pfdSegment: ManagedSegment,
         event: Short,
         deadline: Deadline?,
         checkAbort: () -> Unit,
         onTimeout: () -> Nothing,
         onPollFailure: (String) -> Nothing,
     ): Boolean {
+        val pfd = PollFdSegment.of(pfdSegment)
         checkAbort()
         val timeoutMs = computeTimeoutMillis(deadline, onTimeout)
         pfd.setRevents(0)

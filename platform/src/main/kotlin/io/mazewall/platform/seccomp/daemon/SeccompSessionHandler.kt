@@ -198,7 +198,7 @@ public class SeccompSessionHandler(
                 isTerminated = true
                 LoopAction.Break
             }
-            (listenerRevents and NativeConstants.POLLIN.toInt()) != 0 -> receiveAndAdvanceNotification(pollFds, pfd1)
+            (listenerRevents and NativeConstants.POLLIN.toInt()) != 0 -> receiveAndAdvanceNotification(pollFds, pfd1.managed)
             else -> handleControlSocket(pollFds)
         }
     }
@@ -206,8 +206,9 @@ public class SeccompSessionHandler(
     context(arena: NativeArena)
     private fun receiveAndAdvanceNotification(
         pollFds: ManagedSegment,
-        pfd1: PollFdSegment,
+        pfd1Segment: ManagedSegment,
     ): LoopAction {
+        val pfd1 = PollFdSegment.of(pfd1Segment)
         notif.fill(0)
         when (UserNotifReceive.receiveOne(engine.raw, listenerFd, notif)) {
             ReceiveOutcome.Received -> Unit

@@ -94,8 +94,6 @@ complexity:
     LargeClass:
         active: true
         allowedLines: 1000
-        excludes:
-            - "**/LinuxNative.kt"
     LongMethod:
         active: true
         allowedLines: 100
@@ -805,8 +803,6 @@ style:
     MaxLineLength:
         active: true
         maxLineLength: 200
-        excludes:
-            - "**/Landlock.kt"
         excludePackageStatements: true
         excludeImportStatements: true
         excludeCommentStatements: true

@@ -64,6 +64,7 @@ object TestReflectionRatchetPolicy {
             "test-support/containers/src/main/java",
             "test-support/containers/src/test/kotlin",
             "test-support/containers/src/test/java",
+            "integrations/spring/mazewall-spring-boot/src/test/java",
         )
 
     private val REFLECTION_REFERENCE =

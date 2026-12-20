@@ -5,13 +5,19 @@
 # Run ./gradlew shrinkTestReflectionRatchet after reducing or eliminating reflection sites.
 # Remaining entries represent the permanent security-encapsulation, forgery-proof, and white-box
 # fault-injection floor (keeping capability tokens private and unforgeable in exported packages).
-# max_total_sites = 60
+# max_total_sites = 77
 enforcer/src/test/kotlin/io/mazewall/execution/ConfinedHelperRuntimeWhiteBoxHarness.kt = 15
 enforcer/src/test/kotlin/io/mazewall/execution/ManagedRuntimeWhiteBox.kt = 4
 enforcer/src/test/kotlin/io/mazewall/execution/OwnedRuntimeTest.kt = 5
 enforcer/src/test/kotlin/io/mazewall/execution/PreparedCloseOwnershipTest.kt = 7
 enforcer/src/test/kotlin/io/mazewall/ffi/internal/OwnedStackScopingPackagedBridge.kt = 9
 enforcer/src/test/kotlin/io/mazewall/ffi/internal/OwnedStackScopingTestFixture.kt = 9
+integrations/spring/mazewall-spring-boot/src/test/java/io/mazewall/spring/AdvisorPlacementTest.java = 1
+integrations/spring/mazewall-spring-boot/src/test/java/io/mazewall/spring/JdbcProxyClassLoaderTest.java = 1
+integrations/spring/mazewall-spring-boot/src/test/java/io/mazewall/spring/JdbcProxyFactoryTest.java = 2
+integrations/spring/mazewall-spring-boot/src/test/java/io/mazewall/spring/JdbcTransactionTest.java = 5
+integrations/spring/mazewall-spring-boot/src/test/java/io/mazewall/spring/OperationBindingTest.java = 1
+integrations/spring/mazewall-spring-boot/src/test/java/io/mazewall/spring/OwnerBoundDomainLifecycleTest.java = 7
 platform/src/test/kotlin/io/mazewall/ffi/internal/RealNativeStackContextsTest.kt = 2
 portals/codegen/src/test/kotlin/io/mazewall/portal/codegen/PortalCodegenFunctionalTest.kt = 1
 portals/worker/src/test/kotlin/io/mazewall/portal/worker/PortalWorkerDriverTest.kt = 1

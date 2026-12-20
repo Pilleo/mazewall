@@ -214,13 +214,26 @@ class GenericExceptionCatchArchitectureTest {
                 "io.mazewall.ffi.enforcer.networking.ConfinedDeadline\$Companion" to setOf("now"),
                 "io.mazewall.ffi.enforcer.networking.SupervisorSeccompNotifInstaller\$CoordinatorCleanup" to setOf("attempt"),
                 "io.mazewall.ffi.enforcer.networking.SeccompInstallHandshake" to setOf("publishApplied"),
+                "io.mazewall.platform.fd.FileDescriptor" to setOf("dispatchClose"),
+                "io.mazewall.platform.process.ChildStartupTransaction" to setOf("closeAfterFailedRegistration"),
+                "io.mazewall.platform.process.ChildStartupTransaction\$ConfinedHookState" to setOf("remove", "fold"),
+                "io.mazewall.ffi.internal.RealNativeStackContexts" to setOf("matchArguments", "invokeMatchArguments", "setup", "completion"),
+                "io.mazewall.ffi.internal.RealNativeStackContexts\$Companion" to setOf("runBootstrap"),
+                "io.mazewall.ffi.internal.LiveStackBootstrap" to setOf("checkManagedLayout", "deploymentInputs"),
+                "io.mazewall.ffi.internal.ProductionDeploymentVerifier" to setOf("observe", "observeChecked", "observeV2", "measureClasspath"),
+                "io.mazewall.ffi.networking.SeccompConnection" to setOf("closeDescriptor"),
+                "io.mazewall.ffi.networking.SupervisorSocketUtils" to setOf("connectDescriptorWithRetry"),
+                "io.mazewall.platform.subprocess.ElfInterpreterParser" to setOf("parse"),
+                "io.mazewall.platform.subprocess.SubprocessEpollPoller" to setOf("runLoop"),
+                "io.mazewall.platform.subprocess.SubprocessFdPlanKt" to setOf("connectOnceViaProcFd"),
+                "io.mazewall.platform.subprocess.SubprocessReaper" to setOf("tryReapLocked"),
+                "io.mazewall.platform.subprocess.SubprocessSpawnHelper" to setOf("spawnWithCloseSink"),
             )
 
         private val EXEMPT_EXACT_CLASS_NAMES =
             listOf(
                 "io.mazewall.platform.fd.ResourceRetirement",
                 "io.mazewall.platform.fd.ResourceRetirement\$Companion",
-                "io.mazewall.platform.fd.FileDescriptorKt",
                 "io.mazewall.enforcer.api.execution.ManagedRuntime",
                 "io.mazewall.enforcer.internal.execution.OwnedDomain",
                 "io.mazewall.enforcer.internal.execution.OwnedInvocation",
@@ -231,8 +244,6 @@ class GenericExceptionCatchArchitectureTest {
             arrayOf(
                 "io.mazewall.enforcer.internal.supervisor..",
                 "io.mazewall.platform.seccomp.daemon..",
-                "io.mazewall.ffi.networking..",
-                "io.mazewall.ffi.memory..",
             )
     }
 }

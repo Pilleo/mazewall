@@ -43,9 +43,7 @@ class CrossModuleSecurityArchitectureTest {
                 "io.mazewall.seccomp..",
                 "io.mazewall.profiler..",
                 "io.mazewall.portal.worker..",
-            ).and()
-            .haveSimpleNameNotStartingWith("JvmFloorWorkload")
-            .should()
+            ).should()
             .callMethodWhere(
                 object : DescribedPredicate<JavaMethodCall>("calls to virtual thread creation APIs") {
                     override fun test(input: JavaMethodCall): Boolean {
