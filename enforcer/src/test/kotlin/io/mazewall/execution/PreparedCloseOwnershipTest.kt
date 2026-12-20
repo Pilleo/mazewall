@@ -245,12 +245,6 @@ class PreparedCloseOwnershipTest {
 
 internal object PreparedCloseOwnershipProbe {
     private val fiveSeconds: Duration = Duration.ofSeconds(5)
-    private val legacyEffectsClass: Class<*> by lazy {
-        Class.forName("io.mazewall.enforcer.internal.execution.LegacyAcquisitionEffects")
-    }
-    private val carrierClass: Class<*> by lazy {
-        Class.forName("io.mazewall.enforcer.internal.execution.LegacyAcquisition")
-    }
 
     @JvmStatic
     fun main(args: Array<String>) {
@@ -361,10 +355,7 @@ internal object PreparedCloseOwnershipProbe {
         if (effects == null) {
             ManagedRuntimeWhiteBox.newManagedRuntime(RuntimeProfile.HOTSPOT_JIT, environment, prepareTimeout, drainTimeout)
         } else {
-            ManagedRuntime::class.java
-                .getDeclaredConstructor(RuntimeProfile::class.java, InstallationEnvironment::class.java, Duration::class.java, Duration::class.java, legacyEffectsClass)
-                .apply { isAccessible = true }
-                .newInstance(RuntimeProfile.HOTSPOT_JIT, environment, prepareTimeout, drainTimeout, effects)
+            ManagedRuntimeWhiteBox.newManagedRuntime(RuntimeProfile.HOTSPOT_JIT, environment, prepareTimeout, drainTimeout, effects)
         }
 
     private fun legacyPreReturnRace338(directory: Path) {
@@ -720,7 +711,7 @@ internal object PreparedCloseOwnershipProbe {
             state.pendingFailure.set(
                 capturePendingSlotFailureWithHook(policy, selected) { pendingOwner, next ->
                     val previous = pendingOwner.afterValidationPermit
-                    pendingOwner.afterValidationPermit = next as () -> Unit
+                    pendingOwner.afterValidationPermit = next
                     previous
                 },
             )
@@ -809,21 +800,7 @@ internal object PreparedCloseOwnershipProbe {
                 return@runCatching
             }
             withConfinedHelperConfiguration(directory, policy) { configuration, legacy ->
-                val method = ManagedRuntime::class.java
-                    .getDeclaredMethod(
-                    "prepareDefinition",
-                    PolicyDefinition::class.java,
-                    DomainLimits::class.java,
-                    ReviewedOperationArtifact::class.java,
-                    PreparedOperationResources::class.java,
-                    legacy.javaClass,
-                    ConfinedHelperConfiguration::class.java,
-                ).apply { isAccessible = true }
-                try {
-                    method.invoke(runtime, policy.definition, DomainLimits(1, 1), null, null, legacy, configuration)
-                } catch (failure: java.lang.reflect.InvocationTargetException) {
-                    throw (failure.cause ?: failure)
-                }
+                runtime.prepareDefinition(policy.definition, DomainLimits(1, 1), null, null, legacy, configuration)
             }
         }.exceptionOrNull()
 
@@ -906,7 +883,7 @@ internal object PreparedCloseOwnershipProbe {
                 }
                 val result = if (mode.concurrent) {
                     runConcurrentLegacyDrain(runtime, enteredSweep, releaseSweep, { before }, { state.closes.get() }) {
-                        check(!(slot as LegacyAcquisition).awaitCleanup(Deadline.afterDuration(Duration.ofSeconds(10)), LegacyDrainPermit())) {
+                        check(!slot.awaitCleanup(Deadline.afterDuration(Duration.ofSeconds(10)), LegacyDrainPermit())) {
                             "foreign deadline and permit cannot enter a live drain cohort"
                         }
                     }

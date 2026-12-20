@@ -40,7 +40,6 @@ import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.seccomp.daemon.NotificationWork
 import io.mazewall.platform.seccomp.daemon.PreludeOutcome
 import io.mazewall.platform.socket.RealSocketManager
-import java.lang.reflect.InvocationTargetException
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Semaphore
@@ -84,11 +83,11 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
 
     protected fun preparedLandlockRuleset(landlock: PreparedLandlock): Any? = landlock.acquiredRulesetForTest
 
-    protected fun runtimeLegacyControl(runtime: ManagedRuntime): RuntimeLegacyControl = readRuntimeField(runtime, "legacyControl") as RuntimeLegacyControl
+    protected fun runtimeLegacyControl(runtime: ManagedRuntime): RuntimeLegacyControl = runtime.legacyControl
 
     protected fun runtimeOperations(runtime: ManagedRuntime): ManagedRuntime.RuntimeOperations = readRuntimeField(runtime, "operations") as ManagedRuntime.RuntimeOperations
 
-    protected fun runtimeOperationsPermit(runtime: ManagedRuntime): RuntimeOperationsPermit = checkNotNull(readRuntimeField(runtime, "operationsPermit")) as RuntimeOperationsPermit
+    protected fun runtimeOperationsPermit(runtime: ManagedRuntime): RuntimeOperationsPermit = runtime.operationsPermit
 
     protected fun setDomainHelperSession(
         domain: OwnedDomain,
@@ -131,42 +130,25 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
 
     protected fun isPlanClosed(plan: PreparedHelperReadPlan): Boolean = plan.isClosedForTest()
 
-    private fun scopingMethod() =
-        ManagedRuntime::class.java
-            .getDeclaredMethod("prepareScoping", Policy::class.java, DomainLimits::class.java, PreparedStackScoping::class.java, ScopingTestEffects::class.java)
-            .apply { isAccessible = true }
-
     protected fun prepareScoping(
         runtime: ManagedRuntime,
         policy: Policy<*, *>,
         limits: DomainLimits,
         stackScoping: PreparedStackScoping,
         effects: ScopingTestEffects,
-    ): Any? =
-        try {
-            scopingMethod().invoke(runtime, policy, limits, stackScoping, effects)
-        } catch (failure: InvocationTargetException) {
-            throw failure.targetException
-        }
+    ): Any? {
+        @Suppress("UNCHECKED_CAST")
+        val uncompiled = policy as Policy<*, io.mazewall.enforcer.api.Uncompiled>
+        return runtime.prepareScoping(uncompiled, limits, stackScoping, effects)
+    }
 
     protected fun invocationTaskEnd(invocation: OwnedInvocation<*>): Any? = invocation.taskEnd
-
-    private fun awaitHelperSweepMethod() =
-        ManagedRuntime::class.java
-            .declaredMethods
-            .single { it.name.startsWith("awaitHelperSweep-") }
-            .apply { isAccessible = true }
 
     protected fun awaitHelperSweep(
         runtime: ManagedRuntime,
         control: RuntimeLegacyControl,
         deadline: Deadline,
-    ): Any? =
-        try {
-            awaitHelperSweepMethod().invoke(runtime, control, deadline.nanoTime)
-        } catch (failure: InvocationTargetException) {
-            throw failure.targetException
-        }
+    ): Any? = runtime.awaitHelperSweep(control, deadline)
 
     protected fun scopingEffects(
         afterTypedStore: () -> Unit = {},
@@ -189,15 +171,7 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
     protected fun callRuntimeInline(
         runtime: ManagedRuntime,
         body: Callable<*>,
-    ): Any? =
-        try {
-            runtime.javaClass
-                .getDeclaredMethod("callInline", Callable::class.java)
-                .apply { isAccessible = true }
-                .invoke(runtime, body)
-        } catch (failure: InvocationTargetException) {
-            throw failure.targetException
-        }
+    ): Any? = runtime.callInlineForTest(runtime.operationsPermit, body)
 
     protected fun invokeEndLiveTask(
         invocation: OwnedInvocation<*>,
@@ -207,7 +181,7 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
 
     protected fun invocationTaskReceipt(invocation: OwnedInvocation<*>): Any? = invocation.taskReceipt
 
-    protected fun runtimeHelperSweep(runtime: ManagedRuntime): HelperSweepController = readRuntimeField(runtime, "helperSweep") as HelperSweepController
+    protected fun runtimeHelperSweep(runtime: ManagedRuntime): HelperSweepController = runtime.helperSweep
 
     protected fun helperCaptureOwner(capture: HelperSupportCapture): Any = capture.ownerIdentityForTest
 

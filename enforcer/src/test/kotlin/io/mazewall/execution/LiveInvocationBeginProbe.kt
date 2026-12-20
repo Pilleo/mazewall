@@ -293,8 +293,7 @@ internal class LiveInvocationBeginProbe : ConfinedHelperRuntimeWhiteBoxHarness()
                 val slot = domainLiveWorkers(domain).slot(0)
                 slot.thread = Thread.currentThread()
                 slot.tid = registered.tid
-                slot.worker = registered
-                slot.registrationReserved = true
+                slot.bindRegisteredForTest(registered, receipt)
                 RuntimeWorkerContext.enter(domain, frozen)
                 RuntimeWorkerContext.bindLiveWorker(registered)
                 try {

@@ -873,7 +873,7 @@ internal fun readOwnedCoverageBytes(file: Path): ByteArray {
 internal fun capturePendingSlotFailureWithHook(
     policy: Policy<PolicyScope.ThreadLocalOnly, Uncompiled>,
     selected: Class<*>,
-    swapAfterValidationPermit: (DirectResolutionCapture, Any?) -> Any?,
+    swapAfterValidationPermit: (DirectResolutionCapture, () -> Unit) -> () -> Unit,
 ): DirectPendingException {
     val pendingOwner = DirectResolutionCapture.create()
     try {

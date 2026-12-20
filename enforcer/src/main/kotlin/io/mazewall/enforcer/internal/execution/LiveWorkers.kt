@@ -39,12 +39,11 @@ internal class LiveWorkers(
         val owner = live.bootstrap.sealed
         slot.tid = native.process.gettid()
         val receipt = owner.capability.prepareWorkerReceipt(owner)
-        slot.receipt = receipt
-        slot.registrationAttempted = true
+        slot.beginRegistration(receipt)
         when (val result = owner.capability.registerCurrent(owner, receipt)) {
             is LiveSetup.Ready -> {
                 validateLiveWorker(slot, live, result.value)
-                slot.worker = result.value
+                slot.completeRegistration(result.value)
                 return result.value
             }
             is LiveSetup.Refused -> throw IllegalStateException("Live worker registration refused: ${result.failure}", result.failure.cause)
@@ -63,69 +62,252 @@ internal class LiveWorkers(
 
     fun retire(live: FrozenStackScoping.Live): LiveCompletion {
         for (slot in slots) {
-            if (!slot.registrationReserved) continue
-            check(slot.thread?.isAlive == false) { "Live worker must be joined before retirement" }
-            if (!slot.registrationAttempted) continue
-            val workerOrFailure = ensureRegisteredWorker(slot, live)
-            if (workerOrFailure is LiveCompletion.Refused) return workerOrFailure
-            if (!slot.retirementAttempted) {
-                slot.retirementAttempted = true
-                slot.retirement = live.bootstrap.sealed.capability
-                    .retireWorker(checkNotNull(slot.worker))
-            }
-            when (val outcome = slot.retirement) {
-                LiveCompletion.Complete -> slot.activeTask = null
-                is LiveCompletion.Pending, is LiveCompletion.Refused -> return outcome
-                null -> error("Live worker retirement remains unknown")
-            }
+            val outcome = retireSlot(slot, live) ?: continue
+            if (outcome is LiveCompletion.Pending || outcome is LiveCompletion.Refused) return outcome
         }
         return LiveCompletion.Complete
     }
 
-    private fun ensureRegisteredWorker(
+    private fun retireSlot(
         slot: LiveWorkerSlot,
         live: FrozenStackScoping.Live,
-    ): LiveCompletion? {
-        if (slot.worker != null) return null
-        check(!slot.recoveryAttempted) { "Live worker registration remains unknown" }
-        slot.recoveryAttempted = true
+    ): LiveCompletion? =
+        when (val state = slot.lifecycle) {
+            WorkerLifecycle.Unreserved -> null
+            WorkerLifecycle.Reserved -> {
+                check(slot.thread?.isAlive == false) { "Live worker must be joined before retirement" }
+                null
+            }
+            is WorkerLifecycle.Registering -> {
+                check(slot.thread?.isAlive == false) { "Live worker must be joined before retirement" }
+                recoverSlotWorker(slot, live) ?: retireRegisteredSlot(slot, live)
+            }
+            is WorkerLifecycle.Recovering -> {
+                check(slot.thread?.isAlive == false) { "Live worker must be joined before retirement" }
+                error("Live worker registration remains unknown")
+            }
+            is WorkerLifecycle.Registered -> {
+                check(slot.thread?.isAlive == false) { "Live worker must be joined before retirement" }
+                retireRegisteredSlot(slot, live)
+            }
+            is WorkerLifecycle.Retiring -> {
+                check(slot.thread?.isAlive == false) { "Live worker must be joined before retirement" }
+                error("Live worker retirement remains unknown")
+            }
+            is WorkerLifecycle.Retired -> {
+                check(slot.thread?.isAlive == false) { "Live worker must be joined before retirement" }
+                if (state.outcome is LiveCompletion.Complete) slot.activeTask = null
+                state.outcome
+            }
+        }
+
+    private fun recoverSlotWorker(
+        slot: LiveWorkerSlot,
+        live: FrozenStackScoping.Live,
+    ): LiveCompletion.Refused? {
+        val receipt = slot.beginRecovery()
         return when (
             val recovered = live.bootstrap.sealed.capability
-            .recoverWorker(checkNotNull(slot.receipt))
+            .recoverWorker(receipt)
         ) {
             is LiveSetup.Ready -> {
                 validateLiveWorker(slot, live, recovered.value)
-                slot.worker = recovered.value
+                slot.completeRegistration(recovered.value)
                 null
             }
             is LiveSetup.Refused -> LiveCompletion.Refused(recovered.failure)
         }
     }
+
+    private fun retireRegisteredSlot(
+        slot: LiveWorkerSlot,
+        live: FrozenStackScoping.Live,
+    ): LiveCompletion {
+        val worker = slot.beginRetirement()
+        val outcome = live.bootstrap.sealed.capability
+            .retireWorker(worker)
+        slot.completeRetirement(outcome)
+        if (outcome is LiveCompletion.Complete) slot.activeTask = null
+        return outcome
+    }
+}
+
+internal sealed interface WorkerLifecycle {
+    object Unreserved : WorkerLifecycle
+
+    object Reserved : WorkerLifecycle
+
+    class Registering(
+        val receipt: WorkerRegistrationReceipt,
+    ) : WorkerLifecycle
+
+    class Recovering(
+        val receipt: WorkerRegistrationReceipt,
+    ) : WorkerLifecycle
+
+    class Registered(
+        val worker: WorkerOwner,
+        val receipt: WorkerRegistrationReceipt?,
+    ) : WorkerLifecycle
+
+    class Retiring(
+        val worker: WorkerOwner,
+        val receipt: WorkerRegistrationReceipt?,
+    ) : WorkerLifecycle
+
+    class Retired(
+        val worker: WorkerOwner,
+        val receipt: WorkerRegistrationReceipt?,
+        val outcome: LiveCompletion,
+    ) : WorkerLifecycle
 }
 
 internal class LiveWorkerSlot(
     val index: Int,
     private val gate: Any,
 ) {
+    private sealed class SlotPublicationState(
+        val lastRevoked: LiveTaskPublication?,
+    ) {
+        open val activeTask: OwnedInvocation<*>?
+            get() = null
+
+        open val publication: LiveTaskPublication?
+            get() = null
+
+        open val cleanupLease: TaskLease?
+            get() = null
+
+        class Idle(
+            lastRevoked: LiveTaskPublication? = null,
+        ) : SlotPublicationState(lastRevoked)
+
+        class Claimed(
+            override val activeTask: OwnedInvocation<*>,
+            lastRevoked: LiveTaskPublication? = null,
+        ) : SlotPublicationState(lastRevoked)
+
+        class CleanupRetained(
+            override val activeTask: OwnedInvocation<*>,
+            override val cleanupLease: TaskLease,
+            lastRevoked: LiveTaskPublication? = null,
+        ) : SlotPublicationState(lastRevoked)
+
+        class Published(
+            override val activeTask: OwnedInvocation<*>,
+            override val publication: LiveTaskPublication,
+            lastRevoked: LiveTaskPublication? = null,
+        ) : SlotPublicationState(lastRevoked)
+    }
+
+    var lifecycle: WorkerLifecycle = WorkerLifecycle.Unreserved
+        private set
+    private var publicationState: SlotPublicationState = SlotPublicationState.Idle()
+
     var thread: Thread? = null
     var tid: Tid? = null
-    var receipt: WorkerRegistrationReceipt? = null
-    var registrationReserved = false
     var registrationFailure: Throwable? = null
-    var registrationAttempted = false
-    var worker: WorkerOwner? = null
-    var recoveryAttempted = false
-    var retirementAttempted = false
-    var retirement: LiveCompletion? = null
-    var activeTask: OwnedInvocation<*>? = null
     var endpoint: LiveEndpointState = LiveEndpointState.NotInstalled
-    private var publication: LiveTaskPublication? = null
-    private var revokedPublication: LiveTaskPublication? = null
-    private var cleanupLease: TaskLease? = null
 
-    fun hasPublication(): Boolean = publication != null
+    val registrationReserved: Boolean
+        get() = lifecycle !is WorkerLifecycle.Unreserved
 
-    fun hasCleanup(): Boolean = cleanupLease != null
+    val registrationAttempted: Boolean
+        get() = lifecycle !is WorkerLifecycle.Unreserved && lifecycle !is WorkerLifecycle.Reserved
+
+    val receipt: WorkerRegistrationReceipt?
+        get() =
+            when (val current = lifecycle) {
+                WorkerLifecycle.Unreserved, WorkerLifecycle.Reserved -> null
+                is WorkerLifecycle.Registering -> current.receipt
+                is WorkerLifecycle.Recovering -> current.receipt
+                is WorkerLifecycle.Registered -> current.receipt
+                is WorkerLifecycle.Retiring -> current.receipt
+                is WorkerLifecycle.Retired -> current.receipt
+            }
+
+    val worker: WorkerOwner?
+        get() =
+            when (val current = lifecycle) {
+                WorkerLifecycle.Unreserved,
+                WorkerLifecycle.Reserved,
+                is WorkerLifecycle.Registering,
+                is WorkerLifecycle.Recovering,
+                -> null
+                is WorkerLifecycle.Registered -> current.worker
+                is WorkerLifecycle.Retiring -> current.worker
+                is WorkerLifecycle.Retired -> current.worker
+            }
+
+    val retirementAttempted: Boolean
+        get() = lifecycle is WorkerLifecycle.Retiring || lifecycle is WorkerLifecycle.Retired
+
+    val retirement: LiveCompletion?
+        get() = (lifecycle as? WorkerLifecycle.Retired)?.outcome
+
+    fun reserveRegistration() {
+        check(lifecycle === WorkerLifecycle.Unreserved) { "Live worker registration was already reserved" }
+        lifecycle = WorkerLifecycle.Reserved
+    }
+
+    fun beginRegistration(receipt: WorkerRegistrationReceipt) {
+        check(lifecycle === WorkerLifecycle.Reserved) { "Live worker registration requires a reserved slot" }
+        lifecycle = WorkerLifecycle.Registering(receipt)
+    }
+
+    fun beginRecovery(): WorkerRegistrationReceipt {
+        val current = lifecycle as? WorkerLifecycle.Registering ?: error("Live worker registration remains unknown")
+        lifecycle = WorkerLifecycle.Recovering(current.receipt)
+        return current.receipt
+    }
+
+    fun completeRegistration(worker: WorkerOwner) {
+        lifecycle =
+            when (val current = lifecycle) {
+                is WorkerLifecycle.Registering -> WorkerLifecycle.Registered(worker, current.receipt)
+                is WorkerLifecycle.Recovering -> WorkerLifecycle.Registered(worker, current.receipt)
+                WorkerLifecycle.Unreserved,
+                WorkerLifecycle.Reserved,
+                is WorkerLifecycle.Registered,
+                is WorkerLifecycle.Retiring,
+                is WorkerLifecycle.Retired,
+                -> error("Live worker registration cannot complete from $current")
+            }
+    }
+
+    fun beginRetirement(): WorkerOwner {
+        val current = lifecycle as? WorkerLifecycle.Registered ?: error("Live worker retirement requires a registered worker")
+        lifecycle = WorkerLifecycle.Retiring(current.worker, current.receipt)
+        return current.worker
+    }
+
+    fun completeRetirement(outcome: LiveCompletion) {
+        val current = lifecycle as? WorkerLifecycle.Retiring ?: error("Live worker retirement has not started")
+        lifecycle = WorkerLifecycle.Retired(current.worker, current.receipt, outcome)
+    }
+
+    internal fun bindRegisteredForTest(
+        worker: WorkerOwner,
+        receipt: WorkerRegistrationReceipt,
+    ) {
+        lifecycle = WorkerLifecycle.Registered(worker, receipt)
+    }
+
+    var activeTask: OwnedInvocation<*>?
+        get() = publicationState.activeTask
+        set(value) {
+            val current = publicationState
+            publicationState =
+                when {
+                    value == null -> SlotPublicationState.Idle(current.lastRevoked)
+                    current.activeTask === value -> current
+                    else -> SlotPublicationState.Claimed(value, current.lastRevoked)
+                }
+        }
+
+    fun hasPublication(): Boolean = publicationState is SlotPublicationState.Published
+
+    fun hasCleanup(): Boolean = publicationState is SlotPublicationState.CleanupRetained
 
     fun retainCleanup(
         invocation: OwnedInvocation<*>,
@@ -133,7 +315,7 @@ internal class LiveWorkerSlot(
     ) {
         check(Thread.holdsLock(gate) && thread === Thread.currentThread() && activeTask === invocation && worker === lease.worker)
         check(invocation.retainsLiveLease(lease) && !hasCleanup())
-        cleanupLease = lease
+        publicationState = SlotPublicationState.CleanupRetained(invocation, lease, publicationState.lastRevoked)
     }
 
     fun publishRetained(
@@ -142,8 +324,11 @@ internal class LiveWorkerSlot(
     ) {
         check(Thread.holdsLock(gate) && thread === Thread.currentThread() && activeTask === invocation && worker === lease.worker)
         check(cleanupMatches(invocation, lease) && endpoint !is LiveEndpointState.Lost && !hasPublication())
-        publication = LiveTaskPublication(invocation, lease)
-        cleanupLease = null
+        publicationState = SlotPublicationState.Published(
+            invocation,
+            LiveTaskPublication(invocation, lease),
+            publicationState.lastRevoked,
+        )
     }
 
     fun endpointIsInstalled(candidate: LiveObservationEndpoint): Boolean =
@@ -154,14 +339,15 @@ internal class LiveWorkerSlot(
         }
 
     fun claimPublication(candidate: LiveObservationEndpoint): LiveTaskPublication? {
-        val current = publication
+        val current = publicationState
+        val published = (current as? SlotPublicationState.Published)?.publication
         return if (Thread.holdsLock(gate) &&
             endpointIsInstalled(candidate) &&
-            current != null &&
-            activeTask === current.invocation &&
-            worker === current.lease.worker
+            published != null &&
+            current.activeTask === published.invocation &&
+            worker === published.lease.worker
         ) {
-            current
+            published
         } else {
             null
         }
@@ -176,7 +362,7 @@ internal class LiveWorkerSlot(
         invocation: OwnedInvocation<*>,
         lease: TaskLease,
     ): Boolean {
-        val current = publication ?: return false
+        val current = publicationState.publication ?: return false
         return current.invocation === invocation && current.lease === lease
     }
 
@@ -184,31 +370,39 @@ internal class LiveWorkerSlot(
         invocation: OwnedInvocation<*>,
         lease: TaskLease,
     ): Boolean {
-        val previous = revokedPublication ?: return false
+        val previous = publicationState.lastRevoked ?: return false
         return previous.invocation === invocation && previous.lease === lease
     }
 
     fun wasRevokedFor(invocation: OwnedInvocation<*>): Boolean {
-        val previous = revokedPublication ?: return false
+        val previous = publicationState.lastRevoked ?: return false
         return previous.invocation === invocation
     }
 
     fun cleanupMatches(
         invocation: OwnedInvocation<*>,
         lease: TaskLease,
-    ): Boolean = activeTask === invocation && cleanupLease === lease
+    ): Boolean {
+        val current = publicationState
+        return current is SlotPublicationState.CleanupRetained &&
+            current.activeTask === invocation &&
+            current.cleanupLease === lease
+    }
 
     fun revokePublication() {
         check(Thread.holdsLock(gate))
-        publication?.let {
-            revokedPublication = it
-            publication = null
+        val current = publicationState
+        if (current is SlotPublicationState.Published) {
+            publicationState = SlotPublicationState.Claimed(current.activeTask, current.publication)
         }
     }
 
     internal fun clearPublicationForTest(beforeUnlock: () -> Unit = {}) {
         synchronized(gate) {
-            publication = null
+            val current = publicationState
+            if (current is SlotPublicationState.Published) {
+                publicationState = SlotPublicationState.Claimed(current.activeTask, current.lastRevoked)
+            }
             beforeUnlock()
         }
     }
@@ -216,8 +410,7 @@ internal class LiveWorkerSlot(
     fun complete(invocation: OwnedInvocation<*>) {
         synchronized(gate) {
             check(activeTask === invocation && thread === Thread.currentThread())
-            activeTask = null
-            cleanupLease = null
+            publicationState = SlotPublicationState.Idle(publicationState.lastRevoked)
         }
     }
 }

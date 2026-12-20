@@ -41,6 +41,25 @@ internal class OwnedInvocation<T>(
         data object Ended : LiveCancellation
     }
 
+    private sealed interface LiveTaskLease {
+        object None : LiveTaskLease
+
+        class PendingBegin(
+            val receipt: io.mazewall.platform.engine.TaskBeginReceipt,
+        ) : LiveTaskLease
+
+        class Active(
+            val receipt: io.mazewall.platform.engine.TaskBeginReceipt,
+            val lease: io.mazewall.platform.engine.TaskLease,
+        ) : LiveTaskLease
+
+        class Ended(
+            val receipt: io.mazewall.platform.engine.TaskBeginReceipt?,
+            val lease: io.mazewall.platform.engine.TaskLease?,
+            val outcome: io.mazewall.platform.engine.LiveCompletion?,
+        ) : LiveTaskLease
+    }
+
     private val lock = Any()
     private var phase: Phase = Phase.Queued
     private val delivered = CompletableFuture<T>()
@@ -48,12 +67,17 @@ internal class OwnedInvocation<T>(
     private val resultView = delivered.minimalCompletionStage()
     private val endView = ended.minimalCompletionStage()
     private val observedFailure = AtomicReference<Throwable?>()
-    internal var taskReceipt: io.mazewall.platform.engine.TaskBeginReceipt? = null
-        private set
-    private var taskLease: io.mazewall.platform.engine.TaskLease? = null
-    private var taskEndAttempted = false
-    internal var taskEnd: io.mazewall.platform.engine.LiveCompletion? = null
-        private set
+    private var liveTaskLease: LiveTaskLease = LiveTaskLease.None
+    internal val taskReceipt: io.mazewall.platform.engine.TaskBeginReceipt?
+        get() =
+            when (val current = liveTaskLease) {
+                LiveTaskLease.None -> null
+                is LiveTaskLease.PendingBegin -> current.receipt
+                is LiveTaskLease.Active -> current.receipt
+                is LiveTaskLease.Ended -> current.receipt
+            }
+    internal val taskEnd: io.mazewall.platform.engine.LiveCompletion?
+        get() = (liveTaskLease as? LiveTaskLease.Ended)?.outcome
     private val liveRunState = if (owner.scoping is FrozenStackScoping.Live) LiveRunState() else null
     private val liveCancellationFailure = if (liveRunState != null) CancellationException("Owned invocation cancellation requested") else null
 
@@ -124,8 +148,10 @@ internal class OwnedInvocation<T>(
     internal fun belongsTo(domain: OwnedDomain): Boolean = owner === domain
 
     /** Called only on the original worker; these fields are worker-owned. */
-    internal fun retainsLiveLease(lease: io.mazewall.platform.engine.TaskLease): Boolean =
-        taskLease === lease && taskReceipt != null && !taskEndAttempted && RuntimeWorkerContext.liveWorker === lease.worker
+    internal fun retainsLiveLease(lease: io.mazewall.platform.engine.TaskLease): Boolean {
+        val current = liveTaskLease
+        return current is LiveTaskLease.Active && current.lease === lease && RuntimeWorkerContext.liveWorker === lease.worker
+    }
 
     override fun requestCancellation(): CancellationDisposition {
         if (liveRunState != null) return requestLiveCancellation()
@@ -144,11 +170,7 @@ internal class OwnedInvocation<T>(
         }
         val failure = CancellationException("Owned invocation cancellation requested")
         owner.invocationMetrics.recordCancellation()
-        try {
-            owner.closeLiveAdmission()
-        } finally {
-            if (neverStarted) finishNotStarted(failure) else deliverFailure(failure)
-        }
+        if (neverStarted) finishNotStarted(failure) else deliverFailure(failure)
         return CancellationDisposition.REQUESTED
     }
 
@@ -282,15 +304,7 @@ internal class OwnedInvocation<T>(
             quarantineLive(state)
             deliverFailure(checkNotNull(state.failure))
         } finally {
-            val lease = taskLease
-            if (lease != null && !taskEndAttempted) {
-                try {
-                    endLiveTask(checkNotNull(state.slot), lease)
-                } catch (ending: Throwable) {
-                    if (wasInterrupted(ending)) state.interrupted = true
-                    state.failure = CleanupFailures.merge(state.failure, ending)
-                }
-            }
+            state.failure = endActiveLiveTaskOnce(state, state.failure)
             finishLiveTask(state)
         }
         val failure = state.failure
@@ -303,7 +317,7 @@ internal class OwnedInvocation<T>(
         state.slot = slot
         val workerOwner = checkNotNull(RuntimeWorkerContext.liveWorker)
         val receipt = workerOwner.owner.capability.prepareTaskReceipt(workerOwner)
-        taskReceipt = receipt
+        liveTaskLease = LiveTaskLease.PendingBegin(receipt)
         val result = try {
             workerOwner.owner.capability.beginCurrent(workerOwner, receipt)
         } catch (problem: Throwable) {
@@ -319,7 +333,7 @@ internal class OwnedInvocation<T>(
             )
         }
         check(lease.worker === workerOwner) { "Live task belongs to a different worker" }
-        taskLease = lease
+        liveTaskLease = LiveTaskLease.Active(receipt, lease)
         owner.liveTaskAdmission.publishLiveTask(slot, this, lease)
         return lease
     }
@@ -334,26 +348,19 @@ internal class OwnedInvocation<T>(
             invocationEntered = true
             RuntimeWorkerContext.enterLiveTask(lease)
             liveTaskEntered = true
-            runLiveBody(state, lease)
+            runLiveBody(state)
         } catch (problem: Throwable) {
             contextFailure = problem
         } finally {
             if (liveTaskEntered) RuntimeWorkerContext.exitLiveTask()
             if (invocationEntered) RuntimeWorkerContext.exitInvocation()
-            if (!taskEndAttempted) {
-                try {
-                    endLiveTask(checkNotNull(state.slot), lease)
-                } catch (ending: Throwable) {
-                    if (wasInterrupted(ending)) state.interrupted = true
-                    contextFailure = CleanupFailures.merge(contextFailure, ending)
-                }
-            }
+            contextFailure = endActiveLiveTaskOnce(state, contextFailure)
         }
         contextFailure?.let { throw it }
     }
 
     @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [host-boundary] Classify body Throwables, merge late observedFailure, and fold endLiveTask into LiveRunState.
-    private fun runLiveBody(state: LiveRunState, lease: io.mazewall.platform.engine.TaskLease) {
+    private fun runLiveBody(state: LiveRunState) {
         try {
             val value = action.call()
             observedFailure.get()?.let { throw it }
@@ -367,12 +374,22 @@ internal class OwnedInvocation<T>(
             observedFailure.get()?.let { late ->
                 state.failure = containmentFailureForCaller(CleanupFailures.merge(state.failure, late))
             }
-            try {
-                endLiveTask(checkNotNull(state.slot), lease)
-            } catch (ending: Throwable) {
-                if (wasInterrupted(ending)) state.interrupted = true
-                state.failure = CleanupFailures.merge(state.failure, ending)
-            }
+            state.failure = endActiveLiveTaskOnce(state, state.failure)
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Guarantee at-most-once endLiveTask and merge ending failure into priorFailure.
+    private fun endActiveLiveTaskOnce(
+        state: LiveRunState,
+        priorFailure: Throwable?,
+    ): Throwable? {
+        val active = liveTaskLease as? LiveTaskLease.Active ?: return priorFailure
+        return try {
+            endLiveTask(checkNotNull(state.slot), active.lease)
+            priorFailure
+        } catch (ending: Throwable) {
+            if (wasInterrupted(ending)) state.interrupted = true
+            CleanupFailures.merge(priorFailure, ending)
         }
     }
 
@@ -423,7 +440,7 @@ internal class OwnedInvocation<T>(
         }
         if (recovered is io.mazewall.platform.engine.LiveSetup.Ready) {
             if (recovered.value.worker === worker) {
-                taskLease = recovered.value
+                liveTaskLease = LiveTaskLease.Active(receipt, recovered.value)
                 try {
                     owner.liveTaskAdmission.registerLiveCleanup(slot, this, recovered.value)
                     endLiveTask(slot, recovered.value)
@@ -440,17 +457,17 @@ internal class OwnedInvocation<T>(
         slot: LiveWorkerSlot,
         lease: io.mazewall.platform.engine.TaskLease,
     ) {
-        check(!taskEndAttempted && taskLease === lease && taskReceipt != null && taskEnd == null)
+        val current = liveTaskLease
+        check(current is LiveTaskLease.Active && current.lease === lease)
         owner.liveTaskAdmission.revokeLiveTask(slot, this, lease)
-        taskEndAttempted = true
+        liveTaskLease = LiveTaskLease.Ended(current.receipt, current.lease, outcome = null)
         val outcome = lease.worker.owner.capability
             .endCurrent(lease)
-        taskEnd = outcome
+        liveTaskLease = LiveTaskLease.Ended(current.receipt, current.lease, outcome)
         when (outcome) {
             io.mazewall.platform.engine.LiveCompletion.Complete -> {
                 slot.complete(this)
-                taskLease = null
-                taskReceipt = null
+                liveTaskLease = LiveTaskLease.Ended(null, null, outcome)
             }
             is io.mazewall.platform.engine.LiveCompletion.Pending -> {
                 owner.closeLiveAdmission()
