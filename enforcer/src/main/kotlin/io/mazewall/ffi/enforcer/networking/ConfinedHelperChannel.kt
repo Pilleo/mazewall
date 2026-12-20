@@ -421,7 +421,7 @@ internal data class ConfinedDeadline(
             try {
             NativeArena.ofConfined().use { arena ->
             val timespec = arena.allocate(TIMESPEC)
-            val result = native.raw.syscall(Arch.current().clock_gettime.toLong(), NativeArg.IntArg(1), NativeArg.MemoryArg(timespec))
+            val result = native.raw.syscall(Arch.current().clockGettime.toLong(), NativeArg.IntArg(1), NativeArg.MemoryArg(timespec))
             check(result.helperValue("helper CLOCK_MONOTONIC") == 0L) { "Invalid clock_gettime return value" }
             val seconds = timespec.readLong(0)
             val nanos = timespec.readLong(8)

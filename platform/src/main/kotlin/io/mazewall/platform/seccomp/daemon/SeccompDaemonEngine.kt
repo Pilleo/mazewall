@@ -484,7 +484,6 @@ public class SeccompDaemonEngine(
         return cleanupOutcome
     }
 
-    @Suppress("TooGenericExceptionCaught") // retain the original admitted socket and preserve the first fatal failure
     public fun handleConnection(socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
         val record = reserveAdmission() ?: return
         if (!bindAdmission(record, socketFd, false)) {
@@ -496,25 +495,19 @@ public class SeccompDaemonEngine(
             check(admissions.any { it === record } && bound?.socket === socketFd)
             record.state = SeccompAdmissionState.Starting(socketFd)
         }
-        try {
-            if (clientSockets.none { it === socketFd }) clientSockets.add(socketFd)
-            handleOwnedConnection(record, socketFd)
-        } catch (problem: Throwable) {
-            val unstarted = synchronized(admissionGate) {
-                val starting = record.state as? SeccompAdmissionState.Starting
-                admissions.any { it === record } && starting?.socket === socketFd
-            }
-            if (unstarted) {
-                var retained = problem
-                try {
-                    cleanupFailedConnection(socketFd)
-                } catch (cleanup: Throwable) {
-                    retained = CleanupFailures.merge(retained, cleanup)
+        ResourceRetirement.runWithRollback(
+            action = {
+                if (clientSockets.none { it === socketFd }) clientSockets.add(socketFd)
+                handleOwnedConnection(record, socketFd)
+            },
+            rollback = {
+                val unstarted = synchronized(admissionGate) {
+                    val starting = record.state as? SeccompAdmissionState.Starting
+                    admissions.any { it === record } && starting?.socket === socketFd
                 }
-                throw retained
-            }
-            throw problem
-        }
+                if (unstarted) cleanupFailedConnection(socketFd)
+            },
+        )
     }
 
     // SUPPRESSION-RATIONALE: [cleanup-boundary] Always runs cleanupConnection in finally while isolating connection-worker failures.
@@ -774,7 +767,6 @@ public class SeccompDaemonEngine(
     }
 }
 
-@Suppress("TooGenericExceptionCaught")
 private fun publishFatalCleanup(
     afterConnectionClosed: ((FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>, SeccompCleanupOutcome) -> Unit)?,
     connection: SeccompConnection,
@@ -783,10 +775,10 @@ private fun publishFatalCleanup(
     publish: (SeccompCleanupOutcome) -> Unit,
 ) {
     if (published || afterConnectionClosed == null) return
-    try {
+    val cleanup = ResourceRetirement()
+    cleanup.record(fatal)
+    cleanup.attempt {
         publish(SeccompCleanupOutcome.Incomplete(listOf(IllegalStateException("Fatal connection cleanup", fatal)), connection.retryableOwnership()))
-    } catch (publicationFailure: Throwable) {
-        if (publicationFailure !== fatal) fatal.addSuppressed(publicationFailure)
     }
 }
 

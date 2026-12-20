@@ -105,20 +105,17 @@ public class SegmentPool private constructor(
             require(poolSize >= 0) { "SegmentPool poolSize must not be negative" }
         }
 
-        @Suppress("TooGenericExceptionCaught") // Acquisition boundary: dispose only our arena and rethrow unchanged.
-        private fun ownedPool(layout: MemoryLayout?, byteSize: Long, poolSize: Int): SegmentPool {
+        private fun ownedPool(
+            layout: MemoryLayout?,
+            byteSize: Long,
+            poolSize: Int,
+        ): SegmentPool {
             validate(byteSize, poolSize)
             val arena = NativeArena.ofShared()
-            try {
-                return SegmentPool(layout, byteSize, poolSize, arena, ownsArena = true)
-            } catch (failure: Throwable) {
-                try {
-                    arena.close()
-                } catch (cleanupFailure: Throwable) {
-                    failure.addSuppressed(cleanupFailure)
-                }
-                throw failure
-            }
+            return io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
+                action = { SegmentPool(layout, byteSize, poolSize, arena, ownsArena = true) },
+                rollback = arena::close,
+            )
         }
 
         private fun borrowedPool(

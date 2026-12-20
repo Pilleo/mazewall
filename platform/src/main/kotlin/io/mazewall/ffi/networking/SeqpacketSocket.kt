@@ -20,6 +20,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.lifecycle.MazewallInternal
 import java.io.IOException
@@ -57,7 +58,6 @@ public object SeqpacketSocket {
                 ).getFdPairOrThrow("socketpair(AF_UNIX, SOCK_SEQPACKET)", FileDescriptorRole.UnixSocket, engine.fileSystem)
         }
 
-    @Suppress("TooGenericExceptionCaught") // Must close duplicated socket before propagating close errors, including fatal Errors.
     public fun adoptInherited(
         engine: NativeEngine,
         rawFd: Int,
@@ -77,17 +77,13 @@ public object SeqpacketSocket {
                 engine.raw
                     .fcntl(inherited, NativeConstants.F_DUPFD_CLOEXEC, minDupFd.toLong())
                     .getFdOrThrow("dup inherited seqpacket socket", FileDescriptorRole.UnixSocket)
-            try {
-                inherited.close(engine.fileSystem)
-            } catch (closeFailure: Throwable) {
-                try {
-                    dup.close(engine.fileSystem)
-                } catch (cleanupFailure: Throwable) {
-                    closeFailure.addSuppressed(cleanupFailure)
-                }
-                throw closeFailure
-            }
-            return dup
+            return ResourceRetirement.runWithRollback(
+                action = {
+                    inherited.close(engine.fileSystem)
+                    dup
+                },
+                rollback = { dup.close(engine.fileSystem) },
+            )
         } finally {
             if (!closeOriginal) {
                 FdEpoch.retire(rawFd, inherited.generation)

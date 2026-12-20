@@ -32,7 +32,6 @@ import io.mazewall.platform.socket.SocketManager
  * ownership callback on terminal failure. Close drains work and releases buffers idempotently;
  * a reported pre-retirement failure requires retaining this handler for cleanup retry.
  */
-@Suppress("UseCheckOrError")
 @MazewallInternal
 public class SeccompSessionHandler(
     private val socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
@@ -171,7 +170,6 @@ public class SeccompSessionHandler(
         }
     }
 
-    @Suppress("UseCheckOrError")
     context(arena: NativeArena)
     public fun handleActiveListener(pollFds: ManagedSegment): LoopAction {
         NotificationLivenessMetrics.counters.reactorPoll()
@@ -236,15 +234,15 @@ public class SeccompSessionHandler(
         return advancePending(pollFds)
     }
 
-    @Suppress("TooGenericExceptionCaught")
     context(arena: NativeArena)
     private fun beginNotificationWork(current: PendingNotification) {
-        try {
-            current.work = if (isPassThrough) passThroughWork(current.id) else notifHandler.beginNotification(notif, resp, listenerFd, socketFd, current.deadline)
-            checkNotNull(current.work).bindCompletionWakeup(completionSignal)
-        } catch (expectedNotificationFailure: Throwable) {
-            terminateAfterFailure(current, expectedNotificationFailure)
-        }
+        ResourceRetirement.runWithRollback(
+            action = {
+                current.work = if (isPassThrough) passThroughWork(current.id) else notifHandler.beginNotification(notif, resp, listenerFd, socketFd, current.deadline)
+                checkNotNull(current.work).bindCompletionWakeup(completionSignal)
+            },
+            rollback = { denyAndTerminate(current) },
+        )
     }
 
     private fun passThroughWork(notificationId: Long): NotificationWork =
@@ -286,18 +284,15 @@ public class SeccompSessionHandler(
         if ((revents and NativeConstants.POLLIN.toInt()) != 0) completionWakeup.drain()
     }
 
-    // SUPPRESSION-RATIONALE: Terminal claim, timeout and Await paths must return independently so a notification cannot reach a second reply branch.
-    @Suppress("TooGenericExceptionCaught")
     context(arena: NativeArena)
     private fun advancePending(pollFds: ManagedSegment): LoopAction {
         val current = checkNotNull(pending)
         observePending(current)
         if (current.deadline.isExpired(nanoTime())) return denyAndTerminate(current, expired = true)
-        val progress = try {
-            checkNotNull(current.work).poll()
-        } catch (expectedNotificationFailure: Throwable) {
-            terminateAfterFailure(current, expectedNotificationFailure)
-        }
+        val progress = ResourceRetirement.runWithRollback(
+            action = { checkNotNull(current.work).poll() },
+            rollback = { denyAndTerminate(current) },
+        )
         // Local preparation may consume the last deadline tick. A late completion never wins.
         if (current.deadline.isExpired(nanoTime())) {
             return denyAndTerminate(current, expired = true, lateCompletion = progress is NotificationProgress.Ready)
@@ -308,31 +303,29 @@ public class SeccompSessionHandler(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught")
     private fun completeReadyNotification(
         current: PendingNotification,
         progress: NotificationProgress.Ready,
         pollFds: ManagedSegment,
     ): LoopAction {
         if (!current.lease.claim()) return LoopAction.Break
-        var primaryFailure: Throwable? = null
-        try {
-            val outcome = recordReply(current, progress.reply)
-            if (outcome != UserNotifReplyResult.Sent) isTerminated = true
-            progress.onReply(outcome)
-            handleReadyPostReply(progress.result, pollFds)
-        } catch (expectedReplyFailure: Throwable) {
-            isTerminated = true
-            primaryFailure = expectedReplyFailure
-        } finally {
-            pending = null
-            PollFdSegment.of(pollFds.asSlice(0L, Layouts.POLLFD_SIZE)).setFd(listenerFd.value)
-            finish(current)
-            val cleanup = ResourceRetirement()
-            primaryFailure?.let(cleanup::record)
-            cleanup.attempt { current.work?.close() }
-            cleanup.finish()
-        }
+        var completed = false
+        ResourceRetirement.runWithCleanup(
+            action = {
+                val outcome = recordReply(current, progress.reply)
+                if (outcome != UserNotifReplyResult.Sent) isTerminated = true
+                progress.onReply(outcome)
+                handleReadyPostReply(progress.result, pollFds)
+                completed = true
+            },
+            cleanup = {
+                if (!completed) isTerminated = true
+                pending = null
+                PollFdSegment.of(pollFds.asSlice(0L, Layouts.POLLFD_SIZE)).setFd(listenerFd.value)
+                finish(current)
+                attempt { current.work?.close() }
+            },
+        )
         return if (isTerminated) LoopAction.Break else handleControlSocket(pollFds)
     }
 
@@ -354,8 +347,6 @@ public class SeccompSessionHandler(
         closeControlSocket()
     }
 
-    // SUPPRESSION-RATIONALE: [cleanup-boundary] Terminal notification denial must still finish metrics and close work in finally.
-    @Suppress("TooGenericExceptionCaught")
     private fun denyAndTerminate(
         current: PendingNotification,
         expired: Boolean = false,
@@ -363,56 +354,37 @@ public class SeccompSessionHandler(
     ): LoopAction {
         isTerminated = true
         pending = null
-        var primaryFailure: Throwable? = null
-        try {
-            if (current.lease.claim()) {
-                if (expired) NotificationLivenessMetrics.counters.expired(lateCompletion)
-                UserNotifReply.encodeError(resp, current.id, NativeConstants.EPERM)
-                // Deadline exhaustion permits one best-effort terminal attempt, no retry loop.
-                recordReply(current) { UserNotifReply.send(engine.raw, listenerFd, resp, maxAttempts = 1) }
-            }
-        } catch (expectedReplyFailure: Throwable) {
-            primaryFailure = expectedReplyFailure
-        } finally {
-            finish(current)
-            val cleanup = ResourceRetirement()
-            primaryFailure?.let(cleanup::record)
-            cleanup.attempt { current.work?.close() }
-            cleanup.finish()
-        }
+        ResourceRetirement.runWithCleanup(
+            action = {
+                if (current.lease.claim()) {
+                    if (expired) NotificationLivenessMetrics.counters.expired(lateCompletion)
+                    UserNotifReply.encodeError(resp, current.id, NativeConstants.EPERM)
+                    // Deadline exhaustion permits one best-effort terminal attempt, no retry loop.
+                    recordReply(current) { UserNotifReply.send(engine.raw, listenerFd, resp, maxAttempts = 1) }
+                }
+            },
+            cleanup = {
+                finish(current)
+                attempt { current.work?.close() }
+            },
+        )
         return LoopAction.Break
     }
 
-    // SUPPRESSION-RATIONALE: [cleanup-boundary] Preserves reply failure telemetry while rethrowing the exact reply exception.
-    @Suppress("TooGenericExceptionCaught")
     private fun recordReply(
         current: PendingNotification,
         reply: () -> UserNotifReplyResult,
     ): UserNotifReplyResult {
-        val outcome = try {
-            reply()
-        } catch (expectedReplyFailure: Throwable) {
-            NotificationLivenessMetrics.counters.replyThrew()
-            throw expectedReplyFailure
+        var outcome: UserNotifReplyResult? = null
+        try {
+            outcome = reply()
         } finally {
+            if (outcome == null) NotificationLivenessMetrics.counters.replyThrew()
             NotificationLivenessMetrics.counters.replyLatency(nanoTime() - current.startedAtNanos)
         }
-        NotificationLivenessMetrics.counters.reply(outcome)
-        return outcome
-    }
-
-    // SUPPRESSION-RATIONALE: [cleanup-boundary] Best-effort terminal denial attaches secondary failure as suppressed and rethrows primary failure.
-    @Suppress("TooGenericExceptionCaught")
-    private fun terminateAfterFailure(
-        current: PendingNotification,
-        failure: Throwable,
-    ): Nothing {
-        try {
-            denyAndTerminate(current)
-        } catch (expectedCleanupFailure: Throwable) {
-            if (expectedCleanupFailure !== failure) failure.addSuppressed(expectedCleanupFailure)
-        }
-        throw failure
+        val completed = checkNotNull(outcome)
+        NotificationLivenessMetrics.counters.reply(completed)
+        return completed
     }
 
     private fun observePending(current: PendingNotification) {
@@ -432,13 +404,13 @@ public class SeccompSessionHandler(
         val flags = engine.raw.fcntl(listenerFd, NativeConstants.F_GETFL, 0)
         val current = when (flags) {
             is LinuxNative.SyscallResult.Success -> flags.value
-            is LinuxNative.SyscallResult.Error -> throw IllegalStateException(
+            is LinuxNative.SyscallResult.Error -> error(
                 "Unable to read seccomp listener flags: errno=${flags.errno}",
             )
         }
         when (val configured = engine.raw.fcntl(listenerFd, NativeConstants.F_SETFL, current or NativeConstants.O_NONBLOCK)) {
             is LinuxNative.SyscallResult.Success -> Unit
-            is LinuxNative.SyscallResult.Error -> throw IllegalStateException(
+            is LinuxNative.SyscallResult.Error -> error(
                 "Unable to make seccomp listener nonblocking: errno=${configured.errno}",
             )
         }

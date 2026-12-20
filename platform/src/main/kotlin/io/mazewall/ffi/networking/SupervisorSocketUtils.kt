@@ -61,15 +61,6 @@ public object SupervisorSocketUtils {
         return sockaddrUn
     }
 
-    // SUPPRESSION-RATIONALE: Binary migration parameters remain callable, but this raw-ownership entry always rejects before native acquisition.
-    @Deprecated("Use connectDescriptorWithRetry to preserve descriptor ownership")
-    @Suppress("UnusedParameter")
-    public fun connectWithRetry(
-        socketPath: String,
-        maxRetries: Int = 500,
-        delayMs: Long = 10L,
-    ): Int = error("Raw descriptor transport is disabled; use connectDescriptorWithRetry")
-
     // SUPPRESSION-RATIONALE: Each native acquisition and interruption failure is reported at its boundary; collapsing throws would obscure which owner needs cleanup.
     public fun connectDescriptorWithRetry(
         socketPath: String,
@@ -394,39 +385,17 @@ public object SupervisorSocketUtils {
         }
     }
 
-    // Independent received FDs must be closed before fatal/cancellation failures
-    // propagate. Broad capture here never converts failure to success.
-    @Suppress("TooGenericExceptionCaught")
     public fun closeRejectedDescriptors(
         descriptors: List<Int>,
         role: FileDescriptorRole,
         fileSystem: NativeFileSystem,
     ) {
-        var cleanupFailure: Throwable? = null
+        val cleanup = ResourceRetirement()
         descriptors.forEach { received ->
-            try {
+            cleanup.attempt {
                 fileSystem.close(FileDescriptor.acquired(received, role)).getOrThrow("close rejected SCM_RIGHTS descriptor")
-            } catch (fatal: Error) {
-                val previous = cleanupFailure
-                if (previous == null) {
-                    cleanupFailure = fatal
-                } else if (previous !is Error) {
-                    // Preserve fatal identity for callers that distinguish JVM
-                    // failures from ordinary transport/session cleanup exceptions.
-                    fatal.addSuppressed(previous)
-                    cleanupFailure = fatal
-                } else if (previous !== fatal) {
-                    previous.addSuppressed(fatal)
-                }
-            } catch (failure: Throwable) {
-                val previous = cleanupFailure
-                if (previous == null) {
-                    cleanupFailure = failure
-                } else if (previous !== failure) {
-                    previous.addSuppressed(failure)
-                }
             }
         }
-        cleanupFailure?.let { throw it }
+        cleanup.finish()
     }
 }

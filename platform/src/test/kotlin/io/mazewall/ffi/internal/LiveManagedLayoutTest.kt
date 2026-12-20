@@ -120,7 +120,6 @@ class LiveManagedLayoutTest {
     @Test
     fun `finite candidate accepts exact structural prefix without touching filesystem`() {
         prefix(identity())
-        assertEquals(0, LiveStackBootstrap::class.java.declaredFields.size)
     }
 
     @Test

@@ -313,7 +313,7 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeWhiteBoxHar
         val release = CountDownLatch(1)
         val fatal = LinkageError("controlled retry clock failure")
         beforeNative = { nr ->
-            if (Thread.currentThread() === f.managerThread && nr == Arch.current().clock_gettime.toLong()) {
+            if (Thread.currentThread() === f.managerThread && nr == Arch.current().clockGettime.toLong()) {
                 entered.countDown()
                 check(release.await(5, TimeUnit.SECONDS))
                 throw fatal

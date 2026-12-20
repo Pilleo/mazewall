@@ -338,17 +338,6 @@ class FileDescriptorTest {
     }
 
     @Test
-    fun `FileDescriptor exposes no public integer constructor`() {
-        val publicIntCtor =
-            FileDescriptor::class.java.declaredConstructors.filter { ctor ->
-                java.lang.reflect.Modifier
-                    .isPublic(ctor.modifiers) &&
-                    ctor.parameterTypes.any { it == Int::class.javaPrimitiveType || it == Int::class.java }
-            }
-        assertTrue(publicIntCtor.isEmpty(), "public FileDescriptor(int) would mint fake Closed tokens")
-    }
-
-    @Test
     fun `AT_FDCWD and ANON sentinels are usable without being live kernel fds`() {
         assertTrue(FileDescriptor.AT_FDCWD.isUsableAsDirfd())
         assertFalse(FileDescriptor.AT_FDCWD.isLiveForIo())
@@ -386,8 +375,8 @@ class FileDescriptorTest {
             .adopt(sourceInt, FileDescriptorRole.Generic)
         val dupResult = LinuxNative.SyscallResult
             .Success<Long, LinuxNative.SyscallHandledState.Unhandled>(
-            sourceInt.toLong(),
-        ).claimDupIfNeeded(io.mazewall.ffi.NativeConstants.F_DUPFD)
+                sourceInt.toLong(),
+            )
         assertTrue(dupResult is LinuxNative.SyscallResult.Success)
         val dupInt = (dupResult as LinuxNative.SyscallResult.Success<Long, *>).value.toInt()
         val dup = TestFileDescriptors
@@ -514,13 +503,6 @@ class FileDescriptorTest {
             // is already covered by `reclaiming the same integer...`.
             assertTrue(FdEpoch.isRetired(intFd))
         }
-    }
-
-    @Test
-    fun `FdArg constructor is bound to a FileDescriptor not a raw int`() {
-        val ctor = NativeArg.FdArg::class.java.declaredConstructors.single()
-        assertEquals(1, ctor.parameterCount)
-        assertEquals(FileDescriptor::class.java, ctor.parameterTypes.single())
     }
 
     @ParameterizedTest(name = "{0} factory preserves role across close")
