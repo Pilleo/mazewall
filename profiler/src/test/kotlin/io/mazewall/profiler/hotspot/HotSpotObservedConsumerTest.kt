@@ -4,11 +4,13 @@ import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.profiler.api.HotSpotObservationTarget
 import io.mazewall.profiler.api.IncompleteProfileException
+import io.mazewall.profiler.internal.hotspot.HotSpotAttribution
 import io.mazewall.profiler.internal.hotspot.HotSpotCaptureExpectation
 import io.mazewall.profiler.internal.hotspot.HotSpotCoverageAdapter
 import io.mazewall.profiler.internal.hotspot.HotSpotEvidenceAssembler
 import io.mazewall.profiler.internal.hotspot.HotSpotProtocol
 import io.mazewall.profiler.internal.hotspot.HotSpotProtocolException
+import io.mazewall.profiler.internal.hotspot.HotSpotRecordKind
 import io.mazewall.profiler.internal.hotspot.HotSpotReplayLimits
 import io.mazewall.profiler.internal.hotspot.HotSpotWireReader
 import io.mazewall.profiler.internal.hotspot.StructuredProfileEvidence
@@ -39,7 +41,7 @@ class HotSpotObservedConsumerTest {
             .replace("\"attribution\":\"event_correlated\"", "\"attribution\":\"unavailable\",\"reason\":\"JIT info evicted since eBPF snapshot\"")
             .replace("\"resolved\":1,\"unavailable\":0", "\"resolved\":0,\"unavailable\":1")
         val record = replay(unavailable).records.single()
-        assertEquals("unavailable", record.evidence.attribution)
+        assertEquals(HotSpotAttribution.UNAVAILABLE, record.evidence.attribution)
         assertEquals("JIT info evicted since eBPF snapshot", record.evidence.reason)
         assertTrue(record.evidence.frames.isEmpty())
     }
@@ -129,9 +131,15 @@ class HotSpotObservedConsumerTest {
         HotSpotWireReader(limits, 3uL).read(text.byteInputStream()) { row ->
             protocol.controlEvent(row)
             when (row.kind) {
-                "session_started" -> accumulator.accept(row.copy(kind = "collector_attached"))
-                "collector_ready" -> Unit
-                else -> accumulator.accept(row)
+                HotSpotRecordKind.SESSION_STARTED -> accumulator.attachSession(row.sessionId)
+                HotSpotRecordKind.COLLECTOR_READY -> Unit
+                HotSpotRecordKind.COLLECTOR_ATTACHED,
+                HotSpotRecordKind.COLLECTOR_ERROR,
+                HotSpotRecordKind.EVENT,
+                HotSpotRecordKind.ENRICHMENT,
+                HotSpotRecordKind.RECOVERY,
+                HotSpotRecordKind.SESSION_SUMMARY,
+                -> accumulator.accept(row)
             }
         }
         return accumulator.finish().also { protocol.summaryEvent(it) }

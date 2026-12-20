@@ -38,7 +38,7 @@ internal class HotSpotSessionInterpreter(
         return if (control != null) {
             if (control is HotSpotSessionEvent.Started) {
                 session = row.sessionId
-                accumulator.accept(row.copy(kind = "collector_attached"))
+                accumulator.attachSession(row.sessionId)
             }
             val effects = event(control)
             if (control is HotSpotSessionEvent.Ready && state is HotSpotSessionState.Ready) effects + event(HotSpotSessionEvent.BeginWork) else effects

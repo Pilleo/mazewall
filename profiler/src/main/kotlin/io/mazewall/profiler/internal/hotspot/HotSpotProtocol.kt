@@ -36,37 +36,37 @@ internal class HotSpotProtocol(
         checkHotSpotProtocol(row.objectValue.ulong("schema_version") == expectation.schema, "production protocol requires negotiated schema")
         if (expectation is HotSpotCaptureExpectation.Observed) observed(row, expectation.target)
         return when (row.kind) {
-            "session_started" -> {
+            HotSpotRecordKind.SESSION_STARTED -> {
                 lifecycle(row)
                 HotSpotSessionEvent.Started(row.sessionId)
             }
-            "collector_ready" -> {
+            HotSpotRecordKind.COLLECTOR_READY -> {
                 val value = lifecycle(row)
                 checkHotSpotProtocol(value.ulong("process_start_ticks") == expectedStartTicks, "ready target generation mismatch")
                 checkHotSpotProtocol(value.text("jvm_build_id") == JVM_BUILD_ID && value.text("jvm_sha256") == JVM_SHA256, "ready runtime build mismatch")
                 HotSpotSessionEvent.Ready(row.sessionId)
             }
-            "collector_error" -> {
+            HotSpotRecordKind.COLLECTOR_ERROR -> {
                 val value = lifecycle(row)
                 val primary = value.optionalUint("errno")
                 HotSpotSessionEvent.Failure(HotSpotCollectorFailure(value.text("message"), primary, errnoCauses(value, primary)))
             }
-            "event" -> {
+            HotSpotRecordKind.EVENT -> {
                 val value = row.objectValue.objectField("event")
                 checkHotSpotProtocol(value.uint("host_pid").toULong() == expectedPid.toULong() && value.ulong("process_start_ticks") == expectedStartTicks, "event target generation mismatch")
                 null
             }
-            "enrichment" -> {
+            HotSpotRecordKind.ENRICHMENT -> {
                 val evidence = row.objectValue.objectField("evidence")
-                HotSpotNegotiatedWire.validateTerminalProvider(evidence, evidence.text("attribution"), expectation)
+                HotSpotNegotiatedWire.validateTerminalProvider(evidence, HotSpotAttribution.parse(evidence.text("attribution")), expectation)
                 null
             }
-            "recovery" -> null
-            "session_summary" -> {
+            HotSpotRecordKind.RECOVERY -> null
+            HotSpotRecordKind.SESSION_SUMMARY -> {
                 HotSpotNegotiatedSummary.validate(row, expectedPid, expectedStartTicks)
                 null
             }
-            else -> throw HotSpotProtocolException("unsupported production record kind ${row.kind}")
+            HotSpotRecordKind.COLLECTOR_ATTACHED -> throw HotSpotProtocolException("unsupported production record kind ${row.kind.wireName}")
         }
     }
 
@@ -76,8 +76,15 @@ internal class HotSpotProtocol(
     ) {
         HotSpotObservedWire.record(row)
         when (row.kind) {
-            "collector_ready" -> HotSpotObservedWire.lifecycle(row.objectValue.objectField("lifecycle"), target, ready = true)
-            "event" -> HotSpotObservedWire.event(row, target)
+            HotSpotRecordKind.COLLECTOR_READY -> HotSpotObservedWire.lifecycle(row.objectValue.objectField("lifecycle"), target, ready = true)
+            HotSpotRecordKind.EVENT -> HotSpotObservedWire.event(row, target)
+            HotSpotRecordKind.COLLECTOR_ATTACHED,
+            HotSpotRecordKind.SESSION_STARTED,
+            HotSpotRecordKind.COLLECTOR_ERROR,
+            HotSpotRecordKind.ENRICHMENT,
+            HotSpotRecordKind.RECOVERY,
+            HotSpotRecordKind.SESSION_SUMMARY,
+            -> Unit
         }
     }
 

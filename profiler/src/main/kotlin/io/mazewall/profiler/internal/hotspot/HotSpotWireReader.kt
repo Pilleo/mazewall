@@ -18,8 +18,28 @@ private const val MAX_EVENT_ID_LENGTH = 256
 private const val MAX_JSON_DEPTH = 64
 private const val OBSERVED_SCHEMA = 3uL
 
+internal enum class HotSpotRecordKind(
+    val wireName: String,
+) {
+    COLLECTOR_ATTACHED("collector_attached"),
+    SESSION_STARTED("session_started"),
+    COLLECTOR_READY("collector_ready"),
+    COLLECTOR_ERROR("collector_error"),
+    EVENT("event"),
+    ENRICHMENT("enrichment"),
+    RECOVERY("recovery"),
+    SESSION_SUMMARY("session_summary"),
+    ;
+
+    companion object {
+        private val byWireName: Map<String, HotSpotRecordKind> = entries.associateBy(HotSpotRecordKind::wireName)
+
+        fun parse(wireName: String): HotSpotRecordKind = byWireName[wireName] ?: throw HotSpotProtocolException("unsupported collector record kind $wireName")
+    }
+}
+
 internal data class HotSpotWireRecord(
-    val kind: String,
+    val kind: HotSpotRecordKind,
     val sessionId: String,
     val eventId: String?,
     val objectValue: JsonObject,
@@ -73,7 +93,7 @@ internal class HotSpotWireReader(
                     checkHotSpotProtocol(!summarySeen, "appended record after final summary")
                     val rawLineBytes = line.toByteArray()
                     val decoded = decode(rawLineBytes, decoder)
-                    if (decoded.kind == "session_summary") {
+                    if (decoded.kind == HotSpotRecordKind.SESSION_SUMMARY) {
                         summarySeen = true
                     } else {
                         prefixRecords++
@@ -119,12 +139,19 @@ internal class HotSpotWireReader(
         checkHotSpotProtocol(session.length in 1..MAX_SESSION_ID_LENGTH, "invalid session identity length")
         val eventId = row.optionalText("event_id")
         checkHotSpotProtocol(eventId == null || (eventId.length <= MAX_EVENT_ID_LENGTH && eventId.startsWith("$session:")), "occurrence/session mismatch")
-        val kind = row.text("kind")
+        val kind = HotSpotRecordKind.parse(row.text("kind"))
         if (expectedSchemaVersion != 1uL) {
             val payload = when (kind) {
-                "session_started", "collector_ready", "collector_error" -> row["lifecycle"] as? JsonObject
-                "enrichment" -> row["evidence"] as? JsonObject
-                else -> null
+                HotSpotRecordKind.SESSION_STARTED,
+                HotSpotRecordKind.COLLECTOR_READY,
+                HotSpotRecordKind.COLLECTOR_ERROR,
+                -> row["lifecycle"] as? JsonObject
+                HotSpotRecordKind.ENRICHMENT -> row["evidence"] as? JsonObject
+                HotSpotRecordKind.COLLECTOR_ATTACHED,
+                HotSpotRecordKind.EVENT,
+                HotSpotRecordKind.RECOVERY,
+                HotSpotRecordKind.SESSION_SUMMARY,
+                -> null
             }
             val provider = payload?.get("provider") as? JsonObject
             val canonical = listOf("name", "gadget_revision", "profiler_revision", "patch_sha256")

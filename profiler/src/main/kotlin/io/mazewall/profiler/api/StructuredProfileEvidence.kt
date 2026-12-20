@@ -47,7 +47,7 @@ public class StructuredProfileOccurrence internal constructor(
 public class StructuredProfileStackEvidence internal constructor(
     private val value: HotSpotStackEvidence,
 ) {
-    public val attribution: String = value.attribution
+    public val attribution: String = value.attribution.wireValue
     public val walk: String = value.walk
     public val scopeLookup: String = value.scopeLookup
     public val reason: String? = value.reason

@@ -7,6 +7,7 @@ import io.mazewall.profiler.internal.hotspot.HotSpotCaptureExpectation
 import io.mazewall.profiler.internal.hotspot.HotSpotCollectorFailure
 import io.mazewall.profiler.internal.hotspot.HotSpotProtocol
 import io.mazewall.profiler.internal.hotspot.HotSpotProtocolException
+import io.mazewall.profiler.internal.hotspot.HotSpotRecordKind
 import io.mazewall.profiler.internal.hotspot.HotSpotReplayLimits
 import io.mazewall.profiler.internal.hotspot.HotSpotSessionEvent
 import io.mazewall.profiler.internal.hotspot.HotSpotWireReader
@@ -44,11 +45,11 @@ class HotSpotObservedProtocolTest {
     fun `required zero values cannot disappear at the observed boundary`() {
         val protocol = HotSpotProtocol(123, 456uL, HotSpotCaptureExpectation.Observed(target))
         for ((kind, member) in listOf(
-            "event" to "\"flags\":0,",
-            "event" to "\"mode\":0,",
-            "event" to "\"dirfd\":-100,",
-            "enrichment" to "\"function_offset\":0,",
-            "session_summary" to "\"read_error\":0,",
+            HotSpotRecordKind.EVENT to "\"flags\":0,",
+            HotSpotRecordKind.EVENT to "\"mode\":0,",
+            HotSpotRecordKind.EVENT to "\"dirfd\":-100,",
+            HotSpotRecordKind.ENRICHMENT to "\"function_offset\":0,",
+            HotSpotRecordKind.SESSION_SUMMARY to "\"read_error\":0,",
         )) {
             assertFailsWith<HotSpotProtocolException>(member) {
                 protocol.controlEvent(rows(session().replace(member, "")).single { it.kind == kind })
@@ -99,7 +100,7 @@ class HotSpotObservedProtocolTest {
     @Test
     fun `observed ready matches the supplied target and upstream validation mode`() {
         val protocol = HotSpotProtocol(123, 456uL, HotSpotCaptureExpectation.Observed(target))
-        val ready = rows(session()).single { it.kind == "collector_ready" }
+        val ready = rows(session()).single { it.kind == HotSpotRecordKind.COLLECTOR_READY }
         assertIs<HotSpotSessionEvent.Ready>(protocol.controlEvent(ready))
         for ((from, to) in listOf(
             "\"pid\":123" to "\"pid\":124",
@@ -111,7 +112,7 @@ class HotSpotObservedProtocolTest {
             "e4dad227" to "ffffffff",
             "7097db14" to "ffffffff",
         )) {
-            val changed = rows(session().replace(from, to)).single { it.kind == "collector_ready" }
+            val changed = rows(session().replace(from, to)).single { it.kind == HotSpotRecordKind.COLLECTOR_READY }
             assertFailsWith<HotSpotProtocolException>(from) { protocol.controlEvent(changed) }
         }
     }
@@ -119,9 +120,9 @@ class HotSpotObservedProtocolTest {
     @Test
     fun `observed records cannot cross target cgroup or provider`() {
         val protocol = HotSpotProtocol(123, 456uL, HotSpotCaptureExpectation.Observed(target))
-        val event = rows(session()).single { it.kind == "event" }
+        val event = rows(session()).single { it.kind == HotSpotRecordKind.EVENT }
         kotlin.test.assertNull(protocol.controlEvent(event))
-        val enrichment = rows(session()).single { it.kind == "enrichment" }
+        val enrichment = rows(session()).single { it.kind == HotSpotRecordKind.ENRICHMENT }
         kotlin.test.assertNull(protocol.controlEvent(enrichment))
         for ((from, to) in listOf(
             "\"cgroup_id\":789" to "\"cgroup_id\":790",
@@ -130,18 +131,24 @@ class HotSpotObservedProtocolTest {
             "\"argument_read\":11" to "\"argument_read\":12",
         )) {
             assertFailsWith<HotSpotProtocolException>(from) {
-                protocol.controlEvent(rows(session().replace(from, to)).single { it.kind == "event" })
+                protocol.controlEvent(rows(session().replace(from, to)).single { it.kind == HotSpotRecordKind.EVENT })
             }
         }
         assertFailsWith<HotSpotProtocolException> {
-            protocol.controlEvent(rows(session().replace("7097db14", "ffffffff")).single { it.kind == "enrichment" })
+            protocol.controlEvent(rows(session().replace("7097db14", "ffffffff")).single { it.kind == HotSpotRecordKind.ENRICHMENT })
         }
     }
 
     @Test
     fun `explicit schema3 reader accepts observational session`() {
         assertEquals(
-            listOf("session_started", "collector_ready", "event", "enrichment", "session_summary"),
+            listOf(
+                HotSpotRecordKind.SESSION_STARTED,
+                HotSpotRecordKind.COLLECTOR_READY,
+                HotSpotRecordKind.EVENT,
+                HotSpotRecordKind.ENRICHMENT,
+                HotSpotRecordKind.SESSION_SUMMARY,
+            ),
             rows(session()).map { it.kind },
         )
     }

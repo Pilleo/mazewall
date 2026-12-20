@@ -604,9 +604,15 @@ class HotSpotPublicIntegrationTest {
                         2uL,
                 ).read(input) { row ->
                     when (row.kind) {
-                        "session_started" -> accumulator.accept(row.copy(kind = "collector_attached"))
-                        "collector_ready" -> Unit
-                        else -> accumulator.accept(row)
+                        io.mazewall.profiler.internal.hotspot.HotSpotRecordKind.SESSION_STARTED -> accumulator.attachSession(row.sessionId)
+                        io.mazewall.profiler.internal.hotspot.HotSpotRecordKind.COLLECTOR_READY -> Unit
+                        io.mazewall.profiler.internal.hotspot.HotSpotRecordKind.COLLECTOR_ATTACHED,
+                        io.mazewall.profiler.internal.hotspot.HotSpotRecordKind.COLLECTOR_ERROR,
+                        io.mazewall.profiler.internal.hotspot.HotSpotRecordKind.EVENT,
+                        io.mazewall.profiler.internal.hotspot.HotSpotRecordKind.ENRICHMENT,
+                        io.mazewall.profiler.internal.hotspot.HotSpotRecordKind.RECOVERY,
+                        io.mazewall.profiler.internal.hotspot.HotSpotRecordKind.SESSION_SUMMARY,
+                        -> accumulator.accept(row)
                     }
                 }
             }
