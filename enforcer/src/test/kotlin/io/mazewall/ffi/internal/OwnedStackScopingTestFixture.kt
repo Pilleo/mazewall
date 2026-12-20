@@ -147,6 +147,8 @@ internal class RecordingCapture(
     val foreignTaskWorker = AtomicBoolean()
     val taskEndResult = AtomicReference<LiveCompletion>(LiveCompletion.Complete)
     val nextTaskId = AtomicLong()
+    private val nextWorkerId = AtomicLong(1L)
+    private val registeredWorkers = java.util.concurrent.ConcurrentHashMap<WorkerOwner, Thread>()
     val workerRetirement = AtomicReference<io.mazewall.platform.engine.LiveCompletion>(io.mazewall.platform.engine.LiveCompletion.Complete)
     val workerThread = AtomicReference<Thread>()
     val workerOwner = AtomicReference<io.mazewall.platform.engine.WorkerOwner>()
@@ -373,7 +375,7 @@ internal class RecordingCapture(
                 .gettid()
             val worker = io.mazewall.platform.engine.WorkerOwner(
                 owner,
-                WorkerId(1),
+                WorkerId(nextWorkerId.getAndIncrement()),
                 if (wrongWorkerTid.get()) {
                     io.mazewall.platform.lifecycle
                         .Tid(Math.addExact(tid.value, 1))
@@ -382,6 +384,7 @@ internal class RecordingCapture(
                 },
             )
             original.worker = worker
+            registeredWorkers[worker] = Thread.currentThread()
             workerOwner.set(worker)
             afterRegisterFailure.getAndSet(null)?.let { throw it }
             return LiveSetup.Ready(worker)
@@ -429,7 +432,7 @@ internal class RecordingCapture(
         }
 
         override fun endCurrent(task: io.mazewall.platform.engine.TaskLease): io.mazewall.platform.engine.LiveCompletion {
-            check(task.worker === workerOwner.get() && workerThread.get() === Thread.currentThread())
+            check(registeredWorkers[task.worker] === Thread.currentThread())
             endCalls.incrementAndGet()
             duringTaskEnd()
             taskEndFailure.getAndSet(null)?.let { throw it }
@@ -445,7 +448,8 @@ internal class RecordingCapture(
         }
 
         override fun retireWorker(worker: io.mazewall.platform.engine.WorkerOwner): io.mazewall.platform.engine.LiveCompletion {
-            check(worker === workerOwner.get() && !workerThread.get().isAlive)
+            val thread = checkNotNull(registeredWorkers[worker])
+            check(!thread.isAlive)
             workerRetireCalls.incrementAndGet()
             lifecycle.add("worker")
             return workerRetirement.get()

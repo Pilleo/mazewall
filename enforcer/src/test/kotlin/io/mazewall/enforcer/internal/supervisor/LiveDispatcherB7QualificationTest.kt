@@ -19,6 +19,7 @@ import io.mazewall.enforcer.api.execution.DomainLimits
 import io.mazewall.enforcer.api.execution.DrainReport
 import io.mazewall.enforcer.api.execution.ExecutionDiagnosticState
 import io.mazewall.enforcer.api.execution.ManagedRuntime
+import io.mazewall.enforcer.api.execution.ManagedRuntimeWhiteBox
 import io.mazewall.enforcer.api.execution.PreparedOperationResources
 import io.mazewall.enforcer.api.execution.PreparedStackScoping
 import io.mazewall.enforcer.internal.execution.HelperSupportLifetime
@@ -218,7 +219,6 @@ internal class LiveDispatcherB7QualificationTest {
         val appDir = Files.createDirectory(workDir.resolve("app"))
         val supportJar = Files.writeString(workDir.resolve("support.jar"), "reviewed")
         val recording = RecordingCapture(completeCapture = true)
-        val multiWorkerContexts = MultiWorkerNativeStackContexts(recording.contexts)
         val pid = ProcessHandle.current().pid().toString()
         val observations = buildTier1Observations(pid)
         val relay = B7DaemonRelay(realNative, workDir, buildDaemonTier1Observations())
@@ -236,25 +236,24 @@ internal class LiveDispatcherB7QualificationTest {
             useOpenatBinding = false,
             handler = null,
             observations = observations,
-            contextsOverride = multiWorkerContexts,
         )
         try {
             val domain = fixture.runtime.prepare(fixture.policy.policy, fixture.limits, fixture.preparedScoping)
             assertEquals(4, seccompInstalls.get())
-            assertEquals(4, multiWorkerContexts.registerCalls.get())
+            assertEquals(4, recording.registerCalls.get())
             assertTrue(relay.awaitLiveListeners(4))
 
             repeat(8) { round ->
                 val handle = fixture.runtime.submit(domain, Callable { round + 1 })
                 assertEquals(round + 1, handle.result().toCompletableFuture().get(5, TimeUnit.SECONDS))
             }
-            assertEquals(8, multiWorkerContexts.beginCalls.get())
-            assertEquals(8, multiWorkerContexts.endCalls.get())
+            assertEquals(8, recording.beginCalls.get())
+            assertEquals(8, recording.endCalls.get())
 
             val report = fixture.runtime.drain(Duration.ofSeconds(5))
             assertIs<DrainReport.Complete>(report)
             assertEquals(ExecutionDiagnosticState.CLOSED, fixture.runtime.diagnostics(domain).state)
-            assertEquals(4, multiWorkerContexts.retireCalls.get())
+            assertEquals(4, recording.workerRetireCalls.get())
         } finally {
             fixture.close()
             relay.close()
@@ -681,147 +680,6 @@ internal class LiveDispatcherB7QualificationTest {
         }
     }
 
-    private class MultiWorkerNativeStackContexts(
-        private val delegate: io.mazewall.platform.engine.NativeStackContexts,
-    ) : io.mazewall.platform.engine.NativeStackContexts by delegate {
-        private val nextWorkerId = java.util.concurrent.atomic
-            .AtomicLong(10L)
-        private val nextTaskId = java.util.concurrent.atomic
-            .AtomicLong(100L)
-        val registerCalls = AtomicInteger()
-        val beginCalls = AtomicInteger()
-        val endCalls = AtomicInteger()
-        val retireCalls = AtomicInteger()
-
-        private class Receipt(
-            val worker: io.mazewall.platform.engine.WorkerOwner? = null,
-            val task: io.mazewall.platform.engine.TaskLease? = null,
-        ) : io.mazewall.platform.engine.WorkerRegistrationReceipt,
-            io.mazewall.platform.engine.TaskBeginReceipt
-
-        override fun reserve(capacity: io.mazewall.platform.engine.WorkerCapacity): io.mazewall.platform.engine.LiveSetup<io.mazewall.platform.engine.InstallationOwner> {
-            val base = delegate.reserve(capacity)
-            return if (base is io.mazewall.platform.engine.LiveSetup.Ready) {
-                val orig = base.value
-                val ctor = io.mazewall.platform.engine.InstallationOwner::class.java
-                    .getDeclaredConstructor(
-                        io.mazewall.platform.engine.NativeStackContexts::class.java,
-                        io.mazewall.platform.engine.ProcessIdentity::class.java,
-                        Long::class.javaPrimitiveType,
-                        Int::class.javaPrimitiveType,
-                        io.mazewall.platform.engine.InstallationState::class.java,
-                    ).apply { isAccessible = true }
-                io.mazewall.platform.engine.LiveSetup.Ready(
-                    ctor.newInstance(this, orig.process, orig.installation.value, orig.capacity.value, orig.state),
-                )
-            } else {
-                base
-            }
-        }
-
-        override fun enroll(
-            owner: io.mazewall.platform.engine.InstallationOwner,
-            owners: List<Class<*>>,
-            methods: List<java.lang.reflect.Executable>,
-        ): io.mazewall.platform.engine.LiveSetup<io.mazewall.platform.engine.Enrollment> {
-            val classes = owners.mapIndexed { idx, type ->
-                io.mazewall.platform.engine
-                .EnrolledClass(
-                    io.mazewall.platform.engine
-                    .ClassToken(idx.toLong() + 1L),
-                    type,
-                )
-            }
-            val enrolledMethods = methods.mapIndexed { idx, method ->
-                io.mazewall.platform.engine.EnrolledMethod(
-                    io.mazewall.platform.engine
-                        .MethodToken(idx.toLong() + 1L),
-                    method,
-                    method.name,
-                    method.parameters.joinToString(prefix = "(", postfix = ")", separator = "") { it.type.descriptorString() } +
-                        if (method is java.lang.reflect.Method) method.returnType.descriptorString() else "V",
-                    method.modifiers,
-                )
-            }
-            return io.mazewall.platform.engine.LiveSetup.Ready(
-                io.mazewall.platform.engine
-                    .Enrollment(
-                        owner,
-                        io.mazewall.platform.engine
-                        .CodeGeneration(1),
-                        classes,
-                        enrolledMethods,
-                    ),
-            )
-        }
-
-        override fun seal(
-            owner: io.mazewall.platform.engine.InstallationOwner,
-            enrollment: io.mazewall.platform.engine.Enrollment,
-        ): io.mazewall.platform.engine.LiveSetup<io.mazewall.platform.engine.InstallationOwner> =
-            io.mazewall.platform.engine.LiveSetup
-            .Ready(owner.sealed(enrollment))
-
-        override fun prepareWorkerReceipt(owner: io.mazewall.platform.engine.InstallationOwner): io.mazewall.platform.engine.WorkerRegistrationReceipt =
-            Receipt(
-                worker = io.mazewall.platform.engine
-                .WorkerOwner(
-                    owner,
-                    io.mazewall.platform.engine
-                    .WorkerId(nextWorkerId.getAndIncrement()),
-                    LinuxNative.process.gettid(),
-                ),
-            )
-
-        override fun registerCurrent(
-            owner: io.mazewall.platform.engine.InstallationOwner,
-            receipt: io.mazewall.platform.engine.WorkerRegistrationReceipt,
-        ): io.mazewall.platform.engine.LiveSetup<io.mazewall.platform.engine.WorkerOwner> {
-            val worker = checkNotNull((receipt as Receipt).worker)
-            registerCalls.incrementAndGet()
-            return io.mazewall.platform.engine.LiveSetup
-                .Ready(worker)
-        }
-
-        override fun recoverWorker(receipt: io.mazewall.platform.engine.WorkerRegistrationReceipt): io.mazewall.platform.engine.LiveSetup<io.mazewall.platform.engine.WorkerOwner> =
-            io.mazewall.platform.engine.LiveSetup
-                .Ready(checkNotNull((receipt as Receipt).worker))
-
-        override fun prepareTaskReceipt(worker: io.mazewall.platform.engine.WorkerOwner): io.mazewall.platform.engine.TaskBeginReceipt =
-            Receipt(
-                worker = worker,
-                task = io.mazewall.platform.engine
-                .TaskLease(
-                    worker,
-                    io.mazewall.platform.engine
-                    .TaskId(nextTaskId.getAndIncrement()),
-                ),
-            )
-
-        override fun beginCurrent(
-            worker: io.mazewall.platform.engine.WorkerOwner,
-            receipt: io.mazewall.platform.engine.TaskBeginReceipt,
-        ): io.mazewall.platform.engine.LiveSetup<io.mazewall.platform.engine.TaskLease> {
-            beginCalls.incrementAndGet()
-            return io.mazewall.platform.engine.LiveSetup
-                .Ready(checkNotNull((receipt as Receipt).task))
-        }
-
-        override fun recoverTask(receipt: io.mazewall.platform.engine.TaskBeginReceipt): io.mazewall.platform.engine.LiveSetup<io.mazewall.platform.engine.TaskLease> =
-            io.mazewall.platform.engine.LiveSetup
-                .Ready(checkNotNull((receipt as Receipt).task))
-
-        override fun endCurrent(task: io.mazewall.platform.engine.TaskLease): io.mazewall.platform.engine.LiveCompletion {
-            endCalls.incrementAndGet()
-            return io.mazewall.platform.engine.LiveCompletion.Complete
-        }
-
-        override fun retireWorker(worker: io.mazewall.platform.engine.WorkerOwner): io.mazewall.platform.engine.LiveCompletion {
-            retireCalls.incrementAndGet()
-            return io.mazewall.platform.engine.LiveCompletion.Complete
-        }
-    }
-
     private fun createPreparedLiveFixture(
         workDir: Path,
         appDir: Path,
@@ -833,7 +691,6 @@ internal class LiveDispatcherB7QualificationTest {
         useOpenatBinding: Boolean,
         handler: ScopingHandler?,
         observations: HelperSecurityObservation,
-        contextsOverride: io.mazewall.platform.engine.NativeStackContexts? = null,
     ): PreparedLiveFixture {
         val jarPath = compileStage2TargetJar(workDir)
         val workerPolicy = WorkerPolicyBuilder
@@ -880,7 +737,7 @@ internal class LiveDispatcherB7QualificationTest {
             runtime = runtime,
             reviewed = reviewed,
             resources = resources,
-            contexts = contextsOverride ?: recording.contexts,
+            contexts = recording.contexts,
             useOpenatBinding = useOpenatBinding,
             handlers = handlerMap,
             helperSupport = helperSupport,
@@ -896,10 +753,7 @@ internal class LiveDispatcherB7QualificationTest {
                 0,
             )
         }
-        val sharedState = ManagedRuntime::class.java
-            .getDeclaredField("shared")
-            .apply { isAccessible = true }
-            .get(runtime) as ManagedRuntime.RuntimeState
+        val sharedState = ManagedRuntimeWhiteBox.readField(runtime, "shared") as ManagedRuntime.RuntimeState
         val readyState = sharedState.scoping.preparation?.state as io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Ready
         return PreparedLiveFixture(
             runtime = runtime,

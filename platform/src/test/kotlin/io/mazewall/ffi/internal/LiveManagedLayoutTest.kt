@@ -207,7 +207,12 @@ class LiveManagedLayoutTest {
 
     @Test
     fun `observeV2 fails closed on missing duplicate and blank witnesses and preserves zero helper fields`() {
-        assertEquals(0, LiveStackBootstrap::class.java.declaredFields.size)
+        val classBytes = checkNotNull(LiveStackBootstrap::class.java.getResourceAsStream("LiveStackBootstrap.class"))
+            .use { it.readAllBytes() }
+        val classFile = java.lang.classfile.ClassFile
+            .of()
+            .parse(classBytes)
+        assertEquals(0, classFile.fields().size)
         val valid = identity()
         val coreWitnesses = arrayOf(
             "io.mazewall.ffi.internal.LiveStackBootstrap",
