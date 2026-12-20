@@ -13,7 +13,8 @@ class TierERootfulGateRunnerTest {
     @Test
     fun `unchanged profiler verification does not force a full rerun`() {
         val command = TierERootfulGateRunner.profilerVerificationCommand("owned-runner")
-        assertTrue(command.contains(":profiler:freshJvmTest"))
+        assertTrue("-PincludeTierE=true" in command)
+        assertTrue(command.contains(":profiler-tier-e:freshJvmTest"))
         assertFalse(command.contains("--rerun-tasks"))
         assertTrue(command.contains("TIER_E_AGENT_LIBRARY=/workspace/profiler/native/build/libmazewall_stack_agent.so"))
     }

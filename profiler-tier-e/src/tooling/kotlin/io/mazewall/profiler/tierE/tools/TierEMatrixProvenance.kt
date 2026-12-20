@@ -55,7 +55,7 @@ public object TierEMatrixProvenance {
     ): Identity {
         val inspected = execute(endpoint.command("image", "inspect", image, "--format", "{{.Id}}"))
         require(inspected.exitCode == 0 && inspected.output.trim().startsWith("sha256:")) { "Tier E image identity unavailable" }
-        val jars = root.resolve("profiler/build/install/tier-e-daemon/lib")
+        val jars = root.resolve("profiler-tier-e/build/install/tier-e-daemon/lib")
         val jarLines = Files.list(jars).use { entries ->
             entries
                 .filter { it.fileName.toString().endsWith(".jar") }

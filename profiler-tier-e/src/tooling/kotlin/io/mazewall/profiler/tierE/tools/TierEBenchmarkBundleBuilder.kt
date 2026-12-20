@@ -165,12 +165,13 @@ public object TierEBenchmarkBundleBuilder {
                             "--no-daemon",
                                 "--project-cache-dir",
                                 gradleProjectCache.toString(),
-                                ":profiler:installDist",
+                                "-PincludeTierE=true",
+                                ":profiler-tier-e:installDist",
                             ),
                                 Duration.ofMinutes(10),
                             repository,
                         )
-                        copyTree(repository.resolve("profiler/build/install/tier-e-daemon/lib"), stage.resolve("runtime"))
+                        copyTree(repository.resolve("profiler-tier-e/build/install/tier-e-daemon/lib"), stage.resolve("runtime"))
                         Files.writeString(stage.resolve("input-fingerprint"), "$fingerprint\n")
                         Files.move(stage, runtimeCache, ATOMIC_MOVE)
                     } finally {

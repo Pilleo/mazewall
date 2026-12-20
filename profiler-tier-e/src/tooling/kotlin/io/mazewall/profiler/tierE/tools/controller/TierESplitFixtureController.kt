@@ -409,7 +409,7 @@ public object TierESplitFixtureController {
             )
         }
         val agentArgument = if (config.scenario.baseline) emptyList() else listOf("-agentpath:/shared/libmazewall_stack_agent.so=$options")
-        val classpath = if (config.scenario.benchmark) "/workspace/profiler/build/install/tier-e-daemon/lib/*" else "/shared/agent-test-classes"
+        val classpath = if (config.scenario.benchmark) "/workspace/profiler-tier-e/build/install/tier-e-daemon/lib/*" else "/shared/agent-test-classes"
         val targetCpu = if (pinCpus) listOf("--cpuset-cpus", config.measurement.workloadCpu.toString()) else emptyList()
         val collectorCpu = if (pinCpus) listOf("--cpuset-cpus", config.measurement.collectorCpu.toString()) else emptyList()
         val target = engine(
@@ -574,7 +574,7 @@ public object TierESplitFixtureController {
                 "target_pid=\$(sed -n 's/^pid=//p' /shared/target.properties); " +
                 "start=\$(awk '{print \$22}' \"/proc/\${target_pid}/stat\"); " +
                 "sed -i \"s/^process_incarnation=.*/process_incarnation=\$((start + 1))/\" /shared/target.properties; " +
-                "fi; exec profiler/build/install/tier-e-daemon/bin/tier-e-daemon",
+                "fi; exec profiler-tier-e/build/install/tier-e-daemon/bin/tier-e-daemon",
         )
         owned(collector)
         await(Duration.ofSeconds(10), "collector control socket") { Files.exists(shared.resolve("control.sock")) }

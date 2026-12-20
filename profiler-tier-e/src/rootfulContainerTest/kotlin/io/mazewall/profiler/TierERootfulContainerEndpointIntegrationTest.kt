@@ -141,7 +141,7 @@ class TierERootfulContainerEndpointIntegrationTest {
         val owner = TierEContainerRun(endpoint, runId, destination, ownedShared = shared)
         TierEFixtureLifecycle(owner, creationLock, extraCleanup = extraCleanup).run(start = {
             ProcessBuilder(
-                prepared.root.resolve("profiler/build/install/tier-e-daemon/bin/tier-e-tools").toString(),
+                prepared.root.resolve("profiler-tier-e/build/install/tier-e-daemon/bin/tier-e-tools").toString(),
                 "fixture-run-env",
                 prepared.root.toString(),
                 destination.toString(),

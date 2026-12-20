@@ -23,7 +23,7 @@ internal fun interface TierECollectorClock {
  */
 internal class TierELinuxMonotonicClock(
     private val raw: RawSyscallOperations = RealNativeEngine.raw,
-    private val syscallNumber: Long = Arch.current().clock_gettime.toLong(),
+    private val syscallNumber: Long = Arch.current().clockGettime.toLong(),
 ) : TierECollectorClock,
     AutoCloseable {
     private val arena = NativeArena.ofShared()

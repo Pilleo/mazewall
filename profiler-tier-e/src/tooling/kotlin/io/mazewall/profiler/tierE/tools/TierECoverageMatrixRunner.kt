@@ -50,7 +50,7 @@ public object TierECoverageMatrixRunner {
         check(image.exitCode == 0 && image.output.trim().startsWith("sha256:")) { "Tier E image identity unavailable: ${image.output}" }
         val native = TierENativeFixtureBuild.prepare(root, config.build.nativeBuildDir)
         val nativeHash = sha(Files.readAllBytes(native.resolve("libmazewall_stack_agent.so")))
-        val jars = root.resolve("profiler/build/install/tier-e-daemon/lib")
+        val jars = root.resolve("profiler-tier-e/build/install/tier-e-daemon/lib")
         val jarLines = Files.list(jars).use { paths ->
             paths
                 .filter { it.fileName.toString().endsWith(".jar") }

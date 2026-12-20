@@ -18,7 +18,7 @@ class TierEBenchmarkBundleBootstrapTest {
         Files.writeString(wrapper, "#!/bin/sh\nexit 0\n")
         assertTrue(wrapper.toFile().setExecutable(true))
         val captured = directory.resolve("builder-arguments")
-        val launcher = Files.createDirectories(directory.resolve("profiler/build/install/tier-e-daemon/bin")).resolve("tier-e-tools")
+        val launcher = Files.createDirectories(directory.resolve("profiler-tier-e/build/install/tier-e-daemon/bin")).resolve("tier-e-tools")
         Files.writeString(launcher, "#!/bin/sh\nprintf '%s\\n' \"\$@\" > \"\$TEST_BUILDER_ARGS\"\n")
         assertTrue(launcher.toFile().setExecutable(true))
         val bundle = directory.resolve("new bundle")
@@ -49,7 +49,7 @@ class TierEBenchmarkBundleBootstrapTest {
         Files.writeString(wrapper, "#!/bin/sh\nprintf '%s\\n' \"\$@\" > \"\$TEST_BOOTSTRAP_ARGS\"\nexit 23\n")
         assertTrue(wrapper.toFile().setExecutable(true))
         val invoked = directory.resolve("builder-invoked")
-        val launcher = Files.createDirectories(directory.resolve("profiler/build/install/tier-e-daemon/bin")).resolve("tier-e-tools")
+        val launcher = Files.createDirectories(directory.resolve("profiler-tier-e/build/install/tier-e-daemon/bin")).resolve("tier-e-tools")
         Files.writeString(launcher, "#!/bin/sh\ntouch \"\$TEST_BUILDER_INVOKED\"\n")
         assertTrue(launcher.toFile().setExecutable(true))
         val cache = directory.resolve("owned cache")
@@ -68,7 +68,8 @@ class TierEBenchmarkBundleBootstrapTest {
             val actual = Files.readAllLines(args)
             assertTrue("--project-cache-dir" in actual)
             assertTrue(cache.resolve("gradle-bootstrap-project-cache").toString() in actual)
-            assertTrue(":profiler:installDist" in actual)
+            assertTrue("-PincludeTierE=true" in actual)
+            assertTrue(":profiler-tier-e:installDist" in actual)
         } finally {
             if (child.isAlive) {
                 child.destroyForcibly()
