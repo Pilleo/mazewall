@@ -111,7 +111,7 @@ prune_stale_container_gradle_caches() (
     return 0
   fi
   local max_siblings=$((keep_count - 1))
-  local entry base mtime line name idx=0
+  local entry base mtime name idx=0
   local -a entries=()
   shopt -s nullglob
   for entry in "$parent_dir"/*; do
@@ -133,7 +133,7 @@ prune_stale_container_gradle_caches() (
   while IFS=' ' read -r _ name; do
     idx=$((idx + 1))
     if (( idx > max_siblings )) && [[ "$name" =~ ^[0-9a-f]{12}$ ]]; then
-      rm -rf -- "${parent_dir}/${name}" 2>/dev/null || true
+      rm -rf -- "${parent_dir:?}/${name:?}" 2>/dev/null || true
     fi
   done < <(printf '%s\n' "${entries[@]}" | sort -rn -k1,1 -k2,2)
 )
