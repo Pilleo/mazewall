@@ -258,15 +258,18 @@ internal object RuntimeProfileExporter {
         }
     }
 
-    private fun isLocalHost(host: String): Boolean = host.startsWith("unix:") || host.startsWith("unix-abstract:") || host.startsWith("netlink:")
+    private fun isLocalHost(host: String): Boolean = EndpointClassifier.isLocalHost(host)
 
-    private fun stripProtocolPrefix(raw: String): Pair<PrefixProtocol?, String> =
-        when {
-            raw.startsWith("udp:") -> PrefixProtocol.Known(ObservedTransportProtocol.UDP) to raw.removePrefix("udp:")
-            raw.startsWith("sctp:") -> PrefixProtocol.Known(ObservedTransportProtocol.SCTP) to raw.removePrefix("sctp:")
-            raw.startsWith("raw:") -> PrefixProtocol.Raw to raw.removePrefix("raw:")
-            else -> null to raw
+    private fun stripProtocolPrefix(raw: String): Pair<PrefixProtocol?, String> {
+        val (protocol, stripped) = EndpointClassifier.stripProtocolPrefix(raw)
+        val mapped = when (protocol) {
+            ExplicitTransportProtocol.UDP -> PrefixProtocol.Known(ObservedTransportProtocol.UDP)
+            ExplicitTransportProtocol.SCTP -> PrefixProtocol.Known(ObservedTransportProtocol.SCTP)
+            ExplicitTransportProtocol.RAW -> PrefixProtocol.Raw
+            null -> null
         }
+        return mapped to stripped
+    }
 
     private fun unwrapBracketsAndZone(host: String): String {
         val unbracketed = if (host.startsWith("[") && host.endsWith("]") && host.length > 2) host.substring(1, host.length - 1) else host

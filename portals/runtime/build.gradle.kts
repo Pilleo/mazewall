@@ -40,7 +40,6 @@ kotlin {
                     "io.mazewall.portal.PortalRemoteFailureCodec",
                     "io.mazewall.portal.PortalServiceManifestCatalog",
                     "io.mazewall.portal.PortalServiceManifestCodec",
-                    "io.mazewall.portal.PortalServiceRegistry",
                     "io.mazewall.portal.PortalWorkerArtifactCatalog",
                     "io.mazewall.portal.PortalWorkerBundleFormat",
                     "io.mazewall.portal.WorkerBundleMaterializer",

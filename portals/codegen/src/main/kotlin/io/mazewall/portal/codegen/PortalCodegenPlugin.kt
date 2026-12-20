@@ -1,6 +1,6 @@
 package io.mazewall.portal.codegen
 
-import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.portal.PortalGeneratedNames
 import io.mazewall.portal.PortalServiceManifestCatalog
@@ -125,8 +125,8 @@ public abstract class GeneratePortalStubsTask : DefaultTask() {
         val stagedResources = Files.createDirectory(stagingRoot.resolve("resources"))
         val diagnostics = diagnosticOutputDir.orNull?.asFile?.toPath()
         val stagedDiagnostics = diagnostics?.let { Files.createDirectory(stagingRoot.resolve("diagnostics")) }
-        val primaryFailure =
-            runCatching {
+        ResourceRetirement.runWithCleanup(
+            action = {
                 val urls = classpath.files.map { it.toURI().toURL() }.toTypedArray()
                 URLClassLoader(urls, PortalStubGenerator::class.java.classLoader).use { loader ->
                     val configuredRegistrations = registrations.get()
@@ -174,14 +174,9 @@ public abstract class GeneratePortalStubsTask : DefaultTask() {
                         if (diagnostics != null) add(checkNotNull(stagedDiagnostics) to diagnostics)
                     },
                 )
-            }.exceptionOrNull()
-        val cleanupFailure = runCatching { deleteTree(stagingRoot) }.exceptionOrNull()
-        val failure =
-            when {
-                cleanupFailure != null -> CleanupFailures.merge(primaryFailure, cleanupFailure)
-                else -> primaryFailure
-            }
-        if (failure != null) throw failure
+            },
+            cleanup = { attempt { deleteTree(stagingRoot) } },
+        )
     }
 
     private fun writeService(
@@ -246,8 +241,8 @@ internal object GeneratedOutputPublisher {
             }
         validateDisjointOutputs(entries)
         entries.forEach { entry -> Files.createDirectories(checkNotNull(entry.destination.parent)) }
-        val failure =
-            runCatching {
+        ResourceRetirement.runWithFailureRollback(
+            action = {
                 entries.forEach { entry ->
                     if (Files.exists(entry.destination, NOFOLLOW_LINKS)) {
                         moveDirectory(entry.destination, entry.backup)
@@ -256,18 +251,21 @@ internal object GeneratedOutputPublisher {
                     moveDirectory(entry.staged, entry.destination)
                     entry.published = true
                 }
-            }.exceptionOrNull()
-        if (failure != null) rollback(entries, failure, moveDirectory, deleteDirectory)
-        var cleanupFailure: Throwable? = null
-        entries.forEach { entry ->
-            if (entry.backedUp) {
-                val deletionFailure = runCatching { deleteDirectory(entry.backup) }.exceptionOrNull()
-                if (deletionFailure != null) {
-                    cleanupFailure = CleanupFailures.merge(cleanupFailure, deletionFailure)
+            },
+            rollback = {
+                entries.asReversed().forEach { entry ->
+                    attempt {
+                        if (entry.published) deleteDirectory(entry.destination)
+                        if (entry.backedUp && Files.exists(entry.backup, NOFOLLOW_LINKS)) moveDirectory(entry.backup, entry.destination)
+                    }
                 }
-            }
+            },
+        )
+        val cleanup = ResourceRetirement()
+        entries.forEach { entry ->
+            if (entry.backedUp) cleanup.attempt { deleteDirectory(entry.backup) }
         }
-        if (cleanupFailure != null) throw cleanupFailure
+        cleanup.finish()
     }
 
     private fun validateDisjointOutputs(entries: List<PublishedOutput>) {
@@ -334,30 +332,6 @@ internal object GeneratedOutputPublisher {
             throw IOException("portal generated outputs require atomic directory moves: $source -> $destination", unsupported)
         }
     }
-
-    private fun rollback(
-        entries: List<PublishedOutput>,
-        original: Throwable,
-        moveDirectory: (Path, Path) -> Unit,
-        deleteDirectory: (Path) -> Unit,
-    ): Nothing {
-        var failure = original
-        entries.asReversed().forEach { entry ->
-            val cleanup = cleanupFailure(entry, moveDirectory, deleteDirectory)
-            if (cleanup != null) failure = CleanupFailures.merge(failure, cleanup)
-        }
-        throw failure
-    }
-
-    private fun cleanupFailure(
-        entry: PublishedOutput,
-        moveDirectory: (Path, Path) -> Unit,
-        deleteDirectory: (Path) -> Unit,
-    ): Throwable? =
-        runCatching {
-            if (entry.published) deleteDirectory(entry.destination)
-            if (entry.backedUp && Files.exists(entry.backup, NOFOLLOW_LINKS)) moveDirectory(entry.backup, entry.destination)
-        }.exceptionOrNull()
 
     private data class PublishedOutput(
         val staged: Path,

@@ -8,7 +8,7 @@ import io.mazewall.portal.PortalServiceManifest
  * Factories and their return values never leave the worker. A group is built
  * once, atomically, and all members must agree on its launch shape.
  */
-public class PortalWorkerServiceRegistry(
+internal class PortalWorkerServiceRegistry(
     manifests: List<PortalServiceManifest>,
     private val factories: Map<String, PortalWorkerFactory>,
     private val loader: ClassLoader = PortalWorkerServiceRegistry::class.java.classLoader,
@@ -31,7 +31,7 @@ public class PortalWorkerServiceRegistry(
 
     /** Builds and returns the immutable worker-local graph for [group]. */
     @Synchronized
-    public fun group(group: String): Map<String, Any> =
+    fun group(group: String): Map<String, Any> =
         instancesByGroup.getOrPut(group) {
             val members = manifestsByGroup[group] ?: throw IllegalArgumentException("unknown portal isolation group: $group")
             val context = PortalWorkerConstructionContext(loader)

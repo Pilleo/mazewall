@@ -9,11 +9,10 @@ internal data class DecodedOpenFlags(
     val hasUnknownBits: Boolean,
 )
 
-/**
- * Decodes raw Linux `open`/`openat`/`openat2` flag bitmasks into SBOB `O_*` symbol names.
- * Any unrecognized bit sets [DecodedOpenFlags.hasUnknownBits] and is omitted rather than invented.
- */
-internal object OpenFlagsDecoder {
+internal enum class OpenAccessMode { PATH_ONLY, WRITE, READ }
+
+/** Arch-aware Linux `open`/`openat`/`openat2` flag bitmasks and access-mode classification. */
+internal object LinuxOpenFlags {
     private const val ACCMODE_MASK = 3L
     private const val ACCMODE_RDONLY = 0L
     private const val ACCMODE_WRONLY = 1L
@@ -44,12 +43,29 @@ internal object OpenFlagsDecoder {
     private const val ARM64_O_DIRECT = 0x10000L
     private const val ARM64_O_LARGEFILE = 0x20000L
 
-    private data class FlagBit(
+    const val CREAT_FLAG_MASK = ACCMODE_WRONLY or O_CREAT or O_TRUNC
+
+    data class ArchFlagBits(
+        val direct: Long,
+        val largefile: Long,
+        val directory: Long,
+        val nofollow: Long,
+    )
+
+    data class FlagBit(
         val mask: Long,
         val symbol: String,
     )
 
-    private fun flagTable(arch: Arch): List<FlagBit> {
+    fun archBits(arch: Arch): ArchFlagBits =
+        when (arch.audit) {
+            Arch.AUDIT_ARCH_AARCH64 -> ArchFlagBits(ARM64_O_DIRECT, ARM64_O_LARGEFILE, ARM64_O_DIRECTORY, ARM64_O_NOFOLLOW)
+            else -> ArchFlagBits(X86_O_DIRECT, X86_O_LARGEFILE, X86_O_DIRECTORY, X86_O_NOFOLLOW)
+        }
+
+    fun tmpfileMask(arch: Arch = Arch.current()): Long = O_TMPFILE_UPPER or archBits(arch).directory
+
+    fun flagTable(arch: Arch): List<FlagBit> {
         val bits = archBits(arch)
         return listOf(
             FlagBit(O_TMPFILE_UPPER or bits.directory, "O_TMPFILE"),
@@ -72,33 +88,93 @@ internal object OpenFlagsDecoder {
         )
     }
 
-    private fun archBits(arch: Arch): ArchFlagBits =
-        when (arch.audit) {
-            Arch.AUDIT_ARCH_AARCH64 -> ArchFlagBits(ARM64_O_DIRECT, ARM64_O_LARGEFILE, ARM64_O_DIRECTORY, ARM64_O_NOFOLLOW)
-            else -> ArchFlagBits(X86_O_DIRECT, X86_O_LARGEFILE, X86_O_DIRECTORY, X86_O_NOFOLLOW)
+    fun isPathOnly(flags: Long): Boolean = (flags and O_PATH) != 0L
+
+    fun isWrite(
+        flags: Long,
+        arch: Arch = Arch.current(),
+    ): Boolean {
+        val accessMode = flags and ACCMODE_MASK
+        val tmpfile = tmpfileMask(arch)
+        return accessMode == ACCMODE_WRONLY ||
+            accessMode == ACCMODE_RDWR ||
+            (flags and O_CREAT) != 0L ||
+            (flags and O_TRUNC) != 0L ||
+            (flags and O_APPEND) != 0L ||
+            (flags and tmpfile) == tmpfile
+    }
+
+    fun classifyMode(
+        flags: Long,
+        arch: Arch = Arch.current(),
+    ): OpenAccessMode =
+        when {
+            isPathOnly(flags) -> OpenAccessMode.PATH_ONLY
+            isWrite(flags, arch) -> OpenAccessMode.WRITE
+            else -> OpenAccessMode.READ
         }
 
-    private data class ArchFlagBits(
-        val direct: Long,
-        val largefile: Long,
-        val directory: Long,
-        val nofollow: Long,
-    )
+    fun flagValue(
+        symbol: String,
+        arch: Arch = Arch.current(),
+    ): Long? {
+        val bits = archBits(arch)
+        return when (symbol) {
+            "O_RDONLY" -> ACCMODE_RDONLY
+            "O_WRONLY" -> ACCMODE_WRONLY
+            "O_RDWR" -> ACCMODE_RDWR
+            "O_ACCMODE" -> ACCMODE_MASK
+            "O_CREAT" -> O_CREAT
+            "O_EXCL" -> O_EXCL
+            "O_NOCTTY" -> O_NOCTTY
+            "O_TRUNC" -> O_TRUNC
+            "O_APPEND" -> O_APPEND
+            "O_NONBLOCK" -> O_NONBLOCK
+            "O_DSYNC" -> O_DSYNC
+            "O_ASYNC" -> O_ASYNC
+            "O_DIRECT" -> bits.direct
+            "O_LARGEFILE" -> bits.largefile
+            "O_DIRECTORY" -> bits.directory
+            "O_NOFOLLOW" -> bits.nofollow
+            "O_NOATIME" -> O_NOATIME
+            "O_CLOEXEC" -> O_CLOEXEC
+            "O_SYNC" -> O_SYNC
+            "O_PATH" -> O_PATH
+            "O_TMPFILE" -> O_TMPFILE_UPPER or bits.directory
+            else -> null
+        }
+    }
 
+    fun accessModeSymbol(flags: Long): String? =
+        when (flags and ACCMODE_MASK) {
+            ACCMODE_RDONLY -> "O_RDONLY"
+            ACCMODE_WRONLY -> "O_WRONLY"
+            ACCMODE_RDWR -> "O_RDWR"
+            else -> null
+        }
+
+    fun nonAccessBits(flags: Long): Long = flags and ACCMODE_MASK.inv()
+}
+
+/**
+ * Decodes raw Linux `open`/`openat`/`openat2` flag bitmasks into SBOB `O_*` symbol names.
+ * Any unrecognized bit sets [DecodedOpenFlags.hasUnknownBits] and is omitted rather than invented.
+ */
+internal object OpenFlagsDecoder {
     fun decode(
         flags: Long,
         arch: Arch = Arch.current(),
     ): DecodedOpenFlags {
         val symbols = ArrayList<String>()
         var hasUnknownBits = false
-        when (flags and ACCMODE_MASK) {
-            ACCMODE_RDONLY -> symbols.add("O_RDONLY")
-            ACCMODE_WRONLY -> symbols.add("O_WRONLY")
-            ACCMODE_RDWR -> symbols.add("O_RDWR")
-            else -> hasUnknownBits = true
+        val accessSymbol = LinuxOpenFlags.accessModeSymbol(flags)
+        if (accessSymbol != null) {
+            symbols.add(accessSymbol)
+        } else {
+            hasUnknownBits = true
         }
-        var remaining = flags and ACCMODE_MASK.inv()
-        for (entry in flagTable(arch)) {
+        var remaining = LinuxOpenFlags.nonAccessBits(flags)
+        for (entry in LinuxOpenFlags.flagTable(arch)) {
             if ((remaining and entry.mask) == entry.mask) {
                 symbols.add(entry.symbol)
                 remaining = remaining and entry.mask.inv()

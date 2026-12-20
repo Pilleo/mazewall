@@ -1,6 +1,5 @@
 package io.mazewall.profiler.compiler
 
-import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.BillOfBehavior
@@ -20,14 +19,6 @@ import java.util.*
  * and aggregates them into a [BillOfBehavior].
  */
 internal object BobCompiler {
-    private const val O_WRONLY = 1L
-    private const val O_RDWR = 2L
-    private const val O_CREAT = 64L
-    private const val O_TRUNC = 512L
-    private const val O_APPEND = 0x400L
-    private const val O_TMPFILE = 0x410000L
-    private const val CREAT_FLAG_MASK = O_WRONLY or O_CREAT or O_TRUNC
-
     /**
      * Parses the given semantic trace events and returns a [BillOfBehavior].
      */
@@ -87,10 +78,10 @@ internal object BobCompiler {
     }
 
     private fun prefixProtocol(host: String): ObservedTransportProtocol? =
-        when {
-            host.startsWith("udp:") -> ObservedTransportProtocol.UDP
-            host.startsWith("sctp:") -> ObservedTransportProtocol.SCTP
-            else -> null
+        when (EndpointClassifier.stripProtocolPrefix(host).first) {
+            ExplicitTransportProtocol.UDP -> ObservedTransportProtocol.UDP
+            ExplicitTransportProtocol.SCTP -> ObservedTransportProtocol.SCTP
+            ExplicitTransportProtocol.RAW, null -> null
         }
 
     private fun collectPerTidSocketKinds(observations: List<ProfileObservation>): Map<Tid, ObservedTransportProtocol?> {
@@ -169,7 +160,7 @@ internal object BobCompiler {
         openerExecutable: String?,
         state: CompilerAccumulator,
     ) {
-        if ((flags and NativeConstants.O_PATH.toLong()) != 0L) return
+        if (LinuxOpenFlags.isPathOnly(flags)) return
         if (isOpenWrite(flags)) {
             state.fsWritePaths.addAll(paths)
         } else {
@@ -190,7 +181,7 @@ internal object BobCompiler {
         if (name == "CREAT") {
             val detail =
                 ObservedOpenDetail(
-                    flagMasks = setOf(CREAT_FLAG_MASK),
+                    flagMasks = setOf(LinuxOpenFlags.CREAT_FLAG_MASK),
                     processes = obs.openerExecutable?.let(::setOf).orEmpty(),
                 )
             for (path in obs.paths) {
@@ -252,14 +243,5 @@ internal object BobCompiler {
                 "MKNODAT",
         )
 
-    private fun isOpenWrite(flags: Long): Boolean {
-        val accessMode = flags and 3L
-        val isWriteMode = accessMode == O_WRONLY || accessMode == O_RDWR
-        val hasCreateOrTrunc =
-            (flags and O_CREAT) != 0L ||
-                (flags and O_TRUNC) != 0L ||
-                (flags and O_APPEND) != 0L ||
-                (flags and O_TMPFILE) == O_TMPFILE
-        return isWriteMode || hasCreateOrTrunc
-    }
+    private fun isOpenWrite(flags: Long): Boolean = LinuxOpenFlags.isWrite(flags)
 }

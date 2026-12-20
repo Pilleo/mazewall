@@ -17,13 +17,13 @@ public data class PortalServiceRegistration(
 ) : java.io.Serializable
 
 /** Produces metadata without loading or constructing a guest implementation. */
-public object PortalManifestGenerator {
-    public fun generate(
+internal object PortalManifestGenerator {
+    fun generate(
         contract: Class<*>,
         registration: PortalServiceRegistration,
     ): PortalServiceManifest = generate(ResolvedPortalContract.compile(contract), registration)
 
-    internal fun generate(
+    fun generate(
         schema: PortalServiceSchema,
         registration: PortalServiceRegistration,
     ): PortalServiceManifest {
@@ -44,5 +44,5 @@ public object PortalManifestGenerator {
         )
     }
 
-    internal fun schemaFingerprint(contract: Class<*>): String = PortalWireSchema.fingerprint(ResolvedPortalContract.compile(contract))
+    fun schemaFingerprint(contract: Class<*>): String = PortalWireSchema.fingerprint(ResolvedPortalContract.compile(contract))
 }

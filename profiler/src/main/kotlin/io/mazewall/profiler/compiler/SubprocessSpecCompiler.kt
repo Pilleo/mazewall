@@ -392,20 +392,20 @@ internal object SubprocessSpecCompiler {
         nonTcpFailures: MutableSet<String>,
         warnings: MutableSet<String>,
     ) {
-        val host = endpoint.host
-        when {
-            host.startsWith("unix:") || host.startsWith("unix-abstract:") ->
-                warnings.add("UNIX domain socket endpoint '$host' observed (abstract UNIX IPC is scoped on Landlock ABI v6+)")
-            host == "netlink:" || host.startsWith("netlink:") ->
+        when (val classified = EndpointClassifier.classify(endpoint)) {
+            is ClassifiedEndpoint.UnixPath, is ClassifiedEndpoint.UnixAbstract ->
+                warnings.add("UNIX domain socket endpoint '${endpoint.host}' observed (abstract UNIX IPC is scoped on Landlock ABI v6+)")
+            is ClassifiedEndpoint.Netlink ->
                 warnings.add("netlink socket activity observed; AllowTcpConnect blocks AF_NETLINK")
-            host.startsWith("udp:") || host.startsWith("sctp:") || host.startsWith("raw:") ->
-                nonTcpFailures.add("non-TCP endpoint '$endpoint'")
-            endpoint.port == null ->
-                nonTcpFailures.add("TCP endpoint without port '$endpoint'")
-            else -> {
-                tcpPorts.add(endpoint.port)
-                inspectIpCharacteristics(host, warnings)
-            }
+            is ClassifiedEndpoint.Inet ->
+                when {
+                    classified.explicitProtocol != null -> nonTcpFailures.add("non-TCP endpoint '$endpoint'")
+                    classified.port == null -> nonTcpFailures.add("TCP endpoint without port '$endpoint'")
+                    else -> {
+                        tcpPorts.add(classified.port)
+                        inspectIpCharacteristics(classified.host, warnings)
+                    }
+                }
         }
     }
 

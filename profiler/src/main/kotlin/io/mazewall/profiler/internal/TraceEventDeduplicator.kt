@@ -5,17 +5,11 @@ import io.mazewall.profiler.api.ExecArgvResolution
 import io.mazewall.profiler.api.OpenFlagsEvidence
 import io.mazewall.profiler.api.PathResolution
 import io.mazewall.profiler.api.TraceEvent
+import io.mazewall.profiler.compiler.LinuxOpenFlags
+import io.mazewall.profiler.compiler.OpenAccessMode
 import java.util.logging.Logger
 
 private const val DEDUPLICATION_WINDOW_MS = 500L
-private const val ACCESS_MODE_MASK = 3L
-private const val O_WRONLY_FLAG = 1L
-private const val O_RDWR_FLAG = 2L
-private const val O_CREAT_FLAG = 0x40L
-private const val O_TRUNC_FLAG = 0x200L
-private const val O_APPEND_FLAG = 0x400L
-private const val O_PATH_FLAG = 0x200000L
-private const val O_TMPFILE_BIT = 0x400000L
 
 internal fun shouldDeduplicateTraceEvent(
     event: TraceEvent,
@@ -116,18 +110,8 @@ private fun evictDedupEntriesLocked(
 }
 
 private fun classifyOpenMode(flags: Long): String =
-    when {
-        (flags and O_PATH_FLAG) != 0L -> "O_PATH"
-        isWriteOpenFlags(flags) -> "WRITE"
-        else -> "READ"
+    when (LinuxOpenFlags.classifyMode(flags)) {
+        OpenAccessMode.PATH_ONLY -> "O_PATH"
+        OpenAccessMode.WRITE -> "WRITE"
+        OpenAccessMode.READ -> "READ"
     }
-
-private fun isWriteOpenFlags(flags: Long): Boolean {
-    val accessMode = flags and ACCESS_MODE_MASK
-    return accessMode == O_WRONLY_FLAG ||
-        accessMode == O_RDWR_FLAG ||
-        (flags and O_CREAT_FLAG) != 0L ||
-        (flags and O_TRUNC_FLAG) != 0L ||
-        (flags and O_APPEND_FLAG) != 0L ||
-        (flags and O_TMPFILE_BIT) != 0L
-}

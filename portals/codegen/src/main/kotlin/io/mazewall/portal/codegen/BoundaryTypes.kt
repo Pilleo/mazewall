@@ -407,7 +407,7 @@ internal object BoundaryTypes {
         component: RecordComponent,
         kParam: KParameter?,
     ): Boolean {
-        val field = runCatching { type.getDeclaredField(component.name) }.getOrNull()
+        val field = type.declaredFields.firstOrNull { it.name == component.name }
         return kParam?.type?.let(::containsNullableType) == true ||
             component.annotations.any(::isNullableAnnotation) ||
             component.accessor.annotations.any(::isNullableAnnotation) ||
@@ -463,7 +463,7 @@ internal object BoundaryTypes {
         name: String,
         kParam: KParameter?,
     ): Boolean {
-        val field = runCatching { type.getDeclaredField(name) }.getOrNull()
+        val field = type.declaredFields.firstOrNull { it.name == name }
         val suffix = name.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
         val candidateNames = listOf(name, "get$suffix", "is$suffix")
         val getter = type.methods.firstOrNull { it.name in candidateNames && it.parameterCount == 0 }

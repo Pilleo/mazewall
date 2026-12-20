@@ -5,6 +5,17 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.NativeCloseFailure
+import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.platform.socket.SocketManager
+import java.io.IOException
+import java.net.UnixDomainSocketAddress
+import java.nio.channels.SocketChannel
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 private sealed interface HandoffState {
     val producerDone: Boolean
@@ -167,5 +178,90 @@ internal class AcceptedSocketHandoff(
             completePendingRetirement(pending, settled)
         }
         return true
+    }
+
+    data class AcceptHooks(
+        val active: () -> Boolean = { true },
+        val onCreated: (AcceptedSocketHandoff) -> Unit = {},
+        val onClaimed: (AcceptedSocketHandoff) -> Unit = {},
+        val onRollback: (ResourceRetirement, AcceptedSocketHandoff) -> Unit = { _, _ -> },
+        val onFinallyTerminated: (AcceptedSocketHandoff) -> Unit = {},
+    )
+
+    companion object {
+        fun acceptWithin(
+            listener: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+            socketPath: String,
+            deadline: Deadline,
+            sockets: SocketManager,
+            label: String,
+            pollSliceMs: Int,
+            isAlive: () -> Boolean,
+            terminate: () -> Unit,
+            hooks: AcceptHooks = AcceptHooks(),
+        ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
+            val executor = Executors.newVirtualThreadPerTaskExecutor()
+            val handoff = AcceptedSocketHandoff(sockets::close)
+            hooks.onCreated(handoff)
+            return try {
+                executor.use {
+                    val accepted = executor.submit {
+                        try {
+                            handoff.publish(sockets.accept(listener))
+                        } finally {
+                            handoff.completeProducer()
+                        }
+                    }
+                    ResourceRetirement.runWithFailureRollback(
+                        action = {
+                            awaitClaim(handoff, accepted, deadline, label, pollSliceMs, isAlive, hooks.active)
+                                .also { hooks.onClaimed(handoff) }
+                        },
+                        rollback = {
+                            attempt { handoff.cancel() }
+                            attempt { terminate() }
+                            try {
+                                SocketChannel.open(UnixDomainSocketAddress.of(socketPath)).use { }
+                            } catch (pokeFailure: IOException) {
+                                record(pokeFailure)
+                            }
+                            accepted.cancel(true)
+                            hooks.onRollback(this, handoff)
+                        },
+                    )
+                }
+            } finally {
+                // A task cancelled before dispatch never runs the producer's finally.
+                if (executor.isTerminated) {
+                    handoff.completeProducer()
+                    hooks.onFinallyTerminated(handoff)
+                }
+            }
+        }
+
+        private fun awaitClaim(
+            handoff: AcceptedSocketHandoff,
+            accepted: Future<*>,
+            deadline: Deadline,
+            label: String,
+            pollSliceMs: Int,
+            isAlive: () -> Boolean,
+            active: () -> Boolean,
+        ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
+            while (true) {
+                check(active()) { "$label connection cancelled" }
+                handoff.claim()?.let { return it }
+                check(isAlive()) { "$label exited before connecting" }
+                val remaining = deadline.remainingMillis()
+                check(remaining > 0) { "$label connection timed out" }
+                try {
+                    accepted.get(minOf(remaining, pollSliceMs).toLong(), TimeUnit.MILLISECONDS)
+                } catch (_: TimeoutException) {
+                    // Re-check liveness, cancellation, and shared deadline.
+                } catch (failed: ExecutionException) {
+                    throw (failed.cause ?: failed)
+                }
+            }
+        }
     }
 }
