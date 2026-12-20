@@ -212,7 +212,6 @@ class GenericExceptionCatchArchitectureTest {
                 "io.mazewall.enforcer.internal.ContainedExecutorWrapper" to setOf("runTask"),
                 "io.mazewall.enforcer.diagnostics.MazewallEvents" to setOf("emit"),
                 "io.mazewall.ffi.enforcer.networking.ConfinedDeadline\$Companion" to setOf("now"),
-                "io.mazewall.ffi.enforcer.networking.SupervisorSeccompNotifInstaller\$CoordinatorCleanup" to setOf("attempt"),
                 "io.mazewall.ffi.enforcer.networking.SeccompInstallHandshake" to setOf("publishApplied"),
                 "io.mazewall.platform.fd.FileDescriptor" to setOf("dispatchClose"),
                 "io.mazewall.platform.process.ChildStartupTransaction" to setOf("closeAfterFailedRegistration"),

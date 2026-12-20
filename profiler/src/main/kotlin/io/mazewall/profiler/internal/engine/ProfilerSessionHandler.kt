@@ -133,7 +133,7 @@ internal class ProfilerSessionHandler(
 
         context(arena: NativeArena)
         private fun advanceIdle(): NotificationProgress {
-            val current = state as? ProfilerState.ActiveSession ?: return reply(ECONNRESET, NotifResult.TERMINATE)
+            val current = state as? ProfilerState.ActiveSession ?: return reply(NativeConstants.ECONNRESET, NotifResult.TERMINATE)
             val job = submitPreparation()
             workPhase = WorkPhase.Preparing(job)
             return if (!job.result.isDone) {
@@ -145,7 +145,7 @@ internal class ProfilerSessionHandler(
 
         context(arena: NativeArena)
         private fun advancePreparing(job: ProfilerPreparationJob): NotificationProgress {
-            val current = state as? ProfilerState.ActiveSession ?: return reply(ECONNRESET, NotifResult.TERMINATE)
+            val current = state as? ProfilerState.ActiveSession ?: return reply(NativeConstants.ECONNRESET, NotifResult.TERMINATE)
             return if (!job.result.isDone) {
                 NotificationProgress.Await
             } else {
@@ -198,7 +198,7 @@ internal class ProfilerSessionHandler(
             } catch (failure: ControlSocketFailure) {
                 logSessionFailure("ACK transport failed", failure)
                 state = ProfilerSessionMachine.evaluate(waiting, ProfilerSessionEvent.HandshakeFailed).state
-                return reply(ECONNRESET, NotifResult.TERMINATE)
+                return reply(NativeConstants.ECONNRESET, NotifResult.TERMINATE)
             }
             return handleAckOutcome(waiting, exchange, ProfilerAckOutcome.decode(bytes))
         }
@@ -228,7 +228,7 @@ internal class ProfilerSessionHandler(
                 is ProfilerAckOutcome.Rejected -> {
                     ledger.record(SessionEvent.ReplyFailed(System.nanoTime(), notification.pid.toLong(), ack.reason.name, null))
                     state = ProfilerSessionMachine.evaluate(waiting, ProfilerSessionEvent.HandshakeFailed).state
-                    reply(ECONNRESET, NotifResult.TERMINATE, ack.reason == ProfilerHandshakeFailure.Shutdown)
+                    reply(NativeConstants.ECONNRESET, NotifResult.TERMINATE, ack.reason == ProfilerHandshakeFailure.Shutdown)
                 }
             }
 
@@ -357,7 +357,6 @@ internal class ProfilerSessionHandler(
     }
 
     companion object {
-        private const val ECONNRESET = 104
         private val logger = java.util.logging.Logger
             .getLogger(ProfilerSessionHandler::class.java.name)
     }

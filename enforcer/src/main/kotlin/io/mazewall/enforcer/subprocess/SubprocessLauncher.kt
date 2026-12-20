@@ -18,6 +18,7 @@ import io.mazewall.landlock.SubprocessLandlockComposer
 import io.mazewall.landlock.SubprocessLandlockRuleset
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.NativeSyscallException
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.subprocess.ChildCloseStrategy
@@ -35,6 +36,7 @@ import io.mazewall.platform.subprocess.SubprocessSpawnRequest
 import io.mazewall.platform.subprocess.isFdMissingCloseOnExec
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.ErrnoMapping
+import io.mazewall.platform.syscall.PrctlCommand
 import io.mazewall.seccomp.BpfProgram
 import io.mazewall.seccomp.BpfStatus
 import io.mazewall.seccomp.ProtectedProcessTarget
@@ -124,32 +126,40 @@ internal object SubprocessLauncher {
     }
 
     private fun preloadPostLandlockClasses() {
-        check(
-            listOf<Any>(
-                PureJavaBpfEngine,
-                SeccompInstallationState.SystemCallApplied,
-                SeccompInstallationState.FallbackPrctlApplied,
-                Landlock,
-                LandlockApplyResult.Applied,
-                LandlockApplyResult.Bypassed::class.java,
-                LandlockApplyResult.Rejected::class.java,
-                LandlockRestrictOutcome.Ok::class.java,
-                LandlockRestrictOutcome.Err::class.java,
-                SubprocessLandlockRuleset.Skipped,
-                SubprocessLandlockRuleset.Prepared::class.java,
-                SubprocessSeccompComposer,
-                SealedSpawnerHelperState,
-                ProtectedProcessTarget::class.java,
-                SpawnSecurityMode.SealedHelperChild,
-                SpawnSecurityMode.UnfilteredHost::class.java,
-                SubprocessSpawnHelper,
-                SubprocessSpawnRequest::class.java,
-                ErrnoMapping,
-                EphemeralSpawnHandoff,
-                LinuxNative.SyscallResult.Success::class.java,
-                LinuxNative.SyscallResult.Error::class.java,
-            ).isNotEmpty(),
-        )
+        val names =
+            listOf(
+                PureJavaBpfEngine::class.java.name,
+                SeccompInstallationState.SystemCallApplied::class.java.name,
+                SeccompInstallationState.FallbackPrctlApplied::class.java.name,
+                Landlock::class.java.name,
+                LandlockApplyResult.Applied::class.java.name,
+                LandlockApplyResult.Bypassed::class.java.name,
+                LandlockApplyResult.Rejected::class.java.name,
+                "io.mazewall.landlock.LandlockApplyResultKt",
+                LandlockRestrictOutcome.Ok::class.java.name,
+                LandlockRestrictOutcome.Err::class.java.name,
+                SubprocessLandlockRuleset.Skipped::class.java.name,
+                SubprocessLandlockRuleset.Prepared::class.java.name,
+                SubprocessSeccompComposer::class.java.name,
+                SealedSpawnerHelperState::class.java.name,
+                ProtectedProcessTarget::class.java.name,
+                SpawnSecurityMode.SealedHelperChild::class.java.name,
+                SpawnSecurityMode.UnfilteredHost::class.java.name,
+                SubprocessSpawnHelper::class.java.name,
+                SubprocessSpawnRequest::class.java.name,
+                ErrnoMapping::class.java.name,
+                NativeSyscallException::class.java.name,
+                PrctlCommand.SetSeccomp::class.java.name,
+                ChildCloseStrategy.CloseRangeUnshare::class.java.name,
+                ChildCloseStrategy.CloseFrom::class.java.name,
+                ChildCloseStrategy.ExplicitCloses::class.java.name,
+                EphemeralSpawnHandoff::class.java.name,
+                LinuxNative.SyscallResult.Success::class.java.name,
+                LinuxNative.SyscallResult.Error::class.java.name,
+            )
+        for (name in names) {
+            Class.forName(name)
+        }
     }
 
     @Throws(IOException::class)

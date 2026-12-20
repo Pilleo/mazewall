@@ -39,17 +39,19 @@ internal object EphemeralSpawnHandoff {
     }
 
     init {
-        check(
-            listOf<Any>(
-                HandoffState.Pending,
-                HandoffState.CallerAbandoned,
-                HandoffState.Completed::class.java,
-                HandoffState.Consumed,
-                SpawnOutcome.Completed::class.java,
-                SpawnOutcome.Failed::class.java,
-                EphemeralSpawnResult::class.java,
-            ).isNotEmpty(),
-        )
+        val names =
+            listOf(
+                HandoffState.Pending::class.java.name,
+                HandoffState.CallerAbandoned::class.java.name,
+                HandoffState.Completed::class.java.name,
+                HandoffState.Consumed::class.java.name,
+                SpawnOutcome.Completed::class.java.name,
+                SpawnOutcome.Failed::class.java.name,
+                EphemeralSpawnResult::class.java.name,
+            )
+        for (name in names) {
+            Class.forName(name)
+        }
     }
 
     fun <T> runAndAwait(

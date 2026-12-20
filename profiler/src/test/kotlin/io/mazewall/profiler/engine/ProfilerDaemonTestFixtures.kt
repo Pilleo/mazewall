@@ -120,7 +120,7 @@ internal open class MockTransport(
         arg: MemorySegment,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
         ioctlCalls.add(request)
-        if (request == SECCOMP_IOCTL_NOTIF_RECV) {
+        if (request == NativeConstants.SECCOMP_IOCTL_NOTIF_RECV) {
             arg.set(ValueLayout.JAVA_LONG, io.mazewall.ffi.Layouts.SECCOMP_NOTIF_ID_OFFSET, 123L)
             arg.set(ValueLayout.JAVA_INT, io.mazewall.ffi.Layouts.SECCOMP_NOTIF_PID_OFFSET, 456)
             arg.set(ValueLayout.JAVA_INT, io.mazewall.ffi.Layouts.SECCOMP_NOTIF_NR_OFFSET, 2)
@@ -156,11 +156,11 @@ internal open class MockTransport(
             arg: ManagedSegment,
         ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
             ioctlCalls.add(request)
-            if (request == SECCOMP_IOCTL_NOTIF_SEND) {
+            if (request == NativeConstants.SECCOMP_IOCTL_NOTIF_SEND) {
                 replyFlags.add(arg.readInt(Layouts.SECCOMP_NOTIF_RESP_FLAGS_OFFSET))
                 return onNotifSend?.invoke() ?: nextIoctlResult
             }
-            if (request == SECCOMP_IOCTL_NOTIF_RECV) {
+            if (request == NativeConstants.SECCOMP_IOCTL_NOTIF_RECV) {
                 val argSeg = MemorySegment.ofAddress(arg.address()).reinterpret(arg.byteSize())
                 argSeg.set(ValueLayout.JAVA_LONG, io.mazewall.ffi.Layouts.SECCOMP_NOTIF_ID_OFFSET, 123L)
                 argSeg.set(ValueLayout.JAVA_INT, io.mazewall.ffi.Layouts.SECCOMP_NOTIF_PID_OFFSET, 456)

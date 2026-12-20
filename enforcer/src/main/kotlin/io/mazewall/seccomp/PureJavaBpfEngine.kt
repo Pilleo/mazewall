@@ -83,21 +83,25 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
     ) {
         io.mazewall.enforcer.diagnostics.requirePlatformThread()
         // Pre-charge classloading of engine states to prevent deadlocks/failures under active filters
-        check(
-            listOf<Any>(
-                EngineState.UnprivilegedImpl,
-                EngineState.LoadedImpl,
-                EngineState.ConfiguredImpl,
-                SeccompInstallationState.Uninitialized,
-                SeccompInstallationState.PrivilegesLocked::class.java,
-                SeccompInstallationState.SystemCallApplied,
-                SeccompInstallationState.FallbackPrctlApplied,
-                SeccompInstallationState.Verified,
-                SeccompInstallationState.FilterBuilt::class.java,
-                SeccompInstallationState.Failed::class.java,
-                NativeSyscallException::class.java,
-            ).isNotEmpty(),
+        val preloaded = listOf<Any>(
+            EngineState.UnprivilegedImpl,
+            EngineState.LoadedImpl,
+            EngineState.ConfiguredImpl,
+            SeccompInstallationState.Uninitialized,
+            SeccompInstallationState.SystemCallApplied,
+            SeccompInstallationState.FallbackPrctlApplied,
+            SeccompInstallationState.Verified,
         )
+        check(preloaded.isNotEmpty())
+        val preloadedClasses = listOf(
+            SeccompInstallationState.PrivilegesLocked::class.java,
+            SeccompInstallationState.FilterBuilt::class.java,
+            SeccompInstallationState.Failed::class.java,
+            NativeSyscallException::class.java,
+        )
+        for (cls in preloadedClasses) {
+            Class.forName(cls.name)
+        }
 
         updateState(SeccompInstallationState.Uninitialized, useTsync)
         ResourceRetirement.runWithFailureRollback(
@@ -165,6 +169,15 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
         )
     }
 
+    internal sealed interface NoNewPrivsOutcome {
+        data object Locked : NoNewPrivsOutcome
+
+        data class Failed(
+            val errno: Int,
+            val message: String,
+        ) : NoNewPrivsOutcome
+    }
+
     /**
      * Irreversibly locks the process from gaining new privileges.
      *
@@ -181,48 +194,53 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
      * interruptions (EINTR) robustly, ensuring that temporary interruptions do not
      * abort or bypass privilege locking.
      */
-    internal fun lockNoNewPrivileges(native: NativeEngine = LinuxNative.snapshot()) {
+    internal fun tryLockNoNewPrivileges(native: NativeEngine = LinuxNative.snapshot()): NoNewPrivsOutcome {
         // Step 1: Set no_new_privs (mandatory for non-root seccomp unless already locked by container runtime)
         while (true) {
             when (val result = native.process.prctl(PrctlCommand.SetNoNewPrivs(true))) {
-                is LinuxNative.SyscallResult.Success -> return
+                is LinuxNative.SyscallResult.Success -> return NoNewPrivsOutcome.Locked
                 is LinuxNative.SyscallResult.Error -> {
                     if (result.errno == NativeConstants.EINTR) {
                         continue
                     }
-                    verifyAlreadyLockedNoNewPrivsOrThrow(native, result.errno)
-                    return
+                    return verifyAlreadyLockedNoNewPrivs(native, result.errno)
                 }
             }
         }
     }
 
-    private fun verifyAlreadyLockedNoNewPrivsOrThrow(
+    internal fun lockNoNewPrivileges(native: NativeEngine = LinuxNative.snapshot()) {
+        when (val outcome = tryLockNoNewPrivileges(native)) {
+            is NoNewPrivsOutcome.Locked -> return
+            is NoNewPrivsOutcome.Failed -> throw NativeSyscallException(outcome.errno, message = outcome.message)
+        }
+    }
+
+    private fun verifyAlreadyLockedNoNewPrivs(
         native: NativeEngine,
         setErrno: Int,
-    ) {
+    ): NoNewPrivsOutcome {
         while (true) {
             when (val getResult = native.process.prctl(PrctlCommand.GetNoNewPrivs)) {
                 is LinuxNative.SyscallResult.Success -> {
-                    if (getResult.value != 1L) {
-                        throw NativeSyscallException(
+                    return if (getResult.value == 1L) {
+                        NoNewPrivsOutcome.Locked
+                    } else {
+                        NoNewPrivsOutcome.Failed(
                             setErrno,
-                            message =
-                                "prctl(PR_SET_NO_NEW_PRIVS) failed with errno=${formatErrno(setErrno)} " +
-                                    "(PR_GET_NO_NEW_PRIVS=${getResult.value})",
+                            "prctl(PR_SET_NO_NEW_PRIVS) failed with errno=${formatErrno(setErrno)} " +
+                                "(PR_GET_NO_NEW_PRIVS=${getResult.value})",
                         )
                     }
-                    return
                 }
                 is LinuxNative.SyscallResult.Error -> {
                     if (getResult.errno == NativeConstants.EINTR) {
                         continue
                     }
-                    throw NativeSyscallException(
+                    return NoNewPrivsOutcome.Failed(
                         setErrno,
-                        message =
-                            "prctl(PR_SET_NO_NEW_PRIVS) failed with errno=${formatErrno(setErrno)} " +
-                                "(PR_GET_NO_NEW_PRIVS failed with errno=${formatErrno(getResult.errno)})",
+                        "prctl(PR_SET_NO_NEW_PRIVS) failed with errno=${formatErrno(setErrno)} " +
+                            "(PR_GET_NO_NEW_PRIVS failed with errno=${formatErrno(getResult.errno)})",
                     )
                 }
             }

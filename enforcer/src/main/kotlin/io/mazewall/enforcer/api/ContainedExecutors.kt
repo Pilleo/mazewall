@@ -63,41 +63,76 @@ public object ContainedExecutors {
 
     init {
         // Pre-load exception-related classes to avoid NoClassDefFoundError when classloading under active seccomp
-        val classes = listOf(
-            ContainmentViolationDetector::class.java,
-            ContainmentViolationException::class.java,
-            io.mazewall.enforcer.api.Platform.FallbackBehavior::class.java,
-            io.mazewall.enforcer.api.InstallationReceipt::class.java,
+        val classNames = listOf(
+            ContainmentViolationDetector::class.java.name,
+            ContainmentViolationException::class.java.name,
+            io.mazewall.enforcer.api.Platform.FallbackBehavior::class.java.name,
+            io.mazewall.enforcer.api.InstallationReceipt::class.java.name,
             // Receipt deltas and partial-failure reporting must resolve before class reads can be denied.
-            InstallationProgress::class.java,
-            PartialInstallationException::class.java,
-            ContainmentRegistryEffect.InstallationFailed::class.java,
-            ContainmentRegistryEffect.CetLocked::class.java,
-            InstallationEvidence::class.java,
-            CetThreadProof::class.java,
-            CetOutcome::class.java,
+            InstallationProgress::class.java.name,
+            PartialInstallationException::class.java.name,
+            ContainmentRegistryEffect.LandlockApplied::class.java.name,
+            ContainmentRegistryEffect.SeccompInstalled::class.java.name,
+            ContainmentRegistryEffect.EngineStateUpdated::class.java.name,
+            ContainmentRegistryEffect.InstallationFailed::class.java.name,
+            ContainmentRegistryEffect.CetLocked::class.java.name,
+            ContainmentRegistryEffectInterpreter::class.java.name,
+            InstallationEvidence::class.java.name,
+            CetThreadProof::class.java.name,
+            CetOutcome::class.java.name,
+            // Post-Landlock install/cleanup/transition types must resolve before Landlock denies class reads.
+            io.mazewall.landlock.LandlockState::class.java.name,
+            io.mazewall.landlock.LandlockState.Applied::class.java.name,
+            io.mazewall.landlock.LandlockState.Failed::class.java.name,
+            io.mazewall.landlock.LandlockInstall::class.java.name,
+            io.mazewall.landlock.LandlockInstallTransition::class.java.name,
+            io.mazewall.landlock.LandlockInstallEvent.RestrictionApplied::class.java.name,
+            io.mazewall.landlock.LandlockInstallEvent.Bypassed::class.java.name,
+            io.mazewall.landlock.LandlockInstallEvent.Failed::class.java.name,
+            io.mazewall.landlock.LandlockInstallEffect.CloseFd::class.java.name,
+            io.mazewall.landlock.LandlockRestrictOutcome::class.java.name,
+            io.mazewall.landlock.LandlockRestrictOutcome.Ok::class.java.name,
+            io.mazewall.landlock.LandlockRestrictOutcome.Err::class.java.name,
+            io.mazewall.landlock.LandlockApplyResult::class.java.name,
+            io.mazewall.landlock.LandlockApplyResult.Applied::class.java.name,
+            io.mazewall.landlock.LandlockApplyResult.Bypassed::class.java.name,
+            io.mazewall.landlock.LandlockApplyResult.Rejected::class.java.name,
+            "io.mazewall.landlock.LandlockApplyResultKt",
+            "io.mazewall.landlock.LandlockKt",
+            io.mazewall.platform.fd.ResourceRetirement::class.java.name,
+            io.mazewall.platform.fd.CleanupFailures::class.java.name,
+            LandlockStep::class.java.name,
+            LandlockStep.Applied::class.java.name,
+            LandlockStep.Unchanged::class.java.name,
+            LandlockStep.Bypassed::class.java.name,
+            ContainedExecutorSeccompInstaller::class.java.name,
+            InstallationScoping.Legacy::class.java.name,
+            InstallationScoping.Live::class.java.name,
             // Post-install self-verification must be resolvable BEFORE any restrictive filter
             // exists: under a jvmFloor-style policy, reading build/classes/** afterwards is
             // denied and manifests as NoClassDefFoundError (issue-20260823-172003).
-            io.mazewall.seccomp.InstallSelfVerifier::class.java,
-            io.mazewall.seccomp.InstallSelfVerifier.SelfVerificationException::class.java,
-            io.mazewall.platform.seccomp.BpfSimulator::class.java,
-            io.mazewall.platform.seccomp.SyscallProbeMatrix::class.java,
+            io.mazewall.seccomp.InstallSelfVerifier::class.java.name,
+            io.mazewall.seccomp.InstallSelfVerifier.SelfVerificationException::class.java.name,
+            io.mazewall.platform.seccomp.BpfSimulator::class.java.name,
+            io.mazewall.platform.seccomp.SyscallProbeMatrix::class.java.name,
             // Self-verification result emission touches the diagnostics SPI post-install.
-            io.mazewall.enforcer.diagnostics.MazewallEvents::class.java,
-            io.mazewall.enforcer.diagnostics.MazewallEvents.SelfVerificationResult::class.java,
-            TcpPortPolicy::class.java,
-            TcpPortPolicy.Unrestricted::class.java,
-            TcpPortPolicy.AllowPorts::class.java,
-            UnsupportedKernelFeatureException::class.java,
+            io.mazewall.enforcer.diagnostics.MazewallEvents::class.java.name,
+            io.mazewall.enforcer.diagnostics.MazewallEvents.LandlockApplied::class.java.name,
+            io.mazewall.enforcer.diagnostics.MazewallEvents.FallbackEngaged::class.java.name,
+            io.mazewall.enforcer.diagnostics.MazewallEvents.CetOutcome::class.java.name,
+            io.mazewall.enforcer.diagnostics.MazewallEvents.SelfVerificationResult::class.java.name,
+            TcpPortPolicy::class.java.name,
+            TcpPortPolicy.Unrestricted::class.java.name,
+            TcpPortPolicy.AllowPorts::class.java.name,
+            UnsupportedKernelFeatureException::class.java.name,
         )
-        for (c in classes) {
+        for (name in classNames) {
             try {
-                Class.forName(c.name)
+                Class.forName(name)
             } catch (e: ClassNotFoundException) {
-                throw IllegalStateException("Failed to preload ${c.name} before Seccomp installation", e)
+                throw IllegalStateException("Failed to preload $name before Seccomp installation", e)
             } catch (e: LinkageError) {
-                throw IllegalStateException("Failed to link ${c.name} before Seccomp installation", e)
+                throw IllegalStateException("Failed to link $name before Seccomp installation", e)
             }
         }
         // Warm the self-verification transitive closure (method-level, not just Class objects):

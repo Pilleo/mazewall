@@ -186,6 +186,37 @@ class LandlockApplyResultTest {
     }
 
     @Test
+    fun `tryEnforceRuleset retries EINTR and accepts already-locked PR_GET_NO_NEW_PRIVS`() {
+        var setCalls = 0
+        var getCalls = 0
+        val mockEngine = MockNativeEngine()
+        mockEngine.process.onPrctl = { cmd ->
+            when (cmd) {
+                is io.mazewall.platform.syscall.PrctlCommand.SetNoNewPrivs -> {
+                    setCalls++
+                    if (setCalls == 1) {
+                        LinuxNative.SyscallResult.Error(NativeConstants.EINTR, -1L)
+                    } else {
+                        LinuxNative.SyscallResult.Error(NativeConstants.EPERM, -1L)
+                    }
+                }
+                is io.mazewall.platform.syscall.PrctlCommand.GetNoNewPrivs -> {
+                    getCalls++
+                    LinuxNative.SyscallResult.Success(1L)
+                }
+                else -> LinuxNative.SyscallResult.Success(0L)
+            }
+        }
+        LinuxNative.setEngine(mockEngine)
+
+        val ruleset = LandlockRuleset<RulesetState.Building>(TestFileDescriptors.replace(42), mockEngine)
+        val result = Landlock.tryEnforceRuleset(ruleset, false)
+        assertIs<LandlockRestrictOutcome.Ok>(result)
+        assertEquals(2, setCalls)
+        assertEquals(1, getCalls)
+    }
+
+    @Test
     fun `rules-added lifecycle transition returns restrict-self failure`() {
         LinuxNative.setEngine(object : MockNativeEngine() {
             override fun syscall(

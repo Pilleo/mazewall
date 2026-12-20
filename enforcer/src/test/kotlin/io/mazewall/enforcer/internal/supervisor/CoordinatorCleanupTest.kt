@@ -11,6 +11,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.ResourceRetirement
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -24,28 +25,28 @@ import kotlin.test.assertTrue
 class CoordinatorCleanupTest {
     @Test
     fun `direct Throwable cannot skip either owner cleanup`() {
-        val owner = SupervisorSeccompNotifInstaller.CoordinatorCleanup()
+        val owner = ResourceRetirement()
         val original = Throwable("direct throwable")
         var listenerCloses = 0
         var socketCloses = 0
         owner.attempt { throw original }
         owner.attempt { listenerCloses++ }
         owner.attempt { socketCloses++ }
-        assertSame(original, runCatching { owner.rethrow() }.exceptionOrNull())
+        assertSame(original, runCatching { owner.finish() }.exceptionOrNull())
         assertEquals(1, listenerCloses)
         assertEquals(1, socketCloses)
     }
 
     @Test
     fun `fatal close outranks direct Throwable while later cleanup still runs`() {
-        val owner = SupervisorSeccompNotifInstaller.CoordinatorCleanup()
+        val owner = ResourceRetirement()
         val original = Throwable("transfer failed")
         val fatal = AssertionError("listener close failed")
         var socketCloses = 0
         owner.attempt { throw original }
         owner.attempt { throw fatal }
         owner.attempt { socketCloses++ }
-        assertSame(fatal, runCatching { owner.rethrow() }.exceptionOrNull())
+        assertSame(fatal, runCatching { owner.finish() }.exceptionOrNull())
         assertTrue(fatal.suppressed.any { it === original })
         assertEquals(1, socketCloses)
     }
@@ -56,13 +57,13 @@ class CoordinatorCleanupTest {
         val original = IllegalStateException("first failure")
         val fatal = AssertionError("late close failure")
         handshake.fail(original)
-        val cleanup = SupervisorSeccompNotifInstaller.CoordinatorCleanup()
+        val cleanup = ResourceRetirement()
         var closeCount = 0
         cleanup.attempt {
             closeCount++
             throw fatal
         }
-        assertSame(fatal, runCatching { cleanup.report(handshake) }.exceptionOrNull())
+        assertSame(fatal, runCatching { SupervisorSeccompNotifInstaller.reportCoordinatorOutcome(cleanup, handshake) }.exceptionOrNull())
         assertSame(original, runCatching { handshake.checkActive() }.exceptionOrNull())
         assertTrue(fatal.suppressed.any { it === original })
         assertEquals(1, closeCount)
@@ -108,11 +109,11 @@ class CoordinatorCleanupTest {
         val flag = AtomicReference(false)
         val closed = AtomicReference(false)
         val thread = Thread {
-            val owner = SupervisorSeccompNotifInstaller.CoordinatorCleanup()
+            val owner = ResourceRetirement()
             val interrupted = InterruptedException("interrupted")
             owner.attempt { throw interrupted }
             owner.attempt { closed.set(true) }
-            result.set(runCatching { owner.rethrow() }.exceptionOrNull())
+            result.set(runCatching { owner.finish() }.exceptionOrNull())
             flag.set(Thread.currentThread().isInterrupted)
             ended.countDown()
         }

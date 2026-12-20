@@ -14,6 +14,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Tid
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -66,12 +67,20 @@ internal class ConfinedHelperSession(
     private val lock = ReentrantLock()
     private val stopping = AtomicBoolean()
 
+    private val stateLock = Any()
+    private var activeLiveOps = 0
+    private var drainLatch: CountDownLatch? = null
+
     @Volatile private var state: State = State.Unprepared
     val retired: Boolean get() = state is State.Retired
     internal val retiredReceiptForTest: ConfinedHelperProtocol.Frame.Retired?
         get() = (state as? State.Retired)?.receipt
 
-    internal fun readyChannel(): ConfinedHelperChannel = checkNotNull((state as? State.Ready)?.connection?.channel) { "Confined helper is not Ready" }
+    internal fun readyChannel(): ConfinedHelperChannel =
+        synchronized(stateLock) {
+            check(!stopping.get()) { "Confined helper is stopping" }
+            checkNotNull((state as? State.Ready)?.connection?.channel) { "Confined helper is not Ready" }
+        }
 
     internal fun matchesOriginal(
         plan: PreparedHelperReadPlan,
@@ -79,10 +88,13 @@ internal class ConfinedHelperSession(
     ): Boolean = this.plan === plan && this.context === context
 
     internal fun authenticateLiveSocket(target: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
-        check(state is State.Ready && !stopping.get()) { "Confined helper is not Ready" }
-        plan.validateDescriptors()
-        authenticate(target)
-        check(state is State.Ready && !stopping.get()) { "Confined helper was stopped" }
+        withLivePin(
+            notReadyMessage = "Confined helper is not Ready",
+            stoppedMessage = "Confined helper was stopped",
+        ) {
+            plan.validateDescriptors()
+            authenticate(target)
+        }
     }
 
     internal fun sendAuthenticatedLivePrelude(
@@ -90,9 +102,34 @@ internal class ConfinedHelperSession(
         bytes: ByteArray,
         deadline: ConfinedDeadline,
     ) {
-        check(state is State.Ready && !stopping.get()) { "Confined helper was stopped" }
-        ConfinedHelperChannel(native, target, { Thread.currentThread().isInterrupted || stopping.get() || cancelled() }, context.daemonProcess::isAlive).send(bytes, deadline)
-        check(state is State.Ready && !stopping.get()) { "Confined helper stopped during Live handoff" }
+        withLivePin(
+            notReadyMessage = "Confined helper was stopped",
+            stoppedMessage = "Confined helper stopped during Live handoff",
+        ) {
+            ConfinedHelperChannel(native, target, { Thread.currentThread().isInterrupted || stopping.get() || cancelled() }, context.daemonProcess::isAlive).send(bytes, deadline)
+        }
+    }
+
+    private fun withLivePin(
+        notReadyMessage: String,
+        stoppedMessage: String,
+        action: () -> Unit,
+    ) {
+        synchronized(stateLock) {
+            check(state is State.Ready && !stopping.get()) { notReadyMessage }
+            activeLiveOps++
+        }
+        try {
+            action()
+            synchronized(stateLock) {
+                check(state is State.Ready && !stopping.get()) { stoppedMessage }
+            }
+        } finally {
+            synchronized(stateLock) {
+                activeLiveOps--
+                if (activeLiveOps == 0) drainLatch?.countDown()
+            }
+        }
     }
 
     fun requireReady(
@@ -114,7 +151,7 @@ internal class ConfinedHelperSession(
                     connected.checkDeadline(deadline)
                 },
                 rollback = {
-                    state = State.Stopped
+                    synchronized(stateLock) { state = State.Stopped }
                     closeSocket(current.connection.socket)
                 },
             )
@@ -158,8 +195,10 @@ internal class ConfinedHelperSession(
     // SUPPRESSION-RATIONALE: [host-boundary] Classify non-fatal preparation/rollback Exceptions as Rejected while letting fatal Errors escape.
     @Suppress("TooGenericExceptionCaught")
     private fun executePreparation(deadline: ConfinedDeadline): ConfinedHelperPreparation {
-        check(state is State.Unprepared) { "Confined parent setup is already spent" }
-        state = State.Preparing
+        synchronized(stateLock) {
+            check(state is State.Unprepared) { "Confined parent setup is already spent" }
+            state = State.Preparing
+        }
         var openSocket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
         var activeTransfer: SupervisorOwnedFd? = null
         return try {
@@ -170,11 +209,11 @@ internal class ConfinedHelperSession(
                         onSocket = { openSocket = it },
                         onTransfer = { activeTransfer = it },
                     )
-                    state = State.Ready(connection)
+                    synchronized(stateLock) { state = State.Ready(connection) }
                     ConfinedHelperPreparation.Ready(plan.manifest.binding, this)
                 },
                 rollback = {
-                    state = State.Stopped
+                    synchronized(stateLock) { state = State.Stopped }
                     val cleanup = SocketCleanup()
                     cleanup.attempt {
                         activeTransfer?.close()
@@ -235,18 +274,19 @@ internal class ConfinedHelperSession(
             var activeSocket = (current as? State.Ready)?.connection?.socket
             val readyChannel = (current as? State.Ready)?.connection?.channel
             var recordedReceipt = (current as? State.ReceiptRecorded)?.receipt
-            state = State.Stopped
+            synchronized(stateLock) { state = State.Stopped }
             io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
                 action = {
+                    awaitLiveOperationsDrained(deadline)
                     if (recordedReceipt == null) {
                         val connection = acquireRetireConnection(activeSocket, readyChannel, deadline) { activeSocket = it }
                         val receipt = requestRetirement(connection, deadline)
                         recordedReceipt = receipt
-                        state = State.ReceiptRecorded(receipt)
+                        synchronized(stateLock) { state = State.ReceiptRecorded(receipt) }
                     }
                     activeSocket?.let(::closeSocket)
                     activeSocket = null
-                    state = State.Retired(recordedReceipt)
+                    synchronized(stateLock) { state = State.Retired(recordedReceipt) }
                 },
                 rollback = {
                     activeSocket?.let(::closeSocket)
@@ -292,6 +332,17 @@ internal class ConfinedHelperSession(
         return received
     }
 
+    private fun awaitLiveOperationsDrained(deadline: ConfinedDeadline) {
+        val latch = synchronized(stateLock) {
+            if (activeLiveOps == 0) return
+            drainLatch ?: CountDownLatch(1).also { drainLatch = it }
+        }
+        val remaining = deadline.remainingNanos(ConfinedDeadline.now(native))
+        if (remaining <= 0L || !latch.await(remaining, TimeUnit.NANOSECONDS)) {
+            throw TimeoutException("Timed out waiting for active live helper operations")
+        }
+    }
+
     private fun acquire(deadline: ConfinedDeadline) {
         if (!lock.tryLock(deadline.remainingNanos(ConfinedDeadline.now(native)), TimeUnit.NANOSECONDS)) {
             throw TimeoutException("Confined parent I/O is still active")
@@ -304,7 +355,11 @@ internal class ConfinedHelperSession(
         onSocket: (FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) -> Unit,
     ): ActiveConnection {
         deadline.remainingNanos(ConfinedDeadline.now(native))
-        val result = native.networking.socket(1, 1 or NativeConstants.SOCK_CLOEXEC or NativeConstants.O_NONBLOCK.toInt(), 0)
+        val result = native.networking.socket(
+            NativeConstants.AF_UNIX,
+            NativeConstants.SOCK_STREAM or NativeConstants.SOCK_CLOEXEC or NativeConstants.O_NONBLOCK.toInt(),
+            0,
+        )
         result.helperValue("acquire parent helper control socket")
         val acquired = result.getFdOrThrow("acquire parent helper control socket", FileDescriptorRole.UnixSocket)
         onSocket(acquired)

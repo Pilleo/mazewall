@@ -30,8 +30,8 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.use
 import io.mazewall.platform.lifecycle.SandboxedPath
-import io.mazewall.platform.syscall.PrctlCommand
 import io.mazewall.platform.syscall.Syscall
+import io.mazewall.seccomp.PureJavaBpfEngine
 import java.io.File
 import java.util.logging.Logger
 
@@ -478,9 +478,9 @@ internal object Landlock {
         onRestrictionApplied: () -> Unit = {},
         extraFlags: Long = 0L,
     ): LandlockRestrictOutcome {
-        val prctlResult = ruleset.native.process.prctl(PrctlCommand.SetNoNewPrivs(true))
-        if (prctlResult is LinuxNative.SyscallResult.Error) {
-            return LandlockRestrictOutcome.Err(prctlResult.errno)
+        val nnpOutcome = PureJavaBpfEngine.tryLockNoNewPrivileges(ruleset.native)
+        if (nnpOutcome is PureJavaBpfEngine.NoNewPrivsOutcome.Failed) {
+            return LandlockRestrictOutcome.Err(nnpOutcome.errno)
         }
         val flags = (if (processWide) LANDLOCK_RESTRICT_SELF_TSYNC else 0L) or extraFlags
         val restrictResult = ruleset.native.raw.syscall(

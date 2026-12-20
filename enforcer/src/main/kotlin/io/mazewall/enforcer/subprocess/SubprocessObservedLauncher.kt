@@ -13,6 +13,7 @@ import io.mazewall.enforcer.api.UnsupportedPlatformException
 import io.mazewall.enforcer.state.ContainmentStateRegistry
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.NativeSyscallException
 import io.mazewall.platform.fd.FdEpoch
 import io.mazewall.platform.fd.FdLifecycle
 import io.mazewall.platform.fd.FdOwnership
@@ -24,12 +25,15 @@ import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.seccomp.UserNotifValidation
+import io.mazewall.platform.subprocess.ChildCloseStrategy
+import io.mazewall.platform.subprocess.ExtraChildCloseSink
 import io.mazewall.platform.subprocess.SubprocessEpollPoller
 import io.mazewall.platform.subprocess.SubprocessFileActionsPlan
 import io.mazewall.platform.subprocess.SubprocessReaper
 import io.mazewall.platform.subprocess.SubprocessSpawnHelper
 import io.mazewall.platform.subprocess.SubprocessSpawnRequest
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.ErrnoMapping
 import io.mazewall.seccomp.BpfProgram
 import io.mazewall.seccomp.BpfStatus
 import io.mazewall.seccomp.PureJavaBpfEngine
@@ -183,30 +187,44 @@ public object SubprocessObservedLauncher {
     }
 
     private fun preloadPostSeccompClasses() {
-        check(
-            listOf<Any>(
-                PureJavaBpfEngine,
-                UserNotifValidation,
-                NativeDescriptorReceipt::class.java,
-                FdEpoch,
-                FdLifecycle::class.java,
-                FileDescriptorRole.SeccompNotif,
-                ListenerFdSlot::class.java,
-                Pair::class.java,
-                IOException::class.java,
-                InterruptedIOException::class.java,
-                CountDownLatch::class.java,
-                AtomicReference::class.java,
-                ListenerHandoffState.Waiting,
-                ListenerHandoffState.Delivered::class.java,
-                ListenerHandoffState.Claimed,
-                ListenerHandoffState.Aborted,
-                EphemeralSpawnHandoff,
-                StartedObservedSpawn::class.java,
-                LinuxNative.SyscallResult.Success::class.java,
-                LinuxNative.SyscallResult.Error::class.java,
-            ).isNotEmpty(),
-        )
+        val names =
+            listOf(
+                PureJavaBpfEngine::class.java.name,
+                UserNotifValidation::class.java.name,
+                NativeDescriptorReceipt::class.java.name,
+                NativeDescriptorReceipt.Companion::class.java.name,
+                ResourceRetirement::class.java.name,
+                ResourceRetirement.Companion::class.java.name,
+                FileDescriptor::class.java.name,
+                "io.mazewall.platform.fd.FileDescriptorKt",
+                FdOwnership.Owned::class.java.name,
+                FdState.Open::class.java.name,
+                FdEpoch::class.java.name,
+                FdLifecycle::class.java.name,
+                FileDescriptorRole.SeccompNotif::class.java.name,
+                ExtraChildCloseSink::class.java.name,
+                ChildCloseStrategy.CloseRangeUnshare::class.java.name,
+                ChildCloseStrategy.ExplicitCloses::class.java.name,
+                ErrnoMapping::class.java.name,
+                NativeSyscallException::class.java.name,
+                ListenerFdSlot::class.java.name,
+                Pair::class.java.name,
+                IOException::class.java.name,
+                InterruptedIOException::class.java.name,
+                CountDownLatch::class.java.name,
+                AtomicReference::class.java.name,
+                ListenerHandoffState.Waiting::class.java.name,
+                ListenerHandoffState.Delivered::class.java.name,
+                ListenerHandoffState.Claimed::class.java.name,
+                ListenerHandoffState.Aborted::class.java.name,
+                EphemeralSpawnHandoff::class.java.name,
+                StartedObservedSpawn::class.java.name,
+                LinuxNative.SyscallResult.Success::class.java.name,
+                LinuxNative.SyscallResult.Error::class.java.name,
+            )
+        for (name in names) {
+            Class.forName(name)
+        }
     }
 
     @Throws(IOException::class)
