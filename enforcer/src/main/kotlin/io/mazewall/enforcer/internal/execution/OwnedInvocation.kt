@@ -327,13 +327,19 @@ internal class OwnedInvocation<T>(
     @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Guarantee one endLiveTask on wrapper failure; defer interrupt restore to finishLiveTask.
     private fun deliverLiveTask(state: LiveRunState, lease: io.mazewall.platform.engine.TaskLease) {
         var contextFailure: Throwable? = null
+        var invocationEntered = false
+        var liveTaskEntered = false
         try {
-            RuntimeWorkerContext.withInvocation(this) {
-                RuntimeWorkerContext.withLiveTask(lease) { runLiveBody(state, lease) }
-            }
+            RuntimeWorkerContext.enterInvocation(this)
+            invocationEntered = true
+            RuntimeWorkerContext.enterLiveTask(lease)
+            liveTaskEntered = true
+            runLiveBody(state, lease)
         } catch (problem: Throwable) {
             contextFailure = problem
         } finally {
+            if (liveTaskEntered) RuntimeWorkerContext.exitLiveTask()
+            if (invocationEntered) RuntimeWorkerContext.exitInvocation()
             if (!taskEndAttempted) {
                 try {
                     endLiveTask(checkNotNull(state.slot), lease)

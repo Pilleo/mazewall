@@ -101,6 +101,17 @@ internal class OwnedDomain(
     internal val invocationMetrics = DomainInvocationMetrics()
     val cleanupFailure = AtomicReference<Throwable?>()
     private val threadBuilder = Thread.ofPlatform().name(name, 0L).inheritInheritableThreadLocals(false)
+
+    private class WorkerRunnable(
+        private val domain: OwnedDomain,
+        private val runnable: Runnable,
+        private val slot: LiveWorkerSlot,
+    ) : Runnable {
+        override fun run() {
+            domain.runWorker(runnable, slot)
+        }
+    }
+
     private val executor = ThreadPoolExecutor(
         limits.workers,
         limits.workers,
@@ -110,7 +121,7 @@ internal class OwnedDomain(
         ThreadFactory { runnable ->
             check(Thread.currentThread() === bootstrap) { "Worker replacement must originate from the trusted manager" }
             val slot = liveWorkers.slot(nextWorkerSlot++)
-            threadBuilder.unstarted { runWorker(runnable, slot) }.also {
+            threadBuilder.unstarted(WorkerRunnable(this, runnable, slot)).also {
                 slot.thread = it
                 threads.add(it)
             }
@@ -203,7 +214,7 @@ internal class OwnedDomain(
     }
 
     @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [host-boundary] Record worker startup/body/receipt failures, retire executor, rethrow only Errors.
-    private fun runWorker(
+    fun runWorker(
         runnable: Runnable,
         slot: LiveWorkerSlot,
     ) {
@@ -213,9 +224,14 @@ internal class OwnedDomain(
         try {
             try {
                 if (confined != null || liveHelperContext != null) requireHelperReady(ConfinedDeadline.mint(environment.native) { HELPER_TIMEOUT_NANOS })
-                if (scoping is FrozenStackScoping.Live) RuntimeWorkerContext.bindLiveWorker(liveWorkers.register(slot, scoping))
-                val validation = if (scoping is FrozenStackScoping.Live) liveWorkerAdmission.reserveLiveValidation(slot) else null
-                requireSupportedScopingStart(scoping)
+                val validation = when (scoping) {
+                    is FrozenStackScoping.Live -> {
+                        RuntimeWorkerContext.bindLiveWorker(liveWorkers.register(slot, scoping))
+                        liveWorkerAdmission.reserveLiveValidation(slot)
+                    }
+                    is FrozenStackScoping.Legacy -> null
+                }
+                if (liveHelperContext == null) requireSupportedScopingStart(scoping)
                 receipt = ContainedExecutors.installOnCurrentThread(policy, scoping, environment, preparedLandlock, validation)
                 receipt.requireInstalled()
             } catch (installationFailure: Throwable) {

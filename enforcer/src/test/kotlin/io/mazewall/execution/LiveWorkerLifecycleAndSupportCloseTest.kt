@@ -219,6 +219,7 @@ internal class LiveWorkerLifecycleAndSupportCloseTest : ConfinedHelperRuntimeHar
                     helperContext = fixture.endpoint.context,
                 ) {},
             )
+            recording.afterRegisterFailure.set(UnsupportedOperationException("controlled post-registration failure"))
             val outcome = CompletableFuture<Throwable?>()
             val caller = Thread.ofPlatform().start {
                 outcome.complete(

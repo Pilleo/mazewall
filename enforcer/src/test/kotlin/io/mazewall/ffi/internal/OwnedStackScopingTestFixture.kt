@@ -701,6 +701,8 @@ internal fun captureSyntheticStage2(
     handlers: Map<io.mazewall.platform.syscall.Syscall, io.mazewall.enforcer.api.ScopingHandler>,
     helperSupport: List<io.mazewall.enforcer.internal.execution.ReviewedHelperSupport>,
     helperContext: io.mazewall.enforcer.internal.supervisor.SupervisorContext,
+    limits: DomainLimits = DomainLimits(1, 1),
+    customObservations: HelperSecurityObservation? = null,
 ): Stage2Capture {
     val entry = resources.implementationClass.getMethod("call")
     val boundary = unixBoundaryMethod(openat = useOpenatBinding)
@@ -720,7 +722,7 @@ internal fun captureSyntheticStage2(
     val inputs = CaptureInputs(
         LiveDeploymentHandle.fromRaw(identity),
         reviewed,
-        DomainLimits(1, 1),
+        limits,
         resources,
         listOf(entry.declaringClass, boundary.declaringClass),
         listOf(entry, boundary),
@@ -739,7 +741,7 @@ internal fun captureSyntheticStage2(
             .Tid(pid.value),
         HelperSecurityObservation.Lineage.Bootstrap,
     )
-    val observations = HelperSecurityObservation(readBounded = { path, limit ->
+    val observations = customObservations ?: HelperSecurityObservation(readBounded = { path, limit ->
         val original = java.nio.file.Files
             .newInputStream(path)
             .use { it.readNBytes(limit + 1) }

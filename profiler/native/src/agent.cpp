@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstring>
 #include <ctime>
+#include <fcntl.h>
 #include <fstream>
 #include <mutex>
 #include <memory>
@@ -1462,9 +1463,21 @@ private:
 };
 
 static_assert(sizeof(jlong) == sizeof(uint64_t) && sizeof(jint) == sizeof(uint32_t));
+constexpr uint32_t open_needs_mode_creat = static_cast<uint32_t>(O_CREAT);
+constexpr uint32_t open_needs_mode_tmpfile = static_cast<uint32_t>(O_TMPFILE);
+static_assert(open_needs_mode_creat == 0x40u && open_needs_mode_tmpfile == 0x410000u);
+
+// glibc open64/openat64 zero mode unless O_CREAT or full O_TMPFILE is set.
+uint32_t effective_open_mode(jint flags, jint mode) noexcept {
+    const auto raw_flags = static_cast<uint32_t>(flags);
+    const bool needs_mode = (raw_flags & open_needs_mode_creat) != 0u ||
+        (raw_flags & open_needs_mode_tmpfile) == open_needs_mode_tmpfile;
+    return needs_mode ? static_cast<uint32_t>(mode) : 0u;
+}
+
 jint JNICALL proxy_unix_open0(JNIEnv* env, jclass owner, jlong path, jint flags, jint mode) {
     const mazewall::live::Arguments arguments{mazewall::live::ArgumentKind::Open0, static_cast<uint64_t>(path),
-        static_cast<uint32_t>(flags), static_cast<uint32_t>(mode), 0};
+        static_cast<uint32_t>(flags), effective_open_mode(flags, mode), 0};
     const int entry_errno = errno;
     if (open_boundary_recorder != nullptr) {
         const auto input = prepare_open_boundary(path, flags, mode);
@@ -1502,7 +1515,7 @@ jint JNICALL proxy_unix_open0(JNIEnv* env, jclass owner, jlong path, jint flags,
 
 jint JNICALL proxy_unix_openat0(JNIEnv* env, jclass owner, jint dirfd, jlong path, jint flags, jint mode) {
     const mazewall::live::Arguments arguments{mazewall::live::ArgumentKind::Openat0, static_cast<uint64_t>(path),
-        static_cast<uint32_t>(flags), static_cast<uint32_t>(mode), static_cast<uint32_t>(dirfd)};
+        static_cast<uint32_t>(flags), effective_open_mode(flags, mode), static_cast<uint32_t>(dirfd)};
     const int entry_errno = errno;
     jint result;
     int original_errno;

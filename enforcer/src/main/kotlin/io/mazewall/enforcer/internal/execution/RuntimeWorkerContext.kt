@@ -45,29 +45,45 @@ internal object RuntimeWorkerContext {
         domain.set(WorkerBinding.LiveBound(binding.owner, binding.scoping, worker))
     }
 
+    fun enterLiveTask(lease: TaskLease) {
+        check(liveWorker === lease.worker && liveTask == null)
+        task.set(lease)
+    }
+
+    fun exitLiveTask() {
+        task.remove()
+    }
+
     fun <T> withLiveTask(
         lease: TaskLease,
         action: () -> T,
     ): T {
-        check(liveWorker === lease.worker && liveTask == null)
-        task.set(lease)
+        enterLiveTask(lease)
         return try {
             action()
         } finally {
-            task.remove()
+            exitLiveTask()
         }
+    }
+
+    fun enterInvocation(owner: OwnedInvocation<*>) {
+        check(invocation == null) { "Physical invocation already active" }
+        operation.set(owner)
+    }
+
+    fun exitInvocation() {
+        operation.remove()
     }
 
     fun <T> withInvocation(
         owner: OwnedInvocation<*>,
         action: () -> T,
     ): T {
-        check(invocation == null) { "Physical invocation already active" }
-        operation.set(owner)
+        enterInvocation(owner)
         return try {
             action()
         } finally {
-            operation.remove()
+            exitInvocation()
         }
     }
 

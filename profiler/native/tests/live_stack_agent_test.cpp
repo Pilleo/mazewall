@@ -293,6 +293,61 @@ void recorder_component_case(int selected) {
     assert((selected == 1 || selected == 3) ? pending_object == throwable : pending_object == nullptr);
 }
 
+void open_mode_normalization_case(bool openat, jint flags, jint raw_mode, uint32_t expected_mode, uint32_t rejected_mode) {
+    component_setup(); stimulus = Stimulus::Good; component_openat = openat;
+    original_calls = probe_calls = body_calls = acquisition_calls = 0;
+    original_status = 99; pending_object = nullptr;
+    static uint32_t s_expected_mode = 0;
+    static uint32_t s_rejected_mode = 0;
+    static bool s_openat = false;
+    s_expected_mode = expected_mode;
+    s_rejected_mode = rejected_mode;
+    s_openat = openat;
+    const auto check_mode_original = [](JNIEnv*, jclass, jlong path, jint f, jint) -> jint {
+        ++original_calls;
+        mw_live_snapshot_v1 snapshot{};
+        original_status = mazewall_live_copy_v1(&copy_request, sizeof(copy_request), &snapshot, sizeof(snapshot));
+        assert(original_status == MW_LIVE_AVAILABLE);
+        auto exact = copy_request; exact.invocation_id = snapshot.invocation_id;
+        const mazewall::live::Arguments expected{
+            s_openat ? mazewall::live::ArgumentKind::Openat0 : mazewall::live::ArgumentKind::Open0,
+            static_cast<uint64_t>(path), static_cast<uint32_t>(f), s_expected_mode,
+            s_openat ? static_cast<uint32_t>(-100) : 0u};
+        assert(mazewall::live::match_arguments(exact, snapshot.publication_id, expected) == mazewall::live::MatchResult::Match);
+        auto wrong = expected; wrong.mode_bits = s_rejected_mode;
+        assert(mazewall::live::match_arguments(exact, snapshot.publication_id, wrong) == mazewall::live::MatchResult::Unavailable);
+        return 73;
+    };
+    const auto check_mode_openat = [](JNIEnv*, jclass, jint dirfd, jlong path, jint f, jint) -> jint {
+        assert(dirfd == -100);
+        ++original_calls;
+        mw_live_snapshot_v1 snapshot{};
+        original_status = mazewall_live_copy_v1(&copy_request, sizeof(copy_request), &snapshot, sizeof(snapshot));
+        assert(original_status == MW_LIVE_AVAILABLE);
+        auto exact = copy_request; exact.invocation_id = snapshot.invocation_id;
+        const mazewall::live::Arguments expected{
+            mazewall::live::ArgumentKind::Openat0,
+            static_cast<uint64_t>(path), static_cast<uint32_t>(f), s_expected_mode, static_cast<uint32_t>(-100)};
+        assert(mazewall::live::match_arguments(exact, snapshot.publication_id, expected) == mazewall::live::MatchResult::Match);
+        auto wrong = expected; wrong.mode_bits = s_rejected_mode;
+        assert(mazewall::live::match_arguments(exact, snapshot.publication_id, wrong) == mazewall::live::MatchResult::Unavailable);
+        return 73;
+    };
+    JNINativeInterface_ table{};
+    table.ExceptionCheck = component_exception; table.IsSameObject = same_object;
+    table.CallStaticBooleanMethodV = component_probe; table.DeleteLocalRef = delete_local;
+    JNIEnv env{&table};
+    jvmtiInterface_1_ tooling_table{};
+    tooling_table.GetCurrentThread = actual_thread; tooling_table.GetStackTrace = component_capture;
+    jvmtiEnv tooling{&tooling_table}; global_jvmti = &tooling;
+    original_unix_open0.store(check_mode_original);
+    original_unix_openat0.store(check_mode_openat);
+    live_startup_mode = LiveStartupMode::Only;
+    const jint result = openat ? proxy_unix_openat0(&env, nullptr, -100, -17, flags, raw_mode)
+                               : proxy_unix_open0(&env, nullptr, -17, flags, raw_mode);
+    assert(result == 73 && original_calls == 1 && original_status == MW_LIVE_AVAILABLE);
+}
+
 void guard_component_case(Stimulus selected) {
     component_setup(); stimulus = selected;
     original_calls = probe_calls = body_calls = acquisition_calls = 0;
@@ -553,6 +608,16 @@ int main(int argc, char** argv) {
                 Stimulus::Cancel, Stimulus::Replacement, Stimulus::Shutdown,
                 Stimulus::CancelException, Stimulus::ReplacementException, Stimulus::ShutdownException})
             isolated([=] { guard_component_case(stimulus); });
+        if (!component_openat) {
+            isolated([] { open_mode_normalization_case(false, 0, 0666, 0u, 0666u); });
+            isolated([] { open_mode_normalization_case(false, O_CLOEXEC, 0666, 0u, 0666u); });
+            isolated([] { open_mode_normalization_case(false, O_CLOEXEC, 0666, 0u, 1u); });
+            isolated([] { open_mode_normalization_case(false, O_CREAT, 0640, 0640u, 0u); });
+            isolated([] { open_mode_normalization_case(false, O_TMPFILE, 0640, 0640u, 0u); });
+        } else {
+            isolated([] { open_mode_normalization_case(true, O_CLOEXEC, 0666, 0u, 0666u); });
+            isolated([] { open_mode_normalization_case(true, O_CREAT, 0640, 0640u, 0u); });
+        }
     }
     else if (std::strncmp(argv[1], "capture-component", 17) == 0) {
         component_openat = std::strcmp(argv[1], "capture-component-openat0") == 0;

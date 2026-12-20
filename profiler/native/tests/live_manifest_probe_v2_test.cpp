@@ -1,0 +1,54 @@
+#include "live_startup_binding.hpp"
+
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <string>
+
+namespace {
+std::string read_all(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+    if (argc != 2) {
+        std::cerr << "usage: live_manifest_probe_v2_test <out_dir>\n";
+        return 2;
+    }
+    const std::string out_dir = argv[1];
+    const std::string binding_bytes = read_all(out_dir + "/startup-binding.v1");
+    const std::string manifest_bytes = read_all(out_dir + "/distribution.v1");
+    if (binding_bytes.empty() || manifest_bytes.empty()) {
+        std::cerr << "empty binding or manifest output\n";
+        return 1;
+    }
+    mazewall::profiler::integrity::Binding binding;
+    if (!mazewall::profiler::integrity::parse_binding(binding_bytes, binding)) {
+        std::cerr << "parse_binding failed\n";
+        return 1;
+    }
+    mazewall::profiler::integrity::Manifest manifest;
+    if (!mazewall::profiler::integrity::parse_manifest(manifest_bytes, manifest)) {
+        std::cerr << "parse_manifest failed\n" << manifest_bytes << "\n";
+        return 1;
+    }
+    if (manifest.version != 2) {
+        std::cerr << "expected manifest version 2, got " << manifest.version << "\n";
+        return 1;
+    }
+    if (!mazewall::profiler::integrity::supports_protected_launch(manifest)) {
+        std::cerr << "supports_protected_launch failed\n";
+        return 1;
+    }
+    std::vector<mazewall::profiler::integrity::FileIdentity> measured;
+    if (!mazewall::profiler::integrity::verify_artifacts(manifest, measured)) {
+        std::cerr << "verify_artifacts failed\n";
+        return 1;
+    }
+    std::cout << "live_manifest_probe_v2_test OK: artifacts=" << manifest.artifacts.size()
+              << " witnesses=" << manifest.witnesses.size()
+              << " deps=" << manifest.dependencies.size() << "\n";
+    return 0;
+}
