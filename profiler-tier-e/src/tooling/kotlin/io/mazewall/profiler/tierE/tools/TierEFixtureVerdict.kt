@@ -32,7 +32,7 @@ public object TierEFixtureVerdict {
             integrity: String,
             reason: String? = null,
         ) {
-            require(terminal.text("evidence_integrity") == integrity) { "Unexpected evidence integrity: ${terminal.text("evidence_integrity")}" }
+            require(terminal.text("evidence_integrity") == integrity) { "Unexpected evidence integrity: ${terminal.text("evidence_integrity") ?: "null"}" }
             if (reason != null) require(terminal.text("terminal_reason") == reason) { "Unexpected terminal reason" }
             require(!terminal.truth("policy_eligibility")) { "Fixture cannot qualify policy" }
         }

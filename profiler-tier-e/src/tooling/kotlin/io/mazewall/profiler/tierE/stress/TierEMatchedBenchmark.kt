@@ -376,7 +376,7 @@ internal object TierEMatchedBenchmark {
                 "-Dmazewall.tier-e.live-publication=${variant.publication == Publication.LIVE}",
                 "-Dmazewall.tier-e.expect-retention-exhaustion=${config.scope == Scope.TIER_E_RETENTION_EXHAUSTION}",
                 "-Dmazewall.tier-e.lifecycle-scenario=${config.lifecycleScenario}",
-                "-Dmazewall.tier-e.capture-yield=$captureYield",
+                "-Dmazewall.tier-e.capture-yield=${captureYield ?: "disabled"}",
                 "-Dmazewall.tier-e.ring-capacity-bytes=${configuredBenchmarkRingCapacity()}",
                 "-Dmazewall.tier-e.max-retained-records=${if (coverageDiscovery) {
                     Math.multiplyExact(
@@ -1250,7 +1250,7 @@ internal object TierEMatchedBenchmark {
         fun jsonName(scope: Scope): String =
             when (scope) {
             Scope.FULL, Scope.TIER_E_COVERAGE_DISCOVERY, Scope.TIER_E_COMPARABLE, Scope.TIER_E_CALIBRATION, Scope.TIER_E_CACHE_AB -> mode.jsonName
-            Scope.TIER_E_CACHE_PAIRED -> if (mode.tierE) "${mode.jsonName}_cache_$cacheMode" else mode.jsonName
+            Scope.TIER_E_CACHE_PAIRED -> if (mode.tierE) "${mode.jsonName}_cache_${cacheMode ?: "none"}" else mode.jsonName
             Scope.TIER_E_PUBLICATION, Scope.TIER_E_DICTIONARY_PUBLICATION -> if (mode.tierE) "${mode.jsonName}_publication_${publication.jsonName}" else mode.jsonName
             Scope.TIER_E_CAPTURE_PROFILE ->
                 if (mode.tierE) {

@@ -1,3 +1,6 @@
+// Benchmark oracle harness requires --add-opens=java.base/sun.nio.fs=ALL-UNNAMED and CLASS_CHURN proxy generation.
+@file:Suppress("ForbiddenImport")
+
 package io.mazewall.profiler.tierE.stress
 
 import io.mazewall.profiler.internal.attribution.TierELinuxMonotonicClock
@@ -166,8 +169,8 @@ internal object TierESharedOpenatOracleWorkload {
         private val total: Int,
         private val retainRoot: Boolean = false,
     ) : AutoCloseable {
-        val root = Files.createTempDirectory(Path.of(".").toAbsolutePath(), "mazewall-tier-e-openat-")
-        val relativeRoot = Path
+        val root: Path = Files.createTempDirectory(Path.of(".").toAbsolutePath(), "mazewall-tier-e-openat-")
+        val relativeRoot: Path = Path
             .of("")
             .toAbsolutePath()
             .normalize()
@@ -268,7 +271,10 @@ internal object TierESharedOpenatOracleWorkload {
         }
 
         override fun close() {
-            directoryFds.forEach { fd -> runCatching { UnixDispatcher.close(fd) } }
+            directoryFds.forEach { fd ->
+                @Suppress("IgnoredReturnValue")
+                runCatching { UnixDispatcher.close(fd) }
+            }
             if (!retainRoot) root.deleteRecursively()
         }
     }
@@ -416,7 +422,7 @@ internal object TierESharedOpenatOracleWorkload {
             path: ByteArray,
             flags: Int,
             mode: Int,
-        ): Int = invoke(openAt, dirFd, path, flags, mode) as Int
+        ): Int = (invoke(openAt, dirFd, path, flags, mode) ?: error("UnixNativeDispatcher.openat returned null")) as Int
 
         fun close(fd: Int) {
             invoke(close, fd)

@@ -366,7 +366,7 @@ internal object TierEKernelSmoke {
         val process = child.process
         val processEpoch = runCatching { processEpoch(process.pid()) }
             .getOrElse { failure ->
-                error("target exited before process identity could be admitted: ${failure.message}")
+                error("target exited before process identity could be admitted: ${failure.message ?: "unknown"}")
             }
         val uniqueEdgeDecisions = if (uniqueEdgeObserverEnabled) mutableListOf<UniqueEdgeDecision>() else null
         val uniqueEdgeDecisionObserver: ((UniqueEdgeDecision) -> Unit)? = uniqueEdgeDecisions?.let { decisions ->
@@ -1320,7 +1320,7 @@ internal object TierEKernelSmoke {
             ) {
                 "Tier E paired raw/main audit incomplete: raw=$rawSysEnterAuditObserved/${auditExpectedOpenatFds.size} " +
                     "rawMissing=${rawSysEnterAuditMissing.size} exactMissing=${exactAdmissionAuditMissing.size} " +
-                    "early=$earlyTargetOpenat preGate=$preGateBoundary failures=$preGateFailures invocationWitness=$invocationWitnessComplete witnessFailures=$invocationFailures"
+                    "early=${earlyTargetOpenat ?: "none"} preGate=$preGateBoundary failures=$preGateFailures invocationWitness=$invocationWitnessComplete witnessFailures=$invocationFailures"
             }
             if (lifecycleScenario == "detach_while_active") {
                 check(lifecycleFaultApplied) { "native lifecycle barrier was never observed" }
@@ -1473,7 +1473,11 @@ internal object TierEKernelSmoke {
             receiptClock?.close()
             session.close()
             child.close()
-            oracleRoot?.let { root -> runCatching { deleteTree(root) } }
+            oracleRoot?.let { root ->
+                @Suppress("IgnoredReturnValue")
+                runCatching { deleteTree(root) }
+                Unit
+            }
             Files.deleteIfExists(gate)
             Files.deleteIfExists(oracleManifest)
             Files.deleteIfExists(lifecycleReady)

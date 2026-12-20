@@ -126,9 +126,9 @@ public object TierESourceFingerprint {
             if (!process.waitFor(15, TimeUnit.SECONDS)) {
                 process.destroyForcibly()
                 process.waitFor(2, TimeUnit.SECONDS)
-                error("git command timed out: ${args.firstOrNull()}")
+                error("git command timed out: ${args.firstOrNull().orEmpty()}")
             }
-            check(process.exitValue() == 0) { "git ${args.firstOrNull()}: ${Files.readString(output).take(256)}" }
+            check(process.exitValue() == 0) { "git ${args.firstOrNull().orEmpty()}: ${Files.readString(output).take(256)}" }
             return Files.readAllBytes(output)
         } finally {
             Files.deleteIfExists(output)
