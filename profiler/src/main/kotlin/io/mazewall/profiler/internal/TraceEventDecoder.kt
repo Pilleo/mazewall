@@ -90,6 +90,28 @@ internal fun decodeTraceUtf8(bytes: ByteArray): String =
     .decode(java.nio.ByteBuffer.wrap(bytes))
     .toString()
 
+internal fun writeBoundedWireString(
+    output: java.io.DataOutputStream,
+    value: String,
+    limit: Int,
+    overflowMessage: () -> String,
+) {
+    val bytes = value.toByteArray(StandardCharsets.UTF_8)
+    require(bytes.size <= limit, overflowMessage)
+    output.writeInt(bytes.size)
+    output.write(bytes)
+}
+
+internal fun readBoundedWireString(
+    input: java.io.DataInputStream,
+    limit: Int,
+    invalidSizeMessage: (Int) -> String,
+): String {
+    val size = input.readInt()
+    require(size in 0..limit) { invalidSizeMessage(size) }
+    return decodeTraceUtf8(ByteArray(size).also(input::readFully))
+}
+
 internal sealed interface TraceEventDecodeResult {
     data class Event(
         val event: TraceEvent,

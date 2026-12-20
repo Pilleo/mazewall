@@ -32,11 +32,21 @@ internal sealed interface ProfilerSessionEvent {
     data object PostTerminalObserved : ProfilerSessionEvent
 }
 
+internal sealed interface SessionDirective {
+    data object Continue : SessionDirective
+
+    data object BypassNoise : SessionDirective
+
+    data object EnterPassThrough : SessionDirective
+
+    data class Terminate(
+        val protocolViolation: Boolean = false,
+    ) : SessionDirective
+}
+
 internal data class ProfilerSessionTransition(
     val state: ProfilerState,
-    val terminate: Boolean = false,
-    val passThrough: Boolean = false,
-    val protocolViolation: Boolean = false,
+    val directive: SessionDirective = SessionDirective.Continue,
 )
 
 internal object ProfilerSessionMachine {
@@ -66,7 +76,7 @@ internal object ProfilerSessionMachine {
                 is ProfilerSessionEvent.NotificationReceived ->
                     ProfilerSessionTransition(state.notified(event.id, event.event))
                 is ProfilerSessionEvent.NoisePathBypassed ->
-                    ProfilerSessionTransition(state, passThrough = true)
+                    ProfilerSessionTransition(state, SessionDirective.BypassNoise)
                 is ProfilerSessionEvent.EventDelivered,
                 is ProfilerSessionEvent.AckSucceeded,
                 is ProfilerSessionEvent.HandshakeFailed,
@@ -84,7 +94,7 @@ internal object ProfilerSessionMachine {
                 is ProfilerSessionEvent.EventDelivered ->
                     ProfilerSessionTransition(state.waitingForAck())
                 is ProfilerSessionEvent.HandshakeFailed ->
-                    ProfilerSessionTransition(state.terminate(), terminate = true)
+                    ProfilerSessionTransition(state.terminate(), SessionDirective.Terminate(protocolViolation = false))
                 is ProfilerSessionEvent.NotificationReceived,
                 is ProfilerSessionEvent.AckSucceeded,
                 is ProfilerSessionEvent.PassThroughRequested,
@@ -101,14 +111,14 @@ internal object ProfilerSessionMachine {
         when (event) {
                 is ProfilerSessionEvent.AckSucceeded ->
                     if (event.action.withPendingPassThrough(state.passThroughRequested) == ProfilerAckOutcome.Action.PassThrough) {
-                        ProfilerSessionTransition(ProfilerState.PassThrough(state.socketFd, state.listenerFd), passThrough = true)
+                        ProfilerSessionTransition(ProfilerState.PassThrough(state.socketFd, state.listenerFd), SessionDirective.EnterPassThrough)
                     } else {
                         ProfilerSessionTransition(ProfilerState.ActiveSession(state.socketFd, state.listenerFd))
                     }
                 is ProfilerSessionEvent.PassThroughRequested ->
                     ProfilerSessionTransition(state.copy(passThroughRequested = true))
                 is ProfilerSessionEvent.HandshakeFailed ->
-                    ProfilerSessionTransition(state.terminate(), terminate = true)
+                    ProfilerSessionTransition(state.terminate(), SessionDirective.Terminate(protocolViolation = false))
                 is ProfilerSessionEvent.NotificationReceived,
                 is ProfilerSessionEvent.EventDelivered,
                 is ProfilerSessionEvent.NoisePathBypassed,
@@ -120,13 +130,12 @@ internal object ProfilerSessionMachine {
     private fun transportFailure(state: ProfilerState) =
         ProfilerSessionTransition(
             ProfilerState.Terminated(state.socketFd, state.listenerFd),
-            terminate = true,
+            SessionDirective.Terminate(protocolViolation = false),
         )
 
     private fun violation(state: ProfilerState) =
         ProfilerSessionTransition(
             ProfilerState.Terminated(state.socketFd, state.listenerFd),
-            terminate = true,
-            protocolViolation = true,
+            SessionDirective.Terminate(protocolViolation = true),
         )
 }

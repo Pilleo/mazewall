@@ -2,9 +2,8 @@ package io.mazewall.profiler.internal.hotspot
 
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.process.ProcessLauncher
+import java.util.EnumSet
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 
 private const val POLL_MILLIS = 5L
 
@@ -15,23 +14,38 @@ internal class HotSpotCollectorWorkers(
     private val callbacks: HotSpotCollectorCallbacks,
     private val schema: ULong = 2uL,
 ) {
-    private val process = AtomicReference<Process?>()
-    private val leases = CopyOnWriteArrayList<Thread>()
-    private val abortWanted = AtomicBoolean()
-    private val abortStarted = AtomicBoolean()
-    private val stopStarted = AtomicBoolean()
-    private var retirement: Thread? = null
-    private val inputClosed = AtomicBoolean()
-    private val errorClosed = AtomicBoolean()
-    private val outputClosed = AtomicBoolean()
-    private val retired = AtomicBoolean()
+    private enum class PipeStream { INPUT, ERROR, OUTPUT }
 
-    val released: Boolean get() = retired.get() && joined()
+    private sealed interface ProcessLifecycle {
+        class NotLaunched(
+            var abortWanted: Boolean = false,
+        ) : ProcessLifecycle
+
+        class Launched(
+            val process: Process,
+            var stopStarted: Boolean = false,
+            var abortStarted: Boolean = false,
+        ) : ProcessLifecycle
+    }
+
+    private val stateLock = Any()
+    private var lifecycle: ProcessLifecycle = ProcessLifecycle.NotLaunched()
+    private val closedStreams = EnumSet.noneOf(PipeStream::class.java)
+    private var retirement: Thread? = null
+    private var retired = false
+    private val leases = CopyOnWriteArrayList<Thread>()
+
+    val released: Boolean get() = synchronized(stateLock) { retired } && joined()
 
     fun launch(argv: List<String>) {
         worker("launch") {
             val acquired = launcher.startProcess(argv, redirectErrorStream = false)
-            process.set(acquired)
+            val shouldAbort =
+                synchronized(stateLock) {
+                    val abortWanted = (lifecycle as? ProcessLifecycle.NotLaunched)?.abortWanted == true
+                    lifecycle = ProcessLifecycle.Launched(acquired)
+                    abortWanted
+                }
             worker("stdout") {
                 val receipt = HotSpotWireReader(limits, schema).read(acquired.inputStream, callbacks::record)
                 callbacks.wireReceipt(receipt)
@@ -47,7 +61,7 @@ internal class HotSpotCollectorWorkers(
                 callbacks.event(HotSpotSessionEvent.StderrJoined)
             }
             worker("exit") { callbacks.event(HotSpotSessionEvent.ProcessExited(acquired.waitFor())) }
-            if (abortWanted.get()) abort()
+            if (shouldAbort) abort()
         }
         worker("timer") {
             while (callbacks.timerActive()) {
@@ -58,49 +72,83 @@ internal class HotSpotCollectorWorkers(
     }
 
     fun requestStop() {
-        if (stopStarted.compareAndSet(false, true)) {
-            worker("control") {
-                val acquired = checkNotNull(process.get()) { "Stop before child ownership" }
-                acquired.outputStream.write("stop\n".toByteArray(Charsets.US_ASCII))
-                acquired.outputStream.flush()
-            }
+        val toStop =
+            synchronized(stateLock) {
+                val current = lifecycle
+                check(current is ProcessLifecycle.Launched) { "Stop before child ownership" }
+                if (current.stopStarted) {
+                    null
+                } else {
+                    current.stopStarted = true
+                    current.process
+                }
+            } ?: return
+        worker("control") {
+            toStop.outputStream.write("stop\n".toByteArray(Charsets.US_ASCII))
+            toStop.outputStream.flush()
         }
     }
 
     fun abort() {
-        abortWanted.set(true)
-        val acquired = process.get()
-        if (acquired != null && abortStarted.compareAndSet(false, true)) {
-            worker("abort") { if (acquired.isAlive) acquired.destroyForcibly() }
-        }
+        val toAbort =
+            synchronized(stateLock) {
+                when (val current = lifecycle) {
+                    is ProcessLifecycle.NotLaunched -> {
+                        current.abortWanted = true
+                        null
+                    }
+                    is ProcessLifecycle.Launched -> {
+                        if (current.abortStarted) {
+                            null
+                        } else {
+                            current.abortStarted = true
+                            current.process
+                        }
+                    }
+                }
+            } ?: return
+        worker("abort") { if (toAbort.isAlive) toAbort.destroyForcibly() }
     }
 
-    @Synchronized
     fun tryRetire(retry: Boolean = false) {
-        val previous = retirement
-        if (retired.get() || (previous != null && (!retry || previous.isAlive)) || !joined() || process.get()?.isAlive == true) return
-        retirement = worker("retire") {
-            val acquired = process.get()
-            if (acquired != null) {
-                closeOwned(inputClosed) { acquired.inputStream.close() }
-                closeOwned(errorClosed) { acquired.errorStream.close() }
-                closeOwned(outputClosed) { acquired.outputStream.close() }
+        var acquired: Process? = null
+        val canStart =
+            synchronized(stateLock) {
+                val previous = retirement
+                if (retired || (previous != null && (!retry || previous.isAlive))) {
+                    false
+                } else {
+                    acquired = (lifecycle as? ProcessLifecycle.Launched)?.process
+                    true
+                }
             }
-            retired.set(acquired == null || (inputClosed.get() && errorClosed.get() && outputClosed.get()))
-        }
+        if (!canStart || !joined() || acquired?.isAlive == true) return
+        val target = acquired
+        val retireThread =
+            worker("retire") {
+                if (target != null) {
+                    closeOwned(PipeStream.INPUT) { target.inputStream.close() }
+                    closeOwned(PipeStream.ERROR) { target.errorStream.close() }
+                    closeOwned(PipeStream.OUTPUT) { target.outputStream.close() }
+                }
+                synchronized(stateLock) {
+                    retired = target == null || closedStreams.size == PipeStream.entries.size
+                }
+            }
+        synchronized(stateLock) { retirement = retireThread }
     }
 
     private fun closeOwned(
-        closed: AtomicBoolean,
+        stream: PipeStream,
         close: () -> Unit,
     ) {
-        if (closed.get()) return
-        val retirement = ResourceRetirement()
-        retirement.attempt {
+        if (synchronized(stateLock) { stream in closedStreams }) return
+        val streamRetirement = ResourceRetirement()
+        streamRetirement.attempt {
             close()
-            closed.set(true)
+            synchronized(stateLock) { closedStreams.add(stream) }
         }
-        retirement.finishFailure()?.let { failure ->
+        streamRetirement.finishFailure()?.let { failure ->
             callbacks.event(HotSpotSessionEvent.Failure(failure))
         }
     }

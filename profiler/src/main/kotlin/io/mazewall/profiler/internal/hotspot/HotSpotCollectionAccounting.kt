@@ -92,21 +92,49 @@ private inline fun <T, R> AccountingStep<T>.then(block: (T) -> AccountingStep<R>
         is AccountingStep.Fail -> this
     }
 
-private data class AccountingWork(
+private data class ValidatedTarget(
     val sessionId: String,
     val pid: Int,
     val startTicks: ULong,
-    val selectedAdmission: HotSpotSourceAdmission? = null,
-    val defAdmission: HotSpotSourceAdmission? = null,
-    val isModelOnly: Boolean = false,
-    val retentionLoss: ULong = 0uL,
-    val envelope: JsonObject? = null,
-    val sources: JsonObject? = null,
-    val selectedLost: ULong = 0uL,
-    val selectedMapId: UInt = 0u,
-    val enrichmentLost: ULong = 0uL,
-    val defLost: ULong = 0uL,
-    val defMapId: UInt = 0u,
+)
+
+private data class AdmittedWork(
+    val target: ValidatedTarget,
+    val selectedAdmission: HotSpotSourceAdmission,
+    val defAdmission: HotSpotSourceAdmission,
+    val isModelOnly: Boolean,
+)
+
+private data class RetainedWork(
+    val admitted: AdmittedWork,
+    val retentionLoss: ULong,
+)
+
+private data class EnvelopeWork(
+    val retained: RetainedWork,
+    val envelope: JsonObject,
+)
+
+private data class SourcesWork(
+    val envelopeWork: EnvelopeWork,
+    val sources: JsonObject,
+)
+
+private data class SelectedWork(
+    val sourcesWork: SourcesWork,
+    val selectedLost: ULong,
+    val selectedMapId: UInt,
+)
+
+private data class EnrichedWork(
+    val selectedWork: SelectedWork,
+    val enrichmentLost: ULong,
+)
+
+private data class ReconciledWork(
+    val enrichedWork: EnrichedWork,
+    val defLost: ULong,
+    val defMapId: UInt,
 )
 
 private fun parseStrictULong(element: JsonElement?): ULong? {
@@ -225,7 +253,7 @@ internal object HotSpotCollectionAccounting {
         expectedSessionId: String,
         expectedPid: Int?,
         expectedStartTicks: ULong?,
-    ): AccountingStep<AccountingWork> {
+    ): AccountingStep<ValidatedTarget> {
         val pid = expectedPid?.takeIf { it in 1..MAX_LINUX_PID }
         return when {
             expectedSessionId.isBlank() ->
@@ -236,7 +264,7 @@ internal object HotSpotCollectionAccounting {
                 )
             expectedStartTicks == null ->
                 AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("expectedStartTicks missing", listOf("target")))
-            else -> AccountingStep.Ok(AccountingWork(expectedSessionId, pid, expectedStartTicks))
+            else -> AccountingStep.Ok(ValidatedTarget(expectedSessionId, pid, expectedStartTicks))
         }
     }
 
@@ -259,29 +287,23 @@ internal object HotSpotCollectionAccounting {
         }
 
     private fun validateAdmissions(
-        work: AccountingWork,
+        target: ValidatedTarget,
         admissionContext: HotSpotSourceAdmissionContext?,
-    ): AccountingStep<AccountingWork> {
-        val selected = admissionContext?.selectedEvents
-        val definitions = admissionContext?.definitions
-        val failure = when {
+    ): AccountingStep<AdmittedWork> =
+        when {
             admissionContext == null ->
-                HotSpotCollectionOutcome.Unknown("source admission context absent", listOf("sources"))
-            selected == null ->
-                HotSpotCollectionOutcome.Unknown("selected_events admission absent", listOf("selected_events"))
-            definitions == null ->
-                HotSpotCollectionOutcome.Unknown("definitions admission absent", listOf("definitions"))
-            else ->
-                validateSingleAdmission("selected_events", selected)
-                    ?: validateSingleAdmission("definitions", definitions)
+                AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("source admission context absent", listOf("sources")))
+            admissionContext.selectedEvents == null ->
+                AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("selected_events admission absent", listOf("selected_events")))
+            admissionContext.definitions == null ->
+                AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("definitions admission absent", listOf("definitions")))
+            else -> {
+                val selected = admissionContext.selectedEvents
+                val definitions = admissionContext.definitions
+                val failure = validateSingleAdmission("selected_events", selected) ?: validateSingleAdmission("definitions", definitions)
+                if (failure != null) AccountingStep.Fail(failure) else AccountingStep.Ok(AdmittedWork(target, selected, definitions, admissionContext.isModelOnly))
+            }
         }
-        return if (failure != null) {
-            AccountingStep.Fail(failure)
-        } else {
-            val ctx = checkNotNull(admissionContext)
-            AccountingStep.Ok(work.copy(selectedAdmission = selected, defAdmission = definitions, isModelOnly = ctx.isModelOnly))
-        }
-    }
 
     private fun validateRetainedBytes(counts: HotSpotAccumulatorCounts): HotSpotCollectionOutcome.Unknown? {
         val independentCharge = counts.chargedBytes
@@ -302,32 +324,36 @@ internal object HotSpotCollectionAccounting {
     }
 
     private fun validateLocalRetention(
-        work: AccountingWork,
+        admitted: AdmittedWork,
         physicalDrainComplete: Boolean,
         terminalAccountingComplete: Boolean,
         counts: HotSpotAccumulatorCounts,
-    ): AccountingStep<AccountingWork> {
+    ): AccountingStep<RetainedWork> {
         val expectedOcc = checkedAdd(counts.retainedOccurrences, counts.discardedOccurrences)
         val expectedRec = checkedAdd(counts.retainedRecoveries, counts.discardedRecoveries)
         val retentionLoss = checkedAdd(counts.discardedOccurrences, counts.discardedRecoveries)
-        val failure = when {
-            !physicalDrainComplete -> HotSpotCollectionOutcome.Unknown("physical drain incomplete")
-            !terminalAccountingComplete -> HotSpotCollectionOutcome.Unknown("terminal accounting incomplete")
-            !counts.allPaired -> HotSpotCollectionOutcome.Unknown("unpaired event/terminal records remain")
-            expectedOcc == null -> HotSpotCollectionOutcome.Unknown("retention occurrences count overflow", listOf("retention"))
-            counts.admittedOccurrences != expectedOcc -> HotSpotCollectionOutcome.Unknown("retention occurrence accounting mismatch", listOf("retention"))
-            expectedRec == null -> HotSpotCollectionOutcome.Unknown("retention recoveries count overflow", listOf("retention"))
-            counts.admittedRecoveries != expectedRec -> HotSpotCollectionOutcome.Unknown("retention recovery accounting mismatch", listOf("retention"))
-            retentionLoss == null -> HotSpotCollectionOutcome.Unknown("retention loss count overflow", listOf("retention"))
-            else -> validateRetainedBytes(counts)
+        return when {
+            !physicalDrainComplete -> AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("physical drain incomplete"))
+            !terminalAccountingComplete -> AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("terminal accounting incomplete"))
+            !counts.allPaired -> AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("unpaired event/terminal records remain"))
+            expectedOcc == null -> AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("retention occurrences count overflow", listOf("retention")))
+            counts.admittedOccurrences != expectedOcc ->
+                AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("retention occurrence accounting mismatch", listOf("retention")))
+            expectedRec == null -> AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("retention recoveries count overflow", listOf("retention")))
+            counts.admittedRecoveries != expectedRec ->
+                AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("retention recovery accounting mismatch", listOf("retention")))
+            retentionLoss == null -> AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("retention loss count overflow", listOf("retention")))
+            else -> {
+                val byteFailure = validateRetainedBytes(counts)
+                if (byteFailure != null) AccountingStep.Fail(byteFailure) else AccountingStep.Ok(RetainedWork(admitted, retentionLoss))
+            }
         }
-        return if (failure != null) AccountingStep.Fail(failure) else AccountingStep.Ok(work.copy(retentionLoss = checkNotNull(retentionLoss)))
     }
 
     private fun validateEnvelopeIdentity(
-        work: AccountingWork,
+        retained: RetainedWork,
         summaryObject: JsonObject?,
-    ): AccountingStep<AccountingWork> {
+    ): AccountingStep<EnvelopeWork> {
         if (summaryObject == null) {
             return AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("summary object absent"))
         }
@@ -335,19 +361,20 @@ internal object HotSpotCollectionAccounting {
             ?: return AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("production_accounting extension absent"))
         val schema = parseStrictULong(envelope["schema"])
         val session = (envelope["session_id"] as? JsonPrimitive)?.content
+        val target = retained.admitted.target
         val failure = when {
             schema == null -> HotSpotCollectionOutcome.Unknown("production_accounting schema missing or invalid")
             schema != 1uL -> HotSpotCollectionOutcome.Unknown("unsupported production_accounting schema $schema")
             session == null -> HotSpotCollectionOutcome.Unknown("production_accounting session_id missing")
-            session != work.sessionId ->
-                HotSpotCollectionOutcome.Unknown("session ID mismatch: expected ${work.sessionId}, got $session", listOf("target"))
-            else -> validateEnvelopeProcess(work, envelope)
+            session != target.sessionId ->
+                HotSpotCollectionOutcome.Unknown("session ID mismatch: expected ${target.sessionId}, got $session", listOf("target"))
+            else -> validateEnvelopeProcess(target, envelope)
         }
-        return if (failure != null) AccountingStep.Fail(failure) else AccountingStep.Ok(work.copy(envelope = envelope))
+        return if (failure != null) AccountingStep.Fail(failure) else AccountingStep.Ok(EnvelopeWork(retained, envelope))
     }
 
     private fun validateEnvelopeProcess(
-        work: AccountingWork,
+        target: ValidatedTarget,
         envelope: JsonObject,
     ): HotSpotCollectionOutcome.Unknown? {
         val envelopePid = parseStrictULong(envelope["host_pid"])?.takeIf { it in 1uL..MAX_LINUX_PID_ULONG }?.toInt()
@@ -355,25 +382,25 @@ internal object HotSpotCollectionAccounting {
         return when {
             envelopePid == null ->
                 HotSpotCollectionOutcome.Unknown("host_pid missing, negative or out of valid PID range in production_accounting", listOf("target"))
-            envelopePid != work.pid ->
-                HotSpotCollectionOutcome.Unknown("host PID mismatch: expected ${work.pid}, got $envelopePid", listOf("target"))
+            envelopePid != target.pid ->
+                HotSpotCollectionOutcome.Unknown("host PID mismatch: expected ${target.pid}, got $envelopePid", listOf("target"))
             envelopeBirth == null ->
                 HotSpotCollectionOutcome.Unknown("process_start_ticks missing or negative in production_accounting", listOf("target"))
-            envelopeBirth != work.startTicks ->
-                HotSpotCollectionOutcome.Unknown("process start ticks mismatch: expected ${work.startTicks}, got $envelopeBirth", listOf("target"))
+            envelopeBirth != target.startTicks ->
+                HotSpotCollectionOutcome.Unknown("process start ticks mismatch: expected ${target.startTicks}, got $envelopeBirth", listOf("target"))
             else -> null
         }
     }
 
     private fun validateWireAndPayload(
-        work: AccountingWork,
+        envelopeWork: EnvelopeWork,
         wireReceipt: HotSpotWireReceipt?,
         counts: HotSpotAccumulatorCounts,
-    ): AccountingStep<AccountingWork> {
+    ): AccountingStep<EnvelopeWork> {
         if (wireReceipt == null || !wireReceipt.validEof) {
             return AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("wire receipt absent or EOF invalid", listOf("wire")))
         }
-        val wirePrefix = checkNotNull(work.envelope)["wire_prefix"] as? JsonObject
+        val wirePrefix = envelopeWork.envelope["wire_prefix"] as? JsonObject
             ?: return AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("wire_prefix missing in production_accounting", listOf("wire")))
         val prefixRecords = parseStrictULong(wirePrefix["records"])
         val prefixBytes = parseStrictULong(wirePrefix["bytes"])
@@ -392,7 +419,7 @@ internal object HotSpotCollectionAccounting {
                 )
             else -> validatePayloadBytes(counts)
         }
-        return if (failure != null) AccountingStep.Fail(failure) else AccountingStep.Ok(work)
+        return if (failure != null) AccountingStep.Fail(failure) else AccountingStep.Ok(envelopeWork)
     }
 
     private fun validatePayloadBytes(counts: HotSpotAccumulatorCounts): HotSpotCollectionOutcome.Unknown? {
@@ -411,14 +438,14 @@ internal object HotSpotCollectionAccounting {
         }
     }
 
-    private fun validateSourcesObject(work: AccountingWork): AccountingStep<AccountingWork> {
-        val sources = checkNotNull(work.envelope)["sources"] as? JsonObject
+    private fun validateSourcesObject(envelopeWork: EnvelopeWork): AccountingStep<SourcesWork> {
+        val sources = envelopeWork.envelope["sources"] as? JsonObject
         return if (sources == null) {
             AccountingStep.Fail(
                 HotSpotCollectionOutcome.Unknown("sources missing in production_accounting", listOf("selected_events", "definitions", "enrichment")),
             )
         } else {
-            AccountingStep.Ok(work.copy(sources = sources))
+            AccountingStep.Ok(SourcesWork(envelopeWork, sources))
         }
     }
 
@@ -430,39 +457,48 @@ internal object HotSpotCollectionAccounting {
         val rawMapId = parseCanonicalOrAlias(sourceJson, "map_id", "mapId")
         val rawCpus = parseCanonicalOrAlias(sourceJson, "possible_cpus", "possibleCpus")
         val gen = parseCanonicalOrAlias(sourceJson, "generation", "generation")
-        val mapIdOk = rawMapId != null && rawMapId in 1uL..UInt.MAX_VALUE.toULong()
-        val cpusOk = rawCpus != null && rawCpus in 1uL..Int.MAX_VALUE.toULong()
-        val failure = when {
-            rawMapId == null -> HotSpotCollectionOutcome.Unknown("$sourceName map_id missing or malformed", listOf(sourceName))
-            !mapIdOk -> HotSpotCollectionOutcome.Unknown("$sourceName map_id out of uint32 range: $rawMapId", listOf(sourceName))
+        return when {
+            rawMapId == null -> AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("$sourceName map_id missing or malformed", listOf(sourceName)))
+            rawMapId !in 1uL..UInt.MAX_VALUE.toULong() ->
+                AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("$sourceName map_id out of uint32 range: $rawMapId", listOf(sourceName)))
             rawMapId.toUInt() != admission.mapId ->
-                HotSpotCollectionOutcome.Unknown("$sourceName map_id mismatch: expected ${admission.mapId}, got ${rawMapId.toUInt()}", listOf(sourceName))
-            rawCpus == null -> HotSpotCollectionOutcome.Unknown("$sourceName possible_cpus missing or malformed", listOf(sourceName))
-            !cpusOk -> HotSpotCollectionOutcome.Unknown("$sourceName possible_cpus out of int32 range: $rawCpus", listOf(sourceName))
+                AccountingStep.Fail(
+                    HotSpotCollectionOutcome.Unknown("$sourceName map_id mismatch: expected ${admission.mapId}, got ${rawMapId.toUInt()}", listOf(sourceName)),
+                )
+            rawCpus == null -> AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("$sourceName possible_cpus missing or malformed", listOf(sourceName)))
+            rawCpus !in 1uL..Int.MAX_VALUE.toULong() ->
+                AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("$sourceName possible_cpus out of int32 range: $rawCpus", listOf(sourceName)))
             rawCpus.toInt() != admission.possibleCpus ->
-                HotSpotCollectionOutcome.Unknown("$sourceName possible_cpus mismatch: expected ${admission.possibleCpus}, got ${rawCpus.toInt()}", listOf(sourceName))
-            gen == null -> HotSpotCollectionOutcome.Unknown("$sourceName generation missing or malformed", listOf(sourceName))
+                AccountingStep.Fail(
+                    HotSpotCollectionOutcome.Unknown("$sourceName possible_cpus mismatch: expected ${admission.possibleCpus}, got ${rawCpus.toInt()}", listOf(sourceName)),
+                )
+            gen == null -> AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("$sourceName generation missing or malformed", listOf(sourceName)))
             gen != admission.generation ->
-                HotSpotCollectionOutcome.Unknown("$sourceName generation mismatch: expected ${admission.generation}, got $gen", listOf(sourceName))
-            else -> validateReceiptFacts(sourceName, sourceJson, admission)
+                AccountingStep.Fail(
+                    HotSpotCollectionOutcome.Unknown("$sourceName generation mismatch: expected ${admission.generation}, got $gen", listOf(sourceName)),
+                )
+            else -> {
+                val factFailure = validateReceiptFacts(sourceName, sourceJson, admission)
+                if (factFailure != null) AccountingStep.Fail(factFailure) else AccountingStep.Ok(rawMapId.toUInt())
+            }
         }
-        return if (failure != null) AccountingStep.Fail(failure) else AccountingStep.Ok(checkNotNull(rawMapId).toUInt())
     }
 
     private fun validateSelectedEvents(
-        work: AccountingWork,
+        sourcesWork: SourcesWork,
         counts: HotSpotAccumulatorCounts,
-    ): AccountingStep<AccountingWork> {
-        val selected = checkNotNull(work.sources)["selected_events"] as? JsonObject
+    ): AccountingStep<SelectedWork> {
+        val selected = sourcesWork.sources["selected_events"] as? JsonObject
             ?: return AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("selected_events receipt missing", listOf("selected_events")))
         val complete = (selected["complete"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull ?: false
         if (!complete) {
             return AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("selected_events accounting incomplete", listOf("selected_events")))
         }
+        val selectedAdmission = sourcesWork.envelopeWork.retained.admitted.selectedAdmission
         return validateSelectedCounts(selected, counts.admittedOccurrences)
             .then { lost ->
-                validateSourceIdentity("selected_events", selected, checkNotNull(work.selectedAdmission))
-                    .then { mapId -> AccountingStep.Ok(work.copy(selectedLost = lost, selectedMapId = mapId)) }
+                validateSourceIdentity("selected_events", selected, selectedAdmission)
+                    .then { mapId -> AccountingStep.Ok(SelectedWork(sourcesWork, lost, mapId)) }
             }
     }
 
@@ -475,135 +511,150 @@ internal object HotSpotCollectionAccounting {
         val received = parseCanonicalOrAlias(selected, "received", "received")
         val lost = parseCanonicalOrAlias(selected, "reserve_failed", "reserveFailed")
         val sum = if (submitted != null && lost != null) checkedAdd(submitted, lost) else null
-        val failure = when {
-            attempted == null -> HotSpotCollectionOutcome.Unknown("selected_events attempted missing or malformed", listOf("selected_events"))
-            submitted == null -> HotSpotCollectionOutcome.Unknown("selected_events submitted missing or malformed", listOf("selected_events"))
-            received == null -> HotSpotCollectionOutcome.Unknown("selected_events received missing or malformed", listOf("selected_events"))
-            lost == null -> HotSpotCollectionOutcome.Unknown("selected_events reserve_failed missing, malformed or negative", listOf("selected_events"))
-            sum == null -> HotSpotCollectionOutcome.Unknown("selected_events conservation sum overflow", listOf("selected_events"))
+        return when {
+            attempted == null ->
+                AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("selected_events attempted missing or malformed", listOf("selected_events")))
+            submitted == null ->
+                AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("selected_events submitted missing or malformed", listOf("selected_events")))
+            received == null ->
+                AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("selected_events received missing or malformed", listOf("selected_events")))
+            lost == null ->
+                AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("selected_events reserve_failed missing, malformed or negative", listOf("selected_events")))
+            sum == null ->
+                AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("selected_events conservation sum overflow", listOf("selected_events")))
             attempted != sum ->
-                HotSpotCollectionOutcome.Unknown(
-                    "selected_events conservation violated: attempted=$attempted != submitted=$submitted + reserve_failed=$lost",
-                    listOf("selected_events"),
+                AccountingStep.Fail(
+                    HotSpotCollectionOutcome.Unknown(
+                        "selected_events conservation violated: attempted=$attempted != submitted=$submitted + reserve_failed=$lost",
+                        listOf("selected_events"),
+                    ),
                 )
             submitted != received ->
-                HotSpotCollectionOutcome.Unknown("selected_events submitted=$submitted != received=$received", listOf("selected_events"))
+                AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("selected_events submitted=$submitted != received=$received", listOf("selected_events")))
             received != admittedOccurrences ->
-                HotSpotCollectionOutcome.Unknown("selected received does not match admitted occurrences", listOf("selected_events"))
-            else -> null
+                AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("selected received does not match admitted occurrences", listOf("selected_events")))
+            else -> AccountingStep.Ok(lost)
         }
-        return if (failure != null) AccountingStep.Fail(failure) else AccountingStep.Ok(checkNotNull(lost))
     }
 
     private fun validateEnrichment(
-        work: AccountingWork,
+        selectedWork: SelectedWork,
         counts: HotSpotAccumulatorCounts,
-    ): AccountingStep<AccountingWork> {
-        val enrichment = checkNotNull(work.sources)["enrichment"] as? JsonObject
+    ): AccountingStep<EnrichedWork> {
+        val enrichment = selectedWork.sourcesWork.sources["enrichment"] as? JsonObject
             ?: return AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("enrichment receipt missing", listOf("enrichment")))
         val received = parseCanonicalOrAlias(enrichment, "received", "attempted")
         val resolved = parseCanonicalOrAlias(enrichment, "resolved", "submitted")
         val unavailable = parseCanonicalOrAlias(enrichment, "unavailable", "reserve_failed")
         val skipped = parseCanonicalOrAlias(enrichment, "skipped", "skipped")
-        val failure = when {
-            received == null -> HotSpotCollectionOutcome.Unknown("enrichment received missing or malformed", listOf("enrichment"))
+        return when {
+            received == null -> AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("enrichment received missing or malformed", listOf("enrichment")))
             received != counts.admittedOccurrences ->
-                HotSpotCollectionOutcome.Unknown("enrichment received does not match admitted occurrences", listOf("enrichment"))
-            resolved == null -> HotSpotCollectionOutcome.Unknown("enrichment resolved missing or malformed", listOf("enrichment"))
-            unavailable == null -> HotSpotCollectionOutcome.Unknown("enrichment unavailable missing or malformed", listOf("enrichment"))
-            skipped == null -> HotSpotCollectionOutcome.Unknown("enrichment skipped missing or malformed", listOf("enrichment"))
-            else -> null
-        }
-        return if (failure != null) {
-            AccountingStep.Fail(failure)
-        } else {
-            validateEnrichmentEquation(work, counts, checkNotNull(received), checkNotNull(resolved), checkNotNull(unavailable), checkNotNull(skipped))
+                AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("enrichment received does not match admitted occurrences", listOf("enrichment")))
+            resolved == null -> AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("enrichment resolved missing or malformed", listOf("enrichment")))
+            unavailable == null -> AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("enrichment unavailable missing or malformed", listOf("enrichment")))
+            skipped == null -> AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("enrichment skipped missing or malformed", listOf("enrichment")))
+            else -> validateEnrichmentEquation(selectedWork, counts, received, resolved, unavailable, skipped)
         }
     }
 
     private fun validateEnrichmentEquation(
-        work: AccountingWork,
+        selectedWork: SelectedWork,
         counts: HotSpotAccumulatorCounts,
         received: ULong,
         resolved: ULong,
         unavailable: ULong,
         skipped: ULong,
-    ): AccountingStep<AccountingWork> {
+    ): AccountingStep<EnrichedWork> {
         val sum1 = checkedAdd(resolved, unavailable)
         val sum = sum1?.let { checkedAdd(it, skipped) }
         val lost = checkedAdd(unavailable, skipped)
-        val failure = when {
-            sum1 == null || sum == null -> HotSpotCollectionOutcome.Unknown("enrichment sum overflow", listOf("enrichment"))
+        return when {
+            sum1 == null || sum == null -> AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("enrichment sum overflow", listOf("enrichment")))
             sum != received ->
-                HotSpotCollectionOutcome.Unknown("enrichment equation invalid: $resolved + $unavailable + $skipped != $received", listOf("enrichment"))
+                AccountingStep.Fail(
+                    HotSpotCollectionOutcome.Unknown("enrichment equation invalid: $resolved + $unavailable + $skipped != $received", listOf("enrichment")),
+                )
             resolved != counts.resolved ->
-                HotSpotCollectionOutcome.Unknown("enrichment resolved ($resolved) mismatch with local accumulator (${counts.resolved})", listOf("enrichment"))
+                AccountingStep.Fail(
+                    HotSpotCollectionOutcome.Unknown("enrichment resolved ($resolved) mismatch with local accumulator (${counts.resolved})", listOf("enrichment")),
+                )
             unavailable != counts.unavailable ->
-                HotSpotCollectionOutcome.Unknown("enrichment unavailable ($unavailable) mismatch with local accumulator (${counts.unavailable})", listOf("enrichment"))
+                AccountingStep.Fail(
+                    HotSpotCollectionOutcome.Unknown(
+                        "enrichment unavailable ($unavailable) mismatch with local accumulator (${counts.unavailable})",
+                        listOf("enrichment"),
+                    ),
+                )
             skipped != counts.skipped ->
-                HotSpotCollectionOutcome.Unknown("enrichment skipped ($skipped) mismatch with local accumulator (${counts.skipped})", listOf("enrichment"))
-            lost == null -> HotSpotCollectionOutcome.Unknown("enrichment loss overflow", listOf("enrichment"))
-            else -> null
+                AccountingStep.Fail(
+                    HotSpotCollectionOutcome.Unknown("enrichment skipped ($skipped) mismatch with local accumulator (${counts.skipped})", listOf("enrichment")),
+                )
+            lost == null -> AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("enrichment loss overflow", listOf("enrichment")))
+            else -> AccountingStep.Ok(EnrichedWork(selectedWork, lost))
         }
-        return if (failure != null) AccountingStep.Fail(failure) else AccountingStep.Ok(work.copy(enrichmentLost = checkNotNull(lost)))
     }
 
-    private fun validateDefinitions(work: AccountingWork): AccountingStep<HotSpotCollectionOutcome> {
-        val definitions = checkNotNull(work.sources)["definitions"] as? JsonObject
+    private fun validateDefinitions(enrichedWork: EnrichedWork): AccountingStep<HotSpotCollectionOutcome> {
+        val sourcesWork = enrichedWork.selectedWork.sourcesWork
+        val admitted = sourcesWork.envelopeWork.retained.admitted
+        val definitions = sourcesWork.sources["definitions"] as? JsonObject
         val topComplete = (definitions?.get("complete") as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
         val finalComplete = ((definitions?.get("final") as? JsonObject)?.get("complete") as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
-        val flagsDisagree = topComplete != null && finalComplete != null && topComplete != finalComplete
-        val complete = topComplete ?: finalComplete ?: false
         val defLost = definitions?.let { parseCanonicalOrAlias(it, "lost", "lost") }
-        val preFailure = when {
-            definitions == null -> HotSpotCollectionOutcome.Unknown("definitions receipt missing", listOf("definitions"))
-            flagsDisagree -> HotSpotCollectionOutcome.Unknown("definitions complete flags disagree", listOf("definitions"))
-            !complete -> HotSpotCollectionOutcome.Unknown("definitions accounting incomplete", listOf("definitions"))
-            defLost == null -> HotSpotCollectionOutcome.Unknown("definitions lost missing or malformed", listOf("definitions"))
-            else -> null
+        return when {
+            definitions == null -> AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("definitions receipt missing", listOf("definitions")))
+            topComplete != null && finalComplete != null && topComplete != finalComplete ->
+                AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("definitions complete flags disagree", listOf("definitions")))
+            !(topComplete ?: finalComplete ?: false) ->
+                AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("definitions accounting incomplete", listOf("definitions")))
+            defLost == null -> AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("definitions lost missing or malformed", listOf("definitions")))
+            else ->
+                validateSourceIdentity("definitions", definitions, admitted.defAdmission)
+                    .then { defMapId ->
+                        if (!admitted.isModelOnly) {
+                            AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("independent native source admission unavailable", listOf("definitions")))
+                        } else {
+                            reconcileTotal(ReconciledWork(enrichedWork, defLost, defMapId))
+                        }
+                    }
         }
-        if (preFailure != null) return AccountingStep.Fail(preFailure)
-        return validateSourceIdentity("definitions", checkNotNull(definitions), checkNotNull(work.defAdmission))
-            .then { defMapId ->
-                if (!work.isModelOnly) {
-                    AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("independent native source admission unavailable", listOf("definitions")))
-                } else {
-                    reconcileTotal(work.copy(defLost = checkNotNull(defLost), defMapId = defMapId))
-                }
-            }
     }
 
-    private fun reconcileTotal(work: AccountingWork): AccountingStep<HotSpotCollectionOutcome> {
-        val l1 = checkedAdd(work.selectedLost, work.enrichmentLost)
+    private fun reconcileTotal(work: ReconciledWork): AccountingStep<HotSpotCollectionOutcome> {
+        val enrichedWork = work.enrichedWork
+        val selectedWork = enrichedWork.selectedWork
+        val retained = selectedWork.sourcesWork.envelopeWork.retained
+        val target = retained.admitted.target
+        val l1 = checkedAdd(selectedWork.selectedLost, enrichedWork.enrichmentLost)
         val l2 = l1?.let { checkedAdd(it, work.defLost) }
-        val totalLost = l2?.let { checkedAdd(it, work.retentionLoss) }
-        val overflowFailure = when {
-            l1 == null -> HotSpotCollectionOutcome.Unknown("total loss overflow", listOf("selected_events", "enrichment"))
-            l2 == null -> HotSpotCollectionOutcome.Unknown("total loss overflow", listOf("definitions"))
-            totalLost == null -> HotSpotCollectionOutcome.Unknown("total loss overflow", listOf("retention"))
-            else -> null
+        val totalLost = l2?.let { checkedAdd(it, retained.retentionLoss) }
+        return when {
+            l1 == null -> AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("total loss overflow", listOf("selected_events", "enrichment")))
+            l2 == null -> AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("total loss overflow", listOf("definitions")))
+            totalLost == null -> AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("total loss overflow", listOf("retention")))
+            else -> {
+                val identities = mapOf(
+                    "session" to target.sessionId,
+                    "pid" to target.pid.toString(),
+                    "birth" to target.startTicks.toString(),
+                    "selected_events_map_id" to selectedWork.selectedMapId.toString(),
+                    "definitions_map_id" to work.defMapId.toString(),
+                    "model_only" to "true",
+                )
+                val sourceLosses = mapOf(
+                    "selected_events" to selectedWork.selectedLost,
+                    "enrichment" to enrichedWork.enrichmentLost,
+                    "definitions" to work.defLost,
+                    "retention" to retained.retentionLoss,
+                )
+                val outcome = if (totalLost == 0uL) {
+                    HotSpotCollectionOutcome.ReconciledWithoutLoss(identities)
+                } else {
+                    HotSpotCollectionOutcome.ReconciledWithLoss(totalLost, sourceLosses, identities)
+                }
+                AccountingStep.Ok(outcome)
+            }
         }
-        if (overflowFailure != null) return AccountingStep.Fail(overflowFailure)
-
-        val identities = mapOf(
-            "session" to work.sessionId,
-            "pid" to work.pid.toString(),
-            "birth" to work.startTicks.toString(),
-            "selected_events_map_id" to work.selectedMapId.toString(),
-            "definitions_map_id" to work.defMapId.toString(),
-            "model_only" to "true",
-        )
-        val sourceLosses = mapOf(
-            "selected_events" to work.selectedLost,
-            "enrichment" to work.enrichmentLost,
-            "definitions" to work.defLost,
-            "retention" to work.retentionLoss,
-        )
-        val outcome = if (checkNotNull(totalLost) == 0uL) {
-            HotSpotCollectionOutcome.ReconciledWithoutLoss(identities)
-        } else {
-            HotSpotCollectionOutcome.ReconciledWithLoss(totalLost, sourceLosses, identities)
-        }
-        return AccountingStep.Ok(outcome)
     }
 }

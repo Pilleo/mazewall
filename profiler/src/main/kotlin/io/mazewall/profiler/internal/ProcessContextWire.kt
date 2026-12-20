@@ -156,20 +156,11 @@ internal object ProcessContextWire {
         value: String,
         limit: Int,
         label: String,
-    ) {
-        val encoded = value.toByteArray(Charsets.UTF_8)
-        require(encoded.size <= limit) { "$label exceeds bound" }
-        output.writeInt(encoded.size)
-        output.write(encoded)
-    }
+    ) = writeBoundedWireString(output, value, limit) { "$label exceeds bound" }
 
     private fun readString(
         input: DataInputStream,
         limit: Int,
         label: String,
-    ): String {
-        val size = input.readInt()
-        require(size in 0..limit) { "Invalid $label size: $size" }
-        return decodeTraceUtf8(ByteArray(size).also(input::readFully))
-    }
+    ): String = readBoundedWireString(input, limit) { size -> "Invalid $label size: $size" }
 }

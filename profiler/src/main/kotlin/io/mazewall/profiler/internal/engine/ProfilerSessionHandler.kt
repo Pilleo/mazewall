@@ -94,10 +94,7 @@ internal class ProfilerSessionHandler(
         private val socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         private val deadline: Deadline,
     ) : NotificationWork {
-        private var control: ControlSocketExchange? = null
-        private var sentRecorded = false
-        private var preparing: ProfilerPreparationJob? = null
-        private var completed = false
+        private var workPhase: WorkPhase = WorkPhase.Idle
         private var completionWakeup: NotificationCompletionWakeup? = null
 
         override fun bindCompletionWakeup(wakeup: NotificationCompletionWakeup) {
@@ -108,7 +105,7 @@ internal class ProfilerSessionHandler(
         @Suppress("TooGenericExceptionCaught")
         context(arena: NativeArena)
         override fun poll(): NotificationProgress {
-            check(!completed) { "Notification work is already terminal" }
+            check(workPhase !is WorkPhase.Completed) { "Notification work is already terminal" }
             return try {
                 advance()
             } catch (failure: Exception) {
@@ -119,21 +116,36 @@ internal class ProfilerSessionHandler(
         }
 
         override fun close() {
-            if (!completed) terminateSession()
-            completed = true
-            preparing?.close()
+            val previous = workPhase
+            workPhase = WorkPhase.Completed
+            if (previous !is WorkPhase.Completed) terminateSession()
+            if (previous is WorkPhase.Preparing) previous.job.close()
         }
 
         context(arena: NativeArena)
-        private fun advance(): NotificationProgress {
-            val exchange = control ?: return advancePreparation()
-            return advanceAck(exchange)
-        }
+        private fun advance(): NotificationProgress =
+            when (val current = workPhase) {
+                WorkPhase.Idle -> advanceIdle()
+                is WorkPhase.Preparing -> advancePreparing(current.job)
+                is WorkPhase.AwaitingAck -> advanceAck(current)
+                WorkPhase.Completed -> error("Notification work is already terminal")
+            }
 
         context(arena: NativeArena)
-        private fun advancePreparation(): NotificationProgress {
+        private fun advanceIdle(): NotificationProgress {
             val current = state as? ProfilerState.ActiveSession ?: return reply(ECONNRESET, NotifResult.TERMINATE)
-            val job = preparing ?: submitPreparation()
+            val job = submitPreparation()
+            workPhase = WorkPhase.Preparing(job)
+            return if (!job.result.isDone) {
+                NotificationProgress.Await
+            } else {
+                completePreparation(current, job.result.join())
+            }
+        }
+
+        context(arena: NativeArena)
+        private fun advancePreparing(job: ProfilerPreparationJob): NotificationProgress {
+            val current = state as? ProfilerState.ActiveSession ?: return reply(ECONNRESET, NotifResult.TERMINATE)
             return if (!job.result.isDone) {
                 NotificationProgress.Await
             } else {
@@ -153,12 +165,13 @@ internal class ProfilerSessionHandler(
             val frame = io.mazewall.profiler.internal.TraceEventEncoder
                 .encode(event)
             val newExchange = ControlSocketExchange(ioOps.raw, ioOps.controlMemory(), socketFd, frame, ACK_BUF_SIZE.toInt(), deadline, minimumResponseSize = 1)
-            control = newExchange
+            val awaiting = WorkPhase.AwaitingAck(newExchange)
+            workPhase = awaiting
             state = transitionToAckWait(current, notification.id, event)
             // Completing preparation creates a locally runnable control exchange. Drive its
             // first nonblocking write now; otherwise an eventfd wakeup would be consumed
             // before the exchange is armed and the reactor would sleep until the deadline.
-            return advanceAck(newExchange)
+            return advanceAck(awaiting)
         }
 
         private fun submitPreparation(): ProfilerPreparationJob {
@@ -167,18 +180,18 @@ internal class ProfilerSessionHandler(
             return preparation
                 .submit(notification, syscallMap[notification.nr] ?: "SYSCALL_${notification.nr}")
                 .also {
-                    preparing = it
                     it.result.whenComplete { _, _ -> wakeup.signal() }
                 }
         }
 
         context(arena: NativeArena)
-        private fun advanceAck(exchange: ControlSocketExchange): NotificationProgress {
+        private fun advanceAck(awaiting: WorkPhase.AwaitingAck): NotificationProgress {
+            val exchange = awaiting.exchange
             val waiting = checkNotNull(state as? ProfilerState.WaitingForAck)
             val bytes = try {
                 val received = exchange.poll()
-                if (exchange.requestSent && !sentRecorded) {
-                    sentRecorded = true
+                if (exchange.requestSent && !awaiting.sentRecorded) {
+                    awaiting.sentRecorded = true
                     ledger.record(SessionEvent.EventSent(System.nanoTime(), notification.pid.toLong()))
                 }
                 received ?: return NotificationProgress.Await
@@ -205,7 +218,11 @@ internal class ProfilerSessionHandler(
                     ledger.record(SessionEvent.AckReceived(System.nanoTime(), notification.pid.toLong()))
                     val transition = ProfilerSessionMachine.evaluate(waiting, ProfilerSessionEvent.AckSucceeded(ack.action))
                     state = transition.state
-                    val result = if (transition.passThrough) NotifResult.PASS_THROUGH else NotifResult.HANDLED
+                    val result = when (transition.directive) {
+                        SessionDirective.EnterPassThrough -> NotifResult.PASS_THROUGH
+                        SessionDirective.Continue, SessionDirective.BypassNoise -> NotifResult.HANDLED
+                        is SessionDirective.Terminate -> NotifResult.TERMINATE
+                    }
                     reply(0, result, ack.action == ProfilerAckOutcome.Action.Shutdown)
                 }
                 is ProfilerAckOutcome.Rejected -> {
@@ -238,7 +255,7 @@ internal class ProfilerSessionHandler(
             shutdown: Boolean,
             outcome: UserNotifReplyResult,
         ) {
-            completed = true
+            workPhase = WorkPhase.Completed
             when (outcome) {
                 UserNotifReplyResult.Sent -> {
                     if (errno == 0) {
@@ -258,6 +275,21 @@ internal class ProfilerSessionHandler(
                 }
             }
         }
+    }
+
+    private sealed interface WorkPhase {
+        data object Idle : WorkPhase
+
+        class Preparing(
+            val job: ProfilerPreparationJob,
+        ) : WorkPhase
+
+        class AwaitingAck(
+            val exchange: ControlSocketExchange,
+            var sentRecorded: Boolean = false,
+        ) : WorkPhase
+
+        data object Completed : WorkPhase
     }
 
     private fun terminateSession(): NotifResult {

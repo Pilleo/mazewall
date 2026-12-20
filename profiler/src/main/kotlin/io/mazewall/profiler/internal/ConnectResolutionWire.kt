@@ -87,19 +87,10 @@ internal object ConnectResolutionWire {
         output: DataOutputStream,
         value: String,
         limit: Int,
-    ) {
-        val bytes = value.toByteArray(Charsets.UTF_8)
-        require(bytes.size <= limit) { "CONNECT evidence exceeds bound" }
-        output.writeInt(bytes.size)
-        output.write(bytes)
-    }
+    ) = writeBoundedWireString(output, value, limit) { "CONNECT evidence exceeds bound" }
 
     private fun readString(
         input: DataInputStream,
         limit: Int,
-    ): String {
-        val size = input.readInt()
-        require(size in 0..limit) { "Invalid CONNECT evidence size" }
-        return decodeTraceUtf8(ByteArray(size).also(input::readFully))
-    }
+    ): String = readBoundedWireString(input, limit) { "Invalid CONNECT evidence size" }
 }
