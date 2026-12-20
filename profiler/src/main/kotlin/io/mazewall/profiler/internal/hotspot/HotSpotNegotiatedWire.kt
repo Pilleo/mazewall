@@ -8,10 +8,37 @@ internal const val HOTSPOT_GADGET_REVISION = "7097db144ccd8dab15373f27ec98d2c3d2
 internal const val HOTSPOT_PROFILER_REVISION = "ef6cf29492c8a980f889052903fa2dd0c0765cc0"
 internal const val HOTSPOT_PATCH_SHA256 = "7777c1fe5021ee864e4f64634def3c3fa76258a537342f58b1732417761467fe"
 
-internal data class CapturedHotSpotIdentity(
-    val state: String,
-    val epoch: ULong?,
-)
+internal enum class HotSpotNonCheckedReason(
+    val wireValue: String,
+) {
+    UNKNOWN("unknown"),
+    READ_ERROR("read_error"),
+    IN_PROGRESS("in_progress"),
+    CHANGED("changed"),
+    UNSUPPORTED("unsupported"),
+    REGRESSED("regressed"),
+    ;
+
+    companion object {
+        private val byWireValue: Map<String, HotSpotNonCheckedReason> = entries.associateBy(HotSpotNonCheckedReason::wireValue)
+
+        fun fromWireOrNull(wireValue: String): HotSpotNonCheckedReason? = byWireValue[wireValue]
+    }
+}
+
+internal sealed interface CapturedHotSpotIdentity {
+    data class NonChecked(
+        val reason: HotSpotNonCheckedReason,
+    ) : CapturedHotSpotIdentity
+
+    data class Stable(
+        val epoch: ULong,
+    ) : CapturedHotSpotIdentity
+
+    data class SafepointEpochChecked(
+        val epoch: ULong,
+    ) : CapturedHotSpotIdentity
+}
 
 internal data class NegotiatedOccurrenceIdentity(
     val cpu: UInt,
@@ -22,15 +49,6 @@ internal data class NegotiatedOccurrenceIdentity(
 
 /** Host-side wire invariants for negotiated strict (schema 2) and observed (schema 3) streams. */
 internal object HotSpotNegotiatedWire {
-    private val nonCheckedIdentityStates = setOf(
-        "unknown",
-        "read_error",
-        "in_progress",
-        "changed",
-        "unsupported",
-        "regressed",
-    )
-
     fun validateProvider(provider: JsonObject) {
         checkHotSpotProtocol(
             provider.text("name") == "otel-ebpf-profiler-via-gadget" &&
@@ -43,12 +61,12 @@ internal object HotSpotNegotiatedWire {
 
     fun validateTerminalProvider(
         evidence: JsonObject,
-        attribution: String,
+        attribution: HotSpotAttribution,
         expectation: HotSpotCaptureExpectation,
     ) {
         val rawProvider = evidence["provider"]
         val hasProvider = rawProvider != null && rawProvider != JsonNull
-        if (expectation is HotSpotCaptureExpectation.Observed || attribution == "event_correlated") {
+        if (expectation is HotSpotCaptureExpectation.Observed || attribution == HotSpotAttribution.EVENT_CORRELATED) {
             checkHotSpotProtocol(hasProvider, "correlated evidence lacks provider provenance")
         }
         if (hasProvider) {
@@ -69,13 +87,16 @@ internal object HotSpotNegotiatedWire {
             )
         }
         val state = identity.text("state")
-        if (state in nonCheckedIdentityStates) {
-            return CapturedHotSpotIdentity(state, epoch = null)
+        HotSpotNonCheckedReason.fromWireOrNull(state)?.let { reason ->
+            return CapturedHotSpotIdentity.NonChecked(reason)
         }
-        if (state == "safepoint_epoch_checked") {
-            checkHotSpotProtocol(terminal, "captured HotSpot identity cannot be checked")
-        } else {
-            checkHotSpotProtocol(state == "stable", "unknown HotSpot identity state $state")
+        val checked = when (state) {
+            "safepoint_epoch_checked" -> {
+                checkHotSpotProtocol(terminal, "captured HotSpot identity cannot be checked")
+                true
+            }
+            "stable" -> false
+            else -> throw HotSpotProtocolException("unknown HotSpot identity state $state")
         }
         val epoch = identity.optionalUlong("epoch")
             ?: throw HotSpotProtocolException("invalid stable/checked HotSpot epoch")
@@ -90,7 +111,7 @@ internal object HotSpotNegotiatedWire {
                 ?.toLongOrNull()
             checkHotSpotProtocol(readError == 0L, "invalid stable/checked HotSpot epoch")
         }
-        return CapturedHotSpotIdentity(state, epoch)
+        return if (checked) CapturedHotSpotIdentity.SafepointEpochChecked(epoch) else CapturedHotSpotIdentity.Stable(epoch)
     }
 
     fun validateEventOccurrence(
@@ -121,7 +142,7 @@ internal object HotSpotNegotiatedWire {
                 null
             }
         val capturedEpoch =
-            if (expectation is HotSpotCaptureExpectation.Strict && parsedIdentity?.state == "stable") {
+            if (expectation is HotSpotCaptureExpectation.Strict && parsedIdentity is CapturedHotSpotIdentity.Stable) {
                 parsedIdentity.epoch
             } else {
                 null
@@ -143,13 +164,12 @@ internal object HotSpotNegotiatedWire {
             } else {
                 null
             }
-        if (evidence.attribution == "event_correlated") {
+        if (evidence.attribution == HotSpotAttribution.EVENT_CORRELATED) {
             checkHotSpotProtocol(binding.correlationId > 0uL, "resolved evidence lacks correlation")
             if (expectation is HotSpotCaptureExpectation.Strict) {
                 checkHotSpotProtocol(
                     binding.capturedEpoch != null &&
-                        terminalIdentity != null &&
-                        terminalIdentity.state == "safepoint_epoch_checked" &&
+                        terminalIdentity is CapturedHotSpotIdentity.SafepointEpochChecked &&
                         terminalIdentity.epoch == binding.capturedEpoch,
                     "strict terminal does not match captured HotSpot epoch",
                 )

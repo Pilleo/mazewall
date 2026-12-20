@@ -34,7 +34,7 @@ internal object HotSpotCoverageAdapter {
             strategyReason = if (live) "explicit HotSpot process-wide window; selected handler entries include background threads" else "HotSpot schema-1 evidence replay; replay is not live capture",
             processWide = true,
             observations = emptyList(),
-            stacks = if (evidence.records.any { it.evidence.attribution == "event_correlated" }) StackAttribution.CAPTURED else StackAttribution.SKIPPED,
+            stacks = if (evidence.records.any { it.evidence.attribution == HotSpotAttribution.EVENT_CORRELATED }) StackAttribution.CAPTURED else StackAttribution.SKIPPED,
             droppedEvents = evidence.summary.observedEventLoss
                 ?.coerceAtMost(Int.MAX_VALUE.toULong())
                 ?.toInt() ?: 0,

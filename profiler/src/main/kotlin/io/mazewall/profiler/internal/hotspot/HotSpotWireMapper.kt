@@ -21,13 +21,12 @@ internal class HotSpotWireMapper(
 
     fun evidence(row: HotSpotWireRecord): HotSpotStackEvidence {
         val evidence = row.objectValue.objectField("evidence")
-        val attribution = evidence.text("attribution")
-        checkHotSpotProtocol(attribution in setOf("event_correlated", "unavailable", "skipped"), "unsupported attribution terminal")
+        val attribution = HotSpotAttribution.parse(evidence.text("attribution"))
         val source = evidence.array("frames")
         checkHotSpotProtocol(source.size <= limits.maxFramesPerEvidence, "symbolized frame limit exceeded")
         val frames = source.map { frame(it as? JsonObject ?: throw HotSpotProtocolException("frame is not an object")) }
         val provider = (evidence["provider"] as? JsonObject)?.let { HotSpotProvider(it.text("name"), it.text("gadget_revision"), it.text("profiler_revision"), it.text("patch_sha256")) }
-        checkHotSpotProtocol(attribution != "event_correlated" || (provider != null && frames.isNotEmpty()), "correlated evidence lacks provider/frames")
+        checkHotSpotProtocol(attribution != HotSpotAttribution.EVENT_CORRELATED || (provider != null && frames.isNotEmpty()), "correlated evidence lacks provider/frames")
         val errors = evidence["raw_errors"]
             ?.let {
             evidence.array("raw_errors").map { error -> (error as? JsonPrimitive)?.takeIf { it.isString }?.content ?: throw HotSpotProtocolException("invalid raw error") }

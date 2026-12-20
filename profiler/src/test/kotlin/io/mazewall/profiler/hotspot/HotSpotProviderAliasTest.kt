@@ -6,6 +6,7 @@ import io.mazewall.profiler.api.HotSpotObservationTarget
 import io.mazewall.profiler.internal.hotspot.HotSpotCaptureExpectation
 import io.mazewall.profiler.internal.hotspot.HotSpotCollectorTiming
 import io.mazewall.profiler.internal.hotspot.HotSpotProtocolException
+import io.mazewall.profiler.internal.hotspot.HotSpotRecordKind
 import io.mazewall.profiler.internal.hotspot.HotSpotReplayLimits
 import io.mazewall.profiler.internal.hotspot.HotSpotSessionEvent
 import io.mazewall.profiler.internal.hotspot.HotSpotSessionInterpreter
@@ -69,7 +70,7 @@ class HotSpotProviderAliasTest {
             val rows = fixture(schema).map { it.replace("\"provider\":{", "\"provider\":{$extension,") }
             consume(schema, rows)
             HotSpotWireReader(HotSpotReplayLimits(), schema).read((rows.joinToString("\n") + "\n").byteInputStream()) { row ->
-                if (row.kind == "enrichment") {
+                if (row.kind == HotSpotRecordKind.ENRICHMENT) {
                     assertEquals(rows[3], row.rawJson)
                     assertTrue(HotSpotWireMapper(HotSpotReplayLimits()).evidence(row).rawJson.contains(extension))
                 }

@@ -22,30 +22,50 @@ internal class HotSpotEvidenceAssembler(
     ): Accumulator = Accumulator(initialAdmittedPayloadBytes, initialDiscardedPayloadBytes)
 
     private sealed interface OccurrenceState {
-        data object Legacy : OccurrenceState
+        val identityOrNull: NegotiatedOccurrenceIdentity?
+
+        data object Legacy : OccurrenceState {
+            override val identityOrNull: NegotiatedOccurrenceIdentity? = null
+        }
 
         data class AwaitingTerminal(
             val identity: NegotiatedOccurrenceIdentity,
-        ) : OccurrenceState
+        ) : OccurrenceState {
+            override val identityOrNull: NegotiatedOccurrenceIdentity = identity
+        }
 
         data class Paired(
             val identity: NegotiatedOccurrenceIdentity,
-        ) : OccurrenceState
+        ) : OccurrenceState {
+            override val identityOrNull: NegotiatedOccurrenceIdentity = identity
+        }
+
+        data class Recovered(
+            val identity: NegotiatedOccurrenceIdentity,
+        ) : OccurrenceState {
+            override val identityOrNull: NegotiatedOccurrenceIdentity = identity
+        }
+    }
+
+    private sealed interface RetentionBuffer {
+        data object Discarded : RetentionBuffer
+
+        class Retained(
+            var bytes: Int = 0,
+            var event: HotSpotEvent? = null,
+            var evidence: HotSpotStackEvidence? = null,
+        ) : RetentionBuffer
     }
 
     private class Tracked(
-        val retain: Boolean,
+        retain: Boolean,
         var state: OccurrenceState = OccurrenceState.Legacy,
     ) {
-        var event: HotSpotEvent? = null
-        var evidence: HotSpotStackEvidence? = null
+        var retention: RetentionBuffer = if (retain) RetentionBuffer.Retained() else RetentionBuffer.Discarded
         var seenEvent = false
         var seenTerminal = false
-        var bytes = 0
-        var retained = retain
-        var correlationId = 0uL
-        var cpu = 0u
-        var recovered = false
+        val retained: Boolean get() = retention is RetentionBuffer.Retained
+        val retainedBytes: Int get() = (retention as? RetentionBuffer.Retained)?.bytes ?: 0
     }
 
     internal inner class Accumulator(
@@ -75,6 +95,13 @@ internal class HotSpotEvidenceAssembler(
         private val mapper = HotSpotWireMapper(limits)
         val hasSession: Boolean get() = session != null
 
+        fun attachSession(sessionId: String) {
+            checkPayloadFailure()
+            checkHotSpotProtocol(summary == null, "record after terminal summary")
+            if (session == null) session = sessionId
+            checkHotSpotProtocol(session == sessionId, "collector session changed")
+        }
+
         fun accept(row: HotSpotWireRecord) {
             checkPayloadFailure()
             checkHotSpotProtocol(summary == null, "record after terminal summary")
@@ -82,12 +109,15 @@ internal class HotSpotEvidenceAssembler(
             if (session == null) session = row.sessionId
             checkHotSpotProtocol(session == row.sessionId, "collector session changed")
             when (row.kind) {
-                "collector_attached" -> Unit
-                "event" -> acceptEvent(row)
-                "enrichment" -> acceptTerminal(row)
-                "recovery" -> acceptRecoveryRecord(row)
-                "session_summary" -> acceptSummary(row)
-                else -> throw HotSpotProtocolException("unsupported collector record kind ${row.kind}")
+                HotSpotRecordKind.COLLECTOR_ATTACHED -> Unit
+                HotSpotRecordKind.EVENT -> acceptEvent(row)
+                HotSpotRecordKind.ENRICHMENT -> acceptTerminal(row)
+                HotSpotRecordKind.RECOVERY -> acceptRecoveryRecord(row)
+                HotSpotRecordKind.SESSION_SUMMARY -> acceptSummary(row)
+                HotSpotRecordKind.SESSION_STARTED,
+                HotSpotRecordKind.COLLECTOR_READY,
+                HotSpotRecordKind.COLLECTOR_ERROR,
+                -> throw HotSpotProtocolException("unsupported collector record kind ${row.kind.wireName}")
             }
         }
 
@@ -170,7 +200,7 @@ internal class HotSpotEvidenceAssembler(
             record: Tracked?,
             size: Int,
         ) {
-            val prior = record?.bytes ?: 0
+            val prior = record?.retainedBytes ?: 0
             if (prior !in 0..bytes) payloadError()
             val retained = record?.retained ?: (retainedCount < limits.maxRetainedOccurrences)
             if (!retained && prior != 0) payloadError()
@@ -181,15 +211,25 @@ internal class HotSpotEvidenceAssembler(
         }
 
         private fun checkPayloadCapacity(row: HotSpotWireRecord) {
-            if (row.kind != "event" && row.kind != "enrichment" && row.kind != "recovery") return
-            val size = row.byteSize
-            validateLedgerState(size)
-            if (row.kind == "recovery") {
-                val discarded = if (size > limits.maxRetainedBytes - bytes) size.toLong() else 0L
-                verifyPayloadArithmetic(size, 0, discarded, discarded == 0L)
-                return
+            when (row.kind) {
+                HotSpotRecordKind.EVENT,
+                HotSpotRecordKind.ENRICHMENT,
+                -> {
+                    validateLedgerState(row.byteSize)
+                    checkOccurrencePayload(tracked[row.eventId], row.byteSize)
+                }
+                HotSpotRecordKind.RECOVERY -> {
+                    validateLedgerState(row.byteSize)
+                    val discarded = if (row.byteSize > limits.maxRetainedBytes - bytes) row.byteSize.toLong() else 0L
+                    verifyPayloadArithmetic(row.byteSize, 0, discarded, discarded == 0L)
+                }
+                HotSpotRecordKind.COLLECTOR_ATTACHED,
+                HotSpotRecordKind.SESSION_STARTED,
+                HotSpotRecordKind.COLLECTOR_READY,
+                HotSpotRecordKind.COLLECTOR_ERROR,
+                HotSpotRecordKind.SESSION_SUMMARY,
+                -> Unit
             }
-            checkOccurrencePayload(tracked[row.eventId], size)
         }
 
         private fun checkedRetainedAdd(
@@ -226,26 +266,27 @@ internal class HotSpotEvidenceAssembler(
             record: Tracked,
             size: Int,
         ) {
-            if (size < 0 || bytes < 0 || record.bytes < 0 || record.bytes > bytes) payloadError()
-            if (!record.retained) {
-                accountPayload(size, size.toLong())
-                return
+            val buffer = when (val current = record.retention) {
+                RetentionBuffer.Discarded -> {
+                    if (size < 0 || bytes < 0) payloadError()
+                    accountPayload(size, size.toLong())
+                    return
+                }
+                is RetentionBuffer.Retained -> current
             }
+            if (size < 0 || bytes < 0 || buffer.bytes < 0 || buffer.bytes > bytes) payloadError()
             if (size > limits.maxRetainedBytes - bytes) {
                 if (retainedCount <= 0) payloadError()
-                accountPayload(size, size.toLong() + record.bytes.toLong())
-                bytes -= record.bytes
-                record.bytes = 0
-                record.retained = false
-                record.event = null
-                record.evidence = null
+                accountPayload(size, size.toLong() + buffer.bytes.toLong())
+                bytes -= buffer.bytes
+                record.retention = RetentionBuffer.Discarded
                 retainedCount--
             } else {
                 val nextBytes = checkedRetainedAdd(bytes, size)
-                val nextRecordBytes = checkedRetainedAdd(record.bytes, size)
+                val nextRecordBytes = checkedRetainedAdd(buffer.bytes, size)
                 accountPayload(size, 0L)
                 bytes = nextBytes
-                record.bytes = nextRecordBytes
+                buffer.bytes = nextRecordBytes
             }
         }
 
@@ -264,8 +305,6 @@ internal class HotSpotEvidenceAssembler(
                     HotSpotObservedWire.event(row, expectation.target)
                 }
                 record.state = OccurrenceState.AwaitingTerminal(negotiated)
-                record.cpu = negotiated.cpu
-                record.correlationId = negotiated.correlationId
             }
             val identity = event.pid.value to event.processStartTicks
             checkHotSpotProtocol(target == null || target == identity, "target/process generation changed")
@@ -273,7 +312,7 @@ internal class HotSpotEvidenceAssembler(
             record.seenEvent = true
             eventOrder.add(row.eventId ?: throw HotSpotProtocolException("event lacks occurrence identity"))
             charge(record, row.byteSize)
-            if (record.retained) record.event = event
+            (record.retention as? RetentionBuffer.Retained)?.event = event
         }
 
         private fun terminalRecord(row: HotSpotWireRecord): Tracked {
@@ -301,14 +340,13 @@ internal class HotSpotEvidenceAssembler(
                 record.state = OccurrenceState.Paired(awaiting.identity)
             }
             when (evidence.attribution) {
-                "event_correlated" -> resolved++
-                "unavailable" -> unavailable++
-                "skipped" -> skipped++
-                else -> throw HotSpotProtocolException("unsupported terminal attribution")
+                HotSpotAttribution.EVENT_CORRELATED -> resolved++
+                HotSpotAttribution.UNAVAILABLE -> unavailable++
+                HotSpotAttribution.SKIPPED -> skipped++
             }
             record.seenTerminal = true
             charge(record, row.byteSize)
-            if (record.retained) record.evidence = evidence
+            (record.retention as? RetentionBuffer.Retained)?.evidence = evidence
         }
 
         fun finish(receipt: HotSpotWireReceipt? = null): StructuredProfileEvidence {
@@ -329,15 +367,16 @@ internal class HotSpotEvidenceAssembler(
         private fun acceptRecovery(row: HotSpotWireRecord) {
             val record = tracked[row.eventId] ?: throw HotSpotProtocolException("orphan recovery")
             val value = row.objectValue.objectField("recovery")
+            val paired = record.state as? OccurrenceState.Paired
             checkHotSpotProtocol(
                 record.seenTerminal &&
-                    !record.recovered &&
-                    record.correlationId > 0uL &&
-                    value.ulong("correlation_id") == record.correlationId &&
+                    paired != null &&
+                    paired.identity.correlationId > 0uL &&
+                    value.ulong("correlation_id") == paired.identity.correlationId &&
                     value.ulong("recovery_boot_ns") > 0uL,
                 "invalid recovery reference",
             )
-            record.recovered = true
+            record.state = OccurrenceState.Recovered(checkNotNull(paired).identity)
             if (value.boolean("invalidated")) recoveryInvalidations++
             if (!value.optionalText("error").isNullOrEmpty()) recoveryErrors++
         }
@@ -352,7 +391,10 @@ internal class HotSpotEvidenceAssembler(
                 "summary recovery counts mismatch",
             )
             val possible = value.objectField("selected_event_accounting").uint("possible_cpus")
-            checkHotSpotProtocol(tracked.values.all { it.cpu < possible }, "event CPU outside possible cardinality")
+            checkHotSpotProtocol(
+                tracked.values.all { (it.state.identityOrNull?.cpu ?: 0u) < possible },
+                "event CPU outside possible cardinality",
+            )
         }
 
         fun snapshot(): StructuredProfileEvidence {
@@ -377,13 +419,19 @@ internal class HotSpotEvidenceAssembler(
         ): StructuredProfileEvidence {
             val records = eventOrder.mapNotNull { id ->
                 val record = tracked.getValue(id)
-                if (record.retained && record.seenEvent && record.seenTerminal) HotSpotOccurrence(id, checkNotNull(record.event), checkNotNull(record.evidence)) else null
+                val buffer = record.retention as? RetentionBuffer.Retained
+                if (buffer != null && record.seenEvent && record.seenTerminal) {
+                    HotSpotOccurrence(id, checkNotNull(buffer.event), checkNotNull(buffer.evidence))
+                } else {
+                    null
+                }
             }
             val discardedOccurrences = tracked.values.count { !it.retained }.toULong()
             var reconstructedBytes = 0
             for (record in tracked.values) {
-                if (record.retained && record.seenEvent && record.seenTerminal) {
-                    reconstructedBytes = Math.addExact(reconstructedBytes, record.bytes)
+                val buffer = record.retention as? RetentionBuffer.Retained
+                if (buffer != null && record.seenEvent && record.seenTerminal) {
+                    reconstructedBytes = Math.addExact(reconstructedBytes, buffer.bytes)
                 }
             }
             for (recoveryJson in recoveries) {

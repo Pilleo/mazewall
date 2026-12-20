@@ -13,41 +13,48 @@ private const val EVENT_FIELDS = "session_id,event_id,cpu,sequence,host_pid,host
 
 /** Observable schema3 invariants from hotspot-bridge/wire; no metadata-lifetime claim. */
 internal object HotSpotObservedWire {
+    private enum class ObservedPayload(
+        val key: String,
+        val requiresEventId: Boolean,
+        val requiredFields: String,
+    ) {
+        LIFECYCLE("lifecycle", false, "pid,clock_domain,boot_ns,runtime_profile,provider"),
+        EVENT("event", true, EVENT_FIELDS),
+        EVIDENCE("evidence", true, "attribution,walk,scope_lookup,provider,frames"),
+        RECOVERY("recovery", true, "correlation_id,recovery_boot_ns,invalidated"),
+        SUMMARY("summary", false, "enrichment,collection_health,terminal_accounting_complete"),
+    }
+
     fun record(row: HotSpotWireRecord) {
         val value = row.objectValue
         checkHotSpotProtocol(!value.boolean("policy_eligibility"), "observations cannot be policy eligible")
         val payload = when (row.kind) {
-            "session_started", "collector_ready", "collector_error" -> "lifecycle"
-            "event" -> "event"
-            "enrichment" -> "evidence"
-            "recovery" -> "recovery"
-            "session_summary" -> "summary"
-            else -> throw HotSpotProtocolException("unsupported observed row")
+            HotSpotRecordKind.SESSION_STARTED,
+            HotSpotRecordKind.COLLECTOR_READY,
+            HotSpotRecordKind.COLLECTOR_ERROR,
+            -> ObservedPayload.LIFECYCLE
+            HotSpotRecordKind.EVENT -> ObservedPayload.EVENT
+            HotSpotRecordKind.ENRICHMENT -> ObservedPayload.EVIDENCE
+            HotSpotRecordKind.RECOVERY -> ObservedPayload.RECOVERY
+            HotSpotRecordKind.SESSION_SUMMARY -> ObservedPayload.SUMMARY
+            HotSpotRecordKind.COLLECTOR_ATTACHED -> throw HotSpotProtocolException("unsupported observed row")
         }
-        checkHotSpotProtocol(listOf("lifecycle", "event", "evidence", "recovery", "summary").count { value.containsKey(it) } == 1, "ambiguous row payload")
-        val body = value.objectField(payload)
+        checkHotSpotProtocol(ObservedPayload.entries.count { value.containsKey(it.key) } == 1, "ambiguous row payload")
+        val body = value.objectField(payload.key)
         requiredPayload(payload, body)
-        checkHotSpotProtocol((row.eventId != null) == (payload in setOf("event", "evidence", "recovery")), "invalid occurrence row shape")
+        checkHotSpotProtocol((row.eventId != null) == payload.requiresEventId, "invalid occurrence row shape")
         checkHotSpotProtocol(':' !in row.sessionId, "invalid session identity")
-        if (payload == "lifecycle" && row.kind != "collector_error") {
+        if (payload == ObservedPayload.LIFECYCLE && row.kind != HotSpotRecordKind.COLLECTOR_ERROR) {
             checkHotSpotProtocol(!body.containsKey("errno_causes"), "compound causes require collector_error")
         }
     }
 
     private fun requiredPayload(
-        payload: String,
+        payload: ObservedPayload,
         body: JsonObject,
     ) {
-        val fields = when (payload) {
-            "lifecycle" -> "pid,clock_domain,boot_ns,runtime_profile,provider"
-            "event" -> EVENT_FIELDS
-            "evidence" -> "attribution,walk,scope_lookup,provider,frames"
-            "recovery" -> "correlation_id,recovery_boot_ns,invalidated"
-            "summary" -> "enrichment,collection_health,terminal_accounting_complete"
-            else -> throw HotSpotProtocolException("unsupported observed payload")
-        }
-        required(body, fields)
-        if (payload == "evidence") {
+        required(body, payload.requiredFields)
+        if (payload == ObservedPayload.EVIDENCE) {
             for (frame in body.array("frames")) {
                 required(frame as? JsonObject ?: throw HotSpotProtocolException("invalid frame"), "provider_type,frame_type,function_name,function_offset,raw_position,position_domain,error_frame")
             }

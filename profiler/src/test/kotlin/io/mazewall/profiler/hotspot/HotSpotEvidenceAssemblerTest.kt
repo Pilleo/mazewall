@@ -1,5 +1,6 @@
 package io.mazewall.profiler.hotspot
 
+import io.mazewall.profiler.internal.hotspot.HotSpotAttribution
 import io.mazewall.profiler.internal.hotspot.HotSpotEvidenceAssembler
 import io.mazewall.profiler.internal.hotspot.HotSpotEvidenceDocument
 import io.mazewall.profiler.internal.hotspot.HotSpotProtocolException
@@ -216,7 +217,7 @@ class HotSpotEvidenceAssemblerTest {
             .replace("\"provider\":", "\"reason\":\"native_permission_failure\",\"raw_errors\":[\"EPERM\"],\"provider\":")
         val snapshot = replay(event(1), unavailable, summary(1).replace("\"resolved\":1,\"unavailable\":0", "\"resolved\":0,\"unavailable\":1"))
         assertEquals(
-            "unavailable",
+            HotSpotAttribution.UNAVAILABLE,
             snapshot.records
             .single()
             .evidence.attribution,

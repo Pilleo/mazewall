@@ -83,8 +83,23 @@ internal data class HotSpotProvider(
     val patchSha256: String,
 )
 
+internal enum class HotSpotAttribution(
+    val wireValue: String,
+) {
+    EVENT_CORRELATED("event_correlated"),
+    UNAVAILABLE("unavailable"),
+    SKIPPED("skipped"),
+    ;
+
+    companion object {
+        private val byWireValue: Map<String, HotSpotAttribution> = entries.associateBy(HotSpotAttribution::wireValue)
+
+        fun parse(wireValue: String): HotSpotAttribution = byWireValue[wireValue] ?: throw HotSpotProtocolException("unsupported attribution terminal")
+    }
+}
+
 internal class HotSpotStackEvidence(
-    val attribution: String,
+    val attribution: HotSpotAttribution,
     val walk: String,
     val scopeLookup: String,
     val reason: String?,

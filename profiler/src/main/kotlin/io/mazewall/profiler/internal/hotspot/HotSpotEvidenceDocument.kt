@@ -277,7 +277,7 @@ private fun checkedAddULong(
             }
             val raw = packet.toString()
             checkHotSpotProtocol(raw.toByteArray().size <= limits.maxLineBytes * 2, "report occurrence exceeds byte limit")
-            val row = HotSpotWireRecord("event", session, id, packet, raw, raw.length)
+            val row = HotSpotWireRecord(HotSpotRecordKind.EVENT, session, id, packet, raw, raw.length)
             HotSpotOccurrence(id, mapper.event(row), mapper.evidence(row))
         }
     }
