@@ -2,6 +2,8 @@ package io.mazewall.landlock
 
 import io.mazewall.enforcer.api.InstallationEnvironment
 import io.mazewall.enforcer.api.PolicyDefinition
+import io.mazewall.enforcer.api.execution.ManagedRuntime
+import io.mazewall.enforcer.api.execution.PreparedOperationResources
 import io.mazewall.enforcer.internal.execution.DirectClaimAction
 import io.mazewall.enforcer.internal.execution.DirectClaimPermit
 import io.mazewall.enforcer.internal.execution.PreparedResourceSet
@@ -12,77 +14,115 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.LandlockRulesetAttrSegment
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.RuntimeSnapshot
 import io.mazewall.platform.engine.getFdOrThrow
+import io.mazewall.platform.fd.FdOwnership
+import io.mazewall.platform.fd.FdState
+import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.syscall.NativeArg
 
 /** One immutable ruleset and pinned object set, reused by every worker in a physical generation. */
 internal class PreparedLandlock private constructor(
     private val resources: PreparedResourceSet,
-    private var ruleset: LandlockRuleset<RulesetState.Building>?,
-    private val borrowedEnvironment: InstallationEnvironment?,
-    private val ownedEnvironment: InstallationEnvironment?,
-    private val claimedOperation: io.mazewall.enforcer.api.execution.PreparedOperationResources?,
+    private val mode: Mode,
+    private var ruleset: LandlockRuleset<RulesetState.Building>? = null,
 ) : AutoCloseable {
     private enum class ResourceOwnership { Owned, Borrowed }
 
-    private val ownership = if (borrowedEnvironment == null) ResourceOwnership.Owned else ResourceOwnership.Borrowed
-    private constructor(resources: PreparedResourceSet, ruleset: LandlockRuleset<RulesetState.Building>?, environment: InstallationEnvironment?) : this(resources, ruleset, environment, null, null)
-
-    private constructor(resources: PreparedResourceSet, ruleset: LandlockRuleset<RulesetState.Building>?) : this(resources, ruleset, null, null, null)
-
-    private constructor(
-        resources: PreparedResourceSet,
-        environment: InstallationEnvironment,
-        runtime: io.mazewall.enforcer.api.execution.ManagedRuntime,
-        permit: DirectClaimPermit,
-        operation: io.mazewall.enforcer.api.execution.PreparedOperationResources,
-    ) : this(resources, null, null, environment, operation) {
-        check(runtime.matchesDirectResources(permit, operation, environment, resources))
-        directRuntime = runtime
-        directPermit = permit
+    private enum class DirectPhase {
+        Unprepared,
+        Reserved,
+        Dispatched,
+        FailedWithoutFd,
+        Acquired,
+        CloseDispatched,
     }
 
-    private var acquiredRuleset:
-        io.mazewall.platform.fd.FileDescriptor<io.mazewall.platform.fd.FileDescriptorRole.Ruleset, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership.Owned>? = null
+    private sealed interface Mode {
+        val ownership: ResourceOwnership
 
-    internal val acquiredRulesetForTest:
-        io.mazewall.platform.fd.FileDescriptor<io.mazewall.platform.fd.FileDescriptorRole.Ruleset, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership.Owned>?
+        class Borrowed(
+            val environment: InstallationEnvironment,
+        ) : Mode {
+            override val ownership: ResourceOwnership = ResourceOwnership.Borrowed
+        }
+
+        class OwnedAcquisition(
+            val environment: InstallationEnvironment,
+            val claimedOperation: PreparedOperationResources?,
+        ) : Mode {
+            override val ownership: ResourceOwnership = ResourceOwnership.Owned
+        }
+
+        class Direct(
+            val environment: InstallationEnvironment,
+            val runtime: ManagedRuntime,
+            val permit: DirectClaimPermit,
+            val operation: PreparedOperationResources,
+            var phase: DirectPhase = DirectPhase.Unprepared,
+        ) : Mode {
+            override val ownership: ResourceOwnership = ResourceOwnership.Owned
+        }
+
+        object PrebuiltForTest : Mode {
+            override val ownership: ResourceOwnership = ResourceOwnership.Owned
+        }
+    }
+
+    private val ownership: ResourceOwnership = mode.ownership
+
+    private var acquiredRuleset: FileDescriptor<FileDescriptorRole.Ruleset, FdState.Open, FdOwnership.Owned>? = null
+
+    internal val acquiredRulesetForTest: FileDescriptor<FileDescriptorRole.Ruleset, FdState.Open, FdOwnership.Owned>?
         get() = acquiredRuleset
-
-    private var directRuntime: io.mazewall.enforcer.api.execution.ManagedRuntime? = null
-    private var directPermit: DirectClaimPermit? = null
-    private var directDispatched = false
-    private var directPreparationReserved = false
-    private var directAcquisitionSettled = false
-    private var directCloseDispatched = false
 
     internal fun matchesRetained(
         resources: PreparedResourceSet,
         environment: InstallationEnvironment,
-    ): Boolean = this.resources === resources && borrowedEnvironment === environment && acquiredRuleset == null && ruleset == null
+    ): Boolean = this.resources === resources && mode is Mode.Borrowed && mode.environment === environment && acquiredRuleset == null && ruleset == null
 
     internal fun requireAcquisitionReady(environment: InstallationEnvironment) {
-        check(directPermit == null) { "Direct shell requires its guarded operation" }
-        check((borrowedEnvironment === environment || ownedEnvironment === environment) && acquiredRuleset == null && ruleset == null) { "Retained Landlock shell is not ready for acquisition" }
+        when (mode) {
+            is Mode.Direct -> error("Direct shell requires its guarded operation")
+            is Mode.Borrowed ->
+                check(mode.environment === environment && acquiredRuleset == null && ruleset == null) {
+                    "Retained Landlock shell is not ready for acquisition"
+                }
+            is Mode.OwnedAcquisition ->
+                check(mode.environment === environment && acquiredRuleset == null && ruleset == null) {
+                    "Retained Landlock shell is not ready for acquisition"
+                }
+            Mode.PrebuiltForTest -> error("Retained Landlock shell is not ready for acquisition")
+        }
     }
 
-    internal fun requireAcquisitionReady(): io.mazewall.platform.engine.RuntimeSnapshot {
-        val environment = checkNotNull(borrowedEnvironment ?: ownedEnvironment)
+    internal fun requireAcquisitionReady(): RuntimeSnapshot {
+        val environment = when (mode) {
+            is Mode.Borrowed -> mode.environment
+            is Mode.OwnedAcquisition -> mode.environment
+            is Mode.Direct -> mode.environment
+            Mode.PrebuiltForTest -> error("Prepared Landlock shell has no environment")
+        }
         requireAcquisitionReady(environment)
         return environment.native
     }
 
-    private fun retainAcquiredRuleset(
-        fd: io.mazewall.platform.fd.FileDescriptor<io.mazewall.platform.fd.FileDescriptorRole.Ruleset, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership.Owned>,
-    ) {
+    private fun retainAcquiredRuleset(fd: FileDescriptor<FileDescriptorRole.Ruleset, FdState.Open, FdOwnership.Owned>) {
         acquiredRuleset = fd
     }
 
     @Synchronized
     internal fun closeOwnedRuleset() {
-        check(directPermit == null) { "Direct shell requires guarded close" }
-        check(ownership == ResourceOwnership.Owned)
-        val environment = checkNotNull(ownedEnvironment)
+        val environment = when (mode) {
+            is Mode.Direct -> error("Direct shell requires guarded close")
+            is Mode.OwnedAcquisition -> mode.environment
+            is Mode.Borrowed,
+            Mode.PrebuiltForTest,
+            -> error("Expected owned acquisition ruleset")
+        }
         val fd = acquiredRuleset ?: return
         check(fd.isLiveForIo()) { "Owned acquisition ruleset has already retired" }
         environment.native.fileSystem
@@ -92,105 +132,83 @@ internal class PreparedLandlock private constructor(
     }
 
     internal fun mapRetainedAcquisition(
-        result: io.mazewall.platform.engine.LinuxNative.SyscallResult<Long, io.mazewall.platform.engine.LinuxNative.SyscallHandledState.Unhandled>,
+        result: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>,
         afterTypedStore: () -> Unit,
     ): LandlockFdOutcome {
-        check(directPermit == null) { "Direct shell requires its guarded operation" }
+        check(mode !is Mode.Direct) { "Direct shell requires its guarded operation" }
         return when (result) {
-            is io.mazewall.platform.engine.LinuxNative.SyscallResult.Success -> {
-                val fd = result.getFdOrThrow("create ruleset", io.mazewall.platform.fd.FileDescriptorRole.Ruleset)
+            is LinuxNative.SyscallResult.Success -> {
+                val fd = result.getFdOrThrow("create ruleset", FileDescriptorRole.Ruleset)
                 retainAcquiredRuleset(fd)
                 afterTypedStore()
                 LandlockFdOutcome.Ok(fd)
             }
-            is io.mazewall.platform.engine.LinuxNative.SyscallResult.Error -> LandlockFdOutcome.Err(result.errno, result.rawValue)
+            is LinuxNative.SyscallResult.Error -> LandlockFdOutcome.Err(result.errno, result.rawValue)
         }
     }
 
     internal fun prepareDirect() {
-        val runtime = checkNotNull(directRuntime)
-        val permit = checkNotNull(directPermit)
-        val operation = checkNotNull(claimedOperation)
-        check(runtime.matchesDirectShell(permit, operation, this, DirectClaimAction.PREPARE_LANDLOCK))
-        check(!directPreparationReserved && !directDispatched && acquiredRuleset == null && ruleset == null)
-        directPreparationReserved = true
-        val environment = checkNotNull(ownedEnvironment)
-        val policy = operation.definition
-        operation.requireDirectSource(runtime, permit, resources)
+        val direct = mode as? Mode.Direct ?: error("Direct preparation requires a direct shell")
+        check(direct.runtime.matchesDirectShell(direct.permit, direct.operation, this, DirectClaimAction.PREPARE_LANDLOCK))
+        check(direct.phase == DirectPhase.Unprepared && acquiredRuleset == null && ruleset == null)
+        direct.phase = DirectPhase.Reserved
+        val policy = direct.operation.definition
+        direct.operation.requireDirectSource(direct.runtime, direct.permit, resources)
         resources.validate()
-        val abi = environment.platform.capabilities.matrix.landlockAbiVersion
-        check(abi >= 1)
-        if (policy.requiresLandlockNet) check(abi >= LandlockRules.ABI_NET) { "Prepared TCP port containment requires Landlock ABI 4+" }
+        val abi = requireSupportedAbi(policy, direct.environment)
         NativeArena.ofConfined().use { arena ->
             with(arena) {
                 val attr = LandlockRulesetAttrSegment.allocate()
-                attr.setHandledAccessFs(Landlock.getAccessMask(abi, policy, environment.fallback))
+                attr.setHandledAccessFs(Landlock.getAccessMask(abi, policy, direct.environment.fallback))
                 attr.setHandledAccessNet(Landlock.getNetAccessMask(abi, policy))
                 attr.setScoped(0L)
-                check(runtime.matchesDirectShell(permit, operation, this@PreparedLandlock, DirectClaimAction.PREPARE_LANDLOCK))
-                directDispatched = true
-                val result = environment.native.raw.syscall(
+                check(direct.runtime.matchesDirectShell(direct.permit, direct.operation, this@PreparedLandlock, DirectClaimAction.PREPARE_LANDLOCK))
+                direct.phase = DirectPhase.Dispatched
+                val result = direct.environment.native.raw.syscall(
                     NativeConstants.LANDLOCK_CREATE_RULESET_NR,
-                    io.mazewall.platform.syscall.NativeArg
-                        .MemoryArg(attr.managed),
-                    io.mazewall.platform.syscall.NativeArg
-                        .LongArg(Landlock.rulesetAttrSize(abi)),
-                    io.mazewall.platform.syscall.NativeArg
-                        .MemoryArg(ManagedSegment.NULL),
+                    NativeArg.MemoryArg(attr.managed),
+                    NativeArg.LongArg(Landlock.rulesetAttrSize(abi)),
+                    NativeArg.MemoryArg(ManagedSegment.NULL),
                 )
                 when (result) {
-                    is io.mazewall.platform.engine.LinuxNative.SyscallResult.Success -> {
-                        val fd = result.getFdOrThrow("create ruleset", io.mazewall.platform.fd.FileDescriptorRole.Ruleset)
+                    is LinuxNative.SyscallResult.Success -> {
+                        val fd = result.getFdOrThrow("create ruleset", FileDescriptorRole.Ruleset)
                         acquiredRuleset = fd
-                        directAcquisitionSettled = true
-                        runtime.directRulesetStored(permit, operation, this@PreparedLandlock)
-                        val building = LandlockRuleset<RulesetState.Building>(fd, environment.native)
+                        direct.phase = DirectPhase.Acquired
+                        direct.runtime.directRulesetStored(direct.permit, direct.operation, this@PreparedLandlock)
+                        val building = LandlockRuleset<RulesetState.Building>(fd, direct.environment.native)
                         ruleset = building
-                        addDirectGrants()
+                        addGrants(building, resources, policy, abi) {
+                            check(direct.runtime.matchesDirectShell(direct.permit, direct.operation, this@PreparedLandlock, DirectClaimAction.PREPARE_LANDLOCK))
+                        }
                     }
-                    is io.mazewall.platform.engine.LinuxNative.SyscallResult.Error -> {
-                        directAcquisitionSettled = true
+                    is LinuxNative.SyscallResult.Error -> {
+                        direct.phase = DirectPhase.FailedWithoutFd
                         error("Create prepared Landlock ruleset failed with errno=${result.errno}")
                     }
                 }
             }
         }
-        check(runtime.matchesDirectShell(permit, operation, this, DirectClaimAction.PREPARE_LANDLOCK))
+        check(direct.runtime.matchesDirectShell(direct.permit, direct.operation, this, DirectClaimAction.PREPARE_LANDLOCK))
         resources.validate()
     }
 
-    context(arena: NativeArena)
-    private fun addDirectGrants() {
-        val runtime = checkNotNull(directRuntime)
-        val permit = checkNotNull(directPermit)
-        val operation = checkNotNull(claimedOperation)
-        val building = checkNotNull(ruleset)
-        val abi = checkNotNull(ownedEnvironment)
-            .platform.capabilities.matrix.landlockAbiVersion
-        resources.grants.forEach { grant ->
-            check(runtime.matchesDirectShell(permit, operation, this, DirectClaimAction.PREPARE_LANDLOCK))
-            when (val added = Landlock.addRuleToRuleset(building, grant.path.descriptor, grantAccess(grant, abi))) {
-                is Landlock.AddRuleResult.Success -> Unit
-                is Landlock.AddRuleResult.Error -> error("Add prepared Landlock resource ${grant.path.requested} failed with errno=${added.errno}")
-            }
-        }
-        LandlockRules.applyNetPortRules(building, operation.definition, abi)
-    }
-
     fun validate() {
-        val permit = directPermit
-        if (permit == null) {
-            synchronized(this) { resources.validate() }
-        } else {
-            val operation = checkNotNull(claimedOperation)
-            check(checkNotNull(directRuntime).matchesDirectShell(permit, operation, this, DirectClaimAction.PREPARE_LANDLOCK))
-            operation.validate()
+        when (mode) {
+            is Mode.Direct -> {
+                check(mode.runtime.matchesDirectShell(mode.permit, mode.operation, this, DirectClaimAction.PREPARE_LANDLOCK))
+                mode.operation.validate()
+            }
+            is Mode.Borrowed,
+            is Mode.OwnedAcquisition,
+            Mode.PrebuiltForTest,
+            -> synchronized(this) { resources.validate() }
         }
     }
 
     fun apply(onRestrictionApplied: () -> Unit): LandlockApplyResult {
-        directPermit?.let { permit ->
-            check(checkNotNull(directRuntime).matchesDirectShell(permit, checkNotNull(claimedOperation), this, DirectClaimAction.APPLY_WORKER))
+        (mode as? Mode.Direct)?.let { direct ->
+            check(direct.runtime.matchesDirectShell(direct.permit, direct.operation, this, DirectClaimAction.APPLY_WORKER))
         }
         return when (val result = Landlock.tryEnforceRuleset(checkNotNull(ruleset), onRestrictionApplied = onRestrictionApplied)) {
             is LandlockRestrictOutcome.Ok -> LandlockApplyResult.Applied
@@ -199,20 +217,18 @@ internal class PreparedLandlock private constructor(
     }
 
     internal fun closeDirect(action: DirectClaimAction) {
-        val runtime = checkNotNull(directRuntime)
-        val permit = checkNotNull(directPermit)
-        check(runtime.matchesDirectShell(permit, checkNotNull(claimedOperation), this, action))
+        val direct = mode as? Mode.Direct ?: error("Direct close requires a direct shell")
+        check(direct.runtime.matchesDirectShell(direct.permit, direct.operation, this, action))
         check(action == DirectClaimAction.ROLLBACK_RULESET || action == DirectClaimAction.RETIRE_DOMAIN)
-        check(!directCloseDispatched)
+        check(direct.phase != DirectPhase.CloseDispatched)
         val fd = acquiredRuleset
         if (fd == null) {
-            check(!directDispatched || directAcquisitionSettled) { "Direct ruleset acquisition outcome is unknown" }
+            check(direct.phase != DirectPhase.Dispatched) { "Direct ruleset acquisition outcome is unknown" }
             return
         }
         check(fd.isLiveForIo())
-        directCloseDispatched = true
-        checkNotNull(ownedEnvironment)
-            .native.fileSystem
+        direct.phase = DirectPhase.CloseDispatched
+        direct.environment.native.fileSystem
             .close(fd)
             .getOrThrow("close direct Landlock ruleset")
         fd.markClosed()
@@ -220,36 +236,53 @@ internal class PreparedLandlock private constructor(
 
     @Synchronized
     override fun close() {
-        check(directPermit == null) { "Direct shell requires guarded close" }
-        when (ownership) {
-            ResourceOwnership.Borrowed -> {
+        when (mode) {
+            is Mode.Direct -> error("Direct shell requires guarded close")
+            is Mode.Borrowed -> {
+                check(ownership == ResourceOwnership.Borrowed)
                 val fd = acquiredRuleset ?: return
                 check(fd.isLiveForIo()) { "Retained Landlock ruleset is not live for its first close" }
-                checkNotNull(borrowedEnvironment)
-                    .native.fileSystem
+                mode.environment.native.fileSystem
                     .close(fd)
                     .getOrThrow("close retained Landlock ruleset")
                 fd.markClosed()
-                return
             }
-            ResourceOwnership.Owned -> Unit
+            is Mode.OwnedAcquisition -> closeOwned(closeResources = mode.claimedOperation == null)
+            Mode.PrebuiltForTest -> closeOwned(closeResources = true)
         }
-        val ruleset = checkNotNull(ruleset)
+    }
+
+    private fun closeOwned(closeResources: Boolean) {
+        val target = checkNotNull(ruleset)
         val cleanup = ResourceRetirement()
         cleanup.attempt {
-            if (ruleset.fd.isLiveForIo()) {
-                val result = ruleset.native.fileSystem.close(ruleset.fd)
-                ruleset.fd.markClosed()
+            if (target.fd.isLiveForIo()) {
+                val result = target.native.fileSystem.close(target.fd)
+                target.fd.markClosed()
                 result.getOrThrow("close prepared Landlock ruleset")
             }
         }
-        if (claimedOperation == null) {
+        if (closeResources) {
             cleanup.attempt { resources.close() }
         }
         cleanup.finish()
     }
 
     companion object {
+        init {
+            val preloaded = arrayOf(
+                Mode::class.java,
+                Mode.Borrowed::class.java,
+                Mode.OwnedAcquisition::class.java,
+                Mode.Direct::class.java,
+                Mode.PrebuiltForTest::class.java,
+                DirectPhase::class.java,
+            )
+            for (type in preloaded) {
+                Class.forName(type.name)
+            }
+        }
+
         private const val REFER_ABI = 2
         private const val TRUNCATE_ABI = 3
         private val noAfterTypedStore: () -> Unit = {}
@@ -257,29 +290,30 @@ internal class PreparedLandlock private constructor(
         internal fun allocateDirect(
             resources: PreparedResourceSet,
             environment: InstallationEnvironment,
-            runtime: io.mazewall.enforcer.api.execution.ManagedRuntime,
+            runtime: ManagedRuntime,
             permit: DirectClaimPermit,
-            operation: io.mazewall.enforcer.api.execution.PreparedOperationResources,
+            operation: PreparedOperationResources,
         ): PreparedLandlock {
-            return PreparedLandlock(resources, environment, runtime, permit, operation)
+            check(runtime.matchesDirectResources(permit, operation, environment, resources))
+            return PreparedLandlock(resources, Mode.Direct(environment, runtime, permit, operation))
         }
 
         internal fun allocateRetained(
             resources: PreparedResourceSet,
             environment: InstallationEnvironment,
-        ): PreparedLandlock = PreparedLandlock(resources, null, environment)
+        ): PreparedLandlock = PreparedLandlock(resources, Mode.Borrowed(environment))
 
         internal fun allocateOwnedAcquisition(
             resources: PreparedResourceSet,
             environment: InstallationEnvironment,
-        ): PreparedLandlock = PreparedLandlock(resources, null, null, environment, null)
+        ): PreparedLandlock = PreparedLandlock(resources, Mode.OwnedAcquisition(environment, null))
 
         internal fun allocateOwnedAcquisition(
-            operation: io.mazewall.enforcer.api.execution.PreparedOperationResources,
+            operation: PreparedOperationResources,
             environment: InstallationEnvironment,
         ): PreparedLandlock {
             check(operation.native.engineIdentity === environment.native.engineIdentity)
-            return PreparedLandlock(operation.resources, null, null, environment, operation)
+            return PreparedLandlock(operation.resources, Mode.OwnedAcquisition(environment, operation))
         }
 
         internal fun prepareOwnedAcquisitionWithPostStore(
@@ -288,9 +322,16 @@ internal class PreparedLandlock private constructor(
             retained: PreparedLandlock,
             afterTypedStore: () -> Unit,
         ): PreparedLandlock? {
-            check(retained.ownership == ResourceOwnership.Owned && retained.ownedEnvironment === environment)
+            val owned = when (val mode = retained.mode) {
+                is Mode.Direct -> error("Direct shell requires its guarded operation")
+                is Mode.OwnedAcquisition -> mode
+                is Mode.Borrowed,
+                Mode.PrebuiltForTest,
+                -> error("Expected owned acquisition Landlock shell")
+            }
+            check(owned.environment === environment)
             retained.requireAcquisitionReady(environment)
-            val operation = retained.claimedOperation
+            val operation = owned.claimedOperation
             if (operation == null) {
                 retained.resources.requireSource(policy, environment.native)
             } else {
@@ -315,9 +356,7 @@ internal class PreparedLandlock private constructor(
             retained.requireAcquisitionReady(environment)
             if (!policy.enforceLandlock) return null
             retained.resources.validate()
-            val abi = environment.platform.capabilities.matrix.landlockAbiVersion
-            check(abi >= 1) { "Prepared filesystem containment requires Landlock" }
-            if (policy.requiresLandlockNet) check(abi >= LandlockRules.ABI_NET) { "Prepared TCP port containment requires Landlock ABI 4+" }
+            val abi = requireSupportedAbi(policy, environment)
             NativeArena.ofConfined().use { arena ->
                 with(arena) {
                     val outcome = Landlock.tryCreateRulesetRetainedWithPostStore(
@@ -340,14 +379,26 @@ internal class PreparedLandlock private constructor(
             return retained
         }
 
+        private fun requireSupportedAbi(
+            policy: PolicyDefinition<*>,
+            environment: InstallationEnvironment,
+        ): Int {
+            val abi = environment.platform.capabilities.matrix.landlockAbiVersion
+            check(abi >= 1) { "Prepared filesystem containment requires Landlock" }
+            if (policy.requiresLandlockNet) check(abi >= LandlockRules.ABI_NET) { "Prepared TCP port containment requires Landlock ABI 4+" }
+            return abi
+        }
+
         context(arena: NativeArena)
         private fun addGrants(
             ruleset: LandlockRuleset<RulesetState.Building>,
             resources: PreparedResourceSet,
             policy: PolicyDefinition<*>,
             abi: Int,
+            beforeGrant: () -> Unit = {},
         ) {
             resources.grants.forEach { grant ->
+                beforeGrant()
                 when (val added = Landlock.addRuleToRuleset(ruleset, grant.path.descriptor, grantAccess(grant, abi))) {
                     is Landlock.AddRuleResult.Success -> Unit
                     is Landlock.AddRuleResult.Error -> error("Add prepared Landlock resource ${grant.path.requested} failed with errno=${added.errno}")
@@ -372,8 +423,8 @@ internal class PreparedLandlock private constructor(
             val file = Landlock.LANDLOCK_ACCESS_FS_WRITE_FILE or (if (abi >= TRUNCATE_ABI) Landlock.LANDLOCK_ACCESS_FS_TRUNCATE else 0)
             return if (directory) {
                 file or Landlock.LANDLOCK_ACCESS_FS_MAKE_REG or Landlock.LANDLOCK_ACCESS_FS_MAKE_DIR or
-                Landlock.LANDLOCK_ACCESS_FS_REMOVE_FILE or Landlock.LANDLOCK_ACCESS_FS_REMOVE_DIR or
-                (if (abi >= REFER_ABI) Landlock.LANDLOCK_ACCESS_FS_REFER else 0)
+                    Landlock.LANDLOCK_ACCESS_FS_REMOVE_FILE or Landlock.LANDLOCK_ACCESS_FS_REMOVE_DIR or
+                    (if (abi >= REFER_ABI) Landlock.LANDLOCK_ACCESS_FS_REFER else 0)
             } else {
                 file
             }
@@ -382,6 +433,6 @@ internal class PreparedLandlock private constructor(
         internal fun allocateForTest(
             resources: PreparedResourceSet,
             ruleset: LandlockRuleset<RulesetState.Building>?,
-        ): PreparedLandlock = PreparedLandlock(resources, ruleset)
+        ): PreparedLandlock = PreparedLandlock(resources, Mode.PrebuiltForTest, ruleset)
     }
 }
