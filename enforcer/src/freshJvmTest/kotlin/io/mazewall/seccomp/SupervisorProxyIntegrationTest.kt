@@ -335,24 +335,11 @@ class SupervisorProxyIntegrationTest : BaseIntegrationTest() {
                     supplied,
             )
             handlers.clear()
-            val resource = domain.javaClass.getDeclaredField("resource").let {
-                it.isAccessible = true
-                it.get(domain)
-            }
-            val frozen = resource.javaClass.getDeclaredField("scoping").let {
-                it.isAccessible = true
-                it.get(resource) as io.mazewall.enforcer.internal.execution.FrozenStackScoping.Legacy
-            }
+            val resource = domain.resource
+            val frozen = resource.scoping as io.mazewall.enforcer.internal.execution.FrozenStackScoping.Legacy
             assertTrue(frozen.policy.handlers.containsKey(Syscall.CONNECT))
-            val environment = runtime.javaClass.getDeclaredField("environment").let {
-                it.isAccessible = true
-                it.get(runtime) as InstallationEnvironment
-            }
-            val installations = io.mazewall.enforcer.internal.supervisor.SupervisorInstaller::class.java.getDeclaredField("installations").let {
-                it.isAccessible = true
-                it.get(null) as ThreadLocal<*>
-            }
-            val captured = AtomicReference<Any>()
+            val environment = resource.environmentForTest
+            val captured = AtomicReference<io.mazewall.enforcer.internal.supervisor.SupervisorInstallationLifetime>()
             val firstWorker = AtomicReference<Thread>()
             repeat(2) {
                 val handle = runtime.submit(
@@ -360,11 +347,11 @@ class SupervisorProxyIntegrationTest : BaseIntegrationTest() {
                     java.util.concurrent.Callable {
                     val observed = io.mazewall.enforcer.internal.execution.RuntimeWorkerContext.scoping
                     assertSame(frozen, observed)
-                    val owners = installations.get() as List<*>
+                    val owners = io.mazewall.enforcer.internal.supervisor.SupervisorInstaller
+                        .threadInstallationsForTest()
                     assertEquals(1, owners.size)
-                    val owner = checkNotNull(owners.single())
-                    val policyField = owner.javaClass.getDeclaredField("capturedScoping").apply { isAccessible = true }
-                    val capturedPolicy = policyField.get(owner) as io.mazewall.enforcer.internal.supervisor.CapturedScopingPolicy
+                    val owner = owners.single()
+                    val capturedPolicy = owner.capturedScoping
                     assertSame(frozen.policy, capturedPolicy.original)
                     assertSame(frozen.policy.handlers[Syscall.CONNECT], capturedPolicy.dispatch.handlers[Syscall.CONNECT])
                     if (captured.get() == null) captured.set(owner) else assertSame(captured.get(), owner)
@@ -381,10 +368,9 @@ class SupervisorProxyIntegrationTest : BaseIntegrationTest() {
             val worker = checkNotNull(firstWorker.get())
             assertFalse(worker.isAlive)
             val owner = checkNotNull(captured.get())
-            val retired = owner.javaClass.getDeclaredField("retired").apply { isAccessible = true }
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-            while (!synchronized(owner) { retired.getBoolean(owner) } && System.nanoTime() < deadline) Thread.yield()
-            assertTrue(synchronized(owner) { retired.getBoolean(owner) }, "actual supervisor lifetime did not reach closed state")
+            while (!owner.retirementComplete() && System.nanoTime() < deadline) Thread.yield()
+            assertTrue(owner.retirementComplete(), "actual supervisor lifetime did not reach closed state")
             manager.stop()
             assertTrue(supervisor.daemonProcess.waitFor(10, TimeUnit.SECONDS), "actual supervisor process did not exit")
             assertFalse(supervisor.daemonProcess.isAlive)

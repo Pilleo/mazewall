@@ -41,9 +41,6 @@ class GenericExceptionCatchArchitectureTest {
                 .that()
                 .areDeclaredInClassesThat()
                 .resideInAPackage("io.mazewall..")
-        for (prefix in EXEMPT_CLASS_PREFIXES) {
-            rule = rule.and().areDeclaredInClassesThat().haveSimpleNameNotStartingWith(prefix)
-        }
         for (fqn in EXEMPT_EXACT_CLASS_NAMES) {
             rule = rule.and().areDeclaredInClassesThat().doNotHaveFullyQualifiedName(fqn)
         }
@@ -81,7 +78,10 @@ class GenericExceptionCatchArchitectureTest {
     private fun isAllowedGenericCatchSite(item: JavaMethod): Boolean =
         isBootstrapOrCaptureCatchSite(item) ||
             isManagedRuntimeCatchSite(item) ||
-            isAcquisitionOrWaitCatchSite(item)
+            isAcquisitionOrWaitCatchSite(item) ||
+            isCoreOrNetworkingBoundaryCatchSite(item)
+
+    private fun isCoreOrNetworkingBoundaryCatchSite(item: JavaMethod): Boolean = ALLOWED_BOUNDARY_METHODS[item.owner.name]?.contains(item.name) == true
 
     private fun isBootstrapOrCaptureCatchSite(item: JavaMethod): Boolean {
         val params = item.rawParameterTypes.map { it.name }
@@ -205,19 +205,17 @@ class GenericExceptionCatchArchitectureTest {
     companion object {
         private val NEGATIVE_CONTROL_IMPORTER = ClassFileImporter()
 
-        private val EXEMPT_CLASS_PREFIXES =
-            listOf(
-                "LayoutValidator",
-                "LayoutValidationScope",
-                "PureJavaBpfEngine",
-                "ProcessFilterInstaller",
-                "LandlockSession",
-                "ContainedExecutors",
-                "ContainedExecutorWrapper",
-                "ContainmentViolationDetector",
-                "MazewallEvents",
-                "IsolatedProcessTester",
-                "IsolatedTestRunner",
+        private val ALLOWED_BOUNDARY_METHODS =
+            mapOf(
+                "io.mazewall.seccomp.PureJavaBpfEngine" to setOf("installInternal"),
+                "io.mazewall.seccomp.ProcessFilterInstaller" to setOf("install\$io_mazewall_enforcer"),
+                "io.mazewall.landlock.LandlockSession" to setOf("tryApplyRuleset"),
+                "io.mazewall.enforcer.api.ContainedExecutors" to setOf("installInternal"),
+                "io.mazewall.enforcer.internal.ContainedExecutorWrapper" to setOf("runTask"),
+                "io.mazewall.enforcer.diagnostics.MazewallEvents" to setOf("emit"),
+                "io.mazewall.ffi.enforcer.networking.ConfinedDeadline\$Companion" to setOf("now"),
+                "io.mazewall.ffi.enforcer.networking.SupervisorSeccompNotifInstaller\$CoordinatorCleanup" to setOf("attempt"),
+                "io.mazewall.ffi.enforcer.networking.SeccompInstallHandshake" to setOf("publishApplied"),
             )
 
         private val EXEMPT_EXACT_CLASS_NAMES =
@@ -229,8 +227,6 @@ class GenericExceptionCatchArchitectureTest {
                 "io.mazewall.enforcer.internal.execution.OwnedDomain",
                 "io.mazewall.enforcer.internal.execution.OwnedInvocation",
                 "io.mazewall.enforcer.internal.execution.PreparedRetirement",
-                "io.mazewall.landlock.PreparedLandlock",
-                "io.mazewall.landlock.PreparedLandlock\$Companion",
             )
 
         private val EXEMPT_PACKAGES =
@@ -239,8 +235,6 @@ class GenericExceptionCatchArchitectureTest {
                 "io.mazewall.platform.seccomp.daemon..",
                 "io.mazewall.ffi.networking..",
                 "io.mazewall.ffi.memory..",
-                "io.mazewall.ffi.enforcer.networking..",
-                "io.mazewall.ffi.enforcer.memory..",
             )
     }
 }

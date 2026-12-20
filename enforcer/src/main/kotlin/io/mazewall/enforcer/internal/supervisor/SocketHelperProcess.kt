@@ -96,11 +96,9 @@ internal class SocketHelperProcess internal constructor(
         }
     }
 
-    // SUPPRESSION-RATIONALE: [host-boundary] Confined helper ancestry and procfs verification failures reject fail-closed via ConfinedHelperRejection.
-    @Suppress("TooGenericExceptionCaught")
     private fun validateConfinedSetup(manifest: ConfinedManifest) {
         val startup = requireNotNull(confined)
-        try {
+        ConfinedHelperRejection.classifyObservation {
             val parent = observations.observeAncestry(startup.parent.identity.pid, native.process.gettid(), HelperSecurityObservation.Lineage.Bootstrap)
             val child = observations.observeAncestry(startup.child.identity.pid, Tid(startup.child.identity.pid.value), HelperSecurityObservation.Lineage.Bootstrap)
             check(parent.identity == startup.parent.identity && child.identity == startup.child.identity)
@@ -109,8 +107,6 @@ internal class SocketHelperProcess internal constructor(
             check(parent.ancestry.canonical == startup.parent.ancestry.canonical && child.ancestry.canonical == startup.child.ancestry.canonical)
             check(parent.ancestry.canonical == child.ancestry.canonical)
             observations.requireSetupOwner(manifest, parent)
-        } catch (expectedObservationFailure: Exception) {
-            throw ConfinedHelperRejection.classify(expectedObservationFailure, ConfinedRejectReason.Ancestry)
         }
     }
 
@@ -174,7 +170,7 @@ internal class SocketHelperProcess internal constructor(
 
         fun start(): SocketHelperProcess = start(null)
 
-        @Suppress("TooGenericExceptionCaught") // Acquisition transaction rolls back every acquired owner before rethrowing.
+        @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Rolls back startup owners and attaches SocketHelperStartupRetirement to outermost failure.
         private fun start(
             confinedClasspath: String?,
             observations: HelperSecurityObservation = HelperSecurityObservation(),

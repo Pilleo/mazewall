@@ -152,8 +152,7 @@ public object ContainedExecutors {
             is io.mazewall.enforcer.internal.execution.FrozenStackScoping.Legacy -> installInternal(false, policy, scoping.policy, environment, preparedLandlock)
             is io.mazewall.enforcer.internal.execution.FrozenStackScoping.Live -> {
                 augmentForScoping(policy, scoping)
-                throw UnsupportedOperationException("Live stack scoping dispatcher is not available")
-                @Suppress("UNREACHABLE_CODE")
+                requireLiveScopingDispatcherAvailable()
                 installInternal(false, policy, environment = environment, preparedLandlock = preparedLandlock, live = scoping to requireNotNull(liveValidation))
             }
         }
@@ -244,7 +243,7 @@ public object ContainedExecutors {
      *   daemon before acquiring the monitor for filter installation.
      */
 
-    @Suppress("TooGenericExceptionCaught") // Installation preserves fatal identity and records irreversible progress.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record irreversible partial progress and quarantine scope on every Throwable (incl. Error).
     private fun installInternal(
         processWide: Boolean,
         policy: PolicyDefinition<*>,
@@ -331,6 +330,10 @@ public object ContainedExecutors {
             )
         }
         throw failure
+    }
+
+    private fun requireLiveScopingDispatcherAvailable() {
+        throw UnsupportedOperationException("Live stack scoping dispatcher is not available")
     }
 
     private fun requireNonQuarantinedScope() {

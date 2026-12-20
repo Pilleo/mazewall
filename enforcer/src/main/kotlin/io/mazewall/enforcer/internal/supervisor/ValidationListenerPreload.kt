@@ -16,8 +16,6 @@ import io.mazewall.platform.socket.NonblockingUnixStream
  * in the kernel. Fail closed if a listed type cannot be initialized.
  */
 internal object ValidationListenerPreload {
-    // SUPPRESSION-RATIONALE: Preloads the legacy catch superclass alongside the API exception before seccomp installation.
-    @Suppress("DEPRECATION")
     internal val requiredBinaryNames: List<String> =
         listOf(
             JVMValidationListener::class.java.name,
@@ -42,7 +40,7 @@ internal object ValidationListenerPreload {
             DiagnosticSink::class.java.name,
             DiagnosticLevel::class.java.name,
             ContainmentViolationException::class.java.name,
-            io.mazewall.enforcer.ContainmentViolationException::class.java.name,
+            requireNotNull(ContainmentViolationException::class.java.superclass).name,
             SupervisorSessionHandler::class.java.name,
             SupervisorNotificationMachine::class.java.name,
             JvmVerdict.Deny::class.java.name,

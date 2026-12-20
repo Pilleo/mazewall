@@ -36,7 +36,7 @@ public enum class ContainmentViolationEvidence {
  * @param syscallNr syscall number whose execution was denied, when known.
  * @param evidence whether Mazewall observed the denial or only has incomplete provenance.
  */
-@Suppress("DEPRECATION") // Preserves catch compatibility with the deprecated superclass without adding runtime overhead.
+@Suppress("DEPRECATION") // SUPPRESSION-RATIONALE: [abi-compatibility] Extends deprecated io.mazewall.enforcer.ContainmentViolationException so legacy catch blocks keep matching.
 public class ContainmentViolationException(
     message: String,
     cause: Throwable? = null,

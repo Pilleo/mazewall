@@ -313,27 +313,24 @@ internal class LandlockSession(
         return transition.effects
     }
 
-    // SUPPRESSION-RATIONALE: On a failed Landlock path, cleanup close errors must attach as suppressed evidence rather than replacing the primary Landlock failure.
-    @Suppress("TooGenericExceptionCaught")
     private fun interpretTerminalEffects(
         effects: List<LandlockInstallEffect>,
         primary: Throwable? = null,
     ): Boolean {
-        var attached = false
-        effects.filterIsInstance<LandlockInstallEffect.CloseFd>().forEach { effect ->
-            try {
-                effect.rulesetFd.close(native.fileSystem)
-            } catch (closeFailure: Throwable) {
-                val kept = primary ?: throw closeFailure
-                kept.addSuppressed(closeFailure)
-                attached = true
-            }
+        val closeEffects = effects.filterIsInstance<LandlockInstallEffect.CloseFd>()
+        if (closeEffects.isEmpty()) return false
+        val cleanup = io.mazewall.platform.fd
+            .ResourceRetirement()
+        closeEffects.forEach { effect ->
+            cleanup.attempt { effect.rulesetFd.close(native.fileSystem) }
         }
-        return attached
+        val closeFailure = cleanup.finishFailure() ?: return false
+        val kept = primary ?: throw closeFailure
+        kept.addSuppressed(closeFailure)
+        return true
     }
 
-    // SUPPRESSION-RATIONALE: [cleanup-boundary] Translates Landlock install exceptions and Errors into fail-closed Rejected state.
-    @Suppress("TooGenericExceptionCaught")
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record LandlockState.Failed and close ruleset FD on any Throwable before returning Rejected.
     fun tryApplyRuleset(): LandlockApplyResult {
         try {
             return when (val capability = capabilities.landlockCapability) {

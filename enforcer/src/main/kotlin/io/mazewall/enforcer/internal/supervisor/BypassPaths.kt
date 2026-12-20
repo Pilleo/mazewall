@@ -99,21 +99,15 @@ internal object BypassPaths {
         jvmArgs = ManagementFactory.getRuntimeMXBean().inputArguments,
     )
 
-    // SUPPRESSION-RATIONALE: [host-boundary] Startup bypass-path discovery must degrade safely without taking down daemon initialization.
-    @Suppress("TooGenericExceptionCaught")
     internal fun discoverSafeBypassPaths(
         javaHome: String?,
         classPath: String?,
         jvmArgs: List<String>,
     ): List<Path> =
         mutableListOf<Path>().apply {
-            try {
-                javaHome?.takeIf(String::isNotEmpty)?.let { addPathAndReal(Paths.get(it)) }
-                classPath?.let { addClassPathEntries(it) }
-                addJavaAgentEntries(jvmArgs)
-            } catch (expectedInitializationFailure: Exception) {
-                logger.severe { "Fatal exception during safeBypassPaths initialization: ${expectedInitializationFailure.message ?: expectedInitializationFailure.javaClass.simpleName}" }
-            }
+            javaHome?.takeIf(String::isNotEmpty)?.let { addSingleSafePath("java.home $it", it) }
+            classPath?.let { addClassPathEntries(it) }
+            addJavaAgentEntries(jvmArgs)
         }
 
     private fun MutableList<Path>.addPathAndReal(path: Path) {

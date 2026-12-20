@@ -178,6 +178,5 @@ class SupervisorReplyInterpreterMatrixTest {
     private fun opened(fixture: SupervisorBoundaryFixture): SupervisorOwnedFd =
         (SupervisorDescriptorResult.from(SupervisorBoundaryFixture.success(51002).testAcquisition(), fixture.engine) as SupervisorDescriptorResult.Opened).descriptor
 
-    private fun interpreter(fixture: SupervisorBoundaryFixture) =
-        SupervisorReplyInterpreter(fixture.engine, fixture.listener, SupervisorExecRewriteExchange(fixture.engine, fixture.socket), TraceeDescriptorImporter(fixture.engine) { it }, { 12288 })
+    private fun interpreter(fixture: SupervisorBoundaryFixture) = SupervisorReplyInterpreter(fixture.engine, fixture.listener, SupervisorExecRewriteExchange(fixture.engine, fixture.socket))
 }

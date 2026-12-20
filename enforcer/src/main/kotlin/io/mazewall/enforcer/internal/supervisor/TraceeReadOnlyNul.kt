@@ -46,17 +46,22 @@ internal object TraceeReadOnlyNul {
             }
         }
 
-    // SUPPRESSION-RATIONALE: [host-boundary] Remote /proc/pid/mem read can fail with FFM, IO, or ContainmentViolationException; fail closed by returning null.
-    @Suppress("TooGenericExceptionCaught")
     context(arena: NativeArena)
     private fun firstNulAddress(
         tid: Tid,
         mapping: TraceeMapping,
     ): Long? {
+        val sampleLength = minOf(64L, mapping.end - mapping.start).toInt()
         val bytes = try {
-            SupervisorProcessMemoryReader.readBytes(tid, mapping.start, minOf(64, (mapping.end - mapping.start).toInt()))
-        } catch (_: Exception) {
-            return null
+            SupervisorProcessMemoryReader.readBytes(tid, mapping.start, sampleLength)
+        } catch (_: io.mazewall.enforcer.api.ContainmentViolationException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: IllegalStateException) {
+            null
+        } catch (_: java.io.IOException) {
+            null
         } ?: return null
         return bytes.indexOf(0).takeIf { it >= 0 }?.let { mapping.start + it }
     }

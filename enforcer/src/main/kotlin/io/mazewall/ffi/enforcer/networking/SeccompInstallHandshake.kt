@@ -119,7 +119,7 @@ internal class SeccompInstallHandshake(
      * Keep this lock separate so publication cannot prevent the deadline recording failure.
      * The callback must be short and nonblocking; its completion is required even after timeout.
      */
-    @Suppress("TooGenericExceptionCaught") // Every publisher observes the same callback result, including fatal errors.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [host-boundary] Memoize every onFilterApplied Throwable so coordinator and cleanup observe the same outcome.
     fun publishApplied() {
         val applied = synchronized(this) { state.stage >= SeccompInstallStage.Applied }
         if (!applied) return

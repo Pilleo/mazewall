@@ -65,7 +65,7 @@ public class SeccompDaemonEngine(
     private val hooks: SeccompConnectionHooks = SeccompConnectionHooks(),
 ) {
     private val diagnostics: DiagnosticSink get() = hooks.diagnostics
-    public val connectionExecutor: ExecutorService = Executors.newFixedThreadPool(maxConnections) { r ->
+    public val connectionExecutor: ExecutorService = hooks.connectionExecutor ?: Executors.newFixedThreadPool(maxConnections) { r ->
         Thread(r).apply {
             isDaemon = true
             name = "seccomp-conn"

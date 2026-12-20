@@ -260,7 +260,6 @@ internal object SocketHelperMain {
 internal class SocketOperationExecutor(
     private val engine: NativeEngine,
 ) {
-    @Suppress("TooGenericExceptionCaught") // Accepted successor remains owned until heap snapshot construction commits.
     context(arena: NativeArena)
     fun execute(
         operation: SocketOperation,
@@ -282,17 +281,17 @@ internal class SocketOperationExecutor(
             length.writeInt(0, SocketHelperProtocol.MAX_ADDRESS_BYTES)
             when (val accepted = SupervisorDescriptorResult.from(engine.networking.accept4(socket.handle, address, length, operation.flags), engine)) {
                 is SupervisorDescriptorResult.Denied -> SocketHelperResult.Failed(accepted.errno)
-                is SupervisorDescriptorResult.Opened -> {
-                    try {
-                        val size = length.readInt(0)
-                        if (size !in 0..SocketHelperProtocol.MAX_ADDRESS_BYTES) throw IOException("Invalid kernel peer address length $size")
-                        val bytes = ByteArray(size)
-                        ManagedSegment.copy(address, 0, bytes, 0, size)
-                        SocketHelperResult.Accepted(accepted.descriptor, bytes, size)
-                    } catch (failure: Throwable) {
-                        accepted.descriptor.use { throw failure }
-                    }
-                }
+                is SupervisorDescriptorResult.Opened ->
+                    io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
+                        action = {
+                            val size = length.readInt(0)
+                            if (size !in 0..SocketHelperProtocol.MAX_ADDRESS_BYTES) throw IOException("Invalid kernel peer address length $size")
+                            val bytes = ByteArray(size)
+                            ManagedSegment.copy(address, 0, bytes, 0, size)
+                            SocketHelperResult.Accepted(accepted.descriptor, bytes, size)
+                        },
+                        rollback = accepted.descriptor::close,
+                    )
             }
         }
         is SocketOperation.OpenAt2 -> {

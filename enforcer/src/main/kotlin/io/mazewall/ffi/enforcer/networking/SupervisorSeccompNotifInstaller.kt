@@ -82,7 +82,7 @@ public object SupervisorSeccompNotifInstaller {
             private set
         private var fatal: Error? = null
 
-        @Suppress("TooGenericExceptionCaught") // Irreversible installation and owned FDs require cleanup for every throwable.
+        @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Retain every Throwable (incl. Error/IE) across irreversible install and FD cleanup.
         fun attempt(action: () -> Unit) {
             try {
                 action()
@@ -288,8 +288,6 @@ public object SupervisorSeccompNotifInstaller {
             onSocketConnected,
         )
     }
-
-    // SUPPRESSION-RATIONALE: Platform support, irreversible installation and bounded handshake failures retain distinct throw sites and explicit partial-installation evidence.
 
     /** Allocation and coordinator waits stay outside [installationGate]. */
     @io.mazewall.platform.lifecycle.MazewallInternal

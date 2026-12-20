@@ -101,7 +101,7 @@ internal object ProcessFilterInstaller {
     internal fun denyProcessCreationDefinition(allowExecutableMappings: Boolean): PolicyDefinition<PolicyScope.ProcessWideSafe> =
         policyDefinition(DENY_PROCESS_CREATION_BLOCKED_SYSCALLS, allowExecutableMappings)
 
-    @Suppress("TooGenericExceptionCaught") // Preserves fatal identity and quarantines failed process installations.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Quarantine process containment state on every install Throwable (incl. Error) before rethrowing.
     internal fun install(
         policy: PolicyDefinition<PolicyScope.ProcessWideSafe>,
         native: NativeEngine? = null,
@@ -113,8 +113,6 @@ internal object ProcessFilterInstaller {
                 executeProcessInstall(policy, native)
             } catch (expectedIncompatible: IncompatiblePolicyException) {
                 throw expectedIncompatible
-            } catch (expectedFatal: Error) {
-                quarantineAndRethrow(expectedFatal)
             } catch (expectedInstallFailure: Throwable) {
                 quarantineAndRethrow(expectedInstallFailure)
             }

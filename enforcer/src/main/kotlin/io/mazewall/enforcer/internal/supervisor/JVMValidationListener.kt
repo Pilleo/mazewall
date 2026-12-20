@@ -1,5 +1,6 @@
 package io.mazewall.enforcer.internal.supervisor
 
+import io.mazewall.enforcer.api.ContainmentViolationException
 import io.mazewall.enforcer.api.StacktraceScopingPolicy
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.enforcer.memory.SupervisorProcessMemoryReader
@@ -48,31 +49,29 @@ internal class JVMValidationListener(
         private const val DIAGNOSTIC_TAG = "JVM-VALIDATION"
     }
 
-    @Suppress("TooGenericExceptionCaught") // The listener owns the socket on entry, including failed startup.
     fun start(readyLatch: CountDownLatch) {
         var ownedChannel: SupervisorValidationChannel? = null
-        try {
-            val channel = SupervisorValidationChannel(socketFd, native)
-            ownedChannel = channel
-            activeChannel.set(channel)
-            if (closed.get()) channel.requestStop()
+        io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
+            action = {
+                val channel = SupervisorValidationChannel(socketFd, native)
+                ownedChannel = channel
+                activeChannel.set(channel)
+                if (closed.get()) channel.requestStop()
 
-            launch(
-                Thread {
-                    runValidationReactor(channel, readyLatch)
-                }.apply {
-                    isDaemon = true
-                    name = "supervisor-validation-listener-${socketFd.value}"
-                },
-            )
-        } catch (failure: Throwable) {
-            try {
-                if (ownedChannel == null) native.fileSystem.close(socketFd).getOrThrow("close failed validation startup") else ownedChannel.close()
-            } catch (cleanup: Throwable) {
-                if (cleanup !== failure) failure.addSuppressed(cleanup)
-            }
-            throw failure
-        }
+                launch(
+                    Thread {
+                        runValidationReactor(channel, readyLatch)
+                    }.apply {
+                        isDaemon = true
+                        name = "supervisor-validation-listener-${socketFd.value}"
+                    },
+                )
+            },
+            rollback = {
+                val channel = ownedChannel
+                if (channel == null) native.fileSystem.close(socketFd).getOrThrow("close failed validation startup") else channel.close()
+            },
+        )
     }
 
     fun requestStop() {
@@ -330,8 +329,14 @@ internal class JVMValidationListener(
         return raw?.let(::canonicalizeExecPath)
     }
 
-    // SUPPRESSION-RATIONALE: [host-boundary] Tracee exec pathname read across /proc/mem/FFM fails closed to null before fallback resolution.
-    @Suppress("TooGenericExceptionCaught")
+    private fun logExecPathFailure(
+        pidVal: Int,
+        failure: Exception,
+    ): String? {
+        logger.warning("JVM could not read exec path from pid=$pidVal: ${failure.message ?: failure.javaClass.simpleName}")
+        return null
+    }
+
     private fun readExecPathFromTracee(
         nr: Int,
         argsList: List<Any>,
@@ -352,9 +357,14 @@ internal class JVMValidationListener(
                         SupervisorProcessMemoryReader.readString(Tid(pidVal), pathPtr, MAX_EXEC_PATH_BYTES)
                     }
                 }
-            } catch (expectedTraceeReadFailure: Exception) {
-                logger.warning("JVM could not read exec path from pid=$pidVal: ${expectedTraceeReadFailure.message ?: expectedTraceeReadFailure.javaClass.simpleName}")
-                null
+            } catch (expectedTraceeReadFailure: ContainmentViolationException) {
+                logExecPathFailure(pidVal, expectedTraceeReadFailure)
+            } catch (expectedTraceeReadFailure: IllegalArgumentException) {
+                logExecPathFailure(pidVal, expectedTraceeReadFailure)
+            } catch (expectedTraceeReadFailure: IllegalStateException) {
+                logExecPathFailure(pidVal, expectedTraceeReadFailure)
+            } catch (expectedTraceeReadFailure: java.io.IOException) {
+                logExecPathFailure(pidVal, expectedTraceeReadFailure)
             }
         }
     }

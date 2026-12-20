@@ -130,4 +130,18 @@ class EnforcerEncapsulationArchitectureTest {
             }
         assertTrue(leaked.isEmpty(), "LiveInstallationLifetime exposed public Thread getter: $leaked")
     }
+
+    @ArchTest
+    fun `SupervisorInstaller accepts an explicit NativeEngine`(allClasses: JavaClasses) {
+        val installer = allClasses.get("io.mazewall.enforcer.internal.supervisor.SupervisorInstaller")
+        val hasExplicitNative =
+            installer.methods.any { method ->
+                method.name == "installSupervisedFilterForThread" &&
+                    method.rawParameterTypes.any { it.name == io.mazewall.platform.engine.NativeEngine::class.java.name }
+            }
+        assertTrue(
+            hasExplicitNative,
+            "Supervisor installation must not resolve native authority from a mutable global",
+        )
+    }
 }

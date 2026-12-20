@@ -364,9 +364,8 @@ internal class ConfinedHelperControl(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // Authentication boundary retains permission errno and original observation failures.
     private fun authenticate(socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
-        try {
+        ConfinedHelperRejection.classifyObservation {
             observations.requirePeer(SupervisorHelperCredentials.observe(native, socket), bootstrap.parent)
             val self = observations.observeAncestry(bootstrap.child.identity.pid, native.process.gettid(), HelperSecurityObservation.Lineage.Bootstrap)
             check(self.identity == bootstrap.child.identity) { "Daemon incarnation changed" }
@@ -380,8 +379,6 @@ internal class ConfinedHelperControl(
                 val tier1 = HelperAncestry.parse(parent.ancestry.canonical.removeSuffix("lineage=bootstrap-v1\n") + "lineage=tier1-v1\n")
                 parent.copy(ancestry = tier1).requireLineage(bootstrap.parent, HelperSecurityObservation.Lineage.Tier1)
             }
-        } catch (observationFailure: Exception) {
-            throw ConfinedHelperRejection.classify(observationFailure, ConfinedRejectReason.Ancestry)
         }
     }
 }

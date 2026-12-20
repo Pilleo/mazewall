@@ -32,8 +32,19 @@ internal object SupervisorFastPath {
         }
     }
 
-    // SUPPRESSION-RATIONALE: [host-boundary] Logs unexpected procfs base-directory resolution failures before rethrowing fail-closed.
-    @Suppress("TooGenericExceptionCaught")
+    private fun logAndRethrow(
+        pid: Int,
+        dirfd: TraceeDirFd,
+        pathStr: String,
+        failure: Exception,
+    ): Nothing {
+        logger.severe {
+            "Critical error during baseDir or /proc resolution for pid=$pid dirfd=${dirfd.value} " +
+                "path=$pathStr: ${failure.message ?: failure.javaClass.simpleName}"
+        }
+        throw failure
+    }
+
     private fun resolveRelativePath(
         pid: Int,
         dirfd: TraceeDirFd,
@@ -57,12 +68,10 @@ internal object SupervisorFastPath {
             null
         } catch (_: java.io.FileNotFoundException) {
             null
-        } catch (expectedResolutionFailure: Exception) {
-            logger.severe {
-                "Critical error during baseDir or /proc resolution for pid=$pid dirfd=${dirfd.value} " +
-                    "path=$pathStr: ${expectedResolutionFailure.message ?: expectedResolutionFailure.javaClass.simpleName}"
-            }
-            throw expectedResolutionFailure
+        } catch (expectedResolutionFailure: java.io.IOException) {
+            logAndRethrow(pid, dirfd, pathStr, expectedResolutionFailure)
+        } catch (expectedResolutionFailure: SecurityException) {
+            logAndRethrow(pid, dirfd, pathStr, expectedResolutionFailure)
         }
 
     private fun resolvePolicyPath(candidate: Path): Path? =

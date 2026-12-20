@@ -52,6 +52,14 @@ import kotlin.test.assertIs
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
+// SUPPRESSION-RATIONALE: [security-encapsulation-proof] OwnedDomain.pending stays private; EnforcerEncapsulationArchitectureTest enforces no accessor exists.
+@Suppress("UNCHECKED_CAST")
+internal fun ownedDomainPendingForTest(domain: OwnedDomain): MutableSet<Any> =
+    OwnedDomain::class.java
+        .getDeclaredField("pending")
+        .apply { isAccessible = true }
+        .get(domain) as MutableSet<Any>
+
 /** Shared white-box state inspection and synthetic transfer harness for confined helper drain tests. */
 internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRuntimeHarness() {
     private fun readRuntimeField(
@@ -123,13 +131,7 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
 
     protected fun domainAdmission(domain: OwnedDomain): Semaphore = domain.admission
 
-    // SUPPRESSION-RATIONALE: [security-encapsulation-proof] OwnedDomain.pending stays private; EnforcerEncapsulationArchitectureTest enforces no accessor exists.
-    @Suppress("UNCHECKED_CAST")
-    protected fun domainPending(domain: OwnedDomain): MutableSet<Any> =
-        OwnedDomain::class.java
-            .getDeclaredField("pending")
-            .apply { isAccessible = true }
-            .get(domain) as MutableSet<Any>
+    protected fun domainPending(domain: OwnedDomain): MutableSet<Any> = ownedDomainPendingForTest(domain)
 
     protected fun isPlanClosed(plan: PreparedHelperReadPlan): Boolean = plan.isClosedForTest()
 

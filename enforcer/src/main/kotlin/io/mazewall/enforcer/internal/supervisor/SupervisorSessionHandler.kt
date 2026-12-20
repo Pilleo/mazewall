@@ -56,7 +56,7 @@ internal class SupervisorSessionHandler internal constructor(
     private val exchange = JvmVerdictExchange(engine, socketFd, socketManager, ownership)
     private val descriptors = TraceeDescriptorImporter(engine)
     private val routes = SupervisorRouteDispatcher(engine, descriptors, socketHelpers)
-    private val replies = SupervisorReplyInterpreter(engine, listenerFd, SupervisorExecRewriteExchange(engine, socketFd), descriptors)
+    private val replies = SupervisorReplyInterpreter(engine, listenerFd, SupervisorExecRewriteExchange(engine, socketFd))
     private val routeCompletion = SupervisorRouteCompletion(replyGate, terminated, replyArena, replies, ::completeReply)
     private val notifications = SupervisorNotificationSession(
         admission,

@@ -17,16 +17,12 @@ internal class SupervisorOwnedFd(
     private val fileSystem: NativeFileSystem,
 ) : AutoCloseable {
     /** A successful native acquisition must not leak if releasing its prerequisite fails. */
-    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Closes opened output descriptor if closing prerequisite descriptor or acquisition throws.
     fun produce(acquire: () -> SupervisorDescriptorResult): SupervisorDescriptorResult {
         var produced: SupervisorDescriptorResult? = null
-        try {
-            return use { acquire().also { result -> produced = result } }
-        } catch (expectedAcquisitionFailure: Throwable) {
-            val output = produced
-            if (output is SupervisorDescriptorResult.Opened) output.descriptor.use { throw expectedAcquisitionFailure }
-            throw expectedAcquisitionFailure
-        }
+        return io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
+            action = { use { acquire().also { result -> produced = result } } },
+            rollback = { (produced as? SupervisorDescriptorResult.Opened)?.descriptor?.close() },
+        )
     }
 
     override fun close() {

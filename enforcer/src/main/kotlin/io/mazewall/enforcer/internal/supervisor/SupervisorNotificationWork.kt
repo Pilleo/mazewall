@@ -86,8 +86,6 @@ internal class SupervisorNotificationWork(
         )
     }
 
-    // SUPPRESSION-RATIONALE: [cleanup-boundary] Reports uncaught late CompletableFuture effect disposal failures explicitly.
-    @Suppress("TooGenericExceptionCaught")
     override fun close() {
         if (closed) return
         closed = true
@@ -95,14 +93,7 @@ internal class SupervisorNotificationWork(
         cleanup.attempt { handoff?.close() }
         cleanup.attempt { execWork?.close() }
         // Helpers own native execution. A late result has disposal authority only.
-        future?.whenComplete { effect, _ ->
-            try {
-                if (effect != null) SupervisorReplyHandoff(effect).close()
-            } catch (expectedDisposalFailure: Throwable) {
-                // CompletableFuture captures callback throws: report late cleanup explicitly.
-                reportUncaught(expectedDisposalFailure)
-            }
-        }
+        future?.disposeWhenComplete(reportUncaught) { effect -> SupervisorReplyHandoff(effect).close() }
         cleanup.rethrow()
     }
 }

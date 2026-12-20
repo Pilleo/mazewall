@@ -233,7 +233,7 @@ class ProcessContainmentTest : BaseIntegrationTest() {
             .allowFsRead("/etc")
             .build()
         val failure = assertFailsWith<IllegalArgumentException> {
-            @Suppress("UNCHECKED_CAST")
+            @Suppress("UNCHECKED_CAST") // SUPPRESSION-RATIONALE: [type-erasure-proof] Intentionally casts WorkerPolicyBuilder output to verify runtime scope guard.
             ContainedExecutors.installOnProcess(policyWithFs as Policy<PolicyScope.ProcessWideSafe, Uncompiled>)
         }
         check(failure.message.orEmpty().contains("worker filesystem intent"))

@@ -19,6 +19,7 @@ import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.execution.DomainLimits
 import io.mazewall.enforcer.api.execution.ManagedRuntime
 import io.mazewall.enforcer.api.execution.PreparedOperationResources
+import io.mazewall.enforcer.api.execution.ownedDomainPendingForTest
 import io.mazewall.enforcer.internal.execution.FrozenStackScoping
 import io.mazewall.enforcer.internal.execution.HelperBinding
 import io.mazewall.enforcer.internal.execution.HelperSupportLifetime
@@ -31,6 +32,7 @@ import io.mazewall.enforcer.internal.execution.PreparedHelperReadPlan
 import io.mazewall.enforcer.internal.execution.ReviewedHelperSupport
 import io.mazewall.enforcer.internal.execution.RuntimeWorkerContext
 import io.mazewall.enforcer.internal.execution.ScopingPreparation
+import io.mazewall.enforcer.internal.execution.requireSupportedScopingStart
 import io.mazewall.enforcer.internal.ffi.RealPlatformProvider
 import io.mazewall.enforcer.state.ContainerState
 import io.mazewall.enforcer.state.ContainmentStateRegistry
@@ -200,13 +202,9 @@ class LiveAuthorizationFlowTest {
         )
         try {
             val domain = target.domainInstance
-            val requireHelperReady = OwnedDomain::class.java
-                .getDeclaredMethod("requireHelperReady", ConfinedDeadline::class.java)
-                .apply { isAccessible = true }
-            val readyFailure = assertFailsWith<java.lang.reflect.InvocationTargetException> {
-                requireHelperReady.invoke(domain, ConfinedDeadline.mint(realNative) { 5_000_000_000L })
+            assertFailsWith<IllegalArgumentException> {
+                domain.requireHelperReady(ConfinedDeadline.mint(realNative) { 5_000_000_000L })
             }
-            assertIs<IllegalArgumentException>(readyFailure.targetException)
 
             val scopingGuard = assertFailsWith<UnsupportedOperationException> {
                 ContainedExecutors.installOnCurrentThread(
@@ -220,16 +218,7 @@ class LiveAuthorizationFlowTest {
             assertEquals("Live stack scoping dispatcher is not available", scopingGuard.message)
 
             val runWorkerGuard = assertFailsWith<UnsupportedOperationException> {
-                val requireStart = Class
-                    .forName("io.mazewall.enforcer.internal.execution.OwnedDomainKt")
-                    .declaredMethods
-                    .single { it.name == "requireSupportedScopingStart" }
-                    .apply { isAccessible = true }
-                try {
-                    requireStart.invoke(null, target.frozenScoping)
-                } catch (wrapped: java.lang.reflect.InvocationTargetException) {
-                    throw wrapped.targetException
-                }
+                requireSupportedScopingStart(target.frozenScoping)
             }
             assertEquals("Live stack scoping dispatcher is not available", runWorkerGuard.message)
         } finally {
@@ -403,8 +392,7 @@ class LiveAuthorizationFlowTest {
         val frozenScoping: FrozenStackScoping.Live,
         private val workerSlotObj: LiveWorkerSlot,
         private val workerRelease: CountDownLatch,
-        private val entry: java.lang.reflect.Method,
-        private val boundary: java.lang.reflect.Method,
+        private val corridorFrames: List<LiveFrame>,
         private val recording: RecordingCapture,
         private val real: NativeEngine,
         private val useOpenatBinding: Boolean,
@@ -418,39 +406,14 @@ class LiveAuthorizationFlowTest {
         private var workerFailureRef: AtomicReference<Throwable?>? = null
 
         fun publishSession() {
-            domainInstance.javaClass
-                .getDeclaredField("helperPlan")
-                .apply { isAccessible = true }
-                .set(domainInstance, plan)
-            val retirement = domainInstance.javaClass
-                .getDeclaredField("retirement")
-                .apply { isAccessible = true }
-                .get(domainInstance)
-            retirement
-                ?.javaClass
-                ?.getDeclaredMethod("start")
-                ?.apply { isAccessible = true }
-                ?.invoke(retirement)
-            domainInstance.javaClass
-                .getDeclaredField("helperPreparationEnded")
-                .apply { isAccessible = true }
-                .get(domainInstance)
-                .let { latch -> (latch as CountDownLatch).countDown() }
+            domainInstance.helperPlan = plan
+            domainInstance.retirement?.start()
+            domainInstance.helperPreparationEndedForTest.countDown()
         }
 
         fun attachSessionAndStartWorker() {
             val session = checkNotNull(sessionFuture.get())
-            domainInstance.javaClass
-                .getDeclaredField("helperSession")
-                .apply { isAccessible = true }
-                .set(domainInstance, session)
-            val workersObj = domainInstance.javaClass
-                .getDeclaredField("liveWorkers")
-                .apply { isAccessible = true }
-                .get(domainInstance)
-            val registerMethod = workersObj.javaClass
-                .getDeclaredMethod("register", LiveWorkerSlot::class.java, FrozenStackScoping.Live::class.java)
-                .apply { isAccessible = true }
+            domainInstance.helperSession = session
 
             val registeredLatch = CountDownLatch(1)
             val publishTaskSignal = CountDownLatch(1)
@@ -460,7 +423,7 @@ class LiveAuthorizationFlowTest {
             val worker = Thread.ofPlatform().name("stage2-live-worker").daemon(true).unstarted {
                 RuntimeWorkerContext.enter(domainInstance, frozenScoping)
                 try {
-                    val registered = registerMethod.invoke(workersObj, workerSlotObj, frozenScoping) as WorkerOwner
+                    val registered = domainInstance.liveWorkers.register(workerSlotObj, frozenScoping)
                     workerOwnerRef.set(registered)
                     RuntimeWorkerContext.bindLiveWorker(registered)
                     receiptRef.set(domainInstance.liveWorkerAdmission.reserveLiveValidation(workerSlotObj))
@@ -523,24 +486,15 @@ class LiveAuthorizationFlowTest {
             }
             val receipt = checkNotNull(receiptRef.get())
 
-            val corridorTokens = listOf(boundary, entry).map { m ->
-                frozenScoping.bootstrap.enrollment.methods
-                    .single { it.identity == m }
-                    .token
-            }
-            val frames = corridorTokens.map { LiveFrame(it, 0) }
             val liveBinding = if (useOpenatBinding) LiveBinding.Openat0 else LiveBinding.Open0
             val copyCounter = AtomicInteger()
             recording.copyResult = { leaseArg, expected ->
                 val callNum = copyCounter.incrementAndGet()
                 val pubId = if (scenario == LiveStage2Scenario.DenySecondCopyChangedPublication && expected != null && callNum >= 2) 99L else 1L
-                LiveRead.Available(LiveSnapshot(leaseArg, InvocationId(1L), PublicationId(pubId), liveBinding, frames))
+                LiveRead.Available(LiveSnapshot(leaseArg, InvocationId(1L), PublicationId(pubId), liveBinding, corridorFrames))
             }
 
-            val permit = domainInstance.javaClass
-                .getDeclaredField("liveCancellationPermit")
-                .apply { isAccessible = true }
-                .get(domainInstance) as LiveCancellationPermit
+            val permit = privateField(OwnedDomain::class.java, "liveCancellationPermit").get(domainInstance) as LiveCancellationPermit
             val invocation = OwnedInvocation(
                 domainInstance,
                 Callable {
@@ -552,19 +506,7 @@ class LiveAuthorizationFlowTest {
             )
             invocationRef.set(invocation)
 
-            val lifetimeType = Class.forName("io.mazewall.enforcer.internal.supervisor.LiveInstallationLifetime")
-            val lifetime = lifetimeType
-                .getDeclaredConstructor(Thread::class.java, NativeEngine::class.java, LiveValidationTransport::class.java)
-                .apply { isAccessible = true }
-                .newInstance(checkNotNull(workerThread), real, receipt)
-
-            fun callLifetime(
-                name: String,
-                vararg values: Any,
-            ) = lifetimeType.declaredMethods
-                .single { it.name == name && it.parameterCount == values.size }
-                .apply { isAccessible = true }
-                .invoke(lifetime, *values)
+            val lifetime = LiveInstallationLifetime(checkNotNull(workerThread), real, receipt)
 
             val ready = CountDownLatch(1)
             val stats = Stage2IoctlStats()
@@ -575,22 +517,16 @@ class LiveAuthorizationFlowTest {
                 val admission = assertIs<ConfinedHelperControl.LiveAdmission>(outcome.admission)
                 admission.attach(daemonSocket)
 
-                callLifetime("start")
-                callLifetime("attach", receiverSocket, ready)
+                lifetime.start()
+                lifetime.attach(receiverSocket, ready)
                 ConfinedHelperChannel(real, daemonSocket, { false }, { true }).send(
                     byteArrayOf(0xac.toByte()),
                     ConfinedDeadline.mint(real) { 5_000_000_000L },
                 )
                 assertTrue(ready.await(5, TimeUnit.SECONDS))
 
-                val phaseField = domainInstance.javaClass.getDeclaredField("phase").apply { isAccessible = true }
-                phaseField.set(domainInstance, io.mazewall.enforcer.internal.execution.GenerationPhase.Ready)
-                @Suppress("UNCHECKED_CAST")
-                val pending = domainInstance.javaClass
-                    .getDeclaredField("pending")
-                    .apply { isAccessible = true }
-                    .get(domainInstance) as MutableSet<Any>
-                pending.add(invocation)
+                privateField(OwnedDomain::class.java, "phase").set(domainInstance, io.mazewall.enforcer.internal.execution.GenerationPhase.Ready)
+                ownedDomainPendingForTest(domainInstance).add(invocation)
                 checkNotNull(startPublish).countDown()
                 assertTrue(checkNotNull(taskPublished).await(5, TimeUnit.SECONDS))
                 workerFailureRef?.get()?.let { throw AssertionError("Worker task publish failed", it) }
@@ -609,7 +545,6 @@ class LiveAuthorizationFlowTest {
                         mockNative,
                         listener,
                         SupervisorExecRewriteExchange(mockNative, daemonSocket),
-                        TraceeDescriptorImporter(mockNative),
                     )
                     val handler = LiveListenerHandler(listener, replies, mockNative, admission, authorizeEffects = true)
                     SeccompSessionHandler(daemonSocket, listener, handler, engine = mockNative).use { reactor ->
@@ -626,7 +561,7 @@ class LiveAuthorizationFlowTest {
                 preludeThread.join(2000)
                 workerRelease.countDown()
                 workerThread?.join(3000)
-                runCatching { callLifetime("closeAndAwait") }
+                runCatching { lifetime.closeAndAwait() }
                 if (listener.isLiveForIo()) real.fileSystem.close(listener)
                 if (daemonSocket.isLiveForIo()) real.fileSystem.close(daemonSocket)
                 if (receiverSocket.isLiveForIo()) real.fileSystem.close(receiverSocket)
@@ -669,16 +604,16 @@ class LiveAuthorizationFlowTest {
         }
 
         private fun unregisterDomainFromRuntime() {
-            val state = ManagedRuntime::class.java
-                .getDeclaredField("shared")
-                .apply { isAccessible = true }
-                .get(runtime)
-            val domainsField = state.javaClass.getDeclaredField("domains").apply { isAccessible = true }
-            @Suppress("UNCHECKED_CAST")
-            (domainsField.get(state) as MutableMap<Any, Any>).remove(domainInstance.registrationKey)
+            val state = privateField(ManagedRuntime::class.java, "shared").get(runtime) as ManagedRuntime.RuntimeState
+            state.domains.remove(domainInstance.generation)
         }
 
         companion object {
+            private fun privateField(
+                owner: Class<*>,
+                name: String,
+            ) = owner.getDeclaredField(name).apply { isAccessible = true }
+
             fun compileAndCapture(
                 workDir: Path,
                 real: NativeEngine,
@@ -759,6 +694,15 @@ class LiveAuthorizationFlowTest {
                     resources.native,
                     baseline.ancestry,
                 )
+                val corridorFrames =
+                    listOf<Any>(stage2.boundary, stage2.entry).map { method ->
+                        LiveFrame(
+                            stage2.frozen.bootstrap.enrollment.methods
+                                .single { it.identity == method }
+                                .token,
+                            0,
+                        )
+                    }
                 return PreparedStage2Target(
                     runtime = runtime,
                     loader = loader,
@@ -771,8 +715,7 @@ class LiveAuthorizationFlowTest {
                     frozenScoping = stage2.frozen,
                     workerSlotObj = slot,
                     workerRelease = CountDownLatch(1),
-                    entry = stage2.entry,
-                    boundary = stage2.boundary,
+                    corridorFrames = corridorFrames,
                     recording = customRecording,
                     real = real,
                     useOpenatBinding = useOpenatBinding,
@@ -812,33 +755,11 @@ class LiveAuthorizationFlowTest {
                 runtime: ManagedRuntime,
                 domain: OwnedDomain,
             ): LiveWorkerSlot {
-                val runtimeState = ManagedRuntime::class.java
-                    .getDeclaredField("shared")
-                    .apply { isAccessible = true }
-                    .get(runtime)
-                val preparation = checkNotNull((runtimeState as ManagedRuntime.RuntimeState).scoping.preparation)
-                preparation.javaClass
-                    .getDeclaredField("state")
-                    .apply { isAccessible = true }
-                    .set(
-                        preparation,
-                        ScopingPreparation.State.DomainOwned(domain),
-                    )
-                val domainsField = runtimeState.javaClass.getDeclaredField("domains").apply { isAccessible = true }
-                @Suppress("UNCHECKED_CAST")
-                (domainsField.get(runtimeState) as MutableMap<Any, Any>)[domain.registrationKey] = domain
-                val workersObj = domain.javaClass
-                    .getDeclaredField("liveWorkers")
-                    .apply { isAccessible = true }
-                    .get(domain)
-
-                @Suppress("UNCHECKED_CAST")
-                return (
-                    workersObj.javaClass
-                        .getDeclaredField("slots")
-                        .apply { isAccessible = true }
-                        .get(workersObj) as List<LiveWorkerSlot>
-                ).single()
+                val runtimeState = privateField(ManagedRuntime::class.java, "shared").get(runtime) as ManagedRuntime.RuntimeState
+                val preparation = checkNotNull(runtimeState.scoping.preparation)
+                preparation.state = ScopingPreparation.State.DomainOwned(domain)
+                runtimeState.domains[domain.generation] = domain
+                return domain.liveWorkers.slotsForTest.single()
             }
         }
     }
