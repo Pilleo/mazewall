@@ -39,7 +39,7 @@ public object TierERootfulGateRunner {
         listOf(
         "exec",
         "-e",
-        "TIER_E_AGENT_LIBRARY=/workspace/profiler/native/build/libmazewall_stack_agent.so",
+        "TIER_E_AGENT_LIBRARY=/workspace/profiler/native/build/libmazewall_tier_e_profiler.so",
         "-e",
         "TIER_E_WORKLOAD_CLASSPATH=/workspace/profiler/native/build/agent-test-classes",
         runner,
@@ -47,7 +47,7 @@ public object TierERootfulGateRunner {
         "-PincludeTierE=true",
         ":profiler-tier-e:test",
         ":profiler-tier-e:freshJvmTest",
-        "-Dtier.e.agent=/workspace/profiler/native/build/libmazewall_stack_agent.so",
+        "-Dtier.e.agent=/workspace/profiler/native/build/libmazewall_tier_e_profiler.so",
         "-Dtier.e.workloadClasspath=/workspace/profiler/native/build/agent-test-classes",
         "--no-daemon",
         "--stacktrace",
@@ -335,7 +335,7 @@ public object TierERootfulGateRunner {
                     docker("exec", owner.runner, "cmake", "--build", "profiler/native/build", "-j2", timeout = Duration.ofMinutes(5))
                 } else {
                     for (command in TierENativeArtifactPackage.installCommands(owner.runner)) docker(*command.toTypedArray())
-                    val agentSha = docker("exec", owner.runner, "sha256sum", "profiler/native/build/libmazewall_stack_agent.so").substringBefore(' ')
+                    val agentSha = docker("exec", owner.runner, "sha256sum", "profiler/native/build/libmazewall_tier_e_profiler.so").substringBefore(' ')
                     val classSha = docker("exec", owner.runner, "sha256sum", "profiler/native/build/agent-test-classes/AgentWorkload.class")
                         .substringBefore(' ')
                     require(agentSha == verifiedPackage.agentSha256 && classSha == verifiedPackage.workloadClassSha256) {
@@ -356,7 +356,7 @@ public object TierERootfulGateRunner {
                 Files.writeString(artifacts.resolve("benchmark-gate-contract.txt"), "2\n")
                 val baseline = repository.resolve("profiler/native/tier-e-benchmark-baseline.env")
                 if (phaseRoot != null) {
-                    val agentSha = docker("exec", owner.runner, "sha256sum", "profiler/native/build/libmazewall_stack_agent.so").substringBefore(' ')
+                    val agentSha = docker("exec", owner.runner, "sha256sum", "profiler/native/build/libmazewall_tier_e_profiler.so").substringBefore(' ')
                     val classSha = docker("exec", owner.runner, "sha256sum", "profiler/native/build/agent-test-classes/AgentWorkload.class")
                         .substringBefore(' ')
                     TierERootfulPhaseReuse.accept(

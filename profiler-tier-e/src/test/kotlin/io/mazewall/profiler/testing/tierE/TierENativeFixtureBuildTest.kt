@@ -78,7 +78,7 @@ class TierENativeFixtureBuildTest {
                     )
                 } else {
                     builds++
-                    Files.writeString(output.resolve("libmazewall_stack_agent.so"), Files.readString(input))
+                    Files.writeString(output.resolve("libmazewall_tier_e_profiler.so"), Files.readString(input))
                     Files.createDirectories(output.resolve("agent-test-classes"))
                     Files.writeString(output.resolve("agent-test-classes/AgentCoverageWorkload.class"), "fixture")
                 }
@@ -89,7 +89,7 @@ class TierENativeFixtureBuildTest {
             TierENativeFixtureBuild.prepare(root, output, "Release", compiler, "x86_64", "usdt=false", runner)
             assertEquals(1, configs)
             assertEquals(2, builds)
-            assertEquals("second revision", Files.readString(output.resolve("libmazewall_stack_agent.so")))
+            assertEquals("second revision", Files.readString(output.resolve("libmazewall_tier_e_profiler.so")))
         } finally {
             root.toFile().deleteRecursively()
         }
@@ -113,7 +113,7 @@ class TierENativeFixtureBuildTest {
                             "CMAKE_CXX_COMPILER:FILEPATH=$compiler\nMAZEWALL_ENABLE_TIER_E_USDT:BOOL=OFF\n",
                     )
                 } else {
-                    Files.writeString(output.resolve("libmazewall_stack_agent.so"), "agent")
+                    Files.writeString(output.resolve("libmazewall_tier_e_profiler.so"), "agent")
                     Files.createDirectories(output.resolve("agent-test-classes"))
                     Files.writeString(output.resolve("agent-test-classes/AgentCoverageWorkload.class"), "workload")
                 }
@@ -122,7 +122,7 @@ class TierENativeFixtureBuildTest {
             val (buildCommand, buildTimeout) = invocations.single { "--build" in it.first }
             assertEquals(Duration.ofMinutes(5), buildTimeout)
             assertEquals(
-                listOf("cmake", "--build", output.toString(), "--target", "mazewall_stack_agent", "agent_workload_test_classes", "-j2"),
+                listOf("cmake", "--build", output.toString(), "--target", "mazewall_tier_e_profiler", "agent_workload_test_classes", "-j2"),
                 buildCommand,
             )
         } finally {
@@ -154,7 +154,7 @@ class TierENativeFixtureBuildTest {
                         )
                     } else {
                         builds++
-                        Files.writeString(directory.resolve("libmazewall_stack_agent.so"), "agent")
+                        Files.writeString(directory.resolve("libmazewall_tier_e_profiler.so"), "agent")
                         Files.createDirectories(directory.resolve("agent-test-classes"))
                         Files.writeString(directory.resolve("agent-test-classes/AgentCoverageWorkload.class"), "workload")
                     }
@@ -196,7 +196,7 @@ class TierENativeFixtureBuildTest {
                 flags = "usdt=false",
             ) { command, _ ->
                 assertTrue("--build" in command, "matching CMake cache should not require reconfigure")
-                Files.writeString(directory.resolve("libmazewall_stack_agent.so"), "agent")
+                Files.writeString(directory.resolve("libmazewall_tier_e_profiler.so"), "agent")
                 Files.createDirectories(directory.resolve("agent-test-classes"))
                 Files.writeString(directory.resolve("agent-test-classes/AgentCoverageWorkload.class"), "workload")
                 ContainerCommandResult(0, "")
@@ -234,7 +234,7 @@ class TierENativeFixtureBuildTest {
                     maximum.accumulateAndGet(now, ::maxOf)
                     buildStarted.countDown()
                     if (now == 1) assertTrue(releaseFirstBuild.await(5, TimeUnit.SECONDS))
-                    Files.writeString(directory.resolve("libmazewall_stack_agent.so"), "agent")
+                    Files.writeString(directory.resolve("libmazewall_tier_e_profiler.so"), "agent")
                     Files.createDirectories(directory.resolve("agent-test-classes"))
                     Files.writeString(directory.resolve("agent-test-classes/AgentCoverageWorkload.class"), "workload")
                     completed.incrementAndGet()

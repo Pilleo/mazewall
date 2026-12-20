@@ -188,7 +188,7 @@ public object TierERootfulPhaseProbe {
                 } else {
                     for (command in TierENativeArtifactPackage.installCommands(owner.runner)) docker(*command.toTypedArray())
                 }
-                val identity = docker("exec", owner.runner, "sha256sum", "$build/libmazewall_stack_agent.so")
+                val identity = docker("exec", owner.runner, "sha256sum", "$build/libmazewall_tier_e_profiler.so")
                     .substringBefore(' ')
                 val workloadClass = docker("exec", owner.runner, "sha256sum", "$build/agent-test-classes/AgentWorkload.class")
                     .substringBefore(' ')
@@ -214,7 +214,7 @@ public object TierERootfulPhaseProbe {
                 }.toString() +
                     "\n",
                 )
-                val publishedIdentity = docker("exec", owner.runner, "sha256sum", "$build/libmazewall_stack_agent.so")
+                val publishedIdentity = docker("exec", owner.runner, "sha256sum", "$build/libmazewall_tier_e_profiler.so")
                     .substringBefore(' ')
                 check(publishedIdentity == identity) { "Native binary changed during acquisition" }
                 val acquisitionFailures = mutableListOf<String>()

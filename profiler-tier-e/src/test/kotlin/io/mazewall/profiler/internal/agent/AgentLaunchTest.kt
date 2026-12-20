@@ -15,7 +15,7 @@ class AgentLaunchTest {
     fun `launch argument waits on a gate and definitions are created by the runner`() {
         val gate = directory.resolve("ready")
         val definitions = directory.resolve("definitions.mzse")
-        val argument = AgentProfiler.agentPathArgument(Path.of("/opt/libmazewall_stack_agent.so"), definitions, gate)
+        val argument = AgentProfiler.agentPathArgument(Path.of("/opt/libmazewall_tier_e_profiler.so"), definitions, gate)
         assertTrue(argument.contains("ready-gate=$gate"))
         assertFalse(Files.exists(definitions))
         val created = AgentProfiler.prepareOwnedFiles(directory)

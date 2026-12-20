@@ -97,7 +97,7 @@ void guard_outcomes() {
     JNINativeInterface_ table{};
     table.ExceptionCheck = exception_check;
     JNIEnv env{&table};
-    live_startup_mode = LiveStartupMode::Only;
+    live_startup_mode = LiveStartupMode::Shared;
     original_unix_open0.store(scalar_original);
     pending_exception = true;
     errno = EINTR;
@@ -266,6 +266,8 @@ void component_setup() {
     jni::helper_methods[0] = reinterpret_cast<jmethodID>(1);
     jni::guard.prepared = true;
 }
+jvmtiError JNICALL metadata_failure(jvmtiEnv*, jmethodID, char**, char**, char**) { return JVMTI_ERROR_INTERNAL; }
+
 void recorder_component_case(int selected) {
     component_setup(); stimulus = Stimulus::Good; component_openat = false;
     original_calls = probe_calls = body_calls = acquisition_calls = 0;
@@ -277,10 +279,13 @@ void recorder_component_case(int selected) {
     table.NewWeakGlobalRef = component_weak_ref; table.DeleteWeakGlobalRef = delete_local;
     JNIEnv env{&table};
     jvmtiInterface_1_ tooling_table{};
-    tooling_table.GetCurrentThread = actual_thread; tooling_table.GetStackTrace = component_capture;
+    tooling_table.GetCurrentThread = actual_thread;
+    tooling_table.GetStackTrace = component_capture;
+    tooling_table.GetMethodName = metadata_failure;
     jvmtiEnv tooling{&tooling_table}; global_jvmti = &tooling;
     original_unix_open0.store(selected == 2 ? nullptr : component_original);
-    live_startup_mode = LiveStartupMode::Only;
+    live_startup_mode = LiveStartupMode::Shared;
+    prepared_worker_execution = ExecutionContext{1, ExecutionKind::platform};
     open_boundary_recorder = std::make_unique<mazewall::profiler::OpenBoundaryRecorder>(
         8, read_open_boundary_clock, read_open_boundary_tid, read_open_boundary_path);
     const char path[] = "recorder-test";
@@ -338,11 +343,14 @@ void open_mode_normalization_case(bool openat, jint flags, jint raw_mode, uint32
     table.CallStaticBooleanMethodV = component_probe; table.DeleteLocalRef = delete_local;
     JNIEnv env{&table};
     jvmtiInterface_1_ tooling_table{};
-    tooling_table.GetCurrentThread = actual_thread; tooling_table.GetStackTrace = component_capture;
+    tooling_table.GetCurrentThread = actual_thread;
+    tooling_table.GetStackTrace = component_capture;
+    tooling_table.GetMethodName = metadata_failure;
     jvmtiEnv tooling{&tooling_table}; global_jvmti = &tooling;
     original_unix_open0.store(check_mode_original);
     original_unix_openat0.store(check_mode_openat);
-    live_startup_mode = LiveStartupMode::Only;
+    live_startup_mode = LiveStartupMode::Shared;
+    prepared_worker_execution = ExecutionContext{1, ExecutionKind::platform};
     const jint result = openat ? proxy_unix_openat0(&env, nullptr, -100, -17, flags, raw_mode)
                                : proxy_unix_open0(&env, nullptr, -17, flags, raw_mode);
     assert(result == 73 && original_calls == 1 && original_status == MW_LIVE_AVAILABLE);
@@ -357,11 +365,14 @@ void guard_component_case(Stimulus selected) {
     table.CallStaticBooleanMethodV = component_probe; table.DeleteLocalRef = delete_local;
     JNIEnv env{&table};
     jvmtiInterface_1_ tooling_table{};
-    tooling_table.GetCurrentThread = actual_thread; tooling_table.GetStackTrace = component_capture;
+    tooling_table.GetCurrentThread = actual_thread;
+    tooling_table.GetStackTrace = component_capture;
+    tooling_table.GetMethodName = metadata_failure;
     jvmtiEnv tooling{&tooling_table}; global_jvmti = &tooling;
     original_unix_open0.store(component_original);
     original_unix_openat0.store(component_original_at);
-    live_startup_mode = LiveStartupMode::Only;
+    live_startup_mode = LiveStartupMode::Shared;
+    prepared_worker_execution = ExecutionContext{1, ExecutionKind::platform};
     errno = EINTR;
     const auto result = component_invoke(&env);
     const int result_errno = errno;
@@ -375,12 +386,12 @@ void guard_component_case(Stimulus selected) {
     assert(exceptional ? env.IsSameObject(pending_object, throwable) : pending_object == nullptr);
     if (!exceptional) assert(delegated_errno == EINTR);
     assert(probe_calls == (selected == Stimulus::EntryException ? 0 : 1));
-    assert(acquisition_calls == (selected == Stimulus::Good ? 1 : 0));
+    if (selected == Stimulus::Good) assert(acquisition_calls == 1);
+    else if (exceptional) assert(acquisition_calls == 0);
     if (!exceptional) assert((original_status == MW_LIVE_AVAILABLE) == (selected == Stimulus::Good));
     assert(mazewall::live::jni::guard.state == mazewall::live::jni::GuardState::Inactive);
     assert(!mazewall::live::probe_eligible());
 }
-jvmtiError JNICALL metadata_failure(jvmtiEnv*, jmethodID, char**, char**, char**) { return JVMTI_ERROR_INTERNAL; }
 void capture_component_case(int selected) {
     component_setup();
     original_calls = probe_calls = body_calls = acquisition_calls = 0;
@@ -403,8 +414,8 @@ void capture_component_case(int selected) {
     jvmtiEnv tooling{&tooling_table}; global_jvmti = &tooling;
     original_unix_open0.store(component_original);
     original_unix_openat0.store(component_original_at);
-    live_startup_mode = (selected >= 6 && selected <= 8) || selected >= 13 ? LiveStartupMode::Shared : LiveStartupMode::Only;
-    if (live_startup_mode == LiveStartupMode::Shared) prepared_worker_execution = ExecutionContext{1, ExecutionKind::platform};
+    live_startup_mode = LiveStartupMode::Shared;
+    prepared_worker_execution = ExecutionContext{1, ExecutionKind::platform};
     if (selected == 7) {
         capture_profile = *mazewall::profiler::CaptureProfile::parse(component_openat ? "unix-open0" : "jdk25-unix-openat0");
         capture_profile_admitted.store(true);
@@ -451,7 +462,8 @@ void capture_component_case(int selected) {
         stimulus = Stimulus::Missing;
         errno = EBUSY;
         assert(component_invoke(&env) == 73);
-        assert(original_calls == 2 && acquisition_calls == 1 && original_status != MW_LIVE_AVAILABLE);
+        // In Shared mode, diagnostics() still runs acquire_stack even when live capture is suppressed.
+        assert(original_calls == 2 && acquisition_calls == 2 && original_status != MW_LIVE_AVAILABLE);
         assert(old_attempt == 0); // The preceding activation left no reusable witness.
     }
 }
@@ -512,45 +524,19 @@ void isolated(const auto& test) {
 }
 void options() {
     isolated([] { assert(parse_options(nullptr)); unready(); });
-    for (const auto* selection : {"live-stack=only", "live-stack=shared"}) {
-        isolated([&] { assert(parse_options(selection)); unready(); });
-        for (const auto* suffix : {"live-stack=only", "live-stack=shared", "live-stack=bad",
-                                  "test-open-boundary=/tmp/not-created",
-                                  "session=abc,session-bound-definitions,definitions=/tmp/not-created.mzse,capture-yield=/tmp/not-created.mzcy,test-open-boundary=/tmp/not-created.mzob"}) {
-            for (bool reverse : {false, true}) isolated([&] {
-                const auto text = reverse ? std::string(suffix) + "," + selection : std::string(selection) + "," + suffix;
-                assert(!parse_options(text.c_str()));
-                assert(!open_boundary_recorder && !capture_yield_recorder && !invocation_fd_recorder && !lifecycle_barrier);
-            });
-        }
-    }
-    isolated([] { assert(!parse_options("live-stack=unknown")); });
-    for (const auto* option : {"definitions=/tmp/not-created", "capture-yield=/tmp/not-created",
-            "invocation-fd=/tmp/not-created", "lifecycle-barrier=/tmp/not-created", "benchmark-phases",
-             "mode=full-stream", "live-definitions", "marker-version=v1", "force-capture-failure-once",
-            "capture-profile=jdk25-unix-openat0", "session=abc", "canonical-cache=disabled",
-            "mode=unique-stack-syscall", "marker-version=v2", "marker-version-proof=/tmp/not-created",
-            "stack-transport=dictionary", "stack-transport=inline-per-invocation", "retained-budget-bytes=1",
-            "capture-timing-diagnostic", "session-bound-definitions", "canonical-cache=enabled",
-            "lifecycle-gate=/tmp/not-created", "capture-failure-gate=/tmp/not-created", "force-exec-once",
-            "callback-suppression-probe", "callback-suppression-gate=/tmp/not-created", "capture-bindings=unix-open0"}) {
+    isolated([] { assert(parse_options("live-stack=shared")); unready(); });
+    isolated([] { assert(!parse_options("live-stack=only")); unready(); });
+    isolated([] { assert(!parse_options("live-stack=only,benchmark-phases")); unready(); });
+    for (const auto* suffix : {"live-stack=only", "live-stack=shared", "live-stack=bad",
+                              "test-open-boundary=/tmp/not-created",
+                              "session=abc,session-bound-definitions,definitions=/tmp/not-created.mzse,capture-yield=/tmp/not-created.mzcy,test-open-boundary=/tmp/not-created.mzob"}) {
         for (bool reverse : {false, true}) isolated([&] {
-            const auto text = reverse ? std::string(option) + ",live-stack=only" : std::string("live-stack=only,") + option;
+            const auto text = reverse ? std::string(suffix) + ",live-stack=shared" : std::string("live-stack=shared,") + suffix;
             assert(!parse_options(text.c_str()));
             assert(!open_boundary_recorder && !capture_yield_recorder && !invocation_fd_recorder && !lifecycle_barrier);
-            assert(definitions_path.empty() && capture_yield_path.empty());
         });
     }
-    isolated([] {
-        assert(parse_options("live-stack=only"));
-        const auto next = next_invocation_id.load();
-        JNINativeInterface_ table{};
-        table.ExceptionCheck = exception_check;
-        JNIEnv env{&table};
-        { InvocationScope scope(&env, mazewall::profiler::BindingKind::unix_open0); }
-        assert(next_invocation_id.load() == next && stack_capture_count.load() == 0);
-        assert(invocation_definitions.empty() && logical_stacks.empty() && !live_publisher.joinable());
-    });
+    isolated([] { assert(!parse_options("live-stack=unknown")); });
     isolated([] { assert(parse_options("live-stack=shared,mode=full-stream,live-definitions")); });
     isolated([] { assert(!parse_options("live-stack=shared,capture-timing-diagnostic")); });
 }
@@ -568,13 +554,17 @@ void startup() {
     const std::vector<int> expected{1, 2, 3, JVMTI_EVENT_VM_INIT, JVMTI_EVENT_CLASS_FILE_LOAD_HOOK,
         JVMTI_EVENT_NATIVE_METHOD_BIND, JVMTI_EVENT_CLASS_PREPARE, JVMTI_EVENT_VIRTUAL_THREAD_END,
         JVMTI_EVENT_THREAD_END, JVMTI_EVENT_VM_DEATH};
+    isolated([&] {
+        assert(Agent_OnLoad(&vm, const_cast<char*>("live-stack=only"), nullptr) == JNI_ERR);
+        assert(!live_hooks_ready.load() && calls.empty());
+    });
     for (int absent = 0; absent <= 6; ++absent) {
         for (int fail : {0, 1, 2, 3, static_cast<int>(JVMTI_EVENT_VM_INIT),
                 static_cast<int>(JVMTI_EVENT_CLASS_FILE_LOAD_HOOK), static_cast<int>(JVMTI_EVENT_NATIVE_METHOD_BIND),
                 static_cast<int>(JVMTI_EVENT_CLASS_PREPARE), static_cast<int>(JVMTI_EVENT_VIRTUAL_THREAD_END),
                 static_cast<int>(JVMTI_EVENT_THREAD_END), static_cast<int>(JVMTI_EVENT_VM_DEATH)}) isolated([&] {
             failure = fail; missing = absent;
-            const bool ok = Agent_OnLoad(&vm, const_cast<char*>("live-stack=only"), nullptr) == JNI_OK;
+            const bool ok = Agent_OnLoad(&vm, const_cast<char*>("live-stack=shared"), nullptr) == JNI_OK;
             assert(ok == (absent == 0 && fail == 0));
             assert(live_hooks_ready.load() == ok);
             assert(std::equal(calls.begin(), calls.end(), expected.begin()));
@@ -713,19 +703,6 @@ void bind_exclusion() {
         assert(invoke_mock_bind(&jvmti, &env, unix_close0, sentinel) == sentinel);
         assert(invoke_mock_bind(&jvmti, &env, file_read0, sentinel) == sentinel);
         assert(invoke_mock_bind(&jvmti, &env, file_write0, sentinel) == sentinel);
-        assert(proxied_bind_count.load() == 2);
-    });
-    isolated([&] {
-        assert(parse_options("live-stack=only"));
-        JNINativeInterface_ jni_table{};
-        jvmtiInterface_1_ jvmti_table{};
-        make_env(jni_table, jvmti_table);
-        JNIEnv env{&jni_table};
-        jvmtiEnv jvmti{&jvmti_table};
-        assert(invoke_mock_bind(&jvmti, &env, unix_open0, sentinel) == reinterpret_cast<void*>(proxy_unix_open0));
-        assert(invoke_mock_bind(&jvmti, &env, unix_openat0, sentinel) == reinterpret_cast<void*>(proxy_unix_openat0));
-        assert(invoke_mock_bind(&jvmti, &env, unix_close0, sentinel) == sentinel);
-        assert(invoke_mock_bind(&jvmti, &env, file_read0, sentinel) == sentinel);
         assert(proxied_bind_count.load() == 2);
     });
 }

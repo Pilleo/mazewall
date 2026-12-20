@@ -30,7 +30,8 @@ public object TierENativeArtifactPackage {
     /** Materialize immutable cached bytes into this run's fresh CMake/CTest directory. */
     public fun installCommands(runner: String): List<List<String>> =
         listOf(
-        listOf("exec", runner, "cp", "-a", "/native-package/libmazewall_stack_agent.so", "/workspace/profiler/native/build/"),
+        listOf("exec", runner, "cp", "-a", "/native-package/libmazewall_tier_e_profiler.so", "/workspace/profiler/native/build/"),
+        listOf("exec", runner, "cp", "-a", "/native-package/libmazewall_live_stack.so", "/workspace/profiler/native/build/"),
         listOf("exec", runner, "cp", "-a", "/native-package/test-binaries/.", "/workspace/profiler/native/build/"),
         listOf("exec", runner, "cp", "-a", "/native-package/test-fixtures/.", "/workspace/profiler/native/build/"),
         listOf("exec", runner, "mkdir", "-p", "/workspace/profiler/native/build/agent-test-classes"),
@@ -117,7 +118,8 @@ public object TierENativeArtifactPackage {
             files.isNotEmpty() &&
             files.keys.containsAll(
                 setOf(
-                    "libmazewall_stack_agent.so",
+                    "libmazewall_tier_e_profiler.so",
+                    "libmazewall_live_stack.so",
             "agent-test-classes/AgentWorkload.class",
                     "agent-test-classes/redefinition-agent.jar",
                     "test-fixtures/live-stack-fixture.jar",
@@ -146,7 +148,7 @@ public object TierENativeArtifactPackage {
         require(inventory == files.keys + "manifest.json") { "Native package contains unexpected or missing files" }
         return Verified(
             source,
-            hash(packageRoot.resolve("libmazewall_stack_agent.so")),
+            hash(packageRoot.resolve("libmazewall_tier_e_profiler.so")),
             hash(packageRoot.resolve("agent-test-classes/AgentWorkload.class")),
         )
     }

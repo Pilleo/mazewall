@@ -40,6 +40,7 @@
 #include "live_stack_jni.hpp"
 #include "live_startup_binding.hpp"
 #include "marker_version_proof.hpp"
+#include "open_mode.hpp"
 #include "symbolization_generation.hpp"
 #include "tier_e_usdt_marker.hpp"
 
@@ -60,7 +61,7 @@ extern "C" __attribute__((noinline, visibility("default"))) void mazewall_stack_
 
 namespace {
 
-enum class LiveStartupMode { DiagnosticOnly, Only, Shared };
+enum class LiveStartupMode { DiagnosticOnly, Shared };
 LiveStartupMode live_startup_mode = LiveStartupMode::DiagnosticOnly;
 std::atomic<bool> live_hooks_ready{false};
 
@@ -913,7 +914,6 @@ ExecutionContext execution_context(JNIEnv* env, jthread thread) noexcept {
 }
 
 void JNICALL on_virtual_thread_end(jvmtiEnv*, JNIEnv* env, jthread thread) noexcept {
-    if (live_startup_mode == LiveStartupMode::Only) return;
     auto method = thread_id.load(std::memory_order_acquire);
     if (method == nullptr) return;
     const auto id = env->CallLongMethod(thread, method);
@@ -1089,7 +1089,6 @@ public:
 
 private:
     void diagnostics(JNIEnv* env) noexcept {
-        if (live_startup_mode == LiveStartupMode::Only) return;
         current_env_ = env;
         scope_started_ = std::chrono::steady_clock::now();
         if (invocation_ids_exhausted.load(std::memory_order_relaxed)) {
@@ -1197,16 +1196,13 @@ public:
             mazewall::live::jni::end_activation(guard_owner_);
         } else mazewall::live::leave();
         if (current_env_ && current_env_->ExceptionCheck()) {
-            if (live_startup_mode != LiveStartupMode::Only) {
-                publish_stack_marker(0, 0, MarkerTransition::exit_clear);
-                invocation_registry.invalidate();
-                record_virtual_duration();
-                record_capture_yield(invocation_id_, binding_kind_, capture_yield_outcome_);
-            }
+            publish_stack_marker(0, 0, MarkerTransition::exit_clear);
+            invocation_registry.invalidate();
+            record_virtual_duration();
+            record_capture_yield(invocation_id_, binding_kind_, capture_yield_outcome_);
             release_current_thread();
             return;
         }
-        if (live_startup_mode == LiveStartupMode::Only) { release_current_thread(); return; }
         publish_stack_marker(0, 0, MarkerTransition::exit_clear);
         if (!scope_.valid()) {
             publish_stack_marker(
@@ -1462,22 +1458,9 @@ private:
     RawCapture raw_{};
 };
 
-static_assert(sizeof(jlong) == sizeof(uint64_t) && sizeof(jint) == sizeof(uint32_t));
-constexpr uint32_t open_needs_mode_creat = static_cast<uint32_t>(O_CREAT);
-constexpr uint32_t open_needs_mode_tmpfile = static_cast<uint32_t>(O_TMPFILE);
-static_assert(open_needs_mode_creat == 0x40u && open_needs_mode_tmpfile == 0x410000u);
-
-// glibc open64/openat64 zero mode unless O_CREAT or full O_TMPFILE is set.
-uint32_t effective_open_mode(jint flags, jint mode) noexcept {
-    const auto raw_flags = static_cast<uint32_t>(flags);
-    const bool needs_mode = (raw_flags & open_needs_mode_creat) != 0u ||
-        (raw_flags & open_needs_mode_tmpfile) == open_needs_mode_tmpfile;
-    return needs_mode ? static_cast<uint32_t>(mode) : 0u;
-}
-
 jint JNICALL proxy_unix_open0(JNIEnv* env, jclass owner, jlong path, jint flags, jint mode) {
     const mazewall::live::Arguments arguments{mazewall::live::ArgumentKind::Open0, static_cast<uint64_t>(path),
-        static_cast<uint32_t>(flags), effective_open_mode(flags, mode), 0};
+        static_cast<uint32_t>(flags), mazewall::live::effective_open_mode(flags, mode), 0};
     const int entry_errno = errno;
     if (open_boundary_recorder != nullptr) {
         const auto input = prepare_open_boundary(path, flags, mode);
@@ -1515,7 +1498,7 @@ jint JNICALL proxy_unix_open0(JNIEnv* env, jclass owner, jlong path, jint flags,
 
 jint JNICALL proxy_unix_openat0(JNIEnv* env, jclass owner, jint dirfd, jlong path, jint flags, jint mode) {
     const mazewall::live::Arguments arguments{mazewall::live::ArgumentKind::Openat0, static_cast<uint64_t>(path),
-        static_cast<uint32_t>(flags), effective_open_mode(flags, mode), static_cast<uint32_t>(dirfd)};
+        static_cast<uint32_t>(flags), mazewall::live::effective_open_mode(flags, mode), static_cast<uint32_t>(dirfd)};
     const int entry_errno = errno;
     jint result;
     int original_errno;
@@ -1624,7 +1607,7 @@ void JNICALL on_native_method_bind(
     jmethodID method,
     void* address,
     void** new_address) noexcept {
-    if (live_startup_mode != LiveStartupMode::Only) native_bind_count.fetch_add(1, std::memory_order_relaxed);
+    native_bind_count.fetch_add(1, std::memory_order_relaxed);
     if (env == nullptr || new_address == nullptr) return;
 
     char* name = nullptr;
@@ -1650,11 +1633,11 @@ void JNICALL on_native_method_bind(
 #endif
         mazewall::live::jni::BindingUpdate update(env, jvmti, method, owner, selected);
         (void)replace_binding(kind, address, new_address);
-    } else if (live_startup_mode != LiveStartupMode::Only && capture_profile.admits(kind)) {
+    } else if (capture_profile.admits(kind)) {
         // capture_profile is immutable after Agent_OnLoad. Leave excluded bindings
         // unbound so they pay zero proxy trampoline and zero uprobe/USDT marker traps,
         // while BindingManifest::classify still validates every signature above and
-        // Mode B (Only/Shared) still unconditionally binds open0/openat0.
+        // Mode B (Shared) still unconditionally binds open0/openat0.
         (void)replace_binding(kind, address, new_address);
     }
 
@@ -1678,7 +1661,6 @@ void JNICALL on_class_file_load(
     if (class_being_redefined != nullptr && live_startup_mode != LiveStartupMode::DiagnosticOnly) {
         mazewall::live::jni::observed_replacement(env, class_being_redefined);
     }
-    if (live_startup_mode == LiveStartupMode::Only) return;
     // A redefinition has no post-install completion signal. It stays unproven
     // until an explicit resynchronization. ClassPrepare is not that signal.
     if (class_being_redefined != nullptr && !cooperative_replacement) {
@@ -1687,7 +1669,6 @@ void JNICALL on_class_file_load(
 }
 
 void JNICALL on_class_prepare(jvmtiEnv* jvmti, JNIEnv* env, jthread, jclass klass) noexcept {
-    if (live_startup_mode == LiveStartupMode::Only) return;
     // An unrelated ClassPrepare must not close an owned retransformation.
     if (!callback_suppression_probe_enabled.load(std::memory_order_acquire) ||
         callback_suppression_probe_class.load(std::memory_order_acquire) != nullptr) {
@@ -1728,7 +1709,6 @@ void JNICALL on_vm_init(jvmtiEnv* jvmti, JNIEnv* env, jthread) noexcept {
         env->FatalError("mazewall live startup: helper setup failed");
         return;
     }
-    if (live_startup_mode == LiveStartupMode::Only) return;
     if (capture_profile.is_full()) return;
     if (!validate_capture_profile(env)) {
         std::fprintf(stderr, "mazewall-stack-agent: capture profile validation failed after VM initialization\\n");
@@ -2099,7 +2079,6 @@ bool select_live_options(const char* options, LiveStartupMode& selected_mode) {
     std::string remaining(options);
     // Validate live selection before diagnostic parsing can allocate output owners.
     bool selected_live = false;
-    bool diagnostic_option = false;
     bool boundary_option = false;
     for (std::size_t begin = 0; begin <= remaining.size();) {
         const auto end = remaining.find(',', begin);
@@ -2107,17 +2086,15 @@ bool select_live_options(const char* options, LiveStartupMode& selected_mode) {
         if (option.starts_with("live-stack=")) {
             if (selected_live) return false;
             selected_live = true;
-            if (option == "live-stack=only") selected_mode = LiveStartupMode::Only;
-            else if (option == "live-stack=shared") selected_mode = LiveStartupMode::Shared;
+            if (option == "live-stack=shared") selected_mode = LiveStartupMode::Shared;
             else return false;
-        } else {
-            diagnostic_option = true;
-            if (option.starts_with("test-open-boundary=")) boundary_option = true;
+        } else if (option.starts_with("test-open-boundary=")) {
+            boundary_option = true;
         }
         if (end == std::string::npos) break;
         begin = end + 1;
     }
-    if (selected_live && (boundary_option || (selected_mode == LiveStartupMode::Only && diagnostic_option))) return false;
+    if (selected_live && boundary_option) return false;
     return true;
 }
 
@@ -2135,7 +2112,7 @@ bool apply_options(const char* options) {
               option.starts_with("test-open-boundary=") || option.starts_with("session=") ||
               option == "session-bound-definitions" || option == "mode=full-stream" ||
               option == "marker-version=v1" || option == "stack-transport=dictionary")) boundary_compatible = false;
-        if (option == "live-stack=only" || option == "live-stack=shared") {
+        if (option == "live-stack=shared") {
             // Selected once, before diagnostic side effects above.
         } else if (option.starts_with("definitions=")) {
             definitions_path = option.substr(std::strlen("definitions="));
@@ -2327,10 +2304,9 @@ bool wait_for_ready_gate(const std::string& path) {
 
 int mazewall::live::jni::startup_variant() noexcept {
     if (!live_hooks_ready.load() || live_startup_mode == LiveStartupMode::DiagnosticOnly) return -1;
-    return live_startup_mode == LiveStartupMode::Only ? 0 : 1;
+    return 1;
 }
 bool mazewall::live::jni::prepare_diagnostics(JNIEnv* env, jthread actual) noexcept {
-    if (live_startup_mode == LiveStartupMode::Only) return true;
     const auto context = execution_context(env, actual);
     if (env->ExceptionCheck() || !context.valid() || context.kind != ExecutionKind::platform) return false;
     prepared_worker_execution = context;
@@ -2407,9 +2383,8 @@ extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM* vm, char* options, void*)
             std::fprintf(stderr, "mazewall-stack-agent: protected startup binding rejected (%d)\n", capture.error);
             return JNI_ERR;
         }
-        if (capture.disposition == mazewall::profiler::integrity::CaptureDisposition::Ready
-                && selected_mode != LiveStartupMode::Only) {
-            std::fprintf(stderr, "mazewall-stack-agent: protected startup requires Only\n");
+        if (capture.disposition == mazewall::profiler::integrity::CaptureDisposition::Ready) {
+            std::fprintf(stderr, "mazewall-tier-e-profiler: protected startup requires libmazewall_live_stack.so\n");
             return JNI_ERR;
         }
     }
@@ -2457,13 +2432,12 @@ extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM* vm, char* options, void*)
             return JNI_ERR;
         }
     }
-    if (live_startup_mode != LiveStartupMode::Only) start_live_publisher();
+    start_live_publisher();
     return JNI_OK;
 }
 
 extern "C" JNIEXPORT void JNICALL Agent_OnUnload(JavaVM* vm) {
     if (live_startup_mode != LiveStartupMode::DiagnosticOnly) mazewall::live::shutdown();
-    if (live_startup_mode == LiveStartupMode::Only) return;
     stop_live_publisher();
     const bool definitions_written = write_definitions(true);
     const bool capture_yield_written = write_capture_yield();

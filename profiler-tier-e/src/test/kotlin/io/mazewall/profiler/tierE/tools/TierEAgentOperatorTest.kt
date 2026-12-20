@@ -25,14 +25,14 @@ class TierEAgentOperatorTest {
     @Test
     fun `argument uses the existing full-stream contract`() {
         assertEquals(
-            "-agentpath:/opt/libmazewall_stack_agent.so=session=4d5a,session-bound-definitions,definitions=/opt/definitions.mzse,mode=full-stream",
-            AgentProfiler.agentPathArgument(Path.of("/opt/libmazewall_stack_agent.so"), Path.of("/opt/definitions.mzse")),
+            "-agentpath:/opt/libmazewall_tier_e_profiler.so=session=4d5a,session-bound-definitions,definitions=/opt/definitions.mzse,mode=full-stream",
+            AgentProfiler.agentPathArgument(Path.of("/opt/libmazewall_tier_e_profiler.so"), Path.of("/opt/definitions.mzse")),
         )
     }
 
     @Test
     fun `relative comma or percent paths are refused`() {
-        val agent = Path.of("/opt/libmazewall_stack_agent.so")
+        val agent = Path.of("/opt/libmazewall_tier_e_profiler.so")
         assertThrows(IllegalArgumentException::class.java) {
             AgentProfiler.agentPathArgument(agent, Path.of("definitions.mzse"))
         }
@@ -48,7 +48,7 @@ class TierEAgentOperatorTest {
         var started: List<String>? = null
         val outcome =
             AgentProfiler.run(
-                Path.of("/opt/libmazewall_stack_agent.so"),
+                Path.of("/opt/libmazewall_tier_e_profiler.so"),
                 Path.of("/opt/definitions.mzse"),
                 listOf("java", "-version"),
                 start = { command ->
@@ -75,7 +75,7 @@ class TierEAgentOperatorTest {
         val workload = FakeWorkload()
         assertThrows(IllegalStateException::class.java) {
             AgentProfiler.run(
-                Path.of("/opt/libmazewall_stack_agent.so"),
+                Path.of("/opt/libmazewall_tier_e_profiler.so"),
                 Path.of("/opt/definitions.mzse"),
                 listOf("java", "-version"),
                 start = { workload },
@@ -118,7 +118,7 @@ class TierEAgentOperatorTest {
         val gate = directory.resolve("ready")
         val collector = GateOrderCollector(gate)
         AgentProfiler.run(
-            Path.of("/opt/libmazewall_stack_agent.so"),
+            Path.of("/opt/libmazewall_tier_e_profiler.so"),
             directory.resolve("definitions.mzse"),
             listOf("java", "-version"),
             start = { FakeWorkload() },
@@ -139,7 +139,7 @@ class TierEAgentOperatorTest {
         val failure =
             assertThrows(IllegalStateException::class.java) {
                 AgentProfiler.run(
-                    Path.of("/opt/libmazewall_stack_agent.so"),
+                    Path.of("/opt/libmazewall_tier_e_profiler.so"),
                     directory.resolve("definitions.mzse"),
                     listOf("java", "-version"),
                     start = { workload },

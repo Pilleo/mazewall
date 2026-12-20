@@ -4,7 +4,7 @@ This uses `TierEAgentProfiler` in opt-in module `:profiler-tier-e` (`-PincludeTi
 
 ```kotlin
 TierEAgentProfiler.open(
-    AgentOptions(Path.of("/absolute/libmazewall_stack_agent.so")),
+    AgentOptions(Path.of("/absolute/libmazewall_tier_e_profiler.so")),
 ).use { profiler ->
     val result = profiler.profileCommand(listOf("java", "-cp", "/absolute/app.jar", "com.example.Main"))
     check(!result.coverage.complete)
@@ -18,7 +18,7 @@ Build the agent, then install the tool:
 
 ```text
 cmake -S profiler/native -B profiler/native/build
-cmake --build profiler/native/build --target mazewall_stack_agent
+cmake --build profiler/native/build --target mazewall_tier_e_profiler
 ./gradlew -PincludeTierE=true :profiler-tier-e:installDist
 ```
 
@@ -27,11 +27,11 @@ Run it in the initial user namespace with `CAP_BPF`, `CAP_PERFMON`, or `CAP_SYS_
 ```text
 env -u DOCKER_HOST -u DOCKER_CONTEXT docker --host unix:///var/run/docker.sock run --rm \
   --privileged --pid=host --entrypoint bash \
-  -v "$PWD/profiler/native/build/libmazewall_stack_agent.so:/agent/libmazewall_stack_agent.so:ro" \
+  -v "$PWD/profiler/native/build/libmazewall_tier_e_profiler.so:/agent/libmazewall_tier_e_profiler.so:ro" \
   -v "$PWD/profiler-tier-e/build/install/tier-e-daemon:/opt/tier-e:ro" \
   mazewall-tier-e-rootful:latest -lc \
   '/opt/tier-e/bin/tier-e-tools agent-run \
-    --agent /agent/libmazewall_stack_agent.so \
+    --agent /agent/libmazewall_tier_e_profiler.so \
     --out /tmp/report.json \
     -- java -cp /absolute/app.jar com.example.Main'
 ```
@@ -39,7 +39,7 @@ env -u DOCKER_HOST -u DOCKER_CONTEXT docker --host unix:///var/run/docker.sock r
 The command must be a JVM invocation. The tool inserts this as the first JVM argument:
 
 ```text
--agentpath:/absolute/libmazewall_stack_agent.so=session=4d5a,session-bound-definitions,definitions=/absolute/definitions.mzse,mode=full-stream,ready-gate=/absolute/ready
+-agentpath:/absolute/libmazewall_tier_e_profiler.so=session=4d5a,session-bound-definitions,definitions=/absolute/definitions.mzse,mode=full-stream,ready-gate=/absolute/ready
 ```
 
 Collection needs the same privilege as the existing Tier E daemon. A missing agent, a refused attach, or a target that exits before attach fails the command and does not leave a report. The workload is destroyed if it is still alive after a collection failure.

@@ -32,7 +32,7 @@ class TierETargetRegistrationTest {
             pid = 4242,
             sessionTag = 0x4d5a,
             processIncarnation = 9_876L,
-            markerPath = Path.of("/collector/agent/libmazewall_stack_agent.so"),
+            markerPath = Path.of("/collector/agent/libmazewall_tier_e_profiler.so"),
             markerOffset = 0x20,
             artifactFileName = "orders.mzse",
         )
@@ -46,7 +46,7 @@ class TierETargetRegistrationTest {
             terminalReportSink = TierETerminalReportSink(reports::add),
         )
 
-        val reply = daemon.executeCommand("ATTACH 4242 uprobe /collector/agent/libmazewall_stack_agent.so 20 4d5a")
+        val reply = daemon.executeCommand("ATTACH 4242 uprobe /collector/agent/libmazewall_tier_e_profiler.so 20 4d5a")
 
         assertTrue(!reply.startsWith("OK"))
         assertEquals(1, reports.size)
@@ -122,7 +122,7 @@ class TierETargetRegistrationTest {
             pid = 4242,
             sessionTag = 0x4d5a,
             processIncarnation = 9_876L,
-            markerPath = Path.of("/collector/agent/libmazewall_stack_agent.so"),
+            markerPath = Path.of("/collector/agent/libmazewall_tier_e_profiler.so"),
             markerOffset = 0x20,
             artifactFileName = "orders.mzse",
         )
@@ -130,7 +130,7 @@ class TierETargetRegistrationTest {
         val command = ControlCommand.Attach(
             pid = 4242,
             mode = AttachMode.AUTO,
-            markerPath = "/collector/agent/libmazewall_stack_agent.so",
+            markerPath = "/collector/agent/libmazewall_tier_e_profiler.so",
             markerOffset = 0x20,
             sessionTag = 0x4d5a,
             emissionMode = TierEEmissionMode.FULL_STREAM,
@@ -154,7 +154,7 @@ class TierETargetRegistrationTest {
             pid=4242
             session_tag=4d5a
             process_incarnation=9876
-            marker_path=/collector/agent/libmazewall_stack_agent.so
+            marker_path=/collector/agent/libmazewall_tier_e_profiler.so
             marker_offset=20
             artifact_file=orders.mzse
             """.trimIndent(),
@@ -177,7 +177,7 @@ class TierETargetRegistrationTest {
             pid = 42_424,
             sessionTag = 0x4d5a,
             processIncarnation = 9_876L,
-            markerPath = Path.of("/collector/agent/libmazewall_stack_agent.so"),
+            markerPath = Path.of("/collector/agent/libmazewall_tier_e_profiler.so"),
             markerOffset = 0x20,
             artifactFileName = "application-namespace-pid-7.mzse",
         )
@@ -195,7 +195,7 @@ class TierETargetRegistrationTest {
             pid = 42_424,
             sessionTag = 0x4d5a,
             processIncarnation = 9_876L,
-            markerPath = Path.of("/collector/agent/libmazewall_stack_agent.so"),
+            markerPath = Path.of("/collector/agent/libmazewall_tier_e_profiler.so"),
             markerOffset = 0x20,
             artifactFileName = "orders.mzse",
         )
@@ -226,7 +226,7 @@ class TierETargetRegistrationTest {
             pid = 4242,
             sessionTag = 0x4d5a,
             processIncarnation = 9_876L,
-            markerPath = Path.of("/collector/agent/libmazewall_stack_agent.so"),
+            markerPath = Path.of("/collector/agent/libmazewall_tier_e_profiler.so"),
             markerOffset = 0x20,
             artifactFileName = "tier-e-4242-4d5a.mzse",
         )
@@ -251,7 +251,7 @@ class TierETargetRegistrationTest {
             pid=4242
             session_tag=4d5a
             process_incarnation=9876
-            marker_path=/collector/agent/libmazewall_stack_agent.so
+            marker_path=/collector/agent/libmazewall_tier_e_profiler.so
             marker_offset=20
             artifact_file=orders.mzse
             marker_proof_file=orders.marker-proof
@@ -276,7 +276,7 @@ class TierETargetRegistrationTest {
             pid = 4242,
             sessionTag = 0x4d5a,
             processIncarnation = 9_876L,
-            markerPath = Path.of("/collector/agent/libmazewall_stack_agent.so"),
+            markerPath = Path.of("/collector/agent/libmazewall_tier_e_profiler.so"),
             markerOffset = 0x20,
             artifactFileName = "orders.mzse",
             markerProofFileName = "orders.marker-proof",
@@ -294,7 +294,7 @@ class TierETargetRegistrationTest {
             markerVersion = MarkerVersion.V2,
         )
 
-        val reply = daemon.executeCommand("ATTACH 4242 uprobe /collector/agent/libmazewall_stack_agent.so 20 4d5a")
+        val reply = daemon.executeCommand("ATTACH 4242 uprobe /collector/agent/libmazewall_tier_e_profiler.so 20 4d5a")
 
         assertTrue(!reply.startsWith("OK"))
         assertEquals(1, reports.size)

@@ -23,8 +23,10 @@ class TierENativeArtifactPackageTest {
             val bootstrap = Files.writeString(platformFixtures.resolve("LiveStackBootstrap.java"), "bootstrap source")
             val observer = Files.writeString(platformFixtures.resolve("ProductionDeploymentVerifier.java"), "observer source")
             val bundle = Files.createDirectories(root.resolve("package"))
-            val library = bundle.resolve("libmazewall_stack_agent.so")
+            val library = bundle.resolve("libmazewall_tier_e_profiler.so")
             Files.writeString(library, "exact native library")
+            val liveLibrary = bundle.resolve("libmazewall_live_stack.so")
+            Files.writeString(liveLibrary, "exact live library")
             val fixture = Files.createDirectories(bundle.resolve("test-binaries")).resolve("dummy_test")
             Files.writeString(fixture, "executable fixture")
             fixture.toFile().setExecutable(true)
@@ -42,7 +44,7 @@ class TierENativeArtifactPackageTest {
                 digest.update(0)
             }
             val sourceHash = hex(digest.digest())
-            val outputs = listOf(library, fixture, fixtureJar, classes.resolve("AgentWorkload.class"), classes.resolve("redefinition-agent.jar"))
+            val outputs = listOf(library, liveLibrary, fixture, fixtureJar, classes.resolve("AgentWorkload.class"), classes.resolve("redefinition-agent.jar"))
             Files.writeString(
                 bundle.resolve("manifest.json"),
                 buildJsonObject {
@@ -76,6 +78,9 @@ class TierENativeArtifactPackageTest {
             assertThrows(IllegalArgumentException::class.java) { TierENativeArtifactPackage.verify(bundle, native, expected) }
             Files.writeString(bootstrap, "bootstrap source")
             Files.writeString(library, "mutated library")
+            assertThrows(IllegalArgumentException::class.java) { TierENativeArtifactPackage.verify(bundle, native, expected) }
+            Files.writeString(library, "exact native library")
+            Files.writeString(liveLibrary, "mutated live library")
             assertThrows(IllegalArgumentException::class.java) { TierENativeArtifactPackage.verify(bundle, native, expected) }
         } finally {
             root.toFile().deleteRecursively()
