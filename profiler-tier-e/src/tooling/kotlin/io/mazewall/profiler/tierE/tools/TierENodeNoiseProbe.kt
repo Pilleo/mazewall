@@ -147,7 +147,7 @@ public object TierENodeNoiseProbe {
         try {
             runPairs(runs, output, observe = { label ->
                 val log = output.resolve("noise-$label.log")
-                val classpath = repository.resolve("profiler/build/install/tier-e-daemon/lib/*")
+                val classpath = repository.resolve("profiler-tier-e/build/install/tier-e-daemon/lib/*")
                 val command = listOf(
                     "/usr/bin/time",
                     "-a",

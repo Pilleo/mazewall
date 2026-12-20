@@ -44,9 +44,9 @@ public object TierERootfulGateRunner {
         "TIER_E_WORKLOAD_CLASSPATH=/workspace/profiler/native/build/agent-test-classes",
         runner,
         "./gradlew",
-        ":profiler:test",
-        ":profiler:integrationTest",
-        ":profiler:freshJvmTest",
+        "-PincludeTierE=true",
+        ":profiler-tier-e:test",
+        ":profiler-tier-e:freshJvmTest",
         "-Dtier.e.agent=/workspace/profiler/native/build/libmazewall_stack_agent.so",
         "-Dtier.e.workloadClasspath=/workspace/profiler/native/build/agent-test-classes",
         "--no-daemon",
@@ -402,7 +402,7 @@ public object TierERootfulGateRunner {
                     timeout = Duration.ofMinutes(25),
                     log = artifacts.resolve("profiler-tests.log"),
                 )
-                docker("exec", owner.runner, "cp", "-a", "profiler/build/test-results/freshJvmTest", "/artifacts/")
+                docker("exec", owner.runner, "cp", "-a", "profiler-tier-e/build/test-results/freshJvmTest", "/artifacts/")
                 if (expectedImageId != null) {
                     check(docker("image", "inspect", image, "--format", "{{.Id}}") == expectedImageId) {
                         "Pinned rootful image tag changed during aggregate gate"

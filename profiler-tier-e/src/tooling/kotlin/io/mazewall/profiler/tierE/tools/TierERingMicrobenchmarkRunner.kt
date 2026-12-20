@@ -95,7 +95,7 @@ public object TierERingMicrobenchmarkRunner {
             }.toString() +
                 "\n",
             )
-            val classpath = root.resolve("profiler/build/install/tier-e-daemon/lib/*").toString()
+            val classpath = root.resolve("profiler-tier-e/build/install/tier-e-daemon/lib/*").toString()
             for (fork in 1..forks) {
                 for (offset in modes.indices) {
                     val mode = modes[(fork - 1 + offset) % modes.size]

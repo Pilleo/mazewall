@@ -13,7 +13,7 @@ class TierEMatrixProvenanceTest {
     fun `captured image native and jar identities detect post-arm binary drift`() {
         val root = Files.createTempDirectory("tier-e-provenance-")
         val native = root.resolve("libmazewall_stack_agent.so")
-        val jar = root.resolve("profiler/build/install/tier-e-daemon/lib/tier-e-tools.jar")
+        val jar = root.resolve("profiler-tier-e/build/install/tier-e-daemon/lib/tier-e-tools.jar")
         try {
             Files.createDirectories(jar.parent)
             Files.writeString(native, "native-v1")

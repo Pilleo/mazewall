@@ -88,7 +88,7 @@ class TierEBenchmarkBundleBuilderTest {
                 calls += command.first()
                 require(command.first() != "cmake") { "Cached native package may not trigger CMake" }
                 if (command.first() == "env") {
-                    val runtime = root.resolve("profiler/build/install/tier-e-daemon/lib")
+                    val runtime = root.resolve("profiler-tier-e/build/install/tier-e-daemon/lib")
                     Files.createDirectories(runtime)
                     Files.writeString(runtime.resolve("daemon.jar"), "runtime")
                 }
@@ -148,7 +148,7 @@ class TierEBenchmarkBundleBuilderTest {
                     }
                     command.first() == "env" -> {
                         gradleCommands += command
-                        val runtime = root.resolve("profiler/build/install/tier-e-daemon/lib")
+                        val runtime = root.resolve("profiler-tier-e/build/install/tier-e-daemon/lib")
                         Files.createDirectories(runtime)
                         Files.writeString(runtime.resolve("daemon.jar"), "jar")
                     }

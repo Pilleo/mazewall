@@ -59,7 +59,7 @@ public object TierEDirectContainerArm {
                     "--add-opens=java.base/sun.nio.fs=ALL-UNNAMED",
                     "--enable-native-access=ALL-UNNAMED",
                     "-cp",
-                    "/workspace/profiler/build/install/tier-e-daemon/lib/*",
+                    "/workspace/profiler-tier-e/build/install/tier-e-daemon/lib/*",
                     "io.mazewall.profiler.tierE.stress.TierESplitBenchmarkTarget",
                     mode,
                     "3",

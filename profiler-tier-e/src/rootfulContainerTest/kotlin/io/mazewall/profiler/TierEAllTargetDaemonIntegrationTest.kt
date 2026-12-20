@@ -139,7 +139,7 @@ class TierEAllTargetDaemonIntegrationTest {
                 "--mount",
                 "type=bind,source=$native,target=$native,readonly",
                 "--mount",
-                "type=bind,source=${repository.resolve("profiler/build/install/tier-e-daemon")},target=/installed,readonly",
+                "type=bind,source=${repository.resolve("profiler-tier-e/build/install/tier-e-daemon")},target=/installed,readonly",
                 "--entrypoint",
                 "sleep",
                 image,
