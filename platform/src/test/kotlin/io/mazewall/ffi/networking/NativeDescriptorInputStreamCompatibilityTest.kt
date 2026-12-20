@@ -33,9 +33,9 @@ import kotlin.test.assertTrue
 @EnabledOnOs(OS.LINUX)
 class NativeDescriptorInputStreamCompatibilityTest {
     @Test
-    fun `internal primary reflection preserves exact schema and default description`() =
+    fun `primary constructor preserves default description and leaves descriptor open`() =
         withDescriptor { fd, arena ->
-        val stream = NativeDescriptorConstructorContract.construct(mapOf("socketFd" to fd, "arena" to arena))
+        val stream = NativeDescriptorInputStream(socketFd = fd, arena = arena)
         Thread.currentThread().interrupt()
         try {
             val failure = assertFailsWith<InterruptedIOException> { stream.read() }

@@ -157,7 +157,7 @@ class ConfinedHelperClockTest {
     ): MockNativeEngine =
         MockNativeEngine().also { native ->
         native.onSyscall = { nr, id, buffer, _, _, _, _ ->
-            assertEquals(Arch.current().clock_gettime.toLong(), nr)
+            assertEquals(Arch.current().clockGettime.toLong(), nr)
             assertEquals(1L, id.asLong)
             val timespec = (buffer as NativeArg.MemoryArg).value
             assertEquals(16L, timespec.byteSize())

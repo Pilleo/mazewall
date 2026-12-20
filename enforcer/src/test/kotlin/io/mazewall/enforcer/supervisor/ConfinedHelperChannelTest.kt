@@ -118,7 +118,7 @@ class ConfinedHelperChannelTest {
         }
         val native = MockNativeEngine(networking = networking).also { native ->
             native.onSyscall = { nr, id, buffer, _, _, _, _ ->
-                assertEquals(Arch.current().clock_gettime.toLong(), nr)
+                assertEquals(Arch.current().clockGettime.toLong(), nr)
                 assertEquals(1L, id.asLong)
                 (buffer as NativeArg.MemoryArg).value.writeLong(0, now / 1_000_000_000)
                 buffer.value.writeLong(8, now % 1_000_000_000)

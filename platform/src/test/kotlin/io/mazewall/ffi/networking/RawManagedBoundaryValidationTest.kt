@@ -85,7 +85,7 @@ class RawManagedBoundaryValidationTest {
                 {
                     org.junit.jupiter.api.assertDoesNotThrow {
                         RealNativeEngine.raw.syscall(
-                            Arch.current().clock_gettime.toLong(),
+                            Arch.current().clockGettime.toLong(),
                             clock,
                             NativeArg.MemoryArg(arena.allocate(16)),
                         )
@@ -94,7 +94,7 @@ class RawManagedBoundaryValidationTest {
                 {
                     assertThrows<IllegalArgumentException> {
                         RealNativeEngine.raw.syscall(
-                            Arch.current().clock_gettime.toLong(),
+                            Arch.current().clockGettime.toLong(),
                             clock,
                             NativeArg.MemoryArg(arena.allocate(16).asSlice(0, 15)),
                         )

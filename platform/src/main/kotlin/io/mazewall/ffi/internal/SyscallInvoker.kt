@@ -115,16 +115,30 @@ public object SyscallInvoker {
         }
     }
 
+    private val closeMethodType: MethodType =
+        MethodType.methodType(Int::class.javaPrimitiveType, MemorySegment::class.java, Int::class.javaPrimitiveType)
+
     public fun close(
         handle: MethodHandle,
         fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+        closeWithDispatch(
+            fd = fd,
+            preDispatchCheck = { require(handle.type() == closeMethodType) },
+            dispatch = { segment, value -> handle.invokeExact(segment, value) as Int },
+        )
+
+    internal fun closeWithDispatch(
+        fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>,
+        preDispatchCheck: () -> Unit = {},
+        dispatch: (MemorySegment, Int) -> Int,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-        require(handle.type() == MethodType.methodType(Int::class.javaPrimitiveType, MemorySegment::class.java, Int::class.javaPrimitiveType))
+        preDispatchCheck()
         val value = fd.value
         return ErrnoSegment.withCapturedState { capturedState ->
             val segment = capturedState.segment
             if (!fd.claimForClose()) return@withCapturedState LinuxNative.SyscallResult.Error(NativeConstants.EBADF, -1L)
-            val ret = handle.invokeExact(segment, value) as Int
+            val ret = dispatch(segment, value)
             RealNativeHelper.result(ret.toLong(), capturedState.getErrno())
         }
     }

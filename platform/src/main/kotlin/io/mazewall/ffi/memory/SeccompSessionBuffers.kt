@@ -20,37 +20,27 @@ public class SeccompSessionBuffers private constructor(
     public val isClosed: Boolean get() = arenaClosed
 
     /** Drains every owned resource; failed releases remain owned for a later retry. */
-    @Suppress("TooGenericExceptionCaught")
     override fun close() {
-        var primary: Throwable? = null
-
-        fun retire(action: () -> Unit) {
-            try {
-                action()
-            } catch (failure: Throwable) {
-                val prior = primary
-                if (prior == null) primary = failure else prior.addSuppressed(failure)
+        val cleanup = ResourceRetirement()
+        if (!notifReleased) {
+            cleanup.attempt {
+                notifLease.close()
+                notifReleased = true
             }
         }
-        if (!notifReleased) {
-            retire {
-            notifLease.close()
-            notifReleased = true
-        }
-        }
         if (!respReleased) {
-            retire {
-            respLease.close()
-            respReleased = true
-        }
+            cleanup.attempt {
+                respLease.close()
+                respReleased = true
+            }
         }
         if (!arenaClosed) {
-            retire {
-            arena.close()
-            arenaClosed = true
+            cleanup.attempt {
+                arena.close()
+                arenaClosed = true
+            }
         }
-        }
-        primary?.let { throw it }
+        cleanup.finish()
     }
 
     public companion object {

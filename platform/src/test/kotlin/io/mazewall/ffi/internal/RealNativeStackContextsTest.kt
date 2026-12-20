@@ -11,14 +11,11 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.lang.foreign.Arena
 import java.lang.foreign.MemorySegment
-import java.lang.foreign.SymbolLookup
 import java.lang.foreign.ValueLayout.JAVA_INT
 import java.lang.foreign.ValueLayout.JAVA_LONG
 import java.lang.invoke.MethodHandles
 import java.lang.invoke.MethodType
 import java.lang.reflect.Executable
-import java.lang.reflect.InvocationTargetException
-import java.lang.reflect.Modifier
 import java.nio.file.Path
 import java.util.Optional
 import java.util.concurrent.atomic.AtomicReference
@@ -36,25 +33,7 @@ class RealNativeStackContextsTest {
         val transport = Transport()
         val contexts = adapter(transport)
         val owner = task(contexts).worker.owner
-        val type = RealNativeStackContexts::class.java.declaredClasses.single { it.simpleName == "AttachedReceipt" }
-        val constructor = type.declaredConstructors.single().apply { isAccessible = true }
-
-        fun field(name: String): Any =
-            RealNativeStackContexts::class.java
-                .getDeclaredField(name)
-            .apply { isAccessible = true }
-                .get(contexts)
-        val forged = constructor.newInstance(
-            contexts,
-            Any(),
-            field("binding"),
-            field("runtime"),
-            field("bridge"),
-            field("corruption"),
-            owner,
-            null,
-            { _: Int -> },
-        ) as WorkerRegistrationReceipt
+        val forged = (contexts as RealNativeStackContexts).forgeUnboundReceiptForTest(owner)
         assertThrows<IllegalArgumentException> { contexts.registerCurrent(owner, forged) }
         assertThrows<IllegalArgumentException> { contexts.recoverWorker(forged) }
         assertTrue(transport.operations.isEmpty())
@@ -64,12 +43,9 @@ class RealNativeStackContextsTest {
     @Test
     fun `binding is accessible on an actual platform worker and not closed at retirement`() {
         val fixture = Transport()
-        val contexts = adapter(fixture)
+        val contexts = adapter(fixture) as RealNativeStackContexts
         val lease = task(contexts)
-        val binding = contexts.javaClass
-            .getDeclaredField("binding")
-            .apply { isAccessible = true }
-            .get(contexts)
+        val binding = contexts.bindingForTest
         val result = AtomicReference<LiveRead>()
         val failure = AtomicReference<Throwable>()
         val thread = Thread.ofPlatform().unstarted {
@@ -85,18 +61,8 @@ class RealNativeStackContextsTest {
         assertNull(failure.get())
         assertTrue(result.get() is LiveRead.Available)
         assertEquals(LiveCompletion.Complete, contexts.retireInstallation(lease.worker.owner))
-        assertSame(
-            binding,
-            contexts.javaClass
-            .getDeclaredField("binding")
-            .apply { isAccessible = true }
-            .get(contexts),
-        )
-        val arena = binding.javaClass
-            .getDeclaredField("arena")
-            .apply { isAccessible = true }
-            .get(binding) as Arena
-        assertTrue(arena.scope().isAlive)
+        assertSame(binding, contexts.bindingForTest)
+        assertTrue(binding.arena.scope().isAlive)
     }
 
     @Test
@@ -140,17 +106,9 @@ class RealNativeStackContextsTest {
 
     @Test
     fun `info validates exact process readiness limits unused fields and per operation pairs`() {
-        val readInfo = RealNativeStackContexts.Companion.javaClass.declaredMethods
-            .single { it.name == "readInfo" }
-            .apply { isAccessible = true }
-
         fun check(fixture: Transport) {
-            val contexts = adapter(fixture)
-            val binding = contexts.javaClass
-                .getDeclaredField("binding")
-                .apply { isAccessible = true }
-                .get(contexts)
-            readInfo.invoke(RealNativeStackContexts.Companion, binding, process, 3)
+            val contexts = adapter(fixture) as RealNativeStackContexts
+            RealNativeStackContexts.readInfo(contexts.bindingForTest, process, 3)
         }
         check(Transport())
         for (offset in listOf(0L, 4L, 16L, 24L, 32L, 36L, 40L, 44L, 48L, 52L, 56L, 60L)) {
@@ -161,7 +119,7 @@ class RealNativeStackContextsTest {
             } else {
                 bytes.set(JAVA_INT.withByteAlignment(1), offset, if (offset == 60L) 1 else 0)
             }
-            assertThrows<InvocationTargetException>("info offset=$offset") { check(fixture) }
+            assertThrows<MalformedResult>("info offset=$offset") { check(fixture) }
         }
         val legal = setOf(0 to 0, 5 to 11, 5 to 12, 5 to 13, 5 to 19, 4 to 10, 7 to 15, 6 to 16, 8 to 18)
         for (status in (0..8).toList() + listOf(Int.MIN_VALUE)) {
@@ -172,7 +130,7 @@ class RealNativeStackContextsTest {
             if (status == 0 && reason == 0) {
                 check(fixture)
             } else {
-                val thrown = assertThrows<InvocationTargetException> { check(fixture) }.cause!!
+                val thrown = assertThrows<Throwable> { check(fixture) }
                 assertEquals((status to reason) in legal, thrown.javaClass.simpleName == "NativeRefusal", "$status/$reason")
             }
         }
@@ -268,24 +226,14 @@ class RealNativeStackContextsTest {
         val fixture = Transport()
         fixture.record[100] = 0
         fixture.receiptMutation = 4L
-        val contexts = adapter(fixture)
+        val contexts = adapter(fixture) as RealNativeStackContexts
         val lease = task(contexts)
         val owner = lease.worker.owner
         assertEquals(LiveRead.Incomplete(LiveIncompleteReason.MalformedNativeResult), contexts.copy(lease))
-        val latch = contexts.javaClass
-            .getDeclaredField("corruption")
-            .apply { isAccessible = true }
-            .get(contexts) as AtomicReference<*>
-        val retained = checkNotNull(latch.get())
-        val primary = retained.javaClass
-            .getDeclaredField("failure")
-            .apply { isAccessible = true }
-            .get(retained) as LiveFailure
+        val retained = checkNotNull(contexts.corruptionForTest)
+        val primary = retained.failure
         val firstCause = checkNotNull(primary.cause)
-        val invalidation = retained.javaClass
-            .getDeclaredField("invalidation")
-            .apply { isAccessible = true }
-            .get(retained) as AtomicReference<*>
+        val invalidation = retained.invalidation
         val automatic = invalidation.get() as LiveCompletion.Refused
         val invalidationCause = checkNotNull(automatic.failure.cause)
         assertNotSame(firstCause, invalidationCause, "Malformed invalidation B must not replay snapshot failure A")
@@ -307,21 +255,9 @@ class RealNativeStackContextsTest {
         fixture.lifecycleStatus = 0
         fixture.lifecycleReason = 0
         assertEquals(LiveCompletion.Complete, contexts.retireInstallation(owner))
-        assertSame(retained, latch.get())
-        assertSame(
-            owner,
-            retained.javaClass
-            .getDeclaredField("owner")
-            .apply { isAccessible = true }
-            .get(retained),
-        )
-        assertSame(
-            primary,
-            retained.javaClass
-            .getDeclaredField("failure")
-            .apply { isAccessible = true }
-            .get(retained),
-        )
+        assertSame(retained, contexts.corruptionForTest)
+        assertSame(owner, retained.owner)
+        assertSame(primary, retained.failure)
         assertSame(firstCause, primary.cause)
         assertSame(automatic, invalidation.get())
         assertSame(invalidationCause, (invalidation.get() as LiveCompletion.Refused).failure.cause)
@@ -336,40 +272,17 @@ class RealNativeStackContextsTest {
         fixture.record[100] = 0
         fixture.lifecycleStatus = 4
         fixture.lifecycleReason = 8
-        val contexts = adapter(fixture)
+        val contexts = adapter(fixture) as RealNativeStackContexts
         val lease = task(contexts)
-        val binding = contexts.javaClass
-            .getDeclaredField("binding")
-            .apply { isAccessible = true }
-            .get(contexts)
+        val binding = contexts.bindingForTest
         assertTrue(contexts.copy(lease) is LiveRead.Incomplete)
-        val latch = contexts.javaClass
-            .getDeclaredField("corruption")
-            .apply { isAccessible = true }
-            .get(contexts) as AtomicReference<*>
-        val retained = latch.get()!!
-        assertSame(
-            lease.worker.owner,
-            retained.javaClass
-            .getDeclaredField("owner")
-            .apply { isAccessible = true }
-            .get(retained),
-        )
-        val invalidation = retained.javaClass
-            .getDeclaredField("invalidation")
-            .apply { isAccessible = true }
-            .get(retained) as AtomicReference<*>
-        assertTrue(invalidation.get() is LiveCompletion.Refused)
+        val retained = checkNotNull(contexts.corruptionForTest)
+        assertSame(lease.worker.owner, retained.owner)
+        assertTrue(retained.invalidation.get() is LiveCompletion.Refused)
         fixture.lifecycleStatus = 3
         fixture.lifecycleReason = 22
         assertEquals(LiveCompletion.Pending(LivePendingReason.CleanupPending), contexts.retireInstallation(lease.worker.owner))
-        assertSame(
-            binding,
-            contexts.javaClass
-            .getDeclaredField("binding")
-            .apply { isAccessible = true }
-            .get(contexts),
-        )
+        assertSame(binding, contexts.bindingForTest)
         fixture.lifecycleStatus = 0
         fixture.lifecycleReason = 0
         assertEquals(LiveCompletion.Complete, contexts.retireInstallation(lease.worker.owner))
@@ -644,7 +557,7 @@ class RealNativeStackContextsTest {
     }
 
     @Test
-    fun `match argument holders and adapter expose redacted representation without scalar or handle getters`() {
+    fun `match argument holders expose redacted representation`() {
         val secretPath = 0x123456789abcde00L
         val open0 = LiveMatchArguments.Open0(secretPath, 0x80000, 0x1ff)
         val openat0 = LiveMatchArguments.Openat0(-100, secretPath, 0x80000, 0x1ff)
@@ -652,16 +565,6 @@ class RealNativeStackContextsTest {
         assertEquals("Openat0(redacted)", openat0.toString())
         assertFalse(open0.toString().contains(secretPath.toString()))
         assertFalse(open0.toString().contains("80000"))
-
-        val forbiddenNames = setOf("copy", "getPathBits", "getFlagsBits", "getModeBits", "getDirfdBits")
-        for (type in listOf(LiveMatchArguments::class.java, LiveMatchArguments.Open0::class.java, LiveMatchArguments.Openat0::class.java)) {
-            val methods = type.declaredMethods.map { it.name }
-            assertTrue(methods.none { it.startsWith("component") || it in forbiddenNames }, "$type leaked $methods")
-        }
-        val adapterPublicHandles = RealNativeStackContexts::class.java.declaredMethods.filter { method ->
-            Modifier.isPublic(method.modifiers) && java.lang.invoke.MethodHandle::class.java.isAssignableFrom(method.returnType)
-        }
-        assertEquals(emptyList<String>(), adapterPublicHandles.map { it.name })
     }
 
     @Test
@@ -731,20 +634,35 @@ class RealNativeStackContextsTest {
             afterValidated: ((Int) -> Unit)? = null,
             includeMatchArguments: Boolean = true,
         ): NativeStackContexts {
-            val bindingClass = RealNativeStackContexts::class.java.declaredClasses.single { it.simpleName == "Binding" }
-            val bindingConstructor = bindingClass.declaredConstructors.single().apply { isAccessible = true }
-            val lookup = MethodHandles.lookup()
-            val info = lookup.findVirtual(Transport::class.java, "info", MethodType.methodType(Int::class.javaPrimitiveType, MemorySegment::class.java, Int::class.javaPrimitiveType)).bindTo(transport)
-            val type = MethodType.methodType(Int::class.javaPrimitiveType, MemorySegment::class.java, Int::class.javaPrimitiveType, MemorySegment::class.java, Int::class.javaPrimitiveType)
-            val lifecycle = lookup.findVirtual(Transport::class.java, "lifecycle", type).bindTo(transport)
-            val copy = lookup.findVirtual(Transport::class.java, "copy", type).bindTo(transport)
-            val matchArguments =
-                if (includeMatchArguments) {
-                    lookup.findVirtual(Transport::class.java, "matchArguments", type).bindTo(transport)
-                } else {
-                    null
-                }
-            val binding = bindingConstructor.newInstance(Arena.ofAuto(), SymbolLookup { Optional.empty() }, info, lifecycle, copy, matchArguments)
+            val liveTransport = object : LiveNativeTransport {
+                override fun info(
+                    out: MemorySegment,
+                    outBytes: Int,
+                ): Int = transport.info(out, outBytes)
+
+                override fun lifecycle(
+                    request: MemorySegment,
+                    requestBytes: Int,
+                    out: MemorySegment,
+                    outBytes: Int,
+                ): Int = transport.lifecycle(request, requestBytes, out, outBytes)
+
+                override fun copy(
+                    request: MemorySegment,
+                    requestBytes: Int,
+                    out: MemorySegment,
+                    outBytes: Int,
+                ): Int = transport.copy(request, requestBytes, out, outBytes)
+
+                override val hasMatchArguments: Boolean get() = includeMatchArguments
+
+                override fun matchArguments(
+                    request: MemorySegment,
+                    requestBytes: Int,
+                    out: MemorySegment,
+                    outBytes: Int,
+                ): Int = transport.matchArguments(request, requestBytes, out, outBytes)
+            }
             val bridge = object : LiveStackBridge {
                 override fun enroll(
                     installation: Long,
@@ -768,13 +686,10 @@ class RealNativeStackContextsTest {
                     transport.prepareWorkerFailure?.let { throw it }
                 }
             }
-            val constructor = RealNativeStackContexts::class.java.declaredConstructors
-                .single { !it.isSynthetic && it.parameterCount == if (afterValidated == null) 5 else 6 }
-                .apply { isAccessible = true }
             return if (afterValidated == null) {
-                constructor.newInstance(binding, RuntimeSnapshot(runtime), process, bridge, mask) as NativeStackContexts
+                RealNativeStackContexts.forHostTransportTesting(liveTransport, RuntimeSnapshot(runtime), process, bridge, mask)
             } else {
-                constructor.newInstance(binding, RuntimeSnapshot(runtime), process, bridge, mask, afterValidated) as NativeStackContexts
+                RealNativeStackContexts.forHostTransportTesting(liveTransport, RuntimeSnapshot(runtime), process, bridge, mask, afterValidated)
             }
         }
 

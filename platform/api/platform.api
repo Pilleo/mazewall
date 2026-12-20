@@ -428,7 +428,7 @@ public final class io/mazewall/platform/syscall/Arch {
 	public final fun getChmod ()I
 	public final fun getChown ()I
 	public final fun getChroot ()I
-	public final fun getClock_gettime ()I
+	public final fun getClockGettime ()I
 	public final fun getClone ()I
 	public final fun getClone3 ()I
 	public final fun getClose ()I
@@ -437,7 +437,7 @@ public final class io/mazewall/platform/syscall/Arch {
 	public final fun getExecve ()I
 	public final fun getExecveat ()I
 	public final fun getExit ()I
-	public final fun getExit_group ()I
+	public final fun getExitGroup ()I
 	public final fun getFchmod ()I
 	public final fun getFchmodat ()I
 	public final fun getFchown ()I
@@ -523,16 +523,16 @@ public final class io/mazewall/platform/syscall/Arch {
 	public final fun getRenameat2 ()I
 	public final fun getRequestKey ()I
 	public final fun getRmdir ()I
+	public final fun getRtSigaction ()I
+	public final fun getRtSigprocmask ()I
 	public final fun getRtSigqueueinfo ()I
+	public final fun getRtSigreturn ()I
 	public final fun getRtTgsigqueueinfo ()I
-	public final fun getRt_sigaction ()I
-	public final fun getRt_sigprocmask ()I
-	public final fun getRt_sigreturn ()I
 	public final fun getSchedSetaffinity ()I
 	public final fun getSchedSetattr ()I
 	public final fun getSchedSetparam ()I
 	public final fun getSchedSetscheduler ()I
-	public final fun getSched_yield ()I
+	public final fun getSchedYield ()I
 	public final fun getSeccompSyscallNumber ()I
 	public final fun getSendmmsg ()I
 	public final fun getSendmsg ()I

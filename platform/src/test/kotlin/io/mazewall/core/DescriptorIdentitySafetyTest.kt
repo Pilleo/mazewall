@@ -20,8 +20,6 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.parallel.Isolated
-import java.lang.foreign.MemorySegment
-import java.lang.invoke.MethodHandles
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -45,7 +43,7 @@ class DescriptorIdentitySafetyTest {
         val alias = FileDescriptor.withRole(fd, FileDescriptorRole.UnixSocket)
         val fs = object : NativeFileSystem by RealNativeEngine.fileSystem {
             override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
-                SyscallInvoker.close(MethodHandles.constant(Int::class.javaPrimitiveType, 0), fd)
+                SyscallInvoker.closeWithDispatch(fd, preDispatchCheck = { throw IllegalArgumentException("pre-claim") }) { _, _ -> 0 }
         }
         assertThrows<IllegalArgumentException> { fd.close(fs) }
         assertTrue(fd.isLiveForIo())
@@ -65,21 +63,11 @@ class DescriptorIdentitySafetyTest {
         val fd = TestFileDescriptors.adopt(987650, FileDescriptorRole.Generic)
         val alias = FileDescriptor.withRole(fd, FileDescriptorRole.UnixSocket)
         val failure = IllegalStateException("injected")
-        val throwing = MethodHandles.dropArguments(
-            MethodHandles.insertArguments(
-                MethodHandles.throwException(Int::class.javaPrimitiveType, IllegalStateException::class.java),
-                0,
-                failure,
-            ),
-            0,
-            MemorySegment::class.java,
-            Int::class.javaPrimitiveType,
-        )
         var calls = 0
         val fs = object : NativeFileSystem by RealNativeEngine.fileSystem {
             override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
                 calls++
-                return SyscallInvoker.close(throwing, fd)
+                return SyscallInvoker.closeWithDispatch(fd) { _, _ -> throw failure }
             }
         }
         assertSame(failure, assertThrows<IllegalStateException> { fd.close(fs) })

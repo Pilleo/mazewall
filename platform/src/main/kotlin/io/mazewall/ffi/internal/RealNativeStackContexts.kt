@@ -76,11 +76,11 @@ public class RealNativeStackContexts private constructor(
         ) : BootstrapResult
     }
 
-    private class Corruption(
+    internal class Corruption(
         val failure: LiveFailure,
         val owner: InstallationOwner?,
     ) {
-        val invalidation = AtomicReference<LiveCompletion?>()
+        val invalidation: AtomicReference<LiveCompletion?> = AtomicReference<LiveCompletion?>()
     }
 
     private val corruption = AtomicReference<Corruption?>()
@@ -88,13 +88,15 @@ public class RealNativeStackContexts private constructor(
 
     public fun matchesReceiptKey(candidate: Any): Boolean = candidate === receiptKey
 
-    private class Binding(
+    internal val bindingForTest: Binding get() = binding
+    internal val corruptionForTest: Corruption? get() = corruption.get()
+
+    internal fun forgeUnboundReceiptForTest(owner: InstallationOwner): WorkerRegistrationReceipt = AttachedReceipt(this, Any(), binding, runtime, bridge, owner, null, afterValidated)
+
+    internal class Binding(
         val arena: Arena,
         val lookup: SymbolLookup,
-        val info: MethodHandle,
-        val lifecycle: MethodHandle,
-        val copy: MethodHandle,
-        val matchArguments: MethodHandle?,
+        val transport: LiveNativeTransport,
     )
 
     private class AttachedReceipt(
@@ -103,7 +105,6 @@ public class RealNativeStackContexts private constructor(
         private val retained: Binding,
         private val runtime: RuntimeSnapshot,
         private val bridge: LiveStackBridge,
-        private val corruption: AtomicReference<Corruption?>,
         private val owner: InstallationOwner,
         private val worker: WorkerOwner?,
         private val afterValidated: (Int) -> Unit,
@@ -168,29 +169,20 @@ public class RealNativeStackContexts private constructor(
             return perform(LiveStackOperation.Begin) { recoverTask() }
         }
 
-        @Suppress("TooGenericExceptionCaught") // Native exceptions are retained; Errors preserve exact identity and carrier state.
         private fun <T> perform(
             operation: LiveStackOperation,
             finish: () -> LiveSetup<T>,
         ): LiveSetup<T> {
-            corruption.get()?.let { existing -> return LiveSetup.Refused(existing.failure) }
-            return try {
+            val result = adapter.setup(owner) {
                 val currentTid = resolveReceiptTid(operation)
                 executeReceiptOperation(operation, currentTid)
                 afterValidated(operation.wire)
                 finish()
-            } catch (refused: NativeRefusal) {
-                LiveSetup.Refused(refused.failure)
-            } catch (malformed: MalformedResult) {
-                val failed = Corruption(LiveFailure(LiveFailureStatus.InternalFailure, LiveFailureReason.Malformed, malformed), owner)
-                if (corruption.compareAndSet(null, failed)) failed.invalidation.set(owner.capability.invalidate(owner))
-                LiveSetup.Refused(failed.failure)
-            } catch (invalid: IllegalArgumentException) {
-                LiveSetup.Refused(LiveFailure(LiveFailureStatus.InvalidArgument, LiveFailureReason.Malformed, invalid))
-            } catch (exception: Exception) {
-                LiveSetup.Refused(LiveFailure(LiveFailureStatus.InternalFailure, LiveFailureReason.NativeFailure, exception))
-            } finally {
-                Reference.reachabilityFence(retained)
+            }
+            Reference.reachabilityFence(retained)
+            return when (result) {
+                is LiveSetup.Ready -> result.value
+                is LiveSetup.Refused -> result
             }
         }
 
@@ -212,7 +204,7 @@ public class RealNativeStackContexts private constructor(
                 val input = request.toArray(JAVA_INT)
                 val output = arena.allocate(LiveStackLayouts.receipt)
                 state = ReceiptState.Attempting
-                val raw = SyscallInvoker.liveBufferStatus(retained.lifecycle, request, LiveStackLayouts.requestBytes, output, LiveStackLayouts.receiptBytes)
+                val raw = retained.transport.lifecycle(request, LiveStackLayouts.requestBytes, output, LiveStackLayouts.receiptBytes)
                 val rawId = output.get(JAVA_LONG, if (operation == LiveStackOperation.Register) LiveStackLayouts.receiptWorker else LiveStackLayouts.receiptTask)
                 state = ReceiptState.Unverified
                 LiveStackProtocolCodec.nativeCheck(input.contentEquals(request.toArray(JAVA_INT)))
@@ -266,7 +258,7 @@ public class RealNativeStackContexts private constructor(
 
     override fun prepareWorkerReceipt(owner: InstallationOwner): WorkerRegistrationReceipt {
         require(owns(owner) && owner.state is InstallationState.Sealed && !Thread.currentThread().isVirtual)
-        return AttachedReceipt(this, receiptKey, binding, runtime, bridge, corruption, owner, null, afterValidated)
+        return AttachedReceipt(this, receiptKey, binding, runtime, bridge, owner, null, afterValidated)
     }
 
     override fun registerCurrent(
@@ -284,7 +276,7 @@ public class RealNativeStackContexts private constructor(
 
     override fun prepareTaskReceipt(worker: WorkerOwner): TaskBeginReceipt {
         require(owns(worker.owner) && !Thread.currentThread().isVirtual && runtime.process.gettid() == worker.tid)
-        return AttachedReceipt(this, receiptKey, binding, runtime, bridge, corruption, worker.owner, worker, afterValidated)
+        return AttachedReceipt(this, receiptKey, binding, runtime, bridge, worker.owner, worker, afterValidated)
     }
 
     override fun beginCurrent(
@@ -392,7 +384,7 @@ public class RealNativeStackContexts private constructor(
                 val request = LiveStackProtocolCodec.request(process, arena, LiveStackOperation.Copy, task.worker.owner, task.worker, task, invocation = expectedInvocation)
                 val input = request.toArray(JAVA_INT)
                 val output = arena.allocate(LiveStackLayouts.snapshot)
-                val raw = SyscallInvoker.liveBufferStatus(retained.copy, request, LiveStackLayouts.requestBytes, output, LiveStackLayouts.snapshotBytes)
+                val raw = retained.transport.copy(request, LiveStackLayouts.requestBytes, output, LiveStackLayouts.snapshotBytes)
                 LiveStackProtocolCodec.nativeCheck(input.contentEquals(request.toArray(JAVA_INT)))
                 val reason = header(output, LiveStackLayouts.snapshotBytes, raw)
                 LiveStackProtocolCodec.nativeCheck(LiveStackProtocolCodec.legalOperationPair(LiveStackOperation.Copy, raw, reason))
@@ -411,7 +403,6 @@ public class RealNativeStackContexts private constructor(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught")
     override fun matchArguments(
         task: TaskLease,
         snapshot: LiveSnapshot,
@@ -419,14 +410,13 @@ public class RealNativeStackContexts private constructor(
     ): LiveArgumentMatch {
         val requiredBit = if (arguments.binding == LiveBinding.Open0) OPEN0_BINDING else OPENAT0_BINDING
         val poisoned = corruption.get()
-        val handle = binding.matchArguments
         return when {
             snapshot.task !== task || snapshot.binding != arguments.binding || !owns(task.worker.owner) ->
                 LiveArgumentMatch.Unavailable
             (bindingMask and requiredBit) == 0 -> LiveArgumentMatch.Unsupported
             poisoned != null -> LiveArgumentMatch.Corrupt(poisoned.failure)
-            handle == null -> LiveArgumentMatch.Unsupported
-            else -> invokeMatchArguments(task, snapshot, arguments, handle)
+            !binding.transport.hasMatchArguments -> LiveArgumentMatch.Unsupported
+            else -> invokeMatchArguments(task, snapshot, arguments)
         }
     }
 
@@ -435,7 +425,6 @@ public class RealNativeStackContexts private constructor(
         task: TaskLease,
         snapshot: LiveSnapshot,
         arguments: LiveMatchArguments,
-        handle: MethodHandle,
     ): LiveArgumentMatch {
         val retained = binding
         var interrupted = Thread.currentThread().isInterrupted
@@ -444,8 +433,7 @@ public class RealNativeStackContexts private constructor(
                 val request = LiveStackProtocolCodec.matchRequest(process, arena, task, snapshot, arguments)
                 val input = request.toArray(JAVA_INT)
                 val output = arena.allocate(LiveStackLayouts.matchResult)
-                val raw = SyscallInvoker.liveBufferStatus(
-                    handle,
+                val raw = retained.transport.matchArguments(
                     request,
                     LiveStackLayouts.matchRequestBytes,
                     output,
@@ -539,7 +527,7 @@ public class RealNativeStackContexts private constructor(
                 val request = LiveStackProtocolCodec.request(process, arena, operation, owner, worker, task, capacity, generation, tid)
                 val input = request.toArray(JAVA_INT)
                 val output = arena.allocate(LiveStackLayouts.receipt)
-                val raw = SyscallInvoker.liveBufferStatus(retained.lifecycle, request, LiveStackLayouts.requestBytes, output, LiveStackLayouts.receiptBytes)
+                val raw = retained.transport.lifecycle(request, LiveStackLayouts.requestBytes, output, LiveStackLayouts.receiptBytes)
                 LiveStackProtocolCodec.nativeCheck(input.contentEquals(request.toArray(JAVA_INT)))
                 val reason = header(output, LiveStackLayouts.receiptBytes, raw)
                 LiveStackProtocolCodec.nativeCheck(LiveStackProtocolCodec.legalOperationPair(operation, raw, reason))
@@ -661,7 +649,8 @@ public class RealNativeStackContexts private constructor(
             val lifecycle = linker.downcallHandle(lookup.find("mazewall_live_lifecycle_v1").orElseThrow(), descriptor)
             val copy = linker.downcallHandle(lookup.find("mazewall_live_copy_v1").orElseThrow(), descriptor)
             val matchArguments = resolveOptionalMatchHandle(lookup) { symbol, fnDescriptor -> linker.downcallHandle(symbol, fnDescriptor) }
-            val binding = Binding(arena, lookup, info, lifecycle, copy, matchArguments)
+            val transport = MethodHandleLiveNativeTransport(info, lifecycle, copy, matchArguments)
+            val binding = Binding(arena, lookup, transport)
             val mask = identity.routeSubset().fold(0) { bits, route -> bits or if (route == OPEN_ROUTE) OPEN0_BINDING else OPENAT0_BINDING }
             readInfo(binding, process, mask)
             return RealNativeStackContexts(binding, runtime, process, JniBridge, mask)
@@ -733,7 +722,24 @@ public class RealNativeStackContexts private constructor(
             raw: Int,
         ): Int = LiveStackProtocolCodec.header(output, bytes, raw)
 
-        private fun readInfo(
+        internal fun forHostTransportTesting(
+            transport: LiveNativeTransport,
+            runtime: RuntimeSnapshot,
+            process: ProcessIdentity,
+            bridge: LiveStackBridge,
+            bindingMask: Int = 3,
+            afterValidated: (Int) -> Unit = noAfterValidated,
+        ): RealNativeStackContexts =
+            RealNativeStackContexts(
+                Binding(Arena.global(), SymbolLookup { java.util.Optional.empty() }, transport),
+                runtime,
+                process,
+                bridge,
+                bindingMask,
+                afterValidated,
+            )
+
+        internal fun readInfo(
             binding: Binding,
             process: ProcessIdentity,
             mask: Int,
@@ -741,7 +747,7 @@ public class RealNativeStackContexts private constructor(
             try {
                 Arena.ofConfined().use { arena ->
                     val output = arena.allocate(LiveStackLayouts.info)
-                    val raw = SyscallInvoker.liveInfoStatus(binding.info, output, LiveStackLayouts.infoBytes)
+                    val raw = binding.transport.info(output, LiveStackLayouts.infoBytes)
                     val reason = header(output, LiveStackLayouts.infoBytes, raw)
                     LiveStackProtocolCodec.nativeCheck(LiveStackProtocolCodec.legalInfoPair(raw, reason))
                     if (raw != STATUS_OK) {

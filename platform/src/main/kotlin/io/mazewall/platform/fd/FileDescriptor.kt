@@ -408,22 +408,13 @@ public class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O :
         }
     }
 
-    /**
-     * Closes the arena on terminal paths; its failure cannot replace the close failure.
-     *
-     * SUPPRESSION-RATIONALE: [cleanup-boundary] Arena close failure must be merged via
-     * CleanupFailures.merge (promoting fatal Error, avoiding self-suppression) rather than dropping evidence.
-     */
-    @Suppress("TooGenericExceptionCaught")
     private fun closeArena(closeFailure: Throwable?): Throwable? {
         val arena = lifecycle.arena
         if (arena == null || !arena.isAlive) return closeFailure
-        return try {
-            arena.close()
-            closeFailure
-        } catch (arenaFailure: Throwable) {
-            CleanupFailures.merge(closeFailure, arenaFailure)
-        }
+        val cleanup = ResourceRetirement()
+        closeFailure?.let(cleanup::record)
+        cleanup.attempt(arena::close)
+        return cleanup.finishFailure()
     }
 
     override fun toString(): String = if (isValid) "fd($value)" else "fd($value, closed/invalid)"
@@ -603,15 +594,6 @@ public fun ebadfUnlessLive(vararg args: NativeArg): LinuxNative.SyscallResult<Lo
     return null
 }
 
-// SUPPRESSION-RATIONALE: Legacy linkage retains cmd; ownership now originates exclusively in the native acquisition receipt and this adapter is identity-only.
-@Suppress("UnusedParameter")
-@MazewallInternal
-public fun LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>.claimDupIfNeeded(cmd: Int): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-    // Compatibility helper only. Actual acquisition receipts are minted by native fcntl.
-
-    return this
-}
-
 @MazewallInternal
 public fun FileDescriptor<*, FdState.Open, FdOwnership.Owned>.closeResource(
     native: io.mazewall.platform.engine.NativeFileSystem = LinuxNative.snapshot().fileSystem,
@@ -657,28 +639,15 @@ public fun <R : FileDescriptorRole, S : FdState.Open> FileDescriptor<R, S, FdOwn
  * SUPPRESSION-RATIONALE: [cleanup-boundary] Preserve primary failure and promote fatal close Error
  * via CleanupFailures.merge without allocating an AutoCloseable wrapper.
  */
-@Suppress("TooGenericExceptionCaught")
 @MazewallInternal
 public fun <R : FileDescriptorRole, S : FdState.Open, T> FileDescriptor<R, S, FdOwnership.Owned>.use(
     native: io.mazewall.platform.engine.NativeFileSystem = LinuxNative.snapshot().fileSystem,
     block: (FileDescriptor<R, S, FdOwnership.Owned>) -> T,
-): T {
-    val result =
-        try {
-            block(this)
-        } catch (blockFailure: Throwable) {
-            val merged =
-                try {
-                    close(native)
-                    blockFailure
-                } catch (closeFailure: Throwable) {
-                    CleanupFailures.merge(blockFailure, closeFailure)
-                }
-            throw merged
-        }
-    close(native)
-    return result
-}
+): T =
+    ResourceRetirement.runWithCleanup(
+        action = { block(this) },
+        cleanup = { attempt { close(native) } },
+    )
 
 /** Java try-with-resources adapter for an owned open descriptor. */
 @MazewallInternal

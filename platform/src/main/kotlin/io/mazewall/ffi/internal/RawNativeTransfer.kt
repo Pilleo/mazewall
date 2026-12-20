@@ -85,7 +85,7 @@ public object RawNativeTransfer {
         register(arch.getcwd) { a -> a.bytes(ARG_0, a.number(ARG_1), writable = true) }
         register(arch.getrandom) { a -> a.bytes(ARG_0, a.number(ARG_1), writable = true) }
         // struct timespec is two native longs on the supported LP64 ABIs.
-        register(arch.clock_gettime) { a -> a.bytes(ARG_1, TIMESPEC_SIZE, writable = true) }
+        register(arch.clockGettime) { a -> a.bytes(ARG_1, TIMESPEC_SIZE, writable = true) }
         register(arch.mprotect) { a -> a.bytes(ARG_0, a.number(ARG_1)) }
         register(arch.pkeyMprotect) { a -> a.bytes(ARG_0, a.number(ARG_1)) }
         register(arch.fstat) { a -> a.bytes(ARG_1, Layouts.statLayoutFor(arch).byteSize(), writable = true) }

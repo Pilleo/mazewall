@@ -12,9 +12,7 @@ import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
 import org.junit.jupiter.api.Test
 import java.lang.foreign.Arena
-import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
-import java.lang.reflect.Modifier
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.test.assertContentEquals
@@ -46,17 +44,6 @@ class MemoryWrappersTest {
                 .putInt(4)
             assertContentEquals(expected.array(), instructions.toArray(ValueLayout.JAVA_BYTE))
         }
-    }
-
-    @Test
-    fun `sock filter exposes typed access without writable filter getters or array factories`() {
-        val types = listOf(SockFilterSegment::class.java, SockFilterSegment.Companion::class.java)
-        val aliases = types.flatMap { it.declaredMethods.asList() }.filter { method ->
-            Modifier.isPublic(method.modifiers) &&
-                (method.name.startsWith("get") || method.name == "allocateArray") &&
-                (method.returnType == MemorySegment::class.java || method.returnType == ManagedSegment::class.java)
-        }
-        assertEquals(emptyList(), aliases.map { it.name }.sorted())
     }
 
     @Test

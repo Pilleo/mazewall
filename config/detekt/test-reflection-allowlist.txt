@@ -5,7 +5,7 @@
 # Run ./gradlew shrinkTestReflectionRatchet after reducing or eliminating reflection sites.
 # Remaining entries represent the permanent security-encapsulation, forgery-proof, and white-box
 # fault-injection floor (keeping capability tokens private and unforgeable in exported packages).
-# max_total_sites = 520
+# max_total_sites = 461
 enforcer/src/confinedIntegrationTest/kotlin/io/mazewall/enforcer/supervisor/ConfinedHelperReadinessIntegrationTest.kt = 2
 enforcer/src/freshJvmTest/kotlin/io/mazewall/seccomp/SupervisorProxyIntegrationTest.kt = 12
 enforcer/src/integrationTest/kotlin/io/mazewall/PreparedOperationNativeTest.kt = 2
@@ -28,12 +28,7 @@ enforcer/src/test/kotlin/io/mazewall/ffi/internal/OwnedStackScopingPackagedAcces
 enforcer/src/test/kotlin/io/mazewall/ffi/internal/OwnedStackScopingPackagedBridge.kt = 23
 enforcer/src/test/kotlin/io/mazewall/ffi/internal/OwnedStackScopingTestFixture.kt = 41
 enforcer/src/test/kotlin/io/mazewall/testing/GlobalTestStateExtensionTest.kt = 4
-platform/src/test/java/io/mazewall/ffi/networking/NativeDescriptorConstructorContract.java = 4
-platform/src/test/kotlin/io/mazewall/core/DescriptorIdentitySafetyTest.kt = 4
-platform/src/test/kotlin/io/mazewall/core/FileDescriptorTest.kt = 3
-platform/src/test/kotlin/io/mazewall/ffi/internal/LiveManagedLayoutTest.kt = 1
-platform/src/test/kotlin/io/mazewall/ffi/internal/RealNativeStackContextsTest.kt = 47
-platform/src/test/kotlin/io/mazewall/ffi/memory/MemoryWrappersTest.kt = 2
+platform/src/test/kotlin/io/mazewall/ffi/internal/RealNativeStackContextsTest.kt = 2
 platform/src/test/kotlin/io/mazewall/platform/engine/NativeStackContextCompatibilityTest.kt = 1
 portals/codegen/src/test/kotlin/io/mazewall/portal/codegen/PortalCodegenFunctionalTest.kt = 6
 portals/runtime/src/integrationTest/kotlin/io/mazewall/portal/WorkerPhysicalReceiptLifetimeTest.kt = 2
