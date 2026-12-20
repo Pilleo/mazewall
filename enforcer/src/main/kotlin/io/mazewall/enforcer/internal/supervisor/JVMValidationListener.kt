@@ -326,7 +326,7 @@ internal class JVMValidationListener(
         traceeArch: Arch,
     ): String? {
         val fromDaemon = argsList.filterIsInstance<String>().firstOrNull()
-        val raw = if (!fromDaemon.isNullOrEmpty() && !fromDaemon.startsWith("<YAMA_ERROR")) {
+        val raw = if (!fromDaemon.isNullOrEmpty()) {
             fromDaemon
         } else {
             readExecPathFromTracee(nr, argsList, pidVal, traceeArch)

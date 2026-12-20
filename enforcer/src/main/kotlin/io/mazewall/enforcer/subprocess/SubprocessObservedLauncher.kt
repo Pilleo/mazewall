@@ -37,9 +37,7 @@ import io.mazewall.seccomp.SubprocessSeccompComposer
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.nio.file.Path
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.ExecutionException
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
@@ -151,28 +149,10 @@ public data class ObservedSubprocessLaunch(
     val spawnerThread: Thread,
 )
 
-private sealed interface ObservedSpawnOutcome {
-    data class Started(
-        val pid: Int,
-        val spawnerTid: Tid,
-    ) : ObservedSpawnOutcome
-
-    data class Failed(
-        val failure: Throwable,
-    ) : ObservedSpawnOutcome
-}
-
-private sealed interface ObservedHandoffState {
-    data object Pending : ObservedHandoffState
-
-    data object CallerAbandoned : ObservedHandoffState
-
-    data class Completed(
-        val outcome: ObservedSpawnOutcome,
-    ) : ObservedHandoffState
-
-    data object Consumed : ObservedHandoffState
-}
+private data class StartedObservedSpawn(
+    val pid: Int,
+    val spawnerTid: Tid,
+)
 
 private data class ObservedSpawnInputs(
     val engine: NativeEngine,
@@ -221,12 +201,8 @@ public object SubprocessObservedLauncher {
                 ListenerHandoffState.Delivered::class.java,
                 ListenerHandoffState.Claimed,
                 ListenerHandoffState.Aborted,
-                ObservedSpawnOutcome.Started::class.java,
-                ObservedSpawnOutcome.Failed::class.java,
-                ObservedHandoffState.Pending,
-                ObservedHandoffState.CallerAbandoned,
-                ObservedHandoffState.Completed::class.java,
-                ObservedHandoffState.Consumed,
+                EphemeralSpawnHandoff,
+                StartedObservedSpawn::class.java,
                 LinuxNative.SyscallResult.Success::class.java,
                 LinuxNative.SyscallResult.Error::class.java,
             ).isNotEmpty(),
@@ -285,56 +261,35 @@ public object SubprocessObservedLauncher {
     }
 
     private fun launchAndAwait(inputs: ObservedSpawnInputs): ObservedSubprocessLaunch {
-        val future = CompletableFuture<ObservedSpawnOutcome>()
-        val handoff = AtomicReference<ObservedHandoffState>(ObservedHandoffState.Pending)
         val spawnId = spawnCounter.incrementAndGet()
-
-        val spawnerThread =
-            Thread
-                .ofPlatform()
-                .name("mazewall-profile-spawn-$spawnId")
-                .daemon(true)
-                .uncaughtExceptionHandler { _, error ->
-                    inputs.poller.enqueueUnrestrictedTask { future.completeExceptionally(error) }
-                }.start {
-                    var outcome: ObservedSpawnOutcome? = null
-                    try {
-                        outcome = executeSpawn(inputs, handoff)
-                    } catch (failure: IOException) {
-                        outcome = ObservedSpawnOutcome.Failed(failure)
-                    } catch (failure: ContainmentChildLaunch.Refused) {
-                        outcome = ObservedSpawnOutcome.Failed(failure)
-                    } catch (failure: UnsupportedKernelFeatureException) {
-                        outcome = ObservedSpawnOutcome.Failed(failure)
-                    } catch (failure: IllegalStateException) {
-                        outcome = ObservedSpawnOutcome.Failed(failure)
-                    } catch (failure: IllegalArgumentException) {
-                        outcome = ObservedSpawnOutcome.Failed(failure)
-                    } catch (failure: UnsupportedOperationException) {
-                        outcome = ObservedSpawnOutcome.Failed(failure)
-                    } finally {
-                        completeHandoff(inputs, future, handoff, outcome)
-                    }
-                }
-
-        val outcome = awaitOutcome(inputs, future, handoff)
+        val result =
+            EphemeralSpawnHandoff.runAndAwait(
+                threadName = "mazewall-profile-spawn-$spawnId",
+                poller = inputs.poller,
+                interruptMessage = "Interrupted waiting for observed subprocess spawn",
+                executionFailurePrefix = "Observed subprocess launcher failed",
+                execute = { isAbandoned -> executeSpawn(inputs, isAbandoned) },
+                onExecutionFailureCleanup = { SubprocessLauncher.closeDescriptorsQuietly(inputs.engine, inputs.stdio.allOwnedFds()) },
+                cleanupAbandoned = { outcome -> cleanupAbandonedSpawn(inputs, outcome) },
+            )
         SubprocessLauncher.closeDescriptorsQuietly(inputs.engine, inputs.stdio.childOwnedFds)
-        return when (outcome) {
-            is ObservedSpawnOutcome.Failed -> {
+        return when (val outcome = result.outcome) {
+            is SpawnOutcome.Failed -> {
                 SubprocessLauncher.closeDescriptorsQuietly(inputs.engine, inputs.stdio.parentOwnedFds())
                 SubprocessLauncher.rethrowSpawnFailure(outcome.failure)
             }
-            is ObservedSpawnOutcome.Started -> {
-                val process = SubprocessLauncher.wrapSpawnedProcess(inputs.engine, inputs.poller, inputs.stdio, outcome.pid)
-                ObservedSubprocessLaunch(process = process, spawnerTid = outcome.spawnerTid, spawnerThread = spawnerThread)
+            is SpawnOutcome.Completed -> {
+                val started = outcome.value
+                val process = SubprocessLauncher.wrapSpawnedProcess(inputs.engine, inputs.poller, inputs.stdio, started.pid)
+                ObservedSubprocessLaunch(process = process, spawnerTid = started.spawnerTid, spawnerThread = result.spawnerThread)
             }
         }
     }
 
     private fun executeSpawn(
         inputs: ObservedSpawnInputs,
-        handoff: AtomicReference<ObservedHandoffState>,
-    ): ObservedSpawnOutcome =
+        isAbandoned: () -> Boolean,
+    ): StartedObservedSpawn =
         try {
             ContainmentStateRegistry.withProcessReadLock {
                 ContainmentChildLaunch.requireUnfiltered("MazewallProfiler.profileProcess")
@@ -351,7 +306,7 @@ public object SubprocessObservedLauncher {
                 SubprocessSeccompComposer.withPreparedProgram(inputs.bpfProgram, inputs.engine) { sockFprog ->
                     pid =
                         SubprocessSpawnHelper.spawnWithCloseSink(request) { extraClose ->
-                            if (handoff.get() === ObservedHandoffState.CallerAbandoned) {
+                            if (isAbandoned()) {
                                 throw InterruptedIOException("Caller abandoned observed subprocess launch")
                             }
                             PureJavaBpfEngine.lockNoNewPrivileges(inputs.engine)
@@ -364,103 +319,20 @@ public object SubprocessObservedLauncher {
                             }
                         }
                 }
-                ObservedSpawnOutcome.Started(pid = pid, spawnerTid = spawnerTid)
+                StartedObservedSpawn(pid = pid, spawnerTid = spawnerTid)
             }
         } finally {
             inputs.listenerSlot.abortAndCloseIfUnclaimed(inputs.engine)
         }
 
-    private fun awaitOutcome(
-        inputs: ObservedSpawnInputs,
-        future: CompletableFuture<ObservedSpawnOutcome>,
-        handoff: AtomicReference<ObservedHandoffState>,
-    ): ObservedSpawnOutcome =
-        try {
-            future.get()
-        } catch (interrupted: InterruptedException) {
-            handleCallerInterruption(inputs, handoff, interrupted)
-        } catch (execution: ExecutionException) {
-            SubprocessLauncher.closeDescriptorsQuietly(inputs.engine, inputs.stdio.allOwnedFds())
-            throw IOException("Observed subprocess launcher failed: ${execution.message ?: execution.javaClass.simpleName}", execution)
-        }
-
-    private fun completeHandoff(
-        inputs: ObservedSpawnInputs,
-        future: CompletableFuture<ObservedSpawnOutcome>,
-        handoff: AtomicReference<ObservedHandoffState>,
-        outcome: ObservedSpawnOutcome?,
-    ) {
-        if (outcome != null) {
-            deliverOutcome(inputs, future, handoff, outcome)
-            return
-        }
-        if (handoff.compareAndSet(ObservedHandoffState.CallerAbandoned, ObservedHandoffState.Consumed)) {
-            inputs.poller.enqueueUnrestrictedTask { cleanupAbandonedSpawn(inputs, outcome = null) }
-        }
-    }
-
-    private fun deliverOutcome(
-        inputs: ObservedSpawnInputs,
-        future: CompletableFuture<ObservedSpawnOutcome>,
-        handoff: AtomicReference<ObservedHandoffState>,
-        outcome: ObservedSpawnOutcome,
-    ) {
-        var settled = false
-        while (!settled) {
-            when (handoff.get()) {
-                ObservedHandoffState.Pending ->
-                    if (handoff.compareAndSet(ObservedHandoffState.Pending, ObservedHandoffState.Completed(outcome))) {
-                        inputs.poller.enqueueUnrestrictedTask { future.complete(outcome) }
-                        settled = true
-                    }
-                ObservedHandoffState.CallerAbandoned ->
-                    if (handoff.compareAndSet(ObservedHandoffState.CallerAbandoned, ObservedHandoffState.Consumed)) {
-                        inputs.poller.enqueueUnrestrictedTask {
-                            try {
-                                cleanupAbandonedSpawn(inputs, outcome)
-                            } finally {
-                                future.complete(outcome)
-                            }
-                        }
-                        settled = true
-                    }
-                is ObservedHandoffState.Completed, ObservedHandoffState.Consumed -> settled = true
-            }
-        }
-    }
-
-    private fun handleCallerInterruption(
-        inputs: ObservedSpawnInputs,
-        handoff: AtomicReference<ObservedHandoffState>,
-        interrupted: InterruptedException,
-    ): Nothing {
-        Thread.currentThread().interrupt()
-        var settled = false
-        while (!settled) {
-            when (val current: ObservedHandoffState = handoff.get()) {
-                ObservedHandoffState.Pending ->
-                    settled = handoff.compareAndSet(ObservedHandoffState.Pending, ObservedHandoffState.CallerAbandoned)
-                is ObservedHandoffState.Completed ->
-                    if (handoff.compareAndSet(current, ObservedHandoffState.Consumed)) {
-                        cleanupAbandonedSpawn(inputs, current.outcome)
-                        settled = true
-                    }
-                ObservedHandoffState.CallerAbandoned, ObservedHandoffState.Consumed -> settled = true
-            }
-        }
-        val ioInterrupted = InterruptedIOException("Interrupted waiting for observed subprocess spawn")
-        ioInterrupted.initCause(interrupted)
-        throw ioInterrupted
-    }
-
     private fun cleanupAbandonedSpawn(
         inputs: ObservedSpawnInputs,
-        outcome: ObservedSpawnOutcome?,
+        outcome: SpawnOutcome<StartedObservedSpawn>?,
     ) {
         val actions = mutableListOf<() -> Unit>({ SubprocessLauncher.closeDescriptorsQuietly(inputs.engine, inputs.stdio.allOwnedFds()) })
-        if (outcome is ObservedSpawnOutcome.Started) {
+        if (outcome is SpawnOutcome.Completed) {
             actions.add {
-                val reaper = SubprocessReaper.attach(inputs.engine, inputs.poller, outcome.pid)
+                val reaper = SubprocessReaper.attach(inputs.engine, inputs.poller, outcome.value.pid)
                 reaper.destroyForcibly()
             }
         }

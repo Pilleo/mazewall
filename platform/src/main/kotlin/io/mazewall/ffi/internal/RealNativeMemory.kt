@@ -11,15 +11,8 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.ebadfUnlessLive
-import io.mazewall.platform.lifecycle.CloneFlags
 import io.mazewall.platform.lifecycle.MazewallInternal
-import io.mazewall.platform.lifecycle.MemoryAddress
-import io.mazewall.platform.lifecycle.MmapFlags
-import io.mazewall.platform.lifecycle.MmapProt
-import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.lifecycle.Pid
-import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.lifecycle.Uid
 import io.mazewall.platform.seccomp.BpfInstruction
 import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.Linker
@@ -198,25 +191,6 @@ public object RealNativeHelper {
             LinuxNative.SyscallResult.Error(errno, ret)
         } else {
             LinuxNative.SyscallResult.Success(ret)
-        }
-
-    public fun toLong(value: Any?): Long =
-        when (value) {
-            null -> 0L
-            is Long -> value
-            is Int -> value.toLong()
-            is Short -> value.toLong()
-            is Byte -> value.toLong()
-            is OpenFlags -> value.value.toLong()
-            is MmapProt -> value.value.toLong()
-            is MmapFlags -> value.value.toLong()
-            is CloneFlags -> value.value
-            is Pid -> value.value.toLong()
-            is Tid -> value.value.toLong()
-            is Uid -> value.value.toLong()
-            is MemoryAddress -> value.value
-            is FileDescriptor<*, *, FdOwnership> -> value.value.toLong()
-            else -> throw IllegalArgumentException("Unsupported type for conversion to Long: ${value::class.simpleName ?: value::class.java.name}")
         }
 
     public fun downcall(

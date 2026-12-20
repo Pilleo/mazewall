@@ -749,6 +749,8 @@ internal class OwnedDomain(
 
 private val noAfterDomainCommit: () -> Unit = {}
 
+internal fun OwnedDomain.ownsThread(thread: Thread): Boolean = threads.any { it === thread }
+
 internal fun requireSupportedScopingStart(scoping: FrozenStackScoping) {
     when (scoping) {
         is FrozenStackScoping.Legacy -> Unit
