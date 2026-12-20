@@ -6,6 +6,7 @@ import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.lifecycle.Tid
 import java.lang.foreign.MemorySegment
 import java.lang.invoke.MethodHandle
@@ -15,14 +16,15 @@ import java.lang.invoke.MethodType
  * Dedicated utility to perform FFM downcalls and immediately capture errno,
  * ensuring atomicity and preventing the JVM from overwriting errno.
  */
-internal object SyscallInvoker {
-    fun liveInfoStatus(
+@MazewallInternal
+public object SyscallInvoker {
+    public fun liveInfoStatus(
         handle: MethodHandle,
         out: MemorySegment,
         outBytes: Int,
     ): Int = handle.invokeExact(out, outBytes) as Int
 
-    fun liveBufferStatus(
+    public fun liveBufferStatus(
         handle: MethodHandle,
         request: MemorySegment,
         requestBytes: Int,
@@ -30,7 +32,7 @@ internal object SyscallInvoker {
         outBytes: Int,
     ): Int = handle.invokeExact(request, requestBytes, out, outBytes) as Int
 
-    fun syscall(
+    public fun syscall(
         handle: MethodHandle,
         nr: Long,
         a1: Long,
@@ -43,7 +45,7 @@ internal object SyscallInvoker {
         return longCall { handle.invokeExact(it, nr, a1, a2, a3, a4, a5, a6) as Long }
     }
 
-    fun ioctlAddr(
+    public fun ioctlAddr(
         handle: MethodHandle,
         fd: Int,
         request: Long,
@@ -52,7 +54,7 @@ internal object SyscallInvoker {
         return intCall { handle.invokeExact(it, fd, request, arg) as Int }
     }
 
-    fun ioctlLong(
+    public fun ioctlLong(
         handle: MethodHandle,
         fd: Int,
         request: Long,
@@ -61,7 +63,7 @@ internal object SyscallInvoker {
         return intCall { handle.invokeExact(it, fd, request, arg) as Int }
     }
 
-    fun fcntl(
+    public fun fcntl(
         handle: MethodHandle,
         fd: Int,
         cmd: Int,
@@ -70,7 +72,7 @@ internal object SyscallInvoker {
         return intCall { handle.invokeExact(it, fd, cmd, arg) as Int }
     }
 
-    fun poll(
+    public fun poll(
         handle: MethodHandle,
         fds: MemorySegment,
         nfds: Long,
@@ -79,7 +81,7 @@ internal object SyscallInvoker {
         return intCall { handle.invokeExact(it, fds, nfds, timeout) as Int }
     }
 
-    fun open(
+    public fun open(
         handle: MethodHandle,
         path: MemorySegment,
         flags: Int,
@@ -88,7 +90,7 @@ internal object SyscallInvoker {
         return intCall { handle.invokeExact(it, path, flags, mode) as Int }
     }
 
-    fun openat(
+    public fun openat(
         handle: MethodHandle,
         dirfd: Int,
         path: MemorySegment,
@@ -98,7 +100,7 @@ internal object SyscallInvoker {
         return intCall { handle.invokeExact(it, dirfd, path, flags, mode) as Int }
     }
 
-    fun mmap(
+    public fun mmap(
         handle: MethodHandle,
         addr: MemorySegment,
         length: Long,
@@ -113,7 +115,7 @@ internal object SyscallInvoker {
         }
     }
 
-    fun close(
+    public fun close(
         handle: MethodHandle,
         fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
@@ -127,7 +129,7 @@ internal object SyscallInvoker {
         }
     }
 
-    fun readlink(
+    public fun readlink(
         handle: MethodHandle,
         path: MemorySegment,
         buf: MemorySegment,
@@ -136,7 +138,7 @@ internal object SyscallInvoker {
         return longCall { handle.invokeExact(it, path, buf, bufsiz) as Long }
     }
 
-    fun socketpair(
+    public fun socketpair(
         handle: MethodHandle,
         domain: Int,
         type: Int,
@@ -146,7 +148,7 @@ internal object SyscallInvoker {
         return intCall { handle.invokeExact(it, domain, type, protocol, sv) as Int }
     }
 
-    fun accept4(
+    public fun accept4(
         handle: MethodHandle,
         sockfd: Int,
         addr: MemorySegment,
@@ -156,7 +158,7 @@ internal object SyscallInvoker {
         return intCall { handle.invokeExact(it, sockfd, addr, addrlen, flags) as Int }
     }
 
-    fun socket(
+    public fun socket(
         handle: MethodHandle,
         domain: Int,
         type: Int,
@@ -165,7 +167,7 @@ internal object SyscallInvoker {
         return intCall { handle.invokeExact(it, domain, type, protocol) as Int }
     }
 
-    fun bind(
+    public fun bind(
         handle: MethodHandle,
         sockfd: Int,
         addr: MemorySegment,
@@ -174,7 +176,7 @@ internal object SyscallInvoker {
         return intCall { handle.invokeExact(it, sockfd, addr, addrlen) as Int }
     }
 
-    fun listen(
+    public fun listen(
         handle: MethodHandle,
         sockfd: Int,
         backlog: Int,
@@ -182,7 +184,7 @@ internal object SyscallInvoker {
         return intCall { handle.invokeExact(it, sockfd, backlog) as Int }
     }
 
-    fun accept(
+    public fun accept(
         handle: MethodHandle,
         sockfd: Int,
         addr: MemorySegment,
@@ -191,7 +193,7 @@ internal object SyscallInvoker {
         return intCall { handle.invokeExact(it, sockfd, addr, addrlen) as Int }
     }
 
-    fun connect(
+    public fun connect(
         handle: MethodHandle,
         sockfd: Int,
         addr: MemorySegment,
@@ -200,7 +202,7 @@ internal object SyscallInvoker {
         return intCall { handle.invokeExact(it, sockfd, addr, addrlen) as Int }
     }
 
-    fun sendmsg(
+    public fun sendmsg(
         handle: MethodHandle,
         sockfd: Int,
         msg: MemorySegment,
@@ -209,7 +211,7 @@ internal object SyscallInvoker {
         return longCall { handle.invokeExact(it, sockfd, msg, flags) as Long }
     }
 
-    fun recvmsg(
+    public fun recvmsg(
         handle: MethodHandle,
         sockfd: Int,
         msg: MemorySegment,
@@ -218,7 +220,7 @@ internal object SyscallInvoker {
         return longCall { handle.invokeExact(it, sockfd, msg, flags) as Long }
     }
 
-    fun recv(
+    public fun recv(
         handle: MethodHandle,
         sockfd: Int,
         buf: MemorySegment,
@@ -228,14 +230,14 @@ internal object SyscallInvoker {
         return longCall { handle.invokeExact(it, sockfd, buf, len, flags) as Long }
     }
 
-    fun gettid(handle: MethodHandle): Tid =
+    public fun gettid(handle: MethodHandle): Tid =
         Tid(
             intCall { handle.invokeExact(it) as Int }
                 .getOrThrow("gettid")
                 .toInt(),
         )
 
-    fun prctl(
+    public fun prctl(
         handle: MethodHandle,
         option: Int,
         arg2: Long,
@@ -246,7 +248,7 @@ internal object SyscallInvoker {
         return intCall { handle.invokeExact(it, option, arg2, arg3, arg4, arg5) as Int }
     }
 
-    fun pidfdOpen(
+    public fun pidfdOpen(
         handle: MethodHandle,
         pid: Int,
         flags: Int,
@@ -254,7 +256,7 @@ internal object SyscallInvoker {
         return intCall { handle.invokeExact(it, pid, flags) as Int }
     }
 
-    fun pidfdGetFd(
+    public fun pidfdGetFd(
         handle: MethodHandle,
         pidfd: Int,
         targetFd: Int,
@@ -263,7 +265,7 @@ internal object SyscallInvoker {
         return intCall { handle.invokeExact(it, pidfd, targetFd, flags) as Int }
     }
 
-    fun archPrctlLong(
+    public fun archPrctlLong(
         handle: MethodHandle,
         code: Int,
         addr: Long,
@@ -271,7 +273,7 @@ internal object SyscallInvoker {
         return intCall { handle.invokeExact(it, code, addr) as Int }
     }
 
-    fun archPrctlAddr(
+    public fun archPrctlAddr(
         handle: MethodHandle,
         code: Int,
         addr: MemorySegment,
@@ -280,14 +282,16 @@ internal object SyscallInvoker {
     }
 }
 
-internal fun intCall(invoke: (MemorySegment) -> Int): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+@MazewallInternal
+public fun intCall(invoke: (MemorySegment) -> Int): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
     return ErrnoSegment.withCapturedState { capturedState ->
         val ret = invoke(capturedState.segment)
         RealNativeHelper.result(ret.toLong(), capturedState.getErrno())
     }
 }
 
-internal fun longCall(invoke: (MemorySegment) -> Long): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+@MazewallInternal
+public fun longCall(invoke: (MemorySegment) -> Long): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
     return ErrnoSegment.withCapturedState { capturedState ->
         val ret = invoke(capturedState.segment)
         RealNativeHelper.result(ret, capturedState.getErrno())

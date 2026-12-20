@@ -1,44 +1,50 @@
 package io.mazewall.seccomp
 
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.seccomp.BpfInstruction
 import io.mazewall.platform.syscall.Arch
 import java.util.function.Function
 
-internal sealed interface BpfStatus {
-    data object Unverified : BpfStatus
+@MazewallInternal
+public sealed interface BpfStatus {
+    @MazewallInternal
+    public data object Unverified : BpfStatus
 
     /** Passed local structural verification; this is not proof of kernel installation. */
-    data object Verified : BpfStatus
+    @MazewallInternal
+    public data object Verified : BpfStatus
 }
 
 /** Immutable bytecode. Only successful validation can mint the Verified type. */
-internal class BpfProgram<out S : BpfStatus> private constructor(
+@MazewallInternal
+public class BpfProgram<out S : BpfStatus> private constructor(
     instructions: List<BpfInstruction>,
 ) {
-    val instructions: List<BpfInstruction> = java.util.List.copyOf(instructions)
+    public val instructions: List<BpfInstruction> = java.util.List.copyOf(instructions)
 
-    fun disassemble(): String =
+    public fun disassemble(): String =
         instructions
             .mapIndexed { index, instruction ->
                 "${index.toString().padStart(4, '0')}: ${instruction.disassemblyMnemonic()}"
             }.joinToString("\n")
 
-    companion object {
-        fun unverified(instructions: List<BpfInstruction>): BpfProgram<BpfStatus.Unverified> = BpfProgram(instructions)
+    @MazewallInternal
+    public companion object {
+        public fun unverified(instructions: List<BpfInstruction>): BpfProgram<BpfStatus.Unverified> = BpfProgram(instructions)
 
-        fun verify(program: BpfProgram<BpfStatus.Unverified>): BpfProgram<BpfStatus.Verified> {
+        public fun verify(program: BpfProgram<BpfStatus.Unverified>): BpfProgram<BpfStatus.Verified> {
             BpfStaticVerifier.validate(program)
             return BpfProgram(program.instructions)
         }
 
-        fun builder(): BpfBuilder.Uninitialized = BpfBuilder.start()
+        public fun builder(): BpfBuilder.Uninitialized = BpfBuilder.start()
 
-        fun dsl(
+        public fun dsl(
             arch: Arch,
             block: Function<BpfBuilder.Active, BpfBuilder.Terminated>,
         ): BpfProgram<BpfStatus.Unverified> = dsl(arch) { block.apply(this) }
 
-        fun dsl(
+        public fun dsl(
             arch: Arch,
             block: BpfBuilder.Active.() -> BpfBuilder.Terminated,
         ): BpfProgram<BpfStatus.Unverified> {

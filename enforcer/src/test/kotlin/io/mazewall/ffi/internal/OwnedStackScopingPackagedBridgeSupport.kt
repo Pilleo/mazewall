@@ -271,7 +271,7 @@ internal fun protectedOwner(
     val contexts = if (mode == "protected-checked") {
         verifyProtectedCheckedBootstrap(agent, identity)
     } else {
-        RealNativeStackContexts.bootstrap(agent, identity)
+        LiveDeploymentHandle.fromRaw(identity).bootstrap(agent, LinuxNative.snapshot())
     }
     val result = contexts.reserve(WorkerCapacity(1))
     when {
@@ -290,10 +290,11 @@ private fun verifyProtectedCheckedBootstrap(
     identity: LiveStackBootstrap.LiveDeploymentIdentity,
 ): NativeStackContexts {
     val captured = LinuxNative.snapshot()
-    val typed = RealNativeStackContexts.bootstrapChecked(agent, identity, captured)
+    val handle = LiveDeploymentHandle.fromRaw(identity)
+    val typed = handle.bootstrapChecked(agent, captured)
     check(typed is RealNativeStackContexts.BootstrapResult.Checked) { "Actual checked bootstrap refused: $typed" }
-    val original = typed.contextsFor(identity, captured)
-    check(typed.contextsFor(identity, captured) === original)
+    val original = handle.contextsFor(typed, captured)
+    check(handle.contextsFor(typed, captured) === original)
     val equalIdentity = LiveStackBootstrap.LiveDeploymentIdentity(
         identity.profile(),
         identity.variant(),
@@ -308,17 +309,18 @@ private fun verifyProtectedCheckedBootstrap(
         identity.retransformFixture(),
     )
     check(equalIdentity == identity && equalIdentity !== identity)
+    val equalHandle = LiveDeploymentHandle.fromRaw(equalIdentity)
     val otherSnapshot = LinuxNative.snapshot()
     check(otherSnapshot !== captured && otherSnapshot.engineIdentity === captured.engineIdentity)
-    check(typed.revalidate(identity, captured) === typed)
-    val wrongIdentity = typed.revalidate(equalIdentity, captured) as RealNativeStackContexts.BootstrapResult.Refused
+    check(handle.revalidate(typed, captured) === typed)
+    val wrongIdentity = equalHandle.revalidate(typed, captured) as RealNativeStackContexts.BootstrapResult.Refused
     check(wrongIdentity.failure.status == LiveFailureStatus.Unsupported)
     check(wrongIdentity.failure.reason == LiveFailureReason.RuntimeMismatch)
-    val wrongSnapshot = typed.revalidate(identity, otherSnapshot) as RealNativeStackContexts.BootstrapResult.Refused
+    val wrongSnapshot = handle.revalidate(typed, otherSnapshot) as RealNativeStackContexts.BootstrapResult.Refused
     check(wrongSnapshot.failure.status == LiveFailureStatus.Unsupported)
     check(wrongSnapshot.failure.reason == LiveFailureReason.RuntimeMismatch)
-    check(runCatching { typed.contextsFor(equalIdentity, captured) }.exceptionOrNull() is IllegalArgumentException)
-    check(runCatching { typed.contextsFor(identity, otherSnapshot) }.exceptionOrNull() is IllegalArgumentException)
+    check(runCatching { equalHandle.contextsFor(typed, captured) }.exceptionOrNull() is IllegalArgumentException)
+    check(runCatching { handle.contextsFor(typed, otherSnapshot) }.exceptionOrNull() is IllegalArgumentException)
     println("PROTECTED_CHECKED_ORIGINAL_REFERENCES_ONLY")
     return original
 }
@@ -453,7 +455,7 @@ internal fun verifyCheckedFixtureForeignRejections(
         identity.routeSubset(),
         identity.retransformFixture(),
     )
-    val mismatchedContexts = RealNativeStackContexts.bootstrap(agentPath, changedIdentity)
+    val mismatchedContexts = LiveDeploymentHandle.fromRaw(changedIdentity).bootstrap(agentPath, LinuxNative.snapshot())
     val mismatch = mismatchedContexts.reserve(WorkerCapacity(1))
     check(
         mismatch is LiveSetup.Refused && mismatch.failure.cause
@@ -463,7 +465,7 @@ internal fun verifyCheckedFixtureForeignRejections(
         "different original identity did not refuse: $mismatch"
     }
     println("MANAGED_T4_FOREIGN_IDENTITY_REJECTED")
-    val foreignContexts = RealNativeStackContexts.bootstrap(agentPath, identity)
+    val foreignContexts = LiveDeploymentHandle.fromRaw(identity).bootstrap(agentPath, LinuxNative.snapshot())
     val foreignRetirement = foreignContexts.retireInstallation(owner)
     check(foreignRetirement is LiveCompletion.Refused && foreignRetirement.failure.reason == LiveFailureReason.IdentityMismatch) {
         "foreign adapter accepted original owner: $foreignRetirement"

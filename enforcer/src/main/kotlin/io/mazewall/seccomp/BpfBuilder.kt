@@ -1,5 +1,6 @@
 package io.mazewall.seccomp
 
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.seccomp.BpfInstruction
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.SeccompAction
@@ -7,8 +8,9 @@ import io.mazewall.platform.syscall.Syscall
 import java.util.function.Function
 
 /** Identity tokens prevent one builder or fragment scope from satisfying another's jumps. */
-internal class BpfLabel private constructor(
-    val name: String,
+@MazewallInternal
+public class BpfLabel private constructor(
+    public val name: String,
     private val owner: BpfBuilder,
     private val scopeId: Int,
 ) {
@@ -21,7 +23,8 @@ internal class BpfLabel private constructor(
 
     override fun toString(): String = name
 
-    companion object {
+    @MazewallInternal
+    public companion object {
         internal fun issue(
             name: String,
             owner: BpfBuilder,
@@ -31,7 +34,8 @@ internal class BpfLabel private constructor(
 }
 
 /** Append-only, locally owned assembler. Concrete stages expose only valid operations. */
-internal class BpfBuilder private constructor() {
+@MazewallInternal
+public class BpfBuilder private constructor() {
     private val ops = mutableListOf<BpfMacro>()
     private var labelCounter = 0
     private var nextScopeId = 0
@@ -58,10 +62,11 @@ internal class BpfBuilder private constructor() {
         requireAllInstructionsReachable(fragment.instructions)
     }
 
-    class Uninitialized internal constructor(
+    @MazewallInternal
+    public class Uninitialized internal constructor(
         private val owner: BpfBuilder,
     ) {
-        fun checkArch(arch: Arch): ArchVerified {
+        public fun checkArch(arch: Arch): ArchVerified {
             check(owner.stage == Stage.INITIAL) { "Architecture has already been checked" }
             val accepted = owner.nextLabel("arch_ok")
             owner.ops.add(BpfMacro.Instruction(BpfInstruction.Ld(SECCOMP_DATA_ARCH_OFFSET)))
@@ -73,11 +78,12 @@ internal class BpfBuilder private constructor() {
         }
     }
 
-    class ArchVerified internal constructor(
+    @MazewallInternal
+    public class ArchVerified internal constructor(
         private val owner: BpfBuilder,
         private val arch: Arch,
     ) {
-        fun loadSyscallNr(): Active {
+        public fun loadSyscallNr(): Active {
             check(owner.stage == Stage.ARCH_CHECKED) { "Syscall number has already been loaded" }
             owner.ops.add(BpfMacro.Instruction(BpfInstruction.Ld(0)))
             owner.stage = Stage.ACTIVE
@@ -87,12 +93,13 @@ internal class BpfBuilder private constructor() {
         }
     }
 
-    class Active internal constructor(
+    @MazewallInternal
+    public class Active internal constructor(
         private val owner: BpfBuilder,
     ) {
-        fun nextLabel(prefix: String): BpfLabel = owner.nextLabel(prefix)
+        public fun nextLabel(prefix: String): BpfLabel = owner.nextLabel(prefix)
 
-        fun createLabel(prefix: String = "label"): BpfLabel = nextLabel(prefix)
+        public fun createLabel(prefix: String = "label"): BpfLabel = nextLabel(prefix)
 
         internal fun rejectX32() {
             val native = nextLabel("native_abi")
@@ -105,16 +112,16 @@ internal class BpfBuilder private constructor() {
             mark(native)
         }
 
-        fun allow(): Terminated = ret(SeccompAction.ACT_ALLOW)
+        public fun allow(): Terminated = ret(SeccompAction.ACT_ALLOW)
 
-        fun deny(errno: Int): Terminated = ret(SeccompAction.ACT_ERRNO(errno))
+        public fun deny(errno: Int): Terminated = ret(SeccompAction.ACT_ERRNO(errno))
 
-        fun killThread(): Terminated = ret(SeccompAction.ACT_KILL_THREAD)
+        public fun killThread(): Terminated = ret(SeccompAction.ACT_KILL_THREAD)
 
-        fun notifyUser(): Terminated = ret(SeccompAction.ACT_NOTIFY)
+        public fun notifyUser(): Terminated = ret(SeccompAction.ACT_NOTIFY)
 
         /** Reload nr so preceding argument loads cannot change what this predicate compares. */
-        fun expect(
+        public fun expect(
             nr: Int,
             block: Active.() -> Terminated,
         ): Active {
@@ -137,12 +144,12 @@ internal class BpfBuilder private constructor() {
             return this
         }
 
-        fun expect(
+        public fun expect(
             nr: Int,
             block: Function<Active, Terminated>,
         ): Active = expect(nr) { block.apply(this) }
 
-        fun expect(
+        public fun expect(
             syscall: Syscall,
             arch: Arch,
             block: Active.() -> Terminated,
@@ -152,29 +159,29 @@ internal class BpfBuilder private constructor() {
             return this
         }
 
-        fun expect(
+        public fun expect(
             syscall: Syscall,
             arch: Arch,
             block: Function<Active, Terminated>,
         ): Active = expect(syscall, arch) { block.apply(this) }
 
-        fun loadAbsolute(offset: Int): Active = emit(BpfInstruction.Ld(offset))
+        public fun loadAbsolute(offset: Int): Active = emit(BpfInstruction.Ld(offset))
 
-        fun and(k: Int): Active = emit(BpfInstruction.Alu(k))
+        public fun and(k: Int): Active = emit(BpfInstruction.Alu(k))
 
-        fun jumpIfEqual(
+        public fun jumpIfEqual(
             k: Int,
             jt: BpfLabel? = null,
             jf: BpfLabel? = null,
         ): Active = conditional(BpfInstruction.Comparison.EQUAL, k, jt, jf)
 
-        fun jumpIfSet(
+        public fun jumpIfSet(
             k: Int,
             jt: BpfLabel? = null,
             jf: BpfLabel? = null,
         ): Active = conditional(BpfInstruction.Comparison.BITS_SET, k, jt, jf)
 
-        fun jumpIfGreaterThan(
+        public fun jumpIfGreaterThan(
             k: Int,
             jt: BpfLabel? = null,
             jf: BpfLabel? = null,
@@ -192,25 +199,25 @@ internal class BpfBuilder private constructor() {
             return this
         }
 
-        fun jumpUnconditional(label: BpfLabel): Active {
+        public fun jumpUnconditional(label: BpfLabel): Active {
             owner.requireIssued(label)
             owner.ops.add(BpfMacro.Jump(label))
             return this
         }
 
-        fun jmp(label: BpfLabel): Active = jumpUnconditional(label)
+        public fun jmp(label: BpfLabel): Active = jumpUnconditional(label)
 
-        fun jmpIfTrue(label: BpfLabel): Active = jumpIfEqual(0, jf = label)
+        public fun jmpIfTrue(label: BpfLabel): Active = jumpIfEqual(0, jf = label)
 
-        fun jmpIfFalse(label: BpfLabel): Active = jumpIfEqual(0, jt = label)
+        public fun jmpIfFalse(label: BpfLabel): Active = jumpIfEqual(0, jt = label)
 
-        fun mark(label: BpfLabel): Active {
+        public fun mark(label: BpfLabel): Active {
             owner.requireIssued(label)
             owner.ops.add(BpfMacro.Label(label))
             return this
         }
 
-        fun ret(action: SeccompAction): Terminated {
+        public fun ret(action: SeccompAction): Terminated {
             emit(BpfInstruction.Ret(action))
             return Terminated(owner)
         }
@@ -226,7 +233,8 @@ internal class BpfBuilder private constructor() {
         }
     }
 
-    class Terminated internal constructor(
+    @MazewallInternal
+    public class Terminated internal constructor(
         private val owner: BpfBuilder,
     ) {
         // Only appends are possible: retaining the prefix avoids copying at every branch RET.
@@ -241,10 +249,11 @@ internal class BpfBuilder private constructor() {
             require(end == owner.ops.size) { "Expected block must end at its returned termination" }
         }
 
-        fun build(): BpfProgram<BpfStatus.Unverified> = compile(owner.ops.take(end))
+        public fun build(): BpfProgram<BpfStatus.Unverified> = compile(owner.ops.take(end))
     }
 
-    companion object {
+    @MazewallInternal
+    public companion object {
         private const val SECCOMP_DATA_ARCH_OFFSET = 4
         private const val X32_SYSCALL_BIT = 0x40000000
         private const val LEGACY_X32_FIRST_NR = 512

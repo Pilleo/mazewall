@@ -5,7 +5,6 @@ import io.mazewall.build.KernelEnvironmentFingerprint
 import io.mazewall.build.ManagedT4FixtureArgumentProvider
 import io.mazewall.build.MapFilesAccessCheckAction
 import io.mazewall.build.configureJpmsModule
-import io.mazewall.build.grantFriendAccess
 import io.mazewall.build.registerKernelSourceSet
 import io.mazewall.build.resolveKernelLane
 import org.gradle.api.specs.Specs
@@ -24,7 +23,20 @@ kotlin {
     jvmToolchain(25)
     explicitApi()
     @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
-    abiValidation()
+    abiValidation {
+        filters {
+            exclude {
+                annotatedWith.add("io.mazewall.platform.lifecycle.MazewallInternal")
+                byNames.addAll(
+                    "io.mazewall.enforcer.internal.**",
+                    "io.mazewall.enforcer.subprocess.**",
+                    "io.mazewall.ffi.enforcer.**",
+                    "io.mazewall.landlock.**",
+                    "io.mazewall.seccomp.**",
+                )
+            }
+        }
+    }
 }
 
 configureJpmsModule("io.mazewall.enforcer")
@@ -48,16 +60,6 @@ val resolvedPlatformJar =
                 id is org.gradle.api.artifacts.component.ProjectComponentIdentifier && id.projectPath == ":platform"
             }
         }.files
-grantFriendAccess(
-    setOf("main", "test", "integrationTest", "freshJvmTest", "confinedIntegrationTest"),
-    ":platform",
-)
-grantFriendAccess(
-    setOf("test", "integrationTest", "freshJvmTest", "confinedIntegrationTest"),
-    ":test-support:shared",
-    ":test-support:native-fixtures",
-    ":test-support:enforcer-fixtures",
-)
 
 val compileVulnerableRop =
     tasks.register<Exec>("compileVulnerableRop") {

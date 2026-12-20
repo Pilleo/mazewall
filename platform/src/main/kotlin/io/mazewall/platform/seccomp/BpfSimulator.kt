@@ -1,5 +1,6 @@
 package io.mazewall.platform.seccomp
 
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.syscall.Arch
 
 /**
@@ -16,7 +17,8 @@ import io.mazewall.platform.syscall.Arch
  * - `JA` jumps by **K** (NOT by jt — see issue-20260823-140500).
  * - `RET` returns the seccomp action.
  */
-internal object BpfSimulator {
+@MazewallInternal
+public object BpfSimulator {
     public const val SECCOMP_DATA_NR_OFFSET: Int = 0
     public const val SECCOMP_DATA_ARCH_OFFSET: Int = 4
 
@@ -99,7 +101,8 @@ internal object BpfSimulator {
  * issue-20260823-172100). Shared by `:enforcer` kernel-differential tests and `:profiler`
  * verdict-mapping tests so both modules probe identical NRs.
  */
-internal object SyscallProbeMatrix {
+@MazewallInternal
+public object SyscallProbeMatrix {
     public data class Probe(
         val nr: Int,
         val label: String,

@@ -45,6 +45,31 @@ public class ProcessBroker internal constructor(
     workerLaunch: PortalWorkerLaunch? = null,
     launchProfile: PortalLaunchProfile = PortalLaunchProfile(),
 ) : AutoCloseable {
+    @MazewallInternal
+    public constructor(
+        limits: PortalRuntimeLimits = PortalRuntimeLimits(),
+        sockets: SocketManager = RealSocketManager,
+        launcher: ProcessLauncher = RealProcessLauncher,
+        workerClasspath: String = defaultWorkerClasspath(),
+        workerProfile: PortalWorkerProfile = PortalWorkerProfile(),
+        cgroupRoot: Path? = null,
+        grantRoots: PortalGrantRoots = PortalGrantRoots.empty(),
+        instanceMode: PortalInstanceMode,
+        workerLaunch: PortalWorkerLaunch? = null,
+        launchProfile: PortalLaunchProfile = PortalLaunchProfile(),
+    ) : this(
+        limits = limits,
+        sockets = sockets,
+        launcher = launcher,
+        workerClasspath = workerClasspath,
+        workerProfile = workerProfile,
+        cgroupRoot = cgroupRoot,
+        grantRoots = grantRoots,
+        policy = PortalBrokerPolicy(instanceMode = instanceMode),
+        workerLaunch = workerLaunch,
+        launchProfile = launchProfile,
+    )
+
     private val launchContract = launchProfile.contract()
 
     init {
@@ -227,9 +252,11 @@ public class ProcessBroker internal constructor(
     /** Test/diagnostics view of live (tracked) worker slots. */
     internal fun trackedWorkers(): Int = registries.trackedSlots.size
 
-    internal fun idleSize(): Int = idle.size
+    @MazewallInternal
+    public fun idleSize(): Int = idle.size
 
-    internal fun lifecycleState(): ProcessBrokerLifecycle = lifecycle
+    @MazewallInternal
+    public fun lifecycleState(): ProcessBrokerLifecycle = lifecycle
 
     internal fun provisionalWorkers(): Int = registries.provisionalSlots.size + registries.provisionalAttempts.size
 
@@ -320,7 +347,8 @@ public class ProcessBroker internal constructor(
         call(PortalMethod.Sleep, buf, emptyList())
     }
 
-    internal fun spawnedWorkers(): Int = spawned.get()
+    @MazewallInternal
+    public fun spawnedWorkers(): Int = spawned.get()
 
     /** Broker-owned diagnostics; these do not contact, alter, or revive a worker. */
     internal val workerPids: List<Long>

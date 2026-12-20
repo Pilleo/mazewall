@@ -7,7 +7,8 @@ import io.mazewall.ffi.NativeConstants
  * preventing misaligned parameters or invalid command configurations at compile time.
  */
 
-internal sealed class PrctlCommand(
+@io.mazewall.platform.lifecycle.MazewallInternal
+public sealed class PrctlCommand(
     public val option: Int,
 ) {
     public abstract val arg2: NativeArg
@@ -15,7 +16,8 @@ internal sealed class PrctlCommand(
     public abstract val arg4: NativeArg
     public abstract val arg5: NativeArg
 
-    data class SetNoNewPrivs(
+    @io.mazewall.platform.lifecycle.MazewallInternal
+    public data class SetNoNewPrivs(
         val enabled: Boolean,
     ) : PrctlCommand(NativeConstants.PR_SET_NO_NEW_PRIVS) {
         override val arg2: NativeArg get() = NativeArg.LongArg(if (enabled) 1L else 0L)
@@ -24,21 +26,24 @@ internal sealed class PrctlCommand(
         override val arg5: NativeArg get() = NativeArg.LongArg(0L)
     }
 
-    data object GetNoNewPrivs : PrctlCommand(NativeConstants.PR_GET_NO_NEW_PRIVS) {
+    @io.mazewall.platform.lifecycle.MazewallInternal
+    public data object GetNoNewPrivs : PrctlCommand(NativeConstants.PR_GET_NO_NEW_PRIVS) {
         override val arg2: NativeArg get() = NativeArg.LongArg(0L)
         override val arg3: NativeArg get() = NativeArg.LongArg(0L)
         override val arg4: NativeArg get() = NativeArg.LongArg(0L)
         override val arg5: NativeArg get() = NativeArg.LongArg(0L)
     }
 
-    data object GetSeccomp : PrctlCommand(NativeConstants.PR_GET_SECCOMP) {
+    @io.mazewall.platform.lifecycle.MazewallInternal
+    public data object GetSeccomp : PrctlCommand(NativeConstants.PR_GET_SECCOMP) {
         override val arg2: NativeArg get() = NativeArg.LongArg(0L)
         override val arg3: NativeArg get() = NativeArg.LongArg(0L)
         override val arg4: NativeArg get() = NativeArg.LongArg(0L)
         override val arg5: NativeArg get() = NativeArg.LongArg(0L)
     }
 
-    data class SetSeccomp(
+    @io.mazewall.platform.lifecycle.MazewallInternal
+    public data class SetSeccomp(
         val mode: Long,
         val filter: NativeArg = NativeArg.NullArg,
     ) : PrctlCommand(NativeConstants.PR_SET_SECCOMP) {
@@ -48,7 +53,8 @@ internal sealed class PrctlCommand(
         override val arg5: NativeArg get() = NativeArg.LongArg(0L)
     }
 
-    data class SetName(
+    @io.mazewall.platform.lifecycle.MazewallInternal
+    public data class SetName(
         val name: NativeArg.MemoryArg,
     ) : PrctlCommand(NativeConstants.PR_SET_NAME) {
         override val arg2: NativeArg get() = name
@@ -57,7 +63,8 @@ internal sealed class PrctlCommand(
         override val arg5: NativeArg get() = NativeArg.LongArg(0L)
     }
 
-    data class GetName(
+    @io.mazewall.platform.lifecycle.MazewallInternal
+    public data class GetName(
         val buffer: NativeArg.MemoryArg,
     ) : PrctlCommand(NativeConstants.PR_GET_NAME) {
         override val arg2: NativeArg get() = buffer
@@ -66,7 +73,8 @@ internal sealed class PrctlCommand(
         override val arg5: NativeArg get() = NativeArg.LongArg(0L)
     }
 
-    data class SetPdeathsig(
+    @io.mazewall.platform.lifecycle.MazewallInternal
+    public data class SetPdeathsig(
         val signal: Long,
     ) : PrctlCommand(NativeConstants.PR_SET_PDEATHSIG) {
         override val arg2: NativeArg get() = NativeArg.LongArg(signal)
@@ -75,14 +83,16 @@ internal sealed class PrctlCommand(
         override val arg5: NativeArg get() = NativeArg.LongArg(0L)
     }
 
-    data object GetDumpable : PrctlCommand(NativeConstants.PR_GET_DUMPABLE) {
+    @io.mazewall.platform.lifecycle.MazewallInternal
+    public data object GetDumpable : PrctlCommand(NativeConstants.PR_GET_DUMPABLE) {
         override val arg2: NativeArg get() = NativeArg.LongArg(0L)
         override val arg3: NativeArg get() = NativeArg.LongArg(0L)
         override val arg4: NativeArg get() = NativeArg.LongArg(0L)
         override val arg5: NativeArg get() = NativeArg.LongArg(0L)
     }
 
-    data class SetDumpable(
+    @io.mazewall.platform.lifecycle.MazewallInternal
+    public data class SetDumpable(
         val enabled: Boolean,
     ) : PrctlCommand(NativeConstants.PR_SET_DUMPABLE) {
         override val arg2: NativeArg get() = NativeArg.LongArg(if (enabled) 1L else 0L)
@@ -95,7 +105,8 @@ internal sealed class PrctlCommand(
      * Highly privileged operation for process memory manipulation.
      * Mostly used in tests to verify seccomp blocking.
      */
-    data class SetMm(
+    @io.mazewall.platform.lifecycle.MazewallInternal
+    public data class SetMm(
         val mmOption: Long,
         val arg: NativeArg = NativeArg.LongArg(0L),
     ) : PrctlCommand(NativeConstants.PR_SET_MM) {
@@ -105,7 +116,8 @@ internal sealed class PrctlCommand(
         override val arg5: NativeArg get() = NativeArg.LongArg(0L)
     }
 
-    data class CapAmbient(
+    @io.mazewall.platform.lifecycle.MazewallInternal
+    public data class CapAmbient(
         val capOption: Long,
         val capability: Long,
     ) : PrctlCommand(NativeConstants.PR_CAP_AMBIENT) {
@@ -115,7 +127,8 @@ internal sealed class PrctlCommand(
         override val arg5: NativeArg get() = NativeArg.LongArg(0L)
     }
 
-    data class SetPtracer(
+    @io.mazewall.platform.lifecycle.MazewallInternal
+    public data class SetPtracer(
         val tracerPid: Long,
     ) : PrctlCommand(NativeConstants.PR_SET_PTRACER) {
         override val arg2: NativeArg get() = NativeArg.LongArg(tracerPid)

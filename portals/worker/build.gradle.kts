@@ -1,5 +1,4 @@
 import io.mazewall.build.configureJpmsModule
-import io.mazewall.build.grantFriendAccess
 import io.mazewall.build.registerKernelSourceSet
 
 plugins {
@@ -21,6 +20,9 @@ kotlin {
     @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
     abiValidation {
         filters {
+            exclude {
+                annotatedWith.add("io.mazewall.platform.lifecycle.MazewallInternal")
+            }
             include {
                 byNames.addAll(
                     "io.mazewall.portal.worker.PortalGeneratedDescriptorsKt",
@@ -41,8 +43,6 @@ val profileDiagnostics = sourceSets.create("profileDiagnostics")
 kotlinCompilations.named(profileDiagnostics.name) {
     associateWith(kotlinCompilations.getByName("main"))
 }
-grantFriendAccess(setOf("main", "test", "integrationTest"), ":platform", ":portals:runtime")
-grantFriendAccess(setOf("test", "integrationTest"), ":test-support:native-fixtures")
 
 dependencies {
     api(project(":portals:runtime"))

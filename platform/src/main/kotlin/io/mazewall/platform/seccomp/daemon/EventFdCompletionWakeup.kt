@@ -14,6 +14,7 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.recordDescriptorAcquisition
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 
@@ -21,25 +22,27 @@ import io.mazewall.platform.syscall.NativeArg
  * Session-owned Linux eventfd used to wake the daemon reactor after off-reactor preparation.
  * The counter coalesces repeated completions; the reactor drains it before inspecting pending work.
  */
-internal sealed interface SessionRetirement {
-    data object Complete : SessionRetirement
+@MazewallInternal
+public sealed interface SessionRetirement {
+    public data object Complete : SessionRetirement
 
-    data object Pending : SessionRetirement
+    public data object Pending : SessionRetirement
 
-    data class Unknown(
+    public data class Unknown(
         val failure: Throwable,
     ) : SessionRetirement
 }
 
-internal interface SessionCompletionWakeup :
+@MazewallInternal
+public interface SessionCompletionWakeup :
     NotificationCompletionWakeup,
     AutoCloseable {
-    val pollFd: Int
+    public val pollFd: Int
 
-    fun drain()
+    public fun drain()
 
     @Suppress("TooGenericExceptionCaught") // default conservatively preserves any unknown close failure
-    fun retire(): SessionRetirement =
+    public fun retire(): SessionRetirement =
         try {
         close()
         SessionRetirement.Complete
@@ -48,7 +51,8 @@ internal interface SessionCompletionWakeup :
     }
 }
 
-internal class EventFdCompletionWakeup private constructor(
+@MazewallInternal
+public class EventFdCompletionWakeup private constructor(
     private val engine: NativeEngine,
     private val fd: FileDescriptor<FileDescriptorRole.Generic, FdState.Open, FdOwnership.Owned>,
     private val arena: NativeArena,
@@ -167,12 +171,12 @@ internal class EventFdCompletionWakeup private constructor(
         }
     }
 
-    internal companion object {
+    public companion object {
         private const val COUNTER_BYTES = 8L
         private const val EFD_NONBLOCK = NativeConstants.O_NONBLOCK
         private const val EFD_CLOEXEC = NativeConstants.O_CLOEXEC
 
-        fun create(
+        public fun create(
             engine: NativeEngine,
             allocateBuffer: (NativeArena) -> ManagedSegment = { it.allocate(COUNTER_BYTES) },
         ): EventFdCompletionWakeup {

@@ -16,7 +16,7 @@ import io.mazewall.platform.lifecycle.MazewallInternal
 
 /** Result of one nonblocking notification receive attempt after listener readiness. */
 @MazewallInternal
-internal sealed interface ReceiveOutcome {
+public sealed interface ReceiveOutcome {
     public data object Received : ReceiveOutcome
 
     /** A signal interrupted the receive or canceled its notification. Poll before another ioctl. */
@@ -34,7 +34,7 @@ internal sealed interface ReceiveOutcome {
 
 /** Shared one-attempt receive classification; it never performs an immediate retry. */
 @MazewallInternal
-internal object UserNotifReceive {
+public object UserNotifReceive {
     public fun receiveOne(
         raw: RawSyscallOperations,
         listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,

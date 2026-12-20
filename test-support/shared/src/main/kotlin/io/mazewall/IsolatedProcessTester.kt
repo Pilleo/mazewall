@@ -370,7 +370,7 @@ object IsolatedTestRunner {
     }
 
     /** Per-invocation classification boundary; direct non-Exception failures are never reported as exit 2. */
-    internal fun invocationFailure(failure: Throwable): Throwable =
+    fun invocationFailure(failure: Throwable): Throwable =
         when (failure) {
         is java.lang.reflect.InvocationTargetException -> failure.cause ?: failure
         is Exception -> failure
@@ -378,7 +378,7 @@ object IsolatedTestRunner {
     }
 
     /** Subprocess control compiled beside the internal boundary, without cross-module access overrides. */
-    internal object FailureClassificationFixture {
+    object FailureClassificationFixture {
         @JvmStatic
         fun main(args: Array<String>) {
             check(args.isEmpty())

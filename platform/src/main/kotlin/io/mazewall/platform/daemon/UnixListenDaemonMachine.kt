@@ -5,6 +5,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.lifecycle.MazewallInternal
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -13,7 +14,8 @@ import java.util.concurrent.atomic.AtomicReference
  * [ShuttingDown] does not retain [serverFd]; [UnixListenDaemonEvent.AcceptLoopFinished] carries
  * the accept-loop descriptor so teardown still closes it.
  */
-internal sealed interface UnixListenDaemonState {
+@MazewallInternal
+public sealed interface UnixListenDaemonState {
     public object Uninitialized : UnixListenDaemonState {
         public fun listening(
             serverFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
@@ -38,7 +40,8 @@ internal sealed interface UnixListenDaemonState {
     public object Terminated : UnixListenDaemonState
 }
 
-internal sealed interface UnixListenDaemonEvent {
+@MazewallInternal
+public sealed interface UnixListenDaemonEvent {
     public data class Bound(
         val serverFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         val socketPath: String,
@@ -55,7 +58,8 @@ internal sealed interface UnixListenDaemonEvent {
     ) : UnixListenDaemonEvent
 }
 
-internal sealed interface UnixListenDaemonEffect {
+@MazewallInternal
+public sealed interface UnixListenDaemonEffect {
     public data class LogListening(
         val socketPath: String,
         val serverFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
@@ -82,34 +86,37 @@ internal sealed interface UnixListenDaemonEffect {
     public data object ClearConnectionTables : UnixListenDaemonEffect
 }
 
-internal data class UnixListenDaemonTransition(
+@MazewallInternal
+public data class UnixListenDaemonTransition(
     val state: UnixListenDaemonState,
     val effects: List<UnixListenDaemonEffect> = emptyList(),
     val outcome: UnixListenDaemonOutcome,
 )
 
 /** Makes retained and rejected daemon lifecycle events explicit to the engine. */
-internal sealed interface UnixListenDaemonOutcome {
-    data object Advanced : UnixListenDaemonOutcome
+@MazewallInternal
+public sealed interface UnixListenDaemonOutcome {
+    public data object Advanced : UnixListenDaemonOutcome
 
-    data class BenignObservation(
+    public data class BenignObservation(
         val name: String,
     ) : UnixListenDaemonOutcome
 
-    data class ProtocolViolation(
+    public data class ProtocolViolation(
         val state: UnixListenDaemonState,
         val event: UnixListenDaemonEvent,
     ) : UnixListenDaemonOutcome
 
-    data class PostTerminalObservation(
+    public data class PostTerminalObservation(
         val event: UnixListenDaemonEvent,
     ) : UnixListenDaemonOutcome
 
-    data object Terminated : UnixListenDaemonOutcome
+    public data object Terminated : UnixListenDaemonOutcome
 }
 
-internal object UnixListenDaemonMachine {
-    internal fun evaluate(
+@MazewallInternal
+public object UnixListenDaemonMachine {
+    public fun evaluate(
         state: UnixListenDaemonState,
         event: UnixListenDaemonEvent,
     ): UnixListenDaemonTransition {
@@ -126,7 +133,7 @@ internal object UnixListenDaemonMachine {
      * CAS-installs the next state, then interprets [UnixListenDaemonTransition.effects].
      * Same-state results still run effects (normally empty) and skip the CAS.
      */
-    internal fun apply(
+    public fun apply(
         stateRef: AtomicReference<UnixListenDaemonState>,
         event: UnixListenDaemonEvent,
         executeEffects: (List<UnixListenDaemonEffect>) -> Unit,

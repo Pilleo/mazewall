@@ -10,17 +10,18 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.lifecycle.MazewallInternal
 
 /** Owns native UNIX server acquisition until bind/listen and arena cleanup succeed. */
-internal object UnixServerSocket {
-    // Resource boundary: fatal and cancellation failures release ownership,
+@MazewallInternal
+public object UnixServerSocket { // Resource boundary: fatal and cancellation failures release ownership,
     // then propagate unchanged with cleanup failures attached.
     @Suppress("TooGenericExceptionCaught")
-    fun open(socketPath: String): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> = open(socketPath, LinuxNative.snapshot())
+    public fun open(socketPath: String): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> = open(socketPath, LinuxNative.snapshot())
 
     /** Opens a server socket using native authority captured by the caller. */
     @Suppress("TooGenericExceptionCaught")
-    fun open(
+    public fun open(
         socketPath: String,
         native: NativeEngine,
     ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {

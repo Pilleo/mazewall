@@ -4,25 +4,28 @@ import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.readLong
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.lifecycle.MazewallInternal
 import java.nio.file.Files
 import java.nio.file.Path
 
 /** Independently observed Linux process limits rather than the declared worker profile. */
-internal data class PortalOpenFileLimit(
-    val soft: Long,
-    val hard: Long,
+@MazewallInternal
+public data class PortalOpenFileLimit(
+    public val soft: Long,
+    public val hard: Long,
 ) {
     init {
         require(soft >= 0 && soft <= hard) { "invalid worker open-file limits" }
     }
 
-    companion object {
-        const val ARGUMENT = "--worker-max-open-files"
+    @MazewallInternal
+    public companion object {
+        public const val ARGUMENT: String = "--worker-max-open-files"
         private const val CAP_SYS_RESOURCE = 24
         private const val RLIMIT_PAIR_BYTES = 16L
         private val ROW = Regex("Max open files\\s+(\\S+)\\s+(\\S+)\\s+files\\s*")
 
-        fun readSelf(engine: NativeEngine = LinuxNative.snapshot()): PortalOpenFileLimit =
+        public fun readSelf(engine: NativeEngine = LinuxNative.snapshot()): PortalOpenFileLimit =
             NativeArena.ofConfined().use { arena ->
                 val bounds = arena.allocate(RLIMIT_PAIR_BYTES)
                 engine.process.getOpenFileLimit(bounds).getOrThrow("read worker open-file limit")
@@ -31,7 +34,7 @@ internal data class PortalOpenFileLimit(
                 PortalOpenFileLimit(soft, hard)
             }
 
-        fun verifySelfWithoutProc(
+        public fun verifySelfWithoutProc(
             ceiling: Int,
             engine: NativeEngine = LinuxNative.snapshot(),
         ): PortalOpenFileLimit {
@@ -44,7 +47,7 @@ internal data class PortalOpenFileLimit(
 
         private fun nativeBound(value: Long): Long = if (value < 0L) Long.MAX_VALUE else value
 
-        fun read(pid: Long): PortalOpenFileLimit {
+        public fun read(pid: Long): PortalOpenFileLimit {
             val row = Files
                 .readAllLines(Path.of("/proc/$pid/limits"))
                 .singleOrNull { it.startsWith("Max open files ") }
@@ -53,7 +56,7 @@ internal data class PortalOpenFileLimit(
             return PortalOpenFileLimit(bound(match.groupValues[1]), bound(match.groupValues[2]))
         }
 
-        fun verify(
+        public fun verify(
             pid: Long,
             ceiling: Int,
         ): PortalOpenFileLimit {

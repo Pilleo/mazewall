@@ -7,20 +7,23 @@ import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import java.lang.foreign.MemoryLayout
 import java.lang.foreign.ValueLayout
 
 /** Kernel-authenticated identity of the process connected to a Linux Unix socket. */
-internal data class UnixPeerIdentity(
+@MazewallInternal
+public data class UnixPeerIdentity(
     val pid: Long,
     val uid: Long,
     val gid: Long,
 )
 
-internal object UnixPeerCredentials {
-    fun observe(
+@MazewallInternal
+public object UnixPeerCredentials {
+    public fun observe(
         engine: NativeEngine,
         socket: FileDescriptor<*, FdState.Open, FdOwnership>,
     ): UnixPeerIdentity =

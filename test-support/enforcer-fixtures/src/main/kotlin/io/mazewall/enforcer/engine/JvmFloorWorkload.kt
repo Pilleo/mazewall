@@ -57,20 +57,20 @@ object JvmFloorWorkload {
     }
 
     /** Per-invocation test boundary; the public workload always supplies the real one-ms connect. */
-    internal fun runWithNetworkProbe(
+    fun runWithNetworkProbe(
         beforeWork: (() -> Unit)?,
         networkProbe: () -> Unit,
     ) = runWithOwners(beforeWork, networkProbe, null)
 
     /** Observation/barrier callbacks receive only owners actually acquired by this invocation. */
-    internal class OwnerBarriers(
+    class OwnerBarriers(
         val loomTask: (() -> Unit)? = null,
         val loomAcquired: ((ExecutorService) -> Unit)? = null,
         val workerTask: (() -> Unit)? = null,
         val workerAcquired: ((Thread) -> Unit)? = null,
     )
 
-    internal fun runWithOwners(
+    fun runWithOwners(
         beforeWork: (() -> Unit)?,
         networkProbe: () -> Unit,
         barriers: OwnerBarriers?,

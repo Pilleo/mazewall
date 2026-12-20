@@ -3,55 +3,82 @@ package io.mazewall.platform.fd
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.syscall.NativeArg
 import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Marker interfaces for File Descriptor lifecycle states.
  */
-internal sealed interface FdState {
+@MazewallInternal
+public sealed interface FdState {
     /** The descriptor is open and valid for I/O operations. */
+
+@MazewallInternal
     public interface Open : FdState
 
     /** The descriptor has been closed and is no longer valid. */
+
+@MazewallInternal
     public interface Closed : FdState
 }
 
 /**
  * Marker interfaces for File Descriptor roles to provide compile-time safety.
  */
-internal sealed interface FileDescriptorRole {
+@MazewallInternal
+public sealed interface FileDescriptorRole {
     /** A generic file descriptor with no specialized role. */
+
+@MazewallInternal
     public data object Generic : FileDescriptorRole
 
     /** A Landlock ruleset file descriptor. */
+
+@MazewallInternal
     public data object Ruleset : FileDescriptorRole
 
     /** A directory or file descriptor opened with O_PATH. */
+
+@MazewallInternal
     public data object OPath : FileDescriptorRole
 
     /** A seccomp user notification listener file descriptor. */
+
+@MazewallInternal
     public data object SeccompNotif : FileDescriptorRole
 
     /** A Unix domain socket file descriptor. */
+
+@MazewallInternal
     public data object UnixSocket : FileDescriptorRole
 
     /** A pidfd from pidfd_open(2). */
+
+@MazewallInternal
     public data object Pid : FileDescriptorRole
 
     /** A pipe end from pipe2(2). */
+
+@MazewallInternal
     public data object Pipe : FileDescriptorRole
 
     /** An epoll instance from epoll_create1(2). */
+
+@MazewallInternal
     public data object Epoll : FileDescriptorRole
 
     /**
      * A descriptor granted by a more-privileged process over `SCM_RIGHTS`
      * (broker → worker). Not a seccomp listener.
      */
+
+@MazewallInternal
     public data object Granted : FileDescriptorRole
 
     /** A bpf(2) map, program, BTF, link, or related perf event. */
+
+@MazewallInternal
     public data object Bpf : FileDescriptorRole
 }
 
@@ -64,11 +91,16 @@ internal sealed interface FileDescriptorRole {
  *   like [unixSocket], [seccompNotif], etc. It represents an invented integer or a descriptor
  *   owned by another component. Closing an Unowned descriptor will throw [IllegalStateException].
  */
-internal sealed interface FdOwnership {
+@MazewallInternal
+public sealed interface FdOwnership {
     /** This descriptor is owned by the current code and can be closed. */
+
+@MazewallInternal
     public data object Owned : FdOwnership
 
     /** This descriptor is not owned by the current code and must not be closed. */
+
+@MazewallInternal
     public data object Unowned : FdOwnership
 }
 
@@ -76,7 +108,8 @@ internal sealed interface FdOwnership {
  * Process-wide generation stamps so a leftover [FdState.Open] token cannot
  * operate on a later kernel reuse of the same integer.
  */
-internal object FdEpoch {
+@MazewallInternal
+public object FdEpoch {
     private data class Slot(
         val generation: Long,
         val owned: Boolean,
@@ -86,11 +119,11 @@ internal object FdEpoch {
         .AtomicLong()
     private val table = ConcurrentHashMap<Int, Slot>()
 
-    fun claimOpen(fd: Int): Long = if (fd < 0) 0L else table.computeIfAbsent(fd) { Slot(nextIdentity(), false) }.generation
+    public fun claimOpen(fd: Int): Long = if (fd < 0) 0L else table.computeIfAbsent(fd) { Slot(nextIdentity(), false) }.generation
 
-    fun borrowLiveGeneration(fd: Int): Long = if (fd < 0) 0L else table[fd]?.generation ?: 0L
+    public fun borrowLiveGeneration(fd: Int): Long = if (fd < 0) 0L else table[fd]?.generation ?: 0L
 
-    fun adoptKernelReuse(fd: Int): Long {
+    public fun adoptKernelReuse(fd: Int): Long {
         if (fd < 0) return 0L
         val identity = nextIdentity()
         table[fd] = Slot(identity, true)
@@ -103,7 +136,7 @@ internal object FdEpoch {
             previous + 1
         }
 
-    fun retire(
+    public fun retire(
         fd: Int,
         generation: Long,
     ): Boolean {
@@ -114,7 +147,7 @@ internal object FdEpoch {
     }
 
     /** Pins both tracked generations against retirement for one native operation. */
-    fun <T : Any> withLivePair(
+    public fun <T : Any> withLivePair(
         first: FileDescriptor<*, FdState.Open, FdOwnership>,
         second: FileDescriptor<*, FdState.Open, FdOwnership>,
         operation: () -> T,
@@ -132,7 +165,7 @@ internal object FdEpoch {
     }
 
     /** Pins all supplied tracked generations in ascending order for one native operation. */
-    fun <T : Any> withLiveDescriptors(
+    public fun <T : Any> withLiveDescriptors(
         descriptors: List<FileDescriptor<*, FdState.Open, FdOwnership>>,
         operation: () -> T,
     ): T? {
@@ -160,22 +193,22 @@ internal object FdEpoch {
 
     private fun liveSlot(fd: FileDescriptor<*, FdState.Open, FdOwnership>): Slot? = table[fd.value]?.takeIf { it.generation == fd.generation }
 
-    fun isLive(
+    public fun isLive(
         fd: Int,
         generation: Long,
     ): Boolean = generation != 0L && table[fd]?.generation == generation
 
     // No tombstones: a retired identity is absent from the active registry.
-    fun isRetired(fd: Int): Boolean = fd >= 0 && !table.containsKey(fd)
+    public fun isRetired(fd: Int): Boolean = fd >= 0 && !table.containsKey(fd)
 
-    fun isOwnedThroughEpoch(
+    public fun isOwnedThroughEpoch(
         fd: Int,
         generation: Long,
     ): Boolean = table[fd]?.let { it.generation == generation && it.owned } ?: false
 
-    fun verifyKernelLiveness(fd: Int): Boolean = LinuxNative.isDescriptorLive(fd)
+    public fun verifyKernelLiveness(fd: Int): Boolean = LinuxNative.isDescriptorLive(fd)
 
-    fun auditClose(
+    public fun auditClose(
         fd: Int,
         generation: Long,
     ): Boolean =
@@ -189,20 +222,22 @@ internal object FdEpoch {
  * Kotlin cannot consume the original [FdState.Open] token when [close] returns a
  * [FdState.Closed] view, so both views must observe the same lifecycle bit.
  */
-internal class FdLifecycle(
-    val value: Int,
-    val arena: NativeArena?,
-    val generation: Long,
-    val role: FileDescriptorRole,
-    val ownership: FdOwnership,
-    @Volatile var closed: Boolean,
+@MazewallInternal
+public class FdLifecycle(
+    public val value: Int,
+    public val arena: NativeArena?,
+    public val generation: Long,
+    public val role: FileDescriptorRole,
+    public val ownership: FdOwnership,
+    @Volatile public var closed: Boolean,
 )
 
 /**
  * Legacy adapter marker for a pre-dispatch failure. Ownership is determined by the
  * original generation, not by this exception's type.
  */
-internal class PreDispatchCloseFailure internal constructor(
+@MazewallInternal
+public class PreDispatchCloseFailure internal constructor(
     message: String,
     cause: Throwable,
 ) : RuntimeException(message, cause)
@@ -239,14 +274,19 @@ private sealed interface CloseOutcome {
  * @property value The raw integer file descriptor.
  * @property arena An optional [NativeArena] that owns the native memory lifetime of this descriptor.
  */
-internal class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O : FdOwnership> internal constructor(
+@MazewallInternal
+public class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O : FdOwnership> internal constructor(
     private val lifecycle: FdLifecycle,
 ) {
     public val value: Int get() = lifecycle.value
     public val arena: NativeArena? get() = lifecycle.arena
-    internal val generation: Long get() = lifecycle.generation
+
+@MazewallInternal
+    public val generation: Long get() = lifecycle.generation
     private var viewRole: FileDescriptorRole? = null
-    internal val role: FileDescriptorRole get() = viewRole ?: lifecycle.role
+
+@MazewallInternal
+    public val role: FileDescriptorRole get() = viewRole ?: lifecycle.role
     public val ownership: FdOwnership get() = lifecycle.ownership
 
     /** Returns true if the file descriptor is open and valid. */
@@ -274,11 +314,13 @@ internal class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O
     /** Negative fd (anonymous mmap) or a live backing file. */
     public fun isUsableAsMmapBacking(): Boolean = value < 0 || isLiveForIo()
 
-    internal fun isClosedType(): Boolean {
+@MazewallInternal
+    public fun isClosedType(): Boolean {
         return lifecycle.closed || value < 0
     }
 
-    internal fun markClosed() {
+@MazewallInternal
+    public fun markClosed() {
         lifecycle.closed = true
         FdEpoch.retire(value, lifecycle.generation)
     }
@@ -298,7 +340,9 @@ internal class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O
      * close a reused descriptor. Native dispatch therefore retires the token even when
      * the syscall result is an error. Callers must not retry the same generation.
      */
-    internal fun claimForClose(): Boolean {
+
+@MazewallInternal
+    public fun claimForClose(): Boolean {
         val claimed = FdEpoch.retire(value, generation)
         if (claimed) lifecycle.closed = true
         return claimed
@@ -315,7 +359,9 @@ internal class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O
      * (the arena) close on terminal paths; their failure cannot replace the close failure.
      * See docs/architecture/enforcer-landlock-workers.md#fd-token-ownership.
      */
-    internal fun closeOwnedResource(
+
+@MazewallInternal
+    public fun closeOwnedResource(
         owner: FileDescriptor<*, FdState.Open, FdOwnership.Owned>,
         native: io.mazewall.platform.engine.NativeFileSystem = LinuxNative.snapshot().fileSystem,
         onTerminalFailure: (Throwable) -> Unit = {},
@@ -390,6 +436,7 @@ internal class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O
 
     override fun hashCode(): Int = 31 * value + generation.hashCode()
 
+    @io.mazewall.platform.lifecycle.MazewallInternal
     public companion object {
         /**
          * Represents an invalid or uninitialized file descriptor.
@@ -472,7 +519,8 @@ internal class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O
         ): FileDescriptor<FileDescriptorRole.Granted, FdState.Open, FdOwnership.Unowned> = open(value, arena, FileDescriptorRole.Granted, FdOwnership.Unowned)
 
         @JvmSynthetic
-        internal fun <R : FileDescriptorRole> acquired(
+        @MazewallInternal
+        public fun <R : FileDescriptorRole> acquired(
             value: Int,
             role: R,
             arena: NativeArena? = null,
@@ -504,7 +552,8 @@ internal class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O
             )
         }
 
-        internal fun <R : FileDescriptorRole, O : FdOwnership> closedView(source: FileDescriptor<R, *, O>): FileDescriptor<R, FdState.Closed, O> {
+@MazewallInternal
+        public fun <R : FileDescriptorRole, O : FdOwnership> closedView(source: FileDescriptor<R, *, O>): FileDescriptor<R, FdState.Closed, O> {
             source.markClosed()
             return FileDescriptor(source.lifecycle)
         }
@@ -514,32 +563,37 @@ internal class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O
 /**
  * Fail-closed result for NativeEngine I/O when this token is not the live generation.
  */
-internal fun FileDescriptor<*, *, FdOwnership>.ebadfUnlessLive(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>? {
+@MazewallInternal
+public fun FileDescriptor<*, *, FdOwnership>.ebadfUnlessLive(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>? {
     if (isLiveForIo()) {
         return null
     }
     return LinuxNative.SyscallResult.Error(NativeConstants.EBADF, -1L)
 }
 
-internal fun FileDescriptor<*, *, FdOwnership>.ebadfUnlessDirfd(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>? {
+@MazewallInternal
+public fun FileDescriptor<*, *, FdOwnership>.ebadfUnlessDirfd(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>? {
     if (isUsableAsDirfd()) {
         return null
     }
     return LinuxNative.SyscallResult.Error(NativeConstants.EBADF, -1L)
 }
 
-internal fun FileDescriptor<*, *, FdOwnership>.ebadfUnlessMmapBacking(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>? {
+@MazewallInternal
+public fun FileDescriptor<*, *, FdOwnership>.ebadfUnlessMmapBacking(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>? {
     if (isUsableAsMmapBacking()) {
         return null
     }
     return LinuxNative.SyscallResult.Error(NativeConstants.EBADF, -1L)
 }
 
-internal fun NativeArg.ebadfUnlessLive(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>? {
+@MazewallInternal
+public fun NativeArg.ebadfUnlessLive(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>? {
     return if (this is NativeArg.FdArg) fd.ebadfUnlessLive() else null
 }
 
-internal fun ebadfUnlessLive(vararg args: NativeArg): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>? {
+@MazewallInternal
+public fun ebadfUnlessLive(vararg args: NativeArg): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>? {
     for (arg in args) {
         val denied = arg.ebadfUnlessLive()
         if (denied != null) {
@@ -551,13 +605,15 @@ internal fun ebadfUnlessLive(vararg args: NativeArg): LinuxNative.SyscallResult<
 
 // SUPPRESSION-RATIONALE: Legacy linkage retains cmd; ownership now originates exclusively in the native acquisition receipt and this adapter is identity-only.
 @Suppress("UnusedParameter")
-internal fun LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>.claimDupIfNeeded(cmd: Int): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+@MazewallInternal
+public fun LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>.claimDupIfNeeded(cmd: Int): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
     // Compatibility helper only. Actual acquisition receipts are minted by native fcntl.
 
     return this
 }
 
-internal fun FileDescriptor<*, FdState.Open, FdOwnership.Owned>.closeResource(
+@MazewallInternal
+public fun FileDescriptor<*, FdState.Open, FdOwnership.Owned>.closeResource(
     native: io.mazewall.platform.engine.NativeFileSystem = LinuxNative.snapshot().fileSystem,
     onTerminalFailure: (Throwable) -> Unit = {},
 ) {
@@ -583,7 +639,8 @@ internal fun FileDescriptor<*, FdState.Open, FdOwnership.Owned>.closeResource(
  * @throws IllegalStateException if this descriptor is Unowned.
  * @throws NativeCloseFailure if the native close(2) result is an error.
  */
-internal fun <R : FileDescriptorRole, S : FdState.Open> FileDescriptor<R, S, FdOwnership.Owned>.close(
+@MazewallInternal
+public fun <R : FileDescriptorRole, S : FdState.Open> FileDescriptor<R, S, FdOwnership.Owned>.close(
     native: io.mazewall.platform.engine.NativeFileSystem = LinuxNative.snapshot().fileSystem,
 ): FileDescriptor<R, FdState.Closed, FdOwnership.Owned> {
     closeResource(native)
@@ -601,7 +658,8 @@ internal fun <R : FileDescriptorRole, S : FdState.Open> FileDescriptor<R, S, FdO
  * via CleanupFailures.merge without allocating an AutoCloseable wrapper.
  */
 @Suppress("TooGenericExceptionCaught")
-internal fun <R : FileDescriptorRole, S : FdState.Open, T> FileDescriptor<R, S, FdOwnership.Owned>.use(
+@MazewallInternal
+public fun <R : FileDescriptorRole, S : FdState.Open, T> FileDescriptor<R, S, FdOwnership.Owned>.use(
     native: io.mazewall.platform.engine.NativeFileSystem = LinuxNative.snapshot().fileSystem,
     block: (FileDescriptor<R, S, FdOwnership.Owned>) -> T,
 ): T {
@@ -623,4 +681,5 @@ internal fun <R : FileDescriptorRole, S : FdState.Open, T> FileDescriptor<R, S, 
 }
 
 /** Java try-with-resources adapter for an owned open descriptor. */
-internal fun FileDescriptor<*, FdState.Open, FdOwnership.Owned>.asAutoCloseable(): AutoCloseable = AutoCloseable { close() }
+@MazewallInternal
+public fun FileDescriptor<*, FdState.Open, FdOwnership.Owned>.asAutoCloseable(): AutoCloseable = AutoCloseable { close() }

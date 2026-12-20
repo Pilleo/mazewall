@@ -1,12 +1,15 @@
 package io.mazewall.platform.seccomp.daemon
 
+import io.mazewall.platform.lifecycle.MazewallInternal
+
 /**
  * Result of a reactor loop iteration.
  */
-internal sealed interface LoopAction {
-    data object Continue : LoopAction
+@MazewallInternal
+public sealed interface LoopAction {
+    public data object Continue : LoopAction
 
-    data object Break : LoopAction
+    public data object Break : LoopAction
 
-    data object Shutdown : LoopAction
+    public data object Shutdown : LoopAction
 }

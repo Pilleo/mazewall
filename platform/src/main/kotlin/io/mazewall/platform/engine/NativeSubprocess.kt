@@ -8,9 +8,11 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.lifecycle.MazewallInternal
 
 /** Cached runtime availability of optional libc `posix_spawn_file_actions_*_np` helpers. */
-internal data class SpawnCapabilities(
+@MazewallInternal
+public data class SpawnCapabilities(
     public val hasAddChdirNp: Boolean,
     public val hasAddCloseFromNp: Boolean,
 )
@@ -22,60 +24,61 @@ internal data class SpawnCapabilities(
  * Notice `posix_spawn*` functions return positive errno codes directly (never `-1` + `errno`);
  * implementations map non-zero returns directly to [SyscallResult.Error].
  */
-internal interface NativeSubprocess {
-    fun spawnCapabilities(): SpawnCapabilities
+@MazewallInternal
+public interface NativeSubprocess {
+    public fun spawnCapabilities(): SpawnCapabilities
 
-    fun posixSpawnAttrInit(attr: ManagedSegment): SyscallResult<Long, SyscallHandledState.Unhandled>
+    public fun posixSpawnAttrInit(attr: ManagedSegment): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun posixSpawnAttrDestroy(attr: ManagedSegment): SyscallResult<Long, SyscallHandledState.Unhandled>
+    public fun posixSpawnAttrDestroy(attr: ManagedSegment): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun posixSpawnAttrSetFlags(
+    public fun posixSpawnAttrSetFlags(
         attr: ManagedSegment,
         flags: Short,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun posixSpawnAttrSetPgroup(
+    public fun posixSpawnAttrSetPgroup(
         attr: ManagedSegment,
         pgroup: Int,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun posixSpawnAttrSetSigmask(
+    public fun posixSpawnAttrSetSigmask(
         attr: ManagedSegment,
         sigmask: ManagedSegment,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun posixSpawnAttrSetSigdefault(
+    public fun posixSpawnAttrSetSigdefault(
         attr: ManagedSegment,
         sigdefault: ManagedSegment,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun posixSpawnFileActionsInit(actions: ManagedSegment): SyscallResult<Long, SyscallHandledState.Unhandled>
+    public fun posixSpawnFileActionsInit(actions: ManagedSegment): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun posixSpawnFileActionsDestroy(actions: ManagedSegment): SyscallResult<Long, SyscallHandledState.Unhandled>
+    public fun posixSpawnFileActionsDestroy(actions: ManagedSegment): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun posixSpawnFileActionsAddDup2(
+    public fun posixSpawnFileActionsAddDup2(
         actions: ManagedSegment,
         fildes: Int,
         newfildes: Int,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun posixSpawnFileActionsAddClose(
+    public fun posixSpawnFileActionsAddClose(
         actions: ManagedSegment,
         fildes: Int,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun posixSpawnFileActionsAddChdirNp(
+    public fun posixSpawnFileActionsAddChdirNp(
         actions: ManagedSegment,
         path: ManagedSegment,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun posixSpawnFileActionsAddCloseFromNp(
+    public fun posixSpawnFileActionsAddCloseFromNp(
         actions: ManagedSegment,
         fromFd: Int,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
     /** Spawns a child process, writing the child PID to [pidOut] and returning 0 or a positive error code. */
-    fun posixSpawn(
+    public fun posixSpawn(
         pidOut: ManagedSegment,
         executablePath: ManagedSegment,
         fileActions: ManagedSegment,
@@ -84,112 +87,113 @@ internal interface NativeSubprocess {
         envp: ManagedSegment,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun sigEmptySet(set: ManagedSegment): SyscallResult<Long, SyscallHandledState.Unhandled>
+    public fun sigEmptySet(set: ManagedSegment): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun sigAddSet(
+    public fun sigAddSet(
         set: ManagedSegment,
         signum: Int,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun pipe2(
+    public fun pipe2(
         fdsOut: ManagedSegment,
         flags: Int,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun epollCreate1(flags: Int): SyscallResult<Long, SyscallHandledState.Unhandled>
+    public fun epollCreate1(flags: Int): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun epollCtl(
+    public fun epollCtl(
         epfd: FileDescriptor<FileDescriptorRole.Epoll, FdState.Open, FdOwnership>,
         op: Int,
         targetFd: Int,
         event: ManagedSegment,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun epollWait(
+    public fun epollWait(
         epfd: FileDescriptor<FileDescriptorRole.Epoll, FdState.Open, FdOwnership>,
         events: ManagedSegment,
         maxEvents: Int,
         timeoutMillis: Int,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun waitidPidfd(
+    public fun waitidPidfd(
         pidfd: FileDescriptor<FileDescriptorRole.Pid, FdState.Open, FdOwnership>,
         siginfo: ManagedSegment,
         options: Int,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun pidfdSendSignal(
+    public fun pidfdSendSignal(
         pidfd: FileDescriptor<FileDescriptorRole.Pid, FdState.Open, FdOwnership>,
         signal: Int,
         info: ManagedSegment = ManagedSegment.NULL,
         flags: Int = 0,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun closeRange(
+    public fun closeRange(
         first: Int,
         last: Int,
         flags: Int,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
-    fun eventfd(
+    public fun eventfd(
         initval: Int,
         flags: Int,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 }
 
-internal object UnsupportedNativeSubprocess : NativeSubprocess {
+@MazewallInternal
+public object UnsupportedNativeSubprocess : NativeSubprocess {
     private fun unsupported(): SyscallResult<Long, SyscallHandledState.Unhandled> = SyscallResult.Error(NativeConstants.ENOSYS, -1L)
 
     override fun spawnCapabilities(): SpawnCapabilities = SpawnCapabilities(hasAddChdirNp = false, hasAddCloseFromNp = false)
 
-    override fun posixSpawnAttrInit(attr: ManagedSegment) = unsupported()
+    override fun posixSpawnAttrInit(attr: ManagedSegment): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = unsupported()
 
-    override fun posixSpawnAttrDestroy(attr: ManagedSegment) = unsupported()
+    override fun posixSpawnAttrDestroy(attr: ManagedSegment): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = unsupported()
 
     override fun posixSpawnAttrSetFlags(
         attr: ManagedSegment,
         flags: Short,
-    ) = unsupported()
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = unsupported()
 
     override fun posixSpawnAttrSetPgroup(
         attr: ManagedSegment,
         pgroup: Int,
-    ) = unsupported()
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = unsupported()
 
     override fun posixSpawnAttrSetSigmask(
         attr: ManagedSegment,
         sigmask: ManagedSegment,
-    ) = unsupported()
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = unsupported()
 
     override fun posixSpawnAttrSetSigdefault(
         attr: ManagedSegment,
         sigdefault: ManagedSegment,
-    ) = unsupported()
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = unsupported()
 
-    override fun posixSpawnFileActionsInit(actions: ManagedSegment) = unsupported()
+    override fun posixSpawnFileActionsInit(actions: ManagedSegment): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = unsupported()
 
-    override fun posixSpawnFileActionsDestroy(actions: ManagedSegment) = unsupported()
+    override fun posixSpawnFileActionsDestroy(actions: ManagedSegment): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = unsupported()
 
     override fun posixSpawnFileActionsAddDup2(
         actions: ManagedSegment,
         fildes: Int,
         newfildes: Int,
-    ) = unsupported()
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = unsupported()
 
     override fun posixSpawnFileActionsAddClose(
         actions: ManagedSegment,
         fildes: Int,
-    ) = unsupported()
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = unsupported()
 
     override fun posixSpawnFileActionsAddChdirNp(
         actions: ManagedSegment,
         path: ManagedSegment,
-    ) = unsupported()
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = unsupported()
 
     override fun posixSpawnFileActionsAddCloseFromNp(
         actions: ManagedSegment,
         fromFd: Int,
-    ) = unsupported()
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = unsupported()
 
     override fun posixSpawn(
         pidOut: ManagedSegment,
@@ -198,57 +202,57 @@ internal object UnsupportedNativeSubprocess : NativeSubprocess {
         attrp: ManagedSegment,
         argv: ManagedSegment,
         envp: ManagedSegment,
-    ) = unsupported()
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = unsupported()
 
-    override fun sigEmptySet(set: ManagedSegment) = unsupported()
+    override fun sigEmptySet(set: ManagedSegment): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = unsupported()
 
     override fun sigAddSet(
         set: ManagedSegment,
         signum: Int,
-    ) = unsupported()
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = unsupported()
 
     override fun pipe2(
         fdsOut: ManagedSegment,
         flags: Int,
-    ) = unsupported()
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = unsupported()
 
-    override fun epollCreate1(flags: Int) = unsupported()
+    override fun epollCreate1(flags: Int): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = unsupported()
 
     override fun epollCtl(
         epfd: FileDescriptor<FileDescriptorRole.Epoll, FdState.Open, FdOwnership>,
         op: Int,
         targetFd: Int,
         event: ManagedSegment,
-    ) = unsupported()
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = unsupported()
 
     override fun epollWait(
         epfd: FileDescriptor<FileDescriptorRole.Epoll, FdState.Open, FdOwnership>,
         events: ManagedSegment,
         maxEvents: Int,
         timeoutMillis: Int,
-    ) = unsupported()
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = unsupported()
 
     override fun waitidPidfd(
         pidfd: FileDescriptor<FileDescriptorRole.Pid, FdState.Open, FdOwnership>,
         siginfo: ManagedSegment,
         options: Int,
-    ) = unsupported()
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = unsupported()
 
     override fun pidfdSendSignal(
         pidfd: FileDescriptor<FileDescriptorRole.Pid, FdState.Open, FdOwnership>,
         signal: Int,
         info: ManagedSegment,
         flags: Int,
-    ) = unsupported()
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = unsupported()
 
     override fun closeRange(
         first: Int,
         last: Int,
         flags: Int,
-    ) = unsupported()
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = unsupported()
 
     override fun eventfd(
         initval: Int,
         flags: Int,
-    ) = unsupported()
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = unsupported()
 }

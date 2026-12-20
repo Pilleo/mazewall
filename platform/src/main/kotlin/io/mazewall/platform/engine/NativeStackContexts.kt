@@ -3,6 +3,7 @@
 
 package io.mazewall.platform.engine
 
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
 import java.lang.reflect.Executable
@@ -13,13 +14,16 @@ private const val MAX_CLASSES = 512
 private const val MAX_METHODS = 4096
 private const val MAX_FRAMES = 128
 
-internal interface NativeStackContextProvider {
-    val stackContexts: NativeStackContexts
+@MazewallInternal
+public interface NativeStackContextProvider {
+    public val stackContexts: NativeStackContexts
 }
 
-internal interface WorkerRegistrationReceipt
+@MazewallInternal
+public interface WorkerRegistrationReceipt
 
-internal interface TaskBeginReceipt
+@MazewallInternal
+public interface TaskBeginReceipt
 
 private object UnsupportedWorkerReceipt : WorkerRegistrationReceipt
 
@@ -29,57 +33,59 @@ private val unsupportedReceiptSetup = LiveSetup.Refused(
     LiveFailure(LiveFailureStatus.Unsupported, LiveFailureReason.AdapterNotImplemented),
 )
 
-internal interface NativeStackContexts {
-    fun reserve(capacity: WorkerCapacity): LiveSetup<InstallationOwner>
+@MazewallInternal
+public interface NativeStackContexts {
+    public fun reserve(capacity: WorkerCapacity): LiveSetup<InstallationOwner>
 
-    fun enroll(
+    public fun enroll(
         owner: InstallationOwner,
         owners: List<Class<*>>,
         methods: List<Executable>,
     ): LiveSetup<Enrollment>
 
-    fun seal(
+    public fun seal(
         owner: InstallationOwner,
         enrollment: Enrollment,
     ): LiveSetup<InstallationOwner>
 
-    fun registerCurrent(owner: InstallationOwner): LiveSetup<WorkerOwner>
+    public fun registerCurrent(owner: InstallationOwner): LiveSetup<WorkerOwner>
 
-    fun prepareWorkerReceipt(owner: InstallationOwner): WorkerRegistrationReceipt = UnsupportedWorkerReceipt
+    public fun prepareWorkerReceipt(owner: InstallationOwner): WorkerRegistrationReceipt = UnsupportedWorkerReceipt
 
-    fun registerCurrent(
+    public fun registerCurrent(
         owner: InstallationOwner,
         receipt: WorkerRegistrationReceipt,
     ): LiveSetup<WorkerOwner> = unsupportedReceiptSetup
 
-    fun recoverWorker(receipt: WorkerRegistrationReceipt): LiveSetup<WorkerOwner> = unsupportedReceiptSetup
+    public fun recoverWorker(receipt: WorkerRegistrationReceipt): LiveSetup<WorkerOwner> = unsupportedReceiptSetup
 
-    fun beginCurrent(worker: WorkerOwner): LiveSetup<TaskLease>
+    public fun beginCurrent(worker: WorkerOwner): LiveSetup<TaskLease>
 
-    fun prepareTaskReceipt(worker: WorkerOwner): TaskBeginReceipt = UnsupportedTaskReceipt
+    public fun prepareTaskReceipt(worker: WorkerOwner): TaskBeginReceipt = UnsupportedTaskReceipt
 
-    fun beginCurrent(
+    public fun beginCurrent(
         worker: WorkerOwner,
         receipt: TaskBeginReceipt,
     ): LiveSetup<TaskLease> = unsupportedReceiptSetup
 
-    fun recoverTask(receipt: TaskBeginReceipt): LiveSetup<TaskLease> = unsupportedReceiptSetup
+    public fun recoverTask(receipt: TaskBeginReceipt): LiveSetup<TaskLease> = unsupportedReceiptSetup
 
-    fun endCurrent(task: TaskLease): LiveCompletion
+    public fun endCurrent(task: TaskLease): LiveCompletion
 
-    fun invalidate(owner: InstallationOwner): LiveCompletion
+    public fun invalidate(owner: InstallationOwner): LiveCompletion
 
-    fun retireWorker(worker: WorkerOwner): LiveCompletion
+    public fun retireWorker(worker: WorkerOwner): LiveCompletion
 
-    fun retireInstallation(owner: InstallationOwner): LiveCompletion
+    public fun retireInstallation(owner: InstallationOwner): LiveCompletion
 
-    fun copy(
+    public fun copy(
         task: TaskLease,
         expectedInvocation: InvocationId? = null,
     ): LiveRead
 }
 
-internal object UnsupportedNativeStackContexts : NativeStackContexts {
+@MazewallInternal
+public object UnsupportedNativeStackContexts : NativeStackContexts {
     private val failure = LiveFailure(LiveFailureStatus.Unsupported, LiveFailureReason.AdapterNotImplemented)
     private val setup = LiveSetup.Refused(failure)
     private val completion = LiveCompletion.Refused(failure)
@@ -115,14 +121,15 @@ internal object UnsupportedNativeStackContexts : NativeStackContexts {
     ): LiveRead = LiveRead.Unsupported(LiveUnsupportedReason.AdapterNotImplemented)
 }
 
-internal sealed class LiveMatchArguments {
-    internal abstract val binding: LiveBinding
+@MazewallInternal
+public sealed class LiveMatchArguments {
+    public abstract val binding: LiveBinding
 
-    internal abstract fun <R> encode(target: (kind: Int, dirfdBits: Int, pathBits: Long, flagsBits: Int, modeBits: Int) -> R): R
+    public abstract fun <R> encode(target: (kind: Int, dirfdBits: Int, pathBits: Long, flagsBits: Int, modeBits: Int) -> R): R
 
     final override fun toString(): String = "${javaClass.simpleName}(redacted)"
 
-    internal class Open0(
+    public class Open0(
         private val pathBits: Long,
         private val flagsBits: Int,
         private val modeBits: Int,
@@ -132,7 +139,7 @@ internal sealed class LiveMatchArguments {
         override fun <R> encode(target: (kind: Int, dirfdBits: Int, pathBits: Long, flagsBits: Int, modeBits: Int) -> R): R = target(1, 0, pathBits, flagsBits, modeBits)
     }
 
-    internal class Openat0(
+    public class Openat0(
         private val dirfdBits: Int,
         private val pathBits: Long,
         private val flagsBits: Int,
@@ -144,27 +151,30 @@ internal sealed class LiveMatchArguments {
     }
 }
 
-internal sealed interface LiveArgumentMatch {
-    data object Match : LiveArgumentMatch
+@MazewallInternal
+public sealed interface LiveArgumentMatch {
+    public data object Match : LiveArgumentMatch
 
-    data object Unavailable : LiveArgumentMatch
+    public data object Unavailable : LiveArgumentMatch
 
-    data object Unsupported : LiveArgumentMatch
+    public data object Unsupported : LiveArgumentMatch
 
-    data class Corrupt(
+    public data class Corrupt(
         val failure: LiveFailure,
     ) : LiveArgumentMatch
 }
 
-internal interface NativeStackArgumentMatcher {
-    fun matchArguments(
+@MazewallInternal
+public interface NativeStackArgumentMatcher {
+    public fun matchArguments(
         task: TaskLease,
         snapshot: LiveSnapshot,
         arguments: LiveMatchArguments,
     ): LiveArgumentMatch
 }
 
-internal fun matchLiveArguments(
+@MazewallInternal
+public fun matchLiveArguments(
     task: TaskLease,
     snapshot: LiveSnapshot,
     arguments: LiveMatchArguments,
@@ -174,12 +184,14 @@ internal fun matchLiveArguments(
     return matcher.matchArguments(task, snapshot, arguments)
 }
 
-internal fun NativeEngine.stackContextsOrUnsupported(): NativeStackContexts = (this as? NativeStackContextProvider)?.stackContexts ?: UnsupportedNativeStackContexts
+@MazewallInternal
+public fun NativeEngine.stackContextsOrUnsupported(): NativeStackContexts = (this as? NativeStackContextProvider)?.stackContexts ?: UnsupportedNativeStackContexts
 
 // Incarnation values are native uint64 bits, not members of the semantic ID allocator.
 @JvmInline
-internal value class ProcessCookie(
-    val value: ULong,
+@MazewallInternal
+public value class ProcessCookie(
+    public val value: ULong,
 ) {
     init {
         require(value != 0uL) { "Process cookie must be nonzero" }
@@ -187,8 +199,9 @@ internal value class ProcessCookie(
 }
 
 @JvmInline
-internal value class ProcessStartTicks(
-    val value: ULong,
+@MazewallInternal
+public value class ProcessStartTicks(
+    public val value: ULong,
 ) {
     init {
         require(value != 0uL) { "Process start ticks must be nonzero" }
@@ -200,8 +213,9 @@ private fun requireSemanticId(value: Long) {
 }
 
 @JvmInline
-internal value class InstallationId(
-    val value: Long,
+@MazewallInternal
+public value class InstallationId(
+    public val value: Long,
 ) {
     init {
         requireSemanticId(value)
@@ -209,8 +223,9 @@ internal value class InstallationId(
 }
 
 @JvmInline
-internal value class WorkerId(
-    val value: Long,
+@MazewallInternal
+public value class WorkerId(
+    public val value: Long,
 ) {
     init {
         requireSemanticId(value)
@@ -218,8 +233,9 @@ internal value class WorkerId(
 }
 
 @JvmInline
-internal value class TaskId(
-    val value: Long,
+@MazewallInternal
+public value class TaskId(
+    public val value: Long,
 ) {
     init {
         requireSemanticId(value)
@@ -227,8 +243,9 @@ internal value class TaskId(
 }
 
 @JvmInline
-internal value class CodeGeneration(
-    val value: Long,
+@MazewallInternal
+public value class CodeGeneration(
+    public val value: Long,
 ) {
     init {
         requireSemanticId(value)
@@ -236,8 +253,9 @@ internal value class CodeGeneration(
 }
 
 @JvmInline
-internal value class MethodToken(
-    val value: Long,
+@MazewallInternal
+public value class MethodToken(
+    public val value: Long,
 ) {
     init {
         requireSemanticId(value)
@@ -245,8 +263,9 @@ internal value class MethodToken(
 }
 
 @JvmInline
-internal value class ClassToken(
-    val value: Long,
+@MazewallInternal
+public value class ClassToken(
+    public val value: Long,
 ) {
     init {
         requireSemanticId(value)
@@ -254,8 +273,9 @@ internal value class ClassToken(
 }
 
 @JvmInline
-internal value class InvocationId(
-    val value: Long,
+@MazewallInternal
+public value class InvocationId(
+    public val value: Long,
 ) {
     init {
         requireSemanticId(value)
@@ -263,8 +283,9 @@ internal value class InvocationId(
 }
 
 @JvmInline
-internal value class PublicationId(
-    val value: Long,
+@MazewallInternal
+public value class PublicationId(
+    public val value: Long,
 ) {
     init {
         requireSemanticId(value)
@@ -272,8 +293,9 @@ internal value class PublicationId(
 }
 
 @JvmInline
-internal value class WorkerCapacity(
-    val value: Int,
+@MazewallInternal
+public value class WorkerCapacity(
+    public val value: Int,
 ) {
     init {
         require(value in 1..MAX_WORKERS) { "Worker capacity outside 1..$MAX_WORKERS: $value" }
@@ -281,8 +303,9 @@ internal value class WorkerCapacity(
 }
 
 @JvmInline
-internal value class ClassCount(
-    val value: Int,
+@MazewallInternal
+public value class ClassCount(
+    public val value: Int,
 ) {
     init {
         require(value in 1..MAX_CLASSES) { "Class count outside 1..$MAX_CLASSES: $value" }
@@ -290,8 +313,9 @@ internal value class ClassCount(
 }
 
 @JvmInline
-internal value class MethodCount(
-    val value: Int,
+@MazewallInternal
+public value class MethodCount(
+    public val value: Int,
 ) {
     init {
         require(value in 1..MAX_METHODS) { "Method count outside 1..$MAX_METHODS: $value" }
@@ -299,15 +323,17 @@ internal value class MethodCount(
 }
 
 @JvmInline
-internal value class FrameCount(
-    val value: Int,
+@MazewallInternal
+public value class FrameCount(
+    public val value: Int,
 ) {
     init {
         require(value in 1..MAX_FRAMES) { "Frame count outside 1..$MAX_FRAMES: $value" }
     }
 }
 
-internal data class ProcessIdentity(
+@MazewallInternal
+public data class ProcessIdentity(
     val pid: Pid,
     val cookie: ProcessCookie,
     val startTicks: ProcessStartTicks,
@@ -317,42 +343,46 @@ internal data class ProcessIdentity(
     }
 }
 
-internal sealed interface InstallationState {
-    data object Staging : InstallationState
+@MazewallInternal
+public sealed interface InstallationState {
+    public data object Staging : InstallationState
 
-    class Sealed(
-        val enrollment: Enrollment,
+    public class Sealed(
+        public val enrollment: Enrollment,
     ) : InstallationState
 }
 
 /** Staging retains cleanup authority; sealing never mutates or replaces that owner. */
-internal class InstallationOwner private constructor(
-    val capability: NativeStackContexts,
-    val process: ProcessIdentity,
-    val installation: InstallationId,
-    val capacity: WorkerCapacity,
-    val state: InstallationState,
+@MazewallInternal
+public class InstallationOwner private constructor(
+    public val capability: NativeStackContexts,
+    public val process: ProcessIdentity,
+    public val installation: InstallationId,
+    public val capacity: WorkerCapacity,
+    public val state: InstallationState,
 ) {
-    internal constructor(
+    public constructor(
         capability: NativeStackContexts,
         process: ProcessIdentity,
         installation: InstallationId,
         capacity: WorkerCapacity,
     ) : this(capability, process, installation, capacity, InstallationState.Staging)
 
-    internal fun sealed(enrollment: Enrollment): InstallationOwner {
+    public fun sealed(enrollment: Enrollment): InstallationOwner {
         require(state === InstallationState.Staging && enrollment.owner === this) { "Enrollment belongs to another staging owner" }
         return InstallationOwner(capability, process, installation, capacity, InstallationState.Sealed(enrollment))
     }
 }
 
-internal data class EnrolledClass(
+@MazewallInternal
+public data class EnrolledClass(
     val token: ClassToken,
     val identity: Class<*>,
 )
 
 /** Metadata is projection only; the actual Executable and declaring Class carry identity. */
-internal data class EnrolledMethod(
+@MazewallInternal
+public data class EnrolledMethod(
     val token: MethodToken,
     val identity: Executable,
     val name: String,
@@ -360,16 +390,17 @@ internal data class EnrolledMethod(
     val modifiers: Int,
 )
 
-internal class Enrollment(
-    val owner: InstallationOwner,
-    val generation: CodeGeneration,
+@MazewallInternal
+public class Enrollment(
+    public val owner: InstallationOwner,
+    public val generation: CodeGeneration,
     classes: List<EnrolledClass>,
     methods: List<EnrolledMethod>,
 ) {
-    val classes: List<EnrolledClass> = java.util.List.copyOf(classes)
-    val methods: List<EnrolledMethod> = java.util.List.copyOf(methods)
-    val classCount: ClassCount = ClassCount(this.classes.size)
-    val methodCount: MethodCount = MethodCount(this.methods.size)
+    public val classes: List<EnrolledClass> = java.util.List.copyOf(classes)
+    public val methods: List<EnrolledMethod> = java.util.List.copyOf(methods)
+    public val classCount: ClassCount = ClassCount(this.classes.size)
+    public val methodCount: MethodCount = MethodCount(this.methods.size)
 
     init {
         require(owner.state === InstallationState.Staging) { "Enrollment requires a staging owner" }
@@ -403,12 +434,13 @@ internal class Enrollment(
     }
 }
 
-internal class WorkerOwner(
-    val owner: InstallationOwner,
-    val worker: WorkerId,
-    val tid: Tid,
+@MazewallInternal
+public class WorkerOwner(
+    public val owner: InstallationOwner,
+    public val worker: WorkerId,
+    public val tid: Tid,
 ) {
-    val enrollment: Enrollment
+    public val enrollment: Enrollment
 
     init {
         require(tid.value > 0) { "Live worker TID must be positive" }
@@ -418,31 +450,35 @@ internal class WorkerOwner(
     }
 }
 
-internal class TaskLease(
-    val worker: WorkerOwner,
-    val task: TaskId,
+@MazewallInternal
+public class TaskLease(
+    public val worker: WorkerOwner,
+    public val task: TaskId,
 )
 
-internal data class LiveFrame(
+@MazewallInternal
+public data class LiveFrame(
     val method: MethodToken,
     val location: Long,
 )
 
-internal enum class LiveBinding { Open0, Openat0 }
+@MazewallInternal
+public enum class LiveBinding { Open0, Openat0 }
 
 /** Available is a complete owned copy, never a permission or containment decision. */
-internal class LiveSnapshot(
-    val task: TaskLease,
-    val invocation: InvocationId,
-    val publication: PublicationId,
-    val binding: LiveBinding,
+@MazewallInternal
+public class LiveSnapshot(
+    public val task: TaskLease,
+    public val invocation: InvocationId,
+    public val publication: PublicationId,
+    public val binding: LiveBinding,
     frames: List<LiveFrame>,
 ) {
-    val frames: List<LiveFrame> = java.util.List.copyOf(frames)
-    val frameCount: FrameCount = FrameCount(this.frames.size)
+    public val frames: List<LiveFrame> = java.util.List.copyOf(frames)
+    public val frameCount: FrameCount = FrameCount(this.frames.size)
 
     // v1 suppresses nesting rather than exposing a parent as restored authority.
-    val parentInvocation: InvocationId? get() = null
+    public val parentInvocation: InvocationId? get() = null
 
     init {
         val tokens = task.worker.enrollment.methods
@@ -452,9 +488,11 @@ internal class LiveSnapshot(
     }
 }
 
-internal enum class LiveAbsentReason { NoTask, NoActiveInvocation }
+@MazewallInternal
+public enum class LiveAbsentReason { NoTask, NoActiveInvocation }
 
-internal enum class LiveIncompleteReason {
+@MazewallInternal
+public enum class LiveIncompleteReason {
     CaptureFailed,
     Overflow,
     UnknownMethod,
@@ -465,37 +503,42 @@ internal enum class LiveIncompleteReason {
     NativeFailure,
 }
 
-internal enum class LiveStaleReason { IdentityMismatch, GenerationInvalid, Shutdown, InstallationRevoked }
+@MazewallInternal
+public enum class LiveStaleReason { IdentityMismatch, GenerationInvalid, Shutdown, InstallationRevoked }
 
-internal enum class LiveUnsupportedReason { MissingBinding, RuntimeMismatch, AbiMismatch, RetransformUnavailable, AdapterNotImplemented }
+@MazewallInternal
+public enum class LiveUnsupportedReason { MissingBinding, RuntimeMismatch, AbiMismatch, RetransformUnavailable, AdapterNotImplemented }
 
-internal sealed interface LiveRead {
-    data class Available(
+@MazewallInternal
+public sealed interface LiveRead {
+    public data class Available(
         val snapshot: LiveSnapshot,
     ) : LiveRead
 
-    data class Absent(
+    public data class Absent(
         val reason: LiveAbsentReason,
     ) : LiveRead
 
-    data class Incomplete(
+    public data class Incomplete(
         val reason: LiveIncompleteReason,
     ) : LiveRead
 
-    data object Busy : LiveRead
+    public data object Busy : LiveRead
 
-    data class Stale(
+    public data class Stale(
         val reason: LiveStaleReason,
     ) : LiveRead
 
-    data class Unsupported(
+    public data class Unsupported(
         val reason: LiveUnsupportedReason,
     ) : LiveRead
 }
 
-internal enum class LiveFailureStatus { Busy, Stale, Unsupported, InvalidArgument, Exhausted, InternalFailure }
+@MazewallInternal
+public enum class LiveFailureStatus { Busy, Stale, Unsupported, InvalidArgument, Exhausted, InternalFailure }
 
-internal enum class LiveFailureReason {
+@MazewallInternal
+public enum class LiveFailureReason {
     SlotContended,
     IdentityMismatch,
     GenerationInvalid,
@@ -515,32 +558,36 @@ internal enum class LiveFailureReason {
     AdapterNotImplemented,
 }
 
-internal data class LiveFailure(
+@MazewallInternal
+public data class LiveFailure(
     val status: LiveFailureStatus,
     val reason: LiveFailureReason,
     val cause: Throwable? = null,
 )
 
-internal sealed interface LiveSetup<out T> {
-    data class Ready<T>(
+@MazewallInternal
+public sealed interface LiveSetup<out T> {
+    public data class Ready<T>(
         val value: T,
     ) : LiveSetup<T>
 
-    data class Refused(
+    public data class Refused(
         val failure: LiveFailure,
     ) : LiveSetup<Nothing>
 }
 
-internal enum class LivePendingReason { SlotContended, NotPhysicallyRetired, CleanupPending }
+@MazewallInternal
+public enum class LivePendingReason { SlotContended, NotPhysicallyRetired, CleanupPending }
 
-internal sealed interface LiveCompletion {
-    data object Complete : LiveCompletion
+@MazewallInternal
+public sealed interface LiveCompletion {
+    public data object Complete : LiveCompletion
 
-    data class Pending(
+    public data class Pending(
         val reason: LivePendingReason,
     ) : LiveCompletion
 
-    data class Refused(
+    public data class Refused(
         val failure: LiveFailure,
     ) : LiveCompletion
 }

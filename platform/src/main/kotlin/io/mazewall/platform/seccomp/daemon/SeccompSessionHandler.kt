@@ -19,6 +19,7 @@ import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.NativeCloseFailure
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.seccomp.UserNotifReply
 import io.mazewall.platform.seccomp.UserNotifReplyResult
 import io.mazewall.platform.socket.RealSocketManager
@@ -32,7 +33,8 @@ import io.mazewall.platform.socket.SocketManager
  * a reported pre-retirement failure requires retaining this handler for cleanup retry.
  */
 @Suppress("UseCheckOrError")
-internal class SeccompSessionHandler(
+@MazewallInternal
+public class SeccompSessionHandler(
     private val socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
     private val listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
     private val notifHandler: SeccompNotifHandler,
@@ -60,10 +62,10 @@ internal class SeccompSessionHandler(
     private val closeGate = Any()
     private var closeInFlight = false
 
-    internal fun completionRetirementSnapshot(): SessionRetirement? = synchronized(retirementGate) { completionRetirement }
+    public fun completionRetirementSnapshot(): SessionRetirement? = synchronized(retirementGate) { completionRetirement }
 
     @Suppress("TooGenericExceptionCaught") // retain any fake or native wakeup failure as unknown
-    internal fun retireCompletion(): SessionRetirement {
+    public fun retireCompletion(): SessionRetirement {
         synchronized(retirementGate) {
             when (val current = completionRetirement) {
                 SessionRetirement.Complete, is SessionRetirement.Unknown -> return current
@@ -104,9 +106,8 @@ internal class SeccompSessionHandler(
     /** Completion wakeups are prompt, while periodic polls retain control-exchange progress. */
     public fun pollTimeoutMillis(): Int = pending?.let { pendingDeadlinePollTimeoutMillis(it.deadline.remainingMillis(nanoTime())) } ?: IDLE_POLL_MS
 
-    internal val completionWakeupPollFd: Int get() = completionWakeup.pollFd
-
-    internal val completionWakeupForTest: SessionCompletionWakeup get() = completionWakeup
+    public val completionWakeupPollFd: Int get() = completionWakeup.pollFd
+    public val completionWakeupForTest: SessionCompletionWakeup get() = completionWakeup
 
     private class PendingNotification(
         val id: Long,
@@ -136,7 +137,7 @@ internal class SeccompSessionHandler(
     @io.mazewall.platform.lifecycle.MazewallInternal
     public fun closeWithResult(): SeccompCleanupOutcome = closeWithResult { }
 
-    internal fun closeWithResult(recordOutcome: (SeccompCleanupOutcome) -> Unit): SeccompCleanupOutcome {
+    public fun closeWithResult(recordOutcome: (SeccompCleanupOutcome) -> Unit): SeccompCleanupOutcome {
         synchronized(closeGate) {
             if (closeInFlight) return SeccompCleanupOutcome.Incomplete(emptyList(), emptyList())
             closeInFlight = true
@@ -502,6 +503,6 @@ internal class SeccompSessionHandler(
         private const val SHUTDOWN_COMMAND_BYTE: Byte = 0x53.toByte()
         private const val PASS_THROUGH_COMMAND_BYTE: Byte = 0x54.toByte()
 
-        internal fun pendingDeadlinePollTimeoutMillis(remainingMillis: Int): Int = minOf(WORK_POLL_MS, maxOf(0, remainingMillis))
+        public fun pendingDeadlinePollTimeoutMillis(remainingMillis: Int): Int = minOf(WORK_POLL_MS, maxOf(0, remainingMillis))
     }
 }

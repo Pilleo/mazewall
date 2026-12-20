@@ -1,4 +1,3 @@
-import io.mazewall.build.grantFriendAccess
 
 plugins {
     id("mazewall.test-conventions")
@@ -14,9 +13,6 @@ kotlin {
     jvmToolchain(25)
 }
 
-// These in-repository demonstration tests exercise raw attack primitives.  The
-// published CLI application still depends only on the enforcer/profiler facades.
-grantFriendAccess(setOf("test"), ":platform")
 application {
     mainClass.set("demo.DemoAppKt")
     applicationDefaultJvmArgs = listOf("--enable-native-access=ALL-UNNAMED")

@@ -1,11 +1,13 @@
 package io.mazewall.seccomp
 
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.seccomp.BpfInstruction
 
 /** Checks every instruction, including unreachable code, as the kernel verifier does. */
-internal object BpfStaticVerifier {
-    fun verify(program: BpfProgram<BpfStatus.Unverified>): BpfProgram<BpfStatus.Verified> = BpfProgram.verify(program)
+@MazewallInternal
+public object BpfStaticVerifier {
+    public fun verify(program: BpfProgram<BpfStatus.Unverified>): BpfProgram<BpfStatus.Verified> = BpfProgram.verify(program)
 
     internal fun validate(program: BpfProgram<BpfStatus.Unverified>) {
         val instructions = program.instructions

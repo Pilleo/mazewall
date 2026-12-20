@@ -20,6 +20,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.seccomp.*
@@ -35,7 +36,8 @@ import java.util.concurrent.atomic.AtomicReference
  * This implementation replicates the coordinator pattern from the original profiler
  * to prevent deadlocks when supervising critical JVM operations (like open/openat).
  */
-internal object SupervisorSeccompNotifInstaller {
+@MazewallInternal
+public object SupervisorSeccompNotifInstaller {
     private val defaultConnect: (String) -> FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> = { SupervisorSocketUtils.connectDescriptorWithRetry(it) }
     private val defaultSend: (Int, Int) -> Boolean = { socket, listener -> SupervisorSocketUtils.sendDescriptor(socket, listener) }
 
@@ -317,7 +319,8 @@ internal object SupervisorSeccompNotifInstaller {
     }
 
     /** The socket owner reports startup once. Only a successful startup advances installation. */
-    internal fun installOwnedWithStartup(
+    @MazewallInternal
+    public fun installOwnedWithStartup(
         native: NativeEngine,
         userNotifSupported: Boolean,
         socketPath: String,

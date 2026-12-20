@@ -1,5 +1,7 @@
 package io.mazewall.platform.engine
 
+
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.fd.*
 
 import io.mazewall.platform.fd.FdOwnership
@@ -22,8 +24,8 @@ import kotlin.contracts.contract
  * shifting transient memory lifecycle management entirely to the caller.
  */
 
-internal object LinuxNative : NativeEngine {
-    @Volatile
+@MazewallInternal
+public object LinuxNative : NativeEngine {    @Volatile
     private var engine: NativeEngine = RealNativeEngine
 
     /**
@@ -31,7 +33,7 @@ internal object LinuxNative : NativeEngine {
      * (e.g. native memory segments) MUST include this in their cache key: segments produced by a
      * mock engine are not valid when the real engine (or another mock) becomes active.
      */
-    val engineIdentity: Any
+    public val engineIdentity: Any
         get() = engine
 
     /**
@@ -44,19 +46,19 @@ internal object LinuxNative : NativeEngine {
      * True when the active engine is the production [RealNativeEngine]. Metadata probe used by
      * runtime self-verification gates (see io.mazewall.seccomp.InstallSelfVerifier).
      */
-    fun isRealEngineActive(): Boolean = engine === RealNativeEngine
+    public fun isRealEngineActive(): Boolean = engine === RealNativeEngine
 
     /**
      * Swaps the active native engine. Used for testing and fault injection.
      */
-    fun setEngine(newEngine: NativeEngine) {
+    public fun setEngine(newEngine: NativeEngine) {
         engine = newEngine
     }
 
     /**
      * Restores the default RealNativeEngine.
      */
-    fun resetToDefault() {
+    public fun resetToDefault() {
         engine = RealNativeEngine
     }
 
@@ -69,8 +71,7 @@ internal object LinuxNative : NativeEngine {
     override val bpf: NativeBpf get() = engine.bpf
 
     /** Kernel-backed liveness probe kept behind the native facade. */
-    internal fun isDescriptorLive(fd: Int): Boolean =
-        fd >= 0 &&
+    public fun isDescriptorLive(fd: Int): Boolean =        fd >= 0 &&
         raw.fcntl(
             FileDescriptor.generic(fd),
             NativeConstants.F_GETFD,
@@ -94,19 +95,19 @@ internal object LinuxNative : NativeEngine {
         /** The call succeeded. */
         public data class Success<out T, out Handled : SyscallHandledState>(
             val value: T,
-            @PublishedApi
             @get:JvmSynthetic
             @set:JvmSynthetic
-            internal var descriptorReceipts: List<io.mazewall.platform.fd.NativeDescriptorReceipt> = emptyList(),
-            @PublishedApi
+            public var descriptorReceipts: List<io.mazewall.platform.fd.NativeDescriptorReceipt> = emptyList(),
             @get:JvmSynthetic
             @set:JvmSynthetic
-            internal var nextDescriptorReceipt: Int = 0,
+            public var nextDescriptorReceipt: Int = 0,
         ) : SyscallResult<T, Handled> {
             @JvmSynthetic
             @Synchronized
-            internal fun takeDescriptorReceipt(): io.mazewall.platform.fd.NativeDescriptorReceipt {
-                check(nextDescriptorReceipt < descriptorReceipts.size) { "Result has no unconsumed native descriptor acquisition receipt" }
+            public fun takeDescriptorReceipt(): io.mazewall.platform.fd.NativeDescriptorReceipt {
+                check(nextDescriptorReceipt < descriptorReceipts.size) {
+                    "Result has no unconsumed native descriptor acquisition receipt"
+                }
                 return descriptorReceipts[nextDescriptorReceipt++]
             }
         }
@@ -153,8 +154,8 @@ internal object LinuxNative : NativeEngine {
 }
 
 /** Immutable view of one [NativeEngine] selected by [LinuxNative.snapshot]. */
-internal class RuntimeSnapshot internal constructor(
-    private val engine: NativeEngine,
+@MazewallInternal
+public class RuntimeSnapshot public constructor(    private val engine: NativeEngine,
 ) : NativeEngine by engine, NativeStackContextProvider {
     override val stackContexts: NativeStackContexts get() = engine.stackContextsOrUnsupported()
     public val engineIdentity: Any get() = engine
@@ -162,16 +163,16 @@ internal class RuntimeSnapshot internal constructor(
 }
 
 @OptIn(ExperimentalContracts::class)
-internal fun <T, H : LinuxNative.SyscallHandledState> LinuxNative.SyscallResult<T, H>.isSuccess(): Boolean {
-    contract {
+@MazewallInternal
+public fun <T, H : LinuxNative.SyscallHandledState> LinuxNative.SyscallResult<T, H>.isSuccess(): Boolean {    contract {
         returns(true) implies (this@isSuccess is LinuxNative.SyscallResult.Success<T, H>)
     }
     return this is LinuxNative.SyscallResult.Success
 }
 
 @OptIn(ExperimentalContracts::class)
-internal fun <T, H : LinuxNative.SyscallHandledState> LinuxNative.SyscallResult<T, H>.isFailure(): Boolean {
-    contract {
+@MazewallInternal
+public fun <T, H : LinuxNative.SyscallHandledState> LinuxNative.SyscallResult<T, H>.isFailure(): Boolean {    contract {
         returns(true) implies (this@isFailure is LinuxNative.SyscallResult.Error<H>)
     }
     return this is LinuxNative.SyscallResult.Error
@@ -181,8 +182,8 @@ internal fun <T, H : LinuxNative.SyscallHandledState> LinuxNative.SyscallResult<
  * Transforms the success value using [transform].
  */
 @OptIn(ExperimentalContracts::class)
-internal inline fun <T, R, H : LinuxNative.SyscallHandledState> LinuxNative.SyscallResult<T, H>.map(transform: (T) -> R): LinuxNative.SyscallResult<R, H> {
-    contract {
+@MazewallInternal
+public inline fun <T, R, H : LinuxNative.SyscallHandledState> LinuxNative.SyscallResult<T, H>.map(transform: (T) -> R): LinuxNative.SyscallResult<R, H> {    contract {
         callsInPlace(transform, InvocationKind.AT_MOST_ONCE)
     }
     return when (this) {
@@ -199,8 +200,8 @@ internal inline fun <T, R, H : LinuxNative.SyscallHandledState> LinuxNative.Sysc
  * Transforms the success value using [transform] which returns another [LinuxNative.SyscallResult].
  */
 @OptIn(ExperimentalContracts::class)
-internal inline fun <T, R, H : LinuxNative.SyscallHandledState> LinuxNative.SyscallResult<T, H>.flatMap(
-    transform: (T) -> LinuxNative.SyscallResult<R, H>
+@MazewallInternal
+public inline fun <T, R, H : LinuxNative.SyscallHandledState> LinuxNative.SyscallResult<T, H>.flatMap(    transform: (T) -> LinuxNative.SyscallResult<R, H>
 ): LinuxNative.SyscallResult<R, H> {
     contract {
         callsInPlace(transform, InvocationKind.AT_MOST_ONCE)
@@ -216,8 +217,8 @@ internal inline fun <T, R, H : LinuxNative.SyscallHandledState> LinuxNative.Sysc
  */
 
 @OptIn(ExperimentalContracts::class)
-internal inline fun <T> LinuxNative.SyscallResult<T, *>.onSuccess(action: (T) -> Unit): LinuxNative.SyscallResult<T, LinuxNative.SyscallHandledState.Handled> {
-    contract {
+@MazewallInternal
+public inline fun <T> LinuxNative.SyscallResult<T, *>.onSuccess(action: (T) -> Unit): LinuxNative.SyscallResult<T, LinuxNative.SyscallHandledState.Handled> {    contract {
         callsInPlace(action, InvocationKind.AT_MOST_ONCE)
     }
     return when (this) {
@@ -238,8 +239,8 @@ internal inline fun <T> LinuxNative.SyscallResult<T, *>.onSuccess(action: (T) ->
  */
 
 @OptIn(ExperimentalContracts::class)
-internal inline fun <T> LinuxNative.SyscallResult<T, *>.onFailure(
-    action: (errno: Int, rawValue: Long) -> Unit
+@MazewallInternal
+public inline fun <T> LinuxNative.SyscallResult<T, *>.onFailure(    action: (errno: Int, rawValue: Long) -> Unit
 ): LinuxNative.SyscallResult<T, LinuxNative.SyscallHandledState.Handled> {
     contract {
         callsInPlace(action, InvocationKind.AT_MOST_ONCE)
@@ -261,8 +262,8 @@ internal inline fun <T> LinuxNative.SyscallResult<T, *>.onFailure(
  * Recovers from an error by applying [transform].
  */
 @OptIn(ExperimentalContracts::class)
-internal inline fun <T> LinuxNative.SyscallResult<T, *>.recover(
-    transform: (errno: Int, rawValue: Long) -> @UnsafeVariance T
+@MazewallInternal
+public inline fun <T> LinuxNative.SyscallResult<T, *>.recover(    transform: (errno: Int, rawValue: Long) -> @UnsafeVariance T
 ): T {
     contract {
         callsInPlace(transform, InvocationKind.AT_MOST_ONCE)
@@ -277,19 +278,19 @@ internal inline fun <T> LinuxNative.SyscallResult<T, *>.recover(
  * Extension properties for [LinuxNative.SyscallResult] of [Long] to provide
  * convenience conversions for common native result types.
  */
-internal fun LinuxNative.SyscallResult.Success<Long, *>.asLong(): Long = value
-
+@MazewallInternal
+public fun LinuxNative.SyscallResult.Success<Long, *>.asLong(): Long = value
 /**
  * Returns the success value as a [FileDescriptor] of [FileDescriptorRole.Generic].
  */
-internal fun LinuxNative.SyscallResult.Success<Long, *>.asFd(): FileDescriptor<FileDescriptorRole.Generic, FdState.Open, FdOwnership.Owned> =
-    getFdOrThrow("asFd")
+@MazewallInternal
+public fun LinuxNative.SyscallResult.Success<Long, *>.asFd(): FileDescriptor<FileDescriptorRole.Generic, FdState.Open, FdOwnership.Owned> =    getFdOrThrow("asFd")
 
 /**
  * Convenience extension for [LinuxNative.SyscallResult] of [Long].
  */
-internal fun LinuxNative.SyscallResult<Long, *>.asInt(): Int =
-    when (this) {
+@MazewallInternal
+public fun LinuxNative.SyscallResult<Long, *>.asInt(): Int =    when (this) {
         is LinuxNative.SyscallResult.Success -> value.toInt()
         is LinuxNative.SyscallResult.Error -> throwErrno("asInt")
     }
@@ -297,22 +298,22 @@ internal fun LinuxNative.SyscallResult<Long, *>.asInt(): Int =
 /**
  * Returns the success value as a [FileDescriptor] of [FileDescriptorRole.Generic] or throws.
  */
-internal fun LinuxNative.SyscallResult<Long, *>.getFdOrThrow(context: String): FileDescriptor<FileDescriptorRole.Generic, FdState.Open, FdOwnership.Owned> =
-    when (this) {
+@MazewallInternal
+public fun LinuxNative.SyscallResult<Long, *>.getFdOrThrow(context: String): FileDescriptor<FileDescriptorRole.Generic, FdState.Open, FdOwnership.Owned> =    when (this) {
         is LinuxNative.SyscallResult.Success -> takeDescriptorReceipt().consume(FileDescriptorRole.Generic)
         is LinuxNative.SyscallResult.Error -> throwErrno(context)
     }
 
 /** Consumes native acquisition evidence while preserving the requested descriptor role. */
-internal fun <R : FileDescriptorRole> LinuxNative.SyscallResult<Long, *>.getFdOrThrow(context: String, role: R): FileDescriptor<R, FdState.Open, FdOwnership.Owned> =
-    when (this) {
+@MazewallInternal
+public fun <R : FileDescriptorRole> LinuxNative.SyscallResult<Long, *>.getFdOrThrow(context: String, role: R): FileDescriptor<R, FdState.Open, FdOwnership.Owned> =    when (this) {
         is LinuxNative.SyscallResult.Success -> takeDescriptorReceipt().consume(role)
         is LinuxNative.SyscallResult.Error -> throwErrno(context)
     }
 
 /** Consumes two native acquisition receipts (e.g., from pipe2 or socketpair) safely. */
-internal fun <R : FileDescriptorRole> LinuxNative.SyscallResult<Long, *>.getFdPairOrThrow(
-    context: String,
+@MazewallInternal
+public fun <R : FileDescriptorRole> LinuxNative.SyscallResult<Long, *>.getFdPairOrThrow(    context: String,
     role: R,
     native: NativeFileSystem = LinuxNative.snapshot().fileSystem,
 ): Pair<FileDescriptor<R, FdState.Open, FdOwnership.Owned>, FileDescriptor<R, FdState.Open, FdOwnership.Owned>> =

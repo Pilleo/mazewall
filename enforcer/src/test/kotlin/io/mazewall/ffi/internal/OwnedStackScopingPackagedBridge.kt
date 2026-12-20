@@ -409,7 +409,11 @@ internal object OwnedStackScopingPackagedBridge {
         val byRole = identity.artifacts().associateBy { it.role() }
         if (mode != "t4-reject-absent-binding") prepareOpenatFixture()
         val agentPath = Path.of(checkNotNull(byRole["agent"]).canonicalPath())
-        val contexts = RealNativeStackContexts.bootstrap(agentPath, identity)
+        val contexts = LiveDeploymentHandle.fromRaw(identity).bootstrap(
+            agentPath,
+            io.mazewall.platform.engine.LinuxNative
+            .snapshot(),
+        )
         val reservation = contexts.reserve(WorkerCapacity(1))
         if (mode.startsWith("t4-reject-")) {
             verifyCheckedFixtureRejection(mode, reservation)

@@ -12,6 +12,7 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.syscall.ErrnoMapping
 import java.io.IOException
 import java.io.InputStream
@@ -24,7 +25,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.LockSupport
 import java.util.concurrent.locks.ReentrantLock
 
-internal enum class SocketDirection {
+@MazewallInternal
+public enum class SocketDirection {
     READ,
     WRITE,
 }
@@ -80,7 +82,8 @@ private data class WaitDecision(
  * - [writeLock] serializes concurrent writers (held across `park`, acquired via `lockInterruptibly`).
  * - [epollStateLock] is short-held only around state transitions and `epoll_ctl` calls (never held across `park` or I/O).
  */
-internal class SocketReadinessCoordinator(
+@MazewallInternal
+public class SocketReadinessCoordinator(
     private val engine: NativeEngine,
     private val poller: SubprocessEpollPoller,
     private val fd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
@@ -93,7 +96,7 @@ internal class SocketReadinessCoordinator(
     private val registration = PollerRegistration.Socket(::onEpollEvents)
     private var state = SocketState()
 
-    fun enterIo(direction: SocketDirection) {
+    public fun enterIo(direction: SocketDirection) {
         acquireDirectionLock(direction)
         val accepted =
             withEpollStateLock {
@@ -110,7 +113,7 @@ internal class SocketReadinessCoordinator(
         }
     }
 
-    fun leaveIo(direction: SocketDirection) {
+    public fun leaveIo(direction: SocketDirection) {
         val closeNow =
             withEpollStateLock {
                 state = state.copy(inFlightIo = maxOf(0, state.inFlightIo - 1))
@@ -127,7 +130,7 @@ internal class SocketReadinessCoordinator(
         }
     }
 
-    fun awaitReady(
+    public fun awaitReady(
         direction: SocketDirection,
         operation: String,
     ) {
@@ -149,7 +152,7 @@ internal class SocketReadinessCoordinator(
         }
     }
 
-    fun shutdownHalf(direction: SocketDirection) {
+    public fun shutdownHalf(direction: SocketDirection) {
         var waiterToWake: Thread? = null
         var otherWaiterToWake: Thread? = null
         val acquired =
@@ -169,7 +172,7 @@ internal class SocketReadinessCoordinator(
         dispatchShutdownAndRelease(direction)
     }
 
-    fun close() {
+    public fun close() {
         var rWaiter: Thread? = null
         var wWaiter: Thread? = null
         val closeNow =
@@ -417,19 +420,20 @@ internal class SocketReadinessCoordinator(
  * Full-duplex Loom-safe `AF_UNIX` stream channel backed by one [SubprocessEpollPoller] registration
  * and a single shared [SubprocessPipeCleaner.CLEANER] lifecycle anchor.
  */
-internal class SubprocessSocketChannel(
+@MazewallInternal
+public class SubprocessSocketChannel(
     engine: NativeEngine,
     poller: SubprocessEpollPoller,
-    internal val fd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+    public val fd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
 ) : AutoCloseable {
     private val coordinator = SocketReadinessCoordinator(engine, poller, fd)
     private val cleanable = SubprocessPipeCleaner.CLEANER.register(this, coordinator)
 
-    val inputStream: InputStream = SubprocessSocketInputStream(engine, coordinator, fd, this)
-    val outputStream: OutputStream = SubprocessSocketOutputStream(engine, coordinator, fd, this)
+    public val inputStream: InputStream = SubprocessSocketInputStream(engine, coordinator, fd, this)
+    public val outputStream: OutputStream = SubprocessSocketOutputStream(engine, coordinator, fd, this)
 
     @Throws(IOException::class)
-    fun shutdownOutput() {
+    public fun shutdownOutput() {
         try {
             coordinator.shutdownHalf(SocketDirection.WRITE)
         } finally {

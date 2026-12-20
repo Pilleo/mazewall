@@ -19,6 +19,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.lifecycle.MazewallInternal
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
 import java.nio.charset.StandardCharsets
@@ -26,7 +27,8 @@ import java.nio.charset.StandardCharsets
 /**
  * Shared utilities for SCM_RIGHTS descriptor passing and AF_UNIX socket connections.
  */
-internal object SupervisorSocketUtils {
+@MazewallInternal
+public object SupervisorSocketUtils {
     public const val AF_UNIX: Int = 1
     public const val SOCK_STREAM: Int = 1
     public const val BACKLOG_SIZE: Int = 128
@@ -152,7 +154,7 @@ internal object SupervisorSocketUtils {
 
     /** Uses the original tracked generations through each native send attempt. */
     @io.mazewall.platform.lifecycle.MazewallInternal
-    internal fun sendDescriptor(
+    public fun sendDescriptor(
         socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership>,
         fdToSend: FileDescriptor<*, FdState.Open, FdOwnership>,
         networking: NativeNetworking,
@@ -287,7 +289,7 @@ internal object SupervisorSocketUtils {
     }
 
     // Receipt validation owns every integer decoded from SCM_RIGHTS before any rejection path.
-    internal fun rejectUnexpectedAncillary(
+    public fun rejectUnexpectedAncillary(
         message: MsghdrSegment,
         control: MemorySegment,
         fileSystem: NativeFileSystem,
@@ -300,7 +302,7 @@ internal object SupervisorSocketUtils {
         throw java.io.IOException("Unexpected or truncated helper ancillary data")
     }
 
-    internal fun <R : FileDescriptorRole> validateReceivedDescriptor(
+    public fun <R : FileDescriptorRole> validateReceivedDescriptor(
         bytesReceived: Long,
         message: MsghdrSegment,
         control: MemorySegment,
@@ -323,7 +325,7 @@ internal object SupervisorSocketUtils {
         return null
     }
 
-    internal fun decodeAllDescriptors(
+    public fun decodeAllDescriptors(
         control: MemorySegment,
         controlLength: Long,
     ): List<Int> {
@@ -353,7 +355,7 @@ internal object SupervisorSocketUtils {
         return result
     }
 
-    internal fun hasOnlyRightsHeaders(
+    public fun hasOnlyRightsHeaders(
         control: MemorySegment,
         controlLength: Long,
     ): Boolean {
@@ -395,7 +397,7 @@ internal object SupervisorSocketUtils {
     // Independent received FDs must be closed before fatal/cancellation failures
     // propagate. Broad capture here never converts failure to success.
     @Suppress("TooGenericExceptionCaught")
-    internal fun closeRejectedDescriptors(
+    public fun closeRejectedDescriptors(
         descriptors: List<Int>,
         role: FileDescriptorRole,
         fileSystem: NativeFileSystem,

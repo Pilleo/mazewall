@@ -14,6 +14,7 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
+import io.mazewall.platform.lifecycle.MazewallInternal
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executor
@@ -21,16 +22,17 @@ import java.util.concurrent.ForkJoinPool
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
-internal sealed interface PollerRegistration {
-    data class Pipe(
+@MazewallInternal
+public sealed interface PollerRegistration {
+    public data class Pipe(
         val onReady: () -> Unit,
     ) : PollerRegistration
 
-    data class Socket(
+    public data class Socket(
         val onReady: (revents: Int) -> Unit,
     ) : PollerRegistration
 
-    data class PidFd(
+    public data class PidFd(
         val onReadable: () -> Unit,
     ) : PollerRegistration
 }
@@ -41,7 +43,8 @@ internal sealed interface PollerRegistration {
  * Uses `eventfd` wakeup to terminate cleanly and dispatches all user-visible completions
  * on [completionExecutor] — never on the `epoll` thread.
  */
-internal class SubprocessEpollPoller internal constructor(
+@MazewallInternal
+public class SubprocessEpollPoller public constructor(
     private val engine: NativeEngine,
     private val completionExecutor: Executor = ForkJoinPool.commonPool(),
     threadName: String = "mazewall-subprocess-epoll",
@@ -66,9 +69,9 @@ internal class SubprocessEpollPoller internal constructor(
             .start(::runLoop)
     }
 
-    fun allocateToken(): Long = nextToken.getAndIncrement()
+    public fun allocateToken(): Long = nextToken.getAndIncrement()
 
-    fun register(
+    public fun register(
         token: Long,
         fd: Int,
         events: Int,
@@ -81,7 +84,7 @@ internal class SubprocessEpollPoller internal constructor(
         )
     }
 
-    fun rearm(
+    public fun rearm(
         token: Long,
         fd: Int,
         events: Int,
@@ -90,7 +93,7 @@ internal class SubprocessEpollPoller internal constructor(
     }
 
     /** Non-throwing `EPOLL_CTL_MOD` safe for use inside the singleton poller loop. */
-    fun tryRearm(
+    public fun tryRearm(
         token: Long,
         fd: Int,
         events: Int,
@@ -104,7 +107,7 @@ internal class SubprocessEpollPoller internal constructor(
         }
     }
 
-    fun unregister(
+    public fun unregister(
         token: Long,
         fd: Int,
     ) {
@@ -119,7 +122,7 @@ internal class SubprocessEpollPoller internal constructor(
         }
     }
 
-    fun dispatchCompletion(action: () -> Unit) {
+    public fun dispatchCompletion(action: () -> Unit) {
         completionExecutor.execute(action)
     }
 
@@ -127,7 +130,7 @@ internal class SubprocessEpollPoller internal constructor(
      * Enqueues cleanup/completion work to be dispatched from the unrestricted epoll thread onto
      * [completionExecutor], avoiding lazy pool worker creation on seccomp-restricted spawn threads.
      */
-    fun enqueueUnrestrictedTask(action: () -> Unit) {
+    public fun enqueueUnrestrictedTask(action: () -> Unit) {
         val task = Runnable(action)
         if (stopped.get()) {
             completionExecutor.execute(task)
@@ -263,7 +266,7 @@ internal class SubprocessEpollPoller internal constructor(
         )
     }
 
-    companion object {
+    public companion object {
         private const val WAKEUP_TOKEN = 0L
         private const val FIRST_USER_TOKEN = 1L
         private const val MAX_EVENTS = 64
@@ -275,7 +278,7 @@ internal class SubprocessEpollPoller internal constructor(
             SubprocessEpollPoller(LinuxNative.snapshot())
         }
 
-        fun shared(): SubprocessEpollPoller = sharedInstance
+        public fun shared(): SubprocessEpollPoller = sharedInstance
 
         private fun openEpoll(engine: NativeEngine): FileDescriptor<FileDescriptorRole.Epoll, FdState.Open, FdOwnership.Owned> =
             engine.subprocess

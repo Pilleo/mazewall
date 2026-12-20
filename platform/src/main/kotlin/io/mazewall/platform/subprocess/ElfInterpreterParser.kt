@@ -1,5 +1,6 @@
 package io.mazewall.platform.subprocess
 
+import io.mazewall.platform.lifecycle.MazewallInternal
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -11,10 +12,11 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 
 /** Dynamic-linking status determined strictly by ELF64 `PT_INTERP` presence. */
-internal sealed interface ElfLinkage {
-    data object Static : ElfLinkage
+@MazewallInternal
+public sealed interface ElfLinkage {
+    public data object Static : ElfLinkage
 
-    data class Dynamic(
+    public data class Dynamic(
         val rawInterpreter: String,
         val resolvedInterpreter: Path,
     ) : ElfLinkage
@@ -33,7 +35,8 @@ private data class ProgramHeaderTable(
  * (`ET_DYN` with no `PT_INTERP`) cleanly from dynamically linked executables, and resolves
  * symlinked interpreters (such as `/lib64/ld-linux-x86-64.so.2`) via `toRealPath()`.
  */
-internal object ElfInterpreterParser {
+@MazewallInternal
+public object ElfInterpreterParser {
     private const val ELF_EHDR_SIZE = 64
     private const val ELF_PHDR_MIN_SIZE = 56
     private const val ELF_MAGIC_0 = 0x7F.toByte()
@@ -57,7 +60,7 @@ internal object ElfInterpreterParser {
     private const val HASH_BYTE = '#'.code.toByte()
     private const val BANG_BYTE = '!'.code.toByte()
 
-    fun parse(
+    public fun parse(
         executable: Path,
         resolveRealPath: (Path) -> Path = { it.toRealPath() },
     ): ElfLinkage {

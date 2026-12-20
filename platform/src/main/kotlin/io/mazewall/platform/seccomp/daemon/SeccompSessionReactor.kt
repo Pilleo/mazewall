@@ -12,12 +12,14 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.lifecycle.MazewallInternal
 
-internal object SeccompSessionReactor {
+@MazewallInternal
+public object SeccompSessionReactor {
     private const val SESSION_POLL_FD_COUNT = 3
     private const val POLLFD_STRUCT_SIZE = 8L
 
-    fun run(
+    public fun run(
         sessionHandler: SeccompSessionHandler,
         socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,

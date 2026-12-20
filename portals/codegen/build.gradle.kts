@@ -1,5 +1,4 @@
 import io.mazewall.build.StageTestKitMavenRepoTask
-import io.mazewall.build.grantFriendAccess
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.attributes.LibraryElements
@@ -33,8 +32,6 @@ kotlin {
         }
     }
 }
-
-grantFriendAccess(setOf("test"), ":portals:runtime", ":platform")
 
 tasks.named<Jar>("jar") {
     manifest {

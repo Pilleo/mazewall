@@ -6,6 +6,7 @@ import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.diagnostics.*
 import io.mazewall.enforcer.engine.*
 import io.mazewall.enforcer.state.*
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.lifecycle.SandboxedPath
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.SeccompAction
@@ -15,7 +16,8 @@ import io.mazewall.seccomp.SeccompInstallationState
 /**
  * Immutable security state of a container (process or thread).
  */
-internal data class ContainerState(
+@MazewallInternal
+public data class ContainerState(
     val filterDepth: Int = 0,
     val defaultAction: SeccompAction = SeccompAction.ACT_ALLOW,
     val syscallActions: Map<Syscall, SeccompAction> = emptyMap(),
@@ -27,9 +29,9 @@ internal data class ContainerState(
     /** Terminal installation failure; independent of applied-policy and engine-state strength. */
     val installationEvidence: InstallationEvidence = InstallationEvidence(),
 ) {
-    val installationFailure: Throwable? get() = installationEvidence.failure
+    public val installationFailure: Throwable? get() = installationEvidence.failure
 
-    val allowedSyscalls: Set<Syscall>?
+    public val allowedSyscalls: Set<Syscall>?
         get() =
             if (defaultAction == SeccompAction.ACT_ALLOW) {
                 null
@@ -38,10 +40,10 @@ internal data class ContainerState(
             }
 
     /** Returns the effective [SeccompAction] for [syscall], falling back to [defaultAction]. */
-    fun effectiveAction(syscall: Syscall): SeccompAction = syscallActions[syscall] ?: defaultAction
+    public fun effectiveAction(syscall: Syscall): SeccompAction = syscallActions[syscall] ?: defaultAction
 
     /** Returns true if the given [syscall] is unconditionally allowed by this state. */
-    fun isSyscallAllowed(syscall: Syscall): Boolean = effectiveAction(syscall) == SeccompAction.ACT_ALLOW
+    public fun isSyscallAllowed(syscall: Syscall): Boolean = effectiveAction(syscall) == SeccompAction.ACT_ALLOW
 
     /**
      * Returns the effective [SeccompAction] for a given syscall number on the specified [arch].
@@ -52,7 +54,7 @@ internal data class ContainerState(
      * corresponding action from [syscallActions] or [defaultAction]. If not found (e.g.,
      * synthetic syscall numbers), returns [defaultAction].
      */
-    fun getEffectiveAction(
+    public fun getEffectiveAction(
         nr: Int,
         arch: Arch,
     ): SeccompAction {
@@ -64,7 +66,7 @@ internal data class ContainerState(
         }
     }
 
-    fun withAppliedFilter(installedFilter: PolicyDefinition<*>): ContainerState {
+    public fun withAppliedFilter(installedFilter: PolicyDefinition<*>): ContainerState {
         val nextDefaultAction = defaultAction.stricter(installedFilter.defaultAction)
         val mergedActions = LinkedHashMap<Syscall, SeccompAction>()
         for (sys in syscallActions.keys + installedFilter.syscallActions.keys) {
@@ -83,7 +85,7 @@ internal data class ContainerState(
         )
     }
 
-    fun withNewSeccompPolicy(
+    public fun withNewSeccompPolicy(
         toInstall: PolicyDefinition<*>,
         newBlocks: Map<Syscall, SeccompAction>,
         newDefaultAction: SeccompAction,
@@ -102,21 +104,22 @@ internal data class ContainerState(
         )
     }
 
-    fun withLandlockPolicy(policy: PolicyDefinition<*>): ContainerState =
+    public fun withLandlockPolicy(policy: PolicyDefinition<*>): ContainerState =
         copy(
         landlockPolicy = policy,
     )
 
-    fun withEngineState(next: SeccompInstallationState): ContainerState = copy(engineState = next)
+    public fun withEngineState(next: SeccompInstallationState): ContainerState = copy(engineState = next)
 
-    fun withInstallationFailure(failure: Throwable): ContainerState = if (installationFailure == null) copy(installationEvidence = installationEvidence.copy(failure = failure)) else this
+    public fun withInstallationFailure(failure: Throwable): ContainerState = if (installationFailure == null) copy(installationEvidence = installationEvidence.copy(failure = failure)) else this
 
-    fun withCetProof(proof: CetThreadProof): ContainerState = copy(installationEvidence = installationEvidence.copy(cet = proof))
+    public fun withCetProof(proof: CetThreadProof): ContainerState = copy(installationEvidence = installationEvidence.copy(cet = proof))
 
-    fun withRetainedInstallationEvidence(prior: InstallationEvidence): ContainerState =
+    public fun withRetainedInstallationEvidence(prior: InstallationEvidence): ContainerState =
         copy(installationEvidence = InstallationEvidence(prior.failure ?: installationFailure, prior.cet ?: installationEvidence.cet))
 
-    internal companion object {
+    @MazewallInternal
+    public companion object {
         /**
          * Resolves the cumulative security state of the current thread,
          * merging both thread-local and global process-wide restrictions.
@@ -132,7 +135,7 @@ internal data class ContainerState(
          * are active or shutting down is unsupported, as the state resolution of late-running
          * tasks may interleave with global state transitions.
          */
-        fun resolveCurrentState(): ContainerState {
+        public fun resolveCurrentState(): ContainerState {
             return ContainmentStateRegistry.resolveCurrentState()
         }
     }

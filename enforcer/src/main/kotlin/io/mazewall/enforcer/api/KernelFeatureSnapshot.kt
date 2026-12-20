@@ -1,12 +1,16 @@
 package io.mazewall.enforcer.api
 
+import io.mazewall.platform.lifecycle.MazewallInternal
+
 /** Internal capability snapshot retaining details omitted by the compatibility matrix. */
-internal data class KernelFeatureSnapshot(
-    val matrix: KernelFeatureMatrix,
-    val landlockCapability: KernelCapability<Int>,
+@MazewallInternal
+public data class KernelFeatureSnapshot(
+    public val matrix: KernelFeatureMatrix,
+    public val landlockCapability: KernelCapability<Int>,
 ) {
-    companion object {
-        fun resolve(provider: PlatformProvider): KernelFeatureSnapshot {
+    @MazewallInternal
+    public companion object {
+        public fun resolve(provider: PlatformProvider): KernelFeatureSnapshot {
             val landlockCapability = provider.getLandlockCapability()
             val matrix =
                 KernelFeatureMatrix(

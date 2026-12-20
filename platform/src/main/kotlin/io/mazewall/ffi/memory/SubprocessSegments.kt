@@ -1,13 +1,15 @@
 package io.mazewall.ffi.memory
 
 import io.mazewall.ffi.Layouts
+import io.mazewall.platform.lifecycle.MazewallInternal
 import java.lang.foreign.MemorySegment
 
 /**
  * Type-safe wrapper for `struct landlock_net_port_attr`.
  */
 @JvmInline
-internal value class LandlockNetPortAttrSegment(
+@MazewallInternal
+public value class LandlockNetPortAttrSegment(
     public val segment: MemorySegment,
 ) {
     public val managed: ManagedSegment get() = ConfinedSegment(segment)
@@ -34,7 +36,8 @@ internal value class LandlockNetPortAttrSegment(
  * Type-safe wrapper for `siginfo_t`.
  */
 @JvmInline
-internal value class SigInfoSegment(
+@MazewallInternal
+public value class SigInfoSegment(
     public val segment: MemorySegment,
 ) {
     public val managed: ManagedSegment get() = ConfinedSegment(segment)
@@ -61,7 +64,8 @@ internal value class SigInfoSegment(
  * Uses unaligned accessors because `x86_64` packs `data` at offset 4.
  */
 @JvmInline
-internal value class EpollEventSegment(
+@MazewallInternal
+public value class EpollEventSegment(
     public val managed: ManagedSegment,
 ) {
     public fun getEvents(index: Int = 0): Int {

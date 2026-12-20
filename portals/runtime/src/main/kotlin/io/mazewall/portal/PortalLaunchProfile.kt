@@ -1,5 +1,6 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.process.JvmLaunchPreparation
 import java.nio.file.Files
 import java.nio.file.Path
@@ -124,8 +125,9 @@ private class IsolatedPortalPreparation(
     }
 }
 
-internal enum class PortalLaunchPreparationMode(
-    val wireName: String,
+@MazewallInternal
+public enum class PortalLaunchPreparationMode(
+    public val wireName: String,
 ) {
     INHERITED("inherited"),
     OPERATOR("operator"),
@@ -134,13 +136,15 @@ internal enum class PortalLaunchPreparationMode(
 }
 
 /** Only declared noncredential marker metadata and resource identities are attested. */
-internal class PortalLaunchContract(
+@MazewallInternal
+public class PortalLaunchContract internal constructor(
     private val present: Map<PortalLaunchMarker, String>,
     private val absent: Set<PortalLaunchMarker>,
     private val forbidden: Set<PortalDescriptorIdentity>,
-    internal val preparationMode: PortalLaunchPreparationMode,
+    @MazewallInternal
+    public val preparationMode: PortalLaunchPreparationMode,
 ) {
-    val requiresStrictDescriptors: Boolean
+    public val requiresStrictDescriptors: Boolean
         get() = preparationMode in setOf(PortalLaunchPreparationMode.STRICT, PortalLaunchPreparationMode.ISOLATED)
 
     init {
@@ -160,11 +164,11 @@ internal class PortalLaunchContract(
         forbidden.sortedWith(compareBy({ it.device }, { it.inode })).forEach { append("f=${it.device}:${it.inode}\n") }
     }
 
-    val identity: String get() = launchDigest(record())
+    public val identity: String get() = launchDigest(record())
 
-    fun argument(): String = Base64.getUrlEncoder().withoutPadding().encodeToString(record().toByteArray(Charsets.US_ASCII))
+    public fun argument(): String = Base64.getUrlEncoder().withoutPadding().encodeToString(record().toByteArray(Charsets.US_ASCII))
 
-    fun checkMarkers() {
+    public fun checkMarkers() {
         present.forEach { (marker, expected) -> require(System.getenv(marker.environmentName) == expected) { "declared child marker does not match launch contract" } }
         absent.forEach { require(System.getenv(it.environmentName) == null) { "declared absent child marker is present" } }
         if (requiresStrictDescriptors) {
@@ -172,7 +176,7 @@ internal class PortalLaunchContract(
         }
     }
 
-    fun checkDescriptors(pid: Long) {
+    public fun checkDescriptors(pid: Long) {
         if (forbidden.isEmpty()) return
         Files.newDirectoryStream(Path.of("/proc/$pid/fd")).use { descriptors ->
             for (path in descriptors) {
@@ -187,22 +191,23 @@ internal class PortalLaunchContract(
         }
     }
 
-    fun checkStdio(pid: Long) {
+    public fun checkStdio(pid: Long) {
         val targets = (0..2).map { Files.readSymbolicLink(Path.of("/proc/$pid/fd/$it")).toString() }
         require(targets.all { it.matches(Regex("pipe:\\[[0-9]+]")) } && targets[1] == targets[2]) { "actual child stdio does not match required merged JDK pipes" }
     }
 
-    companion object {
-        const val VERSION = 2
-        const val MAX_RESOURCES = 32
-        const val MAX_ARGUMENT_BYTES = 16_384
-        const val MAX_MARKER_LENGTH = 128
+    @MazewallInternal
+    public companion object {
+        public const val VERSION: Int = 2
+        public const val MAX_RESOURCES: Int = 32
+        public const val MAX_ARGUMENT_BYTES: Int = 16_384
+        public const val MAX_MARKER_LENGTH: Int = 128
         private const val HEADER_FIELDS = 4
         private const val PREPARATION_FIELD = 1
         private const val STDIO_FIELD = 2
         private const val DESCRIPTORS_FIELD = 3
 
-        fun fromArgument(argument: String): PortalLaunchContract {
+        public fun fromArgument(argument: String): PortalLaunchContract {
             require(argument.length <= MAX_ARGUMENT_BYTES) { "oversized required launch contract" }
             val lines = Base64
                 .getUrlDecoder()

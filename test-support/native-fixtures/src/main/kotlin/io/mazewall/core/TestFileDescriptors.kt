@@ -7,7 +7,7 @@ import io.mazewall.platform.fd.*
 import io.mazewall.platform.syscall.*
 
 /** Test-only native acquisition simulation. Never shipped in the production platform artifact. */
-internal object TestFileDescriptors {
+object TestFileDescriptors {
     fun <R : FileDescriptorRole> adopt(
         value: Int,
         role: R,
@@ -21,13 +21,13 @@ internal object TestFileDescriptors {
     ): FileDescriptor<R, FdState.Open, FdOwnership.Owned> = FileDescriptor.acquired(value, FileDescriptorRole.Generic, arena) as FileDescriptor<R, FdState.Open, FdOwnership.Owned>
 }
 
-internal fun LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>.testAcquisition(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+fun LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>.testAcquisition(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
     when (this) {
         is LinuxNative.SyscallResult.Success -> LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(value).recordDescriptorAcquisition()
         is LinuxNative.SyscallResult.Error -> this
     }
 
-internal fun LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>.testSyscallAcquisition(
+fun LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>.testSyscallAcquisition(
     nr: Long,
     a1: NativeArg,
     a2: NativeArg,

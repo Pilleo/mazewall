@@ -1,15 +1,17 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.lifecycle.MazewallInternal
 import java.util.UUID
 
 /** Expected identity supplied by the authenticated launch service, outside the worker channel. */
-internal data class PortalIsolatedLaunchIdentity(
-    val launchId: UUID,
-    val brokerVisiblePid: Long,
+@MazewallInternal
+public data class PortalIsolatedLaunchIdentity(
+    public val launchId: UUID,
+    public val brokerVisiblePid: Long,
 ) {
     init {
         require(brokerVisiblePid > 0) { "invalid broker-visible worker PID" }
     }
 
-    fun recordFields(): String = "launchId=$launchId\nbrokerVisiblePid=$brokerVisiblePid\n"
+    public fun recordFields(): String = "launchId=$launchId\nbrokerVisiblePid=$brokerVisiblePid\n"
 }

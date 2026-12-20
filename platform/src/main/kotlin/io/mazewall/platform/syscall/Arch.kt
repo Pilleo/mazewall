@@ -476,7 +476,8 @@ public data class Arch(
             }
     }
 
-    internal fun isSimpleDescriptorCreatingSyscall(nr: Long): Boolean {
+    @io.mazewall.platform.lifecycle.MazewallInternal
+    public fun isSimpleDescriptorCreatingSyscall(nr: Long): Boolean {
         val num = nr.toInt()
         return num == open ||
             num == openat ||

@@ -30,6 +30,7 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.NativeCloseFailure
 import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
 import java.util.concurrent.CancellationException
@@ -43,7 +44,8 @@ import java.util.concurrent.atomic.AtomicReference
  * Unified daemon engine for handling seccomp user notification UNIX server, client connections,
  * handshake protocol, and session reactors.
  */
-internal class SeccompDaemonEngine(
+@MazewallInternal
+public class SeccompDaemonEngine(
     private val socketPath: String,
     private val readySentinel: String = "MAZEWALL_DAEMON_READY",
     private val notifHandlerFactory: (
@@ -63,7 +65,7 @@ internal class SeccompDaemonEngine(
     private val hooks: SeccompConnectionHooks = SeccompConnectionHooks(),
 ) {
     private val diagnostics: DiagnosticSink get() = hooks.diagnostics
-    internal val connectionExecutor: ExecutorService = Executors.newFixedThreadPool(maxConnections) { r ->
+    public val connectionExecutor: ExecutorService = Executors.newFixedThreadPool(maxConnections) { r ->
         Thread(r).apply {
             isDaemon = true
             name = "seccomp-conn"
@@ -72,8 +74,7 @@ internal class SeccompDaemonEngine(
 
     private val admissionGate = Any()
     private val admissions = mutableListOf<SeccompAdmissionRecord>()
-    internal val admissionsSnapshot: List<SeccompAdmissionRecord>
-        get() = synchronized(admissionGate) { admissions.toList() }
+    public val admissionsSnapshot: List<SeccompAdmissionRecord> get() = synchronized(admissionGate) { admissions.toList() }
     private var admissionClosed = false
     private val fatalPollFailure = AtomicReference<IllegalStateException?>(null)
 
@@ -100,9 +101,9 @@ internal class SeccompDaemonEngine(
         synchronized(admissionGate) { admissions.removeAll { it === record } }
     }
 
-    public var clientSockets = CopyOnWriteArrayList<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>>()
-        internal set
-
+    public var clientSockets: CopyOnWriteArrayList<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>> =
+        CopyOnWriteArrayList()
+        public set
     private val activeListeners = CopyOnWriteArrayList<FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>>()
     private val incompleteConnections = CopyOnWriteArrayList<SeccompConnection>()
     private val failedServerCloses = CopyOnWriteArrayList<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>>()
@@ -191,7 +192,7 @@ internal class SeccompDaemonEngine(
         throw fatalPollFailure.get() ?: failure
     }
 
-    internal fun applyEvent(event: UnixListenDaemonEvent): UnixListenDaemonTransition {
+    public fun applyEvent(event: UnixListenDaemonEvent): UnixListenDaemonTransition {
         if (event is UnixListenDaemonEvent.ShutdownRequested || event is UnixListenDaemonEvent.AcceptLoopFinished) {
             synchronized(admissionGate) { admissionClosed = true }
         }
@@ -301,7 +302,7 @@ internal class SeccompDaemonEngine(
         }
     }
 
-    internal enum class QueuedAction { RUN, RETIRE }
+    public enum class QueuedAction { RUN, RETIRE }
 
     private inner class OwnedConnectionTask(
         private val record: SeccompAdmissionRecord,
@@ -312,7 +313,7 @@ internal class SeccompDaemonEngine(
         fun retireQueued() = performQueuedAdmission(record, socket, QueuedAction.RETIRE)
     }
 
-    internal fun performQueuedAdmission(
+    public fun performQueuedAdmission(
         record: SeccompAdmissionRecord,
         socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         action: QueuedAction,
@@ -463,7 +464,7 @@ internal class SeccompDaemonEngine(
         }
 
     /** Control reconnect retries its original completed conversation, never another active owner. */
-    internal fun retryConnectionCleanup(socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
+    public fun retryConnectionCleanup(socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
         incompleteConnections.firstOrNull { it.socketFd === socket }?.let { connection ->
             SeccompCleanupInterpreter.closeResources(listOf({ advancePendingSession(connection) }, { cleanupConnection(connection) }), ::recordCleanup)
         }
@@ -622,7 +623,7 @@ internal class SeccompDaemonEngine(
      * Writes the one-byte handshake acknowledgement without allowing EINTR to turn into an
      * unbounded synchronous loop. The deadline is absolute and is never renewed by retries.
      */
-    internal fun writeHandshakeAck(
+    public fun writeHandshakeAck(
         socketFd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>,
         ack: ManagedSegment,
         deadline: Deadline,

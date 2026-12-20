@@ -1,71 +1,175 @@
 package io.mazewall.ffi.internal
 
 import io.mazewall.platform.engine.LiveFailure
+import io.mazewall.platform.lifecycle.MazewallInternal
 import java.lang.foreign.MemoryLayout
 import java.lang.foreign.MemoryLayout.PathElement.groupElement
 import java.lang.foreign.StructLayout
 import java.lang.foreign.ValueLayout.JAVA_INT
 import java.lang.foreign.ValueLayout.JAVA_LONG
 
-internal const val LIVE_ABI_VERSION = 1
-internal const val LIVE_MAX_WORKERS = 256
-internal const val LIVE_MAX_CLASSES = 512
-internal const val LIVE_MAX_METHODS = 4096
-internal const val LIVE_MAX_FRAMES = 128
-internal const val LIVE_MAX_ID = 1152921504606846975L
-internal const val LIVE_ARCH_X86_64 = 1
-internal const val OPEN_ROUTE = 2
-internal const val OPEN0_BINDING = 1
-internal const val OPENAT0_BINDING = 2
-internal const val ALL_BINDINGS = 3
-internal const val PROCESS_TUPLE_SIZE = 3
-internal const val COOKIE_INDEX = 0
-internal const val START_TICKS_INDEX = 1
-internal const val PID_INDEX = 2
-internal const val GENERATION_INDEX = 0
-internal const val CLASS_COUNT_INDEX = 1
-internal const val METHOD_COUNT_INDEX = 2
-internal const val ENROLLMENT_TOKEN_START = 3
+@MazewallInternal
+public const val LIVE_ABI_VERSION: Int = 1
 
-internal const val STATUS_OK = 0
-internal const val STATUS_ABSENT = 1
-internal const val STATUS_INCOMPLETE = 2
-internal const val STATUS_BUSY = 3
-internal const val STATUS_STALE = 4
-internal const val STATUS_UNSUPPORTED = 5
-internal const val STATUS_INVALID_ARGUMENT = 6
-internal const val STATUS_EXHAUSTED = 7
-internal const val STATUS_INTERNAL_FAILURE = 8
+@MazewallInternal
+public const val LIVE_MAX_WORKERS: Int = 256
 
-internal const val MATCH_STATUS_UNAVAILABLE = 0
-internal const val MATCH_STATUS_MATCH = 1
-internal const val MATCH_STATUS_MALFORMED = 2
+@MazewallInternal
+public const val LIVE_MAX_CLASSES: Int = 512
 
-internal const val REASON_NONE = 0
-internal const val REASON_NO_TASK = 1
-internal const val REASON_NO_ACTIVE_INVOCATION = 2
-internal const val REASON_CAPTURE_FAILED = 3
-internal const val REASON_OVERFLOW = 4
-internal const val REASON_UNKNOWN_METHOD = 5
-internal const val REASON_NESTED_OR_CALLBACK = 6
-internal const val REASON_SLOT_CONTENDED = 7
-internal const val REASON_IDENTITY_MISMATCH = 8
-internal const val REASON_GENERATION_INVALID = 9
-internal const val REASON_SHUTDOWN = 10
-internal const val REASON_MISSING_BINDING = 11
-internal const val REASON_RUNTIME_MISMATCH = 12
-internal const val REASON_ABI_MISMATCH = 13
-internal const val REASON_CAPACITY = 14
-internal const val REASON_ID_EXHAUSTED = 15
-internal const val REASON_MALFORMED = 16
-internal const val REASON_NATIVE_FAILURE = 18
-internal const val REASON_RETRANSFORM_UNAVAILABLE = 19
-internal const val REASON_INSTALLATION_REVOKED = 20
-internal const val REASON_NOT_PHYSICALLY_RETIRED = 21
-internal const val REASON_CLEANUP_PENDING = 22
+@MazewallInternal
+public const val LIVE_MAX_METHODS: Int = 4096
 
-internal object LiveStackLayouts {
-    val request: StructLayout = MemoryLayout.structLayout(
+@MazewallInternal
+public const val LIVE_MAX_FRAMES: Int = 128
+
+@MazewallInternal
+public const val LIVE_MAX_ID: Long = 1152921504606846975L
+
+@MazewallInternal
+public const val LIVE_ARCH_X86_64: Int = 1
+
+@MazewallInternal
+public const val OPEN_ROUTE: Int = 2
+
+@MazewallInternal
+public const val OPEN0_BINDING: Int = 1
+
+@MazewallInternal
+public const val OPENAT0_BINDING: Int = 2
+
+@MazewallInternal
+public const val ALL_BINDINGS: Int = 3
+
+@MazewallInternal
+public const val PROCESS_TUPLE_SIZE: Int = 3
+
+@MazewallInternal
+public const val COOKIE_INDEX: Int = 0
+
+@MazewallInternal
+public const val START_TICKS_INDEX: Int = 1
+
+@MazewallInternal
+public const val PID_INDEX: Int = 2
+
+@MazewallInternal
+public const val GENERATION_INDEX: Int = 0
+
+@MazewallInternal
+public const val CLASS_COUNT_INDEX: Int = 1
+
+@MazewallInternal
+public const val METHOD_COUNT_INDEX: Int = 2
+
+@MazewallInternal
+public const val ENROLLMENT_TOKEN_START: Int = 3
+
+@MazewallInternal
+public const val STATUS_OK: Int = 0
+
+@MazewallInternal
+public const val STATUS_ABSENT: Int = 1
+
+@MazewallInternal
+public const val STATUS_INCOMPLETE: Int = 2
+
+@MazewallInternal
+public const val STATUS_BUSY: Int = 3
+
+@MazewallInternal
+public const val STATUS_STALE: Int = 4
+
+@MazewallInternal
+public const val STATUS_UNSUPPORTED: Int = 5
+
+@MazewallInternal
+public const val STATUS_INVALID_ARGUMENT: Int = 6
+
+@MazewallInternal
+public const val STATUS_EXHAUSTED: Int = 7
+
+@MazewallInternal
+public const val STATUS_INTERNAL_FAILURE: Int = 8
+
+@MazewallInternal
+public const val MATCH_STATUS_UNAVAILABLE: Int = 0
+
+@MazewallInternal
+public const val MATCH_STATUS_MATCH: Int = 1
+
+@MazewallInternal
+public const val MATCH_STATUS_MALFORMED: Int = 2
+
+@MazewallInternal
+public const val REASON_NONE: Int = 0
+
+@MazewallInternal
+public const val REASON_NO_TASK: Int = 1
+
+@MazewallInternal
+public const val REASON_NO_ACTIVE_INVOCATION: Int = 2
+
+@MazewallInternal
+public const val REASON_CAPTURE_FAILED: Int = 3
+
+@MazewallInternal
+public const val REASON_OVERFLOW: Int = 4
+
+@MazewallInternal
+public const val REASON_UNKNOWN_METHOD: Int = 5
+
+@MazewallInternal
+public const val REASON_NESTED_OR_CALLBACK: Int = 6
+
+@MazewallInternal
+public const val REASON_SLOT_CONTENDED: Int = 7
+
+@MazewallInternal
+public const val REASON_IDENTITY_MISMATCH: Int = 8
+
+@MazewallInternal
+public const val REASON_GENERATION_INVALID: Int = 9
+
+@MazewallInternal
+public const val REASON_SHUTDOWN: Int = 10
+
+@MazewallInternal
+public const val REASON_MISSING_BINDING: Int = 11
+
+@MazewallInternal
+public const val REASON_RUNTIME_MISMATCH: Int = 12
+
+@MazewallInternal
+public const val REASON_ABI_MISMATCH: Int = 13
+
+@MazewallInternal
+public const val REASON_CAPACITY: Int = 14
+
+@MazewallInternal
+public const val REASON_ID_EXHAUSTED: Int = 15
+
+@MazewallInternal
+public const val REASON_MALFORMED: Int = 16
+
+@MazewallInternal
+public const val REASON_NATIVE_FAILURE: Int = 18
+
+@MazewallInternal
+public const val REASON_RETRANSFORM_UNAVAILABLE: Int = 19
+
+@MazewallInternal
+public const val REASON_INSTALLATION_REVOKED: Int = 20
+
+@MazewallInternal
+public const val REASON_NOT_PHYSICALLY_RETIRED: Int = 21
+
+@MazewallInternal
+public const val REASON_CLEANUP_PENDING: Int = 22
+
+@MazewallInternal
+public object LiveStackLayouts {
+    public val request: StructLayout = MemoryLayout.structLayout(
         JAVA_INT.withName("abi_version"),
         JAVA_INT.withName("struct_bytes"),
         JAVA_INT.withName("operation"),
@@ -82,8 +186,8 @@ internal object LiveStackLayouts {
         JAVA_INT.withName("worker_capacity"),
         JAVA_INT.withName("reserved1"),
     )
-    val frame: StructLayout = MemoryLayout.structLayout(JAVA_LONG.withName("method_token"), JAVA_LONG.withName("location"))
-    val snapshot: StructLayout = MemoryLayout.structLayout(
+    public val frame: StructLayout = MemoryLayout.structLayout(JAVA_LONG.withName("method_token"), JAVA_LONG.withName("location"))
+    public val snapshot: StructLayout = MemoryLayout.structLayout(
         JAVA_INT.withName("abi_version"),
         JAVA_INT.withName("struct_bytes"),
         JAVA_INT.withName("status"),
@@ -103,7 +207,7 @@ internal object LiveStackLayouts {
         JAVA_INT.withName("frame_count"),
         MemoryLayout.sequenceLayout(LIVE_MAX_FRAMES.toLong(), frame).withName("frames"),
     )
-    val receipt: StructLayout = MemoryLayout.structLayout(
+    public val receipt: StructLayout = MemoryLayout.structLayout(
         JAVA_INT.withName("abi_version"),
         JAVA_INT.withName("struct_bytes"),
         JAVA_INT.withName("status"),
@@ -120,7 +224,7 @@ internal object LiveStackLayouts {
         JAVA_INT.withName("worker_capacity"),
         JAVA_INT.withName("allocated_slots"),
     )
-    val info: StructLayout = MemoryLayout.structLayout(
+    public val info: StructLayout = MemoryLayout.structLayout(
         JAVA_INT.withName("abi_version"),
         JAVA_INT.withName("struct_bytes"),
         JAVA_INT.withName("status"),
@@ -136,7 +240,7 @@ internal object LiveStackLayouts {
         JAVA_INT.withName("binding_mask"),
         JAVA_INT.withName("reserved"),
     )
-    val matchRequest: StructLayout = MemoryLayout.structLayout(
+    public val matchRequest: StructLayout = MemoryLayout.structLayout(
         request.withName("request"),
         JAVA_LONG.withName("expected_publication"),
         JAVA_INT.withName("kind"),
@@ -152,88 +256,89 @@ internal object LiveStackLayouts {
         JAVA_INT.withName("status"),
         JAVA_INT.withName("reserved"),
     )
-    val matchResult: StructLayout = rawMatchResult.withByteAlignment(JAVA_LONG.byteAlignment())
+    public val matchResult: StructLayout = rawMatchResult.withByteAlignment(JAVA_LONG.byteAlignment())
 
-    val requestBytes = request.byteSize().toInt()
-    val snapshotBytes = snapshot.byteSize().toInt()
-    val receiptBytes = receipt.byteSize().toInt()
-    val infoBytes = info.byteSize().toInt()
-    val matchRequestBytes = matchRequest.byteSize().toInt()
-    val matchResultBytes = matchResult.byteSize().toInt()
-    val alignment = info.byteAlignment()
-    val versionOffset = info.byteOffset(groupElement("abi_version"))
-    val bytesOffset = info.byteOffset(groupElement("struct_bytes"))
-    val statusOffset = info.byteOffset(groupElement("status"))
-    val reasonOffset = info.byteOffset(groupElement("reason"))
-    val payloadOffset = info.byteOffset(groupElement("process_cookie"))
+    public val requestBytes: Int = request.byteSize().toInt()
+    public val snapshotBytes: Int = snapshot.byteSize().toInt()
+    public val receiptBytes: Int = receipt.byteSize().toInt()
+    public val infoBytes: Int = info.byteSize().toInt()
+    public val matchRequestBytes: Int = matchRequest.byteSize().toInt()
+    public val matchResultBytes: Int = matchResult.byteSize().toInt()
+    public val alignment: Long = info.byteAlignment()
+    public val versionOffset: Long = info.byteOffset(groupElement("abi_version"))
+    public val bytesOffset: Long = info.byteOffset(groupElement("struct_bytes"))
+    public val statusOffset: Long = info.byteOffset(groupElement("status"))
+    public val reasonOffset: Long = info.byteOffset(groupElement("reason"))
+    public val payloadOffset: Long = info.byteOffset(groupElement("process_cookie"))
 
-    val requestVersion = request.byteOffset(groupElement("abi_version"))
-    val requestSize = request.byteOffset(groupElement("struct_bytes"))
-    val requestOperation = request.byteOffset(groupElement("operation"))
-    val requestCookie = request.byteOffset(groupElement("process_cookie"))
-    val requestStartTicks = request.byteOffset(groupElement("process_start_ticks"))
-    val requestInstallation = request.byteOffset(groupElement("installation_id"))
-    val requestWorker = request.byteOffset(groupElement("worker_id"))
-    val requestTask = request.byteOffset(groupElement("task_id"))
-    val requestGeneration = request.byteOffset(groupElement("code_generation"))
-    val requestInvocation = request.byteOffset(groupElement("invocation_id"))
-    val requestPid = request.byteOffset(groupElement("tgid"))
-    val requestTid = request.byteOffset(groupElement("tid"))
-    val requestCapacity = request.byteOffset(groupElement("worker_capacity"))
+    public val requestVersion: Long = request.byteOffset(groupElement("abi_version"))
+    public val requestSize: Long = request.byteOffset(groupElement("struct_bytes"))
+    public val requestOperation: Long = request.byteOffset(groupElement("operation"))
+    public val requestCookie: Long = request.byteOffset(groupElement("process_cookie"))
+    public val requestStartTicks: Long = request.byteOffset(groupElement("process_start_ticks"))
+    public val requestInstallation: Long = request.byteOffset(groupElement("installation_id"))
+    public val requestWorker: Long = request.byteOffset(groupElement("worker_id"))
+    public val requestTask: Long = request.byteOffset(groupElement("task_id"))
+    public val requestGeneration: Long = request.byteOffset(groupElement("code_generation"))
+    public val requestInvocation: Long = request.byteOffset(groupElement("invocation_id"))
+    public val requestPid: Long = request.byteOffset(groupElement("tgid"))
+    public val requestTid: Long = request.byteOffset(groupElement("tid"))
+    public val requestCapacity: Long = request.byteOffset(groupElement("worker_capacity"))
 
-    val snapshotCookie = snapshot.byteOffset(groupElement("process_cookie"))
-    val snapshotStartTicks = snapshot.byteOffset(groupElement("process_start_ticks"))
-    val snapshotInstallation = snapshot.byteOffset(groupElement("installation_id"))
-    val snapshotWorker = snapshot.byteOffset(groupElement("worker_id"))
-    val snapshotTask = snapshot.byteOffset(groupElement("task_id"))
-    val snapshotGeneration = snapshot.byteOffset(groupElement("code_generation"))
-    val snapshotInvocation = snapshot.byteOffset(groupElement("invocation_id"))
-    val snapshotParent = snapshot.byteOffset(groupElement("parent_invocation_id"))
-    val snapshotPublication = snapshot.byteOffset(groupElement("publication_id"))
-    val snapshotPid = snapshot.byteOffset(groupElement("tgid"))
-    val snapshotTid = snapshot.byteOffset(groupElement("tid"))
-    val snapshotBinding = snapshot.byteOffset(groupElement("binding"))
-    val snapshotCount = snapshot.byteOffset(groupElement("frame_count"))
-    val snapshotFrames = snapshot.byteOffset(groupElement("frames"))
-    val frameStride = frame.byteSize()
-    val frameToken = frame.byteOffset(groupElement("method_token"))
-    val frameLocation = frame.byteOffset(groupElement("location"))
+    public val snapshotCookie: Long = snapshot.byteOffset(groupElement("process_cookie"))
+    public val snapshotStartTicks: Long = snapshot.byteOffset(groupElement("process_start_ticks"))
+    public val snapshotInstallation: Long = snapshot.byteOffset(groupElement("installation_id"))
+    public val snapshotWorker: Long = snapshot.byteOffset(groupElement("worker_id"))
+    public val snapshotTask: Long = snapshot.byteOffset(groupElement("task_id"))
+    public val snapshotGeneration: Long = snapshot.byteOffset(groupElement("code_generation"))
+    public val snapshotInvocation: Long = snapshot.byteOffset(groupElement("invocation_id"))
+    public val snapshotParent: Long = snapshot.byteOffset(groupElement("parent_invocation_id"))
+    public val snapshotPublication: Long = snapshot.byteOffset(groupElement("publication_id"))
+    public val snapshotPid: Long = snapshot.byteOffset(groupElement("tgid"))
+    public val snapshotTid: Long = snapshot.byteOffset(groupElement("tid"))
+    public val snapshotBinding: Long = snapshot.byteOffset(groupElement("binding"))
+    public val snapshotCount: Long = snapshot.byteOffset(groupElement("frame_count"))
+    public val snapshotFrames: Long = snapshot.byteOffset(groupElement("frames"))
+    public val frameStride: Long = frame.byteSize()
+    public val frameToken: Long = frame.byteOffset(groupElement("method_token"))
+    public val frameLocation: Long = frame.byteOffset(groupElement("location"))
 
-    val receiptCookie = receipt.byteOffset(groupElement("process_cookie"))
-    val receiptStartTicks = receipt.byteOffset(groupElement("process_start_ticks"))
-    val receiptInstallation = receipt.byteOffset(groupElement("installation_id"))
-    val receiptWorker = receipt.byteOffset(groupElement("worker_id"))
-    val receiptTask = receipt.byteOffset(groupElement("task_id"))
-    val receiptGeneration = receipt.byteOffset(groupElement("code_generation"))
-    val receiptInvocation = receipt.byteOffset(groupElement("invocation_id"))
-    val receiptPid = receipt.byteOffset(groupElement("tgid"))
-    val receiptTid = receipt.byteOffset(groupElement("tid"))
-    val receiptCapacity = receipt.byteOffset(groupElement("worker_capacity"))
-    val receiptSlots = receipt.byteOffset(groupElement("allocated_slots"))
+    public val receiptCookie: Long = receipt.byteOffset(groupElement("process_cookie"))
+    public val receiptStartTicks: Long = receipt.byteOffset(groupElement("process_start_ticks"))
+    public val receiptInstallation: Long = receipt.byteOffset(groupElement("installation_id"))
+    public val receiptWorker: Long = receipt.byteOffset(groupElement("worker_id"))
+    public val receiptTask: Long = receipt.byteOffset(groupElement("task_id"))
+    public val receiptGeneration: Long = receipt.byteOffset(groupElement("code_generation"))
+    public val receiptInvocation: Long = receipt.byteOffset(groupElement("invocation_id"))
+    public val receiptPid: Long = receipt.byteOffset(groupElement("tgid"))
+    public val receiptTid: Long = receipt.byteOffset(groupElement("tid"))
+    public val receiptCapacity: Long = receipt.byteOffset(groupElement("worker_capacity"))
+    public val receiptSlots: Long = receipt.byteOffset(groupElement("allocated_slots"))
 
-    val infoCookie = info.byteOffset(groupElement("process_cookie"))
-    val infoStartTicks = info.byteOffset(groupElement("process_start_ticks"))
-    val infoPid = info.byteOffset(groupElement("tgid"))
-    val infoArch = info.byteOffset(groupElement("arch"))
-    val infoWorkers = info.byteOffset(groupElement("max_workers"))
-    val infoClasses = info.byteOffset(groupElement("max_classes"))
-    val infoMethods = info.byteOffset(groupElement("max_methods"))
-    val infoFrames = info.byteOffset(groupElement("max_frames"))
-    val infoBindings = info.byteOffset(groupElement("binding_mask"))
-    val infoReserved = info.byteOffset(groupElement("reserved"))
+    public val infoCookie: Long = info.byteOffset(groupElement("process_cookie"))
+    public val infoStartTicks: Long = info.byteOffset(groupElement("process_start_ticks"))
+    public val infoPid: Long = info.byteOffset(groupElement("tgid"))
+    public val infoArch: Long = info.byteOffset(groupElement("arch"))
+    public val infoWorkers: Long = info.byteOffset(groupElement("max_workers"))
+    public val infoClasses: Long = info.byteOffset(groupElement("max_classes"))
+    public val infoMethods: Long = info.byteOffset(groupElement("max_methods"))
+    public val infoFrames: Long = info.byteOffset(groupElement("max_frames"))
+    public val infoBindings: Long = info.byteOffset(groupElement("binding_mask"))
+    public val infoReserved: Long = info.byteOffset(groupElement("reserved"))
 
-    val matchRequestExpectedPublication = matchRequest.byteOffset(groupElement("expected_publication"))
-    val matchRequestKind = matchRequest.byteOffset(groupElement("kind"))
-    val matchRequestFlagsBits = matchRequest.byteOffset(groupElement("flags_bits"))
-    val matchRequestModeBits = matchRequest.byteOffset(groupElement("mode_bits"))
-    val matchRequestDirfdBits = matchRequest.byteOffset(groupElement("dirfd_bits"))
-    val matchRequestPathBits = matchRequest.byteOffset(groupElement("path_bits"))
-    val matchRequestReserved = matchRequest.byteOffset(groupElement("reserved"))
-    val matchResultReserved = matchResult.byteOffset(groupElement("reserved"))
+    public val matchRequestExpectedPublication: Long = matchRequest.byteOffset(groupElement("expected_publication"))
+    public val matchRequestKind: Long = matchRequest.byteOffset(groupElement("kind"))
+    public val matchRequestFlagsBits: Long = matchRequest.byteOffset(groupElement("flags_bits"))
+    public val matchRequestModeBits: Long = matchRequest.byteOffset(groupElement("mode_bits"))
+    public val matchRequestDirfdBits: Long = matchRequest.byteOffset(groupElement("dirfd_bits"))
+    public val matchRequestPathBits: Long = matchRequest.byteOffset(groupElement("path_bits"))
+    public val matchRequestReserved: Long = matchRequest.byteOffset(groupElement("reserved"))
+    public val matchResultReserved: Long = matchResult.byteOffset(groupElement("reserved"))
 }
 
-internal enum class LiveStackOperation(
-    val wire: Int,
+@MazewallInternal
+public enum class LiveStackOperation(
+    public val wire: Int,
 ) {
     Copy(0),
     Reserve(1),
@@ -246,14 +351,17 @@ internal enum class LiveStackOperation(
     RetireInstallation(8),
 }
 
-internal data class LiveReceipt(
+@MazewallInternal
+public data class LiveReceipt(
     val installation: Long,
     val worker: Long,
     val task: Long,
 )
 
-internal class MalformedResult : IllegalStateException("Malformed live native result")
+@MazewallInternal
+public class MalformedResult : IllegalStateException("Malformed live native result")
 
-internal class NativeRefusal(
-    val failure: LiveFailure,
+@MazewallInternal
+public class NativeRefusal(
+    public val failure: LiveFailure,
 ) : RuntimeException()

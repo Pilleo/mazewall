@@ -3,7 +3,7 @@ package io.mazewall.platform.lifecycle
 import java.nio.file.Files
 import java.nio.file.Path
 
-internal object TestProcessLauncher {
+object TestProcessLauncher {
     fun startWithLog(
         builder: ProcessBuilder,
         log: Path,

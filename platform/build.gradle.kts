@@ -1,5 +1,4 @@
 import io.mazewall.build.configureJpmsModule
-import io.mazewall.build.grantFriendAccess
 import io.mazewall.build.registerKernelSourceSet
 import java.math.BigDecimal
 
@@ -23,7 +22,21 @@ kotlin {
     jvmToolchain(25)
     explicitApi()
     @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
-    abiValidation()
+    abiValidation {
+        filters {
+            exclude {
+                annotatedWith.add("io.mazewall.platform.lifecycle.MazewallInternal")
+                byNames.addAll(
+                    "io.mazewall.ffi.**",
+                    "io.mazewall.platform.engine.**",
+                    "io.mazewall.platform.socket.**",
+                    "io.mazewall.platform.daemon.**",
+                    "io.mazewall.platform.seccomp.**",
+                    "io.mazewall.platform.subprocess.**",
+                )
+            }
+        }
+    }
 }
 
 registerKernelSourceSet("integrationTest")
@@ -113,8 +126,6 @@ tasks.test {
     dependsOn(compileCAbiOracle)
     inputs.file(cAbiOracle).withPropertyName("cAbiOracle").withPathSensitivity(PathSensitivity.NONE)
 }
-
-grantFriendAccess(setOf("test", "integrationTest"), ":test-support:shared", ":test-support:native-fixtures")
 
 dependencies {
     testImplementation(project(":test-support:shared"))

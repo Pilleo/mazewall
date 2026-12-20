@@ -29,7 +29,7 @@ import java.nio.file.attribute.BasicFileAttributes
  * Disable temporarily with -Dmazewall.fdguard=off (diagnostics only - never to
  * make a failing test pass).
  */
-class ForeignFdGuard internal constructor(
+class ForeignFdGuard constructor(
     private val inspectionRoot: Path,
     private val readLink: (Path) -> Path,
 ) : BeforeEachCallback,

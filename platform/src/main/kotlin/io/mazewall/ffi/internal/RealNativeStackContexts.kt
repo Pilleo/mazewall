@@ -37,6 +37,7 @@ import io.mazewall.platform.engine.WorkerCapacity
 import io.mazewall.platform.engine.WorkerId
 import io.mazewall.platform.engine.WorkerOwner
 import io.mazewall.platform.engine.WorkerRegistrationReceipt
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.lifecycle.Tid
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
@@ -54,7 +55,8 @@ import java.lang.reflect.Method
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicReference
 
-internal class RealNativeStackContexts private constructor(
+@MazewallInternal
+public class RealNativeStackContexts private constructor(
     private val binding: Binding,
     private val runtime: RuntimeSnapshot,
     private val process: ProcessIdentity,
@@ -66,20 +68,10 @@ internal class RealNativeStackContexts private constructor(
     private constructor(binding: Binding, runtime: RuntimeSnapshot, process: ProcessIdentity, bridge: LiveStackBridge, bindingMask: Int) :
         this(binding, runtime, process, bridge, bindingMask, noAfterValidated)
 
-    internal sealed interface BootstrapResult {
-        sealed interface Checked : BootstrapResult {
-            fun contextsFor(
-                identity: LiveStackBootstrap.LiveDeploymentIdentity,
-                runtime: RuntimeSnapshot,
-            ): NativeStackContexts
+    public sealed interface BootstrapResult {
+        public sealed interface Checked : BootstrapResult
 
-            fun revalidate(
-                identity: LiveStackBootstrap.LiveDeploymentIdentity,
-                runtime: RuntimeSnapshot,
-            ): BootstrapResult
-        }
-
-        data class Refused(
+        public data class Refused(
             val failure: LiveFailure,
         ) : BootstrapResult
     }
@@ -94,7 +86,7 @@ internal class RealNativeStackContexts private constructor(
     private val corruption = AtomicReference<Corruption?>()
     private val receiptKey = Any()
 
-    internal fun matchesReceiptKey(candidate: Any): Boolean = candidate === receiptKey
+    public fun matchesReceiptKey(candidate: Any): Boolean = candidate === receiptKey
 
     private class Binding(
         val arena: Arena,
@@ -562,14 +554,26 @@ internal class RealNativeStackContexts private constructor(
         }
     }
 
-    companion object {
+    public companion object {
         private val noAfterValidated: (Int) -> Unit = {}
         private val identityFailure = LiveFailure(LiveFailureStatus.Stale, LiveFailureReason.IdentityMismatch)
 
-        fun bootstrap(
+        internal fun bootstrap(
             agentArtifact: Path,
             identity: LiveStackBootstrap.LiveDeploymentIdentity,
         ): NativeStackContexts = bootstrap(agentArtifact, identity, LinuxNative.snapshot())
+
+        internal fun contextsFor(
+            checked: BootstrapResult.Checked,
+            identity: LiveStackBootstrap.LiveDeploymentIdentity,
+            runtime: RuntimeSnapshot,
+        ): NativeStackContexts = (checked as CheckedImpl).contextsFor(identity, runtime)
+
+        internal fun revalidate(
+            checked: BootstrapResult.Checked,
+            identity: LiveStackBootstrap.LiveDeploymentIdentity,
+            runtime: RuntimeSnapshot,
+        ): BootstrapResult = (checked as CheckedImpl).revalidate(identity, runtime)
 
         internal fun bootstrap(
             agentArtifact: Path,
@@ -577,7 +581,7 @@ internal class RealNativeStackContexts private constructor(
             runtime: RuntimeSnapshot,
         ): NativeStackContexts =
             when (val result = bootstrapChecked(agentArtifact, identity, runtime)) {
-                is BootstrapResult.Checked -> result.contextsFor(identity, runtime)
+                is BootstrapResult.Checked -> contextsFor(result, identity, runtime)
                 is BootstrapResult.Refused -> RefusingContexts(result.failure)
             }
 
@@ -588,7 +592,7 @@ internal class RealNativeStackContexts private constructor(
         ) : BootstrapResult.Checked {
             private val adapter = checkedAdapter(agentArtifact, identity, runtime)
 
-            override fun contextsFor(
+            fun contextsFor(
                 identity: LiveStackBootstrap.LiveDeploymentIdentity,
                 runtime: RuntimeSnapshot,
             ): NativeStackContexts {
@@ -596,7 +600,7 @@ internal class RealNativeStackContexts private constructor(
                 return adapter
             }
 
-            override fun revalidate(
+            fun revalidate(
                 identity: LiveStackBootstrap.LiveDeploymentIdentity,
                 runtime: RuntimeSnapshot,
             ): BootstrapResult {
@@ -712,7 +716,7 @@ internal class RealNativeStackContexts private constructor(
             ): LiveRead = LiveStackProtocolCodec.refusedReadForFailure(failure)
         }
 
-        internal fun resolveOptionalMatchHandle(
+        public fun resolveOptionalMatchHandle(
             lookup: SymbolLookup,
             bind: (MemorySegment, FunctionDescriptor) -> MethodHandle,
         ): MethodHandle? =
@@ -753,17 +757,18 @@ internal class RealNativeStackContexts private constructor(
     }
 }
 
-internal interface LiveStackBridge {
-    fun enroll(
+@MazewallInternal
+public interface LiveStackBridge {
+    public fun enroll(
         installation: Long,
         owners: Array<Class<*>>,
         methods: Array<Executable>,
     ): LongArray
 
-    fun checkSeal(
+    public fun checkSeal(
         installation: Long,
         generation: Long,
     )
 
-    fun prepareWorker()
+    public fun prepareWorker()
 }

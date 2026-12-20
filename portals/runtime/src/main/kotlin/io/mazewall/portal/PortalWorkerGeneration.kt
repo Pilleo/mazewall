@@ -1,30 +1,34 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.lifecycle.MazewallInternal
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.jar.JarFile
 
-internal class PortalWorkerLaunch(
+@MazewallInternal
+public class PortalWorkerLaunch(
     manifests: List<PortalServiceManifest>,
-    val artifact: PortalWorkerArtifact,
-    val measurement: PortalGenerationMeasurement = PortalGenerationMeasurement.Actual,
+    public val artifact: PortalWorkerArtifact,
+    public val measurement: PortalGenerationMeasurement = PortalGenerationMeasurement.Actual,
 ) {
-    val manifests: List<PortalServiceManifest> = java.util.List.copyOf(manifests)
+    public val manifests: List<PortalServiceManifest> = java.util.List.copyOf(manifests)
 }
 
 /** Identity of actual launch inputs, captured independently on both sides before guest entry. */
-internal data class PortalWorkerGeneration(
-    val inputs: String,
-    val manifests: String,
-    val runtime: String,
+@MazewallInternal
+public data class PortalWorkerGeneration(
+    public val inputs: String,
+    public val manifests: String,
+    public val runtime: String,
 ) {
-    companion object {
+    @MazewallInternal
+    public companion object {
         private const val RESOURCE_ROOT = "META-INF/mazewall/portal"
         private const val MAX_METADATA_BYTES = 4096
 
-        fun capture(
+        public fun capture(
             classpath: String,
             bundle: Path?,
             manifests: List<PortalServiceManifest>,
@@ -46,7 +50,7 @@ internal data class PortalWorkerGeneration(
                 runtimeDigest(),
             )
 
-        fun captureRaw(
+        public fun captureRaw(
             workerClasspath: String,
             handlerClassName: String,
             handlerClasspath: List<Path>,
@@ -107,7 +111,7 @@ internal data class PortalWorkerGeneration(
         private fun runtimeDigest(): String = digest(listOf("java.runtime.version", "java.vendor", "java.vm.name", "os.arch", "java.home").joinToString("\n") { "$it=${System.getProperty(it)}" })
 
         /** Reads metadata as data only: no worker classes or guest initializers are loaded in the host. */
-        fun readManifests(
+        public fun readManifests(
             classpath: String,
             budget: PortalMeasurementBudget = PortalMeasurementBudget(),
         ): List<PortalServiceManifest> {

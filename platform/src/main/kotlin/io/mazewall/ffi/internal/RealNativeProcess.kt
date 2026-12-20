@@ -11,6 +11,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.ebadfUnlessLive
 import io.mazewall.platform.fd.recordDescriptorAcquisition
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.PrctlCommand
@@ -54,7 +55,8 @@ private object NativeOpenFileLimit {
     }
 }
 
-internal object RealNativeProcess : NativeProcess {
+@MazewallInternal
+public object RealNativeProcess : NativeProcess {
     private const val TASK_COMM_LEN = 16L
 
     private val PRCTL: MethodHandle =

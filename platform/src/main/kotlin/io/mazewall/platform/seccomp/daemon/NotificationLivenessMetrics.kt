@@ -6,7 +6,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 /** Process-local cumulative counters. Values saturate at [Long.MAX_VALUE]; no identities are retained. */
 @MazewallInternal
-internal data class NotificationLivenessSnapshot(
+public data class NotificationLivenessSnapshot(
     public val started: Long = 0,
     public val deadlineExpiries: Long = 0,
     public val sent: Long = 0,
@@ -25,21 +25,22 @@ internal data class NotificationLivenessSnapshot(
 
 /** Internal diagnostics for this daemon process; obtaining a snapshot never resets counters. */
 @MazewallInternal
-internal object NotificationLivenessMetrics {
-    internal val counters = NotificationLivenessCounters()
+public object NotificationLivenessMetrics {
+    public val counters: NotificationLivenessCounters = NotificationLivenessCounters()
 
     public fun snapshot(): NotificationLivenessSnapshot = counters.snapshot()
 }
 
 /** A single atomic publication makes each immutable snapshot consistent under concurrent sessions. */
-internal class NotificationLivenessCounters(
+@MazewallInternal
+public class NotificationLivenessCounters(
     initial: NotificationLivenessSnapshot = NotificationLivenessSnapshot(),
 ) {
     private val state = AtomicReference(initial)
 
-    fun snapshot(): NotificationLivenessSnapshot = state.get()
+    public fun snapshot(): NotificationLivenessSnapshot = state.get()
 
-    fun started() {
+    public fun started() {
         state.updateAndGet {
             it.copy(
                 started = it.started.increment(),
@@ -48,15 +49,15 @@ internal class NotificationLivenessCounters(
         }
     }
 
-    fun finished() {
+    public fun finished() {
         state.updateAndGet { it.copy(pending = (it.pending - 1).coerceAtLeast(0)) }
     }
 
-    fun reactorPoll() {
+    public fun reactorPoll() {
         state.updateAndGet { it.copy(reactorPolls = it.reactorPolls.increment()) }
     }
 
-    fun observePending(
+    public fun observePending(
         ageNanos: Long,
         deadlineNear: Boolean,
     ) {
@@ -68,7 +69,7 @@ internal class NotificationLivenessCounters(
         }
     }
 
-    fun replyLatency(durationNanos: Long) {
+    public fun replyLatency(durationNanos: Long) {
         val nonNegative = durationNanos.coerceAtLeast(0)
         state.updateAndGet {
             it.copy(
@@ -79,11 +80,11 @@ internal class NotificationLivenessCounters(
         }
     }
 
-    fun helperSaturated() {
+    public fun helperSaturated() {
         state.updateAndGet { it.copy(helperSaturation = it.helperSaturation.increment()) }
     }
 
-    fun expired(lateCompletion: Boolean) {
+    public fun expired(lateCompletion: Boolean) {
         state.updateAndGet {
             it.copy(
                 deadlineExpiries = it.deadlineExpiries.increment(),
@@ -92,7 +93,7 @@ internal class NotificationLivenessCounters(
         }
     }
 
-    fun reply(outcome: UserNotifReplyResult) {
+    public fun reply(outcome: UserNotifReplyResult) {
         state.updateAndGet {
             when (outcome) {
                 UserNotifReplyResult.Sent -> it.copy(sent = it.sent.increment())
@@ -102,7 +103,7 @@ internal class NotificationLivenessCounters(
         }
     }
 
-    fun replyThrew() {
+    public fun replyThrew() {
         state.updateAndGet { it.copy(failed = it.failed.increment()) }
     }
 

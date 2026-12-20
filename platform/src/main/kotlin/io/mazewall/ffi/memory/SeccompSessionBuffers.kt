@@ -1,9 +1,11 @@
 package io.mazewall.ffi.memory
 
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.lifecycle.MazewallInternal
 
 /** Acquires the two daemon rentals and ACK storage together, rolling back partial acquisition. */
-internal class SeccompSessionBuffers private constructor(
+@MazewallInternal
+public class SeccompSessionBuffers private constructor(
     private val arena: NativeArena,
     public val ack: ManagedSegment,
     private val notifLease: SegmentLease,
@@ -51,8 +53,8 @@ internal class SeccompSessionBuffers private constructor(
         primary?.let { throw it }
     }
 
-    companion object {
-        fun acquire(
+    public companion object {
+        public fun acquire(
             notifPool: SegmentPool = SegmentPool.SECCOMP_NOTIF_POOL,
             respPool: SegmentPool = SegmentPool.SECCOMP_NOTIF_RESP_POOL,
         ): SeccompSessionBuffers {

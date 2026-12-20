@@ -182,7 +182,8 @@ public enum class Syscall private constructor(
             )
 
         /** Reverse lookup from an architecture-specific syscall number, or null if unknown. */
-        internal fun fromNumber(
+        @io.mazewall.platform.lifecycle.MazewallInternal
+        public fun fromNumber(
             arch: Arch,
             nr: Int,
         ): Syscall? {

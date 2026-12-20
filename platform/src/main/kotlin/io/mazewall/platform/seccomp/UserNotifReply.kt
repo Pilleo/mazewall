@@ -20,7 +20,7 @@ import io.mazewall.platform.lifecycle.MazewallInternal
 
 /** The terminal outcome of a USER_NOTIF reply. */
 @MazewallInternal
-internal sealed interface UserNotifReplyResult {
+public sealed interface UserNotifReplyResult {
     public data object Sent : UserNotifReplyResult
 
     public sealed interface NotSent : UserNotifReplyResult
@@ -48,7 +48,7 @@ internal sealed interface UserNotifReplyResult {
 
 /** Shared USER_NOTIF reply layout used by supervisor, profiler, and the daemon reactor. */
 @MazewallInternal
-internal object UserNotifReply {
+public object UserNotifReply {
     public fun encodeContinue(
         resp: ManagedSegment,
         id: Long,

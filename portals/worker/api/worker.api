@@ -1,7 +1,3 @@
-public final class io/mazewall/portal/worker/PortalGeneratedDescriptorsKt {
-	public static final fun verifyGeneratedWorkerConfiguration (Ljava/lang/ClassLoader;Ljava/util/Set;)V
-}
-
 public final class io/mazewall/portal/worker/PortalWorkerConstructionContext {
 	public final fun construct (Ljava/lang/Class;)Ljava/lang/Object;
 	public final fun construct (Ljava/lang/String;)Ljava/lang/Object;

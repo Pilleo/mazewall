@@ -14,7 +14,7 @@ import java.nio.file.attribute.PosixFilePermissions
  * deletion after the child no longer needs the path; [close] is a convenience.
  */
 @MazewallInternal
-internal class PrivateUnixEndpoint private constructor(
+public class PrivateUnixEndpoint private constructor(
     public val dir: Path,
     public val socketFileName: String,
     public val path: String,
@@ -61,6 +61,6 @@ internal class PrivateUnixEndpoint private constructor(
             return PrivateUnixEndpoint(dir, socketFileName, path, launcher)
         }
 
-        internal fun utf8Length(path: String): Int = path.toByteArray(StandardCharsets.UTF_8).size
+        public fun utf8Length(path: String): Int = path.toByteArray(StandardCharsets.UTF_8).size
     }
 }

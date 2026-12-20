@@ -1,8 +1,10 @@
 package io.mazewall.ffi
 
 import io.mazewall.ffi.memory.ManagedSegment
+import io.mazewall.platform.lifecycle.MazewallInternal
 
-internal sealed interface IoctlPayload {
+@MazewallInternal
+public sealed interface IoctlPayload {
     public interface SeccompNotif : IoctlPayload
 
     public interface SeccompNotifResp : IoctlPayload
@@ -13,13 +15,16 @@ internal sealed interface IoctlPayload {
 }
 
 @JvmInline
-internal value class TypedSegment<out P : IoctlPayload>(
+@MazewallInternal
+public value class TypedSegment<out P : IoctlPayload>(
     public val segment: ManagedSegment,
 )
 
-internal fun <P : IoctlPayload> ManagedSegment.typed(): TypedSegment<P> = TypedSegment(this)
+@MazewallInternal
+public fun <P : IoctlPayload> ManagedSegment.typed(): TypedSegment<P> = TypedSegment(this)
 
-internal class IoctlCommand<Req, Res>(
+@MazewallInternal
+public class IoctlCommand<Req, Res>(
     public val code: Long,
 ) {
     public companion object {

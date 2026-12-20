@@ -40,4 +40,18 @@ class FriendAccessTest {
         assertFalse(parseCapCheckpointRestore("CapPrm:\t$bit40\n"))
         assertFalse(parseCapCheckpointRestore("CapEff:\tnot-hex\n"))
     }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun `grantFriendAccess rejects non-tier-e projects`() {
+        val dir = Files.createDirectories(tempDir.resolve("non-tier-e"))
+        val project = ProjectBuilder
+            .builder()
+            .withName("enforcer")
+            .withProjectDir(dir.toFile())
+            .build()
+        assertThrows(IllegalArgumentException::class.java) {
+            project.grantFriendAccess(setOf("main"), ":platform")
+        }
+    }
 }

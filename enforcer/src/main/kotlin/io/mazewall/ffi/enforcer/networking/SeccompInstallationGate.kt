@@ -9,9 +9,10 @@ import io.mazewall.platform.lifecycle.MazewallInternal
  * Only the native install operation belongs inside [commit]; allocation and handshake waits do not.
  */
 @MazewallInternal
-internal fun interface SeccompInstallationGate {
+public fun interface SeccompInstallationGate {
     public fun commit(operation: () -> SyscallResult<Long, Unhandled>): SyscallResult<Long, Unhandled>
 
+    @MazewallInternal
     public companion object {
         /** Existing callers without an enclosing lifecycle commit directly. */
         public val Direct: SeccompInstallationGate = SeccompInstallationGate { operation -> operation() }

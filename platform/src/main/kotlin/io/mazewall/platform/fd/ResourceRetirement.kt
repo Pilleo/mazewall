@@ -5,6 +5,7 @@ import io.mazewall.platform.lifecycle.MazewallInternal
 /** Local cleanup fold: attempt every independent release, then propagate failures, fatal first. */
 @MazewallInternal
 public class ResourceRetirement {
+    @MazewallInternal
     public companion object {
         /**
          * Preserve the startup failure unless rollback discovers a fatal failure.

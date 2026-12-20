@@ -1,5 +1,7 @@
 package io.mazewall.ffi.memory
 
+import io.mazewall.platform.lifecycle.MazewallInternal
+
 /**
  * Exclusive rental for one pool generation. [close] is idempotent, including after re-rental.
  *
@@ -7,10 +9,11 @@ package io.mazewall.ffi.memory
  * lease lifetime or race with [close]; native aliases cannot be revoked while the pool reuses
  * their allocation. Borrowed confined arenas retain their normal thread restrictions.
  */
-internal class SegmentLease internal constructor(
-    internal val owner: SegmentPool,
-    internal val generation: Long,
-    internal val buffer: ManagedSegment,
+@MazewallInternal
+public class SegmentLease internal constructor(
+    public val owner: SegmentPool,
+    public val generation: Long,
+    public val buffer: ManagedSegment,
 ) : AutoCloseable {
     public val segment: ManagedSegment get() = owner.checkedSegment(this)
 

@@ -63,14 +63,17 @@ stacktrace-scoped policies, call `Supervision.prepareSupervisor()` before instal
 the permanent baseline. It starts required supervision without exposing daemon
 state, descriptors, or protocol types.
 
-Repository implementation modules may use narrowly configured Kotlin friend
-access while compiling their own production and test code. Published consumers
-never receive that friend access. Enforcer, Profiler, and Portal Runtime expose
-`platform` on the consumer compile classpath because supported signatures refer
-to its value types. The supported platform types are `Syscall`, `SeccompAction`,
-`Arch`, `SandboxedPath`, and `Pid`. Portal's existing operator launch-profile
-constructor also links to `JvmLaunchPreparation`. Native engines, raw descriptor
-owners, and the rest of the platform packages remain implementation details.
+Active repository implementation modules share internals through JPMS qualified
+exports and `@MazewallInternal` public declarations (excluded from published
+Kotlin ABI snapshots), rather than Kotlin friend access (`-Xfriend-paths`).
+Only the frozen `:profiler-tier-e` module retains legacy friend access.
+Published consumers never receive internal visibility. Enforcer, Profiler, and
+Portal Runtime expose `platform` on the consumer compile classpath because
+supported signatures refer to its value types. The supported platform types are
+`Syscall`, `SeccompAction`, `Arch`, `SandboxedPath`, and `Pid`. Portal's
+existing operator launch-profile constructor also links to
+`JvmLaunchPreparation`. Native engines, raw descriptor owners, and the rest of
+the platform packages remain implementation details.
 
 `verifySupportedApiSurface` runs with the normal `check` gate after Kotlin ABI
 validation. It checks implementation namespaces and restricts platform references

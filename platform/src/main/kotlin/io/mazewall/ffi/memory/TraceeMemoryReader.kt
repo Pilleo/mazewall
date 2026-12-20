@@ -10,6 +10,7 @@ import io.mazewall.platform.engine.map
 import io.mazewall.platform.engine.onFailure
 import io.mazewall.platform.engine.onSuccess
 import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
 import java.lang.foreign.Arena
@@ -28,7 +29,8 @@ private const val PROCESS_VM_READ_MAX_ATTEMPTS = 8
 /**
  * Shared utility for reading memory and resolving paths from remote processes/threads using process_vm_readv and readlink.
  */
-internal interface TraceeMemoryReader {
+@MazewallInternal
+public interface TraceeMemoryReader {
     /** Typed result of resolving a `/proc/<tid>/...` symlink target. */
     public sealed interface LinkTarget {
         public data class PathTarget(
@@ -270,7 +272,7 @@ internal interface TraceeMemoryReader {
     }
 
     public companion object {
-        internal fun captured(engine: NativeEngine): TraceeMemoryReader = InjectedReal(engine.memory, engine.fileSystem)
+        public fun captured(engine: NativeEngine): TraceeMemoryReader = InjectedReal(engine.memory, engine.fileSystem)
 
         /** Construct a reader backed by the process' Linux native adapters. */
         @JvmStatic

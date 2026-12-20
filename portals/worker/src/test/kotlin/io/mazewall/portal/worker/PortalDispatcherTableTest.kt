@@ -67,6 +67,7 @@ class PortalDispatcherTableTest {
             grantRoots = io.mazewall.portal.PortalGrantRoots.of(
                 io.mazewall.portal.PortalGrantRoot(io.mazewall.portal.PortalGrantRootId("fixture"), path.parent),
             ),
+            instanceMode = io.mazewall.portal.PortalInstanceMode.STATELESS,
         )
         val owner = broker.openReadOnly(io.mazewall.portal.PortalGrantRootId("fixture"), path.fileName.toString())
         try {

@@ -5,8 +5,10 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.lifecycle.MazewallInternal
 
-internal sealed interface SeccompConnectionEvent {
+@MazewallInternal
+public sealed interface SeccompConnectionEvent {
     public data class ListenerReceived(
         val listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
     ) : SeccompConnectionEvent
@@ -24,7 +26,8 @@ internal sealed interface SeccompConnectionEvent {
     public data object SessionFinished : SeccompConnectionEvent
 }
 
-internal sealed interface SeccompConnectionEffect {
+@MazewallInternal
+public sealed interface SeccompConnectionEffect {
     public data class RegisterListener(
         val listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
     ) : SeccompConnectionEffect
@@ -40,7 +43,8 @@ internal sealed interface SeccompConnectionEffect {
 }
 
 /** Records why a connection did not advance; callers must not silently ignore protocol violations. */
-internal sealed interface SeccompConnectionOutcome {
+@MazewallInternal
+public sealed interface SeccompConnectionOutcome {
     public data object Advanced : SeccompConnectionOutcome
 
     /** A timeout before the handshake starts; retain the accepted socket and poll again. */
@@ -54,7 +58,8 @@ internal sealed interface SeccompConnectionOutcome {
     public data object Terminated : SeccompConnectionOutcome
 }
 
-internal data class SeccompConnectionTransition(
+@MazewallInternal
+public data class SeccompConnectionTransition(
     val connection: SeccompConnection?,
     val effects: List<SeccompConnectionEffect> = emptyList(),
     val outcome: SeccompConnectionOutcome,
@@ -65,8 +70,9 @@ internal data class SeccompConnectionTransition(
  * [SeccompConnection.Active] → end. Only an idle pre-handshake poll is benign; every other
  * out-of-order event terminates the connection as a protocol violation.
  */
-internal object SeccompConnectionMachine {
-    internal fun evaluate(
+@MazewallInternal
+public object SeccompConnectionMachine {
+    public fun evaluate(
         state: SeccompConnection,
         event: SeccompConnectionEvent,
     ): SeccompConnectionTransition {

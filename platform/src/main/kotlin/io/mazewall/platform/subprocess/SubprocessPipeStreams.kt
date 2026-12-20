@@ -12,6 +12,7 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.syscall.ErrnoMapping
 import java.io.IOException
 import java.io.InputStream
@@ -24,8 +25,9 @@ import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
 import java.util.concurrent.locks.ReentrantLock
 
-internal object SubprocessPipeCleaner {
-    val CLEANER: Cleaner = Cleaner.create()
+@MazewallInternal
+public object SubprocessPipeCleaner {
+    public val CLEANER: Cleaner = Cleaner.create()
 }
 
 private data class PipeState(
@@ -44,7 +46,8 @@ private data class PipeState(
  * [LockSupport.park]. Publishes the waiter thread **before** arming `EPOLLONESHOT` so
  * wakeups cannot be lost, and never registers with `epoll` until an I/O call hits `EAGAIN`.
  */
-internal class PipeReadinessCoordinator(
+@MazewallInternal
+public class PipeReadinessCoordinator(
     private val engine: NativeEngine,
     private val poller: SubprocessEpollPoller,
     private val fd: FileDescriptor<FileDescriptorRole.Pipe, FdState.Open, FdOwnership.Owned>,
@@ -57,7 +60,7 @@ internal class PipeReadinessCoordinator(
 
     private val registration = PollerRegistration.Pipe(::onEpollReady)
 
-    fun enterIo() {
+    public fun enterIo() {
         try {
             ioLock.lockInterruptibly()
         } catch (interrupted: InterruptedException) {
@@ -75,7 +78,7 @@ internal class PipeReadinessCoordinator(
         }
     }
 
-    fun leaveIo() {
+    public fun leaveIo() {
         val updated = stateRef.updateAndGet { current ->
             current.copy(inFlightIo = maxOf(0, current.inFlightIo - 1))
         }
@@ -85,7 +88,7 @@ internal class PipeReadinessCoordinator(
         }
     }
 
-    fun awaitReady(operation: String) {
+    public fun awaitReady(operation: String) {
         checkNotInterrupted(operation)
         armWaiterAndEpoll()
         while (true) {
@@ -112,7 +115,7 @@ internal class PipeReadinessCoordinator(
         }
     }
 
-    fun close() {
+    public fun close() {
         val previous = stateRef.getAndUpdate { current ->
             current.copy(closing = true, ready = true)
         }
@@ -192,7 +195,8 @@ internal class PipeReadinessCoordinator(
  * Keeps the read descriptor open until EOF or [close] so `process.waitFor(); readAllBytes()`
  * never drops buffered kernel pipe output after the child exits.
  */
-internal class SubprocessPipeInputStream(
+@MazewallInternal
+public class SubprocessPipeInputStream(
     private val engine: NativeEngine,
     poller: SubprocessEpollPoller,
     private val fd: FileDescriptor<FileDescriptorRole.Pipe, FdState.Open, FdOwnership.Owned>,
@@ -299,7 +303,8 @@ internal class SubprocessPipeInputStream(
  * Translates `EPIPE` into `IOException("Broken pipe")` and leaves `EPOLLOUT` disarmed
  * whenever no write is suspended.
  */
-internal class SubprocessPipeOutputStream(
+@MazewallInternal
+public class SubprocessPipeOutputStream(
     private val engine: NativeEngine,
     poller: SubprocessEpollPoller,
     private val fd: FileDescriptor<FileDescriptorRole.Pipe, FdState.Open, FdOwnership.Owned>,

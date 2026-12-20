@@ -1,5 +1,6 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.lifecycle.MazewallInternal
 import java.nio.file.Path
 
 internal data class RawPortalLaunchSpec(
@@ -8,12 +9,13 @@ internal data class RawPortalLaunchSpec(
 )
 
 /** Host-side and worker-side codec and validation rules for codegen-free `RawPortal`. */
-internal object RawPortalProtocol {
-    const val RAW_HANDLER_ARG: String = "--raw-handler"
-    const val RAW_CLASSPATH_ARG: String = "--raw-classpath"
-    val RAW_SERVICE_ID: PortalServiceId = PortalServiceId("raw-portal")
-    const val MAX_TOOL_ID_LENGTH: Int = 256
-    const val MAX_HANDLER_CLASS_NAME_LENGTH: Int = 512
+@MazewallInternal
+public object RawPortalProtocol {
+    public const val RAW_HANDLER_ARG: String = "--raw-handler"
+    public const val RAW_CLASSPATH_ARG: String = "--raw-classpath"
+    public val RAW_SERVICE_ID: PortalServiceId = PortalServiceId("raw-portal")
+    public const val MAX_TOOL_ID_LENGTH: Int = 256
+    public const val MAX_HANDLER_CLASS_NAME_LENGTH: Int = 512
 
     private const val WIRE_FIELD_OVERHEAD_BYTES = 8L
     private val TOOL_ID_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$")
@@ -32,20 +34,21 @@ internal object RawPortalProtocol {
             "io.mazewall.portal.",
         )
 
-    class RawRequest(
-        val toolId: String,
-        val payload: ByteArray,
+    @MazewallInternal
+    public class RawRequest(
+        public val toolId: String,
+        public val payload: ByteArray,
     )
 
-    fun validateToolId(toolId: String) {
+    public fun validateToolId(toolId: String) {
         require(isValidToolId(toolId)) {
             "raw portal toolId must match ${TOOL_ID_REGEX.pattern}"
         }
     }
 
-    fun isValidToolId(toolId: String): Boolean = TOOL_ID_REGEX.matches(toolId)
+    public fun isValidToolId(toolId: String): Boolean = TOOL_ID_REGEX.matches(toolId)
 
-    fun validateHandlerClassName(className: String) {
+    public fun validateHandlerClassName(className: String) {
         require(className.isNotBlank()) { "raw portal handler class name must not be blank" }
         require(className.length <= MAX_HANDLER_CLASS_NAME_LENGTH) {
             "raw portal handler class name exceeds $MAX_HANDLER_CLASS_NAME_LENGTH characters"
@@ -58,7 +61,7 @@ internal object RawPortalProtocol {
         }
     }
 
-    fun encodeRequest(
+    public fun encodeRequest(
         toolId: String,
         payload: ByteArray,
         maxBytes: Int,
@@ -78,7 +81,7 @@ internal object RawPortalProtocol {
             }.toByteArray()
     }
 
-    fun decodeRequest(bytes: ByteArray): RawRequest {
+    public fun decodeRequest(bytes: ByteArray): RawRequest {
         val reader = PortalCodec.Reader(bytes, "raw-portal")
         val toolId = reader.string()
         if (!isValidToolId(toolId)) {
@@ -89,5 +92,5 @@ internal object RawPortalProtocol {
         return RawRequest(toolId, payload)
     }
 
-    fun rawManifestAttestationRecord(handlerClassName: String): String = "raw-handler-v1\nclass=$handlerClassName\n"
+    public fun rawManifestAttestationRecord(handlerClassName: String): String = "raw-handler-v1\nclass=$handlerClassName\n"
 }

@@ -6,7 +6,7 @@ import io.mazewall.platform.syscall.Arch
 
 /** USER_NOTIF kinds shared by supervisor policy and profiler noise filtering. */
 @MazewallInternal
-internal sealed interface SupervisedKind {
+public sealed interface SupervisedKind {
     public data object Open : SupervisedKind
 
     public data object Connect : SupervisedKind

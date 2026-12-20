@@ -1,6 +1,5 @@
 import io.mazewall.build.FocusedTestTasks
 import io.mazewall.build.configureJpmsModule
-import io.mazewall.build.grantFriendAccess
 import io.mazewall.build.registerKernelSourceSet
 import org.gradle.api.attributes.LibraryElements
 import org.gradle.api.attributes.Usage
@@ -28,6 +27,7 @@ kotlin {
     abiValidation {
         filters {
             exclude {
+                annotatedWith.add("io.mazewall.platform.lifecycle.MazewallInternal")
                 byNames.addAll(
                     "io.mazewall.portal.Capability",
                     "io.mazewall.portal.Capability.Companion",
@@ -51,9 +51,6 @@ kotlin {
 }
 
 registerKernelSourceSet("integrationTest")
-
-grantFriendAccess(setOf("main", "test", "integrationTest"), ":platform")
-grantFriendAccess(setOf("test", "integrationTest"), ":test-support:native-fixtures")
 
 /**
  * Full runtime classpath for spawned portal workers (issue: worker JVM must load
