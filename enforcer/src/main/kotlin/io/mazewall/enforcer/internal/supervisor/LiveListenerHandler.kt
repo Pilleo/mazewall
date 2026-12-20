@@ -96,6 +96,8 @@ internal class LiveListenerHandler(
 
 internal enum class LiveObservation { ObservationMatched, ObservationDenied }
 
+internal fun liveObservationOfForTest(work: NotificationWork): LiveObservation? = (work as? LiveNotificationWork)?.observationForTest
+
 private class LiveNotificationWork(
     private val notification: io.mazewall.platform.seccomp.SeccompNotification,
     private val response: ManagedSegment,
@@ -135,6 +137,8 @@ private class LiveNotificationWork(
     private var finished = false
     private var failure: Throwable? = null
     private var observation: LiveObservation? = null
+    internal val observationForTest: LiveObservation?
+        get() = observation
 
     context(arena: NativeArena)
     override fun poll(): NotificationProgress {

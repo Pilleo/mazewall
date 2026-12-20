@@ -237,23 +237,16 @@ class PreparedOperationNativeTest : BaseIntegrationTest() {
                         // Wrap the existing real worker references only. The test barrier pauses
                         // diagnostic sampling, reproducing CPU suspension after the old null read.
                         // No production hook, fake worker, invented FD or release substitution.
-                        val field = domain.resource.javaClass
-                            .getDeclaredField("threads")
-                            .apply { isAccessible = true }
-
-                        @Suppress("UNCHECKED_CAST")
-                        val actual = field.get(domain.resource) as CopyOnWriteArrayList<Thread>
+                        val actual = domain.resource.threads
                         val observed = AtomicBoolean()
-                        field.set(
-                            domain.resource,
+                        domain.resource.threads =
                             LateDrainMetricThreads(actual) {
-                            assertTrue(closing.await(2, TimeUnit.SECONDS))
-                            observed.set(true)
-                            release.countDown()
-                            cleanupOwner.join(3000)
-                            assertFalse(cleanupOwner.isAlive, "Late failing genuine cleanup must physically end before metrics resume")
-                        },
-                        )
+                                assertTrue(closing.await(2, TimeUnit.SECONDS))
+                                observed.set(true)
+                                release.countDown()
+                                cleanupOwner.join(3000)
+                                assertFalse(cleanupOwner.isAlive, "Late failing genuine cleanup must physically end before metrics resume")
+                            }
                         val first = runtime.drain(Duration.ofMillis(50))
                         val later = runtime.drain(Duration.ZERO)
                         val closeFailure = runCatching { runtime.close() }.exceptionOrNull()

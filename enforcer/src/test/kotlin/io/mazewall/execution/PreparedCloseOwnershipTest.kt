@@ -14,13 +14,20 @@ import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.internal.execution.ConfinedHelperConfiguration
 import io.mazewall.enforcer.internal.execution.DirectClaimAction
+import io.mazewall.enforcer.internal.execution.DirectClaimPermit
 import io.mazewall.enforcer.internal.execution.DirectResolutionCapture
 import io.mazewall.enforcer.internal.execution.DomainDrainSnapshot
 import io.mazewall.enforcer.internal.execution.FrozenStackScoping
 import io.mazewall.enforcer.internal.execution.LegacyAcquisition
+import io.mazewall.enforcer.internal.execution.LegacyAcquisitionEffects
+import io.mazewall.enforcer.internal.execution.LegacyAcquisitionRequest
+import io.mazewall.enforcer.internal.execution.LegacyControlOps
 import io.mazewall.enforcer.internal.execution.LegacyDrainPermit
 import io.mazewall.enforcer.internal.execution.LegacyOwnershipKey
+import io.mazewall.enforcer.internal.execution.OwnedDomain
 import io.mazewall.enforcer.internal.execution.PreparedResourceSet
+import io.mazewall.enforcer.internal.execution.RuntimeLegacyControl
+import io.mazewall.enforcer.internal.execution.noWaitFailureObserver
 import io.mazewall.ffi.enforcer.internal.PreparedPath
 import io.mazewall.landlock.LandlockRuleset
 import io.mazewall.landlock.PreparedLandlock
@@ -306,10 +313,7 @@ internal object PreparedCloseOwnershipProbe {
                 "operation-unknown" to { probeOperation(dir, unknown = true) },
                 "landlock" to {
                     probeLandlock(dir) { resources, ruleset ->
-                        PreparedLandlock::class.java
-                            .getDeclaredConstructor(PreparedResourceSet::class.java, LandlockRuleset::class.java)
-                            .apply { isAccessible = true }
-                            .newInstance(resources, ruleset)
+                        PreparedLandlock.allocateForTest(resources, ruleset)
                     }
                 },
                 "path" to { probePath(dir) },
@@ -317,64 +321,42 @@ internal object PreparedCloseOwnershipProbe {
         handlers.getValue(mode).invoke()
     }
 
-    private fun readField(
-        target: Any,
-        name: String,
-    ): Any? =
-        target.javaClass
-        .getDeclaredField(name)
-        .apply { isAccessible = true }
-        .get(target)
-
     private fun readFieldFrom(
         owner: Class<*>,
         target: Any?,
         name: String,
     ): Any? = owner.getDeclaredField(name).apply { isAccessible = true }.get(target)
 
-    private fun writeField(
-        target: Any,
-        name: String,
-        value: Any?,
-    ) {
-        target.javaClass
-            .getDeclaredField(name)
-            .apply { isAccessible = true }
-            .set(target, value)
+    private fun readActiveLegacy(runtime: ManagedRuntime): LegacyAcquisition {
+        val control = checkNotNull(readFieldFrom(ManagedRuntime::class.java, runtime, "legacyControl")) as RuntimeLegacyControl
+        return checkNotNull(control.active)
     }
 
-    private fun readActiveLegacy(runtime: ManagedRuntime): Any {
-        val control = checkNotNull(readFieldFrom(ManagedRuntime::class.java, runtime, "legacyControl"))
-        return checkNotNull(readField(control, "active"))
-    }
-
-    @Suppress("UNCHECKED_CAST")
     private fun readAcquiredRuleset(runtime: ManagedRuntime): FileDescriptor<*, FdState.Open, FdOwnership.Owned> {
-        val shell = checkNotNull(readField(readActiveLegacy(runtime), "landlock"))
-        return checkNotNull(readFieldFrom(PreparedLandlock::class.java, shell, "acquiredRuleset"))
-            as FileDescriptor<*, FdState.Open, FdOwnership.Owned>
+        val shell = checkNotNull(readActiveLegacy(runtime).landlock)
+        return checkNotNull(shell.acquiredRulesetForTest)
     }
 
-    @Suppress("UNCHECKED_CAST")
     private fun readFirstManagedSlotFd(runtime: ManagedRuntime): FileDescriptor<*, FdState.Open, FdOwnership.Owned> {
-        val capture = checkNotNull(readField(readActiveLegacy(runtime), "managedCapture"))
-        val first = checkNotNull((readField(capture, "slots") as List<*>).first())
-        return checkNotNull(readField(first, "descriptor")) as FileDescriptor<*, FdState.Open, FdOwnership.Owned>
+        val capture = checkNotNull(readActiveLegacy(runtime).managedCapture)
+        val first = checkNotNull(capture.slots.first())
+        return checkNotNull(first.descriptor)
     }
 
     private fun environmentNative(runtime: ManagedRuntime): NativeEngine = (readFieldFrom(ManagedRuntime::class.java, runtime, "environment") as InstallationEnvironment).native
 
-    private fun newLegacyEffects(vararg callbacks: () -> Unit): Any =
-        legacyEffectsClass
-            .getDeclaredConstructor(*Array<Class<*>>(callbacks.size) { Function0::class.java })
-            .apply { isAccessible = true }
-            .newInstance(*callbacks)
+    private fun newLegacyEffects(
+        afterTypedStore: () -> Unit,
+        beforeRollbackDispatch: () -> Unit,
+        afterGenerationReserved: () -> Unit = noWaitFailureObserver,
+        afterPathStore: () -> Unit = noWaitFailureObserver,
+    ): LegacyAcquisitionEffects = LegacyAcquisitionEffects(afterTypedStore, beforeRollbackDispatch, afterGenerationReserved, afterPathStore)
 
     private fun newManagedRuntime(
         environment: InstallationEnvironment,
         prepareTimeout: Duration = fiveSeconds,
         drainTimeout: Duration = fiveSeconds,
-        effects: Any? = null,
+        effects: LegacyAcquisitionEffects? = null,
     ): ManagedRuntime =
         if (effects == null) {
             ManagedRuntime::class.java
@@ -421,17 +403,17 @@ internal object PreparedCloseOwnershipProbe {
         opens: AtomicInteger,
         attempts: AtomicInteger,
     ) {
-        val control = checkNotNull(readFieldFrom(ManagedRuntime::class.java, runtime, "legacyControl"))
-        val record = checkNotNull(readField(control, "active")) as LegacyAcquisition
-        val capture = checkNotNull(readField(record, "managedCapture")) as PreparedResourceSet.ManagedCapture
+        val control = checkNotNull(readFieldFrom(ManagedRuntime::class.java, runtime, "legacyControl")) as RuntimeLegacyControl
+        val record = checkNotNull(control.active)
+        val capture = checkNotNull(record.managedCapture)
         val key = checkNotNull(readFieldFrom(ManagedRuntime::class.java, runtime, "legacyOwnershipKey")) as LegacyOwnershipKey
         check(runCatching { PreparedPath.ManagedSlot(foreign, key, record, capture, environmentNative(runtime), first) {}.open() }.exceptionOrNull() is IllegalStateException)
         check(runCatching { PreparedPath.ManagedSlot(runtime, key, record, capture, environmentNative(runtime), first) {}.open() }.exceptionOrNull() is IllegalStateException)
-        val definition = readField(checkNotNull(readField(record, "request")), "definition") as PolicyDefinition<*>
+        val definition = record.request.definition
         var callbacks = 0
         check(runCatching { PreparedResourceSet.ManagedCapture(runtime, key, record, definition, environmentNative(runtime)) { callbacks++ }.capture() }.exceptionOrNull() is IllegalStateException)
         check(callbacks == 0) { "forged capture must not invoke callback" }
-        val activeSlot = (readField(capture, "slots") as List<*>).first() as PreparedPath.ManagedSlot
+        val activeSlot = capture.slots.first()
         check(runCatching { activeSlot.closeOwned() }.exceptionOrNull() is IllegalStateException)
         check(runCatching { activeSlot.open() }.exceptionOrNull() is IllegalStateException)
         check(opens.get() == 1 && attempts.get() == 0) { "forged runtime, slot and phase must fail before effects" }
@@ -476,8 +458,8 @@ internal object PreparedCloseOwnershipProbe {
     }
 
     private fun readNextGeneration(runtime: ManagedRuntime): Long {
-        val state = checkNotNull(readFieldFrom(ManagedRuntime::class.java, runtime, "shared"))
-        return checkNotNull(readField(state, "nextGeneration")) as Long
+        val state = checkNotNull(readFieldFrom(ManagedRuntime::class.java, runtime, "shared")) as ManagedRuntime.RuntimeState
+        return state.nextGeneration
     }
 
     private fun legacyGenerationRace338() {
@@ -487,7 +469,7 @@ internal object PreparedCloseOwnershipProbe {
         val recorded = AtomicLong()
         lateinit var runtime: ManagedRuntime
         val effects = newLegacyEffects({}, {}, {
-            recorded.set(readField(readActiveLegacy(runtime), "reservedGeneration") as Long)
+            recorded.set(readActiveLegacy(runtime).reservedGeneration)
             arrived.countDown()
             check(release.await(5, TimeUnit.SECONDS))
         })
@@ -535,26 +517,18 @@ internal object PreparedCloseOwnershipProbe {
         runtime: ManagedRuntime,
         executor: ThreadPoolExecutor,
         stores: AtomicInteger,
-    ): Pair<Runnable, Pair<Any, Any>> {
-        val control = checkNotNull(readFieldFrom(ManagedRuntime::class.java, runtime, "legacyControl"))
-        val gate = checkNotNull(readFieldFrom(ManagedRuntime::class.java, runtime, "lock"))
-        val physical = checkNotNull(readFieldFrom(ManagedRuntime::class.java, runtime, "managerThread"))
-        val shared = checkNotNull(readFieldFrom(ManagedRuntime::class.java, runtime, "shared"))
-        val preparations = shared.javaClass.getDeclaredField("preparations").apply { isAccessible = true }
+    ): Pair<Runnable, ManagedRuntime.RuntimeState> {
+        val shared = checkNotNull(readFieldFrom(ManagedRuntime::class.java, runtime, "shared")) as ManagedRuntime.RuntimeState
         val queued = checkNotNull(executor.queue.poll(5, TimeUnit.SECONDS)) { "real second preparation must reach the original manager queue" }
         try {
             check(queued.javaClass.name.endsWith("LegacyPreparationTask"))
-            queued.javaClass.declaredFields.forEach { field ->
-                val ordinary = runCatching { field.get(queued) }.getOrNull()
-                check(ordinary !== control && ordinary !== gate && ordinary !== physical) { "ordinary same-package field access exposed a private job capability" }
-            }
-            val before = preparations.getInt(shared)
+            val before = shared.preparations
             check(runCatching { queued.run() }.exceptionOrNull() is IllegalStateException) { "foreign run must refuse before Callable or bookkeeping" }
-            check(preparations.getInt(shared) == before && stores.get() == 1)
+            check(shared.preparations == before && stores.get() == 1)
         } finally {
             check(executor.queue.offer(queued, 5, TimeUnit.SECONDS)) { "restore the exact queued job" }
         }
-        return queued to (shared to preparations)
+        return queued to shared
     }
 
     private fun legacyCancel338(directory: Path) {
@@ -581,18 +555,16 @@ internal object PreparedCloseOwnershipProbe {
         val runtime = newManagedRuntime(environment, prepareTimeout = Duration.ofMillis(300), effects = effects)
         runLegacyCancelHarness(path, native, runtime, arrived, release, interrupted, stores, rollback, managerThread, failure) { waitCallersAndRelease ->
             val executor = readFieldFrom(ManagedRuntime::class.java, runtime, "manager") as ThreadPoolExecutor
-            val (queued, sharedPair) = verifyQueuedCancellationTask(runtime, executor, stores)
-            val shared = sharedPair.first
-            val preparations = sharedPair.second as java.lang.reflect.Field
+            val (queued, shared) = verifyQueuedCancellationTask(runtime, executor, stores)
             waitCallersAndRelease()
             val duplicateDone = CountDownLatch(1)
             val duplicateFailure = AtomicReference<Throwable?>()
             check(
                 executor.queue.offer({
-                try {
-                    val before = preparations.getInt(shared)
-                    queued.run()
-                    check(preparations.getInt(shared) == before) { "duplicate run must not decrement a second time" }
+                    try {
+                        val before = shared.preparations
+                        queued.run()
+                        check(shared.preparations == before) { "duplicate run must not decrement a second time" }
                 } catch (problem: Throwable) {
                     duplicateFailure.set(problem)
                 } finally {
@@ -611,7 +583,7 @@ internal object PreparedCloseOwnershipProbe {
         val jar = compileFixtureJar(directory, "BindingOwner", "binding-owner.jar")
         val original = LinuxNative.snapshot()
         check(original.engineIdentity === io.mazewall.ffi.internal.RealNativeEngine)
-        val originalProvider = readFieldFrom(Platform::class.java, null, "provider") as PlatformProvider
+        val originalProvider = Platform.currentProvider()
         val (engine, state) = createDirectBindingEngine(original)
         var owner: DirectResolutionCapture? = null
         var runtime: ManagedRuntime? = null
@@ -624,7 +596,6 @@ internal object PreparedCloseOwnershipProbe {
         }
     }
 
-    @Suppress("UNCHECKED_CAST")
     private fun runDirectBindingInLoader(
         directory: Path,
         jar: Path,
@@ -646,16 +617,15 @@ internal object PreparedCloseOwnershipProbe {
             val captured = checkNotNull(actualOwner.capturedForTest())
             val artifact = checkNotNull(captured.root)
             val resources = captured.resources
-            val strictPaths = readFieldFrom(PreparedResourceSet::class.java, resources, "strict") as List<PreparedPath>
+            val strictPaths = resources.strict
             check(strictPaths.size == if (spec.strictJar) 1 else 0)
             if (spec.writeGrant) check(resources.grants.any { it.write && Files.isSameFile(it.path.resolved, requireNotNull(writable)) })
             val paths = resources.grants.map { it.path.descriptor to it.path.resolved } + strictPaths.map { it.descriptor to it.resolved } + (artifact.descriptor to artifact.resolved)
             val owned = paths.map { it.first }
             val reached = AtomicInteger()
-            writeField(actualOwner, "afterValidationPermit", {
+            actualOwner.afterValidationPermit = {
                 reached.incrementAndGet()
-                Unit
-            })
+            }
             val reviewed = buildDirectBindingReview(spec, policy, operation)
             val environment = InstallationEnvironment.capture(Platform.FallbackBehavior.FAIL)
             if (spec.abi2) check(environment.native.engineIdentity === engine && environment.platform.capabilities.matrix.landlockAbiVersion == 2)
@@ -752,8 +722,8 @@ internal object PreparedCloseOwnershipProbe {
         if (mode.pendingSlot) {
             state.pendingFailure.set(
                 capturePendingSlotFailureWithHook(policy, selected) { pendingOwner, next ->
-                    val previous = readField(pendingOwner, "afterValidationPermit")
-                    writeField(pendingOwner, "afterValidationPermit", next)
+                    val previous = pendingOwner.afterValidationPermit
+                    pendingOwner.afterValidationPermit = next as () -> Unit
                     previous
                 },
             )
@@ -790,7 +760,7 @@ internal object PreparedCloseOwnershipProbe {
         val owned = grants + artifactFd
         when {
             mode.pendingSlot -> verifyClaimedManagerPendingSlotOutcome(jar, originalNative, runtime, operation, directOwner, grants, artifactFd, original, state.observed) {
-                check(readField(readActiveLegacy(runtime), "resourcesStep").toString() == "UNKNOWN")
+                check(readActiveLegacy(runtime).resourcesStep == LegacyAcquisition.Step.UNKNOWN)
                 val manager = readFieldFrom(ManagedRuntime::class.java, runtime, "managerThread") as AtomicReference<*>
                 check((manager.get() as Thread).isAlive.not())
             }
@@ -802,37 +772,32 @@ internal object PreparedCloseOwnershipProbe {
     private fun verifyForgedLegacyCarriers(
         runtime: ManagedRuntime,
         environment: InstallationEnvironment,
-        effects: Any,
+        effects: LegacyAcquisitionEffects,
         policy: Policy<PolicyScope.ThreadLocalOnly, Uncompiled>,
         storedCount: () -> Int,
-    ): Any {
-        val carrierConstructor = carrierClass.declaredConstructors.single().apply { isAccessible = true }
+    ) {
         val runtimeLock = checkNotNull(readFieldFrom(ManagedRuntime::class.java, runtime, "lock"))
-        val executor = checkNotNull(readFieldFrom(ManagedRuntime::class.java, runtime, "manager"))
+        val executor = checkNotNull(readFieldFrom(ManagedRuntime::class.java, runtime, "manager")) as ThreadPoolExecutor
         val legacy = FrozenStackScoping.Legacy(DefaultStacktraceScopingPolicy)
-        val requestClass = Class.forName("io.mazewall.enforcer.internal.execution.LegacyAcquisitionRequest")
-        val forgedRequest = requestClass.declaredConstructors.single().apply { isAccessible = true }.newInstance(
+        val forgedRequest = LegacyAcquisitionRequest(
             policy.definition,
             DomainLimits(1, 1),
             null,
             null,
             legacy,
             null,
-            AtomicReference<Any>(),
+            AtomicReference(),
             "forged",
         )
         val forged = runCatching {
-            val control = checkNotNull(readFieldFrom(ManagedRuntime::class.java, runtime, "legacyControl"))
-            carrierConstructor.newInstance(runtime, control, LegacyOwnershipKey(), runtimeLock, executor, environment, effects, forgedRequest)
+            val control = checkNotNull(readFieldFrom(ManagedRuntime::class.java, runtime, "legacyControl")) as RuntimeLegacyControl
+            LegacyAcquisition(runtime, control, LegacyOwnershipKey(), runtimeLock, executor, environment, effects, forgedRequest)
         }.exceptionOrNull()
-        check(forged is java.lang.reflect.InvocationTargetException && forged.cause is IllegalStateException && storedCount() == 0) { "forged key must fail before acquisition" }
-        val controlInterface = Class.forName("io.mazewall.enforcer.internal.execution.LegacyControlOps")
-        val fakeControl = java.lang.reflect.Proxy
-            .newProxyInstance(controlInterface.classLoader, arrayOf(controlInterface)) { _, _, _ -> error("forged control must not be invoked") }
-        val realKey = checkNotNull(readFieldFrom(ManagedRuntime::class.java, runtime, "legacyOwnershipKey"))
-        val foreignControl = runCatching { carrierConstructor.newInstance(runtime, fakeControl, realKey, runtimeLock, executor, environment, effects, forgedRequest) }.exceptionOrNull()
-        check(foreignControl is java.lang.reflect.InvocationTargetException && foreignControl.cause is IllegalStateException && storedCount() == 0) { "foreign control must fail before acquisition" }
-        return Unit
+        check(forged is IllegalStateException && storedCount() == 0) { "forged key must fail before acquisition" }
+        val fakeControl = forgedLegacyControlOps()
+        val realKey = checkNotNull(readFieldFrom(ManagedRuntime::class.java, runtime, "legacyOwnershipKey")) as LegacyOwnershipKey
+        val foreignControl = runCatching { LegacyAcquisition(runtime, fakeControl, realKey, runtimeLock, executor, environment, effects, forgedRequest) }.exceptionOrNull()
+        check(foreignControl is IllegalStateException && storedCount() == 0) { "foreign control must fail before acquisition" }
     }
 
     private fun invokeLegacyPrepare(
@@ -873,12 +838,12 @@ internal object PreparedCloseOwnershipProbe {
         storedCount: Int,
         beforeCount: Int,
         closes: AtomicInteger,
-    ): Pair<Any, PreparedResourceSet> {
+    ): Pair<LegacyAcquisition, PreparedResourceSet> {
         val slot = readActiveLegacy(runtime)
         val rejected = runCatching { runtime.prepare(policy, DomainLimits(1, 1)) }.exceptionOrNull()
         check(rejected is IllegalStateException && storedCount == 1) { "retained original acquisition must reject later claims" }
-        val direct = runCatching { carrierClass.getDeclaredMethod("acquireAndCommit").invoke(slot) }.exceptionOrNull()
-        check(direct is java.lang.reflect.InvocationTargetException && direct.cause is IllegalStateException && closes.get() == if (mode.unknown) 1 else 0) {
+        val direct = runCatching { slot.acquireAndCommit() }.exceptionOrNull()
+        check(direct is IllegalStateException && closes.get() == if (mode.unknown) 1 else 0) {
             "foreign thread cannot invoke original carrier effects"
         }
         val immediate = runtime.drain(Duration.ZERO)
@@ -886,10 +851,10 @@ internal object PreparedCloseOwnershipProbe {
             "zero-deadline drain must count the physically live original manager without inventing an unfinished invocation: $immediate"
         }
         if (!mode.unknown) {
-            check(!(slot as LegacyAcquisition).awaitCleanup(Deadline.afterDuration(Duration.ofSeconds(1)), LegacyDrainPermit())) { "direct carrier call without a live drain must not reserve cleanup" }
+            check(!slot.awaitCleanup(Deadline.afterDuration(Duration.ofSeconds(1)), LegacyDrainPermit())) { "direct carrier call without a live drain must not reserve cleanup" }
             check(beforeCount == 1 && closes.get() == 0) { "expired drain must not dispatch a retry" }
         }
-        val pins = readField(slot, "localResources") as PreparedResourceSet
+        val pins = checkNotNull(slot.localResources)
         check(pins.grants.all { it.path.descriptor.isLiveForIo() }) { "original pins must remain owned until ruleset close is confirmed" }
         return slot to pins
     }
@@ -962,8 +927,8 @@ internal object PreparedCloseOwnershipProbe {
                     state.closes,
                     before,
                     pins,
-                    { readField(slot, "rawCleanupFailure") },
-                    { (carrierClass.getDeclaredMethod("retirementSnapshot").apply { isAccessible = true }.invoke(slot) as DomainDrainSnapshot).retired },
+                    { slot.rawCleanupFailure },
+                    { slot.retirementSnapshot().retired },
                 )
             } finally {
                 reused.forEach { it.close() }

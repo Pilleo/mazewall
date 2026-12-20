@@ -45,6 +45,10 @@ internal class PreparedLandlock private constructor(
     private var acquiredRuleset:
         io.mazewall.platform.fd.FileDescriptor<io.mazewall.platform.fd.FileDescriptorRole.Ruleset, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership.Owned>? = null
 
+    internal val acquiredRulesetForTest:
+        io.mazewall.platform.fd.FileDescriptor<io.mazewall.platform.fd.FileDescriptorRole.Ruleset, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership.Owned>?
+        get() = acquiredRuleset
+
     private var directRuntime: io.mazewall.enforcer.api.execution.ManagedRuntime? = null
     private var directPermit: DirectClaimPermit? = null
     private var directDispatched = false
@@ -381,5 +385,10 @@ internal class PreparedLandlock private constructor(
                 file
             }
         }
+
+        internal fun allocateForTest(
+            resources: PreparedResourceSet,
+            ruleset: LandlockRuleset<RulesetState.Building>?,
+        ): PreparedLandlock = PreparedLandlock(resources, ruleset)
     }
 }

@@ -34,6 +34,8 @@ public object Platform {
     @Volatile
     private var provider: PlatformProvider = RealPlatformProvider
 
+    internal fun currentProvider(): PlatformProvider = synchronized(this) { provider }
+
     @Volatile
     private var cachedSnapshot: KernelFeatureSnapshot? = null
 

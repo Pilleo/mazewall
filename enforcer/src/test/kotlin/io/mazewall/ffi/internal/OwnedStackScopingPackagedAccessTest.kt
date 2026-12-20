@@ -6,7 +6,6 @@ import io.mazewall.enforcer.api.MockProcessLauncher
 import io.mazewall.enforcer.api.MockSocketManager
 import io.mazewall.enforcer.internal.supervisor.SupervisorDaemon
 import io.mazewall.enforcer.internal.supervisor.SupervisorDaemonManager
-import io.mazewall.platform.process.ProcessLauncher
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
@@ -41,24 +40,11 @@ class OwnedStackScopingPackagedAccessTest {
                 throw secondaryCleanup
             }
         }
-        val originalLauncher = MockProcessLauncher(gatedProcess)
-        val manager = SupervisorDaemonManager(MockNativeEngine(), MockSocketManager(), originalLauncher) {}
-        manager.getOrSpawnSharedDaemon()
-        val managerLauncherField = manager.javaClass
-            .getDeclaredField("processLauncher")
-            .apply { isAccessible = true }
-        val ownedResources = manager.javaClass
-            .getDeclaredField("ownedResources")
-            .apply { isAccessible = true }
-            .get(manager)!!
-        val resourcesLauncherField = ownedResources.javaClass
-            .getDeclaredField("launcher")
-            .apply { isAccessible = true }
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val stops = AtomicInteger()
         val gateFailure = AtomicReference<Throwable?>()
-        val forwardingLauncher = object : ProcessLauncher by originalLauncher {
+        val gatedLauncher = object : MockProcessLauncher(gatedProcess) {
             override fun removeShutdownHook(hook: Thread) {
                 if (stops.incrementAndGet() == 1) {
                     entered.countDown()
@@ -68,11 +54,11 @@ class OwnedStackScopingPackagedAccessTest {
                         throw failure
                     }
                 }
-                originalLauncher.removeShutdownHook(hook)
+                super.removeShutdownHook(hook)
             }
         }
-        managerLauncherField.set(manager, forwardingLauncher)
-        resourcesLauncherField.set(ownedResources, forwardingLauncher)
+        val manager = SupervisorDaemonManager(MockNativeEngine(), MockSocketManager(), gatedLauncher) {}
+        manager.getOrSpawnSharedDaemon()
         val stopperFailure = AtomicReference<Throwable?>()
         val stopThread = Thread.ofPlatform().unstarted {
             try {

@@ -16,6 +16,9 @@ internal class LiveWorkers(
 ) {
     private val slots = List(capacity) { LiveWorkerSlot(it, gate) }
 
+    internal val slotsForTest: List<LiveWorkerSlot>
+        get() = slots
+
     fun slot(index: Int): LiveWorkerSlot = slots[index]
 
     fun owns(slot: LiveWorkerSlot): Boolean = slots.getOrNull(slot.index) === slot
@@ -200,6 +203,13 @@ internal class LiveWorkerSlot(
         publication?.let {
             revokedPublication = it
             publication = null
+        }
+    }
+
+    internal fun clearPublicationForTest(beforeUnlock: () -> Unit = {}) {
+        synchronized(gate) {
+            publication = null
+            beforeUnlock()
         }
     }
 

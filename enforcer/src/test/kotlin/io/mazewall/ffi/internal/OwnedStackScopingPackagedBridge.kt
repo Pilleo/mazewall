@@ -13,13 +13,16 @@ import io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionStatus
 import io.mazewall.enforcer.api.execution.PreparedOperationResources
 import io.mazewall.enforcer.api.execution.PreparedStackScoping
 import io.mazewall.enforcer.internal.execution.CanonicalAcquisition
+import io.mazewall.enforcer.internal.execution.FrozenStackScoping
 import io.mazewall.enforcer.internal.execution.HelperSupportLifetime
+import io.mazewall.enforcer.internal.execution.OwnedDomain
 import io.mazewall.enforcer.internal.execution.ReviewedHelperSupport
 import io.mazewall.enforcer.internal.execution.ScopingPreparation
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperProtocol
 import io.mazewall.enforcer.internal.supervisor.SupervisorContext
 import io.mazewall.enforcer.internal.supervisor.SupervisorDaemonManager
 import io.mazewall.ffi.enforcer.internal.CheckedBootstrapRequest
+import io.mazewall.ffi.enforcer.internal.CheckedObservations
 import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
 import io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap
 import io.mazewall.ffi.enforcer.internal.TrustedHelperSupport
@@ -32,18 +35,16 @@ import io.mazewall.platform.engine.LiveSetup.Refused
 import io.mazewall.platform.engine.WorkerCapacity
 import io.mazewall.platform.engine.WorkerOwner
 import io.mazewall.platform.process.ProcessLauncher
+import io.mazewall.platform.process.RealProcessLauncher
 import java.io.File
 import java.lang.reflect.Executable
-import java.lang.reflect.InvocationTargetException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.Optional
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 internal object OwnedStackScopingPackagedBridge {
@@ -195,25 +196,28 @@ internal object OwnedStackScopingPackagedBridge {
             mode == "protected-absent" ||
             mode.startsWith("protected-reject-")
 
+    private fun unixDispatcherMethod(openat: Boolean) =
+        Class.forName("sun.nio.fs.UnixNativeDispatcher").let { dispatcher ->
+            if (openat) {
+                dispatcher.getDeclaredMethod("openat0", Int::class.javaPrimitiveType, Long::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+            } else {
+                dispatcher.getDeclaredMethod("open0", Long::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+            }
+        }
+
     private fun runManagedLayoutCheck(mode: String) {
         val (identity, classpath) = buildManagedLayoutIdentity(mode)
-        val type = LiveStackBootstrap::class.java
-        val method = if (mode == "production") {
-            type.getDeclaredMethod("deploymentInputs", LiveStackBootstrap.LiveDeploymentIdentity::class.java, Int::class.javaPrimitiveType)
-        } else {
-            type.getDeclaredMethod("checkManagedLayout", LiveStackBootstrap.LiveDeploymentIdentity::class.java, Map::class.java, List::class.java)
-        }.apply { isAccessible = true }
         try {
             if (mode == "production") {
-                method.invoke(null, identity, 0)
+                LiveStackBootstrap.deploymentInputs(identity, 0)
             } else {
-                method.invoke(null, identity, identity.artifacts().associateBy { it.role() }, classpath)
+                LiveStackBootstrap.checkManagedLayout(identity, identity.artifacts().associateBy { it.role() }, classpath)
             }
             check(mode == "valid") { "expected a managed component refusal" }
             println("MANAGED_COMPONENT_VALID")
-        } catch (failure: InvocationTargetException) {
-            if (mode == "valid" || failure.cause !is UnsupportedOperationException) throw failure
-            println("MANAGED_REJECTED:" + failure.cause?.message)
+        } catch (failure: UnsupportedOperationException) {
+            if (mode == "valid") throw failure
+            println("MANAGED_REJECTED:" + failure.message)
         }
     }
 
@@ -304,12 +308,26 @@ internal object OwnedStackScopingPackagedBridge {
         stopSync: OwnedStackScopingPackagedBridgeHistoryStopSync,
         timeout: Duration,
     ) {
+        val protocol = observedField(owner, "protocol") as CanonicalAcquisition
+        protocol.helperProcessLauncherForTest = object : ProcessLauncher by RealProcessLauncher {
+            override fun removeShutdownHook(hook: Thread) {
+                val call = stopSync.stops.incrementAndGet()
+                if (call == 1) {
+                    stopSync.entered.countDown()
+                    if (!stopSync.release.await(10, TimeUnit.SECONDS)) {
+                        val timeoutFailure = AssertionError("history helper stop release timed out")
+                        stopSync.gateFailure.compareAndSet(null, timeoutFailure)
+                        throw timeoutFailure
+                    }
+                }
+                RealProcessLauncher.removeShutdownHook(hook)
+            }
+        }
         val actualRuntime = owner.start(timeout, timeout)
         runState.runtime = actualRuntime
         check(owner.ownsRuntime(actualRuntime))
         val helper = captureOriginalHelper(owner)
         runState.originalHelper = helper
-        installForwardingHelperLauncher(helper, stopSync)
         val (owners, methods, corridors) = loadOpenAndOpenatCorridors()
         val limits = DomainLimits(1, 1)
         runState.producerEntered = true
@@ -328,8 +346,8 @@ internal object OwnedStackScopingPackagedBridge {
             ),
         )
         runState.transferred = true
-        val bootstrap = observedField(wrapper, "bootstrap")
-        check(observedField(bootstrap, "helperContext") === helper.context)
+        val bootstrap = observedField(wrapper, "bootstrap") as OwnedStackScopingBootstrap
+        check(bootstrap.helperContext === helper.context)
         runState.drainAttempted = true
         val refusal = verifyLiveRefusalAndDrain(actualRuntime, setup.policy, limits, wrapper, setup.resources, helper, timeout)
         runState.settled = true
@@ -340,37 +358,6 @@ internal object OwnedStackScopingPackagedBridge {
         check(!helper.context.daemonProcess.isAlive)
         runState.completedHistoryCheck = true
         println("T4_HISTORY_HELPER_RETIRED_OK")
-    }
-
-    private fun installForwardingHelperLauncher(
-        helper: OriginalHelperObservation,
-        stopSync: OwnedStackScopingPackagedBridgeHistoryStopSync,
-    ) {
-        val managerLauncherField = helper.manager.javaClass
-            .getDeclaredField("processLauncher")
-            .apply { isAccessible = true }
-        val originalLauncher = managerLauncherField.get(helper.manager) as ProcessLauncher
-        val ownedResources = observedField(helper.manager, "ownedResources")
-        val resourcesLauncherField = ownedResources.javaClass.getDeclaredField("launcher").apply { isAccessible = true }
-        check(resourcesLauncherField.get(ownedResources) === originalLauncher)
-        val forwardingLauncher = object : ProcessLauncher by originalLauncher {
-            override fun removeShutdownHook(hook: Thread) {
-                val call = stopSync.stops.incrementAndGet()
-                if (call == 1) {
-                    stopSync.entered.countDown()
-                    if (!stopSync.release.await(10, TimeUnit.SECONDS)) {
-                        val timeoutFailure = AssertionError("history helper stop release timed out")
-                        stopSync.gateFailure.compareAndSet(null, timeoutFailure)
-                        throw timeoutFailure
-                    }
-                }
-                originalLauncher.removeShutdownHook(hook)
-            }
-        }
-        managerLauncherField.set(helper.manager, forwardingLauncher)
-        resourcesLauncherField.set(ownedResources, forwardingLauncher)
-        check(managerLauncherField.get(helper.manager) === forwardingLauncher)
-        check(resourcesLauncherField.get(ownedResources) === forwardingLauncher)
     }
 
     private fun teardownT4HistoryHelper(
@@ -422,7 +409,7 @@ internal object OwnedStackScopingPackagedBridge {
         val owner = requireReady("reserve", reservation)
         verifyCheckedFixtureForeignRejections(agentPath, identity, owner)
         val workload = OwnedStackScopingPackagedWorkload::class.java
-        val boundary = Class.forName("sun.nio.fs.UnixNativeDispatcher").getDeclaredMethod("open0", Long::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+        val boundary = unixDispatcherMethod(openat = false)
         val enrollment = requireReady("enroll", contexts.enroll(owner, listOf(workload, boundary.declaringClass), listOf(workload.getMethod("call"), boundary)))
         val sealed = requireReady("seal", contexts.seal(owner, enrollment))
         verifyCheckedFixtureLiveLease(contexts, sealed)
@@ -570,10 +557,9 @@ internal object OwnedStackScopingPackagedBridge {
 
     private fun loadOpenAndOpenatCorridors(): Triple<List<Class<*>>, List<Executable>, List<List<Executable>>> {
         val entry = OwnedStackScopingPackagedWorkload::class.java.getMethod("call")
-        val dispatcher = Class.forName("sun.nio.fs.UnixNativeDispatcher")
-        val open = dispatcher.getDeclaredMethod("open0", Long::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-        val openat = dispatcher.getDeclaredMethod("openat0", Int::class.javaPrimitiveType, Long::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-        return Triple(listOf(entry.declaringClass, dispatcher), listOf(entry, open, openat), listOf(listOf(open, entry), listOf(openat, entry)))
+        val open = unixDispatcherMethod(openat = false)
+        val openat = unixDispatcherMethod(openat = true)
+        return Triple(listOf(entry.declaringClass, open.declaringClass), listOf(entry, open, openat), listOf(listOf(open, entry), listOf(openat, entry)))
     }
 
     private fun verifyLiveRefusalAndDrain(
@@ -585,12 +571,12 @@ internal object OwnedStackScopingPackagedBridge {
         helper: OriginalHelperObservation?,
         timeout: Duration,
     ): UnsupportedOperationException {
-        val bootstrap = observedField(wrapper, "bootstrap")
-        val staging = observedField(bootstrap, "staging")
-        val enrollment = observedField(bootstrap, "enrollment")
-        val sealed = observedField(bootstrap, "sealed")
-        check(observedField(bootstrap, "runtime") === actualRuntime)
-        check(observedField(bootstrap, "inputs").let { observedField(it, "resources") } === resources)
+        val bootstrap = observedField(wrapper, "bootstrap") as OwnedStackScopingBootstrap
+        val staging = bootstrap.staging
+        val enrollment = bootstrap.enrollment
+        val sealed = bootstrap.sealed
+        check(bootstrap.runtimeForTest === actualRuntime)
+        check(bootstrap.inputsForTest.resources === resources)
         println("PROTECTED_MAIN_PRODUCER_COUNTED_READY")
         val refusal = try {
             actualRuntime.prepare(policy, limits, wrapper)
@@ -606,44 +592,43 @@ internal object OwnedStackScopingPackagedBridge {
         check(containsOriginalFailure(report.cleanupFailure, refusal))
         val shared = observedField(actualRuntime, "shared") as ManagedRuntime.RuntimeState
         val preparation = checkNotNull(shared.scoping.preparation)
-        val state = observedField(preparation, "state")
-        check(state.javaClass.simpleName == "TransferredSettled")
-        val domain = observedField(state, "domain")
-        check(observedField(domain, "preparedOperation") === resources)
-        val scoping = observedField(domain, "scoping")
-        check(observedField(scoping, "bootstrap") === bootstrap)
-        check(observedField(bootstrap, "staging") === staging && observedField(bootstrap, "enrollment") === enrollment && observedField(bootstrap, "sealed") === sealed)
+        val state = preparation.state as ScopingPreparation.State.TransferredSettled
+        val domain = state.domain
+        check(domain.preparedOperationForTest === resources)
+        val scoping = domain.scoping as FrozenStackScoping.Live
+        check(scoping.bootstrap === bootstrap)
+        check(bootstrap.staging === staging && bootstrap.enrollment === enrollment && bootstrap.sealed === sealed)
         if (helper != null) verifyHelperSessionRetiredAndWorkerJoined(domain, helper)
-        val liveRelease = observedField(domain, "liveRelease")
-        check(observedField(liveRelease, "pass").toString() == "Retained")
-        listOf("invalidate", "installation", "landlock", "resources").forEach { check(observedField(liveRelease, it).toString() == "Complete") }
-        check(observedNullableField(liveRelease, "nativeOutcome") == null && observedNullableField(liveRelease, "failure") == null)
+        val liveRelease = checkNotNull(domain.liveReleaseForTest)
+        check(liveRelease.pass == ScopingPreparation.ReleasePass.Retained)
+        check(liveRelease.invalidate == ScopingPreparation.ReleaseStep.Complete)
+        check(liveRelease.installation == ScopingPreparation.ReleaseStep.Complete)
+        check(liveRelease.landlock == ScopingPreparation.ReleaseStep.Complete)
+        check(liveRelease.resources == ScopingPreparation.ReleaseStep.Complete)
+        check(liveRelease.nativeOutcome == null && liveRelease.failure == null)
         return refusal
     }
 
     private fun verifyHelperSessionRetiredAndWorkerJoined(
-        domain: Any,
+        domain: OwnedDomain,
         helper: OriginalHelperObservation,
     ) {
-        val session = observedField(domain, "helperSession")
-        check(observedField(domain, "liveHelperContext") === helper.context)
-        check(observedField(session, "context") === helper.context)
-        check(observedField(session, "plan") === observedField(domain, "helperPlan"))
-        check(observedField(session, "phase").toString() == "Retired") { "Original helper session did not retire" }
-        val receipt = observedField(session, "receipt") as ConfinedHelperProtocol.Frame.Retired
+        val session = checkNotNull(domain.helperSession)
+        check(domain.liveHelperContextForTest === helper.context)
+        check(session.matchesOriginal(checkNotNull(domain.helperPlan), helper.context))
+        check(session.retired) { "Original helper session did not retire" }
+        val receipt = checkNotNull(session.retiredReceiptForTest)
         val helperIdentity = checkNotNull(helper.context.confinedHelper).identity
         check(receipt.helperPid == helperIdentity.pid && receipt.helperStartTicks == helperIdentity.startTimeTicks)
-        val workers = observedField(domain, "liveWorkers")
-        val slots = observedField(workers, "slots") as List<*>
-        val slot = checkNotNull(slots.single())
-        val workerThread = observedField(slot, "thread") as Thread
+        val slot = domain.liveWorkers.slotsForTest.single()
+        val workerThread = checkNotNull(slot.thread)
         check(!workerThread.isAlive) { "Original worker is still alive" }
-        check(observedField(slot, "registrationReserved") == true && observedField(slot, "registrationAttempted") == true)
-        check(observedField(slot, "receipt") is io.mazewall.platform.engine.WorkerRegistrationReceipt)
-        check(observedField(slot, "worker") is WorkerOwner)
-        check(observedField(slot, "retirementAttempted") == true)
-        check(observedField(slot, "retirement") is LiveCompletion.Complete)
-        check((observedField(domain, "admitted") as AtomicLong).get() == 0L)
+        check(slot.registrationReserved && slot.registrationAttempted)
+        check(slot.receipt != null)
+        check(slot.worker is WorkerOwner)
+        check(slot.retirementAttempted)
+        check(slot.retirement is LiveCompletion.Complete)
+        check(domain.admittedCountForTest == 0L)
         println("PROTECTED_HELPER_SESSION_RETIRED_WORKER_JOINED")
         println("PROTECTED_HELPER_READY_AND_NO_BEGIN_SOURCE_CONTROL_FLOW_INFERENCE")
     }
@@ -660,12 +645,12 @@ internal object OwnedStackScopingPackagedBridge {
                 } else {
                     val state = runState.runtime
                         ?.let { (observedField(it, "shared") as ManagedRuntime.RuntimeState).scoping.preparation }
-                        ?.let { observedField(it, "state") }
+                        ?.state
                     outcome is ManagedRuntimeAcquisitionStatus.Complete &&
-                        (state == null || state.javaClass.simpleName == "PreparedSettled")
+                        (state == null || state is ScopingPreparation.State.PreparedSettled)
                 }
                 check(callerOwned) { "Resource ownership remains unresolved: $outcome" }
-                val phase = observedField(resources, "phase").toString()
+                val phase = resources.phaseNameForTest()
                 if (phase == "AVAILABLE") resources.close() else check(phase == "CLOSED")
             }
             null
@@ -679,9 +664,9 @@ internal object OwnedStackScopingPackagedBridge {
         val context = checkNotNull(protocol.startedHelperContext)
         val association = checkNotNull(protocol.originalAssociation)
         check(association.helperContext === context)
-        check(observedField(manager, "confinedOriginalContext") === context)
+        check(manager.confinedOriginalContextForTest() === context)
         check(protocol.helperStarted)
-        val view = observedField(manager, "confinedRetirementView") as HelperSecurityObservation.RetirementView
+        val view = checkNotNull(manager.confinedRetirementViewForTest())
         val daemon = checkNotNull(context.confinedBootstrap).child.identity
         val helper = checkNotNull(context.confinedHelper).identity
         check(context.daemonProcess.pid() == daemon.pid.value.toLong())
@@ -692,8 +677,8 @@ internal object OwnedStackScopingPackagedBridge {
     }
 
     private fun reportOriginalHelper(original: OriginalHelperObservation) {
-        check(observedField(original.manager, "confinedOriginalContext") === original.context)
-        check(observedField(original.manager, "confinedRetirementView") === original.view)
+        check(original.manager.confinedOriginalContextForTest() === original.context)
+        check(original.manager.confinedRetirementViewForTest() === original.view)
         val attempted = !original.protocol.helperStarted
         println("PROTECTED_ORIGINAL_HELPER_STOP_ATTEMPTED:$attempted")
         if (!attempted) return
@@ -713,22 +698,12 @@ internal object OwnedStackScopingPackagedBridge {
 
     private fun exerciseCanonicalFrontier(request: FrontierRequest) {
         val sync = FrontierSync(request.mode, request.runtime)
-        val target: Any = OwnedStackScopingBootstrap.Companion
-        val method = target.javaClass.declaredMethods
-            .single { it.name == "prepareChecked" }
-            .apply { isAccessible = true }
-        val observations = Class
-            .forName("io.mazewall.ffi.enforcer.internal.CheckedObservations")
-            .declaredConstructors
-            .single()
-            .apply { isAccessible = true }
-            .newInstance(sync.beforeClaim, sync.afterClaim, sync.afterReserve, sync.beforeNotification)
+        val observations = CheckedObservations(sync.beforeClaim, sync.afterClaim, sync.afterReserve, sync.beforeNotification)
         val checkedRequest = CheckedBootstrapRequest(request.agent, LiveDeploymentHandle.fromRaw(request.identity))
         val actor = Thread.ofPlatform().unstarted {
             try {
                 sync.outcome.set(
-                    method.invoke(
-                        target,
+                    OwnedStackScopingBootstrap.prepareCheckedForTest(
                         request.runtime,
                         request.artifact,
                         request.limits,
@@ -741,8 +716,6 @@ internal object OwnedStackScopingPackagedBridge {
                         observations,
                     ),
                 )
-            } catch (problem: InvocationTargetException) {
-                sync.failure.set(checkNotNull(problem.cause))
             } catch (problem: Throwable) {
                 sync.failure.set(problem)
             }
@@ -794,25 +767,24 @@ internal object OwnedStackScopingPackagedBridge {
         val shared = observedField(request.runtime, "shared") as ManagedRuntime.RuntimeState
         val runtimeScoping = shared.scoping
         val prep = checkNotNull(runtimeScoping.preparation)
-        val state = observedField(prep, "state")
-        val future = observedField(prep, "constructionFinished") as CompletableFuture<*>
+        val state = prep.state
+        val future = prep.constructionFinished
         val count = shared.preparations
         val unknown = runtimeScoping.checkedUnknown
         val raw = runtimeScoping.checkedRawOwner
-        val storage = observedField(request.resources, "storage")
-        val resourcePhase = observedField(storage, "phase").toString()
+        val resourcePhase = request.resources.phaseNameForTest()
         check(resourcePhase == "AVAILABLE") { "resource unexpectedly transferred: $resourcePhase" }
         when (request.mode) {
             "before-claim", "reenter-abandon" -> {
-                check(state.javaClass.simpleName == "PreparedSettled" && count == 0 && future.isDone && !unknown && raw == null)
+                check(state is ScopingPreparation.State.PreparedSettled && count == 0 && future.isDone && !unknown && raw == null)
                 check(request.owner.retire(Duration.ofSeconds(10)) is ManagedRuntimeAcquisitionStatus.Complete)
                 request.resources.close() // actual admission never transferred this still-AVAILABLE resource
             }
-            "after-claim", "after-reserve-fatal" -> verifyRetiringFrontierState(request, sync, prep, state, future, count, unknown, raw)
+            "after-claim", "after-reserve-fatal" -> verifyRetiringFrontierState(request, sync, prep, state, count, unknown, raw)
             "notification-fatal" -> {
-                check(state.javaClass.simpleName == "Retiring" && count == 0 && !future.isDone && unknown && raw == null)
-                val retained = observedField(state, "retained")
-                check(observedField(retained, "owner") === sync.observedRawOwner.get() && observedNullableField(retained, "resources") == null)
+                check(state is ScopingPreparation.State.Retiring && count == 0 && !future.isDone && unknown && raw == null)
+                val retained = state.retained
+                check(retained.owner === sync.observedRawOwner.get() && retained.resources == null)
                 check(runtimeScoping.checkedRawFailure === sync.earlier)
                 check(runtimeScoping.checkedNotificationFailure === sync.fatal)
                 println("CANONICAL_NOTIFICATION_UNKNOWN_ORIGINAL_RETAINED")
@@ -820,7 +792,7 @@ internal object OwnedStackScopingPackagedBridge {
                 Runtime.getRuntime().halt(0) // Test process containment only; never runtime completion.
             }
             "old-abandon-after-reserve" -> {
-                check(state.javaClass.simpleName == "Constructing" && count == 1 && !future.isDone && unknown)
+                check(state is ScopingPreparation.State.Constructing && count == 1 && !future.isDone && unknown)
                 check(raw === sync.observedRawOwner.get())
                 check(runtimeScoping.checkedAttachmentFailure === sync.failure.get())
                 println("CANONICAL_OLD_ABANDON_UNKNOWN_ORIGINAL_RETAINED")
@@ -833,22 +805,20 @@ internal object OwnedStackScopingPackagedBridge {
     private fun verifyRetiringFrontierState(
         request: FrontierRequest,
         sync: FrontierSync,
-        prep: Any,
-        state: Any,
-        future: CompletableFuture<*>,
+        prep: ScopingPreparation,
+        state: ScopingPreparation.State,
         count: Int,
         unknown: Boolean,
         raw: Any?,
     ) {
-        check(state.javaClass.simpleName == "Retiring" && count == 0 && future.isDone && !unknown && raw == null)
-        val retained = observedField(state, "retained")
-        check(observedField(retained, "owner") === sync.observedRawOwner.get())
-        check(observedNullableField(retained, "resources") == null)
-        val observation = observedNullableField(retained, "observationIdentity") // legitimately null on construction failure
+        check(state is ScopingPreparation.State.Retiring && count == 0 && prep.constructionFinished.isDone && !unknown && raw == null)
+        val retained = state.retained
+        check(retained.owner === sync.observedRawOwner.get())
+        check(retained.resources == null)
+        val observation = retained.observationIdentity // legitimately null on construction failure
         val retirement = request.owner.retire(Duration.ofSeconds(10)) // one authorized retirement after actor return
-        val settled = observedField(prep, "state")
-        check(settled.javaClass.simpleName == "PreparedSettled")
-        check(observedNullableField(settled, "observationIdentity") === observation)
+        val settled = prep.state as ScopingPreparation.State.PreparedSettled
+        check(settled.observationIdentity === observation)
         if (request.mode == "after-claim") check(retirement is ManagedRuntimeAcquisitionStatus.Complete)
         if (request.mode == "after-reserve-fatal") {
             check(retirement is ManagedRuntimeAcquisitionStatus.Unknown && containsOriginalFailure(retirement.history, sync.fatal))
@@ -857,22 +827,18 @@ internal object OwnedStackScopingPackagedBridge {
         request.resources.close() // retained.resources was null and phase was AVAILABLE
     }
 
-    private fun observedNullableField(
-        owner: Any,
-        name: String,
-    ): Any? =
-        owner.javaClass
-            .getDeclaredField(name)
-            .let { field ->
-                field.isAccessible = true
-                field.get(owner)
-            }
-
     private fun observedField(
         owner: Any,
         name: String,
     ): Any =
-        checkNotNull(observedNullableField(owner, name)) {
+        checkNotNull(
+            owner.javaClass
+                .getDeclaredField(name)
+                .let { field ->
+                    field.isAccessible = true
+                    field.get(owner)
+                },
+        ) {
             "Missing observed $name"
         }
 
@@ -881,7 +847,7 @@ internal object OwnedStackScopingPackagedBridge {
         val producerPath = Path
             .of(
                 producer.protectionDomain.codeSource.location
-            .toURI(),
+                    .toURI(),
             ).toRealPath()
         val expectedProducer = Path.of(System.getProperty("java.class.path").split(File.pathSeparator)[1]).toRealPath()
         check(producerPath == expectedProducer) { "producer did not resolve from the final enforcer JAR" }
@@ -890,7 +856,7 @@ internal object OwnedStackScopingPackagedBridge {
         val runtime = ManagedRuntime.open(setup.profile, Policy.NO_EXEC_HOTSPOT, timeout, timeout)
         try {
             val entry = OwnedStackScopingPackagedWorkload::class.java.getMethod("call")
-            val boundary = Class.forName("sun.nio.fs.UnixNativeDispatcher").getDeclaredMethod("open0", Long::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+            val boundary = unixDispatcherMethod(openat = false)
             val identity = LiveStackBootstrap.LiveDeploymentIdentity(
                 LiveStackBootstrap.Profile.CLOSED_V1,
                 LiveStackBootstrap.Variant.ONLY,

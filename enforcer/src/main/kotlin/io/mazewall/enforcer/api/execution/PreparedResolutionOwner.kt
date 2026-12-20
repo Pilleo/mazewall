@@ -21,6 +21,8 @@ import java.nio.file.Path
 public class PreparedResolutionOwner private constructor() : AutoCloseable {
     private val capture = DirectResolutionCapture.create()
 
+    internal fun captureForTest(): DirectResolutionCapture = capture
+
     public fun resolve(
         runtime: RuntimeProfile,
         policy: Policy<PolicyScope.ThreadLocalOnly, Uncompiled>,

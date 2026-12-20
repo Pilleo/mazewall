@@ -78,10 +78,13 @@ internal class PreparedHelperReadPlan private constructor(
     private val application: PreparedPath,
     private val support: List<Pair<PreparedPath, String>>,
     private val native: NativeEngine,
-    private val supportOwner: HelperSupportCapture? = null,
+    internal val supportOwner: HelperSupportCapture? = null,
 ) : AutoCloseable {
     val binding: HelperBinding get() = manifest.binding.owner
     private var closed = false
+
+    @Synchronized
+    internal fun isClosedForTest(): Boolean = closed
 
     @Synchronized
     fun validate() {

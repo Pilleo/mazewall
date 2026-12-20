@@ -195,7 +195,7 @@ final class LiveStackBootstrap {
         }
     }
 
-    private static void checkManagedLayout(LiveDeploymentIdentity identity, java.util.Map<String, ArtifactIdentity> artifacts, List<String> classpath) {
+    static void checkManagedLayout(LiveDeploymentIdentity identity, java.util.Map<String, ArtifactIdentity> artifacts, List<String> classpath) {
         checkManagedPrefix(identity, artifacts, classpath);
         try {
             if (!List.of(System.getProperty("java.class.path").split(java.io.File.pathSeparator, -1)).equals(classpath)) {

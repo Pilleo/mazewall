@@ -508,9 +508,8 @@ internal class LiveSessionRetirementAndNativeRetentionTest : ConfinedHelperRunti
             val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val retiring = assertIs<ScopingPreparation.State.Retiring>(association.state)
             assertSame(preallocated.get(), retiring.retained.result)
-            val wrapper = assertIs<LiveSetup.Ready<*>>(preallocated.get()).value
-            val bootstrap = preparedStackScopingBootstrap(wrapper!!)
-            assertSame<Any?>(bootstrap, retiring.retained.frozen?.bootstrap)
+            val wrapper = assertIs<PreparedStackScoping>(assertIs<LiveSetup.Ready<*>>(preallocated.get()).value)
+            assertTrue(wrapper.wrapsBootstrapForTest(retiring.retained.frozen?.bootstrap))
             fixture.runtime.drain(timeout)
             assertSame(recording.reserved.get(), recording.retiredOwner.get())
             assertEquals(2, recording.retireCalls.get())
@@ -546,9 +545,8 @@ internal class LiveSessionRetirementAndNativeRetentionTest : ConfinedHelperRunti
                 val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
                 val readyState = assertIs<ScopingPreparation.State.Ready>(association.state)
                 assertSame(actualReady.get(), readyState.result)
-                val wrapper = assertIs<LiveSetup.Ready<*>>(actualReady.get()).value
-                val bootstrap = preparedStackScopingBootstrap(wrapper!!)
-                assertSame(bootstrap, readyState.frozen.bootstrap)
+                val wrapper = assertIs<PreparedStackScoping>(assertIs<LiveSetup.Ready<*>>(actualReady.get()).value)
+                assertTrue(wrapper.wrapsBootstrapForTest(readyState.frozen.bootstrap))
                 assertIs<DrainReport.Complete>(fixture.runtime.drain(timeout))
                 assertSame(recording.reserved.get(), recording.retiredOwner.get())
                 assertFails { fixture.resources.validate() }

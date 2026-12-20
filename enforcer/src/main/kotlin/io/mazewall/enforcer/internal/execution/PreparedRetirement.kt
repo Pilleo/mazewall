@@ -24,7 +24,7 @@ internal class PreparedRetirement(
 
     @Volatile
     private var releasing = false
-    private val thread = Thread
+    internal val thread = Thread
         .ofPlatform()
         .name(name)
         .inheritInheritableThreadLocals(false)
@@ -65,7 +65,7 @@ internal class PreparedRetirement(
     }
 
     /** A failed native thread start has not acquired a live thread; bootstrap retains rollback. */
-    @Suppress("TooGenericExceptionCaught") // start rollback keeps original/fatal cleanup identity
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record unstarted-rollback failure in PreparedRetirementOutcome before rethrowing.
     fun releaseUnstarted() {
         if (thread.state != Thread.State.NEW) {
             request()
@@ -87,7 +87,7 @@ internal class PreparedRetirement(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // retained physical cleanup boundary never downgrades failure
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [host-boundary] Retirement thread publishes every Throwable and rethrows only Errors to UncaughtExceptionHandler.
     private fun run() {
         var interrupted = false
         var attempted = false

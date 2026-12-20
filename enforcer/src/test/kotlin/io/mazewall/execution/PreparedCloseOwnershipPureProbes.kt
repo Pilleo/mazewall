@@ -7,8 +7,16 @@ import io.mazewall.enforcer.api.OperationBinding
 import io.mazewall.enforcer.api.Platform
 import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
+import io.mazewall.enforcer.internal.execution.DirectClaimAction
+import io.mazewall.enforcer.internal.execution.DirectClaimPermit
 import io.mazewall.enforcer.internal.execution.HelperBinding
 import io.mazewall.enforcer.internal.execution.HelperSupportLifetime
+import io.mazewall.enforcer.internal.execution.LegacyAcquisition
+import io.mazewall.enforcer.internal.execution.LegacyAcquisitionEffects
+import io.mazewall.enforcer.internal.execution.LegacyControlOps
+import io.mazewall.enforcer.internal.execution.LegacyDrainPermit
+import io.mazewall.enforcer.internal.execution.LegacyOwnershipKey
+import io.mazewall.enforcer.internal.execution.OwnedDomain
 import io.mazewall.enforcer.internal.execution.PreparedHelperReadPlan
 import io.mazewall.enforcer.internal.execution.PreparedResourceSet
 import io.mazewall.enforcer.internal.execution.ReviewedHelperSupport
@@ -285,3 +293,80 @@ internal fun probeLandlock(
     check(!outcome.fd.isLiveForIo())
     check(attempts.count { it == target } == 2)
 }
+
+internal fun forgedLegacyControlOps(): LegacyControlOps =
+    object : LegacyControlOps {
+        private fun reject(): Nothing = error("forged control must not be invoked")
+
+        override fun contextMatches(
+            key: LegacyOwnershipKey,
+            candidateGate: Any,
+            candidateManager: java.util.concurrent.ThreadPoolExecutor,
+            candidateEnvironment: InstallationEnvironment,
+            candidateEffects: LegacyAcquisitionEffects,
+        ) = reject()
+
+        override fun isCurrent(
+            candidate: LegacyAcquisition,
+            key: LegacyOwnershipKey,
+        ) = reject()
+
+        override fun isOnManager(
+            candidate: LegacyAcquisition,
+            key: LegacyOwnershipKey,
+        ) = reject()
+
+        override fun matchesDirectCommitted(
+            candidate: LegacyAcquisition,
+            key: LegacyOwnershipKey,
+            permit: DirectClaimPermit,
+            domain: OwnedDomain,
+            action: DirectClaimAction,
+        ) = reject()
+
+        override fun boundaryQuiescent(
+            candidate: LegacyAcquisition,
+            key: LegacyOwnershipKey,
+            permit: LegacyDrainPermit,
+        ) = reject()
+
+        override fun drainEpoch(
+            candidate: LegacyAcquisition,
+            key: LegacyOwnershipKey,
+            permit: LegacyDrainPermit,
+        ) = reject()
+
+        override fun canReserve(
+            candidate: LegacyAcquisition,
+            key: LegacyOwnershipKey,
+            expectedEpoch: Long,
+            permit: LegacyDrainPermit,
+        ) = reject()
+
+        override fun releaseClean(
+            candidate: LegacyAcquisition,
+            key: LegacyOwnershipKey,
+        ) = reject()
+
+        override fun acknowledgeClean(
+            candidate: LegacyAcquisition,
+            key: LegacyOwnershipKey,
+        ) = reject()
+
+        override fun commitDomain(
+            candidate: LegacyAcquisition,
+            key: LegacyOwnershipKey,
+            domain: OwnedDomain,
+            ref: java.util.concurrent.atomic.AtomicReference<OwnedDomain?>,
+        ) = reject()
+
+        override fun nextGeneration(
+            candidate: LegacyAcquisition,
+            key: LegacyOwnershipKey,
+        ) = reject()
+
+        override fun retireStopped(
+            candidate: LegacyAcquisition,
+            key: LegacyOwnershipKey,
+        ) = reject()
+    }

@@ -80,26 +80,22 @@ class DirectResolutionCaptureTest {
         val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(root).build()
         URLClassLoader(arrayOf(root.toUri().toURL()), ClassLoader.getPlatformClassLoader()).use { loader ->
             val publicOwner = PreparedResolutionOwner.create()
-            val owner = PreparedResolutionOwner::class.java
-                .getDeclaredField("capture")
-                .apply { isAccessible = true }
-                .get(publicOwner) as DirectResolutionCapture
+            val owner = publicOwner.captureForTest()
             val result = publicOwner.resolve(RuntimeProfile.HOTSPOT_JIT, policy, loader.loadClass("sample.Selected"), emptySet())
-            val field = DirectResolutionCapture::class.java.getDeclaredField("afterValidationPermit").apply { isAccessible = true }
-            val original = field.get(owner)
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
             val failure = AtomicReference<Throwable?>()
-            field.set(owner, {
+            val original = owner.afterValidationPermit
+            owner.afterValidationPermit = {
                 entered.countDown()
                 check(release.await(5, TimeUnit.SECONDS))
-            })
+            }
             val worker = Thread.ofPlatform().start {
                 try {
-                result.validate()
-            } catch (problem: Throwable) {
-                failure.set(problem)
-            }
+                    result.validate()
+                } catch (problem: Throwable) {
+                    failure.set(problem)
+                }
             }
             try {
                 check(entered.await(5, TimeUnit.SECONDS))
@@ -110,7 +106,7 @@ class DirectResolutionCaptureTest {
             } finally {
                 release.countDown()
                 worker.join(5000)
-                field.set(owner, original)
+                owner.afterValidationPermit = original
             }
             check(!worker.isAlive)
             kotlin.test.assertNull(failure.get())
@@ -257,11 +253,7 @@ class DirectResolutionCaptureTest {
     private fun useFailure(java: Boolean) {
         val root = Files.createDirectory(directory.resolve("use-classes"))
         val source = Files.writeString(directory.resolve("Selected.java"), "package sample; public final class Selected {}")
-        val helper = Files.writeString(
-            directory.resolve("UseHelper.java"),
-            "public final class UseHelper { public static void run(AutoCloseable c, RuntimeException e) throws Exception { try (c) { throw e; } } }",
-        )
-        check(ToolProvider.getSystemJavaCompiler().run(null, null, null, "-d", root.toString(), source.toString(), helper.toString()) == 0)
+        check(ToolProvider.getSystemJavaCompiler().run(null, null, null, "-d", root.toString(), source.toString()) == 0)
         val previous = LinuxNative.snapshot().engineIdentity as NativeEngine
         val fatal = AssertionError("new cleanup fatal")
         val primary = IllegalArgumentException("body failure")
@@ -286,10 +278,7 @@ class DirectResolutionCaptureTest {
                 val owner = DirectResolutionCapture.create()
                 val result = owner.prepare(RuntimeProfile.HOTSPOT_JIT, policy, loader.loadClass("sample.Selected"), emptySet())
                 val observed = if (java) {
-                    kotlin.test
-                        .assertFailsWith<java.lang.reflect.InvocationTargetException> {
-                        loader.loadClass("UseHelper").getMethod("run", AutoCloseable::class.java, RuntimeException::class.java).invoke(null, result, primary)
-                    }.cause
+                    kotlin.test.assertFailsWith<IllegalArgumentException> { JavaTryWithResourcesHelper.runThrowing(result, primary) }
                 } else {
                     kotlin.test.assertFailsWith<IllegalArgumentException> { result.use { throw primary } }
                 }
@@ -314,11 +303,7 @@ class DirectResolutionCaptureTest {
     private fun captureFatalUse(java: Boolean) {
         val root = Files.createDirectory(directory.resolve("fatal-classes"))
         val source = Files.writeString(directory.resolve("Selected.java"), "package sample; public final class Selected {}")
-        val helper = Files.writeString(
-            directory.resolve("UseHelper.java"),
-            "public final class UseHelper { public static void run(AutoCloseable c, Runnable action) throws Exception { try (c) { action.run(); } } }",
-        )
-        check(ToolProvider.getSystemJavaCompiler().run(null, null, null, "-d", root.toString(), source.toString(), helper.toString()) == 0)
+        check(ToolProvider.getSystemJavaCompiler().run(null, null, null, "-d", root.toString(), source.toString()) == 0)
         val previous = LinuxNative.snapshot().engineIdentity as NativeEngine
         val fatal = AssertionError("original capture and cleanup fatal")
         val opens = AtomicInteger()
@@ -347,10 +332,7 @@ class DirectResolutionCaptureTest {
                 val owner = PreparedResolutionOwner.create()
                 val action = Runnable { owner.resolve(RuntimeProfile.HOTSPOT_JIT, policy, loader.loadClass("sample.Selected"), emptySet()) }
                 val observed = if (java) {
-                    kotlin.test
-                        .assertFailsWith<java.lang.reflect.InvocationTargetException> {
-                        loader.loadClass("UseHelper").getMethod("run", AutoCloseable::class.java, Runnable::class.java).invoke(null, owner, action)
-                    }.cause
+                    kotlin.test.assertFailsWith<AssertionError> { JavaTryWithResourcesHelper.runAction(owner, action) }
                 } else {
                     kotlin.test.assertFailsWith<AssertionError> { owner.use { action.run() } }
                 }
@@ -443,18 +425,9 @@ class DirectResolutionCaptureTest {
                 assertSame(original, kotlin.test.assertFailsWith<IllegalStateException> { owner.resolve(RuntimeProfile.HOTSPOT_JIT, policy, loader.loadClass("sample.Selected"), emptySet()) })
                 assertSame(cleanup, kotlin.test.assertFailsWith<AssertionError> { owner.close() })
                 assertSame(cleanup, (owner.retirement() as PreparedResolutionRetirement.Unknown).history)
-                val carrier = PreparedResolutionOwner::class.java
-                    .getDeclaredField("capture")
-                    .apply { isAccessible = true }
-                    .get(owner)
-                val prior = carrier.javaClass
-                    .getDeclaredField("retainedPreviousHistory")
-                    .apply { isAccessible = true }
-                    .get(carrier)
-                val next = carrier.javaClass
-                    .getDeclaredField("retainedCleanupFailure")
-                    .apply { isAccessible = true }
-                    .get(carrier)
+                val carrier = owner.captureForTest()
+                val prior = carrier.retainedPreviousHistoryForTest
+                val next = carrier.retainedCleanupFailureForTest
                 assertSame(original, prior)
                 assertSame(cleanup, next)
                 assertTrue(cleanup.suppressed.any { it === original })
@@ -864,13 +837,9 @@ class DirectResolutionCaptureTest {
     @Test
     fun `strict path uses original path operations instead of its display string`() {
         val actual = Files.writeString(directory.resolve("actual"), "content")
-        val path = java.lang.reflect.Proxy.newProxyInstance(Path::class.java.classLoader, arrayOf(Path::class.java)) { _, method, arguments ->
-            if (method.name == "toString") {
-                directory.resolve("nonexistent-display-only").toString()
-            } else {
-                method.invoke(actual, *(arguments ?: emptyArray()))
-            }
-        } as Path
+        val path = object : Path by actual {
+            override fun toString(): String = directory.resolve("nonexistent-display-only").toString()
+        }
         val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(actual).build()
         PreparedResourceSet.capture(policy.definition, LinuxNative.snapshot(), setOf(path)).use { it.validate() }
         val owner = DirectResolutionCapture.create()
@@ -881,10 +850,7 @@ class DirectResolutionCaptureTest {
     @Test
     fun `forged slot with the original snapshot cannot acquire or close`() {
         val owner = DirectResolutionCapture.create()
-        val source = DirectResolutionCapture::class.java
-            .getDeclaredField("native")
-            .apply { isAccessible = true }
-            .get(owner) as NativeEngine
+        val source = owner.nativeSnapshotForTest.engineIdentity as NativeEngine
         val forged = PreparedPath.DirectSlot(owner, source, directory.resolve("never-created"))
         kotlin.test.assertFailsWith<IllegalStateException> { forged.open() }
         kotlin.test.assertFailsWith<IllegalStateException> { forged.closeOwned() }

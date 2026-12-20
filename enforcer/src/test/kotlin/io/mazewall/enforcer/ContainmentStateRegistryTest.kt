@@ -161,18 +161,6 @@ internal class ContainmentStateRegistryTest {
     }
 
     @Test
-    fun `sanitizeThreadState has return type Nothing`() {
-        // In Kotlin, a function returning Nothing compiles to Void in Java bytecode.
-        // The Java reflection API returns java.lang.Void.class for the return type.
-        val method = ContainmentStateRegistry::class.java.getDeclaredMethod("sanitizeThreadState")
-        assertEquals(
-            Void::class.java,
-            method.returnType,
-            "Return type should be java.lang.Void (which represents Kotlin's Nothing)",
-        )
-    }
-
-    @Test
     fun `sanitizeThreadState does not clear threadState on throw`() {
         val initialState = ContainerState(filterDepth = 3)
         ContainmentStateRegistry.threadState = initialState

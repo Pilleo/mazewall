@@ -12,7 +12,6 @@ import io.mazewall.ffi.internal.LiveDeploymentHandle
 import io.mazewall.ffi.internal.RealNativeStackContexts
 import io.mazewall.platform.engine.LiveSetup
 import io.mazewall.platform.engine.WorkerCapacity
-import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.fd.ResourceRetirement
 import java.nio.file.Path
 
@@ -33,7 +32,7 @@ internal fun prepareOwnedStackScoping(
 private const val CHECKED_OPEN_ROUTE = 2
 private const val CHECKED_OPENAT_ROUTE = 257
 
-private class CheckedObservations(
+internal class CheckedObservations(
     val beforeClaim: () -> Unit,
     val afterClaim: () -> Unit,
     val afterReserve: () -> Unit,
@@ -114,6 +113,12 @@ internal class TrustedHelperAdmission private constructor(
             support: TrustedHelperSupport,
             baseline: HelperSecurityObservation.Observation,
         ): TrustedHelperAdmission = TrustedHelperAdmission(support, baseline, HelperSecurityObservation())
+
+        internal fun forTest(
+            support: TrustedHelperSupport,
+            baseline: HelperSecurityObservation.Observation,
+            observations: HelperSecurityObservation,
+        ): TrustedHelperAdmission = TrustedHelperAdmission(support, baseline, observations)
     }
 }
 
@@ -195,7 +200,7 @@ private const val MAX_CAPTURE_CORRIDOR_LENGTH = 128
 private val noAfterReserve: (io.mazewall.platform.engine.InstallationOwner) -> Unit = {}
 private val noBeforePublish: (LiveSetup.Ready<io.mazewall.enforcer.api.execution.PreparedStackScoping>) -> Unit = {}
 
-private class CaptureInputs(
+internal class CaptureInputs(
     val identity: LiveDeploymentHandle,
     val artifact: ReviewedOperationArtifact,
     val limits: DomainLimits,
@@ -233,6 +238,8 @@ internal class OwnedStackScopingBootstrap private constructor(
     internal val artifact: ReviewedOperationArtifact get() = inputs.artifact
     internal val limits: DomainLimits get() = inputs.limits
     internal val resources: PreparedOperationResources get() = inputs.resources
+    internal val runtimeForTest: ManagedRuntime get() = runtime
+    internal val inputsForTest: CaptureInputs get() = inputs
     internal val helperAdmission: TrustedHelperAdmission? = inputs.helperAdmission
     internal val helperContext: io.mazewall.enforcer.internal.supervisor.SupervisorContext? = inputs.helperContext
     internal val canonicalJson: String get() = inputs.canonicalJson
@@ -330,7 +337,6 @@ internal class OwnedStackScopingBootstrap private constructor(
     internal fun close() = runtime.closeScopingPreparation(preparation)
 
     companion object {
-        @Suppress("TooGenericExceptionCaught") // Retain original failure before pre-delegation quiescence and rethrow it.
         internal fun prepare(
             runtime: ManagedRuntime,
             artifact: ReviewedOperationArtifact,
@@ -351,23 +357,33 @@ internal class OwnedStackScopingBootstrap private constructor(
             check(!resources.isDirectResult()) { "Direct result Live scoping is not available" }
             val preparation = runtime.admitScopingPreparation()
             var delegated = false
-            var failure: Throwable? = null
-            try {
-                val inputs = captureInputs(identity, artifact, limits, resources, owners, methods, corridors, scopingPolicy)
-                require(resources.runtime == runtime.runtime) { "Resource runtime differs from owner" }
-                require(resources.native.engineIdentity === preparation.environment.native.engineIdentity) { "Resources belong to a different native runtime" }
-                val contexts = identity.bootstrap(agentArtifact, preparation.environment.native)
-                delegated = true
-                return captureAdmitted(runtime, preparation, inputs, contexts, noAfterReserve, noBeforePublish)
-            } catch (problem: Throwable) {
-                failure = problem
-                throw problem
-            } finally {
-                if (!delegated) runtime.abandonScopingPreparation(preparation, failure)
-            }
+            val (inputs, contexts) = ResourceRetirement.runWithCleanup(
+                action = {
+                    val captured = captureInputs(identity, artifact, limits, resources, owners, methods, corridors, scopingPolicy)
+                    require(resources.runtime == runtime.runtime) { "Resource runtime differs from owner" }
+                    require(resources.native.engineIdentity === preparation.environment.native.engineIdentity) { "Resources belong to a different native runtime" }
+                    captured to identity.bootstrap(agentArtifact, preparation.environment.native).also { delegated = true }
+                },
+                cleanup = {
+                    if (!delegated) attempt { runtime.abandonScopingPreparation(preparation, failure) }
+                },
+            )
+            return captureAdmitted(runtime, preparation, inputs, contexts, noAfterReserve, noBeforePublish)
         }
 
-        @Suppress("TooGenericExceptionCaught", "ThrowingExceptionFromFinally") // Preserve original and fatal abandonment failure precedence.
+        internal fun prepareCheckedForTest(
+            runtime: ManagedRuntime,
+            artifact: ReviewedOperationArtifact,
+            limits: DomainLimits,
+            resources: PreparedOperationResources,
+            request: CheckedBootstrapRequest,
+            owners: List<Class<*>>,
+            methods: List<java.lang.reflect.Executable>,
+            corridors: List<List<java.lang.reflect.Executable>>,
+            scopingPolicy: StacktraceScopingPolicy,
+            observations: CheckedObservations,
+        ): LiveSetup<io.mazewall.enforcer.api.execution.PreparedStackScoping> = prepareChecked(runtime, artifact, limits, resources, request, owners, methods, corridors, scopingPolicy, observations)
+
         private fun prepareChecked(
             runtime: ManagedRuntime,
             artifact: ReviewedOperationArtifact,
@@ -382,43 +398,36 @@ internal class OwnedStackScopingBootstrap private constructor(
         ): LiveSetup<io.mazewall.enforcer.api.execution.PreparedStackScoping> {
             check(!resources.isDirectResult()) { "Direct result Live scoping is not available" }
             val preparation = runtime.admitScopingPreparation()
-            var delegated = false
-            var failure: Throwable? = null
-            try {
-                val inputs = captureInputs(request.identity, artifact, limits, resources, owners, methods, corridors, scopingPolicy)
-                require(resources.runtime == runtime.runtime) { "Resource runtime differs from owner" }
-                require(resources.native.engineIdentity === preparation.environment.native.engineIdentity) { "Resources belong to a different native runtime" }
-                inputs.helperAdmission = checkNotNull(runtime.checkedOperations).helperAdmission()
-                inputs.helperContext = checkNotNull(runtime.checkedOperations).helperContext()
-                val reserved = when (
-                    val result = checkNotNull(
+            var reservedReady = false
+            var capturedInputs: CaptureInputs? = null
+            val reserved = ResourceRetirement.runWithCleanup(
+                action = {
+                    val inputs = captureInputs(request.identity, artifact, limits, resources, owners, methods, corridors, scopingPolicy)
+                    capturedInputs = inputs
+                    require(resources.runtime == runtime.runtime) { "Resource runtime differs from owner" }
+                    require(resources.native.engineIdentity === preparation.environment.native.engineIdentity) { "Resources belong to a different native runtime" }
+                    inputs.helperAdmission = checkNotNull(runtime.checkedOperations).helperAdmission()
+                    inputs.helperContext = checkNotNull(runtime.checkedOperations).helperContext()
+                    checkNotNull(
                         runtime.checkedOperations,
-                    ).reserve(preparation, request, WorkerCapacity(inputs.limits.workers), observations.beforeClaim, observations.afterClaim)
-                ) {
-                    is LiveSetup.Ready -> result
-                    is LiveSetup.Refused -> return result
-                }
-                delegated = true
-                return captureCheckedAdmitted(runtime, preparation, inputs, reserved, observations.afterReserve, observations.beforeNotification)
-            } catch (problem: Throwable) {
-                failure = problem
-                throw problem
-            } finally {
-                if (!delegated) {
-                    var abandonmentFailure: Throwable? = null
-                    try {
-                        checkNotNull(runtime.checkedOperations).abandon(preparation, failure, observations.beforeNotification)
-                    } catch (problem: Throwable) {
-                        abandonmentFailure = problem
+                    ).reserve(preparation, request, WorkerCapacity(inputs.limits.workers), observations.beforeClaim, observations.afterClaim).also {
+                        reservedReady = it is LiveSetup.Ready
                     }
-                    if (failure is InterruptedException || abandonmentFailure is InterruptedException) Thread.currentThread().interrupt()
-                    val selectedFailure = if (failure is Error || abandonmentFailure !is Error) failure ?: abandonmentFailure else abandonmentFailure
-                    if (selectedFailure != null && selectedFailure !== failure) throw selectedFailure
-                }
+                },
+                cleanup = {
+                    if (!reservedReady) {
+                        attempt { checkNotNull(runtime.checkedOperations).abandon(preparation, failure, observations.beforeNotification) }
+                    }
+                },
+            )
+            return when (reserved) {
+                is LiveSetup.Refused -> reserved
+                is LiveSetup.Ready ->
+                    captureCheckedAdmitted(runtime, preparation, checkNotNull(capturedInputs), reserved, observations.afterReserve, observations.beforeNotification)
             }
         }
 
-        private fun captureInputs(
+        internal fun captureInputs(
             identity: LiveDeploymentHandle,
             artifact: ReviewedOperationArtifact,
             limits: DomainLimits,
@@ -572,7 +581,6 @@ internal class OwnedStackScopingBootstrap private constructor(
             ) { "Sealed owner differs from the original installation" }
         }
 
-        @Suppress("TooGenericExceptionCaught") // Attach the exact acquired owner before quiescence and rethrow the original failure.
         private fun captureAdmitted(
             runtime: ManagedRuntime,
             preparation: io.mazewall.enforcer.internal.execution.ScopingPreparation,
@@ -583,86 +591,84 @@ internal class OwnedStackScopingBootstrap private constructor(
         ): LiveSetup<io.mazewall.enforcer.api.execution.PreparedStackScoping> {
             var owner: io.mazewall.platform.engine.InstallationOwner? = null
             var published = false
-            var failure: Throwable? = null
-            try {
-                return when (val reserved = contexts.reserve(WorkerCapacity(inputs.limits.workers))) {
-                    is LiveSetup.Refused -> reserved
-                    is LiveSetup.Ready -> {
-                        val staging = reserved.value.also { owner = it }
-                        validateStaging(staging, contexts, inputs)
-                afterReserve(staging)
-                runtime.attachScopingOwner(preparation, staging)
-                val enrollment = when (val result = staging.capability.enroll(staging, inputs.owners, inputs.methods)) {
-                    is LiveSetup.Ready -> result.value
-                    is LiveSetup.Refused -> return result
-                }
-                validateEnrollment(enrollment, staging, inputs)
-                runtime.attachScopingEnrollment(preparation, enrollment)
-                val sealed = when (val result = staging.capability.seal(staging, enrollment)) {
-                    is LiveSetup.Ready -> result.value
-                    is LiveSetup.Refused -> return result
-                }
-                validateSealed(staging, enrollment, sealed)
-                runtime.attachSealedScopingOwner(preparation, sealed)
-                val bootstrap = OwnedStackScopingBootstrap(runtime, preparation, inputs, staging, enrollment, sealed)
-                val ready = LiveSetup.Ready(
-                    io.mazewall.enforcer.api.execution
-                    .PreparedStackScoping(bootstrap),
-                )
-                val frozen = io.mazewall.enforcer.internal.execution.FrozenStackScoping
-                    .Live(bootstrap)
-                runtime.attachScopingCapture(preparation, sealed, frozen, ready)
-                val readyState = io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Ready(
-                    io.mazewall.enforcer.internal.execution.ScopingPreparation
-                        .Retained(
-                            staging,
-                            enrollment,
-                            sealed,
-                            inputs.resources,
-                            frozen,
-                            ready,
-                            disposition = io.mazewall.enforcer.internal.execution.ScopingPreparation.ResourceDisposition.AvailableOwned,
-                        ),
-                    frozen,
-                    ready,
-                )
-                beforePublish(ready)
-                if (runtime.publishScopingPreparation(preparation, readyState)) {
-                    published = true
-                    ready
-                } else {
-                    LiveSetup.Refused(
-                        io.mazewall.platform.engine.LiveFailure(
-                            io.mazewall.platform.engine.LiveFailureStatus.Stale,
-                            io.mazewall.platform.engine.LiveFailureReason.Shutdown,
-                        ),
-                    )
-                }
+            return ResourceRetirement.runWithCleanup(
+                action = {
+                    val reserved = contexts.reserve(WorkerCapacity(inputs.limits.workers))
+                    when (reserved) {
+                        is LiveSetup.Refused -> reserved
+                        is LiveSetup.Ready -> {
+                            val staging = reserved.value.also { owner = it }
+                            captureAdmittedReady(runtime, preparation, inputs, contexts, staging, afterReserve, beforePublish).also {
+                                published = it is LiveSetup.Ready
+                            }
+                        }
                     }
-                }
-            } catch (problem: Throwable) {
-                failure = problem
-                throw problem
-            } finally {
-                if (!published) {
-                    val cleanup = ResourceRetirement()
-                    failure?.let(cleanup::record)
-                    owner?.let { attached -> cleanup.attempt { runtime.attachScopingOwner(preparation, attached) } }
-                    cleanup.attempt { runtime.abandonScopingPreparation(preparation, cleanup.failure ?: failure) }
-                    cleanup.finish()
-                }
-            }
+                },
+                cleanup = {
+                    if (!published) {
+                        owner?.let { attached -> attempt { runtime.attachScopingOwner(preparation, attached) } }
+                        attempt { runtime.abandonScopingPreparation(preparation, failure) }
+                    }
+                },
+            )
         }
 
-        private fun selectCheckedFailure(
-            first: Throwable?,
-            second: Throwable?,
-            third: Throwable?,
-        ): Throwable? {
-            var selected = first
-            second?.let { selected = CleanupFailures.merge(selected, it) }
-            third?.let { selected = CleanupFailures.merge(selected, it) }
-            return selected
+        private fun captureAdmittedReady(
+            runtime: ManagedRuntime,
+            preparation: io.mazewall.enforcer.internal.execution.ScopingPreparation,
+            inputs: CaptureInputs,
+            contexts: io.mazewall.platform.engine.NativeStackContexts,
+            staging: io.mazewall.platform.engine.InstallationOwner,
+            afterReserve: (io.mazewall.platform.engine.InstallationOwner) -> Unit,
+            beforePublish: (LiveSetup.Ready<io.mazewall.enforcer.api.execution.PreparedStackScoping>) -> Unit,
+        ): LiveSetup<io.mazewall.enforcer.api.execution.PreparedStackScoping> {
+            validateStaging(staging, contexts, inputs)
+            afterReserve(staging)
+            runtime.attachScopingOwner(preparation, staging)
+            val enrollment = when (val result = staging.capability.enroll(staging, inputs.owners, inputs.methods)) {
+                is LiveSetup.Ready -> result.value
+                is LiveSetup.Refused -> return result
+            }
+            validateEnrollment(enrollment, staging, inputs)
+            runtime.attachScopingEnrollment(preparation, enrollment)
+            val sealed = when (val result = staging.capability.seal(staging, enrollment)) {
+                is LiveSetup.Ready -> result.value
+                is LiveSetup.Refused -> return result
+            }
+            validateSealed(staging, enrollment, sealed)
+            runtime.attachSealedScopingOwner(preparation, sealed)
+            val bootstrap = OwnedStackScopingBootstrap(runtime, preparation, inputs, staging, enrollment, sealed)
+            val ready = LiveSetup.Ready(
+                io.mazewall.enforcer.api.execution
+                .PreparedStackScoping(bootstrap),
+            )
+            val frozen = io.mazewall.enforcer.internal.execution.FrozenStackScoping
+                .Live(bootstrap)
+            runtime.attachScopingCapture(preparation, sealed, frozen, ready)
+            val readyState = io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Ready(
+                io.mazewall.enforcer.internal.execution.ScopingPreparation.Retained(
+                    staging,
+                    enrollment,
+                    sealed,
+                    inputs.resources,
+                    frozen,
+                    ready,
+                    disposition = io.mazewall.enforcer.internal.execution.ScopingPreparation.ResourceDisposition.AvailableOwned,
+                ),
+                frozen,
+                ready,
+            )
+            beforePublish(ready)
+            return if (runtime.publishScopingPreparation(preparation, readyState)) {
+                ready
+            } else {
+                LiveSetup.Refused(
+                    io.mazewall.platform.engine.LiveFailure(
+                        io.mazewall.platform.engine.LiveFailureStatus.Stale,
+                        io.mazewall.platform.engine.LiveFailureReason.Shutdown,
+                    ),
+                )
+            }
         }
 
         private fun captureAttachedChecked(
@@ -718,36 +724,6 @@ internal class OwnedStackScopingBootstrap private constructor(
                 }
         }
 
-        @Suppress("TooGenericExceptionCaught") // Retain original owner and failure before reporting uncertain cleanup.
-        private fun retainUnpublishedChecked(
-            runtime: ManagedRuntime,
-            preparation: io.mazewall.enforcer.internal.execution.ScopingPreparation,
-            owner: io.mazewall.platform.engine.InstallationOwner?,
-            attached: Boolean,
-            attachmentAttempted: Boolean,
-            failure: Throwable?,
-            beforeConstructionNotification: () -> Unit,
-        ): Throwable? {
-            var attachmentFailure: Throwable? = null
-            var abandonmentFailure: Throwable? = null
-            if (!attached && !attachmentAttempted) {
-                try {
-                    owner?.let { runtime.attachScopingOwner(preparation, it) }
-                } catch (problem: Throwable) {
-                    attachmentFailure = problem
-                }
-            }
-            try {
-                checkNotNull(runtime.checkedOperations).abandon(preparation, failure ?: attachmentFailure, beforeConstructionNotification)
-            } catch (problem: Throwable) {
-                abandonmentFailure = problem
-            }
-            val selectedFailure = selectCheckedFailure(failure, attachmentFailure, abandonmentFailure)
-            if (failure is InterruptedException || attachmentFailure is InterruptedException || abandonmentFailure is InterruptedException) Thread.currentThread().interrupt()
-            return selectedFailure
-        }
-
-        @Suppress("TooGenericExceptionCaught", "ThrowingExceptionFromFinally") // Retain the exact owner and preserve fatal cleanup precedence.
         private fun captureCheckedAdmitted(
             runtime: ManagedRuntime,
             preparation: io.mazewall.enforcer.internal.execution.ScopingPreparation,
@@ -760,38 +736,34 @@ internal class OwnedStackScopingBootstrap private constructor(
             var attached = false
             var attachmentAttempted = false
             var published = false
-            var failure: Throwable? = null
-            try {
-                val staging = when (reserved) {
-                    is LiveSetup.Refused -> return reserved
-                    is LiveSetup.Ready -> reserved.value
-                }
-                owner = staging
-                validateStaging(staging, staging.capability, inputs)
-                afterReserve()
-                attachmentAttempted = true
-                runtime.attachScopingOwner(preparation, staging)
-                attached = true
-                val result = captureAttachedChecked(runtime, preparation, inputs, staging)
-                published = result is LiveSetup.Ready
-                return result
-            } catch (problem: Throwable) {
-                failure = problem
-                throw problem
-            } finally {
-                if (!published) {
-                    val selectedFailure = retainUnpublishedChecked(
-                        runtime,
-                        preparation,
-                        owner,
-                        attached,
-                        attachmentAttempted,
-                        failure,
-                        beforeConstructionNotification,
-                    )
-                    if (selectedFailure != null && selectedFailure !== failure) throw selectedFailure
-                }
-            }
+            return ResourceRetirement.runWithCleanup(
+                action = {
+                    val staging = when (reserved) {
+                        is LiveSetup.Refused -> return@runWithCleanup reserved
+                        is LiveSetup.Ready -> reserved.value
+                    }
+                    owner = staging
+                    validateStaging(staging, staging.capability, inputs)
+                    afterReserve()
+                    attachmentAttempted = true
+                    runtime.attachScopingOwner(preparation, staging)
+                    attached = true
+                    captureAttachedChecked(runtime, preparation, inputs, staging).also {
+                        published = it is LiveSetup.Ready
+                    }
+                },
+                cleanup = {
+                    if (!published) {
+                        val primaryFailure = failure
+                        if (!attached && !attachmentAttempted) {
+                            owner?.let { attempt { runtime.attachScopingOwner(preparation, it) } }
+                        }
+                        attempt {
+                            checkNotNull(runtime.checkedOperations).abandon(preparation, primaryFailure ?: failure, beforeConstructionNotification)
+                        }
+                    }
+                },
+            )
         }
     }
 }

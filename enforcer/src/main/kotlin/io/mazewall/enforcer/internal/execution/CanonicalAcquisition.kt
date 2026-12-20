@@ -12,6 +12,8 @@ import io.mazewall.enforcer.internal.supervisor.SupervisorContext
 import io.mazewall.enforcer.internal.supervisor.SupervisorDaemonManager
 import io.mazewall.ffi.enforcer.internal.CheckedBootstrapAssociation
 import io.mazewall.ffi.enforcer.internal.CheckedBootstrapRequest
+import io.mazewall.platform.process.ProcessLauncher
+import io.mazewall.platform.process.RealProcessLauncher
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -33,8 +35,7 @@ internal class CanonicalAcquisition(
     internal val startedHelperContext: SupervisorContext?
         get() = helper.contextOrNull
 
-    // Startup records every failure on the owning acquisition before propagating it.
-    @Suppress("TooGenericExceptionCaught")
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record helper bootstrap failure (incl. IE/Error) on ledger as Unknown before rethrowing.
     private fun startHelper(manager: SupervisorDaemonManager): SupervisorContext {
         synchronized(gate) {
             val current = state
@@ -74,6 +75,7 @@ internal class CanonicalAcquisition(
     internal var dispatch: CanonicalDispatchState = CanonicalDispatchState()
     internal val failures: CanonicalFailureLedger = CanonicalFailureLedger()
     internal var physicalComplete = false
+    internal var helperProcessLauncherForTest: ProcessLauncher = RealProcessLauncher
 
     internal fun startHelperForBootstrap(manager: SupervisorDaemonManager): SupervisorContext = startHelper(manager)
 
@@ -162,8 +164,7 @@ internal class CanonicalAcquisition(
         taskReturned.countDown()
     }
 
-    // Reconciliation records the exact failure before making its outcome Unknown.
-    @Suppress("TooGenericExceptionCaught")
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Isolate failure-ledger merge throws into metadataFailure and Unknown so retire() finishes.
     private fun mergeHistory() {
         val selected = failures.primary ?: return
         try {
@@ -174,8 +175,7 @@ internal class CanonicalAcquisition(
         }
     }
 
-    // Startup records the original failure before propagating it, including fatal identity.
-    @Suppress("TooGenericExceptionCaught", "InstanceOfCheckForException")
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record canonical bootstrap failure (incl. Error identity) on ledger before rethrowing.
     fun start(
         preparationTimeout: Duration,
         closeTimeout: Duration,
@@ -208,8 +208,7 @@ internal class CanonicalAcquisition(
         terminated: Boolean,
     ) = publishCanonicalRetirementState(this, report, terminated)
 
-    // Retirement records the original failure and publishes typed Unknown before returning.
-    @Suppress("TooGenericExceptionCaught")
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record drain/probe failures on ledger so retire() returns Unknown without losing Errors.
     fun retire(timeout: Duration): ManagedRuntimeAcquisitionStatus {
         requirePositiveTimeout(timeout)
         val (runtime, immediate) = retireCanonicalHistoryOnly(
@@ -248,8 +247,7 @@ internal class CanonicalAcquisition(
         return synchronized(gate) { snapshotCanonicalStatus(this) }
     }
 
-    // Stop failures remain unknown and fatal failures retain their original identity.
-    @Suppress("TooGenericExceptionCaught")
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record helper-stop failures as Unknown, restore interrupt flag, and rethrow Errors.
     private fun retireStartedHelper() {
         val manager = synchronized(gate) {
             val current = helper as? CanonicalHelperLifecycle.Running ?: return
@@ -494,7 +492,13 @@ private fun captureCanonicalEnvironment(
         acquisition.originalAssociation = association
     }
     if (request.helperSupport != null) {
-        val context = startHelper(SupervisorDaemonManager(environment.native))
+        val context = startHelper(
+            SupervisorDaemonManager(
+                environment.native,
+                processLauncher = acquisition.helperProcessLauncherForTest,
+                useRealShutdownWait = true,
+            ),
+        )
         synchronized(acquisition.gate) { association.bindHelperContext(acquisition, context) }
     }
     return environment

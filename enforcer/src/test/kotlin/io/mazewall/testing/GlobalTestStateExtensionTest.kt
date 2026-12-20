@@ -12,15 +12,18 @@ import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
 import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.MediaType
 import org.junit.jupiter.api.MethodOrderer
 import org.junit.jupiter.api.Order
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestMethodOrder
 import org.junit.jupiter.api.extension.ExtensionContext
+import org.junit.jupiter.api.extension.TestInstances
+import org.junit.jupiter.api.function.ThrowingConsumer
 import org.junit.jupiter.api.parallel.Execution
 import org.junit.jupiter.api.parallel.ExecutionMode
-import java.lang.reflect.Method
-import java.lang.reflect.Proxy
+import org.junit.jupiter.api.parallel.ExecutionMode.SAME_THREAD
+import java.nio.file.Path
 import java.util.Optional
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -62,29 +65,79 @@ class GlobalTestStateExtensionTest {
         LinuxNative.setEngine(MockNativeEngine())
         assertFalse(LinuxNative.isRealEngineActive())
 
-        val concurrentMethod = ConcurrentProbeFixture::class.java.getDeclaredMethod("concurrentByClass")
-        extension.afterEach(contextFor(ConcurrentProbeFixture::class.java, concurrentMethod))
+        extension.afterEach(contextFor(ConcurrentProbeFixture::class.java, "concurrentByClass"))
         assertFalse(LinuxNative.isRealEngineActive())
 
-        val sameThreadMethod = ConcurrentProbeFixture::class.java.getDeclaredMethod("sameThreadOverride")
-        extension.afterEach(contextFor(ConcurrentProbeFixture::class.java, sameThreadMethod))
+        extension.afterEach(contextFor(ConcurrentProbeFixture::class.java, "sameThreadOverride"))
         assertTrue(LinuxNative.isRealEngineActive())
     }
 
     private fun contextFor(
         testClass: Class<*>,
-        testMethod: Method,
-    ): ExtensionContext =
-        Proxy.newProxyInstance(
-            ExtensionContext::class.java.classLoader,
-            arrayOf(ExtensionContext::class.java),
-        ) { _, method, _ ->
-            when (method.name) {
-                "getTestClass" -> Optional.of(testClass)
-                "getTestMethod" -> Optional.of(testMethod)
-                else -> throw UnsupportedOperationException("Unexpected ExtensionContext call: ${method.name}")
-            }
-        } as ExtensionContext
+        methodName: String,
+    ): ExtensionContext {
+        val testMethod = testClass.getMethod(methodName)
+        return object : ExtensionContext {
+            private fun unsupported(): Nothing = throw UnsupportedOperationException("Unexpected ExtensionContext call")
+
+            override fun getParent(): Optional<ExtensionContext> = unsupported()
+
+            override fun getRoot(): ExtensionContext = unsupported()
+
+            override fun getUniqueId(): String = unsupported()
+
+            override fun getDisplayName(): String = unsupported()
+
+            override fun getTags(): MutableSet<String> = unsupported()
+
+            override fun getElement() = unsupported()
+
+            override fun getTestClass(): Optional<Class<*>> = Optional.of(testClass)
+
+            override fun getEnclosingTestClasses(): MutableList<Class<*>> = unsupported()
+
+            override fun getTestMethod() = Optional.of(testMethod)
+
+            override fun getTestInstance(): Optional<Any> = unsupported()
+
+            override fun getTestInstances(): Optional<TestInstances> = unsupported()
+
+            override fun getExecutionException(): Optional<Throwable> = unsupported()
+
+            override fun getConfigurationParameter(key: String): Optional<String> = unsupported()
+
+            override fun <T : Any> getConfigurationParameter(
+                key: String,
+                transformer: java.util.function.Function<in String, out T?>,
+            ): Optional<T> = unsupported()
+
+            override fun publishReportEntry(map: MutableMap<String, String>) = unsupported()
+
+            override fun publishFile(
+                name: String,
+                mediaType: MediaType,
+                action: ThrowingConsumer<Path>,
+            ): Unit = unsupported()
+
+            override fun publishDirectory(
+                name: String,
+                action: ThrowingConsumer<Path>,
+            ) = unsupported()
+
+            override fun getStore(namespace: ExtensionContext.Namespace): ExtensionContext.Store = unsupported()
+
+            override fun getStore(
+                scope: ExtensionContext.StoreScope,
+                namespace: ExtensionContext.Namespace,
+            ): ExtensionContext.Store = unsupported()
+
+            override fun getExecutionMode(): ExecutionMode = unsupported()
+
+            override fun getExecutableInvoker() = unsupported()
+
+            override fun getTestInstanceLifecycle(): Optional<org.junit.jupiter.api.TestInstance.Lifecycle> = unsupported()
+        }
+    }
 
     companion object {
         @JvmStatic

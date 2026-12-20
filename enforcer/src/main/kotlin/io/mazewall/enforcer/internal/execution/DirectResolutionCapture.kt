@@ -22,11 +22,13 @@ import io.mazewall.ffi.enforcer.internal.PreparedPath
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.fd.ResourceRetirement
 import java.io.File
 import java.lang.invoke.MethodType
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.HexFormat
+import java.util.concurrent.CountDownLatch
 
 /** Internal caller-owned grant capture; artifact and result publication are not implemented. */
 internal class DirectResolutionCapture private constructor() : AutoCloseable {
@@ -95,7 +97,19 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
     private var retainedCleanupFailure: Throwable? = null
     private var retainedPreviousHistory: Throwable? = null
     private var validators = 0
-    private val afterValidationPermit: () -> Unit = {}
+    private var validatorsQuiescent = CountDownLatch(0)
+
+    @Volatile
+    internal var afterValidationPermit: () -> Unit = {}
+
+    internal val nativeSnapshotForTest: io.mazewall.platform.engine.RuntimeSnapshot
+        get() = native
+
+    internal val retainedPreviousHistoryForTest: Throwable?
+        get() = synchronized(gate) { retainedPreviousHistory }
+
+    internal val retainedCleanupFailureForTest: Throwable?
+        get() = synchronized(gate) { retainedCleanupFailure }
 
     internal class Metadata(
         val runtime: RuntimeProfile,
@@ -141,7 +155,6 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
             current is Phase.Claimed && current.retirementReserved
         }
 
-    @Suppress("TooGenericExceptionCaught") // The original carrier retains prepublication failure and every typed slot.
     fun prepare(
         runtime: RuntimeProfile,
         policy: Policy<PolicyScope.ThreadLocalOnly, Uncompiled>,
@@ -154,37 +167,38 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
             check(phase is Phase.New)
             phase = Phase.Resolving(Thread.currentThread())
         }
-        try {
-            val data = captureBody(policy.definition, strict, implementation)
-            val root = checkNotNull(data.root)
-            val artifact = ImplementationArtifact.metadataDirect(implementation, root, data.entries)
-            val generation = generation(data.resources.generation, artifact.second, implementation, artifact.first)
-            val metadata = Metadata(runtime, data.definition, data.strict, CanonicalPolicyArtifact.worker(runtime, policy).toJson(), implementation, artifact.first, generation)
-            synchronized(gate) {
-                val current = phase as? Phase.Resolving
-                check(current != null && current.actor === Thread.currentThread())
-                current.staged = metadata
-            }
-            val result = PreparedOperationResources.direct(this, metadata)
-            synchronized(gate) {
-                val current = phase as? Phase.Resolving
-                check(current != null && current.actor === Thread.currentThread() && current.staged === metadata)
-                phase = Phase.Retained(captured = data, associated = result)
-            }
-            return result
-        } catch (failure: Throwable) {
-            synchronized(gate) {
-                history = failure
-                deliveredResolveError = failure as? Error
-            }
-            throw failure
-        } finally {
-            synchronized(gate) {
-                if (phase is Phase.Resolving) {
-                    phase = Phase.Retained(captured = null, associated = null)
+        return ResourceRetirement.runWithCleanup(
+            action = {
+                val data = captureBody(policy.definition, strict, implementation)
+                val root = checkNotNull(data.root)
+                val artifact = ImplementationArtifact.metadataDirect(implementation, root, data.entries)
+                val generation = generation(data.resources.generation, artifact.second, implementation, artifact.first)
+                val metadata = Metadata(runtime, data.definition, data.strict, CanonicalPolicyArtifact.worker(runtime, policy).toJson(), implementation, artifact.first, generation)
+                synchronized(gate) {
+                    val current = phase as? Phase.Resolving
+                    check(current != null && current.actor === Thread.currentThread())
+                    current.staged = metadata
                 }
-            }
-        }
+                val result = PreparedOperationResources.direct(this, metadata)
+                synchronized(gate) {
+                    val current = phase as? Phase.Resolving
+                    check(current != null && current.actor === Thread.currentThread() && current.staged === metadata)
+                    phase = Phase.Retained(captured = data, associated = result)
+                }
+                result
+            },
+            cleanup = {
+                synchronized(gate) {
+                    failure?.let {
+                        history = it
+                        deliveredResolveError = it as? Error
+                    }
+                    if (phase is Phase.Resolving) {
+                        phase = Phase.Retained(captured = null, associated = null)
+                    }
+                }
+            },
+        )
     }
 
     fun permitsPublication(metadata: Metadata): Boolean =
@@ -230,7 +244,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
             ) {
                 false
             } else {
-                validators++
+                if (validators++ == 0) validatorsQuiescent = CountDownLatch(1)
                 current.activeClaimValidation = ClaimActor(Thread.currentThread(), permit)
                 true
             }
@@ -279,14 +293,9 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
 
     fun validate(result: PreparedOperationResources) {
         val data = synchronized(gate) {
-            val current = phase
-            val captured = when (current) {
-                is Phase.Retained -> if (!current.retirementRequested && current.associated === result) current.captured else null
-                is Phase.Claimed -> if (!current.retirementReserved && current.associated === result) current.captured else null
-                Phase.New, is Phase.Resolving, is Phase.Retiring, is Phase.Complete, is Phase.Unknown -> null
-            }
-            validators++
-            checkNotNull(captured)
+            val resolved = checkNotNull(validationCaptureFor(phase, result))
+            if (validators++ == 0) validatorsQuiescent = CountDownLatch(1)
+            resolved
         }
         try {
             afterValidationPermit()
@@ -297,9 +306,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
             check(generation(data.resources.generation, current.second, data.implementation, current.first) == result.resourceGeneration)
         } finally {
             synchronized(gate) {
-                validators--
-                @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN") // JVM monitor wake on private gate; Lock.lock() is banned.
-                (gate as java.lang.Object).notifyAll()
+                if (--validators == 0) validatorsQuiescent.countDown()
             }
         }
     }
@@ -367,9 +374,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
                     check(active != null && active.thread === Thread.currentThread() && active.permit === permit)
                     current.activeClaimValidation = null
                 }
-                validators--
-                @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN") // JVM monitor wake on private gate; Lock.lock() is banned.
-                (gate as java.lang.Object).notifyAll()
+                if (--validators == 0) validatorsQuiescent.countDown()
             }
         }
     }
@@ -386,16 +391,16 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
         }
         check(claim.runtime.matchesDirectPermit(claim.permit, result, action))
         var interrupted = false
-        synchronized(gate) {
-            check(phase === claim)
-            claim.retirementReserved = true
-            while (validators != 0) {
-                try {
-                    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN") // JVM monitor wait on private gate; Lock.lock() is banned.
-                    (gate as java.lang.Object).wait()
-                } catch (_: InterruptedException) {
-                    interrupted = true
-                }
+        while (true) {
+            val latch = synchronized(gate) {
+                check(phase === claim)
+                claim.retirementReserved = true
+                if (validators == 0) null else validatorsQuiescent
+            } ?: break
+            try {
+                latch.await()
+            } catch (_: InterruptedException) {
+                interrupted = true
             }
         }
         if (interrupted) Thread.currentThread().interrupt()
@@ -480,7 +485,6 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
         strict: Set<Path>,
     ) = capture(policy, strict, null)
 
-    @Suppress("TooGenericExceptionCaught") // Original caller retains every slot and the original failure.
     fun capture(
         policy: PolicyDefinition<*>,
         strict: Set<Path>,
@@ -490,19 +494,18 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
             check(phase is Phase.New)
             phase = Phase.Resolving(Thread.currentThread())
         }
-        try {
-            captureBody(policy, strict, implementation)
-        } catch (failure: Throwable) {
-            synchronized(gate) {
-                history = failure
-                deliveredResolveError = failure as? Error
-            }
-            throw failure
-        } finally {
-            synchronized(gate) {
-                phase = Phase.Retained(captured = null, associated = null)
-            }
-        }
+        ResourceRetirement.runWithCleanup(
+            action = { captureBody(policy, strict, implementation) },
+            cleanup = {
+                synchronized(gate) {
+                    failure?.let {
+                        history = it
+                        deliveredResolveError = it as? Error
+                    }
+                    phase = Phase.Retained(captured = null, associated = null)
+                }
+            },
+        )
     }
 
     private fun captureBody(
@@ -596,7 +599,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
         return retirementSnapshotFrom(observedPhase, observedHistory)
     }
 
-    @Suppress("TooGenericExceptionCaught") // A dispatched close with unknown outcome is retained and never replayed while sibling slots still close.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record Unknown state on failure-merge errors before rethrowing fatal/bookkeeping failure.
     fun retire(): Retirement {
         val immediate = reserveRetirement()
         if (immediate != null) return immediate
@@ -627,7 +630,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
         throw fatal ?: bookkeepingFailure
     }
 
-    @Suppress("TooGenericExceptionCaught") // Preserve fatal or bookkeeping failure after retaining Unknown state.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Preserves undelivered fatal Error over failure-merge bookkeeping throws after Unknown state is recorded.
     private fun finalizeRetireFailure(cleanupFailure: Throwable): Retirement.Unknown {
         val previous = synchronized(gate) { history }
         val fatal = recordRetireFailure(previous, cleanupFailure)
@@ -720,6 +723,21 @@ private fun retirementSnapshotFrom(
         is DirectResolutionCapture.Phase.Resolving,
         is DirectResolutionCapture.Phase.Retained,
         -> PreparedResolutionRetirement.Pending(saved)
+    }
+
+private fun validationCaptureFor(
+    current: DirectResolutionCapture.Phase,
+    result: PreparedOperationResources,
+): DirectResolutionCapture.Captured? =
+    when (current) {
+        is DirectResolutionCapture.Phase.Retained -> if (!current.retirementRequested && current.associated === result) current.captured else null
+        is DirectResolutionCapture.Phase.Claimed -> if (!current.retirementReserved && current.associated === result) current.captured else null
+        DirectResolutionCapture.Phase.New,
+        is DirectResolutionCapture.Phase.Resolving,
+        is DirectResolutionCapture.Phase.Retiring,
+        is DirectResolutionCapture.Phase.Complete,
+        is DirectResolutionCapture.Phase.Unknown,
+        -> null
     }
 
 private fun reserveRetainedRetirement(

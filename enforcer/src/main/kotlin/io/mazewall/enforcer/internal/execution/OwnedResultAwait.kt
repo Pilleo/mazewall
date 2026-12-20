@@ -16,7 +16,7 @@ import kotlin.coroutines.resumeWithException
 internal class OwnedResultAwait<R>(
     private val handle: InvocationHandle<R>,
 ) {
-    // Request failure stays on this waiter, including Error; CancellationException is preserved directly or as suppressed.
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Must invoke handle.requestCancellation() before rethrowing on inactive caller and promote fatal request Error over CancellationException (preserved as primary or suppressed) via CleanupFailures.merge without mutating dispatcher thread interrupt state.
     @Suppress("TooGenericExceptionCaught", "SuspendFunSwallowedCancellation")
     suspend fun await(): R {
         val caller = currentCoroutineContext()

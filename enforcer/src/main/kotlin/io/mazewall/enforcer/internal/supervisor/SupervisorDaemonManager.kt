@@ -47,6 +47,7 @@ internal class SupervisorDaemonManager
     private val socketManager: SocketManager = RealSocketManager.capture(engine),
     private val processLauncher: ProcessLauncher = RealProcessLauncher,
     private val observations: HelperSecurityObservation = HelperSecurityObservation(),
+    useRealShutdownWait: Boolean = processLauncher === RealProcessLauncher,
     private val onUnexpectedExit: (exitCode: Int) -> Unit = { _ ->
         // The halt itself is non-negotiable: stranded USER_NOTIF waiters cannot be resumed.
         Runtime.getRuntime().halt(1)
@@ -55,7 +56,7 @@ internal class SupervisorDaemonManager
     private val logger = Logger.getLogger(SupervisorDaemonManager::class.java.name)
     private val daemonLock = Any()
     private val shutdownWaitMs: Long =
-        if (processLauncher === RealProcessLauncher) SHUTDOWN_WAIT_MS else MOCK_SHUTDOWN_WAIT_MS
+        if (useRealShutdownWait) SHUTDOWN_WAIT_MS else MOCK_SHUTDOWN_WAIT_MS
 
     private sealed interface DaemonHandle {
         data object NotStarted : DaemonHandle
@@ -82,6 +83,11 @@ internal class SupervisorDaemonManager
     private var confinedOriginalProcess: Process? = null
     private var confinedOriginalContext: SupervisorContext? = null
     private var confinedRetirementView: HelperSecurityObservation.RetirementView? = null
+
+    internal fun confinedOriginalContextForTest(): SupervisorContext? = synchronized(daemonLock) { confinedOriginalContext }
+
+    internal fun confinedRetirementViewForTest(): HelperSecurityObservation.RetirementView? = synchronized(daemonLock) { confinedRetirementView }
+
     private var confinedCommitted = false
     private var confinedStartupFailure: Throwable? = null
     private var confinedPtracerFailure: Throwable? = null

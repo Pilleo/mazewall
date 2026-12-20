@@ -5,7 +5,7 @@ import io.mazewall.enforcer.diagnostics.ContainmentViolationDetector
 import io.mazewall.platform.fd.CleanupFailures
 
 /** The existing detector is shared by borrowed and owned execution boundaries. */
-@Suppress("TooGenericExceptionCaught") // A throwing matcher must not leave delivery unsettled.
+@Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [host-boundary] Isolate ViolationMatcher Throwables fatal-first so invocation delivery always settles.
 internal fun containmentFailureForCaller(failure: Throwable): Throwable {
     if (failure !is Exception) return failure
     val diagnostic = try {

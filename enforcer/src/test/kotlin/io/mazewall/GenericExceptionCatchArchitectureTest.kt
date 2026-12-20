@@ -86,87 +86,15 @@ class GenericExceptionCatchArchitectureTest {
     private fun isBootstrapOrCaptureCatchSite(item: JavaMethod): Boolean {
         val params = item.rawParameterTypes.map { it.name }
         val ret = item.rawReturnType.name
-        val bootstrap = "io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap\$Companion"
-        val prep = "io.mazewall.enforcer.internal.execution.ScopingPreparation"
-        val mr = "io.mazewall.enforcer.api.execution.ManagedRuntime"
-        val policy = "io.mazewall.enforcer.api.StacktraceScopingPolicy"
-        val liveSetup = "io.mazewall.platform.engine.LiveSetup"
         return when {
-            item.owner.name == "io.mazewall.ffi.enforcer.internal.PreparedPath\$HelperSlot" &&
+            item.owner.name == "io.mazewall.ffi.enforcer.internal.PreparedPath\$TrackedOPathSlot" &&
                 item.name == "closeOwned" &&
                 params.isEmpty() &&
-                ret == "io.mazewall.ffi.enforcer.internal.PreparedPath\$HelperSlot\$CloseFailure" -> true
-            item.owner.name == "io.mazewall.ffi.enforcer.internal.PreparedPath\$DirectSlot" &&
-                item.name == "closeOwned" &&
-                params.isEmpty() &&
-                ret == "io.mazewall.ffi.enforcer.internal.PreparedPath\$DirectSlot\$CloseFailure" -> true
-            item.owner.name == bootstrap -> matchesBootstrapMethod(item.name, ret, params, mr, prep, policy, liveSetup)
+                ret == "io.mazewall.ffi.enforcer.internal.PreparedPath\$SlotCloseFailure" -> true
             item.owner.name == "io.mazewall.enforcer.internal.execution.DirectResolutionCapture" -> matchesCaptureMethod(item.name, ret, params)
             else -> false
         }
     }
-
-    private fun matchesBootstrapMethod(
-        name: String,
-        ret: String,
-        params: List<String>,
-        mr: String,
-        prep: String,
-        policy: String,
-        liveSetup: String,
-    ): Boolean =
-        when (name) {
-            "captureAdmitted" -> params == listOf(
-                mr,
-                prep,
-                "io.mazewall.ffi.enforcer.internal.CaptureInputs",
-                "io.mazewall.platform.engine.NativeStackContexts",
-                "kotlin.jvm.functions.Function1",
-                "kotlin.jvm.functions.Function1",
-            )
-            "prepare\$io_mazewall_enforcer" -> ret == liveSetup && params == listOf(
-                mr,
-                "io.mazewall.enforcer.api.ReviewedOperationArtifact",
-                "io.mazewall.enforcer.api.execution.DomainLimits",
-                "io.mazewall.enforcer.api.execution.PreparedOperationResources",
-                "java.nio.file.Path",
-                "io.mazewall.ffi.internal.LiveDeploymentHandle",
-                "java.util.List",
-                "java.util.List",
-                "java.util.List",
-                policy,
-            )
-            "prepareChecked" -> ret == liveSetup && params == listOf(
-                mr,
-                "io.mazewall.enforcer.api.ReviewedOperationArtifact",
-                "io.mazewall.enforcer.api.execution.DomainLimits",
-                "io.mazewall.enforcer.api.execution.PreparedOperationResources",
-                "io.mazewall.ffi.enforcer.internal.CheckedBootstrapRequest",
-                "java.util.List",
-                "java.util.List",
-                "java.util.List",
-                policy,
-                "io.mazewall.ffi.enforcer.internal.CheckedObservations",
-            )
-            "retainUnpublishedChecked" -> ret == "java.lang.Throwable" && params == listOf(
-                mr,
-                prep,
-                "io.mazewall.platform.engine.InstallationOwner",
-                "boolean",
-                "boolean",
-                "java.lang.Throwable",
-                "kotlin.jvm.functions.Function0",
-            )
-            "captureCheckedAdmitted" -> ret == liveSetup && params == listOf(
-                mr,
-                prep,
-                "io.mazewall.ffi.enforcer.internal.CaptureInputs",
-                liveSetup,
-                "kotlin.jvm.functions.Function0",
-                "kotlin.jvm.functions.Function0",
-            )
-            else -> false
-        }
 
     private fun matchesCaptureMethod(
         name: String,
@@ -174,13 +102,6 @@ class GenericExceptionCatchArchitectureTest {
         params: List<String>,
     ): Boolean =
         when (name) {
-            "capture" -> ret == "void" && params == listOf("io.mazewall.enforcer.api.PolicyDefinition", "java.util.Set", "java.lang.Class")
-            "prepare" -> ret == "io.mazewall.enforcer.api.execution.PreparedOperationResources" && params == listOf(
-                "io.mazewall.enforcer.api.RuntimeProfile",
-                "io.mazewall.enforcer.api.Policy",
-                "java.lang.Class",
-                "java.util.Set",
-            )
             "retire" -> ret == "io.mazewall.enforcer.internal.execution.DirectResolutionCapture\$Retirement" && params.isEmpty()
             "finalizeRetireFailure" ->
                 ret == "io.mazewall.enforcer.internal.execution.DirectResolutionCapture\$Retirement\$Unknown" &&
@@ -219,9 +140,6 @@ class GenericExceptionCatchArchitectureTest {
             "reserveCheckedOwner-Hr5KOCc" ->
                 ret == "io.mazewall.platform.engine.LiveSetup" &&
                 params == listOf(prep, "io.mazewall.platform.engine.NativeStackContexts", "int")
-            "validatePublishedOwner" ->
-                ret == "void" &&
-                params == listOf(prep, "io.mazewall.platform.engine.InstallationOwner", "io.mazewall.platform.engine.NativeStackContexts")
             "abandon" -> ret == "void" && params == listOf(prep, "java.lang.Throwable", "kotlin.jvm.functions.Function0")
             else -> false
         }
@@ -275,8 +193,7 @@ class GenericExceptionCatchArchitectureTest {
         return when (item.owner.name) {
             "io.mazewall.enforcer.internal.execution.LegacyAcquisition" ->
                 (item.name == "runCleanupStage" && ret == "java.lang.Error" && params == listOf("boolean")) ||
-                    (params.isEmpty() && item.name == "acquireAndCommit" && ret == "io.mazewall.enforcer.internal.execution.OwnedDomain") ||
-                    (params.isEmpty() && item.name == "cleanup" && ret == "void")
+                    (params.isEmpty() && item.name == "acquireAndCommit" && ret == "io.mazewall.enforcer.internal.execution.OwnedDomain")
             "io.mazewall.enforcer.internal.execution.OwnedResultAwait" ->
                 item.name == "await" && params == listOf("kotlin.coroutines.Continuation")
             "io.mazewall.enforcer.internal.ContainmentFailureKt" ->
@@ -309,20 +226,9 @@ class GenericExceptionCatchArchitectureTest {
                 "io.mazewall.platform.fd.ResourceRetirement\$Companion",
                 "io.mazewall.platform.fd.FileDescriptorKt",
                 "io.mazewall.enforcer.api.execution.ManagedRuntime",
-                "io.mazewall.enforcer.api.execution.ManagedRuntime\$Companion",
                 "io.mazewall.enforcer.internal.execution.OwnedDomain",
                 "io.mazewall.enforcer.internal.execution.OwnedInvocation",
                 "io.mazewall.enforcer.internal.execution.PreparedRetirement",
-                "io.mazewall.enforcer.api.execution.PreparedOperationResources",
-                "io.mazewall.enforcer.api.execution.PreparedOperationResources\$Companion",
-                "io.mazewall.enforcer.internal.execution.PreparedResourceSet",
-                "io.mazewall.enforcer.internal.execution.PreparedResourceSet\$Companion",
-                "io.mazewall.ffi.enforcer.internal.PreparedPath\$Companion",
-                "io.mazewall.ffi.enforcer.internal.OwnedProcFdReopen",
-                "io.mazewall.ffi.enforcer.internal.ImplementationArtifact\$Companion",
-                "io.mazewall.ffi.enforcer.internal.ImplementationArtifact",
-                "io.mazewall.ffi.enforcer.internal.ExplodedArtifact",
-                "io.mazewall.ffi.enforcer.internal.ExplodedArtifact\$Companion",
                 "io.mazewall.landlock.PreparedLandlock",
                 "io.mazewall.landlock.PreparedLandlock\$Companion",
             )

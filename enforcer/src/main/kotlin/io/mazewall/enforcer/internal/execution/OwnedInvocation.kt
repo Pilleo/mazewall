@@ -7,6 +7,7 @@ import io.mazewall.enforcer.api.execution.InvocationEvidence
 import io.mazewall.enforcer.api.execution.InvocationHandle
 import io.mazewall.enforcer.internal.containmentFailureForCaller
 import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.fd.ResourceRetirement
 import java.util.concurrent.Callable
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
@@ -47,10 +48,12 @@ internal class OwnedInvocation<T>(
     private val resultView = delivered.minimalCompletionStage()
     private val endView = ended.minimalCompletionStage()
     private val observedFailure = AtomicReference<Throwable?>()
-    private var taskReceipt: io.mazewall.platform.engine.TaskBeginReceipt? = null
+    internal var taskReceipt: io.mazewall.platform.engine.TaskBeginReceipt? = null
+        private set
     private var taskLease: io.mazewall.platform.engine.TaskLease? = null
     private var taskEndAttempted = false
-    private var taskEnd: io.mazewall.platform.engine.LiveCompletion? = null
+    internal var taskEnd: io.mazewall.platform.engine.LiveCompletion? = null
+        private set
     private val liveRunState = if (owner.scoping is FrozenStackScoping.Live) LiveRunState() else null
     private val liveCancellationFailure = if (liveRunState != null) CancellationException("Owned invocation cancellation requested") else null
 
@@ -80,7 +83,7 @@ internal class OwnedInvocation<T>(
         owner.fail(checkNotNull(primary))
     }
 
-    @Suppress("TooGenericExceptionCaught") // owned context boundary retains fatal identity and quarantines unproved restoration
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Quarantine on apply/restore failure or Error; leave ordinary body exceptions unquarantined.
     fun <R> withContext(
         snapshot: InvocationContextSnapshot,
         body: Callable<R>,
@@ -162,34 +165,18 @@ internal class OwnedInvocation<T>(
             }
         }
 
-    @Suppress("TooGenericExceptionCaught") // Preserve every cancellation effect failure while completing ownership bookkeeping.
     private fun requestLiveCancellation(): CancellationDisposition {
         val transition = owner.cancelLiveInvocation(this, cancellationPermit)
         if (transition == LiveCancellation.Ended) return CancellationDisposition.ALREADY_ENDED
-        var problem: Throwable? = null
-        var interrupted = false
-        try {
-            if (transition is LiveCancellation.Running) transition.worker.interrupt()
-        } catch (failure: Throwable) {
-            problem = failure
-            interrupted = wasInterrupted(failure)
-        }
+        val cleanup = ResourceRetirement()
+        cleanup.attempt { if (transition is LiveCancellation.Running) transition.worker.interrupt() }
         owner.invocationMetrics.recordCancellation()
-        try {
-            owner.closeLiveAdmission()
-        } catch (failure: Throwable) {
-            problem = CleanupFailures.merge(problem, failure)
-            interrupted = interrupted || wasInterrupted(failure)
-        }
-        try {
+        cleanup.attempt { owner.closeLiveAdmission() }
+        cleanup.attempt {
             val failure = checkNotNull(liveCancellationFailure)
             if (transition == LiveCancellation.NotStarted) finishNotStarted(failure) else deliverFailure(failure)
-        } catch (failure: Throwable) {
-            problem = CleanupFailures.merge(problem, failure)
-            interrupted = interrupted || wasInterrupted(failure)
         }
-        if (interrupted) Thread.currentThread().interrupt()
-        if (problem != null) throw problem
+        cleanup.finish()
         return CancellationDisposition.REQUESTED
     }
 
@@ -234,7 +221,7 @@ internal class OwnedInvocation<T>(
         if (delivered.completeExceptionally(failure)) owner.invocationMetrics.recordDelivery()
     }
 
-    @Suppress("TooGenericExceptionCaught") // owned body boundary retains original fatal identity and physical lease
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [host-boundary] Classify body Throwables, quarantine/rethrow only Errors, and always complete executionEnd.
     override fun run() {
         val liveState = liveRunState
         synchronized(lock) {
@@ -276,7 +263,7 @@ internal class OwnedInvocation<T>(
         var quarantined = false
     }
 
-    @Suppress("TooGenericExceptionCaught") // Exact task receipt and fatal identity survive every post-Begin path.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [host-boundary] Quarantine on live-task Throwable, guarantee one endLiveTask, and rethrow only Errors.
     private fun runLive(state: LiveRunState) {
         try {
             refuseUnhealthyInstallation()
@@ -303,7 +290,7 @@ internal class OwnedInvocation<T>(
         if (failure is Error) throw failure
     }
 
-    @Suppress("TooGenericExceptionCaught") // Recovery stays on the Begin worker and preserves the original failure.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Recover/end any attached native lease on beginCurrent failure before rethrowing original.
     private fun beginLiveTask(state: LiveRunState): io.mazewall.platform.engine.TaskLease {
         val slot = owner.liveTaskAdmission.claimLiveTask(this)
         state.slot = slot
@@ -330,7 +317,7 @@ internal class OwnedInvocation<T>(
         return lease
     }
 
-    @Suppress("TooGenericExceptionCaught") // A validated lease must receive one End even if context setup fails.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Guarantee one endLiveTask on wrapper failure; defer interrupt restore to finishLiveTask.
     private fun deliverLiveTask(state: LiveRunState, lease: io.mazewall.platform.engine.TaskLease) {
         var contextFailure: Throwable? = null
         try {
@@ -352,7 +339,7 @@ internal class OwnedInvocation<T>(
         contextFailure?.let { throw it }
     }
 
-    @Suppress("TooGenericExceptionCaught") // Delivery and End retain original body and cleanup failures.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [host-boundary] Classify body Throwables, merge late observedFailure, and fold endLiveTask into LiveRunState.
     private fun runLiveBody(state: LiveRunState, lease: io.mazewall.platform.engine.TaskLease) {
         try {
             val value = action.call()
@@ -376,7 +363,7 @@ internal class OwnedInvocation<T>(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // Quarantine retains both task and invalidation failure before physical bookkeeping.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Fold quarantine failure into LiveRunState; defer interrupt restore to finishLiveTask.
     private fun quarantineLive(state: LiveRunState) {
         if (state.quarantined) return
         state.quarantined = true
@@ -406,7 +393,7 @@ internal class OwnedInvocation<T>(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // Preserve the original Begin failure while recovering the exact attached task.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Recover/end attached TaskLease after failed beginCurrent preserving original/Error precedence.
     private fun recoverFailedLiveBegin(
         slot: LiveWorkerSlot,
         worker: io.mazewall.platform.engine.WorkerOwner,
@@ -436,7 +423,7 @@ internal class OwnedInvocation<T>(
         throw failure
     }
 
-    private fun endLiveTask(
+    internal fun endLiveTask(
         slot: LiveWorkerSlot,
         lease: io.mazewall.platform.engine.TaskLease,
     ) {

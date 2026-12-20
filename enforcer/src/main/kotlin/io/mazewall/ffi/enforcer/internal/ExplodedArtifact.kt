@@ -1,7 +1,7 @@
 package io.mazewall.ffi.enforcer.internal
 
 import io.mazewall.platform.engine.NativeEngine
-import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.fd.ResourceRetirement
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -23,17 +23,13 @@ internal class ExplodedArtifact private constructor(
         return selectedBytes(entries, name)
     }
 
-    @Suppress("TooGenericExceptionCaught") // attempt every genuine leaf/directory release, preserving fatal-first failure
     override fun close() {
-        var failure: Throwable? = null
-        entries.values.toList().asReversed().forEach {
-            try {
-                it.close()
-            } catch (problem: Throwable) {
-                failure = CleanupFailures.merge(failure, problem)
-            }
-        }
-        failure?.let { throw it }
+        val cleanup = ResourceRetirement()
+        entries.values
+            .toList()
+            .asReversed()
+            .forEach { cleanup.attempt(it::close) }
+        cleanup.finish()
     }
 
     companion object {
@@ -48,29 +44,32 @@ internal class ExplodedArtifact private constructor(
                 .toByteArray(),
         )
 
-        @Suppress("TooGenericExceptionCaught") // partially captured descendants remain owned through rollback
         fun capture(
             root: PreparedPath,
             native: NativeEngine,
         ): ExplodedArtifact {
             val owned = linkedMapOf<String, PreparedPath>()
-            try {
-                list(root.resolved).forEach { (name, path) ->
-                    val selected = PreparedPath.open(path, native).also { owned[name] = it }
-                    require(selected.resolved == path) { "Exploded descendant changed into a symlink: $path" }
-                }
-                return ExplodedArtifact(root, owned.toMap(), treeDigest(owned)).also { it.validate() }
-            } catch (failure: Throwable) {
-                var primary = failure
-                owned.values.toList().asReversed().forEach {
-                    try {
-                        it.close()
-                    } catch (cleanup: Throwable) {
-                        primary = CleanupFailures.merge(primary, cleanup)
+            var committed = false
+            return ResourceRetirement.runWithCleanup(
+                action = {
+                    list(root.resolved).forEach { (name, path) ->
+                        val selected = PreparedPath.open(path, native).also { owned[name] = it }
+                        require(selected.resolved == path) { "Exploded descendant changed into a symlink: $path" }
                     }
-                }
-                throw primary
-            }
+                    ExplodedArtifact(root, owned.toMap(), treeDigest(owned)).also {
+                        it.validate()
+                        committed = true
+                    }
+                },
+                cleanup = {
+                    if (!committed) {
+                        owned.values
+                            .toList()
+                            .asReversed()
+                            .forEach { attempt(it::close) }
+                    }
+                },
+            )
         }
 
         internal fun list(root: Path): Map<String, Path> =

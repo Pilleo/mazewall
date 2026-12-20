@@ -17,7 +17,7 @@ import io.mazewall.enforcer.internal.execution.PreparedResourceSet
 import io.mazewall.ffi.enforcer.internal.ImplementationArtifact
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.RuntimeSnapshot
-import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.fd.ResourceRetirement
 import java.lang.invoke.MethodType
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -271,22 +271,13 @@ public class PreparedOperationResources private constructor(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // release every acquisition and report the original cleanup failure
     private fun retireLegacy(legacy: Storage.Legacy) {
         if (legacy.phase == LegacyPhase.CLOSED) return
         legacy.retirementStarted = true
-        var failure: Throwable? = null
-        try {
-            legacy.resources.close()
-        } catch (problem: Throwable) {
-            failure = problem
-        }
-        try {
-            legacy.artifact.close()
-        } catch (problem: Throwable) {
-            failure = CleanupFailures.merge(failure, problem)
-        }
-        failure?.let { throw it }
+        val cleanup = ResourceRetirement()
+        cleanup.attempt(legacy.resources::close)
+        cleanup.attempt(legacy.artifact::close)
+        cleanup.finish()
         legacy.phase = LegacyPhase.CLOSED
     }
 
@@ -311,34 +302,31 @@ public class PreparedOperationResources private constructor(
          * versioned resources and unsupported packaging reject; no dependency on Spring is needed.
          */
         @JvmStatic
-        @Suppress("TooGenericExceptionCaught") // acquisition boundary owns all rollback before publication
-        public fun resolve(runtime: RuntimeProfile, policy: Policy<PolicyScope.ThreadLocalOnly, Uncompiled>, implementation: Class<*>, readOnlyPaths: Set<Path>): PreparedOperationResources {
+        public fun resolve(
+            runtime: RuntimeProfile,
+            policy: Policy<PolicyScope.ThreadLocalOnly, Uncompiled>,
+            implementation: Class<*>,
+            readOnlyPaths: Set<Path>,
+        ): PreparedOperationResources {
             requirePlatformThread()
             require(policy.allowMmapExec == runtime.allowsExecutableMappings) { "Policy runtime mappings contradict selected runtime" }
             val definition = policy.definition.frozenCopy()
             val native = LinuxNative.snapshot()
             val strictPaths = java.util.Set.copyOf(readOnlyPaths)
             val resources = PreparedResourceSet.capture(definition, native, strictPaths)
-            var artifact: ImplementationArtifact? = null
-            try {
-                val selected = ImplementationArtifact.resolve(implementation, native, resources::allowsExplicitDirectoryRead)
-                artifact = selected
-                require(resources.allowsRead(selected.path.resolved)) { "Selected implementation artifact lacks an exact or explicitly reviewed directory read grant" }
-                return PreparedOperationResources(runtime, definition, native, resources, selected, strictPaths.isNotEmpty(), CanonicalPolicyArtifact.worker(runtime, policy).toJson())
-            } catch (failure: Throwable) {
-                var primary = failure
-                try {
-                    artifact?.close()
-                } catch (cleanup: Throwable) {
-                    primary = CleanupFailures.merge(primary, cleanup)
-                }
-                try {
-                    resources.close()
-                } catch (cleanup: Throwable) {
-                    primary = CleanupFailures.merge(primary, cleanup)
-                }
-                throw primary
-            }
+            return ResourceRetirement.runWithRollback(
+                action = {
+                    val selected = ImplementationArtifact.resolve(implementation, native, resources::allowsExplicitDirectoryRead)
+                    ResourceRetirement.runWithRollback(
+                        action = {
+                            require(resources.allowsRead(selected.path.resolved)) { "Selected implementation artifact lacks an exact or explicitly reviewed directory read grant" }
+                            PreparedOperationResources(runtime, definition, native, resources, selected, strictPaths.isNotEmpty(), CanonicalPolicyArtifact.worker(runtime, policy).toJson())
+                        },
+                        rollback = selected::close,
+                    )
+                },
+                rollback = resources::close,
+            )
         }
     }
 }

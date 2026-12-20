@@ -40,6 +40,12 @@ internal class HelperSupportCapture private constructor(
 
     private val slots = mutableListOf<PreparedPath.HelperSlot>()
 
+    internal val ownerIdentityForTest: Any
+        get() = owner
+
+    internal val claimCarrierForTest: ScopingPreparation.ClaimProgress
+        get() = (owner as Owner.Carrier).carrier
+
     fun prepareTransfer(
         carrier: ScopingPreparation.ClaimProgress,
         domain: OwnedDomain,
