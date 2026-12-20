@@ -37,7 +37,6 @@ public object WorkerBundleMaterializer {
         cacheKey: String,
     ): MaterializedWorkerBundle = materialize(artifact, cacheDirectory, cacheKey, ::moveBundle) { it.toFile().deleteRecursively() }
 
-    @Suppress("TooGenericExceptionCaught") // Staging must be deleted after every extraction failure.
     internal fun materialize(
         artifact: PortalWorkerArtifact,
         cacheDirectory: Path,

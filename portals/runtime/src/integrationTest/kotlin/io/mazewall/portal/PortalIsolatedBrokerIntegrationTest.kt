@@ -19,12 +19,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class PortalIsolatedBrokerIntegrationTest {
-    @TempDir
-    @Suppress("LateinitUsage") // JUnit owns the temporary-directory lifecycle.
-    lateinit var directory: Path
-
     @Test
-    fun `isolated service channel binds real worker readiness and reaps on broker close`() {
+    fun `isolated service channel binds real worker readiness and reaps on broker close`(
+        @TempDir directory: Path,
+    ) {
         // A private cgroup namespace reports its root as 0::/; the broker rejects that membership.
         assumeTrue(nestedCgroupMembership(), "PREREQUISITE: isolated worker readiness requires non-root cgroup v2 membership")
         val fixture = validatedReplyBrokerFixture(directory)
@@ -83,7 +81,7 @@ class PortalIsolatedBrokerIntegrationTest {
             failure?.let { throw AssertionError("isolated service failed", it) }
         }
 
-        @Suppress("TooGenericExceptionCaught") // The fixture thread must report every launch/cleanup failure to the test owner.
+        // The fixture thread must report every launch/cleanup failure to the test owner.
         private fun serve() {
             var child: Process? = null
             var endpoint: PrivateUnixEndpoint? = null

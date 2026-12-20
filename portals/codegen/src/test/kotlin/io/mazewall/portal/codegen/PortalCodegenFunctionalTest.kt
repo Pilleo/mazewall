@@ -41,6 +41,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import java.lang.reflect.InvocationTargetException
 import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.Path
@@ -615,12 +616,12 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
             val grantB = openGrantedRead(projectDir, "grant.txt")
             try {
                 val missingFailure =
-                    assertThrows(java.lang.reflect.InvocationTargetException::class.java) {
+                    assertThrows(InvocationTargetException::class.java) {
                         handleMethod.invoke(instance, countingService, readGrantId, PortalCodec.encodeString("ok"), emptyList<Capability.ReadFd>())
                     }
                 assertTrue(missingFailure.targetException is PortalMalformedPayloadException)
                 val extraFailure =
-                    assertThrows(java.lang.reflect.InvocationTargetException::class.java) {
+                    assertThrows(InvocationTargetException::class.java) {
                         handleMethod.invoke(instance, countingService, readGrantId, PortalCodec.encodeString("ok"), listOf(grantA, grantB))
                     }
                 assertTrue(extraFailure.targetException is PortalMalformedPayloadException)
@@ -662,6 +663,7 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
         import io.mazewall.portal.PortalCodec
         import io.mazewall.portal.PortalFrame
         import io.mazewall.portal.PortalInvocationEvidence
+import java.lang.reflect.InvocationTargetException
         import io.mazewall.portal.PortalMethod
         import io.mazewall.portal.PortalRequestWriter
         private fun idFor(name: String): PortalMethod.Generated {
@@ -850,7 +852,7 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
                         return "a"
                     }
                 }
-                val countEx = assertThrows(java.lang.reflect.InvocationTargetException::class.java) {
+                val countEx = assertThrows(InvocationTargetException::class.java) {
                     sendListsMethod.invoke(stub, overCount)
                 }
                 val callFailure = countEx.targetException as PortalCallException
@@ -867,7 +869,7 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
                         return if (index == 2) "x".repeat(30) else "a"
                     }
                 }
-                val midEx = assertThrows(java.lang.reflect.InvocationTargetException::class.java) {
+                val midEx = assertThrows(InvocationTargetException::class.java) {
                     sendListsMethod.invoke(stub, midList)
                 }
                 assertEquals(PortalInvocationEvidence.NOT_STARTED, (midEx.targetException as PortalCallException).evidence)
@@ -875,7 +877,7 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
                 assertEquals(0, dispatchedRequests)
 
                 // Oversized string rejects before dispatch; exact 32-byte string dispatches and returns.
-                val strEx = assertThrows(java.lang.reflect.InvocationTargetException::class.java) {
+                val strEx = assertThrows(InvocationTargetException::class.java) {
                     echoStringMethod.invoke(stub, "a".repeat(29))
                 }
                 assertEquals(PortalInvocationEvidence.NOT_STARTED, (strEx.targetException as PortalCallException).evidence)
@@ -886,7 +888,7 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
 
                 // Throwing POJO getter propagates exact IllegalStateException without dispatching.
                 val throwingPojo = pojoClass.getConstructor(String::class.java, Boolean::class.javaPrimitiveType).newInstance("ok", true)
-                val getterEx = assertThrows(java.lang.reflect.InvocationTargetException::class.java) {
+                val getterEx = assertThrows(InvocationTargetException::class.java) {
                     sendPojoMethod.invoke(stub, throwingPojo)
                 }
                 assertTrue(getterEx.targetException is IllegalStateException)

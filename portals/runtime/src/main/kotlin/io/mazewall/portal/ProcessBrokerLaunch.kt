@@ -81,7 +81,6 @@ internal class BrokerSpawnState(
     val onFailedLifecycle: (PortalWorkerLifecycle) -> Unit,
 )
 
-@Suppress("TooGenericExceptionCaught") // Provisional ownership must roll back on every startup failure.
 internal fun spawnWorkerFlow(
     context: BrokerSpawnContext,
     state: BrokerSpawnState,
@@ -96,11 +95,10 @@ internal fun spawnWorkerFlow(
     }
     val attempt = StartupAttempt(ep)
     state.registries.provisionalAttempts.add(attempt)
-    return try {
-        acquireWorkerResources(context, state, attempt, ep, deadline, active)
-    } catch (failure: Throwable) {
-        handleSpawnFailure(context, state, attempt, failure)
-    }
+    return io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
+        action = { acquireWorkerResources(context, state, attempt, ep, deadline, active) },
+        rollback = { failure -> rollbackSpawnFailure(context, state, attempt, failure) },
+    )
 }
 
 private fun acquireWorkerResources(
@@ -187,24 +185,19 @@ private fun verifyAndDeleteLandlockCanary(canaryPath: Path) {
 
 private const val MAX_STARTUP_DIAGNOSTIC_CHARS = 1_024
 
-private fun handleSpawnFailure(
+private fun io.mazewall.platform.fd.ResourceRetirement.rollbackSpawnFailure(
     context: BrokerSpawnContext,
     state: BrokerSpawnState,
     attempt: StartupAttempt,
     failure: Throwable,
-): Nothing {
+) {
     val failedLifecycle = PortalWorkerLifecycle(PortalWorkerLifecycleState.STARTUP_FAILED, detail = failure.message?.take(MAX_STARTUP_DIAGNOSTIC_CHARS))
     synchronized(state.registries.lifecycleGate) { state.onFailedLifecycle(failedLifecycle) }
     attempt.retirementLock.withLock { attempt.acquisitionFinished = true }
-    val retirement = io.mazewall.platform.fd
-        .ResourceRetirement()
-    retirement.record(failure)
-    retirement.attempt { context.retirement.retireStartupAttempt(attempt, state.registries.provisionalAttempts) }
+    attempt { context.retirement.retireStartupAttempt(attempt, state.registries.provisionalAttempts) }
     attempt.pump?.snapshot()?.let { diagnostics ->
-        retirement.record(IllegalStateException("portal worker startup diagnostics: $diagnostics"))
+        record(IllegalStateException("portal worker startup diagnostics: $diagnostics"))
     }
-    retirement.finish()
-    throw failure
 }
 
 internal data class WorkerCanaries(
@@ -475,7 +468,6 @@ internal class StartupHandshake(
         )
     }
 
-    @Suppress("TooGenericExceptionCaught") // Every failure must retire the unclaimed socket and child process.
     fun acceptWithin(
         listener: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         process: PortalWorkerLaunchHandle,
@@ -489,11 +481,10 @@ internal class StartupHandshake(
         return try {
             executor.use {
                 val accepted = executor.submit { publishAcceptedSocket(listener, handoff) }
-                try {
-                    awaitClaim(handoff, accepted, process, deadline, active).also { acceptedHandoffs.remove(handoff) }
-                } catch (failure: Throwable) {
-                    throw abandon(handoff, accepted, process, socketPath, failure)
-                }
+                io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
+                    action = { awaitClaim(handoff, accepted, process, deadline, active).also { acceptedHandoffs.remove(handoff) } },
+                    rollback = { abandon(handoff, accepted, process, socketPath) },
+                )
             }
         } finally {
             // A task cancelled before dispatch never runs the producer's finally.
@@ -545,28 +536,23 @@ internal class StartupHandshake(
         }
     }
 
-    private fun abandon(
+    private fun io.mazewall.platform.fd.ResourceRetirement.abandon(
         handoff: AcceptedSocketHandoff,
         accepted: Future<*>,
         process: PortalWorkerLaunchHandle,
         socketPath: String,
-        failure: Throwable,
-    ): Throwable {
-        val retirement = io.mazewall.platform.fd
-            .ResourceRetirement()
-        retirement.record(failure)
-        retirement.attempt { handoff.cancel() }
-        process.terminate()
+    ) {
+        attempt { handoff.cancel() }
+        attempt { process.terminate() }
         try {
             java.nio.channels.SocketChannel
                 .open(java.net.UnixDomainSocketAddress.of(socketPath))
                 .use { }
         } catch (pokeFailure: java.io.IOException) {
-            retirement.record(pokeFailure)
+            record(pokeFailure)
         }
         accepted.cancel(true)
-        retireHandoff(handoff)
-        return checkNotNull(retirement.finishFailure())
+        attempt { retireHandoff(handoff) }
     }
 }
 
@@ -784,17 +770,4 @@ internal class StartupAttempt(
 private fun requireWorkerClasspath(workerClasspath: String): String {
     require(workerClasspath.isNotBlank()) { "portal worker classpath is required from a verified runtime artifact" }
     return workerClasspath
-}
-
-@Suppress("InstanceOfCheckForException") // Cleanup aggregation deliberately promotes fatal failures.
-internal fun throwWithCleanupFailure(
-    primary: Throwable,
-    cleanup: Throwable?,
-): Nothing {
-    if (cleanup is Error && primary !is Error) {
-        cleanup.addSuppressed(primary)
-        throw cleanup
-    }
-    cleanup?.takeIf { it !== primary }?.let(primary::addSuppressed)
-    throw primary
 }

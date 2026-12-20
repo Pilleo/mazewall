@@ -85,7 +85,7 @@ internal class PortalOperationOwner(
         return invocation
     }
 
-    @Suppress("TooGenericExceptionCaught") // Every registered encoder must return its lease even on a fatal error.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [host-boundary] Convert non-fatal snapshot/encode Exceptions to rejected InvocationHandle; retire leases and rethrow Errors.
     fun <T, L> submitSnapshot(
         reserve: (Deadline) -> L,
         timeout: Duration? = null,

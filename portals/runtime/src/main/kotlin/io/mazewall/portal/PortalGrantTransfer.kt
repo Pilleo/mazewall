@@ -1,4 +1,4 @@
-@file:Suppress("ForbiddenImport") // Validate direct grant parameters from the actual registered contract.
+@file:Suppress("ForbiddenImport") // SUPPRESSION-RATIONALE: [reflection-boundary] Runtime @PortalGrantFrom slot validation requires java.lang.reflect.Method.
 
 package io.mazewall.portal
 

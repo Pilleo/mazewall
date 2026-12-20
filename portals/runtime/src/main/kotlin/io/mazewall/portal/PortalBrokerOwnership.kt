@@ -71,7 +71,6 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
         entries[key]?.ready?.let { if (it.isCompletedExceptionally) null else it.getNow(null) }
     }
 
-    @Suppress("TooGenericExceptionCaught") // acquisition boundary owns rollback and preserves fatal identity
     fun acquire(
         key: String,
         factory: () -> T,
@@ -89,7 +88,7 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
         return awaitReady(entry)
     }
 
-    @Suppress("TooGenericExceptionCaught") // owned startup always rolls back and retains original fatal/ordinary failure
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Roll back entry on any Throwable and publish exact fatal-first failure to entry.ready joiners.
     private fun create(entry: Entry<T>, factory: () -> T, start: (T) -> Unit) {
             try {
                 val resource = factory()
@@ -125,7 +124,6 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // close attempts every owner, retains failures for retry and rethrows fatal first
     override fun close() {
         var closer = false
         val cycle = synchronized(lock) {
@@ -193,13 +191,13 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // each resource retirement retains failures for exact later retry
-    private fun retire(entry: Entry<T>, failures: MutableList<Throwable>) {
-        try {
-            entry.retire()
-        } catch (failure: Throwable) {
-            failures.add(failure)
-        }
+    private fun retire(
+        entry: Entry<T>,
+        failures: MutableList<Throwable>,
+    ) {
+        val cleanup = CleanupCollector()
+        cleanup.attempt("portal broker") { entry.retire() }
+        cleanup.outcome().failureOrNull()?.let(failures::add)
     }
 
     private fun aggregate(failures: List<Throwable>): Throwable? {

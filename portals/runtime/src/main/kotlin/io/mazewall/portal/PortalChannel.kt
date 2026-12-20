@@ -7,12 +7,12 @@ import io.mazewall.ffi.memory.writeLong
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.*
-import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.NativeCloseFailure
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.lifecycle.OpenFlags
@@ -132,7 +132,6 @@ public class PortalChannel(
         }
 
     /** The isolated launcher control channel is a lifetime token; any post-handoff byte is invalid. */
-    @Suppress("TooGenericExceptionCaught", "UseCheckOrError") // Any transport or cleanup failure terminates this lifetime token.
     internal fun awaitPeerClose(
         pollMillis: Long = CONTROL_CLOSE_POLL_MS,
         active: () -> Boolean = { true },
@@ -140,24 +139,22 @@ public class PortalChannel(
         require(pollMillis > 0) { "control close poll must be positive" }
         PortalAdmission.acquire(ioGate, Deadline.afterMillis(DEFAULT_TIMEOUT_MS), closed::get)
         try {
-            while (!closed.get()) {
-                check(active()) { "isolated launcher service is stopping" }
-                try {
-                    io.read(1, Deadline.afterMillis(pollMillis), idleAllowed = true)
-                    throw IllegalStateException("isolated launcher control channel received unexpected data")
-                } catch (_: PortalReadTimeoutException) {
-                    // A healthy broker holds the channel open without traffic.
-                } catch (_: PortalPeerClosedException) {
-                    return
-                }
-            }
-        } catch (failure: Throwable) {
-            try {
-                close()
-            } catch (cleanup: Throwable) {
-                raisePortalFailure(preferFatal(failure, cleanup))
-            }
-            raisePortalFailure(failure)
+            ResourceRetirement.runWithRollback(
+                action = {
+                    while (!closed.get()) {
+                        check(active()) { "isolated launcher service is stopping" }
+                        try {
+                            io.read(1, Deadline.afterMillis(pollMillis), idleAllowed = true)
+                            error("isolated launcher control channel received unexpected data")
+                        } catch (_: PortalReadTimeoutException) {
+                            // A healthy broker holds the channel open without traffic.
+                        } catch (_: PortalPeerClosedException) {
+                            return@runWithRollback
+                        }
+                    }
+                },
+                rollback = { close() },
+            )
         } finally {
             ioGate.unlock()
         }
@@ -183,27 +180,22 @@ public class PortalChannel(
 
     public override fun close(): Unit = retire(null)
 
-    @Suppress("TooGenericExceptionCaught") // Drain every independent owner and retain unfinished retirement for another close.
     internal fun retire(deadline: Deadline?) {
         // Signal first so bounded polling leaves the I/O gate before releasing the integer.
         closed.set(true)
         ioGate.withRetirementDeadline(deadline) {
-            var failure: Throwable? = null
-            try {
-                Capability.closeAll(received)
-            } catch (cleanup: Throwable) {
-                failure = cleanup
-            } finally {
-                received.removeAll { it.isRetired }
-            }
-            if (!socketRetired) {
+            val cleanup = CleanupCollector()
+            cleanup.attempt("portal channel received capabilities") {
                 try {
-                    retireSocket()
-                } catch (cleanup: Throwable) {
-                    failure = failure?.let { preferFatal(it, cleanup) } ?: cleanup
+                    Capability.closeAll(received)
+                } finally {
+                    received.removeAll { it.isRetired }
                 }
             }
-            failure?.let { throw it }
+            if (!socketRetired) {
+                cleanup.attempt("portal channel socket") { retireSocket() }
+            }
+            cleanup.outcome().failureOrNull()?.let { throw it }
             Unit
         } ?: throw java.util.concurrent.TimeoutException("Portal channel I/O did not release before broker close deadline")
     }
@@ -226,41 +218,31 @@ public class PortalChannel(
         io.write(frame.payload.copyToByteArray(), deadline)
     }
 
-    // All partial transfers invalidate framing. The distinct idle, primary, and cleanup throws
-    // preserve protocol classification and fatal-failure precedence at this terminal boundary.
-    @Suppress("TooGenericExceptionCaught")
     private fun <T> terminalOnFailure(
         deadline: Deadline,
         action: () -> T,
     ): T {
         check(!closed.get()) { "portal channel is closed" }
         PortalAdmission.acquire(ioGate, deadline, closed::get)
-        try {
-            check(!closed.get()) { "portal channel is closed" }
-            return action()
-        } catch (idle: PortalReadTimeoutException) {
-            raisePortalFailure(idle)
-        } catch (failure: Throwable) {
-            try {
-                close()
-            } catch (cleanup: Throwable) {
-                raisePortalFailure(preferFatal(failure, cleanup))
-            }
-            raisePortalFailure(failure)
+        var idleTimeout = false
+        return try {
+            ResourceRetirement.runWithRollback(
+                action = {
+                    check(!closed.get()) { "portal channel is closed" }
+                    try {
+                        action()
+                    } catch (idle: PortalReadTimeoutException) {
+                        idleTimeout = true
+                        throw idle
+                    }
+                },
+                rollback = { if (!idleTimeout) close() },
+            )
         } finally {
             ioGate.unlock()
         }
     }
-
-    private fun preferFatal(
-        first: Throwable,
-        next: Throwable,
-    ): Throwable {
-        return CleanupFailures.merge(first, next)
-    }
 }
-
-private fun raisePortalFailure(failure: Throwable): Nothing = throw failure
 
 @MazewallInternal
 public fun openGrantedRead(
@@ -325,7 +307,6 @@ internal fun openGrantedRead(
  * `openat2` pins the resolved object before this check. Looking it up through the owned
  * descriptor therefore validates that exact object instead of re-resolving the caller path.
  */
-@Suppress("TooGenericExceptionCaught") // Validation must close the exact acquired owner for every failure kind.
 private fun Capability.ReadFd.requireRegularFile(relative: String): Capability.ReadFd =
     io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
         action = {

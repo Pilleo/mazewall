@@ -44,5 +44,5 @@ interface IdentifiedGuest
 @OptIn(MazewallInternal::class)
 @PortalGeneratedContract("stub-schema")
 class IdentifiedGuestPortalStub(
-    @Suppress("UNUSED_PARAMETER") broker: ProcessBroker,
+    val broker: ProcessBroker,
 ) : IdentifiedGuest

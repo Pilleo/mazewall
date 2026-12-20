@@ -1,6 +1,6 @@
 package io.mazewall.portal.worker
 
-import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalFrame
 import io.mazewall.portal.PortalMalformedPayloadException
@@ -47,10 +47,10 @@ internal class PortalWorkerDriver(
         private set
 
     fun run() {
-        val primaryFailure = captureFailure(::serve)
-        val cleanupFailure = captureFailure(transport::close)
-        val terminal = cleanupFailure?.let { CleanupFailures.merge(primaryFailure, it) } ?: primaryFailure
-        if (terminal != null) throw terminal
+        ResourceRetirement.runWithCleanup(
+            action = ::serve,
+            cleanup = { attempt(transport::close) },
+        )
     }
 
     private fun serve() {
@@ -76,19 +76,7 @@ internal class PortalWorkerDriver(
         }
     }
 
-    // SUPPRESSION-RATIONALE: [cleanup-boundary] Retain reply/close failure so independent driver teardown completes with fatal precedence.
-    @Suppress("TooGenericExceptionCaught")
-    private fun captureFailure(action: () -> Unit): Throwable? =
-        try {
-            action()
-            null
-        } catch (failure: Throwable) {
-            failure
-        }
-
-    // Dispatch, capability retirement, and reply transmission are distinct terminal boundaries;
-    // fatal failures must retain their identity and a failed send must never append another frame.
-    @Suppress("TooGenericExceptionCaught")
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [host-boundary] Unwrap guest Throwable, retire capabilities, and encode non-fatal Exceptions.
     private fun handle(received: PortalWorkerReceive.Frame) {
         val transition = PortalWorkerMachine.evaluate(state, PortalWorkerEvent.FrameReceived(received.frame))
         state = transition.state
@@ -107,7 +95,9 @@ internal class PortalWorkerDriver(
         } catch (failure: Throwable) {
             dispatchFailure = unwrapInvocation(failure)
         }
-        val capabilityFailure = captureFailure { Capability.closeAll(received.capabilities) }
+        val capabilityRetirement = ResourceRetirement()
+        capabilityRetirement.attempt { Capability.closeAll(received.capabilities) }
+        val capabilityFailure = capabilityRetirement.finishFailure()
         val actualFailure = dispatchFailure
         if (actualFailure != null && (actualFailure !is Exception || actualFailure is PortalMalformedPayloadException)) {
             state = PortalWorkerMachine.evaluate(state, PortalWorkerEvent.FatalDispatchFailed).state
@@ -140,13 +130,15 @@ internal class PortalWorkerDriver(
             -> error("Expected Send transition for dispatch outcome, got $replyTransition")
         }
         state = sending.state
-        try {
-            transport.send(sending.frame)
-            state = PortalWorkerMachine.evaluate(state, PortalWorkerEvent.ReplySucceeded).state
-        } catch (failure: Throwable) {
-            state = PortalWorkerMachine.evaluate(state, PortalWorkerEvent.ReplyFailed(failure.message ?: "reply failed")).state
-            raiseWorkerFailure(failure)
-        }
+        ResourceRetirement.runWithFailureRollback(
+            action = {
+                transport.send(sending.frame)
+                state = PortalWorkerMachine.evaluate(state, PortalWorkerEvent.ReplySucceeded).state
+            },
+            rollback = { failure ->
+                state = PortalWorkerMachine.evaluate(state, PortalWorkerEvent.ReplyFailed(failure.message ?: "reply failed")).state
+            },
+        )
     }
 
     private fun unwrapInvocation(

@@ -12,7 +12,6 @@ internal object WorkerArtifactResourceMaterializer {
     private const val MAX_ARCHIVE_BYTES = 64L * 1024L * 1024L
     private const val COPY_BUFFER_BYTES = 8_192
 
-    @Suppress("TooGenericExceptionCaught") // Own staging rollback on every failure and preserve fatal-first cleanup evidence.
     fun materialize(
         resource: URL,
         sha256: String,

@@ -80,7 +80,6 @@ internal object RealPortalCgroupController : PortalCgroupController {
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // Once acquired, the directory must be retired on every setup failure.
     internal fun createConfiguredDirectory(
         directory: Path,
         configure: () -> Unit,
@@ -90,20 +89,17 @@ internal object RealPortalCgroupController : PortalCgroupController {
         } catch (failure: IOException) {
             throw setupFailure(failure)
         }
-        val primary = try {
-            configure()
-            return PortalCgroupHandle(owned)
-        } catch (failure: IOException) {
-            setupFailure(failure)
-        } catch (failure: Throwable) {
-            failure
-        }
-        val retirement = io.mazewall.platform.fd
-            .ResourceRetirement()
-        retirement.record(primary)
-        retirement.attempt { Files.deleteIfExists(owned) }
-        retirement.finish()
-        throw primary
+        return io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
+            action = {
+                try {
+                    configure()
+                } catch (failure: IOException) {
+                    throw setupFailure(failure)
+                }
+                PortalCgroupHandle(owned)
+            },
+            rollback = { Files.deleteIfExists(owned) },
+        )
     }
 
     private fun setupFailure(failure: IOException): PortalCgroupUnavailableException =

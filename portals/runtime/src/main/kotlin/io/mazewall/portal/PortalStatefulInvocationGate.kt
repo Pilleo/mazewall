@@ -14,7 +14,6 @@ internal class PortalStatefulInvocationGate {
 
     private val groups = ConcurrentHashMap<String, Group>()
 
-    @Suppress("TooGenericExceptionCaught") // fatal invocation errors terminally lose state and retain original identity
     fun <T> invoke(
         manifest: PortalServiceManifest,
         call: () -> T,
@@ -35,7 +34,7 @@ internal class PortalStatefulInvocationGate {
         return group
     }
 
-    @Suppress("TooGenericExceptionCaught") // fatal call loses state and is rethrown with its original identity
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [state-boundary] Fatal Errors terminally mark stateful group STATE_LOST while business Exceptions keep it AVAILABLE.
     private fun <T> tracked(group: Group, call: () -> T): T {
         try {
             return call()

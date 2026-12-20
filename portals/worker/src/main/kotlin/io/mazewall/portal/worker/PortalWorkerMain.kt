@@ -32,6 +32,7 @@ import kotlin.system.exitProcess
  */
 public object PortalWorkerMain {
     public const val READY: String = "MAZEWALL_PORTAL_WORKER_READY"
+    private const val MAX_REJECTION_MESSAGE_CHARS = 1024
 
     @JvmStatic
     public fun main(args: Array<String>) {
@@ -96,13 +97,12 @@ public object PortalWorkerMain {
         return PreExecWorkerArgs(enabled = enabled, canary = canary)
     }
 
-    @Suppress("SpreadOperator") // The diagnostic converter produces the installer input array.
+    @Suppress("SpreadOperator") // SUPPRESSION-RATIONALE: [abi-freeze] ProfilingResult returns frozen Array; ContainedExecutors exposes vararg only.
     internal fun runStandaloneProfile(
         socketPath: String,
         policies: () -> Array<Policy<*, Uncompiled>>,
     ) = start(arrayOf(socketPath)) { ContainedExecutors.installOnDedicatedProcess(*policies()) }
 
-    @Suppress("TooGenericExceptionCaught") // Socket acquisition owns cleanup if channel construction fails, including fatal errors.
     private fun start(
         args: Array<String>,
         preExecLandlock: Boolean = false,
@@ -305,7 +305,6 @@ public object PortalWorkerMain {
     }
 
     /** Owns startup until readiness; the driver acquires transport ownership only after publication. */
-    @Suppress("TooGenericExceptionCaught") // Startup failure must retire its transport even for fatal guest construction errors.
     internal fun runWorker(
         transport: PortalWorkerTransport,
         installContainment: () -> InstallationReceipt,
@@ -317,48 +316,46 @@ public object PortalWorkerMain {
         requireLandlockSignalScope: Boolean = true,
     ) {
         var receipt: InstallationReceipt? = null
-        val installed: InstallationReceipt
-        val driver = try {
-            authorizeParent()
-            installed = installContainment()
-            receipt = installed
-            receiptLifetime.retain(installed)
-            installed.requireInstalled()
-            installed.failure?.let { throw it }
-            check(installed.fallback == io.mazewall.enforcer.api.Platform.FallbackBehavior.FAIL) { "worker receipt forbids fallback" }
-            check(
-                installed.processWide &&
-                    installed.landlockApplied &&
-                    installed.progress?.processWide == true &&
-                    installed.progress?.seccompApplied == true &&
-                    installed.progress?.landlockApplied == true,
-            ) {
-                "worker requires newly installed process-wide Seccomp and filesystem containment"
-            }
-            val expectedPolicy = requiredPolicy()
-            if (expectedPolicy != null) {
-                check(installed.requestedPolicy == expectedPolicy) { "installed worker policy does not match static baseline" }
-                if (requireLandlockSignalScope) {
-                    installed.requireProcessWideSignalIsolation()
-                }
-            }
-            val initialized = PortalWorkerDriver(transport, createDispatcher())
-            publishReady(installed)
-            initialized
-        } catch (failure: Throwable) {
-            val retirement = io.mazewall.platform.fd
-                .ResourceRetirement()
-            retirement.record(failure)
-            // Closing RPC permits parent rollback before the JVM can print an uncaught failure.
-            retirement.attempt {
-                System.err.println("portal worker startup rejected: ${failure.message?.take(1024) ?: failure.javaClass.simpleName}")
-                System.err.flush()
-            }
-            retirement.attempt { transport.close() }
-            retirement.attempt { receipt?.let(receiptLifetime::executionEnded) }
-            retirement.finish()
-            throw failure
-        }
+        val (driver, installed) =
+            io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
+                action = {
+                    authorizeParent()
+                    val current = installContainment()
+                    receipt = current
+                    receiptLifetime.retain(current)
+                    current.requireInstalled()
+                    current.failure?.let { throw it }
+                    check(current.fallback == io.mazewall.enforcer.api.Platform.FallbackBehavior.FAIL) { "worker receipt forbids fallback" }
+                    check(
+                        current.processWide &&
+                            current.landlockApplied &&
+                            current.progress?.processWide == true &&
+                            current.progress?.seccompApplied == true &&
+                            current.progress?.landlockApplied == true,
+                    ) {
+                        "worker requires newly installed process-wide Seccomp and filesystem containment"
+                    }
+                    val expectedPolicy = requiredPolicy()
+                    if (expectedPolicy != null) {
+                        check(current.requestedPolicy == expectedPolicy) { "installed worker policy does not match static baseline" }
+                        if (requireLandlockSignalScope) {
+                            current.requireProcessWideSignalIsolation()
+                        }
+                    }
+                    val initialized = PortalWorkerDriver(transport, createDispatcher())
+                    publishReady(current)
+                    initialized to current
+                },
+                rollback = { failure ->
+                    // Closing RPC permits parent rollback before the JVM can print an uncaught failure.
+                    attempt {
+                        System.err.println("portal worker startup rejected: ${failure.message?.take(MAX_REJECTION_MESSAGE_CHARS) ?: failure.javaClass.simpleName}")
+                        System.err.flush()
+                    }
+                    attempt { transport.close() }
+                    attempt { receipt?.let(receiptLifetime::executionEnded) }
+                },
+            )
         // Main return need not end a JVM containing guest-created non-daemon threads.
         finishWorkerExecution(driver, installed, receiptLifetime)
     }
@@ -376,27 +373,47 @@ public object PortalWorkerMain {
 
     internal fun publishDispatcherTable(raw: String?): PortalDispatcherPublication = PortalDispatcherRegistry.publishStrict(raw)
 
-    @Suppress("SpreadOperator") // The fixed baseline produces the installer input array.
-    internal fun installWorkerContainment(): InstallationReceipt =
-        installOnSignalIsolatedDedicatedProcess(*staticWorkerPolicies())
+    private class StaticWorkerPolicies(
+        val filesystem: Policy<*, Uncompiled>,
+        val denyProcessCreation: Policy<*, Uncompiled>,
+        val denyNetwork: Policy<*, Uncompiled>,
+        val denyCrossProcessInspection: Policy<*, Uncompiled>,
+    )
 
-    @Suppress("SpreadOperator") // Derive the readiness expectation from the same immutable policy inputs used for installation.
-    internal fun staticWorkerPolicy(): PolicyDefinition<*> =
-        PolicyDefinition.combine(*staticWorkerPolicies().map { it.definition }.toTypedArray())
+    internal fun installWorkerContainment(): InstallationReceipt {
+        val policies = staticWorkerPolicies()
+        return installOnSignalIsolatedDedicatedProcess(
+            policies.filesystem,
+            policies.denyProcessCreation,
+            policies.denyNetwork,
+            policies.denyCrossProcessInspection,
+        )
+    }
 
-    private fun staticWorkerPolicies(): Array<Policy<*, Uncompiled>> =
-        arrayOf(
-            ProcessPolicies.workerFilesystem(RuntimeProfile.HOTSPOT_JIT),
-            ProcessPolicies.denyProcessCreation(RuntimeProfile.HOTSPOT_JIT),
-            ProcessPolicies.denyNetwork(RuntimeProfile.HOTSPOT_JIT),
-            ProcessPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
-                .block(
-                    io.mazewall.platform.syscall.Syscall.PTRACE,
-                    io.mazewall.platform.syscall.Syscall.PROCESS_VM_READV,
-                    io.mazewall.platform.syscall.Syscall.PROCESS_VM_WRITEV,
-                    io.mazewall.platform.syscall.Syscall.PIDFD_GETFD,
-                ).build(),
+    internal fun staticWorkerPolicy(): PolicyDefinition<*> {
+        val policies = staticWorkerPolicies()
+        return PolicyDefinition.combine(
+            policies.filesystem.definition,
+            policies.denyProcessCreation.definition,
+            policies.denyNetwork.definition,
+            policies.denyCrossProcessInspection.definition,
+        )
+    }
+
+    private fun staticWorkerPolicies(): StaticWorkerPolicies =
+        StaticWorkerPolicies(
+            filesystem = ProcessPolicies.workerFilesystem(RuntimeProfile.HOTSPOT_JIT),
+            denyProcessCreation = ProcessPolicies.denyProcessCreation(RuntimeProfile.HOTSPOT_JIT),
+            denyNetwork = ProcessPolicies.denyNetwork(RuntimeProfile.HOTSPOT_JIT),
+            denyCrossProcessInspection =
+                ProcessPolicyBuilder
+                    .denyList(RuntimeProfile.HOTSPOT_JIT)
+                    .block(
+                        io.mazewall.platform.syscall.Syscall.PTRACE,
+                        io.mazewall.platform.syscall.Syscall.PROCESS_VM_READV,
+                        io.mazewall.platform.syscall.Syscall.PROCESS_VM_WRITEV,
+                        io.mazewall.platform.syscall.Syscall.PIDFD_GETFD,
+                    ).build(),
         )
 
     private fun captureRequiredGeneration(

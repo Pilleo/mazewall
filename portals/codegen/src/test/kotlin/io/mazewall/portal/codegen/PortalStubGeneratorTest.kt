@@ -301,13 +301,11 @@ class PortalStubGeneratorTest {
     fun `compiled schema collections reject mutation`() {
         val schema = PortalServiceSchema.compile(InheritedService::class.java)
 
-        @Suppress("UNCHECKED_CAST")
-        val methods = schema.methods as MutableList<PortalMethodSchema>
+        val methods = schema.methods as MutableList<*>
         assertThrows(UnsupportedOperationException::class.java) { methods.clear() }
-        @Suppress("UNCHECKED_CAST")
         val parameters = schema.methods
             .first { it.method.name == "payload" }
-            .request.parameters as MutableList<PortalParameterSchema>
+            .request.parameters as MutableList<*>
         assertThrows(UnsupportedOperationException::class.java) { parameters.clear() }
     }
 

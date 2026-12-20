@@ -1,4 +1,4 @@
-@file:Suppress("ForbiddenImport") // Contract analysis intentionally uses Java reflection metadata.
+@file:Suppress("ForbiddenImport") // SUPPRESSION-RATIONALE: [host-boundary] Codegen contract analyzer inspects java.lang.reflect type/record/constructor metadata.
 
 package io.mazewall.portal.codegen
 

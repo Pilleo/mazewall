@@ -37,30 +37,18 @@ internal class PortalIsolatedLauncherService private constructor(
             Thread.ofPlatform().name("portal-isolated-launch-", 0).factory(),
         )
 
-    @Suppress("TooGenericExceptionCaught") // A session boundary must log every failure kind and retain service ownership.
     fun run() {
         try {
             while (running.get()) {
                 val control =
                     try {
                         RealSocketManager.accept(server)
-                    } catch (failure: Throwable) {
+                    } catch (failure: IllegalStateException) {
                         if (!running.get()) break
                         throw failure
                     }
                 try {
-                    executor.execute {
-                        try {
-                            PortalIsolatedLauncherSession(
-                                registry,
-                                credentialPool,
-                                backend,
-                                active = running::get,
-                            ).serve(control)
-                        } catch (failure: Throwable) {
-                            LOGGER.log(Level.WARNING, "isolated launcher session failed: ${failure.message ?: failure.javaClass.simpleName}", failure)
-                        }
-                    }
+                    executor.execute { serveSession(control) }
                 } catch (_: RejectedExecutionException) {
                     RealSocketManager.close(control)
                 }
@@ -70,77 +58,74 @@ internal class PortalIsolatedLauncherService private constructor(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // Shutdown drains independent socket, executor, path, and lock owners.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [worker-boundary] Log every isolated launcher session Throwable (incl. Error) without terminating the accept loop.
+    private fun serveSession(control: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
+        try {
+            PortalIsolatedLauncherSession(
+                registry,
+                credentialPool,
+                backend,
+                active = running::get,
+            ).serve(control)
+        } catch (failure: Throwable) {
+            LOGGER.log(Level.WARNING, "isolated launcher session failed: ${failure.message ?: failure.javaClass.simpleName}", failure)
+        }
+    }
+
     override fun close() {
         if (!running.compareAndSet(true, false) && serverClosed.get()) return
-        var failure: Throwable? = null
+        val retirement = io.mazewall.platform.fd
+            .ResourceRetirement()
         if (serverClosed.compareAndSet(false, true)) {
-            try {
-                RealSocketManager.close(server)
-            } catch (cleanup: Throwable) {
-                failure = cleanup
-            }
+            retirement.attempt { RealSocketManager.close(server) }
         }
         executor.shutdown()
-        try {
+        retirement.attempt {
             check(executor.awaitTermination(SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
                 "isolated launcher sessions did not retire before shutdown"
             }
-        } catch (cleanup: Throwable) {
-            failure?.addSuppressed(cleanup) ?: run { failure = cleanup }
         }
-        try {
-            Files.deleteIfExists(registry.socketPath)
-        } catch (cleanup: Throwable) {
-            failure?.addSuppressed(cleanup) ?: run { failure = cleanup }
-        }
-        try {
-            serviceLock.close()
-        } catch (cleanup: Throwable) {
-            failure?.addSuppressed(cleanup) ?: run { failure = cleanup }
-        }
-        failure?.let { throw it }
+        retirement.attempt { Files.deleteIfExists(registry.socketPath) }
+        retirement.attempt { serviceLock.close() }
+        retirement.finish()
     }
 
     companion object {
-        @Suppress("TooGenericExceptionCaught") // Construction is transactional across native socket, path, and file-lock owners.
         fun open(registry: PortalIsolatedLauncherRegistry): PortalIsolatedLauncherService {
             val serviceLock = PortalIsolatedLauncherLock.acquire(registry.socketPath, 0)
             var server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
-            try {
-                PortalIsolatedLauncherRecovery.reconcile(registry)
-                PortalIsolatedLauncherSocket.reconcile(registry.socketPath, 0, registry.brokerGid)
-                server = RealSocketManager.createUnixServer(registry.socketPath.toString())
-                Files.setAttribute(registry.socketPath, "unix:uid", 0, NOFOLLOW_LINKS)
-                Files.setAttribute(registry.socketPath, "unix:gid", registry.brokerGid.toInt(), NOFOLLOW_LINKS)
-                Files.setPosixFilePermissions(registry.socketPath, PosixFilePermissions.fromString("rw-rw----"))
-                val pool =
-                    PortalIsolatedCredentialPool(
-                        registry.workerUidStart,
-                        registry.workerGidStart,
-                        registry.credentialCount,
-                    ) { uid, gid ->
-                        uid != registry.brokerUid &&
-                            gid != registry.brokerGid &&
-                            PortalIsolatedHostIdentityCatalog.isAvailable(uid, gid)
-                    }
-                return PortalIsolatedLauncherService(
-                    registry,
-                    server,
-                    pool,
-                    PortalIsolatedLinuxLauncherBackend(registry),
-                    serviceLock,
-                )
-            } catch (failure: Throwable) {
-                val retirement = io.mazewall.platform.fd
-                    .ResourceRetirement()
-                retirement.record(failure)
-                server?.let { fd -> retirement.attempt { RealSocketManager.close(fd) } }
-                retirement.attempt { Files.deleteIfExists(registry.socketPath) }
-                retirement.attempt { serviceLock.close() }
-                retirement.finish()
-                throw failure
-            }
+            return io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
+                action = {
+                    PortalIsolatedLauncherRecovery.reconcile(registry)
+                    PortalIsolatedLauncherSocket.reconcile(registry.socketPath, 0, registry.brokerGid)
+                    val openedServer = RealSocketManager.createUnixServer(registry.socketPath.toString()).also { server = it }
+                    Files.setAttribute(registry.socketPath, "unix:uid", 0, NOFOLLOW_LINKS)
+                    Files.setAttribute(registry.socketPath, "unix:gid", registry.brokerGid.toInt(), NOFOLLOW_LINKS)
+                    Files.setPosixFilePermissions(registry.socketPath, PosixFilePermissions.fromString("rw-rw----"))
+                    val pool =
+                        PortalIsolatedCredentialPool(
+                            registry.workerUidStart,
+                            registry.workerGidStart,
+                            registry.credentialCount,
+                        ) { uid, gid ->
+                            uid != registry.brokerUid &&
+                                gid != registry.brokerGid &&
+                                PortalIsolatedHostIdentityCatalog.isAvailable(uid, gid)
+                        }
+                    PortalIsolatedLauncherService(
+                        registry,
+                        openedServer,
+                        pool,
+                        PortalIsolatedLinuxLauncherBackend(registry),
+                        serviceLock,
+                    )
+                },
+                rollback = {
+                    server?.let { fd -> attempt { RealSocketManager.close(fd) } }
+                    attempt { Files.deleteIfExists(registry.socketPath) }
+                    attempt { serviceLock.close() }
+                },
+            )
         }
 
         private const val SHUTDOWN_TIMEOUT_SECONDS = 15L

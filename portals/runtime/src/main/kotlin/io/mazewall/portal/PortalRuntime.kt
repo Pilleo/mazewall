@@ -1,4 +1,4 @@
-@file:Suppress("ForbiddenImport", "SpreadOperator") // Dynamic proxy is the host-side interface boundary.
+@file:Suppress("ForbiddenImport") // SUPPRESSION-RATIONALE: [reflection-boundary] Host service stubs require java.lang.reflect.Proxy/Method/InvocationTargetException.
 
 package io.mazewall.portal
 
@@ -167,6 +167,8 @@ public class PortalRuntime private constructor(
                             val transfer = transfers.computeIfAbsent(method) { PortalGrantTransfer.forMethod(grantIssuer, manifest.serviceId, type, it) }
                             transfer.run {
                                 try {
+                                    // SUPPRESSION-RATIONALE: [reflection-boundary] java.lang.reflect.Method.invoke exposes only a varargs API.
+                                    @Suppress("SpreadOperator")
                                     method.invoke(delegate, *(arguments ?: emptyArray()))
                                 } catch (wrapped: InvocationTargetException) {
                                     throw (wrapped.targetException ?: wrapped)
@@ -224,7 +226,7 @@ public class PortalRuntime private constructor(
         brokers.assertOpen()
     }
 
-    @Suppress("TooGenericExceptionCaught") // Startup rollback must close a partially started broker for every failure.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [api-boundary] Wrap every non-closed broker startup Exception in PortalWorkerStartupException; Errors propagate unwrapped.
     private fun brokerFor(manifest: PortalServiceManifest): ProcessBroker = try {
         brokers.acquire(manifest.isolationGroup, {
                 ProcessBroker(
@@ -247,8 +249,6 @@ public class PortalRuntime private constructor(
             }) { it.start() }
     } catch (closed: PortalRuntimeClosedException) {
         throw closed
-    } catch (fatal: Error) {
-        throw fatal
     } catch (failure: Exception) {
         throw PortalWorkerStartupException(manifest.serviceId, failure)
     }

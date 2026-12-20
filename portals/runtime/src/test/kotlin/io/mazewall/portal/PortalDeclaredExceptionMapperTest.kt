@@ -84,12 +84,10 @@ class PortalDeclaredExceptionMapperTest {
     class NoMessageException : Exception("default-ctor")
 
     class ExplodingMessageException : Exception {
-        @Suppress("unused") // Reflection test seam proving fallback constructor is skipped.
         constructor() : super("fallback") {
             noArgCalled = true
         }
 
-        @Suppress("unused", "UNUSED_PARAMETER") // Invoked reflectively by PortalDeclaredExceptionMapper.
         constructor(message: String) : super(message) {
             throw FATAL
         }

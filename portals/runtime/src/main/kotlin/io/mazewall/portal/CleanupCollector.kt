@@ -7,7 +7,7 @@ import io.mazewall.platform.fd.CleanupFailures
 internal class CleanupCollector {
     private val failures = mutableListOf<CleanupFailure>()
 
-    @Suppress("TooGenericExceptionCaught") // cleanup must collect every close failure, including fatal implementations
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Named cleanup fold must capture every Throwable (incl. Error) without clearing interrupt state.
     fun attempt(
         resource: String,
         action: () -> Unit,

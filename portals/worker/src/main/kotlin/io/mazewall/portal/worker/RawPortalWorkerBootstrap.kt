@@ -1,6 +1,5 @@
 package io.mazewall.portal.worker
 
-import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalFrame
 import io.mazewall.portal.PortalInternalMethods
@@ -74,7 +73,6 @@ internal object RawPortalWorkerBootstrap {
         return PortalWorkerGeneration.captureRaw(workerClasspath, config.handlerClassName, config.handlerClasspath)
     }
 
-    @Suppress("TooGenericExceptionCaught") // Must close the isolated URLClassLoader if handler loading/instantiation fails.
     fun createDispatcher(
         config: RawPortalWorkerConfig,
         parentLoader: ClassLoader,

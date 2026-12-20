@@ -1,5 +1,6 @@
 package io.mazewall.portal.codegen
 
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.portal.PortalWorkerArtifactCatalog
 import io.mazewall.portal.PortalWorkerBundleFormat
@@ -37,21 +38,20 @@ public abstract class PublishPortalWorkerArtifactMetadataTask : DefaultTask() {
     public abstract val outputDirectory: DirectoryProperty
 
     @TaskAction
-    @Suppress("TooGenericExceptionCaught") // Failed publication must retire its exclusively owned staging tree and preserve fatal precedence.
+    @OptIn(MazewallInternal::class)
     public fun publish() {
         val staging = Files.createTempDirectory(temporaryDir.toPath(), "portal-worker-metadata-")
-        try {
-            writeMetadata(staging)
-            GeneratedOutputPublisher.publish(listOf(staging to outputDirectory.get().asFile.toPath()))
-        } catch (failure: Throwable) {
-            val cleanup = runCatching { check(!Files.exists(staging) || staging.toFile().deleteRecursively()) { "failed to retire worker metadata staging" } }.exceptionOrNull()
-            throw (
-                cleanup?.let {
-                io.mazewall.platform.fd.CleanupFailures
-                .merge(failure, it)
-            } ?: failure
-            )
-        }
+        ResourceRetirement.runWithRollback(
+            action = {
+                writeMetadata(staging)
+                GeneratedOutputPublisher.publish(listOf(staging to outputDirectory.get().asFile.toPath()))
+            },
+            rollback = {
+                check(!Files.exists(staging) || staging.toFile().deleteRecursively()) {
+                    "failed to retire worker metadata staging"
+                }
+            },
+        )
     }
 
     @OptIn(MazewallInternal::class)

@@ -1,4 +1,4 @@
-@file:Suppress("ForbiddenImport") // Worker construction deliberately inspects verified guest constructors.
+@file:Suppress("ForbiddenImport") // SUPPRESSION-RATIONALE: [host-boundary] Worker constructor graph inspects verified guest constructors via java.lang.reflect.
 
 package io.mazewall.portal.worker
 
@@ -19,7 +19,7 @@ public class PortalWorkerConstructionContext internal constructor(
             onPath(constructing, type) {
                 val constructor = constructorFor(type)
                 val arguments = constructor.parameterTypes.map(::construct).toTypedArray()
-                @Suppress("SpreadOperator") // java.lang.reflect.Constructor exposes only the vararg invocation API.
+                @Suppress("SpreadOperator") // SUPPRESSION-RATIONALE: [host-boundary] Constructor.newInstance exposes only a vararg invocation API.
                 constructor.newInstance(*arguments)
             }
         }

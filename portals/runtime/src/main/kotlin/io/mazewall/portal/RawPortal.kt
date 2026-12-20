@@ -109,7 +109,6 @@ public class RawPortal private constructor(
 
         internal fun launcher(launcher: ProcessLauncher): Builder = apply { this.launcher = launcher }
 
-        @Suppress("TooGenericExceptionCaught") // Must close broker synchronously if startup fails.
         public fun open(): RawPortal {
             val validatedRuntime = RawPortalClasspathValidation.validateWorkerRuntimeClasspath(runtimePaths)
             val validatedHandlers = RawPortalClasspathValidation.validateHandlerClasspath(handlerPaths)

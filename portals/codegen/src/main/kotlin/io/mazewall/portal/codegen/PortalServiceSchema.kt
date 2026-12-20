@@ -1,4 +1,4 @@
-@file:Suppress("ForbiddenImport") // Resolving inherited Java generic signatures requires reflection metadata.
+@file:Suppress("ForbiddenImport") // SUPPRESSION-RATIONALE: [host-boundary] Codegen schema compiler resolves inherited Java generic signatures via java.lang.reflect.
 
 package io.mazewall.portal.codegen
 
