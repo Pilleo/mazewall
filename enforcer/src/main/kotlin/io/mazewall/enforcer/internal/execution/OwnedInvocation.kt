@@ -207,7 +207,7 @@ internal class OwnedInvocation<T>(
                     // The originating body retains canonical classification/delivery after its context cleanup.
                     if (current.worker === Thread.currentThread()) return
                     // An outside failure must not cut a held body. A sibling worker still interrupts the other.
-                    if (Thread.currentThread().name.startsWith("mazewall-domain-")) current.worker.interrupt()
+                    if (owner.ownsThread(Thread.currentThread())) current.worker.interrupt()
                     return
                 }
             }

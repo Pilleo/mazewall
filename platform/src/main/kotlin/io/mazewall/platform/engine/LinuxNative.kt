@@ -25,6 +25,13 @@ import kotlin.contracts.contract
  */
 
 @MazewallInternal
+public class NativeSyscallException(
+    public val errno: Int,
+    public val rawValue: Long = -1L,
+    message: String,
+) : IllegalStateException(message)
+
+@MazewallInternal
 public object LinuxNative : NativeEngine {    @Volatile
     private var engine: NativeEngine = RealNativeEngine
 
@@ -114,11 +121,11 @@ public object LinuxNative : NativeEngine {    @Volatile
 
         /** The call failed with a specific Linux [errno]. */
         public data class Error<out Handled : SyscallHandledState>(val errno: Int, val rawValue: Long) : SyscallResult<Nothing, Handled> {
-            /** Throws an [IllegalStateException] with the given [context]. */
+            /** Throws a [NativeSyscallException] with the given [context]. */
             public fun throwErrno(context: String): Nothing {
                 val message = appendErrno(StringBuilder().append(context).append(" failed with errno="))
                     .append(" (raw return=").append(rawValue).append(')').toString()
-                error(message)
+                throw NativeSyscallException(errno, rawValue, message)
             }
 
             override fun toString(): String = appendErrno(StringBuilder().append("Error(errno="))

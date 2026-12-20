@@ -34,15 +34,15 @@ internal sealed interface JvmVerdictParse {
 }
 
 internal sealed interface SupervisorRoute {
-    public data object Continue : SupervisorRoute
+    data object Continue : SupervisorRoute
 
-    public data object AskJvm : SupervisorRoute
+    data object AskJvm : SupervisorRoute
 
-    public data object InjectFd : SupervisorRoute
+    data object InjectFd : SupervisorRoute
 
-    public data object SecureExec : SupervisorRoute
+    data object SecureExec : SupervisorRoute
 
-    public data class Abort(
+    data class Abort(
         val errno: Int,
         val reason: String,
     ) : SupervisorRoute
@@ -185,8 +185,8 @@ internal fun planExecRewrite(
 ): ExecRewritePlan {
     if (arch.audit != Arch.AUDIT_ARCH_X86_64) return ExecRewritePlan.UnsupportedArch
     val openPath = when {
-        pathStr != null && !pathStr.startsWith("<YAMA_ERROR") -> pathStr
-        !jvmPath.isNullOrEmpty() && !jvmPath.startsWith("<YAMA_ERROR") -> jvmPath
+        pathStr != null -> pathStr
+        !jvmPath.isNullOrEmpty() -> jvmPath
         else -> return ExecRewritePlan.MissingPath
     }
     return ExecRewritePlan.Ready(openPath)

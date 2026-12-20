@@ -10,6 +10,7 @@ import io.mazewall.enforcer.*
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.NativeSyscallException
 import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.api.CompiledSandbox
 import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
@@ -94,6 +95,7 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
                 SeccompInstallationState.Verified,
                 SeccompInstallationState.FilterBuilt::class.java,
                 SeccompInstallationState.Failed::class.java,
+                NativeSyscallException::class.java,
             ).isNotEmpty(),
         )
 
@@ -155,15 +157,7 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
         }
     }
 
-    private fun getErrno(e: Throwable): Int {
-        return when {
-            e.message?.contains("errno") == true -> {
-                val match = Regex("errno\\s*=?\\s*(-?\\d+)").find(e.message.orEmpty())
-                match?.groupValues?.get(1)?.toIntOrNull() ?: -1
-            }
-            else -> -1
-        }
-    }
+    private fun getErrno(e: Throwable): Int = (e as? NativeSyscallException)?.errno ?: -1
 
     private fun updateState(next: SeccompInstallationState, useTsync: Boolean) {
         ContainmentRegistryEffectInterpreter.apply(
@@ -210,9 +204,13 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
         while (true) {
             when (val getResult = native.process.prctl(PrctlCommand.GetNoNewPrivs)) {
                 is LinuxNative.SyscallResult.Success -> {
-                    check(getResult.value == 1L) {
-                        "prctl(PR_SET_NO_NEW_PRIVS) failed with errno=${formatErrno(setErrno)} " +
-                            "(PR_GET_NO_NEW_PRIVS=${getResult.value})"
+                    if (getResult.value != 1L) {
+                        throw NativeSyscallException(
+                            setErrno,
+                            message =
+                                "prctl(PR_SET_NO_NEW_PRIVS) failed with errno=${formatErrno(setErrno)} " +
+                                    "(PR_GET_NO_NEW_PRIVS=${getResult.value})",
+                        )
                     }
                     return
                 }
@@ -220,9 +218,11 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
                     if (getResult.errno == NativeConstants.EINTR) {
                         continue
                     }
-                    error(
-                        "prctl(PR_SET_NO_NEW_PRIVS) failed with errno=${formatErrno(setErrno)} " +
-                            "(PR_GET_NO_NEW_PRIVS failed with errno=${formatErrno(getResult.errno)})",
+                    throw NativeSyscallException(
+                        setErrno,
+                        message =
+                            "prctl(PR_SET_NO_NEW_PRIVS) failed with errno=${formatErrno(setErrno)} " +
+                                "(PR_GET_NO_NEW_PRIVS failed with errno=${formatErrno(getResult.errno)})",
                     )
                 }
             }
@@ -270,8 +270,11 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
         seccompErrno: Int,
         native: NativeEngine,
     ): SeccompInstallationState.FilterApplied {
-        check(!useTsync) {
-            "Process-wide seccomp installation (TSYNC) failed: ${tsyncFailureDetail(seccompErrno, offendingTid = null)}"
+        if (useTsync) {
+            throw NativeSyscallException(
+                seccompErrno,
+                message = "Process-wide seccomp installation (TSYNC) failed: ${tsyncFailureDetail(seccompErrno, offendingTid = null)}",
+            )
         }
         while (true) {
             val result = native.process.prctl(
@@ -282,7 +285,10 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
                 )
             if (result is LinuxNative.SyscallResult.Error && result.errno == NativeConstants.EINTR) continue
             if (result is LinuxNative.SyscallResult.Error) {
-                error("seccomp installation failed: seccomp(2) errno=$seccompErrno, prctl errno=${result.errno}")
+                throw NativeSyscallException(
+                    seccompErrno,
+                    message = "seccomp installation failed: seccomp(2) errno=$seccompErrno, prctl errno=${result.errno}",
+                )
             }
             return SeccompInstallationState.FallbackPrctlApplied
         }

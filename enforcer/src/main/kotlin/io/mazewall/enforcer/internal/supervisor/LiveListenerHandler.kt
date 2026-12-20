@@ -129,8 +129,16 @@ private class LiveNotificationWork(
         ) : AuthorizationState
     }
 
-    private var observeExchange: ControlSocketExchange? = null
-    private var observeRequest: ByteArray? = null
+    private sealed interface ObserveState {
+        data object Unstarted : ObserveState
+
+        class Pending(
+            val request: ByteArray,
+            val exchange: ControlSocketExchange,
+        ) : ObserveState
+    }
+
+    private var observeState: ObserveState = ObserveState.Unstarted
     private var authorizationState: AuthorizationState = AuthorizationState.Unstarted
     private var pendingDescriptor: SupervisorOwnedFd? = null
     private val descriptorHandedOff = AtomicBoolean(false)
@@ -158,26 +166,31 @@ private class LiveNotificationWork(
     }
 
     context(arena: NativeArena)
-    private fun advanceObserve(): NotificationProgress {
-        val current = observeExchange
-        if (current == null) {
-            val bytes = LiveObservationProtocol.request(notification, serial, ConfinedDeadline.mint(native) { deadline.remainingNanos(System.nanoTime()) })
-            observeRequest = bytes
-            observeExchange = ControlSocketExchange(native.raw, native.memory, socket, bytes, LiveObservationProtocol.RESPONSE_BYTES, deadline)
-            return NotificationProgress.Await
+    private fun advanceObserve(): NotificationProgress =
+        when (val current = observeState) {
+            ObserveState.Unstarted -> {
+                val bytes = LiveObservationProtocol.request(notification, serial, ConfinedDeadline.mint(native) { deadline.remainingNanos(System.nanoTime()) })
+                observeState =
+                    ObserveState.Pending(
+                        request = bytes,
+                        exchange = ControlSocketExchange(native.raw, native.memory, socket, bytes, LiveObservationProtocol.RESPONSE_BYTES, deadline),
+                    )
+                NotificationProgress.Await
+            }
+            is ObserveState.Pending -> {
+                val bytes = current.exchange.poll() ?: return NotificationProgress.Await
+                val matched = LiveObservationProtocol.matched(current.request, bytes)
+                if (!admission.finish(serial, true)) {
+                    finished = true
+                    observation = LiveObservation.ObservationDenied
+                    terminalError(NativeConstants.EPERM, NotifResult.TERMINATE)
+                } else {
+                    observation = if (matched) LiveObservation.ObservationMatched else LiveObservation.ObservationDenied
+                    finished = true
+                    terminalError(NativeConstants.EPERM, NotifResult.HANDLED)
+                }
+            }
         }
-        val bytes = current.poll() ?: return NotificationProgress.Await
-        val matched = LiveObservationProtocol.matched(checkNotNull(observeRequest), bytes)
-        return if (!admission.finish(serial, true)) {
-            finished = true
-            observation = LiveObservation.ObservationDenied
-            terminalError(NativeConstants.EPERM, NotifResult.TERMINATE)
-        } else {
-            observation = if (matched) LiveObservation.ObservationMatched else LiveObservation.ObservationDenied
-            finished = true
-            terminalError(NativeConstants.EPERM, NotifResult.HANDLED)
-        }
-    }
 
     context(arena: NativeArena)
     private fun advanceAuthorize(): NotificationProgress =

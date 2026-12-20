@@ -175,7 +175,8 @@ class PrctlBypassReproductionTest : BaseIntegrationTest() {
                 assertEquals(1, result.errno)
                 assertEquals(-1L, result.rawValue)
                 val original = assertNotNull(thrown.get(), "getOrThrow must have thrown")
-                assertEquals(IllegalStateException::class, original::class)
+                assertEquals(NativeSyscallException::class, original::class)
+                assertEquals(1, (original as NativeSyscallException).errno)
                 assertEquals("prctl(PR_SET_PDEATHSIG) failed with errno=1 (EPERM) (raw return=-1)", original.message)
                 assertSame(original, cause.cause, "Translation must preserve the actual getOrThrow exception")
                 return
@@ -265,7 +266,8 @@ class PrctlBypassReproductionTest : BaseIntegrationTest() {
             assertEquals(1, result.errno)
             assertEquals(-1L, result.rawValue)
             val original = assertNotNull(thrown.get(), "getOrThrow must have thrown")
-            assertEquals(IllegalStateException::class, original::class)
+            assertEquals(NativeSyscallException::class, original::class)
+            assertEquals(1, (original as NativeSyscallException).errno)
             assertEquals("prctl(PR_CAP_AMBIENT) failed with errno=1 (EPERM) (raw return=-1)", original.message)
             assertSame(original, cause.cause, "Translation must preserve the actual getOrThrow exception")
             return

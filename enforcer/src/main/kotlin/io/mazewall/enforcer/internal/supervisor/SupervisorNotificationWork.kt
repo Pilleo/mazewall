@@ -21,47 +21,71 @@ internal class SupervisorNotificationWork(
     private val replies: SupervisorReplyInterpreter,
     private val reportUncaught: (Throwable) -> Unit,
 ) : NotificationWork {
-    private var prepared: PreparedSupervisorRoute? = null
-    private var control: ControlSocketExchange? = null
-    private var future: CompletableFuture<SupervisorReplyEffect>? = null
-    private var handoff: SupervisorReplyHandoff? = null
-    private var execWork: NotificationWork? = null
-    private var closed = false
+    private sealed interface Phase {
+        data object Unstarted : Phase
 
-    // SUPPRESSION-RATIONALE: Poll yields separately at preparation, verdict and reply phases; fall-through would permit blocking or repeated terminal work.
+        class AwaitVerdict(
+            val route: PreparedSupervisorRoute,
+            val control: ControlSocketExchange,
+        ) : Phase
+
+        class AwaitRoute(
+            val future: CompletableFuture<SupervisorReplyEffect>,
+        ) : Phase
+
+        class AwaitSecureExec(
+            val execWork: NotificationWork,
+        ) : Phase
+
+        class Ready(
+            val handoff: SupervisorReplyHandoff,
+        ) : Phase
+
+        data object Closed : Phase
+    }
+
+    private var phase: Phase = Phase.Unstarted
+
     context(arena: NativeArena)
-    override fun poll(): NotificationProgress {
-        check(!closed)
-        execWork?.let { return it.poll() }
-        var route = prepared
-        if (route == null) {
-            route = preparation.prepare(notification, response)
-            prepared = route
-            if (route.route == SupervisorRoute.AskJvm) {
-                control = exchange.begin(route.context.request, deadline)
-            } else {
-                future = routes.execute(route.route, route.context, null)
+    override fun poll(): NotificationProgress =
+        when (val current = phase) {
+            Phase.Unstarted -> {
+                val route = preparation.prepare(notification, response)
+                phase =
+                    if (route.route == SupervisorRoute.AskJvm) {
+                        Phase.AwaitVerdict(route, exchange.begin(route.context.request, deadline))
+                    } else {
+                        Phase.AwaitRoute(routes.execute(route.route, route.context, null))
+                    }
+                NotificationProgress.Await
             }
-            return NotificationProgress.Await
+            is Phase.AwaitVerdict -> pollVerdict(current)
+            is Phase.AwaitRoute -> pollRoute(current)
+            is Phase.AwaitSecureExec -> current.execWork.poll()
+            is Phase.Ready -> error("SupervisorNotificationWork already reached terminal Ready phase")
+            Phase.Closed -> error("SupervisorNotificationWork is closed")
         }
-        control?.let { transport ->
-            val bytes = transport.poll() ?: return NotificationProgress.Await
-            control = null
-            when (val verdict = exchange.decode(route.context.request, bytes)) {
-                is JvmExchangeResult.Verdict -> future = routes.execute(verdict.route, route.context, verdict.path)
-                is JvmExchangeResult.Timeout, is JvmExchangeResult.Malformed, is JvmExchangeResult.TransportFailed -> {
-                    return terminal(SupervisorReplyEffect.Error(), NotifResult.TERMINATE)
-                }
+
+    context(arena: NativeArena)
+    private fun pollVerdict(current: Phase.AwaitVerdict): NotificationProgress {
+        val bytes = current.control.poll() ?: return NotificationProgress.Await
+        return when (val verdict = exchange.decode(current.route.context.request, bytes)) {
+            is JvmExchangeResult.Verdict -> {
+                phase = Phase.AwaitRoute(routes.execute(verdict.route, current.route.context, verdict.path))
+                NotificationProgress.Await
             }
-            return NotificationProgress.Await
+            is JvmExchangeResult.Timeout, is JvmExchangeResult.Malformed, is JvmExchangeResult.TransportFailed ->
+                terminal(SupervisorReplyEffect.Error(), NotifResult.TERMINATE)
         }
-        val pending = checkNotNull(future)
-        if (!pending.isDone) return NotificationProgress.Await
-        val effect = pending.join()
-        future = null
+    }
+
+    context(arena: NativeArena)
+    private fun pollRoute(current: Phase.AwaitRoute): NotificationProgress {
+        if (!current.future.isDone) return NotificationProgress.Await
+        val effect = current.future.join()
         if (effect is SupervisorReplyEffect.SecureExecAndReply) {
             val work = replies.prepareSecureExec(effect, SupervisorReplyContext(notification.id, response), deadline)
-            execWork = work
+            phase = Phase.AwaitSecureExec(work)
             return NotificationProgress.Await
         }
         return terminal(effect)
@@ -73,7 +97,7 @@ internal class SupervisorNotificationWork(
         result: NotifResult = NotifResult.HANDLED,
     ): NotificationProgress {
         val owned = SupervisorReplyHandoff(effect)
-        handoff = owned
+        phase = Phase.Ready(owned)
         return NotificationProgress.Ready(
             reply = {
                 val outcome = owned.transferTo(replies, SupervisorReplyContext(notification.id, response))
@@ -87,13 +111,20 @@ internal class SupervisorNotificationWork(
     }
 
     override fun close() {
-        if (closed) return
-        closed = true
+        val current = phase
+        if (current is Phase.Closed) return
+        phase = Phase.Closed
         val cleanup = SocketCleanup()
-        cleanup.attempt { handoff?.close() }
-        cleanup.attempt { execWork?.close() }
-        // Helpers own native execution. A late result has disposal authority only.
-        future?.disposeWhenComplete(reportUncaught) { effect -> SupervisorReplyHandoff(effect).close() }
+        when (current) {
+            is Phase.Ready -> cleanup.attempt { current.handoff.close() }
+            is Phase.AwaitSecureExec -> cleanup.attempt { current.execWork.close() }
+            // Helpers own native execution. A late result has disposal authority only.
+            is Phase.AwaitRoute -> current.future.disposeWhenComplete(reportUncaught) { effect -> SupervisorReplyHandoff(effect).close() }
+            Phase.Unstarted,
+            is Phase.AwaitVerdict,
+            Phase.Closed,
+            -> Unit
+        }
         cleanup.rethrow()
     }
 }

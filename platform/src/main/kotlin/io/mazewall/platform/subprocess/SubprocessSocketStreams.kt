@@ -68,10 +68,7 @@ private data class SocketState(
     }
 }
 
-private data class WaitDecision(
-    val ready: Boolean,
-    val directionClosed: Boolean,
-)
+private enum class WaitOutcome { READY, CLOSED, PARK }
 
 /**
  * Full-duplex Loom-safe `EPOLLONESHOT` readiness coordinator for a non-blocking `AF_UNIX` `SOCK_STREAM`.
@@ -137,12 +134,10 @@ public class SocketReadinessCoordinator(
         checkNotInterrupted(operation)
         armWaiterAndEpoll(direction)
         while (true) {
-            val decision = checkWaitDecision(direction)
-            if (decision.directionClosed) {
-                throw IOException(closedMessage(direction))
-            }
-            if (decision.ready) {
-                return
+            when (checkWaitOutcome(direction)) {
+                WaitOutcome.CLOSED -> throw IOException(closedMessage(direction))
+                WaitOutcome.READY -> return
+                WaitOutcome.PARK -> Unit
             }
             LockSupport.park(this)
             if (Thread.currentThread().isInterrupted) {
@@ -234,16 +229,16 @@ public class SocketReadinessCoordinator(
         }
     }
 
-    private fun checkWaitDecision(direction: SocketDirection): WaitDecision =
+    private fun checkWaitOutcome(direction: SocketDirection): WaitOutcome =
         withEpollStateLock {
             if (state.isDirectionClosed(direction)) {
                 state = clearWaiterState(state, direction)
-                WaitDecision(ready = false, directionClosed = true)
+                WaitOutcome.CLOSED
             } else if (state.isReady(direction)) {
                 state = clearWaiterState(state, direction)
-                WaitDecision(ready = true, directionClosed = false)
+                WaitOutcome.READY
             } else {
-                WaitDecision(ready = false, directionClosed = false)
+                WaitOutcome.PARK
             }
         }
 
@@ -453,11 +448,7 @@ private class SubprocessSocketInputStream(
     private val fd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
     private val owner: SubprocessSocketChannel,
 ) : InputStream() {
-    override fun read(): Int {
-        val single = ByteArray(1)
-        val count = read(single, 0, 1)
-        return if (count < 0) -1 else single[0].toInt() and BYTE_MASK
-    }
+    override fun read(): Int = SubprocessStreamIo.readSingleByte(::read)
 
     override fun read(
         b: ByteArray,
@@ -468,69 +459,26 @@ private class SubprocessSocketInputStream(
         if (len == 0) return 0
         coordinator.enterIo(SocketDirection.READ)
         try {
-            return readWithPoller(b, off, minOf(len, BUFFER_SIZE))
+            return SubprocessStreamIo.readWithPoller(
+                engine = engine,
+                fd = fd,
+                dest = b,
+                off = off,
+                chunkLen = minOf(len, SubprocessStreamIo.BUFFER_SIZE),
+                label = "socket",
+                awaitReady = { coordinator.awaitReady(SocketDirection.READ, "read") },
+                mapExtraErrno = { errno ->
+                    if (errno == NativeConstants.ECONNRESET) {
+                        throw IOException("Connection reset by peer")
+                    }
+                    throw socketIoException("read", errno)
+                },
+            )
         } finally {
             coordinator.leaveIo(SocketDirection.READ)
             Reference.reachabilityFence(owner)
         }
     }
-
-    private fun readWithPoller(
-        dest: ByteArray,
-        off: Int,
-        chunkLen: Int,
-    ): Int {
-        while (true) {
-            if (Thread.currentThread().isInterrupted) {
-                Thread.currentThread().interrupt()
-                throw InterruptedIOException("Interrupted during socket read")
-            }
-            val outcome = tryReadNonBlocking(dest, off, chunkLen)
-            when {
-                outcome >= -1 -> return outcome
-                outcome == RETRY_EAGAIN -> coordinator.awaitReady(SocketDirection.READ, "read")
-            }
-        }
-    }
-
-    private fun tryReadNonBlocking(
-        dest: ByteArray,
-        off: Int,
-        chunkLen: Int,
-    ): Int {
-        NativeArena.ofConfined().use { arena ->
-            val buf = arena.allocate(chunkLen.toLong())
-            return when (val res = engine.memory.read(fd, buf, chunkLen.toLong())) {
-                is LinuxNative.SyscallResult.Success -> copyReadBytes(buf, dest, off, chunkLen, res.value)
-                is LinuxNative.SyscallResult.Error -> mapReadErrno(res.errno)
-            }
-        }
-    }
-
-    private fun copyReadBytes(
-        buf: ManagedSegment,
-        dest: ByteArray,
-        off: Int,
-        chunkLen: Int,
-        bytesRead: Long,
-    ): Int {
-        check(bytesRead in 0L..chunkLen.toLong()) { "Invalid socket read count $bytesRead for $chunkLen" }
-        if (bytesRead == 0L) return -1
-        if (bytesRead == 1L) {
-            dest[off] = buf.readByte(0L)
-        } else {
-            ManagedSegment.copy(buf, 0L, dest, off, bytesRead.toInt())
-        }
-        return bytesRead.toInt()
-    }
-
-    private fun mapReadErrno(errno: Int): Int =
-        when (errno) {
-            NativeConstants.EINTR -> RETRY_IMMEDIATE
-            NativeConstants.EAGAIN -> RETRY_EAGAIN
-            NativeConstants.ECONNRESET -> throw IOException("Connection reset by peer")
-            else -> throw socketIoException("read", errno)
-        }
 
     override fun close() {
         try {
@@ -538,13 +486,6 @@ private class SubprocessSocketInputStream(
         } finally {
             Reference.reachabilityFence(owner)
         }
-    }
-
-    private companion object {
-        const val BUFFER_SIZE = 8192
-        const val BYTE_MASK = 0xFF
-        const val RETRY_EAGAIN = -2
-        const val RETRY_IMMEDIATE = -3
     }
 }
 
@@ -567,76 +508,33 @@ private class SubprocessSocketOutputStream(
         if (len == 0) return
         coordinator.enterIo(SocketDirection.WRITE)
         try {
-            writeAllWithPoller(b, off, len)
+            SubprocessStreamIo.writeAllWithPoller(
+                engine = engine,
+                fd = fd,
+                src = b,
+                off = off,
+                len = len,
+                label = "socket",
+                awaitReady = { coordinator.awaitReady(SocketDirection.WRITE, "write") },
+                mapExtraErrno = { errno ->
+                    if (errno == NativeConstants.ECONNRESET) {
+                        throw IOException("Connection reset by peer")
+                    }
+                    throw socketIoException("write", errno)
+                },
+            )
         } finally {
             coordinator.leaveIo(SocketDirection.WRITE)
             Reference.reachabilityFence(owner)
         }
     }
 
-    private fun writeAllWithPoller(
-        src: ByteArray,
-        off: Int,
-        len: Int,
-    ) {
-        var cursor = off
-        var remaining = len
-        while (remaining > 0) {
-            if (Thread.currentThread().isInterrupted) {
-                Thread.currentThread().interrupt()
-                throw InterruptedIOException("Interrupted during socket write")
-            }
-            val chunk = minOf(remaining, BUFFER_SIZE)
-            val written = tryWriteOnce(src, cursor, chunk)
-            when {
-                written > 0 -> {
-                    cursor += written
-                    remaining -= written
-                }
-                written == WAIT_EPOLLOUT -> coordinator.awaitReady(SocketDirection.WRITE, "write")
-            }
-        }
-    }
-
-    private fun tryWriteOnce(
-        src: ByteArray,
-        off: Int,
-        chunk: Int,
-    ): Int {
-        NativeArena.ofConfined().use { arena ->
-            val buf = arena.allocate(chunk.toLong())
-            ManagedSegment.copy(src, off, buf, 0L, chunk)
-            return when (val res = engine.memory.write(fd, buf, chunk.toLong())) {
-                is LinuxNative.SyscallResult.Success -> res.value.toInt()
-                is LinuxNative.SyscallResult.Error -> mapWriteErrno(res.errno)
-            }
-        }
-    }
-
-    private fun mapWriteErrno(errno: Int): Int =
-        when (errno) {
-            NativeConstants.EINTR -> RETRY_WRITE
-            NativeConstants.EAGAIN -> WAIT_EPOLLOUT
-            NativeConstants.EPIPE -> throw IOException("Broken pipe")
-            NativeConstants.ECONNRESET -> throw IOException("Connection reset by peer")
-            else -> throw socketIoException("write", errno)
-        }
-
     override fun close() {
         owner.shutdownOutput()
-    }
-
-    private companion object {
-        const val BUFFER_SIZE = 8192
-        const val WAIT_EPOLLOUT = -1
-        const val RETRY_WRITE = 0
     }
 }
 
 private fun socketIoException(
     operation: String,
     errno: Int,
-): IOException {
-    val symbol = ErrnoMapping.getSymbolicName(errno)?.let { " ($it)" }.orEmpty()
-    return IOException("Socket $operation failed with errno=$errno$symbol")
-}
+): IOException = SubprocessStreamIo.ioException("Socket", operation, errno)

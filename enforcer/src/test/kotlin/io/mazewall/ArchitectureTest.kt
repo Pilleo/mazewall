@@ -512,7 +512,6 @@ class ArchitectureTest {
                         "JvmFloorWorkload" !in name &&
                         "Profiler" !in name &&
                         "SubprocessEpollPoller" !in name &&
-                        "SubprocessLauncher" !in name &&
                         // Containment owns raw-pool construction; everything
                         // else must go through ContainedExecutors factories.
                         "ContainedExecutors" !in name &&
@@ -530,8 +529,8 @@ class ArchitectureTest {
                         !name.startsWith("io.mazewall.enforcer.internal.supervisor.LiveInstallationLifetime$") &&
                         name != "io.mazewall.enforcer.internal.supervisor.SupervisorInstallationLifetime" &&
                         !name.startsWith("io.mazewall.enforcer.internal.supervisor.SupervisorInstallationLifetime$") &&
-                        name != "io.mazewall.enforcer.subprocess.SubprocessObservedLauncher" &&
-                        !name.startsWith("io.mazewall.enforcer.subprocess.SubprocessObservedLauncher$")
+                        name != "io.mazewall.enforcer.subprocess.EphemeralSpawnHandoff" &&
+                        !name.startsWith("io.mazewall.enforcer.subprocess.EphemeralSpawnHandoff$")
                     )
                 }
             })
