@@ -241,10 +241,7 @@ public object RealNativeFileSystem : NativeFileSystem {
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
         NativeTransfer.path(path)
         NativeTransfer.path(name)
-        return ErrnoSegment.withCapturedState { capturedState ->
-            val result = LREMOVEXATTR.invokeExact(capturedState.segment, path.native, name.native) as Int
-            RealNativeHelper.result(result.toLong(), capturedState.getErrno())
-        }
+        return SyscallInvoker.lremovexattr(LREMOVEXATTR, path.native, name.native)
     }
 
     private val OPEN: MethodHandle =

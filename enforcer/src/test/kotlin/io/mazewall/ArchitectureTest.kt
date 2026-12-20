@@ -42,7 +42,7 @@ import java.util.concurrent.TimeUnit
 class DoNotIncludeCompiledTestOutputs : ImportOption {
     override fun includes(location: Location): Boolean =
         listOf("/classes/kotlin/test/", "/classes/java/test/", "/test-classes/")
-            .none(location.asURI().path::contains)
+            .none(location::contains)
 }
 
 /** Imports the production output of the two modules that define mazewall's implementation. */
@@ -224,6 +224,21 @@ class ArchitectureTest {
     }
 
     @ArchTest
+    fun productionLocationsIncludeEnforcerAndPlatform(allClasses: com.tngtech.archunit.core.domain.JavaClasses) {
+        val representatives =
+            mapOf(
+                "enforcer" to "io.mazewall.enforcer.api.ContainedExecutors",
+                "platform" to "io.mazewall.platform.engine.LinuxNative",
+            )
+        representatives.forEach { (module, representative) ->
+            org.junit.jupiter.api.Assertions.assertTrue(
+                allClasses.any { it.name == representative },
+                "MazewallProductionLocations must include $module production classes ($representative)",
+            )
+        }
+    }
+
+    @ArchTest
     fun rawSyscallOperationsMustOnlyBeUsedByAllowedPackages(allClasses: com.tngtech.archunit.core.domain.JavaClasses) {
         noClasses()
             .that()
@@ -236,8 +251,9 @@ class ArchitectureTest {
                 "io.mazewall.ffi.networking..",
                 "io.mazewall.ffi.enforcer.internal..",
                 "io.mazewall.ffi.internal..",
-                "io.mazewall", // RealNativeEngine and RealPlatformProvider are in the root package
-                "io.mazewall.profiler.internal.engine..",
+                "io.mazewall.platform.engine..",
+                "io.mazewall.platform.socket..",
+                "io.mazewall.platform.subprocess..",
                 "io.mazewall.platform.seccomp.daemon..",
                 "io.mazewall.platform.seccomp..",
             ).should()
@@ -393,8 +409,6 @@ class ArchitectureTest {
         noClasses()
             .that()
             .resideInAPackage("io.mazewall..")
-            .and()
-            .haveSimpleNameNotStartingWith("JvmFloorWorkload")
             .should()
             .callMethodWhere(object : DescribedPredicate<JavaMethodCall>("calls to virtual thread creation APIs") {
                 override fun test(input: JavaMethodCall): Boolean {
@@ -501,22 +515,15 @@ class ArchitectureTest {
                     val name = input.name
                     return (
                         "SandboxDispatcher" !in name &&
-                        "SupervisorDaemon" !in name &&
+                        name != "io.mazewall.enforcer.internal.supervisor.SupervisorDaemon" &&
+                        !name.startsWith("io.mazewall.enforcer.internal.supervisor.SupervisorDaemon$") &&
                         "JvmChildProcess" !in name &&
                         "SeccompDaemonEngine" !in name &&
-
-                        "SupervisorSession" !in name &&
-                        "SupervisorInstaller" !in name &&
                         "SupervisorSeccompNotifInstaller" !in name &&
                         "JVMValidationListener" !in name &&
-                        "JvmFloorWorkload" !in name &&
-                        "Profiler" !in name &&
                         "SubprocessEpollPoller" !in name &&
-                        // Containment owns raw-pool construction; everything
-                        // else must go through ContainedExecutors factories.
-                        "ContainedExecutors" !in name &&
-                        name != "io.mazewall.enforcer.api.Mazewall" &&
-                        !name.startsWith("io.mazewall.enforcer.api.Mazewall$") &&
+                        name != "io.mazewall.platform.process.ChildStartupTransaction" &&
+                        !name.startsWith("io.mazewall.platform.process.ChildStartupTransaction$") &&
                         name != "io.mazewall.enforcer.api.execution.ManagedRuntime" &&
                         !name.startsWith("io.mazewall.enforcer.api.execution.ManagedRuntime$") &&
                         name != "io.mazewall.enforcer.internal.execution.OwnedDomain" &&
@@ -574,10 +581,12 @@ class ArchitectureTest {
         noClasses()
             .that()
             .resideInAPackage("io.mazewall..")
-            .and(object : DescribedPredicate<com.tngtech.archunit.core.domain.JavaClass>("is not SyscallInvoker") {
+            .and(object : DescribedPredicate<com.tngtech.archunit.core.domain.JavaClass>("is not a *SyscallInvoker") {
                 override fun test(input: com.tngtech.archunit.core.domain.JavaClass): Boolean {
                     return input.name != "io.mazewall.ffi.internal.SyscallInvoker" &&
-                        input.name != "io.mazewall.ffi.internal.SubprocessSyscallInvoker"
+                        input.name != "io.mazewall.ffi.internal.SubprocessSyscallInvoker" &&
+                        input.name != "io.mazewall.ffi.internal.MemorySyscallInvoker" &&
+                        input.name != "io.mazewall.ffi.internal.ProcessSyscallInvoker"
                 }
             })
             .should()

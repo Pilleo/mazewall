@@ -154,7 +154,7 @@ public class SeccompConnectionStepper(
         return when {
             count < 0L -> failPoll(connection)
             count == 0L -> handlePollTimeout(connection, deadline)
-            else -> checkReadyEvents(connection, pollFd, expectedEvent)
+            else -> checkReadyEvents(connection, pollFd.managed, expectedEvent)
         }
     }
 
@@ -173,9 +173,10 @@ public class SeccompConnectionStepper(
 
     private fun checkReadyEvents(
         connection: SeccompConnection,
-        pollFd: PollFdSegment,
+        pollFdSegment: ManagedSegment,
         expectedEvent: Short,
     ): SeccompConnectionStep? {
+        val pollFd = PollFdSegment.of(pollFdSegment)
         val revents = pollFd.getRevents().toInt()
         val fatalEvents = NativeConstants.POLLERR.toInt() or NativeConstants.POLLNVAL.toInt()
         val hangup = NativeConstants.POLLHUP.toInt()

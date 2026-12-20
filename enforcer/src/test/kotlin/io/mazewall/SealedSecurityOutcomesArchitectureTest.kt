@@ -14,7 +14,10 @@ class SealedSecurityOutcomesArchitectureTest {
     @ArchTest
     fun sealedSecurityOutcomesHaveAClosedSubclassSet(allClasses: JavaClasses) {
         for ((parent, kids) in expectedSealedSubclasses()) {
-            if (allClasses.none { it.name == parent }) continue
+            org.junit.jupiter.api.Assertions.assertTrue(
+                allClasses.any { it.name == parent },
+                "Missing expected sealed parent $parent in imported classes",
+            )
             val actual = allClasses
                 .filter { it.isAssignableTo(parent) && it.name != parent }
                 .filter { !it.name.contains("DefaultImpls") }
@@ -291,6 +294,7 @@ class SealedSecurityOutcomesArchitectureTest {
             "io.mazewall.platform.seccomp.daemon.PreludeOutcome" to setOf(
                 "io.mazewall.platform.seccomp.daemon.PreludeOutcome\$LegacyListener",
                 "io.mazewall.platform.seccomp.daemon.PreludeOutcome\$Handled",
+                "io.mazewall.platform.seccomp.daemon.PreludeOutcome\$LiveListener",
             ),
             "io.mazewall.ffi.enforcer.networking.SeccompInstallState" to setOf(
                 "io.mazewall.ffi.enforcer.networking.SeccompInstallState\$Pending",

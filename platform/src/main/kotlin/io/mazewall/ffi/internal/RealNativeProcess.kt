@@ -46,12 +46,12 @@ private object NativeOpenFileLimit {
             val bounds = arena.allocate(rlimit)
             bounds.setAtIndex(ValueLayout.JAVA_LONG, 0, soft)
             bounds.setAtIndex(ValueLayout.JAVA_LONG, 1, hard)
-            intCall { captured -> setrlimit.invokeExact(captured, NativeConstants.RLIMIT_NOFILE, bounds) as Int }
+            ProcessSyscallInvoker.setrlimit(setrlimit, NativeConstants.RLIMIT_NOFILE, bounds)
         }
 
     fun read(softAndHardOut: ManagedSegment): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
         NativeTransfer.bytes(softAndHardOut, rlimit.byteSize(), writable = true)
-        return intCall { captured -> getrlimit.invokeExact(captured, NativeConstants.RLIMIT_NOFILE, softAndHardOut.native) as Int }
+        return ProcessSyscallInvoker.getrlimit(getrlimit, NativeConstants.RLIMIT_NOFILE, softAndHardOut.native)
     }
 }
 
@@ -219,13 +219,13 @@ public object RealNativeProcess : NativeProcess {
     override fun kill(
         pidOrNegPgid: Int,
         signal: Int,
-    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = intCall { captured -> KILL.invokeExact(captured, pidOrNegPgid, signal) as Int }
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = ProcessSyscallInvoker.kill(KILL, pidOrNegPgid, signal)
 
-    override fun getpgid(pid: Int): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = intCall { captured -> GETPGID.invokeExact(captured, pid) as Int }
+    override fun getpgid(pid: Int): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = ProcessSyscallInvoker.getpgid(GETPGID, pid)
 
-    override fun getpgrp(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = intCall { captured -> GETPGRP.invokeExact(captured) as Int }
+    override fun getpgrp(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = ProcessSyscallInvoker.getpgrp(GETPGRP)
 
-    override fun getppid(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = intCall { captured -> GETPPID.invokeExact(captured) as Int }
+    override fun getppid(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = ProcessSyscallInvoker.getppid(GETPPID)
 
     /** A malformed optional libc binding is represented as the kernel's unsupported-operation result. */
     private fun optionalDowncall(

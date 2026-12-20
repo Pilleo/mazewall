@@ -152,6 +152,14 @@ public object SyscallInvoker {
         return longCall { handle.invokeExact(it, path, buf, bufsiz) as Long }
     }
 
+    public fun lremovexattr(
+        handle: MethodHandle,
+        path: MemorySegment,
+        name: MemorySegment,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+        return intCall { handle.invokeExact(it, path, name) as Int }
+    }
+
     public fun socketpair(
         handle: MethodHandle,
         domain: Int,

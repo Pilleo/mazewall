@@ -21,6 +21,8 @@ bypasses the configured `ForbiddenSuppress` rule.
 | Profiler `TierEProfilerSession` | Function count | Capture admission and shutdown are owned by the same lifecycle as dictionary joining and drain; lifecycle tests verify gate closure before final drain. |
 | Profiler `TierEKotlinDaemon.main`, `TierEDaemonService`, `dispatchEffect` | Main/dispatch length and complexity; service parameter count | Preserve one exact target-registration admission and terminal delivery boundary. Target-registration tests reject invalid opt-in; rootful registered helper fixture verifies completed JSONL and terminal report together. |
 
+Note: The 6 Profiler/Tier-E rows above reside in `profiler-tier-e-baseline.xml` (`profiler-baseline.xml` is empty).
+
 Compatibility shims use narrowly reviewed `UnusedParameter` annotations because removing the
 parameters would break linkage, while using them would fabricate descriptor ownership. Their
 adjacent rationale remains with the declarations.

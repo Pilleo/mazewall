@@ -460,7 +460,7 @@ public class RealNativeStackContexts private constructor(
 
     // SUPPRESSION-RATIONALE: [host-boundary] JNI may throw any application exception; preserve it as the explicit setup cause, never catch Error.
     @Suppress("TooGenericExceptionCaught")
-    private inline fun <T> setup(
+    private fun <T> setup(
         owner: InstallationOwner?,
         action: () -> T,
     ): LiveSetup<T> {
@@ -481,7 +481,7 @@ public class RealNativeStackContexts private constructor(
 
     // SUPPRESSION-RATIONALE: [host-boundary] Native completion hook must capture Throwable outcomes without swallowing Error.
     @Suppress("TooGenericExceptionCaught")
-    private inline fun completion(
+    private fun completion(
         owner: InstallationOwner,
         action: () -> Unit,
     ): LiveCompletion {
@@ -615,7 +615,7 @@ public class RealNativeStackContexts private constructor(
 
         // SUPPRESSION-RATIONALE: [host-boundary] Bootstrap boundary translates native/JNI setup failures into typed BootstrapResult.
         @Suppress("TooGenericExceptionCaught")
-        private inline fun runBootstrap(action: () -> BootstrapResult): BootstrapResult =
+        private fun runBootstrap(action: () -> BootstrapResult): BootstrapResult =
             try {
                 action()
             } catch (missing: UnsatisfiedLinkError) {
