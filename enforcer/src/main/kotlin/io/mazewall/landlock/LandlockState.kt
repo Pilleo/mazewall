@@ -445,12 +445,13 @@ internal class LandlockSession(
     private fun handleProcessWideUnsupported() {
         val msg = "Process-wide Landlock requires ABI v8 with LANDLOCK_RESTRICT_SELF_TSYNC. " +
             "This kernel supports ABI v${capabilities.matrix.landlockAbiVersion}."
-        if (fallback == Platform.FallbackBehavior.FAIL) {
-            throw UnsupportedKernelFeatureException(msg)
-        } else if (fallback == Platform.FallbackBehavior.WARN_AND_BYPASS) {
-            java.util.logging.Logger
-                .getLogger(Landlock::class.java.name)
-                .warning("$msg Rules will only be applied to the current thread and its descendants.")
+        when (fallback) {
+            Platform.FallbackBehavior.FAIL -> throw UnsupportedKernelFeatureException(msg)
+            Platform.FallbackBehavior.WARN_AND_BYPASS ->
+                java.util.logging.Logger
+                    .getLogger(Landlock::class.java.name)
+                    .warning("$msg Rules will only be applied to the current thread and its descendants.")
+            Platform.FallbackBehavior.SILENT_BYPASS -> Unit
         }
     }
 

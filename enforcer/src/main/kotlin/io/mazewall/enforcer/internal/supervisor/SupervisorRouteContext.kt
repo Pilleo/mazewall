@@ -4,12 +4,23 @@ import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Arch
 
+internal sealed interface OpenHowDecode {
+    data object Absent : OpenHowDecode
+
+    data class Parsed(
+        val how: OpenHow,
+    ) : OpenHowDecode
+
+    data class Rejected(
+        val errno: Int,
+    ) : OpenHowDecode
+}
+
 internal data class SyscallArguments(
     val pathStr: String?,
     val sockaddrBytes: ByteArray?,
     val dirfd: TraceeDirFd = TraceeDirFd.CurrentWorkingDirectory,
-    val openHow: OpenHow? = null,
-    val openHowErrno: Int? = null,
+    val openHow: OpenHowDecode = OpenHowDecode.Absent,
 )
 
 /** Immutable notification fields shared by every supervisor route. */

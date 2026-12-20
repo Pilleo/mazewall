@@ -325,10 +325,10 @@ internal object PreparedCloseOwnershipProbe {
         owner: Class<*>,
         target: Any?,
         name: String,
-    ): Any? = owner.getDeclaredField(name).apply { isAccessible = true }.get(target)
+    ): Any? = ManagedRuntimeWhiteBox.readAnyField(owner, checkNotNull(target), name)
 
     private fun readActiveLegacy(runtime: ManagedRuntime): LegacyAcquisition {
-        val control = checkNotNull(readFieldFrom(ManagedRuntime::class.java, runtime, "legacyControl")) as RuntimeLegacyControl
+        val control = checkNotNull(ManagedRuntimeWhiteBox.readField(runtime, "legacyControl")) as RuntimeLegacyControl
         return checkNotNull(control.active)
     }
 
@@ -343,7 +343,7 @@ internal object PreparedCloseOwnershipProbe {
         return checkNotNull(first.descriptor)
     }
 
-    private fun environmentNative(runtime: ManagedRuntime): NativeEngine = (readFieldFrom(ManagedRuntime::class.java, runtime, "environment") as InstallationEnvironment).native
+    private fun environmentNative(runtime: ManagedRuntime): NativeEngine = (ManagedRuntimeWhiteBox.readField(runtime, "environment") as InstallationEnvironment).native
 
     private fun newLegacyEffects(
         afterTypedStore: () -> Unit,
@@ -359,10 +359,7 @@ internal object PreparedCloseOwnershipProbe {
         effects: LegacyAcquisitionEffects? = null,
     ): ManagedRuntime =
         if (effects == null) {
-            ManagedRuntime::class.java
-                .getDeclaredConstructor(RuntimeProfile::class.java, InstallationEnvironment::class.java, Duration::class.java, Duration::class.java)
-                .apply { isAccessible = true }
-                .newInstance(RuntimeProfile.HOTSPOT_JIT, environment, prepareTimeout, drainTimeout)
+            ManagedRuntimeWhiteBox.newManagedRuntime(RuntimeProfile.HOTSPOT_JIT, environment, prepareTimeout, drainTimeout)
         } else {
             ManagedRuntime::class.java
                 .getDeclaredConstructor(RuntimeProfile::class.java, InstallationEnvironment::class.java, Duration::class.java, Duration::class.java, legacyEffectsClass)

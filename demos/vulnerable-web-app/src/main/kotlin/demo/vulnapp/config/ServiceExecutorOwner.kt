@@ -118,6 +118,23 @@ internal fun mergeCleanupFailure(
     return primary
 }
 
+// SUPPRESSION-RATIONALE: [cleanup-boundary] Attempt every retained owner before propagating original fatal/secondary failures.
+@Suppress("TooGenericExceptionCaught")
+internal inline fun <T> forEachRetainingCleanupFailures(
+    items: List<T>,
+    action: (T) -> Unit,
+) {
+    var failure: Throwable? = null
+    items.forEach { item ->
+        try {
+            action(item)
+        } catch (caught: Throwable) {
+            failure = mergeCleanupFailure(failure, caught)
+        }
+    }
+    failure?.let { throw it }
+}
+
 /** One absolute entry deadline also budgets contention and collector retirement. */
 internal class DrainBudget(
     timeout: Duration,
@@ -431,21 +448,13 @@ internal class ServiceExecutorOwner(
         // Spring discards destroyed singletons even when their destruction callback fails.
         private val retained = ConcurrentHashMap.newKeySet<ServiceExecutorOwner>()
 
-        // SUPPRESSION-RATIONALE: [cleanup-boundary] Attempt all retained owners before propagating original fatal/secondary failures.
-        @Suppress("TooGenericExceptionCaught")
         fun drainRetained(): List<ExecutorDrain.Incomplete> {
             val owners = ArrayList(retained)
             val budget = DrainBudget(owners.minOfOrNull { it.drainTimeout } ?: Duration.ZERO)
             val reports = ArrayList<ExecutorDrain.Incomplete>()
-            var failure: Throwable? = null
-            owners.forEach { owner ->
-                try {
-                    (owner.stopAdmissionAndDrain(budget) as? ExecutorDrain.Incomplete)?.let(reports::add)
-                } catch (caught: Throwable) {
-                    failure = mergeCleanupFailure(failure, caught)
-                }
+            forEachRetainingCleanupFailures(owners) { owner ->
+                (owner.stopAdmissionAndDrain(budget) as? ExecutorDrain.Incomplete)?.let(reports::add)
             }
-            failure?.let { throw it }
             return reports
         }
     }

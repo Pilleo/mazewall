@@ -550,21 +550,19 @@ internal class SocketHelperPool private constructor(
             }
         }
 
-        // SUPPRESSION-RATIONALE: [cleanup-boundary] Retains any suppressed startup-retirement slot before rethrowing exact helper spawn failure.
-        @Suppress("TooGenericExceptionCaught")
         private fun acquireHelper(): SocketHelper {
             val thread = Thread.currentThread()
             helpers[thread]?.let { return it }
             // A replaced executor thread must not allocate while an unreaped helper still owns capacity.
             check(helpers.size < executor.corePoolSize) { "Socket helper capacity is retained until reap" }
-            try {
-                return SocketHelperSlot(factory()).also { helpers[thread] = it }
-            } catch (expectedStartupFailure: Throwable) {
-                expectedStartupFailure.suppressed.filterIsInstance<SocketHelperStartupRetirement>().singleOrNull()?.let { retained ->
-                    helpers[thread] = SocketHelperSlot(retained)
-                }
-                throw expectedStartupFailure
-            }
+            return io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
+                action = { SocketHelperSlot(factory()).also { helpers[thread] = it } },
+                rollback = { failure ->
+                    failure.suppressed.filterIsInstance<SocketHelperStartupRetirement>().singleOrNull()?.let { retained ->
+                        helpers[thread] = SocketHelperSlot(retained)
+                    }
+                },
+            )
         }
 
         private fun runConfined(selected: Work.Confined) {

@@ -119,7 +119,7 @@ class OpenHelperRouteTest {
         val base = fixture.context(arena, Arch.AMD64.openat2)
         return base.copy(
             request = base.request.copy(header = base.request.header.copy(args = longArrayOf(5, 4096, 8192, 24, 0, 0))),
-            extracted = SyscallArguments("target", null, TraceeDirFd(5), OpenHow(OpenFlags(524353), 416, 1)),
+            extracted = SyscallArguments("target", null, TraceeDirFd(5), OpenHowDecode.Parsed(OpenHow(OpenFlags(524353), 416, 1))),
         )
     }
 }

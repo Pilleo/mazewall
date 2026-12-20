@@ -119,7 +119,7 @@ private class LiveNotificationWork(
         ) : AuthorizationState
 
         class AwaitSuffix(
-            val header: LiveAuthorizationHeader,
+            val header: LiveAuthorizationHeader.Authorized,
             val exchange: ControlSocketExchange,
         ) : AuthorizationState
 
@@ -212,14 +212,17 @@ private class LiveNotificationWork(
     private fun pollHeader(state: AuthorizationState.AwaitHeader): NotificationProgress {
         val headerBytes = state.exchange.poll() ?: return NotificationProgress.Await
         val parsed = LiveObservationProtocol.parseAuthorizationHeader(state.request, headerBytes, state.expectedFlags)
-        if (!parsed.authorized) {
-            val accepted = admission.finish(serial, true)
-            observation = LiveObservation.ObservationDenied
-            finished = true
-            return terminalError(NativeConstants.EPERM, if (accepted) NotifResult.HANDLED else NotifResult.TERMINATE)
+        val authorized = when (parsed) {
+            LiveAuthorizationHeader.Denied -> {
+                val accepted = admission.finish(serial, true)
+                observation = LiveObservation.ObservationDenied
+                finished = true
+                return terminalError(NativeConstants.EPERM, if (accepted) NotifResult.HANDLED else NotifResult.TERMINATE)
+            }
+            is LiveAuthorizationHeader.Authorized -> parsed
         }
-        val suffixExchange = ControlSocketExchange(native.raw, native.memory, socket, ByteArray(0), parsed.suffixLength, deadline)
-        val next = AuthorizationState.AwaitSuffix(parsed, suffixExchange)
+        val suffixExchange = ControlSocketExchange(native.raw, native.memory, socket, ByteArray(0), authorized.suffixLength, deadline)
+        val next = AuthorizationState.AwaitSuffix(authorized, suffixExchange)
         authorizationState = next
         return pollSuffix(next)
     }

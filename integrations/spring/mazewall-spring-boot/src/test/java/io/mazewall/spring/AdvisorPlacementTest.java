@@ -605,6 +605,7 @@ class AdvisorPlacementTest {
         }
     }
 
+    // SUPPRESSION-RATIONALE: [host-boundary] Test helper preserves exact original Throwable identity across reflective invocation.
     @SuppressWarnings("unchecked")
     static <T, E extends Throwable> T raise(Throwable failure) throws E { throw (E) failure; }
 }

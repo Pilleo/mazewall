@@ -165,20 +165,27 @@ internal class OwnedInvocation<T>(
             }
         }
 
-    private fun requestLiveCancellation(): CancellationDisposition {
-        val transition = owner.cancelLiveInvocation(this, cancellationPermit)
-        if (transition == LiveCancellation.Ended) return CancellationDisposition.ALREADY_ENDED
-        val cleanup = ResourceRetirement()
-        cleanup.attempt { if (transition is LiveCancellation.Running) transition.worker.interrupt() }
-        owner.invocationMetrics.recordCancellation()
-        cleanup.attempt { owner.closeLiveAdmission() }
-        cleanup.attempt {
-            val failure = checkNotNull(liveCancellationFailure)
-            if (transition == LiveCancellation.NotStarted) finishNotStarted(failure) else deliverFailure(failure)
+    private fun requestLiveCancellation(): CancellationDisposition =
+        when (val transition = owner.cancelLiveInvocation(this, cancellationPermit)) {
+            LiveCancellation.Ended -> CancellationDisposition.ALREADY_ENDED
+            is LiveCancellation.Running -> {
+                val cleanup = ResourceRetirement()
+                cleanup.attempt { transition.worker.interrupt() }
+                owner.invocationMetrics.recordCancellation()
+                cleanup.attempt { owner.closeLiveAdmission() }
+                cleanup.attempt { deliverFailure(checkNotNull(liveCancellationFailure)) }
+                cleanup.finish()
+                CancellationDisposition.REQUESTED
+            }
+            LiveCancellation.NotStarted -> {
+                val cleanup = ResourceRetirement()
+                owner.invocationMetrics.recordCancellation()
+                cleanup.attempt { owner.closeLiveAdmission() }
+                cleanup.attempt { finishNotStarted(checkNotNull(liveCancellationFailure)) }
+                cleanup.finish()
+                CancellationDisposition.REQUESTED
+            }
         }
-        cleanup.finish()
-        return CancellationDisposition.REQUESTED
-    }
 
     internal fun isRunning(): Boolean = synchronized(lock) { phase is Phase.Running }
 

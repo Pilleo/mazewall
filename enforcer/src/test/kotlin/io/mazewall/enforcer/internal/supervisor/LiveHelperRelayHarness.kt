@@ -142,14 +142,13 @@ internal fun buildStage2MockRaw(
             return real.raw.ioctl(fd, request, arg)
         }
 
-        override fun <Req, Res> ioctl(
+        override fun <P : io.mazewall.ffi.IoctlPayload> ioctl(
             fd: FileDescriptor<*, FdState.Open, FdOwnership>,
-            command: IoctlCommand<Req, Res>,
-            arg: Req,
+            command: IoctlCommand<P>,
+            arg: TypedSegment<P>,
         ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
             assertSame(listener, fd)
-            val buffer = (arg as TypedSegment<*>).segment
-            return handleStage2IoctlCommand(command.code, buffer, workerTid, syscallNr, args, stats)
+            return handleStage2IoctlCommand(command.code, arg.segment, workerTid, syscallNr, args, stats)
         }
     }
 

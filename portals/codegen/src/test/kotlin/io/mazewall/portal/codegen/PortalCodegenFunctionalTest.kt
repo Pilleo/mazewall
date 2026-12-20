@@ -663,7 +663,6 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
         import io.mazewall.portal.PortalCodec
         import io.mazewall.portal.PortalFrame
         import io.mazewall.portal.PortalInvocationEvidence
-import java.lang.reflect.InvocationTargetException
         import io.mazewall.portal.PortalMethod
         import io.mazewall.portal.PortalRequestWriter
         private fun idFor(name: String): PortalMethod.Generated {

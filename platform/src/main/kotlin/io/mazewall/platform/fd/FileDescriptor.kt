@@ -386,7 +386,7 @@ public class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O :
      * retired the generation or the adapter returned an [Error][LinuxNative.SyscallResult.Error]
      * result, the failure is terminal and returned for the caller to report.
      *
-     * SUPPRESSION-RATIONALE: Preserve any failure while classifying the original generation.
+     * SUPPRESSION-RATIONALE: [cleanup-boundary] Preserve any failure while classifying the original generation.
      */
     @Suppress("TooGenericExceptionCaught")
     private fun dispatchClose(

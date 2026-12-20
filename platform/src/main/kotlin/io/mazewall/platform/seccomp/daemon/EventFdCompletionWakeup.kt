@@ -41,7 +41,8 @@ public interface SessionCompletionWakeup :
 
     public fun drain()
 
-    @Suppress("TooGenericExceptionCaught") // default conservatively preserves any unknown close failure
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Default conservatively preserves any unknown close failure.
+    @Suppress("TooGenericExceptionCaught")
     public fun retire(): SessionRetirement =
         try {
         close()
@@ -141,7 +142,8 @@ public class EventFdCompletionWakeup private constructor(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // retain the exact dispatched close or arena failure before publication
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Retain the exact dispatched close or arena failure before publication.
+    @Suppress("TooGenericExceptionCaught")
     override fun retire(): SessionRetirement {
         val prior = synchronized(gate) {
             when (val current = state) {
@@ -180,10 +182,10 @@ public class EventFdCompletionWakeup private constructor(
             engine: NativeEngine,
             allocateBuffer: (NativeArena) -> ManagedSegment = { it.allocate(COUNTER_BYTES) },
         ): EventFdCompletionWakeup {
-            val syscallNumber = when (Arch.current().name) {
-                "amd64" -> 290L
-                "aarch64" -> 19L
-                else -> throw UnsupportedOperationException("eventfd2 is unavailable on ${Arch.current().name}")
+            val syscallNumber = when (val arch = Arch.current()) {
+                Arch.AMD64 -> 290L
+                Arch.AARCH64 -> 19L
+                else -> throw UnsupportedOperationException("eventfd2 is unavailable on ${arch.name}")
             }
             val flags = EFD_NONBLOCK or EFD_CLOEXEC.toLong()
             val result = engine.raw

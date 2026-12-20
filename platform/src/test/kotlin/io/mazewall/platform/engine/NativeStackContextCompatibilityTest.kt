@@ -14,7 +14,7 @@ class NativeStackContextCompatibilityTest {
             assertSame(loader, type.classLoader)
             assertEquals(fixture, type.protectionDomain.codeSource.location)
             assertSame(NativeEngine::class.java, type.interfaces.single())
-            val engine = type.getDeclaredConstructor().newInstance() as NativeEngine
+            val engine = type.getConstructor().newInstance() as NativeEngine
             assertSame(UnsupportedNativeStackContexts, engine.stackContextsOrUnsupported())
             val snapshot = RuntimeSnapshot(engine)
             assertSame(UnsupportedNativeStackContexts, snapshot.stackContextsOrUnsupported())

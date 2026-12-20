@@ -57,10 +57,10 @@ class LiveDaemonHandoffTest {
             .getFdOrThrow("Live reply listener", FileDescriptorRole.SeccompNotif)
         var sends = 0
         val raw = object : RawSyscallOperations by real.raw {
-            override fun <Req, Res> ioctl(
+            override fun <P : io.mazewall.ffi.IoctlPayload> ioctl(
                 fd: FileDescriptor<*, FdState.Open, FdOwnership>,
-                command: IoctlCommand<Req, Res>,
-                arg: Req,
+                command: IoctlCommand<P>,
+                arg: io.mazewall.ffi.TypedSegment<P>,
             ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
                 assertSame(listener, fd)
                 assertEquals(IoctlCommand.SECCOMP_IOCTL_NOTIF_SEND.code, command.code)
@@ -132,10 +132,10 @@ class LiveDaemonHandoffTest {
                 return LinuxNative.SyscallResult.Success(1L)
             }
 
-            override fun <Req, Res> ioctl(
+            override fun <P : io.mazewall.ffi.IoctlPayload> ioctl(
                 fd: FileDescriptor<*, FdState.Open, FdOwnership>,
-                command: IoctlCommand<Req, Res>,
-                arg: Req,
+                command: IoctlCommand<P>,
+                arg: io.mazewall.ffi.TypedSegment<P>,
             ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
                 assertSame(listener, fd)
                 sent.add(command.code)
@@ -287,10 +287,10 @@ class LiveDaemonHandoffTest {
                 arg: ManagedSegment,
             ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success(0L)
 
-            override fun <Req, Res> ioctl(
+            override fun <P : io.mazewall.ffi.IoctlPayload> ioctl(
                 fd: FileDescriptor<*, FdState.Open, FdOwnership>,
-                command: IoctlCommand<Req, Res>,
-                arg: Req,
+                command: IoctlCommand<P>,
+                arg: io.mazewall.ffi.TypedSegment<P>,
             ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success(0L)
         }
         val fileSystem = object : NativeFileSystem by real.fileSystem {

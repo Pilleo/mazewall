@@ -654,13 +654,13 @@ internal class LiveHandshakeAndObservationProbe : ConfinedHelperRuntimeWhiteBoxH
             val sends = AtomicInteger()
             val errors = CopyOnWriteArrayList<Int>()
             val raw = object : RawSyscallOperations by fixture.relay.native.raw {
-                override fun <Req, Res> ioctl(
+                override fun <P : io.mazewall.ffi.IoctlPayload> ioctl(
                     fd: FileDescriptor<*, FdState.Open, FdOwnership>,
-                    command: io.mazewall.ffi.IoctlCommand<Req, Res>,
-                    arg: Req,
+                    command: io.mazewall.ffi.IoctlCommand<P>,
+                    arg: io.mazewall.ffi.TypedSegment<P>,
                 ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
                     assertSame(received, fd)
-                    val buffer = (arg as io.mazewall.ffi.TypedSegment<*>).segment
+                    val buffer = arg.segment
                     if (command.code == io.mazewall.ffi.IoctlCommand.SECCOMP_IOCTL_NOTIF_RECV.code) {
                         buffer.writeLong(io.mazewall.ffi.Layouts.SECCOMP_NOTIF_ID_OFFSET, 77L)
                         val tid = checkNotNull(recording.workerOwner.get()).tid.value

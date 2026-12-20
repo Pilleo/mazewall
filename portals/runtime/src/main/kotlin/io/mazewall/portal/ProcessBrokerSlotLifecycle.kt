@@ -252,22 +252,18 @@ internal class WorkerOwnership(
         if (!pooled) destroyer.destroySlot(slot)
     }
 
-    // SUPPRESSION-RATIONALE: [cleanup-boundary] Retain handoff in acceptedHandoffs if cancel fails with any Throwable.
-    @Suppress("TooGenericExceptionCaught")
     fun retireHandoff(handoff: AcceptedSocketHandoff) {
-        val failure =
-            try {
-                handoff.cancel()
-                null
-            } catch (cause: Throwable) {
-                cause
-            }
-        failure?.let {
-            registries.acceptedHandoffs.add(handoff)
-            logger.log(Level.WARNING, "failed to retire accepted portal socket", failure)
+        try {
+            io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
+                action = { handoff.cancel() },
+                rollback = { failure ->
+                    registries.acceptedHandoffs.add(handoff)
+                    logger.log(Level.WARNING, "failed to retire accepted portal socket", failure)
+                },
+            )
+        } finally {
+            if (handoff.fullyRetired) registries.acceptedHandoffs.remove(handoff)
         }
-        if (handoff.fullyRetired) registries.acceptedHandoffs.remove(handoff)
-        failure?.let { throw it }
     }
 
     fun retireHandoffs(cleanup: CleanupCollector) {

@@ -68,18 +68,11 @@ open class MockNativeEngine(
     ) = ebadfUnlessLive(a1, a2, a3, a4)
         ?: onSyscall(nr, a1, a2, a3, a4, io.mazewall.platform.syscall.NativeArg.LongArg(0L), io.mazewall.platform.syscall.NativeArg.LongArg(0L)).testSyscallAcquisition(nr, a1, a2, a3)
 
-    override fun <Req, Res> ioctl(
+    override fun <P : io.mazewall.ffi.IoctlPayload> ioctl(
         fd: FileDescriptor<*, FdState.Open, FdOwnership>,
-        command: IoctlCommand<Req, Res>,
-        arg: Req,
-    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-        val segment = when (arg) {
-            is io.mazewall.ffi.TypedSegment<*> -> arg.segment
-            is ManagedSegment -> arg
-            else -> throw IllegalArgumentException("Unsupported ioctl argument type")
-        }
-        return raw.ioctl(fd, command.code, segment)
-    }
+        command: IoctlCommand<P>,
+        arg: io.mazewall.ffi.TypedSegment<P>,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = raw.ioctl(fd, command.code, arg.segment)
 
     override fun ioctl(
         fd: FileDescriptor<*, FdState.Open, FdOwnership>,

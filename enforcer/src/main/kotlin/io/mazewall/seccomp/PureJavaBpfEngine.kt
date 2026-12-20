@@ -8,6 +8,7 @@ import io.mazewall.enforcer.engine.*
 import io.mazewall.enforcer.*
 
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.api.CompiledSandbox
@@ -71,8 +72,6 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
         return LoadedEngine(this)
     }
 
-    // SUPPRESSION-RATIONALE: [cleanup-boundary] Records seccomp installation Failed state and logs fatal Errors before rethrowing exact cause.
-    @Suppress("TooGenericExceptionCaught")
     private fun installInternal(
         policy: CompiledSandbox<*>,
         useTsync: Boolean,
@@ -99,34 +98,33 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
         )
 
         updateState(SeccompInstallationState.Uninitialized, useTsync)
-        try {
-            ScopedBpfProgram.withProgram(policy.program, native) { program ->
-                val built = SeccompInstallationState.FilterBuilt(program)
-                updateState(built, useTsync)
-                val locked = built.lockPrivileges(native, isLinux)
-                updateState(locked, useTsync)
-                val applied = locked.applyFilter(arch, useTsync, native)
-                onApplied()
-                updateState(applied, useTsync)
-                val verified = applied.verify(policy.definition, native)
-                updateState(verified, useTsync)
-            }
-        } catch (expectedInstallFailure: Exception) {
-            val stepName = getStepName()
-            val errno = getErrno(expectedInstallFailure)
-            updateState(SeccompInstallationState.Failed(stepName, errno, expectedInstallFailure), useTsync)
-            throw expectedInstallFailure
-        } catch (expectedFatalFailure: Error) {
-            val stepName = getStepName()
-            logger.log(
-                Level.SEVERE,
-                "FATAL: Uncaught native or JVM error during seccomp installation at step $stepName",
-                expectedFatalFailure,
-            )
-            val errno = getErrno(expectedFatalFailure)
-            updateState(SeccompInstallationState.Failed(stepName, errno, expectedFatalFailure), useTsync)
-            throw expectedFatalFailure
-        }
+        ResourceRetirement.runWithFailureRollback(
+            action = {
+                ScopedBpfProgram.withProgram(policy.program, native) { program ->
+                    val built = SeccompInstallationState.FilterBuilt(program)
+                    updateState(built, useTsync)
+                    val locked = built.lockPrivileges(native, isLinux)
+                    updateState(locked, useTsync)
+                    val applied = locked.applyFilter(arch, useTsync, native)
+                    onApplied()
+                    updateState(applied, useTsync)
+                    val verified = applied.verify(policy.definition, native)
+                    updateState(verified, useTsync)
+                }
+            },
+            rollback = { failure ->
+                val stepName = getStepName()
+                if (failure is Error) {
+                    logger.log(
+                        Level.SEVERE,
+                        "FATAL: Uncaught native or JVM error during seccomp installation at step $stepName",
+                        failure,
+                    )
+                }
+                val errno = getErrno(failure)
+                updateState(SeccompInstallationState.Failed(stepName, errno, failure), useTsync)
+            },
+        )
     }
 
     /** Publication occurs immediately after native success, before verification can fail. */

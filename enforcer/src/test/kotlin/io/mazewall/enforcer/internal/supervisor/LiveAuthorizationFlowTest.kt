@@ -494,7 +494,8 @@ class LiveAuthorizationFlowTest {
                 LiveRead.Available(LiveSnapshot(leaseArg, InvocationId(1L), PublicationId(pubId), liveBinding, corridorFrames))
             }
 
-            val permit = privateField(OwnedDomain::class.java, "liveCancellationPermit").get(domainInstance) as LiveCancellationPermit
+            val permit = io.mazewall.enforcer.api.execution.ManagedRuntimeWhiteBox
+                .readAnyField(OwnedDomain::class.java, domainInstance, "liveCancellationPermit") as LiveCancellationPermit
             val invocation = OwnedInvocation(
                 domainInstance,
                 Callable {
@@ -525,7 +526,8 @@ class LiveAuthorizationFlowTest {
                 )
                 assertTrue(ready.await(5, TimeUnit.SECONDS))
 
-                privateField(OwnedDomain::class.java, "phase").set(domainInstance, io.mazewall.enforcer.internal.execution.GenerationPhase.Ready)
+                io.mazewall.enforcer.api.execution.ManagedRuntimeWhiteBox
+                    .setAnyField(OwnedDomain::class.java, domainInstance, "phase", io.mazewall.enforcer.internal.execution.GenerationPhase.Ready)
                 ownedDomainPendingForTest(domainInstance).add(invocation)
                 checkNotNull(startPublish).countDown()
                 assertTrue(checkNotNull(taskPublished).await(5, TimeUnit.SECONDS))
@@ -604,16 +606,12 @@ class LiveAuthorizationFlowTest {
         }
 
         private fun unregisterDomainFromRuntime() {
-            val state = privateField(ManagedRuntime::class.java, "shared").get(runtime) as ManagedRuntime.RuntimeState
+            val state = io.mazewall.enforcer.api.execution.ManagedRuntimeWhiteBox
+                .readField(runtime, "shared") as ManagedRuntime.RuntimeState
             state.domains.remove(domainInstance.generation)
         }
 
         companion object {
-            private fun privateField(
-                owner: Class<*>,
-                name: String,
-            ) = owner.getDeclaredField(name).apply { isAccessible = true }
-
             fun compileAndCapture(
                 workDir: Path,
                 real: NativeEngine,
@@ -755,7 +753,8 @@ class LiveAuthorizationFlowTest {
                 runtime: ManagedRuntime,
                 domain: OwnedDomain,
             ): LiveWorkerSlot {
-                val runtimeState = privateField(ManagedRuntime::class.java, "shared").get(runtime) as ManagedRuntime.RuntimeState
+                val runtimeState = io.mazewall.enforcer.api.execution.ManagedRuntimeWhiteBox
+                    .readField(runtime, "shared") as ManagedRuntime.RuntimeState
                 val preparation = checkNotNull(runtimeState.scoping.preparation)
                 preparation.state = ScopingPreparation.State.DomainOwned(domain)
                 runtimeState.domains[domain.generation] = domain

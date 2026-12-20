@@ -505,23 +505,7 @@ internal object Landlock {
     }
 
     private fun throwRestrictSelf(errno: Int): Nothing {
-        if (errno == NativeConstants.ENOSYS ||
-            errno == NativeConstants.EOPNOTSUPP ||
-            errno == NativeConstants.ENOPKG
-        ) {
-            val errnoName = when (errno) {
-                NativeConstants.ENOSYS -> "ENOSYS"
-                NativeConstants.EOPNOTSUPP -> "EOPNOTSUPP"
-                NativeConstants.ENOPKG -> "ENOPKG"
-                else -> "UNKNOWN"
-            }
-            throw UnsupportedKernelFeatureException(
-                "landlock_restrict_self failed with $errnoName. " +
-                    "Landlock is not supported or enabled on this system. " +
-                    "Landlock requires Linux kernel 5.13+ and must be enabled via the 'landlock' LSM " +
-                    "(check /sys/kernel/security/lsm or the kernel boot parameters, e.g., 'lsm=landlock,capability,yama,apparmor').",
-            )
-        }
+        throwIfUnsupportedLandlock("landlock_restrict_self", errno)
         LinuxNative.SyscallResult
             .Error<LinuxNative.SyscallHandledState.Unhandled>(errno, -1L)
             .throwErrno("landlock_restrict_self")
@@ -671,23 +655,7 @@ internal object Landlock {
         return when (res) {
             is LinuxNative.SyscallResult.Success -> AddRuleResult.Success
             is LinuxNative.SyscallResult.Error -> {
-                if (res.errno == NativeConstants.ENOSYS ||
-                    res.errno == NativeConstants.EOPNOTSUPP ||
-                    res.errno == NativeConstants.ENOPKG
-                ) {
-                    val errnoName = when (res.errno) {
-                        NativeConstants.ENOSYS -> "ENOSYS"
-                        NativeConstants.EOPNOTSUPP -> "EOPNOTSUPP"
-                        NativeConstants.ENOPKG -> "ENOPKG"
-                        else -> "UNKNOWN"
-                    }
-                    throw UnsupportedKernelFeatureException(
-                        "landlock_add_rule failed with $errnoName. " +
-                        "Landlock is not supported or enabled on this system. " +
-                        "Landlock requires Linux kernel 5.13+ and must be enabled via the 'landlock' LSM " +
-                        "(check /sys/kernel/security/lsm or the kernel boot parameters, e.g., 'lsm=landlock,capability,yama,apparmor').",
-                    )
-                }
+                throwIfUnsupportedLandlock("landlock_add_rule", res.errno)
                 AddRuleResult.Error(res.errno)
             }
         }
@@ -702,24 +670,27 @@ private fun mapCreateRuleset(res: LinuxNative.SyscallResult<Long, LinuxNative.Sy
     }
 }
 
-private fun throwCreateRuleset(errno: Int): Nothing {
-    if (errno == NativeConstants.ENOSYS ||
-        errno == NativeConstants.EOPNOTSUPP ||
-        errno == NativeConstants.ENOPKG
-    ) {
-        val errnoName = when (errno) {
-            NativeConstants.ENOSYS -> "ENOSYS"
-            NativeConstants.EOPNOTSUPP -> "EOPNOTSUPP"
-            NativeConstants.ENOPKG -> "ENOPKG"
-            else -> "UNKNOWN"
-        }
-        throw UnsupportedKernelFeatureException(
-            "landlock_create_ruleset failed with $errnoName. " +
-                "Landlock is not supported or enabled on this system. " +
-                "Landlock requires Linux kernel 5.13+ and must be enabled via the 'landlock' LSM " +
-                "(check /sys/kernel/security/lsm or the kernel boot parameters, e.g., 'lsm=landlock,capability,yama,apparmor').",
-        )
+private const val LANDLOCK_UNSUPPORTED_HINT =
+    "Landlock is not supported or enabled on this system. " +
+        "Landlock requires Linux kernel 5.13+ and must be enabled via the 'landlock' LSM " +
+        "(check /sys/kernel/security/lsm or the kernel boot parameters, e.g., 'lsm=landlock,capability,yama,apparmor')."
+
+internal fun throwIfUnsupportedLandlock(
+    operation: String,
+    errno: Int,
+    hint: String = LANDLOCK_UNSUPPORTED_HINT,
+) {
+    val errnoName = when (errno) {
+        NativeConstants.ENOSYS -> "ENOSYS"
+        NativeConstants.EOPNOTSUPP -> "EOPNOTSUPP"
+        NativeConstants.ENOPKG -> "ENOPKG"
+        else -> return
     }
+    throw UnsupportedKernelFeatureException("$operation failed with $errnoName. $hint")
+}
+
+private fun throwCreateRuleset(errno: Int): Nothing {
+    throwIfUnsupportedLandlock("landlock_create_ruleset", errno)
     LinuxNative.SyscallResult
         .Error<LinuxNative.SyscallHandledState.Unhandled>(errno, -1L)
         .throwErrno("landlock_create_ruleset")

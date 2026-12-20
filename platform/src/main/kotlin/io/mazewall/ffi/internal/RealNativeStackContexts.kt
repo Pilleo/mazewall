@@ -1,4 +1,4 @@
-// Actual Executable objects are required by JNI enrollment, not reflective implementation access.
+// SUPPRESSION-RATIONALE: [host-boundary] Actual Executable objects are required by JNI enrollment, not reflective implementation access.
 @file:Suppress("ForbiddenImport")
 
 package io.mazewall.ffi.internal
@@ -420,6 +420,7 @@ public class RealNativeStackContexts private constructor(
         }
     }
 
+    // SUPPRESSION-RATIONALE: [host-boundary] Invokes user/JNI matcher callback; preserve exceptions as explicit failure outcomes.
     @Suppress("TooGenericExceptionCaught")
     private fun invokeMatchArguments(
         task: TaskLease,
@@ -455,7 +456,7 @@ public class RealNativeStackContexts private constructor(
 
     private fun owns(owner: InstallationOwner): Boolean = owner.capability === this && owner.process == process
 
-    // JNI may throw any application exception; preserve it as the explicit setup cause, never catch Error.
+    // SUPPRESSION-RATIONALE: [host-boundary] JNI may throw any application exception; preserve it as the explicit setup cause, never catch Error.
     @Suppress("TooGenericExceptionCaught")
     private inline fun <T> setup(
         owner: InstallationOwner?,
@@ -476,6 +477,7 @@ public class RealNativeStackContexts private constructor(
         }
     }
 
+    // SUPPRESSION-RATIONALE: [host-boundary] Native completion hook must capture Throwable outcomes without swallowing Error.
     @Suppress("TooGenericExceptionCaught")
     private inline fun completion(
         owner: InstallationOwner,
@@ -612,6 +614,7 @@ public class RealNativeStackContexts private constructor(
             runtime: RuntimeSnapshot,
         ): BootstrapResult = runBootstrap { CheckedImpl(agentArtifact, identity, runtime) }
 
+        // SUPPRESSION-RATIONALE: [host-boundary] Bootstrap boundary translates native/JNI setup failures into typed BootstrapResult.
         @Suppress("TooGenericExceptionCaught")
         private inline fun runBootstrap(action: () -> BootstrapResult): BootstrapResult =
             try {

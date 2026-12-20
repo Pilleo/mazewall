@@ -4,6 +4,7 @@ import io.mazewall.enforcer.internal.supervisor.HelperPurpose
 import io.mazewall.enforcer.internal.supervisor.LiveAuthorizationVerdict
 import io.mazewall.enforcer.internal.supervisor.LiveObservationProtocol
 import io.mazewall.enforcer.internal.supervisor.LiveObservationRequest
+import io.mazewall.enforcer.internal.supervisor.ParsedLiveOpen
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap
 import io.mazewall.ffi.memory.NativeArena
@@ -19,20 +20,9 @@ import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.Syscall
 
-internal data class ParsedLiveOpen(
-    val syscall: Syscall,
-    val pathAddr: Long,
-    val openFlags: Int,
-)
-
 /** Unlocked per-notification Live open/openat verifier producing ADDFD+SEND parameters or Deny. */
 internal object LiveTaskAuthorizer {
     private const val MAX_LIVE_PATH_BYTES = 4096
-    private const val ARG_COUNT = 6
-    private const val ARG_2 = 2
-    private const val ARG_3 = 3
-    private const val HIGH_UINT_SHIFT = 32
-    private const val AT_FDCWD_UINT_MASK = 0xffff_ffffL
 
     fun authorize(
         request: LiveObservationRequest,
@@ -75,39 +65,7 @@ internal object LiveTaskAuthorizer {
         nr: Int,
         args: LongArray,
         routes: Set<Syscall>,
-    ): ParsedLiveOpen? {
-        if (arch != Arch.AUDIT_ARCH_X86_64 || args.size != ARG_COUNT) return null
-        val atFdcwdUnsigned = NativeConstants.AT_FDCWD.toLong() and AT_FDCWD_UINT_MASK
-        val syscall: Syscall
-        val dirfdOk: Boolean
-        val pathAddr: Long
-        val rawFlags: Long
-        val rawMode: Long
-        when (nr) {
-            Arch.AMD64.open -> {
-                syscall = Syscall.OPEN
-                dirfdOk = true
-                pathAddr = args[0]
-                rawFlags = args[1]
-                rawMode = args[ARG_2]
-            }
-            Arch.AMD64.openat -> {
-                syscall = Syscall.OPENAT
-                dirfdOk = args[0] == NativeConstants.AT_FDCWD.toLong() || args[0] == atFdcwdUnsigned
-                pathAddr = args[1]
-                rawFlags = args[ARG_2]
-                rawMode = args[ARG_3]
-            }
-            else -> return null
-        }
-        val valid = syscall in routes &&
-            dirfdOk &&
-            pathAddr != 0L &&
-            rawMode == 0L &&
-            (rawFlags ushr HIGH_UINT_SHIFT) == 0L &&
-            (rawFlags.toInt() and LiveObservationProtocol.LIVE_ALLOWED_OPEN_FLAGS.inv()) == 0
-        return if (valid) ParsedLiveOpen(syscall, pathAddr, rawFlags.toInt()) else null
-    }
+    ): ParsedLiveOpen? = LiveObservationProtocol.parseLiveOpen(arch, nr, args)?.takeIf { it.syscall in routes }
 
     internal fun matchArgumentsFor(
         binding: LiveBinding,

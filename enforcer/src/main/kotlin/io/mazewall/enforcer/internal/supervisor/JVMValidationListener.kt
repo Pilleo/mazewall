@@ -292,12 +292,17 @@ internal class JVMValidationListener(
         isAllowed: Boolean,
     ) {
         val kind = SupervisedKind.classify(SyscallNumber(nr), traceeArch)
-        val verdict = if (syscallResolution is SupervisorSyscallResolution.Unknown || !isAllowed) {
-            JvmVerdict.Deny(NativeConstants.EPERM)
-        } else if (kind is SupervisedKind.Accept) {
-            JvmVerdict.InjectFd
-        } else {
-            JvmVerdict.Allow
+        val verdict = when {
+            syscallResolution is SupervisorSyscallResolution.Unknown || !isAllowed -> JvmVerdict.Deny(NativeConstants.EPERM)
+            else -> when (kind) {
+                is SupervisedKind.Accept -> JvmVerdict.InjectFd
+                is SupervisedKind.Open,
+                is SupervisedKind.Exec,
+                is SupervisedKind.Connect,
+                is SupervisedKind.Spawn,
+                is SupervisedKind.Unknown,
+                -> JvmVerdict.Allow
+            }
         }
 
         val execPath = if (isAllowed && kind is SupervisedKind.Exec) {

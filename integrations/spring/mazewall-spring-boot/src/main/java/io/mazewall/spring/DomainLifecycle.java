@@ -470,7 +470,8 @@ public final class DomainLifecycle implements SmartLifecycle, ExecutionDiagnosti
     ReviewedOperationArtifact artifact() { return artifact; }
     PreparedOperationResources resources() { return Objects.requireNonNull(resources, "Production requires actual prepared resources"); }
 
-    @SuppressWarnings("unchecked") // Preserve the exact original checked or unchecked failure from Kotlin boundaries.
+    // SUPPRESSION-RATIONALE: [host-boundary] Preserve the exact original checked or unchecked failure from Kotlin boundaries.
+    @SuppressWarnings("unchecked")
     private static <T extends Throwable> void throwExact(Throwable failure) throws T { throw (T) failure; }
 
     private static Throwable retainCleanup(Throwable primary, Throwable cleanup) {

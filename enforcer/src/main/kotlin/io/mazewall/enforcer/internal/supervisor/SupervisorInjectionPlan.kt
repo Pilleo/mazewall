@@ -30,11 +30,19 @@ internal sealed interface SupervisorInjectionPlan {
         ): SupervisorInjectionPlan =
             when (injectTarget(SupervisorNotificationMachine.classify(SyscallNumber(nr), arch))) {
                 is InjectTarget.Open ->
-                    extracted.openHowErrno?.let { Deny(it) }
-                        ?: extracted.pathStr
-                            ?.let { SupervisedOpen.parse(nr, args, it, arch, extracted.openHow) }
-                            ?.let(::Open)
-                        ?: Deny()
+                    when (val how = extracted.openHow) {
+                        is OpenHowDecode.Rejected -> Deny(how.errno)
+                        is OpenHowDecode.Parsed ->
+                            extracted.pathStr
+                                ?.let { SupervisedOpen.parse(nr, args, it, arch, how.how) }
+                                ?.let(::Open)
+                                ?: Deny()
+                        OpenHowDecode.Absent ->
+                            extracted.pathStr
+                                ?.let { SupervisedOpen.parse(nr, args, it, arch, null) }
+                                ?.let(::Open)
+                                ?: Deny()
+                    }
                 is InjectTarget.Connect -> extracted.sockaddrBytes?.let(::Connect) ?: Deny()
                 is InjectTarget.Accept -> Accept
                 is InjectTarget.Unsupported -> Deny()

@@ -47,13 +47,13 @@ class LiveObservationProtocolAndPlanTest {
         )
         val observeBytes = LiveObservationProtocol.request(openNotif, 1L, deadline)
         val parsedObserve = LiveObservationProtocol.parseRequest(observeBytes, 0L)
-        assertEquals(LiveObservationProtocol.REQUEST_OBSERVE, parsedObserve.kind)
+        assertEquals(LiveObservationKind.Observe, parsedObserve.kind)
         assertEquals(1L, parsedObserve.sequence)
         assertEquals(999, parsedObserve.tid)
 
         val authBytes = LiveObservationProtocol.authorizationRequest(openNotif, 2L, deadline)
         val parsedAuth = LiveObservationProtocol.parseRequest(authBytes, 1L)
-        assertEquals(LiveObservationProtocol.REQUEST_AUTHORIZE, parsedAuth.kind)
+        assertEquals(LiveObservationKind.Authorize, parsedAuth.kind)
         assertEquals(2L, parsedAuth.sequence)
         assertEquals(NativeConstants.O_CLOEXEC, LiveObservationProtocol.expectedOpenFlags(openNotif))
 
@@ -65,7 +65,7 @@ class LiveObservationProtocolAndPlanTest {
         val denyWire = LiveObservationProtocol.authorizationResponse(authBytes, LiveAuthorizationVerdict.Deny)
         assertEquals(LiveObservationProtocol.AUTHORIZATION_HEADER_BYTES, denyWire.size)
         val parsedDeny = LiveObservationProtocol.parseAuthorizationHeader(authBytes, denyWire, NativeConstants.O_CLOEXEC)
-        assertFalse(parsedDeny.authorized)
+        kotlin.test.assertSame(LiveAuthorizationHeader.Denied, parsedDeny)
 
         val tamperedDeny = denyWire.copyOf().also { ByteBuffer.wrap(it).putInt(LiveObservationProtocol.REQUEST_BYTES + 4, 1) }
         assertFailsWith<IllegalArgumentException> {
@@ -78,8 +78,7 @@ class LiveObservationProtocolAndPlanTest {
             authBytes,
             allowWire.copyOfRange(0, LiveObservationProtocol.AUTHORIZATION_HEADER_BYTES),
             NativeConstants.O_CLOEXEC,
-        )
-        assertTrue(header.authorized)
+        ) as LiveAuthorizationHeader.Authorized
         assertEquals(
             allowVerdict,
             LiveObservationProtocol.parseAuthorizationVerdict(
