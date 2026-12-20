@@ -207,7 +207,7 @@ public final class ReportStartupOwnershipProbe {
                 });
         linuxType.getMethod("setEngine", engineType).invoke(linux, engine);
         var platform = Class.forName("io.mazewall.enforcer.api.Platform");
-        platform.getMethod("setProvider$io_mazewall_enforcer", providerType).invoke(null, provider);
+        platform.getMethod("setProvider", providerType).invoke(null, provider);
         try {
             var profile = RuntimeProfile.HOTSPOT_JIT;
             var policy = WorkerPolicyBuilder.denyList(profile).allowFsRead(root.resolve("application.jar"), root.resolve("templates/approved.txt")).build();
