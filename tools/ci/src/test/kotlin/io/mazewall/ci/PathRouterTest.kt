@@ -336,6 +336,7 @@ class PathRouterTest {
         assertFalse(portalsWorker.verifyBaselineResults)
 
         for (sbobKernelPath in listOf(
+            "sbob/annotations/src/main/java/io/mazewall/sbob/annotations/SbobScope.java",
             "sbob/core/src/main/kotlin/Core.kt",
             "sbob/runtime/src/main/kotlin/Runtime.kt",
             "sbob/agent/src/main/kotlin/Agent.kt",

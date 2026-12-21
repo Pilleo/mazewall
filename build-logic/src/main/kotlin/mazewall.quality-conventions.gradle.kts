@@ -43,7 +43,12 @@ configure<DetektExtension> {
         baseline = moduleBaseline
     }
     source.setFrom(files("src/main/kotlin"))
-    failOnSeverity = FailOnSeverity.Error
+    failOnSeverity =
+        if (project.path == ":profiler-tier-e" || project.path.startsWith(":demos:")) {
+            FailOnSeverity.Error
+        } else {
+            FailOnSeverity.Warning
+        }
     parallel = false
 }
 

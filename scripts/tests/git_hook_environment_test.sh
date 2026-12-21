@@ -268,7 +268,21 @@ GRADLE
   grep -Fq 'Security violation in Other Name.kt' "$case_dir/commit.log"
   grep -Fq 'Staged occurrences: 2, HEAD occurrences: 1' "$case_dir/commit.log"
 
-  echo "PASS: audit-v2 — spaces in filenames, renames, and net-new occurrence enforcement before Gradle"
+  # Net-new forbidden SECCOMP_FILTER_FLAG_LOG and combined TSYNC+NEW_LISTENER abort before Gradle.
+  for bad_flag in "SECCOMP_FILTER_FLAG_LOG" "SECCOMP_FILTER_FLAG_TSYNC | SECCOMP_FILTER_FLAG_NEW_LISTENER"; do
+    printf 'val f = %s\n' "$bad_flag" > "$case_dir/repo/BadFlag.kt"
+    git -C "$case_dir/repo" add -- BadFlag.kt
+    rm -f "$case_dir/repo/gradle-invoked"
+    if local_commit "reject $bad_flag"; then
+      fail "Staged forbidden seccomp flag accepted: $bad_flag"
+    fi
+    test ! -e "$case_dir/repo/gradle-invoked"
+    grep -Fq 'Security violation in BadFlag.kt' "$case_dir/commit.log"
+    git -C "$case_dir/repo" reset -q HEAD -- BadFlag.kt
+    rm -f "$case_dir/repo/BadFlag.kt"
+  done
+
+  echo "PASS: audit-v2 — spaces in filenames, renames, seccomp flags, and net-new occurrence enforcement before Gradle"
 }
 
 run_fixture_identity_cases() {
@@ -521,7 +535,7 @@ GRADLE
 
   rm -f "$case_dir/gradlew-invocations"
   git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" commit -qm "pass build-logic" > "$case_dir/commit.log" 2>&1
-  grep -Fq -- '-p build-logic validatePlugins test --build-cache --configuration-cache' "$case_dir/gradlew-invocations" || fail "missing build-logic invocation"
+  grep -Fq -- '-p build-logic validatePlugins ktlintCheck test jacocoTestCoverageVerification --build-cache --configuration-cache' "$case_dir/gradlew-invocations" || fail "missing build-logic invocation"
 
   # 3. Staged .github/, tools/ci/, or scripts/ change runs -p tools/ci check and aborts on failure.
   for rel in ".github/workflows/ci.yml" "tools/ci/Router.kt" "scripts/helper.sh"; do

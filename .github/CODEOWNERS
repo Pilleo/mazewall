@@ -4,6 +4,10 @@
 /.github/ @Pilleo
 /*/api/*.api @Pilleo
 /portals/*/api/*.api @Pilleo
+/sbob/*/api/*.api @Pilleo
+/tools/ci/ @Pilleo
+/scripts/hooks/ @Pilleo
+/scripts/ci_required_gate.py @Pilleo
 **/ffi/** @Pilleo
 **/seccomp/** @Pilleo
 **/landlock/** @Pilleo

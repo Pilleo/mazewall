@@ -57,22 +57,33 @@ public class ControlSocketExchange(
         if (configured is LinuxNative.SyscallResult.Error) throw ControlSocketFailure(configured.errno)
     }
 
-    /** SUPPRESSION-RATIONALE: Null means Await; each partial transfer yields immediately to preserve one I/O attempt per poll. */
     context(arena: NativeArena)
     public fun poll(): ByteArray? {
         if (deadline.isExpired(nanoTime())) throw ControlSocketFailure(NativeConstants.ETIMEDOUT)
         val event = if (sent < request.size) NativeConstants.POLLOUT else NativeConstants.POLLIN
-        if (!ready(event)) return null
-        if (sent < request.size) {
-            val buffer = arena.allocate((request.size - sent).toLong())
-            ManagedSegment.copy(request, sent, buffer, 0, request.size - sent)
-            val moved = transfer(memory.write(socket, buffer, buffer.byteSize()), request.size - sent) ?: return null
-            sent += moved
-            return if (sent == request.size && response.isEmpty()) response.copyOf() else null
+        return when {
+            !ready(event) -> null
+            sent < request.size -> pollSend()
+            else -> pollReceive()
         }
+    }
+
+    context(arena: NativeArena)
+    private fun pollSend(): ByteArray? {
+        val remaining = request.size - sent
+        val buffer = arena.allocate(remaining.toLong())
+        ManagedSegment.copy(request, sent, buffer, 0, remaining)
+        val moved = transfer(memory.write(socket, buffer, buffer.byteSize()), remaining) ?: return null
+        sent += moved
+        return if (sent == request.size && response.isEmpty()) response.copyOf() else null
+    }
+
+    context(arena: NativeArena)
+    private fun pollReceive(): ByteArray? {
         if (received < response.size) {
-            val buffer = arena.allocate((response.size - received).toLong())
-            val moved = transfer(memory.read(socket, buffer, buffer.byteSize()), response.size - received) ?: return null
+            val remaining = response.size - received
+            val buffer = arena.allocate(remaining.toLong())
+            val moved = transfer(memory.read(socket, buffer, buffer.byteSize()), remaining) ?: return null
             ManagedSegment.copy(buffer, 0, response, received, moved)
             received += moved
         }

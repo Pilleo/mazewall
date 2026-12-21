@@ -105,4 +105,14 @@ class JacocoCoveragePolicyTest {
         assertTrue(JacocoCoveragePolicy.enablesOwnedChildAgent("enforcer", coverageEnabled = true))
         assertFalse(JacocoCoveragePolicy.enablesOwnedChildAgent("enforcer", coverageEnabled = false))
     }
+
+    @Test
+    fun `jacoco excludes target SupervisorDaemon without excluding SupervisorDaemonManager or stale classes`() {
+        val excludes = JacocoCoveragePolicy.JACOCO_EXCLUDES
+        assertTrue("**/io/mazewall/enforcer/internal/supervisor/SupervisorDaemon.class" in excludes)
+        assertTrue("**/io/mazewall/enforcer/internal/supervisor/SupervisorDaemon\$*.class" in excludes)
+        assertFalse("**/io/mazewall/enforcer/internal/supervisor/SupervisorDaemon*" in excludes)
+        assertFalse(excludes.any { it.contains("RealProfilerTransport") })
+        assertFalse(excludes.any { it.contains("DiagnosticTriageRunner") })
+    }
 }

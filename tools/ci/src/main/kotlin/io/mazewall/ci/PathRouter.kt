@@ -447,7 +447,8 @@ internal object PathRouter {
             path in PORTALS_RUNTIME_EXACT
 
     private fun isSbobKernelPath(path: String): Boolean =
-        path.startsWith("sbob/core/") ||
+        path.startsWith("sbob/annotations/") ||
+            path.startsWith("sbob/core/") ||
             path.startsWith("sbob/runtime/") ||
             path.startsWith("sbob/agent/") ||
             path.startsWith("sbob/spring-boot/")

@@ -14,12 +14,11 @@ object JacocoCoveragePolicy {
             "**/io/mazewall/enforcer/internal/supervisor/SupervisorSessionHandler*",
             "**/io/mazewall/enforcer/internal/supervisor/SupervisorDaemonEngine*",
             "**/io/mazewall/enforcer/internal/supervisor/SupervisorInstaller*",
-            "**/io/mazewall/enforcer/internal/supervisor/SupervisorDaemon*",
+            "**/io/mazewall/enforcer/internal/supervisor/SupervisorDaemon.class",
+            "**/io/mazewall/enforcer/internal/supervisor/SupervisorDaemon\$*.class",
             "**/io/mazewall/profiler/internal/engine/ProfilerDaemonEngine*",
-            "**/io/mazewall/profiler/internal/engine/RealProfilerTransport*",
             "**/io/mazewall/profiler/internal/ProfilerTraceListener*",
             "**/io/mazewall/profiler/internal/ProfilerDaemonManager*",
-            "**/io/mazewall/profiler/triage/DiagnosticTriageRunner*",
         )
 
     val UNIT_COVERAGE_FLOORS: Map<String, String> =
