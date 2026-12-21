@@ -44,13 +44,25 @@ internal object RuntimeDiagnosticsProbe {
         return map
     }
 
+    private fun hotSpotDiagnosticBeanOrNull(): HotSpotDiagnosticMXBean? =
+        try {
+            ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean::class.java)
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: UnsupportedOperationException) {
+            null
+        }
+
     fun readHotSpotDiagnosticFlags(): Map<String, String> {
-        val bean =
-            runCatching { ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean::class.java) }.getOrNull()
-                ?: return emptyMap()
+        val bean = hotSpotDiagnosticBeanOrNull() ?: return emptyMap()
         val flags = linkedMapOf<String, String>()
         for (name in inspectedOptions) {
-            val value = runCatching { bean.getVMOption(name)?.value }.getOrNull()
+            val value =
+                try {
+                    bean.getVMOption(name)?.value
+                } catch (_: IllegalArgumentException) {
+                    null
+                }
             if (!value.isNullOrBlank()) {
                 flags[name] = value
             }

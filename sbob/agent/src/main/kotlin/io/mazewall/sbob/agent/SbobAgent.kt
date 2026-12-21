@@ -18,9 +18,14 @@ import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.SbobFailureException
 import java.io.IOException
 import java.lang.instrument.Instrumentation
+import java.net.URISyntaxException
+import java.net.URL
 import java.nio.charset.StandardCharsets
+import java.nio.file.FileSystemNotFoundException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import java.util.jar.JarFile
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
@@ -39,15 +44,16 @@ public data class AgentRuntimeState(
  * [SbobClassFileTransformer].
  */
 public object SbobAgent {
-    @Volatile
-    private var activeStateRef: AgentRuntimeState? = null
+    private val activeStateRef = AtomicReference<AgentRuntimeState?>(null)
+    private val premainLocked = AtomicBoolean(false)
 
     /** Returns the initialized [AgentRuntimeState], or `null` if the agent is not active. */
-    public fun activeState(): AgentRuntimeState? = activeStateRef
+    public fun activeState(): AgentRuntimeState? = activeStateRef.get()
 
     /** Clears held agent state cleanly for isolated unit testing. */
     internal fun resetForTesting() {
-        activeStateRef = null
+        activeStateRef.set(null)
+        premainLocked.set(false)
     }
 
     /** Standard HotSpot `-javaagent` `premain` entry point. */
@@ -66,13 +72,27 @@ public object SbobAgent {
                 diagnosticFlags = RuntimeDiagnosticsProbe.readHotSpotDiagnosticFlags(),
             )
         try {
-            initializeInProcess(
-                options = options,
-                instrumentation = instrumentation,
-                flagInput = earlyInput,
-                backend = null,
-                installNativeLibraryGuard = true,
-            )
+            if (premainLocked.get() || activeStateRef.get() != null) {
+                throw SbobFailureException(
+                    ExitCode.ERR_INVALID_CONFIGURATION,
+                    "SbobAgent is already initialized",
+                )
+            }
+            val state =
+                bootstrapState(
+                    options = options,
+                    instrumentation = instrumentation,
+                    flagInput = earlyInput,
+                    backend = null,
+                    installNativeLibraryGuard = true,
+                )
+            if (!activeStateRef.compareAndSet(null, state)) {
+                throw SbobFailureException(
+                    ExitCode.ERR_INVALID_CONFIGURATION,
+                    "SbobAgent is already initialized; refusing to overwrite active state",
+                )
+            }
+            premainLocked.set(true)
         } catch (ex: SbobFailureException) {
             handleFailure(ex, options.haltOnFailure)
         }
@@ -80,6 +100,7 @@ public object SbobAgent {
 
     /**
      * Executes deterministic fail-closed initialization in-process for testing or live `premain`.
+     * Refuses to overwrite an already-initialized or `premain`-locked agent state.
      */
     public fun initializeInProcess(
         options: AgentOptions,
@@ -87,6 +108,63 @@ public object SbobAgent {
         flagInput: StartupFlagCheckInput,
         backend: KernelEnforcementBackend? = null,
         installNativeLibraryGuard: Boolean = false,
+    ): AgentRuntimeState {
+        if (premainLocked.get() || activeStateRef.get() != null) {
+            throw SbobFailureException(
+                ExitCode.ERR_INVALID_CONFIGURATION,
+                "SbobAgent is already initialized; refusing to overwrite active state",
+            )
+        }
+        val runtimeState =
+            bootstrapState(
+                options = options,
+                instrumentation = instrumentation,
+                flagInput = flagInput,
+                backend = backend,
+                installNativeLibraryGuard = installNativeLibraryGuard,
+            )
+        if (!activeStateRef.compareAndSet(null, runtimeState)) {
+            throw SbobFailureException(
+                ExitCode.ERR_INVALID_CONFIGURATION,
+                "SbobAgent is already initialized; refusing to overwrite active state",
+            )
+        }
+        return runtimeState
+    }
+
+    /**
+     * Runs [block] with a scoped in-process [AgentRuntimeState] and clears only that exact state
+     * on exit. Refuses to run when `premain` has locked agent state.
+     */
+    public fun <T> withInProcessState(
+        options: AgentOptions,
+        instrumentation: Instrumentation,
+        flagInput: StartupFlagCheckInput,
+        backend: KernelEnforcementBackend? = null,
+        installNativeLibraryGuard: Boolean = false,
+        block: (AgentRuntimeState) -> T,
+    ): T {
+        val state =
+            initializeInProcess(
+                options = options,
+                instrumentation = instrumentation,
+                flagInput = flagInput,
+                backend = backend,
+                installNativeLibraryGuard = installNativeLibraryGuard,
+            )
+        return try {
+            block(state)
+        } finally {
+            activeStateRef.compareAndSet(state, null)
+        }
+    }
+
+    private fun bootstrapState(
+        options: AgentOptions,
+        instrumentation: Instrumentation,
+        flagInput: StartupFlagCheckInput,
+        backend: KernelEnforcementBackend?,
+        installNativeLibraryGuard: Boolean,
     ): AgentRuntimeState {
         val forbiddenCache = flagInput.vmArgs.firstOrNull(JvmRuntimeFlagValidator::isForbiddenCacheFlag)
         if (forbiddenCache != null) {
@@ -145,15 +223,12 @@ public object SbobAgent {
         instrumentation.addTransformer(transformer, false)
         registerObserveShutdownHook(options.observeReportPath, observeRecorder)
 
-        val runtimeState =
-            AgentRuntimeState(
-                bundle = bundle,
-                options = options,
-                stageK0Receipt = k0Receipt,
-                observationRecorder = observeRecorder,
-            )
-        activeStateRef = runtimeState
-        return runtimeState
+        return AgentRuntimeState(
+            bundle = bundle,
+            options = options,
+            stageK0Receipt = k0Receipt,
+            observationRecorder = observeRecorder,
+        )
     }
 
     private fun registerObserveShutdownHook(
@@ -201,8 +276,19 @@ public object SbobAgent {
             ?.codeSource
             ?.location
             ?.takeIf { it.protocol == "file" }
-            ?.let { loc -> runCatching { Path.of(loc.toURI()) }.getOrNull() }
+            ?.let(::toLocalPathOrNull)
             ?.takeIf { Files.isRegularFile(it) && it.fileName.toString().endsWith(".jar") }
             ?.let { path -> instrumentation.appendToBootstrapClassLoaderSearch(JarFile(path.toFile())) }
     }
+
+    private fun toLocalPathOrNull(url: URL): Path? =
+        try {
+            Path.of(url.toURI())
+        } catch (_: URISyntaxException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: FileSystemNotFoundException) {
+            null
+        }
 }

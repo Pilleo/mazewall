@@ -1,5 +1,6 @@
 package io.mazewall.sbob.spring
 
+import io.mazewall.sbob.agent.AgentRuntimeState
 import io.mazewall.sbob.agent.KernelMode
 import io.mazewall.sbob.agent.SbobAgent
 import io.mazewall.sbob.core.VerifiedSealBundle
@@ -38,25 +39,32 @@ public class SbobRuntimeContext(
 
     public companion object {
         /**
-         * Builds a [SbobRuntimeContext] from the active HotSpot `-javaagent`, or returns `null`
-         * when no agent is attached.
+         * Builds a [SbobRuntimeContext] from an explicit [AgentRuntimeState].
          */
-        public fun fromActiveAgentOrNull(backendOverride: KernelEnforcementBackend? = null): SbobRuntimeContext? {
-            val active = SbobAgent.activeState() ?: return null
+        public fun fromAgentState(
+            state: AgentRuntimeState,
+            backendOverride: KernelEnforcementBackend? = null,
+        ): SbobRuntimeContext {
             val resolvedBackend =
                 backendOverride
-                    ?: when (active.options.kernelMode) {
+                    ?: when (state.options.kernelMode) {
                         KernelMode.ENFORCE -> SbobKernelLockdown.defaultBackend()
                         KernelMode.DRY_RUN, KernelMode.OBSERVE -> DryRunSpringKernelBackend()
                     }
             return SbobRuntimeContext(
-                profile = active.bundle.jvmProfile,
-                bundle = active.bundle,
-                writableOverridePaths = active.options.writableOverridePaths,
-                haltOnFailure = active.options.haltOnFailure,
+                profile = state.bundle.jvmProfile,
+                bundle = state.bundle,
+                writableOverridePaths = state.options.writableOverridePaths,
+                haltOnFailure = state.options.haltOnFailure,
                 backend = resolvedBackend,
-                stageK0Receipt = active.stageK0Receipt,
+                stageK0Receipt = state.stageK0Receipt,
             )
         }
+
+        /**
+         * Builds a [SbobRuntimeContext] from the active HotSpot `-javaagent`, or returns `null`
+         * when no agent is attached.
+         */
+        public fun fromActiveAgentOrNull(backendOverride: KernelEnforcementBackend? = null): SbobRuntimeContext? = SbobAgent.activeState()?.let { fromAgentState(it, backendOverride) }
     }
 }

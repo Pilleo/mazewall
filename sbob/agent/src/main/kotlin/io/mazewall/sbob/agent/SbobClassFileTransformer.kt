@@ -160,13 +160,15 @@ public class SbobClassFileTransformer(
             )
 
     private fun extractProxyInterfaces(bytes: ByteArray): List<String>? =
-        runCatching {
+        try {
             val model = ClassFile.of().parse(bytes)
             model.interfaces().map { it.asInternalName() }
-        }.getOrNull()
+        } catch (_: IllegalArgumentException) {
+            null
+        }
 
     private fun extractNestHost(bytes: ByteArray): String? =
-        runCatching {
+        try {
             val model = ClassFile.of().parse(bytes)
             model
                 .attributes()
@@ -174,7 +176,9 @@ public class SbobClassFileTransformer(
                 .firstOrNull()
                 ?.nestHost()
                 ?.asInternalName()
-        }.getOrNull()
+        } catch (_: IllegalArgumentException) {
+            null
+        }
 
     public companion object {
         private const val BOOT_LOADER_PREFIX = "org/springframework/boot/loader/"

@@ -147,7 +147,7 @@ internal object UnsoundnessGuard {
             val hits = covered[waiver.id].orEmpty()
             val exactReached =
                 !waiver.isWildcard &&
-                    runCatching { MethodSignature.parse(waiver.caller) }.getOrNull()?.let { it in callGraph.phaseAMethods } == true
+                    MethodSignature.parseOrNull(waiver.caller)?.let { it in callGraph.phaseAMethods } == true
             if (hits.isNotEmpty() || exactReached) {
                 applied[waiver.id] = toAppliedWaiver(waiver, if (waiver.isWildcard) hits.sorted() else emptyList())
             }

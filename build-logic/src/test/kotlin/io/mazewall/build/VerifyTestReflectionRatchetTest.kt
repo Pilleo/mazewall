@@ -331,4 +331,19 @@ class VerifyTestReflectionRatchetTest {
         assertEquals(listOf(TestReflectionRatchetPolicy.MAX_TOTAL_SITES_PREFIX), evaluation.duplicateAllowlistEntries)
         assertEquals(listOf("# max_total_sites", "# max_total_sites = -1", "# max_total_sites = abc"), evaluation.malformedAllowlistEntries)
     }
+
+    @Test
+    fun `counts multiline MethodHandles calls and monitors sbob and tools-ci roots`() {
+        val sample =
+            """
+            val l = java.lang.invoke.MethodHandles
+                .lookup()
+            """.trimIndent()
+        assertEquals(1, TestReflectionRatchetPolicy.countReflectionReferences(sample))
+        assertTrue("sbob/core/src/test/kotlin" in TestReflectionRatchetPolicy.CORE_TEST_ROOTS)
+        assertTrue("sbob/agent/src/integrationTest/kotlin" in TestReflectionRatchetPolicy.CORE_TEST_ROOTS)
+        assertTrue("sbob/spring-boot/src/test/kotlin" in TestReflectionRatchetPolicy.CORE_TEST_ROOTS)
+        assertTrue("sbob/spring-boot/src/integrationTest/kotlin" in TestReflectionRatchetPolicy.CORE_TEST_ROOTS)
+        assertTrue("tools/ci/src/test/kotlin" in TestReflectionRatchetPolicy.CORE_TEST_ROOTS)
+    }
 }

@@ -183,7 +183,7 @@ internal object RealSpringBootAotHarness {
                         escapeKind = EscapeKind.DYNAMIC_CLASS_FOR_NAME,
                         declaredEffects = emptySet(),
                         justification =
-                            "Test-only MethodHandles.Lookup.findVirtual probe intentionally bypassing static " +
+                            "Test-only Lookup.findVirtual probe intentionally bypassing static " +
                                 "ProcessBuilder.start reachability to exercise runtime NO_EXEC_HOTSPOT enforcement",
                         expiresOnUtc = "2028-12-31",
                     ),
@@ -468,63 +468,10 @@ internal object RealSpringBootAotHarness {
         """.trimIndent()
 
     fun commonProbeMethodsJava(controllerClassName: String): String =
-        """
-            @GetMapping("/enclave")
-            public String runEnclave(
-                    @RequestParam("value") String value,
-                    @RequestParam("readPath") String readPath) throws Exception {
-                String enclaveResult = dispatcher.execute("pure-compute-enclave", () -> {
-                    String computed = enclave.sanitize(value);
-                    try {
-                        Files.readString(Path.of(readPath));
-                        return "COMPUTE=" + computed + "|ENCLAVE_READ_UNEXPECTED";
-                    } catch (IOException expected) {
-                        return "COMPUTE=" + computed + "|ENCLAVE_READ_BLOCKED";
-                    }
-                });
-                String hostRead = Files.readString(Path.of(readPath)).trim();
-                return enclaveResult + "|HOST_READ=" + hostRead;
-            }
-
-            @GetMapping("/probe/exec")
-            public String probeExec() {
-                try {
-                    MethodHandles.publicLookup()
-                        .findVirtual(ProcessBuilder.class, "start", MethodType.methodType(Process.class))
-                        .invoke(new ProcessBuilder("/usr/bin/true"));
-                    return "EXEC_UNEXPECTED";
-                } catch (IOException expected) {
-                    return "EXEC_BLOCKED";
-                } catch (Throwable other) {
-                    return "EXEC_UNEXPECTED_" + other.getClass().getSimpleName();
-                }
-            }
-
-            @GetMapping("/probe/poison")
-            public String probePoison(@RequestParam("className") String className) {
-                try {
-                    Class<?> cls = $controllerClassName.class.getClassLoader().loadClass(className);
-                    MethodHandles.lookup().ensureInitialized(cls);
-                    return "POISON_UNEXPECTED";
-                } catch (ExceptionInInitializerError expected) {
-                    return expected.getCause() instanceof SecurityException ? "POISON_BLOCKED" : "POISON_WRONG_CAUSE";
-                } catch (SecurityException expected) {
-                    return "POISON_BLOCKED";
-                } catch (Throwable other) {
-                    return "POISON_UNEXPECTED_" + other.getClass().getSimpleName();
-                }
-            }
-
-            @GetMapping("/probe/write-denied")
-            public String probeWriteDenied(@RequestParam("path") String path) {
-                try {
-                    Files.writeString(Path.of(path), "escape");
-                    return "WRITE_UNEXPECTED";
-                } catch (IOException expected) {
-                    return "WRITE_BLOCKED";
-                }
-            }
-        """.trimIndent()
+        checkNotNull(javaClass.classLoader.getResourceAsStream("fixtures/ProbeMethods.java.txt")) {
+            "Missing integration test resource: fixtures/ProbeMethods.java.txt"
+        }.use { it.readBytes().toString(StandardCharsets.UTF_8) }
+            .replace("{{CONTROLLER_CLASS_NAME}}", controllerClassName)
 
     private fun basicAuthHeader(
         user: String,

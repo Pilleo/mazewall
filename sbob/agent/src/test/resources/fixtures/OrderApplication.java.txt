@@ -1,0 +1,23 @@
+package com.acme.orders;
+
+import java.lang.invoke.MethodHandles;
+
+public final class OrderApplication {
+    public static void main(String[] args) throws Throwable {
+        if (args.length == 2 && "--load-dead-gadget".equals(args[0])) {
+            try {
+                Class<?> cls = OrderApplication.class.getClassLoader().loadClass(args[1]);
+                MethodHandles.lookup().ensureInitialized(cls);
+                System.out.println("UNEXPECTED_GADGET_LOADED");
+            } catch (ExceptionInInitializerError err) {
+                if (err.getCause() instanceof SecurityException) {
+                    System.out.println("POISON_BLOCKED");
+                    return;
+                }
+                throw err;
+            }
+            return;
+        }
+        System.out.println("APP_OK");
+    }
+}

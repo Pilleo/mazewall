@@ -53,6 +53,8 @@ public final class io/mazewall/sbob/spring/SbobRuntimeContext {
 public final class io/mazewall/sbob/spring/SbobRuntimeContext$Companion {
 	public final fun fromActiveAgentOrNull (Lio/mazewall/sbob/runtime/KernelEnforcementBackend;)Lio/mazewall/sbob/spring/SbobRuntimeContext;
 	public static synthetic fun fromActiveAgentOrNull$default (Lio/mazewall/sbob/spring/SbobRuntimeContext$Companion;Lio/mazewall/sbob/runtime/KernelEnforcementBackend;ILjava/lang/Object;)Lio/mazewall/sbob/spring/SbobRuntimeContext;
+	public final fun fromAgentState (Lio/mazewall/sbob/agent/AgentRuntimeState;Lio/mazewall/sbob/runtime/KernelEnforcementBackend;)Lio/mazewall/sbob/spring/SbobRuntimeContext;
+	public static synthetic fun fromAgentState$default (Lio/mazewall/sbob/spring/SbobRuntimeContext$Companion;Lio/mazewall/sbob/agent/AgentRuntimeState;Lio/mazewall/sbob/runtime/KernelEnforcementBackend;ILjava/lang/Object;)Lio/mazewall/sbob/spring/SbobRuntimeContext;
 }
 
 public class io/mazewall/sbob/spring/SbobStageK1AutoConfiguration {

@@ -538,6 +538,69 @@ class SbobAgentUnitTest {
         jos.closeEntry()
     }
 
+    @Test
+    fun `refuses overwriting active SbobAgent state and scopes withInProcessState cleanly`(
+        @TempDir tmp: Path,
+    ) {
+        val rawJar = buildMinimalAotJar(tmp.resolve("locked-raw.jar"))
+        val sealedJar = tmp.resolve("locked-sealed.jar")
+        JarSealer.sealFatJar(rawJar, sealedJar)
+
+        val options = AgentOptions(kernelMode = KernelMode.DRY_RUN, classpathOverride = sealedJar.toString(), haltOnFailure = false)
+        val flagInput = StartupFlagCheckInput(emptyList(), systemProperties = emptyMap())
+        val firstState =
+            SbobAgent.withInProcessState(
+                options = options,
+                instrumentation = FakeInstrumentation(),
+                flagInput = flagInput,
+                backend = FakeBackend(),
+            ) { state ->
+                assertEquals(state, SbobAgent.activeState())
+                val overwriteAttempt =
+                    assertThrows<SbobFailureException> {
+                        SbobAgent.initializeInProcess(
+                            options = options.copy(kernelMode = KernelMode.OBSERVE),
+                            instrumentation = FakeInstrumentation(),
+                            flagInput = flagInput,
+                            backend = FakeBackend(),
+                        )
+                    }
+                assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, overwriteAttempt.exitCode)
+                assertEquals(state, SbobAgent.activeState())
+                val scopedAttempt =
+                    assertThrows<SbobFailureException> {
+                        SbobAgent.withInProcessState(
+                            options = options.copy(kernelMode = KernelMode.OBSERVE),
+                            instrumentation = FakeInstrumentation(),
+                            flagInput = flagInput,
+                            backend = FakeBackend(),
+                        ) {}
+                    }
+                assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, scopedAttempt.exitCode)
+                state
+            }
+        assertNotNull(firstState)
+        assertNull(SbobAgent.activeState())
+
+        // After premain locks state, initializeInProcess and withInProcessState must fail closed.
+        SbobAgent.initializeInProcess(
+            options = options,
+            instrumentation = FakeInstrumentation(),
+            flagInput = flagInput,
+            backend = FakeBackend(),
+        )
+        val secondInit =
+            assertThrows<SbobFailureException> {
+                SbobAgent.initializeInProcess(
+                    options = options,
+                    instrumentation = FakeInstrumentation(),
+                    flagInput = flagInput,
+                    backend = FakeBackend(),
+                )
+            }
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, secondInit.exitCode)
+    }
+
     private class FakeBackend : KernelEnforcementBackend {
         val events = mutableListOf<String>()
 

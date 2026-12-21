@@ -27,5 +27,17 @@ public data class MethodSignature(
                 descriptor = raw.substring(parenIdx),
             )
         }
+
+        internal fun parseOrNull(raw: String): MethodSignature? {
+            val hashIdx = raw.indexOf('#')
+            if (hashIdx <= 0) return null
+            val parenIdx = raw.indexOf('(', hashIdx + 1)
+            if (parenIdx <= hashIdx + 1) return null
+            return MethodSignature(
+                owner = raw.substring(0, hashIdx),
+                name = raw.substring(hashIdx + 1, parenIdx),
+                descriptor = raw.substring(parenIdx),
+            )
+        }
     }
 }
