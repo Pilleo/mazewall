@@ -172,16 +172,39 @@ jvmtiError JNICALL mock_get_class_signature(jvmtiEnv*, jclass, char** sig_ptr, c
 }
 
 jvmtiError JNICALL mock_deallocate(jvmtiEnv*, unsigned char*) { return JVMTI_ERROR_NONE; }
+bool mock_admit_boot_base = true;
+jclass mock_owner_class = reinterpret_cast<jclass>(0x1234);
+jclass mock_object_class = reinterpret_cast<jclass>(0x2345);
+jobject mock_base_module = reinterpret_cast<jobject>(0x3456);
 jvmtiError JNICALL mock_get_class_loader(jvmtiEnv*, jclass, jobject* classloader_ptr) {
+    if (!mock_admit_boot_base) {
+        *classloader_ptr = nullptr;
+        return JVMTI_ERROR_INTERNAL;
+    }
     *classloader_ptr = nullptr;
-    return JVMTI_ERROR_INTERNAL;
+    return JVMTI_ERROR_NONE;
 }
+jclass JNICALL mock_find_class(JNIEnv*, const char* name) {
+    return std::strcmp(name, "java/lang/Object") == 0 ? mock_object_class : nullptr;
+}
+jobject JNICALL mock_get_module(JNIEnv*, jclass clazz) {
+    return (clazz == mock_owner_class || clazz == mock_object_class) ? mock_base_module : nullptr;
+}
+jboolean JNICALL mock_is_same_object(JNIEnv*, jobject a, jobject b) {
+    return a == b ? JNI_TRUE : JNI_FALSE;
+}
+jobject JNICALL mock_new_global_ref(JNIEnv*, jobject obj) { return obj; }
+void JNICALL mock_delete_global_ref(JNIEnv*, jobject) {}
 void JNICALL delete_local(JNIEnv*, jobject) {}
 
-void* invoke_mock_bind(jvmtiEnv* jvmti, JNIEnv* env, const MockBindSpec& spec, void* sentinel) {
+void* invoke_mock_bind(
+    jvmtiEnv* jvmti,
+    JNIEnv* env,
+    const MockBindSpec& spec,
+    void* sentinel,
+    void* original = reinterpret_cast<void*>(0x4321)) {
     active_mock_bind = &spec;
     void* new_address = sentinel;
-    void* original = reinterpret_cast<void*>(0x4321);
     on_native_method_bind(jvmti, env, nullptr, reinterpret_cast<jmethodID>(0x5678), original, &new_address);
     active_mock_bind = nullptr;
     return new_address;
@@ -207,6 +230,11 @@ void bind_exclusion() {
     JNINativeInterface_ jni_table{};
     jni_table.ExceptionCheck = exception_check;
     jni_table.DeleteLocalRef = delete_local;
+    jni_table.FindClass = mock_find_class;
+    jni_table.GetModule = mock_get_module;
+    jni_table.IsSameObject = mock_is_same_object;
+    jni_table.NewGlobalRef = mock_new_global_ref;
+    jni_table.DeleteGlobalRef = mock_delete_global_ref;
     jvmtiInterface_1_ jvmti_table{};
     jvmti_table.GetMethodName = mock_get_method_name;
     jvmti_table.GetMethodDeclaringClass = mock_get_declaring_class;
@@ -216,6 +244,17 @@ void bind_exclusion() {
     JNIEnv env{&jni_table};
     jvmtiEnv jvmti{&jvmti_table};
     void* const sentinel = reinterpret_cast<void*>(0xdeadbeef);
+    // Negative: unadmitted bind must leave *new_address untouched.
+    mock_admit_boot_base = false;
+    assert(invoke_mock_bind(&jvmti, &env, unix_open0, sentinel) == sentinel);
+    assert(invoke_mock_bind(&jvmti, &env, unix_openat0, sentinel) == sentinel);
+    // Negative: nullptr and self-recursive proxy addresses must leave *new_address untouched.
+    mock_admit_boot_base = true;
+    assert(invoke_mock_bind(&jvmti, &env, unix_open0, sentinel, nullptr) == sentinel);
+    assert(invoke_mock_bind(&jvmti, &env, unix_openat0, sentinel, nullptr) == sentinel);
+    assert(invoke_mock_bind(&jvmti, &env, unix_open0, sentinel, reinterpret_cast<void*>(proxy_unix_open0)) == sentinel);
+    assert(invoke_mock_bind(&jvmti, &env, unix_openat0, sentinel, reinterpret_cast<void*>(proxy_unix_openat0)) == sentinel);
+    // Positive: admitted boot-loader java.base binds redirect to proxies.
     assert(invoke_mock_bind(&jvmti, &env, unix_open0, sentinel) == reinterpret_cast<void*>(proxy_unix_open0));
     assert(invoke_mock_bind(&jvmti, &env, unix_openat0, sentinel) == reinterpret_cast<void*>(proxy_unix_openat0));
     for (const auto& spec : excluded) {

@@ -683,13 +683,13 @@ jlongArray JNICALL deployment(JNIEnv* env, jclass, jobject identity) noexcept {
             if (!mint_id(cookie).ok()) throw Refusal{"live deployment: process cookie unavailable"};
             // All fallible objects/results and target checks precede this one bootstrap incarnation.
             payload->cookie = cookie;
-            buffer.values()[0] = cookie; buffer.values()[1] = ticks; buffer.values()[2] = pid;
-            payload->identity = pin.release();
-            checked = std::move(payload);
             preparation_phase = PreparationPhase::InitializationFailed; // initialize consumes its one-shot even on failure.
             if (!initialize_checked({cookie, ticks, static_cast<uint32_t>(pid), binding_mask, true, true, true})) {
                 throw Refusal{"live deployment: native initialization refused"};
             }
+            buffer.values()[0] = cookie; buffer.values()[1] = ticks; buffer.values()[2] = pid;
+            payload->identity = pin.release();
+            checked = std::move(payload);
             preparation_phase = PreparationPhase::Checked;
             return result;
         }
@@ -1283,17 +1283,23 @@ bool prepare_worker(JNIEnv* env) noexcept {
             test_enable_failure ? JVMTI_ERROR_INTERNAL :
 #endif
             tooling->SetEventNotificationMode(JVMTI_ENABLE, JVMTI_EVENT_METHOD_ENTRY, actual);
-        env->DeleteLocalRef(actual);
         if (error != JVMTI_ERROR_NONE) {
+            env->DeleteLocalRef(actual);
             const auto message = "live worker: MethodEntry enable failed: " + std::to_string(error);
             fail(env, message.c_str()); return false;
         }
+        bool targets_ok = true;
         {
             std::lock_guard lock(binding_mutex);
-            if (preparation_phase != PreparationPhase::Checked || !helper_intact ||
-                replacement_serial() != association.serial || !targets(env, checked->deployment))
-                throw Refusal{"live worker: checked JNI targets changed"};
+            targets_ok = preparation_phase == PreparationPhase::Checked && helper_intact &&
+                replacement_serial() == association.serial && targets(env, checked->deployment);
         }
+        if (!targets_ok) {
+            tooling->SetEventNotificationMode(JVMTI_DISABLE, JVMTI_EVENT_METHOD_ENTRY, actual);
+            env->DeleteLocalRef(actual);
+            throw Refusal{"live worker: checked JNI targets changed"};
+        }
+        env->DeleteLocalRef(actual);
         if (env->ExceptionCheck()) return false;
         guard.prepared = true;
         current_platform_thread();
@@ -1490,6 +1496,7 @@ BindingUpdate::BindingUpdate(JNIEnv* env, jvmtiEnv* jvmti, jmethodID method, jcl
 #endif
         if (!entry.owner) { entry.owner = pin; pin = nullptr; }
         entry.method = method;
+        admitted_ = entry.valid;
     }
     if (pin) env->DeleteGlobalRef(pin);
 }

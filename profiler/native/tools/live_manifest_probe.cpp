@@ -4,6 +4,7 @@
 #include <array>
 #include <cctype>
 #include <cerrno>
+#include <charconv>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -51,6 +52,7 @@ struct MappedElf {
     const ElfW(Phdr)* phdrs = nullptr;
     ElfW(Half) phnum = 0;
     std::vector<std::pair<std::uintptr_t, std::uintptr_t>> exec_ranges;
+    std::vector<std::pair<std::uintptr_t, std::uintptr_t>> readable_ranges;
 };
 
 std::string to_hex_lower(std::uintptr_t value) {
@@ -170,7 +172,7 @@ bool read_elf_build_id_from_file(const std::string& path, std::string& out_hex) 
 bool read_build_id_from_phdr(std::uintptr_t base, const ElfW(Phdr)* phdrs, ElfW(Half) phnum, std::string& out_hex) {
     for (ElfW(Half) i = 0; i < phnum; ++i) {
         const auto& ph = phdrs[i];
-        if (ph.p_type != PT_NOTE || ph.p_memsz > 65536 || base > UINTPTR_MAX - ph.p_vaddr) continue;
+        if (ph.p_type != PT_NOTE || ph.p_memsz == 0 || ph.p_memsz > 65536 || base > UINTPTR_MAX - ph.p_vaddr) continue;
         const std::uintptr_t start = base + ph.p_vaddr;
         std::size_t pos = 0;
         while (pos + sizeof(ElfW(Nhdr)) <= ph.p_memsz) {
@@ -254,24 +256,35 @@ bool in_exec_range(const MappedElf& img, std::uintptr_t addr) {
     return false;
 }
 
+bool in_readable_range(const MappedElf& img, std::uintptr_t addr, std::size_t bytes) {
+    if (bytes == 0 || addr > UINTPTR_MAX - bytes) return false;
+    const std::uintptr_t end = addr + bytes;
+    for (const auto& [low, high] : img.readable_ranges) {
+        if (addr >= low && end <= high) return true;
+    }
+    return false;
+}
+
 bool find_openat_bss_slot(
     const MappedElf& libnio,
     std::uintptr_t openat0_addr,
     const std::vector<MappedElf>& elfs,
     std::uintptr_t& out_slot_offset,
     std::uintptr_t& out_target_addr) {
+    if (!in_readable_range(libnio, openat0_addr, 7)) return false;
     void* libc_openat = ::dlsym(RTLD_DEFAULT, "openat64");
     if (!libc_openat) libc_openat = ::dlsym(RTLD_DEFAULT, "openat");
     const std::uintptr_t expected_target = reinterpret_cast<std::uintptr_t>(libc_openat);
     const auto* code = reinterpret_cast<const unsigned char*>(openat0_addr);
     for (std::size_t i = 0; i + 7 <= 96; ++i) {
+        if (!in_readable_range(libnio, openat0_addr + i, 7)) break;
         if ((code[i] == 0x48 || code[i] == 0x4c) && code[i + 1] == 0x8b && (code[i + 2] & 0xc7) == 0x05) {
             std::int32_t disp = 0;
             std::memcpy(&disp, code + i + 3, sizeof(disp));
             const std::uintptr_t next_ip = openat0_addr + i + 7;
             const std::uintptr_t slot_addr = static_cast<std::uintptr_t>(
                 static_cast<std::intptr_t>(next_ip) + static_cast<std::intptr_t>(disp));
-            if (slot_addr <= libnio.base) continue;
+            if (slot_addr <= libnio.base || !in_readable_range(libnio, slot_addr, sizeof(std::uintptr_t))) continue;
             std::uintptr_t stored = 0;
             std::memcpy(&stored, reinterpret_cast<const void*>(slot_addr), sizeof(stored));
             if (expected_target != 0 && stored == expected_target) {
@@ -374,7 +387,14 @@ bool parse_spec(const std::string& path, Spec& spec, std::string& err) {
         } else if (key == "cp_role") {
             const auto colon = val.find(':');
             if (colon == std::string::npos) { err = "invalid cp_role spec: " + val; return false; }
-            spec.cp_roles[std::stoull(val.substr(0, colon))] = val.substr(colon + 1);
+            std::size_t idx = 0;
+            const std::string idx_str = val.substr(0, colon);
+            const auto [ptr, ec] = std::from_chars(idx_str.data(), idx_str.data() + idx_str.size(), idx);
+            if (ec != std::errc{} || ptr != idx_str.data() + idx_str.size()) {
+                err = "invalid cp_role index: " + val;
+                return false;
+            }
+            spec.cp_roles[idx] = val.substr(colon + 1);
         } else {
             err = "unknown spec key: " + key;
             return false;
@@ -528,8 +548,12 @@ int collect_elf_cb(dl_phdr_info* info, std::size_t, void* data) {
     elf.phnum = info->dlpi_phnum;
     for (ElfW(Half) i = 0; i < info->dlpi_phnum; ++i) {
         const auto& ph = info->dlpi_phdr[i];
-        if (ph.p_type == PT_LOAD && (ph.p_flags & PF_X) != 0) {
-            elf.exec_ranges.emplace_back(info->dlpi_addr + ph.p_vaddr, info->dlpi_addr + ph.p_vaddr + ph.p_memsz);
+        if (ph.p_type == PT_LOAD && ph.p_memsz > 0 && info->dlpi_addr <= UINTPTR_MAX - ph.p_vaddr &&
+            info->dlpi_addr + ph.p_vaddr <= UINTPTR_MAX - ph.p_memsz) {
+            const std::uintptr_t low = info->dlpi_addr + ph.p_vaddr;
+            const std::uintptr_t high = low + ph.p_memsz;
+            if ((ph.p_flags & PF_R) != 0) elf.readable_ranges.emplace_back(low, high);
+            if ((ph.p_flags & PF_X) != 0) elf.exec_ranges.emplace_back(low, high);
         }
     }
     ctx.elfs->push_back(std::move(elf));
@@ -608,12 +632,26 @@ bool dump_manifest(JNIEnv* env, std::string& err) {
     void* openat0_sym = ::dlsym(libnio_handle, "Java_sun_nio_fs_UnixNativeDispatcher_openat0");
     ::dlclose(libnio_handle);
     if (!open0_sym || !openat0_sym) { err = "missing open0/openat0 symbols in libnio"; return false; }
-    const std::uintptr_t open0_off = reinterpret_cast<std::uintptr_t>(open0_sym) - libnio->base;
-    const std::uintptr_t openat0_off = reinterpret_cast<std::uintptr_t>(openat0_sym) - libnio->base;
+    const std::uintptr_t open0_addr = reinterpret_cast<std::uintptr_t>(open0_sym);
+    const std::uintptr_t openat0_addr = reinterpret_cast<std::uintptr_t>(openat0_sym);
+    if (!in_exec_range(*libnio, open0_addr) || !in_exec_range(*libnio, openat0_addr)) {
+        err = "open0/openat0 symbols outside libnio exec range";
+        return false;
+    }
+    const std::uintptr_t open0_off = open0_addr - libnio->base;
+    const std::uintptr_t openat0_off = openat0_addr - libnio->base;
 
     // Dispatch table offsets in libjvm.so
-    const std::uintptr_t jni_off = reinterpret_cast<std::uintptr_t>(env->functions) - libjvm->base;
-    const std::uintptr_t jvmti_off = reinterpret_cast<std::uintptr_t>(g_jvmti->functions) - libjvm->base;
+    const std::uintptr_t jni_addr = reinterpret_cast<std::uintptr_t>(env->functions);
+    const std::uintptr_t jvmti_addr = reinterpret_cast<std::uintptr_t>(g_jvmti->functions);
+    if (jni_addr < libjvm->base || jvmti_addr < libjvm->base ||
+        !in_readable_range(*libjvm, jni_addr, sizeof(std::uintptr_t)) ||
+        !in_readable_range(*libjvm, jvmti_addr, sizeof(std::uintptr_t))) {
+        err = "JNI/JVMTI dispatch tables outside libjvm readable range";
+        return false;
+    }
+    const std::uintptr_t jni_off = jni_addr - libjvm->base;
+    const std::uintptr_t jvmti_off = jvmti_addr - libjvm->base;
 
     struct DepRow {
         std::string owner;
@@ -655,6 +693,10 @@ bool dump_manifest(JNIEnv* env, std::string& err) {
 
     constexpr std::array<std::uintptr_t, 6> jni_slots{0x30, 0x68, 0xb8, 0xd0, 0xe8, 0x108};
     for (std::uintptr_t slot : jni_slots) {
+        if (!in_readable_range(*libjvm, libjvm->base + jni_off + slot, sizeof(std::uintptr_t))) {
+            err = "JNI table slot " + to_hex_lower(slot) + " outside libjvm readable range";
+            return false;
+        }
         std::uintptr_t target_addr = 0;
         std::memcpy(&target_addr, reinterpret_cast<const void*>(libjvm->base + jni_off + slot), sizeof(target_addr));
         if (!in_exec_range(*libjvm, target_addr)) {
@@ -790,54 +832,66 @@ bool dump_manifest(JNIEnv* env, std::string& err) {
     return true;
 }
 
-void JNICALL native_dump(JNIEnv* env, jclass) {
-    std::string err;
-    if (!dump_manifest(env, err)) {
-        throw_runtime(env, "mazewall_manifest_probe: " + err);
+void JNICALL native_dump(JNIEnv* env, jclass) noexcept {
+    try {
+        std::string err;
+        if (!dump_manifest(env, err)) {
+            throw_runtime(env, "mazewall_manifest_probe: " + err);
+        }
+    } catch (...) {
+        throw_runtime(env, "mazewall_manifest_probe: unexpected native exception");
     }
 }
 
-void JNICALL on_vm_init(jvmtiEnv*, JNIEnv* env, jthread) {
-    Spec spec;
-    std::string err;
-    const std::string dump_class = parse_spec(g_spec_path, spec, err) ? spec.dump_class : "LiveManifestProbeDriver";
-    jclass cls = env->FindClass(dump_class.c_str());
-    if (!cls) {
-        env->ExceptionClear();
-        return;
+void JNICALL on_vm_init(jvmtiEnv*, JNIEnv* env, jthread) noexcept {
+    try {
+        Spec spec;
+        std::string err;
+        const std::string dump_class = parse_spec(g_spec_path, spec, err) ? spec.dump_class : "LiveManifestProbeDriver";
+        jclass cls = env->FindClass(dump_class.c_str());
+        if (!cls) {
+            env->ExceptionClear();
+            return;
+        }
+        static JNINativeMethod method = {
+            const_cast<char*>("dump0"),
+            const_cast<char*>("()V"),
+            reinterpret_cast<void*>(&native_dump),
+        };
+        env->RegisterNatives(cls, &method, 1);
+        env->DeleteLocalRef(cls);
+    } catch (...) {
+        if (env && env->ExceptionCheck()) env->ExceptionClear();
     }
-    static JNINativeMethod method = {
-        const_cast<char*>("dump0"),
-        const_cast<char*>("()V"),
-        reinterpret_cast<void*>(&native_dump),
-    };
-    env->RegisterNatives(cls, &method, 1);
-    env->DeleteLocalRef(cls);
 }
 
 }  // namespace
 
 extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM* vm, char* options, void*) {
-    if (!options || options[0] == '\0') return JNI_ERR;
-    g_vm = vm;
-    g_spec_path = options;
+    try {
+        if (!options || options[0] == '\0') return JNI_ERR;
+        g_vm = vm;
+        g_spec_path = options;
 
-    Dl_info self_info{};
-    if (!::dladdr(reinterpret_cast<void*>(&Agent_OnLoad), &self_info) || !self_info.dli_fname) {
-        return JNI_ERR;
-    }
-    char self_buf[PATH_MAX];
-    if (!::realpath(self_info.dli_fname, self_buf)) return JNI_ERR;
-    g_self_path = self_buf;
+        Dl_info self_info{};
+        if (!::dladdr(reinterpret_cast<void*>(&Agent_OnLoad), &self_info) || !self_info.dli_fname) {
+            return JNI_ERR;
+        }
+        char self_buf[PATH_MAX];
+        if (!::realpath(self_info.dli_fname, self_buf)) return JNI_ERR;
+        g_self_path = self_buf;
 
-    if (vm->GetEnv(reinterpret_cast<void**>(&g_jvmti), JVMTI_VERSION_1_2) != JNI_OK || !g_jvmti) {
+        if (vm->GetEnv(reinterpret_cast<void**>(&g_jvmti), JVMTI_VERSION_1_2) != JNI_OK || !g_jvmti) {
+            return JNI_ERR;
+        }
+        jvmtiEventCallbacks cb{};
+        cb.VMInit = &on_vm_init;
+        if (g_jvmti->SetEventCallbacks(&cb, sizeof(cb)) != JVMTI_ERROR_NONE) return JNI_ERR;
+        if (g_jvmti->SetEventNotificationMode(JVMTI_ENABLE, JVMTI_EVENT_VM_INIT, nullptr) != JVMTI_ERROR_NONE) {
+            return JNI_ERR;
+        }
+        return JNI_OK;
+    } catch (...) {
         return JNI_ERR;
     }
-    jvmtiEventCallbacks cb{};
-    cb.VMInit = &on_vm_init;
-    if (g_jvmti->SetEventCallbacks(&cb, sizeof(cb)) != JVMTI_ERROR_NONE) return JNI_ERR;
-    if (g_jvmti->SetEventNotificationMode(JVMTI_ENABLE, JVMTI_EVENT_VM_INIT, nullptr) != JVMTI_ERROR_NONE) {
-        return JNI_ERR;
-    }
-    return JNI_OK;
 }

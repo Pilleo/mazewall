@@ -1,6 +1,7 @@
 #include "live_stack_context.hpp"
 #include "live_stack_match_abi.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstring>
@@ -346,12 +347,14 @@ Outcome retire_worker(const mw_live_request_v1& q, mw_live_receipt_v1& r) noexce
 Outcome retire_installation(const mw_live_request_v1& q, mw_live_receipt_v1& r) noexcept {
     auto result = invalidate(q.installation_id); if (!result.ok()) return result;
     auto ii = find_installation(q.installation_id); if (ii == cells) return stale;
+    // Match reserve() lock order: reservations -> install.gate.
+    Lock all(reservations);
+    if (!all.locked) return busy;
     auto& i = installations[ii]; Lock admin(i.gate);
     if (!admin.locked) return busy;
     auto control = i.control.load(); if (id_of(control) != q.installation_id) return stale;
     if (phase_of(control) != 4) {
         if (i.workers) return {Status::Busy, Reason::CleanupPending};
-        Lock all(reservations); if (!all.locked) return busy;
         if (i.cleanup && !i.cleanup(i.owner)) return {Status::Busy, Reason::CleanupPending};
         i.owner = nullptr; i.cleanup = nullptr; i.method_count = 0; i.generation = 0;
         for (uint32_t n = 0; n < i.count; ++n) reserved_by[i.slots[n]] = 0;
@@ -454,9 +457,14 @@ Outcome mint_id(uint64_t& id) noexcept {
     id = 0;
     if (exhaustion.load()) return exhausted;
     auto previous = last_id.load();
-    if (previous >= MW_LIVE_MAX_ID) { exhaustion.store(true); return exhausted; }
-    if (!last_id.compare_exchange_strong(previous, previous + 1)) return busy;
-    id = previous + 1; return ok;
+    while (previous < MW_LIVE_MAX_ID) {
+        if (last_id.compare_exchange_weak(previous, previous + 1)) {
+            id = previous + 1;
+            return ok;
+        }
+    }
+    exhaustion.store(true);
+    return exhausted;
 }
 uint64_t replacement_serial() noexcept { return serial.load(); }
 void replacement() noexcept {
@@ -497,15 +505,19 @@ Outcome Enrollment::commit(void* owner, bool (*cleanup)(void*) noexcept, uint32_
         return malformed;
     auto& i = installations[index_];
     if (i.generation) return stale;
+    uint64_t sorted[MW_LIVE_MAX_METHODS];
+    std::memcpy(sorted, tokens, methods * sizeof(uint64_t));
+    std::sort(sorted, sorted + methods);
+    const uint64_t max_id = last_id.load();
     for (uint32_t n = 0; n < methods; ++n) {
-        if (!semantic_id(tokens[n]) || tokens[n] > last_id.load()) return malformed;
-        for (uint32_t m = 0; m < n; ++m) if (tokens[m] == tokens[n]) return malformed;
+        if (!semantic_id(sorted[n]) || sorted[n] > max_id) return malformed;
+        if (n > 0 && sorted[n] == sorted[n - 1]) return malformed;
     }
     auto result = global(); if (!result.ok()) return result;
     if (replacement_serial() != serial_) return generation_invalid;
     if (i.control.load() != word(installation_, InstallationPhase::Staging)) return revoked;
     uint64_t id = 0; result = mint_id(id); if (!result.ok()) return result;
-    std::memcpy(i.methods, tokens, methods * sizeof(uint64_t));
+    std::memcpy(i.methods, sorted, methods * sizeof(uint64_t));
     i.method_count = methods; i.owner = owner; i.cleanup = cleanup; i.serial = serial_; i.generation = id;
     generation = id;
     return ok;
@@ -568,9 +580,10 @@ void publish(uint32_t binding, const mw_live_frame_v1* frames, uint32_t count, R
         // Tables remain owned through this worker's physical exit; Copy never reads them.
         const auto& i = installations[current.ii];
         for (uint32_t n = 0; n < count; ++n) {
-            bool found = false;
-            for (uint32_t m = 0; m < i.method_count; ++m) if (frames[n].method_token == i.methods[m]) { found = true; break; }
-            if (!found) { failure = Reason::UnknownMethod; break; }
+            if (!std::binary_search(i.methods, i.methods + i.method_count, frames[n].method_token)) {
+                failure = Reason::UnknownMethod;
+                break;
+            }
         }
     }
     if (failure != Reason::None) {

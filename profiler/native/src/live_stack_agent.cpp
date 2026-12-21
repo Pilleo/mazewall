@@ -162,12 +162,14 @@ void JNICALL on_native_method_bind(
         std::fprintf(stderr, "MANAGED_T4_BIND_CALLBACK selected=%u address_present=%d\n", selected, address != nullptr);
 #endif
         mazewall::live::jni::BindingUpdate update(env, jvmti, method, owner, selected);
-        if (selected == 1u) {
-            original_unix_open0.store(reinterpret_cast<UnixOpen0>(address), std::memory_order_release);
-            *new_address = reinterpret_cast<void*>(proxy_unix_open0);
-        } else {
-            original_unix_openat0.store(reinterpret_cast<UnixOpenAt0>(address), std::memory_order_release);
-            *new_address = reinterpret_cast<void*>(proxy_unix_openat0);
+        if (update.admitted() && address != nullptr) {
+            if (selected == 1u && address != reinterpret_cast<void*>(proxy_unix_open0)) {
+                original_unix_open0.store(reinterpret_cast<UnixOpen0>(address), std::memory_order_release);
+                *new_address = reinterpret_cast<void*>(proxy_unix_open0);
+            } else if (selected == 2u && address != reinterpret_cast<void*>(proxy_unix_openat0)) {
+                original_unix_openat0.store(reinterpret_cast<UnixOpenAt0>(address), std::memory_order_release);
+                *new_address = reinterpret_cast<void*>(proxy_unix_openat0);
+            }
         }
     }
 
