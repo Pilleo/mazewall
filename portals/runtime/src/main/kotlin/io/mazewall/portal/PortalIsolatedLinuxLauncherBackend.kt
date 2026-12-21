@@ -193,8 +193,13 @@ internal class PortalIsolatedLinuxLauncherBackend(
 
         fun closeListener() {
             if (!listenerClosed) {
-                RealSocketManager.close(listener)
-                listenerClosed = true
+                try {
+                    RealSocketManager.close(listener)
+                    listenerClosed = true
+                } catch (nativeFailure: io.mazewall.platform.fd.NativeCloseFailure) {
+                    listenerClosed = true
+                    throw nativeFailure
+                }
             }
         }
 

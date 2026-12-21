@@ -85,12 +85,22 @@ private fun verifiedGeneratedManifests(
             } catch (failure: LinkageError) {
                 failConfiguration(manifest, failure)
             }
-        val generated = dispatcherClass.getAnnotation(PortalGeneratedContract::class.java)
-        require(generated == null || generated.schemaId == manifest.schemaId) {
-            "portal service ${manifest.serviceId.value} dispatcher schema does not match its manifest"
+        val generatedSchemaId = readGeneratedContractSchemaId(dispatcherClass)
+        require(generatedSchemaId != null && generatedSchemaId == manifest.schemaId) {
+            "portal service ${manifest.serviceId.value} dispatcher is missing @PortalGeneratedContract or its schema does not match its manifest"
         }
     }
     return manifests
+}
+
+private fun readGeneratedContractSchemaId(dispatcherClass: Class<*>): String? {
+    dispatcherClass.getAnnotation(PortalGeneratedContract::class.java)?.let { return it.schemaId }
+    val annotation =
+        dispatcherClass.annotations.firstOrNull {
+            it.annotationClass.java.name == PortalGeneratedContract::class.java.name
+        } ?: return null
+    val method = annotation.annotationClass.java.getMethod("schemaId")
+    return method.invoke(annotation) as? String
 }
 
 /** Strictly publish every generated manifest entry before the worker accepts a request. */

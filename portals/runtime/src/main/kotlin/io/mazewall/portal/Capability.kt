@@ -74,12 +74,25 @@ public class Capability private constructor() {
             return borrow { source ->
                 NativeArena.ofConfined().use { arena ->
                     val scratch = arena.allocate(buffer.size.toLong())
-                    val count = LinuxNative.memory
-                        .read(source, scratch, buffer.size.toLong())
-                        .getOrThrow("read portal grant")
-                        .toInt()
+                    val count = readWithRetry(source, scratch, buffer.size.toLong())
                     ManagedSegment.copy(scratch, 0, buffer, 0, count)
                     count
+                }
+            }
+        }
+
+        private fun readWithRetry(
+            source: FileDescriptor<FileDescriptorRole.Granted, FdState.Open, FdOwnership>,
+            scratch: ManagedSegment,
+            length: Long,
+        ): Int {
+            while (true) {
+                when (val result = LinuxNative.memory.read(source, scratch, length)) {
+                    is LinuxNative.SyscallResult.Success -> return result.value.toInt()
+                    is LinuxNative.SyscallResult.Error -> {
+                        if (result.errno == NativeConstants.EINTR) continue
+                        result.getOrThrow("read portal grant")
+                    }
                 }
             }
         }

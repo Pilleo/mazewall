@@ -31,9 +31,12 @@ public class RawPortal private constructor(
         capabilities: List<Capability.ReadFd>,
     ): ByteArray {
         if (closed.get()) throw PortalRuntimeClosedException()
-        RawPortalProtocol.validateToolId(toolId)
-        val encoded = RawPortalProtocol.encodeRequest(toolId, payload, limits.maxRequestBytes)
-        return transfer.run { broker.replies.rawInvoke(encoded, capabilities) }
+        val exactWireBytes = RawPortalProtocol.exactRequestWireBytes(toolId, payload, limits.maxRequestBytes)
+        return transfer.run {
+            broker.replies.rawInvoke(exactWireBytes, capabilities) {
+                RawPortalProtocol.encodeRequest(toolId, payload, limits.maxRequestBytes)
+            }
+        }
     }
 
     @OptIn(ExperimentalStdlibApi::class)

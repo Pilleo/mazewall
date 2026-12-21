@@ -803,7 +803,8 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
                                 val launch = lines[3].removePrefix("launch=")
                                 val resources = lines[4].removePrefix("resources=")
                                 val deadline = Deadline.afterMillis(10_000)
-                                channel.sendControl(PortalParentAuthorization(session, child.pid(), launch, resources).acknowledgement(), deadline)
+                                val permit = PortalParentAuthorization.accept(authFrame, session, child.pid(), launch, resources)
+                                channel.sendControl(permit.acknowledgement(), deadline)
                                 channel.sendControl(PortalWorkerReady(session, child.pid(), generation, launch, resources).frame(), deadline)
                                 while (!Thread.currentThread().isInterrupted) {
                                     val req = runCatching { channel.receive(10_000).first }.getOrNull() ?: break

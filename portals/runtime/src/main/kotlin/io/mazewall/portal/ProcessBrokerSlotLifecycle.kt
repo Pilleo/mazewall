@@ -343,6 +343,16 @@ internal class WorkerOwnership(
             logger.log(Level.WARNING, "failed to replenish portal worker", refused)
         } catch (failure: Exception) {
             logger.log(Level.WARNING, "failed to replenish portal worker", failure)
+            synchronized(registries.lifecycleGate) {
+                if (getLifecycle() == ProcessBrokerLifecycle.Running &&
+                    registries.trackedSlots.isEmpty() &&
+                    registries.provisionalSlots.isEmpty()
+                ) {
+                    stopAdmissionAfterWorkerLoss(
+                        "portal worker pool depleted after replenishment failure: ${failure.message ?: failure.javaClass.simpleName}",
+                    )
+                }
+            }
         }
     }
 
@@ -373,6 +383,7 @@ internal class WorkerOwnership(
     fun publishSlot(acquired: AcquiredWorker) {
         registries.trackedSlots.add(acquired.slot)
         check(registries.provisionalSlots.remove(acquired.slot)) { "portal worker was not registered before publication" }
+        acquired.slot.audit?.markPublished()
         registries.idle.add(acquired.slot)
         onStartedLifecycle(acquired.startedLifecycle)
     }
@@ -415,8 +426,10 @@ internal class WorkerOwnership(
         val leftover = mutableListOf<WorkerSlot>()
         registries.idle.drainTo(leftover)
         // Destroy checked-out slots too: a worker mid-call belongs to a broker that is gone.
-        synchronized(registries.trackedSlots) { leftover.addAll(registries.trackedSlots) }
-        leftover.addAll(registries.provisionalSlots)
+        synchronized(registries.lifecycleGate) {
+            leftover.addAll(registries.trackedSlots)
+            leftover.addAll(registries.provisionalSlots)
+        }
         leftover.distinct().forEach { slot -> cleanup.attempt("worker") { destroyer.destroySlot(slot, deadline) } }
     }
 
@@ -556,31 +569,6 @@ internal object WorkerResourceRetirement {
         markRetired: () -> Unit,
     ) {
         cleanup.attempt(resource) { terminalClose({ sockets.close(server) }, markRetired) }
-    }
-
-    fun retireProcess(
-        cleanup: CleanupCollector,
-        label: String,
-        process: PortalWorkerLaunchHandle,
-        deadline: Deadline?,
-        isDestroyed: () -> Boolean,
-        markDestroyed: () -> Unit,
-        isReaped: () -> Boolean,
-        markReaped: (Boolean) -> Unit,
-        unreapedMessage: () -> String,
-    ) {
-        if (!isDestroyed()) {
-            attemptInterruptibleRetirement(cleanup, label) {
-                process.terminate(deadline)
-                markDestroyed()
-            }
-        }
-        if (!isReaped()) {
-            attemptInterruptibleRetirement(cleanup, "$label reap") {
-                val exited = process.awaitExit(deadline.retirementWaitMillis(WORKER_REAP_TIMEOUT_MS), TimeUnit.MILLISECONDS)
-                markReaped(checkRetiredOrInterrupted(exited, unreapedMessage))
-            }
-        }
     }
 
     fun retireCgroup(

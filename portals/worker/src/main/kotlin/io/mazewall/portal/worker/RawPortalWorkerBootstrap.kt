@@ -76,14 +76,18 @@ internal object RawPortalWorkerBootstrap {
     fun createDispatcher(
         config: RawPortalWorkerConfig,
         parentLoader: ClassLoader,
+        maxResponseBytes: Int = PortalFrame.MAX_PAYLOAD,
     ): RawPortalDispatcherHandle {
+        require(maxResponseBytes in 1..PortalFrame.MAX_PAYLOAD) {
+            "raw portal maxResponseBytes out of bounds: $maxResponseBytes"
+        }
         val urls = config.handlerClasspath.map { it.toUri().toURL() }.toTypedArray()
         val loader = URLClassLoader(urls, parentLoader)
         return io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
             action = {
                 val handler = loadAndInstantiateHandler(config.handlerClassName, loader)
                 val dispatcher = PortalWorkerDispatcher { method, payload, capabilities ->
-                    dispatchRaw(handler, method, payload, capabilities)
+                    dispatchRaw(handler, method, payload, capabilities, maxResponseBytes)
                 }
                 RawPortalDispatcherHandle(dispatcher, AutoCloseable { loader.close() })
             },
@@ -154,15 +158,16 @@ internal object RawPortalWorkerBootstrap {
         method: PortalMethod,
         payload: ByteArray,
         capabilities: List<Capability.ReadFd>,
+        maxResponseBytes: Int,
     ): ByteArray {
         if (method != PortalInternalMethods.RAW_INVOKE) {
             throw PortalMalformedPayloadException("raw portal worker rejected unexpected method: $method")
         }
         val request = RawPortalProtocol.decodeRequest(payload)
         val response = handler.handle(request.toolId, request.payload, capabilities)
-        if (response.size > PortalFrame.MAX_PAYLOAD) {
+        if (response.size > maxResponseBytes) {
             throw PortalMalformedPayloadException(
-                "raw portal handler response exceeds protocol limit (${response.size} > ${PortalFrame.MAX_PAYLOAD})",
+                "raw portal handler response exceeds configured limit (${response.size} > $maxResponseBytes)",
             )
         }
         return response

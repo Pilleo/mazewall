@@ -125,6 +125,8 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
         }
     }
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Capture any Throwable during close so cycle.failure publishes before releasing joiners.
+    @Suppress("TooGenericExceptionCaught")
     override fun close() {
         var closer = false
         val cycle = synchronized(lock) {
@@ -147,16 +149,23 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(closeTimeoutMs)
         val failures = ArrayList<Throwable>()
         val attempted = HashSet<Entry<T>>()
+        var primary: Throwable? = null
         try {
             retireAvailable(owners, attempted, failures)
             joinAcquisitions(owners, attempted, failures, deadline)
-            val primary = failures.fold<Throwable, Throwable?>(null) { acc, next -> CleanupFailures.merge(acc, next) }
-            cycle.failure = primary
-            publishClose(owners, primary)
-            primary?.let { throw it }
+            primary = failures.fold<Throwable, Throwable?>(null) { acc, next -> CleanupFailures.merge(acc, next) }
+        } catch (failure: Throwable) {
+            primary = CleanupFailures.merge(primary, failure)
         } finally {
+            try {
+                publishClose(owners, primary)
+            } catch (publishFailure: Throwable) {
+                primary = CleanupFailures.merge(primary, publishFailure)
+            }
+            cycle.failure = primary
             cycle.done.countDown()
         }
+        primary?.let { throw it }
     }
 
     private fun retireAvailable(

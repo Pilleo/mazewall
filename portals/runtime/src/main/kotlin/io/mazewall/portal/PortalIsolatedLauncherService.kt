@@ -1,14 +1,23 @@
 package io.mazewall.portal
 
+import io.mazewall.ffi.Layouts
+import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.memory.ManagedSegment
+import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.PollFdSegment
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.socket.NonblockingUnixStream
 import io.mazewall.platform.socket.RealSocketManager
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -27,6 +36,12 @@ internal class PortalIsolatedLauncherService private constructor(
 ) : AutoCloseable {
     private val running = AtomicBoolean(true)
     private val serverClosed = AtomicBoolean()
+    private val loopStarted = AtomicBoolean()
+    private val loopExited = CountDownLatch(1)
+    private val resourcesRetired = AtomicBoolean()
+    private val closeLock = Any()
+
+    @Volatile private var loopThread: Thread? = null
     private val executor =
         ThreadPoolExecutor(
             0,
@@ -38,25 +53,62 @@ internal class PortalIsolatedLauncherService private constructor(
         )
 
     fun run() {
+        loopThread = Thread.currentThread()
+        loopStarted.set(true)
         try {
-            while (running.get()) {
-                val control =
-                    try {
-                        RealSocketManager.accept(server)
-                    } catch (failure: IllegalStateException) {
-                        if (!running.get()) break
-                        throw failure
-                    }
-                try {
-                    executor.execute { serveSession(control) }
-                } catch (_: RejectedExecutionException) {
-                    RealSocketManager.close(control)
+            NativeArena.ofConfined().use { arena ->
+                val pollFd = PollFdSegment.of(arena.allocate(Layouts.POLLFD))
+                pollFd.setFd(server.value)
+                pollFd.setEvents(NativeConstants.POLLIN)
+                while (running.get()) {
+                    pollNextControl(pollFd)?.let(::dispatchAccepted)
                 }
             }
         } finally {
+            loopExited.countDown()
             close()
         }
     }
+
+    private fun pollNextControl(pollFd: PollFdSegment): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? {
+        val count =
+            when (val pollRes = LinuxNative.raw.poll(pollFd.managed, 1L, ACCEPT_POLL_MS)) {
+                is LinuxNative.SyscallResult.Success -> pollRes.value
+                is LinuxNative.SyscallResult.Error -> {
+                    if (pollRes.errno == NativeConstants.EINTR || !running.get()) return null
+                    error("isolated launcher accept poll failed errno=${pollRes.errno}")
+                }
+            }
+        if (count <= 0L || (pollFd.getRevents().toInt() and NativeConstants.POLLIN.toInt()) == 0) {
+            return null
+        }
+        return acceptNonblockingOrNull()
+    }
+
+    private fun dispatchAccepted(control: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
+        try {
+            executor.execute { serveSession(control) }
+        } catch (_: RejectedExecutionException) {
+            RealSocketManager.close(control)
+        }
+    }
+
+    private fun acceptNonblockingOrNull(): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? =
+        when (val accepted = LinuxNative.networking.accept4(server, ManagedSegment.NULL, ManagedSegment.NULL, NativeConstants.SOCK_CLOEXEC)) {
+            is LinuxNative.SyscallResult.Success ->
+                accepted.getFdOrThrow("isolated launcher accept", FileDescriptorRole.UnixSocket)
+            is LinuxNative.SyscallResult.Error -> {
+                val transient =
+                    accepted.errno == NativeConstants.EAGAIN ||
+                        accepted.errno == NativeConstants.EINTR ||
+                        accepted.errno == ECONNABORTED
+                if (transient || !running.get()) {
+                    null
+                } else {
+                    error("isolated launcher accept4 failed errno=${accepted.errno}")
+                }
+            }
+        }
 
     @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [worker-boundary] Log launcher session Exceptions without killing accept loop; Errors propagate.
     private fun serveSession(control: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
@@ -73,20 +125,33 @@ internal class PortalIsolatedLauncherService private constructor(
     }
 
     override fun close() {
-        if (!running.compareAndSet(true, false) && serverClosed.get()) return
+        running.set(false)
         val retirement = io.mazewall.platform.fd
             .ResourceRetirement()
-        if (serverClosed.compareAndSet(false, true)) {
-            retirement.attempt { RealSocketManager.close(server) }
-        }
-        executor.shutdown()
-        retirement.attempt {
-            check(executor.awaitTermination(SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-                "isolated launcher sessions did not retire before shutdown"
+        if (loopStarted.get() && loopThread !== Thread.currentThread()) {
+            retirement.attempt {
+                check(loopExited.await(SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                    "isolated launcher accept loop did not exit before shutdown"
+                }
             }
         }
-        retirement.attempt { Files.deleteIfExists(registry.socketPath) }
-        retirement.attempt { serviceLock.close() }
+        synchronized(closeLock) {
+            if (!resourcesRetired.compareAndSet(false, true)) {
+                retirement.finish()
+                return
+            }
+            if (serverClosed.compareAndSet(false, true)) {
+                retirement.attempt { RealSocketManager.close(server) }
+            }
+            executor.shutdown()
+            retirement.attempt {
+                check(executor.awaitTermination(SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                    "isolated launcher sessions did not retire before shutdown"
+                }
+            }
+            retirement.attempt { Files.deleteIfExists(registry.socketPath) }
+            retirement.attempt { serviceLock.close() }
+        }
         retirement.finish()
     }
 
@@ -99,6 +164,7 @@ internal class PortalIsolatedLauncherService private constructor(
                     PortalIsolatedLauncherRecovery.reconcile(registry)
                     PortalIsolatedLauncherSocket.reconcile(registry.socketPath, 0, registry.brokerGid)
                     val openedServer = RealSocketManager.createUnixServer(registry.socketPath.toString()).also { server = it }
+                    NonblockingUnixStream.setNonblocking(LinuxNative.raw, openedServer).getOrThrow("isolated launcher O_NONBLOCK")
                     Files.setAttribute(registry.socketPath, "unix:uid", 0, NOFOLLOW_LINKS)
                     Files.setAttribute(registry.socketPath, "unix:gid", registry.brokerGid.toInt(), NOFOLLOW_LINKS)
                     Files.setPosixFilePermissions(registry.socketPath, PosixFilePermissions.fromString("rw-rw----"))
@@ -128,6 +194,8 @@ internal class PortalIsolatedLauncherService private constructor(
             )
         }
 
+        private const val ECONNABORTED = 103
+        private const val ACCEPT_POLL_MS = 50
         private const val SHUTDOWN_TIMEOUT_SECONDS = 15L
         private val LOGGER = Logger.getLogger(PortalIsolatedLauncherService::class.java.name)
     }

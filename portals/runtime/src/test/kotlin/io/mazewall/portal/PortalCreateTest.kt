@@ -37,6 +37,14 @@ class PortalCreateTest {
         }
         assertTrue(failure.message.orEmpty().contains("schema does not match"))
     }
+
+    @Test
+    fun `missing generated contract annotation fails closed before acquiring a broker`() {
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            Portal.create(UnannotatedGuest::class.java, "stub-schema") { error("must not acquire a broker") }
+        }
+        assertTrue(failure.message.orEmpty().contains("missing @PortalGeneratedContract"))
+    }
 }
 
 interface IdentifiedGuest
@@ -46,3 +54,9 @@ interface IdentifiedGuest
 class IdentifiedGuestPortalStub(
     val broker: ProcessBroker,
 ) : IdentifiedGuest
+
+interface UnannotatedGuest
+
+class UnannotatedGuestPortalStub(
+    val broker: ProcessBroker,
+) : UnannotatedGuest

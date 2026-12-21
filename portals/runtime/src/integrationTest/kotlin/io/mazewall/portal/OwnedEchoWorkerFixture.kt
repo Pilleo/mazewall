@@ -17,6 +17,8 @@ interface ValidatedReplyService {
 
 interface SecondaryReplyService : ValidatedReplyService
 
+@OptIn(io.mazewall.platform.lifecycle.MazewallInternal::class)
+@PortalGeneratedContract("validated-reply-fixture")
 class SecondaryReplyServicePortalStub(
     broker: ProcessBroker,
 ) : SecondaryReplyService {
@@ -25,6 +27,8 @@ class SecondaryReplyServicePortalStub(
     override fun call(mode: String): String = delegate.callWithMethod(4243, mode)
 }
 
+@OptIn(io.mazewall.platform.lifecycle.MazewallInternal::class)
+@PortalGeneratedContract("validated-reply-fixture")
 class ValidatedReplyServicePortalStub(
     private val broker: ProcessBroker,
 ) : ValidatedReplyService {
@@ -110,6 +114,7 @@ internal fun validatedReplyWorkerBundle(
             import java.nio.ByteBuffer;
             import java.nio.ByteOrder;
             import java.nio.charset.StandardCharsets;
+            @io.mazewall.portal.PortalGeneratedContract(schemaId = "${manifest.schemaId}")
             public class ValidatedReplyPortalDispatcher {
                 public static final ValidatedReplyPortalDispatcher INSTANCE = new ValidatedReplyPortalDispatcher();
                 public int[] getMETHOD_IDS() { return new int[] {4242}; }
@@ -158,6 +163,7 @@ internal fun validatedReplyWorkerBundle(
         """.trimIndent()
         sources["SecondaryReplyPortalDispatcher.java"] = """
             package fixture;
+            @io.mazewall.portal.PortalGeneratedContract(schemaId = "${additionalManifests.first().schemaId}")
             public class SecondaryReplyPortalDispatcher extends ValidatedReplyPortalDispatcher {
                 public static final SecondaryReplyPortalDispatcher INSTANCE = new SecondaryReplyPortalDispatcher();
                 public int[] getMETHOD_IDS() { return new int[] {4243}; }
@@ -165,7 +171,7 @@ internal fun validatedReplyWorkerBundle(
         """.trimIndent()
     }
     val sourceFiles = sources.map { (name, text) -> source.resolve(name).also { Files.writeString(it, text) } }
-    val arguments = listOf("-d", classes.toString()) + sourceFiles.map(Path::toString)
+    val arguments = listOf("-cp", System.getProperty("java.class.path"), "-d", classes.toString()) + sourceFiles.map(Path::toString)
     check(ToolProvider.getSystemJavaCompiler().run(null, null, null, *arguments.toTypedArray()) == 0) { "validated reply fixture Java compilation failed" }
     val jar = work.resolve("validated-reply-fixture.jar")
     JarOutputStream(Files.newOutputStream(jar)).use { output ->
@@ -275,6 +281,7 @@ internal fun ownedEchoWorkerFixture(
             "package fixture; public class OwnedEchoImpl implements io.mazewall.portal.OwnedEchoService { public OwnedEchoImpl() {} public String echo(String value) { return $echoExpression; } }",
         "OwnedEchoPortalDispatcher.java" to """
             package fixture;
+            @io.mazewall.portal.PortalGeneratedContract(schemaId = "${manifest.schemaId}")
             public class OwnedEchoPortalDispatcher {
                 public static final OwnedEchoPortalDispatcher INSTANCE = new OwnedEchoPortalDispatcher();
                 public int[] getMETHOD_IDS() { return new int[] {4242}; }
@@ -284,7 +291,7 @@ internal fun ownedEchoWorkerFixture(
             }
         """.trimIndent(),
     ).map { (name, text) -> source.resolve(name).also { Files.writeString(it, text) } }
-    val arguments = listOf("-d", classes.toString()) + sources.map(Path::toString)
+    val arguments = listOf("-cp", System.getProperty("java.class.path"), "-d", classes.toString()) + sources.map(Path::toString)
     check(ToolProvider.getSystemJavaCompiler().run(null, null, null, *arguments.toTypedArray()) == 0) { "worker fixture Java compilation failed" }
     val jar = directory.resolve("owned-echo-fixture.jar")
     JarOutputStream(Files.newOutputStream(jar)).use { output ->
