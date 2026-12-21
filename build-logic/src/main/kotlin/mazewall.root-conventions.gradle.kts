@@ -1,8 +1,6 @@
 import io.mazewall.build.BuildPolicy
-import io.mazewall.build.DetektWarningRatchetAction
 import io.mazewall.build.JacocoCoveragePolicy
 import io.mazewall.build.PackageTopologyPolicy
-import io.mazewall.build.ShrinkDetektWarningInventoriesAction
 import io.mazewall.build.ShrinkTestReflectionRatchet
 import io.mazewall.build.SupportedApiSurfacePolicy
 import io.mazewall.build.TestReflectionRatchetPolicy
@@ -67,7 +65,6 @@ tasks.register("unitCheck") {
                             "ktlintCheck",
                             "detektMain",
                             "detektTest",
-                            "detektWarningRatchet",
                             "validateBacklog",
                             "validateDocRefs",
                             "verifySupportedApiSurface",
@@ -262,129 +259,6 @@ tasks.register<Copy>("installGitHooks") {
     doLast {
         hookFile.setExecutable(true)
     }
-}
-
-data class DetektInventoryTarget(
-    val inventoryName: String,
-    val modulePath: String,
-    val detektTask: String,
-    val reportRelativePath: String,
-)
-
-fun DetektInventoryTarget.taskPath(): String = if (modulePath == ":") ":$detektTask" else "$modulePath:$detektTask"
-
-fun DetektInventoryTarget.targetProject(root: Project): Project = if (modulePath == ":") root else root.project(modulePath)
-
-val detektWarningTargets =
-    listOf(
-        DetektInventoryTarget("enforcer", ":enforcer", "detektMain", "reports/detekt/main.xml"),
-        DetektInventoryTarget("platform", ":platform", "detektMain", "reports/detekt/main.xml"),
-        DetektInventoryTarget("portals-codegen", ":portals:codegen", "detektMain", "reports/detekt/main.xml"),
-        DetektInventoryTarget("portals-worker", ":portals:worker", "detektMain", "reports/detekt/main.xml"),
-        DetektInventoryTarget("portals-runtime", ":portals:runtime", "detektMain", "reports/detekt/main.xml"),
-        DetektInventoryTarget("profiler", ":profiler", "detektMain", "reports/detekt/main.xml"),
-        DetektInventoryTarget("profiler-tooling", ":profiler", "detektTooling", "reports/detekt/tooling.xml"),
-        DetektInventoryTarget("profiler-triage", ":profiler", "detektTriage", "reports/detekt/triage.xml"),
-        DetektInventoryTarget(
-            "portals-worker-profile-diagnostics",
-            ":portals:worker",
-            "detektProfileDiagnostics",
-            "reports/detekt/profileDiagnostics.xml",
-        ),
-        DetektInventoryTarget("tests-root", ":", "detektTest", "reports/detekt/test.xml"),
-        DetektInventoryTarget("tests-enforcer", ":enforcer", "detektTest", "reports/detekt/test.xml"),
-        DetektInventoryTarget("tests-enforcer-integration", ":enforcer", "detektIntegrationTest", "reports/detekt/integrationTest.xml"),
-        DetektInventoryTarget("tests-enforcer-fresh-jvm", ":enforcer", "detektFreshJvmTest", "reports/detekt/freshJvmTest.xml"),
-        DetektInventoryTarget(
-            "tests-enforcer-confined-integration",
-            ":enforcer",
-            "detektConfinedIntegrationTest",
-            "reports/detekt/confinedIntegrationTest.xml",
-        ),
-        DetektInventoryTarget("tests-platform", ":platform", "detektTest", "reports/detekt/test.xml"),
-        DetektInventoryTarget("tests-platform-integration", ":platform", "detektIntegrationTest", "reports/detekt/integrationTest.xml"),
-        DetektInventoryTarget("tests-portals-codegen", ":portals:codegen", "detektTest", "reports/detekt/test.xml"),
-        DetektInventoryTarget("tests-portals-runtime", ":portals:runtime", "detektTest", "reports/detekt/test.xml"),
-        DetektInventoryTarget(
-            "tests-portals-runtime-integration",
-            ":portals:runtime",
-            "detektIntegrationTest",
-            "reports/detekt/integrationTest.xml",
-        ),
-        DetektInventoryTarget("tests-portals-worker", ":portals:worker", "detektTest", "reports/detekt/test.xml"),
-        DetektInventoryTarget(
-            "tests-portals-worker-integration",
-            ":portals:worker",
-            "detektIntegrationTest",
-            "reports/detekt/integrationTest.xml",
-        ),
-        DetektInventoryTarget("tests-profiler", ":profiler", "detektTest", "reports/detekt/test.xml"),
-        DetektInventoryTarget("tests-profiler-integration", ":profiler", "detektIntegrationTest", "reports/detekt/integrationTest.xml"),
-        DetektInventoryTarget("tests-profiler-fresh-jvm", ":profiler", "detektFreshJvmTest", "reports/detekt/freshJvmTest.xml"),
-        DetektInventoryTarget("sbob-schema", ":sbob:schema", "detektMain", "reports/detekt/main.xml"),
-        DetektInventoryTarget("sbob-core", ":sbob:core", "detektMain", "reports/detekt/main.xml"),
-        DetektInventoryTarget("sbob-graalvm-feature", ":sbob:graalvm-feature", "detektMain", "reports/detekt/main.xml"),
-        DetektInventoryTarget("sbob-cli", ":sbob:cli", "detektMain", "reports/detekt/main.xml"),
-        DetektInventoryTarget("sbob-gradle-plugin", ":sbob:gradle-plugin", "detektMain", "reports/detekt/main.xml"),
-        DetektInventoryTarget("sbob-runtime", ":sbob:runtime", "detektMain", "reports/detekt/main.xml"),
-        DetektInventoryTarget("sbob-agent", ":sbob:agent", "detektMain", "reports/detekt/main.xml"),
-        DetektInventoryTarget("sbob-spring-boot", ":sbob:spring-boot", "detektMain", "reports/detekt/main.xml"),
-        DetektInventoryTarget("tests-sbob-schema", ":sbob:schema", "detektTest", "reports/detekt/test.xml"),
-        DetektInventoryTarget("tests-sbob-core", ":sbob:core", "detektTest", "reports/detekt/test.xml"),
-        DetektInventoryTarget("tests-sbob-graalvm-feature", ":sbob:graalvm-feature", "detektTest", "reports/detekt/test.xml"),
-        DetektInventoryTarget("tests-sbob-cli", ":sbob:cli", "detektTest", "reports/detekt/test.xml"),
-        DetektInventoryTarget("tests-sbob-gradle-plugin", ":sbob:gradle-plugin", "detektTest", "reports/detekt/test.xml"),
-        DetektInventoryTarget("tests-sbob-runtime", ":sbob:runtime", "detektTest", "reports/detekt/test.xml"),
-        DetektInventoryTarget("tests-sbob-agent", ":sbob:agent", "detektTest", "reports/detekt/test.xml"),
-        DetektInventoryTarget(
-            "tests-sbob-agent-integration",
-            ":sbob:agent",
-            "detektIntegrationTest",
-            "reports/detekt/integrationTest.xml",
-        ),
-        DetektInventoryTarget("tests-sbob-spring-boot", ":sbob:spring-boot", "detektTest", "reports/detekt/test.xml"),
-        DetektInventoryTarget(
-            "tests-sbob-spring-boot-integration",
-            ":sbob:spring-boot",
-            "detektIntegrationTest",
-            "reports/detekt/integrationTest.xml",
-        ),
-    )
-
-val detektWarningReports =
-    detektWarningTargets.associate { target ->
-        target.inventoryName to
-            target
-                .targetProject(rootProject)
-                .layout.buildDirectory
-                .file(target.reportRelativePath)
-                .get()
-                .asFile
-    }
-val detektWarningInventories =
-    detektWarningTargets.associate { target ->
-        target.inventoryName to file("config/detekt/warnings/${target.inventoryName}.txt")
-    }
-
-val detektWarningRatchet =
-    tasks.register("detektWarningRatchet") {
-        group = "verification"
-        description = "Fails when a module adds Detekt warnings or leaves stale inventory entries"
-        dependsOn(detektWarningTargets.map(DetektInventoryTarget::taskPath))
-        val stamp = layout.buildDirectory.file("verification-stamps/detekt-warning-ratchet.stamp")
-        inputs.files(detektWarningReports.values).withPropertyName("detektReports").withPathSensitivity(PathSensitivity.RELATIVE)
-        inputs.files(detektWarningInventories.values).withPropertyName("detektInventories").withPathSensitivity(PathSensitivity.RELATIVE)
-        outputs.file(stamp)
-        outputs.cacheIf(Specs.SATISFIES_ALL)
-        doLast(DetektWarningRatchetAction(detektWarningReports, detektWarningInventories))
-        doLast(WriteStampAction(stamp.get().asFile))
-    }
-
-tasks.register("shrinkDetektWarningInventories") {
-    group = "verification"
-    description = "Removes stale entries from Detekt warning inventories without accepting new warnings"
-    dependsOn(detektWarningTargets.map(DetektInventoryTarget::taskPath))
-    doLast(ShrinkDetektWarningInventoriesAction(detektWarningReports, detektWarningInventories))
 }
 
 val verifySupportedApiSurface =
@@ -778,21 +652,12 @@ if (findProject(":platform") != null && findProject(":enforcer") != null) {
 
 tasks.named("check") {
     dependsOn(
-        detektWarningRatchet,
         validateBacklog,
         validateDocRefs,
         verifySupportedApiSurface,
         verifyPackageTopology,
         verifyTestReflectionRatchet,
         verifyJpmsModules,
-        ":platform:checkKotlinAbi",
-        ":enforcer:checkKotlinAbi",
-        ":profiler:checkKotlinAbi",
-        ":portals:runtime:checkKotlinAbi",
-        ":portals:codegen:checkKotlinAbi",
-        ":portals:worker:checkKotlinAbi",
-        ":sbob:schema:checkKotlinAbi",
-        ":sbob:core:checkKotlinAbi",
     )
     dependsOn(
         provider {

@@ -21,7 +21,11 @@ java {
 
 tasks.withType<JavaCompile>().configureEach {
     options.release.set(BuildPolicy.RELEASE_VERSION)
-    options.compilerArgs.addAll(listOf("-Xlint:deprecation", "-Xlint:unchecked"))
+    val compilerArgs = mutableListOf("-Xlint:deprecation", "-Xlint:unchecked")
+    if (name == "compileJava") {
+        compilerArgs.add("-Werror")
+    }
+    options.compilerArgs.addAll(compilerArgs)
     if (name != "compileJava") {
         modularity.inferModulePath.set(false)
     }

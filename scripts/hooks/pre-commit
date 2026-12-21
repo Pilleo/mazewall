@@ -130,7 +130,8 @@ fi
 CURRENT_STAGE="audit"
 FORBIDDEN_PATTERNS=(
   "FallbackBehavior.WARN_AND_BYPASS"
-  "seccomp_filter_flag"
+  "SECCOMP_FILTER_FLAG_(LOG|SPEC_ALLOW)"
+  "SECCOMP_FILTER_FLAG_TSYNC.*SECCOMP_FILTER_FLAG_NEW_LISTENER|SECCOMP_FILTER_FLAG_NEW_LISTENER.*SECCOMP_FILTER_FLAG_TSYNC"
   "sun.misc.Unsafe"
 )
 
@@ -316,7 +317,7 @@ if [[ -d "$ROOT_DIR/build-logic" ]] && grep -Eq '^build-logic/' <<< "$STAGED_FIL
   CURRENT_STAGE="build_logic"
   echo "==> Staged changes touch build-logic/; running fast plugin validation and unit tests..."
   build_logic_rc=0
-  run_locked_timed ./gradlew -p build-logic validatePlugins test --build-cache --configuration-cache > /tmp/mazewall-precommit-build-logic.log 2>&1 || build_logic_rc=$?
+  run_locked_timed ./gradlew -p build-logic validatePlugins ktlintCheck test jacocoTestCoverageVerification --build-cache --configuration-cache > /tmp/mazewall-precommit-build-logic.log 2>&1 || build_logic_rc=$?
   LOCK_WAIT_S=$((LOCK_WAIT_S + TIMED_STAGE_WAIT_S))
   BUILD_LOGIC_S=$TIMED_STAGE_RUN_S
   if (( build_logic_rc != 0 )); then
@@ -342,22 +343,6 @@ if [[ -d "$ROOT_DIR/tools/ci" ]] && grep -Eq '^(tools/ci/|\.github/|scripts/)' <
     echo "ERROR: tools/ci check failed. Commit aborted. Full log: /tmp/mazewall-precommit-tools-ci.log"
     exit 1
   fi
-fi
-
-# 4. Optional AST-grep structural verification (cleanly skips if ast-grep is unavailable)
-CURRENT_STAGE="ast_grep"
-AST_GREP_BIN=""
-if [ -f "$ROOT_DIR/scripts/find-tool.sh" ]; then
-  # shellcheck source=scripts/find-tool.sh
-  source "$ROOT_DIR/scripts/find-tool.sh"
-  AST_GREP_BIN="$(find_ast_grep 2>/dev/null || true)"
-elif command -v ast-grep >/dev/null 2>&1; then
-  AST_GREP_BIN="$(command -v ast-grep)"
-fi
-
-if [ -n "$AST_GREP_BIN" ] && [ -x "$AST_GREP_BIN" ] && [ -f "$ROOT_DIR/sgconfig.yml" ]; then
-  echo "==> Running AST-level structural checks (ast-grep)..."
-  "$AST_GREP_BIN" scan --no-repo-update || true
 fi
 
 CURRENT_STAGE="done"
