@@ -21,6 +21,18 @@ allprojects {
                 content { excludeGroup 'io.mazewall' }
             }
         } else {
+            def isCi = providers.environmentVariable('CI').orNull?.equalsIgnoreCase('true') ||
+                providers.environmentVariable('GITHUB_ACTIONS').orNull?.equalsIgnoreCase('true')
+            if (isCi) {
+                maven {
+                    name = 'GoogleMavenCentralMirror'
+                    url = uri('https://maven-central.storage-download.googleapis.com/maven2/')
+                    mavenContent {
+                        releasesOnly()
+                    }
+                    content { excludeGroup 'io.mazewall' }
+                }
+            }
             mavenCentral {
                 content { excludeGroup 'io.mazewall' }
             }
@@ -38,7 +50,7 @@ configurations {
 }
 
 dependencies {
-    def springBootVersion = providers.gradleProperty('consumerSpringBootVersion').getOrElse('4.2.0')
+    def springBootVersion = providers.gradleProperty('consumerSpringBootVersion').getOrElse('4.2.1')
     springBaseline platform("org.springframework.boot:spring-boot-dependencies:${springBootVersion}")
     springBaseline 'org.springframework:spring-aop'
     springBaseline 'org.springframework:spring-jdbc'

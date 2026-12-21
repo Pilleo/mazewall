@@ -833,6 +833,17 @@ style:
         active: false
     RedundantConstructorKeyword:
         active: false
+    RedundantExplicitOperatorCall:
+        active: true
+        operators:
+            - "not"
+            - "unaryPlus"
+            - "unaryMinus"
+            - "plus"
+            - "minus"
+            - "times"
+            - "div"
+            - "rem"
     RedundantExplicitType:
         active: false
     RedundantVisibilityModifier:

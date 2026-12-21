@@ -88,15 +88,29 @@ class BuildConventionsSmokeFunctionalTest {
             """
             dependencyResolutionManagement {
                 repositoriesMode.set(org.gradle.api.initialization.resolve.RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-                repositories { mavenCentral() }
+                repositories {
+                    val isCi =
+                        providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
+                            providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true)
+                    if (isCi) {
+                        maven {
+                            name = "GoogleMavenCentralMirror"
+                            url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+                            mavenContent {
+                                releasesOnly()
+                            }
+                        }
+                    }
+                    mavenCentral()
+                }
                 versionCatalogs {
                     create("libs") {
                         version("jacoco", "0.8.16")
                         version("ktlintEngine", "2.0.0")
                         version("kotlin", "2.5.0")
-                        version("springBoot4", "4.2.0")
+                        version("springBoot4", "4.2.1")
                         library("kotlinxSerialization", "org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
-                        library("spring-boot4-bom", "org.springframework.boot:spring-boot-dependencies:4.2.0")
+                        library("spring-boot4-bom", "org.springframework.boot:spring-boot-dependencies:4.2.1")
                     }
                 }
             }
