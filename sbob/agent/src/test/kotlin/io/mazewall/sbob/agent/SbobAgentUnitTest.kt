@@ -54,8 +54,22 @@ class SbobAgentUnitTest {
         assertEquals(false, parsed.haltOnFailure)
         assertEquals(setOf(Path.of("/var/tmp").toAbsolutePath(), Path.of("/var/work").toAbsolutePath()), parsed.writableOverridePaths)
 
-        val propDefaults = AgentOptions.parse(null, mapOf("sbob.agent.kernelMode" to "dry-run"))
-        assertEquals(KernelMode.DRY_RUN, propDefaults.kernelMode)
+        val propDefaults = AgentOptions.parse(null, mapOf("sbob.agent.kernelMode" to "enforce"))
+        assertEquals(KernelMode.ENFORCE, propDefaults.kernelMode)
+
+        val propRoTrue = AgentOptions.parse(null, mapOf("sbob.agent.requireReadOnlyMount" to "true"))
+        assertEquals(true, propRoTrue.requireReadOnlyMountOverride)
+
+        for (badProps in listOf(
+            mapOf("sbob.agent.kernelMode" to "dry-run"),
+            mapOf("sbob.agent.kernelMode" to "observe"),
+            mapOf("sbob.agent.requireReadOnlyMount" to "false"),
+            mapOf("sbob.agent.writablePaths" to "/tmp"),
+            mapOf("sbob.agent.observeReport" to "/tmp/sbob-observe.json"),
+        )) {
+            val ex = assertThrows<SbobFailureException> { AgentOptions.parse(null, badProps) }
+            assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, ex.exitCode)
+        }
 
         val observeParsed =
             AgentOptions.parse(
@@ -74,6 +88,7 @@ class SbobAgentUnitTest {
             "kernelMode=enforce,observeReport=/tmp/x.json",
             "kernelMode=dry-run,observeReport=/tmp/x.json",
             "kernelMode=observe,observeReport= ",
+            "writablePaths= ",
         )) {
             val ex = assertThrows<SbobFailureException> { AgentOptions.parse(bad, emptyMap()) }
             assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, ex.exitCode)
@@ -317,6 +332,41 @@ class SbobAgentUnitTest {
                 cldrBytes,
             ),
         )
+
+        val bootAppModule = ModuleLayer.boot().findModule("jdk.compiler").orElse(null)
+        if (bootAppModule != null) {
+            assertNull(
+                tx.transform(
+                    bootAppModule,
+                    ClassLoader.getSystemClassLoader(),
+                    "com/sun/tools/javac/Main",
+                    null,
+                    null,
+                    emptyClass(cf, "com/sun/tools/javac/Main"),
+                ),
+            )
+        }
+
+        val strictSysTx =
+            SbobClassFileTransformer(
+                guardEngine = BytecodeGuardEngine(bundle),
+                agentClassLoader = customChildOfPlatform,
+                systemClassLoader = ClassLoader.getSystemClassLoader(),
+            )
+        assertNotNull(
+            strictSysTx.transform(
+                null,
+                ClassLoader.getSystemClassLoader(),
+                "com/evil/UnnamedAppClass",
+                null,
+                null,
+                emptyClass(cf, "com/evil/UnnamedAppClass"),
+            ),
+        )
+
+        val corruptBytes = byteArrayOf(0x00, 0x01, 0x02, 0x03)
+        assertNotNull(tx.transform(null, null, null, null, null, corruptBytes))
+        assertNotNull(tx.transform(null, customChildOfPlatform, "jdk/proxy1/\$Proxy99", null, null, corruptBytes))
     }
 
     @Test
@@ -445,9 +495,13 @@ class SbobAgentUnitTest {
                 "io/mazewall/sbob/runtime/NativeLibraryLoadGuard#guardPath(Ljava/lang/String;)Ljava/lang/String;",
                 "java/lang/Runtime#load(Ljava/lang/String;)V",
                 "io/mazewall/sbob/runtime/NativeLibraryLoadGuard#guardLibraryName(Ljava/lang/String;)Ljava/lang/String;",
+                "java/lang/String#indexOf(I)I",
+                "java/lang/System#load(Ljava/lang/String;)V",
                 "java/lang/System#loadLibrary(Ljava/lang/String;)V",
                 "java/lang/Runtime#getRuntime()Ljava/lang/Runtime;",
                 "io/mazewall/sbob/runtime/NativeLibraryLoadGuard#guardLibraryName(Ljava/lang/String;)Ljava/lang/String;",
+                "java/lang/String#indexOf(I)I",
+                "java/lang/Runtime#load(Ljava/lang/String;)V",
                 "java/lang/Runtime#loadLibrary(Ljava/lang/String;)V",
                 "io/mazewall/sbob/runtime/NativeLibraryLoadGuard#guardLibraryName(Ljava/lang/String;)Ljava/lang/String;",
                 "$ffmPkg/SymbolLookup#libraryLookup(Ljava/lang/String;L$ffmPkg/Arena;)L$ffmPkg/SymbolLookup;",
@@ -456,6 +510,16 @@ class SbobAgentUnitTest {
             ),
             invokeNames,
         )
+
+        val throwingLoader =
+            object : ClassLoader(null) {
+                override fun loadClass(name: String): Class<*> = throw AssertionError("Rewriter must not trigger classloading for '$name'")
+            }
+        val rewrittenWithThrowingLoader =
+            io.mazewall.sbob.agent.internal.NativeLibraryCallSiteRewriter
+                .rewriteIfNeeded(callerBytes, throwingLoader)
+        assertNotNull(rewrittenWithThrowingLoader)
+        assertEquals(emptyList<VerifyError>(), cf.verify(checkNotNull(rewrittenWithThrowingLoader)))
 
         val rawJar = buildMinimalAotJar(tmp.resolve("rewrite-raw.jar"))
         val sealedJar = tmp.resolve("rewrite-sealed.jar")

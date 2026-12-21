@@ -104,8 +104,15 @@ public object SbobKernelLockdown {
 
         val denyExecute = io.mazewall.sbob.schema.JvmEffect.JVM_EFFECT_PROCESS_EXEC in request.profile.processEffects.absentAndDenied
         val denyTcpBind = io.mazewall.sbob.schema.JvmEffect.JVM_EFFECT_NET_BIND_LISTEN in request.profile.processEffects.absentAndDenied
-        val applyLandlock = plan.landlockWritePaths != null && caps.landlockSupported && caps.landlockAbiVersion >= 1
+        val applyLandlock = plan.landlockWritePaths != null
         if (applyLandlock) {
+            if (!caps.landlockSupported || caps.landlockAbiVersion < 1) {
+                throw SbobFailureException(
+                    ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
+                    "Landlock ABI v1+ is required for Stage K0 write-allowlist confinement " +
+                        "(detected supported=${caps.landlockSupported}, abi=${caps.landlockAbiVersion})",
+                )
+            }
             backend.applyProcessLandlockWriteAllowlist(
                 writablePaths = checkNotNull(plan.landlockWritePaths),
                 tsync = false,

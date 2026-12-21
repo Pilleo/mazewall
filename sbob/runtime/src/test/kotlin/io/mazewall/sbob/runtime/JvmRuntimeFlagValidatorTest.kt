@@ -122,13 +122,26 @@ class JvmRuntimeFlagValidatorTest {
                 "-Xlog:gc*:file=/tmp/gc.log",
                 "-Xlog:gc*:\"/tmp/quoted.log\"",
                 "-Xlog:gc*:bare.log",
+                "-XX:StartFlightRecording",
+                "-XX:StartFlightRecording=name=disk=false",
+                "-XX:StartFlightRecording=disk=false,disk=true",
+                "-XX:StartFlightRecording=disk=false,dumponexit=TRUE",
                 "-XX:StartFlightRecording=filename=/tmp/rec.jfr",
                 "-XX:StartFlightRecording=dumponexit=true",
                 "-XX:FlightRecorderOptions=repository=/tmp/jfr",
+                "-XX:FlightRecorderOptions:dumppath=/tmp/jfr",
                 "-XX:+HeapDumpOnOutOfMemoryError",
+                "-XX:+HeapDumpBeforeFullGC",
+                "-XX:+HeapDumpAfterFullGC",
                 "-XX:HeapDumpPath=/tmp/oom.hprof",
                 "-XX:ErrorFile=/tmp/hs_err_%p.log",
                 "-XX:AllocateHeapAt=/dev/shm",
+                "-XX:+LogVMOutput",
+                "-XX:+LogCompilation",
+                "-XX:LogFile=/tmp/vm.log",
+                "-XX:+PerfDataSaveToFile",
+                "-XX:+DumpPerfMapAtExit",
+                "-Xloggc:/tmp/gc.log",
             )
         for (writerFlag in writers) {
             val ex =
@@ -144,18 +157,25 @@ class JvmRuntimeFlagValidatorTest {
             assertEquals(ExitCode.ERR_UNSUPPORTED_JVM_FILE_WRITER_FLAG, ex.exitCode)
         }
 
-        val mxBeanEx =
-            assertThrows<SbobFailureException> {
-                JvmRuntimeFlagValidator.validateStartup(
-                    profileW1,
-                    StartupFlagCheckInput(
-                        vmArgs = emptyList(),
-                        springPropertiesContent = "spring.aot.enabled=true\n",
-                        diagnosticFlags = mapOf("HeapDumpOnOutOfMemoryError" to "true"),
-                    ),
-                )
-            }
-        assertEquals(ExitCode.ERR_UNSUPPORTED_JVM_FILE_WRITER_FLAG, mxBeanEx.exitCode)
+        for (diagMap in listOf(
+            mapOf("HeapDumpOnOutOfMemoryError" to "true"),
+            mapOf("HeapDumpPath" to "/tmp/oom.hprof"),
+            mapOf("ErrorFile" to "/tmp/hs_err.log"),
+            mapOf("AllocateHeapAt" to "/dev/shm"),
+        )) {
+            val mxBeanEx =
+                assertThrows<SbobFailureException> {
+                    JvmRuntimeFlagValidator.validateStartup(
+                        profileW1,
+                        StartupFlagCheckInput(
+                            vmArgs = emptyList(),
+                            springPropertiesContent = "spring.aot.enabled=true\n",
+                            diagnosticFlags = diagMap,
+                        ),
+                    )
+                }
+            assertEquals(ExitCode.ERR_UNSUPPORTED_JVM_FILE_WRITER_FLAG, mxBeanEx.exitCode)
+        }
 
         JvmRuntimeFlagValidator.validateStartup(
             sampleProfile(writeProfile = WriteProfile.W2),

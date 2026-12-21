@@ -36,7 +36,7 @@ public class SbobClassFileTransformer(
         classBeingRedefined: Class<*>?,
         protectionDomain: ProtectionDomain?,
         classfileBuffer: ByteArray?,
-    ): ByteArray? = evaluateTransform(loader, className, classBeingRedefined != null, classfileBuffer)
+    ): ByteArray? = evaluateTransform(module, loader, className, classBeingRedefined != null, classfileBuffer)
 
     /** Intercepts classical 5-argument class definition and retransformation events. */
     public override fun transform(
@@ -45,16 +45,17 @@ public class SbobClassFileTransformer(
         classBeingRedefined: Class<*>?,
         protectionDomain: ProtectionDomain?,
         classfileBuffer: ByteArray?,
-    ): ByteArray? = evaluateTransform(loader, className, classBeingRedefined != null, classfileBuffer)
+    ): ByteArray? = evaluateTransform(null, loader, className, classBeingRedefined != null, classfileBuffer)
 
     private fun evaluateTransform(
+        module: Module?,
         loader: ClassLoader?,
         className: String?,
         isRedefinition: Boolean,
         classfileBuffer: ByteArray?,
     ): ByteArray? {
         val bytes = classfileBuffer ?: return null
-        val loaderKind = classifyLoader(loader, className)
+        val loaderKind = classifyLoader(module, loader, className)
         val isHidden = className == null
         val request = buildRequest(loaderKind, className, isHidden, isRedefinition, bytes)
         return when (val decision = guardEngine.evaluate(request)) {
@@ -106,7 +107,9 @@ public class SbobClassFileTransformer(
         loaderKind: LoaderKind,
         isHidden: Boolean,
     ): ByteArray? =
-        if (rewriteNativeLoadCalls && (loaderKind == LoaderKind.LAUNCHED_CLASSLOADER || isHidden)) {
+        if (rewriteNativeLoadCalls &&
+            (loaderKind == LoaderKind.LAUNCHED_CLASSLOADER || loaderKind == LoaderKind.APP_CLASSLOADER || isHidden)
+        ) {
             NativeLibraryCallSiteRewriter.rewriteIfNeeded(bytes, loader)
         } else {
             null
@@ -134,11 +137,12 @@ public class SbobClassFileTransformer(
     }
 
     private fun classifyLoader(
+        module: Module?,
         loader: ClassLoader?,
         className: String?,
     ): LoaderKind =
         when {
-            loader == null || loader === platformClassLoader -> LoaderKind.BOOTSTRAP
+            loader == null || loader === platformClassLoader || isBootLayerNamedModule(module) -> LoaderKind.BOOTSTRAP
             loader === agentClassLoader && agentClassLoader !== systemClassLoader -> LoaderKind.AGENT
             loader === systemClassLoader ->
                 if (className != null && className.startsWith(BOOT_LOADER_PREFIX)) {
@@ -151,6 +155,8 @@ public class SbobClassFileTransformer(
             else -> LoaderKind.LAUNCHED_CLASSLOADER
         }
 
+    private fun isBootLayerNamedModule(module: Module?): Boolean = module != null && module.isNamed && module.layer === ModuleLayer.boot()
+
     private fun isDynamicProxyName(internalName: String?): Boolean =
         internalName != null &&
             (
@@ -159,12 +165,12 @@ public class SbobClassFileTransformer(
                     internalName.contains("/\$Proxy")
             )
 
-    private fun extractProxyInterfaces(bytes: ByteArray): List<String>? =
+    private fun extractProxyInterfaces(bytes: ByteArray): List<String> =
         try {
             val model = ClassFile.of().parse(bytes)
             model.interfaces().map { it.asInternalName() }
         } catch (_: IllegalArgumentException) {
-            null
+            listOf(MALFORMED_CLASSFILE_SENTINEL)
         }
 
     private fun extractNestHost(bytes: ByteArray): String? =
@@ -177,11 +183,12 @@ public class SbobClassFileTransformer(
                 ?.nestHost()
                 ?.asInternalName()
         } catch (_: IllegalArgumentException) {
-            null
+            MALFORMED_CLASSFILE_SENTINEL
         }
 
     public companion object {
         private const val BOOT_LOADER_PREFIX = "org/springframework/boot/loader/"
+        private const val MALFORMED_CLASSFILE_SENTINEL = "<malformed-classfile>"
         private val skippedCallerPrefixes =
             listOf(
                 "io/mazewall/sbob/agent/",

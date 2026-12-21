@@ -52,11 +52,11 @@ class SbobLiveKernelEnforcementIntegrationTest {
 
         val caps = SbobKernelLockdown.defaultBackend().probeCapabilities()
         val kernelReady =
-            if (requireLandlock) {
-                caps.isLinux && caps.seccompSupported && caps.seccompTsyncSupported && caps.landlockSupported
-            } else {
-                caps.isLinux && caps.seccompSupported && caps.seccompTsyncSupported
-            }
+            caps.isLinux &&
+                caps.seccompSupported &&
+                caps.seccompTsyncSupported &&
+                caps.landlockSupported &&
+                caps.landlockAbiVersion >= 1
         Assumptions.assumeTrue(
             kernelReady,
             "Requires Linux kernel capabilities (requireLandlock=$requireLandlock, isLinux=${caps.isLinux}, " +
@@ -162,10 +162,31 @@ class SbobLiveKernelEnforcementIntegrationTest {
                 addAll(appArgs)
             }
         val proc = ProcessBuilder(cmd).start()
-        val stdout = proc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
-        val stderr = proc.errorStream.readAllBytes().toString(StandardCharsets.UTF_8)
-        assertTrue(proc.waitFor(30, TimeUnit.SECONDS), "Timed out waiting for live enforced child JVM: $cmd")
-        return ChildOutcome(proc.exitValue(), stdout, stderr)
+        val stdoutRef = java.util.concurrent.atomic
+            .AtomicReference("")
+        val stderrRef = java.util.concurrent.atomic
+            .AtomicReference("")
+        val outThread =
+            Thread
+                .ofPlatform()
+                .daemon(true)
+                .name("sbob-live-stdout")
+                .start { stdoutRef.set(proc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)) }
+        val errThread =
+            Thread
+                .ofPlatform()
+                .daemon(true)
+                .name("sbob-live-stderr")
+                .start { stderrRef.set(proc.errorStream.readAllBytes().toString(StandardCharsets.UTF_8)) }
+        val finished = proc.waitFor(30, TimeUnit.SECONDS)
+        if (!finished) {
+            proc.destroyForcibly()
+            proc.waitFor(5, TimeUnit.SECONDS)
+        }
+        outThread.join(5_000)
+        errThread.join(5_000)
+        assertTrue(finished, "Timed out waiting for live enforced child JVM: $cmd")
+        return ChildOutcome(proc.exitValue(), stdoutRef.get(), stderrRef.get())
     }
 
     private fun buildAndSealLiveFixtureJar(

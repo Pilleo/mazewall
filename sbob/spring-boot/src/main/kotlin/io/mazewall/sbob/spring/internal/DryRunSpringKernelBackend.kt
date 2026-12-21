@@ -35,6 +35,15 @@ internal class DryRunSpringKernelBackend : KernelEnforcementBackend {
         // Intentional no-op in dry-run mode.
     }
 
+    override fun applyProcessLandlockWriteAllowlist(
+        writablePaths: Set<Path>,
+        tsync: Boolean,
+        denyExecute: Boolean,
+        denyTcpBind: Boolean,
+    ) {
+        // Intentional no-op in dry-run mode.
+    }
+
     override fun applyPerTaskIoUringRestriction(allowConnect: Boolean) {
         // Intentional no-op in dry-run mode.
     }

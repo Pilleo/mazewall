@@ -359,6 +359,166 @@ class SbobKernelLockdownTest {
         assertEquals(ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE, tsyncErr.exitCode)
     }
 
+    @Test
+    fun `Stage K0 fails closed when write allowlist requires Landlock but kernel lacks ABI v1`(
+        @TempDir tmp: Path,
+    ) {
+        val noLandlock =
+            RecordingBackend(
+                KernelCapabilities(
+                    isLinux = true,
+                    seccompSupported = true,
+                    seccompTsyncSupported = true,
+                    landlockSupported = false,
+                    landlockAbiVersion = 0,
+                    landlockTsyncSupported = false,
+                ),
+            )
+        val w1Profile =
+            sampleProfile(
+                absent = listOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC, JvmEffect.JVM_EFFECT_IO_URING),
+                drops = listOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE),
+            )
+        val exNoLandlock =
+            assertThrows<SbobFailureException> {
+                SbobKernelLockdown.engageStageK0(
+                    StageK0Request(w1Profile, StartupFlagCheckInput(emptyList(), springPropertiesContent = "spring.aot.enabled=true\n")),
+                    noLandlock,
+                )
+            }
+        assertEquals(ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE, exNoLandlock.exitCode)
+
+        val abiZero =
+            RecordingBackend(
+                KernelCapabilities(
+                    isLinux = true,
+                    seccompSupported = true,
+                    seccompTsyncSupported = true,
+                    landlockSupported = true,
+                    landlockAbiVersion = 0,
+                    landlockTsyncSupported = false,
+                ),
+            )
+        val exAbiZero =
+            assertThrows<SbobFailureException> {
+                SbobKernelLockdown.engageStageK0(
+                    StageK0Request(w1Profile, StartupFlagCheckInput(emptyList(), springPropertiesContent = "spring.aot.enabled=true\n")),
+                    abiZero,
+                )
+            }
+        assertEquals(ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE, exAbiZero.exitCode)
+
+        val w2NoOverride = sampleProfile(overridesW2 = true, absent = listOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC, JvmEffect.JVM_EFFECT_IO_URING))
+        val k0W2 =
+            SbobKernelLockdown.engageStageK0(
+                StageK0Request(w2NoOverride, StartupFlagCheckInput(emptyList(), springPropertiesContent = "spring.aot.enabled=true\n")),
+                noLandlock,
+            )
+        assertFalse(k0W2.landlockApplied)
+        assertTrue(k0W2.seccompApplied)
+
+        val missingFdInfo = tmp.resolve("missing-fdinfo")
+        val missingDirEx =
+            assertThrows<SbobFailureException> {
+                io.mazewall.sbob.runtime.internal.MazewallKernelEnforcementBackend
+                    .scanFdInfoDirForSqThread(missingFdInfo)
+            }
+        assertEquals(ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE, missingDirEx.exitCode)
+
+        val cleanFdInfo = Files.createDirectories(tmp.resolve("clean-fdinfo"))
+        Files.writeString(cleanFdInfo.resolve("3"), "pos:\t0\nflags:\t02\n")
+        assertFalse(
+            io.mazewall.sbob.runtime.internal.MazewallKernelEnforcementBackend
+                .scanFdInfoDirForSqThread(cleanFdInfo),
+        )
+        Files.writeString(cleanFdInfo.resolve("4"), "SqThread:\t999\n")
+        assertTrue(
+            io.mazewall.sbob.runtime.internal.MazewallKernelEnforcementBackend
+                .scanFdInfoDirForSqThread(cleanFdInfo),
+        )
+    }
+
+    @Test
+    fun `scoped enclave socket blocking requires all socket effects and installs read-only Landlock before Seccomp`() {
+        val profile = sampleProfile(absent = listOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC, JvmEffect.JVM_EFFECT_IO_URING))
+
+        val udpDeniedOnly =
+            SbobJvmProfile.ScopedEntrypoint(
+                id = "tcp-only",
+                triggerType = TriggerType.SPRING_AI_TOOL,
+                executionModel = ExecutionModel.DEDICATED_EPHEMERAL_THREAD_OR_SUBPROCESS,
+                handlerEffects = listOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP),
+                envelopeEffects = listOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP),
+                deniedEffects = listOf(JvmEffect.JVM_EFFECT_NET_DATAGRAM),
+            )
+        val tcpPolicy = SbobPolicyCompiler.compileScopedEntrypointPolicy(profile, udpDeniedOnly)
+        assertTrue(tcpPolicy.isSyscallAllowed(Syscall.SOCKET))
+        assertTrue(tcpPolicy.isSyscallAllowed(Syscall.CONNECT))
+
+        val datagramAllowedOnly =
+            udpDeniedOnly.copy(
+                id = "udp-only",
+                handlerEffects = listOf(JvmEffect.JVM_EFFECT_NET_DATAGRAM),
+                envelopeEffects = listOf(JvmEffect.JVM_EFFECT_NET_DATAGRAM),
+                deniedEffects = listOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP, JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET),
+            )
+        val udpPolicy = SbobPolicyCompiler.compileScopedEntrypointPolicy(profile, datagramAllowedOnly)
+        assertTrue(udpPolicy.isSyscallAllowed(Syscall.SOCKET))
+        assertTrue(udpPolicy.isSyscallAllowed(Syscall.CONNECT))
+
+        val allSocketsDenied =
+            udpDeniedOnly.copy(
+                id = "no-net",
+                handlerEffects = emptyList(),
+                envelopeEffects = emptyList(),
+                deniedEffects =
+                    listOf(
+                        JvmEffect.JVM_EFFECT_NET_CONNECT_TCP,
+                        JvmEffect.JVM_EFFECT_NET_DATAGRAM,
+                        JvmEffect.JVM_EFFECT_NET_BIND_LISTEN,
+                        JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET,
+                    ),
+            )
+        val noNetPolicy = SbobPolicyCompiler.compileScopedEntrypointPolicy(profile, allSocketsDenied)
+        assertFalse(noNetPolicy.isSyscallAllowed(Syscall.SOCKET))
+        assertFalse(noNetPolicy.isSyscallAllowed(Syscall.CONNECT))
+
+        val order = mutableListOf<String>()
+        val executor =
+            ContainedThreadEnclaveExecutor(
+                threadInstaller = { order.add("SECCOMP") },
+                threadNamePrefix = "order-check-",
+            )
+        val readOnlyEntrypoint =
+            udpDeniedOnly.copy(
+                id = "read-only-enclave",
+                deniedEffects = listOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE),
+            )
+        executor.executeWithInstallers(
+            entrypoint = readOnlyEntrypoint,
+            policy = tcpPolicy,
+            action = { "ok" },
+            landlockInstaller = { order.add("LANDLOCK_RO") },
+            seccompInstaller = { order.add("SECCOMP") },
+        )
+        assertEquals(listOf("LANDLOCK_RO", "SECCOMP"), order)
+
+        order.clear()
+        val noFsEntrypoint =
+            udpDeniedOnly.copy(
+                id = "no-fs-enclave",
+                deniedEffects = listOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE),
+            )
+        executor.executeWithInstallers(
+            entrypoint = noFsEntrypoint,
+            policy = tcpPolicy,
+            action = { "ok" },
+            landlockInstaller = { order.add("LANDLOCK_RO") },
+            seccompInstaller = { order.add("SECCOMP") },
+        )
+        assertEquals(listOf("SECCOMP"), order)
+    }
+
     private fun sampleProfile(
         runtimeKind: RuntimeKind = RuntimeKind.HOTSPOT_AOT,
         required: List<JvmEffect> = listOf(JvmEffect.JVM_EFFECT_NET_ACCEPT, JvmEffect.JVM_EFFECT_FS_READ),

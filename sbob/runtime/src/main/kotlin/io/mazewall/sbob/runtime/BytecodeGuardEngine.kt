@@ -93,22 +93,31 @@ public class BytecodeGuardEngine(
         }
         return when (request.loaderKind) {
             LoaderKind.BOOTSTRAP, LoaderKind.AGENT -> ClassLoadDecision.Allow
-            LoaderKind.APP_CLASSLOADER -> evaluateAppClassLoader(internalName, request.classfileBytes)
+            LoaderKind.APP_CLASSLOADER -> evaluateAppClassLoader(request, internalName)
             LoaderKind.LAUNCHED_CLASSLOADER -> evaluateLaunchedClassLoader(request, internalName)
         }
     }
 
     private fun evaluateAppClassLoader(
+        request: ClassLoadRequest,
         internalName: String,
-        bytes: ByteArray,
     ): ClassLoadDecision {
-        if (!internalName.startsWith(BOOT_LOADER_PREFIX)) {
-            return ClassLoadDecision.Allow
+        val proxyIfaces = request.proxyInterfaces
+        return when {
+            internalName.startsWith(BOOT_LOADER_PREFIX) -> verifyLoaderClassDigest(internalName, request.classfileBytes)
+            proxyIfaces != null -> evaluateProxyInterfaces(internalName, proxyIfaces)
+            else -> poison(internalName, "Unauthorized non-loader class on AppClassLoader: '$internalName'")
         }
+    }
+
+    private fun verifyLoaderClassDigest(
+        internalName: String,
+        classfileBytes: ByteArray,
+    ): ClassLoadDecision {
         val expectedSha =
             bundle.loaderClassDigests[internalName]
                 ?: return poison(internalName, "Unexpected Spring Boot loader class not in sbob-loader.sha256: '$internalName'")
-        val actualSha = Sha256.hex(bytes)
+        val actualSha = Sha256.hex(classfileBytes)
         return if (actualSha == expectedSha) {
             ClassLoadDecision.Allow
         } else {
@@ -122,17 +131,24 @@ public class BytecodeGuardEngine(
     ): ClassLoadDecision {
         val proxyIfaces = request.proxyInterfaces
         if (proxyIfaces != null) {
-            val normalizedTuple = proxyIfaces.map { it.replace('.', '/') }.sorted()
-            return if (normalizedTuple in bundle.allowedProxyTuples) {
-                ClassLoadDecision.Allow
-            } else {
-                poison(internalName, "Unauthorized JDK dynamic proxy interface tuple: $normalizedTuple")
-            }
+            return evaluateProxyInterfaces(internalName, proxyIfaces)
         }
         return if (internalName in bundle.allowedClasses) {
             ClassLoadDecision.Allow
         } else {
             poison(internalName, "Class '$internalName' absent from sealed sbob-classes.allow (${bundle.allowedClasses.size} allowed)")
+        }
+    }
+
+    private fun evaluateProxyInterfaces(
+        internalName: String,
+        proxyInterfaces: List<String>,
+    ): ClassLoadDecision {
+        val normalizedTuple = proxyInterfaces.map { it.replace('.', '/') }.sorted()
+        return if (normalizedTuple in bundle.allowedProxyTuples) {
+            ClassLoadDecision.Allow
+        } else {
+            poison(internalName, "Unauthorized JDK dynamic proxy interface tuple: $normalizedTuple")
         }
     }
 

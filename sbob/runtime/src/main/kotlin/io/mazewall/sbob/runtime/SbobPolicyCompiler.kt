@@ -118,7 +118,15 @@ public object SbobPolicyCompiler {
             Syscall.READLINKAT,
         )
 
-    private val w0SinkWritePaths: Set<Path> =
+    private val socketCreationEffects: Set<JvmEffect> =
+        setOf(
+            JvmEffect.JVM_EFFECT_NET_CONNECT_TCP,
+            JvmEffect.JVM_EFFECT_NET_DATAGRAM,
+            JvmEffect.JVM_EFFECT_NET_BIND_LISTEN,
+            JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET,
+        )
+
+    internal val w0SinkWritePaths: Set<Path> =
         setOf(
             Path.of("/dev/null"),
             Path.of("/dev/stdout"),
@@ -260,9 +268,7 @@ public object SbobPolicyCompiler {
         if (JvmEffect.JVM_EFFECT_FS_READ in denied) {
             blocked.addAll(fsReadSyscalls)
         }
-        if (JvmEffect.JVM_EFFECT_NET_CONNECT_TCP in denied ||
-            JvmEffect.JVM_EFFECT_NET_DATAGRAM in denied
-        ) {
+        if (socketCreationEffects.all { it in denied }) {
             blocked.add(Syscall.SOCKET)
         }
         return blocked
@@ -284,6 +290,7 @@ public object SbobPolicyCompiler {
         // OpenJDK sun.nio.ch.UnixDispatcher requires anonymous socketpair(AF_UNIX, SOCK_STREAM, 0) for its
         // internal preCloseFD sentinel; external Unix socket connections remain blocked by CONNECT/SOCKET.
         if (JvmEffect.JVM_EFFECT_NET_CONNECT_TCP in effects &&
+            JvmEffect.JVM_EFFECT_NET_DATAGRAM in effects &&
             JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET in effects
         ) {
             dest.add(Syscall.CONNECT)

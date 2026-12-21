@@ -165,8 +165,7 @@ public class NativeLibraryGuardEvaluator(
     ): String {
         val shadow = findFirstExistingCandidate(candidates)
         if (shadow != null) {
-            verifyShadowCandidate(shadow)
-            return libName
+            return verifyAndStageShadowCandidate(shadow)
         }
         if (existsInRealJavaHomeLib(candidates)) {
             return libName
@@ -180,7 +179,7 @@ public class NativeLibraryGuardEvaluator(
             .flatMap { entry -> candidates.asSequence().map { name -> entry.resolve(name) } }
             .firstOrNull { candidate -> Files.exists(candidate, LinkOption.NOFOLLOW_LINKS) }
 
-    private fun verifyShadowCandidate(candidate: Path) {
+    private fun verifyAndStageShadowCandidate(candidate: Path): String {
         val bytes = readAndVerifyRegularFile(candidate, candidate.toString())
         val sha = Sha256.hex(bytes)
         if (sha !in policy.allowedSha256) {
@@ -188,6 +187,9 @@ public class NativeLibraryGuardEvaluator(
                 "Unauthorized native library '$candidate' in java.library.path (sha256=$sha)",
             )
         }
+        val fileName = safeStagedFileName(candidate, sha)
+        val staged = stagedByDigest.computeIfAbsent(sha) { stageVerifiedBytes(sha, fileName, bytes) }
+        return staged.toAbsolutePath().toString()
     }
 
     private fun existsInRealJavaHomeLib(candidates: Set<String>): Boolean {

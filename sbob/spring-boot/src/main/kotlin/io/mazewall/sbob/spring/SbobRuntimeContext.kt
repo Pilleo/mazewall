@@ -27,14 +27,22 @@ public class SbobRuntimeContext(
     public val backend: KernelEnforcementBackend = SbobKernelLockdown.defaultBackend(),
     public val stageK0Receipt: StageK0Receipt? = null,
 ) {
+    private val stageK1Lock = Any()
+
     @Volatile
     private var stageK1ReceiptRef: StageK1Receipt? = null
 
     /** Returns the completed Stage K1 ratchet receipt, or `null` if still in Phase 0. */
     public fun stageK1Receipt(): StageK1Receipt? = stageK1ReceiptRef
 
-    internal fun recordStageK1(receipt: StageK1Receipt) {
-        stageK1ReceiptRef = receipt
+    internal fun getOrEngageStageK1(engage: () -> StageK1Receipt): StageK1Receipt {
+        stageK1ReceiptRef?.let { return it }
+        synchronized(stageK1Lock) {
+            stageK1ReceiptRef?.let { return it }
+            val receipt = engage()
+            stageK1ReceiptRef = receipt
+            return receipt
+        }
     }
 
     public companion object {

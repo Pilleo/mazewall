@@ -21,8 +21,14 @@ import java.lang.constant.MethodTypeDesc
  */
 internal object NativeLibraryCallSiteRewriter {
     private val guardDesc: ClassDesc = ClassDesc.of("io.mazewall.sbob.runtime.NativeLibraryLoadGuard")
+    private val systemDesc: ClassDesc = ClassDesc.of("java.lang.System")
+    private val runtimeDesc: ClassDesc = ClassDesc.of("java.lang.Runtime")
     private val stringPathGuardType: MethodTypeDesc =
         MethodTypeDesc.of(ConstantDescs.CD_String, ConstantDescs.CD_String)
+    private val voidStringType: MethodTypeDesc =
+        MethodTypeDesc.of(ConstantDescs.CD_void, ConstantDescs.CD_String)
+    private val stringIndexOfCharType: MethodTypeDesc =
+        MethodTypeDesc.of(ConstantDescs.CD_int, ConstantDescs.CD_int)
     private val nioPathDesc: ClassDesc = ClassDesc.of("java.nio.file.Path")
     private val pathGuardType: MethodTypeDesc = MethodTypeDesc.of(nioPathDesc, nioPathDesc)
 
@@ -37,7 +43,8 @@ internal object NativeLibraryCallSiteRewriter {
 
     private enum class CallSiteKind {
         STRING_PATH,
-        STRING_NAME,
+        SYSTEM_LOAD_LIBRARY,
+        RUNTIME_LOAD_LIBRARY,
         LOOKUP_STRING_NAME,
         LOOKUP_PATH,
     }
@@ -61,7 +68,7 @@ internal object NativeLibraryCallSiteRewriter {
         val baseResolver = ClassHierarchyResolver.defaultResolver()
         val loaderResolver =
             if (loader != null) {
-                baseResolver.orElse(ClassHierarchyResolver.ofClassLoading(loader))
+                baseResolver.orElse(ClassHierarchyResolver.ofResourceParsing(loader))
             } else {
                 baseResolver
             }
@@ -87,22 +94,39 @@ internal object NativeLibraryCallSiteRewriter {
         when (kind) {
             CallSiteKind.STRING_PATH -> {
                 builder.invokestatic(guardDesc, "guardPath", stringPathGuardType)
+                builder.accept(invoke)
             }
-            CallSiteKind.STRING_NAME -> {
+            CallSiteKind.SYSTEM_LOAD_LIBRARY, CallSiteKind.RUNTIME_LOAD_LIBRARY -> {
+                val loadByName = builder.newLabel()
+                val done = builder.newLabel()
                 builder.invokestatic(guardDesc, "guardLibraryName", stringPathGuardType)
+                builder.dup()
+                builder.bipush('/'.code)
+                builder.invokevirtual(ConstantDescs.CD_String, "indexOf", stringIndexOfCharType)
+                builder.iflt(loadByName)
+                if (kind == CallSiteKind.SYSTEM_LOAD_LIBRARY) {
+                    builder.invokestatic(systemDesc, "load", voidStringType)
+                } else {
+                    builder.invokevirtual(runtimeDesc, "load", voidStringType)
+                }
+                builder.goto_(done)
+                builder.labelBinding(loadByName)
+                builder.accept(invoke)
+                builder.labelBinding(done)
             }
             CallSiteKind.LOOKUP_STRING_NAME -> {
                 builder.swap()
                 builder.invokestatic(guardDesc, "guardLibraryName", stringPathGuardType)
                 builder.swap()
+                builder.accept(invoke)
             }
             CallSiteKind.LOOKUP_PATH -> {
                 builder.swap()
                 builder.invokestatic(guardDesc, "guardPath", pathGuardType)
                 builder.swap()
+                builder.accept(invoke)
             }
         }
-        builder.accept(invoke)
     }
 
     private fun classifyInvoke(invoke: InvokeInstruction): CallSiteKind? {
@@ -113,8 +137,8 @@ internal object NativeLibraryCallSiteRewriter {
         return when {
             isStaticLoad(opcode, owner, name, desc) -> CallSiteKind.STRING_PATH
             isVirtualLoad(opcode, owner, name, desc) -> CallSiteKind.STRING_PATH
-            isStaticLoadLibrary(opcode, owner, name, desc) -> CallSiteKind.STRING_NAME
-            isVirtualLoadLibrary(opcode, owner, name, desc) -> CallSiteKind.STRING_NAME
+            isStaticLoadLibrary(opcode, owner, name, desc) -> CallSiteKind.SYSTEM_LOAD_LIBRARY
+            isVirtualLoadLibrary(opcode, owner, name, desc) -> CallSiteKind.RUNTIME_LOAD_LIBRARY
             isLookupString(opcode, owner, name, desc) -> CallSiteKind.LOOKUP_STRING_NAME
             isLookupPath(opcode, owner, name, desc) -> CallSiteKind.LOOKUP_PATH
             else -> null

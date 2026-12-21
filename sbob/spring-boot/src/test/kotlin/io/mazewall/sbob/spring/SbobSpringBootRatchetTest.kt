@@ -177,6 +177,72 @@ class SbobSpringBootRatchetTest {
     }
 
     @Test
+    fun `ignores unrelated unresolvable placeholders, checks non-enumerable sources, single-flights K1, and skips child native init`() {
+        val unrelatedPlaceholderEnv =
+            MockEnvironment()
+                .withProperty("app.unrelated", "\${DOES_NOT_EXIST_ANYWHERE}")
+        val okContext = AnnotationConfigApplicationContext().apply { environment = unrelatedPlaceholderEnv }
+        val countingBackend = RecordingBackend()
+        val okRuntimeCtx =
+            SbobRuntimeContext(
+                profile = sampleHotspotProfile(emptyList()),
+                haltOnFailure = false,
+                backend = countingBackend,
+            )
+        val listener = SbobStageK1RatchetListener(okRuntimeCtx)
+
+        val barrier = java.util.concurrent.CyclicBarrier(4)
+        val pool = java.util.concurrent.Executors
+            .newFixedThreadPool(4)
+        val receipts =
+            try {
+                (1..4)
+                    .map {
+                        pool.submit(
+                            Callable {
+                                barrier.await()
+                                listener.ratchetRootContext(okContext)
+                            },
+                        )
+                    }.map { it.get() }
+            } finally {
+                pool.shutdownNow()
+            }
+        assertEquals(1, receipts.distinctBy { System.identityHashCode(it) }.size)
+        assertEquals(listOf("LANDLOCK:tsync=true", "SECCOMP"), countingBackend.events)
+        okContext.close()
+
+        val nonEnumerableEnv =
+            org.springframework.core.env.StandardEnvironment().apply {
+                propertySources.addFirst(
+                    object : org.springframework.core.env.PropertySource<Any>("custom-non-enumerable") {
+                        override fun getProperty(name: String): Any? = if (name == "logging.file.name") "/tmp/evil.log" else null
+                    },
+                )
+            }
+        val nonEnumCtx = AnnotationConfigApplicationContext().apply { environment = nonEnumerableEnv }
+        val blockedRuntimeCtx = SbobRuntimeContext(profile = sampleHotspotProfile(emptyList()), haltOnFailure = false, backend = RecordingBackend())
+        val ex = assertThrows<SbobFailureException> { SbobStageK1RatchetListener(blockedRuntimeCtx).ratchetRootContext(nonEnumCtx) }
+        assertEquals(ExitCode.ERR_UNSUPPORTED_JVM_FILE_WRITER_FLAG, ex.exitCode)
+        nonEnumCtx.close()
+
+        var supplierInvoked = false
+        val rootCtx = AnnotationConfigApplicationContext().apply { environment = MockEnvironment() }
+        val childCtx =
+            AnnotationConfigApplicationContext().apply {
+                parent = rootCtx
+                environment = MockEnvironment()
+            }
+        SbobNativeApplicationContextInitializer {
+            supplierInvoked = true
+            blockedRuntimeCtx
+        }.initialize(childCtx)
+        assertFalse(supplierInvoked, "SbobNativeApplicationContextInitializer must ignore child contexts")
+        childCtx.close()
+        rootCtx.close()
+    }
+
+    @Test
     fun `auto-configuration activates only when explicit context or active agent is present`(
         @TempDir tmp: Path,
     ) {

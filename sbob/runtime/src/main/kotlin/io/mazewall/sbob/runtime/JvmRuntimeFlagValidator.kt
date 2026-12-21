@@ -8,6 +8,7 @@ import io.mazewall.sbob.schema.SbobJvmProfile
 import io.mazewall.sbob.schema.WriteProfile
 import java.io.StringReader
 import java.nio.file.Path
+import java.util.Locale
 import java.util.Properties
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
@@ -116,7 +117,15 @@ public object JvmRuntimeFlagValidator {
             trimmed.startsWith("-XX:AllocateHeapAt=") ||
                 trimmed.startsWith("-XX:ErrorFile=") ||
                 trimmed == "-XX:+HeapDumpOnOutOfMemoryError" ||
-                trimmed.startsWith("-XX:HeapDumpPath=")
+                trimmed == "-XX:+HeapDumpBeforeFullGC" ||
+                trimmed == "-XX:+HeapDumpAfterFullGC" ||
+                trimmed.startsWith("-XX:HeapDumpPath=") ||
+                trimmed == "-XX:+LogVMOutput" ||
+                trimmed == "-XX:+LogCompilation" ||
+                trimmed.startsWith("-XX:LogFile=") ||
+                trimmed == "-XX:+PerfDataSaveToFile" ||
+                trimmed == "-XX:+DumpPerfMapAtExit" ||
+                trimmed.startsWith("-Xloggc:")
         return staticWriter ||
             isDiskFlightRecorderFlag(trimmed) ||
             isXlogFileTarget(trimmed)
@@ -186,24 +195,62 @@ public object JvmRuntimeFlagValidator {
                 "File-writing JVM flag '$offendingFlag' is rejected under WriteProfile.$writeProfile without writable override",
             )
         }
-        val heapDumpOnOom = diagnosticFlags["HeapDumpOnOutOfMemoryError"]?.trim()?.lowercase() == "true"
+        val heapDumpOnOom = diagnosticFlags["HeapDumpOnOutOfMemoryError"]?.trim()?.lowercase(Locale.ROOT) == "true"
         val heapDumpPath = diagnosticFlags["HeapDumpPath"]?.trim().orEmpty()
-        if (heapDumpOnOom || heapDumpPath.isNotEmpty()) {
+        val errorFile = diagnosticFlags["ErrorFile"]?.trim().orEmpty()
+        val allocateHeapAt = diagnosticFlags["AllocateHeapAt"]?.trim().orEmpty()
+        if (heapDumpOnOom || heapDumpPath.isNotEmpty() || errorFile.isNotEmpty() || allocateHeapAt.isNotEmpty()) {
             throw SbobFailureException(
                 ExitCode.ERR_UNSUPPORTED_JVM_FILE_WRITER_FLAG,
-                "HotSpotDiagnosticMXBean enables HeapDumpOnOutOfMemoryError/HeapDumpPath under WriteProfile.$writeProfile",
+                "HotSpotDiagnosticMXBean enables file-writing option(s) (HeapDumpOnOutOfMemoryError/HeapDumpPath/ErrorFile/AllocateHeapAt) under WriteProfile.$writeProfile",
             )
         }
     }
 
-    private fun isDiskFlightRecorderFlag(arg: String): Boolean {
-        if (arg.startsWith("-XX:StartFlightRecording")) {
-            val diskDisabled = arg.contains("disk=false")
-            val writesFile = arg.contains("filename=") || arg.contains("dumponexit=true")
-            return !diskDisabled || writesFile
+    private fun isDiskFlightRecorderFlag(arg: String): Boolean =
+        when {
+            arg.startsWith("-XX:StartFlightRecording") -> isStartFlightRecordingToDisk(arg)
+            arg.startsWith("-XX:FlightRecorderOptions") ->
+                extractJfrOptions(arg, "-XX:FlightRecorderOptions")
+                    ?.any { (key, value) -> (key == "repository" || key == "dumppath") && value.isNotEmpty() }
+                    ?: false
+            else -> false
         }
-        return arg.startsWith("-XX:FlightRecorderOptions") &&
-            (arg.contains("repository=") || arg.contains("dumppath="))
+
+    private fun isStartFlightRecordingToDisk(arg: String): Boolean {
+        val options = extractJfrOptions(arg, "-XX:StartFlightRecording") ?: return true
+        val lastDiskValue = options.lastOrNull { (key, _) -> key == "disk" }?.second
+        val writesFile =
+            options.any { (key, value) ->
+                (key == "filename" && value.isNotEmpty()) || (key == "dumponexit" && value != "false")
+            }
+        return lastDiskValue != "false" || writesFile
+    }
+
+    private fun extractJfrOptions(
+        arg: String,
+        prefix: String,
+    ): List<Pair<String, String>>? {
+        val rest = arg.removePrefix(prefix)
+        if (rest.isEmpty()) {
+            return null
+        }
+        if (rest[0] != '=' && rest[0] != ':') {
+            return null
+        }
+        return rest
+            .substring(1)
+            .split(',')
+            .mapNotNull { token ->
+                val eq = token.indexOf('=')
+                if (eq <= 0) {
+                    null
+                } else {
+                    val key = token.substring(0, eq).trim().lowercase(Locale.ROOT)
+                    val value = token.substring(eq + 1).trim().lowercase(Locale.ROOT)
+                    key to value
+                }
+            }
     }
 
     private fun isXlogFileTarget(arg: String): Boolean {

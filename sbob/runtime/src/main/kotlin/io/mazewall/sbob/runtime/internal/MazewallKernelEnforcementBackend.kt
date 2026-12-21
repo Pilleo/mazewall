@@ -11,8 +11,11 @@ import io.mazewall.sbob.runtime.KernelCapabilities
 import io.mazewall.sbob.runtime.KernelEnforcementBackend
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.SbobFailureException
+import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
@@ -101,21 +104,34 @@ internal class MazewallKernelEnforcementBackend(
     companion object {
         fun scanFdInfoDirForSqThread(dir: Path): Boolean {
             if (!Files.isDirectory(dir)) {
-                return false
+                throw SbobFailureException(
+                    ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
+                    "Cannot inspect fdinfo directory '$dir' for active IORING_SETUP_SQPOLL threads",
+                )
             }
-            var found = false
-            Files.list(dir).use { entries ->
-                for (fdInfo in entries) {
-                    if (Files.isRegularFile(fdInfo)) {
-                        val content = Files.readString(fdInfo, StandardCharsets.UTF_8)
-                        if (content.contains("SqThread:")) {
-                            found = true
-                            break
-                        }
-                    }
+            return try {
+                Files.list(dir).use { entries ->
+                    entries.anyMatch { fdInfo -> readRegularFileOrNull(fdInfo)?.contains("SqThread:") == true }
+                }
+            } catch (ioe: IOException) {
+                throw SbobFailureException(
+                    ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
+                    "Failed inspecting fdinfo directory '$dir' for active IORING_SETUP_SQPOLL threads: ${ioe.message.orEmpty()}",
+                    cause = ioe,
+                )
+            }
+        }
+
+        private fun readRegularFileOrNull(fdInfo: Path): String? =
+            if (!Files.isRegularFile(fdInfo, LinkOption.NOFOLLOW_LINKS)) {
+                null
+            } else {
+                try {
+                    Files.readString(fdInfo, StandardCharsets.UTF_8)
+                } catch (_: NoSuchFileException) {
+                    // Ephemeral FD closed concurrently by another JVM thread.
+                    null
                 }
             }
-            return found
-        }
     }
 }

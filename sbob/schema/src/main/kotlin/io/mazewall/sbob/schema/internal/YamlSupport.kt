@@ -21,6 +21,7 @@ import org.snakeyaml.engine.v2.common.ScalarStyle
 import org.snakeyaml.engine.v2.exceptions.YamlEngineException
 import org.snakeyaml.engine.v2.nodes.Tag
 import org.snakeyaml.engine.v2.representer.StandardRepresenter
+import java.util.Locale
 
 internal object YamlSupport {
     private const val MAX_YAML_CODE_POINTS = 4 * 1024 * 1024
@@ -184,14 +185,15 @@ internal object YamlSupport {
         }
 
         private fun needsDoubleQuotes(value: String): Boolean {
-            if (value.isEmpty() || value in reservedWords) {
+            if (value.isEmpty() || value.lowercase(Locale.ROOT) in reservedWords) {
                 return true
             }
             val first = value.first()
             val hasEdgeWhitespace = first.isWhitespace() || value.last().isWhitespace()
             val unsafeStart = first.isDigit() || first == '+' || first == '-' || first in yamlIndicatorPrefixes
             val unsafeBody =
-                value.contains(": ") ||
+                value.endsWith(':') ||
+                    value.contains(": ") ||
                     value.contains(" #") ||
                     value.any { ch -> ch == '\n' || ch == '\r' || ch == '\t' }
             return hasEdgeWhitespace || unsafeStart || unsafeBody

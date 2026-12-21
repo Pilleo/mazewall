@@ -46,12 +46,14 @@ public data class AgentRuntimeState(
 public object SbobAgent {
     private val activeStateRef = AtomicReference<AgentRuntimeState?>(null)
     private val premainLocked = AtomicBoolean(false)
+    private val observeShutdownHookRef = AtomicReference<Thread?>(null)
 
     /** Returns the initialized [AgentRuntimeState], or `null` if the agent is not active. */
     public fun activeState(): AgentRuntimeState? = activeStateRef.get()
 
     /** Clears held agent state cleanly for isolated unit testing. */
     internal fun resetForTesting() {
+        removeRegisteredObserveHook()
         activeStateRef.set(null)
         premainLocked.set(false)
     }
@@ -155,7 +157,9 @@ public object SbobAgent {
         return try {
             block(state)
         } finally {
-            activeStateRef.compareAndSet(state, null)
+            if (activeStateRef.compareAndSet(state, null)) {
+                removeRegisteredObserveHook()
+            }
         }
     }
 
@@ -238,7 +242,7 @@ public object SbobAgent {
         if (reportPath == null || recorder == null) {
             return
         }
-        Runtime.getRuntime().addShutdownHook(
+        val hook =
             Thread.ofPlatform().name("sbob-observe-report-writer").unstarted {
                 try {
                     reportPath.parent?.let { Files.createDirectories(it) }
@@ -246,8 +250,19 @@ public object SbobAgent {
                 } catch (ex: IOException) {
                     System.err.println("[SBOB-AGENT OBSERVE] Failed to write observe report '$reportPath': ${ex.message.orEmpty()}")
                 }
-            },
-        )
+            }
+        removeRegisteredObserveHook()
+        Runtime.getRuntime().addShutdownHook(hook)
+        observeShutdownHookRef.set(hook)
+    }
+
+    private fun removeRegisteredObserveHook() {
+        val hook = observeShutdownHookRef.getAndSet(null) ?: return
+        try {
+            Runtime.getRuntime().removeShutdownHook(hook)
+        } catch (_: IllegalStateException) {
+            // JVM shutdown is already in progress.
+        }
     }
 
     private fun parseOrHalt(agentArgs: String?): AgentOptions? =
