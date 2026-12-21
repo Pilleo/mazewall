@@ -108,12 +108,12 @@ public class ContainedThreadEnclaveExecutor
 
     private companion object {
         val DEFAULT_SECCOMP_INSTALLER: (Policy<PolicyScope.ThreadLocalOnly, Uncompiled>) -> Unit = { policy ->
-            ContainedExecutors.installOnCurrentThread(policy).requireInstalled()
+            val _ = ContainedExecutors.installOnCurrentThread(policy).requireInstalled()
         }
 
         fun installThreadReadOnlyLandlock(entrypoint: SbobJvmProfile.ScopedEntrypoint) {
             try {
-                ProcessLockdown.installWriteAllowlist(
+                val _ = ProcessLockdown.installWriteAllowlist(
                     ProcessLockdown.WriteAllowlistSpec(
                         writablePaths = SbobPolicyCompiler.w0SinkWritePaths,
                         denyExecute = JvmEffect.JVM_EFFECT_PROCESS_EXEC in entrypoint.deniedEffects,

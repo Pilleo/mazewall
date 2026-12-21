@@ -27,13 +27,13 @@ internal object PortalDispatcherRegistry {
         ids: IntArray,
         handler: Handler,
     ) {
-        startupBuilder().register(ids, handler)
+        val _ = startupBuilder().register(ids, handler)
     }
 
     /** Prevents runtime mutation after startup wiring has completed. */
     @Synchronized
     public fun freeze() {
-        publish()
+        val _ = publish()
     }
 
     /** Publishes on first dispatch for compatibility, then routes only through the immutable table. */
@@ -166,7 +166,7 @@ private fun PortalDispatcherTable.Builder.registerEntry(
     val registered: PortalDispatcherHandler = { generatedMethod, payload, granted ->
         handle.invoke(dispatcherObject, impl, generatedMethod, payload, granted) as ByteArray
     }
-    register(methodIds, registered)
+    val _ = register(methodIds, registered)
 }
 
 private fun resolveDispatcherClass(

@@ -37,7 +37,7 @@ internal object SignatureAttacher {
         bundlePath: Path,
         outputJar: Path,
     ): SbobSealManifest {
-        SealVerifier.verifyFatJar(inputJar)
+        val _ = SealVerifier.verifyFatJar(inputJar)
         if (!Files.isRegularFile(bundlePath)) {
             throw SbobFailureException(ExitCode.ERR_INVALID_INPUT, "Missing signature bundle file: $bundlePath")
         }

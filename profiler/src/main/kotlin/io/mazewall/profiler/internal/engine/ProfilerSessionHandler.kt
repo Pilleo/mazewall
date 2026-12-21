@@ -309,9 +309,8 @@ internal class ProfilerSessionHandler(
         data object Completed : WorkPhase
     }
 
-    private fun terminateSession(): NotifResult {
+    private fun terminateSession() {
         state = ProfilerSessionMachine.evaluate(state, ProfilerSessionEvent.TransportFailed).state
-        return NotifResult.TERMINATE
     }
 
     private fun logSessionFailure(

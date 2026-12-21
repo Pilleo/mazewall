@@ -135,8 +135,10 @@ public class SeccompSessionHandler(
     }
 
     @io.mazewall.platform.lifecycle.MazewallInternal
+    @IgnorableReturnValue
     public fun closeWithResult(): SeccompCleanupOutcome = closeWithResult { }
 
+    @IgnorableReturnValue
     public fun closeWithResult(recordOutcome: (SeccompCleanupOutcome) -> Unit): SeccompCleanupOutcome {
         synchronized(closeGate) {
             if (closeInFlight) return SeccompCleanupOutcome.Incomplete(emptyList(), emptyList())
@@ -290,14 +292,18 @@ public class SeccompSessionHandler(
     private fun advancePending(pollFds: ManagedSegment): LoopAction {
         val current = checkNotNull(pending)
         observePending(current)
-        if (current.deadline.isExpired(nanoTime())) return denyAndTerminate(current, expired = true)
+        if (current.deadline.isExpired(nanoTime())) {
+            denyAndTerminate(current, expired = true)
+            return LoopAction.Break
+        }
         val progress = ResourceRetirement.runWithRollback(
             action = { checkNotNull(current.work).poll() },
             rollback = { denyAndTerminate(current) },
         )
         // Local preparation may consume the last deadline tick. A late completion never wins.
         if (current.deadline.isExpired(nanoTime())) {
-            return denyAndTerminate(current, expired = true, lateCompletion = progress is NotificationProgress.Ready)
+            denyAndTerminate(current, expired = true, lateCompletion = progress is NotificationProgress.Ready)
+            return LoopAction.Break
         }
         return when (progress) {
             NotificationProgress.Await -> LoopAction.Continue
@@ -353,7 +359,7 @@ public class SeccompSessionHandler(
         current: PendingNotification,
         expired: Boolean = false,
         lateCompletion: Boolean = false,
-    ): LoopAction {
+    ) {
         isTerminated = true
         pending = null
         ResourceRetirement.runWithCleanup(
@@ -362,7 +368,7 @@ public class SeccompSessionHandler(
                     if (expired) NotificationLivenessMetrics.counters.expired(lateCompletion)
                     UserNotifReply.encodeError(resp, current.id, NativeConstants.EPERM)
                     // Deadline exhaustion permits one best-effort terminal attempt, no retry loop.
-                    recordReply(current) { UserNotifReply.send(engine.raw, listenerFd, resp, maxAttempts = 1) }
+                    val _ = recordReply(current) { UserNotifReply.send(engine.raw, listenerFd, resp, maxAttempts = 1) }
                 }
             },
             cleanup = {
@@ -370,7 +376,6 @@ public class SeccompSessionHandler(
                 attempt { current.work?.close() }
             },
         )
-        return LoopAction.Break
     }
 
     private fun recordReply(

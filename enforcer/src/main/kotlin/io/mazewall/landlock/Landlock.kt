@@ -420,18 +420,20 @@ internal object Landlock {
             ruleset.native,
         )
 
-        fdResult
-            .onSuccess { value ->
-            fdResult.getFdOrThrow("open classpath", FileDescriptorRole.OPath).use(ruleset.native.fileSystem) { pathFd ->
-                when (val addRes = addRuleToRuleset(ruleset, pathFd, allowedAccess)) {
-                    is AddRuleResult.Success -> {}
-                    is AddRuleResult.Error -> {
-                        error("landlock_add_rule failed for JVM classpath $path with errno ${addRes.errno}")
+        when (fdResult) {
+            is LinuxNative.SyscallResult.Success -> {
+                fdResult.getFdOrThrow("open classpath", FileDescriptorRole.OPath).use(ruleset.native.fileSystem) { pathFd ->
+                    when (val addRes = addRuleToRuleset(ruleset, pathFd, allowedAccess)) {
+                        is AddRuleResult.Success -> Unit
+                        is AddRuleResult.Error -> {
+                            error("landlock_add_rule failed for JVM classpath $path with errno ${addRes.errno}")
+                        }
                     }
                 }
             }
-        }.onFailure { errno, _ ->
-            error("Could not open JVM classpath $path for landlock rule: errno $errno")
+            is LinuxNative.SyscallResult.Error -> {
+                error("Could not open JVM classpath $path for landlock rule: errno ${fdResult.errno}")
+            }
         }
     }
 

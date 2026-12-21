@@ -33,7 +33,7 @@ internal class OwnedResultAwait<R>(
         } catch (failure: Throwable) {
             if (!caller.isActive) {
                 try {
-                    handle.requestCancellation()
+                    val _ = handle.requestCancellation()
                 } catch (requestFailure: Throwable) {
                     throw CleanupFailures.merge(failure, requestFailure)
                 }

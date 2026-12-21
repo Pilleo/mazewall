@@ -175,7 +175,7 @@ internal class OwnedServiceOperation(
         } catch (failure: ExecutionException) {
             throw failure.cause ?: failure
         } catch (failure: InterruptedException) {
-            invocation.requestCancellation()
+            val _ = invocation.requestCancellation()
             Thread.currentThread().interrupt()
             throw failure
         }

@@ -125,7 +125,7 @@ public class PortalRuntime private constructor(
     ): Capability.ReadFd {
         ensureOpen()
         val service = registry.resolve(serviceId)
-        config.grantRoots.directory(rootId)
+        val _ = config.grantRoots.directory(rootId)
         val provenance = config.grantRoots.provenance(grantIssuer, rootId, serviceId)
         require(!scoped || provenance != null) { "Portal typed grants require scoped root configuration" }
         return brokerFor(service).openReadOnly(rootId, relative, provenance)

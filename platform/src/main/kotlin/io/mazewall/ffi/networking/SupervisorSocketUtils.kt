@@ -109,7 +109,9 @@ public object SupervisorSocketUtils {
             }
             return null to (connRes as LinuxNative.SyscallResult.Error).errno
         } finally {
-            if (!transferred) native.fileSystem.close(fd)
+            if (!transferred) {
+                val _ = native.fileSystem.close(fd)
+            }
         }
     }
 

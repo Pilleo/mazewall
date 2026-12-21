@@ -59,11 +59,11 @@ object IsolatedProcessTester {
         ): Boolean {
             val deadline = System.nanoTime() + timeout.toNanos()
             do {
-                descendants(process)
+                val _ = descendants(process)
                 val remaining = deadline - System.nanoTime()
                 if (remaining <= 0) return !process.isAlive
                 if (process.waitFor(minOf(remaining, TimeUnit.MILLISECONDS.toNanos(10)), TimeUnit.NANOSECONDS)) {
-                    descendants(process)
+                    val _ = descendants(process)
                     return true
                 }
             } while (true)

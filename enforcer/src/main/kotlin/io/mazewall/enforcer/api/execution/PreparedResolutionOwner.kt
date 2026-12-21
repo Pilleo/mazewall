@@ -35,7 +35,7 @@ public class PreparedResolutionOwner private constructor() : AutoCloseable {
 
     /** Attempts at most one eligible retirement pass. */
     public fun retryRetirement(): PreparedResolutionRetirement {
-        capture.retire()
+        val _ = capture.retire()
         return capture.retirementSnapshot()
     }
 

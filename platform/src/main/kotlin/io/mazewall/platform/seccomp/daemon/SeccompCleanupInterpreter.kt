@@ -46,8 +46,10 @@ public object SeccompCleanupInterpreter {
         }
 
     /** Independent releases all run; cancellation propagates after remaining releases. */
+    @IgnorableReturnValue
     public fun closeResources(vararg releases: () -> Unit): SeccompCleanupOutcome = closeResources(releases.asList())
 
+    @IgnorableReturnValue
     public fun closeResources(
         releases: Iterable<() -> Unit>,
         recordOutcome: (SeccompCleanupOutcome) -> Unit = { },

@@ -279,7 +279,7 @@ internal object OfflineMetadataRepoResolver {
         val files = mutableListOf<Pair<String, Path>>()
         for (path in discovered) {
             if (Files.isSymbolicLink(path)) {
-                resolveContained(repoRoot, path, path.toString())
+                val _ = resolveContained(repoRoot, path, path.toString())
                 continue
             }
             if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {

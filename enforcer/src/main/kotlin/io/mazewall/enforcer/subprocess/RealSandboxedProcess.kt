@@ -67,7 +67,7 @@ internal class RealSandboxedProcess(
             return exitValue()
         }
         destroyForcibly()
-        reaper.waitFor(TIMEOUT_REAP_GRACE_SECONDS, TimeUnit.SECONDS)
+        val _ = reaper.waitFor(TIMEOUT_REAP_GRACE_SECONDS, TimeUnit.SECONDS)
         throw TimeoutException("Sandboxed process ${reaper.pid} timed out after $timeout")
     }
 

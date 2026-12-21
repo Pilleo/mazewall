@@ -82,6 +82,7 @@ internal class AcceptedSocketHandoff(
             current.descriptor
         }
 
+    @IgnorableReturnValue
     fun cancel(): Boolean {
         synchronized(this) {
             when (val current = state) {
@@ -161,6 +162,7 @@ internal class AcceptedSocketHandoff(
         }
     }
 
+    @IgnorableReturnValue
     private fun retirePending(): Boolean {
         val pending = when (val claim = claimPendingRetirement()) {
             PendingRetirement.AlreadyRetiring -> return false

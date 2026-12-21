@@ -480,7 +480,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
             check(phase is Phase.New)
             phase = Phase.Resolving(Thread.currentThread())
         }
-        ResourceRetirement.runWithCleanup(
+        val _ = ResourceRetirement.runWithCleanup(
             action = { captureBody(policy, strict, implementation) },
             cleanup = {
                 synchronized(gate) {

@@ -51,7 +51,7 @@ internal class HotSpotCollectorProcess private constructor(
     }
 
     override fun close() {
-        finish()
+        val _ = finish()
     }
 
     private fun awaitReady() {

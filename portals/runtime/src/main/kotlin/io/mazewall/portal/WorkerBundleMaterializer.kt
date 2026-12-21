@@ -54,7 +54,7 @@ public object WorkerBundleMaterializer {
                 action = {
                     extractBundle(source, staging)
                     Files.writeString(staging.resolve(completionMarker), artifact.sha256.lowercase(Locale.ROOT))
-                    verifiedMaterialization(source, staging, artifact.sha256)
+                    val _ = verifiedMaterialization(source, staging, artifact.sha256)
                     if (publish(staging, destination, move)) {
                         materializedBundle(destination, artifact.sha256)
                     } else {
@@ -109,7 +109,7 @@ public object WorkerBundleMaterializer {
         val paths = classpath.split(java.io.File.pathSeparator).map(Path::of)
         require(paths.isNotEmpty() && paths.size <= PortalMeasurementBudget.MAX_CLASSPATH_ENTRIES) { "invalid verified launch classpath" }
         val directory = requireNotNull(paths.first().parent?.parent) { "worker classpath has no cache root" }
-        verifiedPublishedBundle(directory, artifact.sha256, budget)
+        val _ = verifiedPublishedBundle(directory, artifact.sha256, budget)
         WorkerBundleIntegrity.verify(verifiedArtifact(artifact, budget), directory, paths, budget)
     }
 

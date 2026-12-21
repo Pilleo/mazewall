@@ -82,7 +82,7 @@ public class PortalLaunchProfile(
                 markers = selected,
                 preparation = StrictPortalPreparation(selected, args),
                 jvmArgs = args,
-            ).also { it.contract() }
+            ).also { val _ = it.contract() }
         }
 
         /** Requires the operator-owned launcher and its kernel-authenticated Unix socket. */
@@ -101,7 +101,7 @@ public class PortalLaunchProfile(
                 )
             return PortalLaunchProfile(
                 preparation = IsolatedPortalPreparation(endpoint),
-            ).also { it.contract() }
+            ).also { val _ = it.contract() }
         }
     }
 }

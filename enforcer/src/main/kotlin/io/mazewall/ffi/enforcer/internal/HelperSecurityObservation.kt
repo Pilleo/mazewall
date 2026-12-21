@@ -528,7 +528,7 @@ internal class HelperSecurityObservation(
                 require(unsigned(fields[0]).let { it > 0 && ids.add(it) } && unsigned(fields[1]) > 0)
                 val device = fields[2].split(':')
                 require(device.size == 2)
-                device.forEach(::unsigned)
+                device.forEach { val _ = unsigned(it) }
                 // Bind-mounted namespace roots use nsfs names, not filesystem paths.
                 val root = fields[3].startsWith('/') || (fields[separator + 1] == "nsfs" && NAMESPACE_MOUNT_ROOT.matches(fields[3]))
                 require(root && fields[MOUNT_POINT_INDEX].startsWith('/') && fields.none { it.isEmpty() })

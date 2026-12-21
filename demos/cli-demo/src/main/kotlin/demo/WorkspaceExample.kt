@@ -38,7 +38,7 @@ internal object WorkspaceExample {
                 check(readWorkspaceFile(runtime, domain, allowed) == "approved input")
                 println("RESULT: workspace/input.txt = approved input")
                 try {
-                    readWorkspaceFile(runtime, domain, sibling)
+                    val _ = readWorkspaceFile(runtime, domain, sibling)
                     error("A sibling outside the workspace was readable on the worker")
                 } catch (denied: ContainmentViolationException) {
                     check(denied.cause is AccessDeniedException) { "Actual denied file open required: $denied" }

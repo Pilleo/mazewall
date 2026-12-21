@@ -219,11 +219,11 @@ internal object CanonicalPolicyJson {
     private fun decodeTcpPortPolicy(value: JsonObject): TcpPortPolicy =
         when (val kind = value.getValue("kind").stringValue()) {
             "UNRESTRICTED" -> {
-                value.fields("kind")
+                val _ = value.fields("kind")
                 TcpPortPolicy.Unrestricted
             }
             "ALLOW_PORTS" -> {
-                value.fields("kind", "ports")
+                val _ = value.fields("kind", "ports")
                 val ports = value.getValue("ports").arrayValue().map { it.intValue() }
                 require(ports.distinct().size == ports.size && ports == ports.sorted()) {
                     "Canonical TCP ports must be strictly sorted and distinct"
@@ -282,12 +282,12 @@ internal object CanonicalPolicyJson {
     private fun decodeAction(value: JsonObject): SeccompAction {
         val kind = value.getValue("kind").stringValue()
         if (kind == "ERRNO" || kind == "TRACE") {
-            value.fields("kind", "data")
+            val _ = value.fields("kind", "data")
             val data = value.getValue("data").intValue()
             require(data in (if (kind == "ERRNO") 1 else 0)..MAX_ACTION_DATA) { "Invalid action data" }
             return if (kind == "ERRNO") SeccompAction.ACT_ERRNO(data) else SeccompAction.ACT_TRACE(data)
         }
-        value.fields("kind")
+        val _ = value.fields("kind")
         return when (kind) {
             "ALLOW" -> SeccompAction.ACT_ALLOW
             "LOG" -> SeccompAction.ACT_LOG

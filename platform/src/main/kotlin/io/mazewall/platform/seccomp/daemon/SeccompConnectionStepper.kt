@@ -82,6 +82,7 @@ public class HandshakeDeadlineRegistry {
         create: () -> Deadline,
     ): Deadline = synchronized(deadlines) { deadlines[connection] ?: create().also { deadlines[connection] = it } }
 
+    @IgnorableReturnValue
     public fun remove(connection: SeccompConnection): Deadline? = deadlines.remove(connection)
 
     public val size: Int get() = deadlines.size

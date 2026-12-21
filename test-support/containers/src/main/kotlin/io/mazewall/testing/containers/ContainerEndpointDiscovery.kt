@@ -291,7 +291,7 @@ private class ContainerCommandOwner {
             .forEach { child -> attempt { child.destroy() } }
         // Let the still-owned parent reap children before retiring it. Both waits
         // share the existing two-second graceful budget, not two new budgets.
-        attempt { await(gracefulDeadline, includeParent = false) }
+        attempt { val _ = await(gracefulDeadline, includeParent = false) }
         attempt { process.destroy() }
         var reaped = false
         attempt { reaped = await(gracefulDeadline, includeParent = true) }
@@ -302,7 +302,7 @@ private class ContainerCommandOwner {
                 .toList()
                 .asReversed()
                 .forEach { child -> attempt { child.destroyForcibly() } }
-            attempt { await(forceDeadline, includeParent = false) }
+            attempt { val _ = await(forceDeadline, includeParent = false) }
             attempt { process.destroyForcibly() }
             attempt { reaped = await(forceDeadline, includeParent = true) }
             if (!reaped) {

@@ -195,7 +195,7 @@ public object Platform {
 
     internal fun isArchitectureSupported(osArch: String = provider.getOsArch()): Boolean =
         try {
-            Arch.current(osArch)
+            val _ = Arch.current(osArch)
             true
         } catch (e: UnsupportedOperationException) {
             logger.warning("Architecture not supported: ${e.message ?: e.javaClass.simpleName}")

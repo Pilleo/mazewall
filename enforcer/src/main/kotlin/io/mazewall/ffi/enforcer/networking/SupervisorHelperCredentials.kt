@@ -49,7 +49,7 @@ internal object SupervisorHelperCredentials {
         NativeArena.ofConfined().use { arena ->
             val credential = arena.allocate(CREDENTIAL)
             val length = arena.allocate(ValueLayout.JAVA_INT).also { it.writeInt(0, CREDENTIAL_BYTES) }
-            engine.raw
+            val _ = engine.raw
                 .syscall(
                     Arch.current().getsockopt.toLong(),
                     NativeArg.FdArg(socket),

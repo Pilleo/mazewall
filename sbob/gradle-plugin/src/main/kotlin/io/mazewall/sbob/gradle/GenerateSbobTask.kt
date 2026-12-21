@@ -89,6 +89,6 @@ public abstract class GenerateSbobTask : DefaultTask() {
                 ),
             )
         val result = SbobGenerator.analyze(universe, options)
-        SbobArtifactWriter.emitArtifacts(result, outputDir.get().asFile.toPath())
+        val _ = SbobArtifactWriter.emitArtifacts(result, outputDir.get().asFile.toPath())
     }
 }

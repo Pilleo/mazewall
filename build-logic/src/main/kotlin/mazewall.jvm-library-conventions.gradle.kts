@@ -18,6 +18,7 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
         }
         if (name == "compileKotlin") {
             allWarningsAsErrors.set(true)
+            freeCompilerArgs.add("-Xreturn-value-checker=full")
         }
     }
 }

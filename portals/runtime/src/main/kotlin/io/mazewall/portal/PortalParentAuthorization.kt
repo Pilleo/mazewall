@@ -253,7 +253,9 @@ public object PortalParentResources {
         requireCgroup: Boolean,
         maxOpenFiles: Int? = null,
     ): String {
-        if (requireCgroup) membership(pid)
+        if (requireCgroup) {
+            val _ = membership(pid)
+        }
         val files = maxOpenFiles?.let { PortalOpenFileLimit.verify(pid, it) }
         return preExecDigest(requireCgroup, files)
     }

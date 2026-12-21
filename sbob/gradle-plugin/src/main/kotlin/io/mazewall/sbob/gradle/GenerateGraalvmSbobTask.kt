@@ -104,7 +104,7 @@ public abstract class GenerateGraalvmSbobTask : DefaultTask() {
             )
         val result = SbobGenerator.analyze(universe, options)
         val outRoot = outputDir.get().asFile.toPath()
-        SbobArtifactWriter.emitArtifacts(result, outRoot)
+        val _ = SbobArtifactWriter.emitArtifacts(result, outRoot)
         val foreignMetadataPath = outRoot.resolve("META-INF/native-image/io.mazewall.platform/reachability-metadata.json")
         Files.createDirectories(foreignMetadataPath.parent)
         Files.writeString(foreignMetadataPath, MazewallDowncallCatalog.renderForeignReachabilityMetadataJson(), StandardCharsets.UTF_8)

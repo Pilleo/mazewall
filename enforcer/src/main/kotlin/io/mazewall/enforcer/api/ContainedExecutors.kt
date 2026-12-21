@@ -187,7 +187,7 @@ public object ContainedExecutors {
         return when (scoping) {
             is io.mazewall.enforcer.internal.execution.FrozenStackScoping.Legacy -> installInternal(false, policy, scoping.policy, environment, preparedLandlock)
             is io.mazewall.enforcer.internal.execution.FrozenStackScoping.Live -> {
-                augmentForScoping(policy, scoping)
+                val _ = augmentForScoping(policy, scoping)
                 val validation = liveValidation
                 if (validation == null || scoping.bootstrap.helperContext == null) {
                     requireLiveScopingDispatcherAvailable()
@@ -484,7 +484,7 @@ public object ContainedExecutors {
             .preloadForSeccompInstall()
         if (policy.lockIntelCet) armIntelCet(attempt)
         if (policy.hasSupervisedSyscalls && spawnLegacyDaemon) {
-            io.mazewall.enforcer.internal.supervisor.SupervisorDaemonManager
+            val _ = io.mazewall.enforcer.internal.supervisor.SupervisorDaemonManager
                 .getInstance()
                 .getOrSpawnSharedDaemon(attempt.native)
         }

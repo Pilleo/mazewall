@@ -94,7 +94,7 @@ public object ContainmentDenial {
             prioritizedExceptional(failure, onInterrupt)?.let { throw it }
             if (hasPrimaryPermission(failure, scope)) return true
         }
-        result.getOrThrow()
+        val _ = result.getOrThrow()
         return false
     }
 
@@ -118,7 +118,7 @@ public object ContainmentDenial {
     ) {
         val failure =
             try {
-                operation()
+                val _ = operation()
                 null
             } catch (execution: ExecutionException) {
                 execution

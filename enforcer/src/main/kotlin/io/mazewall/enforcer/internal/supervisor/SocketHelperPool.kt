@@ -265,7 +265,7 @@ internal class SocketHelperPool private constructor(
                 val plan = requireNotNull(confined?.plan)
                 if (index == plan.manifest.capabilities.size) {
                     plan.validate()
-                    finishSetup(index, deadline)
+                    val _ = finishSetup(index, deadline)
                 } else {
                     offerRoot(index, plan.duplicateForTransfer(index), deadline).thenAccept { advanceDirect(it, deadline) }
                 }

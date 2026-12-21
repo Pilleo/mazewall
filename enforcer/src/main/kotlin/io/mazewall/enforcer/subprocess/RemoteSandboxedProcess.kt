@@ -73,7 +73,15 @@ private class ExitPipeMonitor(
             when (readOneExitChunk(buf)) {
                 ExitReadOutcome.Done -> return
                 ExitReadOutcome.WaitEpoll -> {
-                    poller.tryRearm(token, exitReadFd.value, NativeConstants.EPOLLIN or NativeConstants.EPOLLRDHUP or NativeConstants.EPOLLONESHOT)
+                    val rearmed =
+                        poller.tryRearm(
+                            token,
+                            exitReadFd.value,
+                            NativeConstants.EPOLLIN or NativeConstants.EPOLLRDHUP or NativeConstants.EPOLLONESHOT,
+                        )
+                    if (!rearmed) {
+                        finishWithCode(SYNTHETIC_EOF_EXIT)
+                    }
                     return
                 }
                 ExitReadOutcome.Continue -> Unit

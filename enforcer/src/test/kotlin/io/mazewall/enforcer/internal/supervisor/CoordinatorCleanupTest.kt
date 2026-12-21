@@ -70,6 +70,19 @@ class CoordinatorCleanupTest {
     }
 
     @Test
+    fun `reportCoordinatorOutcome throws finishFailure result when fatal occurs`() {
+        val handshake = SeccompInstallHandshake({})
+        val absorbed = IllegalStateException("earlier absorbing failure")
+        val fatal = AssertionError("fatal coordinator cleanup")
+        handshake.fail(absorbed)
+        val cleanup = ResourceRetirement()
+        cleanup.attempt { throw fatal }
+        val thrown = runCatching { SupervisorSeccompNotifInstaller.reportCoordinatorOutcome(cleanup, handshake) }.exceptionOrNull()
+        assertSame(fatal, thrown)
+        assertTrue(fatal.suppressed.contains(absorbed))
+    }
+
+    @Test
     fun `tracee cleanup promotes fatal without replacing first handshake failure`() {
         val real = LinuxNative.snapshot()
         val listener = real.networking

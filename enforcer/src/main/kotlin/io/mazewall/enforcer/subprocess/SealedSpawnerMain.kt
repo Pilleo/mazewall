@@ -136,7 +136,7 @@ internal object SealedSpawnerMain {
         while (keepRunning) {
             val timeoutMs = server.enforceDeadlinesAndNextTimeoutMs(DEFAULT_POLL_TIMEOUT_MS)
             val readyCount = pollOnce(engine, epfd, events, timeoutMs)
-            server.enforceDeadlinesAndNextTimeoutMs(DEFAULT_POLL_TIMEOUT_MS)
+            val _ = server.enforceDeadlinesAndNextTimeoutMs(DEFAULT_POLL_TIMEOUT_MS)
             for (i in 0 until readyCount) {
                 val token = events.getData(i)
                 val revents = events.getEvents(i)
@@ -246,7 +246,7 @@ internal object SealedSpawnerMain {
                     allowChildFork = allowChildFork,
                 )
             SubprocessSeccompComposer.withPreparedProgram(program, engine) { sockFprog ->
-                PureJavaBpfEngine.installFilter(arch, sockFprog, useTsync = true, native = engine)
+                val _ = PureJavaBpfEngine.installFilter(arch, sockFprog, useTsync = true, native = engine)
             }
         }
     }

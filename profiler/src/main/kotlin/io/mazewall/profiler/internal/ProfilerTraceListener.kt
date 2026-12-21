@@ -421,6 +421,7 @@ internal class ProfilerTraceListener(
     }
 
     @Synchronized
+    @IgnorableReturnValue
     fun closeWithResult(): SeccompCleanupOutcome {
         val requestDrain = closed.compareAndSet(false, true)
         if (!requestDrain && workerThread == null && collectorThread == null) {
@@ -663,7 +664,7 @@ internal class ProfilerTraceListener(
          event.jvmStackTrace = captureStackTrace(event)
          val stackCaptureNanos = System.nanoTime() - stackStarted
          val queueStarted = System.nanoTime()
-         eventQueue.offer(event)
+         val _ = eventQueue.offer(event)
          BenchmarkRawSyscallDiagnostics.activeCapture()?.listenerProcessed(
              diagnosticRecord,
              stackCaptureNanos,

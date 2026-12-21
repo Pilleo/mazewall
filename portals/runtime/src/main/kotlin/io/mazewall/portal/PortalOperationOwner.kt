@@ -214,7 +214,7 @@ internal class PortalOperationOwner(
             accepting = false
             live.filterValues { !it.snapshotting }.keys.toList()
         }
-        retained.forEach { it.requestCancellation() }
+        retained.forEach { val _ = it.requestCancellation() }
         dispatch.shutdown()
     }
 

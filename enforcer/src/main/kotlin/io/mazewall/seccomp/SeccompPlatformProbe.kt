@@ -24,7 +24,7 @@ internal object SeccompPlatformProbe {
 
     internal fun isArchitectureSupported(osArch: String = System.getProperty("os.arch") ?: ""): Boolean =
         try {
-            Arch.current(osArch)
+            val _ = Arch.current(osArch)
             true
         } catch (_: UnsupportedOperationException) {
             false

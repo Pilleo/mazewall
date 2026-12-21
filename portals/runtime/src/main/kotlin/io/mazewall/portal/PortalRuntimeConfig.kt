@@ -50,7 +50,7 @@ public class PortalRuntimeConfig(
     internal fun validateProfiles() {
         manifests.forEach { manifest ->
             val profile = profile(manifest)
-            launchProfile(manifest).contract()
+            val _ = launchProfile(manifest).contract()
             if (profile.requiresCgroup && cgroupRoot == null && launchProfile(manifest).isolatedEndpoint == null) {
                 throw PortalCgroupUnavailableException("profile ${manifest.policyProfile} requires a delegated cgroup root")
             }

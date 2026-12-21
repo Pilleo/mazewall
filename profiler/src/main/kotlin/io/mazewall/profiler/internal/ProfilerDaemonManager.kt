@@ -165,7 +165,7 @@ internal class ProfilerDaemonManager(
                 try {
                     endpoint.close()
                 } finally {
-                    ProfilerNativeCommandWriter.writeByte(engine.memory, fd, SHUTDOWN_COMMAND_BYTE)
+                    val _ = ProfilerNativeCommandWriter.writeByte(engine.memory, fd, SHUTDOWN_COMMAND_BYTE)
                 }
             } finally {
                 socketManager.close(fd)

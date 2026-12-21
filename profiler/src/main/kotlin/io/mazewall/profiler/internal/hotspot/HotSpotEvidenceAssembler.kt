@@ -126,7 +126,7 @@ internal class HotSpotEvidenceAssembler(
             if (expectation != null) {
                 acceptRecovery(row)
             } else {
-                row.objectValue.objectField("recovery")
+                val _ = row.objectValue.objectField("recovery")
             }
             val discard = row.byteSize > limits.maxRetainedBytes - bytes
             val nextBytes = if (discard) bytes else checkedRetainedAdd(bytes, row.byteSize)

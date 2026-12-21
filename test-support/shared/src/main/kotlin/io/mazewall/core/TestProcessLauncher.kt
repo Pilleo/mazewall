@@ -26,7 +26,7 @@ object TestProcessLauncher {
 
     fun closeStreams(process: Process) {
         for (stream in listOf(process.inputStream, process.outputStream, process.errorStream)) {
-            runCatching { stream.close() }
+            val _ = runCatching { stream.close() }
         }
     }
 

@@ -82,7 +82,7 @@ public object RawPortalProtocol {
         payload: ByteArray,
         maxBytes: Int,
     ): ByteArray {
-        exactRequestWireBytes(toolId, payload, maxBytes)
+        val _ = exactRequestWireBytes(toolId, payload, maxBytes)
         return PortalRequestWriter(maxBytes)
             .apply {
                 string(toolId)

@@ -198,7 +198,7 @@ private fun validateVersionPattern(
         return
     }
     try {
-        Regex(pattern)
+        val _ = Regex(pattern)
     } catch (ex: PatternSyntaxException) {
         throw SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, "Invalid versionPattern regex '$pattern' in $label", cause = ex)
     }

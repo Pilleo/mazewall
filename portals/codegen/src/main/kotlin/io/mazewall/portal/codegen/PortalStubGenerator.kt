@@ -108,7 +108,7 @@ internal object PortalStubGenerator {
                 )
         val companion = TypeSpec.companionObjectBuilder()
         PortalOperationGenerator.addGrantRoots(schema, type, companion)
-        type.addSchemaIdentity(schemaId)
+        val _ = type.addSchemaIdentity(schemaId)
         schema.methods.forEach { method ->
             companion.addProperty(methodIdProperty(constants.getValue(method.method), method.id))
             type.addFunction(hostMethod(schema.service, method, brokerName, constants.getValue(method.method), companionClass))

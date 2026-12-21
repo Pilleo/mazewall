@@ -80,7 +80,9 @@ internal class DrainBoundary(
         try {
             scopingDrainPending(preparation, before)?.get(deadline.remainingNanos(), TimeUnit.NANOSECONDS)
             synchronized(shared.lock) {
-                if (preparation.state !== lastObserved) observeScopingDrainLocked(shared, preparation)
+                if (preparation.state !== lastObserved) {
+                    val _ = observeScopingDrainLocked(shared, preparation)
+                }
                 lastObserved = preparation.state
             }
             awaitScopingDrainReleaseOp(opsPermit, control, preparation, deadline)
@@ -94,7 +96,9 @@ internal class DrainBoundary(
             // Rejected submission is an incomplete observation.
         }
         return synchronized(shared.lock) {
-            if (preparation.state !== lastObserved) observeScopingDrainLocked(shared, preparation)
+            if (preparation.state !== lastObserved) {
+                val _ = observeScopingDrainLocked(shared, preparation)
+            }
             !shared.scoping.checkedUnknown && preparation.state !is ScopingPreparation.State.Constructing && preparation.state !is ScopingPreparation.State.Claiming
         }
     }

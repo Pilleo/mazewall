@@ -556,9 +556,9 @@ internal class LegacyAcquisition(
         val metadataFailure =
             FailureBoundary.captureThrowable {
                 if (reconcileFailure(problem, stage, false) && proofFailure != null) {
-                    reconcileFailure(proofFailure, stage, false)
+                    val _ = reconcileFailure(proofFailure, stage, false)
                 }
-                reconcileFailure(
+                val _ = reconcileFailure(
                     null,
                     stage,
                     CleanupDecisions.retryPending(directPending, dispatched, retainedPending, proofFailure),
@@ -715,7 +715,7 @@ private fun prepareOwnedLegacyLandlock(
         onStored()
         effects.afterTypedStore()
     }
-    PreparedLandlock.prepareOwnedAcquisitionWithPostStore(
+    val _ = PreparedLandlock.prepareOwnedAcquisitionWithPostStore(
         request.definition,
         environment,
         prepared,

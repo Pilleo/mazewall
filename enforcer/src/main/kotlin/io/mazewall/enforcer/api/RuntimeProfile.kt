@@ -30,4 +30,5 @@ public enum class RuntimeProfile {
             }
 }
 
+@IgnorableReturnValue
 internal fun <S : PolicyScope> PolicyBuilder<S>.forRuntime(runtime: RuntimeProfile): PolicyBuilder<S> = setExecutableMappings(runtime.allowsExecutableMappings)
