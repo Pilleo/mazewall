@@ -40,7 +40,7 @@ public enum class AttributionRootKind {
 }
 
 /** Reachability phase assigned to a [SinkSite]. */
-public enum class SinkReachabilityPhase {
+public enum class SinkReachabilityWindow {
     PHASE_A_STARTUP_ONLY,
     PHASE_B_AMBIENT,
     PHASE_B_SCOPED,
@@ -72,7 +72,7 @@ public data class SinkSite(
     public val originKind: SinkOriginKind,
     public val originLabel: String,
     public val matchedSummaryId: String? = null,
-    public val phase: SinkReachabilityPhase,
+    public val phase: SinkReachabilityWindow,
     public val effects: List<JvmEffect>,
     public val reachableFromRoots: List<String> = emptyList(),
     public val witnessChain: List<String> = emptyList(),
@@ -277,7 +277,7 @@ public data class SinkSiteManifest(
                 originKind = SinkOriginKind.valueOf(obj.reqString("originKind")),
                 originLabel = obj.reqString("originLabel"),
                 matchedSummaryId = obj.optString("matchedSummaryId"),
-                phase = SinkReachabilityPhase.valueOf(obj.reqString("phase")),
+                phase = SinkReachabilityWindow.valueOf(obj.reqString("phase")),
                 effects = obj.effectsList("effects"),
                 reachableFromRoots = obj.strList("reachableFromRoots"),
                 witnessChain = obj.strList("witnessChain"),

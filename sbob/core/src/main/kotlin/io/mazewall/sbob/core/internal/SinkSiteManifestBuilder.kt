@@ -8,7 +8,7 @@ import io.mazewall.sbob.core.GeneratorResult
 import io.mazewall.sbob.core.LibraryInternalSummary
 import io.mazewall.sbob.core.MethodSignature
 import io.mazewall.sbob.core.SinkOriginKind
-import io.mazewall.sbob.core.SinkReachabilityPhase
+import io.mazewall.sbob.core.SinkReachabilityWindow
 import io.mazewall.sbob.core.SinkSite
 import io.mazewall.sbob.core.SinkSiteManifest
 import io.mazewall.sbob.core.SinkSiteTier
@@ -319,28 +319,24 @@ internal object SinkSiteManifestBuilder {
         rawSites: List<RawSinkSite>,
         classToJar: Map<String, String>,
         librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries,
-    ): List<CappedSinkSite> {
-        val seen = HashSet<String>()
-        val out = mutableListOf<CappedSinkSite>()
-        for (raw in rawSites) {
-            if (raw.cappedEffects.isEmpty()) continue
-            val jar = classToJar[raw.caller.owner] ?: continue
-            val summaryId = librarySummaries.summaryIdForJar(jar) ?: continue
-            val key = "${raw.caller}|${raw.callee}|${raw.bytecodeIndex}|$summaryId"
-            if (seen.add(key)) {
-                out.add(
+    ): List<CappedSinkSite> =
+        rawSites
+            .mapNotNull { raw ->
+                val jar = classToJar[raw.caller.owner]
+                val summaryId = jar?.let { librarySummaries.summaryIdForJar(it) }
+                if (raw.cappedEffects.isEmpty() || summaryId == null) {
+                    null
+                } else {
                     CappedSinkSite(
                         callerMethod = raw.caller.toString(),
                         sinkCallee = raw.callee.toString(),
                         bytecodeIndex = raw.bytecodeIndex,
                         librarySummaryId = summaryId,
                         suppressedEffects = raw.cappedEffects.sortedBy { it.ordinal },
-                    ),
-                )
-            }
-        }
-        return out.sortedWith(compareBy({ it.callerMethod }, { it.bytecodeIndex }, { it.sinkCallee }))
-    }
+                    )
+                }
+            }.distinctBy { "${it.callerMethod}|${it.sinkCallee}|${it.bytecodeIndex}|${it.librarySummaryId}" }
+            .sortedWith(compareBy({ it.callerMethod }, { it.bytecodeIndex }, { it.sinkCallee }))
 
     private fun buildAttributionRoots(
         rootSpecs: List<RootSpec>,
@@ -374,11 +370,11 @@ internal object SinkSiteManifestBuilder {
     private fun resolvePhase(
         inPhaseB: Boolean,
         hasScopedRoot: Boolean,
-    ): SinkReachabilityPhase =
+    ): SinkReachabilityWindow =
         when {
-            !inPhaseB -> SinkReachabilityPhase.PHASE_A_STARTUP_ONLY
-            hasScopedRoot -> SinkReachabilityPhase.PHASE_B_SCOPED
-            else -> SinkReachabilityPhase.PHASE_B_AMBIENT
+            !inPhaseB -> SinkReachabilityWindow.PHASE_A_STARTUP_ONLY
+            hasScopedRoot -> SinkReachabilityWindow.PHASE_B_SCOPED
+            else -> SinkReachabilityWindow.PHASE_B_AMBIENT
         }
 
     private fun isSpringAotGeneratedOwner(owner: String): Boolean =

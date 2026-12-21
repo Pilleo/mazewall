@@ -264,6 +264,8 @@ internal object JdkSinkCatalogDeriver {
         }
     }
 
+    private fun newEffectSet(): MutableSet<JvmEffect> = TreeSet(compareBy(JvmEffect::ordinal))
+
     private fun seedIfChokepoint(
         sig: MethodSignature,
         chokepoints: Map<MethodSignature, Set<JvmEffect>>,
@@ -271,9 +273,9 @@ internal object JdkSinkCatalogDeriver {
     ) {
         val direct = chokepoints[sig]
         if (direct != null) {
-            acc.seeds.computeIfAbsent(sig) { TreeSet(compareBy { it.ordinal }) }.addAll(direct)
+            acc.seeds.computeIfAbsent(sig) { newEffectSet() }.addAll(direct)
         } else if (sig.name in fallbackChokePointNames || (sig.owner == "java/util/zip/ZipFile\$Source" && sig.name == "get")) {
-            acc.seeds.computeIfAbsent(sig) { TreeSet(compareBy { it.ordinal }) }
+            acc.seeds.computeIfAbsent(sig) { newEffectSet() }
         }
     }
 
@@ -319,10 +321,9 @@ internal object JdkSinkCatalogDeriver {
             val curEffects = effectsByMethod[cur].orEmpty()
             for (caller in acc.reverseEdges[cur].orEmpty()) {
                 if (isFencedPlumbing(caller.owner)) continue
-                val target = effectsByMethod.computeIfAbsent(caller) { TreeSet(compareBy { it.ordinal }) }
-                val grew = target.addAll(curEffects)
-                if (grew || (curEffects.isEmpty() && target.isEmpty())) {
-                    if (grew) queue.addLast(caller)
+                val target = effectsByMethod.computeIfAbsent(caller) { newEffectSet() }
+                if (target.addAll(curEffects)) {
+                    queue.addLast(caller)
                 }
             }
         }

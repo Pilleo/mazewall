@@ -123,35 +123,14 @@ internal object CliCommandExecutor {
             throw SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, "Missing runtime trace JSON: $profilePath")
         }
         val minCoverage = parseMinCoverage(parsed.optionalSingle("min-coverage"))
-        val sinkSitesPathRaw = parsed.optionalSingle("sink-sites")
-        val manifest =
-            if (sinkSitesPathRaw != null) {
-                val path = Path.of(sinkSitesPathRaw)
-                if (!Files.isRegularFile(path)) {
-                    throw SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, "Missing sink-sites manifest: $path")
-                }
-                SinkSiteManifest.fromJson(Files.readString(path, StandardCharsets.UTF_8))
-            } else {
-                val (universe, defaultLayout) = resolveUniverse(parsed)
-                val options = parseGeneratorOptions(parsed, defaultLayout)
-                SbobGenerator.sinkSites(universe, options)
-            }
+        val manifest = resolveManifestForReconcile(parsed)
         parsed.optionalSingle("sink-sites-out")?.let { sinkSitesOutRaw ->
             val dest = Path.of(sinkSitesOutRaw)
             dest.parent?.let { Files.createDirectories(it) }
             Files.writeString(dest, manifest.toJson(), StandardCharsets.UTF_8)
         }
         val report = SinkSiteReconciler.reconcileTraceJson(manifest, Files.readString(profilePath, StandardCharsets.UTF_8))
-        val rendered =
-            when (format) {
-                "text" -> report.toText()
-                "json" -> report.toJson()
-                else ->
-                    throw SbobFailureException(
-                        ExitCode.ERR_INVALID_CONFIGURATION,
-                        "Unsupported --format '$format'; expected text | json",
-                    )
-            }
+        val rendered = renderReconcileReport(format, report)
         parsed.optionalSingle("output")?.let { outputRaw ->
             val dest = Path.of(outputRaw)
             dest.parent?.let { Files.createDirectories(it) }
@@ -161,6 +140,41 @@ internal object CliCommandExecutor {
         if (!rendered.endsWith("\n")) {
             out.println()
         }
+        enforceReconcileGates(parsed, minCoverage, report)
+    }
+
+    private fun resolveManifestForReconcile(parsed: ParsedCliArgs): SinkSiteManifest {
+        val sinkSitesPathRaw = parsed.optionalSingle("sink-sites") ?: return run {
+            val (universe, defaultLayout) = resolveUniverse(parsed)
+            val options = parseGeneratorOptions(parsed, defaultLayout)
+            SbobGenerator.sinkSites(universe, options)
+        }
+        val path = Path.of(sinkSitesPathRaw)
+        if (!Files.isRegularFile(path)) {
+            throw SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, "Missing sink-sites manifest: $path")
+        }
+        return SinkSiteManifest.fromJson(Files.readString(path, StandardCharsets.UTF_8))
+    }
+
+    private fun renderReconcileReport(
+        format: String,
+        report: io.mazewall.sbob.core.SinkSiteReconciliationReport,
+    ): String =
+        when (format) {
+            "text" -> report.toText()
+            "json" -> report.toJson()
+            else ->
+                throw SbobFailureException(
+                    ExitCode.ERR_INVALID_CONFIGURATION,
+                    "Unsupported --format '$format'; expected text | json",
+                )
+        }
+
+    private fun enforceReconcileGates(
+        parsed: ParsedCliArgs,
+        minCoverage: Double?,
+        report: io.mazewall.sbob.core.SinkSiteReconciliationReport,
+    ) {
         if (parsed.hasFlag("fail-on-escape") && report.outOfModelEscapes.isNotEmpty()) {
             throw SbobFailureException(
                 ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE,
