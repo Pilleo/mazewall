@@ -8,6 +8,8 @@ import io.mazewall.platform.lifecycle.MazewallInternal
  * The fields are names and identifiers rather than [Class] values so loading a
  * manifest cannot initialize or construct guest code in the broker JVM.
  */
+@OptIn(ExperimentalStdlibApi::class)
+@JvmExposeBoxed
 public data class PortalServiceManifest(
     val serviceId: PortalServiceId,
     val contractName: String,

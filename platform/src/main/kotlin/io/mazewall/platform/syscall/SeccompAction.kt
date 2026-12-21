@@ -138,6 +138,7 @@ public sealed interface SeccompAction {
         }
 
     public companion object {
+        @JvmStatic
         public fun stricterOf(
             a: SeccompAction,
             b: SeccompAction,

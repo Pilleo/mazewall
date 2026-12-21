@@ -27,6 +27,8 @@ public object EbpfCapability {
     private const val UID_MAP_FIELD_COUNT = 3
     private const val FULL_UID_RANGE_LENGTH = 4_294_967_295L
 
+    @JvmStatic
+    @JvmOverloads
     public fun probe(
         selfNsUser: Path = Path.of("/proc/self/ns/user"),
         initNsUser: Path = Path.of("/proc/1/ns/user"),

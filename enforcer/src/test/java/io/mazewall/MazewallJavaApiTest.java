@@ -355,4 +355,41 @@ class MazewallJavaApiTest {
         assertInstanceOf(ProcessNetworkPolicy.PreConnectedProxy.UnixSocket.class, unixSocketSpec.getNetworkPolicy());
         assertEquals(3, ProcessNetworkPolicy.PreConnectedProxy.CHILD_FD);
     }
+
+    @Test
+    void testJavaInteropOverloadsAndStaticFactories() {
+        Policy<PolicyScope.ProcessWideSafe, PolicyState.Uncompiled> policy =
+                ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
+                        .customViolationRegex("denied_.*")
+                        .customViolationRegex(Pattern.compile("secret_.*"))
+                        .build();
+        assertNotNull(policy);
+        assertNotNull(PolicyArgumentRules.of(policy.getDefinition()));
+        assertNotNull(PolicyDefinition.combine(policy.getDefinition()));
+        assertNotNull(PolicyDefinition.intersection(policy.getDefinition()));
+
+        assertNotNull(ArgSlot.scopedPath("p", Path.of("/tmp")));
+        assertNotNull(ArgSlot.boundedInt("n", 1, 10));
+        assertNotNull(ArgSlot.token("t", "[a-z]+"));
+        assertNotNull(new ArgSlot.Token("t", "[a-z]+"));
+        assertNotNull(new ArgSlot.ScopedPath("p", Path.of("/tmp")));
+        assertFalse(io.mazewall.enforcer.diagnostics.ValidationKt.isVirtualOrCarrierThread());
+
+        try {
+            io.mazewall.enforcer.diagnostics.ContainmentViolationDetector.Companion.registerRegex("custom_denied_.*");
+            io.mazewall.enforcer.diagnostics.ContainmentViolationDetector.Companion.registerRegex(Pattern.compile("custom_secret_.*"));
+            assertNotNull(io.mazewall.enforcer.diagnostics.ContainmentViolationDetector.Companion.diagnose(
+                    new java.nio.file.AccessDeniedException("/tmp/secret")
+            ));
+            assertFalse(io.mazewall.enforcer.diagnostics.ContainmentViolationDetector.Companion
+                    .findViolationRangesList("Permission denied on /tmp/secret").isEmpty());
+        } finally {
+            io.mazewall.enforcer.diagnostics.ContainmentViolationDetector.Companion.resetToDefaults();
+        }
+    }
+
+    @SuppressWarnings("unused")
+    private void verifySandboxDispatcherRunnableOverload(Policy<?, ?> policy) {
+        SandboxDispatcher.execute(policy, (Runnable) () -> {});
+    }
 }

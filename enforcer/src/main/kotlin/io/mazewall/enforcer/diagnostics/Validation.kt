@@ -16,6 +16,7 @@ import kotlin.contracts.contract
  * and name do not establish that they are Loom's private carrier, so rejecting them would prevent
  * containment from being installed by a regular `java.util.concurrent.ForkJoinPool`.
  */
+@JvmOverloads
 public fun isVirtualOrCarrierThread(thread: Thread = Thread.currentThread()): Boolean = thread.isVirtual
 
 /**
@@ -36,6 +37,7 @@ public fun validateNotVirtual() {
  * Seccomp is bound to the OS thread. Installing from a virtual thread contaminates its
  * carrier for every later virtual task on that carrier.
  */
+@JvmOverloads
 @OptIn(ExperimentalContracts::class)
 public fun requirePlatformThread(thread: Thread = Thread.currentThread()) {
     contract {

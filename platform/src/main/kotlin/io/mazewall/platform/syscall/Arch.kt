@@ -455,6 +455,8 @@ public data class Arch(
                 setpgid = 154,
             )
 
+        @JvmStatic
+        @JvmOverloads
         public fun current(osArch: String = System.getProperty("os.arch") ?: ""): Arch =
             when (osArch) {
                 "amd64", "x86_64" -> AMD64
@@ -462,6 +464,7 @@ public data class Arch(
                 else -> throw UnsupportedOperationException("Architecture not supported: $osArch")
             }
 
+        @JvmStatic
         public fun fromAudit(audit: Int): Arch =
             when (audit) {
                 AUDIT_ARCH_X86_64 -> AMD64

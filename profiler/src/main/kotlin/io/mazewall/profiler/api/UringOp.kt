@@ -46,6 +46,7 @@ public sealed interface UringOp {
         }
 
     public companion object {
+        @JvmStatic
         public fun parse(opcode: String): UringOp {
             val raw = opcode.uppercase(Locale.US)
             val token = raw.removePrefix("IORING_OP_")
@@ -93,6 +94,7 @@ public sealed interface FsEffect {
     ) : FsEffect
 
     public companion object {
+        @JvmStatic
         public fun ofUring(
             op: UringOp,
             paths: List<String>,

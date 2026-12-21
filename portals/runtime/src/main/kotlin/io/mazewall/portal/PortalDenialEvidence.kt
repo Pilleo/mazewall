@@ -85,6 +85,7 @@ public class PortalDenialReader internal constructor(
     public fun cursor(): PortalDenialCursor = PortalDenialCursor(this, next - records.size)
 
     @Synchronized
+    @JvmOverloads
     public fun read(
         cursor: PortalDenialCursor,
         limit: Int = DEFAULT_BATCH_RECORDS,

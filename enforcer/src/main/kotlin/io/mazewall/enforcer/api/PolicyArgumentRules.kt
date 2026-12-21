@@ -13,6 +13,7 @@ public data class PolicyArgumentRules(
     val inspectUnsafePrctl: Boolean,
 ) {
     public companion object {
+        @JvmStatic
         public fun of(definition: PolicyDefinition<*>): PolicyArgumentRules =
             PolicyArgumentRules(
                 allowExecutableMappings = definition.allowMmapExec,

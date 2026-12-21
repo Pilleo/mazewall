@@ -29,6 +29,7 @@ public sealed interface ObservedSyscall {
     ) : ObservedSyscall
 
     public companion object {
+        @JvmStatic
         public fun parse(raw: String): ObservedSyscall =
             try {
                 Known(Syscall.valueOf(raw.uppercase(Locale.ROOT)))
@@ -53,6 +54,7 @@ public sealed interface AddressFamily {
         internal const val INET_RAW: Int = 2
         internal const val INET6_RAW: Int = 10
 
+        @JvmStatic
         public fun fromRaw(raw: Int): AddressFamily =
             when (raw) {
                 INET_RAW -> Known.INET
@@ -63,18 +65,24 @@ public sealed interface AddressFamily {
 }
 
 /** Raw socket type bits remain available while preventing accidental protocol mixing. */
+@OptIn(ExperimentalStdlibApi::class)
+@JvmExposeBoxed
 @JvmInline
 public value class SocketType(
     public val raw: Int,
 )
 
 /** Raw IP protocol numbers remain available while preventing accidental socket-type mixing. */
+@OptIn(ExperimentalStdlibApi::class)
+@JvmExposeBoxed
 @JvmInline
 public value class IpProtocol(
     public val raw: Int,
 )
 
 /** Linux `mmap(2)` protection bits kept distinct from unrelated integer arguments. */
+@OptIn(ExperimentalStdlibApi::class)
+@JvmExposeBoxed
 @JvmInline
 public value class MmapProtection(
     public val bits: Int,
@@ -87,12 +95,16 @@ public value class MmapProtection(
 }
 
 /** Linux `mmap(2)` mapping flags kept distinct from protection bits and descriptors. */
+@OptIn(ExperimentalStdlibApi::class)
+@JvmExposeBoxed
 @JvmInline
 public value class MmapFlags(
     public val bits: Int,
 )
 
 /** The raw `mmap(2)` descriptor argument; `-1` is valid for anonymous mappings. */
+@OptIn(ExperimentalStdlibApi::class)
+@JvmExposeBoxed
 @JvmInline
 public value class MmapFileDescriptor(
     public val value: Int,
@@ -112,6 +124,8 @@ public value class MmapFileDescriptor(
  * No `MemorySegment` references, slices, or views of off-heap memory may escape or be stored within
  * any [TraceEvent] instance.
  */
+@OptIn(ExperimentalStdlibApi::class)
+@JvmExposeBoxed
 public sealed class TraceEvent {
     public abstract val tid: Tid
     public abstract val syscallName: String
@@ -161,6 +175,8 @@ public sealed class TraceEvent {
     /**
      * A generic event for syscalls that don't have a specialized type yet.
      */
+    @OptIn(ExperimentalStdlibApi::class)
+    @JvmExposeBoxed
     public class Generic(
         override val tid: Tid,
         override val syscallName: String,
@@ -215,6 +231,8 @@ public sealed class TraceEvent {
     /**
      * Specialized event for file opening operations (OPEN, OPENAT, OPENAT2).
      */
+    @OptIn(ExperimentalStdlibApi::class)
+    @JvmExposeBoxed
     public class Open(
         override val tid: Tid,
         override val syscallName: String,
@@ -294,6 +312,8 @@ public sealed class TraceEvent {
     /**
      * Specialized event for process execution (EXECVE, EXECVEAT).
      */
+    @OptIn(ExperimentalStdlibApi::class)
+    @JvmExposeBoxed
     public class Exec(
         override val tid: Tid,
         override val syscallName: String,
@@ -368,6 +388,8 @@ public sealed class TraceEvent {
     /**
      * Specialized event for memory mapping (MMAP).
      */
+    @OptIn(ExperimentalStdlibApi::class)
+    @JvmExposeBoxed
     public class Mmap(
         override val tid: Tid,
         public val addr: Long,
@@ -440,6 +462,8 @@ public sealed class TraceEvent {
     /**
      * Specialized event for network socket operations.
      */
+    @OptIn(ExperimentalStdlibApi::class)
+    @JvmExposeBoxed
     public class Socket(
         override val tid: Tid,
         public val domain: Int,
@@ -498,6 +522,8 @@ public sealed class TraceEvent {
     /**
      * Specialized event for filesystem mutation (MKDIR, RMDIR, UNLINK, etc.).
      */
+    @OptIn(ExperimentalStdlibApi::class)
+    @JvmExposeBoxed
     public class FsMutation(
         override val tid: Tid,
         override val syscallName: String,
@@ -549,6 +575,7 @@ public sealed class TraceEvent {
     }
 
     public companion object {
+        @JvmStatic
         public fun fromSyscallEvent(event: SyscallEvent<SyscallEventState.Resolved>): TraceEvent {
             val openHowFlags = event.openHowFlags
             val base =

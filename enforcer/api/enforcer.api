@@ -27,6 +27,7 @@ public abstract interface class io/mazewall/enforcer/api/ArgSlot {
 	public static fun boundedInt (Ljava/lang/String;JJ)Lio/mazewall/enforcer/api/ArgSlot$BoundedInt;
 	public static fun enumChoice (Ljava/lang/String;Ljava/util/Set;)Lio/mazewall/enforcer/api/ArgSlot$EnumChoice;
 	public abstract fun getName ()Ljava/lang/String;
+	public static fun scopedPath (Ljava/lang/String;Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/ArgSlot$ScopedPath;
 	public static fun scopedPath (Ljava/lang/String;Ljava/nio/file/Path;Z)Lio/mazewall/enforcer/api/ArgSlot$ScopedPath;
 	public static fun token (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/enforcer/api/ArgSlot$Token;
 	public static fun token (Ljava/lang/String;Ljava/lang/String;I)Lio/mazewall/enforcer/api/ArgSlot$Token;
@@ -45,6 +46,7 @@ public final class io/mazewall/enforcer/api/ArgSlot$BoundedInt : io/mazewall/enf
 public final class io/mazewall/enforcer/api/ArgSlot$Companion {
 	public final fun boundedInt (Ljava/lang/String;JJ)Lio/mazewall/enforcer/api/ArgSlot$BoundedInt;
 	public final fun enumChoice (Ljava/lang/String;Ljava/util/Set;)Lio/mazewall/enforcer/api/ArgSlot$EnumChoice;
+	public final fun scopedPath (Ljava/lang/String;Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/ArgSlot$ScopedPath;
 	public final fun scopedPath (Ljava/lang/String;Ljava/nio/file/Path;Z)Lio/mazewall/enforcer/api/ArgSlot$ScopedPath;
 	public static synthetic fun scopedPath$default (Lio/mazewall/enforcer/api/ArgSlot$Companion;Ljava/lang/String;Ljava/nio/file/Path;ZILjava/lang/Object;)Lio/mazewall/enforcer/api/ArgSlot$ScopedPath;
 	public final fun token (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/enforcer/api/ArgSlot$Token;
@@ -61,6 +63,7 @@ public final class io/mazewall/enforcer/api/ArgSlot$EnumChoice : io/mazewall/enf
 }
 
 public final class io/mazewall/enforcer/api/ArgSlot$ScopedPath : io/mazewall/enforcer/api/ArgSlot {
+	public fun <init> (Ljava/lang/String;Ljava/nio/file/Path;)V
 	public fun <init> (Ljava/lang/String;Ljava/nio/file/Path;Z)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/nio/file/Path;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
@@ -72,6 +75,7 @@ public final class io/mazewall/enforcer/api/ArgSlot$ScopedPath : io/mazewall/enf
 }
 
 public final class io/mazewall/enforcer/api/ArgSlot$Token : io/mazewall/enforcer/api/ArgSlot {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;I)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
@@ -543,6 +547,7 @@ public final class io/mazewall/enforcer/api/PolicyArgumentRules {
 	public final fun getInspectNonThreadClone ()Z
 	public final fun getInspectUnsafePrctl ()Z
 	public fun hashCode ()I
+	public static final fun of (Lio/mazewall/enforcer/api/PolicyDefinition;)Lio/mazewall/enforcer/api/PolicyArgumentRules;
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -555,6 +560,7 @@ public final class io/mazewall/enforcer/api/PolicyDefinition {
 	public fun <init> ()V
 	public fun <init> (Lio/mazewall/platform/syscall/SeccompAction;Ljava/util/Map;ZZZZLjava/util/Set;Ljava/util/Set;ZLjava/util/List;Ljava/util/List;)V
 	public synthetic fun <init> (Lio/mazewall/platform/syscall/SeccompAction;Ljava/util/Map;ZZZZLjava/util/Set;Ljava/util/Set;ZLjava/util/List;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public static final fun combine ([Lio/mazewall/enforcer/api/PolicyDefinition;)Lio/mazewall/enforcer/api/PolicyDefinition;
 	public final fun component1 ()Lio/mazewall/platform/syscall/SeccompAction;
 	public final fun component10 ()Ljava/util/List;
 	public final fun component11 ()Ljava/util/List;
@@ -584,6 +590,7 @@ public final class io/mazewall/enforcer/api/PolicyDefinition {
 	public final fun getTcpBindPolicy ()Lio/mazewall/enforcer/api/TcpPortPolicy;
 	public final fun getTcpConnectPolicy ()Lio/mazewall/enforcer/api/TcpPortPolicy;
 	public fun hashCode ()I
+	public static final fun intersection ([Lio/mazewall/enforcer/api/PolicyDefinition;)Lio/mazewall/enforcer/api/PolicyDefinition;
 	public final fun isSyscallAllowed (Lio/mazewall/platform/syscall/Syscall;)Z
 	public final fun syscallActionNumbers (Lio/mazewall/platform/syscall/Arch;)Ljava/util/Map;
 	public fun toString ()Ljava/lang/String;
@@ -804,6 +811,8 @@ public final class io/mazewall/enforcer/api/ProcessPolicyBuilder {
 	public final fun block ([Lio/mazewall/platform/syscall/Syscall;)Lio/mazewall/enforcer/api/ProcessPolicyBuilder;
 	public final fun build ()Lio/mazewall/enforcer/api/Policy;
 	public final fun customViolationPhrase (Ljava/lang/String;)Lio/mazewall/enforcer/api/ProcessPolicyBuilder;
+	public final fun customViolationRegex (Ljava/lang/String;)Lio/mazewall/enforcer/api/ProcessPolicyBuilder;
+	public final fun customViolationRegex (Ljava/util/regex/Pattern;)Lio/mazewall/enforcer/api/ProcessPolicyBuilder;
 	public final fun customViolationRegex (Lkotlin/text/Regex;)Lio/mazewall/enforcer/api/ProcessPolicyBuilder;
 	public final fun defaultAction (Lio/mazewall/platform/syscall/SeccompAction;)Lio/mazewall/enforcer/api/ProcessPolicyBuilder;
 	public static final fun denyList (Lio/mazewall/enforcer/api/RuntimeProfile;)Lio/mazewall/enforcer/api/ProcessPolicyBuilder;
@@ -861,6 +870,7 @@ public final class io/mazewall/enforcer/api/RuntimeProfile : java/lang/Enum {
 public final class io/mazewall/enforcer/api/SandboxDispatcher : java/lang/AutoCloseable {
 	public static final field INSTANCE Lio/mazewall/enforcer/api/SandboxDispatcher;
 	public fun close ()V
+	public static final fun execute (Lio/mazewall/enforcer/api/Policy;Ljava/lang/Runnable;)V
 	public static final fun execute (Lio/mazewall/enforcer/api/Policy;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
 	public final fun executeBlock (Lio/mazewall/enforcer/api/Policy;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
 	public final fun getOrCreateElasticPool (Lio/mazewall/enforcer/api/PolicyDefinition;)Ljava/util/concurrent/ExecutorService;
@@ -1711,11 +1721,14 @@ public final class io/mazewall/enforcer/diagnostics/ContainmentViolationDetector
 	public final fun findStructuredViolation (Ljava/lang/Throwable;)Lio/mazewall/enforcer/api/ContainmentViolationException;
 	public final fun findViolationCause (Ljava/lang/Throwable;)Ljava/lang/Throwable;
 	public final fun findViolationRanges (Ljava/lang/String;)Lkotlin/sequences/Sequence;
+	public final fun findViolationRangesList (Ljava/lang/String;)Ljava/util/List;
 	public final fun getRegisteredPhrases ()Ljava/util/List;
 	public final fun getRegisteredRegexes ()Ljava/util/List;
 	public final fun isContainmentViolation (Ljava/lang/Throwable;)Z
 	public final fun registerMatcher (Lio/mazewall/enforcer/diagnostics/ViolationMatcher;)V
 	public final fun registerPhrase (Ljava/lang/String;)V
+	public final fun registerRegex (Ljava/lang/String;)V
+	public final fun registerRegex (Ljava/util/regex/Pattern;)V
 	public final fun registerRegex (Lkotlin/text/Regex;)V
 	public final fun resetToDefaults ()V
 }
@@ -1725,12 +1738,15 @@ public final class io/mazewall/enforcer/diagnostics/ContainmentViolationDetector
 	public final fun findStructuredViolation (Ljava/lang/Throwable;)Lio/mazewall/enforcer/api/ContainmentViolationException;
 	public final fun findViolationCause (Ljava/lang/Throwable;)Ljava/lang/Throwable;
 	public final fun findViolationRanges (Ljava/lang/String;)Lkotlin/sequences/Sequence;
+	public final fun findViolationRangesList (Ljava/lang/String;)Ljava/util/List;
 	public final fun getDENIED_PHRASES ()[Ljava/lang/String;
 	public final fun getRegisteredPhrases ()Ljava/util/List;
 	public final fun getRegisteredRegexes ()Ljava/util/List;
 	public final fun isContainmentViolation (Ljava/lang/Throwable;)Z
 	public final fun registerMatcher (Lio/mazewall/enforcer/diagnostics/ViolationMatcher;)V
 	public final fun registerPhrase (Ljava/lang/String;)V
+	public final fun registerRegex (Ljava/lang/String;)V
+	public final fun registerRegex (Ljava/util/regex/Pattern;)V
 	public final fun registerRegex (Lkotlin/text/Regex;)V
 	public final fun resetToDefaults ()V
 }
@@ -1827,8 +1843,10 @@ public final class io/mazewall/enforcer/diagnostics/MazewallEvents$SelfVerificat
 }
 
 public final class io/mazewall/enforcer/diagnostics/ValidationKt {
+	public static final fun isVirtualOrCarrierThread ()Z
 	public static final fun isVirtualOrCarrierThread (Ljava/lang/Thread;)Z
 	public static synthetic fun isVirtualOrCarrierThread$default (Ljava/lang/Thread;ILjava/lang/Object;)Z
+	public static final fun requirePlatformThread ()V
 	public static final fun requirePlatformThread (Ljava/lang/Thread;)V
 	public static synthetic fun requirePlatformThread$default (Ljava/lang/Thread;ILjava/lang/Object;)V
 	public static final fun validateLinuxAndNotVirtual ()V

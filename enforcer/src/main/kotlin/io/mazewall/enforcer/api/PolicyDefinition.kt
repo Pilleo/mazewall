@@ -296,6 +296,7 @@ public class PolicyDefinition<out S : PolicyScope>(
          * Composes multiple policies into a single one.
          * Prefer [intersection] when the intent is "strictest wins".
          */
+        @JvmStatic
         public fun <S : PolicyScope> combine(vararg policies: PolicyDefinition<out S>): PolicyDefinition<S> = combineAllClaimingScope(policies.asList())
 
         internal fun <S : PolicyScope> combineAllClaimingScope(policies: List<PolicyDefinition<S>>): PolicyDefinition<S> {
@@ -395,6 +396,7 @@ public class PolicyDefinition<out S : PolicyScope>(
         }
 
         /** Same as [combine]; name states that the result is never more permissive. */
+        @JvmStatic
         public fun <S : PolicyScope> intersection(vararg policies: PolicyDefinition<out S>): PolicyDefinition<S> = combine(*policies)
 
         private fun intersectPaths(

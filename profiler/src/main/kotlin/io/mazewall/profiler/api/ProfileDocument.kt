@@ -64,6 +64,7 @@ public class ProfileDocument private constructor(
     public companion object {
         public const val CURRENT_FORMAT_VERSION: Int = 1
 
+        @JvmStatic
         public fun from(result: ProfilingResult<*>): ProfileDocument = ProfileDocument(CURRENT_FORMAT_VERSION, result.behavior, result.coverage)
 
         @JvmStatic

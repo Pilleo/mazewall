@@ -289,6 +289,7 @@ public class PortalRequestWriter
         private val EMPTY_BYTES: ByteArray = ByteArray(0)
         private val replyByteLimit: ThreadLocal<Int?> = ThreadLocal()
 
+        @JvmStatic
         public fun forReply(): PortalRequestWriter = PortalRequestWriter(maxBytes = replyByteLimit.get() ?: PortalFrame.MAX_PAYLOAD)
 
         public fun <T> withReplyLimit(

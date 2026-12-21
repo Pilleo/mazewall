@@ -132,6 +132,16 @@ public class ContainmentViolationDetector
         customRegexes.add(regex)
     }
 
+    /** Java-friendly overload for registering a custom violation regex pattern string. */
+    public fun registerRegex(pattern: String) {
+        registerRegex(Regex(pattern))
+    }
+
+    /** Java-friendly overload for registering a custom violation [java.util.regex.Pattern]. */
+    public fun registerRegex(pattern: java.util.regex.Pattern) {
+        registerRegex(pattern.toRegex())
+    }
+
     public fun getRegisteredPhrases(): List<String> = customPhrases.toList()
 
     public fun getRegisteredRegexes(): List<Regex> = customRegexes.toList()
@@ -195,6 +205,9 @@ public class ContainmentViolationDetector
         return (defaultRanges + customPhrasesRanges + customRegexRanges)
             .sortedWith(compareBy({ it.first }, { it.last }))
     }
+
+    /** Java-friendly eager list variant of [findViolationRanges]. */
+    public fun findViolationRangesList(msg: String): List<IntRange> = findViolationRanges(msg).toList()
 
     public fun isContainmentViolation(t: Throwable): Boolean {
         return diagnose(t)?.evidence == ContainmentViolationEvidence.OBSERVED_POLICY_DENIAL
@@ -292,11 +305,17 @@ public class ContainmentViolationDetector
 
         public fun findViolationRanges(msg: String): Sequence<IntRange> = defaultInstance.findViolationRanges(msg)
 
+        public fun findViolationRangesList(msg: String): List<IntRange> = defaultInstance.findViolationRangesList(msg)
+
         public fun registerMatcher(matcher: ViolationMatcher): Unit = defaultInstance.registerMatcher(matcher)
 
         public fun registerPhrase(phrase: String): Unit = defaultInstance.registerPhrase(phrase)
 
         public fun registerRegex(regex: Regex): Unit = defaultInstance.registerRegex(regex)
+
+        public fun registerRegex(pattern: String): Unit = defaultInstance.registerRegex(pattern)
+
+        public fun registerRegex(pattern: java.util.regex.Pattern): Unit = defaultInstance.registerRegex(pattern)
 
         public fun getRegisteredPhrases(): List<String> = defaultInstance.getRegisteredPhrases()
 

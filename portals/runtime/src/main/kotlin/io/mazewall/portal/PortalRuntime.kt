@@ -37,6 +37,8 @@ public class PortalRuntime private constructor(
     private val audit = observation?.let { PortalAuditMonitor(it, denials) }
 
     /** Binds a host mapping to one generated service and its owned process group. */
+    @OptIn(ExperimentalStdlibApi::class)
+    @JvmExposeBoxed
     public fun <S : Any, A, R> prepare(
         type: Class<S>,
         id: PortalServiceId,
@@ -132,6 +134,8 @@ public class PortalRuntime private constructor(
         return brokerFor(service).openReadOnly(rootId, relative, provenance)
     }
 
+    @OptIn(ExperimentalStdlibApi::class)
+    @JvmExposeBoxed
     public fun <T : Any> get(
         type: Class<T>,
         id: PortalServiceId,
