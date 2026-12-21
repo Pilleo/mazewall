@@ -151,17 +151,25 @@ internal class SealedSpawnerClient(
         decode: (io.mazewall.ffi.networking.SeqpacketMessage) -> T,
     ): T {
         ensureOperational()
+        val encoded = SealedSpawnerProtocol.encodeRequest(request)
         acquireRpcLock()
         try {
             ensureOperational()
-            transport.writeRequest(SealedSpawnerProtocol.encodeRequest(request))
-            val reply =
-                transport.recvPacket(SealedSpawnerProtocol.MAX_PACKET_BYTES, maxFds, rejectAnyAncillary)
-                    ?: throw IOException("SealedProcessSpawner helper closed control channel unexpectedly")
-            return decode(reply)
-        } catch (interrupted: InterruptedIOException) {
-            poisonFailClosed()
-            throw interrupted
+            var receivedDescriptors: List<OwnedGenericFd> = emptyList()
+            return ResourceRetirement.runWithFailureRollback(
+                action = {
+                    transport.writeRequest(encoded)
+                    val reply =
+                        transport.recvPacket(SealedSpawnerProtocol.MAX_PACKET_BYTES, maxFds, rejectAnyAncillary)
+                            ?: throw IOException("SealedProcessSpawner helper closed control channel unexpectedly")
+                    receivedDescriptors = reply.descriptors
+                    decode(reply)
+                },
+                rollback = { _ ->
+                    attempt { closeGenericDescriptors(receivedDescriptors) }
+                    attempt { poisonFailClosed() }
+                },
+            )
         } finally {
             rpcLock.unlock()
         }
@@ -198,6 +206,16 @@ internal class SealedSpawnerClient(
         }
     }
 
+    private fun terminateOrphanedChild(handleId: Long) {
+        try {
+            sendSignal(handleId, force = true)
+        } catch (_: IOException) {
+            poisonFailClosed()
+        } catch (_: IllegalStateException) {
+            poisonFailClosed()
+        }
+    }
+
     private fun wrapRemoteProcess(
         reply: SealedSpawnerResponse.SpawnOk,
         descriptors: List<OwnedGenericFd>,
@@ -205,36 +223,38 @@ internal class SealedSpawnerClient(
         val mask = reply.fdMask
         val expectedCount = countExpectedFds(mask)
         if ((mask and SealedSpawnerProtocol.FD_MASK_EXIT) == 0 || descriptors.size != expectedCount) {
-            closeGenericDescriptors(descriptors)
-            throw IOException("Malformed SpawnOk descriptor mask ($mask) for ${descriptors.size} received FDs")
+            val cleanup = ResourceRetirement()
+            cleanup.record(IOException("Malformed SpawnOk descriptor mask ($mask) for ${descriptors.size} received FDs"))
+            cleanup.attempt { closeGenericDescriptors(descriptors) }
+            cleanup.attempt { terminateOrphanedChild(reply.handleId) }
+            cleanup.attempt { poisonFailClosed() }
+            throw checkNotNull(cleanup.finishFailure())
         }
         var cursor = 0
         var stdinStream: OutputStream = OutputStream.nullOutputStream()
         var stdoutStream: InputStream = InputStream.nullInputStream()
         var stderrStream: InputStream = InputStream.nullInputStream()
         var proxyChannel: RealSubprocessChannel? = null
-        val adoptedToRollback = mutableListOf<OwnedAnyFd>()
-        return ResourceRetirement.runWithRollback(
+        return ResourceRetirement.runWithFailureRollback(
             action = {
                 if ((mask and SealedSpawnerProtocol.FD_MASK_STDIN) != 0) {
-                    val pipe = adoptNonBlockingPipe(descriptors[cursor++], adoptedToRollback)
+                    val pipe = adoptNonBlockingPipe(descriptors[cursor++])
                     stdinStream = SubprocessPipeOutputStream(engine, poller, pipe)
                 }
                 if ((mask and SealedSpawnerProtocol.FD_MASK_STDOUT) != 0) {
-                    val pipe = adoptNonBlockingPipe(descriptors[cursor++], adoptedToRollback)
+                    val pipe = adoptNonBlockingPipe(descriptors[cursor++])
                     stdoutStream = SubprocessPipeInputStream(engine, poller, pipe)
                 }
                 if ((mask and SealedSpawnerProtocol.FD_MASK_STDERR) != 0) {
-                    val pipe = adoptNonBlockingPipe(descriptors[cursor++], adoptedToRollback)
+                    val pipe = adoptNonBlockingPipe(descriptors[cursor++])
                     stderrStream = SubprocessPipeInputStream(engine, poller, pipe)
                 }
                 if ((mask and SealedSpawnerProtocol.FD_MASK_PROXY) != 0) {
                     val sock = FileDescriptor.withRole(descriptors[cursor++], FileDescriptorRole.UnixSocket)
-                    adoptedToRollback.add(sock)
                     configureNonBlockingFd(engine, sock)
                     proxyChannel = RealSubprocessChannel(SubprocessSocketChannel(engine, poller, sock))
                 }
-                val exitReadFd = adoptNonBlockingPipe(descriptors[cursor], adoptedToRollback)
+                val exitReadFd = adoptNonBlockingPipe(descriptors[cursor])
                 RemoteSandboxedProcess(
                     handleId = reply.handleId,
                     childPid = reply.childPid,
@@ -248,16 +268,15 @@ internal class SealedSpawnerClient(
                     signalSender = ::sendSignal,
                 )
             },
-            rollback = { closeGenericDescriptors(descriptors) },
+            rollback = { _ ->
+                attempt { closeGenericDescriptors(descriptors) }
+                attempt { terminateOrphanedChild(reply.handleId) }
+            },
         )
     }
 
-    private fun adoptNonBlockingPipe(
-        genericFd: OwnedGenericFd,
-        rollbackList: MutableList<OwnedAnyFd>,
-    ): OwnedPipeFd {
+    private fun adoptNonBlockingPipe(genericFd: OwnedGenericFd): OwnedPipeFd {
         val pipe = FileDescriptor.withRole(genericFd, FileDescriptorRole.Pipe)
-        rollbackList.add(pipe)
         configureNonBlockingPipeFd(engine, pipe)
         return pipe
     }

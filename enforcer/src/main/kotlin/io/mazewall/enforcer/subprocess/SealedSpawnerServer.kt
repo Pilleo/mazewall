@@ -281,15 +281,22 @@ internal class SealedSpawnerServer(
         descriptors.add(exitReadFd)
 
         val reply = SealedSpawnerResponse.SpawnOk(handleId, spawned.childPid, mask)
-        try {
-            transport.sendReply(SealedSpawnerProtocol.encodeResponse(reply), descriptors)
-        } catch (sendError: IOException) {
-            spawned.reaper.destroyForcibly()
-            finishActiveChild(handleId, SYNTHETIC_TERMINATED_EXIT)
-            throw sendError
-        } finally {
-            closeTransferredOwnedFds(spawned, exitReadFd)
-        }
+        ResourceRetirement.runWithCleanup(
+            action = {
+                ResourceRetirement.runWithFailureRollback(
+                    action = {
+                        transport.sendReply(SealedSpawnerProtocol.encodeResponse(reply), descriptors)
+                    },
+                    rollback = { _ ->
+                        attempt { spawned.reaper.destroyForcibly() }
+                        attempt { finishActiveChild(handleId, SYNTHETIC_TERMINATED_EXIT) }
+                    },
+                )
+            },
+            cleanup = {
+                attempt { closeTransferredOwnedFds(spawned, exitReadFd) }
+            },
+        )
     }
 
     private fun closeTransferredOwnedFds(
@@ -315,16 +322,39 @@ internal class SealedSpawnerServer(
         val writeFd = active.exitWriteFd
         try {
             if (writeFd.isLiveForIo()) {
-                NativeArena.ofConfined().use { arena ->
-                    val buf = arena.allocate(Int.SIZE_BYTES.toLong())
-                    buf.writeInt(0L, exitCode)
-                    engine.memory.write(writeFd, buf, Int.SIZE_BYTES.toLong())
-                }
+                writeExitCode(writeFd, exitCode)
             }
         } finally {
             if (writeFd.isLiveForIo()) {
                 writeFd.close(engine.fileSystem)
             }
+        }
+    }
+
+    private fun writeExitCode(
+        writeFd: OwnedPipeFd,
+        exitCode: Int,
+    ) {
+        val arena = NativeArena.ofConfined()
+        try {
+            val total = Int.SIZE_BYTES.toLong()
+            val buf = arena.allocate(total)
+            buf.writeInt(0L, exitCode)
+            var written = 0L
+            while (written < total) {
+                val remaining = total - written
+                when (val result = engine.memory.write(writeFd, buf.asSlice(written, remaining), remaining)) {
+                    is LinuxNative.SyscallResult.Success -> {
+                        if (result.value <= 0L) return
+                        written += result.value
+                    }
+                    is LinuxNative.SyscallResult.Error -> {
+                        if (result.errno != NativeConstants.EINTR) return
+                    }
+                }
+            }
+        } finally {
+            arena.close()
         }
     }
 

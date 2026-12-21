@@ -13,6 +13,7 @@ import io.mazewall.ffi.memory.writeByte
 import io.mazewall.ffi.memory.writeInt
 import io.mazewall.ffi.networking.SeqpacketMessage
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeSyscallException
 import io.mazewall.platform.engine.getFdPairOrThrow
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
@@ -411,6 +412,248 @@ internal class SealedSpawnerServerAndClientTest {
             assertTrue(p2.waitFor(3, TimeUnit.SECONDS))
             assertEquals(-1, p2.exitValue())
         } finally {
+            poller.close()
+        }
+    }
+
+    @Test
+    fun `client poisons fail-closed on non-interrupt IOException and decode failure`() {
+        val (engine, poller, epollStop) = newMockPollerAndEngine()
+        try {
+            val ioFailTransport =
+                object : SealedSpawnerTransport by InMemoryTransport() {
+                    override fun recvPacket(
+                        maxPayloadBytes: Int,
+                        maxFds: Int,
+                        rejectAnyAncillary: Boolean,
+                    ): SeqpacketMessage? = throw IOException("simulated recv error")
+                }
+            val ioClient = SealedSpawnerClient(engine, poller, ioFailTransport, helperReaper = null)
+            assertThrows<IOException> { ioClient.spawn("job", emptyMap()) }
+            assertFalse(ioClient.isOpen)
+
+            val leakedFd =
+                NativeArena.ofConfined().use { arena ->
+                    engine.subprocess
+                        .pipe2(arena.allocate(8L), 0)
+                        .getFdPairOrThrow("pipe2", FileDescriptorRole.Pipe)
+                        .first
+                }
+            val genericFd = FileDescriptor.withRole(leakedFd, FileDescriptorRole.Generic)
+            val badDecodeTransport =
+                object : SealedSpawnerTransport by InMemoryTransport() {
+                    override fun recvPacket(
+                        maxPayloadBytes: Int,
+                        maxFds: Int,
+                        rejectAnyAncillary: Boolean,
+                    ): SeqpacketMessage = SeqpacketMessage(byteArrayOf(0x7f, 0x7f), listOf(genericFd))
+                }
+            val decodeClient = SealedSpawnerClient(engine, poller, badDecodeTransport, helperReaper = null)
+            assertThrows<Exception> { decodeClient.spawn("job", emptyMap()) }
+            assertFalse(decodeClient.isOpen)
+            assertFalse(genericFd.isLiveForIo())
+        } finally {
+            epollStop.countDown()
+            poller.close()
+        }
+    }
+
+    @Test
+    fun `client kills orphaned child on malformed fdMask and on fcntl failure`() {
+        val (engine, poller, epollStop) = newMockPollerAndEngine()
+        try {
+            // Case 1: malformed fdMask (missing FD_MASK_EXIT) kills child, closes descriptor, and poisons client
+            val malformedTransport = InMemoryTransport()
+            val fd1 =
+                FileDescriptor.withRole(
+                    NativeArena.ofConfined().use { arena ->
+                        engine.subprocess
+                            .pipe2(arena.allocate(8L), 0)
+                            .getFdPairOrThrow("pipe2", FileDescriptorRole.Pipe)
+                            .first
+                    },
+                    FileDescriptorRole.Generic,
+                )
+            malformedTransport.outboundReplies.put(
+                SeqpacketMessage(
+                    SealedSpawnerProtocol.encodeResponse(SealedSpawnerResponse.SpawnOk(handleId = 41L, childPid = 9101, fdMask = 0)),
+                    listOf(fd1),
+                ),
+            )
+            malformedTransport.outboundReplies.put(
+                SeqpacketMessage(SealedSpawnerProtocol.encodeResponse(SealedSpawnerResponse.Ack), emptyList()),
+            )
+            val malformedClient = SealedSpawnerClient(engine, poller, malformedTransport, helperReaper = null)
+            assertThrows<IOException> { malformedClient.spawn("job", emptyMap()) }
+            assertFalse(fd1.isLiveForIo())
+            assertFalse(malformedClient.isOpen)
+            val killReq1 = SealedSpawnerProtocol.decodeRequest(malformedTransport.inboundRequests.take())
+            assertEquals(SealedSpawnerRequest.Spawn("job", emptyMap()), killReq1)
+            val sigReq1 = SealedSpawnerProtocol.decodeRequest(malformedTransport.inboundRequests.take())
+            assertEquals(SealedSpawnerRequest.Signal(41L, force = true), sigReq1)
+
+            // Case 2: fcntl failure during pipe setup kills child and closes descriptor
+            val fcntlFailEngine =
+                object : MockNativeEngine() {
+                    override fun fcntl(
+                        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                        cmd: Int,
+                        arg: Long,
+                    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+                        if (cmd == NativeConstants.F_SETFL) {
+                            LinuxNative.SyscallResult.Error(NativeConstants.EIO, -1L)
+                        } else {
+                            LinuxNative.SyscallResult.Success(0L)
+                        }
+                }
+            var nextFd2 = 500L
+            fcntlFailEngine.subprocess.onPipe2 = { fdsOut, _ ->
+                fdsOut.writeInt(0L, (nextFd2++).toInt())
+                fdsOut.writeInt(Int.SIZE_BYTES.toLong(), (nextFd2++).toInt())
+                LinuxNative.SyscallResult.Success(0L)
+            }
+            val fd2 =
+                FileDescriptor.withRole(
+                    NativeArena.ofConfined().use { arena ->
+                        fcntlFailEngine.subprocess
+                            .pipe2(arena.allocate(8L), 0)
+                            .getFdPairOrThrow("pipe2", FileDescriptorRole.Pipe)
+                            .first
+                    },
+                    FileDescriptorRole.Generic,
+                )
+            val fcntlTransport = InMemoryTransport()
+            fcntlTransport.outboundReplies.put(
+                SeqpacketMessage(
+                    SealedSpawnerProtocol.encodeResponse(
+                        SealedSpawnerResponse.SpawnOk(handleId = 42L, childPid = 9102, fdMask = SealedSpawnerProtocol.FD_MASK_EXIT),
+                    ),
+                    listOf(fd2),
+                ),
+            )
+            fcntlTransport.outboundReplies.put(
+                SeqpacketMessage(SealedSpawnerProtocol.encodeResponse(SealedSpawnerResponse.Ack), emptyList()),
+            )
+            val fcntlClient = SealedSpawnerClient(fcntlFailEngine, poller, fcntlTransport, helperReaper = null)
+            assertThrows<NativeSyscallException> { fcntlClient.spawn("job", emptyMap()) }
+            assertFalse(fd2.isLiveForIo())
+            assertEquals(SealedSpawnerRequest.Spawn("job", emptyMap()), SealedSpawnerProtocol.decodeRequest(fcntlTransport.inboundRequests.take()))
+            assertEquals(SealedSpawnerRequest.Signal(42L, force = true), SealedSpawnerProtocol.decodeRequest(fcntlTransport.inboundRequests.take()))
+        } finally {
+            epollStop.countDown()
+            poller.close()
+        }
+    }
+
+    @Test
+    fun `server destroys child on sendReply RuntimeException and retries EINTR partial exit writes`(
+        @TempDir tempDir: Path,
+    ) {
+        val (engine, poller, epollStop) = newMockPollerAndEngine()
+        try {
+            val exec = Files.writeString(tempDir.resolve("tool2"), "bin").toRealPath()
+            val template = SealedCommandTemplate.builder(exec).build()
+            val entry = WireCatalogEntry.fromTemplate("job", template, ImmutablePathVerifier.captureFileIdentity(exec), emptyMap())
+            val killedSigs = mutableListOf<Int>()
+            engine.subprocess.onPidfdSendSignal = { _, sig, _, _ ->
+                killedSigs.add(sig)
+                LinuxNative.SyscallResult.Success(0L)
+            }
+            val writtenBytes = ArrayList<Byte>()
+            var writeAttempt = 0
+            engine.memory.onWrite = { _, buf, count ->
+                writeAttempt++
+                when (writeAttempt) {
+                    1 -> LinuxNative.SyscallResult.Error(NativeConstants.EINTR, -1L)
+                    2 -> {
+                        val slice = buf.asSlice(0L, 2L)
+                        val bytes = ByteArray(2)
+                        ManagedSegment.copy(slice, 0L, bytes, 0, 2)
+                        writtenBytes.addAll(bytes.toList())
+                        LinuxNative.SyscallResult.Success(2L)
+                    }
+                    else -> {
+                        val n = count.toInt()
+                        val bytes = ByteArray(n)
+                        ManagedSegment.copy(buf, 0L, bytes, 0, n)
+                        writtenBytes.addAll(bytes.toList())
+                        LinuxNative.SyscallResult.Success(count)
+                    }
+                }
+            }
+            val backing = InMemoryTransport()
+            var failNextSend = false
+            val serverTransport =
+                object : SealedSpawnerTransport by backing {
+                    override fun recvPacket(
+                        maxPayloadBytes: Int,
+                        maxFds: Int,
+                        rejectAnyAncillary: Boolean,
+                    ): SeqpacketMessage? = backing.recvServerPacket()
+
+                    override fun sendReply(
+                        payload: ByteArray,
+                        descriptors: List<FileDescriptor<*, FdState.Open, FdOwnership>>,
+                    ) {
+                        if (failNextSend) throw IllegalStateException("simulated sendReply runtime failure")
+                        backing.sendReply(payload, descriptors)
+                    }
+                }
+            val bootstrap =
+                object : SealedHelperBootstrap {
+                    override fun initializeCeiling(
+                        sealRequest: SealedSpawnerRequest.SealCatalog,
+                        helperTarget: ProtectedProcessTarget,
+                    ): InitializedHelperCeiling {
+                        val fd = (engine.process.pidfdOpen(sealRequest.hostPid, 0) as LinuxNative.SyscallResult.Success)
+                            .takeDescriptorReceipt()
+                            .consume(FileDescriptorRole.Pid)
+                        return InitializedHelperCeiling(fd, landlockAbi = 8)
+                    }
+                }
+            val childSpawner =
+                object : HelperChildSpawner {
+                    override fun spawn(
+                        spec: ProcessSandboxSpec,
+                        hostTarget: ProtectedProcessTarget,
+                        helperTarget: ProtectedProcessTarget,
+                        denyChildProcessFork: Boolean,
+                    ): HelperSpawnedChild {
+                        val reaper = SubprocessReaper.attach(engine, poller, 8888) { Optional.empty() }
+                        val pipeR =
+                            NativeArena.ofConfined().use { arena ->
+                                engine.subprocess
+                                    .pipe2(arena.allocate(8L), 0)
+                                    .getFdPairOrThrow("pipe2", FileDescriptorRole.Pipe)
+                                    .first
+                            }
+                        return HelperSpawnedChild(8888, reaper, null, pipeR, null, null)
+                    }
+                }
+            val server =
+                SealedSpawnerServer(
+                    engine = engine,
+                    transport = serverTransport,
+                    bootstrap = bootstrap,
+                    childSpawner = childSpawner,
+                    helperTarget = ProtectedProcessTarget(5555, 5555),
+                )
+            backing.writeRequest(
+                SealedSpawnerProtocol.encodeRequest(
+                    SealedSpawnerRequest.SealCatalog(100, 100, maxConcurrentChildren = 1, probeCanaryPath = null, entries = listOf(entry)),
+                ),
+            )
+            assertTrue(server.performInitialSeal())
+            backing.outboundReplies.take()
+
+            failNextSend = true
+            assertThrows<IllegalStateException> { server.handleRequest(SealedSpawnerRequest.Spawn("job", emptyMap())) }
+            assertTrue(NativeConstants.SIGKILL in killedSigs)
+            assertEquals(4, writtenBytes.size)
+            val decodedExit = ByteBuffer.wrap(writtenBytes.toByteArray()).order(ByteOrder.LITTLE_ENDIAN).int
+            assertEquals(-1, decodedExit)
+        } finally {
+            epollStop.countDown()
             poller.close()
         }
     }

@@ -148,6 +148,64 @@ internal object PortalWorkerSeccompComposer {
             Syscall.UTIMENSAT,
         )
 
+    internal val AMD64_EXTRA_EPERM_NRS: List<Int> =
+        listOf(
+            // Linux 6.6+ & legacy metadata mutation (ABI v1-v5 gaps)
+            452, // fchmodat2
+            133, // mknod
+            259, // mknodat
+            188, // setxattr
+            189, // lsetxattr
+            190, // fsetxattr
+            197, // removexattr
+            198, // lremovexattr
+            199, // fremovexattr
+            // SysV IPC (semaphores & message queues)
+            64, // semget
+            65, // semop
+            66, // semctl
+            220, // semtimedop
+            68, // msgget
+            69, // msgsnd
+            70, // msgrcv
+            71, // msgctl
+            // POSIX message queues
+            240, // mq_open
+            241, // mq_unlink
+        )
+
+    internal val AARCH64_EXTRA_EPERM_NRS: List<Int> =
+        listOf(
+            // Linux 6.6+ & metadata mutation (aarch64 has no legacy mknod)
+            452, // fchmodat2
+            33, // mknodat
+            5, // setxattr
+            6, // lsetxattr
+            7, // fsetxattr
+            14, // removexattr
+            15, // lremovexattr
+            16, // fremovexattr
+            // SysV IPC (message queues & semaphores)
+            186, // msgget
+            187, // msgctl
+            188, // msgrcv
+            189, // msgsnd
+            190, // semget
+            191, // semctl
+            192, // semtimedop
+            193, // semop
+            // POSIX message queues
+            180, // mq_open
+            181, // mq_unlink
+        )
+
+    internal fun extraUnconditionalEpermNrs(arch: Arch): List<Int> =
+        when (arch) {
+            Arch.AMD64 -> AMD64_EXTRA_EPERM_NRS
+            Arch.AARCH64 -> AARCH64_EXTRA_EPERM_NRS
+            else -> error("Unsupported architecture for PortalWorkerSeccompComposer extra denylist: $arch")
+        }
+
     fun compile(
         arch: Arch,
         selfPid: Int,
@@ -299,8 +357,7 @@ internal object PortalWorkerSeccompComposer {
     ) {
         val critical = BpfFilter.getJvmCriticalNrs(arch)
         val nrs =
-            UNCONDITIONAL_EPERM_SYSCALLS
-                .map { it.numberFor(arch) }
+            (UNCONDITIONAL_EPERM_SYSCALLS.map { it.numberFor(arch) } + extraUnconditionalEpermNrs(arch))
                 .filter { it >= 0 }
                 .distinct()
                 .sorted()

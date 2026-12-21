@@ -9,6 +9,7 @@ import io.mazewall.enforcer.internal.supervisor.SupervisorNotificationMachine
 import io.mazewall.enforcer.state.*
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.PollFdSegment
 import io.mazewall.ffi.memory.SupervisorResponseSegment
@@ -37,7 +38,7 @@ internal class SupervisorValidationChannel(
     private val native: NativeEngine,
     private val timeoutMillis: Long = SupervisorInstallTimeout.configuredMillis(),
 ) : AutoCloseable {
-    private val arena = NativeArena.ofShared()
+    private val arena: NativeArena
     private val stopping = java.util.concurrent.atomic
         .AtomicBoolean(false)
     private var requestRead: RequestRead? = null
@@ -50,16 +51,46 @@ internal class SupervisorValidationChannel(
         ) : RequestRead
     }
 
+    private class AllocatedBuffers(
+        val singleByteInput: ManagedSegment,
+        val bulkInput: ManagedSegment,
+        val execRewriteAckBuf: ManagedSegment,
+        val pollFd: PollFdSegment,
+        val responseSegment: SupervisorResponseSegment,
+    )
+
+    private val singleByteInput: ManagedSegment
+    private val bulkInput: ManagedSegment
+    private val execRewriteAckBuf: ManagedSegment
+    private val pollFd: PollFdSegment
+    private val responseSegment: SupervisorResponseSegment
+
     init {
         configureSocketNonblocking()
+        arena = NativeArena.ofShared()
+        val buffers =
+            ResourceRetirement.runWithRollback(
+                action = {
+                    val singleByte = arena.allocate(1)
+                    val bulk = arena.allocate(INPUT_BUFFER_SIZE.toLong())
+                    val ackBuf = arena.allocate(1)
+                    val poll =
+                        PollFdSegment.of(arena.allocate(Layouts.POLLFD)).apply {
+                            setFd(socketFd.value)
+                            setEvents(NativeConstants.POLLIN)
+                        }
+                    val response = with(arena) { SupervisorResponseSegment.allocate() }
+                    AllocatedBuffers(singleByte, bulk, ackBuf, poll, response)
+                },
+                rollback = arena::close,
+            )
+        singleByteInput = buffers.singleByteInput
+        bulkInput = buffers.bulkInput
+        execRewriteAckBuf = buffers.execRewriteAckBuf
+        pollFd = buffers.pollFd
+        responseSegment = buffers.responseSegment
     }
 
-    private val singleByteInput = arena.allocate(1)
-    private val bulkInput = arena.allocate(INPUT_BUFFER_SIZE.toLong())
-    private val pollFd = PollFdSegment.of(arena.allocate(Layouts.POLLFD)).apply {
-        setFd(socketFd.value)
-        setEvents(NativeConstants.POLLIN)
-    }
     public val inputStream: InputStream = object : InputStream() {
         override fun read(): Int {
             return readBounded(singleByteInput, 1) { singleByteInput.readByte(0).toInt() and 0xff }
@@ -80,7 +111,6 @@ internal class SupervisorValidationChannel(
             }
         }
     }
-    private val responseSegment = with(arena) { SupervisorResponseSegment.allocate() }
 
     /** Requests reactor-owned cleanup without closing an arena under an active native read. */
     internal fun requestStop() {
@@ -260,9 +290,8 @@ internal class SupervisorValidationChannel(
     }
 
     public fun sendExecRewriteAck(ok: Boolean) {
-        val ack = with(arena) { allocate(1) }
-        ack.writeByte(0, if (ok) 1.toByte() else 0.toByte())
-        writeFully(ack, 1)
+        execRewriteAckBuf.writeByte(0, if (ok) 1.toByte() else 0.toByte())
+        writeFully(execRewriteAckBuf, 1)
     }
 
     override fun close() {

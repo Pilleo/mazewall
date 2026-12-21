@@ -173,4 +173,23 @@ internal class PortalWorkerSeccompComposerTest {
             simulate(insns, arch, syscall, *args)?.let { assertEquals(NativeConstants.SECCOMP_RET_ALLOW, it, "$syscall must be allowed") }
         }
     }
+
+    @ParameterizedTest
+    @MethodSource("arches")
+    fun `blocks ABI v1-v5 metadata mutation and SysV and POSIX IPC syscalls`(arch: Arch) {
+        val insns = PortalWorkerSeccompComposer.compile(arch, selfPid).instructions
+        val extraNrs = PortalWorkerSeccompComposer.extraUnconditionalEpermNrs(arch)
+        val expectedCount = if (arch == Arch.AMD64) 19 else 18
+        assertEquals(expectedCount, extraNrs.size)
+        for (nr in extraNrs) {
+            assertEquals(
+                eperm(),
+                BpfSimulator.simulate(insns, nr, arch.audit),
+                "Syscall nr=$nr on ${arch.name} must be denied with EPERM",
+            )
+        }
+        for (critical in listOf(Syscall.FUTEX, Syscall.SCHED_YIELD, Syscall.RT_SIGACTION, Syscall.RT_SIGPROCMASK, Syscall.RT_SIGRETURN, Syscall.CLOSE, Syscall.GETTID, Syscall.READ, Syscall.WRITE)) {
+            simulate(insns, arch, critical)?.let { assertEquals(NativeConstants.SECCOMP_RET_ALLOW, it, "$critical must remain allowed") }
+        }
+    }
 }

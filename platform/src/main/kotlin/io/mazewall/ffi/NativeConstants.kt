@@ -97,6 +97,7 @@ public object NativeConstants { // Poll events
     // File options
     public const val O_PATH: Int = 0x00200000
     public const val MSG_CMSG_CLOEXEC: Int = 0x40000000
+    public const val MSG_PEEK: Int = 0x02
     public const val MSG_DONTWAIT: Int = 0x40
     public const val MSG_CTRUNC: Int = 0x08
     public const val MSG_TRUNC: Int = 0x20

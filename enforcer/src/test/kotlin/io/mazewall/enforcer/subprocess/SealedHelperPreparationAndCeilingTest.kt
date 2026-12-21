@@ -355,10 +355,6 @@ internal class SealedHelperPreparationAndCeilingTest {
             assertEquals(999L, proc.pid())
             (proc as RemoteSandboxedProcess).shutdownCleanerForClose()
 
-            // Malformed FD count closes FDs and throws IOException
-            replies.put(SeqpacketMessage(SealedSpawnerProtocol.encodeResponse(SealedSpawnerResponse.SpawnOk(2L, 998, fullMask)), listOf(genericFd())))
-            assertThrows<IOException> { client.spawn("job", emptyMap()) }
-
             // Error code mappings & signal ACK/Error
             for (code in listOf(SpawnerErrorCode.CAPACITY_EXCEEDED, SpawnerErrorCode.INTEGRITY_FAILURE, SpawnerErrorCode.INVALID_STATE, SpawnerErrorCode.SPAWN_FAILED)) {
                 replies.put(SeqpacketMessage(SealedSpawnerProtocol.encodeResponse(SealedSpawnerResponse.Error(code, "err")), emptyList()))
@@ -377,6 +373,16 @@ internal class SealedHelperPreparationAndCeilingTest {
             // Shutdown ack on close
             replies.put(SeqpacketMessage(SealedSpawnerProtocol.encodeResponse(SealedSpawnerResponse.Ack), emptyList()))
             client.close()
+
+            // Malformed FD count closes FDs, sends forced kill, throws IOException, and poisons fail-closed
+            replies.clear()
+            val malformedClient = SealedSpawnerClient(engine, poller, transport, helperReaper = null)
+            val malformedFd = genericFd()
+            replies.put(SeqpacketMessage(SealedSpawnerProtocol.encodeResponse(SealedSpawnerResponse.SpawnOk(2L, 998, fullMask)), listOf(malformedFd)))
+            replies.put(SeqpacketMessage(SealedSpawnerProtocol.encodeResponse(SealedSpawnerResponse.Ack), emptyList()))
+            assertThrows<IOException> { malformedClient.spawn("job", emptyMap()) }
+            assertFalse(malformedFd.isLiveForIo())
+            assertFalse(malformedClient.isOpen)
         } finally {
             shutdownFlag.set(true)
             poller.close()

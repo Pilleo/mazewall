@@ -101,9 +101,8 @@ public class SeccompDaemonEngine(
         synchronized(admissionGate) { admissions.removeAll { it === record } }
     }
 
-    public var clientSockets: CopyOnWriteArrayList<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>> =
-        CopyOnWriteArrayList()
-        public set
+    public val clientSockets: CopyOnWriteArrayList<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>> =
+        hooks.clientSockets
     private val activeListeners = CopyOnWriteArrayList<FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>>()
     private val incompleteConnections = CopyOnWriteArrayList<SeccompConnection>()
     private val failedServerCloses = CopyOnWriteArrayList<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>>()

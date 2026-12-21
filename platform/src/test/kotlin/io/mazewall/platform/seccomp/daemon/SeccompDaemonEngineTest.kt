@@ -221,10 +221,15 @@ class SeccompDaemonEngineTest {
         val native = LinuxNative.snapshot()
         val socket = native.networking.socket(1, 1 or NativeConstants.SOCK_CLOEXEC, 0).getFdOrThrow("actual socket", FileDescriptorRole.UnixSocket)
         val failure = AssertionError("public observation failure")
-        val daemon = SeccompDaemonEngine("/unused/observation.sock", notifHandlerFactory = { _, _ -> error("unused") }, engine = native)
-        daemon.clientSockets = object : java.util.concurrent.CopyOnWriteArrayList<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>>() {
+        val spyClientSockets = object : java.util.concurrent.CopyOnWriteArrayList<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>>() {
             override fun add(element: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>): Boolean = throw failure
         }
+        val daemon = SeccompDaemonEngine(
+            "/unused/observation.sock",
+            notifHandlerFactory = { _, _ -> error("unused") },
+            engine = native,
+            hooks = SeccompConnectionHooks(clientSockets = spyClientSockets),
+        )
         try {
             kotlin.test.assertSame(failure, kotlin.test.assertFailsWith<AssertionError> { daemon.handleConnection(socket) })
             kotlin.test.assertFalse(socket.isLiveForIo())
