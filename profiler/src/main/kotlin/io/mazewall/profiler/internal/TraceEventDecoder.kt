@@ -26,7 +26,8 @@ internal object TraceEventDecoder {
             require(
                 version == PathResolutionWire.VERSION ||
                     version == ConnectResolutionWire.VERSION ||
-                    version == ProcessContextWire.VERSION,
+                    version == ProcessContextWire.VERSION ||
+                    version == OpenHowWire.VERSION,
             ) { "unsupported profiler event version: $version" }
             val syscallNameLength = input.readInt()
             val syscallName = readUtf8(input, syscallNameLength, MAX_SYSCALL_NAME_BYTES, "syscall name")
@@ -41,11 +42,14 @@ internal object TraceEventDecoder {
             }
             val resolution = PathResolutionWire.read(input, paths)
             val connection = if (version == ConnectResolutionWire.VERSION) ConnectResolutionWire.read(input, syscallName) else legacyConnectResolution(syscallName)
-            val (execArgv, openerExecutable) =
-                if (version == ProcessContextWire.VERSION) {
-                    ProcessContextWire.read(input, syscallName)
-                } else {
-                    legacyExecArgvResolution(syscallName) to null
+            val (execArgv, openerExecutable, openHowFlags) =
+                when (version) {
+                    OpenHowWire.VERSION -> OpenHowWire.read(input, syscallName)
+                    ProcessContextWire.VERSION -> {
+                        val (argv, exe) = ProcessContextWire.read(input, syscallName)
+                        Triple(argv, exe, null)
+                    }
+                    else -> Triple(legacyExecArgvResolution(syscallName), null, null)
                 }
             TraceEventDecodeResult.Event(
                 event =
@@ -58,6 +62,7 @@ internal object TraceEventDecoder {
                             connection,
                             execArgvResolution = execArgv,
                             openerExecutable = openerExecutable,
+                            openHowFlags = openHowFlags,
                         ),
                     ),
                 rawArguments = arguments.toList(),

@@ -4,6 +4,7 @@ import io.mazewall.sbob.core.CallGraphView
 import io.mazewall.sbob.core.ClasspathUniverse
 import io.mazewall.sbob.core.MethodSignature
 import io.mazewall.sbob.core.SinkOriginKind
+import io.mazewall.sbob.core.StaticHoleArgument
 import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.SbobWaivers
 import java.lang.classfile.ClassFile
@@ -613,9 +614,19 @@ internal class RtaPassRunner(
                 JniLibraryCatalog.findBuiltinFfi(caller.toString()) != null
         val bci = currentCursor.bytecodeIndex
         val line = currentCursor.lineNumber
+        val hint = SinkLiteralExtractor.extract(callee, elements, index)
         if (!isBuiltinFfi) {
             inheritedSinkEffects(callee).takeIf { it.isNotEmpty() }?.let {
-                recordEffects(caller, it, sinkCallee = callee, originKind = SinkOriginKind.JDK_CATALOG, bci = bci, lineNumber = line, occurrence = occurrence)
+                recordEffects(
+                    caller,
+                    it,
+                    sinkCallee = callee,
+                    originKind = SinkOriginKind.JDK_CATALOG,
+                    bci = bci,
+                    lineNumber = line,
+                    occurrence = occurrence,
+                    argumentHint = hint,
+                )
             }
         }
         if (SinkCatalog.isConfigurableOpenChannel(callee)) {
@@ -627,6 +638,7 @@ internal class RtaPassRunner(
                 bci = bci,
                 lineNumber = line,
                 occurrence = occurrence,
+                argumentHint = hint,
             )
         }
         if (SinkCatalog.isConfigurableRandomAccessFile(callee)) {
@@ -638,6 +650,7 @@ internal class RtaPassRunner(
                 bci = bci,
                 lineNumber = line,
                 occurrence = occurrence,
+                argumentHint = hint,
             )
         }
         StaticProxyTupleExtractor.collectIfProxyCall(callee, elements, index, hierarchy, proxyTuples)
@@ -727,6 +740,7 @@ internal class RtaPassRunner(
         bci: Int = currentCursor.bytecodeIndex,
         lineNumber: Int? = currentCursor.lineNumber,
         occurrence: Int = 0,
+        argumentHint: StaticHoleArgument = StaticHoleArgument.Unresolved,
     ) {
         val effective =
             if (bypassSummaryCap) {
@@ -736,7 +750,7 @@ internal class RtaPassRunner(
             }
         val capped = if (bypassSummaryCap) emptySet() else fx.filter { it !in effective }.toSet()
         if (sinkCallee != null && (effective.isNotEmpty() || capped.isNotEmpty())) {
-            rawSinkSites.add(RawSinkSite(caller, sinkCallee, bci, lineNumber, occurrence, originKind, fx, effective, capped))
+            rawSinkSites.add(RawSinkSite(caller, sinkCallee, bci, lineNumber, occurrence, originKind, fx, effective, capped, argumentHint))
         }
         if (effective.isNotEmpty()) {
             effects.addAll(effective)

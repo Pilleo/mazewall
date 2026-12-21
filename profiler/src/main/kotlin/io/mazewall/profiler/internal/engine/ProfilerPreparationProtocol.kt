@@ -77,6 +77,16 @@ internal object ProfilerPreparationProtocol {
             is TraceEventDecodeResult.Event -> {
                 require(decoded.event.syscallName == request.syscallName && frame.available() == 0) { "Preparation response operation mismatch" }
                 require(decoded.rawArguments == request.notification.args.toList()) { "Preparation response arguments mismatch" }
+                val decodedOpen = decoded.event as? io.mazewall.profiler.api.TraceEvent.Open
+                val openHowFlags =
+                    if (decodedOpen != null &&
+                        request.syscallName.equals("OPENAT2", ignoreCase = true) &&
+                        decodedOpen.openFlagsEvidence is io.mazewall.profiler.api.OpenFlagsEvidence.Complete
+                    ) {
+                        decodedOpen.openFlagsEvidence.value
+                    } else {
+                        null
+                    }
                 SyscallEvent.fromEvidence(
                     Tid(tid),
                     request.syscallName,
@@ -85,6 +95,7 @@ internal object ProfilerPreparationProtocol {
                     decoded.event.connectResolution,
                     execArgvResolution = decoded.event.execArgvResolution,
                     openerExecutable = decoded.event.openerExecutableInternal,
+                    openHowFlags = openHowFlags,
                 )
             }
             is TraceEventDecodeResult.ProtocolViolation -> throw IOException("Malformed preparation response")

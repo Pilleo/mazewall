@@ -12,6 +12,7 @@ import io.mazewall.profiler.compiler.ExplicitTransportProtocol
 import io.mazewall.profiler.compiler.LinuxOpenFlags
 import io.mazewall.profiler.compiler.OpenAccessMode
 import io.mazewall.profiler.internal.ConnectResolutionWire
+import io.mazewall.profiler.internal.OpenHowWire
 import io.mazewall.profiler.internal.PathResolutionWire
 import io.mazewall.profiler.internal.ProcessContextWire
 import io.mazewall.profiler.internal.ProfilerTraceListener
@@ -77,6 +78,7 @@ internal object ProfilerAckPreload {
             PathResolutionWire::class.java.name,
             ConnectResolutionWire::class.java.name,
             ProcessContextWire::class.java.name,
+            OpenHowWire::class.java.name,
             TraceStreamEndWire::class.java.name,
             SeccompStreamEnd::class.java.name,
             ResourceRetirement::class.java.name,

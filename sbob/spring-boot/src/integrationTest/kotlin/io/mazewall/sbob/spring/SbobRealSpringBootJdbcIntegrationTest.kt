@@ -55,7 +55,11 @@ class SbobRealSpringBootJdbcIntegrationTest {
                     RealSpringBootAotHarness.fixtureGeneratorOptions(
                         layout = PackagingLayout.EXTRACTED_LAUNCHER,
                         profileName = "real-orders-sqlite",
-                        waivers = RealSpringBootAotHarness.sqliteJniWaivers(),
+                        waivers =
+                            RealSpringBootAotHarness.withProbeExecWaiver(
+                                "com/acme/orders/ItemController",
+                                RealSpringBootAotHarness.sqliteJniWaivers(),
+                            ),
                     ),
                 sealedJarName = "real-orders-extracted-sealed.jar",
             )
@@ -102,7 +106,11 @@ class SbobRealSpringBootJdbcIntegrationTest {
                     RealSpringBootAotHarness.fixtureGeneratorOptions(
                         layout = PackagingLayout.FAT_JAR,
                         profileName = "real-orders-sqlite",
-                        waivers = RealSpringBootAotHarness.sqliteJniWaivers(),
+                        waivers =
+                            RealSpringBootAotHarness.withProbeExecWaiver(
+                                "com/acme/orders/ItemController",
+                                RealSpringBootAotHarness.sqliteJniWaivers(),
+                            ),
                     ),
                 sealedJarName = "real-orders-sealed.jar",
             )
