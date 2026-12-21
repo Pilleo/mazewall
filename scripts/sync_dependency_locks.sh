@@ -27,6 +27,16 @@ MANAGED_LOCKFILES=(
     "demos/cli-demo/gradle.lockfile"
     "demos/vulnerable-web-app/gradle.lockfile"
     "demos/agent-sandbox-demo/gradle.lockfile"
+    "demos/sbob-demo/gradle.lockfile"
+    "sbob/annotations/gradle.lockfile"
+    "sbob/schema/gradle.lockfile"
+    "sbob/core/gradle.lockfile"
+    "sbob/graalvm-feature/gradle.lockfile"
+    "sbob/cli/gradle.lockfile"
+    "sbob/gradle-plugin/gradle.lockfile"
+    "sbob/runtime/gradle.lockfile"
+    "sbob/agent/gradle.lockfile"
+    "sbob/spring-boot/gradle.lockfile"
     "integrations/spring/mazewall-spring-boot/gradle.lockfile"
     "integrations/spring/mazewall-spring-boot-starter/gradle.lockfile"
 )
@@ -49,6 +59,16 @@ RESOLVE_TASKS=(
     :demos:cli-demo:resolveVerificationArtifacts
     :demos:vulnerable-web-app:resolveVerificationArtifacts
     :demos:agent-sandbox-demo:resolveVerificationArtifacts
+    :demos:sbob-demo:resolveVerificationArtifacts
+    :sbob:annotations:resolveVerificationArtifacts
+    :sbob:schema:resolveVerificationArtifacts
+    :sbob:core:resolveVerificationArtifacts
+    :sbob:graalvm-feature:resolveVerificationArtifacts
+    :sbob:cli:resolveVerificationArtifacts
+    :sbob:gradle-plugin:resolveVerificationArtifacts
+    :sbob:runtime:resolveVerificationArtifacts
+    :sbob:agent:resolveVerificationArtifacts
+    :sbob:spring-boot:resolveVerificationArtifacts
     :integrations:spring:mazewall-spring-boot:resolveVerificationArtifacts
     :integrations:spring:mazewall-spring-boot-starter:resolveVerificationArtifacts
 )

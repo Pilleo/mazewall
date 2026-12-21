@@ -251,7 +251,7 @@ internal object StraceProcessTree {
         val initialHandles = snapshotTree(owned.process)
         try {
             initialHandles.filter(ProcessHandle::isAlive).forEach(ProcessHandle::destroy)
-            ownedPgid?.let { pgid -> native.process.kill(-pgid, NativeConstants.SIGTERM) }
+            ownedPgid?.let { pgid -> val _ = native.process.kill(-pgid, NativeConstants.SIGTERM) }
             awaitGroupAndHandles(owned, ownedPgid, initialHandles, timeout, native, interruption)
 
             if (hasLivingTargets(owned, ownedPgid, initialHandles, native)) {
@@ -260,7 +260,7 @@ internal object StraceProcessTree {
                 do {
                     liveHandles = (snapshotTree(owned.process) + liveHandles).distinct()
                     liveHandles.filter(ProcessHandle::isAlive).forEach(ProcessHandle::destroyForcibly)
-                    ownedPgid?.let { pgid -> native.process.kill(-pgid, NativeConstants.SIGKILL) }
+                    ownedPgid?.let { pgid -> val _ = native.process.kill(-pgid, NativeConstants.SIGKILL) }
                     awaitStep(owned, ownedPgid, liveHandles, killDeadline, native, interruption)
                 } while (hasLivingTargets(owned, ownedPgid, liveHandles, native) && System.nanoTime() < killDeadline)
             }

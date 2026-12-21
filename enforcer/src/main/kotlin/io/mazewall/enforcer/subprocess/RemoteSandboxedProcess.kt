@@ -195,7 +195,7 @@ internal class RemoteSandboxedProcess internal constructor(
     override fun isAlive(): Boolean = exitStateRef.get() is RemoteExitState.Alive
 
     override fun exitValue(): Int =
-        when (val state = exitStateRef.get()) {
+        when (val state = checkNotNull(exitStateRef.get())) {
             RemoteExitState.Alive -> throw IllegalThreadStateException("Process $childPid has not exited")
             is RemoteExitState.Exited -> state.code
         }
