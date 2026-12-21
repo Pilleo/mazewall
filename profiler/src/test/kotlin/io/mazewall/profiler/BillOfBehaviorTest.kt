@@ -604,6 +604,91 @@ class BillOfBehaviorTest {
     }
 
     @Test
+    fun `JSON roundtrip preserves sbobEvidence and null StackTraceElement metadata`() {
+        val original =
+            BillOfBehavior.withEvidence(
+                opens = setOf("/etc/hosts"),
+                fsWritePaths = setOf("/tmp/out.log"),
+                syscalls = setOf(Syscall.OPENAT, Syscall.EXECVE, Syscall.CONNECT),
+                execs = setOf("/usr/bin/env"),
+                connects = setOf(NetworkEndpoint("127.0.0.1", 8080)),
+                stackProfile =
+                    mapOf(
+                        TraceEvent(0, "OPEN", longArrayOf(0L), listOf("/etc/hosts")) to
+                            listOf(arrayOf(StackTraceElement(null, null, null, "pkg.App", "run", null, -1))),
+                    ),
+                sbobEvidence =
+                    io.mazewall.profiler.compiler.SbobObservationEvidence(
+                        openDetails =
+                            mapOf(
+                                "/etc/hosts" to
+                                    io.mazewall.profiler.compiler.ObservedOpenDetail(
+                                        flagMasks = setOf(0L),
+                                        hasIncompleteFlags = false,
+                                        processes = setOf("/usr/bin/app"),
+                                    ),
+                            ),
+                        execDetails =
+                            mapOf(
+                                "/usr/bin/env" to
+                                    io.mazewall.profiler.compiler.ObservedExecDetail(
+                                        resolvedArgvs = setOf(listOf("/usr/bin/env", "id")),
+                                        hasUnresolvedArgv = false,
+                                    ),
+                            ),
+                        connectProtocols =
+                            mapOf(
+                                NetworkEndpoint("127.0.0.1", 8080) to setOf(io.mazewall.profiler.compiler.ObservedTransportProtocol.TCP),
+                            ),
+                    ),
+            )
+
+        val json = original.encodeBehaviorJson()
+        val decoded = BillOfBehavior.decodeJson(json, requireKnownSyscalls = true)
+        assertEquals(original.toRuntimeProfileYaml("svc"), decoded.toRuntimeProfileYaml("svc"))
+        val decodedFrame = decoded.stackProfile.values
+            .single()
+            .single()
+            .single()
+        assertEquals(null, decodedFrame.classLoaderName)
+        assertEquals(null, decodedFrame.moduleName)
+        assertEquals(null, decodedFrame.moduleVersion)
+        assertEquals(null, decodedFrame.fileName)
+
+        val badProtocolJson = json.replace("\"TCP\"", "\"UNKNOWN_PROTO\"")
+        assertFailsWith<IllegalArgumentException> {
+            BillOfBehavior.decodeJson(badProtocolJson, requireKnownSyscalls = false)
+        }
+    }
+
+    @Test
+    fun `JSON roundtrip rekeys openDetails under PathNormalizer canonical paths`() {
+        val unnormalized = "/etc/../etc/hosts"
+        val original =
+            BillOfBehavior.withEvidence(
+                opens = setOf(unnormalized),
+                syscalls = setOf(Syscall.OPENAT),
+                sbobEvidence =
+                    io.mazewall.profiler.compiler.SbobObservationEvidence(
+                        openDetails =
+                            mapOf(
+                                unnormalized to
+                                    io.mazewall.profiler.compiler.ObservedOpenDetail(
+                                        flagMasks = setOf(0x80000L), // O_CLOEXEC
+                                        hasIncompleteFlags = false,
+                                        processes = setOf("/usr/bin/app"),
+                                    ),
+                            ),
+                    ),
+            )
+        val decoded = BillOfBehavior.decodeJson(original.encodeBehaviorJson(), requireKnownSyscalls = true)
+        val profile = decoded.toRuntimeProfile("svc")
+        val open = profile.spec.opens.single { it.path == "/etc/hosts" }
+        assertTrue("O_CLOEXEC" in open.flags, "Expected O_CLOEXEC in ${open.flags}")
+        assertEquals(listOf("/usr/bin/app"), open.processes)
+    }
+
+    @Test
     fun `JSON roundtrip preserves unix abstract digit-hex netlink and tagged udp endpoints`() {
         val original =
             BillOfBehavior(

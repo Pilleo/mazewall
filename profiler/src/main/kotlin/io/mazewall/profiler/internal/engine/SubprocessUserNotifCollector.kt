@@ -39,8 +39,6 @@ import io.mazewall.profiler.api.SubprocessIoUringMode
 import io.mazewall.profiler.compiler.ClassifiedEndpoint
 import io.mazewall.profiler.compiler.EndpointClassifier
 import io.mazewall.profiler.internal.ProfilerSyscallCatalog
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -92,6 +90,9 @@ internal class SubprocessUserNotifCollector(
     private val socketKindOverride: ((Tid, Int, Long, FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>) -> SocketKind)? = null,
 ) : AutoCloseable {
     private val stopRequested = AtomicBoolean(false)
+    private val readySignaled = AtomicBoolean(false)
+    private val stopFdLock = Any()
+    private var stopFdClosed = false
     private val stopEventFd: FileDescriptor<FileDescriptorRole.Generic, FdState.Open, FdOwnership.Owned> =
         engine.subprocess
             .eventfd(0, NativeConstants.EFD_CLOEXEC or NativeConstants.EFD_NONBLOCK)
@@ -106,23 +107,28 @@ internal class SubprocessUserNotifCollector(
     private var deniedIoUringAttempts = 0
     private var truncatedByLimit = false
     private var hadUninspectableOpenFlags = false
-    private val ledger = SessionEventLedger()
-    private val resolver = SyscallPathResolver(memoryReader, ledger)
+    private val resolver = SyscallPathResolver(memoryReader)
     private val connectResolver = ConnectAddressResolver(memoryReader)
 
     fun requestStop() {
         stopRequested.set(true)
-        if (!stopEventFd.isLiveForIo()) return
-        NativeArena.ofConfined().use { arena ->
-            val buf = arena.allocate(WAKEUP_COUNTER_BYTES, WAKEUP_COUNTER_BYTES)
-            buf.writeLong(0L, 1L)
-            engine.memory.write(stopEventFd, buf, WAKEUP_COUNTER_BYTES)
+        synchronized(stopFdLock) {
+            if (stopFdClosed || !stopEventFd.isLiveForIo()) return
+            NativeArena.ofConfined().use { arena ->
+                val buf = arena.allocate(WAKEUP_COUNTER_BYTES, WAKEUP_COUNTER_BYTES)
+                buf.writeLong(0L, 1L)
+                engine.memory.write(stopEventFd, buf, WAKEUP_COUNTER_BYTES)
+            }
         }
     }
 
     override fun close() {
-        if (stopEventFd.isLiveForIo()) {
-            stopEventFd.close(engine.fileSystem)
+        synchronized(stopFdLock) {
+            if (stopFdClosed) return
+            stopFdClosed = true
+            if (stopEventFd.isLiveForIo()) {
+                stopEventFd.close(engine.fileSystem)
+            }
         }
     }
 
@@ -138,13 +144,13 @@ internal class SubprocessUserNotifCollector(
             NativeArena.ofConfined().use { arena ->
                 with(arena) {
                     startedLatch.countDown()
-                    onReady()
+                    if (readySignaled.compareAndSet(false, true)) onReady()
                     drainComplete = runPollLoop(notifFd)
                 }
             }
         } finally {
             startedLatch.countDown()
-            onReady()
+            if (readySignaled.compareAndSet(false, true)) onReady()
             if (notifFd.isLiveForIo()) {
                 notifFd.close(engine.fileSystem)
             }
@@ -324,6 +330,7 @@ internal class SubprocessUserNotifCollector(
                 } else {
                     truncatedByLimit = true
                     droppedEvents++
+                    warnings.add("USER_NOTIF observation limit reached ($maxObservations)")
                 }
                 sendContinue(notifFd, notif.id, respSeg)
                 true
@@ -476,6 +483,7 @@ internal class SubprocessUserNotifCollector(
         syscall: Syscall,
         args: LongArray,
     ): ProfileObservation {
+        tidSocketCache.remove(tid)
         val pathResolution = resolver.resolveEvidence(tid, syscall.name, args)
         val execArgv = ExecArgvResolver(memoryReader).resolve(tid, syscall.name, args.toList())
         return ProfileObservation

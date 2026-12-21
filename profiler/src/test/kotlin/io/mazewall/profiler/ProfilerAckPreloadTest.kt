@@ -41,5 +41,6 @@ class ProfilerAckPreloadTest {
         assertTrue(ProfilerAckPreload.requiredBinaryNames.any { it.endsWith("TraceEvent\$Open") || it.endsWith("TraceEvent.Open") })
         assertTrue(io.mazewall.profiler.compiler.LinuxOpenFlags::class.java.name in ProfilerAckPreload.requiredBinaryNames)
         assertTrue(io.mazewall.profiler.compiler.OpenAccessMode::class.java.name in ProfilerAckPreload.requiredBinaryNames)
+        assertTrue(io.mazewall.profiler.internal.ProfilerSyscallCatalog::class.java.name in ProfilerAckPreload.requiredBinaryNames)
     }
 }

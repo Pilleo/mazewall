@@ -155,6 +155,7 @@ internal class ProfilerTraceListener(
 
     internal var onEventCollected: ((TraceEvent) -> Unit)? = null
 
+    @Volatile
     var state: TraceListenerState = TraceListenerState.Disconnected
         private set
 
@@ -166,7 +167,7 @@ internal class ProfilerTraceListener(
     private val droppedEventsCounter = AtomicInteger(0)
 
     val droppedEvents: Int
-        get() = droppedEventsCounter.get()
+        get() = (droppedEventsCounter.get().toLong() + eventQueue.droppedCount).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 
     @Volatile
     internal var ackWriteFailure: TraceCommandWriteResult? = null

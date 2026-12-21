@@ -20,7 +20,7 @@ internal object DescendantStrace {
         val collector = StraceCollector(workloadClass = workloadClass)
         collector.start()
         val drain = collector.use { it.drain() }
-        val bob = BobCompiler.compileObservations(drain.observations)
+        val bob = BobCompiler.compileObservations(drain.observations, allowIncompleteOpenFlags = true)
         val coverage = ProfilingCoverage.infer(
             strategy = ProfileStrategy.STRACE,
             strategyReason = "internal descendant strace (JVM floor / USER_NOTIF-unavailable lab)",

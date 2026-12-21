@@ -126,6 +126,9 @@ internal object SubprocessSocketInspector {
         pidfd: FileDescriptor<FileDescriptorRole.Pid, FdState.Open, FdOwnership.Owned>,
         targetFd: Int,
     ): SocketKind {
+        if (!UserNotifValidation.isNotificationValid(engine.raw, listenerFd, notifId, arena)) {
+            return SocketKind.Unknown
+        }
         val dupRes = engine.process.pidfdGetFd(pidfd, targetFd, 0)
         if (dupRes !is LinuxNative.SyscallResult.Success) return SocketKind.Unknown
         val dupFd = dupRes.takeDescriptorReceipt().consume(FileDescriptorRole.Generic)

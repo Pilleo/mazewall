@@ -574,4 +574,25 @@ class ProfilerTraceListenerTest {
         assertEquals(1, listener.droppedEvents)
         assertFalse(listener.drainComplete)
     }
+
+    @Test
+    fun `droppedEvents includes eventQueue droppedCount`() {
+        val native = MockNativeEngine()
+        val listener =
+            ProfilerTraceListener(
+                TestFileDescriptors.replace<FileDescriptorRole.UnixSocket>(312),
+                mutableListOf(),
+                null,
+                mutableMapOf(),
+                { null },
+                native,
+            )
+        val event = TraceEvent.Generic(Tid(1), "GETPID", emptyList())
+        repeat(TraceEventQueue.DEFAULT_CAPACITY + 2) {
+            listener.eventQueue.offer(event)
+        }
+        assertTrue(listener.eventQueue.droppedCount > 0)
+        assertEquals(listener.eventQueue.droppedCount.toInt(), listener.droppedEvents)
+        listener.close()
+    }
 }

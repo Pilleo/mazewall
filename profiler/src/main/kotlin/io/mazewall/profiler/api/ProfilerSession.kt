@@ -225,7 +225,7 @@ internal class ProfilerSession(
         val stacks = evidence.snapshotStackProfiles()
         val totalDropped =
             (
-                listeners.sumOf { it.eventQueue.droppedCount + it.droppedEvents.toLong() } +
+                listeners.sumOf { it.droppedEvents.toLong() } +
                     evidence.droppedEvents +
                     evidence.droppedStackSamples
             ).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
@@ -269,7 +269,7 @@ private fun <T> assembleResult(
     val failedConnections = events.mapNotNull { (it.connectResolution as? ConnectResolution.Failed)?.detail }.distinct()
     val cutoff = if (executorCutoff) listOf("Profiler collection stopped before accepted executor work ended") else emptyList()
     val coverage = inferred.withWarnings(inferred.warnings + failedConnections + cutoff)
-    return ProfilingResult(value, BobCompiler.compileObservations(observations).copy(stackProfile = stacks), stacks, coverage, observations)
+    return ProfilingResult(value, BobCompiler.compileObservations(observations, allowIncompleteOpenFlags = true).copy(stackProfile = stacks), stacks, coverage, observations)
 }
 
 /** Include unattempted owners when an earlier close aborted the fold. Fatal errors remain causes. */

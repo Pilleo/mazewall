@@ -183,6 +183,39 @@ class ProfileDocumentTest {
         assertEquals(NetworkEndpoint("127.0.0.1", 5432), resolved.endpoint)
     }
 
+    @Test
+    fun `fromJson rejects unknown ebpf kind and path failure reason with IllegalArgumentException and accepts explicit JsonNull`() {
+        val baseJson = ProfilingResult(Unit, BillOfBehavior(), emptyMap(), completeCoverage()).toProfileDocumentJson()
+        val unknownEbpf = baseJson.replace("\"DENIED\"", "\"FUTURE_KIND\"")
+        assertFailsWith<IllegalArgumentException> { ProfileDocument.fromJson(unknownEbpf) }
+        assertFailsWith<IncompleteProfileException> { ProfilingResult.dedicatedWorkerPoliciesFromDocument(unknownEbpf) }
+        assertFailsWith<IncompleteProfileException> { ProfilingResult.dedicatedWorkerPoliciesFromDocument("{bad json") }
+
+        val withNullEnvAndCause =
+            baseJson
+                .replace("\"complete\": true", "\"complete\": false")
+                .replace(
+                    "\"kernelRelease\": \"test\",",
+                    "\"kernelRelease\": \"test\",\n    \"landlockAbi\": null,\n    \"ioUringDisabled\": null,",
+                ).replace(
+                    "\"pathFailures\": []",
+                    "\"pathFailures\": [{\"operandIndex\": 0, \"reason\": \"Missing\", \"detail\": \"gone\", \"cause\": {\"type\": \"IOException\", \"message\": null}}]",
+                )
+        val decoded = ProfileDocument.fromJson(withNullEnvAndCause)
+        assertEquals(null, decoded.coverage.environment.landlockAbi)
+        assertEquals(null, decoded.coverage.environment.ioUringDisabled)
+        assertEquals(
+            null,
+            decoded.coverage.pathFailures
+            .single()
+            .cause
+            ?.message,
+        )
+
+        val unknownReason = withNullEnvAndCause.replace("\"Missing\"", "\"FutureReason\"")
+        assertFailsWith<IllegalArgumentException> { ProfileDocument.fromJson(unknownReason) }
+    }
+
     private fun openObservation(path: String): ProfileObservation =
         ProfileObservation.Syscall(
             correlation = ObservationCorrelation(1, Tid(1)),

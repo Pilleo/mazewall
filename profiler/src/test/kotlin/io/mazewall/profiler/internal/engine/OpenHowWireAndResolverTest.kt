@@ -140,6 +140,49 @@ class OpenHowWireAndResolverTest {
         }
     }
 
+    @Test
+    fun `OpenHowFlagDecoder and ConnectAddressResolver fail closed on read exceptions and invalid bounds`() {
+        val throwingIllegalState =
+            object : ProfilerMemoryReader {
+                context(arena: NativeArena)
+                override fun readBytes(
+                    tid: Tid,
+                    remoteAddr: Long,
+                    len: Int,
+                ): ByteArray? = throw IllegalStateException("EPERM")
+            }
+        val throwingContainment =
+            object : ProfilerMemoryReader {
+                context(arena: NativeArena)
+                override fun readBytes(
+                    tid: Tid,
+                    remoteAddr: Long,
+                    len: Int,
+                ): ByteArray? =
+                    throw io.mazewall.enforcer.api
+                    .ContainmentViolationException("denied")
+            }
+
+        NativeArena.ofConfined().use { arena ->
+            context(arena) {
+                assertNull(OpenHowFlagDecoder.readOpenHowFlags(throwingIllegalState, tid, longArrayOf(-100L, 0x1000L, 0x2000L, 24L)))
+                assertNull(OpenHowFlagDecoder.readOpenHowFlags(throwingContainment, tid, longArrayOf(-100L, 0x1000L, 0x2000L, 24L)))
+                assertNull(OpenHowFlagDecoder.readOpenHowFlags(throwingIllegalState, tid, longArrayOf(-100L, 0x1000L, 0L, 24L)))
+                assertNull(OpenHowFlagDecoder.readOpenHowFlags(throwingIllegalState, tid, longArrayOf(-100L, 0x1000L, 0x2000L, 16L)))
+                assertNull(OpenHowFlagDecoder.readOpenHowFlags(throwingIllegalState, tid, longArrayOf(-100L, 0x1000L, 0x2000L, 8192L)))
+
+                val connectFailure =
+                    ConnectAddressResolver(throwingContainment).resolveSockaddr(
+                        tid,
+                        longArrayOf(3L, 0x2000L, 16L),
+                        "CONNECT",
+                    )
+                val failed = assertIs<ConnectResolution.Failed>(connectFailure)
+                assertEquals(ConnectResolution.Reason.MEMORY_READ_FAILED, failed.reason)
+            }
+        }
+    }
+
     private fun openHowBytes(
         flags: Long,
         size: Int,

@@ -1,5 +1,6 @@
 package io.mazewall.profiler.internal.engine
 
+import io.mazewall.enforcer.api.ContainmentViolationException
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.profiler.api.ConnectResolution
@@ -52,6 +53,8 @@ internal class ConnectAddressResolver(
             memory.readBytes(tid, address, length)
         } catch (cancelled: java.util.concurrent.CancellationException) {
             throw cancelled
+        } catch (failure: ContainmentViolationException) {
+            return ConnectResolution.Failed(ConnectResolution.Reason.MEMORY_READ_FAILED, "$label memory inspection: ${failure.javaClass.name}: ${failure.message.orEmpty().take(1024)}")
         } catch (failure: IllegalStateException) {
             return ConnectResolution.Failed(ConnectResolution.Reason.MEMORY_READ_FAILED, "$label memory inspection: ${failure.javaClass.name}: ${failure.message.orEmpty().take(1024)}")
         }

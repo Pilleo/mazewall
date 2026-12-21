@@ -331,8 +331,10 @@ public sealed class TraceEvent {
             stackTrace: List<String>? = this.stackTrace,
         ): Exec =
             copyEvidenceTo(Exec(tid, syscallName, path, stackTrace)).also { copied ->
-                copied.argvStorage = argvStorage
-                copied.attachExecArgvEvidence(execArgvResolution)
+                if (copied.syscallName == this.syscallName && copied.path == this.path) {
+                    copied.argvStorage = argvStorage
+                    copied.attachExecArgvEvidence(execArgvResolution)
+                }
             }
 
         public operator fun component1(): Tid = tid
@@ -348,7 +350,7 @@ public sealed class TraceEvent {
             if (other !is Exec) return false
             if (syscallName != other.syscallName) return false
             if (path != other.path) return false
-            if (argv != other.argv) return false
+            if (execArgvResolution != other.execArgvResolution) return false
             if (stackTrace != other.stackTrace) return false
             return pathResolution == other.pathResolution
         }
@@ -356,7 +358,7 @@ public sealed class TraceEvent {
         override fun hashCode(): Int {
             var result = syscallName.hashCode()
             result = 31 * result + path.hashCode()
-            result = 31 * result + (argv?.hashCode() ?: 0)
+            result = 31 * result + execArgvResolution.hashCode()
             result = 31 * result + (stackTrace?.hashCode() ?: 0)
             result = 31 * result + pathResolution.hashCode()
             return result
@@ -600,7 +602,7 @@ public sealed class TraceEvent {
             stackTrace: List<String>? = null,
         ): TraceEvent {
             val tid = Tid(tidValue)
-            return when (syscallName) {
+            return when (syscallName.uppercase(java.util.Locale.ROOT)) {
                 "OPEN", "OPENAT", "OPENAT2" -> createOpenEvent(tid, syscallName, args, paths, stackTrace)
                 "EXECVE", "EXECVEAT" -> createExecEvent(tid, syscallName, args, paths, stackTrace)
                 "MMAP" -> createMmapEvent(tid, args, stackTrace)

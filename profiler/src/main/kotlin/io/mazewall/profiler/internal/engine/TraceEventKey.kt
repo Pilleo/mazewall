@@ -16,9 +16,9 @@ internal data class TraceEventKey(
 /** Pure conversion from a mutable-runtime event to its immutable behavioral key. */
 internal fun TraceEvent.behavioralKey(): TraceEventKey =
     when (this) {
-        is TraceEvent.Generic -> TraceEventKey("Generic", listOf(syscallName, args, paths, stackTrace, pathResolution))
-        is TraceEvent.Open -> TraceEventKey("Open", listOf(syscallName, path, flags, mode, openerExecutable, stackTrace, pathResolution))
-        is TraceEvent.Exec -> TraceEventKey("Exec", listOf(syscallName, path, argv, stackTrace, pathResolution))
+        is TraceEvent.Generic -> TraceEventKey("Generic", listOf(syscallName, args, paths, stackTrace, pathResolution, connectResolution))
+        is TraceEvent.Open -> TraceEventKey("Open", listOf(syscallName, path, flags, mode, openerExecutable, stackTrace, pathResolution, openFlagsEvidence))
+        is TraceEvent.Exec -> TraceEventKey("Exec", listOf(syscallName, path, execArgvResolution, stackTrace, pathResolution))
         is TraceEvent.Mmap -> TraceEventKey("Mmap", listOf(addr, len, protection, mappingFlags, fileDescriptor, offset, stackTrace, pathResolution))
         is TraceEvent.Socket -> TraceEventKey("Socket", listOf(domain, type, protocol, stackTrace, pathResolution))
         is TraceEvent.FsMutation -> TraceEventKey("FsMutation", listOf(syscallName, paths, stackTrace, pathResolution))

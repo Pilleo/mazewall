@@ -21,6 +21,7 @@ import io.mazewall.profiler.api.ProfilingCoverage
 import io.mazewall.profiler.api.invalidateForBehaviorMismatch
 import io.mazewall.profiler.api.kotlinStringLiteral
 import io.mazewall.profiler.api.matchesBehavior
+import io.mazewall.profiler.internal.engine.PathNormalizerHelper
 import java.io.IOException
 import java.net.InetAddress
 import java.nio.file.Files
@@ -185,13 +186,28 @@ internal object SubprocessSpecCompiler {
             warnings.add("dropping nonexistent exec probe: $candidate")
             return
         }
-        val real = candidate.toRealPath()
-        if (real == mainExecutableReal) return
+        val real = resolveExecutableRealPath(candidate, mainExecutableReal) ?: return
         val linkage = parseElfLinkage(real, warnings) ?: return
         if (linkage is ElfLinkage.Dynamic) {
             interpreters.add(linkage.resolvedInterpreter)
         }
         extraExecutables.add(real)
+    }
+
+    private fun resolveExecutableRealPath(
+        candidate: Path,
+        mainExecutableReal: Path,
+    ): Path? {
+        val real = candidate.toRealPath()
+        return when (classifySpecialPath(real.toString(), AccessIntent.EXEC)) {
+            ProcClassification.RefuseUnsafeProc ->
+                error("Refusing to compile executable /proc path: $candidate (resolved to $real)")
+            ProcClassification.IgnoredStdio -> null
+            ProcClassification.NotProc,
+            ProcClassification.BasicSysinfo,
+            ProcClassification.WarnAndOmitRead,
+            -> real.takeUnless { it == mainExecutableReal }
+        }
     }
 
     private fun parseElfLinkage(
@@ -239,7 +255,27 @@ internal object SubprocessSpecCompiler {
         baseRwReal: Set<Path>,
         userHomeReal: Path?,
     ): Path? {
+        val normalizedCandidate = candidate.toAbsolutePath().normalize()
+        if (Files.isSymbolicLink(normalizedCandidate)) {
+            try {
+                val resolved = normalizedCandidate.toRealPath()
+                if (classifySpecialPath(resolved.toString(), AccessIntent.WRITE) == ProcClassification.RefuseUnsafeProc) {
+                    error("Refusing to compile writable /proc path: $candidate (resolved to $resolved)")
+                }
+            } catch (_: IOException) {
+                // Dangling symlink; proceed to resolveLeafWithoutFollowingSymlink below.
+            }
+        }
         val target = resolveLeafWithoutFollowingSymlink(candidate)
+        when (classifySpecialPath(target.toString(), AccessIntent.WRITE)) {
+            ProcClassification.RefuseUnsafeProc ->
+                error("Refusing to compile writable /proc path: $candidate (resolved to $target)")
+            ProcClassification.IgnoredStdio -> return null
+            ProcClassification.NotProc,
+            ProcClassification.BasicSysinfo,
+            ProcClassification.WarnAndOmitRead,
+            -> Unit
+        }
         if (baseline.shouldStripWrite(target)) return null
         if (Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS) &&
             isForbiddenPromotionTarget(target, baseRwReal, userHomeReal)
@@ -274,31 +310,53 @@ internal object SubprocessSpecCompiler {
         var procAccess = initialProcAccess
         for (raw in opens.sorted()) {
             when (classifySpecialPath(raw, AccessIntent.READ)) {
-                ProcClassification.IgnoredStdio -> Unit
+                ProcClassification.IgnoredStdio, ProcClassification.RefuseUnsafeProc -> Unit
                 ProcClassification.BasicSysinfo -> procAccess = ProcAccess.BASIC_SYSINFO
                 ProcClassification.WarnAndOmitRead -> warnings.add("omitting non-sysinfo /proc read path: $raw")
-                ProcClassification.RefuseUnsafeProc -> Unit
-                ProcClassification.NotProc -> {
-                    val path = Path.of(raw)
-                    if (!Files.exists(path)) {
-                        warnings.add("dropping nonexistent read probe (ENOENT): $raw")
-                    } else {
-                        val real = path.toRealPath()
-                        if (!baseline.shouldStripRead(real)) {
-                            readOnlyPaths.add(real)
-                        }
-                    }
-                }
+                ProcClassification.NotProc ->
+                    procAccess = recordResolvedReadPath(raw, baseline, procAccess, readOnlyPaths, warnings)
             }
         }
         return procAccess
+    }
+
+    private fun recordResolvedReadPath(
+        raw: String,
+        baseline: BaselineStripSet,
+        currentProcAccess: ProcAccess,
+        readOnlyPaths: MutableSet<Path>,
+        warnings: MutableSet<String>,
+    ): ProcAccess {
+        val path = Path.of(raw)
+        if (!Files.exists(path)) {
+            warnings.add("dropping nonexistent read probe (ENOENT): $raw")
+            return currentProcAccess
+        }
+        val real = path.toRealPath()
+        return when (classifySpecialPath(real.toString(), AccessIntent.READ)) {
+            ProcClassification.IgnoredStdio, ProcClassification.RefuseUnsafeProc -> currentProcAccess
+            ProcClassification.BasicSysinfo -> ProcAccess.BASIC_SYSINFO
+            ProcClassification.WarnAndOmitRead -> {
+                warnings.add("omitting non-sysinfo /proc read path: $raw (resolved to $real)")
+                currentProcAccess
+            }
+            ProcClassification.NotProc -> {
+                if (!baseline.shouldStripRead(real)) readOnlyPaths.add(real)
+                currentProcAccess
+            }
+        }
     }
 
     internal fun classifySpecialPath(
         raw: String,
         intent: AccessIntent,
     ): ProcClassification {
-        val normalized = raw.trimEnd('/')
+        val normalized =
+            if (raw.startsWith('/')) {
+                PathNormalizerHelper.normalizePath(raw).trimEnd('/')
+            } else {
+                raw.trimEnd('/')
+            }
         if (normalized in STDIO_DEVICE_PATHS || normalized.startsWith("/dev/fd/")) {
             return ProcClassification.IgnoredStdio
         }
@@ -419,12 +477,12 @@ internal object SubprocessSpecCompiler {
             warnings.add("IMDS/cloud metadata endpoint observed ($host); consider proxy or network egress controls")
         }
         try {
-            val addr = InetAddress.getByName(zoneLess)
+            val addr = InetAddress.ofLiteral(zoneLess)
             if (addr.isLinkLocalAddress && zoneLess !in IMDS_ADDRESSES) {
                 warnings.add("link-local endpoint observed ($host)")
             }
-        } catch (_: java.net.UnknownHostException) {
-            // Unresolvable hostnames carry no link-local classification warning.
+        } catch (_: IllegalArgumentException) {
+            // Non-literal hostnames carry no link-local classification warning and must not trigger DNS.
         }
     }
 
@@ -482,7 +540,9 @@ internal object SubprocessSpecCompiler {
         val linkage =
             try {
                 ElfInterpreterParser.parse(exec)
-            } catch (_: java.io.IOException) {
+            } catch (_: IOException) {
+                null
+            } catch (_: IllegalArgumentException) {
                 null
             }
         if (linkage is ElfLinkage.Dynamic) {

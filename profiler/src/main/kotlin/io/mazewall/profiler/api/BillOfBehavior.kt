@@ -9,9 +9,15 @@ import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.compiler.EndpointClassifier
+import io.mazewall.profiler.compiler.ObservedExecDetail
+import io.mazewall.profiler.compiler.ObservedOpenDetail
+import io.mazewall.profiler.compiler.ObservedTransportProtocol
 import io.mazewall.profiler.compiler.RuntimeProfileExporter
 import io.mazewall.profiler.compiler.SbobObservationEvidence
 import io.mazewall.profiler.internal.BillOfBehaviorDto
+import io.mazewall.profiler.internal.ObservedExecDetailDto
+import io.mazewall.profiler.internal.ObservedOpenDetailDto
+import io.mazewall.profiler.internal.SbobObservationEvidenceDto
 import io.mazewall.profiler.internal.StackFrameDto
 import io.mazewall.profiler.internal.StackProfileEntryDto
 import io.mazewall.profiler.internal.engine.TraceEventKey
@@ -19,6 +25,8 @@ import io.mazewall.profiler.internal.engine.behavioralKey
 import io.mazewall.sbob.PathNormalizer
 import io.mazewall.sbob.schema.RuntimeProfileCodec
 import io.mazewall.sbob.schema.RuntimeProfileDocument
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.nio.file.Path
 
@@ -340,6 +348,8 @@ public class BillOfBehavior(
         val sortedSyscalls = syscalls.sortedBy { it.name }.map { it.name }.toSet()
         val sortedExecs = execs.sorted().toSet()
 
+        val rekeyedEvidence = rekeyOpenEvidence(sbobEvidence)
+        val prunedEvidence = rekeyedEvidence.pruneTo(prunedOpens, prunedWrites, sortedExecs, connects)
         val dto = BillOfBehaviorDto(
             opens = prunedOpens,
             fsWritePaths = prunedWrites,
@@ -348,19 +358,64 @@ public class BillOfBehavior(
             connects = connects.map { it.toString() }.toSet(),
             ioUringOps = ioUringOps.sorted().toSet(),
             stackProfile = stackProfileDtos(includeOpenFlagsEvidence = true),
+            sbobEvidence = encodeSbobEvidence(prunedEvidence),
         )
 
-        return jsonSerializer.encodeToString(BillOfBehaviorDto.serializer(), dto)
+        return jsonSerializer.encodeToString<BillOfBehaviorDto>(dto)
     }
 
     /**
      * Serializes only the stackTrace data into a beautifully formatted JSON array.
      */
     public fun toStackTracesJson(): String =
-        jsonSerializer.encodeToString(
-            kotlinx.serialization.builtins.ListSerializer(StackProfileEntryDto.serializer()),
+        jsonSerializer.encodeToString<List<StackProfileEntryDto>>(
             stackProfileDtos(includeOpenFlagsEvidence = false),
         )
+
+    private fun rekeyOpenEvidence(evidence: SbobObservationEvidence): SbobObservationEvidence {
+        if (evidence.openDetails.isEmpty()) return evidence
+        val rekeyed = LinkedHashMap<String, ObservedOpenDetail>()
+        for ((rawPath, detail) in evidence.openDetails) {
+            if (rawPath !in opens && rawPath !in fsWritePaths) continue
+            val normalized = PathNormalizer.normalizeAndPrune(setOf(rawPath), null).singleOrNull() ?: rawPath
+            rekeyed[normalized] = rekeyed[normalized]?.merge(detail) ?: detail
+        }
+        return evidence.copy(openDetails = rekeyed)
+    }
+
+    private fun encodeSbobEvidence(evidence: SbobObservationEvidence): SbobObservationEvidenceDto? {
+        if (evidence.openDetails.isEmpty() && evidence.execDetails.isEmpty() && evidence.connectProtocols.isEmpty()) {
+            return null
+        }
+        val openDetails =
+            evidence.openDetails.entries
+                .sortedBy { it.key }
+                .associate { (path, detail) ->
+                    path to
+                        ObservedOpenDetailDto(
+                            flagMasks = detail.flagMasks.sorted().toSet(),
+                            hasIncompleteFlags = detail.hasIncompleteFlags,
+                            processes = detail.processes.sorted().toSet(),
+                        )
+                }
+        val execDetails =
+            evidence.execDetails.entries
+                .sortedBy { it.key }
+                .associate { (path, detail) ->
+                    path to
+                        ObservedExecDetailDto(
+                            resolvedArgvs = detail.resolvedArgvs,
+                            hasUnresolvedArgv = detail.hasUnresolvedArgv,
+                        )
+                }
+        val connectProtocols =
+            evidence.connectProtocols.entries
+                .sortedBy { it.key.toString() }
+                .associate { (endpoint, protocols) ->
+                    endpoint.toString() to protocols.map(ObservedTransportProtocol::name).sorted().toSet()
+                }
+        return SbobObservationEvidenceDto(openDetails, execDetails, connectProtocols)
+    }
 
     private fun stackProfileDtos(includeOpenFlagsEvidence: Boolean): List<StackProfileEntryDto> {
         val stackEntries = stackProfile.entries.sortedBy { it.key.syscallName }
@@ -445,7 +500,7 @@ public class BillOfBehavior(
             json: String,
             requireKnownSyscalls: Boolean,
         ): BillOfBehavior {
-            val dto = jsonSerializer.decodeFromString(BillOfBehaviorDto.serializer(), json)
+            val dto = jsonSerializer.decodeFromString<BillOfBehaviorDto>(json)
             val mappedSyscalls = dto.syscalls
                 .mapNotNull { name ->
                     val syscall = Syscall.tryParse(name)
@@ -459,19 +514,19 @@ public class BillOfBehavior(
                 val frames = entry.stackTrace
                     .map { frameDto ->
                     StackTraceElement(
-                        frameDto.classLoader ?: "<unknown>",
-                        frameDto.module ?: "<unknown>",
-                        frameDto.moduleVersion ?: "<unknown>",
+                        frameDto.classLoader,
+                        frameDto.module,
+                        frameDto.moduleVersion,
                         frameDto.className,
                         frameDto.methodName,
-                        frameDto.fileName ?: "<unknown>",
+                        frameDto.fileName,
                         frameDto.lineNumber,
                     )
                 }.toTypedArray()
                 stackProfile.getOrPut(event) { mutableListOf() }.add(frames)
             }
 
-            return BillOfBehavior(
+            return withEvidence(
                 opens = dto.opens,
                 fsWritePaths = dto.fsWritePaths,
                 syscalls = mappedSyscalls,
@@ -479,7 +534,39 @@ public class BillOfBehavior(
                 connects = dto.connects.map { parseEndpoint(it) }.toSet(),
                 ioUringOps = dto.ioUringOps,
                 stackProfile = stackProfile,
+                sbobEvidence = decodeSbobEvidence(dto.sbobEvidence),
             )
+        }
+
+        private fun decodeSbobEvidence(dto: SbobObservationEvidenceDto?): SbobObservationEvidence {
+            if (dto == null) return SbobObservationEvidence.EMPTY
+            val openDetails =
+                dto.openDetails.mapValues { (_, detail) ->
+                    ObservedOpenDetail(
+                        flagMasks = detail.flagMasks,
+                        hasIncompleteFlags = detail.hasIncompleteFlags,
+                        processes = detail.processes,
+                    )
+                }
+            val execDetails =
+                dto.execDetails.mapValues { (_, detail) ->
+                    ObservedExecDetail(
+                        resolvedArgvs = detail.resolvedArgvs,
+                        hasUnresolvedArgv = detail.hasUnresolvedArgv,
+                    )
+                }
+            val connectProtocols =
+                dto.connectProtocols.entries.associate { (rawEndpoint, rawProtocols) ->
+                    val protocols =
+                        rawProtocols
+                            .map { raw ->
+                                requireNotNull(ObservedTransportProtocol.entries.firstOrNull { it.name == raw }) {
+                                    "Unknown observed transport protocol: $raw"
+                                }
+                            }.toSet()
+                    parseEndpoint(rawEndpoint) to protocols
+                }
+            return SbobObservationEvidence(openDetails, execDetails, connectProtocols)
         }
 
         private fun decodeStackEvent(entry: StackProfileEntryDto): TraceEvent {

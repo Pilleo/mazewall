@@ -187,6 +187,7 @@ public class ProfilingResult<T> private constructor(
             val document = try {
                 ProfileDocument.fromJson(json)
             } catch (_: IllegalArgumentException) {
+                // Also covers kotlinx.serialization.SerializationException (a subclass of IllegalArgumentException).
                 throw IncompleteProfileException(ProfilingCoverage.absent())
             }
             return ProfilingResult(Unit, document.behavior, emptyMap(), document.coverage).toDedicatedWorkerPolicies()

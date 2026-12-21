@@ -1,7 +1,7 @@
 ---
 status: active
 owner_packages: ["io.mazewall.profiler.api", "io.mazewall.profiler.internal.engine", "io.mazewall.profiler.ffi"]
-last_verified: 2026-12-20
+last_verified: 2026-12-21
 ---
 
 # Profiler (`USER_NOTIF` & `BillOfBehavior`)
@@ -20,21 +20,24 @@ last_verified: 2026-12-20
 
 - Resolving path arguments (`openat`, `openat2`, `execve`, `statx`) reads tracee virtual memory via `process_vm_readv` or `/proc/<pid>/mem`.
 - **Yama constraint**: On hosts with `kernel.yama.ptrace_scope = 1`, cross-thread or non-child `process_vm_readv` fails with `EPERM` unless `PR_SET_PTRACER` permits the profiler daemon or same-process/unconfined read rules allow it. Kernel tests check `KernelEnvironmentFingerprint` explicitly rather than downgrading assertions.
-- **TOCTOU guard & process context**: Always invoke `SECCOMP_IOCTL_NOTIF_ID_VALID` before and after reading tracee path strings (`ENOENT` means tracee terminated; record state and skip without failing healthy notifications). `ExecArgvResolver` reads bounded `execve`/`execveat` `argv` arrays from tracee memory (`[⋯⋯]` + `partial` on failure), `OpenHowFlagDecoder` decodes Linux `openat2(2)` `struct open_how.flags` (failing closed on truncated or non-zero-padded extension structs, transported over `OpenHowWire` v4), and `ProfilerMemoryReader.resolveExecutable` attributes open flags to `/proc/<tid>/exe` only when resolved on that event.
+- **TOCTOU guard & process context**: Always invoke `SECCOMP_IOCTL_NOTIF_ID_VALID` before and after reading tracee path strings or preparing cross-process evidence:
+  - In Tier S `ProfilerSessionHandler`, `ID_VALID` runs before submitting preparation and again before classifying noise or publishing a `TraceEvent`; `ENOENT` discards the notification without publishing and terminates the single-session daemon cleanly.
+  - In `SubprocessUserNotifCollector`, `ID_VALID` `ENOENT` skips the stale descendant notification without terminating healthy sibling notifications (and `SubprocessSocketInspector` checks `ID_VALID` after `pidfd_open` and before `pidfd_getfd`, as well as after `getsockopt`).
+  - `ExecArgvResolver` reads bounded `execve`/`execveat` `argv` arrays from tracee memory (`[⋯⋯]` + `partial` on failure), `OpenHowFlagDecoder` decodes Linux `openat2(2)` `struct open_how.flags` (failing closed on truncated, non-zero-padded, or unreadable extension structs, transported over `OpenHowWire` v4), and `ProfilerMemoryReader.resolveExecutable` attributes open flags to `/proc/<tid>/exe` only when resolved on that event.
 - **Iterative Landlock discovery**: Repeated profiling runs combine observed path/port footprints to suggest `PolicyPresets` / Landlock rules without auto-promoting unreviewed broad permissions into production enforcement.
 
 ## `BillOfBehavior` Lifecycle
 
 - **`BillOfBehavior`**: Immutable value object capturing allowed/observed syscalls, filesystem read/write paths, and network intents.
 - **Monoidal composition**: Multiple observed runs compose associatively (`combine`) without losing attribution uncertainty (`PathResolutionFailure` stays explicit rather than inventing a clean path).
-- **Export / review separation**: `RuntimeProfileExporter` (`BillOfBehavior.toRuntimeProfile` / `toRuntimeProfileYaml`, exposed via `ProfilingResult` and `ProfileDocument`) emits learned SBOB v0.4.0 `RuntimeProfile` YAML manifests without `sbob/managed-by: User`. Runtime discovery never mutates an active `ContainerState` or bypasses `PreparedOperationResources` review requirements.
+- **Export / review separation**: `RuntimeProfileExporter` (`BillOfBehavior.toRuntimeProfile` / `toRuntimeProfileYaml`, exposed via `ProfilingResult` and `ProfileDocument`) emits learned SBOB v0.4.0 `RuntimeProfile` YAML manifests without `sbob/managed-by: User`. `ProfileDocument` JSON preserves `BillOfBehavior.sbobEvidence` (`openDetails`, `execDetails`, `connectProtocols`) and nullable `StackTraceElement` metadata for lossless offline `toRuntimeProfileYaml(...)` export. Runtime discovery never mutates an active `ContainerState` or bypasses `PreparedOperationResources` review requirements.
 
 ## `SUBPROCESS_USER_NOTIF` (`MazewallProfiler.profileProcess`)
 
 - **Ephemeral launcher & single-owner listener handoff (`SubprocessObservedLauncher`)**: Installs `PR_SET_NO_NEW_PRIVS` + `SECCOMP_FILTER_FLAG_NEW_LISTENER` (normalized via `F_DUPFD_CLOEXEC >= 3` / `FD_CLOEXEC` and `O_NONBLOCK`, never Landlock and never `TSYNC`) on `mazewall-profile-spawn-N`, transfers `notifFd` atomically through `ListenerFdSlot`, awaits collector startup before `posix_spawn`, and registers `notifFd` with `ExtraChildCloseSink` for `ExplicitCloses`.
 - **3-rule `CLONE_VFORK` gate (`SubprocessUserNotifCollector`)**: Discards events from `spawnerTid`, skips pre-`execve` child setup until the child's first `EXECVE`/`EXECVEAT`, then records child + descendant filesystem opens/mutations, execs, sockets/`CONNECT`/`BIND`, and `io_uring_*`.
 - **Drain & `io_uring` contract**: Polls `[notifFd, stopEventFd]` checking `POLLIN` before `POLLHUP`, performs one `receiveOne` per wakeup, guards remote reads (`process_vm_readv`, `readlink`, `pidfdGetFd` + `getsockopt`) with `SECCOMP_IOCTL_NOTIF_ID_VALID` before/after, and defaults `SubprocessIoUringMode.DENY` to `-EPERM` (yielding `BLOCKED`/`DISABLED_FOR_HYBRID` with `complete = true`; `ALLOW` records `IO_URING_*` -> `BLIND`/`complete = false`).
-- **Pure compiler (`SubprocessSpecCompiler`)**: Shared identically by `ProfilingResult.toProcessSandboxSpec` and `ProfileDocument.toProcessSandboxSpec`. Classifies `/proc/*` and `/dev/fd/*` before canonicalization, strips baseline `SAFE_CHAR_DEVICES`/`SYSTEM_LIB_DIRS`/`PT_INTERP`, omits `#!` scripts and `ENOENT` probes with warnings, inspects writes with `NOFOLLOW_LINKS` + nearest existing ancestor promotion under the Forbidden Promotion Ceiling (`/` and depth-1 dirs, `/var/tmp`, `/dev/shm`, `/var/lock`, `/run/lock`, `/usr/local`, `user.home`), and maps observed TCP endpoints into `ProcessNetworkPolicy`.
+- **Pure compiler (`SubprocessSpecCompiler`)**: Shared identically by `ProfilingResult.toProcessSandboxSpec` and `ProfileDocument.toProcessSandboxSpec`. Normalizes and classifies `/proc/*` and `/dev/fd/*` before canonicalization and re-verifies resolved targets after `toRealPath()` / symlink resolution, strips baseline `SAFE_CHAR_DEVICES`/`SYSTEM_LIB_DIRS`/`PT_INTERP`, omits `#!` scripts and `ENOENT` probes with warnings, inspects writes with `NOFOLLOW_LINKS` + nearest existing ancestor promotion under the Forbidden Promotion Ceiling (`/` and depth-1 dirs, `/var/tmp`, `/dev/shm`, `/var/lock`, `/run/lock`, `/usr/local`, `user.home`), parses IP literals via `InetAddress.ofLiteral` (no live DNS), and maps observed TCP endpoints into `ProcessNetworkPolicy`.
 
 ## Scoped SBoB Profiling (`ScopedProfiler` / `ScopedBillOfBehavior`)
 

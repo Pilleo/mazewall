@@ -1,7 +1,10 @@
 package io.mazewall.profiler.api
 
+import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.profiler.internal.engine.SessionEvent
+import io.mazewall.profiler.internal.engine.behavioralKey
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -121,5 +124,38 @@ class TraceEventAndSessionEventTest {
                 assertEquals("UNKNOWN", genericEvent.syscallName)
             },
         )
+    }
+
+    @Test
+    fun `behavioralKey distinguishes resolution evidence Exec copy drops stale argv and invoke is case-insensitive`() {
+        val connectA = TraceEvent.Generic(Tid(1), "CONNECT", listOf(3L)).also {
+            it.attachConnectEvidence(ConnectResolution.Resolved(NetworkEndpoint("127.0.0.1", 80)))
+        }
+        val connectB = TraceEvent.Generic(Tid(1), "CONNECT", listOf(3L)).also {
+            it.attachConnectEvidence(ConnectResolution.Resolved(NetworkEndpoint("127.0.0.1", 443)))
+        }
+        assertFalse(connectA.behavioralKey() == connectB.behavioralKey())
+
+        val openComplete = TraceEvent.Open(Tid(1), "OPENAT", "/tmp/x", 0L, 0, openFlagsEvidence = OpenFlagsEvidence.Complete(0L))
+        val openIncomplete = TraceEvent.Open(Tid(1), "OPENAT", "/tmp/x", 0L, 0, openFlagsEvidence = OpenFlagsEvidence.Incomplete(0L, setOf("open_how.flags")))
+        assertFalse(openComplete.behavioralKey() == openIncomplete.behavioralKey())
+
+        val execResolved = TraceEvent.Exec(Tid(1), "EXECVE", "/bin/ls").also {
+            it.attachExecArgvEvidence(ExecArgvResolution.Resolved(listOf("/bin/ls", "-la")))
+        }
+        val execCopied = execResolved.copy(path = "/bin/cat")
+        assertEquals(null, execCopied.argv)
+
+        val execFailed = TraceEvent.Exec(Tid(1), "EXECVE", "/bin/ls").also {
+            it.attachExecArgvEvidence(ExecArgvResolution.Failed(ExecArgvResolution.Reason.MEMORY_READ_FAILED, "EPERM"))
+        }
+        val execNotApplicable = TraceEvent.Exec(Tid(1), "EXECVE", "/bin/ls").also {
+            it.attachExecArgvEvidence(ExecArgvResolution.NotApplicable)
+        }
+        assertFalse(execFailed == execNotApplicable)
+        assertFalse(execFailed.behavioralKey() == execNotApplicable.behavioralKey())
+
+        val lowerOpen = TraceEvent(1, "open", longArrayOf(0L, 0L), listOf("/tmp/a"))
+        assertIs<TraceEvent.Open>(lowerOpen)
     }
 }

@@ -65,6 +65,7 @@ internal open class MockTransport(
     /** Overrides the write outcome; when null every write is accepted in full. */
     var nextWriteResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>? = null
     var nextIoctlResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success(0L)
+    var onNotifIdValid: (() -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>)? = null
     var onNotifSend: (() -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>)? = null
 
     val nativeEngine = MockNativeEngine().apply { syscallResult = LinuxNative.SyscallResult.Success(20_000L) }
@@ -156,6 +157,9 @@ internal open class MockTransport(
             arg: ManagedSegment,
         ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
             ioctlCalls.add(request)
+            if (request == NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID) {
+                return onNotifIdValid?.invoke() ?: LinuxNative.SyscallResult.Success(0L)
+            }
             if (request == NativeConstants.SECCOMP_IOCTL_NOTIF_SEND) {
                 replyFlags.add(arg.readInt(Layouts.SECCOMP_NOTIF_RESP_FLAGS_OFFSET))
                 return onNotifSend?.invoke() ?: nextIoctlResult

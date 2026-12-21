@@ -3,6 +3,7 @@ package io.mazewall.profiler.api
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
@@ -161,8 +162,8 @@ private fun JsonObject.decodeCoverage(): ProfilingCoverage {
             environment = ProfileEnvironment(
                 kernelRelease = environment.requiredString("kernelRelease"),
                 ebpfLoad = environment.required("ebpfLoad").jsonObject.decodeEbpfLoad(),
-                landlockAbi = environment["landlockAbi"]?.jsonPrimitive?.int,
-                ioUringDisabled = environment["ioUringDisabled"]?.jsonPrimitive?.boolean,
+                landlockAbi = environment["landlockAbi"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.int,
+                ioUringDisabled = environment["ioUringDisabled"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.boolean,
             ),
             integrity = ProfileIntegrity(
                 complete = integrity.requiredBoolean("complete"),
@@ -177,12 +178,18 @@ private fun JsonObject.decodeEbpfLoad(): EbpfLoad =
         "AVAILABLE" -> EbpfLoad.Available
         "USER_NAMESPACE_ROOT" -> EbpfLoad.UserNamespaceRoot
         "DENIED" -> EbpfLoad.Denied(requiredString("reason"))
-        else -> error("Unknown eBPF load status")
+        else -> throw IllegalArgumentException("Unknown eBPF load status")
     }
 
 private fun JsonElement.decodePathFailure(): PathResolutionFailure {
     val raw = jsonObject
-    val cause = raw["cause"]?.jsonObject?.let { PathResolutionCause(it.requiredString("type"), it["message"]?.jsonPrimitive?.content) }
+    val cause =
+        raw["cause"]?.takeUnless { it is JsonNull }?.jsonObject?.let {
+            PathResolutionCause(
+                it.requiredString("type"),
+                it["message"]?.takeUnless { msg -> msg is JsonNull }?.jsonPrimitive?.content,
+            )
+        }
     return PathResolutionFailure(
         operandIndex = raw.requiredInt("operandIndex"),
         reason =
@@ -191,7 +198,7 @@ private fun JsonElement.decodePathFailure(): PathResolutionFailure {
                 "Missing" -> PathResolutionFailure.Reason.Missing
                 "DirFdUnresolved" -> PathResolutionFailure.Reason.DirFdUnresolved
                 "Truncated" -> PathResolutionFailure.Reason.Truncated
-                else -> error("Unknown path failure reason")
+                else -> throw IllegalArgumentException("Unknown path failure reason")
             },
         detail = raw.requiredString("detail"),
         cause = cause,

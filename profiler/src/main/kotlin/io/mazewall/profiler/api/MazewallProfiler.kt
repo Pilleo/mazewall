@@ -118,7 +118,7 @@ public class MazewallProfiler private constructor(
             val v = block()
             v to c.drain()
         }
-        val bob = BobCompiler.compileObservations(drain.observations)
+        val bob = BobCompiler.compileObservations(drain.observations, allowIncompleteOpenFlags = true)
         val coverage = ProfilingCoverage.infer(
             strategy = ProfileStrategy.EBPF,
             strategyReason = "$reason; recorded log is not contemporaneous with the profiled lambda",
@@ -168,6 +168,7 @@ public class MazewallProfiler private constructor(
         val merged = ObservationMerger.merge(drains)
         val extraBob = BobCompiler.compileObservations(
             recordedObservations.filter { it.source == ObservationSource.EBPF },
+            allowIncompleteOpenFlags = true,
         )
         val behavior = raw.behavior + extraBob
         val liveObservations = fromUser

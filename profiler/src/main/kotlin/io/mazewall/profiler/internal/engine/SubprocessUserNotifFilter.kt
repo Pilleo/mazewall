@@ -1,6 +1,5 @@
 package io.mazewall.profiler.internal.engine
 
-import io.mazewall.ffi.Layouts
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
@@ -77,7 +76,6 @@ internal object SubprocessUserNotifFilter {
 
         val notifyLabel = builder.nextLabel("notify_trap")
         val allowLabel = builder.nextLabel("allow_rest")
-        builder.loadAbsolute(Layouts.SECCOMP_DATA_NR_OFFSET.toInt())
         for (nr in numbers) {
             builder.jumpIfEqual(nr, jt = notifyLabel)
         }

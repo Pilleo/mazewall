@@ -144,6 +144,7 @@ internal object ProfilerAckPreload {
             "io.mazewall.profiler.internal.TraceEventDeduplicatorKt",
             "io.mazewall.profiler.internal.DecodedTraceEvent",
             "io.mazewall.profiler.internal.ProfilerTraceListener\$CollectionOutcome",
+            io.mazewall.profiler.internal.ProfilerSyscallCatalog::class.java.name,
             io.mazewall.profiler.internal.BenchmarkRawSyscallDiagnostics::class.java.name,
             io.mazewall.profiler.internal.BenchmarkRawSyscallDiagnostics.Capture::class.java.name,
             io.mazewall.profiler.internal.BenchmarkRawSyscallDiagnostics.Record::class.java.name,
