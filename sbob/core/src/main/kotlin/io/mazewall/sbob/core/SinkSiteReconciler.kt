@@ -307,6 +307,15 @@ public object SinkSiteReconciler {
     private val jdkPrefixes = listOf("java/", "javax/", "jdk/", "sun/", "com/sun/")
     private val higherOrderDispatchers =
         listOf("java/util/stream/", "java/util/Optional", "java/lang/invoke/", "jdk/internal/reflect/", "java/util/concurrent/")
+    private val socketCreationSyscalls = setOf("socket", "socketpair")
+    private val socketEffects =
+        setOf(
+            JvmEffect.JVM_EFFECT_NET_CONNECT_TCP,
+            JvmEffect.JVM_EFFECT_NET_BIND_LISTEN,
+            JvmEffect.JVM_EFFECT_NET_ACCEPT,
+            JvmEffect.JVM_EFFECT_NET_DATAGRAM,
+            JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET,
+        )
     private val knownJdkSinkOwnerMethods: Set<String> =
         (
             SinkCatalog.allEntries.map { "${it.owner}#${it.methodName}" } +
@@ -359,7 +368,7 @@ public object SinkSiteReconciler {
     ): SinkSiteReconciliationReport {
         val sitesById = manifest.sinkSites.associateBy { it.id }
         val primarySites = manifest.primaryDenominatorSites
-        val rootsByMethodKey = manifest.attributionRoots.associateBy { methodKey(it.method) }
+        val rootsByMethodKey = manifest.attributionRoots.groupBy { methodKey(it.method) }
         val sitesByCaller = manifest.sinkSites.groupBy { methodKey(it.callerMethod) }
         val boundaryByCaller =
             manifest.sinkSites
@@ -401,7 +410,10 @@ public object SinkSiteReconciler {
         val steadyStateSites = primarySites.filter { it.phase != SinkReachabilityWindow.PHASE_A_STARTUP_ONLY }
         val steadyStateObservedCount =
             steadyStateSites.count { !observedValuesBySite[it.id].isNullOrEmpty() || !witnessKindsBySite[it.id].isNullOrEmpty() }
-        val inferredCount = inferredOnlySites.count { id -> id in primaryIds && observedValuesBySite[id].isNullOrEmpty() }
+        val inferredCount =
+            inferredOnlySites.count { id ->
+                id in primaryIds && observedValuesBySite[id].isNullOrEmpty() && witnessKindsBySite[id].isNullOrEmpty()
+            }
         val unexercised = primarySites.filter { observedValuesBySite[it.id].isNullOrEmpty() && witnessKindsBySite[it.id].isNullOrEmpty() }
         val escapes = reconciled.filterIsInstance<ReconciledObservation.OutOfModelEscape>()
         val advice = CorridorCompilationAdvisor.advise(manifest, bindings, reconciled, escapes.isNotEmpty())
@@ -426,11 +438,11 @@ public object SinkSiteReconciler {
     private fun classifyObservation(
         obs: RuntimeObservation,
         manifest: SinkSiteManifest,
-        rootsByMethodKey: Map<String, AttributionRoot>,
+        rootsByMethodKey: Map<String, List<AttributionRoot>>,
         sitesByCaller: Map<String, List<SinkSite>>,
         boundaryByCaller: Map<String, List<SinkSite>>,
     ): ReconciledObservation {
-        val plumbingRule = JdkImplicitPlumbingCatalog.matchRuleId(obs.effects, obs.resources, obs.stackTrace)
+        val plumbingRule = JdkImplicitPlumbingCatalog.matchRuleId(obs.effects, obs.resources, obs.stackTrace, obs.syscall)
         val nonJdkIndex = obs.stackTrace.indexOfFirst { !isJdkFrame(it) }
         return when {
             plumbingRule != null ->
@@ -445,7 +457,7 @@ public object SinkSiteReconciler {
     private fun classifyAppOrLibraryFrame(
         obs: RuntimeObservation,
         nonJdkIndex: Int,
-        rootsByMethodKey: Map<String, AttributionRoot>,
+        rootsByMethodKey: Map<String, List<AttributionRoot>>,
         sitesByCaller: Map<String, List<SinkSite>>,
         boundaryByCaller: Map<String, List<SinkSite>>,
     ): ReconciledObservation {
@@ -455,8 +467,8 @@ public object SinkSiteReconciler {
         val sinkKey = sinkFrame?.let(::frameKey)
 
         val candidates = sitesByCaller[callerKey].orEmpty()
-        val matched = matchSites(candidates, sinkKey, obs.effects)
-        val boundarySite = findEnclosingBoundary(obs.stackTrace, nonJdkIndex, boundaryByCaller, obs.effects)
+        val matched = matchSites(candidates, sinkKey, obs)
+        val boundarySite = findEnclosingBoundary(obs.stackTrace, nonJdkIndex, boundaryByCaller, obs)
 
         if (matched.isEmpty() && boundarySite == null) {
             val reason =
@@ -477,7 +489,7 @@ public object SinkSiteReconciler {
         }
 
         val siteIds = (matched.map { it.id } + listOfNotNull(boundarySite?.id)).distinct().sorted()
-        val rootOnStack = findRootOnStack(obs.stackTrace, nonJdkIndex, rootsByMethodKey)
+        val rootOnStack = findRootOnStack(obs.stackTrace, nonJdkIndex, rootsByMethodKey, siteIds.toSet())
         return if (rootOnStack != null) {
             ReconciledObservation.ScopedWitness(
                 rootId = rootOnStack.id,
@@ -506,8 +518,7 @@ public object SinkSiteReconciler {
         obs: RuntimeObservation,
         primarySites: List<SinkSite>,
     ): ReconciledObservation {
-        val candidates =
-            primarySites.filter { site -> obs.effects.isNotEmpty() && obs.effects.all { it in site.effects } }
+        val candidates = primarySites.filter { site -> isEffectCompatible(site, obs) }
         return if (candidates.isNotEmpty()) {
             ReconciledObservation.UnattributedAmbient(
                 candidateSinkSiteIds = candidates.map { it.id }.sorted(),
@@ -528,17 +539,31 @@ public object SinkSiteReconciler {
         }
     }
 
+    private fun isEffectCompatible(
+        site: SinkSite,
+        obs: RuntimeObservation,
+    ): Boolean =
+        when {
+            obs.effects.isNotEmpty() -> obs.effects.all { it in site.effects }
+            obs.syscall.lowercase() in socketCreationSyscalls -> site.effects.any { it in socketEffects }
+            else -> false
+        }
+
     private fun matchSites(
         candidates: List<SinkSite>,
         sinkKey: String?,
-        effects: Set<JvmEffect>,
+        obs: RuntimeObservation,
     ): List<SinkSite> {
-        val effectCompatible = candidates.filter { site -> effects.isEmpty() || effects.all { it in site.effects } }
+        val effectCompatible = candidates.filter { site -> isEffectCompatible(site, obs) }
         if (sinkKey == null) {
             return effectCompatible
         }
         val exactSink = effectCompatible.filter { methodKey(it.sinkCallee) == sinkKey }
-        return exactSink.ifEmpty { effectCompatible }
+        return when {
+            exactSink.isNotEmpty() -> exactSink
+            sinkKey in knownJdkSinkOwnerMethods -> emptyList()
+            else -> effectCompatible
+        }
     }
 
     private fun findOutermostSinkFrame(
@@ -562,12 +587,12 @@ public object SinkSiteReconciler {
         stack: List<RuntimeStackFrame>,
         startIndex: Int,
         boundaryByCaller: Map<String, List<SinkSite>>,
-        effects: Set<JvmEffect>,
+        obs: RuntimeObservation,
     ): SinkSite? {
         for (idx in startIndex until stack.size) {
             val key = frameKey(stack[idx])
             val boundaries = boundaryByCaller[key] ?: continue
-            val match = boundaries.firstOrNull { site -> effects.isEmpty() || effects.all { it in site.effects } }
+            val match = boundaries.firstOrNull { site -> isEffectCompatible(site, obs) }
             if (match != null) return match
         }
         return null
@@ -576,11 +601,12 @@ public object SinkSiteReconciler {
     private fun findRootOnStack(
         stack: List<RuntimeStackFrame>,
         startIndex: Int,
-        rootsByMethodKey: Map<String, AttributionRoot>,
+        rootsByMethodKey: Map<String, List<AttributionRoot>>,
+        matchedSiteIds: Set<String>,
     ): AttributionRoot? {
         for (idx in startIndex until stack.size) {
-            val root = rootsByMethodKey[frameKey(stack[idx])]
-            if (root != null) return root
+            val roots = rootsByMethodKey[frameKey(stack[idx])] ?: continue
+            return roots.firstOrNull { root -> root.reachableSinkSiteIds.any { it in matchedSiteIds } } ?: roots.first()
         }
         return null
     }

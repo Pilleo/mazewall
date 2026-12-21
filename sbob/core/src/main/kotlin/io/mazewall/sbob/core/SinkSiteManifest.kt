@@ -7,10 +7,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.int
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
@@ -295,8 +295,8 @@ public data class SinkSiteManifest(
                 callerMethod = obj.reqString("callerMethod"),
                 sinkCallee = obj.reqString("sinkCallee"),
                 bytecodeIndex = obj.reqInt("bytecodeIndex"),
-                lineNumber = obj["lineNumber"]?.jsonPrimitive?.int,
-                occurrenceOrdinal = obj["occurrenceOrdinal"]?.jsonPrimitive?.int ?: 0,
+                lineNumber = (obj["lineNumber"] as? JsonPrimitive)?.intOrNull,
+                occurrenceOrdinal = (obj["occurrenceOrdinal"] as? JsonPrimitive)?.intOrNull ?: 0,
                 originKind = SinkOriginKind.valueOf(obj.reqString("originKind")),
                 originLabel = obj.reqString("originLabel"),
                 matchedSummaryId = obj.optString("matchedSummaryId"),
@@ -304,7 +304,7 @@ public data class SinkSiteManifest(
                 effects = obj.effectsList("effects"),
                 reachableFromRoots = obj.strList("reachableFromRoots"),
                 witnessChain = obj.strList("witnessChain"),
-                argumentHint = decodeArgumentHint(obj["argumentHint"]?.jsonObject),
+                argumentHint = decodeArgumentHint(obj["argumentHint"] as? JsonObject),
             )
 
         private fun decodeArgumentHint(obj: JsonObject?): StaticHoleArgument =
@@ -333,12 +333,11 @@ public data class SinkSiteManifest(
 
         private fun decodeRoot(obj: JsonObject): AttributionRoot {
             val witnesses =
-                obj["witnessesBySinkSiteId"]
-                    ?.jsonObject
+                (obj["witnessesBySinkSiteId"] as? JsonObject)
                     ?.entries
                     ?.associate { (k, v) ->
-                    k to v.jsonArray.map { it.jsonPrimitive.content }
-                }.orEmpty()
+                        k to (v as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+                    }.orEmpty()
             return AttributionRoot(
                 id = obj.reqString("id"),
                 method = obj.reqString("method"),
@@ -386,14 +385,14 @@ public data class SinkSiteManifest(
 
         private fun strArray(values: List<String>): JsonArray = buildJsonArray { values.forEach { add(JsonPrimitive(it)) } }
 
-        private fun JsonObject.reqString(key: String): String = requireNotNull(this[key]?.jsonPrimitive?.content) { "Missing '$key' in SinkSiteManifest JSON" }
+        private fun JsonObject.reqString(key: String): String = requireNotNull((this[key] as? JsonPrimitive)?.contentOrNull) { "Missing '$key' in SinkSiteManifest JSON" }
 
-        private fun JsonObject.optString(key: String): String? = this[key]?.jsonPrimitive?.content
+        private fun JsonObject.optString(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 
-        private fun JsonObject.reqInt(key: String): Int = requireNotNull(this[key]?.jsonPrimitive?.int) { "Missing integer '$key' in SinkSiteManifest JSON" }
+        private fun JsonObject.reqInt(key: String): Int = requireNotNull((this[key] as? JsonPrimitive)?.intOrNull) { "Missing integer '$key' in SinkSiteManifest JSON" }
 
-        private fun JsonObject.strList(key: String): List<String> = this[key]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
+        private fun JsonObject.strList(key: String): List<String> = (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
 
-        private fun JsonObject.effectsList(key: String): List<JvmEffect> = this[key]?.jsonArray?.map { JvmEffect.valueOf(it.jsonPrimitive.content) }.orEmpty()
+        private fun JsonObject.effectsList(key: String): List<JvmEffect> = (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.let(JvmEffect::valueOf) }.orEmpty()
     }
 }

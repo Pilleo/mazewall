@@ -43,8 +43,6 @@ import java.lang.constant.ClassDesc
 internal object StaticProxyTupleExtractor {
     private const val MAX_ARRAY_LEN = 16
     private const val MAX_TUPLES_PER_SITE = 16
-    private const val DUP2_X1_SLOTS = 3
-    private const val DUP2_X2_SLOTS = 4
     private const val PROXY_OWNER = "java/lang/reflect/Proxy"
     private const val CLASS_INTERNAL = "java/lang/Class"
     private const val CLASS_ARRAY_DESC = "[Ljava/lang/Class;"
@@ -140,8 +138,68 @@ internal object StaticProxyTupleExtractor {
                 opcode == Opcode.DUP_X2 -> dupX2()
                 opcode == Opcode.DUP2 -> dupTwoWord()
                 opcode == Opcode.SWAP -> swapTop()
-                opcode == Opcode.DUP2_X1 -> popCount(DUP2_X1_SLOTS)
-                opcode == Opcode.DUP2_X2 -> popCount(DUP2_X2_SLOTS)
+                opcode == Opcode.DUP2_X1 -> dup2X1()
+                opcode == Opcode.DUP2_X2 -> dup2X2()
+            }
+        }
+
+        private fun dup2X1() {
+            val v1 = pop()
+            if (v1 is AbsVal.WideUnknown) {
+                val v2 = pop()
+                push(v1)
+                push(v2)
+                push(v1)
+            } else {
+                val v2 = pop()
+                val v3 = pop()
+                push(v2)
+                push(v1)
+                push(v3)
+                push(v2)
+                push(v1)
+            }
+        }
+
+        private fun dup2X2() {
+            val v1 = pop()
+            val v2 = pop()
+            when {
+                v1 is AbsVal.WideUnknown && v2 is AbsVal.WideUnknown -> {
+                    push(v1)
+                    push(v2)
+                    push(v1)
+                }
+                v1 is AbsVal.WideUnknown -> {
+                    val v3 = pop()
+                    push(v1)
+                    push(v3)
+                    push(v2)
+                    push(v1)
+                }
+                else -> dup2X2NarrowTop(v1, v2)
+            }
+        }
+
+        private fun dup2X2NarrowTop(
+            v1: AbsVal,
+            v2: AbsVal,
+        ) {
+            val v3 = pop()
+            if (v3 is AbsVal.WideUnknown) {
+                push(v2)
+                push(v1)
+                push(v3)
+                push(v2)
+                push(v1)
+            } else {
+                val v4 = pop()
+                push(v2)
+                push(v1)
+                push(v4)
+                push(v3)
+                push(v2)
+                push(v1)
             }
         }
 
@@ -351,13 +409,12 @@ internal object StaticProxyTupleExtractor {
         val value = env.pop()
         val idx = env.pop()
         val arr = env.pop()
-        if (el.opcode() == Opcode.AASTORE &&
-            arr is AbsVal.ClassArray &&
-            idx is AbsVal.IntConst &&
-            idx.value in arr.slots.indices &&
-            value is AbsVal.ClassSet
-        ) {
-            arr.slots[idx.value] = value.names
+        if (el.opcode() == Opcode.AASTORE && arr is AbsVal.ClassArray) {
+            if (idx is AbsVal.IntConst && idx.value in arr.slots.indices) {
+                arr.slots[idx.value] = if (value is AbsVal.ClassSet) value.names else null
+            } else {
+                arr.slots.fill(null)
+            }
         }
     }
 

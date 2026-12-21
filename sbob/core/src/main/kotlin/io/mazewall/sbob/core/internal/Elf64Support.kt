@@ -2,6 +2,7 @@ package io.mazewall.sbob.core.internal
 
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.SbobFailureException
+import io.mazewall.sbob.schema.Sha256
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.channels.FileChannel
@@ -62,10 +63,6 @@ internal object Elf64Support {
     private const val DIGEST_META_BUFFER_BYTES = 32
     private const val PHDR_META_HEADER_BYTES = 10
     private const val SEGMENT_META_HEADER_BYTES = 28
-    private const val HEX_BYTE_MASK = 0xFF
-    private const val HEX_NIBBLE_MASK = 0x0F
-    private const val BITS_PER_NIBBLE = 4
-    private val HEX_CHARS = "0123456789abcdef".toCharArray()
     private val DIGEST_DOMAIN = "SBOB-ELF64-V1\u0000".toByteArray(StandardCharsets.US_ASCII)
 
     class InspectedElf(
@@ -468,15 +465,7 @@ internal object Elf64Support {
         }
     }
 
-    private fun encodeHex(bytes: ByteArray): String {
-        val chars = CharArray(bytes.size * 2)
-        for (index in bytes.indices) {
-            val unsigned = bytes[index].toInt() and HEX_BYTE_MASK
-            chars[index * 2] = HEX_CHARS[unsigned ushr BITS_PER_NIBBLE]
-            chars[index * 2 + 1] = HEX_CHARS[unsigned and HEX_NIBBLE_MASK]
-        }
-        return String(chars)
-    }
+    private fun encodeHex(bytes: ByteArray): String = Sha256.encodeHex(bytes)
 
     private fun requireIntegrity(
         condition: Boolean,

@@ -14,6 +14,7 @@ import io.mazewall.sbob.schema.SbobWaivers
 internal object RtaCallGraphEngine {
     enum class EscapeType {
         DYNAMIC_CLASS_FOR_NAME,
+        DYNAMIC_METHOD_HANDLE_LOOKUP,
         DYNAMIC_DEFINE_CLASS,
         UNSAFE_JACKSON_TYPING,
         FFI_DOWNCALL,
@@ -25,6 +26,7 @@ internal object RtaCallGraphEngine {
         val caller: MethodSignature,
         val detail: String,
         val isApplicationCode: Boolean = true,
+        val targetsJdkSinkClass: Boolean = false,
     )
 
     data class AnalysisOutcome(
@@ -155,7 +157,7 @@ internal object RtaCallGraphEngine {
             callGraph = view,
             phaseAEffects = phaseAEffects,
             phaseBEffects = phaseBEffects,
-            escapeFindings = passA.escapeFindings,
+            escapeFindings = (passA.escapeFindings + passB.escapeFindings).distinct(),
             classHierarchy = hierarchy,
             phaseBMethodEffects = passB.methodEffects,
             phaseBWitnessParents = passB.witnessParents,

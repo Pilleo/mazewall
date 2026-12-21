@@ -59,10 +59,6 @@ public object NativeBinarySealer {
     private val fixedLocalTime: LocalDateTime = LocalDateTime.of(FIXED_ZIP_YEAR, 1, 1, 0, 0, 0)
     private const val STREAM_BUFFER_BYTES = 65_536
     private const val OBJCOPY_TIMEOUT_SECONDS = 60L
-    private const val HEX_BYTE_MASK = 0xFF
-    private const val HEX_NIBBLE_MASK = 0x0F
-    private const val BITS_PER_NIBBLE = 4
-    private val HEX_CHARS = "0123456789abcdef".toCharArray()
 
     private class SealInputs(
         val baseProfile: RuntimeProfileDocument,
@@ -454,14 +450,7 @@ public object NativeBinarySealer {
                 md.update(buf, 0, n)
             }
         }
-        val digest = md.digest()
-        val chars = CharArray(digest.size * 2)
-        for (idx in digest.indices) {
-            val unsigned = digest[idx].toInt() and HEX_BYTE_MASK
-            chars[idx * 2] = HEX_CHARS[unsigned ushr BITS_PER_NIBBLE]
-            chars[idx * 2 + 1] = HEX_CHARS[unsigned and HEX_NIBBLE_MASK]
-        }
-        return String(chars)
+        return Sha256.encodeHex(md.digest())
     }
 
     private fun requireConfig(

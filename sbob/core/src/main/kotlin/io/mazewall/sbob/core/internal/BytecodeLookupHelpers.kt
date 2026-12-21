@@ -19,6 +19,7 @@ import java.lang.classfile.instruction.StackInstruction
 import java.lang.classfile.instruction.StoreInstruction
 import java.lang.classfile.instruction.TableSwitchInstruction
 import java.lang.classfile.instruction.ThrowInstruction
+import java.lang.constant.ClassDesc
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
@@ -47,8 +48,18 @@ internal object BytecodeLookupHelpers {
     )
 
     private const val LOOKUP_OWNER = "java/lang/invoke/MethodHandles\$Lookup"
+    private const val RATCHET_LISTENER_OWNER = "io/mazewall/sbob/spring/SbobStageK1RatchetListener"
     private val lookupMemberEscapeMethods: Set<String> =
-        setOf("findStatic", "findVirtual", "findConstructor", "findSpecial", "unreflect")
+        setOf(
+            "findStatic",
+            "findVirtual",
+            "findConstructor",
+            "findSpecial",
+            "bind",
+            "unreflect",
+            "unreflectSpecial",
+            "unreflectConstructor",
+        )
 
     fun isIsolatedTcbOrBuildTool(owner: String): Boolean =
         isolatedTcbAndBuildToolPrefixes.any { owner.startsWith(it) } ||
@@ -57,39 +68,63 @@ internal object BytecodeLookupHelpers {
             owner == "org/springframework/context/aot/AbstractAotProcessor" ||
             owner.startsWith("org/springframework/context/aot/AbstractAotProcessor\$")
 
+    fun prevRealInstruction(
+        elements: List<CodeElement>,
+        beforeIndex: Int,
+        jumpTargets: Set<Label> = collectJumpTargets(elements),
+    ): CodeElement? {
+        for (idx in (beforeIndex - 1) downTo 0) {
+            val el = elements[idx]
+            if (el is LabelTarget && el.label() in jumpTargets) {
+                return null
+            }
+            if (el !is PseudoInstruction) {
+                return el
+            }
+        }
+        return null
+    }
+
     fun findImmediateConstantString(
         elements: List<CodeElement>,
         callIndex: Int,
     ): String? {
-        val prev =
-            elements
-                .subList(0, callIndex)
-                .asReversed()
-                .firstOrNull { it !is PseudoInstruction }
-                as? ConstantInstruction
+        val prev = prevRealInstruction(elements, callIndex) as? ConstantInstruction
         val rawValue: Any? = prev?.constantValue()
         return rawValue as? String
+    }
+
+    private fun linearInstructionsBefore(
+        elements: List<CodeElement>,
+        callIndex: Int,
+        limit: Int,
+    ): List<CodeElement> {
+        val jumpTargets = collectJumpTargets(elements)
+        val out = ArrayList<CodeElement>(limit)
+        var idx = callIndex - 1
+        while (idx >= 0 && out.size < limit) {
+            val el = elements[idx]
+            if ((el is LabelTarget && el.label() in jumpTargets) || (el !is PseudoInstruction && isStatementBoundary(el))) {
+                break
+            }
+            if (el !is PseudoInstruction) {
+                out.add(el)
+            }
+            idx--
+        }
+        return out
     }
 
     fun findConstantClassNameInArgs(
         elements: List<CodeElement>,
         callIndex: Int,
-    ): String? {
-        val matches =
-            elements
-                .subList(0, callIndex)
-                .asReversed()
-                .asSequence()
-                .filter { it !is PseudoInstruction }
-                .take(CLASS_NAME_LOOKBACK)
-                .takeWhile { !isStatementBoundary(it) }
-                .filterIsInstance<ConstantInstruction>()
-                .mapNotNull { el ->
-                    val rawValue: Any? = el.constantValue()
-                    (rawValue as? String)?.takeIf(::isPlausibleBinaryClassName)
-                }.toList()
-        return matches.singleOrNull()
-    }
+    ): String? =
+        linearInstructionsBefore(elements, callIndex, CLASS_NAME_LOOKBACK)
+            .filterIsInstance<ConstantInstruction>()
+            .mapNotNull { el ->
+                val rawValue: Any? = el.constantValue()
+                (rawValue as? String)?.takeIf(::isPlausibleBinaryClassName)
+            }.singleOrNull()
 
     fun walkSupertypesForSink(
         callee: MethodSignature,
@@ -116,11 +151,7 @@ internal object BytecodeLookupHelpers {
         elements: List<CodeElement>,
         callIndex: Int,
     ): Set<JvmEffect> {
-        val modeArg =
-            (callIndex - 1 downTo 0)
-                .asSequence()
-                .map { elements[it] }
-                .firstOrNull { it !is PseudoInstruction }
+        val modeArg = prevRealInstruction(elements, callIndex)
         val mode: Any? = (modeArg as? ConstantInstruction)?.constantValue()
         return if (mode == "r") {
             setOf(JvmEffect.JVM_EFFECT_FS_READ)
@@ -171,7 +202,7 @@ internal object BytecodeLookupHelpers {
             el is PseudoInstruction -> OpenOptionStep.SKIP
             isStatementBoundary(el) || isConfigurableChannelInvoke(el) -> OpenOptionStep.STOP
             isVarargsOpenOption && el is ArrayStoreInstruction ->
-                if (isPrecededByReadOpenOption(elements, index)) OpenOptionStep.IGNORE else OpenOptionStep.WRITE
+                if (isPrecededByReadOpenOption(elements, index, jumpTargets)) OpenOptionStep.IGNORE else OpenOptionStep.WRITE
             el is FieldInstruction && el.owner().asInternalName() == OPEN_OPTION_OWNER ->
                 if (el.name().stringValue() == "READ") OpenOptionStep.READ else OpenOptionStep.WRITE
             else -> OpenOptionStep.IGNORE
@@ -180,7 +211,7 @@ internal object BytecodeLookupHelpers {
 
     private const val OPEN_OPTION_OWNER = "java/nio/file/StandardOpenOption"
 
-    private fun collectJumpTargets(elements: List<CodeElement>): Set<Label> {
+    fun collectJumpTargets(elements: List<CodeElement>): Set<Label> {
         val targets = HashSet<Label>()
         elements.forEach { el -> addJumpTargets(el, targets) }
         return targets
@@ -211,12 +242,9 @@ internal object BytecodeLookupHelpers {
     private fun isPrecededByReadOpenOption(
         elements: List<CodeElement>,
         arrayStoreIndex: Int,
+        jumpTargets: Set<Label>,
     ): Boolean {
-        val prev =
-            (arrayStoreIndex - 1 downTo 0)
-                .asSequence()
-                .map { elements[it] }
-                .firstOrNull { it !is PseudoInstruction }
+        val prev = prevRealInstruction(elements, arrayStoreIndex, jumpTargets)
         return prev is FieldInstruction &&
             prev.owner().asInternalName() == OPEN_OPTION_OWNER &&
             prev.name().stringValue() == "READ"
@@ -302,6 +330,7 @@ internal object BytecodeLookupHelpers {
             val type: RtaCallGraphEngine.EscapeType,
             val detail: String,
             val waiverKind: io.mazewall.sbob.schema.EscapeKind?,
+            val targetsJdkSinkClass: Boolean = false,
         ) : EscapeCallOutcome
     }
 
@@ -321,7 +350,6 @@ internal object BytecodeLookupHelpers {
         target: MethodSignature,
     ): EscapeCallOutcome? =
         when {
-            caller.owner.startsWith("io/mazewall/sbob/spring/") -> null
             target.owner == "java/lang/Class" && target.name == "forName" ->
                 EscapeCallOutcome.UnboundEscape(
                     RtaCallGraphEngine.EscapeType.DYNAMIC_CLASS_FOR_NAME,
@@ -336,9 +364,15 @@ internal object BytecodeLookupHelpers {
                     "MethodHandle/method-reference ClassUtils.${target.name} in $caller",
                     io.mazewall.sbob.schema.EscapeKind.DYNAMIC_CLASS_FOR_NAME,
                 )
-            target.owner == LOOKUP_OWNER && (target.name == "findClass" || target.name in lookupMemberEscapeMethods) ->
+            target.owner == LOOKUP_OWNER && target.name == "findClass" ->
                 EscapeCallOutcome.UnboundEscape(
                     RtaCallGraphEngine.EscapeType.DYNAMIC_CLASS_FOR_NAME,
+                    "MethodHandle/method-reference MethodHandles.Lookup.findClass in $caller",
+                    io.mazewall.sbob.schema.EscapeKind.DYNAMIC_CLASS_FOR_NAME,
+                )
+            target.owner == LOOKUP_OWNER && target.name in lookupMemberEscapeMethods ->
+                EscapeCallOutcome.UnboundEscape(
+                    RtaCallGraphEngine.EscapeType.DYNAMIC_METHOD_HANDLE_LOOKUP,
                     "MethodHandle/method-reference MethodHandles.Lookup.${target.name} in $caller",
                     io.mazewall.sbob.schema.EscapeKind.DYNAMIC_CLASS_FOR_NAME,
                 )
@@ -367,7 +401,7 @@ internal object BytecodeLookupHelpers {
         hierarchy: HierarchyIndex,
     ): EscapeCallOutcome? =
         when {
-            caller.owner.startsWith("io/mazewall/sbob/spring/") -> null
+            callee.owner == "java/lang/Class" && callee.name == "forName" && isSbobRatchetPhase0ClassInit(caller) -> null
             callee.owner == "java/lang/Class" && callee.name == "forName" ->
                 classifyClassForName(caller, elements, index, callee)
             callee.owner == "org/springframework/util/ClassUtils" && callee.name in springClassUtilsLookupMethods ->
@@ -376,9 +410,10 @@ internal object BytecodeLookupHelpers {
                 classifyLookupFindClass(caller, elements, index)
             callee.owner == LOOKUP_OWNER && callee.name in lookupMemberEscapeMethods ->
                 EscapeCallOutcome.UnboundEscape(
-                    RtaCallGraphEngine.EscapeType.DYNAMIC_CLASS_FOR_NAME,
+                    RtaCallGraphEngine.EscapeType.DYNAMIC_METHOD_HANDLE_LOOKUP,
                     "Dynamic MethodHandles.Lookup.${callee.name} in $caller",
                     io.mazewall.sbob.schema.EscapeKind.DYNAMIC_CLASS_FOR_NAME,
+                    targetsJdkSinkClass = referencesJdkSinkClassConstant(elements, index),
                 )
             isDefineClassCall(callee) ->
                 EscapeCallOutcome.UnboundEscape(
@@ -396,6 +431,21 @@ internal object BytecodeLookupHelpers {
                 classifyFfiDowncall(caller)
             else -> null
         }
+
+    private fun isSbobRatchetPhase0ClassInit(caller: MethodSignature): Boolean = caller.owner == RATCHET_LISTENER_OWNER || caller.owner.startsWith("$RATCHET_LISTENER_OWNER$")
+
+    private fun referencesJdkSinkClassConstant(
+        elements: List<CodeElement>,
+        callIndex: Int,
+    ): Boolean =
+        linearInstructionsBefore(elements, callIndex, CLASS_NAME_LOOKBACK)
+            .filterIsInstance<ConstantInstruction>()
+            .any { el ->
+                val classDesc = el.constantValue() as? ClassDesc
+                classDesc != null &&
+                    !classDesc.isPrimitive &&
+                    descriptorToInternal(classDesc.descriptorString()) in SinkCatalog.knownSinkOwners
+            }
 
     private fun classifyLookupFindClass(
         caller: MethodSignature,

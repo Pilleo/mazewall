@@ -325,6 +325,7 @@ internal class RtaPassRunner(
             val pending = virtualWaitlist[ancestor] ?: continue
             for ((sig, waitCaller) in pending) {
                 hierarchy.resolveMethodHierarchy(internalName, sig.name, sig.descriptor)?.let { resolved ->
+                    if (recordGraphDetails) callEdges.recordDispatchEdge(sig, resolved)
                     enqueueMethod(resolved, waitCaller)
                 }
             }
@@ -562,7 +563,10 @@ internal class RtaPassRunner(
         checkSinkAndEscapes(caller, elements, index, callee, occ)
 
         if (el.opcode().name == "INVOKESTATIC" || el.opcode().name == "INVOKESPECIAL") {
-            hierarchy.resolveMethodHierarchy(owner, name, desc)?.let { enqueueMethod(it, caller) }
+            hierarchy.resolveMethodHierarchy(owner, name, desc)?.let { resolved ->
+                if (recordGraphDetails) callEdges.recordDispatchEdge(callee, resolved)
+                enqueueMethod(resolved, caller)
+            }
         } else {
             dispatchVirtual(owner, callee, caller)
         }
@@ -581,23 +585,30 @@ internal class RtaPassRunner(
             return
         }
         waitForOwner[callee] = caller
-        dispatchToInstantiatedSubtypes(owner, callee.name, callee.descriptor, caller)
+        dispatchToInstantiatedSubtypes(owner, callee, caller)
     }
 
     private fun dispatchToInstantiatedSubtypes(
         owner: String,
-        name: String,
-        desc: String,
+        callee: MethodSignature,
         caller: MethodSignature?,
     ) {
         if (owner in instantiatedTypes) {
-            hierarchy.resolveMethodHierarchy(owner, name, desc)?.let { enqueueMethod(it, caller) }
+            hierarchy.resolveMethodHierarchy(owner, callee.name, callee.descriptor)?.let { resolved ->
+                if (recordGraphDetails) callEdges.recordDispatchEdge(callee, resolved)
+                enqueueMethod(resolved, caller)
+            }
         }
         val subtypes = hierarchy.subtypesOf(owner)
         val (candidates, filterSet) =
             if (subtypes.size <= instantiatedTypes.size) subtypes to instantiatedTypes else instantiatedTypes to subtypes
         for (cls in candidates) {
-            if (cls in filterSet) hierarchy.resolveMethodHierarchy(cls, name, desc)?.let { enqueueMethod(it, caller) }
+            if (cls in filterSet) {
+                hierarchy.resolveMethodHierarchy(cls, callee.name, callee.descriptor)?.let { resolved ->
+                    if (recordGraphDetails) callEdges.recordDispatchEdge(callee, resolved)
+                    enqueueMethod(resolved, caller)
+                }
+            }
         }
     }
 
@@ -700,7 +711,15 @@ internal class RtaPassRunner(
                     lineNumber = currentCursor.lineNumber,
                 )
             is BytecodeLookupHelpers.EscapeCallOutcome.UnboundEscape -> {
-                escapeFindings.add(RtaCallGraphEngine.EscapeFinding(outcome.type, caller, outcome.detail, caller.owner in appClasses))
+                escapeFindings.add(
+                    RtaCallGraphEngine.EscapeFinding(
+                        type = outcome.type,
+                        caller = caller,
+                        detail = outcome.detail,
+                        isApplicationCode = caller.owner in appClasses,
+                        targetsJdkSinkClass = outcome.targetsJdkSinkClass,
+                    ),
+                )
                 outcome.waiverKind?.let { applyWaiverDeclaredEffects(caller, it, callee) }
             }
         }
@@ -712,23 +731,26 @@ internal class RtaPassRunner(
         callee: MethodSignature,
     ) {
         val callerStr = caller.toString()
-        for (waiver in waivers.waivers) {
-            if (waiver.escapeKind == escapeKind && waiver.caller == callerStr) {
-                recordEffects(
-                    caller,
-                    waiver.declaredEffects,
-                    bypassSummaryCap = true,
-                    sinkCallee = callee,
-                    originKind = if (escapeKind == io.mazewall.sbob.schema.EscapeKind.FFI_DOWNCALL) {
-                        SinkOriginKind.FFI_DOWNCALL
-                    } else {
-                        SinkOriginKind.JDK_CATALOG
-                    },
-                    bci = currentCursor.bytecodeIndex,
-                    lineNumber = currentCursor.lineNumber,
-                )
+        val waiver = waivers.waivers.firstOrNull { it.escapeKind == escapeKind && it.caller == callerStr } ?: return
+        val fx =
+            if (steadyStateNativeOnly) {
+                waiver.steadyStateEffects ?: waiver.declaredEffects
+            } else {
+                waiver.declaredEffects
             }
-        }
+        recordEffects(
+            caller,
+            fx,
+            bypassSummaryCap = true,
+            sinkCallee = callee,
+            originKind = if (escapeKind == io.mazewall.sbob.schema.EscapeKind.FFI_DOWNCALL) {
+                SinkOriginKind.FFI_DOWNCALL
+            } else {
+                SinkOriginKind.JDK_CATALOG
+            },
+            bci = currentCursor.bytecodeIndex,
+            lineNumber = currentCursor.lineNumber,
+        )
     }
 
     private fun recordEffects(
@@ -756,5 +778,14 @@ internal class RtaPassRunner(
             effects.addAll(effective)
             methodEffects.computeIfAbsent(caller) { sortedSetOf() }.addAll(effective)
         }
+    }
+}
+
+private fun MutableMap<MethodSignature, MutableSet<MethodSignature>>.recordDispatchEdge(
+    declaredCallee: MethodSignature,
+    resolvedTarget: MethodSignature,
+) {
+    if (resolvedTarget != declaredCallee) {
+        computeIfAbsent(declaredCallee) { LinkedHashSet() }.add(resolvedTarget)
     }
 }

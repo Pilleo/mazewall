@@ -43,6 +43,13 @@ internal object SinkCatalog {
 
     val configurableRandomAccessFileSinks: Set<MethodSignature> = parsed.randomAccessModes
 
+    val knownSinkOwners: Set<String> =
+        buildSet {
+            allEntries.forEach { add(it.owner) }
+            configurableChannelSinks.forEach { add(it.owner) }
+            configurableRandomAccessFileSinks.forEach { add(it.owner) }
+        }
+
     private val exactLookup: Map<MethodSignature, Set<JvmEffect>> =
         allEntries.associate { MethodSignature(it.owner, it.methodName, it.descriptor) to it.effects }
 

@@ -15,6 +15,7 @@ import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.TreeMap
@@ -25,18 +26,18 @@ import kotlin.io.path.invariantSeparatorsPathString
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
 internal object UniverseScanner {
-    fun loadFatJar(
-        jarPath: Path,
+    fun loadFatJarBytes(
+        jarFileName: String,
+        rawJarBytes: ByteArray,
         layout: PackagingLayout,
         scan: ZipHygieneScanner.CentralDirectoryScan,
     ): ClasspathUniverse {
-        val rawJarBytes = Files.readAllBytes(jarPath)
         val unsealedSha = Sha256.hex(rawJarBytes)
         val rawEntries = readZipEntries(rawJarBytes)
         val builder = UniverseBuilder(
             runtimeKind = RuntimeKind.HOTSPOT_AOT,
             packagingLayout = layout,
-            jarName = jarPath.fileName.toString(),
+            jarName = jarFileName,
             unsealedArchiveSha256 = unsealedSha,
             isSignedOuterJar = scan.hasOuterSignature,
         )
@@ -47,12 +48,7 @@ internal object UniverseScanner {
     }
 
     fun loadExtractedLauncher(appRoot: Path): ClasspathUniverse {
-        if (!Files.isDirectory(appRoot)) {
-            throw SbobFailureException(
-                ExitCode.ERR_UNSUPPORTED_PACKAGING_LAYOUT,
-                "Extracted launcher appRoot is not a directory: $appRoot",
-            )
-        }
+        requireExtractedLauncherDir(appRoot)
         val entries = TreeMap<String, ByteArray>()
         var hasOuterSig = false
         Files.walk(appRoot).use { stream ->
@@ -86,6 +82,21 @@ internal object UniverseScanner {
         return builder.build()
     }
 
+    private fun requireExtractedLauncherDir(appRoot: Path) {
+        if (Files.isSymbolicLink(appRoot)) {
+            throw SbobFailureException(
+                ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
+                "Extracted launcher appRoot must not be a symbolic link: $appRoot",
+            )
+        }
+        if (!Files.isDirectory(appRoot, LinkOption.NOFOLLOW_LINKS)) {
+            throw SbobFailureException(
+                ExitCode.ERR_UNSUPPORTED_PACKAGING_LAYOUT,
+                "Extracted launcher appRoot is not a directory: $appRoot",
+            )
+        }
+    }
+
     fun loadPreNativeClasspath(
         classesDirs: List<Path>,
         dependencyJars: List<Path>,
@@ -116,9 +127,6 @@ internal object UniverseScanner {
     }
 
     private const val HEX_BUFFER_CAPACITY = 4096
-    private const val BYTE_MASK = 0xFF
-    private const val NIBBLE_MASK = 0x0F
-    private const val BITS_PER_NIBBLE = 4
 
     fun computeCanonicalHash(entries: Map<String, ByteArray>): String {
         val digest = MessageDigest.getInstance("SHA-256")
@@ -133,7 +141,7 @@ internal object UniverseScanner {
             val content = entries.getValue(path)
             out.resetAndHash(digest, baos, pathBytes, content)
         }
-        return encodeDigest(digest.digest())
+        return Sha256.encodeHex(digest.digest())
     }
 
     private fun ingestExplodedClassesDir(
@@ -183,17 +191,6 @@ internal object UniverseScanner {
         return entries
     }
 
-    private fun encodeDigest(bytes: ByteArray): String {
-        val chars = CharArray(bytes.size * 2)
-        val hex = "0123456789abcdef"
-        for (i in bytes.indices) {
-            val u = bytes[i].toInt() and BYTE_MASK
-            chars[i * 2] = hex[u ushr BITS_PER_NIBBLE]
-            chars[i * 2 + 1] = hex[u and NIBBLE_MASK]
-        }
-        return String(chars)
-    }
-
     private class UniverseBuilder(
         private val runtimeKind: RuntimeKind,
         private val packagingLayout: PackagingLayout,
@@ -241,6 +238,7 @@ internal object UniverseScanner {
             canonicalEntries.putIfAbsent(jarEntryPath, jarBytes)
             val jarName = jarEntryPath.substringAfterLast('/')
             libraryJarNames.add(jarName)
+            val nestedScan = ZipHygieneScanner.scanBytes(jarBytes, jarEntryPath, allowDuplicateDirectories = true)
             val seen = HashSet<String>()
             val insertedBase = HashSet<String>()
             val versioned = HashMap<String, MutableMap<Int, ByteArray>>()
@@ -262,6 +260,13 @@ internal object UniverseScanner {
                     zis.closeEntry()
                     nested = zis.nextEntry
                 }
+            }
+            val cdFiles = nestedScan.entryNames.filterNot { it.endsWith("/") }.toSet()
+            if (seen != cdFiles) {
+                throw SbobFailureException(
+                    ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
+                    "ZIP Central Directory and local file headers diverge in nested library JAR: $jarEntryPath",
+                )
             }
             if (multiRelease) {
                 mergeVersionedOverlays(versioned, insertedBase, jarName, jarClasses)

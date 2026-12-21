@@ -22,7 +22,7 @@ import kotlin.io.path.invariantSeparatorsPathString
  */
 internal class JdkRuntimeIndex private constructor(
     val jdkVersion: String,
-    private val jrtFs: FileSystem,
+    internal val jrtFs: FileSystem,
     private val closeableFs: Closeable?,
     private val classToModule: Map<String, String>,
     val allowedJdkHiddenClassCallers: List<String>,

@@ -52,6 +52,7 @@ internal object ZipHygieneScanner {
     fun scanBytes(
         bytes: ByteArray,
         sourceLabel: String,
+        allowDuplicateDirectories: Boolean = false,
     ): CentralDirectoryScan {
         val eocdOffset = findEocdOffset(bytes)
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
@@ -63,15 +64,22 @@ internal object ZipHygieneScanner {
         val names = ArrayList<String>(totalEntries)
         val seen = HashSet<String>(totalEntries)
         var cursor = cdOffset.toInt()
+        val cdEnd = (cdOffset + cdSize).toInt()
         var hasSignature = false
 
         for (index in 0 until totalEntries) {
-            val (name, nextCursor) = readNextCdEntry(bytes, buf, cursor, index, sourceLabel, seen)
+            val (name, nextCursor) = readNextCdEntry(bytes, buf, cursor, cdEnd, index, sourceLabel, seen, allowDuplicateDirectories)
             names.add(name)
             if (isSignatureEntry(name)) {
                 hasSignature = true
             }
             cursor = nextCursor
+        }
+        if (cursor != cdEnd) {
+            throw SbobFailureException(
+                ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
+                "ZIP Central Directory size mismatch in $sourceLabel: consumed ${cursor - cdOffset.toInt()} bytes, expected $cdSize",
+            )
         }
         return CentralDirectoryScan(entryNames = names, hasOuterSignature = hasSignature)
     }
@@ -90,6 +98,7 @@ internal object ZipHygieneScanner {
     fun validateEntryName(
         name: String,
         seen: MutableSet<String>,
+        allowDuplicateDirectories: Boolean = false,
     ) {
         if (name.isEmpty() || name.startsWith("/") || name.contains('\\')) {
             throw SbobFailureException(
@@ -98,7 +107,7 @@ internal object ZipHygieneScanner {
             )
         }
         requireNormalizedSegments(name)
-        if (!seen.add(name)) {
+        if (!seen.add(name) && !(allowDuplicateDirectories && name.endsWith('/'))) {
             throw SbobFailureException(
                 ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
                 "Duplicate ZIP Central Directory entry detected: '$name'",
@@ -121,11 +130,13 @@ internal object ZipHygieneScanner {
         bytes: ByteArray,
         buf: ByteBuffer,
         cursor: Int,
+        cdEnd: Int,
         index: Int,
         sourceLabel: String,
         seen: MutableSet<String>,
+        allowDuplicateDirectories: Boolean,
     ): Pair<String, Int> {
-        if (cursor + CD_FIXED_HEADER_BYTES > bytes.size || buf.getInt(cursor) != CD_FILE_HEADER_SIG) {
+        if (cursor + CD_FIXED_HEADER_BYTES > cdEnd || buf.getInt(cursor) != CD_FILE_HEADER_SIG) {
             throw SbobFailureException(
                 ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
                 "Corrupt ZIP Central Directory header at entry #$index in $sourceLabel",
@@ -136,16 +147,17 @@ internal object ZipHygieneScanner {
         val extraLen = buf.getShort(cursor + CD_OFFSET_EXTRA_LEN).toInt() and UINT16_MASK
         val commentLen = buf.getShort(cursor + CD_OFFSET_COMMENT_LEN).toInt() and UINT16_MASK
         val nameStart = cursor + CD_FIXED_HEADER_BYTES
-        if (nameStart + nameLen > bytes.size) {
+        val nextCursor = nameStart.toLong() + nameLen + extraLen + commentLen
+        if (nextCursor > cdEnd.toLong()) {
             throw SbobFailureException(
                 ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
-                "Truncated ZIP Central Directory entry name in $sourceLabel",
+                "Truncated ZIP Central Directory entry #$index in $sourceLabel",
             )
         }
         val charset = if ((flags and UTF8_EFS_FLAG) != 0) StandardCharsets.UTF_8 else StandardCharsets.ISO_8859_1
         val name = String(bytes, nameStart, nameLen, charset)
-        validateEntryName(name, seen)
-        return name to (nameStart + nameLen + extraLen + commentLen)
+        validateEntryName(name, seen, allowDuplicateDirectories)
+        return name to nextCursor.toInt()
     }
 
     private fun findEocdOffset(bytes: ByteArray): Int {

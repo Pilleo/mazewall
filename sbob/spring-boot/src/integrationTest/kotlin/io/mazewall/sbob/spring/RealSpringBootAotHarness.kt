@@ -285,22 +285,28 @@ internal object RealSpringBootAotHarness {
                 addAll(launchArgs)
             }
         val proc = ProcessBuilder(cmd).redirectErrorStream(true).start()
-        val outputLines = mutableListOf<String>()
-        val readyFuture = java.util.concurrent.CompletableFuture<Int>()
-        val drainer =
-            Thread {
-                drainProcessOutput(proc, outputLines, readyFuture)
-            }.apply {
-                isDaemon = true
-                name = "sbob-test-server-log-drainer"
-                start()
-            }
-        val port = awaitReadyPort(readyFuture, outputLines, drainer)
-        val procStatus = Files.readString(Path.of("/proc/${proc.pid()}/status"))
-        assertTrue(procStatus.contains("NoNewPrivs:\t1"), "Expected NoNewPrivs=1 in /proc/${proc.pid()}/status:\n$procStatus")
-        assertTrue(procStatus.contains("Seccomp:\t2"), "Expected Seccomp=2 (filter mode) in /proc/${proc.pid()}/status:\n$procStatus")
-        val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()
-        return RunningServer(proc, port, "http://127.0.0.1:$port", http, outputLines)
+        try {
+            val outputLines = mutableListOf<String>()
+            val readyFuture = java.util.concurrent.CompletableFuture<Int>()
+            val drainer =
+                Thread {
+                    drainProcessOutput(proc, outputLines, readyFuture)
+                }.apply {
+                    isDaemon = true
+                    name = "sbob-test-server-log-drainer"
+                    start()
+                }
+            val port = awaitReadyPort(readyFuture, outputLines, drainer)
+            val procStatus = Files.readString(Path.of("/proc/${proc.pid()}/status"))
+            assertTrue(procStatus.contains("NoNewPrivs:\t1"), "Expected NoNewPrivs=1 in /proc/${proc.pid()}/status:\n$procStatus")
+            assertTrue(procStatus.contains("Seccomp:\t2"), "Expected Seccomp=2 (filter mode) in /proc/${proc.pid()}/status:\n$procStatus")
+            val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()
+            return RunningServer(proc, port, "http://127.0.0.1:$port", http, outputLines)
+        } catch (ex: Throwable) {
+            proc.destroyForcibly()
+            proc.waitFor(5, TimeUnit.SECONDS)
+            throw ex
+        }
     }
 
     fun verifySecurityProbes(
@@ -557,8 +563,17 @@ internal object RealSpringBootAotHarness {
                 addAll(aotArgs)
             }
         val proc = ProcessBuilder(cmd).redirectErrorStream(true).start()
-        val aotOut = proc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
-        assertTrue(proc.waitFor(60, TimeUnit.SECONDS), "Timed out running SpringApplicationAotProcessor")
+        val outFuture =
+            java.util.concurrent.CompletableFuture.supplyAsync {
+                proc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
+            }
+        val completed = proc.waitFor(60, TimeUnit.SECONDS)
+        if (!completed) {
+            proc.destroyForcibly()
+            proc.waitFor(5, TimeUnit.SECONDS)
+        }
+        val aotOut = outFuture.get(5, TimeUnit.SECONDS)
+        assertTrue(completed, "Timed out running SpringApplicationAotProcessor:\n$aotOut")
         assertEquals(0, proc.exitValue(), "SpringApplicationAotProcessor failed:\n$aotOut")
 
         val generatedJava =

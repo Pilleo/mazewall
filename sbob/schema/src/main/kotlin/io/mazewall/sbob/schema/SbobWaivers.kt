@@ -20,6 +20,24 @@ public data class SbobWaivers(
     public val schemaVersion: String = SbobJvmProfile.SCHEMA_VERSION,
     public val waivers: List<WaiverEntry> = emptyList(),
 ) {
+    init {
+        val seenIds = HashSet<String>(waivers.size)
+        val seenExactKeys = HashSet<Pair<EscapeKind, String>>(waivers.size)
+        for (entry in waivers) {
+            requireConfig(entry.id.isNotBlank()) {
+                "Waiver id must not be blank in sbob-waivers.yaml"
+            }
+            requireConfig(seenIds.add(entry.id)) {
+                "Duplicate waiver id '${entry.id}' in sbob-waivers.yaml"
+            }
+            if (!entry.isWildcard) {
+                requireConfig(seenExactKeys.add(entry.escapeKind to entry.caller)) {
+                    "Duplicate exact waiver for (${entry.escapeKind.name}, '${entry.caller}') in sbob-waivers.yaml"
+                }
+            }
+        }
+    }
+
     /**
      * Single caller-scoped escape or native summary waiver with optional UTC expiry date.
      *

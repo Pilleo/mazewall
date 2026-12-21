@@ -5,9 +5,7 @@ import io.mazewall.sbob.schema.JvmEffect
 import java.lang.classfile.ClassFile
 import java.lang.classfile.ClassModel
 import java.lang.classfile.instruction.InvokeInstruction
-import java.net.URI
 import java.nio.charset.StandardCharsets
-import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.TreeMap
@@ -101,37 +99,6 @@ internal object JdkSinkCatalogDeriver {
             "javax/net/ServerSocketFactory",
         )
 
-    private val fallbackChokePointNames: Set<String> =
-        setOf(
-            "open0",
-            "openat0",
-            "unlink0",
-            "rename0",
-            "mkdir0",
-            "rmdir0",
-            "chmod0",
-            "chown0",
-            "link0",
-            "symlink0",
-            "stat0",
-            "lstat0",
-            "connect0",
-            "bind0",
-            "listen",
-            "accept",
-            "accept0",
-            "socket0",
-            "send0",
-            "receive0",
-            "forkAndExec",
-            "lookupAllHostAddr",
-            "getHostByAddr",
-            "isReachable0",
-            "load0",
-            "loadLibrary0",
-            "downcallHandle",
-        )
-
     data class DerivedCatalog(
         val publicSinks: Map<MethodSignature, Set<JvmEffect>>,
         val chokepointsVerified: Int,
@@ -168,7 +135,7 @@ internal object JdkSinkCatalogDeriver {
         val chokepoints = loadChokepoints()
         val missingChokepoints = chokepoints.keys.filter { !jdk.methodExists(it.owner, it.name, it.descriptor) }.sorted()
         val acc = GraphAccumulator()
-        val fs = FileSystems.getFileSystem(URI.create("jrt:/"))
+        val fs = jdk.jrtFs
         val cf = ClassFile.of()
         for (modName in auditedModules) {
             val modDir = fs.getPath("/modules/$modName")
@@ -274,8 +241,6 @@ internal object JdkSinkCatalogDeriver {
         val direct = chokepoints[sig]
         if (direct != null) {
             acc.seeds.computeIfAbsent(sig) { newEffectSet() }.addAll(direct)
-        } else if (sig.name in fallbackChokePointNames || (sig.owner == "java/util/zip/ZipFile\$Source" && sig.name == "get")) {
-            acc.seeds.computeIfAbsent(sig) { newEffectSet() }
         }
     }
 

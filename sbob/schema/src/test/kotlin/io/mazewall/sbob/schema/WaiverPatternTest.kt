@@ -11,12 +11,13 @@ import org.junit.jupiter.api.Test
 class WaiverPatternTest {
     private fun jni(
         caller: String,
+        id: String = "W-JNI",
         justification: String = "audited vendor JNI driver",
         declared: Set<JvmEffect> = setOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE),
         steady: Set<JvmEffect>? = null,
         preInit: String? = null,
     ) = SbobWaivers.WaiverEntry(
-        id = "W-JNI",
+        id = id,
         caller = caller,
         escapeKind = EscapeKind.JNI_NATIVE_SUMMARY,
         declaredEffects = declared,
@@ -82,7 +83,7 @@ class WaiverPatternTest {
                             steady = setOf(JvmEffect.JVM_EFFECT_FS_READ),
                             preInit = "org/sqlite/core/NativeDB",
                         ),
-                        jni("org/rocksdb/RocksDB#*", steady = emptySet()),
+                        jni("org/rocksdb/RocksDB#*", id = "W-ROCKSDB", steady = emptySet()),
                     ),
             )
         val yaml = waivers.toYaml()
