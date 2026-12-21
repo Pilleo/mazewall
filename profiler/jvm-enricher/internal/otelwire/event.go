@@ -18,12 +18,15 @@ const (
 type EventKind uint16
 
 const (
-	EventOpenat          EventKind = 1
-	EventOpenat2         EventKind = 2
-	EventConnect         EventKind = 3
-	EventBind            EventKind = 4
-	EventExec            EventKind = 5
-	EventProcExecNotify  EventKind = 6
+	EventOpenat         EventKind = 1
+	EventOpenat2        EventKind = 2
+	EventConnect        EventKind = 3
+	EventBind           EventKind = 4
+	EventExec           EventKind = 5
+	EventProcExecNotify EventKind = 6
+	EventUnlink         EventKind = 7
+	EventRename         EventKind = 8
+	EventMkdir          EventKind = 9
 )
 
 func (k EventKind) String() string {
@@ -40,6 +43,12 @@ func (k EventKind) String() string {
 		return "exec"
 	case EventProcExecNotify:
 		return "proc_exec_notify"
+	case EventUnlink:
+		return "unlink"
+	case EventRename:
+		return "rename"
+	case EventMkdir:
+		return "mkdir"
 	default:
 		return fmt.Sprintf("unknown(%d)", k)
 	}
@@ -67,12 +76,20 @@ const (
 	ipprotoTCP uint16 = 6
 	ipprotoUDP uint16 = 17
 
-	sysNRConnect  uint32 = 42
-	sysNRBind     uint32 = 49
-	sysNRExecve   uint32 = 59
-	sysNROpenat   uint32 = 257
-	sysNRExecveat uint32 = 322
-	sysNROpenat2  uint32 = 437
+	sysNRConnect   uint32 = 42
+	sysNRBind      uint32 = 49
+	sysNRExecve    uint32 = 59
+	sysNRRename    uint32 = 82
+	sysNRMkdir     uint32 = 83
+	sysNRRmdir     uint32 = 84
+	sysNRUnlink    uint32 = 87
+	sysNROpenat    uint32 = 257
+	sysNRMkdirat   uint32 = 258
+	sysNRUnlinkat  uint32 = 263
+	sysNRRenameat  uint32 = 264
+	sysNRRenameat2 uint32 = 316
+	sysNRExecveat  uint32 = 322
+	sysNROpenat2   uint32 = 437
 )
 
 // LinuxSyscallName returns the lowercase x86_64 Linux syscall name for this event,
@@ -85,8 +102,24 @@ func (e Event) LinuxSyscallName() string {
 		return "bind"
 	case sysNRExecve:
 		return "execve"
+	case sysNRRename:
+		return "rename"
+	case sysNRMkdir:
+		return "mkdir"
+	case sysNRRmdir:
+		return "rmdir"
+	case sysNRUnlink:
+		return "unlink"
 	case sysNROpenat:
 		return "openat"
+	case sysNRMkdirat:
+		return "mkdirat"
+	case sysNRUnlinkat:
+		return "unlinkat"
+	case sysNRRenameat:
+		return "renameat"
+	case sysNRRenameat2:
+		return "renameat2"
 	case sysNRExecveat:
 		return "execveat"
 	case sysNROpenat2:
@@ -105,6 +138,12 @@ func (e Event) LinuxSyscallName() string {
 		return "execve"
 	case EventProcExecNotify:
 		return "proc_exec_notify"
+	case EventUnlink:
+		return "unlinkat"
+	case EventRename:
+		return "renameat2"
+	case EventMkdir:
+		return "mkdirat"
 	default:
 		return e.Kind.String()
 	}
@@ -125,11 +164,14 @@ type Event struct {
 	FlagsBits           uint16
 	ArgReadRC           int32
 
-	// openat / openat2 fields
+	// openat / openat2 / fs mutation fields
 	DirFD       int32
 	OpenFlags   uint64
 	OpenResolve uint64
 	Path        string
+	NewDirFD    int32
+	NewPath     string
+	FSFlags     uint32
 
 	// connect / bind fields
 	NetFamily   uint16
@@ -178,6 +220,18 @@ func DecodeEvent(raw []byte) (Event, error) {
 		ev.OpenFlags = le.Uint64(payload[8:16])
 		ev.OpenResolve = le.Uint64(payload[16:24])
 		ev.Path = cString(payload[24:280])
+
+	case EventUnlink, EventMkdir:
+		ev.DirFD = int32(le.Uint32(payload[0:4]))
+		ev.FSFlags = uint32(le.Uint64(payload[8:16]))
+		ev.Path = cString(payload[24:280])
+
+	case EventRename:
+		ev.DirFD = int32(le.Uint32(payload[0:4]))
+		ev.NewDirFD = int32(le.Uint32(payload[4:8]))
+		ev.FSFlags = le.Uint32(payload[8:12])
+		ev.Path = cString(payload[16:168])
+		ev.NewPath = cString(payload[168:320])
 
 	case EventConnect, EventBind:
 		ev.NetFamily = le.Uint16(payload[0:2])

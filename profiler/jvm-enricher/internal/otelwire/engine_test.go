@@ -160,7 +160,11 @@ func TestCompiledBPFSpecLoadsCleanly(t *testing.T) {
 		}
 	}
 	for _, p := range []string{
-		"handle_openat", "handle_openat2", "handle_connect", "handle_bind",
+		"handle_openat", "handle_openat2",
+		"handle_unlink", "handle_unlinkat", "handle_rmdir",
+		"handle_mkdir", "handle_mkdirat",
+		"handle_rename", "handle_renameat", "handle_renameat2",
+		"handle_connect", "handle_bind",
 		"handle_clone3", "handle_vfork", "handle_clone",
 		"handle_execve", "handle_execveat", "handle_sched_process_exec",
 	} {
@@ -315,10 +319,21 @@ func TestEventLinuxSyscallName(t *testing.T) {
 		{name: "nr_execveat", ev: Event{SyscallNR: 322, Kind: EventExec}, want: "execveat"},
 		{name: "nr_openat", ev: Event{SyscallNR: 257, Kind: EventOpenat}, want: "openat"},
 		{name: "nr_openat2", ev: Event{SyscallNR: 437, Kind: EventOpenat2}, want: "openat2"},
+		{name: "nr_unlink", ev: Event{SyscallNR: 87, Kind: EventUnlink}, want: "unlink"},
+		{name: "nr_unlinkat", ev: Event{SyscallNR: 263, Kind: EventUnlink}, want: "unlinkat"},
+		{name: "nr_rmdir", ev: Event{SyscallNR: 84, Kind: EventUnlink}, want: "rmdir"},
+		{name: "nr_mkdir", ev: Event{SyscallNR: 83, Kind: EventMkdir}, want: "mkdir"},
+		{name: "nr_mkdirat", ev: Event{SyscallNR: 258, Kind: EventMkdir}, want: "mkdirat"},
+		{name: "nr_rename", ev: Event{SyscallNR: 82, Kind: EventRename}, want: "rename"},
+		{name: "nr_renameat", ev: Event{SyscallNR: 264, Kind: EventRename}, want: "renameat"},
+		{name: "nr_renameat2", ev: Event{SyscallNR: 316, Kind: EventRename}, want: "renameat2"},
 		{name: "nr_connect", ev: Event{SyscallNR: 42, Kind: EventConnect}, want: "connect"},
 		{name: "nr_bind", ev: Event{SyscallNR: 49, Kind: EventBind}, want: "bind"},
 		{name: "fallback_exec", ev: Event{Kind: EventExec}, want: "execve"},
 		{name: "fallback_openat2", ev: Event{Kind: EventOpenat2}, want: "openat2"},
+		{name: "fallback_unlink", ev: Event{Kind: EventUnlink}, want: "unlinkat"},
+		{name: "fallback_rename", ev: Event{Kind: EventRename}, want: "renameat2"},
+		{name: "fallback_mkdir", ev: Event{Kind: EventMkdir}, want: "mkdirat"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -362,5 +377,53 @@ func TestDecodeExecArgvTruncatedFlag(t *testing.T) {
 	}
 	if !ev2.ExecArgsTruncated || len(ev2.ExecArgs) != 0 {
 		t.Fatalf("expected ExecArgsTruncated=true with 0 args, got truncated=%v args=%v", ev2.ExecArgsTruncated, ev2.ExecArgs)
+	}
+}
+
+func TestDecodeFilesystemMutationEvents(t *testing.T) {
+	le := binary.LittleEndian
+
+	bufU := make([]byte, EventSize)
+	le.PutUint32(bufU[52:56], 263)
+	le.PutUint16(bufU[56:58], uint16(EventUnlink))
+	le.PutUint32(bufU[64:68], uint32(^uint32(99)))
+	le.PutUint64(bufU[72:80], 0x200)
+	copy(bufU[88:344], "/tmp/work/old.tmp\x00")
+	evU, err := DecodeEvent(bufU)
+	if err != nil {
+		t.Fatalf("DecodeEvent unlinkat failed: %v", err)
+	}
+	if evU.Kind != EventUnlink || evU.DirFD != -100 || evU.FSFlags != 0x200 || evU.Path != "/tmp/work/old.tmp" {
+		t.Fatalf("unexpected unlink decode: %+v", evU)
+	}
+
+	bufR := make([]byte, EventSize)
+	le.PutUint32(bufR[52:56], 316)
+	le.PutUint16(bufR[56:58], uint16(EventRename))
+	le.PutUint32(bufR[64:68], uint32(^uint32(99)))
+	le.PutUint32(bufR[68:72], uint32(^uint32(99)))
+	le.PutUint32(bufR[72:76], 1)
+	copy(bufR[80:232], "/tmp/work/a.tmp\x00")
+	copy(bufR[232:384], "/tmp/work/b.tmp\x00")
+	evR, err := DecodeEvent(bufR)
+	if err != nil {
+		t.Fatalf("DecodeEvent renameat2 failed: %v", err)
+	}
+	if evR.Kind != EventRename || evR.DirFD != -100 || evR.NewDirFD != -100 || evR.FSFlags != 1 || evR.Path != "/tmp/work/a.tmp" || evR.NewPath != "/tmp/work/b.tmp" {
+		t.Fatalf("unexpected rename decode: %+v", evR)
+	}
+
+	bufM := make([]byte, EventSize)
+	le.PutUint32(bufM[52:56], 83)
+	le.PutUint16(bufM[56:58], uint16(EventMkdir))
+	le.PutUint32(bufM[64:68], uint32(^uint32(99)))
+	le.PutUint64(bufM[72:80], 0755)
+	copy(bufM[88:344], "/tmp/work/subdir\x00")
+	evM, err := DecodeEvent(bufM)
+	if err != nil {
+		t.Fatalf("DecodeEvent mkdir failed: %v", err)
+	}
+	if evM.Kind != EventMkdir || evM.FSFlags != 0755 || evM.Path != "/tmp/work/subdir" {
+		t.Fatalf("unexpected mkdir decode: %+v", evM)
 	}
 }

@@ -25,16 +25,27 @@ const volatile __u8 discover_enabled = 0;
 #define EVENT_BIND             4
 #define EVENT_EXEC             5
 #define EVENT_PROC_EXEC_NOTIFY 6
+#define EVENT_UNLINK           7
+#define EVENT_RENAME           8
+#define EVENT_MKDIR            9
 
-#define SYS_NR_CONNECT  42
-#define SYS_NR_BIND     49
-#define SYS_NR_CLONE    56
-#define SYS_NR_VFORK    58
-#define SYS_NR_EXECVE   59
-#define SYS_NR_OPENAT   257
-#define SYS_NR_EXECVEAT 322
-#define SYS_NR_CLONE3   435
-#define SYS_NR_OPENAT2  437
+#define SYS_NR_CONNECT   42
+#define SYS_NR_BIND      49
+#define SYS_NR_CLONE     56
+#define SYS_NR_VFORK     58
+#define SYS_NR_EXECVE    59
+#define SYS_NR_RENAME    82
+#define SYS_NR_MKDIR     83
+#define SYS_NR_RMDIR     84
+#define SYS_NR_UNLINK    87
+#define SYS_NR_OPENAT    257
+#define SYS_NR_MKDIRAT   258
+#define SYS_NR_UNLINKAT  263
+#define SYS_NR_RENAMEAT  264
+#define SYS_NR_RENAMEAT2 316
+#define SYS_NR_EXECVEAT  322
+#define SYS_NR_CLONE3    435
+#define SYS_NR_OPENAT2   437
 
 #define AF_UNIX  1
 #define AF_INET  2
@@ -156,6 +167,15 @@ struct event_exec_payload {
 	__u8 reserved[45];
 };
 
+struct event_fs_payload {
+	__s32 dirfd;
+	__s32 new_dirfd;
+	__u32 fs_flags;
+	__u32 pad;
+	char path[152];
+	char new_path[152];
+};
+
 struct event {
 	__u64 capture_boot_ns;
 	__u64 process_start_ticks;
@@ -173,6 +193,7 @@ struct event {
 		struct event_open_payload open;
 		struct event_net_payload net;
 		struct event_exec_payload exec;
+		struct event_fs_payload fs;
 		__u8 raw[320];
 	} payload;
 };
@@ -860,6 +881,184 @@ static __always_inline int handle_exec_syscall(struct pt_regs *ctx, __u32 syscal
 	return emit_scratch_event(cid);
 }
 
+static __always_inline int handle_fs_single_path_syscall(struct pt_regs *ctx, __u16 event_kind, __u32 syscall_nr, bool has_dirfd, bool has_flags)
+{
+	__u64 start_ticks = 0, cgroup_id = 0;
+	__u64 pid_tgid = bpf_get_current_pid_tgid();
+	__u32 tgid = (__u32)(pid_tgid >> 32);
+	if (!match_target_pid(tgid, &start_ticks, &cgroup_id))
+		return 0;
+
+	__u32 zero = 0;
+	struct selected_cpu_counts *counts = bpf_map_lookup_elem(&selected_counts, &zero);
+	if (!counts)
+		return 0;
+	selected_inc(counts, &counts->attempted);
+
+	__u64 now_ns = bpf_ktime_get_boot_ns();
+	if (!check_and_consume_cooldown(cgroup_id, syscall_nr, now_ns)) {
+		selected_inc(counts, &counts->cooldown_skipped);
+		return 0;
+	}
+
+	struct event *scratch = bpf_map_lookup_elem(&scratch_event, &zero);
+	if (!scratch)
+		return 0;
+	__builtin_memset(scratch, 0, sizeof(*scratch));
+
+	scratch->capture_boot_ns = now_ns;
+	scratch->process_start_ticks = start_ticks;
+	scratch->cgroup_id = cgroup_id;
+	scratch->tgid = tgid;
+	scratch->tid = (__u32)pid_tgid;
+	scratch->cpu = bpf_get_smp_processor_id();
+	scratch->syscall_nr = syscall_nr;
+	scratch->event_kind = event_kind;
+
+	struct pt_regs *sys_regs = (struct pt_regs *)PT_REGS_PARM1(ctx);
+	__u64 dirfd_raw = (__u64)(__s64)AT_FDCWD, path_ptr = 0, flags_raw = 0;
+	int reg_rc = 0, tmp_rc = 0;
+	if (has_dirfd) {
+		tmp_rc = BPF_CORE_READ_INTO(&dirfd_raw, sys_regs, di);
+		if (tmp_rc && !reg_rc)
+			reg_rc = tmp_rc;
+		tmp_rc = BPF_CORE_READ_INTO(&path_ptr, sys_regs, si);
+		if (tmp_rc && !reg_rc)
+			reg_rc = tmp_rc;
+		if (has_flags) {
+			tmp_rc = BPF_CORE_READ_INTO(&flags_raw, sys_regs, dx);
+			if (tmp_rc && !reg_rc)
+				reg_rc = tmp_rc;
+		}
+	} else {
+		tmp_rc = BPF_CORE_READ_INTO(&path_ptr, sys_regs, di);
+		if (tmp_rc && !reg_rc)
+			reg_rc = tmp_rc;
+		if (has_flags) {
+			tmp_rc = BPF_CORE_READ_INTO(&flags_raw, sys_regs, si);
+			if (tmp_rc && !reg_rc)
+				reg_rc = tmp_rc;
+		}
+	}
+
+	scratch->payload.open.dirfd = (__s32)dirfd_raw;
+	scratch->payload.open.open_flags = flags_raw;
+	if (reg_rc) {
+		scratch->arg_read_rc = reg_rc;
+		scratch->flags_bits |= FLAG_ARG_READ_ERR;
+	} else {
+		long prc = bpf_probe_read_user_str(scratch->payload.open.path, sizeof(scratch->payload.open.path), (const void *)path_ptr);
+		if (prc < 0) {
+			scratch->arg_read_rc = (__s32)prc;
+			scratch->flags_bits |= FLAG_ARG_READ_ERR;
+		} else {
+			scratch->arg_read_rc = (__s32)prc;
+			if ((__u32)prc == sizeof(scratch->payload.open.path))
+				scratch->flags_bits |= FLAG_PATH_TRUNCATED;
+		}
+	}
+
+	__u64 cid = run_unwind_and_get_cid(ctx);
+	latch_cooldown_settled(cid, cgroup_id, syscall_nr);
+	return emit_scratch_event(cid);
+}
+
+static __always_inline int handle_rename_syscall(struct pt_regs *ctx, __u32 syscall_nr, bool has_dirfd, bool has_flags)
+{
+	__u64 start_ticks = 0, cgroup_id = 0;
+	__u64 pid_tgid = bpf_get_current_pid_tgid();
+	__u32 tgid = (__u32)(pid_tgid >> 32);
+	if (!match_target_pid(tgid, &start_ticks, &cgroup_id))
+		return 0;
+
+	__u32 zero = 0;
+	struct selected_cpu_counts *counts = bpf_map_lookup_elem(&selected_counts, &zero);
+	if (!counts)
+		return 0;
+	selected_inc(counts, &counts->attempted);
+
+	__u64 now_ns = bpf_ktime_get_boot_ns();
+	if (!check_and_consume_cooldown(cgroup_id, syscall_nr, now_ns)) {
+		selected_inc(counts, &counts->cooldown_skipped);
+		return 0;
+	}
+
+	struct event *scratch = bpf_map_lookup_elem(&scratch_event, &zero);
+	if (!scratch)
+		return 0;
+	__builtin_memset(scratch, 0, sizeof(*scratch));
+
+	scratch->capture_boot_ns = now_ns;
+	scratch->process_start_ticks = start_ticks;
+	scratch->cgroup_id = cgroup_id;
+	scratch->tgid = tgid;
+	scratch->tid = (__u32)pid_tgid;
+	scratch->cpu = bpf_get_smp_processor_id();
+	scratch->syscall_nr = syscall_nr;
+	scratch->event_kind = EVENT_RENAME;
+
+	struct pt_regs *sys_regs = (struct pt_regs *)PT_REGS_PARM1(ctx);
+	__u64 old_dirfd = (__u64)(__s64)AT_FDCWD, new_dirfd = (__u64)(__s64)AT_FDCWD;
+	__u64 old_path_ptr = 0, new_path_ptr = 0, flags_raw = 0;
+	int reg_rc = 0, tmp_rc = 0;
+	if (has_dirfd) {
+		tmp_rc = BPF_CORE_READ_INTO(&old_dirfd, sys_regs, di);
+		if (tmp_rc && !reg_rc)
+			reg_rc = tmp_rc;
+		tmp_rc = BPF_CORE_READ_INTO(&old_path_ptr, sys_regs, si);
+		if (tmp_rc && !reg_rc)
+			reg_rc = tmp_rc;
+		tmp_rc = BPF_CORE_READ_INTO(&new_dirfd, sys_regs, dx);
+		if (tmp_rc && !reg_rc)
+			reg_rc = tmp_rc;
+		tmp_rc = BPF_CORE_READ_INTO(&new_path_ptr, sys_regs, r10);
+		if (tmp_rc && !reg_rc)
+			reg_rc = tmp_rc;
+		if (has_flags) {
+			tmp_rc = BPF_CORE_READ_INTO(&flags_raw, sys_regs, r8);
+			if (tmp_rc && !reg_rc)
+				reg_rc = tmp_rc;
+		}
+	} else {
+		tmp_rc = BPF_CORE_READ_INTO(&old_path_ptr, sys_regs, di);
+		if (tmp_rc && !reg_rc)
+			reg_rc = tmp_rc;
+		tmp_rc = BPF_CORE_READ_INTO(&new_path_ptr, sys_regs, si);
+		if (tmp_rc && !reg_rc)
+			reg_rc = tmp_rc;
+	}
+
+	scratch->payload.fs.dirfd = (__s32)old_dirfd;
+	scratch->payload.fs.new_dirfd = (__s32)new_dirfd;
+	scratch->payload.fs.fs_flags = (__u32)flags_raw;
+	if (reg_rc) {
+		scratch->arg_read_rc = reg_rc;
+		scratch->flags_bits |= FLAG_ARG_READ_ERR;
+	} else {
+		long prc1 = bpf_probe_read_user_str(scratch->payload.fs.path, sizeof(scratch->payload.fs.path), (const void *)old_path_ptr);
+		if (prc1 < 0) {
+			scratch->arg_read_rc = (__s32)prc1;
+			scratch->flags_bits |= FLAG_ARG_READ_ERR;
+		} else {
+			scratch->arg_read_rc = (__s32)prc1;
+			if ((__u32)prc1 == sizeof(scratch->payload.fs.path))
+				scratch->flags_bits |= FLAG_PATH_TRUNCATED;
+		}
+		long prc2 = bpf_probe_read_user_str(scratch->payload.fs.new_path, sizeof(scratch->payload.fs.new_path), (const void *)new_path_ptr);
+		if (prc2 < 0) {
+			if (scratch->arg_read_rc == 0)
+				scratch->arg_read_rc = (__s32)prc2;
+			scratch->flags_bits |= FLAG_ARG_READ_ERR;
+		} else if ((__u32)prc2 == sizeof(scratch->payload.fs.new_path)) {
+			scratch->flags_bits |= FLAG_PATH_TRUNCATED;
+		}
+	}
+
+	__u64 cid = run_unwind_and_get_cid(ctx);
+	latch_cooldown_settled(cid, cgroup_id, syscall_nr);
+	return emit_scratch_event(cid);
+}
+
 SEC("kprobe/__x64_sys_openat")
 int handle_openat(struct pt_regs *ctx)
 {
@@ -870,6 +1069,54 @@ SEC("kprobe/__x64_sys_openat2")
 int handle_openat2(struct pt_regs *ctx)
 {
 	return handle_open_syscall(ctx, EVENT_OPENAT2, SYS_NR_OPENAT2, true);
+}
+
+SEC("kprobe/__x64_sys_unlink")
+int handle_unlink(struct pt_regs *ctx)
+{
+	return handle_fs_single_path_syscall(ctx, EVENT_UNLINK, SYS_NR_UNLINK, false, false);
+}
+
+SEC("kprobe/__x64_sys_unlinkat")
+int handle_unlinkat(struct pt_regs *ctx)
+{
+	return handle_fs_single_path_syscall(ctx, EVENT_UNLINK, SYS_NR_UNLINKAT, true, true);
+}
+
+SEC("kprobe/__x64_sys_rmdir")
+int handle_rmdir(struct pt_regs *ctx)
+{
+	return handle_fs_single_path_syscall(ctx, EVENT_UNLINK, SYS_NR_RMDIR, false, false);
+}
+
+SEC("kprobe/__x64_sys_mkdir")
+int handle_mkdir(struct pt_regs *ctx)
+{
+	return handle_fs_single_path_syscall(ctx, EVENT_MKDIR, SYS_NR_MKDIR, false, true);
+}
+
+SEC("kprobe/__x64_sys_mkdirat")
+int handle_mkdirat(struct pt_regs *ctx)
+{
+	return handle_fs_single_path_syscall(ctx, EVENT_MKDIR, SYS_NR_MKDIRAT, true, true);
+}
+
+SEC("kprobe/__x64_sys_rename")
+int handle_rename(struct pt_regs *ctx)
+{
+	return handle_rename_syscall(ctx, SYS_NR_RENAME, false, false);
+}
+
+SEC("kprobe/__x64_sys_renameat")
+int handle_renameat(struct pt_regs *ctx)
+{
+	return handle_rename_syscall(ctx, SYS_NR_RENAMEAT, true, false);
+}
+
+SEC("kprobe/__x64_sys_renameat2")
+int handle_renameat2(struct pt_regs *ctx)
+{
+	return handle_rename_syscall(ctx, SYS_NR_RENAMEAT2, true, true);
 }
 
 SEC("kprobe/__x64_sys_connect")
