@@ -591,6 +591,8 @@ public final class io/mazewall/sbob/core/SbobGenerator {
 	public static synthetic fun analyze$default (Lio/mazewall/sbob/core/SbobGenerator;Lio/mazewall/sbob/core/ClasspathUniverse;Lio/mazewall/sbob/core/GeneratorOptions;ILjava/lang/Object;)Lio/mazewall/sbob/core/GeneratorResult;
 	public final fun explain (Lio/mazewall/sbob/core/ClasspathUniverse;Lio/mazewall/sbob/core/GeneratorOptions;I)Lio/mazewall/sbob/core/SbobExplainReport;
 	public static synthetic fun explain$default (Lio/mazewall/sbob/core/SbobGenerator;Lio/mazewall/sbob/core/ClasspathUniverse;Lio/mazewall/sbob/core/GeneratorOptions;IILjava/lang/Object;)Lio/mazewall/sbob/core/SbobExplainReport;
+	public final fun explainWithSinkSites (Lio/mazewall/sbob/core/ClasspathUniverse;Lio/mazewall/sbob/core/GeneratorOptions;I)Lkotlin/Pair;
+	public static synthetic fun explainWithSinkSites$default (Lio/mazewall/sbob/core/SbobGenerator;Lio/mazewall/sbob/core/ClasspathUniverse;Lio/mazewall/sbob/core/GeneratorOptions;IILjava/lang/Object;)Lkotlin/Pair;
 	public final fun sinkSites (Lio/mazewall/sbob/core/ClasspathUniverse;Lio/mazewall/sbob/core/GeneratorOptions;)Lio/mazewall/sbob/core/SinkSiteManifest;
 	public static synthetic fun sinkSites$default (Lio/mazewall/sbob/core/SbobGenerator;Lio/mazewall/sbob/core/ClasspathUniverse;Lio/mazewall/sbob/core/GeneratorOptions;ILjava/lang/Object;)Lio/mazewall/sbob/core/SinkSiteManifest;
 }

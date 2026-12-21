@@ -2,6 +2,7 @@ package io.mazewall.sbob.gradle
 
 import io.mazewall.sbob.core.SealVerifier
 import io.mazewall.sbob.gradle.internal.TaskOptionsMapper
+import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.RuntimeKind
@@ -424,6 +425,78 @@ class SbobGradlePluginTest {
         assertTrue(admissionDraft.contains("sbob/fragment-class: admission"))
         assertTrue(admissionDraft.contains("policy-eligibility: \"false\""))
         assertFalse(admissionDraft.contains("sbob/managed-by: User"))
+    }
+
+    @Test
+    fun `fails closed on missing waiver or capability files bad reference dates NaN thresholds and sanitizes draft names`(
+        @TempDir tmp: Path,
+    ) {
+        val missingWaivers =
+            assertThrows(SbobFailureException::class.java) {
+                TaskOptionsMapper.buildOptions(
+                    TaskOptionsMapper.OptionsRequest(
+                        layout = PackagingLayout.FAT_JAR,
+                        waiversFile = tmp.resolve("missing-waivers.yaml").toFile(),
+                    ),
+                )
+            }
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, missingWaivers.exitCode)
+
+        val missingCaps =
+            assertThrows(SbobFailureException::class.java) {
+                TaskOptionsMapper.buildOptions(
+                    TaskOptionsMapper.OptionsRequest(
+                        layout = PackagingLayout.FAT_JAR,
+                        libraryCapabilitiesFile = tmp.resolve("missing-caps.yaml").toFile(),
+                    ),
+                )
+            }
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, missingCaps.exitCode)
+
+        val badDate =
+            assertThrows(SbobFailureException::class.java) {
+                TaskOptionsMapper.buildOptions(
+                    TaskOptionsMapper.OptionsRequest(
+                        layout = PackagingLayout.FAT_JAR,
+                        referenceDateRaw = "not-a-date",
+                    ),
+                )
+            }
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, badDate.exitCode)
+
+        val projectDir = tmp.resolve("reconcile-validation")
+        Files.createDirectories(projectDir)
+        val rawJar = buildBoot4AotJar(tmp.resolve("Orders_App_1.0.jar"))
+        val traceFile = tmp.resolve("trace-empty.json")
+        Files.writeString(
+            traceFile,
+            """{"formatVersion":1,"behavior":{"opens":[],"fsWritePaths":[],"syscalls":[],"execs":[],"connects":[],"ioUringOps":[],"stackProfile":[]}}""",
+            StandardCharsets.UTF_8,
+        )
+        val project = ProjectBuilder.builder().withProjectDir(projectDir.toFile()).build()
+        project.pluginManager.apply("io.mazewall.sbob")
+        val ext = project.extensions.getByType(SbobExtension::class.java)
+        ext.inputJar.set(rawJar.toFile())
+        ext.reconcileTraceFile.set(traceFile.toFile())
+        val reconcileTask = project.tasks.getByName("reconcileSbob") as ReconcileSbobTask
+        reconcileTask.minCoverage.set(Double.NaN)
+        val nanEx = assertThrows(SbobFailureException::class.java) { reconcileTask.reconcile() }
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, nanEx.exitCode)
+
+        reconcileTask.minCoverage.set(0.0)
+        reconcileTask.reconcile()
+        val draftYaml =
+            Files.readString(
+                ext.admissionDraftFile
+                    .get()
+                    .asFile
+                    .toPath(),
+                StandardCharsets.UTF_8,
+            )
+        assertTrue(
+            draftYaml.contains("name: orders-app-1-0-admission-draft"),
+            "Expected DNS-1123 sanitized draft name, got:\n$draftYaml",
+        )
     }
 
     private companion object {

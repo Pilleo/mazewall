@@ -12,6 +12,7 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.LocalDate
+import java.time.format.DateTimeParseException
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
@@ -33,14 +34,18 @@ internal object TaskOptionsMapper {
     )
 
     fun buildOptions(request: OptionsRequest): GeneratorOptions {
-        val file = request.waiversFile
+        val waiversFile = request.waiversFile
         val waivers =
-            if (file != null && Files.isRegularFile(file.toPath())) {
-                SbobWaivers.fromYaml(Files.readString(file.toPath()))
+            if (waiversFile != null) {
+                val waiversPath = waiversFile.toPath()
+                if (!Files.isRegularFile(waiversPath)) {
+                    throw invalidSpec("Missing waivers file: $waiversPath")
+                }
+                SbobWaivers.fromYaml(Files.readString(waiversPath))
             } else {
                 SbobWaivers()
             }
-        val refDate = request.referenceDateRaw?.takeIf { it.isNotBlank() }?.let { LocalDate.parse(it) }
+        val refDate = request.referenceDateRaw?.takeIf { it.isNotBlank() }?.let(::parseReferenceDate)
         return GeneratorOptions(
             packagingLayout = request.layout,
             containerJarPath = request.containerJarPath,
@@ -56,10 +61,20 @@ internal object TaskOptionsMapper {
         )
     }
 
+    private fun parseReferenceDate(raw: String): LocalDate =
+        try {
+            LocalDate.parse(raw)
+        } catch (ex: DateTimeParseException) {
+            throw invalidSpec("Invalid ISO-8601 reference date '$raw': ${ex.message.orEmpty()}")
+        }
+
     private fun buildLibraryPolicy(request: OptionsRequest): LibraryCapabilityPolicy {
         val policyPath = request.libraryCapabilitiesFile?.toPath()
         val base =
-            if (policyPath != null && Files.isRegularFile(policyPath)) {
+            if (policyPath != null) {
+                if (!Files.isRegularFile(policyPath)) {
+                    throw invalidSpec("Missing library capabilities file: $policyPath")
+                }
                 LibraryCapabilityPolicy.fromYaml(Files.readString(policyPath))
             } else {
                 LibraryCapabilityPolicy()

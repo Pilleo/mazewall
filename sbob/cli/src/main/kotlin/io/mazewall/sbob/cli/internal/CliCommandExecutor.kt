@@ -5,12 +5,14 @@ import io.mazewall.sbob.core.ExplodedAotUniverse
 import io.mazewall.sbob.core.FatJarUniverse
 import io.mazewall.sbob.core.GeneratorOptions
 import io.mazewall.sbob.core.JarSealer
+import io.mazewall.sbob.core.MethodSignature
 import io.mazewall.sbob.core.NativeBinarySealer
 import io.mazewall.sbob.core.NativeSealMode
 import io.mazewall.sbob.core.SbobGenerator
 import io.mazewall.sbob.core.SealVerifier
 import io.mazewall.sbob.core.SinkSiteManifest
 import io.mazewall.sbob.core.SinkSiteReconciler
+import io.mazewall.sbob.graalvm.PointsToMethodNode
 import io.mazewall.sbob.graalvm.PointsToUniverseData
 import io.mazewall.sbob.graalvm.PointsToUniverseExtractor
 import io.mazewall.sbob.graalvm.RtaVsPointsToBenchmark
@@ -27,6 +29,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.LocalDate
+import java.time.format.DateTimeParseException
 import java.util.Locale
 import java.util.zip.ZipFile
 
@@ -82,13 +85,17 @@ internal object CliCommandExecutor {
             }
         val (universe, defaultLayout) = resolveUniverse(parsed)
         val options = parseGeneratorOptions(parsed, defaultLayout)
-        val report = SbobGenerator.explain(universe, options, maxWitnessesPerEffect = maxWitnesses)
-        parsed.optionalSingle("sink-sites-out")?.let { sinkSitesOutRaw ->
-            val manifest = SbobGenerator.sinkSites(universe, options)
-            val dest = Path.of(sinkSitesOutRaw)
-            dest.parent?.let { Files.createDirectories(it) }
-            Files.writeString(dest, manifest.toJson(), StandardCharsets.UTF_8)
-        }
+        val sinkSitesOutRaw = parsed.optionalSingle("sink-sites-out")
+        val report =
+            if (sinkSitesOutRaw != null) {
+                val (explainReport, manifest) = SbobGenerator.explainWithSinkSites(universe, options, maxWitnessesPerEffect = maxWitnesses)
+                val dest = Path.of(sinkSitesOutRaw)
+                dest.parent?.let { Files.createDirectories(it) }
+                Files.writeString(dest, manifest.toJson(), StandardCharsets.UTF_8)
+                explainReport
+            } else {
+                SbobGenerator.explain(universe, options, maxWitnessesPerEffect = maxWitnesses)
+            }
         val rendered =
             when (format) {
                 "text" -> report.toText()
@@ -134,7 +141,7 @@ internal object CliCommandExecutor {
         parsed.optionalSingle("admission-draft-out")?.let { draftOutRaw ->
             val dest = Path.of(draftOutRaw)
             dest.parent?.let { Files.createDirectories(it) }
-            val draftName = parsed.optionalSingle("profile-name") ?: "${manifest.jarName.removeSuffix(".jar")}-admission-draft"
+            val draftName = parsed.optionalSingle("profile-name") ?: sanitizeDraftProfileName(manifest.jarName)
             Files.writeString(dest, SinkSiteReconciler.synthesizeAdmissionDraftYaml(report, draftName), StandardCharsets.UTF_8)
         }
         val rendered = renderReconcileReport(format, report)
@@ -218,10 +225,10 @@ internal object CliCommandExecutor {
     ): Double? {
         if (raw == null) return null
         val value = raw.toDoubleOrNull()
-        if (value == null || value < 0.0 || value > 100.0) {
+        if (value == null || !value.isFinite() || value < 0.0 || value > MAX_COVERAGE_PERCENT) {
             throw SbobFailureException(
                 ExitCode.ERR_INVALID_CONFIGURATION,
-                "Invalid --$flagName '$raw'; expected number in [0, 100]",
+                "Invalid --$flagName '$raw'; expected finite number in [0, 100]",
             )
         }
         return value
@@ -336,14 +343,28 @@ internal object CliCommandExecutor {
         val (universe, _) = resolveUniverse(parsed)
         val options = parseGeneratorOptions(parsed, PackagingLayout.NATIVE_BINARY)
         val rta = SbobGenerator.analyze(universe, options)
+        val callersByCallee = linkedMapOf<MethodSignature, MutableSet<MethodSignature>>()
+        for ((caller, callees) in rta.callGraph.callEdges) {
+            for (callee in callees) {
+                callersByCallee.computeIfAbsent(callee) { linkedSetOf() }.add(caller)
+            }
+        }
+        val invokedNodes =
+            rta.callGraph.phaseAMethods.map { sig ->
+                PointsToMethodNode(
+                    signature = sig,
+                    callers = callersByCallee[sig].orEmpty(),
+                    directCalleeEffects = rta.callGraph.methodEffects(sig),
+                )
+            }
         val snapshotData =
             PointsToUniverseData(
                 instantiatedTypes = rta.callGraph.instantiatedTypes,
                 reachableClasses = rta.callGraph.reachableClasses,
-                invokedMethods = emptyList(),
+                invokedMethods = invokedNodes,
             )
         val snapshot = PointsToUniverseExtractor.fromUniverseData(snapshotData, universe, options.waivers)
-        val report = RtaVsPointsToBenchmark.compare(universe, snapshot, options)
+        val report = RtaVsPointsToBenchmark.compare(artifactName = universe.jarName, rtaResult = rta, pointsToSnapshot = snapshot)
         val json = report.toJson()
         val outputJson = parsed.optionalSingle("output-json")
         if (outputJson != null) {
@@ -363,7 +384,13 @@ internal object CliCommandExecutor {
         val jarPath = parsed.optionalSingle("jar")
         val jvmProfile =
             when {
-                sbobJvmPath != null -> SbobJvmProfile.fromYaml(Files.readString(Path.of(sbobJvmPath)))
+                sbobJvmPath != null -> {
+                    val path = Path.of(sbobJvmPath)
+                    if (!Files.isRegularFile(path)) {
+                        throw SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, "Missing sbob-jvm.yaml file: $path")
+                    }
+                    SbobJvmProfile.fromYaml(Files.readString(path))
+                }
                 jarPath != null -> loadOrAnalyzeJvmProfile(Path.of(jarPath), parsed)
                 else -> throw IllegalArgumentException("print-jlink requires --jar or --sbob-jvm")
             }
@@ -375,13 +402,20 @@ internal object CliCommandExecutor {
         jarPath: Path,
         parsed: ParsedCliArgs,
     ): SbobJvmProfile {
-        ZipFile(jarPath.toFile()).use { zf ->
-            val entry = zf.getEntry(SbobSealManifest.PATH_JVM_YAML)
-            if (entry != null) {
-                zf.getInputStream(entry).use { input ->
-                    return SbobJvmProfile.fromYaml(String(input.readAllBytes(), StandardCharsets.UTF_8))
+        val hasSbobEntries =
+            ZipFile(jarPath.toFile()).use { zf ->
+                val entries = zf.entries()
+                var found = false
+                while (entries.hasMoreElements()) {
+                    if (entries.nextElement().name.startsWith(SbobSealManifest.SBOB_PREFIX)) {
+                        found = true
+                        break
+                    }
                 }
+                found
             }
+        if (hasSbobEntries) {
+            return SealVerifier.loadVerifiedFatJar(jarPath).jvmProfile
         }
         val options = parseGeneratorOptions(parsed, PackagingLayout.FAT_JAR)
         return SbobGenerator.analyze(FatJarUniverse.open(jarPath, options.packagingLayout), options).jvmProfile
@@ -420,7 +454,7 @@ internal object CliCommandExecutor {
                 SbobWaivers.fromYaml(Files.readString(path))
             } ?: SbobWaivers()
         val refDate =
-            parsed.optionalSingle("reference-date")?.let { LocalDate.parse(it) }
+            parsed.optionalSingle("reference-date")?.let(::parseReferenceDate)
                 ?: System.getenv("SOURCE_DATE_EPOCH")?.toLongOrNull()?.let { epochSec ->
                     java.time.Instant
                         .ofEpochSecond(epochSec)
@@ -469,4 +503,28 @@ internal object CliCommandExecutor {
             else -> throw IllegalArgumentException("Unsupported --packaging-layout '$raw'")
         }
     }
+
+    private fun parseReferenceDate(raw: String): LocalDate =
+        try {
+            LocalDate.parse(raw)
+        } catch (ex: DateTimeParseException) {
+            throw SbobFailureException(
+                ExitCode.ERR_INVALID_CONFIGURATION,
+                "Invalid --reference-date '$raw'; expected ISO-8601 YYYY-MM-DD",
+            )
+        }
+
+    private fun sanitizeDraftProfileName(jarName: String): String {
+        val base =
+            jarName
+                .removeSuffix(".jar")
+                .lowercase(Locale.ROOT)
+                .replace(Regex("[^a-z0-9-]"), "-")
+                .replace(Regex("-+"), "-")
+                .trim('-')
+                .ifEmpty { "sbob" }
+        return "$base-admission-draft"
+    }
+
+    private const val MAX_COVERAGE_PERCENT = 100.0
 }

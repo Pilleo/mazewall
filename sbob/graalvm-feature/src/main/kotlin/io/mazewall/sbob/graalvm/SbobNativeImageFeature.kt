@@ -8,11 +8,8 @@ import io.mazewall.sbob.core.GeneratorResult
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.SbobFailureException
-import io.mazewall.sbob.schema.SbobSealManifest
 import org.graalvm.nativeimage.hosted.Feature
 import java.io.File
-import java.nio.charset.StandardCharsets
-import java.nio.file.Files
 import java.nio.file.Path
 
 // @ref: docs/architecture/proposal-sbob-graalvm-native.md
@@ -24,44 +21,46 @@ import java.nio.file.Path
 public class SbobNativeImageFeature : Feature {
     /** Reads SubstrateVM `AnalysisUniverse` on `AfterAnalysisAccessImpl` and emits SBoB artifacts if configured. */
     public override fun afterAnalysis(access: Feature.AfterAnalysisAccess) {
-        if (access !is FeatureImpl.AfterAnalysisAccessImpl) {
-            return
-        }
         val outputDirRaw = System.getProperty(PROP_OUTPUT_DIR)?.takeIf { it.isNotBlank() } ?: return
-        val outputDir = Path.of(outputDirRaw)
-        val classesDirsRaw = System.getProperty(PROP_CLASSES_DIRS)?.takeIf { it.isNotBlank() }
-        val classpathUniverse =
-            if (classesDirsRaw != null) {
-                openPreNativeUniverse(classesDirsRaw)
-            } else {
-                null
-            }
-        val snapshot = PointsToUniverseExtractor.fromAnalysisUniverse(access.universe, classpathUniverse)
-        if (classpathUniverse != null) {
-            val binaryPath = System.getProperty(PROP_NATIVE_BINARY_PATH)
-            val profileName = System.getProperty(PROP_PROFILE_NAME)
-            val result =
-                PointsToUniverseExtractor.generateResult(
-                    classpathUniverse = classpathUniverse,
-                    snapshot = snapshot,
-                    options =
-                        GeneratorOptions(
-                            packagingLayout = PackagingLayout.NATIVE_BINARY,
-                            nativeBinaryPath = binaryPath,
-                            profileName = profileName,
-                        ),
-                )
-            SbobArtifactWriter.emitArtifacts(result, outputDir)
-        } else {
-            val metaInfDir = outputDir.resolve(SbobSealManifest.SBOB_PREFIX.removeSuffix("/"))
-            Files.createDirectories(metaInfDir)
-            val allowContent = snapshot.reachableClasses.sorted().joinToString("\n", postfix = "\n")
-            Files.writeString(metaInfDir.resolve("sbob-classes.allow"), allowContent, StandardCharsets.UTF_8)
+        if (access !is FeatureImpl.AfterAnalysisAccessImpl) {
+            throw SbobFailureException(
+                ExitCode.ERR_INVALID_CONFIGURATION,
+                "SbobNativeImageFeature requires SubstrateVM AfterAnalysisAccessImpl when '$PROP_OUTPUT_DIR' is configured",
+            )
         }
+        val outputDir = Path.of(outputDirRaw)
+        val classesDirsRaw =
+            System.getProperty(PROP_CLASSES_DIRS)?.takeIf { it.isNotBlank() }
+                ?: throw SbobFailureException(
+                    ExitCode.ERR_INVALID_CONFIGURATION,
+                    "Property '$PROP_CLASSES_DIRS' is required when '$PROP_OUTPUT_DIR' is configured",
+                )
+        val classpathUniverse = openPreNativeUniverse(classesDirsRaw)
+        val snapshot = PointsToUniverseExtractor.fromAnalysisUniverse(access.universe, classpathUniverse)
+        val binaryPath = System.getProperty(PROP_NATIVE_BINARY_PATH)
+        val profileName = System.getProperty(PROP_PROFILE_NAME)
+        val result =
+            PointsToUniverseExtractor.generateResult(
+                classpathUniverse = classpathUniverse,
+                snapshot = snapshot,
+                options =
+                    GeneratorOptions(
+                        packagingLayout = PackagingLayout.NATIVE_BINARY,
+                        nativeBinaryPath = binaryPath,
+                        profileName = profileName,
+                    ),
+            )
+        SbobArtifactWriter.emitArtifacts(result, outputDir)
     }
 
     private fun openPreNativeUniverse(classesDirsRaw: String): ClasspathUniverse {
         val classDirs = classesDirsRaw.split(File.pathSeparator).filter { it.isNotBlank() }.map { Path.of(it) }
+        if (classDirs.isEmpty()) {
+            throw SbobFailureException(
+                ExitCode.ERR_INVALID_CONFIGURATION,
+                "Property '$PROP_CLASSES_DIRS' must contain at least one directory path",
+            )
+        }
         val startClass =
             System.getProperty(PROP_START_CLASS)?.takeIf { it.isNotBlank() }
                 ?: throw SbobFailureException(
