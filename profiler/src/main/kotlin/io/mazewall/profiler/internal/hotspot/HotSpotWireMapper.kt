@@ -24,7 +24,7 @@ internal class HotSpotWireMapper(
         val attribution = HotSpotAttribution.parse(evidence.text("attribution"))
         val source = evidence.array("frames")
         checkHotSpotProtocol(source.size <= limits.maxFramesPerEvidence, "symbolized frame limit exceeded")
-        val frames = source.map { frame(it as? JsonObject ?: throw HotSpotProtocolException("frame is not an object")) }
+        val frames = source.map { frame(it.requireJsonObject("frame is not an object")) }
         val provider = (evidence["provider"] as? JsonObject)?.let { HotSpotProvider(it.text("name"), it.text("gadget_revision"), it.text("profiler_revision"), it.text("patch_sha256")) }
         checkHotSpotProtocol(attribution != HotSpotAttribution.EVENT_CORRELATED || (provider != null && frames.isNotEmpty()), "correlated evidence lacks provider/frames")
         val errors = evidence["raw_errors"]

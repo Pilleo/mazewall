@@ -16,6 +16,7 @@ import io.mazewall.platform.seccomp.UserNotifValidation
 import io.mazewall.profiler.api.NetworkEndpoint
 import io.mazewall.profiler.compiler.EndpointClassifier
 import io.mazewall.profiler.compiler.ExplicitTransportProtocol
+import io.mazewall.profiler.compiler.ObservedTransportProtocol
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -32,6 +33,14 @@ internal sealed interface SocketKind {
 
     data object Unknown : SocketKind
 }
+
+internal fun SocketKind.toObservedTransportProtocol(): ObservedTransportProtocol? =
+    when (this) {
+        SocketKind.Tcp -> ObservedTransportProtocol.TCP
+        SocketKind.Udp -> ObservedTransportProtocol.UDP
+        SocketKind.Sctp -> ObservedTransportProtocol.SCTP
+        SocketKind.Raw, SocketKind.LocalOrNetlink, SocketKind.Unknown -> null
+    }
 
 internal sealed interface SocketCacheEntry {
     data class Homogeneous(

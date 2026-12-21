@@ -234,10 +234,10 @@ internal class ProfilerTraceListener(
                 val allocatedArena = arenaRef.get()
                 if (readerStarted) {
                     attempt { closeWithResult() }
-                    if (allocatedArena != null) attempt { closeArenaOnce(allocatedArena)?.let(::record) }
+                    closeArenaIfPresent(allocatedArena)
                 } else {
                     eventQueue.close()
-                    if (allocatedArena != null) attempt { closeArenaOnce(allocatedArena)?.let(::record) }
+                    closeArenaIfPresent(allocatedArena)
                     closed.set(true)
                     attempt { closeSocketOnce() }
                 }
@@ -354,12 +354,18 @@ internal class ProfilerTraceListener(
         primaryFailure?.let { throw it }
     }
 
+    private fun ResourceRetirement.closeArenaIfPresent(arena: NativeArena?) {
+        if (arena != null) {
+            attempt { closeArenaOnce(arena)?.let(::record) }
+        }
+    }
+
     private fun cleanupReaderResources(allocatedArena: NativeArena): Throwable? {
         val retirement = ResourceRetirement()
         if (closed.compareAndSet(false, true)) {
             retirement.attempt { closeSocketOnce() }
         }
-        retirement.attempt { closeArenaOnce(allocatedArena)?.let(retirement::record) }
+        retirement.closeArenaIfPresent(allocatedArena)
         return retirement.finishFailure()
     }
 
@@ -433,20 +439,12 @@ internal class ProfilerTraceListener(
             var collectorJoined = false
 
             // Step 2: Join the reader after its terminal record and then the consuming collector.
-            workerThread?.let { workerJoined = joinWorkerForDrain(it) }
+            workerThread?.let {
+                workerJoined = joinThreadForDrain(it, "listener", INTERRUPT_JOIN_TIMEOUT_MS)
+            }
 
             collectorThread?.let {
-                try {
-                    it.join(JOIN_TIMEOUT_MS)
-                    if (it.isAlive) {
-                        logger.warning("Trace collector thread for fd=${socketFd.value} did not terminate within $JOIN_TIMEOUT_MS ms")
-                        it.interrupt()
-                    } else {
-                        collectorJoined = true
-                    }
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                }
+                collectorJoined = joinThreadForDrain(it, "collector", postInterruptJoinMs = null)
             }
 
             drainComplete = workerJoined &&
@@ -483,13 +481,19 @@ internal class ProfilerTraceListener(
      */
     fun passThrough() = close()
 
-    private fun joinWorkerForDrain(worker: Thread): Boolean =
+    private fun joinThreadForDrain(
+        thread: Thread,
+        label: String,
+        postInterruptJoinMs: Long?,
+    ): Boolean =
         try {
-            worker.join(JOIN_TIMEOUT_MS)
-            if (worker.isAlive) {
-                logger.warning("Trace listener thread for fd=${socketFd.value} did not terminate within $JOIN_TIMEOUT_MS ms")
-                worker.interrupt()
-                worker.join(INTERRUPT_JOIN_TIMEOUT_MS)
+            thread.join(JOIN_TIMEOUT_MS)
+            if (thread.isAlive) {
+                logger.warning("Trace $label thread for fd=${socketFd.value} did not terminate within $JOIN_TIMEOUT_MS ms")
+                thread.interrupt()
+                if (postInterruptJoinMs != null) {
+                    thread.join(postInterruptJoinMs)
+                }
                 false
             } else {
                 true

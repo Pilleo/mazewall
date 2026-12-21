@@ -68,55 +68,29 @@ internal class PortalIsolatedLauncherRegistry private constructor(
         }
 
     fun encode(): ByteArray =
-        buildString {
-            appendLine("format=1")
-            appendLine("socket=$socketPath")
-            appendLine("brokerUid=$brokerUid")
-            appendLine("brokerGid=$brokerGid")
-            appendLine("workerUidStart=$workerUidStart")
-            appendLine("workerGidStart=$workerGidStart")
-            appendLine("credentialCount=$credentialCount")
-            appendLine("java=$javaPath")
-            appendLine("unshare=$unsharePath")
-            appendLine("setpriv=$setprivPath")
-            appendLine("cgroupRoot=${cgroupRoot ?: "none"}")
+        AsciiRecordCodec.encode {
+            AsciiRecordCodec.appendField(this, "format", 1)
+            AsciiRecordCodec.appendField(this, "socket", socketPath)
+            AsciiRecordCodec.appendField(this, "brokerUid", brokerUid)
+            AsciiRecordCodec.appendField(this, "brokerGid", brokerGid)
+            AsciiRecordCodec.appendField(this, "workerUidStart", workerUidStart)
+            AsciiRecordCodec.appendField(this, "workerGidStart", workerGidStart)
+            AsciiRecordCodec.appendField(this, "credentialCount", credentialCount)
+            AsciiRecordCodec.appendField(this, "java", javaPath)
+            AsciiRecordCodec.appendField(this, "unshare", unsharePath)
+            AsciiRecordCodec.appendField(this, "setpriv", setprivPath)
+            AsciiRecordCodec.appendField(this, "cgroupRoot", cgroupRoot)
             entriesBySelector.values
                 .sortedWith(compareBy({ it.profile }, { it.workerArtifact }, { it.isolationGroup }))
                 .forEach { entry ->
-                    appendLine()
-                    appendLine("entry=${entry.profile}|${entry.workerArtifact}|${entry.isolationGroup}")
-                    entry.classpath.forEach { appendLine("classpath=$it") }
-                    appendLine("workerBundle=${entry.workerBundle}")
-                    appendLine("maxHeapBytes=${entry.maxHeapBytes}")
-                    appendLine("memoryMaxBytes=${entry.workerProfile.memoryMaxBytes ?: "none"}")
-                    appendLine(
-                        "cpuQuotaMicros=${entry.workerProfile.cpuLimit
-                        ?.quota
-                        ?.toNanos()
-                        ?.div(NANOS_PER_MICROSECOND) ?: "none"}",
-                    )
-                    appendLine(
-                        "cpuPeriodMicros=${entry.workerProfile.cpuLimit
-                        ?.period
-                        ?.toNanos()
-                        ?.div(NANOS_PER_MICROSECOND) ?: "none"}",
-                    )
-                    appendLine("maxTasks=${entry.workerProfile.maxTasks ?: "none"}")
-                    appendLine("maxOpenFiles=${entry.workerProfile.resources.maxOpenFiles ?: "none"}")
-                    entry.workerProfile.resources.blockIo
-                        .sortedWith(compareBy({ it.major }, { it.minor }))
-                        .forEach { limit ->
-                            appendLine(
-                                "blockIo=${limit.major}:${limit.minor}|" +
-                                    "${limit.readBytesPerSecond ?: "none"}|" +
-                                    "${limit.writeBytesPerSecond ?: "none"}|" +
-                                    "${limit.readOperationsPerSecond ?: "none"}|" +
-                                    "${limit.writeOperationsPerSecond ?: "none"}",
-                            )
-                        }
-                    appendLine("startupTimeoutMs=${entry.startupTimeoutMs}")
+                    append('\n')
+                    AsciiRecordCodec.appendField(this, "entry", "${entry.profile}|${entry.workerArtifact}|${entry.isolationGroup}")
+                    entry.classpath.forEach { AsciiRecordCodec.appendField(this, "classpath", it) }
+                    AsciiRecordCodec.appendField(this, "workerBundle", entry.workerBundle)
+                    entry.resourceContract.appendFields(this, entry.maxHeapBytes)
+                    AsciiRecordCodec.appendField(this, "startupTimeoutMs", entry.startupTimeoutMs)
                 }
-        }.toByteArray(Charsets.UTF_8)
+        }
 
     companion object {
         private val SELECTOR = Regex("[a-z0-9][a-z0-9._-]{0,63}")
@@ -135,16 +109,10 @@ internal class PortalIsolatedLauncherRegistry private constructor(
         private const val SELECTOR_FIELD_COUNT = 3
         private const val BLOCK_IO_FIELD_COUNT = 5
         private const val BLOCK_DEVICE_FIELD_COUNT = 2
-        private const val ASCII_LF = 10
-        private const val ASCII_PRINTABLE_MIN = 32
-        private const val ASCII_PRINTABLE_MAX = 126
 
         fun decode(bytes: ByteArray): PortalIsolatedLauncherRegistry {
             require(bytes.isNotEmpty() && bytes.size <= MAX_BYTES) { "invalid isolated launcher registry size" }
-            require(bytes.all { it == ASCII_LF.toByte() || it in ASCII_PRINTABLE_MIN.toByte()..ASCII_PRINTABLE_MAX.toByte() }) {
-                "isolated launcher registry must be printable ASCII with LF"
-            }
-            val text = bytes.toString(Charsets.UTF_8)
+            val text = AsciiRecordCodec.requireAsciiText(bytes, "isolated launcher registry")
             require(!text.startsWith('\n') && text.endsWith('\n') && "\n\n\n" !in text) {
                 "noncanonical isolated launcher registry spacing"
             }
@@ -287,33 +255,23 @@ internal class PortalIsolatedLauncherRegistry private constructor(
         private fun optionalUnsigned(
             raw: String,
             field: String,
-        ): Long? = raw.takeUnless { it == "none" }?.let { unsigned(it, allowZero = false, field) }
+        ): Long? = AsciiRecordCodec.decodeOptionalUnsignedLong(raw, "isolated launcher $field", allowZero = false)
 
         private fun optionalInt(
             raw: String,
             field: String,
-        ): Int? = raw.takeUnless { it == "none" }?.let { canonicalInt(it, field) }
+        ): Int? = AsciiRecordCodec.decodeOptionalCanonicalInt(raw, "isolated launcher $field", allowZero = false)
 
         private fun canonicalInt(
             raw: String,
             field: String,
             allowZero: Boolean = false,
-        ): Int {
-            val value = unsigned(raw, allowZero, field)
-            require(value <= Int.MAX_VALUE) { "isolated launcher $field exceeds integer range" }
-            return value.toInt()
-        }
+        ): Int = AsciiRecordCodec.decodeCanonicalInt(raw, "isolated launcher $field", allowZero)
 
         private fun fields(
             lines: List<String>,
             keys: List<String>,
-        ): Map<String, String> {
-            require(lines.size == keys.size) { "invalid isolated launcher fields" }
-            return lines.zip(keys).associate { (line, key) ->
-                require(line.startsWith("$key=")) { "invalid isolated launcher field $key" }
-                key to line.removePrefix("$key=")
-            }
-        }
+        ): Map<String, String> = AsciiRecordCodec.decodeFieldMap(lines, keys, "isolated launcher")
 
         private fun absolute(
             raw: String,
@@ -329,12 +287,6 @@ internal class PortalIsolatedLauncherRegistry private constructor(
             raw: String,
             allowZero: Boolean,
             field: String,
-        ): Long {
-            val value = requireNotNull(raw.toLongOrNull()) { "invalid isolated launcher $field" }
-            require(value.toString() == raw && (value > 0 || (allowZero && value == 0L))) {
-                "noncanonical isolated launcher $field"
-            }
-            return value
-        }
+        ): Long = AsciiRecordCodec.decodeUnsignedLong(raw, "isolated launcher $field", allowZero)
     }
 }

@@ -5,6 +5,7 @@ import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.PathResolution
 import io.mazewall.profiler.api.SyscallEvent
 import io.mazewall.profiler.api.SyscallEventState
+import io.mazewall.profiler.internal.ProfilerSyscallCatalog
 import java.util.Locale
 
 private fun defaultOpenFlagsEvidence(
@@ -588,8 +589,8 @@ public sealed class TraceEvent {
                 "EXECVE", "EXECVEAT" -> createExecEvent(tid, syscallName, args, paths, stackTrace)
                 "MMAP" -> createMmapEvent(tid, args, stackTrace)
                 "SOCKET" -> createSocketEvent(tid, args, stackTrace)
-                "MKDIR", "MKDIRAT", "RMDIR", "UNLINK", "UNLINKAT", "RENAME", "RENAMEAT", "RENAMEAT2", "LINK", "LINKAT", "SYMLINK", "SYMLINKAT", "CHMOD", "FCHMODAT", "CHOWN", "LCHOWN", "FCHOWNAT" ->
-                    createFsMutationEvent(tid, syscallName, paths, stackTrace)
+                in ProfilerSyscallCatalog.FILE_SYSTEM_MUTATIONS ->
+                    createFsMutationEvent(tid, syscallName, args, paths, stackTrace)
 
                 else -> Generic(tid, syscallName, args.toList(), paths, stackTrace)
             }
@@ -667,13 +668,14 @@ public sealed class TraceEvent {
         private fun createFsMutationEvent(
             tid: Tid,
             syscallName: String,
+            args: LongArray,
             paths: List<String>,
             stackTrace: List<String>?,
         ): TraceEvent {
             return if (paths.isNotEmpty()) {
                 FsMutation(tid, syscallName, paths, stackTrace)
             } else {
-                Generic(tid, syscallName, emptyList(), paths, stackTrace)
+                Generic(tid, syscallName, args.toList(), paths, stackTrace)
             }
         }
     }

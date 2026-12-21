@@ -39,7 +39,6 @@ import org.springframework.transaction.interceptor.TransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.beans.factory.annotation.BeanFactoryAnnotationUtils;
-import org.springframework.core.BridgeMethodResolver;
 import org.springframework.transaction.interceptor.TransactionAspectSupport;
 
 /** Explicit S0 boundary; binding is not manifest approval or protected readiness. */
@@ -50,25 +49,31 @@ public final class BoundInvocationInterceptor implements MethodInterceptor {
             "determineTransactionManager",
             MethodType.methodType(TransactionManager.class, TransactionAttribute.class, Class.class));
     private static final ThreadLocal<ExecutionContext> ACTIVE = new ThreadLocal<>();
+    private sealed interface TransactionBoundaryMode
+            permits TransactionBoundaryMode.SimpleS0, TransactionBoundaryMode.JdbcS2 {
+        record SimpleS0() implements TransactionBoundaryMode {}
+        record JdbcS2(SpringTransactionGuard guard) implements TransactionBoundaryMode {}
+    }
+
     private final InvocationDispatcher dispatcher;
-    private final SpringTransactionGuard jdbcGuard;
+    private final TransactionBoundaryMode mode;
     private final Advisor dispatchAdvisor = new DispatchAdvisor(this);
     private volatile Placement proof;
     private Runnable bindingGuard = () -> {};
 
     /** Production construction requires the final adapter backed by an actual owned runtime/domain. */
     public BoundInvocationInterceptor(InvocationDispatcher dispatcher) {
-        this(dispatcher, false, null);
+        this(dispatcher, false, new TransactionBoundaryMode.SimpleS0());
     }
 
     public BoundInvocationInterceptor(ManagedRuntimeDispatcher dispatcher, SpringTransactionGuard jdbcGuard) {
-        this(dispatcher, false, Objects.requireNonNull(jdbcGuard));
+        this(dispatcher, false, new TransactionBoundaryMode.JdbcS2(Objects.requireNonNull(jdbcGuard)));
     }
 
     private BoundInvocationInterceptor(InvocationDispatcher dispatcher, boolean trustedHostCharacterization,
-                                       SpringTransactionGuard jdbcGuard) {
+                                       TransactionBoundaryMode mode) {
         this.dispatcher = Objects.requireNonNull(dispatcher);
-        this.jdbcGuard = jdbcGuard;
+        this.mode = Objects.requireNonNull(mode);
         if (!trustedHostCharacterization && !(dispatcher instanceof ManagedRuntimeDispatcher)) {
             throw new IllegalArgumentException("Production Spring dispatch requires ManagedRuntimeDispatcher; "
                     + "arbitrary dispatch is available only through forTrustedHostCharacterization");
@@ -81,12 +86,13 @@ public final class BoundInvocationInterceptor implements MethodInterceptor {
      * This factory neither grants an ownership capability nor establishes native protection.
      */
     public static BoundInvocationInterceptor forTrustedHostCharacterization(InvocationDispatcher dispatcher) {
-        return new BoundInvocationInterceptor(dispatcher, true, null);
+        return new BoundInvocationInterceptor(dispatcher, true, new TransactionBoundaryMode.SimpleS0());
     }
 
     public static BoundInvocationInterceptor forTrustedHostCharacterization(InvocationDispatcher dispatcher,
                                                                            SpringTransactionGuard jdbcGuard) {
-        return new BoundInvocationInterceptor(dispatcher, true, Objects.requireNonNull(jdbcGuard));
+        return new BoundInvocationInterceptor(dispatcher, true,
+                new TransactionBoundaryMode.JdbcS2(Objects.requireNonNull(jdbcGuard)));
     }
 
     /**
@@ -141,15 +147,25 @@ public final class BoundInvocationInterceptor implements MethodInterceptor {
             throw rejected("Nested proxy topology has no S0 placement proof");
         }
         List<Advisor> advisors = List.of(advised.getAdvisors());
+        boolean validTransactionAdvisor = switch (mode) {
+            case TransactionBoundaryMode.SimpleS0 ignored ->
+                    transaction.getAdvice().getClass() == TransactionInterceptor.class;
+            case TransactionBoundaryMode.JdbcS2 s2 ->
+                    transaction == s2.guard().transactionAdvisor();
+        };
         if (advisors.size() != 4 || advisors.getFirst() != dispatchAdvisor
                 || advisors.get(1) != transaction || advisors.get(2) != diagnosis
                 || advisors.get(3) != authorization
-                || (jdbcGuard == null ? transaction.getAdvice().getClass() != TransactionInterceptor.class
-                : transaction != jdbcGuard.transactionAdvisor())) {
+                || !validTransactionAdvisor) {
             throw rejected("Required order: dispatch, transaction, diagnosis, authorization");
         }
-        if (jdbcGuard != null && diagnosis != jdbcGuard.diagnosisAdvisor()) {
-            throw rejected("S2 diagnosis must be the exact JDBC commit/evidence guard");
+        switch (mode) {
+            case TransactionBoundaryMode.SimpleS0 ignored -> { }
+            case TransactionBoundaryMode.JdbcS2 s2 -> {
+                if (diagnosis != s2.guard().diagnosisAdvisor()) {
+                    throw rejected("S2 diagnosis must be the exact JDBC commit/evidence guard");
+                }
+            }
         }
         List<Object> advice = advisors.stream().map(advisor -> (Object) advisor.getAdvice()).toList();
         if (advice.stream().anyMatch(item -> !(item instanceof MethodInterceptor))
@@ -159,10 +175,14 @@ public final class BoundInvocationInterceptor implements MethodInterceptor {
         Set<Method> approved = Set.copyOf(methods);
         if (approved.isEmpty()) throw rejected("No approved synchronous methods");
         for (Method method : approved) {
-            Method implementation = BridgeMethodResolver.findBridgedMethod(AopUtils.getMostSpecificMethod(method, target.getClass()));
+            Method implementation = SpringDeploymentSupport.bridgedSpecificMethod(method, target.getClass());
+            boolean returnAllowed = materialized(implementation.getReturnType()) || switch (mode) {
+                case TransactionBoundaryMode.SimpleS0 ignored -> false;
+                case TransactionBoundaryMode.JdbcS2 ignored -> implementation.getReturnType().isRecord();
+            };
             if (!method.getDeclaringClass().isInterface()
                     || !advised.isInterfaceProxied(method.getDeclaringClass())
-                    || (!materialized(implementation.getReturnType()) && (jdbcGuard == null || !implementation.getReturnType().isRecord()))
+                    || !returnAllowed
                     || (method.isSynthetic() && !method.isBridge())
                     || Arrays.stream(method.getParameterTypes()).anyMatch(
                             type -> type.getName().equals("kotlin.coroutines.Continuation"))) {
@@ -173,20 +193,29 @@ public final class BoundInvocationInterceptor implements MethodInterceptor {
         TransactionInterceptor tx = (TransactionInterceptor) transaction.getAdvice();
         TransactionManager manager = tx.getTransactionManager();
         TransactionAttributeSource attributes = tx.getTransactionAttributeSource();
-        if (!(manager instanceof PlatformTransactionManager) || attributes == null
-                || (jdbcGuard == null && attributes.getClass() != MatchAlwaysTransactionAttributeSource.class)) {
+        boolean attributesAllowed = attributes != null && switch (mode) {
+            case TransactionBoundaryMode.SimpleS0 ignored ->
+                    attributes.getClass() == MatchAlwaysTransactionAttributeSource.class;
+            case TransactionBoundaryMode.JdbcS2 ignored -> true;
+        };
+        if (!(manager instanceof PlatformTransactionManager) || !attributesAllowed) {
             throw rejected("S0 requires one explicit synchronous transaction manager and attributes");
         }
-        if (jdbcGuard == null && transactionManagerBeanName(tx) != null) {
-            throw rejected("S0 forbids named transaction manager resolution");
-        }
-        if (jdbcGuard == null && BeanFactoryAnnotationUtils.getQualifierValue(target.getClass()) != null) {
-            throw rejected("S0 forbids qualified target transaction manager resolution");
+        switch (mode) {
+            case TransactionBoundaryMode.SimpleS0 ignored -> {
+                if (transactionManagerBeanName(tx) != null) {
+                    throw rejected("S0 forbids named transaction manager resolution");
+                }
+                if (BeanFactoryAnnotationUtils.getQualifierValue(target.getClass()) != null) {
+                    throw rejected("S0 forbids qualified target transaction manager resolution");
+                }
+            }
+            case TransactionBoundaryMode.JdbcS2 ignored -> { }
         }
         Map<Method, TransactionSnapshot> definitions = approved.stream().collect(Collectors.toUnmodifiableMap(
-                method -> method, method -> transactionDefinition(tx, attributes, method, target.getClass(), jdbcGuard, manager, advice.get(3))));
+                method -> method, method -> transactionDefinition(tx, attributes, method, target.getClass(), mode, manager, advice.get(3))));
         Placement candidate = new Placement(proxy, advised, source, target, advisors, advice,
-                approved, tx, manager, attributes, definitions, bindingGuard, jdbcGuard);
+                approved, tx, manager, attributes, definitions, bindingGuard, mode);
         candidate.validate();
         proof = candidate;
     }
@@ -250,8 +279,11 @@ public final class BoundInvocationInterceptor implements MethodInterceptor {
             current.validate(); // Recheck after queueing, before any transaction/body entry.
             ACTIVE.set(new ExecutionContext(dispatcher, current.manager, Thread.currentThread()));
             try {
-                return jdbcGuard == null ? proceedOnce.proceed() : preserveFatalIdentity(() -> jdbcGuard.execute(proceedOnce,
-                        dispatcher instanceof ManagedRuntimeDispatcher owned ? owned.generation() : null));
+                return switch (mode) {
+                    case TransactionBoundaryMode.SimpleS0 ignored -> proceedOnce.proceed();
+                    case TransactionBoundaryMode.JdbcS2 s2 -> preserveFatalIdentity(() -> s2.guard().execute(proceedOnce,
+                            dispatcher instanceof ManagedRuntimeDispatcher owned ? owned.generation() : null));
+                };
             } finally {
                 ACTIVE.remove();
             }
@@ -285,16 +317,26 @@ public final class BoundInvocationInterceptor implements MethodInterceptor {
 
     private static TransactionSnapshot transactionDefinition(TransactionInterceptor transaction,
                                                             TransactionAttributeSource source, Method method, Class<?> target,
-                                                            SpringTransactionGuard jdbcGuard, TransactionManager manager, Object authorizationAdvice) {
-        if (jdbcGuard != null) jdbcGuard.validate(manager, source, method, target);
+                                                            TransactionBoundaryMode mode, TransactionManager manager, Object authorizationAdvice) {
+        switch (mode) {
+            case TransactionBoundaryMode.SimpleS0 ignored -> { }
+            case TransactionBoundaryMode.JdbcS2 s2 -> s2.guard().validate(manager, source, method, target);
+        }
         TransactionAttribute attribute = source.getTransactionAttribute(method, target);
-        if (attribute == null || attribute.getClass() != RuleBasedTransactionAttribute.class
-                || (jdbcGuard == null && (attribute.getPropagationBehavior() != TransactionDefinition.PROPAGATION_REQUIRED
-                || attribute.getQualifier() != null))) {
+        if (attribute == null || attribute.getClass() != RuleBasedTransactionAttribute.class) {
             throw rejected("S0 requires explicit unqualified REQUIRED transaction metadata: " + method);
         }
-        if (jdbcGuard == null && effectiveTransactionManager(transaction, attribute, target) != manager) {
-            throw rejected("S0 effective transaction manager does not match proved manager: " + method);
+        switch (mode) {
+            case TransactionBoundaryMode.SimpleS0 ignored -> {
+                if (attribute.getPropagationBehavior() != TransactionDefinition.PROPAGATION_REQUIRED
+                        || attribute.getQualifier() != null) {
+                    throw rejected("S0 requires explicit unqualified REQUIRED transaction metadata: " + method);
+                }
+                if (effectiveTransactionManager(transaction, attribute, target) != manager) {
+                    throw rejected("S0 effective transaction manager does not match proved manager: " + method);
+                }
+            }
+            case TransactionBoundaryMode.JdbcS2 ignored -> { }
         }
         RuleBasedTransactionAttribute ruleBased = (RuleBasedTransactionAttribute) attribute;
         if (authorizationAdvice instanceof AuthorizationRollbackContract contract) contract.validateRollback(attribute, method, target);
@@ -328,16 +370,20 @@ public final class BoundInvocationInterceptor implements MethodInterceptor {
                              List<Advisor> advisors, List<Object> advice, Set<Method> methods,
                              TransactionInterceptor transaction, TransactionManager manager,
                              TransactionAttributeSource attributes, Map<Method, TransactionSnapshot> definitions, Runnable bindingGuard,
-                             SpringTransactionGuard jdbcGuard) {
+                             TransactionBoundaryMode mode) {
         void validate() {
             bindingGuard.run();
             if (!advised.isFrozen() || advised.getTargetSource() != source
                     || advised.isExposeProxy() || advised.isPreFiltered()) {
                 throw rejected("Proxy is mutable, replaced, exposed or prefiltered");
             }
+            boolean beanNameAllowed = switch (mode) {
+                case TransactionBoundaryMode.SimpleS0 ignored -> transactionManagerBeanName(transaction) == null;
+                case TransactionBoundaryMode.JdbcS2 ignored -> true;
+            };
             if (transaction.getTransactionManager() != manager
                     || transaction.getTransactionAttributeSource() != attributes
-                    || (jdbcGuard == null && transactionManagerBeanName(transaction) != null)) {
+                    || !beanNameAllowed) {
                 throw rejected("Transaction manager or attribute source changed");
             }
             Advisor[] actual = advised.getAdvisors();
@@ -352,7 +398,7 @@ public final class BoundInvocationInterceptor implements MethodInterceptor {
                 }
             }
             for (Method method : methods) {
-                if (!transactionDefinition(transaction, attributes, method, target.getClass(), jdbcGuard, manager, advice.get(3)).equals(definitions.get(method))) {
+                if (!transactionDefinition(transaction, attributes, method, target.getClass(), mode, manager, advice.get(3)).equals(definitions.get(method))) {
                     throw rejected("Effective transaction definition changed: " + method);
                 }
                 List<Object> resolved = DefaultAdvisorChainFactory.INSTANCE

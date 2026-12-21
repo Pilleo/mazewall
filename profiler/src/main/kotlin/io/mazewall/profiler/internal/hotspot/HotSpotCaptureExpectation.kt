@@ -15,6 +15,10 @@ internal sealed interface HotSpotCaptureExpectation {
         val target: HotSpotObservationTarget,
     ) : HotSpotCaptureExpectation {
         override val schema: ULong = 3uL
-        override val runtimeProfile: String = "otel_hotspot25_observed_v1"
+        override val runtimeProfile: String = RUNTIME_PROFILE
+
+        companion object {
+            const val RUNTIME_PROFILE = "otel_hotspot25_observed_v1"
+        }
     }
 }

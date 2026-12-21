@@ -1,5 +1,8 @@
+@file:OptIn(MazewallInternal::class)
+
 package io.mazewall.portal
 
+import io.mazewall.platform.lifecycle.MazewallInternal
 import java.net.ConnectException
 import java.net.UnixDomainSocketAddress
 import java.nio.channels.FileChannel
@@ -10,7 +13,6 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
-import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
 
 /** Process-lifetime exclusion for the operator launcher; the inode persists across crashes. */
@@ -46,10 +48,10 @@ internal class PortalIsolatedLauncherLock private constructor(
                     require(!Files.isSymbolicLink(lockPath) && Files.isRegularFile(lockPath, NOFOLLOW_LINKS)) {
                         "isolated launcher lock is not a real regular file"
                     }
-                    require(identity(lockPath, "unix:uid") == expectedOwnerUid) {
+                    require(PosixPathTrust.unixId(lockPath, "unix:uid") == expectedOwnerUid) {
                         "isolated launcher lock has an unexpected owner"
                     }
-                    require(Files.getPosixFilePermissions(lockPath, NOFOLLOW_LINKS).none { it in WRITABLE_BY_OTHERS }) {
+                    require(Files.getPosixFilePermissions(lockPath, NOFOLLOW_LINKS).none { it in PosixPathTrust.WRITABLE_BY_OTHERS }) {
                         "isolated launcher lock is writable by another identity"
                     }
                     val lock =
@@ -66,12 +68,6 @@ internal class PortalIsolatedLauncherLock private constructor(
                 rollback = { channel.close() },
             )
         }
-
-        private val WRITABLE_BY_OTHERS =
-            setOf(
-                PosixFilePermission.GROUP_WRITE,
-                PosixFilePermission.OTHERS_WRITE,
-            )
     }
 }
 
@@ -84,11 +80,14 @@ internal object PortalIsolatedLauncherSocket {
         if (!Files.exists(socketPath, NOFOLLOW_LINKS)) return
         require(!Files.isSymbolicLink(socketPath)) { "isolated launcher endpoint is a symbolic link" }
         val mode = (Files.getAttribute(socketPath, "unix:mode", NOFOLLOW_LINKS) as Number).toInt()
-        require(mode and FILE_TYPE_MASK == SOCKET_TYPE) { "isolated launcher endpoint is not a Unix socket" }
-        require(identity(socketPath, "unix:uid") == expectedOwnerUid && identity(socketPath, "unix:gid") == expectedGroupGid) {
+        require(mode and PosixPathTrust.FILE_TYPE_MASK == PosixPathTrust.SOCKET_TYPE) { "isolated launcher endpoint is not a Unix socket" }
+        require(
+            PosixPathTrust.unixId(socketPath, "unix:uid") == expectedOwnerUid &&
+                PosixPathTrust.unixId(socketPath, "unix:gid") == expectedGroupGid,
+        ) {
             "isolated launcher endpoint has unexpected ownership"
         }
-        require(mode and PERMISSION_MASK == SOCKET_PERMISSIONS) {
+        require(mode and PosixPathTrust.PERMISSION_MASK == SOCKET_PERMISSIONS) {
             "isolated launcher endpoint has unexpected permissions"
         }
         val live =
@@ -102,9 +101,6 @@ internal object PortalIsolatedLauncherSocket {
         Files.delete(socketPath)
     }
 
-    private const val FILE_TYPE_MASK = 0xF000
-    private const val SOCKET_TYPE = 0xC000
-    private const val PERMISSION_MASK = 0x1FF
     private const val SOCKET_PERMISSIONS = 0x1B0 // 0660
 }
 
@@ -163,11 +159,14 @@ internal object PortalIsolatedLauncherRecovery {
     ) {
         require(!Files.isSymbolicLink(socket)) { "isolated worker endpoint is a symbolic link" }
         val mode = (Files.getAttribute(socket, "unix:mode", NOFOLLOW_LINKS) as Number).toInt()
-        require(mode and FILE_TYPE_MASK == SOCKET_TYPE && mode and PERMISSION_MASK == WORKER_SOCKET_PERMISSIONS) {
+        require(
+            mode and PosixPathTrust.FILE_TYPE_MASK == PosixPathTrust.SOCKET_TYPE &&
+                mode and PosixPathTrust.PERMISSION_MASK == WORKER_SOCKET_PERMISSIONS,
+        ) {
             "isolated worker endpoint has an unexpected type or mode"
         }
-        val uid = identity(socket, "unix:uid")
-        val gid = identity(socket, "unix:gid")
+        val uid = PosixPathTrust.unixId(socket, "unix:uid")
+        val gid = PosixPathTrust.unixId(socket, "unix:gid")
         require(uid in registry.workerUidStart..registry.workerUidEndInclusive) {
             "isolated worker endpoint has an unexpected owner"
         }
@@ -184,30 +183,17 @@ internal object PortalIsolatedLauncherRecovery {
         require(!Files.isSymbolicLink(path) && Files.isDirectory(path, NOFOLLOW_LINKS)) {
             "isolated launcher recovery entry is not a real directory"
         }
-        require(identity(path, "unix:uid") == ownerUid) {
+        require(PosixPathTrust.unixId(path, "unix:uid") == ownerUid) {
             "isolated launcher recovery directory has an unexpected owner"
         }
-        require(Files.getPosixFilePermissions(path, NOFOLLOW_LINKS).none { it in WRITABLE_BY_OTHERS }) {
+        require(Files.getPosixFilePermissions(path, NOFOLLOW_LINKS).none { it in PosixPathTrust.WRITABLE_BY_OTHERS }) {
             "isolated launcher recovery directory is writable by another identity"
         }
     }
 
     private const val ROOT_UID = 0L
-    private const val FILE_TYPE_MASK = 0xF000
-    private const val SOCKET_TYPE = 0xC000
-    private const val PERMISSION_MASK = 0x1FF
     private const val WORKER_SOCKET_PERMISSIONS = 0x180 // 0600
     private const val WORKER_SOCKET_NAME = "worker.sock"
     private val CGROUP_NAME = Regex("portal-[1-9][0-9]*-[1-9][0-9]*")
     private val ENDPOINT_NAME = Regex("launch-[A-Za-z0-9._-]+")
-    private val WRITABLE_BY_OTHERS =
-        setOf(
-            PosixFilePermission.GROUP_WRITE,
-            PosixFilePermission.OTHERS_WRITE,
-        )
 }
-
-private fun identity(
-    path: Path,
-    attribute: String,
-): Long = (Files.getAttribute(path, attribute, NOFOLLOW_LINKS) as Number).toLong()

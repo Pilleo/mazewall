@@ -2,10 +2,9 @@ package io.mazewall.portal.worker
 
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.portal.PortalOpenFileLimit
+import io.mazewall.portal.PortalWorkerArgs
 
 internal object PortalWorkerOpenFiles {
-    private const val PREFIX_INDEX = 1
-
     fun apply(args: Array<String>): Int? {
         val cap = parse(args) ?: return null
         val inherited = PortalOpenFileLimit.readSelf()
@@ -16,11 +15,5 @@ internal object PortalWorkerOpenFiles {
     }
 
     /** The broker puts the optional cap immediately after the socket path. */
-    fun parse(args: Array<String>): Int? {
-        if (args.getOrNull(PREFIX_INDEX) != PortalOpenFileLimit.ARGUMENT) return null
-        require(args.getOrNull(PREFIX_INDEX + 2) != PortalOpenFileLimit.ARGUMENT) { "duplicate worker open-file limit" }
-        val raw = args.getOrNull(PREFIX_INDEX + 1)
-        return raw?.toIntOrNull()?.takeIf { it > 0 && it.toString() == raw }
-            ?: throw IllegalArgumentException("invalid required worker open-file limit")
-    }
+    fun parse(args: Array<String>): Int? = PortalWorkerArgs.parsePrefixOpenFileLimit(args)
 }

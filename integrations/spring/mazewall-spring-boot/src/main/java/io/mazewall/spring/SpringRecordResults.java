@@ -78,12 +78,12 @@ final class SpringRecordResults {
     }
 
     private static boolean sameDeployment(Class<?> type, Class<?> deployment) {
-        var actual = type.getProtectionDomain().getCodeSource();
-        var expected = deployment.getProtectionDomain().getCodeSource();
-        if (type.getClassLoader() != deployment.getClassLoader() || actual == null || expected == null
-                || actual.getLocation() == null || expected.getLocation() == null) return false;
-        try { return actual.getLocation().toURI().equals(expected.getLocation().toURI()); }
-        catch (java.net.URISyntaxException failure) { throw new IllegalStateException("Invalid reviewed record origin", failure); }
+        return switch (SpringDeploymentSupport.sameCodeSourceOrigin(type, deployment)) {
+            case SpringDeploymentSupport.OriginMatch.Match ignored -> true;
+            case SpringDeploymentSupport.OriginMatch.Mismatch ignored -> false;
+            case SpringDeploymentSupport.OriginMatch.Malformed malformed ->
+                throw new IllegalStateException("Invalid reviewed record origin", malformed.cause());
+        };
     }
     private static IllegalStateException rejected() { return new IllegalStateException("Result requires a public same-deployment record with1-16 scalar/String components and conventional field accessors, without serialization hooks"); }
     static final class InvalidValue extends IllegalArgumentException {

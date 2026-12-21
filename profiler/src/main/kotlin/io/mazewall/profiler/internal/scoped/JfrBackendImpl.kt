@@ -33,14 +33,23 @@ private class ScopeFenceEvent : Event() {
     var phase: Int = 0
 }
 
-internal data class RawJfrEvent(
-    val typeName: String,
-    val startTime: Instant,
-    val endTime: Instant,
-    val fenceSeq: Long = 0L,
-    val fencePhase: Int = 0,
-    val socketWrite: JfrSocketWriteEvent? = null,
-)
+internal sealed interface RawJfrEvent {
+    data class Fence(
+        val startTime: Instant,
+        val endTime: Instant,
+        val scopeSeq: Long,
+        val phase: Int,
+    ) : RawJfrEvent
+
+    data class DataLoss(
+        val startTime: Instant,
+        val endTime: Instant,
+    ) : RawJfrEvent
+
+    data class SocketWrite(
+        val socketWrite: JfrSocketWriteEvent,
+    ) : RawJfrEvent
+}
 
 /**
  * Pure causal filter over decoded JFR events for unit testing without spawning a real `Recording`.
@@ -61,14 +70,14 @@ internal object JfrFenceFilter {
     ): JfrWindowDump {
         val beginTs = events.firstFenceBegin(scopeSeq)
         val endTs = events.lastFenceEnd(scopeSeq)
-        val dataLossSeen = events.any { it.typeName == DATA_LOSS_EVENT_NAME }
+        val dataLossSeen = events.any { it is RawJfrEvent.DataLoss }
         if (beginTs == null || endTs == null || dataLossSeen) {
             return JfrWindowDump(emptyList(), ringWrapped = true)
         }
         val matched = events
             .asSequence()
-            .filter { it.typeName == SOCKET_WRITE_EVENT_NAME }
-            .mapNotNull { it.socketWrite }
+            .filterIsInstance<RawJfrEvent.SocketWrite>()
+            .map { it.socketWrite }
             .filter { !it.endTime.isBefore(beginTs) && !it.startTime.isAfter(endTs) }
             .toList()
         return JfrWindowDump(matched, ringWrapped = false)
@@ -76,13 +85,15 @@ internal object JfrFenceFilter {
 
     private fun List<RawJfrEvent>.firstFenceBegin(scopeSeq: Long): Instant? =
         asSequence()
-            .filter { it.typeName == FENCE_EVENT_NAME && it.fenceSeq == scopeSeq && it.fencePhase == PHASE_BEGIN }
+            .filterIsInstance<RawJfrEvent.Fence>()
+            .filter { it.scopeSeq == scopeSeq && it.phase == PHASE_BEGIN }
             .map { it.startTime }
             .minOrNull()
 
     private fun List<RawJfrEvent>.lastFenceEnd(scopeSeq: Long): Instant? =
         asSequence()
-            .filter { it.typeName == FENCE_EVENT_NAME && it.fenceSeq == scopeSeq && it.fencePhase == PHASE_END }
+            .filterIsInstance<RawJfrEvent.Fence>()
+            .filter { it.scopeSeq == scopeSeq && it.phase == PHASE_END }
             .map { it.endTime }
             .maxOrNull()
 }
@@ -192,27 +203,18 @@ private class JfrBackendImpl : JfrBackend {
     }
 
     private fun toRawEvent(event: RecordedEvent): RawJfrEvent? =
-        when (val name = event.eventType.name) {
-            JfrFenceFilter.FENCE_EVENT_NAME -> RawJfrEvent(
-                typeName = name,
+        when (event.eventType.name) {
+            JfrFenceFilter.FENCE_EVENT_NAME -> RawJfrEvent.Fence(
                 startTime = event.startTime,
                 endTime = event.endTime,
-                fenceSeq = event.getLong("scopeSeq"),
-                fencePhase = event.getInt("phase"),
+                scopeSeq = event.getLong("scopeSeq"),
+                phase = event.getInt("phase"),
             )
-            JfrFenceFilter.DATA_LOSS_EVENT_NAME -> RawJfrEvent(
-                typeName = name,
+            JfrFenceFilter.DATA_LOSS_EVENT_NAME -> RawJfrEvent.DataLoss(
                 startTime = event.startTime,
                 endTime = event.endTime,
             )
-            JfrFenceFilter.SOCKET_WRITE_EVENT_NAME -> parseSocketWrite(event)?.let { write ->
-                RawJfrEvent(
-                    typeName = name,
-                    startTime = event.startTime,
-                    endTime = event.endTime,
-                    socketWrite = write,
-                )
-            }
+            JfrFenceFilter.SOCKET_WRITE_EVENT_NAME -> parseSocketWrite(event)?.let(RawJfrEvent::SocketWrite)
             else -> null
         }
 

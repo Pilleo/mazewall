@@ -24,7 +24,6 @@ import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.aop.target.SingletonTargetSource;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
-import org.springframework.core.BridgeMethodResolver;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.util.ClassUtils;
 
@@ -185,7 +184,7 @@ public final class SpringOperationBinder {
         List<Method> approved = new ArrayList<>();
         for (Class<?> contract : advised.getProxiedInterfaces()) {
             for (Method method : contract.getMethods()) {
-                Method actual = BridgeMethodResolver.findBridgedMethod(AopUtils.getMostSpecificMethod(method, type));
+                Method actual = SpringDeploymentSupport.bridgedSpecificMethod(method, type);
                 if (!methodDescriptor(actual).equals(binding.getAdapterIdentity().get("methodDescriptor"))) continue;
                 if (resources != null && !sameOrdinaryJarOrigin(type, actual.getDeclaringClass())) {
                     throw rejected("Actual method implementation is outside the prepared ordinary JAR");
@@ -219,7 +218,7 @@ public final class SpringOperationBinder {
             Object bean = beans.getBean(name);
             Class<?> type = AopUtils.getTargetClass(bean);
             for (Method method : operationDeclarations(bean)) {
-                Method actual = BridgeMethodResolver.findBridgedMethod(AopUtils.getMostSpecificMethod(method, type));
+                Method actual = SpringDeploymentSupport.bridgedSpecificMethod(method, type);
                 if (operationMarker(method, actual) != null && bean != boundBean) {
                     throw rejected("Required annotated bean is unbound: " + name + ":" + methodDescriptor(method));
                 }
@@ -235,13 +234,13 @@ public final class SpringOperationBinder {
             for (Class<?> contract : advised.getProxiedInterfaces()) {
                 for (Method method : contract.getMethods()) {
                     if (Modifier.isPublic(method.getModifiers()) && !Modifier.isStatic(method.getModifiers())) {
-                        reachable.add(BridgeMethodResolver.findBridgedMethod(AopUtils.getMostSpecificMethod(method, type)));
+                        reachable.add(SpringDeploymentSupport.bridgedSpecificMethod(method, type));
                     }
                 }
             }
         }
         for (Method method : operationDeclarations(bean)) {
-            Method actual = BridgeMethodResolver.findBridgedMethod(AopUtils.getMostSpecificMethod(method, type));
+            Method actual = SpringDeploymentSupport.bridgedSpecificMethod(method, type);
             MazewallOperation marker = operationMarker(method, actual);
             if (marker != null && (!Modifier.isPublic(method.getModifiers()) || Modifier.isStatic(method.getModifiers())
                     || !Modifier.isPublic(actual.getModifiers()) || Modifier.isStatic(actual.getModifiers())
@@ -298,17 +297,11 @@ public final class SpringOperationBinder {
     }
 
     static boolean sameOrdinaryJarOrigin(Class<?> selected, Class<?> declaring) {
-        var selectedSource = selected.getProtectionDomain().getCodeSource();
-        var declaringSource = declaring.getProtectionDomain().getCodeSource();
-        if (selected.getClassLoader() != declaring.getClassLoader() || selectedSource == null || declaringSource == null) return false;
-        var selectedLocation = selectedSource.getLocation();
-        var declaringLocation = declaringSource.getLocation();
-        if (selectedLocation == null || declaringLocation == null) return false;
-        try {
-            return selectedLocation.toURI().equals(declaringLocation.toURI());
-        } catch (java.net.URISyntaxException malformedOrigin) {
-            return false;
-        }
+        return switch (SpringDeploymentSupport.sameCodeSourceOrigin(selected, declaring)) {
+            case SpringDeploymentSupport.OriginMatch.Match ignored -> true;
+            case SpringDeploymentSupport.OriginMatch.Mismatch ignored -> false;
+            case SpringDeploymentSupport.OriginMatch.Malformed ignored -> false;
+        };
     }
 
     private static IllegalStateException rejected(String message) {

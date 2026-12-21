@@ -22,11 +22,15 @@ public data class PortalParentAuthorization(
 
     public fun frame(): PortalFrame = PortalFrame(PortalKind.Request, 0, METHOD, record(), 0)
 
-    private fun record(): ByteArray {
-        val version = if (isolatedLaunch == null) 2 else 3
-        val identity = isolatedLaunch?.recordFields().orEmpty()
-        return "format=$version\nsession=$session\nchildPid=$childPid\n${identity}launch=$launch\nresources=$resources\n".toByteArray(Charsets.US_ASCII)
-    }
+    private fun record(): ByteArray =
+        AsciiRecordCodec.encode {
+            AsciiRecordCodec.appendField(this, "format", if (isolatedLaunch == null) "2" else "3")
+            AsciiRecordCodec.appendField(this, "session", session)
+            AsciiRecordCodec.appendField(this, "childPid", childPid)
+            isolatedLaunch?.let { append(it.recordFields()) }
+            AsciiRecordCodec.appendField(this, "launch", launch)
+            AsciiRecordCodec.appendField(this, "resources", resources)
+        }
 
     public fun acknowledgement(): PortalFrame = PortalFrame(PortalKind.Response, 0, METHOD, frame().payload, 0)
 
@@ -113,10 +117,7 @@ public data class PortalParentAuthorization(
             }
             require(frame.payload.size <= PortalChannel.MAX_CONTROL_BYTES) { "oversized parent startup authorization" }
             val bytes = frame.payload.copyToByteArray()
-            require(bytes.all { it == LF || it in PRINTABLE_ASCII }) { "parent startup authorization must be ASCII with LF" }
-            val text = bytes.toString(Charsets.US_ASCII)
-            require(text.endsWith('\n')) { "parent startup authorization must end with LF" }
-            val lines = text.removeSuffix("\n").split('\n')
+            val lines = AsciiRecordCodec.decodeLines(bytes, "parent startup authorization")
             val isolated = lines.firstOrNull() == "format=3"
             val expectedKeys =
                 if (isolated) {
@@ -124,25 +125,14 @@ public data class PortalParentAuthorization(
                 } else {
                     listOf("format", "session", "childPid", "launch", "resources")
                 }
-            require(lines.size == expectedKeys.size) { "invalid parent startup authorization field count" }
-            val values =
-                lines.zip(expectedKeys) { line, key ->
-                    require(line.startsWith("$key=")) { "invalid parent startup authorization field $key" }
-                    line.removePrefix("$key=")
-                }
+            val values = AsciiRecordCodec.decodeFieldValues(lines, expectedKeys, "parent startup authorization")
             require(values[0] == if (isolated) "3" else "2") { "unsupported parent startup authorization format" }
-            val childPid = canonicalPid(values[2])
+            val childPid = AsciiRecordCodec.decodePositivePid(values[2], "parent-authorized PID")
             val isolatedIdentity =
                 if (isolated) {
-                    val launchUuid =
-                        try {
-                            java.util.UUID.fromString(values[3])
-                        } catch (invalid: IllegalArgumentException) {
-                            throw IllegalArgumentException("invalid isolated launch UUID", invalid)
-                        }
                     PortalIsolatedLaunchIdentity(
-                        launchUuid,
-                        canonicalPid(values[4]),
+                        AsciiRecordCodec.decodeUuid(values[3], "isolated launch"),
+                        AsciiRecordCodec.decodePositivePid(values[4], "parent-authorized PID"),
                     )
                 } else {
                     null
@@ -159,15 +149,6 @@ public data class PortalParentAuthorization(
             require(permit.record().contentEquals(bytes)) { "noncanonical parent startup authorization" }
             return permit
         }
-
-        private fun canonicalPid(raw: String): Long {
-            val pid = requireNotNull(raw.toLongOrNull()) { "invalid parent-authorized PID" }
-            require(pid > 0 && raw == pid.toString()) { "noncanonical parent-authorized PID" }
-            return pid
-        }
-
-        private const val LF: Byte = 10
-        private val PRINTABLE_ASCII = 32.toByte()..126.toByte()
     }
 }
 

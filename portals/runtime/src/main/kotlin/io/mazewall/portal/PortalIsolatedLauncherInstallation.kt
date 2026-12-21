@@ -1,5 +1,8 @@
+@file:OptIn(MazewallInternal::class)
+
 package io.mazewall.portal
 
+import io.mazewall.platform.lifecycle.MazewallInternal
 import java.io.BufferedInputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -12,7 +15,7 @@ import java.security.MessageDigest
 /** Validates the root-owned immutable installation consumed by the privileged launcher. */
 internal object PortalIsolatedLauncherInstallation {
     fun load(path: Path): PortalIsolatedLauncherRegistry {
-        require(currentUid() == ROOT_UID) { "isolated launcher must run as root" }
+        require(PosixPathTrust.currentUid() == ROOT_UID) { "isolated launcher must run as root" }
         val registry = readRegistry(path, ROOT_UID)
         validateParentChain(path)
         val cgroupRoot = requireNotNull(registry.cgroupRoot) { "isolated launcher requires an owned cgroup v2 root" }
@@ -50,9 +53,9 @@ internal object PortalIsolatedLauncherInstallation {
         require(!Files.isSymbolicLink(path) && Files.isRegularFile(path, NOFOLLOW_LINKS)) {
             "isolated launcher registry must be a real regular file"
         }
-        require(unixId(path, "unix:uid") == expectedOwnerUid) { "isolated launcher registry has an unexpected owner" }
+        require(PosixPathTrust.unixId(path, "unix:uid") == expectedOwnerUid) { "isolated launcher registry has an unexpected owner" }
         val permissions = Files.getPosixFilePermissions(path, NOFOLLOW_LINKS)
-        require(permissions.none { it in WRITABLE_BY_OTHERS }) {
+        require(permissions.none { it in PosixPathTrust.WRITABLE_BY_OTHERS }) {
             "isolated launcher registry must not be writable by group or others"
         }
         return PortalIsolatedLauncherRegistry.decode(Files.readAllBytes(path))
@@ -64,8 +67,8 @@ internal object PortalIsolatedLauncherInstallation {
     ) {
         validatePath(path)
         require(Files.isRegularFile(path, NOFOLLOW_LINKS)) { "isolated launcher file is not regular: $path" }
-        require(unixId(path, "unix:uid") == ROOT_UID) { "isolated launcher file is not root-owned: $path" }
-        require(Files.getPosixFilePermissions(path, NOFOLLOW_LINKS).none { it in WRITABLE_BY_OTHERS }) {
+        require(PosixPathTrust.unixId(path, "unix:uid") == ROOT_UID) { "isolated launcher file is not root-owned: $path" }
+        require(Files.getPosixFilePermissions(path, NOFOLLOW_LINKS).none { it in PosixPathTrust.WRITABLE_BY_OTHERS }) {
             "isolated launcher file is writable by another identity: $path"
         }
         require(Files.isReadable(path) && (!executable || Files.isExecutable(path))) {
@@ -80,9 +83,9 @@ internal object PortalIsolatedLauncherInstallation {
     ) {
         validatePath(path)
         require(Files.isDirectory(path, NOFOLLOW_LINKS)) { "isolated launcher directory is absent: $path" }
-        require(unixId(path, "unix:uid") == expectedOwnerUid) { "isolated launcher directory has an unexpected owner: $path" }
+        require(PosixPathTrust.unixId(path, "unix:uid") == expectedOwnerUid) { "isolated launcher directory has an unexpected owner: $path" }
         val permissions = Files.getPosixFilePermissions(path, NOFOLLOW_LINKS)
-        require(permissions.none { it in WRITABLE_BY_OTHERS }) { "isolated launcher directory is writable by another identity: $path" }
+        require(permissions.none { it in PosixPathTrust.WRITABLE_BY_OTHERS }) { "isolated launcher directory is writable by another identity: $path" }
         requiredPermissions?.let { require(permissions == it) { "isolated launcher directory permissions differ from the required mode: $path" } }
     }
 
@@ -97,8 +100,8 @@ internal object PortalIsolatedLauncherInstallation {
         while (current != null) {
             require(!Files.isSymbolicLink(current)) { "isolated launcher path contains a symbolic link: $current" }
             require(Files.isDirectory(current, NOFOLLOW_LINKS)) { "isolated launcher path parent is not a directory: $current" }
-            require(unixId(current, "unix:uid") == ROOT_UID) { "isolated launcher path parent is not root-owned: $current" }
-            require(Files.getPosixFilePermissions(current, NOFOLLOW_LINKS).none { it in WRITABLE_BY_OTHERS }) {
+            require(PosixPathTrust.unixId(current, "unix:uid") == ROOT_UID) { "isolated launcher path parent is not root-owned: $current" }
+            require(Files.getPosixFilePermissions(current, NOFOLLOW_LINKS).none { it in PosixPathTrust.WRITABLE_BY_OTHERS }) {
                 "isolated launcher path parent is writable by another identity: $current"
             }
             current = current.parent
@@ -118,17 +121,5 @@ internal object PortalIsolatedLauncherInstallation {
             .formatHex(digest.digest())
     }
 
-    private fun currentUid(): Long = unixId(Path.of("/proc/self"), "unix:uid")
-
-    private fun unixId(
-        path: Path,
-        attribute: String,
-    ): Long = (Files.getAttribute(path, attribute, NOFOLLOW_LINKS) as Number).toLong()
-
     private const val ROOT_UID = 0L
-    private val WRITABLE_BY_OTHERS =
-        setOf(
-            PosixFilePermission.GROUP_WRITE,
-            PosixFilePermission.OTHERS_WRITE,
-        )
 }
