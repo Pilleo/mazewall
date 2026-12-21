@@ -1,24 +1,19 @@
 package io.mazewall.spring;
 
-import io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionStatus;
-
 /** Bounded, lock-confined failure and owner-history ledger for owner-bound lifecycle retirement. */
 final class BoundedFailureLedger {
     private final IllegalStateException unexpectedRetirement =
             new IllegalStateException("Unexpected owner retirement result");
     private Throwable startupFailure;
-    private Throwable cleanupFailure;
     private Throwable metadataFailure;
     private volatile Throwable retirementFailure;
     private Throwable firstOwnerHistory;
     private Throwable secondOwnerHistory;
-    private ManagedRuntimeAcquisitionStatus unexpectedOwnerResult;
     private Error deliveredFatal;
     private Error secondDeliveredFatal;
 
     void recordStartupFailure(Throwable failure) { startupFailure = failure; }
     Throwable startupFailure() { return startupFailure; }
-    void recordCleanupFailure(Throwable cleanup) { cleanupFailure = cleanup; }
     void recordMetadataFailure(Throwable metadata) { metadataFailure = metadata; }
     void recordRetirementFailure(Throwable failure) { retirementFailure = failure; }
     Throwable retirementFailure() { return retirementFailure; }
@@ -40,8 +35,7 @@ final class BoundedFailureLedger {
         }
     }
 
-    void recordUnexpectedOwnerResult(ManagedRuntimeAcquisitionStatus result) {
-        unexpectedOwnerResult = result;
+    void recordUnexpectedOwnerResult() {
         retirementFailure = unexpectedRetirement;
     }
 

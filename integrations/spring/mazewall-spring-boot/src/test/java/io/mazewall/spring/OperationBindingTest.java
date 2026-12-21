@@ -160,6 +160,18 @@ class OperationBindingTest {
         }
     }
 
+    @Test void missingOrBlankBeanNameRejectsWithIllegalStateException() throws Exception {
+        try (var fixture = new Fixture()) {
+            String descriptor = SpringOperationBinder.methodDescriptor(Bean.class.getMethod("run"));
+            String hash = SpringOperationBinder.classResourceSha256(Bean.class);
+            assertThrows(IllegalArgumentException.class, () -> new OperationBinding("write", OperationAdapter.SPRING_METHOD, hash, "resources-v1",
+                    Map.of("className", Bean.class.getName(), "methodDescriptor", descriptor)));
+            assertThrows(IllegalArgumentException.class, () -> artifact(fixture.target, descriptor, "   ", hash));
+            assertThrows(IllegalStateException.class, () -> fixture.binder().validateRequiredBindings(java.util.Arrays.asList("operation", null)));
+            assertThrows(IllegalStateException.class, () -> fixture.binder().validateRequiredBindings(List.of("   ")));
+        }
+    }
+
     @Test void singletonReplacementAndAdvisorDriftFailBeforeBody() throws Exception {
         try (var fixture = new Fixture()) {
             fixture.binder().bind(fixture.approval(fixture.proxy, Bean.class.getClassLoader(), fixture.artifact));

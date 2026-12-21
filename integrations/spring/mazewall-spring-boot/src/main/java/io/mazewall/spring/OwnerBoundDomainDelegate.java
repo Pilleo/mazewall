@@ -26,7 +26,6 @@ final class OwnerBoundDomainDelegate {
     private final InvocationContextBridge contexts;
     private final BoundedFailureLedger failures = new BoundedFailureLedger();
     private Thread startActor;
-    private InProcessDomain preparedDomain;
     private boolean effectInFlight;
     private boolean retirementRequested;
     private boolean retirementInFlight;
@@ -71,7 +70,6 @@ final class OwnerBoundDomainDelegate {
                 if (startActor != Thread.currentThread() || !effectInFlight) {
                     throw new IllegalStateException("Invalid preparation actor");
                 }
-                preparedDomain = domain;
             }
             result = new ManagedRuntimeDispatcher(runtime, domain, contexts);
         } catch (Throwable thrown) {
@@ -110,7 +108,6 @@ final class OwnerBoundDomainDelegate {
         }
         if (failure != null) {
             try { stop(); } catch (Throwable cleanup) {
-                synchronized (owner) { failures.recordCleanupFailure(cleanup); }
                 if (cleanup != failure) {
                     Throwable primary = cleanup instanceof Error && !(failure instanceof Error) ? cleanup : failure;
                     Throwable secondary = primary == cleanup ? failure : cleanup;
@@ -174,7 +171,7 @@ final class OwnerBoundDomainDelegate {
                     owner.setPhase(DomainLifecycle.Phase.CLOSED);
                 }
             } else {
-                failures.recordUnexpectedOwnerResult(result);
+                failures.recordUnexpectedOwnerResult();
             }
             if (result instanceof ManagedRuntimeAcquisitionStatus.Unknown && history instanceof Error fatal
                     && failures.claimUnknownFatal(fatal)) {

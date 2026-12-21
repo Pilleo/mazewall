@@ -16,6 +16,10 @@ import org.springframework.transaction.interceptor.TransactionAttribute;
 
 /** Narrow optional upstream PreAuthorize/PostAuthorize advice occupying the reviewed inside-transaction authorization slot. */
 public final class SpringSecurityMethodAdvice implements MethodInterceptor, AuthorizationRollbackContract {
+    private static final AccessDeniedException ACCESS_DENIED_PROBE =
+            new AccessDeniedException("authorization rollback compatibility probe");
+    private static final AuthorizationDeniedException AUTHORIZATION_DENIED_PROBE =
+            new AuthorizationDeniedException("authorization rollback compatibility probe");
     private static final String[] UNSUPPORTED = {
         "org.springframework.security.access.prepost.PreFilter", "org.springframework.security.access.prepost.PostFilter",
         "org.springframework.security.access.annotation.Secured", "jakarta.annotation.security.RolesAllowed",
@@ -36,8 +40,8 @@ public final class SpringSecurityMethodAdvice implements MethodInterceptor, Auth
     @Override public void validateRollback(TransactionAttribute attributes, Method method, Class<?> target) {
         Method actual = SpringDeploymentSupport.bridgedSpecificMethod(method, target);
         requireSupported(method, actual, target);
-        if (!attributes.rollbackOn(new AccessDeniedException("authorization rollback compatibility probe"))
-                || !attributes.rollbackOn(new AuthorizationDeniedException("authorization rollback compatibility probe"))) {
+        if (!attributes.rollbackOn(ACCESS_DENIED_PROBE)
+                || !attributes.rollbackOn(AUTHORIZATION_DENIED_PROBE)) {
             throw new IllegalStateException("Effective rollback rules suppress supported method-authorization denial");
         }
         if (postAuthorized(method, actual, target)

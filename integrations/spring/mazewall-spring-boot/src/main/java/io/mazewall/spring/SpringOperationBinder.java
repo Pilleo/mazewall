@@ -150,7 +150,7 @@ public final class SpringOperationBinder {
             throw rejected("Reviewed artifact/domain/runtime/resource generation/covered phases differ");
         }
         String beanName = binding.getAdapterIdentity().get("beanName");
-        if (!beans.containsSingleton(beanName) || !beans.isSingleton(beanName)) {
+        if (beanName == null || beanName.isBlank() || !beans.containsSingleton(beanName) || !beans.isSingleton(beanName)) {
             throw rejected("Required operation is not an existing singleton: " + beanName);
         }
         if (beans.containsBeanDefinition(beanName)) {
@@ -214,7 +214,7 @@ public final class SpringOperationBinder {
     /** Check the explicit protected scope before admitting traffic; an annotation alone never protects. */
     public synchronized void validateRequiredBindings(List<String> beanNames) throws Exception {
         for (String name : beanNames) {
-            if (!beans.containsSingleton(name)) throw rejected("Required scope contains an uninitialized/scoped bean: " + name);
+            if (name == null || name.isBlank() || !beans.containsSingleton(name)) throw rejected("Required scope contains an uninitialized/scoped bean: " + name);
             Object bean = beans.getBean(name);
             Class<?> type = AopUtils.getTargetClass(bean);
             for (Method method : operationDeclarations(bean)) {
