@@ -398,7 +398,7 @@ internal object AotBeanGraphExtractor {
                 waiver.allowedTargets.isNotEmpty()
             ) {
                 val callerSig =
-                    runCatching { MethodSignature.parse(waiver.caller) }.getOrNull()
+                    MethodSignature.parseOrNull(waiver.caller)
                         ?: throw SbobFailureException(
                             ExitCode.ERR_INVALID_CONFIGURATION,
                             "Waiver '${waiver.id}' has malformed caller signature '${waiver.caller}'",

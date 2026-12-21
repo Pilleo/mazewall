@@ -229,69 +229,14 @@ class SbobAgentSubprocessTest {
         return map
     }
 
-    private fun jarLauncherJava(): String =
-        """
-        package org.springframework.boot.loader.launch;
+    private fun readFixture(resourcePath: String): String =
+        checkNotNull(javaClass.classLoader.getResourceAsStream(resourcePath)) {
+            "Missing test resource: $resourcePath"
+        }.use { it.readBytes().toString(StandardCharsets.UTF_8) }
 
-        import java.lang.invoke.MethodHandles;
-        import java.lang.invoke.MethodType;
-        import java.nio.file.Path;
-        import java.util.jar.JarEntry;
-        import java.util.jar.JarFile;
+    private fun jarLauncherJava(): String = readFixture("fixtures/MiniLaunchedClassLoader.java.txt")
 
-        public final class JarLauncher {
-            public static void main(String[] args) throws Throwable {
-                Path jarPath = Path.of(JarLauncher.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-                ClassLoader launched = new ClassLoader(ClassLoader.getPlatformClassLoader()) {
-                    @Override
-                    protected Class<?> findClass(String name) throws ClassNotFoundException {
-                        String entryName = "BOOT-INF/classes/" + name.replace('.', '/') + ".class";
-                        try (JarFile jf = new JarFile(jarPath.toFile())) {
-                            JarEntry entry = jf.getJarEntry(entryName);
-                            if (entry == null) {
-                                throw new ClassNotFoundException(name);
-                            }
-                            byte[] bytes = jf.getInputStream(entry).readAllBytes();
-                            return defineClass(name, bytes, 0, bytes.length);
-                        } catch (Exception ex) {
-                            throw new ClassNotFoundException(name, ex);
-                        }
-                    }
-                };
-                Class<?> appClass = Class.forName("com.acme.orders.OrderApplication", true, launched);
-                MethodHandles.publicLookup()
-                    .findStatic(appClass, "main", MethodType.methodType(void.class, String[].class))
-                    .invokeExact(args);
-            }
-        }
-        """.trimIndent()
-
-    private fun orderAppJava(): String =
-        """
-        package com.acme.orders;
-
-        import java.lang.invoke.MethodHandles;
-
-        public final class OrderApplication {
-            public static void main(String[] args) throws Throwable {
-                if (args.length == 2 && "--load-dead-gadget".equals(args[0])) {
-                    try {
-                        Class<?> cls = OrderApplication.class.getClassLoader().loadClass(args[1]);
-                        MethodHandles.lookup().ensureInitialized(cls);
-                        System.out.println("UNEXPECTED_GADGET_LOADED");
-                    } catch (ExceptionInInitializerError err) {
-                        if (err.getCause() instanceof SecurityException) {
-                            System.out.println("POISON_BLOCKED");
-                            return;
-                        }
-                        throw err;
-                    }
-                    return;
-                }
-                System.out.println("APP_OK");
-            }
-        }
-        """.trimIndent()
+    private fun orderAppJava(): String = readFixture("fixtures/OrderApplication.java.txt")
 
     private fun aotInitJava(): String =
         """

@@ -157,7 +157,12 @@ public object SealVerifier {
         if (embeddedSection != null) {
             return "$binaryPath(${NativeBinarySealer.ELF_SECTION_NAME})" to embeddedSection
         }
-        val realBinaryPath = runCatching { binaryPath.toRealPath() }.getOrDefault(binaryPath)
+        val realBinaryPath =
+            try {
+                binaryPath.toRealPath()
+            } catch (_: java.io.IOException) {
+                binaryPath
+            }
         val sidecar = NativeBinarySealer.defaultDetachedSealPath(realBinaryPath)
         if (Files.isSymbolicLink(sidecar) || Files.exists(sidecar, LinkOption.NOFOLLOW_LINKS)) {
             requireRegularNonSymlink(sidecar, "detached native seal sidecar")

@@ -28,9 +28,18 @@ class AllProductionModuleLocations : LocationProvider {
                 "io.mazewall.portal.ProcessBroker",
                 "io.mazewall.portal.worker.PortalWorkerMain",
                 "io.mazewall.portal.codegen.PortalStubGenerator",
+                "io.mazewall.sbob.annotations.SbobScope",
+                "io.mazewall.sbob.schema.SbobJvmProfile",
+                "io.mazewall.sbob.core.SbobGenerator",
+                "io.mazewall.sbob.graalvm.BenchmarkReport",
+                "io.mazewall.sbob.cli.SbobCli",
+                "io.mazewall.sbob.gradle.internal.TaskOptionsMapper",
+                "io.mazewall.sbob.runtime.SbobKernelLockdown",
+                "io.mazewall.sbob.agent.SbobAgent",
+                "io.mazewall.sbob.spring.SbobRuntimeContext",
             )
         return representatives.mapTo(mutableSetOf()) { name ->
-            val domain = Class.forName(name).protectionDomain
+            val domain = Class.forName(name, false, AllProductionModuleLocations::class.java.classLoader).protectionDomain
             val codeSource = domain.codeSource
             Location.of(codeSource.location)
         }
@@ -56,6 +65,15 @@ class SingletonProviderArchitectureTest {
             "portal" to "io.mazewall.portal.ProcessBroker",
             "portal-worker" to "io.mazewall.portal.worker.PortalWorkerMain",
             "portal-codegen" to "io.mazewall.portal.codegen.PortalStubGenerator",
+            "sbob-annotations" to "io.mazewall.sbob.annotations.SbobScope",
+            "sbob-schema" to "io.mazewall.sbob.schema.SbobJvmProfile",
+            "sbob-core" to "io.mazewall.sbob.core.SbobGenerator",
+            "sbob-graalvm-feature" to "io.mazewall.sbob.graalvm.BenchmarkReport",
+            "sbob-cli" to "io.mazewall.sbob.cli.SbobCli",
+            "sbob-gradle-plugin" to "io.mazewall.sbob.gradle.internal.TaskOptionsMapper",
+            "sbob-runtime" to "io.mazewall.sbob.runtime.SbobKernelLockdown",
+            "sbob-agent" to "io.mazewall.sbob.agent.SbobAgent",
+            "sbob-spring-boot" to "io.mazewall.sbob.spring.SbobRuntimeContext",
         )
         representatives.forEach { (module, representative) ->
             assertTrue(

@@ -65,11 +65,33 @@ object TestReflectionRatchetPolicy {
             "test-support/containers/src/test/kotlin",
             "test-support/containers/src/test/java",
             "integrations/spring/mazewall-spring-boot/src/test/java",
+            "sbob/annotations/src/test/java",
+            "sbob/schema/src/test/kotlin",
+            "sbob/schema/src/test/java",
+            "sbob/core/src/test/kotlin",
+            "sbob/core/src/test/java",
+            "sbob/graalvm-feature/src/test/kotlin",
+            "sbob/graalvm-feature/src/test/java",
+            "sbob/cli/src/test/kotlin",
+            "sbob/cli/src/test/java",
+            "sbob/gradle-plugin/src/test/kotlin",
+            "sbob/gradle-plugin/src/test/java",
+            "sbob/runtime/src/test/kotlin",
+            "sbob/runtime/src/test/java",
+            "sbob/agent/src/test/kotlin",
+            "sbob/agent/src/test/java",
+            "sbob/agent/src/integrationTest/kotlin",
+            "sbob/agent/src/integrationTest/java",
+            "sbob/spring-boot/src/test/kotlin",
+            "sbob/spring-boot/src/test/java",
+            "sbob/spring-boot/src/integrationTest/kotlin",
+            "sbob/spring-boot/src/integrationTest/java",
+            "tools/ci/src/test/kotlin",
         )
 
     private val REFLECTION_REFERENCE =
         Regex(
-            """\bjava\.lang\.reflect\.|\bgetDeclared(?:Field|Method|Constructor|Class)(?:s|es)?\s*\(|\.declared(?:Fields|Methods|Constructors|Classes)\b|\b(?:setAccessible|trySetAccessible|isAccessible)\b|\bprivateLookupIn\s*\(|\bMethodHandles\.|\bkotlin\.reflect\.""",
+            """\bjava\.lang\.reflect\.|\bgetDeclared(?:Field|Method|Constructor|Class)(?:s|es)?\s*\(|\.declared(?:Fields|Methods|Constructors|Classes)\b|\b(?:setAccessible|trySetAccessible|isAccessible)\b|\bprivateLookupIn\s*\(|\bMethodHandles\s*\.|\bkotlin\.reflect\.""",
         )
 
     data class SiteCountEntry(

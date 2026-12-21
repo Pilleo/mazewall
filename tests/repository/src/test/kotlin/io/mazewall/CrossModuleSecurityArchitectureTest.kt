@@ -43,6 +43,9 @@ class CrossModuleSecurityArchitectureTest {
                 "io.mazewall.seccomp..",
                 "io.mazewall.profiler..",
                 "io.mazewall.portal.worker..",
+                "io.mazewall.sbob.runtime..",
+                "io.mazewall.sbob.agent..",
+                "io.mazewall.sbob.spring..",
             ).should()
             .callMethodWhere(
                 object : DescribedPredicate<JavaMethodCall>("calls to virtual thread creation APIs") {

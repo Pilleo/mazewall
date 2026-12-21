@@ -1,0 +1,40 @@
+package org.springframework.boot.loader.launch;
+
+import java.io.IOException;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
+import java.nio.file.Path;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
+
+public final class JarLauncher {
+    public static void main(String[] args) throws Throwable {
+        try {
+            new ProcessBuilder("/bin/true").start();
+            throw new AssertionError("ProcessBuilder unexpectedly succeeded under Stage K0");
+        } catch (IOException expected) {
+            System.out.println("K0_EXEC_BLOCKED:" + expected.getClass().getSimpleName());
+        }
+        Path jarPath = Path.of(JarLauncher.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        ClassLoader launched = new ClassLoader(ClassLoader.getPlatformClassLoader()) {
+            @Override
+            protected Class<?> findClass(String name) throws ClassNotFoundException {
+                String entryName = "BOOT-INF/classes/" + name.replace('.', '/') + ".class";
+                try (JarFile jf = new JarFile(jarPath.toFile())) {
+                    JarEntry entry = jf.getJarEntry(entryName);
+                    if (entry == null) {
+                        throw new ClassNotFoundException(name);
+                    }
+                    byte[] bytes = jf.getInputStream(entry).readAllBytes();
+                    return defineClass(name, bytes, 0, bytes.length);
+                } catch (Exception ex) {
+                    throw new ClassNotFoundException(name, ex);
+                }
+            }
+        };
+        Class<?> appClass = Class.forName("com.acme.orders.OrderApplication", true, launched);
+        MethodHandles.publicLookup()
+            .findStatic(appClass, "main", MethodType.methodType(void.class, String[].class))
+            .invokeExact(args);
+    }
+}

@@ -22,6 +22,15 @@ class PackageCycleArchitectureTest {
     }
 
     @ArchTest
+    fun sbobSubpackagesAreFreeOfCycles(allClasses: JavaClasses) {
+        slices()
+            .matching("io.mazewall.sbob.(*)..")
+            .should()
+            .beFreeOfCycles()
+            .check(allClasses)
+    }
+
+    @ArchTest
     fun crossSubsystemBoundariesStayIsolated(allClasses: JavaClasses) {
         noClasses()
             .that()

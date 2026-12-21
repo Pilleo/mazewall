@@ -127,7 +127,7 @@ internal object SinkSiteManifestBuilder {
 
         val allSites = (appSites + boundarySites + libSites).sortedWith(compareBy({ it.tier.ordinal }, { it.callerMethod }, { it.bytecodeIndex }, { it.sinkCallee }))
         val libSummaries = summarizeLibraryInternal(libSites, classToJar, librarySummaries)
-        val attributionRoots = buildAttributionRoots(rootSpecs, rootsAndMappings, universe.appClassNames)
+        val attributionRoots = buildAttributionRoots(rootSpecs, rootsAndMappings)
 
         return SinkSiteManifest(
             jarName = universe.jarName,
@@ -337,7 +337,6 @@ internal object SinkSiteManifestBuilder {
     private fun buildAttributionRoots(
         rootSpecs: List<RootSpec>,
         computed: RootComputation,
-        @Suppress("UNUSED_PARAMETER") appClasses: Set<String>,
     ): List<AttributionRoot> =
         rootSpecs.map { spec ->
             AttributionRoot(

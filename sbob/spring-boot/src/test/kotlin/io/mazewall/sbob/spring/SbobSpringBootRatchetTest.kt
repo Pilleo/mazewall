@@ -213,34 +213,35 @@ class SbobSpringBootRatchetTest {
         val sealedJar = tmp.resolve("autoconfig-sealed.jar")
         JarSealer.sealFatJar(rawJar, sealedJar)
         try {
-            SbobAgent.initializeInProcess(
+            SbobAgent.withInProcessState(
                 options = AgentOptions(kernelMode = KernelMode.DRY_RUN, classpathOverride = sealedJar.toString(), haltOnFailure = false),
                 instrumentation = NoopInstrumentation(),
                 flagInput = StartupFlagCheckInput(emptyList()),
                 backend = RecordingBackend(),
-            )
-            runner.run { ctx ->
-                val resolved = ctx.getBean(SbobRuntimeContext::class.java)
-                assertNull(resolved.stageK1Receipt())
-                ctx.publishEvent(
-                    ApplicationReadyEvent(SpringApplication(), emptyArray(), ctx.sourceApplicationContext, Duration.ZERO),
-                )
-                assertNotNull(resolved.stageK1Receipt())
-                val dispatcher = ctx.getBean(SbobEnclaveDispatcher::class.java)
-                assertTrue(dispatcher.executor() is DryRunEnclaveExecutor)
+            ) {
+                runner.run { ctx ->
+                    val resolved = ctx.getBean(SbobRuntimeContext::class.java)
+                    assertNull(resolved.stageK1Receipt())
+                    ctx.publishEvent(
+                        ApplicationReadyEvent(SpringApplication(), emptyArray(), ctx.sourceApplicationContext, Duration.ZERO),
+                    )
+                    assertNotNull(resolved.stageK1Receipt())
+                    val dispatcher = ctx.getBean(SbobEnclaveDispatcher::class.java)
+                    assertTrue(dispatcher.executor() is DryRunEnclaveExecutor)
+                }
             }
-            resetAgentStateForTest()
-            SbobAgent.initializeInProcess(
+            SbobAgent.withInProcessState(
                 options = AgentOptions(kernelMode = KernelMode.OBSERVE, classpathOverride = sealedJar.toString(), haltOnFailure = false),
                 instrumentation = NoopInstrumentation(),
                 flagInput = StartupFlagCheckInput(emptyList()),
                 backend = RecordingBackend(),
-            )
-            val observeCtx = checkNotNull(SbobRuntimeContext.fromActiveAgentOrNull())
-            assertTrue(observeCtx.backend is DryRunSpringKernelBackend)
-            assertTrue(SbobEnclaveDispatcher(observeCtx).executor() is DryRunEnclaveExecutor)
+            ) {
+                val observeCtx = checkNotNull(SbobRuntimeContext.fromActiveAgentOrNull())
+                assertTrue(observeCtx.backend is DryRunSpringKernelBackend)
+                assertTrue(SbobEnclaveDispatcher(observeCtx).executor() is DryRunEnclaveExecutor)
+            }
         } finally {
-            resetAgentStateForTest()
+            assertNull(SbobAgent.activeState())
         }
     }
 
@@ -261,13 +262,12 @@ class SbobSpringBootRatchetTest {
         val rawJar = buildMinimalAotJar(tmp.resolve("init-raw.jar"))
         val sealedJar = tmp.resolve("init-sealed.jar")
         JarSealer.sealFatJar(rawJar, sealedJar)
-        try {
-            SbobAgent.initializeInProcess(
-                options = AgentOptions(kernelMode = KernelMode.DRY_RUN, classpathOverride = sealedJar.toString(), haltOnFailure = false),
-                instrumentation = NoopInstrumentation(),
-                flagInput = StartupFlagCheckInput(emptyList()),
-                backend = RecordingBackend(),
-            )
+        SbobAgent.withInProcessState(
+            options = AgentOptions(kernelMode = KernelMode.DRY_RUN, classpathOverride = sealedJar.toString(), haltOnFailure = false),
+            instrumentation = NoopInstrumentation(),
+            flagInput = StartupFlagCheckInput(emptyList()),
+            backend = RecordingBackend(),
+        ) {
             val rootCtx = AnnotationConfigApplicationContext().apply { environment = MockEnvironment() }
             initializer.initialize(rootCtx)
             rootCtx.refresh()
@@ -293,8 +293,6 @@ class SbobSpringBootRatchetTest {
 
             childCtx.close()
             rootCtx.close()
-        } finally {
-            resetAgentStateForTest()
         }
     }
 
@@ -542,18 +540,6 @@ class SbobSpringBootRatchetTest {
         process.inputStream.use { it.readAllBytes() }
         check(process.waitFor() == 0 && Files.isRegularFile(dest)) { "Unable to produce ELF64 test binary at $dest" }
         return dest
-    }
-
-    private fun resetAgentStateForTest() {
-        val lookup = java.lang.invoke.MethodHandles
-            .privateLookupIn(
-                SbobAgent::class.java,
-                java.lang.invoke.MethodHandles
-                .lookup(),
-            )
-        lookup
-            .findStaticVarHandle(SbobAgent::class.java, "activeStateRef", io.mazewall.sbob.agent.AgentRuntimeState::class.java)
-            .set(null)
     }
 
     private fun sampleHotspotProfile(phase0Classes: List<String>): SbobJvmProfile {
