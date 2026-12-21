@@ -67,6 +67,12 @@ public class SpringRecordResultsTest {
         SpringRecordResults.validateValue(Report.class, null);
         assertThrows(IllegalArgumentException.class, () -> SpringRecordResults.validateValue(Report.class, new Report(1, null, "é".repeat(32_768), "x")));
         assertThrows(IllegalArgumentException.class, () -> SpringRecordResults.validateValue(Report.class, new Report(1, null, "\uD800", null)));
+        assertThrows(IllegalArgumentException.class, () -> SpringRecordResults.validateValue(Report.class, new Report(1, null, "\uDC00", null)));
+        assertThrows(IllegalArgumentException.class, () -> SpringRecordResults.validateValue(Report.class, new Report(1, null, "\uDC00\uD800", null)));
+        assertThrows(IllegalArgumentException.class, () -> SpringRecordResults.validateValue(Report.class, new Report(1, null, "\uD800a", null)));
+        assertThrows(IllegalArgumentException.class, () -> SpringRecordResults.validateValue(Report.class, new Report(1, null, "a\uD800", null)));
+        SpringRecordResults.validateValue(Report.class, new Report(1, null, "€".repeat(21_845), "a"));
+        assertThrows(IllegalArgumentException.class, () -> SpringRecordResults.validateValue(Report.class, new Report(1, null, "€".repeat(21_845), "ab")));
     }
     @Test void realWorkerTransactionRejectsOversizedRecordBeforeCommitAndCanRecover() throws Exception {
         var data = new JdbcDataSource();

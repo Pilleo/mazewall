@@ -30,6 +30,18 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 /** One qualified synchronous JDBC manager; diagnosis and evidence checks stay inside its advice. */
 public final class SpringTransactionGuard implements MethodInterceptor {
+    private static final SpringRecordResults.InvalidValue RECORD_INVALID_VALUE_PROBE =
+            new SpringRecordResults.InvalidValue();
+    private static final TransactionalFailureBridge FAILURE_BRIDGE_PROBE =
+            new TransactionalFailureBridge(new IllegalStateException("rollback compatibility probe"), null);
+    private static final Throwable[] PROTECTED_ROLLBACK_PROBES = {
+        FAILURE_BRIDGE_PROBE,
+        new ContainmentViolationException("probe", null, null, null,
+                io.mazewall.enforcer.api.ContainmentViolationEvidence.UNKNOWN),
+        new AccessDeniedException("probe"),
+        new java.io.IOException("probe"),
+        new SecurityException("probe")
+    };
     private final ConfigurableListableBeanFactory beans;
     private final String managerName;
     private final DataSourceTransactionManager manager;
@@ -80,19 +92,15 @@ public final class SpringTransactionGuard implements MethodInterceptor {
         var rules = (RuleBasedTransactionAttribute) attribute;
         Method implementation = SpringDeploymentSupport.bridgedSpecificMethod(method, target);
         if (implementation.getReturnType().isRecord()) {
-            if (!rules.rollbackOn(new SpringRecordResults.InvalidValue())) throw rejected("Record result validation must roll back before commit");
+            if (!rules.rollbackOn(RECORD_INVALID_VALUE_PROBE)) throw rejected("Record result validation must roll back before commit");
             if (!SpringDeploymentSupport.isPhysicalTransactionPropagation(propagation)) {
                 throw rejected("Bounded record validation requires a physical JDBC transaction");
             }
         }
-        var bridge = new TransactionalFailureBridge(new IllegalStateException("rollback compatibility probe"), null);
-        if (!rules.rollbackOn(bridge)) throw rejected("Effective rollback rules suppress the protected-failure bridge");
-        Throwable[] protectedCauses = {bridge, new ContainmentViolationException("probe", null, null, null,
-                io.mazewall.enforcer.api.ContainmentViolationEvidence.UNKNOWN), new AccessDeniedException("probe"),
-                new java.io.IOException("probe"), new SecurityException("probe")};
+        if (!rules.rollbackOn(FAILURE_BRIDGE_PROBE)) throw rejected("Effective rollback rules suppress the protected-failure bridge");
         for (var rule : rules.getRollbackRules()) {
             if (rule instanceof NoRollbackRuleAttribute) {
-                for (Throwable cause : protectedCauses) {
+                for (Throwable cause : PROTECTED_ROLLBACK_PROBES) {
                     if (rule.getDepth(cause) >= 0) throw rejected("Explicit no-rollback rule is incompatible with diagnosed permission failure");
                 }
             }

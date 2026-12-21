@@ -3,7 +3,6 @@ package io.mazewall.spring;
 import java.io.IOException;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.RecordComponent;
-import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Set;
 import org.springframework.asm.ClassReader;
@@ -69,9 +68,7 @@ final class SpringRecordResults {
             try {
                 Object item = component.getAccessor().invoke(value);
                 if (item instanceof String text) {
-                    if (text.length() > MAX_STRING_BYTES || !StandardCharsets.UTF_8.newEncoder().canEncode(text)) throw new InvalidValue();
-                    bytes += text.getBytes(StandardCharsets.UTF_8).length;
-                    if (bytes > MAX_STRING_BYTES) throw new InvalidValue();
+                    bytes = addUtf8Bytes(text, bytes);
                 }
             } catch (ReflectiveOperationException failure) { throw new InvalidValue(failure); }
         }
@@ -85,7 +82,33 @@ final class SpringRecordResults {
                 throw new IllegalStateException("Invalid reviewed record origin", malformed.cause());
         };
     }
-    private static IllegalStateException rejected() { return new IllegalStateException("Result requires a public same-deployment record with1-16 scalar/String components and conventional field accessors, without serialization hooks"); }
+    private static int addUtf8Bytes(String text, int currentBytes) {
+        int length = text.length();
+        if (length > MAX_STRING_BYTES - currentBytes) throw new InvalidValue();
+        int total = currentBytes;
+        for (int i = 0; i < length; i++) {
+            char ch = text.charAt(i);
+            int charBytes;
+            if (ch < 0x80) {
+                charBytes = 1;
+            } else if (ch < 0x800) {
+                charBytes = 2;
+            } else if (Character.isHighSurrogate(ch)) {
+                if (i + 1 >= length || !Character.isLowSurrogate(text.charAt(i + 1))) throw new InvalidValue();
+                i++;
+                charBytes = 4;
+            } else if (Character.isLowSurrogate(ch)) {
+                throw new InvalidValue();
+            } else {
+                charBytes = 3;
+            }
+            if (charBytes > MAX_STRING_BYTES - total) throw new InvalidValue();
+            total += charBytes;
+        }
+        return total;
+    }
+
+    private static IllegalStateException rejected() { return new IllegalStateException("Result requires a public same-deployment record with 1-16 scalar/String components and conventional field accessors, without serialization hooks"); }
     static final class InvalidValue extends IllegalArgumentException {
         private static final long serialVersionUID = 1L;
         InvalidValue() { super("Record result exceeds the bounded materialized value contract"); }
