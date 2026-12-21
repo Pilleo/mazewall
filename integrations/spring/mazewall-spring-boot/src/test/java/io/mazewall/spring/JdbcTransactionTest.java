@@ -3,6 +3,8 @@ package io.mazewall.spring;
 import static org.junit.jupiter.api.Assertions.*;
 
 import io.mazewall.enforcer.api.ContainmentViolationEvidence;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.file.AccessDeniedException;
 import java.util.ArrayList;
 import java.util.List;
@@ -128,10 +130,9 @@ class JdbcTransactionTest {
             var transaction = guard.transactionAdvisor();
             transactionInterceptor = (TransactionInterceptor) transaction.getAdvice();
             bean = new Bean(jdbc);
-            List<java.lang.reflect.Method> approved = new ArrayList<>();
-            for (var method : Operations.class.getMethods()) {
-                if (includeIncompatible || !method.getName().equals("incompatible")) approved.add(method);
-            }
+            var approved = java.util.Arrays.stream(Operations.class.getMethods())
+                    .filter(method -> includeIncompatible || !method.getName().equals("incompatible"))
+                    .toList();
             try {
                 proxy = (Operations) boundary.createProxy(bean, transaction, guard.diagnosisAdvisor(),
                         new DefaultPointcutAdvisor((MethodInterceptor) invocation -> invocation.proceed()), approved);
@@ -147,7 +148,7 @@ class JdbcTransactionTest {
 
     /** Fault injection around a real H2 connection; real JDBC transaction advice remains in use. */
     static java.sql.Connection faultConnection(java.sql.Connection connection, Fault fault) {
-        return (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(JdbcTransactionTest.class.getClassLoader(),
+        return (java.sql.Connection) Proxy.newProxyInstance(JdbcTransactionTest.class.getClassLoader(),
                 new Class<?>[]{java.sql.Connection.class}, (proxy, method, arguments) -> {
                     if ((fault == Fault.COMMIT_FAILURE || fault == Fault.SAVEPOINT_AND_COMMIT_FAILURE) && method.getName().equals("commit")) {
                         throw new java.sql.SQLException("driver commit acknowledgement failed");
@@ -164,15 +165,15 @@ class JdbcTransactionTest {
                     try {
                         Object value = method.invoke(connection, arguments);
                         if (fault == Fault.NO_SAVEPOINTS && method.getName().equals("getMetaData")) {
-                            return java.lang.reflect.Proxy.newProxyInstance(JdbcTransactionTest.class.getClassLoader(),
+                            return Proxy.newProxyInstance(JdbcTransactionTest.class.getClassLoader(),
                                     new Class<?>[]{java.sql.DatabaseMetaData.class}, (metadataProxy, metadataMethod, metadataArguments) -> {
                                         if (metadataMethod.getName().equals("supportsSavepoints")) return false;
                                         try { return metadataMethod.invoke(value, metadataArguments); }
-                                        catch (java.lang.reflect.InvocationTargetException failure) { throw failure.getCause(); }
+                                        catch (InvocationTargetException failure) { throw failure.getCause(); }
                                     });
                         }
                         return value;
-                    } catch (java.lang.reflect.InvocationTargetException failure) { throw failure.getCause(); }
+                    } catch (InvocationTargetException failure) { throw failure.getCause(); }
                 });
     }
 

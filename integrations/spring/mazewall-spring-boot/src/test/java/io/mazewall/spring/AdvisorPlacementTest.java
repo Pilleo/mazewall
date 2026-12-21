@@ -2,7 +2,6 @@ package io.mazewall.spring;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
@@ -454,10 +453,7 @@ class AdvisorPlacementTest {
     }
 
     private static Object onFreshWorker(boolean virtual, InvocationDispatcher.Body body) throws Throwable {
-        FutureTask<Object> result = new FutureTask<>(() -> {
-            try { return body.proceed(); }
-            catch (Throwable failure) { return AdvisorPlacementTest.<Object, RuntimeException>raise(failure); }
-        });
+        FutureTask<Object> result = new FutureTask<>(ManagedRuntimeDispatcher.callable(body));
         Thread worker = virtual ? Thread.ofVirtual().name("invalid-virtual-worker").unstarted(result)
                 : Thread.ofPlatform().name("invalid-nested-worker").inheritInheritableThreadLocals(false).unstarted(result);
         worker.start();
@@ -604,8 +600,4 @@ class AdvisorPlacementTest {
             assertTrue(events.isEmpty());
         }
     }
-
-    // SUPPRESSION-RATIONALE: [host-boundary] Test helper preserves exact original Throwable identity across reflective invocation.
-    @SuppressWarnings("unchecked")
-    static <T, E extends Throwable> T raise(Throwable failure) throws E { throw (E) failure; }
 }

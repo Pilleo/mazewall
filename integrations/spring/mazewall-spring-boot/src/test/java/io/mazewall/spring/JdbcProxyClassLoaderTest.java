@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.*;
 import io.mazewall.enforcer.api.RuntimeProfile;
 import io.mazewall.spring.fixture.SharedOperation;
 import java.io.File;
-import java.lang.reflect.InvocationTargetException;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Files;
@@ -46,8 +45,7 @@ class JdbcProxyClassLoaderTest {
             assertSame(application, Class.forName(SpringOperationBinder.class.getName(), false, application).getClassLoader());
             Thread.currentThread().setContextClassLoader(application);
             Class<?> probe = Class.forName(ApplicationProbe.class.getName(), true, application);
-            try { probe.getMethod("run").invoke(null); }
-            catch (InvocationTargetException failure) { throw new AssertionError("Application-loader binding failed", failure.getCause()); }
+            ((java.util.concurrent.Callable<?>) probe.getConstructor().newInstance()).call();
         } finally {
             Thread.currentThread().setContextClassLoader(previous);
         }
@@ -73,8 +71,8 @@ class JdbcProxyClassLoaderTest {
     }
 
     /** Public only for invocation across the isolated application-loader boundary. */
-    public static class ApplicationProbe {
-        public static void run() throws Exception {
+    public static class ApplicationProbe implements java.util.concurrent.Callable<Void> {
+        @Override public Void call() throws Exception {
             var target = new Service();
             var beans = new DefaultListableBeanFactory();
             var data = new JdbcDataSource();
@@ -82,7 +80,7 @@ class JdbcProxyClassLoaderTest {
             var manager = new DataSourceTransactionManager(data);
             beans.registerSingleton("jdbc", manager);
             var guard = new SpringTransactionGuard(beans, "jdbc", new SpringTransactionEffects());
-            var artifact = OperationBindingTest.artifact(target, Service.class.getMethod("run"), "operation",
+            var artifact = OperationBindingTest.artifact(target, SpringOperationBinder.methodDescriptor(Service.class.getMethod("run")), "operation",
                     SpringOperationBinder.classResourceSha256(Service.class));
             var authorization = new DefaultPointcutAdvisor((MethodInterceptor) invocation -> invocation.proceed());
             try (var dispatch = new AdvisorPlacementTest.HostDispatch(new ArrayList<>())) {
@@ -115,6 +113,7 @@ class JdbcProxyClassLoaderTest {
                 assertEquals("shared API result", proxy.run());
                 assertEquals(1, target.calls);
             }
+            return null;
         }
     }
 }
