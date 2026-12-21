@@ -52,7 +52,7 @@ internal data class HotSpotAssets private constructor(
             val bytes = Files.newInputStream(manifestPath).use { it.readNBytes(MAX_MANIFEST_BYTES + 1) }
             require(bytes.size <= MAX_MANIFEST_BYTES) { "HotSpot asset manifest exceeds byte limit" }
             val text = bytes.toString(Charsets.UTF_8)
-            checkAssetJsonDepth(text, MAX_MANIFEST_JSON_DEPTH)
+            checkJsonDepth(text, MAX_MANIFEST_JSON_DEPTH) { throw IllegalArgumentException("HotSpot asset JSON nesting limit exceeded") }
             val manifest = Json.decodeFromString<HotSpotAssetManifest>(text)
             manifest.validate(expectation)
                 manifest
@@ -125,27 +125,6 @@ private fun ownedFile(
     return path
 }
 
-private fun checkAssetJsonDepth(
-    text: String,
-    maximum: Int,
-) {
-    var depth = 0
-    var quoted = false
-    var escaped = false
-    for (character in text) {
-        when {
-            escaped -> escaped = false
-            quoted && character == '\\' -> escaped = true
-            character == '"' -> quoted = !quoted
-            !quoted && (character == '{' || character == '[') -> {
-                depth++
-                require(depth <= maximum) { "HotSpot asset JSON nesting limit exceeded" }
-            }
-            !quoted && (character == '}' || character == ']') -> depth--
-        }
-    }
-}
-
 @Serializable
 private data class OciDocument(
     val schemaVersion: Int,
@@ -167,7 +146,7 @@ private fun readOciDocument(path: Path): OciDocument {
     val bytes = Files.newInputStream(path).use { it.readNBytes(MAX_MANIFEST_BYTES + 1) }
     require(bytes.size <= MAX_MANIFEST_BYTES) { "OCI descriptor exceeds byte limit" }
     val text = bytes.toString(Charsets.UTF_8)
-    checkAssetJsonDepth(text, MAX_OCI_JSON_DEPTH)
+    checkJsonDepth(text, MAX_OCI_JSON_DEPTH) { throw IllegalArgumentException("HotSpot asset JSON nesting limit exceeded") }
     val document = OCI_JSON.decodeFromString<OciDocument>(text)
     require(document.schemaVersion == OCI_SCHEMA) { "Unsupported OCI schema" }
     return document

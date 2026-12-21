@@ -3,6 +3,7 @@ package io.mazewall.profiler.internal.hotspot
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -166,7 +167,7 @@ internal class HotSpotWireReader(
     private fun parseObject(text: String): JsonObject {
         try {
             checkObjectKeys(text)
-            return Json.parseToJsonElement(text) as? JsonObject ?: throw HotSpotProtocolException("record is not an object")
+            return Json.parseToJsonElement(text).requireJsonObject("record is not an object")
         } catch (failure: SerializationException) {
             throw HotSpotProtocolException("invalid JSON record", failure)
         }
@@ -175,6 +176,7 @@ internal class HotSpotWireReader(
     // Check members before the JSON tree parser replaces earlier values. Syntax remains
     // the tree parser's responsibility. Array frames carry no member names.
     private fun checkObjectKeys(text: String) {
+        checkJsonDepth(text, MAX_JSON_DEPTH) { throw HotSpotProtocolException("JSON nesting limit exceeded") }
         val frames = ArrayDeque<MutableSet<String>?>()
         var stringStart = -1
         var escaped = false
@@ -188,10 +190,7 @@ internal class HotSpotWireReader(
                 }
                 stringStart >= 0 -> Unit
                 character == '"' -> stringStart = index
-                character == '{' || character == '[' -> {
-                    checkHotSpotProtocol(frames.size < MAX_JSON_DEPTH, "JSON nesting limit exceeded")
-                    frames.addLast(if (character == '{') HashSet() else null)
-                }
+                character == '{' || character == '[' -> frames.addLast(if (character == '{') HashSet() else null)
                 character == '}' || character == ']' -> frames.removeLastOrNull()
             }
         }
@@ -215,13 +214,41 @@ internal class HotSpotWireReader(
     }
 }
 
-internal fun JsonObject.objectField(key: String): JsonObject = this[key] as? JsonObject ?: throw HotSpotProtocolException("missing object $key")
+internal fun checkJsonDepth(
+    text: String,
+    maxDepth: Int,
+    onExceeded: () -> Nothing,
+) {
+    var depth = 0
+    var quoted = false
+    var escaped = false
+    for (character in text) {
+        when {
+            escaped -> escaped = false
+            quoted && character == '\\' -> escaped = true
+            character == '"' -> quoted = !quoted
+            !quoted && (character == '{' || character == '[') -> {
+                depth++
+                if (depth > maxDepth) onExceeded()
+            }
+            !quoted && (character == '}' || character == ']') -> depth--
+        }
+    }
+}
+
+internal fun JsonElement.requireJsonObject(message: String): JsonObject = this as? JsonObject ?: throw HotSpotProtocolException(message)
+
+internal fun JsonObject.objectField(key: String): JsonObject = this[key]?.requireJsonObject("missing object $key") ?: throw HotSpotProtocolException("missing object $key")
 
 internal fun JsonObject.text(key: String): String = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: throw HotSpotProtocolException("missing string $key")
 
 internal fun JsonObject.optionalText(key: String): String? = if (containsKey(key)) text(key) else null
 
-internal fun JsonObject.ulong(key: String): ULong = (this[key] as? JsonPrimitive)?.takeUnless { it.isString }?.content?.toULongOrNull() ?: throw HotSpotProtocolException("invalid uint64 $key")
+internal fun JsonObject.ulong(key: String): ULong {
+    val primitive = this[key] as? JsonPrimitive ?: throw HotSpotProtocolException("missing or non-primitive $key")
+    checkHotSpotProtocol(!primitive.isString && primitive.content.isNotEmpty() && primitive.content.all { it in '0'..'9' }, "invalid uint64 $key")
+    return primitive.content.toULongOrNull() ?: throw HotSpotProtocolException("invalid uint64 overflow $key")
+}
 
 internal fun JsonObject.optionalUlong(key: String): ULong? = if (containsKey(key)) ulong(key) else null
 

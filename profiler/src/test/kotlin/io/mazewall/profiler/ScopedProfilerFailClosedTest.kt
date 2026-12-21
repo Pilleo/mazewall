@@ -28,19 +28,13 @@ class ScopedProfilerFailClosedTest {
         val writeOutside = t0.plusMillis(131) // 1ms after end1: must NOT bleed into scope 1!
 
         val events = listOf(
-            RawJfrEvent(JfrFenceFilter.FENCE_EVENT_NAME, begin1, begin1, fenceSeq = 1L, fencePhase = JfrFenceFilter.PHASE_BEGIN),
-            RawJfrEvent(
-                typeName = JfrFenceFilter.SOCKET_WRITE_EVENT_NAME,
-                startTime = write1,
-                endTime = write1.plusMillis(1),
-                socketWrite = JfrSocketWriteEvent(write1, write1.plusMillis(1), "127.0.0.1", 5432, 42L, "main", listOf("App.query:10")),
+            RawJfrEvent.Fence(begin1, begin1, scopeSeq = 1L, phase = JfrFenceFilter.PHASE_BEGIN),
+            RawJfrEvent.SocketWrite(
+                JfrSocketWriteEvent(write1, write1.plusMillis(1), "127.0.0.1", 5432, 42L, "main", listOf("App.query:10")),
             ),
-            RawJfrEvent(JfrFenceFilter.FENCE_EVENT_NAME, end1, end1, fenceSeq = 1L, fencePhase = JfrFenceFilter.PHASE_END),
-            RawJfrEvent(
-                typeName = JfrFenceFilter.SOCKET_WRITE_EVENT_NAME,
-                startTime = writeOutside,
-                endTime = writeOutside.plusMillis(1),
-                socketWrite = JfrSocketWriteEvent(writeOutside, writeOutside.plusMillis(1), "127.0.0.1", 8080, 99L, "main", listOf("App.http:20")),
+            RawJfrEvent.Fence(end1, end1, scopeSeq = 1L, phase = JfrFenceFilter.PHASE_END),
+            RawJfrEvent.SocketWrite(
+                JfrSocketWriteEvent(writeOutside, writeOutside.plusMillis(1), "127.0.0.1", 8080, 99L, "main", listOf("App.http:20")),
             ),
         )
 
@@ -55,7 +49,7 @@ class ScopedProfilerFailClosedTest {
         assertTrue(evicted.events.isEmpty())
 
         // DataLoss event fails closed with ringWrapped = true.
-        val withLoss = events + RawJfrEvent(JfrFenceFilter.DATA_LOSS_EVENT_NAME, write1, write1)
+        val withLoss = events + RawJfrEvent.DataLoss(write1, write1)
         val lossDump = JfrFenceFilter.filter(withLoss, scopeSeq = 1L)
         assertTrue(lossDump.ringWrapped)
         assertTrue(lossDump.events.isEmpty())

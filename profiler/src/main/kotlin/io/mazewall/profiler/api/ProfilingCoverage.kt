@@ -2,6 +2,7 @@ package io.mazewall.profiler.api
 
 import io.mazewall.profiler.api.PathResolution
 import io.mazewall.profiler.api.PathResolutionFailure
+import io.mazewall.profiler.internal.ProfilerSyscallCatalog
 
 /**
  * How the profile was collected. [AUTO] records the concrete choice in [ProfilingCoverage.strategyReason].
@@ -492,7 +493,7 @@ public class ProfilingCoverage internal constructor(
         private fun hasUringSyscall(observations: List<ProfileObservation>): Boolean =
             observations.any { obs ->
                 obs is ProfileObservation.Syscall &&
-                    obs.name.uppercase() in setOf("IO_URING_SETUP", "IO_URING_ENTER", "IO_URING_REGISTER")
+                    obs.name.uppercase() in ProfilerSyscallCatalog.IO_URING_SYSCALLS
             }
 
         private fun inferPaths(observations: List<ProfileObservation>): PathResolutionQuality {

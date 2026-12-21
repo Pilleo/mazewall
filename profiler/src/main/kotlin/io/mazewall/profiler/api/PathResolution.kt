@@ -1,5 +1,7 @@
 package io.mazewall.profiler.api
 
+import io.mazewall.profiler.internal.ProfilerSyscallCatalog
+
 /** Heap-only evidence for a syscall's path operands, in their original operand order. */
 public sealed interface PathResolution {
     public val paths: List<String>
@@ -101,22 +103,7 @@ internal data class PathOperand(
     val dirFdRegister: Int? = null,
 )
 
-private const val SECOND_AT_PATH_REGISTER = 3
-
-internal fun pathOperands(name: String): List<PathOperand> =
-    when (name.uppercase(java.util.Locale.ROOT)) {
-    "OPEN", "EXECVE", "MKDIR", "RMDIR", "CHMOD", "CHOWN", "LCHOWN", "UNLINK", "READLINK", "CHROOT", "UTIME", "UTIMES",
-    "CHDIR", "TRUNCATE", "ACCESS", "STAT", "CREAT", "MKNOD",
-    -> listOf(PathOperand(0))
-    "SYMLINK" -> listOf(PathOperand(1))
-    "LINK", "RENAME" -> listOf(PathOperand(0), PathOperand(1))
-    "OPENAT", "EXECVEAT", "OPENAT2", "MKDIRAT", "UNLINKAT", "FCHMODAT", "FCHMODAT2", "FCHOWNAT", "UTIMENSAT", "FSTATAT", "READLINKAT",
-    "FACCESSAT", "FACCESSAT2", "NEWFSTATAT", "MKNODAT",
-    -> listOf(PathOperand(1, 0))
-    "RENAMEAT", "RENAMEAT2", "LINKAT" -> listOf(PathOperand(1, 0), PathOperand(SECOND_AT_PATH_REGISTER, 2))
-    "SYMLINKAT" -> listOf(PathOperand(2, 1))
-    else -> emptyList()
-}
+internal fun pathOperands(name: String): List<PathOperand> = ProfilerSyscallCatalog.pathOperands(name)
 
 /**
  * Compatibility boundary for callers that supply only paths. These lists cannot identify a

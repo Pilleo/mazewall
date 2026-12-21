@@ -10,8 +10,9 @@ import io.mazewall.profiler.api.OpenFlagsEvidence
 import io.mazewall.profiler.api.ProfileObservation
 import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.api.UringOp
-import io.mazewall.profiler.internal.engine.SocketKind
+import io.mazewall.profiler.internal.ProfilerSyscallCatalog
 import io.mazewall.profiler.internal.engine.SubprocessSocketInspector
+import io.mazewall.profiler.internal.engine.toObservedTransportProtocol
 import java.util.*
 
 /**
@@ -94,13 +95,7 @@ internal object BobCompiler {
                         obs.args.getOrNull(1)?.toInt(),
                         obs.args.getOrNull(2)?.toInt(),
                     )
-                val proto =
-                    when (kind) {
-                        SocketKind.Tcp -> ObservedTransportProtocol.TCP
-                        SocketKind.Udp -> ObservedTransportProtocol.UDP
-                        SocketKind.Sctp -> ObservedTransportProtocol.SCTP
-                        SocketKind.Raw, SocketKind.LocalOrNetlink, SocketKind.Unknown -> null
-                    }
+                val proto = kind.toObservedTransportProtocol()
                 observed.getOrPut(obs.correlation.tid) { linkedSetOf() }.add(proto)
             }
         }
@@ -207,41 +202,11 @@ internal object BobCompiler {
         "EXECVE", "EXECVEAT" -> SyscallEffect.Exec
         "OPEN", "OPENAT", "OPENAT2" -> SyscallEffect.Open
         "SOCKET", "CONNECT", "MMAP" -> SyscallEffect.NoPathEffect
-        in FILE_SYSTEM_MUTATIONS -> SyscallEffect.FileSystemMutation
+        in ProfilerSyscallCatalog.FILE_SYSTEM_MUTATIONS -> SyscallEffect.FileSystemMutation
         else -> SyscallEffect.Read
     }
 
     private enum class SyscallEffect { Exec, Open, FileSystemMutation, NoPathEffect, Read }
-
-    private val FILE_SYSTEM_MUTATIONS: Set<String> =
-        setOf(
-                "MKDIR",
-                "MKDIRAT",
-                "RMDIR",
-                "UNLINK",
-                "UNLINKAT",
-                "RENAME",
-                "RENAMEAT",
-                "RENAMEAT2",
-                "LINK",
-                "LINKAT",
-                "SYMLINK",
-                "SYMLINKAT",
-                "CHMOD",
-                "FCHMODAT",
-                "FCHMODAT2",
-                "CHOWN",
-                "LCHOWN",
-                "FCHOWNAT",
-                "CREAT",
-                "TRUNCATE",
-                "FTRUNCATE",
-                "UTIME",
-                "UTIMES",
-                "UTIMENSAT",
-                "MKNOD",
-                "MKNODAT",
-        )
 
     private fun isOpenWrite(flags: Long): Boolean = LinuxOpenFlags.isWrite(flags)
 }

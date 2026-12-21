@@ -16,13 +16,29 @@ internal class ConnectAddressResolver(
         args: List<Long>,
     ): ConnectResolution {
         if (!name.equals("CONNECT", ignoreCase = true)) return ConnectResolution.NotApplicable
-        val address = args.getOrNull(1)
-        // connect(2)'s addrlen is a C int; the upper register bits are not part of it.
-        val length = args.getOrNull(2)?.toInt()
-        if (address == null || address == 0L || length == null || length !in 2..SockaddrDecoder.MAX_BYTES) {
-            return ConnectResolution.Failed(ConnectResolution.Reason.INVALID_ARGUMENTS, "CONNECT has no bounded socket address")
+        return resolveSockaddr(tid, args.getOrNull(1), args.getOrNull(2), "CONNECT")
+    }
+
+    context(arena: NativeArena)
+    fun resolveSockaddr(
+        tid: Tid,
+        args: LongArray,
+        label: String = "socket",
+    ): ConnectResolution = resolveSockaddr(tid, args.getOrNull(1), args.getOrNull(2), label)
+
+    context(arena: NativeArena)
+    private fun resolveSockaddr(
+        tid: Tid,
+        address: Long?,
+        rawLength: Long?,
+        label: String,
+    ): ConnectResolution {
+        // connect(2)/bind(2)'s addrlen is a C int; the upper register bits are not part of it.
+        val length = rawLength?.toInt()
+        if (address == null || address == 0L || length == null || length !in MIN_SOCKADDR_BYTES..SockaddrDecoder.MAX_BYTES) {
+            return ConnectResolution.Failed(ConnectResolution.Reason.INVALID_ARGUMENTS, "$label has no bounded socket address")
         }
-        return inspect(tid, address, length)
+        return inspect(tid, address, length, label)
     }
 
     context(arena: NativeArena)
@@ -30,18 +46,23 @@ internal class ConnectAddressResolver(
         tid: Tid,
         address: Long,
         length: Int,
+        label: String,
     ): ConnectResolution {
         val bytes = try {
             memory.readBytes(tid, address, length)
         } catch (cancelled: java.util.concurrent.CancellationException) {
             throw cancelled
         } catch (failure: IllegalStateException) {
-            return ConnectResolution.Failed(ConnectResolution.Reason.MEMORY_READ_FAILED, "CONNECT memory inspection: ${failure.javaClass.name}: ${failure.message.orEmpty().take(1024)}")
+            return ConnectResolution.Failed(ConnectResolution.Reason.MEMORY_READ_FAILED, "$label memory inspection: ${failure.javaClass.name}: ${failure.message.orEmpty().take(1024)}")
         }
         return if (bytes == null || bytes.size != length) {
-            ConnectResolution.Failed(ConnectResolution.Reason.TRUNCATED, "CONNECT socket address read was absent or partial")
+            ConnectResolution.Failed(ConnectResolution.Reason.TRUNCATED, "$label socket address read was absent or partial")
         } else {
             SockaddrDecoder.decode(bytes)
         }
+    }
+
+    private companion object {
+        private const val MIN_SOCKADDR_BYTES = 2
     }
 }

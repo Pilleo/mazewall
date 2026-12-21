@@ -8,6 +8,7 @@ import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.TraceEvent
+import io.mazewall.profiler.compiler.EndpointClassifier
 import io.mazewall.profiler.compiler.RuntimeProfileExporter
 import io.mazewall.profiler.compiler.SbobObservationEvidence
 import io.mazewall.profiler.internal.BillOfBehaviorDto
@@ -114,7 +115,7 @@ public class BillOfBehavior(
         allowIncomplete: Boolean,
     ): Policy<PolicyScope.ThreadLocalOnly, Uncompiled> {
         val evidence = coverage ?: ProfilingCoverage.absent()
-        requirePolicyCoverage(evidence, allowIncomplete)
+        requireCoverage(evidence, allowIncomplete, target = "toPolicy()", checkCompleteFirst = false)
 
         val builder = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).base(base)
         if (base.defaultAction == io.mazewall.platform.syscall.SeccompAction.ACT_ALLOW) {
@@ -167,7 +168,7 @@ public class BillOfBehavior(
         coverage: ProfilingCoverage,
         allowIncomplete: Boolean,
     ): String {
-        requireDslCoverage(coverage, allowIncomplete)
+        requireCoverage(coverage, allowIncomplete, target = "toDsl()", checkCompleteFirst = true)
 
         val sb = StringBuilder()
         val pOpens = PathNormalizer.normalizeAndPrune(opens, baseCwd)
@@ -206,133 +207,50 @@ public class BillOfBehavior(
         return sb.toString()
     }
 
-    private fun kotlinStringLiteral(value: String): String =
-        buildString {
-            append('"')
-            for (character in value) {
-                when (character) {
-                    '\\', '"', '$' -> append('\\').append(character)
-                    '\n' -> append("\\n")
-                    '\r' -> append("\\r")
-                    '\t' -> append("\\t")
-                    '\b' -> append("\\b")
-                    else -> {
-                        if (character.isISOControl() || character in '\u2028'..'\u2029') {
-                            append("\\u").append(character.code.toString(HEXADECIMAL_RADIX).padStart(UNICODE_ESCAPE_DIGITS, '0'))
-                        } else {
-                            append(character)
-                        }
-                    }
-                }
-            }
-            append('"')
+    private fun requireCoverage(
+        evidence: ProfilingCoverage,
+        allowIncomplete: Boolean,
+        target: String,
+        checkCompleteFirst: Boolean,
+    ) {
+        if (checkCompleteFirst) {
+            requireComplete(this, evidence, allowIncomplete)
         }
-
-    private fun requirePolicyCoverage(
-        evidence: ProfilingCoverage,
-        allowIncomplete: Boolean,
-    ) {
-        rejectPolicyConnects(evidence, allowIncomplete)
-        rejectPolicyExecs(evidence, allowIncomplete)
-        rejectPolicyUnenforceableIoUring(evidence, allowIncomplete)
-        requireComplete(this, evidence, allowIncomplete)
-    }
-
-    private fun rejectPolicyConnects(
-        evidence: ProfilingCoverage,
-        allowIncomplete: Boolean,
-    ) {
-        if (connects.isNotEmpty() && !allowIncomplete) {
-            throw IncompleteProfileException(
-                evidence.withWarnings(
-                    complete = false,
-                    warnings = evidence.warnings +
-                        "connect destinations were observed but cannot be enforced; toPolicy() only unblocks SOCKET/CONNECT",
-                ),
-            )
-        }
-    }
-
-    private fun rejectPolicyExecs(
-        evidence: ProfilingCoverage,
-        allowIncomplete: Boolean,
-    ) {
-        if (execs.isNotEmpty() && !allowIncomplete) {
-            throw IncompleteProfileException(
-                evidence.withWarnings(
-                    complete = false,
-                    warnings = evidence.warnings +
-                        "exec destinations were observed but cannot be enforced; toPolicy() only unblocks EXECVE",
-                ),
-            )
-        }
-    }
-
-    private fun rejectPolicyUnenforceableIoUring(
-        evidence: ProfilingCoverage,
-        allowIncomplete: Boolean,
-    ) {
+        rejectIf(
+            connects.isNotEmpty(),
+            evidence,
+            allowIncomplete,
+            "connect destinations were observed but cannot be enforced; $target only unblocks SOCKET/CONNECT",
+        )
+        rejectIf(
+            execs.isNotEmpty(),
+            evidence,
+            allowIncomplete,
+            "exec destinations were observed but cannot be enforced; $target only unblocks EXECVE",
+        )
         val unenforceable = unenforceableIoUringOps()
-        if (unenforceable.isNotEmpty() && !allowIncomplete) {
+        rejectIf(
+            unenforceable.isNotEmpty(),
+            evidence,
+            allowIncomplete,
+            "io_uring opcodes were observed that cannot be enforced by Landlock: ${unenforceable.joinToString(",")}",
+        )
+        if (!checkCompleteFirst) {
+            requireComplete(this, evidence, allowIncomplete)
+        }
+    }
+
+    private fun rejectIf(
+        condition: Boolean,
+        evidence: ProfilingCoverage,
+        allowIncomplete: Boolean,
+        message: String,
+    ) {
+        if (condition && !allowIncomplete) {
             throw IncompleteProfileException(
                 evidence.withWarnings(
                     complete = false,
-                    warnings = evidence.warnings +
-                        "io_uring opcodes were observed that cannot be enforced by Landlock: ${unenforceable.joinToString(",")}",
-                ),
-            )
-        }
-    }
-
-    private fun requireDslCoverage(
-        coverage: ProfilingCoverage,
-        allowIncomplete: Boolean,
-    ) {
-        requireComplete(this, coverage, allowIncomplete)
-        rejectDslConnects(coverage, allowIncomplete)
-        rejectDslExecs(coverage, allowIncomplete)
-        rejectDslUnenforceableIoUring(coverage, allowIncomplete)
-    }
-
-    private fun rejectDslConnects(
-        coverage: ProfilingCoverage,
-        allowIncomplete: Boolean,
-    ) {
-        if (connects.isNotEmpty() && !allowIncomplete) {
-            throw IncompleteProfileException(
-                coverage.withWarnings(
-                    complete = false,
-                    warnings = listOf("connect destinations were observed but cannot be enforced; toDsl() only unblocks SOCKET/CONNECT"),
-                ),
-            )
-        }
-    }
-
-    private fun rejectDslExecs(
-        coverage: ProfilingCoverage,
-        allowIncomplete: Boolean,
-    ) {
-        if (execs.isNotEmpty() && !allowIncomplete) {
-            throw IncompleteProfileException(
-                coverage.withWarnings(
-                    complete = false,
-                    warnings = listOf("exec destinations were observed but cannot be enforced; toDsl() only unblocks EXECVE"),
-                ),
-            )
-        }
-    }
-
-    private fun rejectDslUnenforceableIoUring(
-        coverage: ProfilingCoverage,
-        allowIncomplete: Boolean,
-    ) {
-        val unenforceable = unenforceableIoUringOps()
-        if (unenforceable.isNotEmpty() && !allowIncomplete) {
-            throw IncompleteProfileException(
-                coverage.withWarnings(
-                    complete = false,
-                    warnings = coverage.warnings +
-                        "io_uring opcodes were observed that cannot be enforced by Landlock: ${unenforceable.joinToString(",")}",
+                    warnings = evidence.warnings + message,
                 ),
             )
         }
@@ -422,30 +340,6 @@ public class BillOfBehavior(
         val sortedSyscalls = syscalls.sortedBy { it.name }.map { it.name }.toSet()
         val sortedExecs = execs.sorted().toSet()
 
-        val stackEntries = stackProfile.entries.sortedBy { it.key.syscallName }
-        val stackProfileDtos = stackEntries.flatMap { (event, tracesList) ->
-            tracesList.map { frames ->
-                StackProfileEntryDto(
-                    syscall = event.syscallName,
-                    paths = event.paths,
-                    args = if (event is TraceEvent.Generic) event.args else emptyList(),
-                    openFlagsEvidenceValue = (event as? TraceEvent.Open)?.openFlagsEvidence?.value,
-                    openFlagsUnknownSymbols = ((event as? TraceEvent.Open)?.openFlagsEvidence as? OpenFlagsEvidence.Incomplete)?.unknownSymbols.orEmpty(),
-                    stackTrace = frames.map { frame ->
-                        StackFrameDto(
-                            classLoader = frame.classLoaderName,
-                            module = frame.moduleName,
-                            moduleVersion = frame.moduleVersion,
-                            className = frame.className,
-                            methodName = frame.methodName,
-                            fileName = frame.fileName,
-                            lineNumber = frame.lineNumber,
-                        )
-                    },
-                )
-            }
-        }
-
         val dto = BillOfBehaviorDto(
             opens = prunedOpens,
             fsWritePaths = prunedWrites,
@@ -453,7 +347,7 @@ public class BillOfBehavior(
             execs = sortedExecs,
             connects = connects.map { it.toString() }.toSet(),
             ioUringOps = ioUringOps.sorted().toSet(),
-            stackProfile = stackProfileDtos,
+            stackProfile = stackProfileDtos(includeOpenFlagsEvidence = true),
         )
 
         return jsonSerializer.encodeToString(BillOfBehaviorDto.serializer(), dto)
@@ -462,14 +356,23 @@ public class BillOfBehavior(
     /**
      * Serializes only the stackTrace data into a beautifully formatted JSON array.
      */
-    public fun toStackTracesJson(): String {
+    public fun toStackTracesJson(): String =
+        jsonSerializer.encodeToString(
+            kotlinx.serialization.builtins.ListSerializer(StackProfileEntryDto.serializer()),
+            stackProfileDtos(includeOpenFlagsEvidence = false),
+        )
+
+    private fun stackProfileDtos(includeOpenFlagsEvidence: Boolean): List<StackProfileEntryDto> {
         val stackEntries = stackProfile.entries.sortedBy { it.key.syscallName }
-        val stackProfileDtos = stackEntries.flatMap { (event, tracesList) ->
+        return stackEntries.flatMap { (event, tracesList) ->
+            val openEvidence = if (includeOpenFlagsEvidence) (event as? TraceEvent.Open)?.openFlagsEvidence else null
             tracesList.map { frames ->
                 StackProfileEntryDto(
                     syscall = event.syscallName,
                     paths = event.paths,
                     args = if (event is TraceEvent.Generic) event.args else emptyList(),
+                    openFlagsEvidenceValue = openEvidence?.value,
+                    openFlagsUnknownSymbols = (openEvidence as? OpenFlagsEvidence.Incomplete)?.unknownSymbols.orEmpty(),
                     stackTrace = frames.map { frame ->
                         StackFrameDto(
                             classLoader = frame.classLoaderName,
@@ -484,7 +387,6 @@ public class BillOfBehavior(
                 )
             }
         }
-        return jsonSerializer.encodeToString(kotlinx.serialization.builtins.ListSerializer(StackProfileEntryDto.serializer()), stackProfileDtos)
     }
 
     public companion object {
@@ -513,14 +415,12 @@ public class BillOfBehavior(
         @JvmStatic
         public fun empty(): BillOfBehavior = EMPTY
 
-        private fun parseEndpoint(raw: String): NetworkEndpoint {
-            val schemeOnly =
-                raw.startsWith("unix:") || raw.startsWith("unix-abstract:") || raw.startsWith("netlink:")
-            return when {
-                schemeOnly -> NetworkEndpoint(raw, null)
-                else -> parseBracketedEndpoint(raw) ?: parseHostPortEndpoint(raw) ?: NetworkEndpoint(raw, null)
+        private fun parseEndpoint(raw: String): NetworkEndpoint =
+            if (EndpointClassifier.isLocalHost(raw)) {
+                NetworkEndpoint(raw, null)
+            } else {
+                parseBracketedEndpoint(raw) ?: parseHostPortEndpoint(raw) ?: NetworkEndpoint(raw, null)
             }
-        }
 
         private fun parseBracketedEndpoint(raw: String): NetworkEndpoint? {
             if (!raw.startsWith("[")) return null
@@ -605,6 +505,28 @@ public class BillOfBehavior(
         }
     }
 }
+
+internal fun kotlinStringLiteral(value: String): String =
+    buildString {
+        append('"')
+        for (character in value) {
+            when (character) {
+                '\\', '"', '$' -> append('\\').append(character)
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                '\b' -> append("\\b")
+                else -> {
+                    if (character.isISOControl() || character in '\u2028'..'\u2029') {
+                        append("\\u").append(character.code.toString(HEXADECIMAL_RADIX).padStart(UNICODE_ESCAPE_DIGITS, '0'))
+                    } else {
+                        append(character)
+                    }
+                }
+            }
+        }
+        append('"')
+    }
 
 private fun requireComplete(
     behavior: BillOfBehavior,

@@ -56,7 +56,7 @@ internal object HotSpotObservedWire {
         required(body, payload.requiredFields)
         if (payload == ObservedPayload.EVIDENCE) {
             for (frame in body.array("frames")) {
-                required(frame as? JsonObject ?: throw HotSpotProtocolException("invalid frame"), "provider_type,frame_type,function_name,function_offset,raw_position,position_domain,error_frame")
+                required(frame.requireJsonObject("invalid frame"), "provider_type,frame_type,function_name,function_offset,raw_position,position_domain,error_frame")
             }
         }
     }
