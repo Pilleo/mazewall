@@ -54,10 +54,5 @@ internal object TraceEventEncoder {
         output: DataOutputStream,
         value: String,
         limit: Int,
-    ) {
-        val bytes = value.toByteArray(Charsets.UTF_8)
-        require(bytes.size <= limit) { "trace string exceeds $limit bytes" }
-        output.writeInt(bytes.size)
-        output.write(bytes)
-    }
+    ) = writeBoundedWireString(output, value, limit) { "trace string exceeds $limit bytes" }
 }

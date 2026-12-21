@@ -83,11 +83,15 @@ public class MazewallProfiler private constructor(
         check(!closed) { "MazewallProfiler is closed" }
         require(mode is ResolvedMode.HotSpot) { "HotSpotOptions require explicit HOTSPOT_AGENTLESS" }
         val pid = Pid(ProcessHandle.current().pid().toInt())
-        return attach(pid, hotSpotOptions).use { session ->
-            val value = block()
-            val final = session.finish()
-            lastSnapshot = final
-            final.withValue(value)
+        return try {
+            attach(pid, hotSpotOptions).use { session ->
+                val value = block()
+                val final = session.finish()
+                lastSnapshot = final
+                final.withValue(value)
+            }
+        } finally {
+            hotSpotSession = null
         }
     }
 
@@ -283,12 +287,8 @@ public class MazewallProfiler private constructor(
                 "SUBPROCESS_USER_NOTIF profiles an external ProcessSandboxSpec; call MazewallProfiler.profileProcess(spec, options)."
             }
             val env = ProfileEnvironment(
-                kernelRelease =
-                    try {
-                        Files.readString(Path.of("/proc/sys/kernel/osrelease")).trim()
-                    } catch (_: java.io.IOException) {
-                        System.getProperty("os.version") ?: "unknown"
-                    },
+                kernelRelease = io.mazewall.profiler.internal
+                    .readKernelRelease(),
                 ebpfLoad = if (options.strategy == ProfileStrategy.HOTSPOT_AGENTLESS) {
                     EbpfLoad.Denied("parent unprobed; the selected collector admits actual authority")
                 } else {

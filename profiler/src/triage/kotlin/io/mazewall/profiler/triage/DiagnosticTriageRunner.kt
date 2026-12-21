@@ -194,6 +194,8 @@ internal object DiagnosticTriageRunner {
         val paths = listOf(
             "/usr/include/asm/unistd_64.h",
             "/usr/include/x86_64-linux-gnu/asm/unistd_64.h",
+            "/usr/include/aarch64-linux-gnu/asm/unistd.h",
+            "/usr/include/asm-generic/unistd.h",
         )
         for (pathStr in paths) {
             val file = File(pathStr)

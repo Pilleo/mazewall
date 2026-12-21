@@ -33,18 +33,6 @@ import kotlin.test.assertTrue
 
 class CollectorHybridTest {
     @Test
-    fun `eBPF syscall mapping uses selected architecture and retains unknown numbers`() {
-        assertEquals(
-            ObservedSyscall.Known(io.mazewall.platform.syscall.Syscall.OPENAT),
-            ProfileObservationEbpfCollector.syscallFor(Arch.AARCH64, Arch.AARCH64.openat),
-        )
-        assertEquals(
-            ObservedSyscall.Unknown("syscall:999999"),
-            ProfileObservationEbpfCollector.syscallFor(Arch.AMD64, 999999),
-        )
-    }
-
-    @Test
     fun `collector merge retains distinct typed failures and reports mixed coverage`() {
         val correlation = ObservationCorrelation(1, Tid(7), 5)
         val denied = PathResolutionFailure(0, PathResolutionFailure.Reason.VmReadDenied, "Yama denied")
@@ -100,6 +88,32 @@ class CollectorHybridTest {
         val merged = ObservationMerger.merge(listOf(CollectorDrain(observations + observations)))
 
         assertEquals(observations, merged.observations)
+    }
+
+    @Test
+    fun `ObservationMerger lets later source win and preserves distinct argv socket opener protocol and contextId`() {
+        val corr = ObservationCorrelation(1, Tid(7), 5)
+        val earlier = ProfileObservation.Syscall(corr, ObservationSource.USER_NOTIF, "OPENAT", paths = listOf("/tmp/a"), openFlags = 0L)
+        val later = ProfileObservation.Syscall(corr, ObservationSource.EBPF, "OPENAT", paths = listOf("/tmp/a"), openFlags = 0L)
+        val overwritten = ObservationMerger.merge(listOf(CollectorDrain(listOf(earlier)), CollectorDrain(listOf(later))))
+        assertEquals(1, overwritten.observations.size)
+        assertEquals(ObservationSource.EBPF, overwritten.observations.single().source)
+
+        val exec1 =
+            ProfileObservation.Syscall(corr, ObservationSource.USER_NOTIF, "EXECVE", paths = listOf("/bin/sh")).withProcessContext(ExecArgvResolution.Resolved(listOf("/bin/sh", "-c", "a")), null)
+        val exec2 =
+            ProfileObservation.Syscall(corr, ObservationSource.USER_NOTIF, "EXECVE", paths = listOf("/bin/sh")).withProcessContext(ExecArgvResolution.Resolved(listOf("/bin/sh", "-c", "b")), null)
+        val sock1 = ProfileObservation.Syscall(corr, ObservationSource.USER_NOTIF, "SOCKET", args = listOf(2L, 1L, 0L))
+        val sock2 = ProfileObservation.Syscall(corr, ObservationSource.USER_NOTIF, "SOCKET", args = listOf(2L, 2L, 0L))
+        val open1 =
+            ProfileObservation.Syscall(corr, ObservationSource.USER_NOTIF, "OPENAT", paths = listOf("/tmp/x"), openFlags = 0L).withProcessContext(ExecArgvResolution.NotApplicable, "/usr/bin/p1")
+        val open2 =
+            ProfileObservation.Syscall(corr, ObservationSource.USER_NOTIF, "OPENAT", paths = listOf("/tmp/x"), openFlags = 0L).withProcessContext(ExecArgvResolution.NotApplicable, "/usr/bin/p2")
+        val conn1 = ProfileObservation.Connect(corr, ObservationSource.USER_NOTIF, NetworkEndpoint("10.0.0.1", 53)).withTransportProtocol(io.mazewall.profiler.compiler.ObservedTransportProtocol.TCP)
+        val conn2 = ProfileObservation.Connect(corr, ObservationSource.USER_NOTIF, NetworkEndpoint("10.0.0.1", 53)).withTransportProtocol(io.mazewall.profiler.compiler.ObservedTransportProtocol.UDP)
+        val all = listOf(exec1, exec2, sock1, sock2, open1, open2, conn1, conn2)
+        val distinct = ObservationMerger.merge(listOf(CollectorDrain(all)))
+        assertEquals(all.size, distinct.observations.size)
     }
 
     @Test

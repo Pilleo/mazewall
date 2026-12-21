@@ -8,17 +8,17 @@ import io.mazewall.profiler.api.combinePathResolution
 
 /** A bounded process-memory string read before path normalization. All fields are heap values. */
 internal sealed interface PathStringRead {
-    public data class Text(
+    data class Text(
         val value: String,
     ) : PathStringRead
 
-    public data object Missing : PathStringRead
+    data object Missing : PathStringRead
 
-    public data class Denied(
+    data class Denied(
         val cause: PathResolutionCause,
     ) : PathStringRead
 
-    public data class Truncated(
+    data class Truncated(
         val preview: String,
         val bytesRead: Int,
     ) : PathStringRead

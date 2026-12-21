@@ -83,6 +83,12 @@ class HotSpotWireReaderTest {
     }
 
     @Test
+    fun `malformed escape inside object key throws HotSpotProtocolException`() {
+        val row = """{"schema_version":2,"kind":"session_started","session_id":"s","bad\xkey":1}""" + "\n"
+        assertFailsWith<HotSpotProtocolException> { HotSpotWireReader(HotSpotReplayLimits(), 2uL).read(row.byteInputStream()) {} }
+    }
+
+    @Test
     fun `repeated decoded extension keys are rejected within their object`() {
         val duplicateObjects = listOf(
             """{"label":"one","label":"two"}""",

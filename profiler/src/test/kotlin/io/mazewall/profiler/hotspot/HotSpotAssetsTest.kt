@@ -89,6 +89,13 @@ class HotSpotAssetsTest {
     }
 
     @Test
+    fun `manifest with invalid UTF-8 bytes is rejected strictly`() {
+        fixture()
+        Files.write(directory.resolve("manifest.json"), byteArrayOf('{'.code.toByte(), 0xFF.toByte(), '}'.code.toByte()))
+        assertFailsWith<IllegalArgumentException> { HotSpotAssets.load(directory) }
+    }
+
+    @Test
     fun `measured admission preserves the resolved asset contract`() {
         fixture()
         val timings = HotSpotAssetTimings()

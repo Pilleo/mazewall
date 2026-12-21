@@ -121,4 +121,36 @@ class ScopedBillOfBehaviorAssertionsTest {
         assertEquals(s1, s2)
         assertEquals(s1.hashCode(), s2.hashCode())
     }
+
+    @Test
+    fun `resolveVanishedSockets fails closed on live host-port collision and disambiguates distinct endpoints`() {
+        val collided = SbobEffect.VanishedSocket("127.0.0.1", 5432, SocketIdentity(1L, 10L))
+        val distinct = SbobEffect.VanishedSocket("127.0.0.1", 6379, SocketIdentity(2L, 20L))
+        val liveTransfer = SbobEffect.TcpTransfer("127.0.0.1", 5432, 100L, SocketIdentity(3L, 30L), attr)
+        val now = java.time.Instant.now()
+        val dump =
+            io.mazewall.profiler.internal.scoped.JfrWindowDump(
+                events =
+                    listOf(
+                        io.mazewall.profiler.internal.scoped
+                            .JfrSocketWriteEvent(now, now, "127.0.0.1", 5432, 100L, "t1", listOf("App.f:1")),
+                        io.mazewall.profiler.internal.scoped
+                            .JfrSocketWriteEvent(now, now, "127.0.0.1", 6379, 42L, "t2", listOf("Cache.g:2")),
+                    ),
+                ringWrapped = false,
+            )
+        val resolved =
+            io.mazewall.profiler.internal.scoped.ScopedEffectAttributor.resolveVanishedSockets(
+                vanished = listOf(collided, distinct),
+                dump = dump,
+                ringWrapped = false,
+                policy = VanishedSocketPolicy.JFR_DISAMBIGUATED,
+                liveTransfers = listOf(liveTransfer),
+            )
+        assertEquals(2, resolved.size)
+        assertEquals(collided, resolved[0])
+        val disambiguated = resolved[1] as SbobEffect.TcpTransfer
+        assertEquals(6379, disambiguated.remotePort)
+        assertEquals(42L, disambiguated.bytesDelta)
+    }
 }

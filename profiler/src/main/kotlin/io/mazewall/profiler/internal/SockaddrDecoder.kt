@@ -1,5 +1,6 @@
 package io.mazewall.profiler.internal
 
+import io.mazewall.ffi.NativeConstants
 import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.NetworkEndpoint
 import java.net.InetAddress
@@ -17,11 +18,6 @@ internal object SockaddrDecoder {
     private const val IPV6_SCOPE_OFFSET = 24
     private const val IPV4_ADDRESS_OFFSET = 4
     private const val IPV4_ADDRESS_END = 8
-    private const val AF_UNSPEC = 0
-    private const val AF_INET = 2
-    private const val AF_INET6 = 10
-    private const val AF_NETLINK = 16
-    private const val AF_UNIX = 1
     private const val FAMILY_BYTES = 2
     private const val FAMILY_MASK = 0xffff
     private const val BYTE_MASK = 0xff
@@ -34,17 +30,24 @@ internal object SockaddrDecoder {
         val buffer = ByteBuffer.wrap(bytes).order(order)
         val family = buffer.short.toInt() and FAMILY_MASK
         return when (family) {
-            AF_UNSPEC -> ConnectResolution.NotApplicable
-            AF_INET -> if (bytes.size < INET_BYTES) truncated() else endpoint(InetAddress.getByAddress(bytes.copyOfRange(IPV4_ADDRESS_OFFSET, IPV4_ADDRESS_END)).hostAddress, port(bytes))
-            AF_INET6 -> if (bytes.size < INET6_BYTES) {
+            NativeConstants.AF_UNSPEC -> ConnectResolution.NotApplicable
+            NativeConstants.AF_INET ->
+                if (bytes.size <
+                INET_BYTES
+                ) {
+                    truncated()
+                } else {
+                    endpoint(InetAddress.getByAddress(bytes.copyOfRange(IPV4_ADDRESS_OFFSET, IPV4_ADDRESS_END)).hostAddress, port(bytes))
+                }
+            NativeConstants.AF_INET6 -> if (bytes.size < INET6_BYTES) {
                 truncated()
             } else {
                 val host = InetAddress.getByAddress(bytes.copyOfRange(IPV6_ADDRESS_OFFSET, IPV6_SCOPE_OFFSET)).hostAddress
                 val scope = buffer.getInt(IPV6_SCOPE_OFFSET)
                 endpoint(if (scope == 0) host else "$host%${Integer.toUnsignedString(scope)}", port(bytes))
             }
-            AF_UNIX -> unix(bytes)
-            AF_NETLINK -> endpoint("netlink:", null)
+            NativeConstants.AF_UNIX -> unix(bytes)
+            NativeConstants.AF_NETLINK -> endpoint("netlink:", null)
             else -> failed(ConnectResolution.Reason.UNSUPPORTED_FAMILY, "unsupported CONNECT address family $family")
         }
     }

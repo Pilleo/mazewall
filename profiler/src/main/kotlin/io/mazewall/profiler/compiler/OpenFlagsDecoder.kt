@@ -2,6 +2,7 @@
 
 package io.mazewall.profiler.compiler
 
+import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.syscall.Arch
 
 internal data class DecodedOpenFlags(
@@ -14,23 +15,23 @@ internal enum class OpenAccessMode { PATH_ONLY, WRITE, READ }
 /** Arch-aware Linux `open`/`openat`/`openat2` flag bitmasks and access-mode classification. */
 internal object LinuxOpenFlags {
     private const val ACCMODE_MASK = 3L
-    private const val ACCMODE_RDONLY = 0L
-    private const val ACCMODE_WRONLY = 1L
+    private const val ACCMODE_RDONLY = NativeConstants.O_RDONLY.toLong()
+    private const val ACCMODE_WRONLY = NativeConstants.O_WRONLY.toLong()
     private const val ACCMODE_RDWR = 2L
 
-    private const val O_CREAT = 0x40L
+    private const val O_CREAT = NativeConstants.O_CREAT.toLong()
     private const val O_EXCL = 0x80L
     private const val O_NOCTTY = 0x100L
-    private const val O_TRUNC = 0x200L
-    private const val O_APPEND = 0x400L
-    private const val O_NONBLOCK = 0x800L
+    private const val O_TRUNC = NativeConstants.O_TRUNC.toLong()
+    private const val O_APPEND = NativeConstants.O_APPEND.toLong()
+    private const val O_NONBLOCK = NativeConstants.O_NONBLOCK
     private const val O_DSYNC = 0x1000L
-    private const val O_ASYNC = 0x2000L
+    private const val O_ASYNC = NativeConstants.O_ASYNC.toLong()
     private const val O_NOATIME = 0x40000L
-    private const val O_CLOEXEC = 0x80000L
+    private const val O_CLOEXEC = NativeConstants.O_CLOEXEC.toLong()
     private const val O_SYNC_UPPER = 0x100000L
     private const val O_SYNC = O_SYNC_UPPER or O_DSYNC
-    private const val O_PATH = 0x200000L
+    private const val O_PATH = NativeConstants.O_PATH.toLong()
     private const val O_TMPFILE_UPPER = 0x400000L
 
     private const val X86_O_DIRECT = 0x4000L

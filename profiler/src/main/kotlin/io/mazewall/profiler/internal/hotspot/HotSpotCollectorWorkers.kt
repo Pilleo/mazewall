@@ -32,6 +32,7 @@ internal class HotSpotCollectorWorkers(
     private var lifecycle: ProcessLifecycle = ProcessLifecycle.NotLaunched()
     private val closedStreams = EnumSet.noneOf(PipeStream::class.java)
     private var retirement: Thread? = null
+    private var retirementStarting = false
     private var retired = false
     private val leases = CopyOnWriteArrayList<Thread>()
 
@@ -111,31 +112,43 @@ internal class HotSpotCollectorWorkers(
     }
 
     fun tryRetire(retry: Boolean = false) {
-        var acquired: Process? = null
+        if (!joined()) return
+        val target: Process?
         val canStart =
             synchronized(stateLock) {
                 val previous = retirement
-                if (retired || (previous != null && (!retry || previous.isAlive))) {
+                if (retired || retirementStarting || (previous != null && (!retry || previous.isAlive))) {
+                    target = null
                     false
                 } else {
-                    acquired = (lifecycle as? ProcessLifecycle.Launched)?.process
-                    true
+                    val acquired = (lifecycle as? ProcessLifecycle.Launched)?.process
+                    if (acquired?.isAlive == true) {
+                        target = null
+                        false
+                    } else {
+                        target = acquired
+                        retirementStarting = true
+                        true
+                    }
                 }
             }
-        if (!canStart || !joined() || acquired?.isAlive == true) return
-        val target = acquired
-        val retireThread =
-            worker("retire") {
-                if (target != null) {
-                    closeOwned(PipeStream.INPUT) { target.inputStream.close() }
-                    closeOwned(PipeStream.ERROR) { target.errorStream.close() }
-                    closeOwned(PipeStream.OUTPUT) { target.outputStream.close() }
+        if (!canStart) return
+        try {
+            val retireThread =
+                worker("retire") {
+                    if (target != null) {
+                        closeOwned(PipeStream.INPUT) { target.inputStream.close() }
+                        closeOwned(PipeStream.ERROR) { target.errorStream.close() }
+                        closeOwned(PipeStream.OUTPUT) { target.outputStream.close() }
+                    }
+                    synchronized(stateLock) {
+                        retired = target == null || closedStreams.size == PipeStream.entries.size
+                    }
                 }
-                synchronized(stateLock) {
-                    retired = target == null || closedStreams.size == PipeStream.entries.size
-                }
-            }
-        synchronized(stateLock) { retirement = retireThread }
+            synchronized(stateLock) { retirement = retireThread }
+        } finally {
+            synchronized(stateLock) { retirementStarting = false }
+        }
     }
 
     private fun closeOwned(

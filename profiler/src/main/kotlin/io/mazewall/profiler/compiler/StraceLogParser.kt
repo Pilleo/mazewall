@@ -57,14 +57,14 @@ internal object StraceLogParser {
     private val inet6 = Regex("""sin6_port=htons\((\d+)\).*inet_pton\(AF_INET6,\s*"([^"]+)"""")
     private val inet6Rev = Regex("""inet_pton\(AF_INET6,\s*"([^"]+)".*sin6_port=htons\((\d+)\)""")
 
-    public class StraceParseResult(
+    class StraceParseResult(
         observations: List<ProfileObservation>,
-        public val droppedRecords: Int,
+        val droppedRecords: Int,
     ) {
-        public val observations: List<ProfileObservation> = java.util.List.copyOf(observations)
+        val observations: List<ProfileObservation> = java.util.List.copyOf(observations)
     }
 
-    public fun parseWithStats(log: String): StraceParseResult {
+    fun parseWithStats(log: String): StraceParseResult {
         val observations = mutableListOf<ProfileObservation>()
         var dropped = 0
         for (line in log.lineSequence()) {
@@ -84,9 +84,9 @@ internal object StraceLogParser {
         return StraceParseResult(java.util.List.copyOf(observations), dropped)
     }
 
-    public fun parse(log: String): List<ProfileObservation> = parseWithStats(log).observations
+    fun parse(log: String): List<ProfileObservation> = parseWithStats(log).observations
 
-    public fun parseLine(line: String): ProfileObservation? {
+    fun parseLine(line: String): ProfileObservation? {
         val call = parseCall(line) ?: return null
         if (call.name == "CONNECT") {
             parseConnect(call.arguments)?.let { return ProfileObservation.Connect(call.correlation, ObservationSource.STRACE, it) }
@@ -396,5 +396,11 @@ internal object StraceLogParser {
         args: String,
         hostGroup: Int,
         portGroup: Int,
-    ): NetworkEndpoint? = pattern.find(args)?.let { NetworkEndpoint(it.groupValues[hostGroup], it.groupValues[portGroup].toInt()) }
+    ): NetworkEndpoint? {
+        val match = pattern.find(args) ?: return null
+        val port = match.groupValues[portGroup].toIntOrNull()?.takeIf { it in 0..MAX_PORT } ?: return null
+        return NetworkEndpoint(match.groupValues[hostGroup], port)
+    }
+
+    private const val MAX_PORT = 65535
 }

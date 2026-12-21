@@ -10,14 +10,14 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /** Development-only operation-document comparison; never produces review authority. */
-public object PolicyDiff {
+internal object PolicyDiff {
     @JvmStatic
-    public fun main(args: Array<String>) {
+    fun main(args: Array<String>) {
         require(args.size == 2) { "Usage: PolicyDiff <old-operation-document.json> <new-operation-document.json>" }
         println(compare(read(Path.of(args[0])), read(Path.of(args[1]))))
     }
 
-    public fun read(path: Path): OperationPolicyDocument {
+    fun read(path: Path): OperationPolicyDocument {
         val bytes = Files.newInputStream(path).use { it.readNBytes(MAX_INPUT_BYTES + 1) }
         require(bytes.size <= MAX_INPUT_BYTES) { "Operation document exceeds 2 MiB" }
         val text = Charsets.UTF_8
@@ -27,7 +27,7 @@ public object PolicyDiff {
         return OperationPolicyDocument.fromJson(text.toString())
     }
 
-    public fun compare(
+    fun compare(
         old: OperationPolicyDocument,
         new: OperationPolicyDocument,
     ): String {

@@ -12,7 +12,6 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.profiler.api.TraceEvent
-import io.mazewall.profiler.internal.ProfilerSocket
 
 internal interface ProfilerInstallerInterface {
     /** The real coordinator rechecks the owning session after its blocking handshake. */

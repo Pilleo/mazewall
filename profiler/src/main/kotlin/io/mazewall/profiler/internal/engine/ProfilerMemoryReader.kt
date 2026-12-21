@@ -15,7 +15,7 @@ import io.mazewall.profiler.api.combinePathResolution
 internal interface ProfilerMemoryReader : TraceeMemoryReader {
     /** Adds typed evidence while honoring existing custom string-reader implementations. */
     context(arena: NativeArena)
-    public fun readPathString(
+    fun readPathString(
         tid: Tid,
         remoteAddr: Long,
         maxLen: Int = 4096,
@@ -32,7 +32,7 @@ internal interface ProfilerMemoryReader : TraceeMemoryReader {
         }
 
     context(arena: NativeArena)
-    public fun readStringFromProcess(
+    fun readStringFromProcess(
         tid: Tid,
         remoteAddr: Long,
         maxLen: Int = 4096,
@@ -67,7 +67,7 @@ internal interface ProfilerMemoryReader : TraceeMemoryReader {
     ): String? = with(TraceeMemoryReader.real()) { resolveLink(tid, link) }
 
     context(arena: NativeArena)
-    public fun resolveExecutable(tid: Tid): String? = null
+    fun resolveExecutable(tid: Tid): String? = null
 }
 
 /**
