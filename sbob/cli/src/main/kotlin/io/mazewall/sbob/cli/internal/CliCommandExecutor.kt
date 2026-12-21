@@ -9,6 +9,8 @@ import io.mazewall.sbob.core.NativeBinarySealer
 import io.mazewall.sbob.core.NativeSealMode
 import io.mazewall.sbob.core.SbobGenerator
 import io.mazewall.sbob.core.SealVerifier
+import io.mazewall.sbob.core.SinkSiteManifest
+import io.mazewall.sbob.core.SinkSiteReconciler
 import io.mazewall.sbob.graalvm.PointsToUniverseData
 import io.mazewall.sbob.graalvm.PointsToUniverseExtractor
 import io.mazewall.sbob.graalvm.RtaVsPointsToBenchmark
@@ -25,6 +27,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.LocalDate
+import java.util.Locale
 import java.util.zip.ZipFile
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
@@ -37,6 +40,7 @@ internal object CliCommandExecutor {
         when (parsed.subcommand) {
             "generate" -> executeGenerate(parsed, out)
             "explain" -> executeExplain(parsed, out)
+            "reconcile" -> executeReconcile(parsed, out)
             "seal-jar" -> executeSealJar(parsed, out)
             "seal-native" -> executeSealNative(parsed, out)
             "attach-signature" -> executeAttachSignature(parsed, out)
@@ -79,6 +83,12 @@ internal object CliCommandExecutor {
         val (universe, defaultLayout) = resolveUniverse(parsed)
         val options = parseGeneratorOptions(parsed, defaultLayout)
         val report = SbobGenerator.explain(universe, options, maxWitnessesPerEffect = maxWitnesses)
+        parsed.optionalSingle("sink-sites-out")?.let { sinkSitesOutRaw ->
+            val manifest = SbobGenerator.sinkSites(universe, options)
+            val dest = Path.of(sinkSitesOutRaw)
+            dest.parent?.let { Files.createDirectories(it) }
+            Files.writeString(dest, manifest.toJson(), StandardCharsets.UTF_8)
+        }
         val rendered =
             when (format) {
                 "text" -> report.toText()
@@ -98,6 +108,97 @@ internal object CliCommandExecutor {
         if (!rendered.endsWith("\n")) {
             out.println()
         }
+    }
+
+    private fun executeReconcile(
+        parsed: ParsedCliArgs,
+        out: PrintWriter,
+    ) {
+        val format = (parsed.optionalSingle("format") ?: "text").lowercase()
+        val traceRaw =
+            parsed.optionalSingle("trace")
+                ?: parsed.requiredSingle("profile-doc")
+        val profilePath = Path.of(traceRaw)
+        if (!Files.isRegularFile(profilePath)) {
+            throw SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, "Missing runtime trace JSON: $profilePath")
+        }
+        val minCoverage = parseMinCoverage(parsed.optionalSingle("min-coverage"))
+        val manifest = resolveManifestForReconcile(parsed)
+        parsed.optionalSingle("sink-sites-out")?.let { sinkSitesOutRaw ->
+            val dest = Path.of(sinkSitesOutRaw)
+            dest.parent?.let { Files.createDirectories(it) }
+            Files.writeString(dest, manifest.toJson(), StandardCharsets.UTF_8)
+        }
+        val report = SinkSiteReconciler.reconcileTraceJson(manifest, Files.readString(profilePath, StandardCharsets.UTF_8))
+        val rendered = renderReconcileReport(format, report)
+        parsed.optionalSingle("output")?.let { outputRaw ->
+            val dest = Path.of(outputRaw)
+            dest.parent?.let { Files.createDirectories(it) }
+            Files.writeString(dest, rendered, StandardCharsets.UTF_8)
+        }
+        out.print(rendered)
+        if (!rendered.endsWith("\n")) {
+            out.println()
+        }
+        enforceReconcileGates(parsed, minCoverage, report)
+    }
+
+    private fun resolveManifestForReconcile(parsed: ParsedCliArgs): SinkSiteManifest {
+        val sinkSitesPathRaw = parsed.optionalSingle("sink-sites") ?: return run {
+            val (universe, defaultLayout) = resolveUniverse(parsed)
+            val options = parseGeneratorOptions(parsed, defaultLayout)
+            SbobGenerator.sinkSites(universe, options)
+        }
+        val path = Path.of(sinkSitesPathRaw)
+        if (!Files.isRegularFile(path)) {
+            throw SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, "Missing sink-sites manifest: $path")
+        }
+        return SinkSiteManifest.fromJson(Files.readString(path, StandardCharsets.UTF_8))
+    }
+
+    private fun renderReconcileReport(
+        format: String,
+        report: io.mazewall.sbob.core.SinkSiteReconciliationReport,
+    ): String =
+        when (format) {
+            "text" -> report.toText()
+            "json" -> report.toJson()
+            else ->
+                throw SbobFailureException(
+                    ExitCode.ERR_INVALID_CONFIGURATION,
+                    "Unsupported --format '$format'; expected text | json",
+                )
+        }
+
+    private fun enforceReconcileGates(
+        parsed: ParsedCliArgs,
+        minCoverage: Double?,
+        report: io.mazewall.sbob.core.SinkSiteReconciliationReport,
+    ) {
+        if (parsed.hasFlag("fail-on-escape") && report.outOfModelEscapes.isNotEmpty()) {
+            throw SbobFailureException(
+                ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE,
+                "Reconciliation found ${report.outOfModelEscapes.size} out-of-model escape(s)",
+            )
+        }
+        if (minCoverage != null && report.primaryObservedCoveragePercent < minCoverage) {
+            throw SbobFailureException(
+                ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE,
+                "Primary observed coverage ${"%.1f".format(Locale.ROOT, report.primaryObservedCoveragePercent)}% is below --min-coverage $minCoverage%",
+            )
+        }
+    }
+
+    private fun parseMinCoverage(raw: String?): Double? {
+        if (raw == null) return null
+        val value = raw.toDoubleOrNull()
+        if (value == null || value < 0.0 || value > 100.0) {
+            throw SbobFailureException(
+                ExitCode.ERR_INVALID_CONFIGURATION,
+                "Invalid --min-coverage '$raw'; expected number in [0, 100]",
+            )
+        }
+        return value
     }
 
     private fun executeSealJar(

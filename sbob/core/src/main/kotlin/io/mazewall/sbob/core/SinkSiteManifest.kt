@@ -1,0 +1,367 @@
+package io.mazewall.sbob.core
+
+import io.mazewall.sbob.schema.JvmEffect
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+
+// @ref: docs/architecture/proposal-sbob-static-generator.md
+// @ref: docs/decisions/ADR-006-library-capability-summaries-over-bytecode-heuristics.md
+
+/**
+ * Tier classifying ownership of a statically reachable sink site in [SinkSiteManifest].
+ *
+ * The primary completeness denominator covers [APPLICATION] and [LIBRARY_BOUNDARY] only;
+ * [LIBRARY_INTERNAL] sites are aggregated per JAR so library plumbing does not swamp coverage ratios.
+ */
+public enum class SinkSiteTier {
+    APPLICATION,
+    LIBRARY_BOUNDARY,
+    LIBRARY_INTERNAL,
+}
+
+/** Category of static attribution root used by [SinkSiteManifest] (separate from enforced `TriggerType`). */
+public enum class AttributionRootKind {
+    SBOB_SCOPE,
+    SPRING_AI_TOOL,
+    WEB_ENDPOINT,
+    MESSAGE_LISTENER,
+    SCHEDULED_TASK,
+    STARTUP_AOT,
+    PHASE_B_AMBIENT,
+}
+
+/** Reachability phase assigned to a [SinkSite]. */
+public enum class SinkReachabilityWindow {
+    PHASE_A_STARTUP_ONLY,
+    PHASE_B_AMBIENT,
+    PHASE_B_SCOPED,
+}
+
+/** Mechanism that introduced a [SinkSite] during static analysis. */
+public enum class SinkOriginKind {
+    JDK_CATALOG,
+    JDK_METHOD_HANDLE,
+    JNI_BUILTIN,
+    JNI_WAIVER,
+    FFI_DOWNCALL,
+    LOGGING_CONFIG,
+}
+
+/**
+ * Single statically reachable OS-facing sink site or app-to-library boundary edge.
+ *
+ * Experimental build/explain artifact; never consumed by runtime enforcement.
+ */
+public data class SinkSite(
+    public val id: String,
+    public val tier: SinkSiteTier,
+    public val callerMethod: String,
+    public val sinkCallee: String,
+    public val bytecodeIndex: Int,
+    public val lineNumber: Int? = null,
+    public val occurrenceOrdinal: Int = 0,
+    public val originKind: SinkOriginKind,
+    public val originLabel: String,
+    public val matchedSummaryId: String? = null,
+    public val phase: SinkReachabilityWindow,
+    public val effects: List<JvmEffect>,
+    public val reachableFromRoots: List<String> = emptyList(),
+    public val witnessChain: List<String> = emptyList(),
+)
+
+/** Attribution root (enforced scope or `@Scheduled` task) with O(V) spanning-tree witness chains. */
+public data class AttributionRoot(
+    public val id: String,
+    public val method: String,
+    public val kind: AttributionRootKind,
+    public val reachableSinkSiteIds: List<String>,
+    public val witnessesBySinkSiteId: Map<String, List<String>> = emptyMap(),
+)
+
+/** Rollup of Tier 3 [SinkSiteTier.LIBRARY_INTERNAL] sites grouped by JAR and ADR-006 summary ID. */
+public data class LibraryInternalSummary(
+    public val jarName: String,
+    public val matchedSummaryId: String?,
+    public val siteCount: Int,
+    public val effects: List<JvmEffect>,
+    public val siteIds: List<String>,
+)
+
+/** Sink site suppressed by an ADR-006 library capability summary (diagnostic / explain only). */
+public data class CappedSinkSite(
+    public val callerMethod: String,
+    public val sinkCallee: String,
+    public val bytecodeIndex: Int,
+    public val librarySummaryId: String,
+    public val suppressedEffects: List<JvmEffect>,
+)
+
+/**
+ * Three-tier static sink-site inventory emitted alongside `sbob explain` for offline reconciliation.
+ *
+ * Experimental build-time artifact: it is never embedded inside `META-INF/sbob/sbob-jvm.yaml` and
+ * carries no runtime enforcement authority.
+ */
+public data class SinkSiteManifest(
+    public val schemaVersion: String = SCHEMA_VERSION,
+    public val jarName: String,
+    public val profileName: String,
+    public val canonicalContentSha256: String,
+    public val sinkSites: List<SinkSite>,
+    public val attributionRoots: List<AttributionRoot>,
+    public val libraryInternalSummaries: List<LibraryInternalSummary> = emptyList(),
+    public val cappedSites: List<CappedSinkSite> = emptyList(),
+) {
+    /** Primary completeness denominator: Tier 1 ([SinkSiteTier.APPLICATION]) + Tier 2 ([SinkSiteTier.LIBRARY_BOUNDARY]). */
+    public val primaryDenominatorSites: List<SinkSite>
+        get() = sinkSites.filter { it.tier == SinkSiteTier.APPLICATION || it.tier == SinkSiteTier.LIBRARY_BOUNDARY }
+
+    /** Renders a human-readable three-tier sink-site inventory report. */
+    public fun toText(): String =
+        buildString {
+            appendLine("SBoB Sink-Site Manifest (v$schemaVersion)")
+            appendLine("  jarName: $jarName")
+            appendLine("  profileName: $profileName")
+            appendLine("  canonicalContentSha256: $canonicalContentSha256")
+            val appSites = sinkSites.filter { it.tier == SinkSiteTier.APPLICATION }
+            val boundarySites = sinkSites.filter { it.tier == SinkSiteTier.LIBRARY_BOUNDARY }
+            val libSites = sinkSites.filter { it.tier == SinkSiteTier.LIBRARY_INTERNAL }
+            appendLine(
+                "  tiers: primary=${appSites.size + boundarySites.size} " +
+                    "(app=${appSites.size}, libraryBoundary=${boundarySites.size}), " +
+                    "libraryInternal=${libSites.size}, capped=${cappedSites.size}",
+            )
+            appendLine()
+            appendTierSites(this, "Tier 1: Application Sink Sites", appSites)
+            appendTierSites(this, "Tier 2: Library Boundary Edges", boundarySites)
+            appendLibrarySummaries(this)
+            appendAttributionRoots(this)
+            appendCappedSites(this)
+        }
+
+    /** Renders deterministic pretty-printed JSON without reflection. */
+    public fun toJson(): String {
+        val root =
+            buildJsonObject {
+                put("schemaVersion", schemaVersion)
+                put("jarName", jarName)
+                put("profileName", profileName)
+                put("canonicalContentSha256", canonicalContentSha256)
+                put("sinkSites", buildJsonArray { sinkSites.forEach { add(encodeSite(it)) } })
+                put("attributionRoots", buildJsonArray { attributionRoots.forEach { add(encodeRoot(it)) } })
+                put("libraryInternalSummaries", buildJsonArray { libraryInternalSummaries.forEach { add(encodeLibSummary(it)) } })
+                put("cappedSites", buildJsonArray { cappedSites.forEach { add(encodeCapped(it)) } })
+            }
+        return PRETTY_JSON.encodeToString(JsonObject.serializer(), root)
+    }
+
+    private fun appendTierSites(
+        sb: StringBuilder,
+        title: String,
+        sites: List<SinkSite>,
+    ) {
+        sb.appendLine(title)
+        if (sites.isEmpty()) {
+            sb.appendLine("  (none)")
+        } else {
+            for (site in sites) {
+                val loc = site.lineNumber?.let { "bci=${site.bytecodeIndex}, line=$it" } ?: "bci=${site.bytecodeIndex}"
+                sb.appendLine("  - [${site.id}] ${site.phase.name} ($loc) ${site.effects.joinToString(",") { it.name }}")
+                sb.appendLine("    ${site.callerMethod} -> ${site.sinkCallee}")
+                if (site.reachableFromRoots.isNotEmpty()) {
+                    sb.appendLine("    roots: ${site.reachableFromRoots.joinToString(", ")}")
+                }
+            }
+        }
+        sb.appendLine()
+    }
+
+    private fun appendLibrarySummaries(sb: StringBuilder) {
+        sb.appendLine("Tier 3: Library-Internal Sites (Aggregated, Excluded From Denominator)")
+        if (libraryInternalSummaries.isEmpty()) {
+            sb.appendLine("  (none)")
+        } else {
+            for (summary in libraryInternalSummaries) {
+                val sumLabel = summary.matchedSummaryId?.let { " summary=$it" }.orEmpty()
+                sb.appendLine(
+                    "  - ${summary.jarName}$sumLabel sites=${summary.siteCount} " +
+                        "effects=${summary.effects.joinToString(",") { it.name }}",
+                )
+            }
+        }
+        sb.appendLine()
+    }
+
+    private fun appendAttributionRoots(sb: StringBuilder) {
+        sb.appendLine("Attribution Roots")
+        if (attributionRoots.isEmpty()) {
+            sb.appendLine("  (none)")
+        } else {
+            for (root in attributionRoots) {
+                sb.appendLine("  - ${root.kind.name} ${root.id} (${root.method}) sites=${root.reachableSinkSiteIds.size}")
+            }
+        }
+        sb.appendLine()
+    }
+
+    private fun appendCappedSites(sb: StringBuilder) {
+        sb.appendLine("ADR-006 Capped Sink Sites (Diagnostic Only)")
+        if (cappedSites.isEmpty()) {
+            sb.appendLine("  (none)")
+            return
+        }
+        for (capped in cappedSites) {
+            sb.appendLine(
+                "  - ${capped.callerMethod} -> ${capped.sinkCallee} (bci=${capped.bytecodeIndex}, " +
+                    "summary=${capped.librarySummaryId}, suppressed=${capped.suppressedEffects.joinToString(",") { it.name }})",
+            )
+        }
+    }
+
+    public companion object {
+        public const val SCHEMA_VERSION: String = "0.1.0"
+
+        private val PRETTY_JSON: Json = Json { prettyPrint = true }
+
+        /** Parses a [SinkSiteManifest] previously produced by [toJson]. */
+        public fun fromJson(json: String): SinkSiteManifest {
+            val root = PRETTY_JSON.parseToJsonElement(json).jsonObject
+            return SinkSiteManifest(
+                schemaVersion = root.reqString("schemaVersion"),
+                jarName = root.reqString("jarName"),
+                profileName = root.reqString("profileName"),
+                canonicalContentSha256 = root.reqString("canonicalContentSha256"),
+                sinkSites = root["sinkSites"]?.jsonArray?.map { decodeSite(it.jsonObject) }.orEmpty(),
+                attributionRoots = root["attributionRoots"]?.jsonArray?.map { decodeRoot(it.jsonObject) }.orEmpty(),
+                libraryInternalSummaries = root["libraryInternalSummaries"]?.jsonArray?.map { decodeLibSummary(it.jsonObject) }.orEmpty(),
+                cappedSites = root["cappedSites"]?.jsonArray?.map { decodeCapped(it.jsonObject) }.orEmpty(),
+            )
+        }
+
+        private fun encodeSite(site: SinkSite): JsonObject =
+            buildJsonObject {
+                put("id", site.id)
+                put("tier", site.tier.name)
+                put("callerMethod", site.callerMethod)
+                put("sinkCallee", site.sinkCallee)
+                put("bytecodeIndex", site.bytecodeIndex)
+                site.lineNumber?.let { put("lineNumber", it) }
+                put("occurrenceOrdinal", site.occurrenceOrdinal)
+                put("originKind", site.originKind.name)
+                put("originLabel", site.originLabel)
+                site.matchedSummaryId?.let { put("matchedSummaryId", it) }
+                put("phase", site.phase.name)
+                put("effects", buildJsonArray { site.effects.forEach { add(JsonPrimitive(it.name)) } })
+                put("reachableFromRoots", strArray(site.reachableFromRoots))
+                put("witnessChain", strArray(site.witnessChain))
+            }
+
+        private fun decodeSite(obj: JsonObject): SinkSite =
+            SinkSite(
+                id = obj.reqString("id"),
+                tier = SinkSiteTier.valueOf(obj.reqString("tier")),
+                callerMethod = obj.reqString("callerMethod"),
+                sinkCallee = obj.reqString("sinkCallee"),
+                bytecodeIndex = obj.reqInt("bytecodeIndex"),
+                lineNumber = obj["lineNumber"]?.jsonPrimitive?.int,
+                occurrenceOrdinal = obj["occurrenceOrdinal"]?.jsonPrimitive?.int ?: 0,
+                originKind = SinkOriginKind.valueOf(obj.reqString("originKind")),
+                originLabel = obj.reqString("originLabel"),
+                matchedSummaryId = obj.optString("matchedSummaryId"),
+                phase = SinkReachabilityWindow.valueOf(obj.reqString("phase")),
+                effects = obj.effectsList("effects"),
+                reachableFromRoots = obj.strList("reachableFromRoots"),
+                witnessChain = obj.strList("witnessChain"),
+            )
+
+        private fun encodeRoot(root: AttributionRoot): JsonObject =
+            buildJsonObject {
+                put("id", root.id)
+                put("method", root.method)
+                put("kind", root.kind.name)
+                put("reachableSinkSiteIds", strArray(root.reachableSinkSiteIds))
+                put(
+                    "witnessesBySinkSiteId",
+                    buildJsonObject {
+                        root.witnessesBySinkSiteId.entries
+                            .sortedBy { it.key }
+                            .forEach { (k, v) -> put(k, strArray(v)) }
+                    },
+                )
+            }
+
+        private fun decodeRoot(obj: JsonObject): AttributionRoot {
+            val witnesses =
+                obj["witnessesBySinkSiteId"]
+                    ?.jsonObject
+                    ?.entries
+                    ?.associate { (k, v) ->
+                    k to v.jsonArray.map { it.jsonPrimitive.content }
+                }.orEmpty()
+            return AttributionRoot(
+                id = obj.reqString("id"),
+                method = obj.reqString("method"),
+                kind = AttributionRootKind.valueOf(obj.reqString("kind")),
+                reachableSinkSiteIds = obj.strList("reachableSinkSiteIds"),
+                witnessesBySinkSiteId = witnesses,
+            )
+        }
+
+        private fun encodeLibSummary(summary: LibraryInternalSummary): JsonObject =
+            buildJsonObject {
+                put("jarName", summary.jarName)
+                summary.matchedSummaryId?.let { put("matchedSummaryId", it) }
+                put("siteCount", summary.siteCount)
+                put("effects", buildJsonArray { summary.effects.forEach { add(JsonPrimitive(it.name)) } })
+                put("siteIds", strArray(summary.siteIds))
+            }
+
+        private fun decodeLibSummary(obj: JsonObject): LibraryInternalSummary =
+            LibraryInternalSummary(
+                jarName = obj.reqString("jarName"),
+                matchedSummaryId = obj.optString("matchedSummaryId"),
+                siteCount = obj.reqInt("siteCount"),
+                effects = obj.effectsList("effects"),
+                siteIds = obj.strList("siteIds"),
+            )
+
+        private fun encodeCapped(capped: CappedSinkSite): JsonObject =
+            buildJsonObject {
+                put("callerMethod", capped.callerMethod)
+                put("sinkCallee", capped.sinkCallee)
+                put("bytecodeIndex", capped.bytecodeIndex)
+                put("librarySummaryId", capped.librarySummaryId)
+                put("suppressedEffects", buildJsonArray { capped.suppressedEffects.forEach { add(JsonPrimitive(it.name)) } })
+            }
+
+        private fun decodeCapped(obj: JsonObject): CappedSinkSite =
+            CappedSinkSite(
+                callerMethod = obj.reqString("callerMethod"),
+                sinkCallee = obj.reqString("sinkCallee"),
+                bytecodeIndex = obj.reqInt("bytecodeIndex"),
+                librarySummaryId = obj.reqString("librarySummaryId"),
+                suppressedEffects = obj.effectsList("suppressedEffects"),
+            )
+
+        private fun strArray(values: List<String>): JsonArray = buildJsonArray { values.forEach { add(JsonPrimitive(it)) } }
+
+        private fun JsonObject.reqString(key: String): String = requireNotNull(this[key]?.jsonPrimitive?.content) { "Missing '$key' in SinkSiteManifest JSON" }
+
+        private fun JsonObject.optString(key: String): String? = this[key]?.jsonPrimitive?.content
+
+        private fun JsonObject.reqInt(key: String): Int = requireNotNull(this[key]?.jsonPrimitive?.int) { "Missing integer '$key' in SinkSiteManifest JSON" }
+
+        private fun JsonObject.strList(key: String): List<String> = this[key]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
+
+        private fun JsonObject.effectsList(key: String): List<JvmEffect> = this[key]?.jsonArray?.map { JvmEffect.valueOf(it.jsonPrimitive.content) }.orEmpty()
+    }
+}

@@ -3,12 +3,16 @@ package io.mazewall.sbob.core.internal
 import io.mazewall.sbob.core.MethodSignature
 import io.mazewall.sbob.schema.JvmEffect
 import java.lang.classfile.CodeElement
+import java.lang.classfile.Label
 import java.lang.classfile.Opcode
 import java.lang.classfile.PseudoInstruction
+import java.lang.classfile.instruction.ArrayStoreInstruction
 import java.lang.classfile.instruction.BranchInstruction
 import java.lang.classfile.instruction.ConstantInstruction
+import java.lang.classfile.instruction.ExceptionCatch
 import java.lang.classfile.instruction.FieldInstruction
 import java.lang.classfile.instruction.InvokeInstruction
+import java.lang.classfile.instruction.LabelTarget
 import java.lang.classfile.instruction.LookupSwitchInstruction
 import java.lang.classfile.instruction.ReturnInstruction
 import java.lang.classfile.instruction.StackInstruction
@@ -125,24 +129,93 @@ internal object BytecodeLookupHelpers {
         elements: List<CodeElement>,
         callIndex: Int,
     ): Set<JvmEffect> {
-        val windowStart = maxOf(0, callIndex - OPEN_OPTION_LOOKBACK)
+        val invoke = elements[callIndex] as? InvokeInstruction
+        val isVarargsOpenOption = invoke?.typeSymbol()?.descriptorString()?.contains("[Ljava/nio/file/OpenOption;") == true
+        val jumpTargets = collectJumpTargets(elements)
         var sawWriteOption = false
         var sawReadOption = false
-        for (i in windowStart until callIndex) {
-            val el = elements[i]
-            if (el is FieldInstruction && el.owner().asInternalName() == "java/nio/file/StandardOpenOption") {
-                if (el.name().stringValue() == "READ") {
-                    sawReadOption = true
-                } else {
-                    sawWriteOption = true
-                }
+        var inspected = 0
+        var i = callIndex - 1
+        while (i >= 0 && inspected < OPEN_OPTION_LOOKBACK) {
+            val step = classifyOpenOptionStep(elements, i, jumpTargets, isVarargsOpenOption)
+            if (step == OpenOptionStep.STOP) break
+            if (step != OpenOptionStep.SKIP) {
+                inspected++
+                if (step == OpenOptionStep.READ) sawReadOption = true
+                if (step == OpenOptionStep.WRITE) sawWriteOption = true
             }
+            i--
         }
         return if (sawReadOption && !sawWriteOption) {
             setOf(JvmEffect.JVM_EFFECT_FS_READ)
         } else {
             setOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
         }
+    }
+
+    private enum class OpenOptionStep { STOP, SKIP, IGNORE, READ, WRITE }
+
+    private fun classifyOpenOptionStep(
+        elements: List<CodeElement>,
+        index: Int,
+        jumpTargets: Set<Label>,
+        isVarargsOpenOption: Boolean,
+    ): OpenOptionStep {
+        val el = elements[index]
+        return when {
+            el is LabelTarget -> if (el.label() in jumpTargets) OpenOptionStep.STOP else OpenOptionStep.SKIP
+            el is PseudoInstruction -> OpenOptionStep.SKIP
+            isStatementBoundary(el) || isConfigurableChannelInvoke(el) -> OpenOptionStep.STOP
+            isVarargsOpenOption && el is ArrayStoreInstruction ->
+                if (isPrecededByReadOpenOption(elements, index)) OpenOptionStep.IGNORE else OpenOptionStep.WRITE
+            el is FieldInstruction && el.owner().asInternalName() == OPEN_OPTION_OWNER ->
+                if (el.name().stringValue() == "READ") OpenOptionStep.READ else OpenOptionStep.WRITE
+            else -> OpenOptionStep.IGNORE
+        }
+    }
+
+    private const val OPEN_OPTION_OWNER = "java/nio/file/StandardOpenOption"
+
+    private fun collectJumpTargets(elements: List<CodeElement>): Set<Label> {
+        val targets = HashSet<Label>()
+        elements.forEach { el -> addJumpTargets(el, targets) }
+        return targets
+    }
+
+    private fun addJumpTargets(
+        el: CodeElement,
+        targets: MutableSet<Label>,
+    ) {
+        if (el is BranchInstruction) targets.add(el.target())
+        if (el is ExceptionCatch) targets.add(el.handler())
+        if (el is TableSwitchInstruction) {
+            targets.add(el.defaultTarget())
+            el.cases().forEach { targets.add(it.target()) }
+        }
+        if (el is LookupSwitchInstruction) {
+            targets.add(el.defaultTarget())
+            el.cases().forEach { targets.add(it.target()) }
+        }
+    }
+
+    private fun isConfigurableChannelInvoke(el: CodeElement): Boolean {
+        val invoke = el as? InvokeInstruction ?: return false
+        val sig = MethodSignature(invoke.owner().asInternalName(), invoke.name().stringValue(), invoke.typeSymbol().descriptorString())
+        return SinkCatalog.isConfigurableOpenChannel(sig)
+    }
+
+    private fun isPrecededByReadOpenOption(
+        elements: List<CodeElement>,
+        arrayStoreIndex: Int,
+    ): Boolean {
+        val prev =
+            (arrayStoreIndex - 1 downTo 0)
+                .asSequence()
+                .map { elements[it] }
+                .firstOrNull { it !is PseudoInstruction }
+        return prev is FieldInstruction &&
+            prev.owner().asInternalName() == OPEN_OPTION_OWNER &&
+            prev.name().stringValue() == "READ"
     }
 
     fun resolveForNameConstant(
@@ -238,6 +311,43 @@ internal object BytecodeLookupHelpers {
                 val model = hierarchy.modelOf(companion)
                 model != null && model.interfaces().any { it.asInternalName() == internalName }
             }
+
+    fun classifyMethodHandleEscape(
+        caller: MethodSignature,
+        target: MethodSignature,
+    ): EscapeCallOutcome? =
+        when {
+            caller.owner.startsWith("io/mazewall/sbob/spring/") -> null
+            target.owner == "java/lang/Class" && target.name == "forName" ->
+                EscapeCallOutcome.UnboundEscape(
+                    RtaCallGraphEngine.EscapeType.DYNAMIC_CLASS_FOR_NAME,
+                    "MethodHandle/method-reference Class.forName in $caller",
+                    io.mazewall.sbob.schema.EscapeKind.DYNAMIC_CLASS_FOR_NAME,
+                )
+            target.owner == "org/springframework/util/ClassUtils" &&
+                target.name in springClassUtilsLookupMethods &&
+                target.name != "isPresent" ->
+                EscapeCallOutcome.UnboundEscape(
+                    RtaCallGraphEngine.EscapeType.DYNAMIC_CLASS_FOR_NAME,
+                    "MethodHandle/method-reference ClassUtils.${target.name} in $caller",
+                    io.mazewall.sbob.schema.EscapeKind.DYNAMIC_CLASS_FOR_NAME,
+                )
+            isDefineClassCall(target) ->
+                EscapeCallOutcome.UnboundEscape(
+                    RtaCallGraphEngine.EscapeType.DYNAMIC_DEFINE_CLASS,
+                    "Dynamic defineClass via $target",
+                    null,
+                )
+            isUnsafeJacksonCall(target) ->
+                EscapeCallOutcome.UnboundEscape(
+                    RtaCallGraphEngine.EscapeType.UNSAFE_JACKSON_TYPING,
+                    "Unsafe Jackson default typing via $target",
+                    null,
+                )
+            target.owner == "java/lang/foreign/Linker" && target.name == "downcallHandle" ->
+                classifyFfiDowncall(caller)
+            else -> null
+        }
 
     fun classifyEscapeCallSite(
         caller: MethodSignature,

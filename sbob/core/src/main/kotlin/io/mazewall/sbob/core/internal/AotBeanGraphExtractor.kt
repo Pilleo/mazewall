@@ -77,6 +77,8 @@ internal object AotBeanGraphExtractor {
         /** `META-INF/services` provider classes, instantiated in both passes so `ServiceLoader` dispatch resolves. */
         val serviceProviderClasses: Set<String> = emptySet(),
         val phaseAInstantiatedClasses: Set<String> = emptySet(),
+        /** `@Scheduled` methods tracked as attribution roots in `SinkSiteManifest` without altering `TriggerType`. */
+        val scheduledMethods: Set<MethodSignature> = emptySet(),
     )
 
     fun extract(
@@ -105,6 +107,7 @@ internal object AotBeanGraphExtractor {
             httpEndpoints = state.endpoints,
             serviceProviderClasses = serviceProviders,
             phaseAInstantiatedClasses = phaseAInstantiated,
+            scheduledMethods = state.scheduledMethods,
         )
     }
 
@@ -257,6 +260,7 @@ internal object AotBeanGraphExtractor {
                 desc == DESC_SCHEDULED -> {
                     state.phaseBMethods.add(sig)
                     state.phaseBClasses.add(sig.owner)
+                    state.scheduledMethods.add(sig)
                 }
             }
         }
@@ -427,5 +431,6 @@ internal object AotBeanGraphExtractor {
         val reflectiveBindings = linkedMapOf<MethodSignature, List<String>>()
         val scopedCandidates = mutableListOf<ScopedCandidate>()
         val endpoints = mutableListOf<DiscoveredEndpoint>()
+        val scheduledMethods = sortedSetOf<MethodSignature>()
     }
 }

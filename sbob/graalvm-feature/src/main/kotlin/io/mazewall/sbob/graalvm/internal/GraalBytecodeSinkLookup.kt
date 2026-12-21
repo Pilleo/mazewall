@@ -12,10 +12,22 @@ import io.mazewall.sbob.schema.SbobWaivers.WaiverEntry
 import java.lang.classfile.ClassFile
 import java.lang.classfile.ClassModel
 import java.lang.classfile.CodeElement
+import java.lang.classfile.Label
+import java.lang.classfile.Opcode
 import java.lang.classfile.PseudoInstruction
+import java.lang.classfile.instruction.ArrayStoreInstruction
+import java.lang.classfile.instruction.BranchInstruction
 import java.lang.classfile.instruction.ConstantInstruction
+import java.lang.classfile.instruction.ExceptionCatch
 import java.lang.classfile.instruction.FieldInstruction
 import java.lang.classfile.instruction.InvokeInstruction
+import java.lang.classfile.instruction.LabelTarget
+import java.lang.classfile.instruction.LookupSwitchInstruction
+import java.lang.classfile.instruction.ReturnInstruction
+import java.lang.classfile.instruction.StackInstruction
+import java.lang.classfile.instruction.StoreInstruction
+import java.lang.classfile.instruction.TableSwitchInstruction
+import java.lang.classfile.instruction.ThrowInstruction
 import java.nio.charset.StandardCharsets
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -223,28 +235,108 @@ internal object GraalBytecodeSinkLookup {
         }
     }
 
+    private const val OPEN_OPTION_OWNER = "java/nio/file/StandardOpenOption"
+
+    private enum class OpenOptionStep { STOP, SKIP, IGNORE, READ, WRITE }
+
     private fun classifyChannelOptions(
         elements: List<CodeElement>,
         callIndex: Int,
     ): Set<JvmEffect> {
-        val windowStart = maxOf(0, callIndex - OPEN_OPTION_LOOKBACK)
+        val invoke = elements[callIndex] as? InvokeInstruction
+        val isVarargsOpenOption = invoke?.typeSymbol()?.descriptorString()?.contains("[Ljava/nio/file/OpenOption;") == true
+        val jumpTargets = collectJumpTargets(elements)
         var sawWriteOption = false
         var sawReadOption = false
-        for (i in windowStart until callIndex) {
-            val el = elements[i]
-            if (el is FieldInstruction && el.owner().asInternalName() == "java/nio/file/StandardOpenOption") {
-                if (el.name().stringValue() == "READ") {
-                    sawReadOption = true
-                } else {
-                    sawWriteOption = true
-                }
+        var inspected = 0
+        var i = callIndex - 1
+        while (i >= 0 && inspected < OPEN_OPTION_LOOKBACK) {
+            val step = classifyOpenOptionStep(elements, i, jumpTargets, isVarargsOpenOption)
+            if (step == OpenOptionStep.STOP) break
+            if (step != OpenOptionStep.SKIP) {
+                inspected++
+                if (step == OpenOptionStep.READ) sawReadOption = true
+                if (step == OpenOptionStep.WRITE) sawWriteOption = true
             }
+            i--
         }
         return if (sawReadOption && !sawWriteOption) {
             setOf(JvmEffect.JVM_EFFECT_FS_READ)
         } else {
             setOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
         }
+    }
+
+    private fun classifyOpenOptionStep(
+        elements: List<CodeElement>,
+        index: Int,
+        jumpTargets: Set<Label>,
+        isVarargsOpenOption: Boolean,
+    ): OpenOptionStep {
+        val el = elements[index]
+        return when {
+            el is LabelTarget -> if (el.label() in jumpTargets) OpenOptionStep.STOP else OpenOptionStep.SKIP
+            el is PseudoInstruction -> OpenOptionStep.SKIP
+            isStatementBoundary(el) || isOpenOptionChannelInvoke(el) -> OpenOptionStep.STOP
+            isVarargsOpenOption && el is ArrayStoreInstruction ->
+                if (isPrecededByReadOpenOption(elements, index)) OpenOptionStep.IGNORE else OpenOptionStep.WRITE
+            el is FieldInstruction && el.owner().asInternalName() == OPEN_OPTION_OWNER ->
+                if (el.name().stringValue() == "READ") OpenOptionStep.READ else OpenOptionStep.WRITE
+            else -> OpenOptionStep.IGNORE
+        }
+    }
+
+    private fun collectJumpTargets(elements: List<CodeElement>): Set<Label> {
+        val targets = HashSet<Label>()
+        elements.forEach { el -> addJumpTargets(el, targets) }
+        return targets
+    }
+
+    private fun addJumpTargets(
+        el: CodeElement,
+        targets: MutableSet<Label>,
+    ) {
+        if (el is BranchInstruction) targets.add(el.target())
+        if (el is ExceptionCatch) targets.add(el.handler())
+        if (el is TableSwitchInstruction) {
+            targets.add(el.defaultTarget())
+            el.cases().forEach { targets.add(it.target()) }
+        }
+        if (el is LookupSwitchInstruction) {
+            targets.add(el.defaultTarget())
+            el.cases().forEach { targets.add(it.target()) }
+        }
+    }
+
+    private fun isStatementBoundary(el: CodeElement): Boolean =
+        el is BranchInstruction ||
+            el is TableSwitchInstruction ||
+            el is LookupSwitchInstruction ||
+            el is ThrowInstruction ||
+            el is ReturnInstruction ||
+            el is StoreInstruction ||
+            (el is StackInstruction && (el.opcode() == Opcode.POP || el.opcode() == Opcode.POP2)) ||
+            (el is FieldInstruction && el.opcode().name.startsWith("PUT")) ||
+            (el is InvokeInstruction && el.typeSymbol().returnType().descriptorString() == "V")
+
+    private fun isOpenOptionChannelInvoke(el: CodeElement): Boolean {
+        val invoke = el as? InvokeInstruction ?: return false
+        val sig = MethodSignature(invoke.owner().asInternalName(), invoke.name().stringValue(), invoke.typeSymbol().descriptorString()).toString()
+        return sig in sinkTable.openOptions
+    }
+
+    private fun isPrecededByReadOpenOption(
+        elements: List<CodeElement>,
+        arrayStoreIndex: Int,
+    ): Boolean {
+        val prev =
+            (arrayStoreIndex - 1 downTo 0)
+                .asSequence()
+                .map { elements[it] }
+                .firstOrNull { it !is PseudoInstruction }
+        return prev is FieldInstruction &&
+            prev.owner().asInternalName() == OPEN_OPTION_OWNER &&
+            prev.name().stringValue() == "READ"
     }
 
     private fun loadClassModel(

@@ -23,6 +23,7 @@ internal object ScopedEntrypointAnalyzer {
         librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries = LibraryCapabilityResolver.ResolvedLibrarySummaries.EMPTY,
     ): List<SbobJvmProfile.ScopedEntrypoint> {
         val reachable = outcome.callGraph.reachableClasses
+        val syntheticReflectiveEdges = AotBeanGraphExtractor.buildSyntheticReflectionMap(aotGraph, waivers)
         val seenIds = HashSet<String>()
         val result = mutableListOf<SbobJvmProfile.ScopedEntrypoint>()
 
@@ -43,6 +44,7 @@ internal object ScopedEntrypointAnalyzer {
                     processInstantiated = outcome.callGraph.instantiatedTypes,
                     waivers = waivers,
                     librarySummaries = librarySummaries,
+                    syntheticEdges = syntheticReflectiveEdges,
                 ).sortedBy { it.ordinal }
 
             val envelope =

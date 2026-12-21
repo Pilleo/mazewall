@@ -1,0 +1,6 @@
+# Audited OpenJDK 25 public methods on OS-boundary classes that reach native choke points
+# via internal plumbing or already-open descriptors rather than initiating a new OS resource grant.
+# Format: owner#name(descriptor)<TAB>rationale
+java/io/FileInputStream#<init>(Ljava/io/FileDescriptor;)V	Wraps an already-open FileDescriptor
+java/io/FileOutputStream#<init>(Ljava/io/FileDescriptor;)V	Wraps an already-open FileDescriptor
+java/io/FileReader#<init>(Ljava/io/FileDescriptor;)V	Wraps an already-open FileDescriptor

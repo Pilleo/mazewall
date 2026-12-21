@@ -24,6 +24,7 @@ internal object CliArgsParser {
     private val switchFlags =
         setOf(
             "assert-vendor",
+            "fail-on-escape",
             "help",
             "no-builtin-library-summaries",
             "require-readonly-mount",
@@ -31,7 +32,7 @@ internal object CliArgsParser {
 
     fun parse(args: List<String>): ParsedCliArgs {
         require(args.isNotEmpty()) {
-            "Expected subcommand: generate | seal-jar | seal-native | attach-signature | verify-digest | benchmark-graalvm | print-jlink"
+            "Expected subcommand: generate | explain | reconcile | seal-jar | seal-native | attach-signature | verify-digest | benchmark-graalvm | print-jlink"
         }
         val subcommand = args.first()
         val singles = linkedMapOf<String, String>()
