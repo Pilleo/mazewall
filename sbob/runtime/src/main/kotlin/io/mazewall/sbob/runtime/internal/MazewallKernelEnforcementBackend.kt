@@ -42,7 +42,7 @@ internal class MazewallKernelEnforcementBackend(
 
     override fun installProcessSeccomp(policy: Policy<PolicyScope.ProcessWideSafe, Uncompiled>) {
         val receipt = ContainedExecutors.installOnProcess(policy)
-        receipt.requireInstalled()
+        val _ = receipt.requireInstalled()
     }
 
     override fun applyProcessLandlockWriteAllowlist(
@@ -65,7 +65,7 @@ internal class MazewallKernelEnforcementBackend(
             )
         }
         try {
-            ProcessLockdown.installWriteAllowlist(
+            val _ = ProcessLockdown.installWriteAllowlist(
                 ProcessLockdown.WriteAllowlistSpec(
                     writablePaths = writablePaths,
                     denyExecute = denyExecute,

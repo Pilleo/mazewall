@@ -7,7 +7,7 @@ object UnsafeRunner {
 
     internal fun runAction(action: () -> String) {
         val executor = Executors.newSingleThreadExecutor()
-        OwnedActionRunner.run(executor) {
+        val _ = OwnedActionRunner.run(executor) {
             executor.submit<String> {
                 action()
             }

@@ -250,9 +250,11 @@ internal object LandlockWriteAllowlist {
         for ((resolved, mask) in resolvedRules) {
             val openResult = openPath(resolved.toString(), openFlags, native)
             val pathFd = openResult.getFdOrThrow("open write-allowlist path '$resolved'", FileDescriptorRole.OPath)
-            pathFd.use(native.fileSystem) { fd ->
+            val _ = pathFd.use(native.fileSystem) { fd ->
                 when (val added = Landlock.addRuleToRuleset(ruleset, fd, mask)) {
-                    Landlock.AddRuleResult.Success -> applied++
+                    Landlock.AddRuleResult.Success -> {
+                        applied++
+                    }
                     is Landlock.AddRuleResult.Error -> {
                         Landlock
                             .classifyLandlockErrno(

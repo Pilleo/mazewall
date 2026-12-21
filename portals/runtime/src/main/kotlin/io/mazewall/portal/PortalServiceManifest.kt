@@ -150,7 +150,7 @@ public object PortalServiceManifestCatalog {
     private const val SERVICE_RESOURCE_ROOT: String = "$RESOURCE_ROOT/services"
 
     @MazewallInternal
-    public fun encodeIndex(serviceIds: Collection<String>): String = PortalCatalogResource.encodeIndex(serviceIds, "portal service manifest index") { PortalServiceId(it) }
+    public fun encodeIndex(serviceIds: Collection<String>): String = PortalCatalogResource.encodeIndex(serviceIds, "portal service manifest index") { val _ = PortalServiceId(it) }
 
     public fun load(loader: ClassLoader): List<PortalServiceManifest> {
         val serviceIds = linkedSetOf<PortalServiceId>()

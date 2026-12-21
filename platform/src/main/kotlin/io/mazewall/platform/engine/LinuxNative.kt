@@ -143,6 +143,7 @@ public object LinuxNative : NativeEngine {    @Volatile
         /**
          * Returns the success value or throws an exception if the call failed.
          */
+        @IgnorableReturnValue
         public fun getOrThrow(context: String): T =
             when (this) {
                 is Success -> value

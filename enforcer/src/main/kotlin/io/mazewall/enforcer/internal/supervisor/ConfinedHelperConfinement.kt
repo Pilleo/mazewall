@@ -41,7 +41,7 @@ internal class ConfinedHelperConfinement(
         capability: HelperCapability,
         owner: SupervisorOwnedFd,
     ) {
-        ResourceRetirement.runWithRollback({
+        val _ = ResourceRetirement.runWithRollback({
             check(!sealed && capability.index == roots.size)
             check(observations.observeRoot(owner.handle) == capability.identity) { "Helper root identity mismatch" }
             if (capability.purpose == HelperPurpose.RuntimeSupport) observations.requireContent(owner.handle, capability.contentDigest)
@@ -125,7 +125,7 @@ internal class ConfinedHelperConfinement(
         when (val result = reopen.reopenRegular(roots[1], SupervisorOwnedFd(proc.descriptor, native.fileSystem))) {
             is SupervisorDescriptorResult.Denied -> throw ConfinedHelperRejection(ConfinedRejectReason.Permission, result.errno)
             is SupervisorDescriptorResult.Opened -> result.descriptor.use { owner ->
-                observations.observeReadable(owner.handle, native)
+                val _ = observations.observeReadable(owner.handle, native)
                 NativeArena.ofConfined().use { arena ->
                     val buffer = arena.allocate(1)
                     check(native.memory.read(owner.handle, buffer, 1).helperValue("confined helper health read") == 1L) { "Empty helper health resource" }

@@ -100,8 +100,7 @@ public object SupervisorSeccompNotifInstaller {
         if (reported is Error) {
             // Preserve any earlier absorbing failure alongside a later fatal cleanup.
             retirement.attempt(handshake::checkActive)
-            retirement.finishFailure()
-            throw reported
+            throw checkNotNull(retirement.finishFailure())
         }
     }
 
@@ -509,7 +508,7 @@ public object SupervisorSeccompNotifInstaller {
 
         // Coordinator thread spawned BEFORE the seccomp filter is active.
         // This ensures the helper is completely uncontained.
-        startCoordinator(
+        val _ = startCoordinator(
             native,
             socketPath,
             listenerFdVal,

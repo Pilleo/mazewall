@@ -44,7 +44,7 @@ internal class PortalDispatcherTable private constructor(
         }
 
         internal fun requireActive() {
-            activeHandlers()
+            val _ = activeHandlers()
         }
 
         public fun build(): PortalDispatcherTable {

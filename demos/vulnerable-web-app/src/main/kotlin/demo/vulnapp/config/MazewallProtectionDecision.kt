@@ -42,7 +42,7 @@ internal class MazewallProtectionBootstrap(
     private val prepared = AtomicBoolean()
 
     override fun onApplicationEvent(event: ApplicationEnvironmentPreparedEvent) {
-        prepare(event.environment)
+        val _ = prepare(event.environment)
     }
 
     internal fun prepare(environment: ConfigurableEnvironment): MazewallProtectionDecision {

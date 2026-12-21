@@ -191,6 +191,7 @@ public class ChildStartupTransaction private constructor(
         private val firstCleanupFailure = AtomicReference<Throwable?>()
         private val firstFatal = AtomicReference<Error?>()
         private val metadataFailure = AtomicReference<Throwable?>()
+        private val foldedFailure = AtomicReference<Throwable?>()
 
         fun recordRegistration(failure: Throwable) {
             recordFatal(failure)
@@ -234,7 +235,7 @@ public class ChildStartupTransaction private constructor(
             val removal = removalFailure.get()
             if (cleanup != null && removal != null) fold(cleanup, removal)
             if (cleanup != null && removal != null && !foldCompleted) return firstFatal.get() ?: checkNotNull(registrationFailure)
-            return firstFatal.get() ?: cleanup ?: removal ?: metadataFailure.get()
+            return firstFatal.get() ?: foldedFailure.get() ?: cleanup ?: removal ?: metadataFailure.get()
         }
 
         // SUPPRESSION-RATIONALE: [cleanup-boundary] Preserve raw metadata failure without retrying a broken fold.
@@ -245,7 +246,8 @@ public class ChildStartupTransaction private constructor(
         ) {
             if (foldDispatched.compareAndSet(false, true)) {
                 try {
-                    CleanupFailures.merge(cleanup, removal)
+                    foldedFailure.compareAndSet(null, CleanupFailures.merge(cleanup, removal))
+                    foldedFailure.get()?.let(::recordFatal)
                 } catch (failure: Throwable) {
                     metadataFailure.compareAndSet(null, failure)
                     recordFatal(failure)

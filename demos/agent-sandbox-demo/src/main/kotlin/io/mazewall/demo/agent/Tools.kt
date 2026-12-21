@@ -186,7 +186,7 @@ class AgentTools internal constructor(
             invocations.toTypedArray()
         }
         val executors = listOfNotNull(webRawExecutor, fileRawExecutor, analysisRawExecutor)
-        cancelled.forEach { it.requestCancellation() }
+        cancelled.forEach { val _ = it.requestCancellation() }
         executors.forEach(ExecutorService::shutdownNow)
         var interrupted = Thread.interrupted()
         var failure: Throwable? = null
@@ -226,15 +226,17 @@ class AgentTools internal constructor(
         handle.executionEnd().whenComplete { _, _ -> invocations.remove(handle) }
         // Submit may await resource validation: stay outside the lock and cancel publication that crosses close's snapshot.
         val late = synchronized(admissionLock) { closing }
-        if (late) handle.requestCancellation()
+        if (late) {
+            val _ = handle.requestCancellation()
+        }
         return try {
             handle.result().toCompletableFuture().get(PROCESS_TIMEOUT.toNanos(), TimeUnit.NANOSECONDS)
         } catch (failure: InterruptedException) {
-            handle.requestCancellation()
+            val _ = handle.requestCancellation()
             Thread.currentThread().interrupt()
             throw failure
         } catch (failure: TimeoutException) {
-            handle.requestCancellation()
+            val _ = handle.requestCancellation()
             throw IOException("agent tool operation timed out after ${PROCESS_TIMEOUT.toMillis()} ms", failure)
         } catch (failure: ExecutionException) {
             throw failure.cause ?: failure

@@ -44,10 +44,12 @@ public sealed class SeccompConnection(
         }
     private var socketManagerInjected: Boolean = false
 
+    @IgnorableReturnValue
     @Synchronized
     public fun closeWithResult(): CloseResult = closeWithResult { }
 
     /** Owners persist the result before cancellation propagates or interruption is restored. */
+    @IgnorableReturnValue
     @Synchronized
     public fun closeWithResult(recordResult: (CloseResult) -> Unit): CloseResult {
         val failures = mutableListOf<Exception>()

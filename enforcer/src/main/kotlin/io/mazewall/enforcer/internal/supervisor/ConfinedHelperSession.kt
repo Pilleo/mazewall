@@ -142,7 +142,7 @@ internal class ConfinedHelperSession(
             check(current is State.Ready && !stopping.get() && binding == plan.manifest.binding) {
                 "Confined helper is not Ready for this generation"
             }
-            io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
+            val _ = io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
                 action = {
                     plan.validateDescriptors()
                     authenticate(current.connection.socket)
@@ -360,7 +360,7 @@ internal class ConfinedHelperSession(
             NativeConstants.SOCK_STREAM or NativeConstants.SOCK_CLOEXEC or NativeConstants.O_NONBLOCK.toInt(),
             0,
         )
-        result.helperValue("acquire parent helper control socket")
+        val _ = result.helperValue("acquire parent helper control socket")
         val acquired = result.getFdOrThrow("acquire parent helper control socket", FileDescriptorRole.UnixSocket)
         onSocket(acquired)
         val connected = ConfinedHelperChannel(

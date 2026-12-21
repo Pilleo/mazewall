@@ -50,7 +50,7 @@ public class SbobNativeImageFeature : Feature {
                         profileName = profileName,
                     ),
             )
-        SbobArtifactWriter.emitArtifacts(result, outputDir)
+        val _ = SbobArtifactWriter.emitArtifacts(result, outputDir)
     }
 
     private fun openPreNativeUniverse(classesDirsRaw: String): ClasspathUniverse {

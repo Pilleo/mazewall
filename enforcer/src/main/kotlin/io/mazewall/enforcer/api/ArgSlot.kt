@@ -80,7 +80,7 @@ public sealed interface ArgSlot {
             require(maxLength in 1..MAX_ALLOWED_LENGTH) {
                 "Token '$name' maxLength ($maxLength) must be in 1..$MAX_ALLOWED_LENGTH"
             }
-            Regex(pattern)
+            val _ = Regex(pattern)
         }
 
         override fun equals(other: Any?): Boolean =

@@ -48,11 +48,13 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor() {
     private var filesystemRestricted: Boolean = false
     private var claimsProcessScope: Boolean = false
 
+    @IgnorableReturnValue
     public fun defaultAction(action: SeccompAction): PolicyBuilder<S> {
         this.defaultAction = action
         return this
     }
 
+    @IgnorableReturnValue
     public fun addAction(
         action: SeccompAction,
         vararg syscalls: Syscall,
@@ -61,18 +63,23 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor() {
         return this
     }
 
+    @IgnorableReturnValue
     public fun block(vararg syscalls: Syscall): PolicyBuilder<S> = addAction(SeccompAction.ACT_ERRNO(), *syscalls)
 
+    @IgnorableReturnValue
     public fun allow(vararg syscalls: Syscall): PolicyBuilder<S> = addAction(SeccompAction.ACT_ALLOW, *syscalls)
 
     /** Uncompiled-definition only. Installed kernel filters cannot grow. */
+    @IgnorableReturnValue
     public fun unblock(vararg syscalls: Syscall): PolicyBuilder<S> {
         for (sys in syscalls) syscallActions.remove(sys)
         return this
     }
 
+    @IgnorableReturnValue
     public fun base(policy: PolicyDefinition<S>): PolicyBuilder<S> = copyBaseFrom(policy)
 
+    @IgnorableReturnValue
     internal fun copyBaseFrom(policy: PolicyDefinition<*>): PolicyBuilder<S> {
         this.defaultAction = policy.defaultAction
         this.syscallActions.putAll(policy.syscallActions)
@@ -141,20 +148,24 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor() {
      * Advanced compatibility switch. Prefer [forRuntime] so the JIT vs W^X
      * choice is named rather than a boolean.
      */
+    @IgnorableReturnValue
     public fun allowMmapExec(): PolicyBuilder<S> {
         return setExecutableMappings(true)
     }
 
+    @IgnorableReturnValue
     internal fun setExecutableMappings(allow: Boolean): PolicyBuilder<S> {
         this.allowMmapExec = allow
         return this
     }
 
+    @IgnorableReturnValue
     internal fun setNonThreadClone(allow: Boolean): PolicyBuilder<S> {
         allowNonThreadClone = allow
         return this
     }
 
+    @IgnorableReturnValue
     internal fun setUnsafePrctl(allow: Boolean): PolicyBuilder<S> {
         allowUnsafePrctl = allow
         return this
@@ -176,6 +187,7 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor() {
         return this
     }
 
+    @IgnorableReturnValue
     public fun allowNonThreadClone(): PolicyBuilder<S> {
         this.allowNonThreadClone = true
         return this
@@ -187,21 +199,25 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor() {
      * WARNING: This option is extremely dangerous and inherently vulnerable to concurrent memory mutation
      * attacks (TOCTOU) by sibling threads. See [allowUnsafePrctl] for details.
      */
+    @IgnorableReturnValue
     public fun allowUnsafePrctl(): PolicyBuilder<S> {
         this.allowUnsafePrctl = true
         return this
     }
 
+    @IgnorableReturnValue
     public fun lockIntelCet(): PolicyBuilder<S> {
         this.lockIntelCet = true
         return this
     }
 
+    @IgnorableReturnValue
     public fun customViolationPhrase(phrase: String): PolicyBuilder<S> {
         this.customViolationPhrases.add(phrase)
         return this
     }
 
+    @IgnorableReturnValue
     public fun customViolationRegex(regex: Regex): PolicyBuilder<S> {
         this.customViolationRegexes.add(regex)
         return this

@@ -28,8 +28,8 @@ public class PrivateUnixEndpoint private constructor(
     override fun close() {
         if (closed) return
         val cleanup = ResourceRetirement()
-        cleanup.attempt { launcher.deleteIfExists(socketFile()) }
-        cleanup.attempt { launcher.deleteIfExists(dir) }
+        cleanup.attempt { val _ = launcher.deleteIfExists(socketFile()) }
+        cleanup.attempt { val _ = launcher.deleteIfExists(dir) }
         cleanup.finish()
         closed = true
     }

@@ -72,7 +72,7 @@ internal class TcpConservationSensor(
             NativeArena.ofConfined().use { arena ->
                 fd.use(native.fileSystem) { live ->
                     val buf = SnapshotBuffers(arena)
-                    readTcpInfo(native, live, buf)
+                    val _ = readTcpInfo(native, live, buf)
                         ?: throw UnsupportedKernelFeatureException("getsockopt(IPPROTO_TCP, TCP_INFO) unsupported on probe socket.")
                     readSocketCookie(native, live, buf)
                         ?: throw UnsupportedKernelFeatureException("getsockopt(SOL_SOCKET, SO_COOKIE) unsupported on probe socket.")

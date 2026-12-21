@@ -88,7 +88,7 @@ internal class ProfilerPreparationPool(
                 localChild.set(it)
             }
             ProfilerPreparationProtocol.writeRequest(child.output, request)
-            ProfilerPreparationProtocol.readResponse(child.input, request)
+            val _ = ProfilerPreparationProtocol.readResponse(child.input, request)
         } catch (failure: Exception) {
             failures.add(failure)
             localChild.remove()

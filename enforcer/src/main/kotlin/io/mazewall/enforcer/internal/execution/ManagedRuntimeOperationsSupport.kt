@@ -181,7 +181,7 @@ internal fun installInitialBaselineFlow(
         check(shared.phase == ManagedRuntimePhase.Bootstrapping && !opsState.initialBaselineReserved) { "Initial baseline already reserved" }
         opsState.initialBaselineReserved = true
     }
-    awaitPreparation(submitInstall(), preparationTimeout)
+    val _ = awaitPreparation(submitInstall(), preparationTimeout)
     synchronized(shared.lock) {
         check(shared.phase == ManagedRuntimePhase.Bootstrapping) { "Runtime was retired during bootstrap" }
         shared.phase = ManagedRuntimePhase.Open
@@ -192,7 +192,7 @@ internal fun installBaselineOnManager(
     environment: InstallationEnvironment,
     baseline: Policy<PolicyScope.ProcessWideSafe, Uncompiled>,
 ) {
-    environment.platform.capabilities
+    val _ = environment.platform.capabilities
     ContainedExecutors.installOnProcess(baseline.definition.frozenCopy(), environment).use { it.requireInstalled() }
 }
 

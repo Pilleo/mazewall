@@ -62,7 +62,7 @@ public object PortalWorkerMain {
                             .also { receipt ->
                                 preExecReceipt = receipt
                                 if (receipt.signalScopedByLandlock) {
-                                    receipt.installationReceipt.requireProcessWideSignalIsolation()
+                                    val _ = receipt.installationReceipt.requireProcessWideSignalIsolation()
                                 }
                             }.installationReceipt
                     },
@@ -209,7 +209,7 @@ public object PortalWorkerMain {
                 .dispatcher
         }
         val builder = PortalDispatcherTable.Builder()
-        bootstrapWorkerDispatchers(
+        val _ = bootstrapWorkerDispatchers(
             builder,
             System.getProperty("io.mazewall.portal.worker.dispatchers"),
             PortalWorkerMain::class.java.classLoader,
@@ -367,7 +367,7 @@ public object PortalWorkerMain {
                     val current = installContainment()
                     receipt = current
                     receiptLifetime.retain(current)
-                    current.requireInstalled()
+                    val _ = current.requireInstalled()
                     current.failure?.let { throw it }
                     check(current.fallback == io.mazewall.enforcer.api.Platform.FallbackBehavior.FAIL) { "worker receipt forbids fallback" }
                     check(
@@ -383,7 +383,7 @@ public object PortalWorkerMain {
                     if (expectedPolicy != null) {
                         check(current.requestedPolicy == expectedPolicy) { "installed worker policy does not match static baseline" }
                         if (requireLandlockSignalScope) {
-                            current.requireProcessWideSignalIsolation()
+                            val _ = current.requireProcessWideSignalIsolation()
                         }
                     }
                     val initialized = PortalWorkerDriver(transport, createDispatcher())

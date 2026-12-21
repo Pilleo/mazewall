@@ -26,6 +26,7 @@ private const val MAX_LINUX_ERRNO = 4095
 internal interface LiveNotificationAdmission {
     fun begin(candidate: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>): Long?
 
+    @IgnorableReturnValue
     fun finish(
         serial: Long,
         success: Boolean,
@@ -37,6 +38,7 @@ internal interface LiveNotificationAdmission {
         publicationId: Long,
     ): Boolean
 
+    @IgnorableReturnValue
     fun consumeAndFinish(
         serial: Long,
         invocationId: Long,

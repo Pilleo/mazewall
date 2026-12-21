@@ -72,7 +72,7 @@ internal object OwnedDemoRuntime {
             if (failure is InterruptedException) Thread.currentThread().interrupt()
             if (failure is InterruptedException || failure is TimeoutException) {
                 try {
-                    invocation.requestCancellation()
+                    val _ = invocation.requestCancellation()
                 } catch (requestFailure: Throwable) {
                     primary = CleanupFailures.merge(primary, requestFailure)
                 }

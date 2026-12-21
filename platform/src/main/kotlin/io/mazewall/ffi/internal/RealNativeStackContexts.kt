@@ -503,6 +503,7 @@ public class RealNativeStackContexts private constructor(
         }
     }
 
+    @IgnorableReturnValue
     private fun poison(
         owner: InstallationOwner?,
         cause: Throwable,
@@ -516,6 +517,7 @@ public class RealNativeStackContexts private constructor(
         return failed
     }
 
+    @IgnorableReturnValue
     private fun lifecycle(command: LiveStackCommand.Lifecycle): LiveReceipt {
         val retained = binding
         val operation = command.operation

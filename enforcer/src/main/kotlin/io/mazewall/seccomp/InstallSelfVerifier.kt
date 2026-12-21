@@ -63,8 +63,8 @@ internal object InstallSelfVerifier {
      */
     fun warmup() {
         val arch = Arch.current()
-        SelfVerificationPlan.create(emptyList(), arch)
-        SelfVerificationPlan.create(
+        val _ = SelfVerificationPlan.create(emptyList(), arch)
+        val _ = SelfVerificationPlan.create(
             emptyList(),
             arch,
             mergedState = ContainerState(

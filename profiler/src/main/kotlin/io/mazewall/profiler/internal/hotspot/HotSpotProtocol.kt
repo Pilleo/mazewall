@@ -37,7 +37,7 @@ internal class HotSpotProtocol(
         if (expectation is HotSpotCaptureExpectation.Observed) observed(row, expectation.target)
         return when (row.kind) {
             HotSpotRecordKind.SESSION_STARTED -> {
-                lifecycle(row)
+                val _ = lifecycle(row)
                 HotSpotSessionEvent.Started(row.sessionId)
             }
             HotSpotRecordKind.COLLECTOR_READY -> {
@@ -101,7 +101,7 @@ internal class HotSpotProtocol(
         val value = row.objectValue.objectField("lifecycle")
         checkHotSpotProtocol(value.uint("pid").toULong() == expectedPid.toULong(), "lifecycle target PID mismatch")
         checkHotSpotProtocol(value.text("clock_domain") == "CLOCK_BOOTTIME" && value.text("runtime_profile") == expectation.runtimeProfile, "unsupported lifecycle clock/profile")
-        value.ulong("boot_ns")
+        val _ = value.ulong("boot_ns")
         validateProvider(value.objectField("provider"))
         if (expectation is HotSpotCaptureExpectation.Observed) {
             HotSpotObservedWire.lifecycle(value, expectation.target, ready = false)

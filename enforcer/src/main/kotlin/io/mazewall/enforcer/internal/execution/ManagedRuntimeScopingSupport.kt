@@ -360,7 +360,7 @@ internal fun prepareAndCommitScopingDomain(
     val worker = bootstrap.artifact.document.policy as CanonicalPolicyArtifact.Worker
     captureLiveHelperForClaim(shared, preparation, carrier, bootstrap, worker)
     val helperCapture = checkNotNull(carrier.helperCapture)
-    bootstrap.planScoping(definition)
+    val _ = bootstrap.planScoping(definition)
     synchronized(shared.lock) { checkClaimMayProceed(preparation, carrier, shared.phase == ManagedRuntimePhase.Open) }
     val landlock = PreparedLandlock.prepareRetainedWithPostStore(definition, preparation.environment, carrier.landlock, effects.afterTypedStore)
     synchronized(shared.lock) { transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.LandlockPrepared(carrier.landlock)) }
@@ -568,6 +568,7 @@ internal fun markScopingNativeUnknown(
 internal fun canReleaseScopingLandlock(progress: ScopingPreparation.Retained): Boolean =
     progress.step == ScopingPreparation.ReleaseStage.RESOURCES && progress.landlockStep == ScopingPreparation.ReleaseStep.NotAttempted
 
+@IgnorableReturnValue
 internal fun transitionScoping(
     active: ScopingPreparation?,
     preparation: ScopingPreparation,

@@ -178,6 +178,7 @@ internal class HotSpotCollectorWorkers(
 
     // SUPPRESSION-RATIONALE: [worker-boundary] Never hide worker failure or its live child/pipe leases, including fatal errors.
     @Suppress("TooGenericExceptionCaught")
+    @IgnorableReturnValue
     private fun worker(
         role: String,
         action: () -> Unit,

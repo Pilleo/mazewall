@@ -14,6 +14,6 @@ public object Supervision {
     /** Starts external supervision without exposing daemon state or protocol types. */
     @JvmStatic
     public fun prepareSupervisor() {
-        SupervisorDaemonManager.getInstance().getOrSpawnSharedDaemon()
+        val _ = SupervisorDaemonManager.getInstance().getOrSpawnSharedDaemon()
     }
 }

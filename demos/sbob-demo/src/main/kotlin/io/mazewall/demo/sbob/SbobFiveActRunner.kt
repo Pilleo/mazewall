@@ -321,7 +321,7 @@ object SbobFiveActRunner {
 
         val nativeProfileYaml = sealResult.jvmProfile.copy(runtimeKind = RuntimeKind.GRAALVM_NATIVE).toYaml()
         val nativeBackend = RecordingDemoBackend()
-        SbobNativeBootstrap.engageNativeStageK0(
+        val _ = SbobNativeBootstrap.engageNativeStageK0(
             profileYaml = nativeProfileYaml,
             flagInput = StartupFlagCheckInput(emptyList()),
             haltOnFailure = false,
@@ -338,7 +338,7 @@ object SbobFiveActRunner {
         springApp.registerBean(SbobRuntimeContext::class.java, Supplier { act5Context })
         springApp.registerBean(SbobStageK1RatchetListener::class.java, Supplier { SbobStageK1RatchetListener(act5Context) })
         springApp.refresh()
-        springApp.getBean(SbobStageK1RatchetListener::class.java).ratchetRootContext(springApp)
+        val _ = springApp.getBean(SbobStageK1RatchetListener::class.java).ratchetRootContext(springApp)
 
         var enclaveWorkerExecuted = false
         val enclaveExecutor =
@@ -539,7 +539,7 @@ private object DemoFixtureBuilder {
 
     fun compilePreNativeClasses(outDir: Path) {
         val tmp = Files.createTempDirectory(outDir.parent, "prenative-src-")
-        compileInto(
+        val _ = compileInto(
             tmp,
             outDir,
             mapOf(

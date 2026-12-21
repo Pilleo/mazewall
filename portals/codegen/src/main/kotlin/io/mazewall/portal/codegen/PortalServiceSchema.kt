@@ -68,7 +68,7 @@ internal data class PortalServiceSchema(
                         }
                         val root = parameter.getAnnotation(PortalGrantFrom::class.java)?.root
                         if (root != null) {
-                            PortalGrantRootId(root)
+                            val _ = PortalGrantRootId(root)
                             require(kind is BoundaryTypes.Kind.ReadFd && parameter.type == Capability.ReadFd::class.java && !nullable) {
                                 "portal grant root requires a direct non-null Capability.ReadFd: ${service.name}.${method.name}.${parameter.name}"
                             }

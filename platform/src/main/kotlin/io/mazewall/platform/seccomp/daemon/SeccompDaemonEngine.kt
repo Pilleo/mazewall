@@ -191,6 +191,7 @@ public class SeccompDaemonEngine(
         throw fatalPollFailure.get() ?: failure
     }
 
+    @IgnorableReturnValue
     public fun applyEvent(event: UnixListenDaemonEvent): UnixListenDaemonTransition {
         if (event is UnixListenDaemonEvent.ShutdownRequested || event is UnixListenDaemonEvent.AcceptLoopFinished) {
             synchronized(admissionGate) { admissionClosed = true }
@@ -472,6 +473,7 @@ public class SeccompDaemonEngine(
 
     /** Retries only failed owned descriptors; prior failure diagnostics remain available. */
     @io.mazewall.platform.lifecycle.MazewallInternal
+    @IgnorableReturnValue
     public fun retryCleanup(): SeccompCleanupOutcome {
         val connections = incompleteConnections.toMutableList()
         val releases = connections.flatMap { connection -> listOf({ advancePendingSession(connection) }, { cleanupConnection(connection) }) } +

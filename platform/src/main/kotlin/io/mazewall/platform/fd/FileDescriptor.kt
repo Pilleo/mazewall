@@ -322,7 +322,7 @@ public class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O :
 @MazewallInternal
     public fun markClosed() {
         lifecycle.closed = true
-        FdEpoch.retire(value, lifecycle.generation)
+        val _ = FdEpoch.retire(value, lifecycle.generation)
     }
 
     /**
@@ -330,7 +330,7 @@ public class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O :
      * race onto a reused integer. Idempotent when the epoch already moved on.
      */
     public fun retireForClose() {
-        FdEpoch.retire(value, lifecycle.generation)
+        val _ = FdEpoch.retire(value, lifecycle.generation)
     }
 
     /**
@@ -621,6 +621,7 @@ public fun FileDescriptor<*, FdState.Open, FdOwnership.Owned>.closeResource(
  * @throws IllegalStateException if this descriptor is Unowned.
  * @throws NativeCloseFailure if the native close(2) result is an error.
  */
+@IgnorableReturnValue
 @MazewallInternal
 public fun <R : FileDescriptorRole, S : FdState.Open> FileDescriptor<R, S, FdOwnership.Owned>.close(
     native: io.mazewall.platform.engine.NativeFileSystem = LinuxNative.snapshot().fileSystem,

@@ -233,6 +233,7 @@ internal class SlotDestroyer(
     private val logger: Logger,
     private val onRetiredLifecycle: (PortalWorkerLifecycle) -> Unit,
 ) {
+    @IgnorableReturnValue
     fun destroySlot(
         slot: WorkerSlot,
         deadline: Deadline? = null,
@@ -403,7 +404,7 @@ internal class WorkerOwnership(
 
     fun retireHandoff(handoff: AcceptedSocketHandoff) {
         try {
-            io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
+            val _ = io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
                 action = { handoff.cancel() },
                 rollback = { failure ->
                     registries.acceptedHandoffs.add(handoff)

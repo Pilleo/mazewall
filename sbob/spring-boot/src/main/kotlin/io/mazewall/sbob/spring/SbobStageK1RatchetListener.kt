@@ -30,7 +30,7 @@ public class SbobStageK1RatchetListener(
         if (event.applicationContext.parent != null) {
             return
         }
-        ratchetRootContext(event.applicationContext)
+        val _ = ratchetRootContext(event.applicationContext)
     }
 
     /** Executes idempotent ADR-001 Stage K1 lockdown against [context]. */

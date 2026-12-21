@@ -99,9 +99,9 @@ internal object HotSpotObservedWire {
     }
 
     private fun arguments(value: JsonObject) {
-        value.signedInt("dirfd")
-        value.ulong("flags")
-        value.ulong("mode")
+        val _ = value.signedInt("dirfd")
+        val _ = value.ulong("flags")
+        val _ = value.ulong("mode")
         val bytes = try {
             Base64.getDecoder().decode(value.text("filename_bytes"))
         } catch (failure: IllegalArgumentException) {

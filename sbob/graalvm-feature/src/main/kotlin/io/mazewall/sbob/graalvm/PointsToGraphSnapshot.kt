@@ -152,7 +152,7 @@ public object PointsToUniverseExtractor {
         classpathUniverse: ClasspathUniverse? = null,
         waivers: SbobWaivers = SbobWaivers(),
     ): PointsToGraphSnapshot {
-        GraalBytecodeSinkLookup.validateWaiverDates(waivers, referenceDate = null)
+        val _ = GraalBytecodeSinkLookup.validateWaiverDates(waivers, referenceDate = null)
         val cache = HashMap<String, ClassModel>()
         val waiverRecorder = GraalBytecodeSinkLookup.AppliedWaiverRecorder()
         val phaseA = data.invokedMethods

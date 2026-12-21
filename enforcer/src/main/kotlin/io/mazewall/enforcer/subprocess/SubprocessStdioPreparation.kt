@@ -77,7 +77,7 @@ internal object SubprocessStdioPreparation {
                 if (spec.redirectErrorStream) {
                     bindMergedStderr(stdoutSourceFd, engine, childOwned, bindings, minSafeFd)
                 } else {
-                    prepareOutputRedirect(
+                    val _ = prepareOutputRedirect(
                         redirect = spec.stderrRedirect,
                         targetFd = STDERR_FD,
                         engine = engine,

@@ -287,7 +287,7 @@ internal object UniverseScanner {
                 overlay != null -> versioned.getOrPut(overlay.second) { TreeMap() }.putIfAbsent(overlay.first, bytes)
                 entryName == JAR_MANIFEST -> {
                     val isMr = isMultiReleaseManifest(bytes)
-                    ingestLibraryEntry(entryName, bytes)
+                    val _ = ingestLibraryEntry(entryName, bytes)
                     return isMr
                 }
                 else -> {

@@ -174,14 +174,14 @@ internal object ProfilerAckPreload {
             consumer.join()
         }
         val openWarmup = TraceEvent.Open(Tid(1), "OPENAT", "/warmup", 0L, 0)
-        shouldDeduplicateTraceEvent(
+        val _ = shouldDeduplicateTraceEvent(
             event = openWarmup,
             pathCache = LinkedHashMap(),
             maxDedupEntries = 1,
             logger = Logger.getLogger(ProfilerAckPreload::class.java.name),
             now = 0L,
         )
-        BobCompiler.compileObservations(
+        val _ = BobCompiler.compileObservations(
             listOf(
                 ProfileObservation.fromTraceEvent(openWarmup),
                 ProfileObservation.Connect(

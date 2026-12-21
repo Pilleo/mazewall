@@ -83,6 +83,7 @@ internal class ConfinedHelperChannel(
     private var terminal = false
 
     /** Stage waits use the same native clock and terminal checks as socket effects. */
+    @IgnorableReturnValue
     fun checkDeadline(deadline: ConfinedDeadline): Long = exchange { guard(deadline) }
 
     /** AF_UNIX backlog retries stay on the acquired nonblocking socket and never renew the cap. */
@@ -103,7 +104,7 @@ internal class ConfinedHelperChannel(
                     if (value == null) {
                         // A backlog-full UNIX socket is not connecting; POLLOUT/HUP is not success.
                         val wait = native.raw.poll(ConfinedSegment(address.segment), 0, deadline.pollMillis(now))
-                        progress(wait, "wait for helper control backlog")
+                        val _ = progress(wait, "wait for helper control backlog")
                         guard(deadline)
                     } else {
                         check(value == 0L) { "Invalid helper connect result" }
@@ -163,7 +164,7 @@ internal class ConfinedHelperChannel(
                 flags: Int,
             ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
                 val result = native.networking.sendmsg(sockfd, msg, flags)
-                progress(result, "send helper descriptor")
+                val _ = progress(result, "send helper descriptor")
                 guard(deadline)
                 return result
             }
@@ -330,6 +331,7 @@ internal class ConfinedHelperChannel(
             true
         }
 
+    @IgnorableReturnValue
     private fun guard(deadline: ConfinedDeadline): Long {
         if (cancelled()) throw CancellationException("Confined helper cancelled")
         if (!healthy()) throw IOException("Confined helper peer retired")
@@ -378,6 +380,7 @@ internal data class ConfinedDeadline(
         return ConfinedDeadline(minOf(nanos, offered.nanos))
     }
 
+    @IgnorableReturnValue
     fun remainingNanos(now: Long): Long {
         require(now >= 0) { "Invalid monotonic observation" }
         if (now >= nanos) throw TimeoutException("Confined helper deadline expired")

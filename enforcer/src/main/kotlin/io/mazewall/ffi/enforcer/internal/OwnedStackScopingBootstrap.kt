@@ -640,13 +640,13 @@ internal class OwnedStackScopingBootstrap private constructor(
                 is LiveSetup.Refused -> return result
             }
             validateEnrollment(enrollment, staging, inputs)
-            runtime.attachScopingEnrollment(preparation, enrollment)
+            val _ = runtime.attachScopingEnrollment(preparation, enrollment)
             val sealed = when (val result = staging.capability.seal(staging, enrollment)) {
                 is LiveSetup.Ready -> result.value
                 is LiveSetup.Refused -> return result
             }
             validateSealed(staging, enrollment, sealed)
-            runtime.attachSealedScopingOwner(preparation, sealed)
+            val _ = runtime.attachSealedScopingOwner(preparation, sealed)
             val bootstrap = OwnedStackScopingBootstrap(runtime, preparation, inputs, staging, enrollment, sealed)
             val ready = LiveSetup.Ready(
                 io.mazewall.enforcer.api.execution
@@ -654,7 +654,7 @@ internal class OwnedStackScopingBootstrap private constructor(
             )
             val frozen = io.mazewall.enforcer.internal.execution.FrozenStackScoping
                 .Live(bootstrap)
-            runtime.attachScopingCapture(preparation, sealed, frozen, ready)
+            val _ = runtime.attachScopingCapture(preparation, sealed, frozen, ready)
             val readyState = io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Ready(
                 io.mazewall.enforcer.internal.execution.ScopingPreparation.Retained(
                     staging,

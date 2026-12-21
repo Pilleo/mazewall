@@ -60,7 +60,7 @@ public abstract class SealNativeSbobTask : DefaultTask() {
                     "sealNativeSbob with detached=false requires outputBinary"
                 }.asFile.toPath()
             }
-        NativeBinarySealer.sealFromArtifactsDir(
+        val _ = NativeBinarySealer.sealFromArtifactsDir(
             inputBinary = inputBinary.get().asFile.toPath(),
             sbobArtifactsDir = sbobDir.get().asFile.toPath(),
             outputPath = destination,

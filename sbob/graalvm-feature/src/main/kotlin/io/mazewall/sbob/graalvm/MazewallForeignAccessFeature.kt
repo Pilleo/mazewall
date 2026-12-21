@@ -12,6 +12,6 @@ import org.graalvm.nativeimage.hosted.Feature
 public class MazewallForeignAccessFeature : Feature {
     /** Registers all deduplicated `:platform` FFM downcalls with GraalVM `RuntimeForeignAccess`. */
     public override fun duringSetup(access: Feature.DuringSetupAccess) {
-        ForeignDowncallRegistrar.registerAll()
+        val _ = ForeignDowncallRegistrar.registerAll()
     }
 }

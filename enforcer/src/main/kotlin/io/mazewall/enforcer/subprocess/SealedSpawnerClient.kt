@@ -114,7 +114,7 @@ internal class SealedSpawnerClient(
         try {
             if (helperReaper == null || helperReaper.isAlive()) {
                 transport.writeRequest(SealedSpawnerProtocol.encodeRequest(SealedSpawnerRequest.Shutdown))
-                transport.recvPacket(SealedSpawnerProtocol.MAX_PACKET_BYTES, maxFds = 0, rejectAnyAncillary = true)
+                val _ = transport.recvPacket(SealedSpawnerProtocol.MAX_PACKET_BYTES, maxFds = 0, rejectAnyAncillary = true)
             }
         } catch (_: IOException) {
             // Transport closing immediately afterwards will reap the helper regardless.
@@ -136,7 +136,7 @@ internal class SealedSpawnerClient(
             if (!exited) {
                 reaper.destroyForcibly()
                 try {
-                    reaper.waitFor(HELPER_KILL_WAIT_SECONDS, TimeUnit.SECONDS)
+                    val _ = reaper.waitFor(HELPER_KILL_WAIT_SECONDS, TimeUnit.SECONDS)
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                 }

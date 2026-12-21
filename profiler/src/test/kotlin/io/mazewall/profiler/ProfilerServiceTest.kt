@@ -89,6 +89,34 @@ class ProfilerServiceTest {
 
     @Test
     @Timeout(20)
+    fun `profile attaches incomplete session cleanup failures as suppressed on worker failure`() {
+        StreamInstaller().use { stream ->
+            val actual = LinuxNative.snapshot()
+            val native = object : NativeEngine by actual {
+                override val fileSystem = object : NativeFileSystem by actual.fileSystem {
+                    override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                        actual.fileSystem.close(fd).getOrThrow("close worker failure fixture")
+                        return LinuxNative.SyscallResult.Error(13, -1L)
+                    }
+                }
+            }
+            val service = ProfilerService(runtime(stream).copy(native = native))
+            val workerBoom = IllegalStateException("worker boom")
+            val thrown = assertFailsWith<IllegalStateException> {
+                service.profile<Unit> {
+                    throw workerBoom
+                }
+            }
+            assertSame(workerBoom, thrown)
+            assertTrue(
+                thrown.suppressed.any { (it.message ?: "").contains("errno=13") },
+                "Expected incomplete cleanup failure (errno=13) in suppressed: ${thrown.suppressed.toList()}",
+            )
+        }
+    }
+
+    @Test
+    @Timeout(20)
     fun `diagnostic limits bound a blocked profiler worker`() {
         StreamInstaller().use { stream ->
             val service = ProfilerService(runtime(stream))

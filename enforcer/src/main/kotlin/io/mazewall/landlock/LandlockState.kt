@@ -254,7 +254,7 @@ internal sealed interface LandlockLifecycle {
         ): LandlockRestrictOutcome = Landlock.tryEnforceRuleset(ruleset, processWide, onRestrictionApplied)
 
         fun restrictSelf(processWide: Boolean = false): Restricted {
-            Landlock.enforceRuleset(ruleset, processWide)
+            val _ = Landlock.enforceRuleset(ruleset, processWide)
             return Restricted
         }
     }
@@ -300,12 +300,14 @@ internal class LandlockSession(
         tryApplyRuleset().orThrow()
     }
 
+    @IgnorableReturnValue
     private fun transition(event: LandlockInstallEvent): List<LandlockInstallEffect> {
         val transition = LandlockInstall.evaluate(state, event)
         state = transition.state
         return transition.effects
     }
 
+    @IgnorableReturnValue
     private fun interpretTerminalEffects(
         effects: List<LandlockInstallEffect>,
         primary: Throwable? = null,

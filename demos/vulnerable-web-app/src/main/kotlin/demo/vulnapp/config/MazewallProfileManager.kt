@@ -159,7 +159,7 @@ internal class MazewallProfileManager private constructor(
             val evidence = snapshots.fold(BillOfBehavior()) { merged, snapshot -> merged + snapshot.behavior }
             val coverages = ArrayList<ProfilingCoverage>()
             snapshots.forEach { coverages.add(it.coverage) }
-            ProfileArtifactPublisher.publish(path, evidence, drain, coverages)
+            val _ = ProfileArtifactPublisher.publish(path, evidence, drain, coverages)
             // Incomplete publication is diagnostic-only; retain collectors for a later drain retry.
             published.set(drain == ExecutorDrain.Complete)
             val coverageFailures = incompleteCollectorReasons(coverages)

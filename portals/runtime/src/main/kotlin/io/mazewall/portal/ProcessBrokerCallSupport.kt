@@ -161,7 +161,7 @@ private fun retireFatalUnreturnedSlot(
     val retirement = io.mazewall.platform.fd
         .ResourceRetirement()
     retirement.record(fatal)
-    retirement.attempt { destroySlotNow(slot) }
+    retirement.attempt { val _ = destroySlotNow(slot) }
     retirement.attempt { scheduleRecycle(slot) }
     retirement.finish()
     raiseBrokerFailure(fatal)

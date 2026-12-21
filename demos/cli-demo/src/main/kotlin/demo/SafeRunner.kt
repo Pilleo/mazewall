@@ -18,7 +18,7 @@ object SafeRunner {
     fun run(payload: String) = runContained { VulnerableLogger.log(payload) }
 
     internal fun runContained(action: () -> String) {
-        withContainedDomain { runtime, domain ->
+        val _ = withContainedDomain { runtime, domain ->
             OwnedDemoRuntime.await(runtime.submit(domain, Callable(action)))
         }
     }

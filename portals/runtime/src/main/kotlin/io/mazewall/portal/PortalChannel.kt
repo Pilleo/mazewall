@@ -172,7 +172,7 @@ public class PortalChannel(
                     while (!closed.get()) {
                         check(active()) { "isolated launcher service is stopping" }
                         try {
-                            io.read(1, Deadline.afterMillis(pollMillis), idleAllowed = true)
+                            val _ = io.read(1, Deadline.afterMillis(pollMillis), idleAllowed = true)
                             error("isolated launcher control channel received unexpected data")
                         } catch (_: PortalReadTimeoutException) {
                             // A healthy broker holds the channel open without traffic.
@@ -211,21 +211,25 @@ public class PortalChannel(
     internal fun retire(deadline: Deadline?) {
         // Signal first so bounded polling leaves the I/O gate before releasing the integer.
         closed.set(true)
-        ioGate.withRetirementDeadline(deadline) {
-            val cleanup = CleanupCollector()
-            cleanup.attempt("portal channel received capabilities") {
-                try {
-                    Capability.closeAll(received)
-                } finally {
-                    received.removeAll { it.isRetired }
+        val completed =
+            ioGate.withRetirementDeadline(deadline) {
+                val cleanup = CleanupCollector()
+                cleanup.attempt("portal channel received capabilities") {
+                    try {
+                        Capability.closeAll(received)
+                    } finally {
+                        received.removeAll { it.isRetired }
+                    }
                 }
+                if (!socketRetired) {
+                    cleanup.attempt("portal channel socket") { retireSocket() }
+                }
+                cleanup.outcome().failureOrNull()?.let { throw it }
+                Unit
             }
-            if (!socketRetired) {
-                cleanup.attempt("portal channel socket") { retireSocket() }
-            }
-            cleanup.outcome().failureOrNull()?.let { throw it }
-            Unit
-        } ?: throw java.util.concurrent.TimeoutException("Portal channel I/O did not release before broker close deadline")
+        if (completed == null) {
+            throw java.util.concurrent.TimeoutException("Portal channel I/O did not release before broker close deadline")
+        }
     }
 
     private fun retireSocket() {
@@ -326,7 +330,7 @@ internal fun openGrantedRead(
                 }
             }
         } finally {
-            LinuxNative.fileSystem.close(rootFd)
+            rootFd.close(LinuxNative.fileSystem)
         }
     }
 }

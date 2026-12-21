@@ -364,7 +364,7 @@ public class ProcessBroker internal constructor(
             (millis ushr BYTE_SHIFT_1).toByte(),
             millis.toByte(),
         )
-        call(PortalMethod.Sleep, buf, emptyList())
+        val _ = call(PortalMethod.Sleep, buf, emptyList())
     }
 
     @MazewallInternal

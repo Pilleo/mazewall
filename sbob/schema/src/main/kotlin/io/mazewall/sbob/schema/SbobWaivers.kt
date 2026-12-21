@@ -179,7 +179,7 @@ public data class SbobWaivers(
                 }
             val expires = entry.optionalString("expiresOnUtc")
             if (expires != null) {
-                parseDateOrFail(expires, id)
+                val _ = parseDateOrFail(expires, id)
             }
             return WaiverEntry(
                 id = id,

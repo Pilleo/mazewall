@@ -70,7 +70,7 @@ internal class SupervisorReplyInterpreter(
         return object : NotificationWork {
             context(arena: NativeArena)
             override fun poll(): NotificationProgress {
-                exchange.poll() ?: return NotificationProgress.Await
+                val _ = exchange.poll() ?: return NotificationProgress.Await
                 return NotificationProgress.Ready({
                     UserNotifReply.encodeError(context.response, context.id, errno)
                     UserNotifReply.send(engine.raw, listener, context.response)
@@ -210,7 +210,7 @@ internal class SupervisorReplyInterpreter(
         context: SupervisorReplyContext,
         errno: Int,
     ): ReplyExecutionResult {
-        rewrite.request(request, -1, 0)
+        val _ = rewrite.request(request, -1, 0)
         return sendError(context, errno)
     }
 

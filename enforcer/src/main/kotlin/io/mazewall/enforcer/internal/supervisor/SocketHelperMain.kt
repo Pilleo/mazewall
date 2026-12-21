@@ -176,7 +176,7 @@ internal object SocketHelperMain {
                 }
                 is SupervisorDescriptorResult.Opened -> {
                     result = opened.descriptor
-                    observations.observeReadable(opened.descriptor.handle, native)
+                    val _ = observations.observeReadable(opened.descriptor.handle, native)
                     transition(ConfinedHelperEvent.Opened(effect.request.binding, effect.request.id, effect.deadline))
                 }
             }

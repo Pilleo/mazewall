@@ -423,7 +423,7 @@ internal class StartupHandshake(
             ).frame(),
             deadline,
         )
-        PortalParentAuthorization.acceptAcknowledgement(
+        val _ = PortalParentAuthorization.acceptAcknowledgement(
             channel.receiveControl(deadline),
             parentSession,
             process.workerPid,
@@ -435,7 +435,7 @@ internal class StartupHandshake(
             limits.maxCapabilities,
         )
         val policyBaseline = preExec?.policyBaseline ?: PortalWorkerReady.BASELINE
-        PortalWorkerReady.accept(
+        val _ = PortalWorkerReady.accept(
             channel.receiveControl(deadline),
             PortalWorkerReady(parentSession, process.workerPid, generation, launchContract.identity, resources, process.isolatedIdentity, policyBaseline),
         )
@@ -502,6 +502,7 @@ internal class StartupRetirement(
     private val cgroups: PortalCgroupController,
     private val logger: Logger,
 ) {
+    @IgnorableReturnValue
     fun retireStartupAttempt(
         attempt: StartupAttempt,
         provisionalAttempts: MutableSet<StartupAttempt>,

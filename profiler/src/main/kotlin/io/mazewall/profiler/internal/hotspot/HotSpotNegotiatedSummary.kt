@@ -116,9 +116,11 @@ internal object HotSpotNegotiatedSummary {
         )
         if (value.containsKey("definition_reader_observation")) {
             val reader = value.objectField("definition_reader_observation")
-            for (key in listOf("lost", "no_data", "read_error")) reader.ulong(key)
+            for (key in listOf("lost", "no_data", "read_error")) {
+                val _ = reader.ulong(key)
+            }
             checkHotSpotProtocol(reader.ulong("buffer_bytes_per_cpu") <= Long.MAX_VALUE.toULong(), "invalid definition buffer size")
-            reader.text("semantics")
+            val _ = reader.text("semantics")
             checkHotSpotProtocol(!reader.boolean("complete"), "unsupported definition completeness")
         }
         val lanes = value.array("unproven_collection_sources").map { (it as? JsonPrimitive)?.takeIf { item -> item.isString }?.content }

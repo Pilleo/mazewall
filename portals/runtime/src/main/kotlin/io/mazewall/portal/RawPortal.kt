@@ -84,8 +84,8 @@ public class RawPortal private constructor(
 
         init {
             RawPortalProtocol.validateHandlerClassName(handlerClassName)
-            RawPortalClasspathValidation.validateWorkerRuntimeClasspath(runtimePaths)
-            RawPortalClasspathValidation.validateHandlerClasspath(handlerPaths)
+            val _ = RawPortalClasspathValidation.validateWorkerRuntimeClasspath(runtimePaths)
+            val _ = RawPortalClasspathValidation.validateHandlerClasspath(handlerPaths)
         }
 
         public fun limits(limits: PortalRuntimeLimits): Builder = apply { this.limits = limits }

@@ -324,7 +324,7 @@ internal class RuntimeLegacyControl(
         domain: OwnedDomain,
         ref: AtomicReference<OwnedDomain?>,
     ) {
-        legacyGenerationOp(opsPermit, candidate, key, LegacyGenerationAction.Commit(domain, ref))
+        val _ = legacyGenerationOp(opsPermit, candidate, key, LegacyGenerationAction.Commit(domain, ref))
     }
 
     fun transfer(
@@ -394,7 +394,7 @@ internal fun <T> awaitInvocation(handle: InvocationHandle<T>): T =
     } catch (failed: ExecutionException) {
         throw failed.cause ?: failed
     } catch (interrupted: InterruptedException) {
-        handle.requestCancellation()
+        val _ = handle.requestCancellation()
         Thread.currentThread().interrupt()
         throw interrupted
     }

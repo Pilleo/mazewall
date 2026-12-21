@@ -86,7 +86,7 @@ public abstract class SealSbobTask : DefaultTask() {
                     libraryCapabilityOverrides = libraryCapabilities.overrideSpecs.getOrElse(emptyList()),
                 ),
             )
-        JarSealer.sealFatJar(
+        val _ = JarSealer.sealFatJar(
             inputJar = inputJar.get().asFile.toPath(),
             outputJar = sealedOutputJar.get().asFile.toPath(),
             options = options,

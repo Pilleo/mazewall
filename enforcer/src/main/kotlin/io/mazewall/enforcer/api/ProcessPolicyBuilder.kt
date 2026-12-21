@@ -12,45 +12,59 @@ import io.mazewall.platform.syscall.Syscall
 public class ProcessPolicyBuilder private constructor(
     private val configuration: PolicyBuilder<PolicyScope.ProcessWideSafe>,
 ) {
+    @IgnorableReturnValue
     public fun defaultAction(action: SeccompAction): ProcessPolicyBuilder = apply { configuration.defaultAction(action) }
 
+    @IgnorableReturnValue
     public fun addAction(
         action: SeccompAction,
         vararg syscalls: Syscall,
     ): ProcessPolicyBuilder = apply { configuration.addAction(action, *syscalls) }
 
+    @IgnorableReturnValue
     public fun allow(vararg syscalls: Syscall): ProcessPolicyBuilder = apply { configuration.allow(*syscalls) }
 
+    @IgnorableReturnValue
     public fun block(vararg syscalls: Syscall): ProcessPolicyBuilder = apply { configuration.block(*syscalls) }
 
     /** Removes a configured action, never an installed restriction. */
+    @IgnorableReturnValue
     public fun unblock(vararg syscalls: Syscall): ProcessPolicyBuilder = apply { configuration.unblock(*syscalls) }
 
     /** Selects/merges a template; use policy intersection for restrictive composition. */
+    @IgnorableReturnValue
     public fun base(policy: Policy<PolicyScope.ProcessWideSafe, *>): ProcessPolicyBuilder = base(policy.definition)
 
+    @IgnorableReturnValue
     public fun base(definition: PolicyDefinition<PolicyScope.ProcessWideSafe>): ProcessPolicyBuilder =
         apply {
             definition.requireNoWorkerFilesystemIntent()
             configuration.base(definition)
         }
 
+    @IgnorableReturnValue
     public fun forRuntime(runtime: RuntimeProfile): ProcessPolicyBuilder = apply { configuration.forRuntime(runtime) }
 
     @JvmOverloads
+    @IgnorableReturnValue
     public fun allowMmapExec(allow: Boolean = true): ProcessPolicyBuilder = apply { configuration.setExecutableMappings(allow) }
 
     @JvmOverloads
+    @IgnorableReturnValue
     public fun allowNonThreadClone(allow: Boolean = true): ProcessPolicyBuilder = apply { configuration.setNonThreadClone(allow) }
 
     /** Unsafe pointer-bearing prctl options retain the documented sibling-thread TOCTOU limitation. */
     @JvmOverloads
+    @IgnorableReturnValue
     public fun allowUnsafePrctl(allow: Boolean = true): ProcessPolicyBuilder = apply { configuration.setUnsafePrctl(allow) }
 
+    @IgnorableReturnValue
     public fun lockIntelCet(): ProcessPolicyBuilder = apply { configuration.lockIntelCet() }
 
+    @IgnorableReturnValue
     public fun customViolationPhrase(phrase: String): ProcessPolicyBuilder = apply { configuration.customViolationPhrase(phrase) }
 
+    @IgnorableReturnValue
     public fun customViolationRegex(regex: Regex): ProcessPolicyBuilder = apply { configuration.customViolationRegex(regex) }
 
     public fun build(): Policy<PolicyScope.ProcessWideSafe, Uncompiled> {

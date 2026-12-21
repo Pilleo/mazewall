@@ -58,7 +58,7 @@ public class BpfBuilder private constructor() {
         fragmentEnd: Int,
     ) {
         val fragment = compile(ops.subList(fragmentStart, fragmentEnd))
-        BpfStaticVerifier.verify(fragment)
+        val _ = BpfStaticVerifier.verify(fragment)
         requireAllInstructionsReachable(fragment.instructions)
     }
 
@@ -112,15 +112,20 @@ public class BpfBuilder private constructor() {
             mark(native)
         }
 
+        @IgnorableReturnValue
         public fun allow(): Terminated = ret(SeccompAction.ACT_ALLOW)
 
+        @IgnorableReturnValue
         public fun deny(errno: Int): Terminated = ret(SeccompAction.ACT_ERRNO(errno))
 
+        @IgnorableReturnValue
         public fun killThread(): Terminated = ret(SeccompAction.ACT_KILL_THREAD)
 
+        @IgnorableReturnValue
         public fun notifyUser(): Terminated = ret(SeccompAction.ACT_NOTIFY)
 
         /** Reload nr so preceding argument loads cannot change what this predicate compares. */
+        @IgnorableReturnValue
         public fun expect(
             nr: Int,
             block: Active.() -> Terminated,
@@ -144,11 +149,13 @@ public class BpfBuilder private constructor() {
             return this
         }
 
+        @IgnorableReturnValue
         public fun expect(
             nr: Int,
             block: Function<Active, Terminated>,
         ): Active = expect(nr) { block.apply(this) }
 
+        @IgnorableReturnValue
         public fun expect(
             syscall: Syscall,
             arch: Arch,
@@ -159,28 +166,34 @@ public class BpfBuilder private constructor() {
             return this
         }
 
+        @IgnorableReturnValue
         public fun expect(
             syscall: Syscall,
             arch: Arch,
             block: Function<Active, Terminated>,
         ): Active = expect(syscall, arch) { block.apply(this) }
 
+        @IgnorableReturnValue
         public fun loadAbsolute(offset: Int): Active = emit(BpfInstruction.Ld(offset))
 
+        @IgnorableReturnValue
         public fun and(k: Int): Active = emit(BpfInstruction.Alu(k))
 
+        @IgnorableReturnValue
         public fun jumpIfEqual(
             k: Int,
             jt: BpfLabel? = null,
             jf: BpfLabel? = null,
         ): Active = conditional(BpfInstruction.Comparison.EQUAL, k, jt, jf)
 
+        @IgnorableReturnValue
         public fun jumpIfSet(
             k: Int,
             jt: BpfLabel? = null,
             jf: BpfLabel? = null,
         ): Active = conditional(BpfInstruction.Comparison.BITS_SET, k, jt, jf)
 
+        @IgnorableReturnValue
         public fun jumpIfGreaterThan(
             k: Int,
             jt: BpfLabel? = null,
@@ -199,26 +212,32 @@ public class BpfBuilder private constructor() {
             return this
         }
 
+        @IgnorableReturnValue
         public fun jumpUnconditional(label: BpfLabel): Active {
             owner.requireIssued(label)
             owner.ops.add(BpfMacro.Jump(label))
             return this
         }
 
+        @IgnorableReturnValue
         public fun jmp(label: BpfLabel): Active = jumpUnconditional(label)
 
+        @IgnorableReturnValue
         public fun jmpIfTrue(label: BpfLabel): Active = jumpIfEqual(0, jf = label)
 
+        @IgnorableReturnValue
         public fun jmpIfFalse(label: BpfLabel): Active = jumpIfEqual(0, jt = label)
 
+        @IgnorableReturnValue
         public fun mark(label: BpfLabel): Active {
             owner.requireIssued(label)
             owner.ops.add(BpfMacro.Label(label))
             return this
         }
 
+        @IgnorableReturnValue
         public fun ret(action: SeccompAction): Terminated {
-            emit(BpfInstruction.Ret(action))
+            val _ = emit(BpfInstruction.Ret(action))
             return Terminated(owner)
         }
 

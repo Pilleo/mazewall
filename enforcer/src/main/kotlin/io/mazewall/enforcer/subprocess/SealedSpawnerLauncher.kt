@@ -109,10 +109,10 @@ internal object SealedSpawnerLauncher {
     ) {
         if (!securityPolicy.verifyHelperClasspathImmutable) return
         val identity = requireNotNull(hostIdentity) { "HostIdentity required for helper classpath verification" }
-        ImmutablePathVerifier.verifyImmutablePathTree(javaHome, identity, allowDirectory = true)
-        ImmutablePathVerifier.verifyImmutablePathTree(javaExecutable, identity, allowDirectory = false)
+        val _ = ImmutablePathVerifier.verifyImmutablePathTree(javaHome, identity, allowDirectory = true)
+        val _ = ImmutablePathVerifier.verifyImmutablePathTree(javaExecutable, identity, allowDirectory = false)
         for (entry in helperClasspath) {
-            ImmutablePathVerifier.verifyImmutablePathTree(entry, identity, allowDirectory = securityPolicy.allowDirectoryClasspath)
+            val _ = ImmutablePathVerifier.verifyImmutablePathTree(entry, identity, allowDirectory = securityPolicy.allowDirectoryClasspath)
         }
     }
 

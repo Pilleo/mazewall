@@ -237,7 +237,7 @@ public object NativeBinarySealer {
                 val outAbs = outputPath.toAbsolutePath().normalize()
                 outAbs.parent?.let { Files.createDirectories(it) }
                 Files.write(outAbs, payload.zipBytes)
-                SealVerifier.loadVerifiedNativeBinary(inputBinary, detachedSealPath = outAbs)
+                val _ = SealVerifier.loadVerifiedNativeBinary(inputBinary, detachedSealPath = outAbs)
             }
             NativeSealMode.EMBEDDED_ELF_SECTION -> {
                 embedSectionWithObjcopy(
@@ -247,7 +247,7 @@ public object NativeBinarySealer {
                     replaceExisting = inspected.sectionBytes != null,
                     objcopyExecutable = objcopyExecutable,
                 )
-                SealVerifier.loadVerifiedNativeBinary(outputPath)
+                val _ = SealVerifier.loadVerifiedNativeBinary(outputPath)
             }
         }
         return NativeSealResult(

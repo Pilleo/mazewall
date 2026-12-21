@@ -86,7 +86,7 @@ public object SeqpacketSocket {
             )
         } finally {
             if (!closeOriginal) {
-                FdEpoch.retire(rawFd, inherited.generation)
+                val _ = FdEpoch.retire(rawFd, inherited.generation)
             }
         }
     }

@@ -444,10 +444,10 @@ public object SubprocessSpawnHelper {
                 }
             } finally {
                 if (actionsInitialized) {
-                    subprocess.posixSpawnFileActionsDestroy(actions)
+                    val _ = subprocess.posixSpawnFileActionsDestroy(actions)
                 }
                 if (attrInitialized) {
-                    subprocess.posixSpawnAttrDestroy(attr)
+                    val _ = subprocess.posixSpawnAttrDestroy(attr)
                 }
             }
         }

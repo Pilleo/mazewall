@@ -202,7 +202,7 @@ public class ManagedRuntime private constructor(
         ) {
             authenticate(candidatePermit)
             synchronized(lock) { check(Thread.currentThread() === managerThread.get() && shared.scoping.preparation === preparation) }
-            requestScopingRelease(candidatePermit, preparation)
+            val _ = requestScopingRelease(candidatePermit, preparation)
         }
 
         fun mayAwaitHelperSweep(

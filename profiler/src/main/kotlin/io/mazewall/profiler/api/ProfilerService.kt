@@ -162,7 +162,8 @@ internal class ProfilerService(
     private fun retireSessionQuietly(
         session: ProfilerSession,
         primaryFailure: Throwable,
-    ): SeccompCleanupOutcome {
+        incompleteMessage: String = "Profiler session cleanup was incomplete",
+    ) {
         val cleanup = ResourceRetirement()
         var outcome = session.cleanupOutcome
         cleanup.attempt { outcome = session.closeWithResult() }
@@ -171,7 +172,18 @@ internal class ProfilerService(
                 primaryFailure.addSuppressed(cleanupFailure)
             }
         }
-        return outcome
+        val settledOutcome = outcome
+        if (settledOutcome is SeccompCleanupOutcome.Incomplete) {
+            if (settledOutcome.failures.isEmpty()) {
+                primaryFailure.addSuppressed(IllegalStateException(incompleteMessage))
+            } else {
+                settledOutcome.failures.forEach { cleanupFailure ->
+                    if (cleanupFailure !== primaryFailure) {
+                        primaryFailure.addSuppressed(cleanupFailure)
+                    }
+                }
+            }
+        }
     }
 
     private fun retireWorker(
@@ -182,20 +194,11 @@ internal class ProfilerService(
         primaryFailure: Throwable,
         restoreCallerInterrupt: Boolean,
     ): Nothing {
-        val cleanupOutcome = retireSessionQuietly(session, primaryFailure)
-        if (cleanupOutcome is SeccompCleanupOutcome.Incomplete) {
-            if (cleanupOutcome.failures.isEmpty()) {
-                primaryFailure.addSuppressed(
-                    IllegalStateException("Profiler session cleanup was incomplete during worker retirement"),
-                )
-            } else {
-                cleanupOutcome.failures.forEach { cleanupFailure ->
-                    if (cleanupFailure !== primaryFailure) {
-                        primaryFailure.addSuppressed(cleanupFailure)
-                    }
-                }
-            }
-        }
+        retireSessionQuietly(
+            session = session,
+            primaryFailure = primaryFailure,
+            incompleteMessage = "Profiler session cleanup was incomplete during worker retirement",
+        )
         worker.interrupt()
         val interruptedDuringGrace = joinWithGrace(worker, limits.workerGraceMillis)
         if (worker.isAlive) {

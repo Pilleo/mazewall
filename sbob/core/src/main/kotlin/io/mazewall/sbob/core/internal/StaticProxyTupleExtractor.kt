@@ -94,6 +94,7 @@ internal object StaticProxyTupleExtractor {
             stack.add(value)
         }
 
+        @IgnorableReturnValue
         fun pop(): AbsVal = if (stack.isEmpty()) AbsVal.Unknown else stack.removeAt(stack.lastIndex)
 
         fun popCount(n: Int) {

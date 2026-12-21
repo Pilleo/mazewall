@@ -159,13 +159,13 @@ public object Profiler {
 
         override fun shutdownNow(): List<Runnable> {
             val pending = delegate.shutdownNow()
-            drain.beginRetirement()
+            val _ = drain.beginRetirement()
             return pending
         }
 
         override fun shutdown() {
             delegate.shutdown()
-            drain.beginRetirement()
+            val _ = drain.beginRetirement()
         }
 
         override fun awaitTermination(

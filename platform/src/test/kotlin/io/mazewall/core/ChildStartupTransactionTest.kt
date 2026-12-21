@@ -364,4 +364,33 @@ class ChildStartupTransactionTest {
         assertFalse(process.isAlive)
         assertEquals(listOf("child.sock", "mock-dir", "destroy", "child.sock", "mock-dir"), calls)
     }
+
+    @Test
+    fun `cleanup failure and fatal shutdown-hook removal failure fold together without losing either`() {
+        val cleanupFailure = java.io.IOException("endpoint unlink failed")
+        val removalFatal = LinkageError("shutdown hook removal failed")
+        val process = MockProcess(123, "READY\n")
+        var deletes = 0
+        val launcher = object : MockProcessLauncher(process) {
+            override fun deleteIfExists(path: Path): Boolean {
+                if (++deletes == 1) throw cleanupFailure
+                return true
+            }
+
+            override fun removeShutdownHook(hook: Thread) {
+                super.removeShutdownHook(hook)
+                throw removalFatal
+            }
+        }
+        val startup = ChildStartupTransaction(launcher, "test-", "child.sock")
+        startup.start(JvmChildSpec("test.Main"))
+        startup.startOutputPump("READY", {}, "test-fold-pump")
+        startup.registerShutdownHook()
+        startup.awaitReady(1)
+        val owner = startup.commit()
+
+        val thrown = assertThrows(LinkageError::class.java) { owner.close() }
+        assertSame(removalFatal, thrown)
+        assertTrue(thrown.suppressed.contains(cleanupFailure))
+    }
 }

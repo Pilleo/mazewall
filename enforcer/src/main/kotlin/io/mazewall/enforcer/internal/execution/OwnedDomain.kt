@@ -233,7 +233,7 @@ internal class OwnedDomain(
                 }
                 if (liveHelperContext == null) requireSupportedScopingStart(scoping)
                 receipt = ContainedExecutors.installOnCurrentThread(policy, scoping, environment, preparedLandlock, validation)
-                receipt.requireInstalled()
+                val _ = receipt.requireInstalled()
             } catch (installationFailure: Throwable) {
                 if (slot.registrationReserved && slot.worker == null && slot.registrationFailure == null) slot.registrationFailure = installationFailure
                 terminal = installationFailure
@@ -331,7 +331,7 @@ internal class OwnedDomain(
         try {
             if (failure != null) recordCleanupFailure(cleanupFailure, failure)
         } finally {
-            cleanup.finishFailure()
+            val _ = cleanup.finishFailure()
         }
         if (failure is Error) throw failure
     }

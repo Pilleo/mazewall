@@ -92,7 +92,7 @@ internal class SeccompInstallHandshake(
     init {
         // Initialize reducer result/event classes on the uncontained caller, before NEW_LISTENER.
         val warm = SeccompInstallMachine.evaluate(state, SeccompInstallEvent.Advanced(SeccompInstallStage.Ready))
-        SeccompInstallMachine.evaluate(warm.state, SeccompInstallEvent.Failed(timeout))
+        val _ = SeccompInstallMachine.evaluate(warm.state, SeccompInstallEvent.Failed(timeout))
         // Exercise the interpreter too: Kotlin's synthetic enum switch class must not
         // be loaded via a supervised open while this object's monitor is held.
         advance(SeccompInstallStage.Prepared)

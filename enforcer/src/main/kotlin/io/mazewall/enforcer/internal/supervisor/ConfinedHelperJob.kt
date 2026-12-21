@@ -595,6 +595,7 @@ internal class ConfinedHelperJob(
         check(!ioEnded && current === ticket) { "Wrong confined stage owner" }
     }
 
+    @IgnorableReturnValue
     private fun requireRead(
         id: Long,
         deadline: ConfinedDeadline,
