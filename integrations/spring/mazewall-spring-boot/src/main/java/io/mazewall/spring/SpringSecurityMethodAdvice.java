@@ -6,16 +6,13 @@ import java.lang.reflect.Method;
 import org.aopalliance.intercept.MethodInterceptor;
 import org.aopalliance.intercept.MethodInvocation;
 import org.springframework.aop.Advisor;
-import org.springframework.aop.support.AopUtils;
 import org.springframework.aop.support.DefaultPointcutAdvisor;
-import org.springframework.core.BridgeMethodResolver;
 import org.springframework.core.annotation.MergedAnnotations;
 import org.springframework.security.authorization.method.AuthorizationManagerAfterMethodInterceptor;
 import org.springframework.security.authorization.method.AuthorizationManagerBeforeMethodInterceptor;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authorization.AuthorizationDeniedException;
 import org.springframework.transaction.interceptor.TransactionAttribute;
-import org.springframework.transaction.TransactionDefinition;
 
 /** Narrow optional upstream PreAuthorize/PostAuthorize advice occupying the reviewed inside-transaction authorization slot. */
 public final class SpringSecurityMethodAdvice implements MethodInterceptor, AuthorizationRollbackContract {
@@ -37,24 +34,21 @@ public final class SpringSecurityMethodAdvice implements MethodInterceptor, Auth
     }
 
     @Override public void validateRollback(TransactionAttribute attributes, Method method, Class<?> target) {
-        Method actual = BridgeMethodResolver.findBridgedMethod(AopUtils.getMostSpecificMethod(method, target));
+        Method actual = SpringDeploymentSupport.bridgedSpecificMethod(method, target);
         requireSupported(method, actual, target);
         if (!attributes.rollbackOn(new AccessDeniedException("authorization rollback compatibility probe"))
                 || !attributes.rollbackOn(new AuthorizationDeniedException("authorization rollback compatibility probe"))) {
             throw new IllegalStateException("Effective rollback rules suppress supported method-authorization denial");
         }
-        if (postAuthorized(method, actual, target)) {
-            switch (attributes.getPropagationBehavior()) {
-                case TransactionDefinition.PROPAGATION_REQUIRED, TransactionDefinition.PROPAGATION_REQUIRES_NEW,
-                     TransactionDefinition.PROPAGATION_NESTED, TransactionDefinition.PROPAGATION_MANDATORY -> { }
-                default -> throw new IllegalStateException("Supported post-authorization requires a physical JDBC transaction before target entry");
-            }
+        if (postAuthorized(method, actual, target)
+                && !SpringDeploymentSupport.isPhysicalTransactionPropagation(attributes.getPropagationBehavior())) {
+            throw new IllegalStateException("Supported post-authorization requires a physical JDBC transaction before target entry");
         }
     }
 
     @Override public Object invoke(MethodInvocation invocation) throws Throwable {
         Class<?> target = invocation.getThis().getClass();
-        Method actual = BridgeMethodResolver.findBridgedMethod(AopUtils.getMostSpecificMethod(invocation.getMethod(), target));
+        Method actual = SpringDeploymentSupport.bridgedSpecificMethod(invocation.getMethod(), target);
         requireSupported(invocation.getMethod(), actual, target);
         return before.invoke(new MethodInvocation() {
             @Override public Method getMethod() { return invocation.getMethod(); }

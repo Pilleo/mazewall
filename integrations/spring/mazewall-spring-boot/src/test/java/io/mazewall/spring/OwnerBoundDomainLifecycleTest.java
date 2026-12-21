@@ -298,12 +298,10 @@ class OwnerBoundDomainLifecycleTest {
                     catch (Throwable thrown) { retryFailure.set(thrown); }
                 });
                 retryCaller.start();
-                var inFlight = DomainLifecycle.class.getDeclaredField("retirementInFlight");
-                inFlight.setAccessible(true);
                 long waitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
                 boolean observedInFlight = false;
                 while (System.nanoTime() < waitDeadline) {
-                    synchronized (ready) { observedInFlight = inFlight.getBoolean(ready); }
+                    observedInFlight = ready.isRetirementInFlight();
                     if (observedInFlight) break;
                     Thread.onSpinWait();
                 }
@@ -405,9 +403,7 @@ class OwnerBoundDomainLifecycleTest {
                 var unknown = assertInstanceOf(ManagedRuntimeAcquisitionStatus.Unknown.class, timedAfter);
                 assertSame(cleanupFatal, unknown.getHistory());
                 assertNotSame(cleanupFatal, timedFailure.get());
-                var startupSlot = DomainLifecycle.class.getDeclaredField("startupFailure");
-                startupSlot.setAccessible(true);
-                assertSame(timedFailure.get(), startupSlot.get(timed));
+                assertSame(timedFailure.get(), timed.startupFailure());
                 int afterUnknown = closes.get();
                 var repeated = (ManagedRuntimeAcquisitionStatus.Unknown)
                         ((DomainLifecycle.OwnerRetirementObservation.OwnerResult) timed.retryRetirement(TIMEOUT)).status();
