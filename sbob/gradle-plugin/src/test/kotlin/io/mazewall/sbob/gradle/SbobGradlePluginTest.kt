@@ -247,6 +247,7 @@ class SbobGradlePluginTest {
         explainTask.reportFile.set(explainJsonFile.toFile())
         explainTask.explain()
         assertTrue(Files.readString(explainJsonFile, StandardCharsets.UTF_8).contains("\"canonicalContentSha256\""))
+        verifySinkSitesAndReconcile(project, ext, tmp)
 
         val nativeOutDir = tmp.resolve("native-sbob-out")
         val graalTask = project.tasks.getByName("generateGraalvmSbob") as GenerateGraalvmSbobTask
@@ -353,6 +354,77 @@ class SbobGradlePluginTest {
                 }
             }
         }
+
+    private fun verifySinkSitesAndReconcile(
+        project: org.gradle.api.Project,
+        ext: SbobExtension,
+        tmp: Path,
+    ) {
+        val sinkSitesTask = project.tasks.getByName("sinkSitesSbob") as SinkSitesSbobTask
+        sinkSitesTask.emitSinkSites()
+        val sinkSitesFile =
+            ext.sinkSitesReportFile
+                .get()
+                .asFile
+                .toPath()
+        assertTrue(Files.isRegularFile(sinkSitesFile))
+        assertTrue(Files.readString(sinkSitesFile, StandardCharsets.UTF_8).contains("\"sinkSites\""))
+
+        val traceFile = tmp.resolve("trace.json")
+        Files.writeString(
+            traceFile,
+            """
+            {
+              "formatVersion": 1,
+              "behavior": {
+                "opens": ["/etc/resolv.conf"],
+                "fsWritePaths": [],
+                "syscalls": ["openat"],
+                "execs": [],
+                "connects": [],
+                "ioUringOps": [],
+                "stackProfile": [
+                  {
+                    "syscall": "openat",
+                    "paths": ["/etc/resolv.conf"],
+                    "openFlagsEvidenceValue": 0,
+                    "stackTrace": [
+                      {"className": "sun.net.dns.ResolverConfigurationImpl", "methodName": "loadConfig", "lineNumber": 1}
+                    ]
+                  }
+                ]
+              }
+            }
+            """.trimIndent(),
+            StandardCharsets.UTF_8,
+        )
+        ext.reconcileTraceFile.set(traceFile.toFile())
+        val reconcileTask = project.tasks.getByName("reconcileSbob") as ReconcileSbobTask
+        reconcileTask.sinkSitesFile.set(sinkSitesFile.toFile())
+        reconcileTask.failOnEscape.set(true)
+        reconcileTask.reconcile()
+        val reconcileReport =
+            Files.readString(
+                ext.reconcileReportFile
+                    .get()
+                    .asFile
+                    .toPath(),
+                StandardCharsets.UTF_8,
+            )
+        assertTrue(reconcileReport.contains("SBoB Sink-Site Reconciliation Report"))
+        assertTrue(reconcileReport.contains("steadyStateCoverage:"))
+        val admissionDraft =
+            Files.readString(
+                ext.admissionDraftFile
+                    .get()
+                    .asFile
+                    .toPath(),
+                StandardCharsets.UTF_8,
+            )
+        assertTrue(admissionDraft.contains("sbob/fragment-class: admission"))
+        assertTrue(admissionDraft.contains("policy-eligibility: \"false\""))
+        assertFalse(admissionDraft.contains("sbob/managed-by: User"))
+    }
 
     private companion object {
         const val CLASSFILE_MAJOR_25 = 69

@@ -4,6 +4,7 @@ import io.mazewall.sbob.core.SealVerifier
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.SbobSealManifest
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -376,6 +377,26 @@ class SbobCliTest {
                 "150",
             ),
         )
+
+        val draftFile = tmp.resolve("sbob.admission.draft.yaml")
+        assertCliSuccess(
+            listOf(
+                "reconcile",
+                "--sink-sites",
+                sinkSitesFile.toString(),
+                "--trace",
+                profileDoc.toString(),
+                "--admission-draft-out",
+                draftFile.toString(),
+                "--min-steady-state-coverage",
+                "0.0",
+            ),
+        )
+        assertTrue(Files.isRegularFile(draftFile))
+        val draftYaml = Files.readString(draftFile)
+        assertTrue(draftYaml.contains("sbob/fragment-class: admission"), "Expected admission draft label: $draftYaml")
+        assertTrue(draftYaml.contains("policy-eligibility: \"false\""), "Expected non-governing marker: $draftYaml")
+        assertFalse(draftYaml.contains("sbob/managed-by: User"), "Draft must never claim managed-by User")
     }
 
     @Test

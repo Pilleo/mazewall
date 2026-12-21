@@ -1,6 +1,7 @@
 package io.mazewall.sbob.core
 
 import io.mazewall.sbob.schema.JvmEffect
+import io.mazewall.sbob.schema.RuntimeProfileCodec
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -329,4 +330,85 @@ class SinkSiteManifestAndReconcilerTest {
                 }
             }
         }
+
+    @Test
+    fun `parses connectEndpoint, computes steady-state coverage, and synthesizes non-governing admission draft`(
+        @TempDir tmp: Path,
+    ) {
+        val jar = buildShowcaseJar(tmp.resolve("admission.jar"))
+        val manifest = SbobGenerator.sinkSites(FatJarUniverse.open(jar))
+        val profileJson =
+            """
+            {
+              "formatVersion": 1,
+              "behavior": {
+                "opens": ["/etc/app/secret.txt", "/etc/resolv.conf"],
+                "fsWritePaths": [],
+                "syscalls": ["openat", "connect"],
+                "execs": [],
+                "connects": ["10.0.0.9:5432"],
+                "ioUringOps": [],
+                "stackProfile": [
+                  {
+                    "syscall": "connect",
+                    "paths": [],
+                    "connectEndpoint": "10.0.0.9:5432",
+                    "stackTrace": [
+                      {"className": "java.net.Socket", "methodName": "connect", "lineNumber": 650},
+                      {"className": "com.acme.orders.BackupJob", "methodName": "upload", "lineNumber": 18}
+                    ]
+                  },
+                  {
+                    "syscall": "openat",
+                    "paths": ["/etc/resolv.conf"],
+                    "openFlagsEvidenceValue": 0,
+                    "stackTrace": [
+                      {"className": "sun.net.dns.ResolverConfigurationImpl", "methodName": "loadConfig", "lineNumber": 1}
+                    ]
+                  },
+                  {
+                    "syscall": "openat",
+                    "paths": ["/etc/shadow"],
+                    "openFlagsEvidenceValue": 0,
+                    "stackTrace": [
+                      {"className": "com.evil.Injected", "methodName": "steal", "lineNumber": 9}
+                    ]
+                  }
+                ]
+              }
+            }
+            """.trimIndent()
+
+        val report = SinkSiteReconciler.reconcileTraceJson(manifest, profileJson)
+        assertEquals(1, report.outOfModelEscapes.size)
+        assertTrue(report.steadyStatePrimaryTotalCount > 0)
+        assertEquals(1, report.steadyStatePrimaryObservedCount)
+        assertTrue(report.toText().contains("steadyStateCoverage: observed=1/${report.steadyStatePrimaryTotalCount}"))
+        assertTrue(report.toJson().contains("\"steadyStatePrimaryObservedCount\": 1"))
+
+        val draftYaml = SinkSiteReconciler.synthesizeAdmissionDraftYaml(report, "orders-admission-draft")
+        assertTrue(draftYaml.contains("sbob/fragment-class: admission"), draftYaml)
+        assertTrue(draftYaml.contains("policy-eligibility: \"false\""), draftYaml)
+        assertFalse(draftYaml.contains("sbob/managed-by: User"), draftYaml)
+        assertFalse(draftYaml.contains("/etc/shadow"), "OutOfModelEscape must never enter admission draft")
+        assertFalse(draftYaml.contains("/etc/resolv.conf"), "JDK plumbing must never enter admission draft")
+
+        val decoded = RuntimeProfileCodec.fromYaml(draftYaml)
+        assertEquals("orders-admission-draft", decoded.metadata.name)
+        assertEquals(1, decoded.spec.egress.size)
+        assertEquals(
+            "10.0.0.9",
+            decoded.spec.egress
+            .single()
+            .ipAddress,
+        )
+        assertEquals(
+            5432,
+            decoded.spec.egress
+            .single()
+            .ports
+            .single()
+            .port,
+        )
+    }
 }

@@ -21,6 +21,7 @@ internal class StackProfileEntryDto(
     val stackTrace: List<StackFrameDto> = emptyList(),
     val openFlagsEvidenceValue: Long? = null,
     val openFlagsUnknownSymbols: Set<String> = emptySet(),
+    val connectEndpoint: String? = null,
 )
 
 @Serializable

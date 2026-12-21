@@ -373,6 +373,7 @@ public class BillOfBehavior(
                     args = if (event is TraceEvent.Generic) event.args else emptyList(),
                     openFlagsEvidenceValue = openEvidence?.value,
                     openFlagsUnknownSymbols = (openEvidence as? OpenFlagsEvidence.Incomplete)?.unknownSymbols.orEmpty(),
+                    connectEndpoint = (event.connectResolution as? ConnectResolution.Resolved)?.endpoint?.toString(),
                     stackTrace = frames.map { frame ->
                         StackFrameDto(
                             classLoader = frame.classLoaderName,
@@ -454,30 +455,7 @@ public class BillOfBehavior(
 
             val stackProfile = mutableMapOf<TraceEvent, MutableList<Array<StackTraceElement>>>()
             for (entry in dto.stackProfile) {
-                val event = TraceEvent(
-                    tidValue = 0,
-                    syscallName = entry.syscall,
-                    args = entry.args.toLongArray(),
-                    paths = entry.paths,
-                ).let { legacy ->
-                    val evidenceValue = entry.openFlagsEvidenceValue
-                    if (legacy is TraceEvent.Open && evidenceValue != null) {
-                        TraceEvent.Open(
-                            tid = legacy.tid,
-                            syscallName = legacy.syscallName,
-                            path = legacy.path,
-                            flags = evidenceValue,
-                            mode = legacy.mode,
-                            openFlagsEvidence = if (entry.openFlagsUnknownSymbols.isEmpty()) {
-                                OpenFlagsEvidence.Complete(evidenceValue)
-                            } else {
-                                OpenFlagsEvidence.Incomplete(evidenceValue, entry.openFlagsUnknownSymbols)
-                            },
-                        )
-                    } else {
-                        legacy
-                    }
-                }
+                val event = decodeStackEvent(entry)
                 val frames = entry.stackTrace
                     .map { frameDto ->
                     StackTraceElement(
@@ -502,6 +480,34 @@ public class BillOfBehavior(
                 ioUringOps = dto.ioUringOps,
                 stackProfile = stackProfile,
             )
+        }
+
+        private fun decodeStackEvent(entry: StackProfileEntryDto): TraceEvent {
+            val legacy = TraceEvent(
+                tidValue = 0,
+                syscallName = entry.syscall,
+                args = entry.args.toLongArray(),
+                paths = entry.paths,
+            )
+            val evidenceValue = entry.openFlagsEvidenceValue
+            if (legacy is TraceEvent.Open && evidenceValue != null) {
+                return TraceEvent.Open(
+                    tid = legacy.tid,
+                    syscallName = legacy.syscallName,
+                    path = legacy.path,
+                    flags = evidenceValue,
+                    mode = legacy.mode,
+                    openFlagsEvidence = if (entry.openFlagsUnknownSymbols.isEmpty()) {
+                        OpenFlagsEvidence.Complete(evidenceValue)
+                    } else {
+                        OpenFlagsEvidence.Incomplete(evidenceValue, entry.openFlagsUnknownSymbols)
+                    },
+                )
+            }
+            if (legacy is TraceEvent.Generic && !entry.connectEndpoint.isNullOrBlank()) {
+                legacy.attachConnectEvidence(ConnectResolution.Resolved(parseEndpoint(entry.connectEndpoint)))
+            }
+            return legacy
         }
     }
 }

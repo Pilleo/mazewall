@@ -36,6 +36,9 @@ public class SbobGradlePlugin : Plugin<Project> {
         ext.jlinkOutputDir.convention("/opt/jre-minimal")
         ext.jlinkCommandFile.convention(target.layout.buildDirectory.file("sbob/jlink-command.txt"))
         ext.explainReportFile.convention(target.layout.buildDirectory.file("reports/sbob/explain.txt"))
+        ext.sinkSitesReportFile.convention(target.layout.buildDirectory.file("reports/sbob/sink-sites.json"))
+        ext.reconcileReportFile.convention(target.layout.buildDirectory.file("reports/sbob/reconcile.txt"))
+        ext.admissionDraftFile.convention(target.layout.buildDirectory.file("reports/sbob/sbob.admission.draft.yaml"))
         ext.sealedNativeBinary.convention(target.layout.buildDirectory.file("native/nativeCompile/app-sbob-sealed"))
         ext.detachedNativeSeal.convention(target.layout.buildDirectory.file("native/nativeCompile/app.sbob-seal"))
         ext.nativeSealDetached.convention(false)
@@ -88,6 +91,43 @@ public class SbobGradlePlugin : Plugin<Project> {
             task.format.convention("text")
             task.maxWitnessesPerEffect.convention(SbobGenerator.DEFAULT_MAX_WITNESSES_PER_EFFECT)
             task.reportFile.set(ext.explainReportFile)
+        }
+
+        target.tasks.register("sinkSitesSbob", SinkSitesSbobTask::class.java) { task ->
+            task.group = TASK_GROUP
+            task.description = "Writes a three-tier static SinkSiteManifest JSON or text report."
+            task.inputJar.set(ext.inputJar)
+            task.packagingLayout.set(ext.packagingLayout)
+            task.containerJarPath.set(ext.containerJarPath)
+            task.profileName.set(ext.profileName)
+            task.waiversFile.set(ext.waiversFile)
+            task.metadataRepos.from(ext.metadataRepos)
+            wireLibraryCapabilities(task.libraryCapabilities, ext.libraryCapabilities)
+            task.assertVendor.set(ext.assertVendor)
+            task.strictLibraryClassLoading.set(ext.strictLibraryClassLoading)
+            task.referenceDateUtc.set(ext.referenceDateUtc)
+            task.format.convention("json")
+            task.reportFile.set(ext.sinkSitesReportFile)
+        }
+
+        target.tasks.register("reconcileSbob", ReconcileSbobTask::class.java) { task ->
+            task.group = TASK_GROUP
+            task.description = "Reconciles a runtime trace JSON against a static SinkSiteManifest."
+            task.inputJar.set(ext.inputJar)
+            task.traceFile.set(ext.reconcileTraceFile)
+            task.packagingLayout.set(ext.packagingLayout)
+            task.containerJarPath.set(ext.containerJarPath)
+            task.profileName.set(ext.profileName)
+            task.waiversFile.set(ext.waiversFile)
+            task.metadataRepos.from(ext.metadataRepos)
+            wireLibraryCapabilities(task.libraryCapabilities, ext.libraryCapabilities)
+            task.assertVendor.set(ext.assertVendor)
+            task.strictLibraryClassLoading.set(ext.strictLibraryClassLoading)
+            task.referenceDateUtc.set(ext.referenceDateUtc)
+            task.format.convention("text")
+            task.failOnEscape.convention(false)
+            task.reportFile.set(ext.reconcileReportFile)
+            task.admissionDraftFile.set(ext.admissionDraftFile)
         }
 
         target.tasks.register("sealSbob", SealSbobTask::class.java) { task ->
