@@ -132,6 +132,35 @@ class PathBFeatureAndBenchmarkTest {
     }
 
     @Test
+    fun `SbobNativeImageFeature fails closed when outputDir is set without classesDirs or hosted access`(
+        @TempDir tmp: Path,
+    ) {
+        val outputDir = tmp.resolve("fail-closed-out")
+        val typeApp = AnalysisType("Lcom/acme/orders/NativeApp;", true, true)
+        val analysisUniverse = AnalysisUniverse(listOf(typeApp), emptyList())
+
+        System.setProperty(SbobNativeImageFeature.PROP_OUTPUT_DIR, outputDir.toString())
+        System.clearProperty(SbobNativeImageFeature.PROP_CLASSES_DIRS)
+        try {
+            val missingClasses =
+                assertThrows(SbobFailureException::class.java) {
+                    SbobNativeImageFeature().afterAnalysis(FeatureImpl.AfterAnalysisAccessImpl(analysisUniverse))
+                }
+            assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, missingClasses.exitCode)
+            assertFalse(Files.exists(outputDir))
+
+            val badAccess =
+                assertThrows(SbobFailureException::class.java) {
+                    SbobNativeImageFeature().afterAnalysis(object : org.graalvm.nativeimage.hosted.Feature.AfterAnalysisAccess {})
+                }
+            assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, badAccess.exitCode)
+        } finally {
+            System.clearProperty(SbobNativeImageFeature.PROP_OUTPUT_DIR)
+            System.clearProperty(SbobNativeImageFeature.PROP_CLASSES_DIRS)
+        }
+    }
+
+    @Test
     fun `detects unsound RTA mismatch enforces native waiver fails closed on unmodeled native and registers FFM downcalls`(
         @TempDir tmp: Path,
     ) {

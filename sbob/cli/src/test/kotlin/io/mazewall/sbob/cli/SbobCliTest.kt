@@ -18,6 +18,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.jar.JarEntry
+import java.util.jar.JarInputStream
 import java.util.jar.JarOutputStream
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
@@ -70,6 +71,10 @@ class SbobCliTest {
         assertEquals("orders-raw.jar", verified.subject.jarName)
         ZipFile(signedJar.toFile()).use { zf ->
             assertTrue(zf.getEntry(SbobSealManifest.PATH_SEAL_SIGNATURE) != null)
+            assertTrue(zf.getEntry("META-INF/") != null, "Expected META-INF/ directory preserved in signed JAR")
+        }
+        JarInputStream(Files.newInputStream(signedJar)).use { jis ->
+            assertTrue(jis.manifest != null, "Expected JarInputStream.manifest to be readable (META-INF/MANIFEST.MF first)")
         }
         assertCliSuccess(listOf("verify-digest", "--jar", signedJar.toString()))
 
@@ -84,6 +89,7 @@ class SbobCliTest {
             ),
         )
         assertTrue(benchOut.contains("\"isSound\": true"))
+        assertFalse(benchOut.contains("\"pointsToInvokedMethods\": 0"), "Expected non-zero pointsToInvokedMethods:\n$benchOut")
         assertTrue(Files.isRegularFile(benchJson))
 
         val jlinkCmd = assertCliSuccess(
@@ -97,6 +103,10 @@ class SbobCliTest {
         )
         assertTrue(jlinkCmd.startsWith("jlink --add-modules "))
         assertTrue(jlinkCmd.contains("--output /opt/custom-jre"))
+
+        val tamperedForJlink = tamperAllowlistEntry(sealedJar, tmp.resolve("tampered-jlink.jar"))
+        val (tamperedJlinkCode, _, _) = runCli(listOf("print-jlink", "--jar", tamperedForJlink.toString()))
+        assertEquals(ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED.code, tamperedJlinkCode)
 
         val helpOut = assertCliSuccess(listOf("generate", "--help"))
         assertTrue(helpOut.contains("Usage: sbob"))
@@ -397,6 +407,56 @@ class SbobCliTest {
         assertTrue(draftYaml.contains("sbob/fragment-class: admission"), "Expected admission draft label: $draftYaml")
         assertTrue(draftYaml.contains("policy-eligibility: \"false\""), "Expected non-governing marker: $draftYaml")
         assertFalse(draftYaml.contains("sbob/managed-by: User"), "Draft must never claim managed-by User")
+    }
+
+    @Test
+    fun `rejects NaN min-coverage invalid reference-date and sanitizes default admission draft names`(
+        @TempDir tmp: Path,
+    ) {
+        val rawJar = buildMinimalBoot4AotJar(tmp.resolve("Orders_App_1.0.jar"), includeAot = true)
+        val sinkSitesFile = tmp.resolve("reports/sbob-sinksites.json")
+        assertCliSuccess(listOf("explain", "--jar", rawJar.toString(), "--sink-sites-out", sinkSitesFile.toString()))
+        val profileDoc = tmp.resolve("profile-empty.json")
+        Files.writeString(
+            profileDoc,
+            """{"formatVersion":1,"behavior":{"opens":[],"fsWritePaths":[],"syscalls":[],"execs":[],"connects":[],"ioUringOps":[],"stackProfile":[]}}""",
+            StandardCharsets.UTF_8,
+        )
+        assertCliInvalidConfig(
+            listOf(
+                "reconcile",
+                "--sink-sites",
+                sinkSitesFile.toString(),
+                "--trace",
+                profileDoc.toString(),
+                "--min-coverage",
+                "NaN",
+            ),
+        )
+        assertCliInvalidConfig(
+            listOf(
+                "generate",
+                "--jar",
+                rawJar.toString(),
+                "--reference-date",
+                "bad-date",
+                "--output-dir",
+                tmp.resolve("gen-bad-date").toString(),
+            ),
+        )
+        val draftFile = tmp.resolve("sanitized-draft.yaml")
+        assertCliSuccess(
+            listOf(
+                "reconcile",
+                "--sink-sites",
+                sinkSitesFile.toString(),
+                "--trace",
+                profileDoc.toString(),
+                "--admission-draft-out",
+                draftFile.toString(),
+            ),
+        )
+        assertTrue(Files.readString(draftFile).contains("name: orders-app-1-0-admission-draft"))
     }
 
     @Test

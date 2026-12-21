@@ -115,7 +115,7 @@ public abstract class ReconcileSbobTask : DefaultTask() {
         Files.writeString(dest, rendered, StandardCharsets.UTF_8)
         admissionDraftFile.orNull?.asFile?.toPath()?.let { draftDest ->
             draftDest.parent?.let { Files.createDirectories(it) }
-            val draftName = profileName.orNull ?: "${manifest.jarName.removeSuffix(".jar")}-admission-draft"
+            val draftName = profileName.orNull ?: sanitizeDraftProfileName(manifest.jarName)
             Files.writeString(draftDest, SinkSiteReconciler.synthesizeAdmissionDraftYaml(report, draftName), StandardCharsets.UTF_8)
         }
         logger.lifecycle("Wrote SBoB reconciliation report to {}", dest)
@@ -188,11 +188,34 @@ public abstract class ReconcileSbobTask : DefaultTask() {
         label: String,
         propertyName: String,
     ) {
-        if (threshold != null && actual < threshold) {
+        if (threshold == null) return
+        if (!threshold.isFinite() || threshold < 0.0 || threshold > MAX_COVERAGE_PERCENT) {
+            throw SbobFailureException(
+                ExitCode.ERR_INVALID_CONFIGURATION,
+                "Invalid $propertyName '$threshold'; expected finite number in [0, 100]",
+            )
+        }
+        if (actual < threshold) {
             throw SbobFailureException(
                 ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE,
                 "$label coverage ${"%.1f".format(Locale.ROOT, actual)}% is below $propertyName $threshold%",
             )
         }
+    }
+
+    private fun sanitizeDraftProfileName(jarName: String): String {
+        val base =
+            jarName
+                .removeSuffix(".jar")
+                .lowercase(Locale.ROOT)
+                .replace(Regex("[^a-z0-9-]"), "-")
+                .replace(Regex("-+"), "-")
+                .trim('-')
+                .ifEmpty { "sbob" }
+        return "$base-admission-draft"
+    }
+
+    private companion object {
+        const val MAX_COVERAGE_PERCENT = 100.0
     }
 }

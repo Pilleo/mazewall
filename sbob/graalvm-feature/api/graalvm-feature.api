@@ -161,7 +161,9 @@ public final class io/mazewall/sbob/graalvm/PointsToUniverseExtractor {
 public final class io/mazewall/sbob/graalvm/RtaVsPointsToBenchmark {
 	public static final field INSTANCE Lio/mazewall/sbob/graalvm/RtaVsPointsToBenchmark;
 	public final fun compare (Lio/mazewall/sbob/core/ClasspathUniverse;Lio/mazewall/sbob/graalvm/PointsToGraphSnapshot;Lio/mazewall/sbob/core/GeneratorOptions;Z)Lio/mazewall/sbob/graalvm/BenchmarkReport;
+	public final fun compare (Ljava/lang/String;Lio/mazewall/sbob/core/GeneratorResult;Lio/mazewall/sbob/graalvm/PointsToGraphSnapshot;Z)Lio/mazewall/sbob/graalvm/BenchmarkReport;
 	public static synthetic fun compare$default (Lio/mazewall/sbob/graalvm/RtaVsPointsToBenchmark;Lio/mazewall/sbob/core/ClasspathUniverse;Lio/mazewall/sbob/graalvm/PointsToGraphSnapshot;Lio/mazewall/sbob/core/GeneratorOptions;ZILjava/lang/Object;)Lio/mazewall/sbob/graalvm/BenchmarkReport;
+	public static synthetic fun compare$default (Lio/mazewall/sbob/graalvm/RtaVsPointsToBenchmark;Ljava/lang/String;Lio/mazewall/sbob/core/GeneratorResult;Lio/mazewall/sbob/graalvm/PointsToGraphSnapshot;ZILjava/lang/Object;)Lio/mazewall/sbob/graalvm/BenchmarkReport;
 }
 
 public final class io/mazewall/sbob/graalvm/SbobArtifactWriter {

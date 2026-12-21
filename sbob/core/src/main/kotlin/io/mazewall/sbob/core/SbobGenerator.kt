@@ -51,22 +51,10 @@ public object SbobGenerator {
         options: GeneratorOptions = GeneratorOptions(),
         maxWitnessesPerEffect: Int = DEFAULT_MAX_WITNESSES_PER_EFFECT,
     ): SbobExplainReport {
-        if (maxWitnessesPerEffect < 1) {
-            throw SbobFailureException(
-                ExitCode.ERR_INVALID_CONFIGURATION,
-                "maxWitnessesPerEffect must be >= 1, got $maxWitnessesPerEffect",
-            )
-        }
+        requirePositiveWitnessLimit(maxWitnessesPerEffect)
         return JdkRuntimeIndex.open(options.targetJdkHome).use { jdkIndex ->
             val detailed = analyzeDetailed(resolveMultiRelease(universe, jdkIndex), options, jdkIndex)
-            SbobExplainBuilder.build(
-                universe = detailed.resolvedUniverse,
-                result = detailed.result,
-                outcome = detailed.outcome,
-                logging = detailed.logging,
-                librarySummaries = detailed.librarySummaries,
-                maxWitnessesPerEffect = maxWitnessesPerEffect,
-            )
+            buildExplainReport(detailed, maxWitnessesPerEffect)
         }
     }
 
@@ -77,17 +65,62 @@ public object SbobGenerator {
     ): SinkSiteManifest =
         JdkRuntimeIndex.open(options.targetJdkHome).use { jdkIndex ->
             val detailed = analyzeDetailed(resolveMultiRelease(universe, jdkIndex), options, jdkIndex)
-            SinkSiteManifestBuilder.build(
-                universe = detailed.resolvedUniverse,
-                result = detailed.result,
-                aotGraph = detailed.aotGraph,
-                outcome = detailed.outcome,
-                jdkIndex = jdkIndex,
-                reachability = detailed.reachability,
-                waivers = options.waivers,
-                librarySummaries = detailed.librarySummaries,
+            buildSinkSiteManifest(detailed, jdkIndex, options)
+        }
+
+    /**
+     * Runs static analysis once and returns both the operator-facing [SbobExplainReport]
+     * and the three-tier [SinkSiteManifest].
+     */
+    public fun explainWithSinkSites(
+        universe: ClasspathUniverse,
+        options: GeneratorOptions = GeneratorOptions(),
+        maxWitnessesPerEffect: Int = DEFAULT_MAX_WITNESSES_PER_EFFECT,
+    ): Pair<SbobExplainReport, SinkSiteManifest> {
+        requirePositiveWitnessLimit(maxWitnessesPerEffect)
+        return JdkRuntimeIndex.open(options.targetJdkHome).use { jdkIndex ->
+            val detailed = analyzeDetailed(resolveMultiRelease(universe, jdkIndex), options, jdkIndex)
+            buildExplainReport(detailed, maxWitnessesPerEffect) to buildSinkSiteManifest(detailed, jdkIndex, options)
+        }
+    }
+
+    private fun requirePositiveWitnessLimit(maxWitnessesPerEffect: Int) {
+        if (maxWitnessesPerEffect < 1) {
+            throw SbobFailureException(
+                ExitCode.ERR_INVALID_CONFIGURATION,
+                "maxWitnessesPerEffect must be >= 1, got $maxWitnessesPerEffect",
             )
         }
+    }
+
+    private fun buildExplainReport(
+        detailed: DetailedAnalysis,
+        maxWitnessesPerEffect: Int,
+    ): SbobExplainReport =
+        SbobExplainBuilder.build(
+            universe = detailed.resolvedUniverse,
+            result = detailed.result,
+            outcome = detailed.outcome,
+            logging = detailed.logging,
+            librarySummaries = detailed.librarySummaries,
+            maxWitnessesPerEffect = maxWitnessesPerEffect,
+        )
+
+    private fun buildSinkSiteManifest(
+        detailed: DetailedAnalysis,
+        jdkIndex: JdkRuntimeIndex,
+        options: GeneratorOptions,
+    ): SinkSiteManifest =
+        SinkSiteManifestBuilder.build(
+            universe = detailed.resolvedUniverse,
+            result = detailed.result,
+            aotGraph = detailed.aotGraph,
+            outcome = detailed.outcome,
+            jdkIndex = jdkIndex,
+            reachability = detailed.reachability,
+            waivers = options.waivers,
+            librarySummaries = detailed.librarySummaries,
+        )
 
     private fun resolveMultiRelease(
         universe: ClasspathUniverse,

@@ -2,6 +2,7 @@ package io.mazewall.sbob.graalvm
 
 import io.mazewall.sbob.core.ClasspathUniverse
 import io.mazewall.sbob.core.GeneratorOptions
+import io.mazewall.sbob.core.GeneratorResult
 import io.mazewall.sbob.core.SbobGenerator
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.JvmEffect
@@ -62,6 +63,24 @@ public object RtaVsPointsToBenchmark {
                 universe,
                 options.copy(packagingLayout = PackagingLayout.NATIVE_BINARY),
             )
+        return compare(
+            artifactName = universe.jarName,
+            rtaResult = rtaResult,
+            pointsToSnapshot = pointsToSnapshot,
+            enforceSoundness = enforceSoundness,
+        )
+    }
+
+    /**
+     * Compares an already-computed Path A [rtaResult] against Path B [pointsToSnapshot] without re-running RTA.
+     * When [enforceSoundness] is true, any effect in [pointsToSnapshot] missing from Path A throws.
+     */
+    public fun compare(
+        artifactName: String,
+        rtaResult: GeneratorResult,
+        pointsToSnapshot: PointsToGraphSnapshot,
+        enforceSoundness: Boolean = true,
+    ): BenchmarkReport {
         val rtaEffects = rtaResult.processEffects
         val pointsToEffects = pointsToSnapshot.processEffects
         val missingInRta = (pointsToEffects - rtaEffects).toSortedSet()
@@ -71,7 +90,7 @@ public object RtaVsPointsToBenchmark {
 
         val report =
             BenchmarkReport(
-                artifactName = universe.jarName,
+                artifactName = artifactName,
                 rtaReachableClasses = rtaResult.callGraph.reachableClasses.size,
                 pointsToReachableClasses = pointsToSnapshot.reachableClasses.size,
                 prunedClassesByPointsTo = prunedClasses,

@@ -1,7 +1,7 @@
 ---
 status: proposal
 owner_packages: ["io.mazewall.sbob.core", "io.mazewall.sbob.graalvm", "io.mazewall.sbob.runtime", "io.mazewall.sbob.spring", "io.mazewall.platform"]
-last_verified: 2026-12-18
+last_verified: 2026-12-21
 ---
 
 # GraalVM Native Image SBoB Architecture (Path A & Path B)
@@ -35,6 +35,8 @@ Implemented in `:sbob:graalvm-feature` (`SbobNativeImageFeature`), a hosted `org
 
 - Reads `com.oracle.svm.hosted.FeatureImpl$AfterAnalysisAccessImpl.getUniverse()` (`AnalysisUniverse`, requiring `-J--add-exports=org.graalvm.nativeimage.builder/com.oracle.svm.hosted=ALL-UNNAMED` and `-J--add-exports=jdk.internal.vm.ci/jdk.vm.ci.meta=ALL-UNNAMED` on `native-image` for hosted SPI access and `ResolvedSignature` JVMCI type erasure).
 - Extracts object-class types (`AnalysisType.isReachable()` / `isInstantiated()`, filtering primitives and arrays), invoked methods (`AnalysisMethod.isImplementationInvoked()` / `isReachable()`), and outgoing call edges via `AnalysisMethod.getInvokes()` / `InvokeInfo.getAllCallees()` (GraalVM 25 points-to leaves `PointsToAnalysisMethod.implementationInvokedBy` null by default unless `startTrackInvocations()` is active, so `AnalysisMethod.getCallers()` throws `NullPointerException`), adapting them directly to `:sbob:core`'s shared **`CallGraphView`** interface (`PointsToGraphSnapshot`) instead of running Stage 3's RTA worklist.
+- `GraalBytecodeSinkLookup` + `GraalNativeCatalog` maintain Path A parity for all 6 built-in JNI models (`epoll`, `io_uring`, `unix-common`, `quic`, `macos` DNS, Tomcat APR), the `CleanerJava24Linker$Holder#<clinit>()V` built-in FFI exemption, jump-target-aware `RandomAccessFile` / `FileChannel` mode checks, JDK supertype sink resolution, and `InvokeDynamicInstruction` / `ConstantInstruction` (`DirectMethodHandleDesc`) sink scanning.
+- Waiver dates fail closed inside both `fromUniverseData` and `generateResult`, `sbob-jvm.yaml` records only actually-applied waivers (with `coveredMethods` for wildcards), `phase0PreInitClasses` includes `NetUtil` and matched JNI waiver pre-init classes, and `SbobNativeImageFeature.afterAnalysis` fails closed with `ERR_INVALID_CONFIGURATION` when `sbob.graalvm.outputDir` is set without `sbob.graalvm.classesDirs` or a SubstrateVM `AfterAnalysisAccessImpl`.
 - Feeds `PointsToGraphSnapshot` directly into Stage 4 (`UnsoundnessGuard`) and Stage 5 (`CapabilityProjector` + `RuntimeProfileProjector`).
 - **Empirical Precision Benchmark (`RtaVsPointsToBenchmark` / Fixture 12):** Running Path B against Path A in CI continuously measures RTA over-approximation and enforces the soundness invariant `Effects(Path B) <= Effects(Path A)`.
 - **Live GraalVM 25 Integration Test (`LiveGraalVmNativeImageTest` / `:sbob:graalvm-feature:liveGraalvmTest`):** Tagged `@Tag("live-graalvm")` and excluded from default `test`/`check` (CI runners without GraalVM 25 run `GraalVm25LiveDistributionAuditTest` / Path B unit tests cleanly); when run against GraalVM 25, compiles an exploded AOT fixture app through live `native-image` with `MazewallForeignAccessFeature,SbobNativeImageFeature`, seals the resulting ELF64 executable with `NativeBinarySealer`, verifies & executes the sealed binary, and rejects a 1-byte `.text` tamper with `ERR_SBOB_INTEGRITY_VERIFICATION_FAILED`.

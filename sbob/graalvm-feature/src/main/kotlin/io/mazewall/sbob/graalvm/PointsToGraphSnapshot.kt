@@ -68,6 +68,36 @@ public class PointsToGraphSnapshot(
     private val methodEffectsMap: Map<MethodSignature, Set<JvmEffect>>,
     private val witnessParents: Map<MethodSignature, MethodSignature?>,
 ) : CallGraphView {
+    private class State(
+        val snapshot: PointsToGraphSnapshot,
+        val appliedWaivers: List<SbobJvmProfile.AppliedWaiver>,
+    )
+
+    private constructor(state: State) : this(
+        reachableClasses = state.snapshot.reachableClasses,
+        phaseAMethods = state.snapshot.phaseAMethods,
+        phaseBMethods = state.snapshot.phaseBMethods,
+        callEdges = state.snapshot.callEdges,
+        instantiatedTypes = state.snapshot.instantiatedTypes,
+        dynamicProxyTuples = state.snapshot.dynamicProxyTuples,
+        lambdaHostClasses = state.snapshot.lambdaHostClasses,
+        phase0PreInitClasses = state.snapshot.phase0PreInitClasses,
+        methodEffectsMap = state.snapshot.methodEffectsMap,
+        witnessParents = state.snapshot.witnessParents,
+    ) {
+        appliedWaivers = state.appliedWaivers
+    }
+
+    internal var appliedWaivers: List<SbobJvmProfile.AppliedWaiver> = emptyList()
+        private set
+
+    internal companion object {
+        internal fun createWithWaivers(
+            snapshot: PointsToGraphSnapshot,
+            appliedWaivers: List<SbobJvmProfile.AppliedWaiver>,
+        ): PointsToGraphSnapshot = PointsToGraphSnapshot(State(snapshot, appliedWaivers))
+    }
+
     /** Direct OS-facing [JvmEffect]s triggered by calling [method]. */
     public override fun methodEffects(method: MethodSignature): Set<JvmEffect> = methodEffectsMap[method].orEmpty()
 
@@ -122,7 +152,9 @@ public object PointsToUniverseExtractor {
         classpathUniverse: ClasspathUniverse? = null,
         waivers: SbobWaivers = SbobWaivers(),
     ): PointsToGraphSnapshot {
+        GraalBytecodeSinkLookup.validateWaiverDates(waivers, referenceDate = null)
         val cache = HashMap<String, ClassModel>()
+        val waiverRecorder = GraalBytecodeSinkLookup.AppliedWaiverRecorder()
         val phaseA = data.invokedMethods
             .filter { it.isReachable }
             .map { it.signature }
@@ -148,6 +180,7 @@ public object PointsToUniverseExtractor {
                     classModelCache = cache,
                     universe = classpathUniverse,
                     waivers = waivers,
+                    waiverRecorder = waiverRecorder,
                 )
             val combined = (bytecodeFx + node.directCalleeEffects).toSortedSet()
             if (combined.isNotEmpty()) {
@@ -157,20 +190,22 @@ public object PointsToUniverseExtractor {
 
         val phaseB = computeReachableFrom(data.steadyStateEntrypoints, callEdges)
         val witnessParents = computeWitnessParents(roots, callEdges)
-        val preInit = collectPhase0PreInitClasses(data.reachableClasses)
+        val preInit = collectPhase0PreInitClasses(data.reachableClasses, waiverRecorder.matchedJniWaivers)
 
-        return PointsToGraphSnapshot(
-            reachableClasses = data.reachableClasses.toSortedSet(),
-            phaseAMethods = phaseA,
-            phaseBMethods = phaseB,
-            callEdges = callEdges.mapValues { it.value.toSet() },
-            instantiatedTypes = data.instantiatedTypes.toSortedSet(),
-            dynamicProxyTuples = data.dynamicProxyTuples,
-            lambdaHostClasses = data.lambdaHostClasses.toSortedSet(),
-            phase0PreInitClasses = preInit,
-            methodEffectsMap = methodEffects.mapValues { it.value.toSet() },
-            witnessParents = witnessParents,
-        )
+        val baseSnapshot =
+            PointsToGraphSnapshot(
+                reachableClasses = data.reachableClasses.toSortedSet(),
+                phaseAMethods = phaseA,
+                phaseBMethods = phaseB,
+                callEdges = callEdges.mapValues { it.value.toSet() },
+                instantiatedTypes = data.instantiatedTypes.toSortedSet(),
+                dynamicProxyTuples = data.dynamicProxyTuples,
+                lambdaHostClasses = data.lambdaHostClasses.toSortedSet(),
+                phase0PreInitClasses = preInit,
+                methodEffectsMap = methodEffects.mapValues { it.value.toSet() },
+                witnessParents = witnessParents,
+            )
+        return PointsToGraphSnapshot.createWithWaivers(baseSnapshot, waiverRecorder.toAppliedWaivers())
     }
 
     /** Generates SBoB `0.4.0` companion profiles and manifests for a native [snapshot]. */
@@ -206,10 +241,7 @@ public object PointsToUniverseExtractor {
         val proxiesBytes = proxiesAllow.toByteArray(StandardCharsets.UTF_8)
         val loaderBytes = loaderSha.toByteArray(StandardCharsets.UTF_8)
 
-        val appliedWaivers =
-            options.waivers.waivers.map { w ->
-                SbobJvmProfile.AppliedWaiver(id = w.id, sha256 = w.auditDigest(), expiresOnUtc = w.expiresOnUtc)
-            }
+        val appliedWaivers = snapshot.appliedWaivers
         val refDateOut = if (appliedWaivers.isNotEmpty() || nativeOptions.referenceDateUtc != null) evalDate.toString() else null
 
         val context =
@@ -531,13 +563,22 @@ public object PointsToUniverseExtractor {
         return parents
     }
 
-    private fun collectPhase0PreInitClasses(reachable: Set<String>): Set<String> {
+    private fun collectPhase0PreInitClasses(
+        reachable: Set<String>,
+        matchedJniWaivers: Set<SbobWaivers.WaiverEntry>,
+    ): Set<String> {
         val preInit = sortedSetOf<String>()
         if (reachable.any { it.startsWith("io/netty/channel/epoll/") }) {
             preInit.add("io/netty/channel/epoll/Epoll")
         }
         if (reachable.any { it.startsWith("io/netty/channel/uring/") }) {
             preInit.add("io/netty/channel/uring/IoUring")
+        }
+        if ("io/netty/util/NetUtil" in reachable) {
+            preInit.add("io/netty/util/NetUtil")
+        }
+        for (waiver in matchedJniWaivers) {
+            waiver.phase0PreInitClass?.let(preInit::add)
         }
         return preInit
     }
