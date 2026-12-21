@@ -12,6 +12,7 @@ import io.mazewall.sbob.schema.RuntimeProfileDocument.OpenCall
 import io.mazewall.sbob.schema.RuntimeProfileDocument.Port
 import io.mazewall.sbob.schema.RuntimeProfileDocument.Spec
 import io.mazewall.sbob.schema.Sha256
+import java.net.InetAddress
 import java.nio.charset.StandardCharsets
 import java.util.TreeMap
 import java.util.TreeSet
@@ -27,9 +28,8 @@ internal object AdmissionDraftSynthesizer {
     private const val ANNOTATION_CANONICAL_SHA = "sbob.mazewall.io/canonical-content-sha256"
     private const val FRAGMENT_CLASS_ADMISSION = "admission"
     private const val PEER_ID_HEX_LENGTH = 16
-    private const val IPV6_MIN_COLONS = 2
-    private const val IPV4_OCTET_COUNT = 4
-    private const val IPV4_MAX_OCTET = 255
+    private const val MIN_PORT = 1
+    private const val MAX_PORT = 65_535
 
     fun synthesize(
         report: SinkSiteReconciliationReport,
@@ -156,28 +156,41 @@ internal object AdmissionDraftSynthesizer {
         return when {
             trimmed.isEmpty() -> null
             trimmed.startsWith('[') -> parseBracketedHostPort(trimmed)
-            trimmed.count { it == ':' } == 1 -> {
-                val split = trimmed.lastIndexOf(':')
-                val host = trimmed.substring(0, split).trim()
-                val port = trimmed.substring(split + 1).toIntOrNull()
-                if (host.isEmpty()) null else host to port
-            }
+            trimmed.count { it == ':' } == 1 -> parseSingleColonHostPort(trimmed)
+            trimmed.count { it == ':' } > 1 -> if (isIpLiteral(trimmed)) trimmed to null else null
             else -> trimmed to null
         }
+    }
+
+    private fun parseSingleColonHostPort(trimmed: String): Pair<String, Int?>? {
+        val split = trimmed.lastIndexOf(':')
+        val host = trimmed.substring(0, split).trim()
+        val port = parseValidPort(trimmed.substring(split + 1)) ?: return null
+        return if (host.isEmpty()) null else host to port
     }
 
     private fun parseBracketedHostPort(trimmed: String): Pair<String, Int?>? {
         val close = trimmed.indexOf(']')
         if (close <= 1) return null
-        val host = trimmed.substring(1, close)
+        val host = trimmed.substring(1, close).trim()
+        if (host.isEmpty() || !isIpLiteral(host)) return null
         val rest = trimmed.substring(close + 1)
-        val port = if (rest.startsWith(':')) rest.substring(1).toIntOrNull() else null
-        return host to port
+        return when {
+            rest.isEmpty() -> host to null
+            rest.startsWith(':') -> parseValidPort(rest.substring(1))?.let { host to it }
+            else -> null
+        }
     }
 
-    private fun isIpLiteral(host: String): Boolean =
-        host.count { it == ':' } >= IPV6_MIN_COLONS ||
-            host.split('.').let { parts ->
-                parts.size == IPV4_OCTET_COUNT && parts.all { part -> part.toIntOrNull()?.let { it in 0..IPV4_MAX_OCTET } == true }
-            }
+    private fun parseValidPort(raw: String): Int? = raw.trim().toIntOrNull()?.takeIf { it in MIN_PORT..MAX_PORT }
+
+    private fun isIpLiteral(host: String): Boolean {
+        val withoutScope = host.substringBefore('%')
+        return try {
+            InetAddress.ofLiteral(withoutScope)
+            true
+        } catch (_: IllegalArgumentException) {
+            false
+        }
+    }
 }

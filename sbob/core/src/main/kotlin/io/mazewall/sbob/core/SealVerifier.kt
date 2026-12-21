@@ -19,7 +19,6 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.util.TreeMap
 import java.util.zip.ZipException
-import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import kotlin.io.path.invariantSeparatorsPathString
 
@@ -60,26 +59,43 @@ public object SealVerifier {
 
     /** Single-pass verified bundle loader for a sealed Fat JAR at [jarPath]. */
     public fun loadVerifiedFatJar(jarPath: Path): VerifiedSealBundle {
-        val scan = ZipHygieneScanner.scanJar(jarPath)
+        if (!Files.isRegularFile(jarPath)) {
+            throw SbobFailureException(ExitCode.ERR_INVALID_INPUT, "Archive is not a regular file: $jarPath")
+        }
+        val rawBytes = Files.readAllBytes(jarPath)
+        val scan = ZipHygieneScanner.scanBytes(rawBytes, jarPath.toString())
         if (scan.hasOuterSignature) {
             throw SbobFailureException(
                 ExitCode.ERR_SIGNED_JAR_UNSUPPORTED,
                 "Outer signed Fat JARs are rejected during SBoB verification: $jarPath",
             )
         }
-        val entries = TreeMap<String, ByteArray>()
-        ZipFile(jarPath.toFile()).use { zip ->
-            val enum = zip.entries()
-            while (enum.hasMoreElements()) {
-                val entry = enum.nextElement()
-                if (!entry.isDirectory) {
-                    zip.getInputStream(entry).use { input ->
-                        entries[entry.name] = input.readAllBytes()
-                    }
-                }
-            }
-        }
+        val entries = readFatJarEntries(rawBytes, jarPath, scan)
         return verifyAndParseEntries(PackagingLayout.FAT_JAR, entries)
+    }
+
+    private fun readFatJarEntries(
+        rawBytes: ByteArray,
+        jarPath: Path,
+        scan: ZipHygieneScanner.CentralDirectoryScan,
+    ): TreeMap<String, ByteArray> {
+        val entries = TreeMap<String, ByteArray>()
+        try {
+            ZipInputStream(ByteArrayInputStream(rawBytes)).use { zis ->
+                drainZipEntries(zis, entries)
+            }
+        } catch (ex: ZipException) {
+            throw SbobFailureException(
+                ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
+                "Corrupt ZIP stream in Fat JAR $jarPath: ${ex.message.orEmpty()}",
+                cause = ex,
+            )
+        }
+        val cdFiles = scan.entryNames.filterNot { it.endsWith("/") }.toSet()
+        if (entries.keys != cdFiles) {
+            failIntegrity("ZIP Central Directory and local file headers diverge in $jarPath")
+        }
+        return entries
     }
 
     /** Verifies an extracted `--launcher` directory [appRoot], rejecting symlinks and tampered entries. */
@@ -93,10 +109,10 @@ public object SealVerifier {
         appRoot: Path,
         requireReadOnlyMount: Boolean = false,
     ): VerifiedSealBundle {
-        if (!Files.isDirectory(appRoot)) {
+        if (Files.isSymbolicLink(appRoot) || !Files.isDirectory(appRoot, LinkOption.NOFOLLOW_LINKS)) {
             throw SbobFailureException(
                 ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
-                "App root is not a directory: $appRoot",
+                "App root is missing, a symbolic link, or not a directory: $appRoot",
             )
         }
         if (requireReadOnlyMount && !Files.getFileStore(appRoot).isReadOnly) {
@@ -298,8 +314,15 @@ public object SealVerifier {
             SbobSealManifest.PATH_PROXIES_ALLOW to Sha256.hex(proxiesBytes),
             SbobSealManifest.PATH_LOADER_SHA256 to Sha256.hex(loaderBytes),
         )
+        val actualSizes = mapOf(
+            SbobSealManifest.PATH_BASE_YAML to baseBytes.size.toLong(),
+            SbobSealManifest.PATH_JVM_YAML to jvmBytes.size.toLong(),
+            SbobSealManifest.PATH_CLASSES_ALLOW to classesBytes.size.toLong(),
+            SbobSealManifest.PATH_PROXIES_ALLOW to proxiesBytes.size.toLong(),
+            SbobSealManifest.PATH_LOADER_SHA256 to loaderBytes.size.toLong(),
+        )
 
-        verifySealArtifacts(seal, actualHashes)
+        verifySealArtifacts(seal, actualHashes, actualSizes)
         verifyHashLinks(seal, base, jvm, canonicalActual, actualHashes)
         val (loaderDigests, springProps) = extraVerifier(jvm, loaderBytes)
         val allowedClasses = parseAllowedClasses(classesBytes)
@@ -370,18 +393,27 @@ public object SealVerifier {
     private fun verifySealArtifacts(
         seal: SbobSealManifest,
         actualHashes: Map<String, String>,
+        actualSizes: Map<String, Long>,
     ) {
-        val byPath = seal.artifacts.associateBy { it.path }
-        for ((path, expectedActual) in actualHashes) {
-            val recorded = byPath[path] ?: throw SbobFailureException(
-                ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
-                "Artifact missing from sbob-seal.yaml: $path",
+        val byPath = LinkedHashMap<String, SbobSealManifest.ArtifactEntry>()
+        for (artifact in seal.artifacts) {
+            if (byPath.putIfAbsent(artifact.path, artifact) != null) {
+                failIntegrity("Duplicate artifact entry in sbob-seal.yaml: ${artifact.path}")
+            }
+        }
+        if (byPath.keys != actualHashes.keys) {
+            failIntegrity(
+                "sbob-seal.yaml artifact set mismatch: recorded=${byPath.keys.sorted()} expected=${actualHashes.keys.sorted()}",
             )
+        }
+        for ((path, expectedActual) in actualHashes) {
+            val recorded = byPath.getValue(path)
             if (recorded.sha256 != expectedActual) {
-                throw SbobFailureException(
-                    ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
-                    "Digest mismatch for $path: expected ${recorded.sha256}, actual $expectedActual",
-                )
+                failIntegrity("Digest mismatch for $path: expected ${recorded.sha256}, actual $expectedActual")
+            }
+            val expectedSize = actualSizes.getValue(path)
+            if (recorded.sizeBytes != expectedSize) {
+                failIntegrity("Size mismatch for $path: expected ${recorded.sizeBytes}, actual $expectedSize")
             }
         }
     }

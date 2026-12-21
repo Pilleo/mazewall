@@ -7,10 +7,12 @@ import io.mazewall.sbob.schema.JvmEffect
 
 /**
  * Classifies well-known JDK internal OS reads (DNS config, TLS truststores, randomness,
- * `/proc/self`, and `$JAVA_HOME/lib`) that occur beneath public JDK calls without mapping
- * directly to a caller-level `SinkSite`.
+ * safe `/proc/<pid>` metadata, and `$JAVA_HOME/lib`) that occur beneath public JDK calls
+ * without mapping directly to a caller-level `SinkSite`.
  */
 internal object JdkImplicitPlumbingCatalog {
+    private val jdkPrefixes = listOf("java/", "javax/", "jdk/", "sun/", "com/sun/")
+
     private val exactReadPaths =
         setOf(
             "/etc/hosts",
@@ -18,20 +20,19 @@ internal object JdkImplicitPlumbingCatalog {
             "/etc/nsswitch.conf",
             "/etc/host.conf",
             "/etc/localtime",
-            "/etc/passwd",
-            "/etc/group",
             "/etc/ld.so.cache",
             "/dev/urandom",
             "/dev/random",
         )
 
-    private val procPidMetaRegex = Regex("^/proc/(<num>|\\d+)/(stat|status|maps|mountinfo|cgroup)$")
+    private val jdkOnlyReadPaths = setOf("/etc/passwd", "/etc/group")
+
+    private val procPidMetaRegex = Regex("^/proc/(self|<num>|\\d+)/(stat|status|maps|mountinfo|cgroup|auxv)$")
 
     private val readPathPrefixes =
         listOf(
             "/etc/ssl/certs/",
             "/etc/pki/",
-            "/proc/self/",
             "/sys/fs/cgroup/",
             "/usr/lib/jvm/",
             "/opt/java/",
@@ -40,6 +41,8 @@ internal object JdkImplicitPlumbingCatalog {
 
     private val netPropertiesAllowedPaths =
         setOf("/etc", "/usr", "/usr/lib", "/usr/lib/jvm")
+
+    private val readlinkSyscalls = setOf("readlink", "readlinkat")
 
     private val plumbingFramePrefixes =
         listOf(
@@ -52,49 +55,71 @@ internal object JdkImplicitPlumbingCatalog {
             "jdk/internal/misc/",
         )
 
+    fun isJdkFrame(frame: RuntimeStackFrame): Boolean {
+        val norm = frame.className.replace('.', '/')
+        return jdkPrefixes.any { norm.startsWith(it) }
+    }
+
     fun matchRuleId(
         effects: Set<JvmEffect>,
         resources: List<String>,
         stackTrace: List<RuntimeStackFrame>,
+        syscall: String = "",
     ): String? {
         if (effects != setOf(JvmEffect.JVM_EFFECT_FS_READ) || resources.isEmpty()) {
             return null
         }
-        val pathRule = resources.map(::matchReadPath).firstOrNull { it != null }
-        val allPathsAllowed = resources.all { matchReadPath(it) != null }
+        val allowJdkOnlyPaths = stackTrace.isEmpty() || stackTrace.all(::isJdkFrame)
+        val pathRule = resources.map { matchReadPath(it, allowJdkOnlyPaths) }.firstOrNull { it != null }
+        val allPathsAllowed = resources.all { matchReadPath(it, allowJdkOnlyPaths) != null }
         return when {
             allPathsAllowed && pathRule != null -> pathRule
-            isNetPropertiesRead(resources, stackTrace) -> "jdk-net-properties"
+            isNetPropertiesRead(syscall, resources, stackTrace) -> "jdk-net-properties"
             isSecurityOrLoaderRead(resources, stackTrace) -> "jdk-internal-security-or-loader"
             else -> null
         }
     }
 
     private fun isNetPropertiesRead(
+        syscall: String,
         resources: List<String>,
         stackTrace: List<RuntimeStackFrame>,
-    ): Boolean =
-        stackTrace.any { frame -> frame.className.replace('.', '/') == "sun/net/NetProperties" } &&
-            resources.all(::isNetPropertiesPath)
+    ): Boolean {
+        val leadingJdk = stackTrace.takeWhile(::isJdkFrame)
+        val hasNetProperties = leadingJdk.any { frame -> frame.className.replace('.', '/') == "sun/net/NetProperties" }
+        val isLoadDefaultCanonicalize =
+            syscall.lowercase() in readlinkSyscalls &&
+                leadingJdk.any { frame ->
+                    frame.className.replace('.', '/') == "sun/net/NetProperties" &&
+                        frame.methodName == "loadDefaultProperties"
+                }
+        return hasNetProperties && (isLoadDefaultCanonicalize || resources.all(::isNetPropertiesPath))
+    }
 
     private fun isSecurityOrLoaderRead(
         resources: List<String>,
         stackTrace: List<RuntimeStackFrame>,
     ): Boolean =
-        stackTrace.any { frame ->
-            val norm = frame.className.replace('.', '/')
-            plumbingFramePrefixes.any { norm.startsWith(it) }
-        } &&
-            resources.any { it.contains("/lib/security/") || it.endsWith(".jar") }
+        stackTrace.takeWhile(::isJdkFrame).any(::isPlumbingFrame) &&
+            resources.all { it.contains("/lib/security/") || it.endsWith(".jar") }
+
+    private fun isPlumbingFrame(frame: RuntimeStackFrame): Boolean {
+        val norm = frame.className.replace('.', '/')
+        return plumbingFramePrefixes.any { norm.startsWith(it) }
+    }
 
     private fun isNetPropertiesPath(path: String): Boolean =
         path in netPropertiesAllowedPaths ||
             path.startsWith("/etc/java-") ||
             path.endsWith("/net.properties")
 
-    private fun matchReadPath(path: String): String? =
+    private fun matchReadPath(
+        path: String,
+        allowJdkOnlyPaths: Boolean,
+    ): String? =
         when {
             path in exactReadPaths -> "jdk-implicit:$path"
+            allowJdkOnlyPaths && path in jdkOnlyReadPaths -> "jdk-implicit:$path"
             procPidMetaRegex.matches(path) -> "jdk-implicit-proc-pid"
             readPathPrefixes.any { path.startsWith(it) } -> "jdk-implicit-prefix:${readPathPrefixes.first { path.startsWith(it) }}"
             path.contains("/lib/security/") || path.endsWith("/lib/tzdb.dat") -> "jdk-home-resource"

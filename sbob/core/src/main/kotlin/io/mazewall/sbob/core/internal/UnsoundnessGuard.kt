@@ -78,6 +78,7 @@ internal object UnsoundnessGuard {
     ) {
         when (finding.type) {
             EscapeType.DYNAMIC_CLASS_FOR_NAME -> handleClassForNameFinding(finding, ctx)
+            EscapeType.DYNAMIC_METHOD_HANDLE_LOOKUP -> handleMethodHandleLookupFinding(finding, ctx)
             EscapeType.UNMODELED_NATIVE ->
                 failEscape(ExitCode.ERR_UNMODELED_NATIVE_METHOD, finding, ctx.callGraph)
             EscapeType.FFI_DOWNCALL ->
@@ -98,6 +99,32 @@ internal object UnsoundnessGuard {
         finding: EscapeFinding,
         callGraph: RtaCallGraphEngine.RtaCallGraphView,
     ): Nothing = throw SbobFailureException(exitCode, finding.detail, callGraph.witnessPath(finding.caller))
+
+    private fun handleMethodHandleLookupFinding(
+        finding: EscapeFinding,
+        ctx: VerifyContext,
+    ) {
+        if (finding.isApplicationCode || ctx.strictLibraryClassLoading || finding.targetsJdkSinkClass) {
+            verifyReflectionFinding(finding, ctx.aotGraph, ctx.reachability, ctx.callGraph, ctx.waivers, ctx.applied)
+            return
+        }
+        val annotatedTargets = ctx.aotGraph.reflectiveCallerBindings[finding.caller]
+        if (annotatedTargets != null &&
+            annotatedTargets.isNotEmpty() &&
+            annotatedTargets.all { it in ctx.reachability.allRegisteredReflectionTargets }
+        ) {
+            return
+        }
+        val callerStr = finding.caller.toString()
+        val match = ctx.waivers.waivers.firstOrNull {
+            it.escapeKind == EscapeKind.DYNAMIC_CLASS_FOR_NAME && it.caller == callerStr
+        }
+        if (match != null) {
+            ctx.applied[match.id] = toAppliedWaiver(match)
+            return
+        }
+        ctx.boundedEscapes.add("DYNAMIC_METHOD_HANDLE_LOOKUP:${finding.caller}")
+    }
 
     private fun handleClassForNameFinding(
         finding: EscapeFinding,

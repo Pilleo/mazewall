@@ -17,7 +17,6 @@ import io.mazewall.sbob.schema.PackagingLayout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.PrintWriter
@@ -218,7 +217,18 @@ class SbobRealSpringBootReconcileIntegrationTest {
                 PrintWriter(errBuf, true),
             )
         assertEquals(0, exitCode, "CLI reconcile failed: err=$errBuf")
-        assertEquals(3, manifest.primaryDenominatorSites.size, "CGLIB static hooks must be filtered out of primary denominator")
+        assertEquals(4, manifest.primaryDenominatorSites.size)
+        assertTrue(
+            manifest.primaryDenominatorSites.none { it.callerMethod.contains("\$\$SpringCGLIB\$\$") },
+            "CGLIB static hooks must be filtered out of primary denominator",
+        )
+        assertTrue(
+            manifest.primaryDenominatorSites.any {
+                it.tier == SinkSiteTier.LIBRARY_BOUNDARY &&
+                    it.sinkCallee == "org/springframework/boot/web/server/WebServer#getPort()I"
+            },
+            "Expected virtual LIBRARY_BOUNDARY edge to WebServer#getPort()I: ${manifest.primaryDenominatorSites}",
+        )
         assertEquals(2, report.steadyStatePrimaryTotalCount)
         assertEquals(1, report.steadyStatePrimaryObservedCount)
         val cliReport = outBuf.toString()
@@ -235,17 +245,6 @@ class SbobRealSpringBootReconcileIntegrationTest {
         assertTrue(draftYaml.contains("sbob/fragment-class: admission"))
         assertTrue(draftYaml.contains("policy-eligibility: \"false\""))
         assertFalse(draftYaml.contains("sbob/managed-by: User"))
-
-        println("=== REAL SPRING BOOT 4.2 AOT SINK-SITE SUMMARY ===")
-        println(
-            "primary=${manifest.primaryDenominatorSites.size} " +
-                "(app=$appSiteCount, libraryBoundary=$boundarySiteCount), " +
-                "libraryInternal=$internalSiteCount, capped=${manifest.cappedSites.size}, " +
-                "roots=${manifest.attributionRoots.size}",
-        )
-        println(cliReport)
-        println("=== REAL SPRING BOOT 4.2 AOT ADMISSION DRAFT YAML ===")
-        println(draftYaml)
     }
 
     @Test
@@ -294,16 +293,11 @@ class SbobRealSpringBootReconcileIntegrationTest {
             if (failure != null) {
                 throw failure
             }
-            val profileDocJson = docRef.get()
-            assumeTrue(profileDocJson != null, "Live USER_NOTIF worker produced no ProfileDocument")
+            assertFalse(worker.isAlive, "Live USER_NOTIF worker timed out after 30s")
+            val profileDocJson = checkNotNull(docRef.get()) { "Live USER_NOTIF worker produced no ProfileDocument" }
 
-            val report = SinkSiteReconciler.reconcileTraceJson(manifest, profileDocJson!!)
+            val report = SinkSiteReconciler.reconcileTraceJson(manifest, profileDocJson)
             val draftYaml = SinkSiteReconciler.synthesizeAdmissionDraftYaml(report, "live-usernotif-probe-draft")
-
-            println("=== REAL USER_NOTIF RECONCILE REPORT ===")
-            println(report.toText())
-            println("=== REAL USER_NOTIF ADMISSION DRAFT YAML ===")
-            println(draftYaml)
 
             assertFalse(report.policyEligibility)
             assertFalse(report.governing)

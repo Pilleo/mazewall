@@ -1472,6 +1472,7 @@ public final class io/mazewall/sbob/schema/SbobWaivers$WaiverEntry$Companion {
 
 public final class io/mazewall/sbob/schema/Sha256 {
 	public static final field INSTANCE Lio/mazewall/sbob/schema/Sha256;
+	public final fun encodeHex ([B)Ljava/lang/String;
 	public final fun hex ([B)Ljava/lang/String;
 	public final fun hexUtf8 (Ljava/lang/String;)Ljava/lang/String;
 	public final fun isValidHex (Ljava/lang/String;)Z

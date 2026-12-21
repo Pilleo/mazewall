@@ -25,7 +25,8 @@ public object Sha256 {
     /** Returns true when [value] is exactly 64 lowercase hexadecimal characters. */
     public fun isValidHex(value: String): Boolean = value.length == SHA256_HEX_LENGTH && value.all { ch -> ch in '0'..'9' || ch in 'a'..'f' }
 
-    private fun encodeHex(bytes: ByteArray): String {
+    /** Encodes raw digest [bytes] as lowercase hexadecimal. */
+    public fun encodeHex(bytes: ByteArray): String {
         val chars = CharArray(bytes.size * 2)
         for (index in bytes.indices) {
             val unsigned = bytes[index].toInt() and BYTE_MASK

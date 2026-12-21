@@ -6,6 +6,7 @@ import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.RuntimeKind
 import io.mazewall.sbob.schema.SbobFailureException
+import java.nio.file.Files
 import java.nio.file.Path
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
@@ -177,8 +178,12 @@ public object FatJarUniverse {
         jarPath: Path,
         layout: PackagingLayout = PackagingLayout.FAT_JAR,
     ): ClasspathUniverse {
-        val scan = ZipHygieneScanner.scanJar(jarPath)
-        return UniverseScanner.loadFatJar(jarPath, layout, scan)
+        if (!Files.isRegularFile(jarPath)) {
+            throw SbobFailureException(ExitCode.ERR_INVALID_INPUT, "Archive is not a regular file: $jarPath")
+        }
+        val rawJarBytes = Files.readAllBytes(jarPath)
+        val scan = ZipHygieneScanner.scanBytes(rawJarBytes, jarPath.toString())
+        return UniverseScanner.loadFatJarBytes(jarPath.fileName.toString(), rawJarBytes, layout, scan)
     }
 }
 

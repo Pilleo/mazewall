@@ -150,19 +150,22 @@ internal object LoggingConfigAnalyzer {
                     !props.getProperty("logging.file.path").isNullOrBlank()
             }
             path.endsWith(".yml") || path.endsWith(".yaml") -> {
-                val map = parseSafeYamlMap(String(bytes, StandardCharsets.UTF_8), path)
-                val logging = map["logging"] as? Map<*, *>
-                val file = logging?.get("file") as? Map<*, *>
-                file != null &&
-                    (!file["name"]?.toString().isNullOrBlank() || !file["path"]?.toString().isNullOrBlank())
+                parseSafeYamlDocuments(String(bytes, StandardCharsets.UTF_8), path).any(::yamlDocWritesLogFile)
             }
             else -> false
         }
 
-    private fun parseSafeYamlMap(
+    private fun yamlDocWritesLogFile(map: Map<String, Any?>): Boolean {
+        val logging = map["logging"] as? Map<*, *>
+        val file = logging?.get("file") as? Map<*, *>
+        return file != null &&
+            (!file["name"]?.toString().isNullOrBlank() || !file["path"]?.toString().isNullOrBlank())
+    }
+
+    private fun parseSafeYamlDocuments(
         yaml: String,
         path: String,
-    ): Map<String, Any?> {
+    ): List<Map<String, Any?>> {
         val settings =
             LoadSettings
                 .builder()
@@ -171,9 +174,9 @@ internal object LoggingConfigAnalyzer {
                 .setMaxAliasesForCollections(0)
                 .setCodePointLimit(MAX_YAML_CODE_POINTS)
                 .build()
-        val parsed =
+        val parsedDocs =
             try {
-                Load(settings).loadFromString(yaml)
+                Load(settings).loadAllFromString(yaml).toList()
             } catch (ex: YamlEngineException) {
                 val detail = ex.message.orEmpty()
                 throw SbobFailureException(
@@ -182,7 +185,9 @@ internal object LoggingConfigAnalyzer {
                     cause = ex,
                 )
             }
-        val rawMap = parsed as? Map<*, *> ?: return emptyMap()
-        return rawMap.entries.associate { (k, v) -> k?.toString().orEmpty() to v }
+        return parsedDocs.mapNotNull { doc ->
+            val rawMap = doc as? Map<*, *> ?: return@mapNotNull null
+            rawMap.entries.associate { (k, v) -> k?.toString().orEmpty() to v }
+        }
     }
 }

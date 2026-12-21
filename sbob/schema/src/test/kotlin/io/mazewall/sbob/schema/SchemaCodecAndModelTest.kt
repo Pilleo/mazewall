@@ -344,6 +344,38 @@ class SchemaCodecAndModelTest {
         assertEquals(doc.metadata.labels, parsed.metadata.labels)
     }
 
+    @Test
+    fun `SbobWaivers rejects blank id, duplicate id, and duplicate exact caller while Sha256 encodeHex works`() {
+        val sample = byteArrayOf(0x00, 0x0f, 0xa5.toByte(), 0xff.toByte())
+        assertEquals("000fa5ff", Sha256.encodeHex(sample))
+
+        val base =
+            SbobWaivers.WaiverEntry(
+                id = "W-1",
+                caller = "com/acme/A#m()V",
+                escapeKind = EscapeKind.DYNAMIC_CLASS_FOR_NAME,
+                justification = "test",
+            )
+        assertEquals(
+            ExitCode.ERR_INVALID_CONFIGURATION,
+            assertThrows(SbobFailureException::class.java) {
+                SbobWaivers(waivers = listOf(base.copy(id = " ")))
+            }.exitCode,
+        )
+        assertEquals(
+            ExitCode.ERR_INVALID_CONFIGURATION,
+            assertThrows(SbobFailureException::class.java) {
+                SbobWaivers(waivers = listOf(base, base.copy(caller = "com/acme/B#m()V")))
+            }.exitCode,
+        )
+        assertEquals(
+            ExitCode.ERR_INVALID_CONFIGURATION,
+            assertThrows(SbobFailureException::class.java) {
+                SbobWaivers(waivers = listOf(base, base.copy(id = "W-2")))
+            }.exitCode,
+        )
+    }
+
     private fun sampleJvmProfile(
         hash: String,
         waivers: List<SbobJvmProfile.AppliedWaiver>,
