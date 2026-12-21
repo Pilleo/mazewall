@@ -21,8 +21,6 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.lang.ProcessBuilder.Redirect
-import java.nio.file.Files
-import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -254,7 +252,8 @@ internal object SubprocessProfileRunner {
         val bob = BobCompiler.compileObservations(collection.observations, allowIncompleteOpenFlags = true)
         val environment =
             ProfileEnvironment(
-                kernelRelease = readKernelRelease(),
+                kernelRelease = io.mazewall.profiler.internal
+                    .readKernelRelease(),
                 ebpfLoad = EbpfCapability.probe(),
                 landlockAbi = if (Platform.isLinux) Platform.featureSnapshot.matrix.landlockAbiVersion else null,
                 ioUringDisabled = options.ioUringMode == SubprocessIoUringMode.DENY,
@@ -278,13 +277,6 @@ internal object SubprocessProfileRunner {
             observations = collection.observations,
         )
     }
-
-    private fun readKernelRelease(): String =
-        try {
-            Files.readString(Path.of("/proc/sys/kernel/osrelease")).trim()
-        } catch (_: java.io.IOException) {
-            System.getProperty("os.version") ?: "unknown"
-        }
 
     private class StreamCaptureState {
         private val out = ByteArrayOutputStream()

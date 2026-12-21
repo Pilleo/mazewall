@@ -12,10 +12,10 @@ import jdk.jfr.consumer.RecordingFile
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
 
 /** Factory isolated in its own file so `jdk.jfr` classes are verified only when `jdk.jfr` is present. */
 internal fun createJfrBackend(): JfrBackend = JfrBackendImpl()
@@ -101,14 +101,15 @@ internal object JfrFenceFilter {
 private class JfrBackendImpl : JfrBackend {
     private val lock = Any()
     private val activeScopes = AtomicInteger(0)
-    private val dumpSeq = AtomicLong(0L)
     private val dumpsSinceRotation = AtomicInteger(0)
     private var lastEventCount: Int = 0
     private var recording: Recording = startNewRecording()
 
     override fun enterScope(scopeSeq: Long) {
-        activeScopes.incrementAndGet()
-        emitFence(scopeSeq, JfrFenceFilter.PHASE_BEGIN)
+        synchronized(lock) {
+            activeScopes.incrementAndGet()
+            emitFence(scopeSeq, JfrFenceFilter.PHASE_BEGIN)
+        }
     }
 
     override fun markScopeEnd(scopeSeq: Long) {
@@ -118,33 +119,57 @@ private class JfrBackendImpl : JfrBackend {
     override fun dumpScope(scopeSeq: Long): JfrWindowDump? {
         val current = synchronized(lock) { recording }
         val tmpDir = Path.of(System.getProperty("java.io.tmpdir", "/tmp"))
-        val tmp = tmpDir.resolve("mazewall-sbob-jfr-${ProcessHandle.current().pid()}-${dumpSeq.incrementAndGet()}.jfr")
+        var tmp: Path? = null
         return try {
-            current.dump(tmp)
-            val rawEvents = readRawEvents(tmp)
+            val file = createPrivateTempJfrFile(tmpDir)
+            tmp = file
+            current.dump(file)
+            val rawEvents = readRawEvents(file)
             synchronized(lock) {
                 lastEventCount = rawEvents.size
                 dumpsSinceRotation.incrementAndGet()
             }
             JfrFenceFilter.filter(rawEvents, scopeSeq)
         } catch (_: IOException) {
-            // Read-only or full /tmp: degrade attribution gracefully without dropping TCP_INFO violations.
+            // Read-only or full /tmp: caller fails closed when JFR is required for soundness.
             null
         } finally {
-            try {
-                Files.deleteIfExists(tmp)
-            } catch (_: IOException) {
-                // Best-effort temp file cleanup.
+            tmp?.let { file ->
+                try {
+                    Files.deleteIfExists(file)
+                } catch (_: IOException) {
+                    // Best-effort temp file cleanup.
+                }
             }
         }
     }
 
     override fun releaseScope() {
-        val remaining = activeScopes.decrementAndGet().coerceAtLeast(0)
-        if (remaining == 0) {
-            maybeRotateRecording()
+        val old: Recording? =
+            synchronized(lock) {
+                val remaining = activeScopes.decrementAndGet().coerceAtLeast(0)
+                if (remaining == 0) {
+                    rotateLocked()
+                } else {
+                    null
+                }
+            }
+        if (old != null) {
+            try {
+                old.stop()
+            } finally {
+                old.close()
+            }
         }
     }
+
+    private fun createPrivateTempJfrFile(tmpDir: Path): Path =
+        try {
+            val attrs = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))
+            Files.createTempFile(tmpDir, "mazewall-sbob-jfr-", ".jfr", attrs)
+        } catch (_: UnsupportedOperationException) {
+            Files.createTempFile(tmpDir, "mazewall-sbob-jfr-", ".jfr")
+        }
 
     private fun emitFence(
         scopeSeq: Long,
@@ -156,26 +181,18 @@ private class JfrBackendImpl : JfrBackend {
         event.commit()
     }
 
-    private fun maybeRotateRecording() {
-        val old: Recording? = synchronized(lock) {
-            val shouldRotate = activeScopes.get() == 0 &&
+    private fun rotateLocked(): Recording? {
+        val shouldRotate =
+            activeScopes.get() == 0 &&
                 (lastEventCount >= ROTATION_EVENT_THRESHOLD || dumpsSinceRotation.get() >= ROTATION_DUMP_THRESHOLD)
-            if (!shouldRotate) {
-                null
-            } else {
-                val previous = recording
-                recording = startNewRecording()
-                lastEventCount = 0
-                dumpsSinceRotation.set(0)
-                previous
-            }
-        }
-        if (old != null) {
-            try {
-                old.stop()
-            } finally {
-                old.close()
-            }
+        return if (!shouldRotate) {
+            null
+        } else {
+            val previous = recording
+            recording = startNewRecording()
+            lastEventCount = 0
+            dumpsSinceRotation.set(0)
+            previous
         }
     }
 

@@ -61,17 +61,22 @@ internal class ManagedProcessCapture private constructor(
         return outputs.asList()
     }
 
-    private fun readStdoutToEnd(): String = process.inputStream.bufferedReader().use { it.readText() }
+    private fun readStdoutToEnd(): String = readBounded(process.inputStream, MAX_STDOUT_CHARACTERS)
 
-    private fun readStderr(): String =
-        process.errorStream.bufferedReader().use { reader ->
+    private fun readStderr(): String = readBounded(process.errorStream, MAX_STDERR_CHARACTERS)
+
+    private fun readBounded(
+        stream: java.io.InputStream,
+        maxCharacters: Int,
+    ): String =
+        stream.bufferedReader().use { reader ->
             val prefix = StringBuilder()
-            val buffer = CharArray(MAX_STDERR_CHARACTERS)
+            val buffer = CharArray(minOf(maxCharacters, READ_BUFFER_CHARACTERS))
             var truncated = false
             while (true) {
                 val read = reader.read(buffer)
                 if (read == -1) break
-                val keep = minOf(read, MAX_STDERR_CHARACTERS - prefix.length)
+                val keep = minOf(read, maxCharacters - prefix.length)
                 prefix.append(buffer, 0, keep)
                 if (keep < read) truncated = true
             }
@@ -140,6 +145,8 @@ internal class ManagedProcessCapture private constructor(
 
     internal companion object {
         private const val CLOSE_TIMEOUT_SECONDS = 5L
+        private const val READ_BUFFER_CHARACTERS = 4096
+        private const val MAX_STDOUT_CHARACTERS = 1_048_576
         private const val MAX_STDERR_CHARACTERS = 2048
 
         fun start(builder: ProcessBuilder): ManagedProcessCapture = ManagedProcessCapture(builder.start())

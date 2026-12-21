@@ -20,7 +20,6 @@ import io.mazewall.profiler.api.*
 import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.internal.ProfilerDaemonManager
 import io.mazewall.profiler.internal.ProfilerRetentionLimits
-import io.mazewall.profiler.internal.ProfilerSocket
 import io.mazewall.profiler.internal.engine.ProfilerInstallerInterface
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -622,7 +621,8 @@ class ProfilerServiceTest {
             ) -> Unit,
         ) {
             beforeInstall()
-            val fd = ProfilerSocket.connectDescriptorWithRetry(path.toString(), LinuxNative.snapshot())
+            val fd = io.mazewall.ffi.networking.SupervisorSocketUtils
+                .connectDescriptorWithRetry(path.toString(), LinuxNative.snapshot())
             listenerFd = fd.value
             peer = server.accept()
             output = DataOutputStream(Channels.newOutputStream(peer))

@@ -51,7 +51,7 @@ internal data class HotSpotAssets private constructor(
             val manifestPath = ownedFile(root, "manifest.json")
             val bytes = Files.newInputStream(manifestPath).use { it.readNBytes(MAX_MANIFEST_BYTES + 1) }
             require(bytes.size <= MAX_MANIFEST_BYTES) { "HotSpot asset manifest exceeds byte limit" }
-            val text = bytes.toString(Charsets.UTF_8)
+            val text = decodeAssetUtf8(bytes)
             checkJsonDepth(text, MAX_MANIFEST_JSON_DEPTH) { throw IllegalArgumentException("HotSpot asset JSON nesting limit exceeded") }
             val manifest = Json.decodeFromString<HotSpotAssetManifest>(text)
             manifest.validate(expectation)
@@ -142,10 +142,18 @@ private data class OciDescriptor(
 
 private val OCI_JSON = Json { ignoreUnknownKeys = true }
 
+private fun decodeAssetUtf8(bytes: ByteArray): String =
+    try {
+        io.mazewall.profiler.internal
+            .decodeTraceUtf8(bytes)
+    } catch (failure: java.nio.charset.CharacterCodingException) {
+        throw IllegalArgumentException("Invalid UTF-8 in HotSpot asset", failure)
+    }
+
 private fun readOciDocument(path: Path): OciDocument {
     val bytes = Files.newInputStream(path).use { it.readNBytes(MAX_MANIFEST_BYTES + 1) }
     require(bytes.size <= MAX_MANIFEST_BYTES) { "OCI descriptor exceeds byte limit" }
-    val text = bytes.toString(Charsets.UTF_8)
+    val text = decodeAssetUtf8(bytes)
     checkJsonDepth(text, MAX_OCI_JSON_DEPTH) { throw IllegalArgumentException("HotSpot asset JSON nesting limit exceeded") }
     val document = OCI_JSON.decodeFromString<OciDocument>(text)
     require(document.schemaVersion == OCI_SCHEMA) { "Unsupported OCI schema" }

@@ -38,7 +38,7 @@ internal class ProfilerDaemonEngine internal constructor(
     private val prewarmPreparation: Boolean = false,
     connectionExecutor: java.util.concurrent.ExecutorService? = null,
 ) {
-    public constructor(socketPath: String) : this(socketPath, RealProfilerTransport)
+    constructor(socketPath: String) : this(socketPath, RealProfilerTransport)
 
     private val ioOps: NativeIoOperations = transport
     private val preparation = ProfilerPreparationPool()

@@ -30,7 +30,7 @@ internal object DescendantStrace {
             droppedEvents = drain.droppedEvents,
             drainComplete = drain.drainComplete,
             environment = ProfileEnvironment(
-                kernelRelease = System.getProperty("os.version") ?: "unknown",
+                kernelRelease = readKernelRelease(),
                 ebpfLoad = EbpfCapability.probe(),
             ),
         )

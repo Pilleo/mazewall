@@ -17,13 +17,13 @@ import io.mazewall.profiler.api.ProfileObservation
  */
 internal class EbpfParseResult(
     observations: List<ProfileObservation>,
-    public val droppedLines: Int,
+    val droppedLines: Int,
 ) {
-    public val observations: List<ProfileObservation> = java.util.List.copyOf(observations)
+    val observations: List<ProfileObservation> = java.util.List.copyOf(observations)
 }
 
 internal object EbpfEventParser {
-    public fun parse(log: String): EbpfParseResult {
+    fun parse(log: String): EbpfParseResult {
         val observations = mutableListOf<ProfileObservation>()
         var dropped = 0
         for (raw in log.lineSequence()) {
@@ -35,7 +35,7 @@ internal object EbpfEventParser {
         return EbpfParseResult(observations, dropped)
     }
 
-    public fun parseLine(line: String): ProfileObservation? {
+    fun parseLine(line: String): ProfileObservation? {
         val fields =
             line
                 .trim()

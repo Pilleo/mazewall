@@ -9,13 +9,13 @@ import io.mazewall.profiler.api.ProfileObservation
 /** Drain of one collector. Sessions merge drains before [io.mazewall.profiler.compiler.BobCompiler]. */
 internal class CollectorDrain(
     observations: List<ProfileObservation>,
-    public val droppedEvents: Int = 0,
-    public val drainComplete: Boolean = true,
-    public val ioUring: IoUringVisibility = IoUringVisibility.UNSEEN,
+    val droppedEvents: Int = 0,
+    val drainComplete: Boolean = true,
+    val ioUring: IoUringVisibility = IoUringVisibility.UNSEEN,
 ) {
-    public val observations: List<ProfileObservation> = java.util.List.copyOf(observations)
+    val observations: List<ProfileObservation> = java.util.List.copyOf(observations)
 
-    public fun copy(
+    fun copy(
         observations: List<ProfileObservation> = this.observations,
         droppedEvents: Int = this.droppedEvents,
         drainComplete: Boolean = this.drainComplete,
@@ -27,7 +27,7 @@ internal class CollectorDrain(
             observations == other.observations &&
             droppedEvents == other.droppedEvents &&
             drainComplete == other.drainComplete &&
-        ioUring == other.ioUring
+            ioUring == other.ioUring
 
     override fun hashCode(): Int = listOf(observations, droppedEvents, drainComplete, ioUring).hashCode()
 }
@@ -36,20 +36,19 @@ internal class CollectorDrain(
  * Strategy-neutral collector. Implementations must not compile policies themselves.
  */
 internal interface ProfileCollector : AutoCloseable {
-    public val source: ObservationSource
+    val source: ObservationSource
 
-    public fun start()
+    fun start()
 
-    public fun drain(): CollectorDrain
+    fun drain(): CollectorDrain
 
     override fun close()
 }
 
 /** Merge collector drains. Later sources win on identical correlation+payload; dropped counts add. */
 internal object ObservationMerger {
-    public fun merge(drains: List<CollectorDrain>): CollectorDrain {
-        val seen = LinkedHashSet<ObservationKey>()
-        val observations = mutableListOf<ProfileObservation>()
+    fun merge(drains: List<CollectorDrain>): CollectorDrain {
+        val merged = LinkedHashMap<ObservationKey, ProfileObservation>()
         var dropped = 0
         var drainComplete = true
         var ioUring = IoUringVisibility.UNSEEN
@@ -58,13 +57,10 @@ internal object ObservationMerger {
             drainComplete = drainComplete && drain.drainComplete
             ioUring = rank(ioUring, drain.ioUring)
             for (obs in drain.observations) {
-                val key = keyOf(obs)
-                if (seen.add(key)) {
-                    observations.add(obs)
-                }
+                merged[keyOf(obs)] = obs
             }
         }
-        return CollectorDrain(observations, dropped, drainComplete, ioUring)
+        return CollectorDrain(merged.values.toList(), dropped, drainComplete, ioUring)
     }
 
     private data class ObservationKey(
@@ -76,11 +72,21 @@ internal object ObservationMerger {
     private fun keyOf(obs: ProfileObservation): ObservationKey {
         val payload = when (obs) {
             is ProfileObservation.Syscall ->
-                listOf("syscall", obs.name, obs.paths, obs.openFlags, obs.openFlagsEvidence)
+                listOf(
+                    "syscall",
+                    obs.name,
+                    obs.args,
+                    obs.paths,
+                    obs.openFlags,
+                    obs.openFlagsEvidence,
+                    obs.execArgvResolution,
+                    obs.openerExecutable,
+                    obs.contextId,
+                )
             is ProfileObservation.IoUring ->
                 listOf("uring", obs.opcode, obs.paths)
             is ProfileObservation.Connect ->
-                listOf("connect", obs.endpoint)
+                listOf("connect", obs.endpoint, obs.transportProtocol)
         }
         return ObservationKey(obs.correlation, payload, obs.pathResolution)
     }

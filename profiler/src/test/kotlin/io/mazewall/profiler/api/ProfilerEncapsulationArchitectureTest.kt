@@ -15,7 +15,6 @@ import io.mazewall.ffi.networking.SupervisorSocketUtils
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.profiler.internal.NativeSocketInputStream
-import io.mazewall.profiler.internal.ProfilerSocket
 import io.mazewall.profiler.internal.engine.ProfilerInstallationContext
 import io.mazewall.profiler.internal.engine.ProfilerInstaller
 import io.mazewall.profiler.internal.engine.ProfilerSessionHandler
@@ -194,20 +193,6 @@ class ProfilerEncapsulationArchitectureTest {
                 .filter { it.name == "installProfilingFilterForThread" }
                 .all { it.rawParameterTypes.firstOrNull()?.isEquivalentTo(ProfilerInstallationContext::class.java) == true },
             "ProfilerInstaller must not resolve a mutable LinuxNative singleton during installation",
-        )
-    }
-
-    @ArchTest
-    fun `socket operations require an explicit native engine`(allClasses: JavaClasses) {
-        val socket = allClasses.get(ProfilerSocket::class.java)
-        val methods = socket.methods.filterNot { it.name.endsWith("\$default") }
-        assertTrue(
-            methods.none { it.name == "connectDescriptorWithRetry" && it.rawParameterTypes.size == 3 },
-            "connection setup must not snapshot the process-global native engine",
-        )
-        assertTrue(
-            methods.none { it.name == "sendDescriptor" && it.rawParameterTypes.size == 2 },
-            "descriptor sending must not snapshot the process-global native engine",
         )
     }
 

@@ -1,6 +1,5 @@
 package io.mazewall.profiler.internal.hotspot
 
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -168,7 +167,9 @@ internal class HotSpotWireReader(
         try {
             checkObjectKeys(text)
             return Json.parseToJsonElement(text).requireJsonObject("record is not an object")
-        } catch (failure: SerializationException) {
+        } catch (failure: HotSpotProtocolException) {
+            throw failure
+        } catch (failure: IllegalArgumentException) {
             throw HotSpotProtocolException("invalid JSON record", failure)
         }
     }

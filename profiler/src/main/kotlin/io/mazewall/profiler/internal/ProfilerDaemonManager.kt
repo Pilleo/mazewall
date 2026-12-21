@@ -45,20 +45,20 @@ internal class ProfilerDaemonManager(
     private var ownedResources: ChildProcessResources? = null
     private var pendingStartup: ChildStartupTransaction? = null
 
-    public companion object {
+    companion object {
         private const val SHUTDOWN_WAIT_MS = 100L
         private const val LATCH_TIMEOUT_SECONDS = 30L
         private const val SESSION_SHUTDOWN_GRACE_SECONDS = 30L
         private val INSTANCE_DEFAULT = ProfilerDaemonManager()
 
         @JvmStatic
-        public fun getInstance(): ProfilerDaemonManager = INSTANCE_DEFAULT
+        fun getInstance(): ProfilerDaemonManager = INSTANCE_DEFAULT
     }
 
     /**
      * Returns the existing shared daemon context or spawns a new one.
      */
-    public fun getOrSpawnSharedDaemon(): DaemonContext {
+    fun getOrSpawnSharedDaemon(): DaemonContext {
         synchronized(daemonLock) {
             retirePendingStartup()
             val existing = sharedDaemonContext
@@ -77,7 +77,7 @@ internal class ProfilerDaemonManager(
     /**
      * Stops the shared daemon and cleans up resources.
      */
-    public fun stop() {
+    fun stop() {
         synchronized(daemonLock) {
             retirePendingStartup()
             sharedDaemonContext?.let {
@@ -87,7 +87,7 @@ internal class ProfilerDaemonManager(
         }
     }
 
-    public fun cleanupDaemon(context: DaemonContext) {
+    fun cleanupDaemon(context: DaemonContext) {
         synchronized(daemonLock) {
             DaemonPtracer.retire(engine, context.daemonProcess)
             val resources = ownedResources ?: return

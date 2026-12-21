@@ -18,7 +18,11 @@ internal data class ProfilerRuntime(
     val tid: () -> Tid,
     val native: NativeEngine = LinuxNative.snapshot(),
     val environment: () -> ProfileEnvironment = {
-        ProfileEnvironment(System.getProperty("os.version") ?: "unknown", EbpfCapability.probe())
+        ProfileEnvironment(
+            io.mazewall.profiler.internal
+            .readKernelRelease(),
+            EbpfCapability.probe(),
+        )
     },
     val jvmInputArguments: () -> List<String> = {
         ManagementFactory.getRuntimeMXBean().inputArguments

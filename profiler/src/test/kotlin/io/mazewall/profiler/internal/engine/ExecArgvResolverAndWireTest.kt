@@ -173,6 +173,39 @@ class ExecArgvResolverAndWireTest {
     }
 
     @Test
+    fun `ExecArgvResolver fails closed on unsigned 64-bit wraparound near ULong MAX_VALUE`() {
+        val ptrBytes =
+            ByteBuffer
+                .allocate(Long.SIZE_BYTES)
+                .order(ByteOrder.nativeOrder())
+                .putLong(0x8000L)
+                .array()
+        val reader =
+            object : ProfilerMemoryReader {
+                context(arena: NativeArena)
+                override fun readBytes(
+                    tid: Tid,
+                    remoteAddr: Long,
+                    len: Int,
+                ): ByteArray? = ptrBytes
+
+                context(arena: NativeArena)
+                override fun readStringFromProcess(
+                    tid: Tid,
+                    remoteAddr: Long,
+                    maxLen: Int,
+                ): String? = "arg0"
+            }
+        NativeArena.ofConfined().use { arena ->
+            with(arena) {
+                val res = ExecArgvResolver(reader).resolve(Tid(1), "EXECVE", listOf(0L, -4L))
+                val failed = assertIs<ExecArgvResolution.Failed>(res)
+                assertEquals(Reason.INVALID_POINTER, failed.reason)
+            }
+        }
+    }
+
+    @Test
     fun `TraceEventEncoder Version 3 ProcessContextWire and ProfilerPreparationProtocol preserve exec argv and opener exe`() {
         val execEvent =
             SyscallEvent.fromEvidence<SyscallEventState.Resolved>(

@@ -16,7 +16,6 @@ import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.engine.getFdOrThrow
-import io.mazewall.profiler.internal.ProfilerSocket
 import io.mazewall.ffi.enforcer.networking.SupervisorSeccompNotifInstaller
 import io.mazewall.ffi.enforcer.networking.SeccompInstallationGate
 import io.mazewall.ffi.enforcer.networking.ListenerStartupReporter

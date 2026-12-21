@@ -177,6 +177,14 @@ class StraceLogParserTest {
         assertEquals(2, result.droppedRecords)
     }
 
+    @Test
+    fun `connect line with out-of-range port is dropped without throwing`() {
+        val parsed = assertIs<ProfileObservation.Syscall>(
+            StraceLogParser.parseLine("123 connect(3, {sa_family=AF_INET, sin_port=htons(99999999999), sin_addr=inet_addr(\"127.0.0.1\")}, 16) = 0"),
+        )
+        assertEquals("CONNECT", parsed.name)
+    }
+
     companion object {
         @JvmStatic
         fun pathExtractionCases(): Stream<PathExtractionCase> =

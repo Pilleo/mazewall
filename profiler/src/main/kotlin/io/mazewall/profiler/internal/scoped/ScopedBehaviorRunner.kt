@@ -147,11 +147,14 @@ internal class ScopedBehaviorEngine(
                         options.detectEphemeralViaJfr
                     )
                 val dump = if (needJfr) JfrSocketWriteRecorder.dumpScope(seq) else null
-                val wrapped = dump?.ringWrapped ?: false
+                val jfrRequiredForSoundness =
+                    options.detectEphemeralViaJfr ||
+                        (options.vanishedSocketPolicy == VanishedSocketPolicy.JFR_DISAMBIGUATED && delta.vanished.isNotEmpty())
+                val wrapped = (dump?.ringWrapped ?: false) || (needJfr && dump == null && jfrRequiredForSoundness)
 
                 val effects = mutableListOf<SbobEffect>()
                 effects += ScopedEffectAttributor.attributeTransfers(delta.transfers, dump)
-                effects += ScopedEffectAttributor.resolveVanishedSockets(delta.vanished, dump, wrapped, options.vanishedSocketPolicy)
+                effects += ScopedEffectAttributor.resolveVanishedSockets(delta.vanished, dump, wrapped, options.vanishedSocketPolicy, delta.transfers)
                 if (options.detectEphemeralViaJfr && dump != null && !wrapped) {
                     effects += ScopedEffectAttributor.findEphemeralJfrWrites(dump, delta, before, after, options, harness)
                 }
@@ -200,11 +203,19 @@ internal object ScopedEffectAttributor {
         dump: JfrWindowDump?,
         ringWrapped: Boolean,
         policy: VanishedSocketPolicy,
+        liveTransfers: List<SbobEffect.TcpTransfer> = emptyList(),
     ): List<SbobEffect> {
         if (policy == VanishedSocketPolicy.FAIL_CLOSED || ringWrapped || dump == null) {
             return vanished
         }
         return vanished.mapNotNull { socket ->
+            val collidesWithLive =
+                liveTransfers.any { transfer ->
+                    transfer.remotePort == socket.remotePort && hostsMatch(transfer.remoteHost, socket.remoteHost)
+                }
+            if (collidesWithLive) {
+                return@mapNotNull socket
+            }
             val matches = dump.events.filter {
                 it.bytesWritten > 0L && it.port == socket.remotePort && hostsMatch(it.address, socket.remoteHost)
             }

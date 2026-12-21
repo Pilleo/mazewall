@@ -157,8 +157,12 @@ internal class ExecArgvResolver(
         argvPtr: Long,
         index: Int,
     ): Long? {
+        if (index < 0) return null
         val byteOffset = index.toLong() * POINTER_BYTES
-        return if (argvPtr > 0L && byteOffset > Long.MAX_VALUE - argvPtr) null else argvPtr + byteOffset
+        val candidate = argvPtr + byteOffset
+        val signedOverflow = argvPtr > 0L && candidate < 0L
+        val unsignedOverflow = java.lang.Long.compareUnsigned(candidate, argvPtr) < 0
+        return if (signedOverflow || unsignedOverflow) null else candidate
     }
 
     private fun pointerErrorMessage(
