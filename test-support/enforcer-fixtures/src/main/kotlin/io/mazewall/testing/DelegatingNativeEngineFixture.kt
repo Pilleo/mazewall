@@ -1,0 +1,103 @@
+package io.mazewall.testing
+
+import io.mazewall.enforcer.api.Platform
+import io.mazewall.enforcer.api.PlatformProvider
+import io.mazewall.ffi.NativeConstants
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.NativeFileSystem
+import io.mazewall.platform.engine.NativeProcess
+import io.mazewall.platform.engine.RawSyscallOperations
+import io.mazewall.platform.fd.FdOwnership
+import io.mazewall.platform.fd.FdState
+import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.NativeArg
+import io.mazewall.platform.syscall.PrctlCommand
+
+/**
+ * Zero-reflection delegating [LinuxNative] fixture for Java and Kotlin tests that need
+ * targeted hooks over the real native engine snapshot.
+ */
+object DelegatingNativeEngineFixture {
+    @JvmStatic
+    fun install(
+        onBeforeClose: Runnable,
+        onAfterClose: Runnable,
+        onLandlockCreateRuleset: Runnable,
+    ) {
+        LinuxNative.resetToDefault()
+        val real = LinuxNative.snapshot()
+        val fileSystem =
+            object : NativeFileSystem by real.fileSystem {
+                override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                    onBeforeClose.run()
+                    val result = real.fileSystem.close(fd)
+                    onAfterClose.run()
+                    return result
+                }
+            }
+        val raw =
+            object : RawSyscallOperations by real.raw {
+                override fun syscall(
+                    nr: Long,
+                    a1: NativeArg,
+                    a2: NativeArg,
+                    a3: NativeArg,
+                    a4: NativeArg,
+                    a5: NativeArg,
+                    a6: NativeArg,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = handleSyscall(nr) { real.raw.syscall(nr, a1, a2, a3, a4, a5, a6) }
+
+                override fun syscall4(
+                    nr: Long,
+                    a1: NativeArg,
+                    a2: NativeArg,
+                    a3: NativeArg,
+                    a4: NativeArg,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = handleSyscall(nr) { real.raw.syscall4(nr, a1, a2, a3, a4) }
+
+                private fun handleSyscall(
+                    nr: Long,
+                    delegate: () -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                    if (nr == NativeConstants.LANDLOCK_CREATE_RULESET_NR) {
+                        onLandlockCreateRuleset.run()
+                    }
+                    if (
+                        nr == Arch.current(System.getProperty("os.arch")).seccompSyscallNumber.toLong() ||
+                        nr == NativeConstants.LANDLOCK_RESTRICT_SELF_NR
+                    ) {
+                        return LinuxNative.SyscallResult.Success(0L)
+                    }
+                    return delegate()
+                }
+            }
+        val process =
+            object : NativeProcess by real.process {
+                override fun prctl(command: PrctlCommand): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+                    LinuxNative.SyscallResult.Success(if (command is PrctlCommand.GetSeccomp) 2L else 0L)
+            }
+        val engine =
+            object : NativeEngine by real {
+                override val fileSystem: NativeFileSystem = fileSystem
+                override val process: NativeProcess = process
+                override val raw: RawSyscallOperations = raw
+            }
+        LinuxNative.setEngine(engine)
+    }
+
+    @JvmStatic
+    fun installPlatformProvider(provider: PlatformProvider) {
+        Platform.setProvider(provider)
+    }
+
+    @JvmStatic
+    fun resetAll() {
+        Platform.resetToDefault()
+        LinuxNative.resetToDefault()
+    }
+
+    @JvmStatic
+    fun linuxError(errno: Int): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Error(errno, -1L)
+}

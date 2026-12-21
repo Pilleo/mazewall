@@ -73,7 +73,7 @@ class SpringOperationOriginTest {
         return new URL(spec);
     }
 
-    // SUPPRESSION-RATIONALE: [host-boundary] Custom URLStreamHandler injection requires java.net.URL(URL, String, URLStreamHandler).
+    // SUPPRESSION-RATIONALE: [host-boundary] URL.of rejects overriding URLStreamHandler for built-in protocol file.
     @SuppressWarnings("deprecation")
     private static URL customHandlerUrl(String spec, URLStreamHandler handler) throws MalformedURLException {
         return new URL(null, spec, handler);

@@ -119,7 +119,7 @@ final class OwnerBoundDomainDelegate {
                     failure = primary;
                 }
             }
-            DomainLifecycle.throwExact(failure);
+            throw DomainLifecycle.<RuntimeException>throwExact(failure);
         }
     }
 
@@ -157,8 +157,7 @@ final class OwnerBoundDomainDelegate {
                 failures.recordRetirementFailure(failure);
                 retirementInFlight = false;
             }
-            DomainLifecycle.throwExact(failure);
-            return;
+            throw DomainLifecycle.<RuntimeException>throwExact(failure);
         }
         Throwable history = result instanceof ManagedRuntimeAcquisitionStatus.Pending pending ? pending.getHistory()
                 : result instanceof ManagedRuntimeAcquisitionStatus.Unknown unknown ? unknown.getHistory()

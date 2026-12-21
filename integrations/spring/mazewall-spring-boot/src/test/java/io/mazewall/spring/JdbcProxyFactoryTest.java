@@ -47,7 +47,7 @@ class JdbcProxyFactoryTest {
             jdbc = new JdbcTemplate(data);
             jdbc.execute("create table effects(name varchar(20))");
             target = new Service(jdbc);
-            artifact = OperationBindingTest.artifact(target, Service.class.getMethod("run"), "operation",
+            artifact = OperationBindingTest.artifact(target, SpringOperationBinder.methodDescriptor(Service.class.getMethod("run")), "operation",
                     SpringOperationBinder.classResourceSha256(Service.class));
             beans.registerSingleton("jdbc", new DataSourceTransactionManager(data));
             guard = new SpringTransactionGuard(beans, "jdbc", new SpringTransactionEffects());
@@ -66,7 +66,7 @@ class JdbcProxyFactoryTest {
             Operation proxy = f.binder.createJdbcProxy(Operation.class, f.target, f.authorization);
             Advised advised = (Advised) proxy;
             assertTrue(advised.isFrozen());
-            assertTrue(java.lang.reflect.Proxy.isProxyClass(proxy.getClass()));
+            assertTrue(org.springframework.aop.support.AopUtils.isJdkDynamicProxy(proxy));
             assertSame(f.target, advised.getTargetSource().getTarget());
             assertArrayEquals(new Advisor[] {f.binder.dispatchAdvisor(), f.guard.transactionAdvisor(),
                     f.guard.diagnosisAdvisor(), f.authorization}, advised.getAdvisors());

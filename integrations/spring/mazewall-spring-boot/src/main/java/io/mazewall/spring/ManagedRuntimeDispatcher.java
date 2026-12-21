@@ -38,14 +38,8 @@ public final class ManagedRuntimeDispatcher implements InvocationDispatcher {
             try {
                 return body.proceed();
             } catch (Throwable failure) {
-                return ManagedRuntimeDispatcher.<Object, RuntimeException>raise(failure);
+                throw DomainLifecycle.<RuntimeException>throwExact(failure);
             }
         };
-    }
-
-    // SUPPRESSION-RATIONALE: [host-boundary] Callable has a narrower throws clause than MethodInvocation; retain original Throwable identity.
-    @SuppressWarnings("unchecked")
-    private static <T, E extends Throwable> T raise(Throwable failure) throws E {
-        throw (E) failure;
     }
 }

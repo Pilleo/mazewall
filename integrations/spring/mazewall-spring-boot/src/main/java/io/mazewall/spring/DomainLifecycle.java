@@ -165,7 +165,7 @@ public final class DomainLifecycle implements SmartLifecycle, ExecutionDiagnosti
                 failure = failure == null ? thrown : retainCleanup(failure, thrown);
             }
         }
-        if (failure != null) throwExact(failure);
+        if (failure != null) throw DomainLifecycle.<RuntimeException>throwExact(failure);
     }
 
     /** Whether Spring still needs to account for this lifecycle during shutdown. */
@@ -213,7 +213,9 @@ public final class DomainLifecycle implements SmartLifecycle, ExecutionDiagnosti
 
     // SUPPRESSION-RATIONALE: [host-boundary] Preserve the exact original checked or unchecked failure from Kotlin boundaries.
     @SuppressWarnings("unchecked")
-    static <T extends Throwable> void throwExact(Throwable failure) throws T { throw (T) failure; }
+    static <T extends Throwable> RuntimeException throwExact(Throwable failure) throws T {
+        throw (T) failure;
+    }
 
     static Throwable retainCleanup(Throwable primary, Throwable cleanup) {
         if (primary == cleanup) return primary;

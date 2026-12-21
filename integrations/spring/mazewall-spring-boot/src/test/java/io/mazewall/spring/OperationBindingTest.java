@@ -3,7 +3,6 @@ package io.mazewall.spring;
 import static org.junit.jupiter.api.Assertions.*;
 
 import io.mazewall.enforcer.api.*;
-import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -54,10 +53,10 @@ class OperationBindingTest {
     }
     static class InheritedPrivateRequired extends PrivateBaseRequired {}
 
-    static ReviewedOperationArtifact artifact(Object target, Method implementation, String beanName, String hash) {
+    static ReviewedOperationArtifact artifact(Object target, String methodDescriptor, String beanName, String hash) {
         var binding = new OperationBinding("write", OperationAdapter.SPRING_METHOD, hash, "resources-v1",
                 Map.of("beanName", beanName, "className", target.getClass().getName(),
-                        "methodDescriptor", SpringOperationBinder.methodDescriptor(implementation)));
+                        "methodDescriptor", methodDescriptor));
         var policy = CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT,
                 WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build());
         var document = new OperationPolicyDocument(binding, policy, Set.of(), Map.of());
@@ -75,7 +74,7 @@ class OperationBindingTest {
         Fixture() throws Exception { this(new Bean()); }
         Fixture(Bean target) throws Exception {
             this.target = target;
-            artifact = artifact(target, target.getClass().getMethod("run"), "operation", SpringOperationBinder.classResourceSha256(target.getClass()));
+            artifact = artifact(target, SpringOperationBinder.methodDescriptor(target.getClass().getMethod("run")), "operation", SpringOperationBinder.classResourceSha256(target.getClass()));
             binder = SpringOperationBinder.forTrustedHostCharacterization(beans, dispatch, artifact);
             var attributes = new MatchAlwaysTransactionAttributeSource();
             attributes.setTransactionAttribute(new RuleBasedTransactionAttribute());
@@ -125,7 +124,7 @@ class OperationBindingTest {
         try (var fixture = new Fixture()) {
             assertThrows(IllegalStateException.class, () -> fixture.binder().bind(fixture.approval(
                     fixture.proxy, new ClassLoader() {}, fixture.artifact)));
-            var stale = artifact(fixture.target, Bean.class.getMethod("run"), "operation", "0".repeat(64));
+            var stale = artifact(fixture.target, SpringOperationBinder.methodDescriptor(Bean.class.getMethod("run")), "operation", "0".repeat(64));
             assertThrows(IllegalStateException.class, () -> fixture.binder().bind(
                     fixture.approval(fixture.proxy, Bean.class.getClassLoader(), stale)));
             assertEquals(0, fixture.target.calls.get());

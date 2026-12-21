@@ -6,16 +6,12 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import io.mazewall.enforcer.api.*;
 import io.mazewall.enforcer.api.execution.*;
 import io.mazewall.enforcer.internal.ffi.RealPlatformProvider;
-import io.mazewall.ffi.NativeConstants;
-import io.mazewall.platform.syscall.Arch;
-import io.mazewall.platform.syscall.PrctlCommand;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Proxy;
+import io.mazewall.platform.engine.LinuxNative;
+import io.mazewall.testing.DelegatingNativeEngineFixture;
 import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -62,98 +58,60 @@ class OwnerBoundDomainLifecycleTest {
         } finally { owner.close(); }
     }
 
-    private static Object invoke(Object target, java.lang.reflect.Method method, Object[] args) throws Throwable {
-        try { return method.invoke(target, args); }
-        catch (InvocationTargetException failure) { throw failure.getCause(); }
-    }
-
     @Test void stopWinsWhileGenuinePrepareIsHeldThenOriginalCallerHandsOff(@TempDir Path dir) throws Exception {
         var capability = RealPlatformProvider.INSTANCE.getLandlockCapability();
         assumeTrue(capability instanceof KernelCapability.Available<?> available && ((Number) available.getValue()).intValue() >= 3);
-        var linuxType = Class.forName("io.mazewall.platform.engine.LinuxNative");
-        var linux = linuxType.getField("INSTANCE").get(null);
-        linuxType.getMethod("resetToDefault").invoke(linux);
-        var real = linuxType.getMethod("snapshot").invoke(linux);
-        var nativeEngine = Class.forName("io.mazewall.platform.engine.NativeEngine");
-        var rawType = Class.forName("io.mazewall.platform.engine.RawSyscallOperations");
-        var processType = Class.forName("io.mazewall.platform.engine.NativeProcess");
-        var fileSystemType = Class.forName("io.mazewall.platform.engine.NativeFileSystem");
-        var success = Class.forName("io.mazewall.platform.engine.LinuxNative$SyscallResult$Success")
-                .getConstructor(Object.class, List.class, int.class);
-        var nativeError = Class.forName("io.mazewall.platform.engine.LinuxNative$SyscallResult$Error")
-                .getConstructor(int.class, long.class);
-        var realRaw = nativeEngine.getMethod("getRaw").invoke(real);
-        var realProcess = nativeEngine.getMethod("getProcess").invoke(real);
-        var realFileSystem = nativeEngine.getMethod("getFileSystem").invoke(real);
         var closes = new AtomicInteger();
         var closeFailure = new AtomicReference<Error>();
-        var fileSystem = Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] { fileSystemType },
-                (proxy, method, args) -> {
-                    if (method.getName().equals("close")) {
-                        closes.incrementAndGet();
-                        Object result = invoke(realFileSystem, method, args);
-                        Error failure = closeFailure.getAndSet(null);
-                        if (failure != null) throw failure;
-                        return result;
-                    }
-                    return invoke(realFileSystem, method, args);
-                });
         var reached = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         var block = new AtomicBoolean();
         var activeReached = new AtomicReference<>(reached);
         var activeRelease = new AtomicReference<>(release);
-        var raw = Proxy.newProxyInstance(getClass().getClassLoader(),
-                new Class<?>[] { rawType }, (proxy, method, args) -> {
-                    if (method.getName().startsWith("syscall") && args != null && args.length > 0) {
-                        long nr = ((Number) args[0]).longValue();
-                        if (nr == NativeConstants.LANDLOCK_CREATE_RULESET_NR && block.compareAndSet(true, false)) {
-                            activeReached.get().countDown();
-                            boolean interrupted = false;
-                            try {
-                                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-                                for (;;) {
-                                    try {
-                                        long remaining = deadline - System.nanoTime();
-                                        if (remaining <= 0 || !activeRelease.get().await(remaining, TimeUnit.NANOSECONDS))
-                                            throw new AssertionError("prepare barrier timed out");
-                                        break;
-                                    } catch (InterruptedException ignored) { interrupted = true; }
-                                }
-                            } finally {
-                                if (interrupted) Thread.currentThread().interrupt();
+        DelegatingNativeEngineFixture.install(
+                closes::incrementAndGet,
+                () -> {
+                    Error failure = closeFailure.getAndSet(null);
+                    if (failure != null) throw failure;
+                },
+                () -> {
+                    if (block.compareAndSet(true, false)) {
+                        activeReached.get().countDown();
+                        boolean interrupted = false;
+                        try {
+                            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                            for (;;) {
+                                try {
+                                    long remaining = deadline - System.nanoTime();
+                                    if (remaining <= 0 || !activeRelease.get().await(remaining, TimeUnit.NANOSECONDS))
+                                        throw new AssertionError("prepare barrier timed out");
+                                    break;
+                                } catch (InterruptedException ignored) { interrupted = true; }
                             }
+                        } finally {
+                            if (interrupted) Thread.currentThread().interrupt();
                         }
-                        if (nr == Arch.Companion.current(System.getProperty("os.arch")).getSeccompSyscallNumber()
-                                || nr == NativeConstants.LANDLOCK_RESTRICT_SELF_NR)
-                            return success.newInstance(0L, List.of(), 0);
                     }
-                    return invoke(realRaw, method, args);
                 });
-        var process = Proxy.newProxyInstance(getClass().getClassLoader(),
-                new Class<?>[] { processType }, (proxy, method, args) -> {
-                    if (method.getName().equals("prctl"))
-                        return success.newInstance(args[0] instanceof PrctlCommand.GetSeccomp ? 2L : 0L, List.of(), 0);
-                    return invoke(realProcess, method, args);
-                });
-        var engine = Proxy.newProxyInstance(getClass().getClassLoader(),
-                new Class<?>[] { nativeEngine }, (proxy, method, args) -> switch (method.getName()) {
-                    case "getRaw" -> raw;
-                    case "getProcess" -> process;
-                    case "getFileSystem" -> fileSystem;
-                    default -> invoke(real, method, args);
-                });
-        var provider = (PlatformProvider) Proxy.newProxyInstance(getClass().getClassLoader(),
-                new Class<?>[] { PlatformProvider.class }, (proxy, method, args) -> switch (method.getName()) {
-                    case "getOsName" -> "Linux";
-                    case "hasKernelSeccompSupport", "probeSeccompTsync", "probeSeccompUserNotif" -> true;
-                    case "probeCetSupported" -> false;
-                    case "checkSeccompSanity" -> nativeError.newInstance(22, -1L);
-                    case "getLandlockCapability" -> capability;
-                    default -> invoke(RealPlatformProvider.INSTANCE, method, args);
-                });
-        linuxType.getMethod("setEngine", nativeEngine).invoke(linux, engine);
-        Platform.class.getMethod("setProvider", PlatformProvider.class).invoke(null, provider);
+        var provider = new MockPlatformProvider() {
+            @Override public String getOsName() { return "Linux"; }
+            @Override public String getOsVersion() { return RealPlatformProvider.INSTANCE.getOsVersion(); }
+            @Override public String getOsArch() { return RealPlatformProvider.INSTANCE.getOsArch(); }
+            @Override public boolean hasKernelSeccompSupport() { return true; }
+            @Override public SeccompMode getSeccompMode() { return RealPlatformProvider.INSTANCE.getSeccompMode(); }
+            @Override public LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> checkSeccompSanity() {
+                return DelegatingNativeEngineFixture.linuxError(22);
+            }
+            @Override public boolean isNoNewPrivsEnabled() { return RealPlatformProvider.INSTANCE.isNoNewPrivsEnabled(); }
+            @Override public YamaPtraceScope getYamaPtraceScope() { return RealPlatformProvider.INSTANCE.getYamaPtraceScope(); }
+            @Override public int getLandlockAbiVersion() { return RealPlatformProvider.INSTANCE.getLandlockAbiVersion(); }
+            @Override public KernelCapability<Integer> getLandlockCapability() { return capability; }
+            @Override public boolean probeSeccompTsync() { return true; }
+            @Override public boolean probeSeccompUserNotif() { return true; }
+            @Override public boolean probeCetSupported() { return false; }
+            @Override public boolean isContainer() { return RealPlatformProvider.INSTANCE.isContainer(); }
+        };
+        DelegatingNativeEngineFixture.installPlatformProvider(provider);
         var source = dir.resolve("DirectWorker.java");
         Files.writeString(source, "package fixture; public class DirectWorker { public int call() { return 7; } }");
         assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null, "-d", dir.toString(), source.toString()));
@@ -467,7 +425,7 @@ class OwnerBoundDomainLifecycleTest {
             release.countDown(); callerRelease.countDown();
             if (caller != null) caller.join(15000);
             try { owner.retire(TIMEOUT); } finally {
-                try { resolution.close(); } finally { Platform.resetToDefault(); linuxType.getMethod("resetToDefault").invoke(linux); }
+                try { resolution.close(); } finally { DelegatingNativeEngineFixture.resetAll(); }
             }
         }
     }
