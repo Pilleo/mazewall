@@ -131,7 +131,7 @@ internal object EphemeralSpawnHandoff {
     ) {
         var settled = false
         while (!settled) {
-            when (handoff.get()) {
+            when (checkNotNull(handoff.get())) {
                 HandoffState.Pending ->
                     if (handoff.compareAndSet(HandoffState.Pending, HandoffState.Completed(outcome))) {
                         poller.enqueueUnrestrictedTask { future.complete(outcome) }
@@ -162,7 +162,7 @@ internal object EphemeralSpawnHandoff {
         Thread.currentThread().interrupt()
         var settled = false
         while (!settled) {
-            when (val current = handoff.get()) {
+            when (val current = checkNotNull(handoff.get())) {
                 HandoffState.Pending ->
                     settled = handoff.compareAndSet(HandoffState.Pending, HandoffState.CallerAbandoned)
                 is HandoffState.Completed ->

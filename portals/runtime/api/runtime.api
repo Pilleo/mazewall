@@ -306,7 +306,7 @@ public abstract interface annotation class io/mazewall/portal/PortalGrantFrom : 
 
 public final class io/mazewall/portal/PortalGrantRecipient {
 	public fun <init> (Lio/mazewall/portal/PortalGrantRootId;Lio/mazewall/portal/PortalServiceId;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/internal/BoxingConstructorMarker;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Lio/mazewall/portal/PortalGrantRootId;
 	public final fun component1-DuodmYI ()Ljava/lang/String;
 	public final fun component2 ()Lio/mazewall/portal/PortalServiceId;
@@ -325,7 +325,7 @@ public final class io/mazewall/portal/PortalGrantRecipient {
 
 public final class io/mazewall/portal/PortalGrantRoot {
 	public fun <init> (Lio/mazewall/portal/PortalGrantRootId;Ljava/nio/file/Path;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/nio/file/Path;Lkotlin/jvm/internal/BoxingConstructorMarker;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/nio/file/Path;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Lio/mazewall/portal/PortalGrantRootId;
 	public final fun component1-DuodmYI ()Ljava/lang/String;
 	public final fun component2 ()Ljava/nio/file/Path;

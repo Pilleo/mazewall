@@ -112,7 +112,7 @@ internal class PortalIsolatedLaunchAcquisition(
 
     fun workerChannel(): PortalChannel {
         while (true) {
-            when (val current = state.get()) {
+            when (val current = checkNotNull(state.get())) {
                 is AcquisitionState.Open -> {
                     if (state.compareAndSet(current, AcquisitionState.ServiceOnly(current.service))) {
                         return PortalChannel(current.worker)
@@ -128,7 +128,7 @@ internal class PortalIsolatedLaunchAcquisition(
 
     fun claimLaunch(): PortalIsolatedLaunchClaim {
         while (true) {
-            when (val current = state.get()) {
+            when (val current = checkNotNull(state.get())) {
                 is AcquisitionState.Open -> {
                     if (state.compareAndSet(current, AcquisitionState.Claimed)) {
                         return PortalIsolatedLaunchClaim(
@@ -145,7 +145,7 @@ internal class PortalIsolatedLaunchAcquisition(
     }
 
     override fun close() {
-        val previous = state.getAndSet(AcquisitionState.Closed)
+        val previous = checkNotNull(state.getAndSet(AcquisitionState.Closed))
         if (previous === AcquisitionState.Closed) return
         val cleanup = CleanupCollector()
         when (previous) {

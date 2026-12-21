@@ -5,8 +5,24 @@ plugins {
     kotlin("jvm")
 }
 
+@OptIn(org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi::class)
+fun configureReturnValueChecker(
+    projectPath: String,
+    extension: org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension,
+) {
+    // Frozen opt-in Tier E module is maintained separately.
+    if (projectPath == ":profiler-tier-e") {
+        extension.returnValueCheckerMode.set(org.jetbrains.kotlin.gradle.dsl.ReturnValueCheckerMode.Disabled)
+        extension.returnValueCheckerModeForTests.set(org.jetbrains.kotlin.gradle.dsl.ReturnValueCheckerMode.Disabled)
+    } else {
+        extension.returnValueCheckerMode.set(org.jetbrains.kotlin.gradle.dsl.ReturnValueCheckerMode.Full)
+        extension.returnValueCheckerModeForTests.set(org.jetbrains.kotlin.gradle.dsl.ReturnValueCheckerMode.Disabled)
+    }
+}
+
 kotlin {
     jvmToolchain(BuildPolicy.TOOLCHAIN_VERSION)
+    configureReturnValueChecker(project.path, this)
 }
 
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
@@ -18,10 +34,6 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
         }
         if (name == "compileKotlin") {
             allWarningsAsErrors.set(true)
-            // Frozen opt-in Tier E module is maintained separately.
-            if (project.path != ":profiler-tier-e") {
-                freeCompilerArgs.add("-Xreturn-value-checker=full")
-            }
         }
     }
 }

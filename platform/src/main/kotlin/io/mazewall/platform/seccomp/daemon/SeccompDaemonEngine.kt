@@ -427,7 +427,7 @@ public class SeccompDaemonEngine(
                 hooks.afterConnectionClosed?.invoke(connection.socketFd, outcome)
             }
             try {
-                SeccompCleanupInterpreter.close(connection, publish)
+                val _ = SeccompCleanupInterpreter.close(connection, publish)
             } catch (fatal: Error) {
                 publishFatalCleanup(hooks.afterConnectionClosed, connection, fatal, published, publish)
                 throw fatal

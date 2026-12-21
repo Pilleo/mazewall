@@ -35,8 +35,8 @@ public data class BenchmarkReport(
     /** Renders a deterministic JSON report for CI artifacts or `sbob benchmark-graalvm`. */
     public fun toJson(): String = prettyJson.encodeToString(this) + "\n"
 
-    private companion object {
-        val prettyJson: Json = Json {
+    internal companion object {
+        private val prettyJson: Json = Json {
             prettyPrint = true
             encodeDefaults = true
         }

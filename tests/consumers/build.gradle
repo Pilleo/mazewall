@@ -5,7 +5,7 @@ allprojects {
         lockAllConfigurations()
         lockMode = LockMode.STRICT
         if (providers.gradleProperty('consumerVersion').get() != '0.1.0-baseline.ea0a8276') {
-            def compiler = providers.gradleProperty('consumerKotlinVersion').getOrElse('2.4.21')
+            def compiler = providers.gradleProperty('consumerKotlinVersion').getOrElse('2.5.0')
             lockFile = rootProject.file("locks/${providers.gradleProperty('consumerVersion').get()}/kotlin-${compiler}/${project.name}.lockfile")
         }
     }
@@ -76,7 +76,7 @@ subprojects {
                 languageVersion = JavaLanguageVersion.of(providers.gradleProperty('consumerJdk').getOrElse('25').toInteger())
             }.get()
             logger.lifecycle("Consumer ${project.name}: JDK ${launcher.metadata.languageVersion}, ${launcher.metadata.vendor}, ${launcher.metadata.installationPath}")
-            logger.lifecycle("Consumer Kotlin plugin: ${providers.gradleProperty('consumerKotlinVersion').getOrElse('2.4.21')}")
+            logger.lifecycle("Consumer Kotlin plugin: ${providers.gradleProperty('consumerKotlinVersion').getOrElse('2.5.0')}")
             ['compileClasspath', 'runtimeClasspath'].each { name ->
                 configurations.getByName(name).resolvedConfiguration.resolvedArtifacts.sort { it.moduleVersion.id.toString() }.each {
                     logger.lifecycle("${project.name} ${name}: ${it.moduleVersion.id} -> ${it.file}")
