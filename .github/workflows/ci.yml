@@ -166,7 +166,7 @@ jobs:
                       :profiler-tier-e:ktlintCheck \
                       :profiler-tier-e:detektMain \
                       :profiler-tier-e:detektTooling \
-                      --max-workers=2 --build-cache --configuration-cache --console=plain
+                      --build-cache --configuration-cache --console=plain
             - name: Run Spring Integration and Demo Checks
               if: needs.prepare-ci-tool.outputs.integrations_spring_demos == 'true'
               run: >-
@@ -423,7 +423,9 @@ jobs:
               if: needs.prepare-ci-tool.outputs.baseline_run == 'true'
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
-                  path: ${{ steps.container_cache_key.outputs.cache_home }}/caches/build-cache-1
+                  path: |
+                      ${{ steps.container_cache_key.outputs.cache_home }}/caches/build-cache-1
+                      ${{ steps.container_cache_key.outputs.cache_home }}/caches/journal-1
                   key: container-gradle-build-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.container_cache_key.outputs.kernel }}-${{ steps.container_cache_key.outputs.wrapper }}-${{ steps.container_cache_key.outputs.hash }}-${{ github.sha }}
                   restore-keys: |
                       container-gradle-build-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.container_cache_key.outputs.kernel }}-${{ steps.container_cache_key.outputs.wrapper }}-${{ steps.container_cache_key.outputs.hash }}-
@@ -516,7 +518,9 @@ jobs:
               if: success() && needs.prepare-ci-tool.outputs.baseline_run == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.container_gradle_outputs.outputs.cache-hit != 'true' && steps.baseline_kernel.outputs.cache_changed == 'true'
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
-                  path: ${{ steps.container_cache_key.outputs.cache_home }}/caches/build-cache-1
+                  path: |
+                      ${{ steps.container_cache_key.outputs.cache_home }}/caches/build-cache-1
+                      ${{ steps.container_cache_key.outputs.cache_home }}/caches/journal-1
                   key: container-gradle-build-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.container_cache_key.outputs.kernel }}-${{ steps.container_cache_key.outputs.wrapper }}-${{ steps.container_cache_key.outputs.hash }}-${{ github.sha }}
             - name: Upload JUnit Results on Failure
               if: failure() && needs.prepare-ci-tool.outputs.baseline_run == 'true'
@@ -609,7 +613,9 @@ jobs:
               if: needs.prepare-ci-tool.outputs.confined_run == 'true'
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
-                  path: ${{ env.CONFINED_GRADLE_HOME }}/caches/build-cache-1
+                  path: |
+                      ${{ env.CONFINED_GRADLE_HOME }}/caches/build-cache-1
+                      ${{ env.CONFINED_GRADLE_HOME }}/caches/journal-1
                   key: confined-task-outputs-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.kernel }}-${{ steps.confined_gradle_key.outputs.hash }}-${{ github.sha }}
                   restore-keys: |
                       confined-task-outputs-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.kernel }}-${{ steps.confined_gradle_key.outputs.hash }}-
@@ -667,7 +673,9 @@ jobs:
               if: success() && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.confined_tests.outcome == 'success' && steps.confined_gradle_outputs.outputs.cache-hit != 'true'
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
-                  path: ${{ env.CONFINED_GRADLE_HOME }}/caches/build-cache-1
+                  path: |
+                      ${{ env.CONFINED_GRADLE_HOME }}/caches/build-cache-1
+                      ${{ env.CONFINED_GRADLE_HOME }}/caches/journal-1
                   key: confined-task-outputs-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.confined_image.outputs.id }}-${{ steps.confined_gradle_key.outputs.kernel }}-${{ steps.confined_gradle_key.outputs.hash }}-${{ github.sha }}
             - name: Save Confined Configuration Cache
               if: success() && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.confined_tests.outcome == 'success' && steps.confined_cc.outputs.cache-hit != 'true'

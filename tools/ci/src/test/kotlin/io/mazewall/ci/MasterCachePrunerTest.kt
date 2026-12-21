@@ -86,7 +86,9 @@ class MasterCachePrunerTest {
                 entry(3L, "container-gradle-build-cache-v2-Linux-X64-$k2-$h1-$h2-$shaNew", 405_000_000L, createdHoursAgo = 4, accessedHoursAgo = 4),
                 // 3 separate gradle-home-v2 jobs + old superseded core-quality (one within grace window, one old)
                 entry(4L, "gradle-home-v2|Linux-X64|core-quality[b8a35c2f917259958c9abe8f2ff1b5ff]-$shaOld", 18_000_000L, createdHoursAgo = 20, accessedHoursAgo = 10),
-                entry(5L, "gradle-home-v2|Linux-X64|core-quality[b8a35c2f917259958c9abe8f2ff1b5ff]-$shaGrace", 18_000_000L, createdHoursAgo = 5, accessedHoursAgo = 1),
+                entry(5L, "gradle-home-v2|Linux-X64|core-quality[b8a35c2f917259958c9abe8f2ff1b5ff]-$shaGrace", 18_000_000L, createdHoursAgo = 5, accessedHoursAgo = 1).copy(
+                    lastAccessedAt = now.minusSeconds(15L * 60L),
+                ),
                 entry(6L, "gradle-home-v2|Linux-X64|core-quality[b8a35c2f917259958c9abe8f2ff1b5ff]-$shaNew", 18_000_000L, createdHoursAgo = 0, accessedHoursAgo = 0),
                 entry(7L, "gradle-home-v2|Linux-X64|integrations-and-consumers[b8a35c2f917259958c9abe8f2ff1b5ff]-$shaOld", 21_000_000L, createdHoursAgo = 15, accessedHoursAgo = 12),
                 entry(8L, "gradle-home-v2|Linux-X64|mutation-tests[b8a35c2f917259958c9abe8f2ff1b5ff]-$shaOld", 18_000_000L, createdHoursAgo = 15, accessedHoursAgo = 12),
@@ -107,7 +109,7 @@ class MasterCachePrunerTest {
         assertFalse(byId.getValue(2L).delete)
         assertFalse(byId.getValue(3L).delete) // preserves second kernel
         assertTrue(byId.getValue(4L).delete)
-        assertFalse(byId.getValue(5L).delete) // <120m last_accessed grace window
+        assertFalse(byId.getValue(5L).delete) // <30m last_accessed grace window
         assertTrue(byId.getValue(5L).reason is PruneDecisionReason.SkipGraceWindow)
         assertFalse(byId.getValue(6L).delete)
         assertFalse(byId.getValue(7L).delete) // preserves integrations-and-consumers
@@ -121,7 +123,7 @@ class MasterCachePrunerTest {
     }
 
     @Test
-    fun `protects top-3 opaque setup-gradle subcaches and 2h age floor above 7_0 GB`() {
+    fun `protects top-3 opaque setup-gradle subcaches and 1h age floor above 6_0 GB`() {
         val caches =
             (1L..6L).map { idx ->
                 entry(
@@ -136,19 +138,22 @@ class MasterCachePrunerTest {
                     id = 7L,
                     key = "gradle-build-cache-v2-${"7".padStart(32, 'a')}",
                     size = 500_000_000L,
-                    createdHoursAgo = 1L,
-                    accessedHoursAgo = 1L, // beyond top-3 but protected by < 2h age floor
+                    createdHoursAgo = 0L,
+                    accessedHoursAgo = 0L,
+                ).copy(
+                    createdAt = now.minusSeconds(30L * 60L),
+                    lastAccessedAt = now.minusSeconds(30L * 60L), // beyond top-3 but protected by < 1h age floor
                 )
-        // Total = 9.5 GB > 7.0 GB. Order of overflow trimming (oldest accessed first): id=6, then id=5.
-        // After deleting 6 (1.5 GB) and 5 (1.5 GB): 9.5 - 3.0 = 6.5 GB <= 7.0 GB, so id=4 is kept.
+        // Total = 9.5 GB > 6.0 GB. Order of overflow trimming (oldest accessed first): id=6, id=5, id=4.
+        // After deleting 6 (1.5 GB), 5 (1.5 GB), and 4 (1.5 GB): 9.5 - 4.5 = 5.0 GB <= 6.0 GB.
         val plan = MasterCachePruner.planPrune(caches, "master", now)
         val byId = plan.decisions.associateBy { it.entry.id }
         assertFalse(byId.getValue(1L).delete)
         assertFalse(byId.getValue(3L).delete)
-        assertFalse(byId.getValue(7L).delete) // < 2h age floor protects recent entry beyond top-3
+        assertFalse(byId.getValue(7L).delete) // < 1h age floor protects recent entry beyond top-3
         assertTrue(byId.getValue(6L).delete)
         assertTrue(byId.getValue(5L).delete)
-        assertFalse(byId.getValue(4L).delete) // stops once <= 7.0 GB
+        assertTrue(byId.getValue(4L).delete)
     }
 
     @Test
