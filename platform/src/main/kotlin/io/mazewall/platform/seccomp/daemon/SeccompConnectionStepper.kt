@@ -20,6 +20,7 @@ import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.socket.SocketManager
 import java.util.Collections
 import java.util.IdentityHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 
 /** Private control traffic shares the accepted socket owner, never its listener. */
 @MazewallInternal
@@ -53,6 +54,7 @@ public class SeccompConnectionHooks(
     public val afterConnectionClosed: ((FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>, SeccompCleanupOutcome) -> Unit)? = null,
     public val diagnostics: DiagnosticSink = DiagnosticSink.STDERR,
     public val connectionExecutor: java.util.concurrent.ExecutorService? = null,
+    public val clientSockets: CopyOnWriteArrayList<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>> = CopyOnWriteArrayList(),
 )
 
 /** Result of the bounded daemon handshake acknowledgement write. */

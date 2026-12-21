@@ -128,6 +128,7 @@ tasks.test {
 }
 
 dependencies {
+    "managedT4FixtureCompileOnly"(sourceSets["main"].output)
     testImplementation(project(":test-support:shared"))
     testImplementation(project(":test-support:native-fixtures"))
     testImplementation(kotlin("test"))

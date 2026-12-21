@@ -253,8 +253,8 @@ internal class OwnedDomain(
             try {
                 receipt?.close()
             } catch (closeFailure: Throwable) {
-                cleanupFailure.compareAndSet(null, closeFailure)
-                if (terminal == null) terminal = closeFailure else terminal.addSuppressed(closeFailure)
+                recordCleanupFailure(cleanupFailure, closeFailure)
+                terminal = CleanupFailures.merge(terminal, closeFailure)
                 fail(closeFailure)
             } finally {
                 RuntimeWorkerContext.exit()

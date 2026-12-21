@@ -66,6 +66,54 @@ class SupervisorValidationChannelTest {
     }
 
     @Test
+    fun `sendExecRewriteAck reuses single preallocated native buffer across calls`() {
+        val observedAddresses = mutableListOf<Long>()
+        val observedBytes = mutableListOf<Byte>()
+        val mockMemory =
+            object : MockNativeMemory() {
+                override fun write(
+                    fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                    buf: io.mazewall.ffi.memory.ManagedSegment,
+                    count: Long,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                    assertEquals(1L, count)
+                    observedAddresses += buf.address()
+                    observedBytes += buf.readByte(0L)
+                    return LinuxNative.SyscallResult.Success(1L)
+                }
+            }
+        val mockEngine =
+            MockNativeEngine(memory = mockMemory).apply {
+                onPoll = { fds, _, _ ->
+                    io.mazewall.ffi.memory.PollFdSegment
+                        .of(fds)
+                        .setRevents(NativeConstants.POLLOUT)
+                    LinuxNative.SyscallResult.Success(1L)
+                }
+            }
+        channel(mockEngine).use { ch ->
+            ch.sendExecRewriteAck(true)
+            ch.sendExecRewriteAck(false)
+        }
+        assertEquals(2, observedAddresses.size)
+        assertEquals(observedAddresses[0], observedAddresses[1])
+        assertEquals(listOf(1.toByte(), 0.toByte()), observedBytes)
+    }
+
+    @Test
+    fun `constructor fails closed when fcntl nonblocking fails`() {
+        val engine =
+            object : MockNativeEngine() {
+                override fun fcntl(
+                    fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                    cmd: Int,
+                    arg: Long,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Error(NativeConstants.EIO, -1L)
+            }
+        assertThrows<IOException> { channel(engine) }
+    }
+
+    @Test
     fun `stalled validation peer is bounded by the installation deadline`() {
         val pollTimeouts = mutableListOf<Int>()
         val engine = MockNativeEngine().apply {

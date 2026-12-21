@@ -127,7 +127,7 @@ internal class ConfinedHelperChannel(
                         NativeArg.FdArg(socket),
                         NativeArg.MemoryArg(byte),
                         NativeArg.LongArg(1),
-                        NativeArg.IntArg(DONTWAIT or 0x02),
+                        NativeArg.IntArg(NativeConstants.MSG_DONTWAIT or NativeConstants.MSG_PEEK),
                         NativeArg.NullArg,
                         NativeArg.NullArg,
                     )
@@ -195,7 +195,7 @@ internal class ConfinedHelperChannel(
                 message.setMsgControllen(control.byteSize())
                 message.setMsgFlags(0)
                 guard(deadline)
-                val result = native.networking.recvmsg(socket, ConfinedSegment(message.segment), DONTWAIT or NativeConstants.MSG_CMSG_CLOEXEC)
+                val result = native.networking.recvmsg(socket, ConfinedSegment(message.segment), NativeConstants.MSG_DONTWAIT or NativeConstants.MSG_CMSG_CLOEXEC)
                 val count = progress(result, "receive helper descriptor")
                 if (count != null) {
                     val descriptor = SupervisorSocketUtils.validateReceivedDescriptor(count, message, control, FileDescriptorRole.Generic, native.fileSystem)
@@ -234,7 +234,7 @@ internal class ConfinedHelperChannel(
                 iov.setIovBase(data.asSlice(sent.toLong()))
                 iov.setIovLen((bytes.size - sent).toLong())
                 guard(deadline)
-                val result = native.networking.sendmsg(socket, ConfinedSegment(message.segment), DONTWAIT or NOSIGNAL)
+                val result = native.networking.sendmsg(socket, ConfinedSegment(message.segment), NativeConstants.MSG_DONTWAIT or NativeConstants.MSG_NOSIGNAL)
                 val count = progress(result, "send helper frame")
                 guard(deadline)
                 if (count == null) continue
@@ -290,7 +290,7 @@ internal class ConfinedHelperChannel(
         buffer.message.setMsgControllen(buffer.control.byteSize())
         buffer.message.setMsgFlags(0)
         guard(deadline)
-        val result = native.networking.recvmsg(socket, ConfinedSegment(buffer.message.segment), DONTWAIT or NativeConstants.MSG_CMSG_CLOEXEC)
+        val result = native.networking.recvmsg(socket, ConfinedSegment(buffer.message.segment), NativeConstants.MSG_DONTWAIT or NativeConstants.MSG_CMSG_CLOEXEC)
         // Successful recvmsg already owns received rights, even if cancellation won meanwhile.
         if (result is LinuxNative.SyscallResult.Success) SupervisorSocketUtils.rejectUnexpectedAncillary(buffer.message, buffer.control, native.fileSystem)
         val count = progress(result, "receive helper frame")
@@ -357,8 +357,6 @@ internal class ConfinedHelperChannel(
     }
 
     private companion object {
-        const val DONTWAIT = 0x40
-        const val NOSIGNAL = 0x4000
         const val BYTE_MASK = 0xff
         const val MAX_FRAME_BYTES = 65536 + 15
     }
