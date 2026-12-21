@@ -4,6 +4,8 @@ import io.mazewall.profiler.api.ProfileDocument
 import io.mazewall.profiler.api.Profiler
 import io.mazewall.sbob.cli.SbobCli
 import io.mazewall.sbob.core.AttributionRootKind
+import io.mazewall.sbob.core.EnforcementPrecondition
+import io.mazewall.sbob.core.EnforcementTargetRecommendation
 import io.mazewall.sbob.core.FatJarUniverse
 import io.mazewall.sbob.core.ReconciledObservation
 import io.mazewall.sbob.core.SbobGenerator
@@ -163,6 +165,22 @@ class SbobRealSpringBootReconcileIntegrationTest {
             report.unexercisedPrimarySites.any { it.callerMethod.contains("BackupJob#uploadFailover") },
             "Expected unexercised @Scheduled BackupJob#uploadFailover site",
         )
+        val configAdvice = report.enforcementAdvice.single { it.callerMethod.contains("ConfigController#readConfigWithLiveStack") }
+        assertEquals(EnforcementTargetRecommendation.MODE_B_LIVE_CANDIDATE, configAdvice.target)
+        assertEquals(
+            setOf(
+                EnforcementPrecondition.TIER1_DENY_TARGET_ROOT,
+                EnforcementPrecondition.CLOSED_BYTECODE_NO_NATIVE_ACE,
+                EnforcementPrecondition.PLATFORM_THREAD_REQUIRED,
+                EnforcementPrecondition.READ_ONLY_HELPER_ROOT_REQUIRED,
+                EnforcementPrecondition.MANUAL_TARGET_REVIEW_REQUIRED,
+            ),
+            configAdvice.preconditions,
+        )
+        assertTrue(configAdvice.candidateCorridorChain.isNotEmpty(), "Expected non-empty candidateCorridorChain for ConfigController")
+        val backupAdvice = report.enforcementAdvice.single { it.callerMethod.contains("BackupJob#uploadFailover") }
+        assertEquals(EnforcementTargetRecommendation.UNEXERCISED_STEADY_STATE, backupAdvice.target)
+        assertEquals("backup.internal:8443", backupAdvice.staticLiteralHint)
 
         verifyCliReconcileAndPrint(tmp, manifest, sinkSitesJsonFile, traceJson, report, appSites.size, boundarySites.size, internalSites.size)
     }
@@ -211,6 +229,9 @@ class SbobRealSpringBootReconcileIntegrationTest {
         assertTrue(cliReport.contains("jdkPlumbing=1"))
         assertTrue(cliReport.contains("outOfModel=0"))
         assertTrue(cliReport.contains("BackupJob#uploadFailover"))
+        assertTrue(cliReport.contains("Enforcement-Target Advice"))
+        assertTrue(cliReport.contains("MODE_B_LIVE_CANDIDATE"))
+        assertTrue(cliReport.contains("UNEXERCISED_STEADY_STATE"))
         assertTrue(draftYaml.contains("sbob/fragment-class: admission"))
         assertTrue(draftYaml.contains("policy-eligibility: \"false\""))
         assertFalse(draftYaml.contains("sbob/managed-by: User"))
@@ -291,6 +312,18 @@ class SbobRealSpringBootReconcileIntegrationTest {
             assertTrue(draftYaml.contains("127.0.0.1"), "Expected live TCP peer IP in admission draft:\n$draftYaml")
             assertTrue(draftYaml.contains("port: $port"), "Expected live TCP port in admission draft:\n$draftYaml")
             assertFalse(draftYaml.contains("sbob/managed-by: User"))
+            assertEquals(
+                EnforcementTargetRecommendation.TIER1_LANDLOCK_ONLY,
+                report.enforcementAdvice.single { it.callerMethod.contains("LiveProbeApp#readSecret") }.target,
+            )
+            assertEquals(
+                EnforcementTargetRecommendation.TIER1_LANDLOCK_ONLY,
+                report.enforcementAdvice.single { it.callerMethod.contains("LiveProbeApp#connectPeer") }.target,
+            )
+            assertEquals(
+                EnforcementTargetRecommendation.STARTUP_ONLY_UNEXERCISED,
+                report.enforcementAdvice.single { it.callerMethod.contains("LiveProbeApp#failover") }.target,
+            )
         }
     }
 

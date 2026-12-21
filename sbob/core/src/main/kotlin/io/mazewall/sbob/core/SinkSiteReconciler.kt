@@ -1,6 +1,7 @@
 package io.mazewall.sbob.core
 
 import io.mazewall.sbob.core.internal.AdmissionDraftSynthesizer
+import io.mazewall.sbob.core.internal.CorridorCompilationAdvisor
 import io.mazewall.sbob.core.internal.JdkImplicitPlumbingCatalog
 import io.mazewall.sbob.core.internal.JvmEnricherDocumentParser
 import io.mazewall.sbob.core.internal.ProfileDocumentParser
@@ -133,6 +134,7 @@ public data class SinkSiteReconciliationReport(
     public val outOfModelEscapes: List<ReconciledObservation.OutOfModelEscape>,
     public val steadyStatePrimaryTotalCount: Int = 0,
     public val steadyStatePrimaryObservedCount: Int = 0,
+    public val enforcementAdvice: List<CorridorEnforcementAdvice> = emptyList(),
 ) {
     /** Observed primary (Tier 1 + Tier 2) coverage percentage in `[0.0, 100.0]`. */
     public val primaryObservedCoveragePercent: Double
@@ -170,6 +172,7 @@ public data class SinkSiteReconciliationReport(
             appendBoundSites(this)
             appendUnexercisedSites(this)
             appendEscapes(this)
+            CorridorCompilationAdvisor.appendAdviceText(this, enforcementAdvice)
         }
 
     /** Renders deterministic pretty-printed JSON without reflection. */
@@ -190,6 +193,7 @@ public data class SinkSiteReconciliationReport(
                 put("unexercisedPrimarySiteIds", strArray(unexercisedPrimarySites.map { it.id }))
                 put("observations", buildJsonArray { observations.forEach { add(encodeObservation(it)) } })
                 put("outOfModelEscapes", buildJsonArray { outOfModelEscapes.forEach { add(encodeObservation(it)) } })
+                put("enforcementAdvice", CorridorCompilationAdvisor.encodeAdviceJson(enforcementAdvice))
             }
         return PRETTY_JSON.encodeToString(JsonObject.serializer(), root)
     }
@@ -400,6 +404,7 @@ public object SinkSiteReconciler {
         val inferredCount = inferredOnlySites.count { id -> id in primaryIds && observedValuesBySite[id].isNullOrEmpty() }
         val unexercised = primarySites.filter { observedValuesBySite[it.id].isNullOrEmpty() && witnessKindsBySite[it.id].isNullOrEmpty() }
         val escapes = reconciled.filterIsInstance<ReconciledObservation.OutOfModelEscape>()
+        val advice = CorridorCompilationAdvisor.advise(manifest, bindings, reconciled, escapes.isNotEmpty())
 
         return SinkSiteReconciliationReport(
             jarName = manifest.jarName,
@@ -414,6 +419,7 @@ public object SinkSiteReconciler {
             outOfModelEscapes = escapes,
             steadyStatePrimaryTotalCount = steadyStateSites.size,
             steadyStatePrimaryObservedCount = steadyStateObservedCount,
+            enforcementAdvice = advice,
         )
     }
 
