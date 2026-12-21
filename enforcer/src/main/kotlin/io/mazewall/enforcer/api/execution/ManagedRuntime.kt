@@ -402,6 +402,7 @@ public class ManagedRuntime private constructor(
             limits,
             scoping,
             scopingFailureBoundary::refuseMissingHelperSupport,
+            effects.beforePolicySnapshot,
         ) { prep, carrier, def -> scopingFailureBoundary.executeScopingClaim(prep, carrier, def, limits, effects) }
         var preparedDomain: InProcessDomain? = null
         val cause = FailureBoundary.runCatchingAll(

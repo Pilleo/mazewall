@@ -1,7 +1,6 @@
 package io.mazewall.enforcer.api.execution
 
 import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.internal.execution.CanonicalAcquisition
 import io.mazewall.enforcer.internal.execution.GenerationPhase
 import io.mazewall.enforcer.internal.execution.HelperSupportCapture
@@ -53,11 +52,7 @@ import kotlin.test.assertTrue
 
 // SUPPRESSION-RATIONALE: [security-encapsulation-proof] OwnedDomain.pending stays private; EnforcerEncapsulationArchitectureTest enforces no accessor exists.
 @Suppress("UNCHECKED_CAST")
-internal fun ownedDomainPendingForTest(domain: OwnedDomain): MutableSet<Any> =
-    OwnedDomain::class.java
-        .getDeclaredField("pending")
-        .apply { isAccessible = true }
-        .get(domain) as MutableSet<Any>
+internal fun ownedDomainPendingForTest(domain: OwnedDomain): MutableSet<Any> = ManagedRuntimeWhiteBox.readAnyField(OwnedDomain::class.java, domain, "pending") as MutableSet<Any>
 
 /** Shared white-box state inspection and synthetic transfer harness for confined helper drain tests. */
 internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRuntimeHarness() {
@@ -102,26 +97,18 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
 
     protected fun domainThreads(domain: OwnedDomain): MutableList<Thread> = domain.threads
 
-    private fun domainPhaseField() =
-        OwnedDomain::class.java
-            .getDeclaredField("phase")
-            .apply { isAccessible = true }
-
-    protected fun domainPhase(domain: OwnedDomain): Any = checkNotNull(domainPhaseField().get(domain))
+    protected fun domainPhase(domain: OwnedDomain): Any = checkNotNull(ManagedRuntimeWhiteBox.readAnyField(OwnedDomain::class.java, domain, "phase"))
 
     protected fun setDomainPhase(
         domain: OwnedDomain,
         phase: GenerationPhase,
     ) {
-        domainPhaseField().set(domain, phase)
+        ManagedRuntimeWhiteBox.setAnyField(OwnedDomain::class.java, domain, "phase", phase)
     }
 
     protected fun domainCancellationPermit(domain: OwnedDomain): LiveCancellationPermit =
         checkNotNull(
-            OwnedDomain::class.java
-                .getDeclaredField("liveCancellationPermit")
-                .apply { isAccessible = true }
-                .get(domain),
+            ManagedRuntimeWhiteBox.readAnyField(OwnedDomain::class.java, domain, "liveCancellationPermit"),
         ) as LiveCancellationPermit
 
     protected fun domainAdmission(domain: OwnedDomain): Semaphore = domain.admission
@@ -132,15 +119,11 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
 
     protected fun prepareScoping(
         runtime: ManagedRuntime,
-        policy: Policy<*, *>,
+        policy: Policy<*, io.mazewall.enforcer.api.Uncompiled>,
         limits: DomainLimits,
         stackScoping: PreparedStackScoping,
         effects: ScopingTestEffects,
-    ): Any? {
-        @Suppress("UNCHECKED_CAST")
-        val uncompiled = policy as Policy<*, io.mazewall.enforcer.api.Uncompiled>
-        return runtime.prepareScoping(uncompiled, limits, stackScoping, effects)
-    }
+    ): Any? = runtime.prepareScoping(policy, limits, stackScoping, effects)
 
     protected fun invocationTaskEnd(invocation: OwnedInvocation<*>): Any? = invocation.taskEnd
 
@@ -155,7 +138,8 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
         waitFailureObserver: () -> Unit = {},
         afterDomainCommit: () -> Unit = {},
         beforeWait: () -> Unit = {},
-    ): ScopingTestEffects = ScopingTestEffects(afterTypedStore, waitFailureObserver, afterDomainCommit, beforeWait)
+        beforePolicySnapshot: () -> Unit = {},
+    ): ScopingTestEffects = ScopingTestEffects(afterTypedStore, waitFailureObserver, afterDomainCommit, beforeWait, beforePolicySnapshot)
 
     protected fun notificationWorkObservation(work: NotificationWork): Any? = liveObservationOfForTest(work)
 
@@ -192,16 +176,6 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
     protected fun domainLiveRelease(domain: OwnedDomain): LiveRelease = checkNotNull(domain.liveReleaseForTest)
 
     protected fun preparedResourcesPhaseName(resources: PreparedOperationResources): String = resources.phaseNameForTest()
-
-    protected fun setPolicyDefinitionAllowedFsReadPaths(
-        definition: PolicyDefinition<*>,
-        paths: Any,
-    ) {
-        PolicyDefinition::class.java
-            .getDeclaredField("allowedFsReadPaths")
-            .apply { isAccessible = true }
-            .set(definition, paths)
-    }
 
     protected fun legacyControlParticipants(control: RuntimeLegacyControl): Int = control.participants
 

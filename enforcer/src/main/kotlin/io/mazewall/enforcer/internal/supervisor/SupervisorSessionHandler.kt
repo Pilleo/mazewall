@@ -5,6 +5,7 @@ import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.*
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.seccomp.SeccompNotifications
 import io.mazewall.platform.seccomp.daemon.NotificationWork
@@ -12,8 +13,6 @@ import io.mazewall.platform.seccomp.daemon.SeccompNotifHandler
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.logging.Level
-import java.util.logging.Logger
 
 // @ref: docs/architecture/usernotif-liveness.md — USER_NOTIF ACK liveness, ID_VALID, and ADDFD lifecycle
 
@@ -70,26 +69,15 @@ internal class SupervisorSessionHandler internal constructor(
         deadline: Deadline,
     ): NotificationWork = notifications.begin(SeccompNotifications.read(notif), resp, deadline)
 
-    // SUPPRESSION-RATIONALE: [cleanup-boundary] Logs close failure on supervisor control socket after closing notifications.
-    @Suppress("TooGenericExceptionCaught")
     private fun recycle() {
         synchronized(replyGate) {
             if (!terminated.compareAndSet(false, true)) return
         }
-        try {
-            notifications.close()
-        } finally {
-            try {
-                exchange.close()
-            } catch (expectedCloseFailure: Exception) {
-                logger.log(Level.WARNING, "Unable to close supervisor control socket", expectedCloseFailure)
-            }
-        }
+        ResourceRetirement.runWithCleanup(
+            action = notifications::close,
+            cleanup = { attempt(exchange::close) },
+        )
     }
 
     override fun close() = recycle()
-
-    private companion object {
-        val logger: Logger = Logger.getLogger(SupervisorSessionHandler::class.java.name)
-    }
 }

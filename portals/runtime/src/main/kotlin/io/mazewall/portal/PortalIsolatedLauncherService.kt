@@ -58,7 +58,7 @@ internal class PortalIsolatedLauncherService private constructor(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [worker-boundary] Log every isolated launcher session Throwable (incl. Error) without terminating the accept loop.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [worker-boundary] Log launcher session Exceptions without killing accept loop; Errors propagate.
     private fun serveSession(control: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
         try {
             PortalIsolatedLauncherSession(
@@ -67,7 +67,7 @@ internal class PortalIsolatedLauncherService private constructor(
                 backend,
                 active = running::get,
             ).serve(control)
-        } catch (failure: Throwable) {
+        } catch (failure: Exception) {
             LOGGER.log(Level.WARNING, "isolated launcher session failed: ${failure.message ?: failure.javaClass.simpleName}", failure)
         }
     }

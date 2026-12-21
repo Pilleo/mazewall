@@ -54,6 +54,7 @@ internal class ScopingTestEffects(
     val waitFailureObserver: () -> Unit,
     val afterDomainCommit: () -> Unit,
     val beforeWait: () -> Unit,
+    val beforePolicySnapshot: () -> Unit = noWaitFailureObserver,
 )
 
 internal val defaultScopingEffects = ScopingTestEffects(noWaitFailureObserver, noWaitFailureObserver, noWaitFailureObserver, noWaitFailureObserver)
@@ -233,6 +234,7 @@ internal fun submitPreparedScopingClaim(
     limits: DomainLimits,
     scoping: PreparedStackScoping,
     refuseMissing: () -> Nothing,
+    beforePolicySnapshot: () -> Unit = noWaitFailureObserver,
     claimTask: (ScopingPreparation, ScopingPreparation.ClaimProgress, PolicyDefinition<*>) -> InProcessDomain,
 ): Pair<ScopingPreparation, FutureTask<InProcessDomain>> {
     requireUnrestrictedBootstrapState()
@@ -248,6 +250,7 @@ internal fun submitPreparedScopingClaim(
         generation = Math.addExact(shared.nextGeneration, 1L)
         observed
     }
+    beforePolicySnapshot()
     val definition = policy.definition.frozenCopy()
     require(definition == ready.frozen.bootstrap.artifact.document.policy.definition) { "Prepared scoping policy does not match" }
     check(

@@ -682,10 +682,7 @@ class OwnedRuntimeTest : OwnedRuntimeTestBase() {
             LinuxNative.SyscallResult.Success(if (command is PrctlCommand.GetSeccomp) 2L else 0L)
         }
         val owner = ManagedRuntimeAcquisitionOwner.create()
-        val protocol = owner.javaClass
-            .getDeclaredField("protocol")
-            .apply { isAccessible = true }
-            .get(owner) as CanonicalAcquisition
+        val protocol = ManagedRuntimeWhiteBox.readAnyField(ManagedRuntimeAcquisitionOwner::class.java, owner, "protocol") as CanonicalAcquisition
         val gate = protocol.gate
         synchronized(gate) {
             assertFailsWith<TimeoutException> { owner.start(Duration.ofMillis(100), Duration.ofMillis(100)) }

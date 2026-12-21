@@ -227,14 +227,10 @@ internal object OwnedStackScopingPackagedBridge {
         try {
             Files.writeString(fixture, "actual JNI enrollment fixture")
             check(Files.readString(fixture) == "actual JNI enrollment fixture")
-            val dispatcher = Class.forName("sun.nio.fs.UnixNativeDispatcher")
-            val openat = dispatcher.getDeclaredMethod("openat", Int::class.javaPrimitiveType, ByteArray::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-            val close = dispatcher.getDeclaredMethod("close", Int::class.javaPrimitiveType)
-            openat.isAccessible = true
-            close.isAccessible = true
-            val fd = openat.invoke(null, -100, fixture.toAbsolutePath().toString().toByteArray(Charsets.UTF_8), 0, 0) as Int
-            check(fd >= 0)
-            close.invoke(null, fd)
+            Files.newDirectoryStream(fixture.parent).use { stream ->
+                val secure = checkNotNull(stream as? java.nio.file.SecureDirectoryStream<Path>) { "Expected SecureDirectoryStream on Linux" }
+                secure.newByteChannel(fixture.fileName, setOf(java.nio.file.StandardOpenOption.READ)).use { }
+            }
             println("MANAGED_T4_OPENAT_PREPARED")
         } catch (failure: Throwable) {
             primary = failure

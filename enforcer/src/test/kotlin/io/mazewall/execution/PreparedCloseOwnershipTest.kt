@@ -47,6 +47,7 @@ import org.junit.jupiter.api.parallel.ExecutionMode
 import org.junit.jupiter.api.util.ReadsSystemProperty
 import java.io.ByteArrayInputStream
 import java.io.InputStream
+import java.lang.reflect.Proxy
 import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.Path
@@ -207,11 +208,11 @@ class PreparedCloseOwnershipTest {
             var sessions = 0
             var records = 0
             var ownershipHit = false
-            val sessionProxy = java.lang.reflect.Proxy.newProxyInstance(loader, arrayOf(sessionVisitor)) { _, _, _ ->
+            val sessionProxy = Proxy.newProxyInstance(loader, arrayOf(sessionVisitor)) { _, _, _ ->
                 sessions++
                 null
             }
-            val dataProxy = java.lang.reflect.Proxy.newProxyInstance(loader, arrayOf(dataVisitor)) { _, _, args ->
+            val dataProxy = Proxy.newProxyInstance(loader, arrayOf(dataVisitor)) { _, _, args ->
                 val entry = checkNotNull(args).single()
                 records++
                 val name = entry.javaClass.getMethod("getName").invoke(entry) as String
