@@ -1,0 +1,69 @@
+package io.mazewall.portal
+
+import io.mazewall.platform.lifecycle.MazewallInternal
+
+/**
+ * Shared CLI flag constants and strict single-occurrence parsers for `PortalWorkerMain`.
+ */
+@MazewallInternal
+public object PortalWorkerArgs {
+    public const val COMPLETE_PROFILE: String = "--complete-profile"
+    public const val PRE_EXEC_LANDLOCK: String = "--pre-exec-landlock"
+    public const val LANDLOCK_CANARY: String = "--landlock-canary"
+    public const val PARENT_SESSION: String = "--parent-session"
+    public const val PARENT_TIMEOUT_MS: String = "--parent-timeout-ms"
+    public const val LAUNCH_CONTRACT: String = "--launch-contract"
+    public const val REQUIRE_CGROUP: String = "--require-cgroup"
+    public const val ISOLATED_LAUNCH_ID: String = "--isolated-launch-id"
+    public const val WORKER_GROUP: String = "--worker-group"
+    public const val WORKER_BUNDLE: String = "--worker-bundle"
+    public const val WORKER_GENERATION: String = "--worker-generation"
+    public const val AUDIT_CANARY: String = "--audit-canary"
+    public const val WORKER_MAX_OPEN_FILES: String = PortalOpenFileLimit.ARGUMENT
+
+    private const val OPEN_FILE_LIMIT_PREFIX_INDEX = 1
+
+    public fun singleFlag(
+        args: Array<String>,
+        flag: String,
+        duplicateMessage: String = "duplicate $flag flag",
+    ): Boolean {
+        val count = args.count { it == flag }
+        require(count <= 1) { duplicateMessage }
+        return count == 1
+    }
+
+    public fun optionalValue(
+        args: Array<String>,
+        flag: String,
+        duplicateMessage: String = "duplicate $flag flag",
+        missingMessage: String = "missing value for $flag",
+    ): String? {
+        val count = args.count { it == flag }
+        if (count == 0) return null
+        require(count == 1) { duplicateMessage }
+        val index = args.indexOf(flag)
+        return requireNotNull(args.getOrNull(index + 1)) { missingMessage }
+    }
+
+    public fun requiredValue(
+        args: Array<String>,
+        flag: String,
+        message: String = "missing or duplicate $flag",
+    ): String {
+        val index = args.indexOf(flag)
+        require(index >= 0 && args.count { it == flag } == 1) { message }
+        return requireNotNull(args.getOrNull(index + 1)) { message }
+    }
+
+    /** The broker puts the optional open-file cap immediately after the socket path. */
+    public fun parsePrefixOpenFileLimit(args: Array<String>): Int? {
+        if (args.getOrNull(OPEN_FILE_LIMIT_PREFIX_INDEX) != WORKER_MAX_OPEN_FILES) return null
+        require(args.getOrNull(OPEN_FILE_LIMIT_PREFIX_INDEX + 2) != WORKER_MAX_OPEN_FILES) {
+            "duplicate worker open-file limit"
+        }
+        val raw = args.getOrNull(OPEN_FILE_LIMIT_PREFIX_INDEX + 1)
+        return raw?.toIntOrNull()?.takeIf { it > 0 && it.toString() == raw }
+            ?: throw IllegalArgumentException("invalid required worker open-file limit")
+    }
+}

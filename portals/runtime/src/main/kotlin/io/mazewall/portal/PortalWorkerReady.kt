@@ -20,19 +20,22 @@ public data class PortalWorkerReady(
 
     public fun frame(): PortalFrame = PortalFrame(PortalKind.Response, 0, METHOD, record().toByteArray(Charsets.US_ASCII), 0)
 
-    private fun record(): String {
-        val version = if (isolatedLaunch == null) 2 else 3
-        val identity = isolatedLaunch?.recordFields().orEmpty()
-        return buildString {
-            append("format=$version\nsession=$session\nchildPid=$childPid\n")
-            append(identity)
-            append("inputs=${generation.inputs}\n")
-            append("manifests=${generation.manifests}\n")
-            append("runtime=${generation.runtime}\n")
-            append("launch=$launch\nresources=$resources\npolicy=$policyBaseline\n")
-            append("processWide=1\nseccomp=1\nfilesystem=1\n")
+    private fun record(): String =
+        buildString {
+            AsciiRecordCodec.appendField(this, "format", if (isolatedLaunch == null) "2" else "3")
+            AsciiRecordCodec.appendField(this, "session", session)
+            AsciiRecordCodec.appendField(this, "childPid", childPid)
+            isolatedLaunch?.let { append(it.recordFields()) }
+            AsciiRecordCodec.appendField(this, "inputs", generation.inputs)
+            AsciiRecordCodec.appendField(this, "manifests", generation.manifests)
+            AsciiRecordCodec.appendField(this, "runtime", generation.runtime)
+            AsciiRecordCodec.appendField(this, "launch", launch)
+            AsciiRecordCodec.appendField(this, "resources", resources)
+            AsciiRecordCodec.appendField(this, "policy", policyBaseline)
+            AsciiRecordCodec.appendField(this, "processWide", 1)
+            AsciiRecordCodec.appendField(this, "seccomp", 1)
+            AsciiRecordCodec.appendField(this, "filesystem", 1)
         }
-    }
 
     @MazewallInternal
     public companion object {
@@ -45,9 +48,6 @@ public data class PortalWorkerReady(
 
         public fun preExecBaselineForAbi(abi: Int): String = if (abi >= ABI_IPC_SCOPING) BASELINE_PRE_EXEC_ABI6 else BASELINE_PRE_EXEC_ABI1
 
-        private const val ASCII_LF = 10
-        private const val ASCII_PRINTABLE_MIN = 32
-        private const val ASCII_PRINTABLE_MAX = 126
         private val HEX_DIGEST = Regex("[0-9a-f]{64}")
 
         public fun accept(
@@ -57,8 +57,7 @@ public data class PortalWorkerReady(
             require(frame.kind == PortalKind.Response && frame.method == METHOD && frame.requestId == 0 && frame.fdCount == 0) { "expected worker ready control frame" }
             require(frame.payload.size <= PortalChannel.MAX_CONTROL_BYTES) { "oversized worker ready record" }
             val bytes = frame.payload.copyToByteArray()
-            require(bytes.all { it == ASCII_LF.toByte() || it in ASCII_PRINTABLE_MIN..ASCII_PRINTABLE_MAX }) { "worker ready record must be ASCII with LF" }
-            val text = bytes.toString(Charsets.US_ASCII)
+            val text = AsciiRecordCodec.requireAsciiText(bytes, "worker ready record")
             require(
                 listOf(expected.generation.inputs, expected.generation.manifests, expected.generation.runtime, expected.launch).all {
                 it.matches(HEX_DIGEST)

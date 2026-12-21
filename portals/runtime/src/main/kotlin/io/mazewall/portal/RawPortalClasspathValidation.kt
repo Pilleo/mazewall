@@ -1,13 +1,15 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.lifecycle.MazewallInternal
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
 
-internal object RawPortalClasspathValidation {
-    fun validateWorkerRuntimeClasspath(entries: List<Path>): List<Path> {
+@MazewallInternal
+public object RawPortalClasspathValidation {
+    public fun validateWorkerRuntimeClasspath(entries: List<Path>): List<Path> {
         require(entries.isNotEmpty() && entries.size <= PortalMeasurementBudget.MAX_CLASSPATH_ENTRIES) {
             "workerRuntimeClasspath must contain 1..${PortalMeasurementBudget.MAX_CLASSPATH_ENTRIES} entries"
         }
@@ -30,7 +32,7 @@ internal object RawPortalClasspathValidation {
         return validated
     }
 
-    fun validateHandlerClasspath(entries: List<Path>): List<Path> {
+    public fun validateHandlerClasspath(entries: List<Path>): List<Path> {
         require(entries.isNotEmpty() && entries.size <= PortalMeasurementBudget.MAX_CLASSPATH_ENTRIES) {
             "handlerClasspath must contain 1..${PortalMeasurementBudget.MAX_CLASSPATH_ENTRIES} JAR entries"
         }
