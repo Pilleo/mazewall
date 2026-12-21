@@ -67,7 +67,31 @@ public abstract class io/mazewall/sbob/gradle/PrintJlinkCommandTask : org/gradle
 	public final fun printCommand ()V
 }
 
+public abstract class io/mazewall/sbob/gradle/ReconcileSbobTask : org/gradle/api/DefaultTask {
+	public fun <init> ()V
+	public abstract fun getAdmissionDraftFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getAssertVendor ()Lorg/gradle/api/provider/Property;
+	public abstract fun getContainerJarPath ()Lorg/gradle/api/provider/Property;
+	public abstract fun getFailOnEscape ()Lorg/gradle/api/provider/Property;
+	public abstract fun getFormat ()Lorg/gradle/api/provider/Property;
+	public abstract fun getInputJar ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getLibraryCapabilities ()Lio/mazewall/sbob/gradle/LibraryCapabilitiesSpec;
+	public abstract fun getMetadataRepos ()Lorg/gradle/api/file/ConfigurableFileCollection;
+	public abstract fun getMinCoverage ()Lorg/gradle/api/provider/Property;
+	public abstract fun getMinSteadyStateCoverage ()Lorg/gradle/api/provider/Property;
+	public abstract fun getPackagingLayout ()Lorg/gradle/api/provider/Property;
+	public abstract fun getProfileName ()Lorg/gradle/api/provider/Property;
+	public abstract fun getReferenceDateUtc ()Lorg/gradle/api/provider/Property;
+	public abstract fun getReportFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getSinkSitesFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getStrictLibraryClassLoading ()Lorg/gradle/api/provider/Property;
+	public abstract fun getTraceFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getWaiversFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public final fun reconcile ()V
+}
+
 public abstract interface class io/mazewall/sbob/gradle/SbobExtension {
+	public abstract fun getAdmissionDraftFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getAssertVendor ()Lorg/gradle/api/provider/Property;
 	public abstract fun getClassesDirs ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getContainerJarPath ()Lorg/gradle/api/provider/Property;
@@ -87,9 +111,12 @@ public abstract interface class io/mazewall/sbob/gradle/SbobExtension {
 	public abstract fun getOutputDir ()Lorg/gradle/api/file/DirectoryProperty;
 	public abstract fun getPackagingLayout ()Lorg/gradle/api/provider/Property;
 	public abstract fun getProfileName ()Lorg/gradle/api/provider/Property;
+	public abstract fun getReconcileReportFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getReconcileTraceFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getReferenceDateUtc ()Lorg/gradle/api/provider/Property;
 	public abstract fun getSealedNativeBinary ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getSealedOutputJar ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getSinkSitesReportFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getSpringBootVersion ()Lorg/gradle/api/provider/Property;
 	public abstract fun getStartClass ()Lorg/gradle/api/provider/Property;
 	public abstract fun getStrictLibraryClassLoading ()Lorg/gradle/api/provider/Property;
@@ -133,5 +160,22 @@ public abstract class io/mazewall/sbob/gradle/SealSbobTask : org/gradle/api/Defa
 	public abstract fun getStrictLibraryClassLoading ()Lorg/gradle/api/provider/Property;
 	public abstract fun getWaiversFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public final fun seal ()V
+}
+
+public abstract class io/mazewall/sbob/gradle/SinkSitesSbobTask : org/gradle/api/DefaultTask {
+	public fun <init> ()V
+	public final fun emitSinkSites ()V
+	public abstract fun getAssertVendor ()Lorg/gradle/api/provider/Property;
+	public abstract fun getContainerJarPath ()Lorg/gradle/api/provider/Property;
+	public abstract fun getFormat ()Lorg/gradle/api/provider/Property;
+	public abstract fun getInputJar ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getLibraryCapabilities ()Lio/mazewall/sbob/gradle/LibraryCapabilitiesSpec;
+	public abstract fun getMetadataRepos ()Lorg/gradle/api/file/ConfigurableFileCollection;
+	public abstract fun getPackagingLayout ()Lorg/gradle/api/provider/Property;
+	public abstract fun getProfileName ()Lorg/gradle/api/provider/Property;
+	public abstract fun getReferenceDateUtc ()Lorg/gradle/api/provider/Property;
+	public abstract fun getReportFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getStrictLibraryClassLoading ()Lorg/gradle/api/provider/Property;
+	public abstract fun getWaiversFile ()Lorg/gradle/api/file/RegularFileProperty;
 }
 

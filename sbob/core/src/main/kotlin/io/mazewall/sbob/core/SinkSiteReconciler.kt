@@ -1,10 +1,12 @@
 package io.mazewall.sbob.core
 
+import io.mazewall.sbob.core.internal.AdmissionDraftSynthesizer
 import io.mazewall.sbob.core.internal.JdkImplicitPlumbingCatalog
 import io.mazewall.sbob.core.internal.JvmEnricherDocumentParser
 import io.mazewall.sbob.core.internal.ProfileDocumentParser
 import io.mazewall.sbob.core.internal.SinkCatalog
 import io.mazewall.sbob.schema.JvmEffect
+import io.mazewall.sbob.schema.RuntimeProfileDocument
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -129,10 +131,21 @@ public data class SinkSiteReconciliationReport(
     public val unexercisedPrimarySites: List<SinkSite>,
     public val observations: List<ReconciledObservation>,
     public val outOfModelEscapes: List<ReconciledObservation.OutOfModelEscape>,
+    public val steadyStatePrimaryTotalCount: Int = 0,
+    public val steadyStatePrimaryObservedCount: Int = 0,
 ) {
     /** Observed primary (Tier 1 + Tier 2) coverage percentage in `[0.0, 100.0]`. */
     public val primaryObservedCoveragePercent: Double
         get() = if (primaryTotalCount == 0) 100.0 else (primaryObservedCount.toDouble() * 100.0) / primaryTotalCount.toDouble()
+
+    /** Observed steady-state (non-`PHASE_A_STARTUP_ONLY`) primary coverage percentage in `[0.0, 100.0]`. */
+    public val steadyStateObservedCoveragePercent: Double
+        get() =
+            if (steadyStatePrimaryTotalCount == 0) {
+                100.0
+            } else {
+                (steadyStatePrimaryObservedCount.toDouble() * 100.0) / steadyStatePrimaryTotalCount.toDouble()
+            }
 
     /** Renders a human-readable reconciliation summary suitable for CLI demos and CI gates. */
     public fun toText(): String =
@@ -144,6 +157,7 @@ public data class SinkSiteReconciliationReport(
                 "  primaryCoverage: observed=$primaryObservedCount/$primaryTotalCount " +
                     "(inferredOnly=$primaryInferredOnlyCount, unexercised=$primaryUnexercisedCount)",
             )
+            appendLine("  steadyStateCoverage: observed=$steadyStatePrimaryObservedCount/$steadyStatePrimaryTotalCount")
             appendLine(
                 "  observations: total=${observations.size} " +
                     "(scoped=${observations.count { it is ReconciledObservation.ScopedWitness }}, " +
@@ -170,6 +184,8 @@ public data class SinkSiteReconciliationReport(
                 put("primaryObservedCount", primaryObservedCount)
                 put("primaryInferredOnlyCount", primaryInferredOnlyCount)
                 put("primaryUnexercisedCount", primaryUnexercisedCount)
+                put("steadyStatePrimaryTotalCount", steadyStatePrimaryTotalCount)
+                put("steadyStatePrimaryObservedCount", steadyStatePrimaryObservedCount)
                 put("siteBindings", buildJsonArray { siteBindings.forEach { add(encodeBinding(it)) } })
                 put("unexercisedPrimarySiteIds", strArray(unexercisedPrimarySites.map { it.id }))
                 put("observations", buildJsonArray { observations.forEach { add(encodeObservation(it)) } })
@@ -320,6 +336,18 @@ public object SinkSiteReconciler {
         traceJson: String,
     ): SinkSiteReconciliationReport = reconcile(manifest, parseRuntimeTraceJson(traceJson))
 
+    /** Synthesizes a non-governing SBoB v0.4.0 `admission` fragment draft from observed witnesses in [report]. */
+    public fun synthesizeAdmissionDraft(
+        report: SinkSiteReconciliationReport,
+        name: String,
+    ): RuntimeProfileDocument = AdmissionDraftSynthesizer.synthesize(report, name)
+
+    /** Synthesizes a deterministic YAML SBoB v0.4.0 `admission` fragment draft from observed witnesses in [report]. */
+    public fun synthesizeAdmissionDraftYaml(
+        report: SinkSiteReconciliationReport,
+        name: String,
+    ): String = AdmissionDraftSynthesizer.synthesizeYaml(report, name)
+
     /** Reconciles [observations] against [manifest] without ever widening static effect ceilings. */
     public fun reconcile(
         manifest: SinkSiteManifest,
@@ -365,7 +393,11 @@ public object SinkSiteReconciler {
                 SinkSiteBinding(site.id, site.tier, site.callerMethod, site.sinkCallee, state)
             }
         val observedCount = bindings.count { it.valueState is ObservedValueState.Observed }
-        val inferredCount = inferredOnlySites.count { id -> id in primarySites.map { it.id }.toSet() && observedValuesBySite[id].isNullOrEmpty() }
+        val primaryIds = primarySites.map { it.id }.toSet()
+        val steadyStateSites = primarySites.filter { it.phase != SinkReachabilityWindow.PHASE_A_STARTUP_ONLY }
+        val steadyStateObservedCount =
+            steadyStateSites.count { !observedValuesBySite[it.id].isNullOrEmpty() || !witnessKindsBySite[it.id].isNullOrEmpty() }
+        val inferredCount = inferredOnlySites.count { id -> id in primaryIds && observedValuesBySite[id].isNullOrEmpty() }
         val unexercised = primarySites.filter { observedValuesBySite[it.id].isNullOrEmpty() && witnessKindsBySite[it.id].isNullOrEmpty() }
         val escapes = reconciled.filterIsInstance<ReconciledObservation.OutOfModelEscape>()
 
@@ -380,6 +412,8 @@ public object SinkSiteReconciler {
             unexercisedPrimarySites = unexercised,
             observations = reconciled,
             outOfModelEscapes = escapes,
+            steadyStatePrimaryTotalCount = steadyStateSites.size,
+            steadyStatePrimaryObservedCount = steadyStateObservedCount,
         )
     }
 

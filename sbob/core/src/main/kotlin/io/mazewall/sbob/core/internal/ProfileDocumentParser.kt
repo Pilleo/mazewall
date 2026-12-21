@@ -39,6 +39,8 @@ internal object ProfileDocumentParser {
             val obj = elem.jsonObject
             val syscall = obj["syscall"]?.jsonPrimitive?.content.orEmpty()
             val paths = obj["paths"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
+            val connectEndpoint = obj["connectEndpoint"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+            val resources = if (connectEndpoint != null) (paths + connectEndpoint).distinct() else paths
             val openFlags = obj["openFlagsEvidenceValue"]?.jsonPrimitive?.long
             val frames =
                 obj["stackTrace"]
@@ -56,7 +58,7 @@ internal object ProfileDocumentParser {
             RuntimeObservation(
                 syscall = syscall,
                 effects = effects,
-                resources = paths,
+                resources = resources,
                 stackTrace = frames,
             )
         }

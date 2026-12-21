@@ -3,8 +3,10 @@ package io.mazewall.profiler
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.BillOfBehavior
+import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.EbpfLoad
 import io.mazewall.profiler.api.IncompleteProfileException
+import io.mazewall.profiler.api.NetworkEndpoint
 import io.mazewall.profiler.api.ObservationCorrelation
 import io.mazewall.profiler.api.ObservationSource
 import io.mazewall.profiler.api.PathResolution
@@ -15,6 +17,7 @@ import io.mazewall.profiler.api.ProfileStrategy
 import io.mazewall.profiler.api.ProfilingCoverage
 import io.mazewall.profiler.api.ProfilingResult
 import io.mazewall.profiler.api.StackAttribution
+import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.compiler.BobCompiler
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -149,6 +152,35 @@ class ProfileDocumentTest {
         val edited = document.behavior.copy(opens = document.behavior.opens + "/etc/shadow")
         assertFailsWith<IncompleteProfileException> { edited.toPolicy(coverage = document.coverage) }
         assertFailsWith<IncompleteProfileException> { ProfilingResult(Unit, edited, emptyMap(), document.coverage).toPolicy() }
+    }
+
+    @Test
+    fun `connectEndpoint in stackProfile round trips through ProfileDocument JSON`() {
+        val connectEvent =
+            TraceEvent
+                .Generic(
+                tid = Tid(7),
+                syscallName = "CONNECT",
+                args = listOf(3L, 0L, 16L),
+            ).also {
+                it.attachConnectEvidence(ConnectResolution.Resolved(NetworkEndpoint("127.0.0.1", 5432)))
+            }
+        val frame = StackTraceElement("com.acme.DbClient", "connect", "DbClient.java", 42)
+        val behavior =
+            BillOfBehavior(
+                syscalls = setOf(Syscall.CONNECT),
+                connects = setOf(NetworkEndpoint("127.0.0.1", 5432)),
+                stackProfile = mapOf(connectEvent to listOf(arrayOf(frame))),
+            )
+        val json = ProfilingResult(Unit, behavior, behavior.stackProfile, ProfilingCoverage.absent()).toProfileDocumentJson()
+        assertTrue(json.contains("\"connectEndpoint\": \"127.0.0.1:5432\""), "Expected connectEndpoint in JSON: $json")
+
+        val decoded = ProfileDocument.fromJson(json)
+        val entry = decoded.behavior.stackProfile.keys
+            .single()
+        val resolved = entry.connectResolution as? ConnectResolution.Resolved
+        assertNotNull(resolved)
+        assertEquals(NetworkEndpoint("127.0.0.1", 5432), resolved.endpoint)
     }
 
     private fun openObservation(path: String): ProfileObservation =

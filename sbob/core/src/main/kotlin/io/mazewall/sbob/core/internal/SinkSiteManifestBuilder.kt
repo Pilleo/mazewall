@@ -381,7 +381,8 @@ internal object SinkSiteManifestBuilder {
         owner.contains("__BeanDefinitions") ||
             owner.contains("__Autowiring") ||
             owner.contains("__BeanFactoryRegistrations") ||
-            owner.contains("__ApplicationContextInitializer")
+            owner.contains("__ApplicationContextInitializer") ||
+            owner.contains("\$\$SpringCGLIB\$\$")
 
     private fun originLabel(
         owner: String,

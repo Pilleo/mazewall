@@ -214,6 +214,7 @@ dependencies {
     "integrationTestImplementation"(project(":sbob:core"))
     "integrationTestImplementation"(project(":sbob:cli"))
     "integrationTestImplementation"(project(":sbob:annotations"))
+    "integrationTestImplementation"(project(":profiler"))
     "integrationTestImplementation"(platform(libs.junit.bom))
     "integrationTestImplementation"(libs.junit.jupiter)
     "integrationTestImplementation"(libs.junit.jupiter.params)

@@ -122,7 +122,8 @@ internal object CliCommandExecutor {
         if (!Files.isRegularFile(profilePath)) {
             throw SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, "Missing runtime trace JSON: $profilePath")
         }
-        val minCoverage = parseMinCoverage(parsed.optionalSingle("min-coverage"))
+        val minCoverage = parseMinCoverage(parsed.optionalSingle("min-coverage"), "min-coverage")
+        val minSteadyStateCoverage = parseMinCoverage(parsed.optionalSingle("min-steady-state-coverage"), "min-steady-state-coverage")
         val manifest = resolveManifestForReconcile(parsed)
         parsed.optionalSingle("sink-sites-out")?.let { sinkSitesOutRaw ->
             val dest = Path.of(sinkSitesOutRaw)
@@ -130,6 +131,12 @@ internal object CliCommandExecutor {
             Files.writeString(dest, manifest.toJson(), StandardCharsets.UTF_8)
         }
         val report = SinkSiteReconciler.reconcileTraceJson(manifest, Files.readString(profilePath, StandardCharsets.UTF_8))
+        parsed.optionalSingle("admission-draft-out")?.let { draftOutRaw ->
+            val dest = Path.of(draftOutRaw)
+            dest.parent?.let { Files.createDirectories(it) }
+            val draftName = parsed.optionalSingle("profile-name") ?: "${manifest.jarName.removeSuffix(".jar")}-admission-draft"
+            Files.writeString(dest, SinkSiteReconciler.synthesizeAdmissionDraftYaml(report, draftName), StandardCharsets.UTF_8)
+        }
         val rendered = renderReconcileReport(format, report)
         parsed.optionalSingle("output")?.let { outputRaw ->
             val dest = Path.of(outputRaw)
@@ -140,7 +147,7 @@ internal object CliCommandExecutor {
         if (!rendered.endsWith("\n")) {
             out.println()
         }
-        enforceReconcileGates(parsed, minCoverage, report)
+        enforceReconcileGates(parsed, minCoverage, minSteadyStateCoverage, report)
     }
 
     private fun resolveManifestForReconcile(parsed: ParsedCliArgs): SinkSiteManifest {
@@ -173,6 +180,7 @@ internal object CliCommandExecutor {
     private fun enforceReconcileGates(
         parsed: ParsedCliArgs,
         minCoverage: Double?,
+        minSteadyStateCoverage: Double?,
         report: io.mazewall.sbob.core.SinkSiteReconciliationReport,
     ) {
         if (parsed.hasFlag("fail-on-escape") && report.outOfModelEscapes.isNotEmpty()) {
@@ -181,21 +189,39 @@ internal object CliCommandExecutor {
                 "Reconciliation found ${report.outOfModelEscapes.size} out-of-model escape(s)",
             )
         }
-        if (minCoverage != null && report.primaryObservedCoveragePercent < minCoverage) {
+        enforceCoverageGate(report.primaryObservedCoveragePercent, minCoverage, "Primary observed", "--min-coverage")
+        enforceCoverageGate(
+            report.steadyStateObservedCoveragePercent,
+            minSteadyStateCoverage,
+            "Steady-state observed",
+            "--min-steady-state-coverage",
+        )
+    }
+
+    private fun enforceCoverageGate(
+        actual: Double,
+        threshold: Double?,
+        label: String,
+        flag: String,
+    ) {
+        if (threshold != null && actual < threshold) {
             throw SbobFailureException(
                 ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE,
-                "Primary observed coverage ${"%.1f".format(Locale.ROOT, report.primaryObservedCoveragePercent)}% is below --min-coverage $minCoverage%",
+                "$label coverage ${"%.1f".format(Locale.ROOT, actual)}% is below $flag $threshold%",
             )
         }
     }
 
-    private fun parseMinCoverage(raw: String?): Double? {
+    private fun parseMinCoverage(
+        raw: String?,
+        flagName: String,
+    ): Double? {
         if (raw == null) return null
         val value = raw.toDoubleOrNull()
         if (value == null || value < 0.0 || value > 100.0) {
             throw SbobFailureException(
                 ExitCode.ERR_INVALID_CONFIGURATION,
-                "Invalid --min-coverage '$raw'; expected number in [0, 100]",
+                "Invalid --$flagName '$raw'; expected number in [0, 100]",
             )
         }
         return value

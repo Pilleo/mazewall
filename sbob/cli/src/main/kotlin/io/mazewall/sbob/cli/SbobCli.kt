@@ -60,7 +60,7 @@ public object SbobCli {
             Commands:
               generate           --jar <path> | --extracted-root <dir> | --classes-dir <dir> --start-class <cls> --output-dir <dir> [--metadata-repo <dir>] [--library-capabilities <file>] [--no-builtin-library-summaries]
               explain            --jar <path> | --extracted-root <dir> | --classes-dir <dir> --start-class <cls> [--format text|json] [--output <file>] [--sink-sites-out <file>] [--max-witnesses <n>] [--waivers <file>] [--metadata-repo <dir>] [--library-capabilities <file>] [--no-builtin-library-summaries]
-              reconcile          (--jar <path> | --extracted-root <dir> | --classes-dir <dir> --start-class <cls> | --sink-sites <file>) (--trace <json> | --profile-doc <json>) [--format text|json] [--output <file>] [--sink-sites-out <file>] [--fail-on-escape] [--min-coverage <pct>]
+              reconcile          (--jar <path> | --extracted-root <dir> | --classes-dir <dir> --start-class <cls> | --sink-sites <file>) (--trace <json> | --profile-doc <json>) [--format text|json] [--output <file>] [--sink-sites-out <file>] [--admission-draft-out <file>] [--fail-on-escape] [--min-coverage <pct>] [--min-steady-state-coverage <pct>]
               seal-jar           --input-jar <path> --output-jar <path> [--container-jar-path <path>] [--assert-vendor] [--metadata-repo <dir>] [--library-capabilities <file>] [--no-builtin-library-summaries]
               seal-native        --input-binary <elf> (--sbob-dir <dir> | --classes-dir <dir> --start-class <cls>) (--output-binary <elf> | --detached-seal <file>) [--objcopy <path>]
               attach-signature   --input-jar <path> --sigstore-bundle <file> --output-jar <path>

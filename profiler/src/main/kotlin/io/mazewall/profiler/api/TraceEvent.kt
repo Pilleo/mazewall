@@ -537,6 +537,10 @@ public sealed class TraceEvent {
         }
     }
 
+    internal fun attachConnectEvidence(evidence: ConnectResolution) {
+        connectEvidence = evidence
+    }
+
     internal fun attachExecArgvEvidence(evidence: ExecArgvResolution) {
         execArgvEvidence = evidence
     }

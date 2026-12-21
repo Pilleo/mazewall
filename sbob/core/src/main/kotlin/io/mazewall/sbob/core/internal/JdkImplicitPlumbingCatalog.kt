@@ -34,6 +34,9 @@ internal object JdkImplicitPlumbingCatalog {
             "/usr/share/zoneinfo/",
         )
 
+    private val netPropertiesAllowedPaths =
+        setOf("/etc", "/usr", "/usr/lib", "/usr/lib/jvm")
+
     private val plumbingFramePrefixes =
         listOf(
             "sun/net/dns/",
@@ -55,20 +58,35 @@ internal object JdkImplicitPlumbingCatalog {
         }
         val pathRule = resources.map(::matchReadPath).firstOrNull { it != null }
         val allPathsAllowed = resources.all { matchReadPath(it) != null }
-        if (allPathsAllowed && pathRule != null) {
-            return pathRule
-        }
-        val hasPlumbingFrame =
-            stackTrace.any { frame ->
-                val norm = frame.className.replace('.', '/')
-                plumbingFramePrefixes.any { norm.startsWith(it) }
-            }
-        return if (hasPlumbingFrame && resources.any { it.contains("/lib/security/") || it.endsWith(".jar") }) {
-            "jdk-internal-security-or-loader"
-        } else {
-            null
+        return when {
+            allPathsAllowed && pathRule != null -> pathRule
+            isNetPropertiesRead(resources, stackTrace) -> "jdk-net-properties"
+            isSecurityOrLoaderRead(resources, stackTrace) -> "jdk-internal-security-or-loader"
+            else -> null
         }
     }
+
+    private fun isNetPropertiesRead(
+        resources: List<String>,
+        stackTrace: List<RuntimeStackFrame>,
+    ): Boolean =
+        stackTrace.any { frame -> frame.className.replace('.', '/') == "sun/net/NetProperties" } &&
+            resources.all(::isNetPropertiesPath)
+
+    private fun isSecurityOrLoaderRead(
+        resources: List<String>,
+        stackTrace: List<RuntimeStackFrame>,
+    ): Boolean =
+        stackTrace.any { frame ->
+            val norm = frame.className.replace('.', '/')
+            plumbingFramePrefixes.any { norm.startsWith(it) }
+        } &&
+            resources.any { it.contains("/lib/security/") || it.endsWith(".jar") }
+
+    private fun isNetPropertiesPath(path: String): Boolean =
+        path in netPropertiesAllowedPaths ||
+            path.startsWith("/etc/java-") ||
+            path.endsWith("/net.properties")
 
     private fun matchReadPath(path: String): String? =
         when {
