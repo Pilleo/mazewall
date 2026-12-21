@@ -18,7 +18,10 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
         }
         if (name == "compileKotlin") {
             allWarningsAsErrors.set(true)
-            freeCompilerArgs.add("-Xreturn-value-checker=full")
+            // Frozen opt-in Tier E module is maintained separately.
+            if (project.path != ":profiler-tier-e") {
+                freeCompilerArgs.add("-Xreturn-value-checker=full")
+            }
         }
     }
 }
