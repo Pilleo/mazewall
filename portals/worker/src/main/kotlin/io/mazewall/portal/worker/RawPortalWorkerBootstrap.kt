@@ -7,13 +7,13 @@ import io.mazewall.portal.PortalMalformedPayloadException
 import io.mazewall.portal.PortalMeasurementBudget
 import io.mazewall.portal.PortalMethod
 import io.mazewall.portal.PortalServiceManifestCatalog
+import io.mazewall.portal.PortalWorkerArgs
 import io.mazewall.portal.PortalWorkerGeneration
+import io.mazewall.portal.RawPortalClasspathValidation
 import io.mazewall.portal.RawPortalHandler
 import io.mazewall.portal.RawPortalProtocol
 import java.io.File
 import java.net.URLClassLoader
-import java.nio.file.Files
-import java.nio.file.LinkOption
 import java.nio.file.Path
 
 internal data class RawPortalWorkerConfig(
@@ -49,9 +49,9 @@ internal object RawPortalWorkerBootstrap {
             "raw portal worker cannot be combined with worker dispatchers property"
         }
         require(
-            "--worker-group" !in args &&
-                "--worker-bundle" !in args &&
-                "--isolated-launch-id" !in args,
+            PortalWorkerArgs.WORKER_GROUP !in args &&
+                PortalWorkerArgs.WORKER_BUNDLE !in args &&
+                PortalWorkerArgs.ISOLATED_LAUNCH_ID !in args,
         ) {
             "raw portal worker cannot be combined with generated worker flags"
         }
@@ -111,31 +111,14 @@ internal object RawPortalWorkerBootstrap {
         require(entries.size in 1..PortalMeasurementBudget.MAX_CLASSPATH_ENTRIES) {
             "raw portal handler classpath entry count out of bounds"
         }
-        val seen = LinkedHashSet<Path>(entries.size)
-        val validated = ArrayList<Path>(entries.size)
-        for (entry in entries) {
-            require(
-                entry.isNotBlank() &&
-                    '*' !in entry &&
-                    '\r' !in entry &&
-                    '\n' !in entry &&
-                    '\u0000' !in entry,
-            ) {
-                "invalid raw portal handler classpath entry: $entry"
+        val paths =
+            entries.map { entry ->
+                require(entry.isNotBlank()) {
+                    "invalid raw portal handler classpath entry: $entry"
+                }
+                Path.of(entry)
             }
-            val normalized = Path.of(entry).toAbsolutePath().normalize()
-            require(normalized.fileName?.toString()?.endsWith(".jar", ignoreCase = true) == true) {
-                "raw portal handler entry must be a .jar file: $normalized"
-            }
-            require(Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS)) {
-                "raw portal handler entry must be a regular file: $normalized"
-            }
-            require(seen.add(normalized)) {
-                "duplicate raw portal handler classpath entry: $normalized"
-            }
-            validated.add(normalized)
-        }
-        return validated
+        return RawPortalClasspathValidation.validateHandlerClasspath(paths)
     }
 
     private fun loadAndInstantiateHandler(

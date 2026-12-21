@@ -18,6 +18,7 @@ import io.mazewall.portal.PortalFrame
 import io.mazewall.portal.PortalMethod
 import io.mazewall.portal.PortalPeerClosedException
 import io.mazewall.portal.PortalReadTimeoutException
+import io.mazewall.portal.PortalWorkerArgs
 import io.mazewall.portal.PortalWorkerReady
 import java.nio.file.AccessDeniedException
 import java.nio.file.Files
@@ -40,7 +41,7 @@ public object PortalWorkerMain {
             System.err.println("Usage: PortalWorkerMain <socket_path>")
             exitProcess(1)
         }
-        require("--complete-profile" !in args) {
+        require(PortalWorkerArgs.COMPLETE_PROFILE !in args) {
             "Use :portals:worker:runPortalProfileDiagnostics for standalone --complete-profile launches"
         }
         when (val preExec = parsePreExecArgs(args)) {
@@ -81,23 +82,23 @@ public object PortalWorkerMain {
     }
 
     private fun parsePreExecArgs(args: Array<String>): PreExecMode {
-        val preExecCount = args.count { it == "--pre-exec-landlock" }
-        require(preExecCount <= 1) { "duplicate --pre-exec-landlock flag" }
-        val canaryCount = args.count { it == "--landlock-canary" }
-        require(canaryCount <= 1) { "duplicate --landlock-canary flag" }
-        val enabled = preExecCount == 1
-        val canaryIndex = args.indexOf("--landlock-canary")
+        val enabled = PortalWorkerArgs.singleFlag(args, PortalWorkerArgs.PRE_EXEC_LANDLOCK)
+        val rawCanary =
+            PortalWorkerArgs.optionalValue(
+                args = args,
+                flag = PortalWorkerArgs.LANDLOCK_CANARY,
+                missingMessage = "missing --landlock-canary path",
+            )
         val canary =
-            if (canaryIndex >= 0) {
+            if (rawCanary != null) {
                 require(enabled) { "--landlock-canary requires --pre-exec-landlock" }
-                val raw = requireNotNull(args.getOrNull(canaryIndex + 1)) { "missing --landlock-canary path" }
-                require(raw.isNotEmpty() && !raw.startsWith("--")) { "invalid --landlock-canary path" }
-                Path.of(raw)
+                require(rawCanary.isNotEmpty() && !rawCanary.startsWith("--")) { "invalid --landlock-canary path" }
+                Path.of(rawCanary)
             } else {
                 null
             }
         if (enabled) {
-            require("--isolated-launch-id" !in args) { "--pre-exec-landlock cannot be combined with --isolated-launch-id" }
+            require(PortalWorkerArgs.ISOLATED_LAUNCH_ID !in args) { "--pre-exec-landlock cannot be combined with --isolated-launch-id" }
             return PreExecMode.Enabled(canary = canary)
         }
         return PreExecMode.Disabled
@@ -138,9 +139,24 @@ public object PortalWorkerMain {
             )
         val transport = ChannelWorkerTransport(channel, idleTimeoutMs)
         var startup: RequiredStartup? = null
-        val parentSession = args.indexOf("--parent-session").takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
-        val group = args.indexOf("--worker-group").takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
-        val auditCanary = args.indexOf("--audit-canary").takeIf { it >= 0 }?.let { Path.of(args[it + 1]) }
+        val parentSession =
+            PortalWorkerArgs.optionalValue(
+                args = args,
+                flag = PortalWorkerArgs.PARENT_SESSION,
+                duplicateMessage = "duplicate required parent startup session",
+                missingMessage = "missing required parent session",
+            )
+        val group = args.indexOf(PortalWorkerArgs.WORKER_GROUP).takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
+        val auditCanary =
+            PortalWorkerArgs
+                .optionalValue(
+                    args = args,
+                    flag = PortalWorkerArgs.AUDIT_CANARY,
+                    missingMessage = "missing --audit-canary path",
+                )?.let { raw ->
+                    require(raw.isNotEmpty() && !raw.startsWith("--")) { "invalid --audit-canary path" }
+                    Path.of(raw)
+                }
         var rawHandle: RawPortalDispatcherHandle? = null
         io.mazewall.platform.fd.ResourceRetirement.runWithCleanup(
             action = {
@@ -240,23 +256,24 @@ public object PortalWorkerMain {
         preExecLandlock: Boolean,
         rawConfig: RawPortalWorkerConfig?,
     ): RequiredStartup? {
-        val sessionIndex = args.indexOf("--parent-session")
-        if (sessionIndex < 0) return null
-        require(args.count { it == "--parent-session" } == 1) { "duplicate required parent startup session" }
-        val session = requireNotNull(args.getOrNull(sessionIndex + 1)) { "missing required parent session" }
-        val timeoutIndex = args.indexOf("--parent-timeout-ms")
-        require(timeoutIndex >= 0 && args.count { it == "--parent-timeout-ms" } == 1) { "missing or duplicate parent startup deadline" }
-        val timeout = requireNotNull(args.getOrNull(timeoutIndex + 1)?.toLongOrNull()) { "invalid parent startup deadline" }
+        val session =
+            PortalWorkerArgs.optionalValue(
+                args = args,
+                flag = PortalWorkerArgs.PARENT_SESSION,
+                duplicateMessage = "duplicate required parent startup session",
+                missingMessage = "missing required parent session",
+            ) ?: return null
+        val rawTimeout = PortalWorkerArgs.requiredValue(args, PortalWorkerArgs.PARENT_TIMEOUT_MS, "missing or duplicate parent startup deadline")
+        val timeout = requireNotNull(rawTimeout.toLongOrNull()) { "invalid parent startup deadline" }
         require(timeout > 0) { "parent startup deadline must be positive" }
         println("MAZEWALL_PORTAL_PARENT_AUTH_PENDING")
         System.out.flush()
         check(!System.out.checkError()) { "parent startup diagnostic publication failed" }
         val deadline = io.mazewall.platform.lifecycle.Deadline
             .afterMillis(timeout)
-        val launchIndex = args.indexOf("--launch-contract")
-        require(launchIndex >= 0 && args.count { it == "--launch-contract" } == 1) { "missing or duplicate required launch contract" }
+        val launchArg = PortalWorkerArgs.requiredValue(args, PortalWorkerArgs.LAUNCH_CONTRACT, "missing or duplicate required launch contract")
         val launch = io.mazewall.portal.PortalLaunchContract
-            .fromArgument(requireNotNull(args.getOrNull(launchIndex + 1)))
+            .fromArgument(launchArg)
         launch.checkMarkers()
         val pid = ProcessHandle.current().pid()
         val isolatedLaunchId = isolatedLaunchId(args)
@@ -264,15 +281,15 @@ public object PortalWorkerMain {
             launch.checkDescriptors(pid)
             launch.checkStdio(pid)
         }
-        require(args.count { it == "--require-cgroup" } <= 1) { "duplicate required cgroup selector" }
+        val requireCgroup = PortalWorkerArgs.singleFlag(args, PortalWorkerArgs.REQUIRE_CGROUP, "duplicate required cgroup selector")
         val authorization = channel.receiveControl(deadline)
         val resources =
             if (preExecLandlock) {
                 io.mazewall.portal.PortalParentResources
-                    .measureWorkerPreExec("--require-cgroup" in args, maxOpenFiles)
+                    .measureWorkerPreExec(requireCgroup, maxOpenFiles)
             } else {
                 io.mazewall.portal.PortalParentResources
-                    .measure(pid, "--require-cgroup" in args, maxOpenFiles)
+                    .measure(pid, requireCgroup, maxOpenFiles)
             }
         val permit =
             if (isolatedLaunchId == null) {
@@ -299,10 +316,13 @@ public object PortalWorkerMain {
     }
 
     private fun isolatedLaunchId(args: Array<String>): java.util.UUID? {
-        val launchIndex = args.indexOf("--isolated-launch-id")
-        if (launchIndex < 0) return null
-        require(args.count { it == "--isolated-launch-id" } == 1) { "duplicate isolated launch identity" }
-        val rawUuid = requireNotNull(args.getOrNull(launchIndex + 1)) { "invalid isolated launch UUID" }
+        val rawUuid =
+            PortalWorkerArgs.optionalValue(
+                args = args,
+                flag = PortalWorkerArgs.ISOLATED_LAUNCH_ID,
+                duplicateMessage = "duplicate isolated launch identity",
+                missingMessage = "invalid isolated launch UUID",
+            ) ?: return null
         return try {
             java.util.UUID.fromString(rawUuid)
         } catch (invalid: IllegalArgumentException) {
@@ -435,22 +455,25 @@ public object PortalWorkerMain {
                     PortalWorkerMain::class.java.classLoader,
                 )
             } else {
-                require(args.count { it == "--worker-group" } <= 1 && args.count { it == "--worker-bundle" } <= 1) { "duplicate worker generation selector" }
-                require("--worker-group" !in args || !group.isNullOrBlank()) { "missing required worker group" }
+                require(
+                    args.count { it == PortalWorkerArgs.WORKER_GROUP } <= 1 &&
+                        args.count { it == PortalWorkerArgs.WORKER_BUNDLE } <= 1,
+                ) { "duplicate worker generation selector" }
+                require(PortalWorkerArgs.WORKER_GROUP !in args || !group.isNullOrBlank()) { "missing required worker group" }
                 val manifests = io.mazewall.portal.PortalServiceManifestCatalog
                     .load(PortalWorkerMain::class.java.classLoader)
                     .filter { group == null || it.isolationGroup == group }
                 require(group == null || manifests.isNotEmpty()) { "required worker group has no real manifest" }
-                val bundle = args.indexOf("--worker-bundle").takeIf { it >= 0 }?.let {
+                val bundle = args.indexOf(PortalWorkerArgs.WORKER_BUNDLE).takeIf { it >= 0 }?.let {
                     java.nio.file.Path
                         .of(requireNotNull(args.getOrNull(it + 1)))
                 }
                 io.mazewall.portal.PortalWorkerGeneration
                     .capture(System.getProperty("java.class.path"), bundle, manifests)
             }
-        val generationIndex = args.indexOf("--worker-generation")
-        require(generationIndex >= 0 && args.count { it == "--worker-generation" } == 1) { "missing or duplicate required worker generation" }
-        require(args.getOrNull(generationIndex + 1) == "${actual.inputs}:${actual.manifests}:${actual.runtime}") { "actual worker inputs do not match required launch generation" }
+        val expectedGeneration =
+            PortalWorkerArgs.requiredValue(args, PortalWorkerArgs.WORKER_GENERATION, "missing or duplicate required worker generation")
+        require(expectedGeneration == "${actual.inputs}:${actual.manifests}:${actual.runtime}") { "actual worker inputs do not match required launch generation" }
         return actual
     }
 }

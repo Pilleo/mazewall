@@ -33,11 +33,7 @@ internal class PortalIsolatedLinuxLauncherBackend(
         launchId: UUID,
         deadline: Deadline,
     ): PortalIsolatedPreparedWorker {
-        var endpoint: WorkerEndpoint? = null
-        var process: Process? = null
-        var pump: PortalWorkerOutput? = null
-        var worker: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
-        var cgroup: PortalCgroupHandle? = null
+        val resources = PrepareResources()
         return io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
             action = {
                 val classpath = entry.classpath.joinToString(File.pathSeparator)
@@ -55,7 +51,7 @@ internal class PortalIsolatedLinuxLauncherBackend(
                 require(serviceGeneration.manifests == request.generation.manifests) {
                     "isolated launcher worker manifests do not match the broker request"
                 }
-                val openedEndpoint = WorkerEndpoint.create(endpointRoot, credentials).also { endpoint = it }
+                val openedEndpoint = WorkerEndpoint.create(endpointRoot, credentials).also { resources.endpoint = it }
                 val command =
                     PortalIsolatedLaunchCommand.build(
                         registry.javaPath,
@@ -73,9 +69,9 @@ internal class PortalIsolatedLinuxLauncherBackend(
                         .redirectErrorStream(true)
                         .also { it.environment().clear() }
                         .start()
-                        .also { process = it }
-                val startedPump = PortalWorkerOutput(startedProcess.inputStream).also { pump = it }
-                val acceptedWorker = acceptWorker(openedEndpoint, startedProcess, deadline).also { worker = it }
+                        .also { resources.process = it }
+                val startedPump = PortalWorkerOutput(startedProcess.inputStream).also { resources.pump = it }
+                val acceptedWorker = acceptWorker(openedEndpoint, startedProcess, deadline).also { resources.worker = it }
                 val peer = UnixPeerCredentials.observe(LinuxNative, acceptedWorker)
                 require(peer.uid == credentials.uid && peer.gid == credentials.gid) {
                     "isolated worker peer credentials do not match its lease"
@@ -83,7 +79,10 @@ internal class PortalIsolatedLinuxLauncherBackend(
                 val observation = PortalIsolatedWorkerObservation.observe(peer.pid, credentials, startedProcess.pid())
                 isolatedLaunchContract().checkDescriptors(peer.pid)
                 isolatedLaunchContract().checkStdio(peer.pid)
-                val ownedCgroup = RealPortalCgroupController.createAndAttachOwned(cgroupRoot, peer.pid, entry.workerProfile).also { cgroup = it }
+                val ownedCgroup =
+                    RealPortalCgroupController.createAndAttachOwned(cgroupRoot, peer.pid, entry.workerProfile).also {
+                        resources.cgroup = it
+                    }
                 entry.workerProfile.maxTasks?.let { RealPortalCgroupController.verifyTaskCount(ownedCgroup, it) }
                 openedEndpoint.closeListener()
                 PortalIsolatedPreparedWorker(
@@ -96,32 +95,37 @@ internal class PortalIsolatedLinuxLauncherBackend(
                 )
             },
             rollback = {
-                rollbackPrepare(worker, process, pump, cgroup, endpoint)
+                resources.rollback(this, ::releaseCgroup)
             },
         )
     }
 
-    private fun io.mazewall.platform.fd.ResourceRetirement.rollbackPrepare(
-        worker: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?,
-        process: Process?,
-        pump: PortalWorkerOutput?,
-        cgroup: PortalCgroupHandle?,
-        endpoint: WorkerEndpoint?,
-    ) {
-        worker?.let { attempt { RealSocketManager.close(it) } }
-        process?.let { child ->
-            attempt { child.destroyForciblyWithDescendants() }
-            attempt { check(child.waitFor(PROCESS_EXIT_TIMEOUT_MS, TimeUnit.MILLISECONDS)) }
-        }
-        pump?.let { output ->
-            attempt {
-                output.thread.join(OUTPUT_JOIN_TIMEOUT_MS)
-                check(!output.thread.isAlive) { "isolated worker output pump did not exit" }
+    private class PrepareResources {
+        var endpoint: WorkerEndpoint? = null
+        var process: Process? = null
+        var pump: PortalWorkerOutput? = null
+        var worker: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
+        var cgroup: PortalCgroupHandle? = null
+
+        fun rollback(
+            retirement: io.mazewall.platform.fd.ResourceRetirement,
+            releaseCgroup: (PortalCgroupHandle) -> Unit,
+        ) {
+            worker?.let { retirement.attempt { RealSocketManager.close(it) } }
+            process?.let { child ->
+                retirement.attempt { child.destroyForciblyWithDescendants() }
+                retirement.attempt { check(child.waitFor(PROCESS_EXIT_TIMEOUT_MS, TimeUnit.MILLISECONDS)) }
             }
-            record(IllegalStateException("isolated worker startup diagnostics: ${output.snapshot()}"))
+            pump?.let { output ->
+                retirement.attempt {
+                    output.thread.join(OUTPUT_JOIN_TIMEOUT_MS)
+                    check(!output.thread.isAlive) { "isolated worker output pump did not exit" }
+                }
+                retirement.record(IllegalStateException("isolated worker startup diagnostics: ${output.snapshot()}"))
+            }
+            cgroup?.let { handle -> retirement.attempt { releaseCgroup(handle) } }
+            endpoint?.let { owner -> retirement.attempt { owner.close() } }
         }
-        cgroup?.let { handle -> attempt { releaseCgroup(handle) } }
-        endpoint?.let { owner -> attempt { owner.close() } }
     }
 
     private fun acceptWorker(

@@ -23,16 +23,16 @@ internal data class PortalIsolatedLaunchReceipt(
         get() = PortalIsolatedLaunchIdentity(launchId, brokerVisiblePid)
 
     fun encode(): ByteArray =
-        buildString {
-            append("format=2\n")
-            append("launchId=$launchId\n")
-            append("brokerVisiblePid=$brokerVisiblePid\n")
-            append("workerPid=$workerPid\n")
-            append("inputs=${generation.inputs}\n")
-            append("manifests=${generation.manifests}\n")
-            append("runtime=${generation.runtime}\n")
-            append("request=$requestDigest\n")
-        }.toByteArray(Charsets.US_ASCII)
+        AsciiRecordCodec.encode {
+            AsciiRecordCodec.appendField(this, "format", 2)
+            AsciiRecordCodec.appendField(this, "launchId", launchId)
+            AsciiRecordCodec.appendField(this, "brokerVisiblePid", brokerVisiblePid)
+            AsciiRecordCodec.appendField(this, "workerPid", workerPid)
+            AsciiRecordCodec.appendField(this, "inputs", generation.inputs)
+            AsciiRecordCodec.appendField(this, "manifests", generation.manifests)
+            AsciiRecordCodec.appendField(this, "runtime", generation.runtime)
+            AsciiRecordCodec.appendField(this, "request", requestDigest)
+        }
 
     companion object {
         val METHOD: PortalMethod = PortalInternalMethods.ISOLATED_LAUNCH_RECEIPT
@@ -45,30 +45,14 @@ internal data class PortalIsolatedLaunchReceipt(
             expectedRequest: PortalIsolatedLaunchRequest,
         ): PortalIsolatedLaunchReceipt {
             require(bytes.size <= MAX_BYTES && bytes.isNotEmpty()) { "invalid isolated launch receipt size" }
-            require(bytes.all { it == LF || it in PRINTABLE_ASCII }) { "isolated launch receipt must be ASCII with LF" }
-            val text = bytes.toString(Charsets.US_ASCII)
-            require(text.endsWith('\n')) { "isolated launch receipt must end with LF" }
-            val fields = text.removeSuffix("\n").split('\n')
-            require(fields.size == KEYS.size) { "invalid isolated launch receipt field count" }
-            val values =
-                fields.zip(KEYS) { field, key ->
-                    require(field.startsWith("$key=")) { "invalid isolated launch receipt field $key" }
-                    field.removePrefix("$key=")
-                }
+            val fields = AsciiRecordCodec.decodeLines(bytes, "isolated launch receipt")
+            val values = AsciiRecordCodec.decodeFieldValues(fields, KEYS, "isolated launch receipt")
             require(values[0] == "2") { "unsupported isolated launch receipt format" }
-            val brokerPid = canonicalPid(values[2])
-            val workerPid = canonicalPid(values[3])
-            val launchId =
-                try {
-                    UUID.fromString(values[1])
-                } catch (invalid: IllegalArgumentException) {
-                    throw IllegalArgumentException("invalid isolated launch UUID", invalid)
-                }
             val receipt =
                 PortalIsolatedLaunchReceipt(
-                    launchId = launchId,
-                    brokerVisiblePid = brokerPid,
-                    workerPid = workerPid,
+                    launchId = AsciiRecordCodec.decodeUuid(values[1], "isolated launch"),
+                    brokerVisiblePid = AsciiRecordCodec.decodePositivePid(values[2], "isolated launch PID"),
+                    workerPid = AsciiRecordCodec.decodePositivePid(values[3], "isolated launch PID"),
                     generation = PortalWorkerGeneration(values[4], values[5], values[6]),
                     requestDigest = values[7],
                 )
@@ -80,14 +64,6 @@ internal data class PortalIsolatedLaunchReceipt(
             return receipt
         }
 
-        private fun canonicalPid(raw: String): Long {
-            val value = requireNotNull(raw.toLongOrNull()) { "invalid isolated launch PID" }
-            require(value > 0 && value.toString() == raw) { "noncanonical isolated launch PID" }
-            return value
-        }
-
         private const val MAX_BYTES = 512
-        private const val LF: Byte = 10
-        private val PRINTABLE_ASCII = 32.toByte()..126.toByte()
     }
 }

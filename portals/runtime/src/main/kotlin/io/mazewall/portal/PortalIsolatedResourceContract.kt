@@ -12,24 +12,33 @@ internal class PortalIsolatedResourceContract private constructor(
 ) {
     val identity: String = launchDigest(record())
 
+    fun appendFields(
+        target: StringBuilder,
+        heapBytes: Long = maxHeapBytes,
+    ) {
+        AsciiRecordCodec.appendField(target, "maxHeapBytes", heapBytes)
+        AsciiRecordCodec.appendField(target, "memoryMaxBytes", memoryMaxBytes)
+        AsciiRecordCodec.appendField(target, "cpuQuotaMicros", cpuQuotaMicros)
+        AsciiRecordCodec.appendField(target, "cpuPeriodMicros", cpuPeriodMicros)
+        AsciiRecordCodec.appendField(target, "maxTasks", maxTasks)
+        AsciiRecordCodec.appendField(target, "maxOpenFiles", maxOpenFiles)
+        blockIo.sortedWith(compareBy({ it.major }, { it.minor })).forEach { limit ->
+            AsciiRecordCodec.appendField(
+                target,
+                "blockIo",
+                "${limit.major}:${limit.minor}|" +
+                    "${limit.readBytesPerSecond ?: "none"}|" +
+                    "${limit.writeBytesPerSecond ?: "none"}|" +
+                    "${limit.readOperationsPerSecond ?: "none"}|" +
+                    "${limit.writeOperationsPerSecond ?: "none"}",
+            )
+        }
+    }
+
     private fun record(): String =
         buildString {
-            appendLine("format=1")
-            appendLine("maxHeapBytes=$maxHeapBytes")
-            appendLine("memoryMaxBytes=${memoryMaxBytes ?: "none"}")
-            appendLine("cpuQuotaMicros=${cpuQuotaMicros ?: "none"}")
-            appendLine("cpuPeriodMicros=${cpuPeriodMicros ?: "none"}")
-            appendLine("maxTasks=${maxTasks ?: "none"}")
-            appendLine("maxOpenFiles=${maxOpenFiles ?: "none"}")
-            blockIo.sortedWith(compareBy({ it.major }, { it.minor })).forEach { limit ->
-                appendLine(
-                    "blockIo=${limit.major}:${limit.minor}|" +
-                        "${limit.readBytesPerSecond ?: "none"}|" +
-                        "${limit.writeBytesPerSecond ?: "none"}|" +
-                        "${limit.readOperationsPerSecond ?: "none"}|" +
-                        "${limit.writeOperationsPerSecond ?: "none"}",
-                )
-            }
+            AsciiRecordCodec.appendField(this, "format", 1)
+            appendFields(this)
         }
 
     companion object {

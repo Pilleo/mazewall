@@ -27,19 +27,19 @@ internal data class PortalIsolatedLaunchRequest(
     }
 
     fun encode(): ByteArray =
-        buildString {
-            append("format=3\n")
-            append("profile=$profile\n")
-            append("workerArtifact=$workerArtifact\n")
-            append("isolationGroup=$isolationGroup\n")
-            append("session=$session\n")
-            append("startupTimeoutMs=$startupTimeoutMs\n")
-            append("launch=$launchContract\n")
-            append("resources=$resourceContract\n")
-            append("inputs=${generation.inputs}\n")
-            append("manifests=${generation.manifests}\n")
-            append("runtime=${generation.runtime}\n")
-        }.toByteArray(Charsets.US_ASCII)
+        AsciiRecordCodec.encode {
+            AsciiRecordCodec.appendField(this, "format", "3")
+            AsciiRecordCodec.appendField(this, "profile", profile)
+            AsciiRecordCodec.appendField(this, "workerArtifact", workerArtifact)
+            AsciiRecordCodec.appendField(this, "isolationGroup", isolationGroup)
+            AsciiRecordCodec.appendField(this, "session", session)
+            AsciiRecordCodec.appendField(this, "startupTimeoutMs", startupTimeoutMs)
+            AsciiRecordCodec.appendField(this, "launch", launchContract)
+            AsciiRecordCodec.appendField(this, "resources", resourceContract)
+            AsciiRecordCodec.appendField(this, "inputs", generation.inputs)
+            AsciiRecordCodec.appendField(this, "manifests", generation.manifests)
+            AsciiRecordCodec.appendField(this, "runtime", generation.runtime)
+        }
 
     fun digest(): String =
         java.util.HexFormat
@@ -69,16 +69,8 @@ internal data class PortalIsolatedLaunchRequest(
 
         fun decode(bytes: ByteArray): PortalIsolatedLaunchRequest {
             require(bytes.size <= MAX_BYTES && bytes.isNotEmpty()) { "invalid isolated launch request size" }
-            require(bytes.all { it == LF || it in PRINTABLE_ASCII }) { "isolated launch request must be ASCII with LF" }
-            val text = bytes.toString(Charsets.US_ASCII)
-            require(text.endsWith('\n')) { "isolated launch request must end with LF" }
-            val fields = text.removeSuffix("\n").split('\n')
-            require(fields.size == KEYS.size) { "invalid isolated launch request field count" }
-            val values =
-                fields.zip(KEYS) { field, key ->
-                    require(field.startsWith("$key=")) { "invalid isolated launch request field $key" }
-                    field.removePrefix("$key=")
-                }
+            val fields = AsciiRecordCodec.decodeLines(bytes, "isolated launch request")
+            val values = AsciiRecordCodec.decodeFieldValues(fields, KEYS, "isolated launch request")
             require(values[0] == "3") { "unsupported isolated launch request format" }
             val request =
                 PortalIsolatedLaunchRequest(
@@ -86,7 +78,7 @@ internal data class PortalIsolatedLaunchRequest(
                     workerArtifact = values[2],
                     isolationGroup = values[3],
                     session = values[4],
-                    startupTimeoutMs = canonicalTimeout(values[5]),
+                    startupTimeoutMs = AsciiRecordCodec.decodeUnsignedLong(values[5], "isolated launch startup timeout", allowZero = false),
                     launchContract = values[6],
                     resourceContract = values[7],
                     generation = PortalWorkerGeneration(values[8], values[9], values[10]),
@@ -95,17 +87,7 @@ internal data class PortalIsolatedLaunchRequest(
             return request
         }
 
-        private fun canonicalTimeout(raw: String): Long {
-            require(raw.matches(UNSIGNED)) { "invalid isolated launch startup timeout" }
-            val timeout = raw.toLongOrNull() ?: throw IllegalArgumentException("invalid isolated launch startup timeout")
-            require(timeout.toString() == raw) { "noncanonical isolated launch startup timeout" }
-            return timeout
-        }
-
         private const val MAX_BYTES = 672
         private const val MAX_STARTUP_TIMEOUT_MS = 600_000L
-        private const val LF: Byte = 10
-        private val UNSIGNED = Regex("0|[1-9][0-9]*")
-        private val PRINTABLE_ASCII = 32.toByte()..126.toByte()
     }
 }

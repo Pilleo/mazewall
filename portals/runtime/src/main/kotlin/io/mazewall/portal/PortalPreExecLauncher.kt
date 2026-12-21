@@ -9,6 +9,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.process.JvmChildProcess
 import io.mazewall.platform.process.JvmChildSpec
 import io.mazewall.platform.process.JvmLaunchPreparation
@@ -162,14 +163,14 @@ internal object PortalPreExecLauncher {
         )
     }
 
+    @OptIn(MazewallInternal::class)
     fun verifyDirectWorkerPeerCredentials(
         peer: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         expectedPid: Long,
     ) {
         val peerCred = UnixPeerCredentials.observe(LinuxNative.snapshot(), peer)
-        val selfAttrs = Files.readAttributes(Path.of("/proc/self"), "unix:uid,gid")
-        val brokerUid = (selfAttrs.getValue("uid") as Number).toLong() and UNSIGNED_INT_MASK
-        val brokerGid = (selfAttrs.getValue("gid") as Number).toLong() and UNSIGNED_INT_MASK
+        val brokerUid = PosixPathTrust.currentUid() and UNSIGNED_INT_MASK
+        val brokerGid = PosixPathTrust.currentGid() and UNSIGNED_INT_MASK
         require(peerCred.pid == expectedPid && peerCred.uid == brokerUid && peerCred.gid == brokerGid) {
             "portal worker peer credentials (${peerCred.pid}:${peerCred.uid}:${peerCred.gid}) " +
                 "do not match spawned worker ($expectedPid:$brokerUid:$brokerGid)"
