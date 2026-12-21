@@ -23,7 +23,6 @@ import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.fd.ResourceRetirement
-import java.io.File
 import java.lang.invoke.MethodType
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -172,7 +171,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
                 val data = captureBody(policy.definition, strict, implementation)
                 val root = checkNotNull(data.root)
                 val artifact = ImplementationArtifact.metadataDirect(implementation, root, data.entries)
-                val generation = generation(data.resources.generation, artifact.second, implementation, artifact.first)
+                val generation = resourceGeneration(data.resources.generation, artifact.second, implementation, artifact.first)
                 val metadata = Metadata(runtime, data.definition, data.strict, CanonicalPolicyArtifact.worker(runtime, policy).toJson(), implementation, artifact.first, generation)
                 synchronized(gate) {
                     val current = phase as? Phase.Resolving
@@ -303,7 +302,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
             ImplementationArtifact.verifyDirect(checkNotNull(data.implementation), checkNotNull(data.root), data.entries)
             val current = ImplementationArtifact.metadataDirect(data.implementation, data.root, data.entries)
             check(current.first == result.implementationSha256)
-            check(generation(data.resources.generation, current.second, data.implementation, current.first) == result.resourceGeneration)
+            check(resourceGeneration(data.resources.generation, current.second, data.implementation, current.first) == result.resourceGeneration)
         } finally {
             synchronized(gate) {
                 if (--validators == 0) validatorsQuiescent.countDown()
@@ -338,21 +337,8 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
             ImplementationArtifact.verifyDirect(implementation, root, data.entries)
             check(runtime.matchesDirectClaim(permit, result, binding, policy, engine, abi))
             val currentMeta = ImplementationArtifact.metadataDirect(implementation, root, data.entries)
-            check(currentMeta.first == result.implementationSha256 && generation(data.resources.generation, currentMeta.second, implementation, currentMeta.first) == result.resourceGeneration)
-            val descriptor = when (binding.adapter) {
-                OperationAdapter.CALLABLE -> checkNotNull(binding.adapterIdentity["entryPoint"])
-                OperationAdapter.SPRING_METHOD -> {
-                    require(binding.adapterIdentity["className"] == implementation.name)
-                    checkNotNull(binding.adapterIdentity["methodDescriptor"])
-                }
-                OperationAdapter.KOOG_TOOL -> throw IllegalArgumentException("Koog actual tool binding belongs to the process adapter")
-            }
-            val method = requireNotNull(
-                implementation.methods.singleOrNull {
-                it.name + MethodType.methodType(it.returnType, it.parameterTypes.toList()).toMethodDescriptorString() == descriptor
-            },
-            )
-            val declaring = method.declaringClass
+            check(currentMeta.first == result.implementationSha256 && resourceGeneration(data.resources.generation, currentMeta.second, implementation, currentMeta.first) == result.resourceGeneration)
+            val declaring = resolveBoundMethodDeclaringClass(binding, implementation)
             require(declaring.classLoader === implementation.classLoader && DeploymentOrigin.of(declaring) == DeploymentOrigin.of(implementation))
             check(runtime.matchesDirectClaim(permit, result, binding, policy, engine, abi))
             ImplementationArtifact.verifyDirect(declaring, root, data.entries)
@@ -516,34 +502,18 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
             val frozen = policy.frozenCopy()
             require(frozen.enforceLandlock)
             if (implementation != null) require(frozen.enforceFilesystemLandlock)
-            val reads = frozen.allowedFsReadPaths.map { Path.of(it.value).toAbsolutePath().normalize() }.toSet()
-            val writes = frozen.allowedFsWritePaths.map { Path.of(it.value).toAbsolutePath().normalize() }.toSet()
-            val executes = frozen.allowedFsExecutePaths.map { Path.of(it.value).toAbsolutePath().normalize() }.toSet()
+            val planned = PreparedResourceSet.planPaths(frozen)
             val strictCopy = java.util.Set
                 .copyOf(strict)
                 .toList()
-            val explicit =
-                if (frozen.enforceFilesystemLandlock) {
-                    (reads + writes + executes).map { path ->
-                        PreparedResourceSet.Grant(open(path), path in reads, path in writes, path in executes, PreparedResourceSet.GrantPurpose.Explicit)
-                    }
-                } else {
-                    emptyList()
-                }
+            val explicit = planned.explicitPaths.map { path ->
+                PreparedResourceSet.Grant(open(path), path in planned.reads, path in planned.writes, path in planned.executes, PreparedResourceSet.GrantPurpose.Explicit)
+            }
             val strictPaths = strictCopy.map { open(it) }
             PreparedResourceSet.validateDirect(frozen, explicit, strictPaths)
-            val automatic =
-                if (frozen.enforceFilesystemLandlock) {
-                    val runtime = linkedSetOf(Path.of(checkNotNull(System.getProperty("java.home"))))
-                    System
-                        .getProperty("java.class.path", "")
-                        .split(File.pathSeparator)
-                        .filter { it.isNotEmpty() }
-                        .forEach { runtime.add(Path.of(it)) }
-                    runtime.map { PreparedResourceSet.Grant(open(it), true, false, true, PreparedResourceSet.GrantPurpose.AutomaticRuntime) }
-                } else {
-                    emptyList()
-                }
+            val automatic = planned.runtimePaths.map { path ->
+                PreparedResourceSet.Grant(open(path), true, false, true, PreparedResourceSet.GrantPurpose.AutomaticRuntime)
+            }
             val resources = PreparedResourceSet.buildDirect(frozen, native, explicit, strictPaths, automatic)
             var root: PreparedPath? = null
             var entries: Map<String, PreparedPath>? = null
@@ -690,6 +660,40 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
 
     companion object {
         fun create() = DirectResolutionCapture()
+
+        internal fun resourceGeneration(
+            resources: String,
+            artifact: String,
+            implementation: Class<*>,
+            sha256: String,
+        ): String =
+            HexFormat.of().formatHex(
+                MessageDigest
+                    .getInstance("SHA-256")
+                    .digest((resources + "\u0000" + artifact + "\u0000" + implementation.name + "\u0000" + sha256).toByteArray()),
+            )
+
+        internal fun resolveBoundMethodDeclaringClass(
+            binding: OperationBinding,
+            implementation: Class<*>,
+            classMismatchMessage: String? = null,
+            missingMethodMessage: String? = null,
+        ): Class<*> {
+            val descriptor = when (binding.adapter) {
+                OperationAdapter.CALLABLE -> checkNotNull(binding.adapterIdentity["entryPoint"])
+                OperationAdapter.SPRING_METHOD -> {
+                    val matches = binding.adapterIdentity["className"] == implementation.name
+                    if (classMismatchMessage != null) require(matches) { classMismatchMessage } else require(matches)
+                    checkNotNull(binding.adapterIdentity["methodDescriptor"])
+                }
+                OperationAdapter.KOOG_TOOL -> throw IllegalArgumentException("Koog actual tool binding belongs to the process adapter")
+            }
+            val matched = implementation.methods.singleOrNull { method ->
+                method.name + MethodType.methodType(method.returnType, method.parameterTypes.toList()).toMethodDescriptorString() == descriptor
+            }
+            val resolved = if (missingMethodMessage != null) requireNotNull(matched) { missingMethodMessage } else requireNotNull(matched)
+            return resolved.declaringClass
+        }
     }
 }
 
@@ -702,13 +706,6 @@ private fun matchesValidatedClaim(
     validated: ClaimActor,
     permit: DirectClaimPermit,
 ): Boolean = validated.thread === Thread.currentThread() && validated.permit === permit
-
-private fun generation(
-    resources: String,
-    artifact: String,
-    implementation: Class<*>,
-    sha256: String,
-): String = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest((resources + "\u0000" + artifact + "\u0000" + implementation.name + "\u0000" + sha256).toByteArray()))
 
 private fun retirementSnapshotFrom(
     observedPhase: DirectResolutionCapture.Phase,

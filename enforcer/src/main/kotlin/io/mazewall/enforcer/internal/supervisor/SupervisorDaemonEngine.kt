@@ -37,7 +37,6 @@ internal class SupervisorDaemonEngine(
                 engine,
                 socketManager,
                 SupervisorRoutePreparation(),
-                io.mazewall.ffi.memory.NativeArena::ofConfined,
                 socketHelpers,
                 admission,
                 authorityRoots,

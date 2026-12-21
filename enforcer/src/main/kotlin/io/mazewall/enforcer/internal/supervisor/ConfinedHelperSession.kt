@@ -374,7 +374,7 @@ internal class ConfinedHelperSession(
         connected.connect(context.socketPath, deadline)
         authenticate(acquired)
         connected.checkDeadline(deadline)
-        connected.send(byteArrayOf(0xe4.toByte()), deadline)
+        connected.send(ConfinedWirePreludes.controlFrame(), deadline)
         return ActiveConnection(acquired, connected)
     }
 

@@ -2,7 +2,9 @@ package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.enforcer.api.*
 import io.mazewall.ffi.Layouts
+import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.PollFdSegment
 import io.mazewall.ffi.memory.writeLong
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.fd.*
@@ -11,39 +13,58 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.lifecycle.*
 import io.mazewall.platform.process.*
-import io.mazewall.platform.seccomp.daemon.LoopAction
+import io.mazewall.platform.seccomp.UserNotifReplyResult
+import io.mazewall.platform.seccomp.daemon.ControlSocketFailure
+import io.mazewall.platform.seccomp.daemon.NotifResult
+import io.mazewall.platform.seccomp.daemon.NotificationProgress
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.socket.SocketManager
 import io.mazewall.platform.syscall.*
 import io.mazewall.platform.syscall.Arch
-import io.mazewall.testing.awaitOrFail
 import org.junit.jupiter.api.Assertions.assertDoesNotThrow
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DynamicTest
-import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
-import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
 
 class SupervisorTerminalFailureTest {
     private data class UnusableExchange(
         val name: String,
         val configure: (SupervisorBoundaryFixture) -> Unit,
         val resultType: Class<out JvmExchangeResult>,
+        val expectsControlFailure: Boolean = false,
     )
 
     private fun unusableExchanges() =
         listOf(
-        UnusableExchange("timeout", { it.engine.pollResult = SupervisorBoundaryFixture.success(0) }, JvmExchangeResult.Timeout::class.java),
-        UnusableExchange("oversized path", { it.pathLength = 4097 }, JvmExchangeResult.Malformed::class.java),
-        UnusableExchange("ID mismatch", { it.responseId = 99 }, JvmExchangeResult.Malformed::class.java),
-        UnusableExchange("transport EOF", { it.frameLength = 0 }, JvmExchangeResult.TransportFailed::class.java),
-    )
+            UnusableExchange(
+                "timeout",
+                { fixture ->
+                    fixture.engine.pollResult = SupervisorBoundaryFixture.success(0)
+                    fixture.engine.onPoll = { fds, _, _ ->
+                        val poll = PollFdSegment.of(fds)
+                        val events = poll.getEvents()
+                        if (events.toInt() and NativeConstants.POLLOUT.toInt() != 0) {
+                            poll.setRevents(events)
+                            SupervisorBoundaryFixture.success(1)
+                        } else {
+                            poll.setRevents(0)
+                            SupervisorBoundaryFixture.success(0)
+                        }
+                    }
+                },
+                JvmExchangeResult.Timeout::class.java,
+                expectsControlFailure = true,
+            ),
+            UnusableExchange("oversized path", { it.pathLength = 4097 }, JvmExchangeResult.Malformed::class.java),
+            UnusableExchange("ID mismatch", { it.responseId = 99 }, JvmExchangeResult.Malformed::class.java),
+            UnusableExchange("transport EOF", { it.frameLength = 0 }, JvmExchangeResult.TransportFailed::class.java, expectsControlFailure = true),
+        )
 
     @TestFactory
     fun `unusable exchange remains observable when its closer throws`(): List<DynamicTest> =
@@ -73,20 +94,57 @@ class SupervisorTerminalFailureTest {
                 val closer = ThrowingCloser(fixture.sockets)
                 val handler = fixture.handler(closer)
                 NativeArena.ofConfined().use { arena ->
-                    assertFalse(handler.processNotification(fixture.notification(arena, Arch.AMD64.clone), arena.allocate(Layouts.SECCOMP_NOTIF_RESP)))
-                    fixture.engine.pollResult = SupervisorBoundaryFixture.success(1)
-                    fixture.pathLength = null
-                    fixture.frameLength = 4116
-                    fixture.responseId = 43
-                    val next = fixture.notification(arena, Arch.AMD64.clone).also { it.writeLong(0, 43) }
-                    assertFalse(handler.processNotification(next, arena.allocate(Layouts.SECCOMP_NOTIF_RESP)))
-                    assertEquals(LoopAction.Break, with(arena) { handler.handleActiveListener(arena.allocate(Layouts.POLLFD, 2), next, arena.allocate(Layouts.SECCOMP_NOTIF_RESP)) })
+                    with(arena) {
+                        handler
+                            .beginNotification(
+                                fixture.notification(arena, Arch.AMD64.clone),
+                                arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
+                                fixture.listener,
+                                fixture.socket,
+                                Deadline.afterMillis(50),
+                            ).use { work ->
+                                if (case.expectsControlFailure) {
+                                    assertThrows(ControlSocketFailure::class.java) { pollUntilDone(work) }
+                                    assertEquals(0, fixture.replies.size)
+                                } else {
+                                    val ready = pollUntilDone(work)
+                                    assertEquals(NotifResult.TERMINATE, ready.result)
+                                    assertEquals(UserNotifReplyResult.Sent, ready.reply())
+                                    assertEquals(listOf(KernelReply(42, -1, 0, false)), fixture.replies)
+                                }
+                            }
+                        handler.close()
+                        fixture.engine.pollResult = SupervisorBoundaryFixture.success(1)
+                        fixture.pathLength = null
+                        fixture.frameLength = Layouts.SUPERVISOR_RESPONSE_SIZE
+                        fixture.responseId = 43
+                        val next = fixture.notification(arena, Arch.AMD64.clone).also { it.writeLong(0, 43) }
+                        assertThrows(IllegalStateException::class.java) {
+                            handler.beginNotification(
+                                next,
+                                arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
+                                fixture.listener,
+                                fixture.socket,
+                                Deadline.afterMillis(50),
+                            )
+                        }
+                    }
                 }
                 assertTrue(closer.attempts.get() >= 1)
                 assertEquals(1, fixture.writeCount)
-                assertEquals(listOf(KernelReply(42, -1, 0, false)), fixture.replies)
             }
         }
+
+    context(arena: NativeArena)
+    private fun pollUntilDone(work: io.mazewall.platform.seccomp.daemon.NotificationWork): NotificationProgress.Ready {
+        val waitUntil = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (System.nanoTime() < waitUntil) {
+            val progress = work.poll()
+            if (progress is NotificationProgress.Ready) return progress
+            Thread.onSpinWait()
+        }
+        error("NotificationWork did not reach Ready within 5 seconds")
+    }
 
     private class ThrowingCloser(
         delegate: SocketManager,

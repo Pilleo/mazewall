@@ -1,7 +1,7 @@
 package io.mazewall.enforcer.internal.execution
 
-import io.mazewall.enforcer.internal.supervisor.ConfinedBinding
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperSession
+import io.mazewall.enforcer.internal.supervisor.ConfinedWirePreludes
 import io.mazewall.enforcer.internal.supervisor.SupervisorContext
 import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 import io.mazewall.platform.engine.WorkerOwner
@@ -9,13 +9,9 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
-import java.nio.ByteBuffer
-import java.util.HexFormat
 import java.util.concurrent.atomic.AtomicReference
 
 private const val MAX_LIVE_VALIDATION_ATTEMPTS = 200
-private const val LIVE_PRELUDE_BYTES = 149
-private const val LIVE_PRELUDE_MAGIC = 0xe5.toByte()
 
 private typealias LiveSocketFd = FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>
 
@@ -192,7 +188,7 @@ internal class LiveWorkerAdmission(
             val binding = requireLiveBinding(helperSnapshot())
             AdmittedLiveValidation(index, binding, currentWorker)
         }
-        val bytes = encodePrelude(admitted.binding.plan.manifest.binding, admitted.worker, admitted.index)
+        val bytes = ConfinedWirePreludes.encodeLivePrelude(admitted.binding.plan.manifest.binding, admitted.worker, admitted.index)
         admitted.binding.session.authenticateLiveSocket(socket)
         synchronized(lock) {
             val currentSession = helperSnapshot().helperSession
@@ -276,30 +272,6 @@ internal class LiveWorkerAdmission(
             worker.tid == slot.tid
     }
 
-    private fun encodePrelude(
-        binding: ConfinedBinding,
-        worker: WorkerOwner,
-        admittedIndex: Int,
-    ): ByteArray {
-        val owner = binding.owner
-        val hex = HexFormat.of()
-        return ByteBuffer
-            .allocate(LIVE_PRELUDE_BYTES)
-            .put(LIVE_PRELUDE_MAGIC)
-            .putInt(1)
-            .putInt(owner.ownerPid.value)
-            .putLong(owner.ownerStartTicks)
-            .putLong(owner.domainGeneration)
-            .put(hex.parseHex(owner.resourceGeneration))
-            .put(hex.parseHex(owner.policyDigest))
-            .put(hex.parseHex(binding.manifestDigest))
-            .putInt(worker.tid.value)
-            .putLong(worker.owner.installation.value)
-            .putLong(worker.worker.value)
-            .putLong((admittedIndex + 1).toLong())
-            .array()
-    }
-
     companion object {
         init {
             val preloaded = arrayOf(
@@ -312,6 +284,7 @@ internal class LiveWorkerAdmission(
                 ValidationSlot.ReceiverRegistered::class.java,
                 LiveBindingContext::class.java,
                 AdmittedLiveValidation::class.java,
+                ConfinedWirePreludes::class.java,
             )
             for (type in preloaded) {
                 Class.forName(type.name)
