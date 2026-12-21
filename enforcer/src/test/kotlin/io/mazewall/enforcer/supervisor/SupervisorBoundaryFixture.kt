@@ -140,35 +140,12 @@ internal class SupervisorBoundaryFixture {
         socketHelpers: SocketHelperPool = helperPool,
     ) = SupervisorSessionHandler(
         socket,
-            listener,
-            engine,
-            socketManager,
-            SupervisorRoutePreparation(memory) { 0 },
-        {
-            io.mazewall.ffi.memory.FaultingNativeArena
-            .observingClose { completion.countDown() }
-        },
-            socketHelpers,
-            admission,
-    )
-
-    fun handlerWithReplyArena(replyArena: () -> NativeArena) =
-        SupervisorSessionHandler(
-        socket,
-            listener,
-            engine,
-        object : SocketManager by sockets {
-            override fun close(fd: FileDescriptor<*, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership.Owned>) {
-                try {
-                    sockets.close(fd)
-                } finally {
-                    sessionClosed.countDown()
-                }
-            }
-        },
-            SupervisorRoutePreparation(memory) { 0 },
-            replyArena,
-            helperPool,
+        listener,
+        engine,
+        socketManager,
+        SupervisorRoutePreparation(memory) { 0 },
+        socketHelpers,
+        admission,
     )
 
     fun awaitSessionClosed() = sessionClosed.awaitOrFail("session terminal cleanup")

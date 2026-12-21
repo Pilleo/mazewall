@@ -247,6 +247,7 @@ internal class LiveDispatcherB7QualificationTest {
             repeat(8) { round ->
                 val handle = fixture.runtime.submit(domain, Callable { round + 1 })
                 assertEquals(round + 1, handle.result().toCompletableFuture().get(5, TimeUnit.SECONDS))
+                handle.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS)
             }
             assertEquals(8, recording.beginCalls.get())
             assertEquals(8, recording.endCalls.get())

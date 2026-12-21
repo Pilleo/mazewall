@@ -700,9 +700,11 @@ internal class OwnedDomain(
         physicalWorkersStopped(executor, threads) &&
             liveWorkerAdmission.receiversExited() &&
             (retirement?.finished() != false) &&
-            (preparedOperation?.isDirectResult() != true || synchronized(lock) { directReleased }) &&
-            synchronized(lock) { liveReleaseComplete(liveRelease) } &&
-            synchronized(lock) { helperRelease == HelperRelease.Released }
+            domainResourcesRetired(lock, preparedOperation?.isDirectResult() == true) { directResult ->
+                (!directResult || directReleased) &&
+                    liveReleaseComplete(liveRelease) &&
+                    helperRelease == HelperRelease.Released
+            }
 
     fun drainSnapshot(): DomainDrainSnapshot {
         // All asynchronous failure producers must physically end before a successful
@@ -713,9 +715,11 @@ internal class OwnedDomain(
             workersStopped &&
                 liveWorkerAdmission.receiversExited() &&
                 (retirement == null || outcome?.releaseAttempted == true) &&
-                (preparedOperation?.isDirectResult() != true || synchronized(lock) { directReleased }) &&
-                synchronized(lock) { liveReleaseComplete(liveRelease) } &&
-                synchronized(lock) { helperRelease == HelperRelease.Released }
+                domainResourcesRetired(lock, preparedOperation?.isDirectResult() == true) { directResult ->
+                    (!directResult || directReleased) &&
+                        liveReleaseComplete(liveRelease) &&
+                        helperRelease == HelperRelease.Released
+                }
         val live = liveWorkers()
         val retained = cleanupFailure.get()
         val liveFailure = synchronized(lock) { liveRelease?.failure }
@@ -777,6 +781,12 @@ internal class OwnedDomain(
 private val noAfterDomainCommit: () -> Unit = {}
 
 internal fun OwnedDomain.ownsThread(thread: Thread): Boolean = threads.any { it === thread }
+
+private fun domainResourcesRetired(
+    lock: Any,
+    directResult: Boolean,
+    checkRetired: (Boolean) -> Boolean,
+): Boolean = synchronized(lock) { checkRetired(directResult) }
 
 internal fun requireSupportedScopingStart(scoping: FrozenStackScoping) {
     when (scoping) {

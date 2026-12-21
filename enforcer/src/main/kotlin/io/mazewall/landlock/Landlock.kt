@@ -328,7 +328,7 @@ internal object Landlock {
         }
         return if (unsupported) {
             when (fallback) {
-                Platform.FallbackBehavior.FAIL -> LandlockApplyResult.Rejected(reason, errno)
+                Platform.FallbackBehavior.FAIL -> LandlockApplyResult.Rejected(reason, errno, unsupportedFeature = true)
                 Platform.FallbackBehavior.WARN_AND_BYPASS -> {
                     logger.warning(reason)
                     LandlockApplyResult.Bypassed(reason)
@@ -345,7 +345,7 @@ internal object Landlock {
         msg: String = "Landlock is not supported on this kernel (requires Linux kernel 5.13+ with Landlock LSM enabled) but FS rules were requested.",
     ): LandlockApplyResult =
         when (fallback) {
-            Platform.FallbackBehavior.FAIL -> LandlockApplyResult.Rejected(msg)
+            Platform.FallbackBehavior.FAIL -> LandlockApplyResult.Rejected(msg, unsupportedFeature = true)
             Platform.FallbackBehavior.WARN_AND_BYPASS -> {
                 logger.warning(msg)
                 LandlockApplyResult.Bypassed(msg)

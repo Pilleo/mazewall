@@ -2,18 +2,25 @@ package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.enforcer.api.*
 import io.mazewall.ffi.Layouts
+import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.lifecycle.*
 import io.mazewall.platform.process.*
-import io.mazewall.platform.seccomp.daemon.LoopAction
+import io.mazewall.platform.seccomp.UserNotifReplyResult
+import io.mazewall.platform.seccomp.daemon.ControlSocketFailure
+import io.mazewall.platform.seccomp.daemon.NotifResult
+import io.mazewall.platform.seccomp.daemon.NotificationProgress
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
 import io.mazewall.platform.syscall.Arch
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.TestFactory
+import java.util.concurrent.TimeUnit
 
 class SupervisorSessionMatrixTest {
     private data class Case(
@@ -23,8 +30,10 @@ class SupervisorSessionMatrixTest {
         val expectedReplies: Int = 1,
         val expectedError: Int = 0,
         val expectedInjection: Boolean = false,
-        val expectedHandled: Boolean = true,
-        val invalidState: SupervisorSessionState? = null,
+        val expectedResult: NotifResult = NotifResult.HANDLED,
+        val expectedFailureErrno: Int? = null,
+        val expectReplyFailure: Boolean = false,
+        val deadlineMillis: Long = 30_000,
     )
 
     @TestFactory
@@ -32,7 +41,13 @@ class SupervisorSessionMatrixTest {
         listOf(
             Case("continue"),
             Case("policy deny", configure = { it.decision = 0 }, expectedError = -13),
-            Case("timeout", configure = { it.engine.pollResult = SupervisorBoundaryFixture.success(0) }, expectedError = -1, expectedHandled = false),
+            Case(
+                "timeout",
+                configure = { it.engine.pollResult = SupervisorBoundaryFixture.success(0) },
+                expectedReplies = 0,
+                expectedFailureErrno = NativeConstants.ETIMEDOUT,
+                deadlineMillis = 50,
+            ),
             Case("malformed verdict", configure = { it.decision = 99 }, expectedError = -1),
             Case("oversized path frame", Arch.AMD64.open, { it.pathLength = 4097 }, expectedError = -1),
             Case("open", Arch.AMD64.open, expectedError = -1),
@@ -41,34 +56,60 @@ class SupervisorSessionMatrixTest {
             Case("connect", Arch.AMD64.connect),
             Case("accept", Arch.AMD64.accept),
             Case("secure exec without path", Arch.AMD64.execve, expectedError = -1),
-            Case("id mismatch", configure = { it.responseId = 99 }, expectedError = -1, expectedHandled = false),
-            Case("reply failure", configure = { it.replyResult = SupervisorBoundaryFixture.failure(13) }, expectedHandled = false),
+            Case("id mismatch", configure = { it.responseId = 99 }, expectedError = -1, expectedResult = NotifResult.TERMINATE),
+            Case("reply failure", configure = { it.replyResult = SupervisorBoundaryFixture.failure(13) }, expectReplyFailure = true),
             Case("injection failure", Arch.AMD64.open, { it.injectionResult = SupervisorBoundaryFixture.failure(1) }, expectedError = -1),
-            Case("protocol violation", expectedReplies = 0, expectedHandled = false, invalidState = SupervisorSessionState.ResolvingPath),
         ).map { case ->
             DynamicTest.dynamicTest(case.name) {
                 val fixture = SupervisorBoundaryFixture()
                 case.configure(fixture)
                 NativeArena.ofConfined().use { arena ->
-                    val handler = fixture.handler()
-                    val handled = if (case.invalidState == null) {
-                        handler.processNotification(fixture.notification(arena, case.nr), arena.allocate(Layouts.SECCOMP_NOTIF_RESP))
-                    } else {
-                        with(arena) { handler.readAndHandleJvmResponse(fixture.context(arena, case.nr), case.invalidState) }
-                    }
-                    if (case.expectedReplies != 0) fixture.awaitTerminalProcessing()
-                    assertEquals(case.expectedHandled, handled, "terminal result")
-                    val finalAction = with(arena) {
-                        handler.handleActiveListener(arena.allocate(Layouts.POLLFD, 2), arena.allocate(Layouts.SECCOMP_NOTIF), arena.allocate(Layouts.SECCOMP_NOTIF_RESP))
-                    }
-                    assertEquals(if (case.expectedHandled) LoopAction.Continue else LoopAction.Break, finalAction, "post-cleanup session outcome")
-                    assertEquals(case.expectedReplies, fixture.replies.size, "terminal failure must never attempt a second reply")
-                    fixture.replies.forEach { reply ->
-                        assertEquals(42L, reply.id)
-                        assertEquals(case.expectedError, reply.error)
-                        assertEquals(case.expectedInjection, reply.injected)
+                    with(arena) {
+                        fixture.handler().use { handler ->
+                            handler
+                                .beginNotification(
+                                    fixture.notification(arena, case.nr),
+                                    arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
+                                    fixture.listener,
+                                    fixture.socket,
+                                    Deadline.afterMillis(case.deadlineMillis),
+                                ).use { work ->
+                                    if (case.expectedFailureErrno != null) {
+                                        val failure = assertThrows(ControlSocketFailure::class.java) {
+                                            pollUntilDone(work)
+                                        }
+                                        assertEquals(case.expectedFailureErrno, failure.errno)
+                                    } else {
+                                        val ready = pollUntilDone(work)
+                                        assertEquals(case.expectedResult, ready.result, "terminal result")
+                                        val replyResult = ready.reply()
+                                        if (case.expectReplyFailure) {
+                                            assertInstanceOf(UserNotifReplyResult.Failed::class.java, replyResult)
+                                        } else {
+                                            assertEquals(UserNotifReplyResult.Sent, replyResult)
+                                        }
+                                    }
+                                    assertEquals(case.expectedReplies, fixture.replies.size, "terminal failure must never attempt a second reply")
+                                    fixture.replies.forEach { reply ->
+                                        assertEquals(42L, reply.id)
+                                        assertEquals(case.expectedError, reply.error)
+                                        assertEquals(case.expectedInjection, reply.injected)
+                                    }
+                                }
+                        }
                     }
                 }
             }
         }
+
+    context(arena: NativeArena)
+    private fun pollUntilDone(work: io.mazewall.platform.seccomp.daemon.NotificationWork): NotificationProgress.Ready {
+        val waitUntil = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (System.nanoTime() < waitUntil) {
+            val progress = work.poll()
+            if (progress is NotificationProgress.Ready) return progress
+            Thread.onSpinWait()
+        }
+        error("NotificationWork did not reach Ready within 5 seconds")
+    }
 }

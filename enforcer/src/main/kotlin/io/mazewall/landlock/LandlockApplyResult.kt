@@ -42,6 +42,7 @@ internal sealed interface LandlockApplyResult {
         val reason: String,
         val errno: Int? = null,
         val cause: Throwable? = null,
+        val unsupportedFeature: Boolean = false,
     ) : LandlockApplyResult
 
     /**
@@ -68,10 +69,10 @@ internal fun LandlockApplyResult.toFailure(): Throwable =
 internal fun LandlockApplyResult.Rejected.toException(): Throwable {
     cause?.let { return it }
     val errno = errno
-    if (errno == NativeConstants.ENOSYS ||
+    if (unsupportedFeature ||
+        errno == NativeConstants.ENOSYS ||
         errno == NativeConstants.EOPNOTSUPP ||
-        errno == NativeConstants.ENOPKG ||
-        reason.contains("not supported", ignoreCase = true)
+        errno == NativeConstants.ENOPKG
     ) {
         return UnsupportedKernelFeatureException(reason)
     }

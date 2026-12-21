@@ -6,19 +6,22 @@ import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
-import io.mazewall.ffi.memory.PollFdSegment
 import io.mazewall.ffi.memory.writeInt
 import io.mazewall.ffi.memory.writeLong
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.lifecycle.*
 import io.mazewall.platform.process.*
-import io.mazewall.platform.seccomp.daemon.LoopAction
+import io.mazewall.platform.seccomp.UserNotifReplyResult
+import io.mazewall.platform.seccomp.daemon.ControlSocketFailure
+import io.mazewall.platform.seccomp.daemon.NotificationProgress
+import io.mazewall.platform.seccomp.daemon.ReceiveOutcome
+import io.mazewall.platform.seccomp.daemon.UserNotifReceive
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
 import io.mazewall.platform.syscall.Arch
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
@@ -28,29 +31,28 @@ class SupervisorSessionHandlerTest {
         val fixture = SupervisorBoundaryFixture()
         NativeArena.ofConfined().use { arena ->
             with(arena) {
-            fixture.handler().use { handler ->
-                handler
-                    .beginNotification(
-                    arena.allocate(Layouts.SECCOMP_NOTIF).also(::notification),
-                    arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
-                    fixture.listener,
-                    fixture.socket,
-                    io.mazewall.platform.lifecycle.Deadline
-                        .afterMillis(30_000),
-                ).use { work ->
-                    var progress: io.mazewall.platform.seccomp.daemon.NotificationProgress
-                    do {
-                        progress = work.poll()
-                    } while (progress is io.mazewall.platform.seccomp.daemon.NotificationProgress.Await)
-                    val ready = progress as io.mazewall.platform.seccomp.daemon.NotificationProgress.Ready
-                    assertEquals(emptyList<KernelReply>(), fixture.replies)
-                    assertEquals(1, fixture.writeCount)
-                    assertEquals(1, fixture.readCount)
-                    assertEquals(io.mazewall.platform.seccomp.UserNotifReplyResult.Sent, ready.reply())
-                    assertEquals(listOf(KernelReply(42, 0, 1, false)), fixture.replies)
+                fixture.handler().use { handler ->
+                    handler
+                        .beginNotification(
+                            arena.allocate(Layouts.SECCOMP_NOTIF).also(::notification),
+                            arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
+                            fixture.listener,
+                            fixture.socket,
+                            Deadline.afterMillis(30_000),
+                        ).use { work ->
+                            var progress: NotificationProgress
+                            do {
+                                progress = work.poll()
+                            } while (progress is NotificationProgress.Await)
+                            val ready = progress as NotificationProgress.Ready
+                            assertEquals(emptyList<KernelReply>(), fixture.replies)
+                            assertEquals(1, fixture.writeCount)
+                            assertEquals(1, fixture.readCount)
+                            assertEquals(UserNotifReplyResult.Sent, ready.reply())
+                            assertEquals(listOf(KernelReply(42, 0, 1, false)), fixture.replies)
+                        }
                 }
             }
-        }
         }
     }
 
@@ -62,7 +64,7 @@ class SupervisorSessionHandlerTest {
         fixture.engine.onIoctl = { fd, command, buffer ->
             if (command == IoctlCommand.SECCOMP_IOCTL_NOTIF_RECV.code) {
                 if (++receives == 1) {
-                    SupervisorBoundaryFixture.failure(4)
+                    SupervisorBoundaryFixture.failure(NativeConstants.EINTR)
                 } else {
                     notification(buffer)
                     SupervisorBoundaryFixture.success(0)
@@ -72,12 +74,23 @@ class SupervisorSessionHandlerTest {
             }
         }
         NativeArena.ofConfined().use { arena ->
-            val poll = arena.allocate(Layouts.POLLFD, 2)
-            PollFdSegment.of(poll.asSlice(0, Layouts.POLLFD_SIZE)).setRevents(NativeConstants.POLLIN)
-            val result = with(arena) { fixture.handler().handleActiveListener(poll, arena.allocate(Layouts.SECCOMP_NOTIF), arena.allocate(Layouts.SECCOMP_NOTIF_RESP)) }
-            assertEquals(LoopAction.Continue, result)
-            PollFdSegment.of(poll.asSlice(0, Layouts.POLLFD_SIZE)).setRevents(NativeConstants.POLLIN)
-            with(arena) { fixture.handler().handleActiveListener(poll, arena.allocate(Layouts.SECCOMP_NOTIF), arena.allocate(Layouts.SECCOMP_NOTIF_RESP)) }
+            val notif = arena.allocate(Layouts.SECCOMP_NOTIF)
+            assertEquals(ReceiveOutcome.RetryAfterPoll, UserNotifReceive.receiveOne(fixture.engine.raw, fixture.listener, notif))
+            assertEquals(ReceiveOutcome.Received, UserNotifReceive.receiveOne(fixture.engine.raw, fixture.listener, notif))
+            with(arena) {
+                fixture.handler().use { handler ->
+                    handler
+                        .beginNotification(notif, arena.allocate(Layouts.SECCOMP_NOTIF_RESP), fixture.listener, fixture.socket, Deadline.afterMillis(30_000))
+                        .use { work ->
+                            var progress: NotificationProgress
+                            do {
+                                progress = work.poll()
+                            } while (progress is NotificationProgress.Await)
+                            val ready = progress as NotificationProgress.Ready
+                            assertEquals(UserNotifReplyResult.Sent, ready.reply())
+                        }
+                }
+            }
         }
         assertEquals(2, receives)
         assertEquals(listOf(KernelReply(42, 0, 1, false)), fixture.replies)
@@ -88,21 +101,54 @@ class SupervisorSessionHandlerTest {
         val fixture = SupervisorBoundaryFixture()
         fixture.replyResult = SupervisorBoundaryFixture.failure(13)
         NativeArena.ofConfined().use { arena ->
-            val notification = arena.allocate(Layouts.SECCOMP_NOTIF).also(::notification)
-            assertFalse(fixture.handler().processNotification(notification, arena.allocate(Layouts.SECCOMP_NOTIF_RESP)))
+            with(arena) {
+                fixture.handler().use { handler ->
+                    handler
+                        .beginNotification(
+                            arena.allocate(Layouts.SECCOMP_NOTIF).also(::notification),
+                            arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
+                            fixture.listener,
+                            fixture.socket,
+                            Deadline.afterMillis(30_000),
+                        ).use { work ->
+                            var progress: NotificationProgress
+                            do {
+                                progress = work.poll()
+                            } while (progress is NotificationProgress.Await)
+                            val ready = progress as NotificationProgress.Ready
+                            val failed = assertInstanceOf(UserNotifReplyResult.Failed::class.java, ready.reply())
+                            assertEquals(13, failed.errno)
+                        }
+                }
+            }
         }
         assertEquals(1, fixture.replies.size)
         assertEquals(1, fixture.sockets.closeCalledCount.get())
     }
 
     @Test
-    fun `request write failure is answered once with EPERM before session termination`() {
+    fun `request write failure surfaces ControlSocketFailure without emitting a reply`() {
         val fixture = SupervisorBoundaryFixture()
         fixture.engine.memory.onWrite = { _, _, _ -> SupervisorBoundaryFixture.failure(13) }
         NativeArena.ofConfined().use { arena ->
-            assertFalse(fixture.handler().processNotification(arena.allocate(Layouts.SECCOMP_NOTIF).also(::notification), arena.allocate(Layouts.SECCOMP_NOTIF_RESP)))
+            with(arena) {
+                fixture.handler().use { handler ->
+                    handler
+                        .beginNotification(
+                            arena.allocate(Layouts.SECCOMP_NOTIF).also(::notification),
+                            arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
+                            fixture.listener,
+                            fixture.socket,
+                            Deadline.afterMillis(30_000),
+                        ).use { work ->
+                            assertEquals(NotificationProgress.Await, work.poll())
+                            val failure = assertThrows(ControlSocketFailure::class.java) { work.poll() }
+                            assertEquals(13, failure.errno)
+                        }
+                }
+            }
         }
-        assertEquals(listOf(KernelReply(42, -1, 0, false)), fixture.replies)
+        assertEquals(0, fixture.replies.size)
     }
 
     @Test
@@ -110,21 +156,51 @@ class SupervisorSessionHandlerTest {
         val fixture = SupervisorBoundaryFixture()
         fixture.engine.memory.onWrite = { _, _, _ -> throw OutOfMemoryError("test heap exhaustion") }
         NativeArena.ofConfined().use { arena ->
-            assertThrows(OutOfMemoryError::class.java) {
-                fixture.handler().processNotification(arena.allocate(Layouts.SECCOMP_NOTIF).also(::notification), arena.allocate(Layouts.SECCOMP_NOTIF_RESP))
+            with(arena) {
+                fixture.handler().use { handler ->
+                    handler
+                        .beginNotification(
+                            arena.allocate(Layouts.SECCOMP_NOTIF).also(::notification),
+                            arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
+                            fixture.listener,
+                            fixture.socket,
+                            Deadline.afterMillis(30_000),
+                        ).use { work ->
+                            assertEquals(NotificationProgress.Await, work.poll())
+                            assertThrows(OutOfMemoryError::class.java) { work.poll() }
+                        }
+                }
             }
         }
         assertEquals(0, fixture.replies.size)
     }
 
     @Test
-    fun `post-terminal verdict observations cannot emit another reply`() {
+    fun `post-terminal poll cannot emit another reply`() {
         val fixture = SupervisorBoundaryFixture()
         NativeArena.ofConfined().use { arena ->
-            val handled = with(arena) { fixture.handler().readAndHandleJvmResponse(fixture.context(arena), SupervisorSessionState.Replied) }
-            assertFalse(handled)
+            with(arena) {
+                fixture.handler().use { handler ->
+                    handler
+                        .beginNotification(
+                            arena.allocate(Layouts.SECCOMP_NOTIF).also(::notification),
+                            arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
+                            fixture.listener,
+                            fixture.socket,
+                            Deadline.afterMillis(30_000),
+                        ).use { work ->
+                            var progress: NotificationProgress
+                            do {
+                                progress = work.poll()
+                            } while (progress is NotificationProgress.Await)
+                            val ready = progress as NotificationProgress.Ready
+                            assertEquals(UserNotifReplyResult.Sent, ready.reply())
+                            assertThrows(IllegalStateException::class.java) { work.poll() }
+                        }
+                }
+            }
         }
-        assertEquals(0, fixture.replies.size)
+        assertEquals(1, fixture.replies.size)
     }
 
     private fun notification(buffer: ManagedSegment) {

@@ -364,7 +364,11 @@ internal class LandlockSession(
 
     private fun rejectInstallFailure(failure: Throwable): LandlockApplyResult {
         interpretTerminalEffects(transition(LandlockInstallEvent.Failed(failure)), failure)
-        return LandlockApplyResult.Rejected(failure.message ?: failure.javaClass.name, cause = failure)
+        return LandlockApplyResult.Rejected(
+            failure.message ?: failure.javaClass.name,
+            cause = failure,
+            unsupportedFeature = failure is UnsupportedKernelFeatureException,
+        )
     }
 
     private fun applyUnsupportedAbi(): LandlockApplyResult {

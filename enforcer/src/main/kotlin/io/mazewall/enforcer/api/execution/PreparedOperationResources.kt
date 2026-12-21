@@ -1,7 +1,6 @@
 package io.mazewall.enforcer.api.execution
 
 import io.mazewall.enforcer.api.CanonicalPolicyArtifact
-import io.mazewall.enforcer.api.OperationAdapter
 import io.mazewall.enforcer.api.OperationBinding
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyDefinition
@@ -18,10 +17,7 @@ import io.mazewall.ffi.enforcer.internal.ImplementationArtifact
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.RuntimeSnapshot
 import io.mazewall.platform.fd.ResourceRetirement
-import java.lang.invoke.MethodType
 import java.nio.file.Path
-import java.security.MessageDigest
-import java.util.HexFormat
 
 /**
  * Genuine resource acquisitions and measured deployment identity, resolved before review/setup.
@@ -156,10 +152,11 @@ public class PreparedOperationResources private constructor(
     public val resourceGeneration: String =
         when (storage) {
             is Storage.Direct -> storage.metadata.generation
-            is Storage.Legacy -> HexFormat.of().formatHex(
-                MessageDigest
-                    .getInstance("SHA-256")
-                    .digest((storage.resources.generation + "\u0000" + storage.artifact.generation + "\u0000" + implementationClass.name + "\u0000" + implementationSha256).toByteArray()),
+            is Storage.Legacy -> DirectResolutionCapture.resourceGeneration(
+                storage.resources.generation,
+                storage.artifact.generation,
+                implementationClass,
+                implementationSha256,
             )
         }
 
@@ -187,13 +184,8 @@ public class PreparedOperationResources private constructor(
             is Storage.Legacy -> storage
         }
         check(legacy.phase == LegacyPhase.AVAILABLE && !legacy.retirementStarted) { "Prepared operation resources have already been consumed or closed" }
-        require(runtime == policy.runtime && policyJson == policy.toJson()) { "Prepared resources do not match reviewed policy/runtime" }
         check(legacy.native.engineIdentity === engine.engineIdentity) { "Prepared resources belong to a different native engine" }
-        require(
-            binding.implementationSha256 == implementationSha256 && binding.resourceGeneration == resourceGeneration,
-        ) { "Reviewed implementation/resource generation does not match actual acquisitions" }
-        if (strictRecipe || definition.allowedFsWritePaths.isNotEmpty()) require(abi >= TRUNCATE_ABI) { "Read-only/read-write recipes require Landlock ABI 3+ for truncate coverage" }
-        if (definition.requiresLandlockNet) require(abi >= io.mazewall.landlock.LandlockRules.ABI_NET) { "TCP port policies require Landlock ABI 4+ (Linux 6.7+)" }
+        validateDirectClaim(binding, policy, abi)
         validateMember(binding, legacy.artifact)
         validate()
         legacy.phase = LegacyPhase.TRANSFERRED
@@ -227,39 +219,18 @@ public class PreparedOperationResources private constructor(
         binding: OperationBinding,
         artifact: ImplementationArtifact,
     ) {
-        when (binding.adapter) {
-            OperationAdapter.CALLABLE -> requireMember(checkNotNull(binding.adapterIdentity["entryPoint"]), artifact)
-            OperationAdapter.SPRING_METHOD -> {
-                require(binding.adapterIdentity["className"] == implementationClass.name) { "Reviewed target class differs from actual selected class" }
-                requireMember(checkNotNull(binding.adapterIdentity["methodDescriptor"]), artifact)
-            }
-            OperationAdapter.KOOG_TOOL -> throw IllegalArgumentException("Koog actual tool binding belongs to the process adapter")
-        }
-    }
-
-    private fun requireMember(
-        descriptor: String,
-        artifact: ImplementationArtifact,
-    ) {
-        val method = requireNotNull(
-            implementationClass.methods.singleOrNull { method ->
-            method.name + MethodType.methodType(method.returnType, method.parameterTypes.toList()).toMethodDescriptorString() ==
-            descriptor
-        },
-        ) {
-            "Reviewed JVM method descriptor does not resolve on actual implementation"
-        }
-        artifact.requireMemberOrigin(method.declaringClass)
+        val declaring = DirectResolutionCapture.resolveBoundMethodDeclaringClass(
+            binding,
+            implementationClass,
+            classMismatchMessage = "Reviewed target class differs from actual selected class",
+            missingMethodMessage = "Reviewed JVM method descriptor does not resolve on actual implementation",
+        )
+        artifact.requireMemberOrigin(declaring)
     }
 
     override fun close() {
         when (storage) {
-            is Storage.Direct -> when (val outcome = storage.owner.retire()) {
-                is DirectResolutionCapture.Retirement.Complete -> Unit
-                is DirectResolutionCapture.Retirement.Pending -> throw DirectPendingException()
-                is DirectResolutionCapture.Retirement.Unknown -> throw DirectUnknownException(outcome.history)
-                DirectResolutionCapture.Retirement.Transferred -> Unit
-            }
+            is Storage.Direct -> storage.owner.close()
             is Storage.Legacy -> synchronized(this) { if (storage.phase == LegacyPhase.AVAILABLE) retireLegacy(storage) }
         }
     }

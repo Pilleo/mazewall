@@ -100,9 +100,6 @@ internal class SupervisorDaemonManager
     }
 
     private var confinedCommitted = false
-    private var confinedStartupFailure: Throwable? = null
-    private var confinedPtracerFailure: Throwable? = null
-    private var confinedMetadataFailure: Throwable? = null
     private var provisioning = PoolProvisioning.Legacy
     private var confinedAttempted = false
 
@@ -119,10 +116,8 @@ internal class SupervisorDaemonManager
 
     internal fun prepareConfinedReadBootstrap(): SupervisorContext {
         requirePlatformThread()
-        synchronized(daemonLock) {
-            ContainmentChildLaunch.requireUnfiltered("SupervisorDaemon")
-            return getOrSpawn(PoolProvisioning.PrestartedConfined, engine)
-        }
+        ContainmentChildLaunch.requireUnfiltered("SupervisorDaemon")
+        return getOrSpawn(PoolProvisioning.PrestartedConfined, engine)
     }
 
     /**
@@ -130,32 +125,74 @@ internal class SupervisorDaemonManager
      */
     public fun getOrSpawnSharedDaemon(callerNative: NativeEngine = engine): SupervisorContext = getOrSpawn(PoolProvisioning.Legacy, callerNative)
 
+    private sealed interface SpawnStep {
+        class Ready(
+            val context: SupervisorContext,
+        ) : SpawnStep
+
+        class ReportDefunct(
+            val context: SupervisorContext,
+            val exitCode: Int,
+            val returnedContext: SupervisorContext?,
+        ) : SpawnStep
+    }
+
     private fun getOrSpawn(
         requested: PoolProvisioning,
         callerNative: NativeEngine,
     ): SupervisorContext {
-        synchronized(daemonLock) {
-            check(!confinedAttempted || requested == PoolProvisioning.PrestartedConfined) { "Confined daemon cannot switch to legacy mode" }
-            when (val handle = daemonHandle) {
-                is DaemonHandle.Running -> {
-                    check(requested == provisioning) { "Supervisor daemon mode differs from requested bootstrap" }
-                    if (handle.context.daemonProcess.isAlive) {
-                        DaemonPtracer.authorize(callerNative, handle.context.daemonProcess)
-                        return handle.context
-                    }
-                    markDefunct(handle.context, handle.context.daemonProcess.exitValue())
-                    cleanupDaemon(handle.context)
+        while (true) {
+            val step = synchronized(daemonLock) { resolveOrSpawnLocked(requested, callerNative) }
+            when (step) {
+                is SpawnStep.Ready -> return step.context
+                is SpawnStep.ReportDefunct -> {
+                    reportUnexpectedExit(step.context, step.exitCode)
+                    step.returnedContext?.let { return it }
                 }
-                is DaemonHandle.Defunct -> cleanupDaemon(handle.context)
-                DaemonHandle.NotStarted -> retirePendingResources()
             }
-            if (requested == PoolProvisioning.PrestartedConfined) {
-                check(!confinedAttempted) { "Confined daemon startup is spent; no replacement is permitted" }
-                confinedAttempted = true
-            }
-            provisioning = requested
-            return spawnDaemon()
         }
+    }
+
+    private fun resolveOrSpawnLocked(
+        requested: PoolProvisioning,
+        callerNative: NativeEngine,
+    ): SpawnStep {
+        check(!confinedAttempted || requested == PoolProvisioning.PrestartedConfined) { "Confined daemon cannot switch to legacy mode" }
+        val existing = checkExistingDaemonLocked(requested, callerNative)
+        if (existing != null) return existing
+        if (requested == PoolProvisioning.PrestartedConfined) {
+            check(!confinedAttempted) { "Confined daemon startup is spent; no replacement is permitted" }
+            confinedAttempted = true
+        }
+        provisioning = requested
+        val spawned = spawnDaemon()
+        return if (!spawned.daemonProcess.isAlive && markDefunctIfRunning(spawned)) {
+            SpawnStep.ReportDefunct(spawned, spawned.daemonProcess.exitValue(), spawned)
+        } else {
+            SpawnStep.Ready(spawned)
+        }
+    }
+
+    private fun checkExistingDaemonLocked(
+        requested: PoolProvisioning,
+        callerNative: NativeEngine,
+    ): SpawnStep? {
+        when (val handle = daemonHandle) {
+            is DaemonHandle.Running -> {
+                check(requested == provisioning) { "Supervisor daemon mode differs from requested bootstrap" }
+                if (handle.context.daemonProcess.isAlive) {
+                    DaemonPtracer.authorize(callerNative, handle.context.daemonProcess)
+                    return SpawnStep.Ready(handle.context)
+                }
+                if (markDefunctIfRunning(handle.context)) {
+                    return SpawnStep.ReportDefunct(handle.context, handle.context.daemonProcess.exitValue(), null)
+                }
+                cleanupDaemon(handle.context)
+            }
+            is DaemonHandle.Defunct -> cleanupDaemon(handle.context)
+            DaemonHandle.NotStarted -> retirePendingResources()
+        }
+        return null
     }
 
     /**
@@ -185,9 +222,20 @@ internal class SupervisorDaemonManager
         context: SupervisorContext,
         exitCode: Int,
     ) {
+        if (!markDefunctIfRunning(context)) return
+        reportUnexpectedExit(context, exitCode)
+    }
+
+    private fun markDefunctIfRunning(context: SupervisorContext): Boolean {
         val current = daemonHandle
-        if (current !is DaemonHandle.Running || current.context.daemonProcess != context.daemonProcess) return
-        if (!handleRef.compareAndSet(current, DaemonHandle.Defunct(context))) return
+        if (current !is DaemonHandle.Running || current.context.daemonProcess != context.daemonProcess) return false
+        return handleRef.compareAndSet(current, DaemonHandle.Defunct(context))
+    }
+
+    private fun reportUnexpectedExit(
+        context: SupervisorContext,
+        exitCode: Int,
+    ) {
         logger.severe("SupervisorDaemon (PID=${context.daemonProcess.pid()}) exited unexpectedly with exit code $exitCode!")
         logger.severe("Last daemon log lines:")
         val reportLines = context.logTail.reportLines()
@@ -203,33 +251,25 @@ internal class SupervisorDaemonManager
     }
 
     private fun cleanupDaemon(context: SupervisorContext) {
-        if (provisioning == PoolProvisioning.PrestartedConfined) {
-            cleanupConfinedDaemon(context)
-            return
+        val resources = when (provisioning) {
+            PoolProvisioning.PrestartedConfined -> checkNotNull(ownedResources)
+            PoolProvisioning.Legacy -> ownedResources
         }
-        DaemonPtracer.retire(engine, context.daemonProcess)
-        val resources = ownedResources ?: return
-        check(resources.process === context.daemonProcess) { "Daemon resource ownership mismatch" }
-        daemonHandle = DaemonHandle.NotStarted
-        resources.use {
-            if (context.daemonProcess.isAlive) triggerDaemonShutdown(context.socketPath, context.daemonProcess)
-        }
-        ownedResources = null
-    }
-
-    private fun cleanupConfinedDaemon(context: SupervisorContext) {
-        val resources = checkNotNull(ownedResources)
         val process = context.daemonProcess
-        check(resources.process === process) { "Daemon resource ownership mismatch" }
-        daemonHandle = DaemonHandle.NotStarted
+        if (resources != null) {
+            check(resources.process === process) { "Daemon resource ownership mismatch" }
+            daemonHandle = DaemonHandle.NotStarted
+        }
         val cleanup = ResourceRetirement()
         cleanup.attempt { DaemonPtracer.retire(engine, process) }
-        cleanup.attempt {
-            if (process.isAlive) triggerDaemonShutdown(context.socketPath, process)
-        }
-        cleanup.attempt {
-            resources.close()
-            ownedResources = null
+        if (resources != null) {
+            cleanup.attempt {
+                if (process.isAlive) triggerDaemonShutdown(context.socketPath, process)
+            }
+            cleanup.attempt {
+                resources.close()
+                ownedResources = null
+            }
         }
         cleanup.finish()
     }
@@ -261,7 +301,6 @@ internal class SupervisorDaemonManager
         try {
             startup.runStartup(::startDaemon)
         } catch (failure: Throwable) {
-            confinedStartupFailure = failure
             val process = confinedOriginalProcess
             if (process != null && !confinedCommitted) retireFailedStartupPtracer(process, failure) else throw failure
         }
@@ -272,11 +311,9 @@ internal class SupervisorDaemonManager
             DaemonPtracer.retire(engine, process)
             null
         } catch (failure: InterruptedException) {
-            confinedPtracerFailure = failure
             Thread.currentThread().interrupt()
             failure
         } catch (failure: Throwable) {
-            confinedPtracerFailure = failure
             failure
         }
         if (bookkeepingFailure == null) throw startupFailure
@@ -284,7 +321,6 @@ internal class SupervisorDaemonManager
         val selected = try {
             CleanupFailures.merge(startupFailure, bookkeepingFailure)
         } catch (metadataFailure: Throwable) {
-            confinedMetadataFailure = metadataFailure
             originalFatal ?: (metadataFailure as? Error) ?: startupFailure
         }
         throw selected
@@ -362,7 +398,6 @@ internal class SupervisorDaemonManager
         }
         ownedResources = resources
         daemonHandle = running
-        if (!daemonProcess.isAlive) markDefunct(context, daemonProcess.exitValue())
         return context
     }
 

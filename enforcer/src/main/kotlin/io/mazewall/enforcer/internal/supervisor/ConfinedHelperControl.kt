@@ -1,6 +1,5 @@
 package io.mazewall.enforcer.internal.supervisor
 
-import io.mazewall.enforcer.internal.execution.HelperBinding
 import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
 import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 import io.mazewall.ffi.enforcer.networking.ConfinedHelperChannel
@@ -11,13 +10,10 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Deadline
-import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.seccomp.daemon.LiveListenerAdmission
 import io.mazewall.platform.seccomp.daemon.PreludeOutcome
 import io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
-import java.nio.ByteBuffer
-import java.util.HexFormat
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -26,11 +22,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 
-private const val CONTROL_PRELUDE = 0xe4
-private const val LIVE_PRELUDE = 0xe5
-private const val LIVE_PRELUDE_BYTES = 148
 private const val LIVE_ATTEMPT_LIMIT = 200
-private const val LIVE_DIGEST_BYTES = 32
 private const val CONVERSATION_POLL_NANOS = 25_000_000L
 
 /** Private control adapter; the existing accepted-connection owner retains its socket. */
@@ -218,12 +210,12 @@ internal class ConfinedHelperControl(
         val cap = ConfinedDeadline.mint(native) { TimeUnit.MILLISECONDS.toNanos(deadline.remainingMillis().toLong()) }
         when (channel.peekByte(cap)) {
             0 -> return PreludeOutcome.LegacyListener
-            CONTROL_PRELUDE -> Unit
-            LIVE_PRELUDE -> return acceptLiveListener(socket, channel, cap)
+            ConfinedWirePreludes.CONTROL_MAGIC -> Unit
+            ConfinedWirePreludes.LIVE_MAGIC -> return acceptLiveListener(socket, channel, cap)
             else -> throw IllegalArgumentException("Unknown confined control prelude")
         }
         authenticate(socket)
-        check(channel.receive(1, cap).single() == CONTROL_PRELUDE.toByte()) { "Confined control marker changed" }
+        check(channel.receive(1, cap).single() == ConfinedWirePreludes.CONTROL_MARKER) { "Confined control marker changed" }
         val received = channel.receiveFrame(cap)
         val frame = received.frame
         check(frame.binding.owner.ownerPid == bootstrap.parent.identity.pid && frame.binding.owner.ownerStartTicks == bootstrap.parent.identity.startTimeTicks) {
@@ -249,23 +241,10 @@ internal class ConfinedHelperControl(
         deadline: ConfinedDeadline,
     ): PreludeOutcome {
         authenticate(socket)
-        check(channel.receive(1, deadline).single() == LIVE_PRELUDE.toByte()) { "Live prelude marker changed" }
-        val input = ByteBuffer.wrap(channel.receive(LIVE_PRELUDE_BYTES, deadline))
-        check(input.int == 1) { "Unsupported Live prelude version" }
-        val pid = Pid(input.int)
-        val start = input.long
-        val generation = input.long
-
-        fun digest(): String = HexFormat.of().formatHex(ByteArray(LIVE_DIGEST_BYTES).also(input::get))
-        val resource = digest()
-        val policy = digest()
-        val manifest = digest()
-        val tid = input.int
-        val installation = input.long
-        val worker = input.long
-        val serial = input.long
-        check(tid > 0 && installation > 0 && worker > 0 && serial > 0 && !input.hasRemaining()) { "Malformed Live prelude" }
-        val requested = ConfinedBinding(HelperBinding(pid, start, generation, resource, policy), manifest)
+        check(channel.receive(1, deadline).single() == ConfinedWirePreludes.LIVE_MARKER) { "Live prelude marker changed" }
+        val decoded = ConfinedWirePreludes.decodeLivePrelude(channel.receive(ConfinedWirePreludes.LIVE_PAYLOAD_BYTES, deadline))
+        val requested = decoded.binding
+        val serial = decoded.serial
         val admission = LiveAdmission(socket)
         val result = PreludeOutcome.LiveListener(admission)
         return synchronized(gate) {

@@ -7,6 +7,7 @@ import io.mazewall.platform.engine.*
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.lifecycle.*
 import io.mazewall.platform.process.*
+import io.mazewall.platform.seccomp.daemon.NotificationProgress
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
 import io.mazewall.platform.syscall.Arch
@@ -46,13 +47,25 @@ class SupervisorSocketSessionTest {
                 }
             }
         }.use { pool ->
-            val handler = SupervisorSessionHandler(fixture.socket, fixture.listener, fixture.engine, fixture.sockets, socketHelpers = pool)
+            val handler = fixture.handler(socketHelpers = pool)
             NativeArena.ofConfined().use { arena ->
-                // Direct approved connect route avoids tracee-memory inspection in this lifecycle test.
-                assertTrue(with(arena) { handler.readAndHandleJvmResponse(fixture.context(arena, Arch.AMD64.connect)) })
+                with(arena) {
+                    val work = handler.beginNotification(
+                        fixture.notification(arena, Arch.AMD64.connect),
+                        arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
+                        fixture.listener,
+                        fixture.socket,
+                        Deadline.afterMillis(30_000),
+                    )
+                    val waitUntil = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                    while (started.count > 0 && System.nanoTime() < waitUntil) {
+                        assertEquals(NotificationProgress.Await, work.poll())
+                        Thread.onSpinWait()
+                    }
+                }
+                assertTrue(started.await(5, TimeUnit.SECONDS))
+                handler.close()
             }
-            assertTrue(started.await(5, TimeUnit.SECONDS))
-            handler.close()
             pool.close() // Cancellation schedules reap; explicit shutdown joins owned cleanup.
             assertEquals(0, fixture.replies.size)
             assertEquals(setOf(51005, 51006), fixture.closed.toSet())
