@@ -33,7 +33,7 @@ dependencies {
     testImplementation(libs.detekt.api)
     testImplementation(libs.detekt.tooling)
     testRuntimeOnly(libs.detekt.core)
-    testRuntimeOnly(libs.detekt.analysis.api.standalone)
+    testRuntimeOnly(libs.kotlin.analysis.api.standalone.implementation)
     testRuntimeOnly(libs.junit.jupiter.engine)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
