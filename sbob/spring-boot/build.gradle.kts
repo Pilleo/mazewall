@@ -212,6 +212,7 @@ dependencies {
     "integrationTestImplementation"("org.springframework.boot:spring-boot-loader-tools:${libs.versions.springBoot4.get()}")
     "integrationTestImplementation"("org.xerial:sqlite-jdbc:3.55.0.0")
     "integrationTestImplementation"(project(":sbob:core"))
+    "integrationTestImplementation"(project(":sbob:cli"))
     "integrationTestImplementation"(project(":sbob:annotations"))
     "integrationTestImplementation"(platform(libs.junit.bom))
     "integrationTestImplementation"(libs.junit.jupiter)

@@ -13,6 +13,9 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.lang.constant.ClassDesc
+import java.lang.constant.DirectMethodHandleDesc
+import java.lang.constant.DynamicCallSiteDesc
+import java.lang.constant.MethodHandleDesc
 import java.lang.constant.MethodTypeDesc
 import java.nio.file.Path
 import java.time.LocalDate
@@ -915,5 +918,53 @@ class ReflectionEscapeAndWaiverTest {
         assertTrue("org/example/RetImpl" in res.callGraph.reachableClasses)
         assertFalse("org/example/DeadIface" in res.callGraph.reachableClasses)
         assertFalse("org/example/DeadRet" in res.callGraph.reachableClasses)
+    }
+
+    @Test
+    fun `rejects invokedynamic Class forName method reference with exit code 14`(
+        @TempDir tmp: Path,
+    ) {
+        val jar =
+            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("class-forname-mref.jar")) {
+                appClass(SyntheticSpringJarBuilder.DEFAULT_START_CLASS) { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "main", "([Ljava/lang/String;)V") { code ->
+                        val bsm =
+                            MethodHandleDesc.ofMethod(
+                                DirectMethodHandleDesc.Kind.STATIC,
+                                ClassDesc.ofInternalName("java/lang/invoke/LambdaMetafactory"),
+                                "metafactory",
+                                MethodTypeDesc.ofDescriptor(
+                                    "(Ljava/lang/invoke/MethodHandles\$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;" +
+                                        "Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)" +
+                                        "Ljava/lang/invoke/CallSite;",
+                                ),
+                            )
+                        val forNameHandle =
+                            MethodHandleDesc.ofMethod(
+                                DirectMethodHandleDesc.Kind.STATIC,
+                                ClassDesc.ofInternalName("java/lang/Class"),
+                                "forName",
+                                MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)Ljava/lang/Class;"),
+                            )
+                        code.invokedynamic(
+                            DynamicCallSiteDesc.of(
+                                bsm,
+                                "apply",
+                                MethodTypeDesc.ofDescriptor("()Ljava/util/function/Function;"),
+                                MethodTypeDesc.ofDescriptor("(Ljava/lang/Object;)Ljava/lang/Object;"),
+                                forNameHandle,
+                                MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)Ljava/lang/Class;"),
+                            ),
+                        )
+                        code.pop()
+                        code.return_()
+                    }
+                }
+            }
+
+        val ex = assertThrows(SbobFailureException::class.java) {
+            SbobGenerator.analyze(FatJarUniverse.open(jar))
+        }
+        assertEquals(ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE, ex.exitCode)
     }
 }

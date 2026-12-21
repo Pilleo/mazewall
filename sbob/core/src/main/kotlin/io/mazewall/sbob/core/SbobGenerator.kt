@@ -11,6 +11,7 @@ import io.mazewall.sbob.core.internal.RtaCallGraphEngine
 import io.mazewall.sbob.core.internal.RuntimeProfileProjector
 import io.mazewall.sbob.core.internal.SbobExplainBuilder
 import io.mazewall.sbob.core.internal.ScopedEntrypointAnalyzer
+import io.mazewall.sbob.core.internal.SinkSiteManifestBuilder
 import io.mazewall.sbob.core.internal.UnsoundnessGuard
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.SbobFailureException
@@ -28,6 +29,8 @@ public object SbobGenerator {
     private data class DetailedAnalysis(
         val resolvedUniverse: ClasspathUniverse,
         val result: GeneratorResult,
+        val aotGraph: AotBeanGraphExtractor.ExtractedAotGraph,
+        val reachability: ReachabilityMetadataParser.ParsedMetadata,
         val outcome: RtaCallGraphEngine.AnalysisOutcome,
         val logging: LoggingConfigAnalyzer.LoggingAnalysisResult,
         val librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries,
@@ -66,6 +69,25 @@ public object SbobGenerator {
             )
         }
     }
+
+    /** Analyzes [universe] and returns a three-tier [SinkSiteManifest] for offline reconciliation. */
+    public fun sinkSites(
+        universe: ClasspathUniverse,
+        options: GeneratorOptions = GeneratorOptions(),
+    ): SinkSiteManifest =
+        JdkRuntimeIndex.open(options.targetJdkHome).use { jdkIndex ->
+            val detailed = analyzeDetailed(resolveMultiRelease(universe, jdkIndex), options, jdkIndex)
+            SinkSiteManifestBuilder.build(
+                universe = detailed.resolvedUniverse,
+                result = detailed.result,
+                aotGraph = detailed.aotGraph,
+                outcome = detailed.outcome,
+                jdkIndex = jdkIndex,
+                reachability = detailed.reachability,
+                waivers = options.waivers,
+                librarySummaries = detailed.librarySummaries,
+            )
+        }
 
     private fun resolveMultiRelease(
         universe: ClasspathUniverse,
@@ -136,6 +158,6 @@ public object SbobGenerator {
                 jdkModules = jdkModules,
                 appliedLibrarySummaries = librarySummaries.toAppliedAuditList(),
             )
-        return DetailedAnalysis(universe, result, rtaOutcome, logging, librarySummaries)
+        return DetailedAnalysis(universe, result, aotGraph, reachability, rtaOutcome, logging, librarySummaries)
     }
 }

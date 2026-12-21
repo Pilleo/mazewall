@@ -53,14 +53,17 @@ class EdgeCasesAndCoverageTest {
                 appClass("com/acme/orders/OrderListener") { cb ->
                     val kafkaAnn = SyntheticSpringJarBuilder.annotation("org/springframework/kafka/annotation/KafkaListener")
                     SyntheticSpringJarBuilder.addVoidMethod(cb, "onOrder", "()V", visibleAnnotations = listOf(kafkaAnn)) { code ->
+                        code.aconst_null()
+                        code.iconst_1()
+                        code.anewarray(ClassDesc.ofInternalName("java/nio/file/OpenOption"))
+                        code.dup()
+                        code.iconst_0()
                         code.getstatic(
                             ClassDesc.ofInternalName("java/nio/file/StandardOpenOption"),
                             "WRITE",
                             ClassDesc.ofInternalName("java/nio/file/StandardOpenOption"),
                         )
-                        code.pop()
-                        code.aconst_null()
-                        code.aconst_null()
+                        code.aastore()
                         code.invokestatic(
                             ClassDesc.ofInternalName("java/nio/channels/FileChannel"),
                             "open",

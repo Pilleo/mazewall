@@ -187,4 +187,107 @@ class ScopedAiToolTest {
         assertTrue(enclave.handlerEffects.isEmpty())
         assertTrue(JvmEffect.JVM_EFFECT_FS_READ in enclave.deniedEffects)
     }
+
+    @Test
+    fun `propagates @SbobReflectiveCaller targets into @SbobScope local slice`(
+        @TempDir tmp: Path,
+    ) {
+        val okJar = buildReflectiveScopeJar(tmp.resolve("refl-scope-ok.jar"), allowedEffects = null)
+        val okRes = SbobGenerator.analyze(FatJarUniverse.open(okJar))
+        val scope = okRes.jvmProfile.scopedEntrypoints.single { it.id == "refl-enclave" }
+        assertTrue(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP in scope.handlerEffects)
+        assertTrue(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP in scope.envelopeEffects)
+
+        val tightJar = buildReflectiveScopeJar(tmp.resolve("refl-scope-tight.jar"), allowedEffects = "JVM_EFFECT_FS_READ")
+        val ex = assertThrows(SbobFailureException::class.java) {
+            SbobGenerator.analyze(FatJarUniverse.open(tightJar))
+        }
+        assertEquals(ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE, ex.exitCode)
+    }
+
+    private fun buildReflectiveScopeJar(
+        path: Path,
+        allowedEffects: String?,
+    ): Path =
+        SyntheticSpringJarBuilder.buildFatJar(path) {
+            appClass("com/acme/orders/NetworkPlugin") { cb ->
+                SyntheticSpringJarBuilder.addVoidMethod(cb, "connect", "()V") { code ->
+                    code.aconst_null()
+                    code.aconst_null()
+                    code.invokevirtual(
+                        ClassDesc.ofInternalName("java/net/Socket"),
+                        "connect",
+                        MethodTypeDesc.ofDescriptor("(Ljava/net/SocketAddress;)V"),
+                    )
+                    code.return_()
+                }
+            }
+            appClass("com/acme/orders/ReflectiveLoader") { cb ->
+                val reflAnn =
+                    SyntheticSpringJarBuilder.annotation(
+                        "io/mazewall/sbob/annotations/SbobReflectiveCaller",
+                        AnnotationElement.of(
+                            "allowedTargets",
+                            AnnotationValue.ofArray(
+                                AnnotationValue.ofClass(ClassDesc.ofInternalName("com/acme/orders/NetworkPlugin")),
+                            ),
+                        ),
+                    )
+                SyntheticSpringJarBuilder.addVoidMethod(
+                    cb,
+                    "loadAndRun",
+                    "(Ljava/lang/String;)V",
+                    invisibleAnnotations = listOf(reflAnn),
+                ) { code ->
+                    code.aload(0)
+                    code.invokestatic(
+                        ClassDesc.ofInternalName("java/lang/Class"),
+                        "forName",
+                        MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)Ljava/lang/Class;"),
+                    )
+                    code.pop()
+                    code.return_()
+                }
+            }
+            appClass("com/acme/orders/ReflectiveScopeBean") { cb ->
+                val elements = buildList {
+                    add(AnnotationElement.of("id", AnnotationValue.ofString("refl-enclave")))
+                    if (allowedEffects != null) {
+                        add(SyntheticSpringJarBuilder.stringArrayElement("allowedEffects", allowedEffects))
+                    }
+                }
+                val scopeAnn = SyntheticSpringJarBuilder.annotation("io/mazewall/sbob/annotations/SbobScope", *elements.toTypedArray())
+                SyntheticSpringJarBuilder.addVoidMethod(
+                    cb,
+                    "run",
+                    "(Ljava/lang/String;)V",
+                    invisibleAnnotations = listOf(scopeAnn),
+                ) { code ->
+                    code.aload(1)
+                    code.invokestatic(
+                        ClassDesc.ofInternalName("com/acme/orders/ReflectiveLoader"),
+                        "loadAndRun",
+                        MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)V"),
+                    )
+                    code.return_()
+                }
+            }
+            resource(
+                "BOOT-INF/classes/META-INF/native-image/app/reachability-metadata.json",
+                """{"reflection":[{"type":"com.acme.orders.NetworkPlugin"}]}""",
+            )
+            appClass(SyntheticSpringJarBuilder.DEFAULT_START_CLASS) { cb ->
+                SyntheticSpringJarBuilder.addVoidMethod(cb, "main", "([Ljava/lang/String;)V") { code ->
+                    code.new_(ClassDesc.ofInternalName("com/acme/orders/ReflectiveScopeBean"))
+                    code.dup()
+                    code.invokespecial(
+                        ClassDesc.ofInternalName("com/acme/orders/ReflectiveScopeBean"),
+                        "<init>",
+                        MethodTypeDesc.ofDescriptor("()V"),
+                    )
+                    code.pop()
+                    code.return_()
+                }
+            }
+        }
 }

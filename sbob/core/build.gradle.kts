@@ -54,3 +54,17 @@ dependencies {
     testImplementation(libs.junit.jupiter.params)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
+
+tasks.register<JavaExec>("generateJdkSinkCatalog") {
+    group = "sbob"
+    description = "Derives JDK public OS-boundary sinks from jdk-native-chokepoints.tsv against the target JDK jrt:/ image."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("io.mazewall.sbob.core.internal.JdkSinkCatalogGeneratorMain")
+    args(
+        layout.buildDirectory
+            .file("generated/jdk-sink-catalog.tsv")
+            .get()
+            .asFile.absolutePath,
+        providers.gradleProperty("targetJdkHome").orElse("").get(),
+    )
+}

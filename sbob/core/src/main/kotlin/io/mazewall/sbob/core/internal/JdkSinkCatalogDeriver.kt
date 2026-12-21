@@ -1,0 +1,369 @@
+package io.mazewall.sbob.core.internal
+
+import io.mazewall.sbob.core.MethodSignature
+import io.mazewall.sbob.schema.JvmEffect
+import java.lang.classfile.ClassFile
+import java.lang.classfile.ClassModel
+import java.lang.classfile.instruction.InvokeInstruction
+import java.net.URI
+import java.nio.charset.StandardCharsets
+import java.nio.file.FileSystems
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.TreeMap
+import java.util.TreeSet
+
+// @ref: docs/architecture/proposal-sbob-static-generator.md
+
+/**
+ * Derives public JDK OS-boundary sinks by walking backward from the small Linux native choke-point
+ * table (`jdk-native-chokepoints.tsv`) across `jrt:/`, including interface/abstract supertype
+ * dispatch (`FileSystemProvider`, `FileSystem`, `SocketImpl`, `URLStreamHandler`, `HttpClient`,
+ * `SocketFactory`, `ServerSocketFactory`).
+ */
+internal object JdkSinkCatalogDeriver {
+    const val CHOKEPOINTS_RESOURCE: String = "/io/mazewall/sbob/core/jdk-native-chokepoints.tsv"
+
+    private const val EFFECT_PREFIX = "JVM_EFFECT_"
+    private val auditedModules = listOf("java.base", "java.net.http", "java.management", "jdk.attach")
+
+    val auditedPublicClasses: Set<String> =
+        setOf(
+            "java/io/FileInputStream",
+            "java/io/FileOutputStream",
+            "java/io/FileReader",
+            "java/io/FileWriter",
+            "java/io/RandomAccessFile",
+            "java/io/PrintWriter",
+            "java/io/PrintStream",
+            "java/nio/file/Files",
+            "java/nio/channels/FileChannel",
+            "java/nio/channels/AsynchronousFileChannel",
+            "java/nio/channels/SocketChannel",
+            "java/nio/channels/ServerSocketChannel",
+            "java/nio/channels/DatagramChannel",
+            "java/nio/channels/AsynchronousSocketChannel",
+            "java/nio/channels/AsynchronousServerSocketChannel",
+            "java/net/Socket",
+            "java/net/ServerSocket",
+            "java/net/DatagramSocket",
+            "java/net/MulticastSocket",
+            "java/net/URL",
+            "java/net/InetAddress",
+            "java/net/http/HttpClient",
+            "java/util/zip/ZipFile",
+            "java/util/jar/JarFile",
+            "java/lang/ProcessBuilder",
+            "java/lang/Runtime",
+            "java/lang/foreign/Linker",
+            "java/lang/foreign/SymbolLookup",
+        )
+
+    private val scannedPrefixes: List<String> =
+        listOf(
+            "sun/nio/fs/",
+            "sun/nio/ch/",
+            "sun/net/",
+            "java/io/",
+            "java/nio/file/",
+            "java/nio/channels/",
+            "java/net/",
+            "javax/net/",
+            "jdk/internal/net/http/",
+            "java/util/zip/",
+            "java/util/jar/",
+            "java/lang/Process",
+            "java/lang/Runtime",
+            "java/lang/System",
+            "java/lang/foreign/",
+            "jdk/internal/foreign/",
+        )
+
+    private val plumbingFencePrefixes: List<String> =
+        listOf(
+            "java/lang/ClassLoader",
+            "java/security/",
+            "java/util/ServiceLoader",
+            "java/util/Locale",
+            "java/util/TimeZone",
+            "java/security/SecureRandom",
+            "java/util/logging/",
+        )
+
+    private val dispatchBridgeSupertypes: Set<String> =
+        setOf(
+            "java/nio/file/spi/FileSystemProvider",
+            "java/io/FileSystem",
+            "java/net/SocketImpl",
+            "java/net/URLStreamHandler",
+            "java/net/http/HttpClient",
+            "javax/net/SocketFactory",
+            "javax/net/ServerSocketFactory",
+        )
+
+    private val fallbackChokePointNames: Set<String> =
+        setOf(
+            "open0",
+            "openat0",
+            "unlink0",
+            "rename0",
+            "mkdir0",
+            "rmdir0",
+            "chmod0",
+            "chown0",
+            "link0",
+            "symlink0",
+            "stat0",
+            "lstat0",
+            "connect0",
+            "bind0",
+            "listen",
+            "accept",
+            "accept0",
+            "socket0",
+            "send0",
+            "receive0",
+            "forkAndExec",
+            "lookupAllHostAddr",
+            "getHostByAddr",
+            "isReachable0",
+            "load0",
+            "loadLibrary0",
+            "downcallHandle",
+        )
+
+    data class DerivedCatalog(
+        val publicSinks: Map<MethodSignature, Set<JvmEffect>>,
+        val chokepointsVerified: Int,
+        val missingChokepoints: List<MethodSignature>,
+    )
+
+    private class GraphAccumulator {
+        val reverseEdges = HashMap<MethodSignature, MutableSet<MethodSignature>>()
+        val publicMethods = HashSet<MethodSignature>()
+        val supertypesByClass = HashMap<String, List<String>>()
+        val declaredByClass = HashMap<String, MutableSet<MethodSignature>>()
+        val seeds = HashMap<MethodSignature, MutableSet<JvmEffect>>()
+    }
+
+    fun loadChokepoints(): Map<MethodSignature, Set<JvmEffect>> {
+        val stream =
+            JdkSinkCatalogDeriver::class.java.getResourceAsStream(CHOKEPOINTS_RESOURCE)
+                ?: error("Missing chokepoints resource: $CHOKEPOINTS_RESOURCE")
+        val map = linkedMapOf<MethodSignature, Set<JvmEffect>>()
+        val lines = stream.use { String(it.readAllBytes(), StandardCharsets.UTF_8) }.lines()
+        for (raw in lines) {
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith("#")) continue
+            val cols = line.split('\t')
+            require(cols.size == 2) { "Malformed chokepoint line: $line" }
+            val sig = MethodSignature.parse(cols[0])
+            val effects = cols[1].split(',').map { JvmEffect.valueOf(EFFECT_PREFIX + it.trim()) }.toSet()
+            map[sig] = effects
+        }
+        return map
+    }
+
+    fun derive(jdk: JdkRuntimeIndex): DerivedCatalog {
+        val chokepoints = loadChokepoints()
+        val missingChokepoints = chokepoints.keys.filter { !jdk.methodExists(it.owner, it.name, it.descriptor) }.sorted()
+        val acc = GraphAccumulator()
+        val fs = FileSystems.getFileSystem(URI.create("jrt:/"))
+        val cf = ClassFile.of()
+        for (modName in auditedModules) {
+            val modDir = fs.getPath("/modules/$modName")
+            if (Files.isDirectory(modDir)) {
+                scanModule(modDir, cf, chokepoints, acc)
+            }
+        }
+        addSupertypeDispatchEdges(acc)
+        val reached = propagateBackward(acc)
+        val publicSinks = TreeMap<MethodSignature, Set<JvmEffect>>()
+        for (sig in acc.publicMethods) {
+            val fx = reached[sig]
+            if (!fx.isNullOrEmpty()) {
+                publicSinks[sig] = fx.toSortedSet(compareBy { it.ordinal })
+            }
+        }
+        return DerivedCatalog(
+            publicSinks = publicSinks,
+            chokepointsVerified = chokepoints.size - missingChokepoints.size,
+            missingChokepoints = missingChokepoints,
+        )
+    }
+
+    fun generateTsv(
+        jdk: JdkRuntimeIndex,
+        exclusions: Set<MethodSignature>,
+    ): String {
+        val derived = derive(jdk)
+        val sb = StringBuilder()
+        sb.appendLine("# Generated from OpenJDK ${jdk.jdkVersion} jrt:/ via :sbob:core:generateJdkSinkCatalog")
+        sb.appendLine("# Source choke points: jdk-native-chokepoints.tsv")
+        for ((sig, effects) in derived.publicSinks) {
+            if (sig in exclusions) continue
+            val fxCol = effects.joinToString(",") { it.name.removePrefix(EFFECT_PREFIX) }
+            sb.appendLine("EXACT\t$sig\t$fxCol")
+        }
+        return sb.toString()
+    }
+
+    private fun scanModule(
+        modDir: Path,
+        cf: ClassFile,
+        chokepoints: Map<MethodSignature, Set<JvmEffect>>,
+        acc: GraphAccumulator,
+    ) {
+        Files.walk(modDir).use { stream ->
+            for (path in stream) {
+                val internal = toInternalClassName(modDir, path) ?: continue
+                if (!shouldScan(internal)) continue
+                indexClassModel(internal, cf.parse(Files.readAllBytes(path)), chokepoints, acc)
+            }
+        }
+    }
+
+    private fun indexClassModel(
+        internal: String,
+        model: ClassModel,
+        chokepoints: Map<MethodSignature, Set<JvmEffect>>,
+        acc: GraphAccumulator,
+    ) {
+        val supers = mutableListOf<String>()
+        model.superclass().ifPresent { supers.add(it.asInternalName()) }
+        model.interfaces().forEach { supers.add(it.asInternalName()) }
+        acc.supertypesByClass[internal] = supers
+
+        val isAuditedPublic = internal in auditedPublicClasses
+        val declared = acc.declaredByClass.computeIfAbsent(internal) { HashSet() }
+        for (method in model.methods()) {
+            val name = method.methodName().stringValue()
+            val desc = method.methodTypeSymbol().descriptorString()
+            val sig = MethodSignature(internal, name, desc)
+            declared.add(sig)
+            val flags = method.flags().flagsMask()
+            if (isAuditedPublic && (flags and ClassFile.ACC_PUBLIC) != 0 && (flags and ClassFile.ACC_SYNTHETIC) == 0 && name != "<clinit>") {
+                acc.publicMethods.add(sig)
+            }
+            seedIfChokepoint(sig, chokepoints, acc)
+            val code = method.code().orElse(null) ?: continue
+            indexMethodCalls(sig, code.elementList().filterIsInstance<InvokeInstruction>(), chokepoints, acc)
+        }
+    }
+
+    private fun indexMethodCalls(
+        caller: MethodSignature,
+        invokes: List<InvokeInstruction>,
+        chokepoints: Map<MethodSignature, Set<JvmEffect>>,
+        acc: GraphAccumulator,
+    ) {
+        for (el in invokes) {
+            val callee = MethodSignature(el.owner().asInternalName(), el.name().stringValue(), el.typeSymbol().descriptorString())
+            seedIfChokepoint(callee, chokepoints, acc)
+            acc.reverseEdges.computeIfAbsent(callee) { HashSet() }.add(caller)
+        }
+    }
+
+    private fun seedIfChokepoint(
+        sig: MethodSignature,
+        chokepoints: Map<MethodSignature, Set<JvmEffect>>,
+        acc: GraphAccumulator,
+    ) {
+        val direct = chokepoints[sig]
+        if (direct != null) {
+            acc.seeds.computeIfAbsent(sig) { TreeSet(compareBy { it.ordinal }) }.addAll(direct)
+        } else if (sig.name in fallbackChokePointNames || (sig.owner == "java/util/zip/ZipFile\$Source" && sig.name == "get")) {
+            acc.seeds.computeIfAbsent(sig) { TreeSet(compareBy { it.ordinal }) }
+        }
+    }
+
+    private fun addSupertypeDispatchEdges(acc: GraphAccumulator) {
+        for ((subClass, declared) in acc.declaredByClass) {
+            val ancestors = collectAncestors(subClass, acc.supertypesByClass).filter { it in dispatchBridgeSupertypes }
+            if (ancestors.isEmpty()) continue
+            for (method in declared) {
+                for (ancestor in ancestors) {
+                    val superSig = MethodSignature(ancestor, method.name, method.descriptor)
+                    if (superSig in acc.declaredByClass[ancestor].orEmpty()) {
+                        acc.reverseEdges.computeIfAbsent(method) { HashSet() }.add(superSig)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun collectAncestors(
+        start: String,
+        supertypes: Map<String, List<String>>,
+    ): Set<String> {
+        val seen = HashSet<String>()
+        val queue = ArrayDeque<String>(supertypes[start].orEmpty())
+        while (queue.isNotEmpty()) {
+            val cur = queue.removeFirst()
+            if (seen.add(cur)) {
+                queue.addAll(supertypes[cur].orEmpty())
+            }
+        }
+        return seen
+    }
+
+    private fun propagateBackward(acc: GraphAccumulator): Map<MethodSignature, Set<JvmEffect>> {
+        val effectsByMethod = HashMap<MethodSignature, MutableSet<JvmEffect>>()
+        val queue = ArrayDeque<MethodSignature>()
+        for ((seed, fx) in acc.seeds) {
+            effectsByMethod[seed] = fx.toMutableSet()
+            queue.addLast(seed)
+        }
+        while (queue.isNotEmpty()) {
+            val cur = queue.removeFirst()
+            val curEffects = effectsByMethod[cur].orEmpty()
+            for (caller in acc.reverseEdges[cur].orEmpty()) {
+                if (isFencedPlumbing(caller.owner)) continue
+                val target = effectsByMethod.computeIfAbsent(caller) { TreeSet(compareBy { it.ordinal }) }
+                val grew = target.addAll(curEffects)
+                if (grew || (curEffects.isEmpty() && target.isEmpty())) {
+                    if (grew) queue.addLast(caller)
+                }
+            }
+        }
+        return effectsByMethod
+    }
+
+    private fun isFencedPlumbing(owner: String): Boolean = plumbingFencePrefixes.any { owner.startsWith(it) }
+
+    private fun shouldScan(internalName: String): Boolean =
+        internalName in auditedPublicClasses ||
+            internalName in dispatchBridgeSupertypes ||
+            scannedPrefixes.any { internalName.startsWith(it) }
+
+    private fun toInternalClassName(
+        modDir: Path,
+        path: Path,
+    ): String? {
+        val name = path.fileName?.toString() ?: return null
+        return if (name.endsWith(".class") && name != "module-info.class" && Files.isRegularFile(path)) {
+            modDir
+                .relativize(path)
+                .toString()
+                .replace('\\', '/')
+                .removeSuffix(".class")
+        } else {
+            null
+        }
+    }
+}
+
+/** CLI entry point invoked by Gradle task `:sbob:core:generateJdkSinkCatalog`. */
+internal object JdkSinkCatalogGeneratorMain {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val outPath = Path.of(args.firstOrNull() ?: "build/generated/jdk-sink-catalog.tsv")
+        val targetHome = args.getOrNull(1)?.takeIf(String::isNotBlank)?.let(Path::of)
+        JdkRuntimeIndex.open(targetHome).use { jdk ->
+            val tsv = JdkSinkCatalogDeriver.generateTsv(jdk, emptySet())
+            outPath.parent?.let { Files.createDirectories(it) }
+            Files.writeString(outPath, tsv, StandardCharsets.UTF_8)
+            println("Wrote derived JDK ${jdk.jdkVersion} sink catalog to $outPath")
+        }
+    }
+}

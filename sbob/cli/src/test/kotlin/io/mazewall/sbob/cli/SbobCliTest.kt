@@ -248,6 +248,137 @@ class SbobCliTest {
     }
 
     @Test
+    fun `executes explain sink-sites-out and reconcile in text and json formats`(
+        @TempDir tmp: Path,
+    ) {
+        val rawJar = buildMinimalBoot4AotJar(tmp.resolve("orders-reconcile.jar"), includeAot = true)
+        val sinkSitesFile = tmp.resolve("reports/sbob-sinksites.json")
+        assertCliSuccess(
+            listOf(
+                "explain",
+                "--jar",
+                rawJar.toString(),
+                "--sink-sites-out",
+                sinkSitesFile.toString(),
+            ),
+        )
+        assertTrue(Files.isRegularFile(sinkSitesFile))
+        assertTrue(Files.readString(sinkSitesFile, StandardCharsets.UTF_8).contains("\"sinkSites\""))
+
+        val profileDoc = tmp.resolve("profile.json")
+        Files.writeString(
+            profileDoc,
+            """
+            {
+              "formatVersion": 1,
+              "behavior": {
+                "opens": ["/etc/resolv.conf"],
+                "fsWritePaths": [],
+                "syscalls": ["openat", "execve"],
+                "execs": ["/bin/sh"],
+                "connects": [],
+                "ioUringOps": [],
+                "stackProfile": [
+                  {
+                    "syscall": "openat",
+                    "paths": ["/etc/resolv.conf"],
+                    "openFlagsEvidenceValue": 0,
+                    "stackTrace": [
+                      { "className": "sun.net.dns.ResolverConfigurationImpl", "methodName": "load", "lineNumber": 120 }
+                    ]
+                  },
+                  {
+                    "syscall": "execve",
+                    "paths": ["/bin/sh"],
+                    "stackTrace": [
+                      { "className": "com.acme.rogue.Gadget", "methodName": "boom", "lineNumber": 9 }
+                    ]
+                  }
+                ]
+              },
+              "coverage": { "integrity": { "complete": false } }
+            }
+            """.trimIndent(),
+            StandardCharsets.UTF_8,
+        )
+
+        val reconcileText =
+            assertCliSuccess(
+                listOf(
+                    "reconcile",
+                    "--sink-sites",
+                    sinkSitesFile.toString(),
+                    "--profile-doc",
+                    profileDoc.toString(),
+                ),
+            )
+        assertTrue(reconcileText.contains("SBoB Sink-Site Reconciliation Report"))
+        assertTrue(reconcileText.contains("policy_eligibility=false"))
+        assertTrue(reconcileText.contains("jdkPlumbing=1"))
+        assertTrue(reconcileText.contains("outOfModel=1"))
+
+        val reconcileJson =
+            assertCliSuccess(
+                listOf(
+                    "reconcile",
+                    "--jar",
+                    rawJar.toString(),
+                    "--profile-doc",
+                    profileDoc.toString(),
+                    "--format",
+                    "json",
+                ),
+            )
+        assertTrue(reconcileJson.contains("\"policyEligibility\": false"))
+        assertTrue(reconcileJson.contains("\"governing\": false"))
+
+        val (escapeCode, _, escapeErr) =
+            runCli(
+                listOf(
+                    "reconcile",
+                    "--sink-sites",
+                    sinkSitesFile.toString(),
+                    "--trace",
+                    profileDoc.toString(),
+                    "--fail-on-escape",
+                ),
+            )
+        assertEquals(ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE.code, escapeCode)
+        assertTrue(escapeErr.contains("out-of-model escape"))
+
+        val (covCode, _, covErr) =
+            runCli(
+                listOf(
+                    "reconcile",
+                    "--sink-sites",
+                    sinkSitesFile.toString(),
+                    "--trace",
+                    profileDoc.toString(),
+                    "--min-coverage",
+                    "100.0",
+                ),
+            )
+        if (reconcileJson.contains("\"primaryTotalCount\": 0")) {
+            assertEquals(0, covCode)
+        } else {
+            assertEquals(ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE.code, covCode)
+            assertTrue(covErr.contains("--min-coverage"))
+        }
+
+        assertCliInvalidConfig(
+            listOf(
+                "reconcile",
+                "--sink-sites",
+                sinkSitesFile.toString(),
+                "--trace",
+                profileDoc.toString(),
+                "--min-coverage",
+                "150",
+            ),
+        )
+    }
+
+    @Test
     fun `fails closed on non-AOT JARs tampered seals and invalid invocations`(
         @TempDir tmp: Path,
     ) {

@@ -11,6 +11,9 @@ import org.junit.jupiter.api.io.TempDir
 import java.lang.classfile.ClassFile
 import java.lang.classfile.CodeBuilder
 import java.lang.constant.ClassDesc
+import java.lang.constant.DirectMethodHandleDesc
+import java.lang.constant.DynamicCallSiteDesc
+import java.lang.constant.MethodHandleDesc
 import java.lang.constant.MethodTypeDesc
 import java.nio.file.Path
 
@@ -173,6 +176,289 @@ class MultiReleaseAndSinkTest {
                 code.pop()
             }
         assertTrue(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in effects)
+    }
+
+    @Test
+    fun `invokedynamic method reference to Files readString reports FS_READ only`(
+        @TempDir tmp: Path,
+    ) {
+        val effects =
+            analyzeMain(tmp.resolve("mref-readstring.jar")) { code ->
+                emitMethodRef(
+                    code,
+                    DirectMethodHandleDesc.Kind.STATIC,
+                    "java/nio/file/Files",
+                    "readString",
+                    "(Ljava/nio/file/Path;)Ljava/lang/String;",
+                    "apply",
+                    "()Ljava/util/function/Function;",
+                    "(Ljava/lang/Object;)Ljava/lang/Object;",
+                    "(Ljava/nio/file/Path;)Ljava/lang/String;",
+                )
+                code.pop()
+            }
+        assertTrue(JvmEffect.JVM_EFFECT_FS_READ in effects)
+        assertFalse(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in effects)
+    }
+
+    @Test
+    fun `invokedynamic method reference to FileChannel open and RandomAccessFile new stay conservative`(
+        @TempDir tmp: Path,
+    ) {
+        val fcEffects =
+            analyzeMain(tmp.resolve("mref-fc.jar")) { code ->
+                emitMethodRef(
+                    code,
+                    DirectMethodHandleDesc.Kind.STATIC,
+                    "java/nio/channels/FileChannel",
+                    "open",
+                    "(Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/nio/channels/FileChannel;",
+                    "apply",
+                    "()Ljava/util/function/BiFunction;",
+                    "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+                    "(Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/nio/channels/FileChannel;",
+                )
+                code.pop()
+            }
+        assertTrue(JvmEffect.JVM_EFFECT_FS_READ in fcEffects)
+        assertTrue(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in fcEffects)
+
+        val rafEffects =
+            analyzeMain(tmp.resolve("mref-raf.jar")) { code ->
+                emitMethodRef(
+                    code,
+                    DirectMethodHandleDesc.Kind.CONSTRUCTOR,
+                    "java/io/RandomAccessFile",
+                    "<init>",
+                    "(Ljava/lang/String;Ljava/lang/String;)V",
+                    "apply",
+                    "()Ljava/util/function/BiFunction;",
+                    "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+                    "(Ljava/lang/String;Ljava/lang/String;)Ljava/io/RandomAccessFile;",
+                )
+                code.pop()
+            }
+        assertTrue(JvmEffect.JVM_EFFECT_FS_READ in rafEffects)
+        assertTrue(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in rafEffects)
+    }
+
+    @Test
+    fun `ldc DirectMethodHandleDesc constant for Files readString reports FS_READ`(
+        @TempDir tmp: Path,
+    ) {
+        val effects =
+            analyzeMain(tmp.resolve("ldc-mh.jar")) { code ->
+                val mh =
+                    MethodHandleDesc.ofMethod(
+                        DirectMethodHandleDesc.Kind.STATIC,
+                        ClassDesc.ofInternalName("java/nio/file/Files"),
+                        "readString",
+                        MethodTypeDesc.ofDescriptor("(Ljava/nio/file/Path;)Ljava/lang/String;"),
+                    )
+                code.ldc(mh)
+                code.pop()
+            }
+        assertTrue(JvmEffect.JVM_EFFECT_FS_READ in effects)
+        assertFalse(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in effects)
+    }
+
+    @Test
+    fun `StandardOpenOption READ does not leak across consecutive or sibling FileChannel open calls`(
+        @TempDir tmp: Path,
+    ) {
+        val consecutiveEffects =
+            analyzeMain(tmp.resolve("fc-consecutive.jar")) { code ->
+                emitFileChannelOpenWithRead(code)
+                code.astore(1)
+                emitFileChannelOpenWithDynamicOptions(code)
+                code.pop()
+            }
+        assertTrue(JvmEffect.JVM_EFFECT_FS_READ in consecutiveEffects)
+        assertTrue(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in consecutiveEffects)
+
+        val siblingEffects =
+            analyzeMain(tmp.resolve("fc-sibling.jar")) { code ->
+                emitFileChannelOpenWithRead(code)
+                emitFileChannelOpenWithDynamicOptions(code)
+                code.pop()
+                code.pop()
+            }
+        assertTrue(JvmEffect.JVM_EFFECT_FS_READ in siblingEffects)
+        assertTrue(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in siblingEffects)
+    }
+
+    @Test
+    fun `StandardOpenOption READ does not suppress write across branch merge or mixed varargs`(
+        @TempDir tmp: Path,
+    ) {
+        val branchMergeEffects =
+            analyzeMain(tmp.resolve("fc-branch.jar")) { code ->
+                val readBranch = code.newLabel()
+                val merge = code.newLabel()
+                code.aconst_null()
+                code.iconst_1()
+                code.anewarray(ClassDesc.ofInternalName("java/nio/file/OpenOption"))
+                code.dup()
+                code.iconst_0()
+                code.iconst_0()
+                code.ifeq(readBranch)
+                code.aconst_null()
+                code.goto_(merge)
+                code.labelBinding(readBranch)
+                code.getstatic(
+                    ClassDesc.ofInternalName("java/nio/file/StandardOpenOption"),
+                    "READ",
+                    ClassDesc.ofInternalName("java/nio/file/StandardOpenOption"),
+                )
+                code.labelBinding(merge)
+                code.aastore()
+                code.invokestatic(
+                    ClassDesc.ofInternalName("java/nio/channels/FileChannel"),
+                    "open",
+                    MethodTypeDesc.ofDescriptor("(Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/nio/channels/FileChannel;"),
+                )
+                code.pop()
+            }
+        assertTrue(JvmEffect.JVM_EFFECT_FS_READ in branchMergeEffects)
+        assertTrue(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in branchMergeEffects)
+
+        val mixedVarargsEffects =
+            analyzeMain(tmp.resolve("fc-mixed.jar")) { code ->
+                code.aconst_null()
+                code.iconst_2()
+                code.anewarray(ClassDesc.ofInternalName("java/nio/file/OpenOption"))
+                code.dup()
+                code.iconst_0()
+                code.getstatic(
+                    ClassDesc.ofInternalName("java/nio/file/StandardOpenOption"),
+                    "READ",
+                    ClassDesc.ofInternalName("java/nio/file/StandardOpenOption"),
+                )
+                code.aastore()
+                code.dup()
+                code.iconst_1()
+                code.aconst_null()
+                code.aastore()
+                code.invokestatic(
+                    ClassDesc.ofInternalName("java/nio/channels/FileChannel"),
+                    "open",
+                    MethodTypeDesc.ofDescriptor("(Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/nio/channels/FileChannel;"),
+                )
+                code.pop()
+            }
+        assertTrue(JvmEffect.JVM_EFFECT_FS_READ in mixedVarargsEffects)
+        assertTrue(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in mixedVarargsEffects)
+    }
+
+    @Test
+    fun `clean StandardOpenOption READ varargs and Set calls remain FS_READ only`(
+        @TempDir tmp: Path,
+    ) {
+        val varargsEffects =
+            analyzeMain(tmp.resolve("fc-read-varargs.jar")) { code ->
+                emitFileChannelOpenWithRead(code)
+                code.pop()
+            }
+        assertTrue(JvmEffect.JVM_EFFECT_FS_READ in varargsEffects)
+        assertFalse(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in varargsEffects)
+
+        val setEffects =
+            analyzeMain(tmp.resolve("bc-read-set.jar")) { code ->
+                code.aconst_null()
+                code.getstatic(
+                    ClassDesc.ofInternalName("java/nio/file/StandardOpenOption"),
+                    "READ",
+                    ClassDesc.ofInternalName("java/nio/file/StandardOpenOption"),
+                )
+                code.invokestatic(
+                    ClassDesc.ofInternalName("java/util/Set"),
+                    "of",
+                    MethodTypeDesc.ofDescriptor("(Ljava/lang/Object;)Ljava/util/Set;"),
+                    true,
+                )
+                code.iconst_0()
+                code.anewarray(ClassDesc.ofInternalName("java/nio/file/attribute/FileAttribute"))
+                code.invokestatic(
+                    ClassDesc.ofInternalName("java/nio/file/Files"),
+                    "newByteChannel",
+                    MethodTypeDesc.ofDescriptor(
+                        "(Ljava/nio/file/Path;Ljava/util/Set;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/channels/SeekableByteChannel;",
+                    ),
+                )
+                code.pop()
+            }
+        assertTrue(JvmEffect.JVM_EFFECT_FS_READ in setEffects)
+        assertFalse(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in setEffects)
+    }
+
+    private fun emitFileChannelOpenWithRead(code: CodeBuilder) {
+        code.aconst_null()
+        code.iconst_1()
+        code.anewarray(ClassDesc.ofInternalName("java/nio/file/OpenOption"))
+        code.dup()
+        code.iconst_0()
+        code.getstatic(
+            ClassDesc.ofInternalName("java/nio/file/StandardOpenOption"),
+            "READ",
+            ClassDesc.ofInternalName("java/nio/file/StandardOpenOption"),
+        )
+        code.aastore()
+        code.invokestatic(
+            ClassDesc.ofInternalName("java/nio/channels/FileChannel"),
+            "open",
+            MethodTypeDesc.ofDescriptor("(Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/nio/channels/FileChannel;"),
+        )
+    }
+
+    private fun emitFileChannelOpenWithDynamicOptions(code: CodeBuilder) {
+        code.aconst_null()
+        code.aconst_null()
+        code.invokestatic(
+            ClassDesc.ofInternalName("java/nio/channels/FileChannel"),
+            "open",
+            MethodTypeDesc.ofDescriptor("(Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/nio/channels/FileChannel;"),
+        )
+    }
+
+    private fun emitMethodRef(
+        code: CodeBuilder,
+        kind: DirectMethodHandleDesc.Kind,
+        owner: String,
+        methodName: String,
+        targetDesc: String,
+        samName: String,
+        factoryDesc: String,
+        samMethodType: String,
+        instantiatedMethodType: String,
+    ) {
+        val bsm =
+            MethodHandleDesc.ofMethod(
+                DirectMethodHandleDesc.Kind.STATIC,
+                ClassDesc.ofInternalName("java/lang/invoke/LambdaMetafactory"),
+                "metafactory",
+                MethodTypeDesc.ofDescriptor(
+                    "(Ljava/lang/invoke/MethodHandles\$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;" +
+                        "Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)" +
+                        "Ljava/lang/invoke/CallSite;",
+                ),
+            )
+        val targetHandle =
+            MethodHandleDesc.of(
+                kind,
+                ClassDesc.ofInternalName(owner),
+                methodName,
+                targetDesc,
+            )
+        code.invokedynamic(
+            DynamicCallSiteDesc.of(
+                bsm,
+                samName,
+                MethodTypeDesc.ofDescriptor(factoryDesc),
+                MethodTypeDesc.ofDescriptor(samMethodType),
+                targetHandle,
+                MethodTypeDesc.ofDescriptor(instantiatedMethodType),
+            ),
+        )
     }
 
     private fun analyzeMain(

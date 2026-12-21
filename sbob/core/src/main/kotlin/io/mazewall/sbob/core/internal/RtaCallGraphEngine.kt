@@ -3,15 +3,18 @@ package io.mazewall.sbob.core.internal
 import io.mazewall.sbob.core.CallGraphView
 import io.mazewall.sbob.core.ClasspathUniverse
 import io.mazewall.sbob.core.MethodSignature
+import io.mazewall.sbob.core.SinkOriginKind
 import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.SbobWaivers
 import java.lang.classfile.ClassFile
 import java.lang.classfile.CodeElement
+import java.lang.classfile.Instruction
 import java.lang.classfile.instruction.ConstantInstruction
 import java.lang.classfile.instruction.ExceptionCatch
 import java.lang.classfile.instruction.FieldInstruction
 import java.lang.classfile.instruction.InvokeDynamicInstruction
 import java.lang.classfile.instruction.InvokeInstruction
+import java.lang.classfile.instruction.LineNumber
 import java.lang.classfile.instruction.NewMultiArrayInstruction
 import java.lang.classfile.instruction.NewObjectInstruction
 import java.lang.classfile.instruction.NewReferenceArrayInstruction
@@ -50,6 +53,9 @@ internal object RtaCallGraphEngine {
         val classHierarchy: HierarchyIndex,
         val phaseBMethodEffects: Map<MethodSignature, Set<JvmEffect>> = emptyMap(),
         val phaseBWitnessParents: Map<MethodSignature, MethodSignature?> = emptyMap(),
+        val phaseASinkSites: List<RawSinkSite> = emptyList(),
+        val phaseBSinkSites: List<RawSinkSite> = emptyList(),
+        val appToLibraryEdges: List<AppLibraryBoundaryEdge> = emptyList(),
     )
 
     data class RtaCallGraphView(
@@ -163,7 +169,18 @@ internal object RtaCallGraphEngine {
                 witnessParents = passA.witnessParents,
                 nativeMethods = nativeMethods,
             )
-        return AnalysisOutcome(view, phaseAEffects, phaseBEffects, passA.escapeFindings, hierarchy, passB.methodEffects, passB.witnessParents)
+        return AnalysisOutcome(
+            callGraph = view,
+            phaseAEffects = phaseAEffects,
+            phaseBEffects = phaseBEffects,
+            escapeFindings = passA.escapeFindings,
+            classHierarchy = hierarchy,
+            phaseBMethodEffects = passB.methodEffects,
+            phaseBWitnessParents = passB.witnessParents,
+            phaseASinkSites = passA.rawSinkSites,
+            phaseBSinkSites = passB.rawSinkSites,
+            appToLibraryEdges = passA.appToLibraryEdges,
+        )
     }
 
     /** Computes bean-scoped local RTA reachable effects starting from a single enclave [entrypoint]. */
@@ -175,24 +192,53 @@ internal object RtaCallGraphEngine {
         processInstantiated: Set<String>,
         waivers: SbobWaivers,
         librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries = LibraryCapabilityResolver.ResolvedLibrarySummaries.EMPTY,
-    ): Set<JvmEffect> {
+        syntheticEdges: Map<MethodSignature, List<String>> = emptyMap(),
+    ): Set<JvmEffect> =
+        sliceLocalSubgraphDetailed(
+            entrypoint = entrypoint,
+            hierarchy = hierarchy,
+            jdkIndex = jdkIndex,
+            reachability = reachability,
+            processInstantiated = processInstantiated,
+            waivers = waivers,
+            librarySummaries = librarySummaries,
+            syntheticEdges = syntheticEdges,
+        ).effects
+
+    /**
+     * Computes an O(V) local subgraph slice returning spanning-tree [LocalSliceOutcome.witnessParents]
+     * and recorded [LocalSliceOutcome.rawSinkSites] without materializing full `callEdges`.
+     */
+    fun sliceLocalSubgraphDetailed(
+        entrypoint: MethodSignature,
+        hierarchy: HierarchyIndex,
+        jdkIndex: JdkRuntimeIndex,
+        reachability: ReachabilityMetadataParser.ParsedMetadata,
+        processInstantiated: Set<String>,
+        waivers: SbobWaivers,
+        librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries = LibraryCapabilityResolver.ResolvedLibrarySummaries.EMPTY,
+        syntheticEdges: Map<MethodSignature, List<String>> = emptyMap(),
+    ): LocalSliceOutcome {
         val ctx =
             PassContext(
                 hierarchy = hierarchy,
                 jdkIndex = jdkIndex,
                 reachability = reachability,
-                syntheticEdges = emptyMap(),
+                syntheticEdges = syntheticEdges,
                 waivers = waivers,
                 seeds = PassSeeds.NONE,
                 appClasses = emptySet(),
                 librarySummaries = librarySummaries,
             )
-        return PassRunner(
-            ctx,
-            initialInstantiated = processInstantiated,
-            steadyStateNativeOnly = true,
-            readOnlySummaries = true,
-        ).run(setOf(entrypoint)).effects
+        val out =
+            PassRunner(
+                ctx,
+                initialInstantiated = processInstantiated,
+                steadyStateNativeOnly = true,
+                readOnlySummaries = true,
+                recordWitnessParents = true,
+            ).run(setOf(entrypoint))
+        return LocalSliceOutcome(out.effects, out.witnessParents, out.rawSinkSites)
     }
 
     /** Types instantiated and classes whose methods are enqueued at the start of every pass. */
@@ -229,6 +275,8 @@ internal object RtaCallGraphEngine {
         val escapeFindings: List<EscapeFinding>,
         val witnessParents: Map<MethodSignature, MethodSignature?>,
         val nativeMethods: Set<MethodSignature>,
+        val rawSinkSites: List<RawSinkSite> = emptyList(),
+        val appToLibraryEdges: List<AppLibraryBoundaryEdge> = emptyList(),
     )
 
     private class PassRunner(
@@ -238,6 +286,7 @@ internal object RtaCallGraphEngine {
         private val phase0SkipClasses: Set<String> = emptySet(),
         private val phase0ClinitSkipClasses: Set<String> = emptySet(),
         private val readOnlySummaries: Boolean = false,
+        private val recordWitnessParents: Boolean = !steadyStateNativeOnly,
     ) {
         private val recordGraphDetails: Boolean = !steadyStateNativeOnly
         private val hierarchy = ctx.hierarchy
@@ -264,6 +313,9 @@ internal object RtaCallGraphEngine {
         private val nativeMethods = sortedSetOf<MethodSignature>()
         private val sinkMemo = HashMap<MethodSignature, Set<JvmEffect>>()
         private val jniUpcallsSeeded = HashSet<String>()
+        private val rawSinkSites = mutableListOf<RawSinkSite>()
+        private val appToLibraryEdges = mutableListOf<AppLibraryBoundaryEdge>()
+        private var currentCursor: MethodLocationCursor = MethodLocationCursor()
 
         fun run(roots: Set<MethodSignature>): PassOutput {
             if (!steadyStateNativeOnly && seeds.seedUnconditionalReflection) {
@@ -298,6 +350,8 @@ internal object RtaCallGraphEngine {
                 methodEffects = methodEffects.mapValues { it.value.toSet() },
                 escapeFindings = escapeFindings,
                 witnessParents = witnessParents,
+                rawSinkSites = rawSinkSites,
+                appToLibraryEdges = appToLibraryEdges,
             )
         }
 
@@ -310,7 +364,7 @@ internal object RtaCallGraphEngine {
                 callEdges.computeIfAbsent(caller) { LinkedHashSet() }.add(sig)
             }
             if (visited.add(sig)) {
-                if (recordGraphDetails) {
+                if (recordWitnessParents) {
                     witnessParents.putIfAbsent(sig, caller)
                 }
                 queue.addLast(sig)
@@ -529,8 +583,17 @@ internal object RtaCallGraphEngine {
                 }
                     ?: return
             val elements = code.elementList()
+            val cursor = MethodLocationCursor()
+            currentCursor = cursor
             for (index in elements.indices) {
+                val el = elements[index]
+                if (el is LineNumber) {
+                    cursor.lineNumber = el.line()
+                }
                 inspectElement(sig, elements, index)
+                if (el is Instruction) {
+                    cursor.bytecodeIndex += el.sizeInBytes()
+                }
             }
         }
 
@@ -548,7 +611,17 @@ internal object RtaCallGraphEngine {
                 )
             } else {
                 val fx = if (steadyStateNativeOnly) jniModel.steadyStateEffects else jniModel.phase0Effects
-                recordEffects(sig, fx, bypassSummaryCap = JniLibraryCatalog.findBuiltinForClass(sig.owner) == null)
+                val isBuiltin = JniLibraryCatalog.findBuiltinForClass(sig.owner) != null
+                recordEffects(
+                    caller = sig,
+                    fx = fx,
+                    bypassSummaryCap = !isBuiltin,
+                    sinkCallee = sig,
+                    originKind = if (isBuiltin) SinkOriginKind.JNI_BUILTIN else SinkOriginKind.JNI_WAIVER,
+                    bci = 0,
+                    lineNumber = null,
+                    occurrence = 0,
+                )
                 if (!steadyStateNativeOnly &&
                     jniModel.jniUpcallTargets.isNotEmpty() &&
                     jniUpcallsSeeded.add(jniModel.catalogId)
@@ -594,9 +667,10 @@ internal object RtaCallGraphEngine {
             caller: MethodSignature,
             el: ConstantInstruction,
         ) {
-            val value = el.constantValue()
-            if (value is ClassDesc && !value.isPrimitive) {
-                allowClass(value.descriptorString(), caller)
+            when (val value = el.constantValue()) {
+                is ClassDesc -> if (!value.isPrimitive) allowClass(value.descriptorString(), caller)
+                is DirectMethodHandleDesc -> handleDirectMethodHandleArg(caller, value)
+                else -> {}
             }
         }
 
@@ -628,16 +702,51 @@ internal object RtaCallGraphEngine {
             when (checkNotNull(arg.kind())) {
                 Kind.CONSTRUCTOR -> {
                     instantiateClass(owner, caller)
+                    checkMethodHandleSinkAndEscapes(caller, target)
                     enqueueMethod(target, caller)
                 }
                 Kind.VIRTUAL, Kind.INTERFACE_VIRTUAL -> {
                     allowClass(owner, caller)
+                    checkMethodHandleSinkAndEscapes(caller, target)
                     dispatchVirtual(owner, target, caller)
                     enqueueMethod(target, caller)
                 }
-                Kind.STATIC, Kind.INTERFACE_STATIC, Kind.SPECIAL, Kind.INTERFACE_SPECIAL -> enqueueMethod(target, caller)
+                Kind.STATIC, Kind.INTERFACE_STATIC, Kind.SPECIAL, Kind.INTERFACE_SPECIAL -> {
+                    checkMethodHandleSinkAndEscapes(caller, target)
+                    enqueueMethod(target, caller)
+                }
                 Kind.STATIC_GETTER, Kind.STATIC_SETTER -> initializeClass(owner, caller)
                 Kind.GETTER, Kind.SETTER -> allowClass(owner, caller)
+            }
+        }
+
+        private fun checkMethodHandleSinkAndEscapes(
+            caller: MethodSignature,
+            target: MethodSignature,
+        ) {
+            val isBuiltinFfi =
+                target.owner == "java/lang/foreign/Linker" &&
+                    target.name == "downcallHandle" &&
+                    JniLibraryCatalog.findBuiltinFfi(caller.toString()) != null
+            val bci = currentCursor.bytecodeIndex
+            val line = currentCursor.lineNumber
+            if (!isBuiltinFfi) {
+                inheritedSinkEffects(target).takeIf { it.isNotEmpty() }?.let {
+                    recordEffects(caller, it, sinkCallee = target, originKind = SinkOriginKind.JDK_METHOD_HANDLE, bci = bci, lineNumber = line)
+                }
+            }
+            if (SinkCatalog.isConfigurableOpenChannel(target) || SinkCatalog.isConfigurableRandomAccessFile(target)) {
+                recordEffects(
+                    caller,
+                    setOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE),
+                    sinkCallee = target,
+                    originKind = SinkOriginKind.JDK_METHOD_HANDLE,
+                    bci = bci,
+                    lineNumber = line,
+                )
+            }
+            BytecodeLookupHelpers.classifyMethodHandleEscape(caller, target)?.let { outcome ->
+                applyEscapeOutcome(caller, outcome, target)
             }
         }
 
@@ -658,7 +767,13 @@ internal object RtaCallGraphEngine {
             }
             allowDescriptorTypes(desc, caller)
 
-            checkSinkAndEscapes(caller, elements, index, callee)
+            val occ = currentCursor.nextOccurrence(callee)
+            if (caller.owner in appClasses && !jdkIndex.classExists(owner) && owner !in appClasses) {
+                appToLibraryEdges.add(
+                    AppLibraryBoundaryEdge(caller, callee, currentCursor.bytecodeIndex, currentCursor.lineNumber, occ),
+                )
+            }
+            checkSinkAndEscapes(caller, elements, index, callee, occ)
 
             if (el.opcode().name == "INVOKESTATIC" || el.opcode().name == "INVOKESPECIAL") {
                 hierarchy.resolveMethodHierarchy(owner, name, desc)?.let { enqueueMethod(it, caller) }
@@ -705,19 +820,40 @@ internal object RtaCallGraphEngine {
             elements: List<CodeElement>,
             index: Int,
             callee: MethodSignature,
+            occurrence: Int,
         ) {
             val isBuiltinFfi =
                 callee.owner == "java/lang/foreign/Linker" &&
                     callee.name == "downcallHandle" &&
                     JniLibraryCatalog.findBuiltinFfi(caller.toString()) != null
+            val bci = currentCursor.bytecodeIndex
+            val line = currentCursor.lineNumber
             if (!isBuiltinFfi) {
-                inheritedSinkEffects(callee).takeIf { it.isNotEmpty() }?.let { recordEffects(caller, it) }
+                inheritedSinkEffects(callee).takeIf { it.isNotEmpty() }?.let {
+                    recordEffects(caller, it, sinkCallee = callee, originKind = SinkOriginKind.JDK_CATALOG, bci = bci, lineNumber = line, occurrence = occurrence)
+                }
             }
             if (SinkCatalog.isConfigurableOpenChannel(callee)) {
-                recordEffects(caller, BytecodeLookupHelpers.classifyChannelOpenEffects(elements, index))
+                recordEffects(
+                    caller,
+                    BytecodeLookupHelpers.classifyChannelOpenEffects(elements, index),
+                    sinkCallee = callee,
+                    originKind = SinkOriginKind.JDK_CATALOG,
+                    bci = bci,
+                    lineNumber = line,
+                    occurrence = occurrence,
+                )
             }
             if (SinkCatalog.isConfigurableRandomAccessFile(callee)) {
-                recordEffects(caller, BytecodeLookupHelpers.classifyRandomAccessFileMode(elements, index))
+                recordEffects(
+                    caller,
+                    BytecodeLookupHelpers.classifyRandomAccessFileMode(elements, index),
+                    sinkCallee = callee,
+                    originKind = SinkOriginKind.JDK_CATALOG,
+                    bci = bci,
+                    lineNumber = line,
+                    occurrence = occurrence,
+                )
             }
             StaticProxyTupleExtractor.collectIfProxyCall(callee, elements, index, hierarchy, proxyTuples)
             checkEscapeCallSite(caller, elements, index, callee)
@@ -745,6 +881,14 @@ internal object RtaCallGraphEngine {
             callee: MethodSignature,
         ) {
             val outcome = BytecodeLookupHelpers.classifyEscapeCallSite(caller, elements, index, callee, hierarchy) ?: return
+            applyEscapeOutcome(caller, outcome, callee)
+        }
+
+        private fun applyEscapeOutcome(
+            caller: MethodSignature,
+            outcome: BytecodeLookupHelpers.EscapeCallOutcome,
+            callee: MethodSignature,
+        ) {
             when (outcome) {
                 is BytecodeLookupHelpers.EscapeCallOutcome.InstantiateTarget ->
                     instantiateClass(outcome.internalName, caller)
@@ -752,10 +896,14 @@ internal object RtaCallGraphEngine {
                     recordEffects(
                         caller,
                         if (steadyStateNativeOnly) outcome.model.steadyStateEffects else outcome.model.phase0Effects,
+                        sinkCallee = callee,
+                        originKind = SinkOriginKind.FFI_DOWNCALL,
+                        bci = currentCursor.bytecodeIndex,
+                        lineNumber = currentCursor.lineNumber,
                     )
                 is BytecodeLookupHelpers.EscapeCallOutcome.UnboundEscape -> {
                     escapeFindings.add(EscapeFinding(outcome.type, caller, outcome.detail, caller.owner in appClasses))
-                    outcome.waiverKind?.let { applyWaiverDeclaredEffects(caller, it) }
+                    outcome.waiverKind?.let { applyWaiverDeclaredEffects(caller, it, callee) }
                 }
             }
         }
@@ -763,11 +911,24 @@ internal object RtaCallGraphEngine {
         private fun applyWaiverDeclaredEffects(
             caller: MethodSignature,
             escapeKind: io.mazewall.sbob.schema.EscapeKind,
+            callee: MethodSignature,
         ) {
             val callerStr = caller.toString()
             for (waiver in waivers.waivers) {
                 if (waiver.escapeKind == escapeKind && waiver.caller == callerStr) {
-                    recordEffects(caller, waiver.declaredEffects, bypassSummaryCap = true)
+                    recordEffects(
+                        caller,
+                        waiver.declaredEffects,
+                        bypassSummaryCap = true,
+                        sinkCallee = callee,
+                        originKind = if (escapeKind == io.mazewall.sbob.schema.EscapeKind.FFI_DOWNCALL) {
+                            SinkOriginKind.FFI_DOWNCALL
+                        } else {
+                            SinkOriginKind.JDK_CATALOG
+                        },
+                        bci = currentCursor.bytecodeIndex,
+                        lineNumber = currentCursor.lineNumber,
+                    )
                 }
             }
         }
@@ -776,6 +937,11 @@ internal object RtaCallGraphEngine {
             caller: MethodSignature,
             fx: Set<JvmEffect>,
             bypassSummaryCap: Boolean = false,
+            sinkCallee: MethodSignature? = null,
+            originKind: SinkOriginKind = SinkOriginKind.JDK_CATALOG,
+            bci: Int = currentCursor.bytecodeIndex,
+            lineNumber: Int? = currentCursor.lineNumber,
+            occurrence: Int = 0,
         ) {
             val effective =
                 if (bypassSummaryCap) {
@@ -783,6 +949,10 @@ internal object RtaCallGraphEngine {
                 } else {
                     librarySummaries.cap(caller.owner, fx, steadyStateNativeOnly, readOnlySummaries)
                 }
+            val capped = if (bypassSummaryCap) emptySet() else fx.filter { it !in effective }.toSet()
+            if (sinkCallee != null && (effective.isNotEmpty() || capped.isNotEmpty())) {
+                rawSinkSites.add(RawSinkSite(caller, sinkCallee, bci, lineNumber, occurrence, originKind, fx, effective, capped))
+            }
             if (effective.isNotEmpty()) {
                 effects.addAll(effective)
                 methodEffects.computeIfAbsent(caller) { sortedSetOf() }.addAll(effective)

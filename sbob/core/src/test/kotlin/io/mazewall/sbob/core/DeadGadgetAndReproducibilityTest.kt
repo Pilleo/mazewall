@@ -37,14 +37,17 @@ class DeadGadgetAndReproducibilityTest {
                 appClass(ctrl) { cb ->
                     val ann = SyntheticSpringJarBuilder.annotation("org/springframework/web/bind/annotation/GetMapping")
                     SyntheticSpringJarBuilder.addVoidMethod(cb, "readChannel", "()V", visibleAnnotations = listOf(ann)) { code ->
+                        code.aconst_null()
+                        code.iconst_1()
+                        code.anewarray(ClassDesc.ofInternalName("java/nio/file/OpenOption"))
+                        code.dup()
+                        code.iconst_0()
                         code.getstatic(
                             ClassDesc.ofInternalName("java/nio/file/StandardOpenOption"),
                             "READ",
                             ClassDesc.ofInternalName("java/nio/file/StandardOpenOption"),
                         )
-                        code.pop()
-                        code.aconst_null()
-                        code.aconst_null()
+                        code.aastore()
                         code.invokestatic(
                             ClassDesc.ofInternalName("java/nio/file/Files"),
                             "newByteChannel",
