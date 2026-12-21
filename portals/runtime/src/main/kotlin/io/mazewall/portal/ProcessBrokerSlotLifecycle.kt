@@ -311,7 +311,7 @@ internal class WorkerOwnership(
     )
     private var replacementAttempts = emptyList<Long>() // Owned by the serial maintenance executor.
 
-    // SUPPRESSION-RATIONALE: [cleanup-boundary] Log shutdown-fallback slot destroy failure without masking caller RPC failure; broker.close retries.
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Log shutdown-fallback slot destroy Exception without masking caller RPC failure while letting fatal Errors propagate; broker.close retries.
     @Suppress("TooGenericExceptionCaught")
     fun scheduleRecycle(dead: WorkerSlot) {
         if (policy.instanceMode == PortalInstanceMode.STATEFUL_SINGLETON) {
@@ -323,13 +323,13 @@ internal class WorkerOwnership(
             logger.log(Level.WARNING, "portal worker retirement rejected during shutdown", closed)
             try {
                 destroyer.destroySlot(dead)
-            } catch (failure: Throwable) {
+            } catch (failure: Exception) {
                 logger.log(Level.WARNING, "failed to retire portal worker after maintenance shutdown", failure)
             }
         }
     }
 
-    // SUPPRESSION-RATIONALE: [worker-boundary] Serial maintenance executor logs replenishment failures instead of terminating the pool.
+    // SUPPRESSION-RATIONALE: [worker-boundary] Serial maintenance executor logs replenishment Exceptions instead of terminating the pool while letting fatal Errors propagate.
     @Suppress("TooGenericExceptionCaught")
     private fun replenishWorker(dead: WorkerSlot) {
         try {
@@ -341,7 +341,7 @@ internal class WorkerOwnership(
         } catch (refused: ContainmentChildLaunch.Refused) {
             stopAdmissionAfterWorkerLoss(requireNotNull(refused.message))
             logger.log(Level.WARNING, "failed to replenish portal worker", refused)
-        } catch (failure: Throwable) {
+        } catch (failure: Exception) {
             logger.log(Level.WARNING, "failed to replenish portal worker", failure)
         }
     }

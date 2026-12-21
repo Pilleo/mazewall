@@ -219,24 +219,22 @@ internal class LiveScopingClaimGateAndPreAwaitTest : ConfinedHelperRuntimeWhiteB
             val worker = fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
-            val originalPaths = worker.policy.definition.allowedFsReadPaths
-            val blocked = object : AbstractSet<io.mazewall.platform.lifecycle.SandboxedPath>() {
-                override val size: Int get() = originalPaths.size
-
-                override fun iterator(): Iterator<io.mazewall.platform.lifecycle.SandboxedPath> {
-                    entered.countDown()
-                    check(release.await(10, TimeUnit.SECONDS))
-                    return originalPaths.iterator()
-                }
-            }
-            val definition = worker.policy.definition.copy()
-            setPolicyDefinitionAllowedFsReadPaths(definition, blocked)
-            val policy = Policy<PolicyScope.ThreadLocalOnly, Uncompiled>(definition)
             val before = runtimeState(fixture.runtime).nextGeneration
             val result = CompletableFuture<Throwable>()
             val caller = Thread.ofPlatform().start {
                 try {
-                    fixture.runtime.prepare(policy, DomainLimits(1, 1), ready.value)
+                    prepareScoping(
+                        fixture.runtime,
+                        worker.policy,
+                        DomainLimits(1, 1),
+                        ready.value,
+                        scopingEffects(
+                            beforePolicySnapshot = {
+                                entered.countDown()
+                                check(release.await(10, TimeUnit.SECONDS))
+                            },
+                        ),
+                    )
                     result.complete(AssertionError("prepare unexpectedly returned"))
                 } catch (failure: Throwable) {
                     result.complete(failure)

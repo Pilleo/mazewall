@@ -113,7 +113,7 @@ class SupervisorTerminalFailureTest {
                                     assertEquals(listOf(KernelReply(42, -1, 0, false)), fixture.replies)
                                 }
                             }
-                        handler.close()
+                        assertSame(closer.failure, assertThrows(IllegalStateException::class.java) { handler.close() })
                         fixture.engine.pollResult = SupervisorBoundaryFixture.success(1)
                         fixture.pathLength = null
                         fixture.frameLength = Layouts.SUPERVISOR_RESPONSE_SIZE
