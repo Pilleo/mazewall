@@ -9,7 +9,13 @@ namespace mazewall::live {
 static_assert(sizeof(jlong) == sizeof(uint64_t) && sizeof(jint) == sizeof(uint32_t));
 inline constexpr uint32_t open_needs_mode_creat = static_cast<uint32_t>(O_CREAT);
 inline constexpr uint32_t open_needs_mode_tmpfile = static_cast<uint32_t>(O_TMPFILE);
+#if defined(__x86_64__)
 static_assert(open_needs_mode_creat == 0x40u && open_needs_mode_tmpfile == 0x410000u);
+#elif defined(__aarch64__)
+static_assert(open_needs_mode_creat == 0x40u && open_needs_mode_tmpfile == 0x404000u);
+#else
+static_assert((open_needs_mode_tmpfile & static_cast<uint32_t>(O_DIRECTORY)) == static_cast<uint32_t>(O_DIRECTORY));
+#endif
 
 // glibc open64/openat64 zero mode unless O_CREAT or full O_TMPFILE is set.
 __attribute__((visibility("hidden"))) inline uint32_t effective_open_mode(jint flags, jint mode) noexcept {

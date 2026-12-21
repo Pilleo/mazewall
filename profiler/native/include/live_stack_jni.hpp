@@ -24,6 +24,9 @@ public:
     ~BindingUpdate();
     BindingUpdate(const BindingUpdate&) = delete;
     BindingUpdate& operator=(const BindingUpdate&) = delete;
+    bool admitted() const noexcept { return admitted_; }
+private:
+    bool admitted_ = false;
 };
 __attribute__((visibility("hidden"))) void observed_replacement(JNIEnv*, jclass) noexcept;
 __attribute__((visibility("hidden"))) void observe_helper_binding(JNIEnv*, jclass, jmethodID) noexcept;

@@ -1,6 +1,7 @@
 #include "live_stack_context.hpp"
 #include "live_stack_match_abi.h"
 
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <condition_variable>
@@ -996,6 +997,86 @@ void exports(const char* path) {
     assert(live_exports == 4);
     dlclose(library);
 }
+void mint_id_contention() {
+    constexpr size_t thread_count = 8;
+    constexpr size_t per_thread = 2000;
+    std::vector<std::vector<uint64_t>> results(thread_count);
+    std::vector<std::thread> threads;
+    threads.reserve(thread_count);
+    for (size_t t = 0; t < thread_count; ++t) {
+        results[t].resize(per_thread);
+        threads.emplace_back([&, t] {
+            for (size_t i = 0; i < per_thread; ++i) {
+                uint64_t id = 0;
+                const auto outcome = mint_id(id);
+                assert(outcome.ok() && id != 0);
+                results[t][i] = id;
+            }
+        });
+    }
+    for (auto& th : threads) th.join();
+    std::vector<uint64_t> all;
+    all.reserve(thread_count * per_thread);
+    for (const auto& batch : results) all.insert(all.end(), batch.begin(), batch.end());
+    std::sort(all.begin(), all.end());
+    assert(std::adjacent_find(all.begin(), all.end()) == all.end());
+}
+void unsorted_method_enrollment() {
+    uint64_t t1 = 0, t2 = 0, t3 = 0, unenrolled = 0;
+    assert(mint_id(t1).ok() && mint_id(t2).ok() && mint_id(t3).ok() && mint_id(unenrolled).ok());
+    auto q1 = request(1); q1.worker_capacity = 1;
+    const auto reserved = call(q1);
+    const uint64_t unsorted[] = {t3, t1, t2};
+    uint64_t generation = 0;
+    {
+        Enrollment enrollment(reserved.installation_id);
+        assert(enrollment.commit(nullptr, [](void*) noexcept { return true; }, 1, unsorted, 3, generation).ok());
+    }
+    auto q2 = request(2); q2.installation_id = reserved.installation_id; q2.code_generation = generation;
+    call(q2);
+    uint64_t worker_id = 0;
+    uint32_t worker_tid = 0;
+    {
+        WorkerThread worker;
+        worker.run([&] {
+            auto q3 = request(3); q3.installation_id = reserved.installation_id;
+            q3.code_generation = generation; q3.tid = static_cast<uint32_t>(syscall(SYS_gettid));
+            const auto reg = call(q3);
+            worker_id = reg.worker_id;
+            worker_tid = q3.tid;
+            auto q4 = request(4); q4.installation_id = reserved.installation_id;
+            q4.worker_id = reg.worker_id; q4.code_generation = generation; q4.tid = q3.tid;
+            const auto started = call(q4);
+            auto q_copy = request(0); q_copy.installation_id = reserved.installation_id;
+            q_copy.worker_id = reg.worker_id; q_copy.task_id = started.task_id;
+            q_copy.code_generation = generation; q_copy.tid = q3.tid;
+            for (uint64_t token : {t1, t2, t3}) {
+                enter();
+                const mw_live_frame_v1 frame{token, 1};
+                publish(1, &frame, 1, Reason::None, {});
+                const auto snap = read(q_copy);
+                assert(snap.frame_count == 1 && snap.frames[0].method_token == token);
+                leave();
+            }
+            enter();
+            const mw_live_frame_v1 bad{unenrolled, 1};
+            publish(1, &bad, 1, Reason::None, {});
+            read(q_copy, MW_LIVE_INCOMPLETE, MW_LIVE_UNKNOWN_METHOD);
+            leave();
+            auto q5 = request(5); q5.installation_id = reserved.installation_id;
+            q5.worker_id = reg.worker_id; q5.task_id = started.task_id;
+            q5.code_generation = generation; q5.tid = q3.tid;
+            call(q5);
+            auto q6 = request(6); q6.installation_id = reserved.installation_id;
+            call(q6);
+        });
+    }
+    auto q7 = request(7); q7.installation_id = reserved.installation_id;
+    q7.worker_id = worker_id; q7.code_generation = generation; q7.tid = worker_tid;
+    call(q7);
+    auto q8 = request(8); q8.installation_id = reserved.installation_id;
+    call(q8);
+}
 }
 int main(int argc, char** argv) {
     if (argc == 3 && std::strcmp(argv[1], "--exports") == 0) { exports(argv[2]); return 0; }
@@ -1028,6 +1109,8 @@ int main(int argc, char** argv) {
     malformed_buffers(); bounds_and_enrollment(); lifecycle_and_capture(); held_gates();
     reader_reuse(TestPoint::CopyDiscovered); reader_reuse(TestPoint::CopyReleased);
     cancellation_and_commit_boundaries(); generation_and_cleanup(false);
+    mint_id_contention();
+    unsorted_method_enrollment();
     assert(owners.load() == 0);
     std::puts("live-stack-core: ABI/bounds/lifecycle/capture/I2/I3/R1/commit controls passed (synthetic enrollment)");
 }

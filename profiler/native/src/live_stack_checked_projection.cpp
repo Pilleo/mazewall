@@ -141,7 +141,7 @@ int image_callback(dl_phdr_info* info, size_t, void* data) noexcept {
     if (!realpath(raw, resolved)) return 0;
     for (size_t n = 0; n < d.paths.size(); ++n) {
         if (d.paths[n] != resolved) continue;
-        const int fd = open(resolved, O_RDONLY | O_CLOEXEC);
+        const int fd = open(resolved, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
         if (fd < 0) { if (d.strict_close) { d.inspection_error = errno; return 1; } return 0; }
         struct stat file{};
         const int status = fstat(fd, &file);
@@ -163,7 +163,7 @@ bool build_identity(const Deployment& d, const Image& image, const std::string& 
     if (!range(d, image, reinterpret_cast<uintptr_t>(image.headers), image.count * sizeof(ElfW(Phdr)), false, &range_problem)) return deny("loader program headers not readable in mapped owner: " + range_problem);
     for (size_t n = 0; n < image.count; ++n) {
         const auto& ph = image.headers[n];
-        if (ph.p_type != PT_NOTE || ph.p_memsz > 65536 || image.base > UINTPTR_MAX - ph.p_vaddr) continue;
+        if (ph.p_type != PT_NOTE || ph.p_memsz == 0 || ph.p_memsz > 65536 || image.base > UINTPTR_MAX - ph.p_vaddr) continue;
         const auto start = image.base + ph.p_vaddr;
         if (!range(d, image, start, ph.p_memsz, false)) return deny("loader note range not readable in mapped owner");
         size_t position = 0;
@@ -205,7 +205,7 @@ int t4_image_callback(dl_phdr_info* info, size_t, void* data) noexcept {
     if (probe.deployment->paths[0] != resolved) return 0;
     if (probe.seen) { probe.stage = 1; return 1; }
     probe.seen = true;
-    const int fd = open(resolved, O_RDONLY | O_CLOEXEC);
+    const int fd = open(resolved, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) { probe.stage = 2; probe.error = errno; return 0; }
     struct stat file{};
     const int status = fstat(fd, &file);
