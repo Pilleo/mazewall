@@ -365,7 +365,12 @@ internal object SbobJvmProfileCodec {
         if (map == null) {
             return SbobJvmProfile.RuntimeInvariants()
         }
-        val layouts = map.optionalStringList("allowedPackagingLayouts").map { enumValue<PackagingLayout>(it) }
+        val layouts =
+            if ("allowedPackagingLayouts" in map && map["allowedPackagingLayouts"] != null) {
+                map.optionalStringList("allowedPackagingLayouts").map { enumValue<PackagingLayout>(it) }
+            } else {
+                listOf(PackagingLayout.FAT_JAR)
+            }
         val tsync = map.optionalString("landlockTsyncPolicy")?.let { enumValue<LandlockTsyncPolicy>(it) }
             ?: LandlockTsyncPolicy.REQUIRE_TSYNC_FOR_PATH_SCOPED_K1
         val policy = map.optionalString("profilePolicy")?.let { enumValue<ProfilePolicy>(it) }
@@ -373,7 +378,7 @@ internal object SbobJvmProfileCodec {
         return SbobJvmProfile.RuntimeInvariants(
             requireSpringAotEnabled = map.optionalBoolean("requireSpringAotEnabled") ?: true,
             forbidJvmAotAndAppCdsCache = map.optionalBoolean("forbidJvmAotAndAppCdsCache") ?: true,
-            allowedPackagingLayouts = layouts.ifEmpty { listOf(PackagingLayout.FAT_JAR) },
+            allowedPackagingLayouts = layouts,
             requireReadOnlyAppRootMount = map.optionalBoolean("requireReadOnlyAppRootMount") ?: true,
             landlockTsyncPolicy = tsync,
             requirePerfDataDisabled = map.optionalBoolean("requirePerfDataDisabled") ?: true,
@@ -394,9 +399,12 @@ internal object SbobJvmProfileCodec {
             proxyAllowlistSha256 = requireValidHash(map.requireString("proxyAllowlistSha256", "classUniverse"), "proxyAllowlistSha256"),
             phase0PreInitClasses = map.optionalStringList("phase0PreInitClasses"),
             hiddenClassLambdaHosts = map.optionalStringList("hiddenClassLambdaHosts"),
-            allowedJdkHiddenClassCallers = map
-                .optionalStringList("allowedJdkHiddenClassCallers")
-                .ifEmpty { SbobJvmProfile.DEFAULT_HIDDEN_CLASS_CALLERS },
+            allowedJdkHiddenClassCallers =
+                if ("allowedJdkHiddenClassCallers" in map && map["allowedJdkHiddenClassCallers"] != null) {
+                    map.optionalStringList("allowedJdkHiddenClassCallers")
+                } else {
+                    SbobJvmProfile.DEFAULT_HIDDEN_CLASS_CALLERS
+                },
         )
 
     private fun decodeJdkModules(map: Map<String, Any?>): SbobJvmProfile.JdkModules =

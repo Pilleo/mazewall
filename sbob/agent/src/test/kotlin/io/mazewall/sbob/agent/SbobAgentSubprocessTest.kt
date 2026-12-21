@@ -110,10 +110,31 @@ class SbobAgentSubprocessTest {
                 addAll(appArgs)
             }
         val proc = ProcessBuilder(cmd).start()
-        val stdout = proc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
-        val stderr = proc.errorStream.readAllBytes().toString(StandardCharsets.UTF_8)
-        assertTrue(proc.waitFor(30, TimeUnit.SECONDS), "Child JVM timed out: $cmd")
-        return ProcessOutcome(proc.exitValue(), stdout, stderr)
+        val stdoutRef = java.util.concurrent.atomic
+            .AtomicReference("")
+        val stderrRef = java.util.concurrent.atomic
+            .AtomicReference("")
+        val outThread =
+            Thread
+                .ofPlatform()
+                .daemon(true)
+                .name("sbob-test-stdout")
+                .start { stdoutRef.set(proc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)) }
+        val errThread =
+            Thread
+                .ofPlatform()
+                .daemon(true)
+                .name("sbob-test-stderr")
+                .start { stderrRef.set(proc.errorStream.readAllBytes().toString(StandardCharsets.UTF_8)) }
+        val finished = proc.waitFor(30, TimeUnit.SECONDS)
+        if (!finished) {
+            proc.destroyForcibly()
+            proc.waitFor(5, TimeUnit.SECONDS)
+        }
+        outThread.join(5_000)
+        errThread.join(5_000)
+        assertTrue(finished, "Child JVM timed out: $cmd")
+        return ProcessOutcome(proc.exitValue(), stdoutRef.get(), stderrRef.get())
     }
 
     private fun buildAndSealFixtureJar(tmp: Path): Path {
@@ -292,6 +313,23 @@ class SbobAgentSubprocessTest {
             afterK1.stdout.contains("POST_K1_SECURITY_BLOCKED:"),
             "Expected post-K1 authorized driver load to be blocked by SecurityException, stdout=${afterK1.stdout}",
         )
+
+        val libPathDir = Files.createDirectories(tmp.resolve("lib-path-entry"))
+        Files.write(libPathDir.resolve(System.mapLibraryName("driver")), nativeBytes)
+        val byLibName =
+            runChildAgent(
+                javaBin,
+                agentJar,
+                listOf("-Djava.library.path=$libPathDir"),
+                sealedJar,
+                listOf("--load-library-name"),
+            )
+        assertEquals(0, byLibName.exitCode, "loadLibrary staged driver stderr=${byLibName.stderr}")
+        assertTrue(
+            byLibName.stdout.contains("STAGED_LIBRARY_NAME_DLOPEN_REACHED:") &&
+                byLibName.stdout.contains("lib-$expectedSha/"),
+            "Expected System.loadLibrary to route verified java.library.path entry to staged lib-$expectedSha/, stdout=${byLibName.stdout}",
+        )
     }
 
     private fun buildAndSealNativeDriverJar(
@@ -424,6 +462,15 @@ class SbobAgentSubprocessTest {
                     }
                     return;
                 }
+                if ("--load-library-name".equals(mode)) {
+                    try {
+                        DriverLoader.loadLibrary("driver");
+                        System.out.println("UNEXPECTED_LIB_NAME_LOADED");
+                    } catch (UnsatisfiedLinkError err) {
+                        System.out.println("STAGED_LIBRARY_NAME_DLOPEN_REACHED:" + err.getMessage());
+                    }
+                    return;
+                }
                 try {
                     DriverLoader.load(soPath.toString());
                     System.out.println("UNEXPECTED_LOADED");
@@ -443,6 +490,10 @@ class SbobAgentSubprocessTest {
 
             public static void load(String path) {
                 System.load(path);
+            }
+
+            public static void loadLibrary(String name) {
+                System.loadLibrary(name);
             }
         }
         """.trimIndent()

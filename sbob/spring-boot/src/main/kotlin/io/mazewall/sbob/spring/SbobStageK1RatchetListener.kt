@@ -8,8 +8,7 @@ import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.ApplicationContext
 import org.springframework.context.ApplicationListener
 import org.springframework.core.Ordered
-import org.springframework.core.env.ConfigurableEnvironment
-import org.springframework.core.env.EnumerablePropertySource
+import org.springframework.core.env.Environment
 import java.util.LinkedHashMap
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
@@ -35,13 +34,12 @@ public class SbobStageK1RatchetListener(
     }
 
     /** Executes idempotent ADR-001 Stage K1 lockdown against [context]. */
-    public fun ratchetRootContext(context: ApplicationContext): StageK1Receipt {
-        runtimeContext.stageK1Receipt()?.let { return it }
-        val activeProfiles = context.environment.activeProfiles.toList()
-        val envProps = extractEnvironmentProperties(context)
-        val classLoader = context.classLoader ?: Thread.currentThread().contextClassLoader
-        return try {
-            val receipt =
+    public fun ratchetRootContext(context: ApplicationContext): StageK1Receipt =
+        try {
+            runtimeContext.getOrEngageStageK1 {
+                val activeProfiles = context.environment.activeProfiles.toList()
+                val envProps = extractLoggingOverrideProperties(context.environment)
+                val classLoader = context.classLoader ?: Thread.currentThread().contextClassLoader
                 SbobKernelLockdown.engageStageK1(
                     StageK1Request(
                         profile = runtimeContext.profile,
@@ -56,27 +54,35 @@ public class SbobStageK1RatchetListener(
                     ),
                     runtimeContext.backend,
                 )
-            runtimeContext.recordStageK1(receipt)
-            receipt
+            }
         } catch (ex: SbobFailureException) {
             handleRatchetFailure(ex)
         }
-    }
 
-    private fun extractEnvironmentProperties(context: ApplicationContext): Map<String, String> {
-        val configurable = context.environment as? ConfigurableEnvironment ?: return emptyMap()
+    private fun extractLoggingOverrideProperties(environment: Environment): Map<String, String> {
         val collected = LinkedHashMap<String, String>()
-        for (source in configurable.propertySources) {
-            if (source is EnumerablePropertySource<*>) {
-                for (name in source.propertyNames) {
-                    val value = configurable.getProperty(name)
-                    if (value != null) {
-                        collected[name] = value
-                    }
+        for (key in LOGGING_OVERRIDE_KEYS) {
+            val value =
+                try {
+                    environment.getProperty(key)
+                } catch (_: IllegalArgumentException) {
+                    if (environment.containsProperty(key)) "<unresolved-placeholder:$key>" else null
                 }
+            if (value != null) {
+                collected[key] = value
             }
         }
         return collected
+    }
+
+    private companion object {
+        val LOGGING_OVERRIDE_KEYS =
+            listOf(
+                "logging.file.name",
+                "logging.file.path",
+                "LOGGING_FILE_NAME",
+                "LOGGING_FILE_PATH",
+            )
     }
 
     private fun handleRatchetFailure(ex: Throwable): Nothing {

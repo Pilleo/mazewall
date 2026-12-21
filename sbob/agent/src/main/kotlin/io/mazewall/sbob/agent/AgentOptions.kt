@@ -75,17 +75,45 @@ public data class AgentOptions(
             builder: Builder,
             props: Map<String, String>,
         ) {
-            props["sbob.agent.kernelMode"]?.takeIf { it.isNotBlank() }?.let {
-                builder.kernelMode = parseKernelMode(it)
+            props["sbob.agent.kernelMode"]?.takeIf { it.isNotBlank() }?.let { raw ->
+                val mode = parseKernelMode(raw)
+                if (mode != KernelMode.ENFORCE) {
+                    throw invalidConfig(
+                        "System property 'sbob.agent.kernelMode=$raw' cannot downgrade enforcement; " +
+                            "pass kernelMode=$raw explicitly in -javaagent arguments",
+                    )
+                }
+                builder.kernelMode = mode
             }
-            props["sbob.agent.requireReadOnlyMount"]?.takeIf { it.isNotBlank() }?.let {
-                builder.requireReadOnlyMountOverride = parseBoolean("sbob.agent.requireReadOnlyMount", it)
+            props["sbob.agent.requireReadOnlyMount"]?.takeIf { it.isNotBlank() }?.let { raw ->
+                val requireRo = parseBoolean("sbob.agent.requireReadOnlyMount", raw)
+                if (!requireRo) {
+                    throw invalidConfig(
+                        "System property 'sbob.agent.requireReadOnlyMount=false' cannot downgrade mount verification; " +
+                            "pass requireReadOnlyMount=false explicitly in -javaagent arguments",
+                    )
+                }
+                builder.requireReadOnlyMountOverride = true
             }
-            props["sbob.agent.writablePaths"]?.takeIf { it.isNotBlank() }?.let {
-                builder.writableOverridePaths = parsePaths(it)
-            }
-            props["sbob.agent.observeReport"]?.takeIf { it.isNotBlank() }?.let {
-                builder.observeReportPath = parseObserveReportPath(it)
+            rejectIfPresent(
+                props,
+                "sbob.agent.writablePaths",
+                "cannot widen Landlock write allowlist; pass writablePaths explicitly in -javaagent arguments",
+            )
+            rejectIfPresent(
+                props,
+                "sbob.agent.observeReport",
+                "cannot enable observe report output; pass observeReport explicitly in -javaagent arguments",
+            )
+        }
+
+        private fun rejectIfPresent(
+            props: Map<String, String>,
+            key: String,
+            reason: String,
+        ) {
+            if (!props[key].isNullOrBlank()) {
+                throw invalidConfig("System property '$key' $reason")
             }
         }
 
@@ -135,13 +163,19 @@ public data class AgentOptions(
                 else -> throw invalidConfig("Invalid boolean for '$key': '$raw'")
             }
 
-        private fun parsePaths(raw: String): Set<Path> =
-            raw
-                .split(File.pathSeparator)
-                .map(String::trim)
-                .filter(String::isNotEmpty)
-                .map { Path.of(it).toAbsolutePath().normalize() }
-                .toCollection(linkedSetOf())
+        private fun parsePaths(raw: String): Set<Path> {
+            val paths =
+                raw
+                    .split(File.pathSeparator)
+                    .map(String::trim)
+                    .filter(String::isNotEmpty)
+                    .map { Path.of(it).toAbsolutePath().normalize() }
+                    .toCollection(linkedSetOf())
+            if (paths.isEmpty()) {
+                throw invalidConfig("Agent option 'writablePaths' must not be blank")
+            }
+            return paths
+        }
 
         private fun defaultSystemProperties(): Map<String, String> {
             val props = System.getProperties()

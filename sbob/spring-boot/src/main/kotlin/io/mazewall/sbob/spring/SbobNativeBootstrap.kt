@@ -65,32 +65,35 @@ public object SbobNativeBootstrap {
         writableOverridePaths: Set<Path> = emptySet(),
         haltOnFailure: Boolean = false,
         backend: KernelEnforcementBackend = SbobKernelLockdown.defaultBackend(),
-    ): SbobRuntimeContext {
-        val profile = SbobJvmProfile.fromYaml(profileYaml)
-        if (profile.runtimeKind != RuntimeKind.GRAALVM_NATIVE) {
-            throw SbobFailureException(
-                ExitCode.ERR_INVALID_CONFIGURATION,
-                "SbobNativeBootstrap requires RuntimeKind.GRAALVM_NATIVE, got ${profile.runtimeKind}",
+    ): SbobRuntimeContext =
+        try {
+            val profile = SbobJvmProfile.fromYaml(profileYaml)
+            if (profile.runtimeKind != RuntimeKind.GRAALVM_NATIVE) {
+                throw SbobFailureException(
+                    ExitCode.ERR_INVALID_CONFIGURATION,
+                    "SbobNativeBootstrap requires RuntimeKind.GRAALVM_NATIVE, got ${profile.runtimeKind}",
+                )
+            }
+            val receipt =
+                SbobKernelLockdown.engageStageK0(
+                    StageK0Request(
+                        profile = profile,
+                        flagInput = flagInput,
+                        writableOverridePaths = writableOverridePaths,
+                    ),
+                    backend,
+                )
+            SbobRuntimeContext(
+                profile = profile,
+                bundle = null,
+                writableOverridePaths = writableOverridePaths,
+                haltOnFailure = haltOnFailure,
+                backend = backend,
+                stageK0Receipt = receipt,
             )
+        } catch (ex: SbobFailureException) {
+            handleFailure(ex, haltOnFailure)
         }
-        val receipt =
-            SbobKernelLockdown.engageStageK0(
-                StageK0Request(
-                    profile = profile,
-                    flagInput = flagInput,
-                    writableOverridePaths = writableOverridePaths,
-                ),
-                backend,
-            )
-        return SbobRuntimeContext(
-            profile = profile,
-            bundle = null,
-            writableOverridePaths = writableOverridePaths,
-            haltOnFailure = haltOnFailure,
-            backend = backend,
-            stageK0Receipt = receipt,
-        )
-    }
 
     private fun handleFailure(
         ex: SbobFailureException,
@@ -134,6 +137,9 @@ public class SbobNativeApplicationContextInitializer(
     )
 
     override fun initialize(applicationContext: ConfigurableApplicationContext) {
+        if (applicationContext.parent != null) {
+            return
+        }
         val runtimeContext = contextSupplier()
         val beanFactory = applicationContext.beanFactory
         if (!beanFactory.containsBeanDefinition(BEAN_NAME) &&

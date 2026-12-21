@@ -166,7 +166,10 @@ class NativeLibraryLoadGuardTest {
                 stagingRootParent = tempDir.resolve("stage"),
             )
 
-        assertEquals("good", evaluator.verifyLibraryName("good"))
+        val stagedGood = Path.of(evaluator.verifyLibraryName("good"))
+        assertTrue(stagedGood.startsWith(tempDir.resolve("stage")))
+        assertEquals("r-x------", PosixFilePermissions.toString(Files.getPosixFilePermissions(stagedGood)))
+        assertEquals(goodBytes.toList(), Files.readAllBytes(stagedGood).toList())
         assertEquals("jdkonly", evaluator.verifyLibraryName("jdkonly"))
         // Shadowed JDK lib in java.library.path must be rejected even though fakeJdkLib contains libnet.so.
         assertThrows<SecurityException> { evaluator.verifyLibraryName("net") }
@@ -181,6 +184,11 @@ class NativeLibraryLoadGuardTest {
         val stagedExplicit = evaluator.verifyLibraryName(goodExplicit.toString())
         assertTrue(Files.exists(Path.of(stagedExplicit)))
         assertNotEquals(goodExplicit.toString(), stagedExplicit)
+
+        // Mutating the java.library.path file after staging must not alter staged bytes, and reload fails closed.
+        Files.writeString(goodExplicit, "TAMPERED-IN-LIBRARY-PATH")
+        assertEquals(goodBytes.toList(), Files.readAllBytes(stagedGood).toList())
+        assertThrows<SecurityException> { evaluator.verifyLibraryName("good") }
     }
 
     @Test

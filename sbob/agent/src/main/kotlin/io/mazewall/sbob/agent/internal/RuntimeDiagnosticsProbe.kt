@@ -99,6 +99,15 @@ internal class DryRunKernelBackend : KernelEnforcementBackend {
         events.add("DRY_RUN:LANDLOCK:tsync=$tsync")
     }
 
+    override fun applyProcessLandlockWriteAllowlist(
+        writablePaths: Set<Path>,
+        tsync: Boolean,
+        denyExecute: Boolean,
+        denyTcpBind: Boolean,
+    ) {
+        events.add("DRY_RUN:LANDLOCK:tsync=$tsync")
+    }
+
     override fun applyPerTaskIoUringRestriction(allowConnect: Boolean) {
         events.add("DRY_RUN:IO_URING:connect=$allowConnect")
     }

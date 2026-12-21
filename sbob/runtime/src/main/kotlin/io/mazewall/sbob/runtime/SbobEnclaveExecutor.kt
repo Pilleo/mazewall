@@ -3,7 +3,9 @@ package io.mazewall.sbob.runtime
 import io.mazewall.enforcer.api.ContainedExecutors
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
+import io.mazewall.enforcer.api.ProcessLockdown
 import io.mazewall.enforcer.api.Uncompiled
+import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.SbobFailureException
@@ -44,17 +46,25 @@ public interface SbobEnclaveExecutor {
 public class ContainedThreadEnclaveExecutor
     @JvmOverloads
     public constructor(
-        private val threadInstaller: (Policy<PolicyScope.ThreadLocalOnly, Uncompiled>) -> Unit = { policy ->
-            ContainedExecutors.installOnCurrentThread(policy).requireInstalled()
-        },
+        private val threadInstaller: (Policy<PolicyScope.ThreadLocalOnly, Uncompiled>) -> Unit = DEFAULT_SECCOMP_INSTALLER,
         private val threadNamePrefix: String = "sbob-enclave-",
     ) : SbobEnclaveExecutor {
     private val threadCounter = AtomicLong(0L)
+    private val readOnlyLandlockInstaller: ((SbobJvmProfile.ScopedEntrypoint) -> Unit)? =
+        if (threadInstaller === DEFAULT_SECCOMP_INSTALLER) ::installThreadReadOnlyLandlock else null
 
     override fun <T> execute(
         entrypoint: SbobJvmProfile.ScopedEntrypoint,
         policy: Policy<PolicyScope.ThreadLocalOnly, Uncompiled>,
         action: Callable<T>,
+    ): T = executeWithInstallers(entrypoint, policy, action, readOnlyLandlockInstaller, threadInstaller)
+
+    internal fun <T> executeWithInstallers(
+        entrypoint: SbobJvmProfile.ScopedEntrypoint,
+        policy: Policy<PolicyScope.ThreadLocalOnly, Uncompiled>,
+        action: Callable<T>,
+        landlockInstaller: ((SbobJvmProfile.ScopedEntrypoint) -> Unit)?,
+        seccompInstaller: (Policy<PolicyScope.ThreadLocalOnly, Uncompiled>) -> Unit,
     ): T {
         val resultBoxRef = AtomicReference<ResultBox<T>?>()
         val failureRef = AtomicReference<Throwable?>()
@@ -65,7 +75,14 @@ public class ContainedThreadEnclaveExecutor
                 .daemon(true)
                 .uncaughtExceptionHandler { _, error -> failureRef.set(error) }
                 .unstarted {
-                    threadInstaller(policy)
+                    // ADR-001: Landlock must be installed strictly before Seccomp on the worker thread.
+                    if (landlockInstaller != null &&
+                        JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in entrypoint.deniedEffects &&
+                        JvmEffect.JVM_EFFECT_FS_READ !in entrypoint.deniedEffects
+                    ) {
+                        landlockInstaller.invoke(entrypoint)
+                    }
+                    seccompInstaller(policy)
                     resultBoxRef.set(ResultBox(action.call()))
                 }
         worker.start()
@@ -88,6 +105,45 @@ public class ContainedThreadEnclaveExecutor
     private class ResultBox<T>(
         val value: T,
     )
+
+    private companion object {
+        val DEFAULT_SECCOMP_INSTALLER: (Policy<PolicyScope.ThreadLocalOnly, Uncompiled>) -> Unit = { policy ->
+            ContainedExecutors.installOnCurrentThread(policy).requireInstalled()
+        }
+
+        fun installThreadReadOnlyLandlock(entrypoint: SbobJvmProfile.ScopedEntrypoint) {
+            try {
+                ProcessLockdown.installWriteAllowlist(
+                    ProcessLockdown.WriteAllowlistSpec(
+                        writablePaths = SbobPolicyCompiler.w0SinkWritePaths,
+                        denyExecute = JvmEffect.JVM_EFFECT_PROCESS_EXEC in entrypoint.deniedEffects,
+                        denyTcpBind = JvmEffect.JVM_EFFECT_NET_BIND_LISTEN in entrypoint.deniedEffects,
+                        tsync = false,
+                    ),
+                )
+            } catch (ex: UnsupportedKernelFeatureException) {
+                failEnclaveLandlock(entrypoint.id, ex)
+            } catch (ex: IllegalStateException) {
+                failEnclaveLandlock(entrypoint.id, ex)
+            } catch (ex: IllegalArgumentException) {
+                failEnclaveLandlock(entrypoint.id, ex)
+            } catch (ex: UnsupportedOperationException) {
+                failEnclaveLandlock(entrypoint.id, ex)
+            }
+        }
+
+        fun failEnclaveLandlock(
+            entrypointId: String,
+            cause: Throwable,
+        ): Nothing {
+            val detail = cause.message?.let { ": $it" }.orEmpty()
+            throw SbobFailureException(
+                ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
+                "Read-only Landlock unavailable for scoped enclave '$entrypointId'$detail",
+                cause = cause,
+            )
+        }
+    }
 }
 
 /**

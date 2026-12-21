@@ -81,11 +81,11 @@ internal object RealSpringBootAotHarness {
     fun assumeKernelReady(requireLandlock: Boolean): KernelCapabilities {
         val caps = SbobKernelLockdown.defaultBackend().probeCapabilities()
         val kernelReady =
-            if (requireLandlock) {
-                caps.isLinux && caps.seccompSupported && caps.seccompTsyncSupported && caps.landlockSupported
-            } else {
-                caps.isLinux && caps.seccompSupported && caps.seccompTsyncSupported
-            }
+            caps.isLinux &&
+                caps.seccompSupported &&
+                caps.seccompTsyncSupported &&
+                caps.landlockSupported &&
+                caps.landlockAbiVersion >= 1
         Assumptions.assumeTrue(
             kernelReady,
             "Requires Linux kernel capabilities (requireLandlock=$requireLandlock, isLinux=${caps.isLinux}, " +

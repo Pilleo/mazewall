@@ -294,6 +294,56 @@ class SchemaCodecAndModelTest {
         assertEquals(withSummary, SbobJvmProfile.fromYaml(yaml))
     }
 
+    @Test
+    fun `sbob jvm profile preserves explicitly empty lists instead of widening to defaults`() {
+        val sampleHash = Sha256.hexUtf8("empty-lists")
+        val base = sampleJvmProfile(sampleHash, waivers = emptyList(), referenceDateUtc = null)
+        val explicitEmpty =
+            base.copy(
+                runtimeInvariants = base.runtimeInvariants.copy(allowedPackagingLayouts = emptyList()),
+                classUniverse = base.classUniverse.copy(allowedJdkHiddenClassCallers = emptyList()),
+            )
+        val parsed = SbobJvmProfile.fromYaml(explicitEmpty.toYaml())
+        assertEquals(emptyList<PackagingLayout>(), parsed.runtimeInvariants.allowedPackagingLayouts)
+        assertEquals(emptyList<String>(), parsed.classUniverse.allowedJdkHiddenClassCallers)
+
+        val omittedYaml =
+            base
+                .toYaml()
+                .lines()
+                .filterNot {
+                    it.trimStart().startsWith("allowedPackagingLayouts:") || it.trimStart().startsWith("allowedJdkHiddenClassCallers:") || it.trimStart().startsWith("- FAT_JAR") ||
+                        it.trimStart().startsWith("- java/lang/invoke/") ||
+                        it.trimStart().startsWith("- jdk/internal/reflect/")
+                }.joinToString("\n")
+        val parsedOmitted = SbobJvmProfile.fromYaml(omittedYaml)
+        assertEquals(listOf(PackagingLayout.FAT_JAR), parsedOmitted.runtimeInvariants.allowedPackagingLayouts)
+        assertEquals(SbobJvmProfile.DEFAULT_HIDDEN_CLASS_CALLERS, parsedOmitted.classUniverse.allowedJdkHiddenClassCallers)
+    }
+
+    @Test
+    fun `yaml representer double quotes mixed-case reserved words and trailing colons`() {
+        val doc =
+            RuntimeProfileDocument(
+                metadata =
+                    RuntimeProfileDocument.Metadata(
+                        name = "quote-test",
+                        labels =
+                            mapOf(
+                                "boolTitle" to "True",
+                                "boolUpper" to "FALSE",
+                                "nullTitle" to "Null",
+                                "nanMixed" to ".NaN",
+                                "trailingColon" to "foo:",
+                            ),
+                    ),
+                spec = RuntimeProfileDocument.Spec(),
+            )
+        val yaml = RuntimeProfileCodec.toYaml(doc)
+        val parsed = RuntimeProfileCodec.fromYaml(yaml)
+        assertEquals(doc.metadata.labels, parsed.metadata.labels)
+    }
+
     private fun sampleJvmProfile(
         hash: String,
         waivers: List<SbobJvmProfile.AppliedWaiver>,

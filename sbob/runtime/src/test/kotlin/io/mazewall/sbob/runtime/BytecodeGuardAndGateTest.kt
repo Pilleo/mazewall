@@ -66,6 +66,25 @@ class BytecodeGuardAndGateTest {
             )
         assertEquals(PackagingLayout.EXTRACTED_LAUNCHER, extractedBundle.layout)
 
+        val roDefaultErr =
+            assertThrows<SbobFailureException> {
+                ArchiveLayoutDetector.loadAndVerifyFromClasspath(
+                    classpath = extracted.toString(),
+                    requireReadOnlyMountOverride = null,
+                )
+            }
+        assertEquals(ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED, roDefaultErr.exitCode)
+
+        val extractedWritable = tmp.resolve("extracted-writable")
+        unzipToDir(extractedSealJar, extractedWritable)
+        rewriteSealWithWritableAppRoot(extractedWritable)
+        val writableBundle =
+            ArchiveLayoutDetector.loadAndVerifyFromClasspath(
+                classpath = extractedWritable.toString(),
+                requireReadOnlyMountOverride = null,
+            )
+        assertEquals(PackagingLayout.EXTRACTED_LAUNCHER, writableBundle.layout)
+
         val multiCp = listOf(sealedJar.toString(), rawJar.toString()).joinToString(File.pathSeparator)
         val multiEx = assertThrows<SbobFailureException> { ArchiveLayoutDetector.detectFromClasspath(multiCp) }
         assertEquals(ExitCode.ERR_UNSUPPORTED_PACKAGING_LAYOUT, multiEx.exitCode)
@@ -137,6 +156,39 @@ class BytecodeGuardAndGateTest {
                 ),
             )
         assertInstanceOf(ClassLoadDecision.RejectWithPoison::class.java, tamperedLoader)
+
+        val unauthorizedAppLoader =
+            engine.evaluate(
+                ClassLoadRequest(
+                    loaderKind = LoaderKind.APP_CLASSLOADER,
+                    internalClassName = "com/evil/RootClass",
+                    classfileBytes = "bytes".toByteArray(),
+                ),
+            )
+        assertInstanceOf(ClassLoadDecision.RejectWithPoison::class.java, unauthorizedAppLoader)
+
+        assertEquals(
+            ClassLoadDecision.Allow,
+            engine.evaluate(
+                ClassLoadRequest(
+                    loaderKind = LoaderKind.APP_CLASSLOADER,
+                    internalClassName = "jdk/proxy2/\$Proxy9",
+                    classfileBytes = ByteArray(4),
+                    proxyInterfaces = listOf("java.io.Serializable", "com.acme.orders.OrderApi"),
+                ),
+            ),
+        )
+        assertInstanceOf(
+            ClassLoadDecision.RejectWithPoison::class.java,
+            engine.evaluate(
+                ClassLoadRequest(
+                    loaderKind = LoaderKind.APP_CLASSLOADER,
+                    internalClassName = "jdk/proxy2/\$Proxy10",
+                    classfileBytes = ByteArray(4),
+                    proxyInterfaces = listOf("java.lang.Runnable"),
+                ),
+            ),
+        )
 
         val redef =
             engine.evaluate(
@@ -337,6 +389,46 @@ class BytecodeGuardAndGateTest {
         jos.putNextEntry(JarEntry(path))
         jos.write(bytes)
         jos.closeEntry()
+    }
+
+    private fun rewriteSealWithWritableAppRoot(extractedDir: Path) {
+        val jvmPath = extractedDir.resolve(io.mazewall.sbob.schema.SbobSealManifest.PATH_JVM_YAML)
+        val updatedProfile =
+            io.mazewall.sbob.schema.SbobJvmProfile
+                .fromYaml(Files.readString(jvmPath, StandardCharsets.UTF_8))
+                .let { p ->
+                    p.copy(runtimeInvariants = p.runtimeInvariants.copy(requireReadOnlyAppRootMount = false))
+                }
+        val newJvmBytes = updatedProfile.toYaml().toByteArray(StandardCharsets.UTF_8)
+        val newJvmSha = Sha256.hex(newJvmBytes)
+        Files.write(jvmPath, newJvmBytes)
+        val basePath = extractedDir.resolve(io.mazewall.sbob.schema.SbobSealManifest.PATH_BASE_YAML)
+        val oldBase =
+            io.mazewall.sbob.schema.RuntimeProfileCodec
+                .fromYaml(Files.readString(basePath, StandardCharsets.UTF_8))
+        val newBaseAnnotations =
+            oldBase.metadata.annotations +
+                (io.mazewall.sbob.schema.RuntimeProfileDocument.ANNOTATION_JVM_PROFILE_SHA256 to newJvmSha)
+        val newBaseBytes =
+            io.mazewall.sbob.schema.RuntimeProfileCodec
+                .toYaml(oldBase.copy(metadata = oldBase.metadata.copy(annotations = newBaseAnnotations)))
+                .toByteArray(StandardCharsets.UTF_8)
+        Files.write(basePath, newBaseBytes)
+        val sealPath = extractedDir.resolve(io.mazewall.sbob.schema.SbobSealManifest.PATH_SEAL_YAML)
+        val oldSeal =
+            io.mazewall.sbob.schema.SbobSealManifest
+                .fromYaml(Files.readString(sealPath, StandardCharsets.UTF_8))
+        val newArtifacts =
+            oldSeal.artifacts.map { entry ->
+                when (entry.path) {
+                    io.mazewall.sbob.schema.SbobSealManifest.PATH_JVM_YAML ->
+                        entry.copy(sizeBytes = newJvmBytes.size.toLong(), sha256 = newJvmSha)
+                    io.mazewall.sbob.schema.SbobSealManifest.PATH_BASE_YAML ->
+                        entry.copy(sizeBytes = newBaseBytes.size.toLong(), sha256 = Sha256.hex(newBaseBytes))
+                    else -> entry
+                }
+            }
+        Files.writeString(sealPath, oldSeal.copy(artifacts = newArtifacts).toYaml(), StandardCharsets.UTF_8)
     }
 
     private fun unzipToDir(

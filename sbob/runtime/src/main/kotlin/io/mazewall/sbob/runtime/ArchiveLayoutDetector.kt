@@ -83,7 +83,7 @@ public object ArchiveLayoutDetector {
                 PackagingLayout.EXTRACTED_LAUNCHER ->
                     SealVerifier.loadVerifiedExtractedLauncher(
                         appRoot = rootPath,
-                        requireReadOnlyMount = requireReadOnlyMountOverride ?: true,
+                        requireReadOnlyMount = requireReadOnlyMountOverride == true,
                     )
                 PackagingLayout.NATIVE_BINARY ->
                     fail(
