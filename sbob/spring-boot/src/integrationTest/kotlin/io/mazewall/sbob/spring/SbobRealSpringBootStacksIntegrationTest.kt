@@ -39,7 +39,11 @@ class SbobRealSpringBootStacksIntegrationTest {
                     RealSpringBootAotHarness.fixtureGeneratorOptions(
                         layout = PackagingLayout.FAT_JAR,
                         profileName = "real-security-orders",
-                        waivers = RealSpringBootAotHarness.sqliteJniWaivers(),
+                        waivers =
+                            RealSpringBootAotHarness.withProbeExecWaiver(
+                                "com/acme/orders/SecurityItemController",
+                                RealSpringBootAotHarness.sqliteJniWaivers(),
+                            ),
                     ),
             )
         RealSpringBootAotHarness.verifyCommonProfileInvariants(built.verified, built.reachableClasses)
@@ -106,6 +110,7 @@ class SbobRealSpringBootStacksIntegrationTest {
                     RealSpringBootAotHarness.fixtureGeneratorOptions(
                         layout = PackagingLayout.FAT_JAR,
                         profileName = "real-webflux-orders",
+                        waivers = RealSpringBootAotHarness.withProbeExecWaiver("com/acme/orders/WebFluxItemController"),
                     ),
             )
         RealSpringBootAotHarness.verifyCommonProfileInvariants(built.verified, built.reachableClasses)
@@ -203,6 +208,7 @@ class SbobRealSpringBootStacksIntegrationTest {
                     RealSpringBootAotHarness.fixtureGeneratorOptions(
                         layout = PackagingLayout.FAT_JAR,
                         profileName = "real-jpa-orders",
+                        waivers = RealSpringBootAotHarness.withProbeExecWaiver("com/acme/orders/JpaItemController"),
                         metadataRepos = listOf(metadataRepo),
                     ),
                 extraResources =

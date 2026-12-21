@@ -170,6 +170,25 @@ internal object RealSpringBootAotHarness {
                 ),
         )
 
+    fun withProbeExecWaiver(
+        controllerInternalName: String,
+        base: SbobWaivers = SbobWaivers(),
+    ): SbobWaivers =
+        base.copy(
+            waivers =
+                base.waivers +
+                    SbobWaivers.WaiverEntry(
+                        id = "TEST-PROBE-EXEC-LOOKUP-01",
+                        caller = "$controllerInternalName#probeExec()Ljava/lang/String;",
+                        escapeKind = EscapeKind.DYNAMIC_CLASS_FOR_NAME,
+                        declaredEffects = emptySet(),
+                        justification =
+                            "Test-only MethodHandles.Lookup.findVirtual probe intentionally bypassing static " +
+                                "ProcessBuilder.start reachability to exercise runtime NO_EXEC_HOTSPOT enforcement",
+                        expiresOnUtc = "2028-12-31",
+                    ),
+        )
+
     fun createFixturePaths(tmp: Path): FixturePaths {
         val allowedTmpDir = Files.createDirectories(tmp.resolve("app-tmp"))
         val allowedDbDir = Files.createDirectories(tmp.resolve("app-db"))

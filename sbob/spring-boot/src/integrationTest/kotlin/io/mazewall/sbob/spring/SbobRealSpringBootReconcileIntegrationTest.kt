@@ -10,6 +10,7 @@ import io.mazewall.sbob.core.SbobGenerator
 import io.mazewall.sbob.core.SinkSiteManifest
 import io.mazewall.sbob.core.SinkSiteReconciler
 import io.mazewall.sbob.core.SinkSiteTier
+import io.mazewall.sbob.core.StaticHoleArgument
 import io.mazewall.sbob.schema.PackagingLayout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -86,6 +87,10 @@ class SbobRealSpringBootReconcileIntegrationTest {
             manifest.cappedSites.any { it.librarySummaryId.contains("tomcat") },
             "Expected ADR-006 capped Tomcat sink sites: ${manifest.cappedSites.take(5)}",
         )
+        val backupSite = manifest.sinkSites.single { it.callerMethod.contains("BackupJob#uploadFailover") }
+        assertEquals(StaticHoleArgument.StaticLiteral("backup.internal:8443"), backupSite.argumentHint)
+        val configSite = manifest.sinkSites.single { it.callerMethod.contains("ConfigController#readConfigWithLiveStack") }
+        assertEquals(StaticHoleArgument.Unresolved, configSite.argumentHint)
 
         val paths = RealSpringBootAotHarness.createFixturePaths(tmp)
         val liveConfigStackJson: String

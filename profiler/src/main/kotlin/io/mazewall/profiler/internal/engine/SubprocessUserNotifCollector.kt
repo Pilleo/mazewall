@@ -497,17 +497,7 @@ internal class SubprocessUserNotifCollector(
         when (syscall) {
             Syscall.OPEN -> args.getOrNull(1)
             Syscall.OPENAT -> args.getOrNull(2)
-            Syscall.OPENAT2 -> {
-                val howPtr = args.getOrNull(2) ?: 0L
-                val howSize = args.getOrNull(3) ?: 0L
-                val bytes =
-                    if (howPtr != 0L && howSize in OPEN_HOW_MIN_SIZE..PAGE_SIZE) {
-                        memoryReader.readBytes(tid, howPtr, howSize.toInt())
-                    } else {
-                        null
-                    }
-                decodeOpenHowFlags(bytes, howSize)
-            }
+            Syscall.OPENAT2 -> OpenHowFlagDecoder.readOpenHowFlags(memoryReader, tid, args)
             else -> null
         }
 
@@ -558,9 +548,6 @@ internal class SubprocessUserNotifCollector(
     internal companion object {
         private const val POLL_TIMEOUT_MS = 250
         private const val WAKEUP_COUNTER_BYTES = 8L
-        private const val OPEN_HOW_MIN_SIZE = 24L
-        private const val PAGE_SIZE = 4096L
-        private const val FLAG_HIGH_SHIFT = 32
 
         internal fun evaluateSessionGate(
             state: SessionGateState,
@@ -594,17 +581,7 @@ internal class SubprocessUserNotifCollector(
         internal fun decodeOpenHowFlags(
             bytes: ByteArray?,
             size: Long,
-        ): Long? {
-            val minInt = OPEN_HOW_MIN_SIZE.toInt()
-            return if (bytes == null || size !in OPEN_HOW_MIN_SIZE..PAGE_SIZE || bytes.size < size.toInt() || bytes.size < minInt) {
-                null
-            } else if (bytes.drop(minInt).any { it != 0.toByte() }) {
-                null
-            } else {
-                val flags = ByteBuffer.wrap(bytes).order(ByteOrder.nativeOrder()).getLong(Layouts.OPEN_HOW_FLAGS_OFFSET.toInt())
-                if ((flags ushr FLAG_HIGH_SHIFT) != 0L) null else flags
-            }
-        }
+        ): Long? = OpenHowFlagDecoder.decodeOpenHowFlags(bytes, size)
 
         private fun isIoUringSyscall(syscall: Syscall): Boolean = syscall.name in ProfilerSyscallCatalog.IO_URING_SYSCALLS
 

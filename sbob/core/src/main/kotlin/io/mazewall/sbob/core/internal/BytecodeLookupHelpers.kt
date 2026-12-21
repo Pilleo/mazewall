@@ -46,6 +46,10 @@ internal object BytecodeLookupHelpers {
         "resolveClassName",
     )
 
+    private const val LOOKUP_OWNER = "java/lang/invoke/MethodHandles\$Lookup"
+    private val lookupMemberEscapeMethods: Set<String> =
+        setOf("findStatic", "findVirtual", "findConstructor", "findSpecial", "unreflect")
+
     fun isIsolatedTcbOrBuildTool(owner: String): Boolean =
         isolatedTcbAndBuildToolPrefixes.any { owner.startsWith(it) } ||
             owner == "org/springframework/boot/SpringApplicationAotProcessor" ||
@@ -332,6 +336,12 @@ internal object BytecodeLookupHelpers {
                     "MethodHandle/method-reference ClassUtils.${target.name} in $caller",
                     io.mazewall.sbob.schema.EscapeKind.DYNAMIC_CLASS_FOR_NAME,
                 )
+            target.owner == LOOKUP_OWNER && (target.name == "findClass" || target.name in lookupMemberEscapeMethods) ->
+                EscapeCallOutcome.UnboundEscape(
+                    RtaCallGraphEngine.EscapeType.DYNAMIC_CLASS_FOR_NAME,
+                    "MethodHandle/method-reference MethodHandles.Lookup.${target.name} in $caller",
+                    io.mazewall.sbob.schema.EscapeKind.DYNAMIC_CLASS_FOR_NAME,
+                )
             isDefineClassCall(target) ->
                 EscapeCallOutcome.UnboundEscape(
                     RtaCallGraphEngine.EscapeType.DYNAMIC_DEFINE_CLASS,
@@ -362,6 +372,14 @@ internal object BytecodeLookupHelpers {
                 classifyClassForName(caller, elements, index, callee)
             callee.owner == "org/springframework/util/ClassUtils" && callee.name in springClassUtilsLookupMethods ->
                 classifySpringClassUtils(caller, elements, index, callee, hierarchy)
+            callee.owner == LOOKUP_OWNER && callee.name == "findClass" ->
+                classifyLookupFindClass(caller, elements, index)
+            callee.owner == LOOKUP_OWNER && callee.name in lookupMemberEscapeMethods ->
+                EscapeCallOutcome.UnboundEscape(
+                    RtaCallGraphEngine.EscapeType.DYNAMIC_CLASS_FOR_NAME,
+                    "Dynamic MethodHandles.Lookup.${callee.name} in $caller",
+                    io.mazewall.sbob.schema.EscapeKind.DYNAMIC_CLASS_FOR_NAME,
+                )
             isDefineClassCall(callee) ->
                 EscapeCallOutcome.UnboundEscape(
                     RtaCallGraphEngine.EscapeType.DYNAMIC_DEFINE_CLASS,
@@ -378,6 +396,23 @@ internal object BytecodeLookupHelpers {
                 classifyFfiDowncall(caller)
             else -> null
         }
+
+    private fun classifyLookupFindClass(
+        caller: MethodSignature,
+        elements: List<CodeElement>,
+        index: Int,
+    ): EscapeCallOutcome {
+        val constantTarget = findImmediateConstantString(elements, index)
+        return if (constantTarget != null) {
+            EscapeCallOutcome.InstantiateTarget(constantTarget.replace('.', '/'))
+        } else {
+            EscapeCallOutcome.UnboundEscape(
+                RtaCallGraphEngine.EscapeType.DYNAMIC_CLASS_FOR_NAME,
+                "Non-constant MethodHandles.Lookup.findClass in $caller",
+                io.mazewall.sbob.schema.EscapeKind.DYNAMIC_CLASS_FOR_NAME,
+            )
+        }
+    }
 
     private fun classifyClassForName(
         caller: MethodSignature,

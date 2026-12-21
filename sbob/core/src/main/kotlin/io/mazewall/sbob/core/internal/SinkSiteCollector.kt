@@ -2,6 +2,7 @@ package io.mazewall.sbob.core.internal
 
 import io.mazewall.sbob.core.MethodSignature
 import io.mazewall.sbob.core.SinkOriginKind
+import io.mazewall.sbob.core.StaticHoleArgument
 import io.mazewall.sbob.schema.JvmEffect
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
@@ -17,6 +18,7 @@ internal data class RawSinkSite(
     val rawEffects: Set<JvmEffect>,
     val effectiveEffects: Set<JvmEffect>,
     val cappedEffects: Set<JvmEffect>,
+    val argumentHint: StaticHoleArgument = StaticHoleArgument.Unresolved,
 )
 
 /** Application-to-library call edge used to construct Tier 2 (`LIBRARY_BOUNDARY`) sites. */

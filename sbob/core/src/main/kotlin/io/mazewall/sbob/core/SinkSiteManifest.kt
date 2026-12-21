@@ -56,6 +56,17 @@ public enum class SinkOriginKind {
     LOGGING_CONFIG,
 }
 
+/** Statically inferred constant target argument at a [SinkSite], or [Unresolved] when dynamic/ambiguous. */
+public sealed interface StaticHoleArgument {
+    /** Compile-time constant path, `host:port`, `:port`, or command literal inferred at the callsite. */
+    public data class StaticLiteral(
+        public val value: String,
+    ) : StaticHoleArgument
+
+    /** Dynamic, multi-branch, or non-constant target requiring runtime binding. */
+    public data object Unresolved : StaticHoleArgument
+}
+
 /**
  * Single statically reachable OS-facing sink site or app-to-library boundary edge.
  *
@@ -76,6 +87,7 @@ public data class SinkSite(
     public val effects: List<JvmEffect>,
     public val reachableFromRoots: List<String> = emptyList(),
     public val witnessChain: List<String> = emptyList(),
+    public val argumentHint: StaticHoleArgument = StaticHoleArgument.Unresolved,
 )
 
 /** Attribution root (enforced scope or `@Scheduled` task) with O(V) spanning-tree witness chains. */
@@ -175,7 +187,8 @@ public data class SinkSiteManifest(
         } else {
             for (site in sites) {
                 val loc = site.lineNumber?.let { "bci=${site.bytecodeIndex}, line=$it" } ?: "bci=${site.bytecodeIndex}"
-                sb.appendLine("  - [${site.id}] ${site.phase.name} ($loc) ${site.effects.joinToString(",") { it.name }}")
+                val lit = (site.argumentHint as? StaticHoleArgument.StaticLiteral)?.let { " literal=${it.value}" }.orEmpty()
+                sb.appendLine("  - [${site.id}] ${site.phase.name} ($loc)$lit ${site.effects.joinToString(",") { it.name }}")
                 sb.appendLine("    ${site.callerMethod} -> ${site.sinkCallee}")
                 if (site.reachableFromRoots.isNotEmpty()) {
                     sb.appendLine("    roots: ${site.reachableFromRoots.joinToString(", ")}")
@@ -263,6 +276,16 @@ public data class SinkSiteManifest(
                 put("effects", buildJsonArray { site.effects.forEach { add(JsonPrimitive(it.name)) } })
                 put("reachableFromRoots", strArray(site.reachableFromRoots))
                 put("witnessChain", strArray(site.witnessChain))
+                val hint = site.argumentHint
+                if (hint is StaticHoleArgument.StaticLiteral) {
+                    put(
+                        "argumentHint",
+                        buildJsonObject {
+                            put("kind", "STATIC_LITERAL")
+                            put("value", hint.value)
+                        },
+                    )
+                }
             }
 
         private fun decodeSite(obj: JsonObject): SinkSite =
@@ -281,7 +304,16 @@ public data class SinkSiteManifest(
                 effects = obj.effectsList("effects"),
                 reachableFromRoots = obj.strList("reachableFromRoots"),
                 witnessChain = obj.strList("witnessChain"),
+                argumentHint = decodeArgumentHint(obj["argumentHint"]?.jsonObject),
             )
+
+        private fun decodeArgumentHint(obj: JsonObject?): StaticHoleArgument =
+            if (obj != null && obj.optString("kind") == "STATIC_LITERAL") {
+                val value = obj.optString("value")
+                if (value != null) StaticHoleArgument.StaticLiteral(value) else StaticHoleArgument.Unresolved
+            } else {
+                StaticHoleArgument.Unresolved
+            }
 
         private fun encodeRoot(root: AttributionRoot): JsonObject =
             buildJsonObject {

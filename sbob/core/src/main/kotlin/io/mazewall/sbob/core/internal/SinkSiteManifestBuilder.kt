@@ -13,6 +13,7 @@ import io.mazewall.sbob.core.SinkSite
 import io.mazewall.sbob.core.SinkSiteManifest
 import io.mazewall.sbob.core.SinkSiteTier
 import io.mazewall.sbob.core.SnapshotUniverse
+import io.mazewall.sbob.core.StaticHoleArgument
 import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.SbobWaivers
 import io.mazewall.sbob.schema.Sha256
@@ -70,13 +71,7 @@ internal object SinkSiteManifestBuilder {
         for (raw in outcome.phaseASinkSites) {
             if (raw.effectiveEffects.isNotEmpty()) {
                 val key = rawKey(raw.caller, raw.callee, raw.bytecodeIndex, raw.occurrenceOrdinal)
-                val existing = allRawByKey[key]
-                allRawByKey[key] =
-                    if (existing == null) {
-                        raw
-                    } else {
-                        existing.copy(effectiveEffects = existing.effectiveEffects + raw.effectiveEffects)
-                    }
+                allRawByKey[key] = mergeRawSite(allRawByKey[key], raw)
             }
         }
 
@@ -109,6 +104,7 @@ internal object SinkSiteManifestBuilder {
                     effects = raw.effectiveEffects.sortedBy { it.ordinal },
                     reachableFromRoots = rootsForSite,
                     witnessChain = outcome.callGraph.witnessPath(raw.caller),
+                    argumentHint = raw.argumentHint,
                 )
             if (tier == SinkSiteTier.APPLICATION) {
                 appSites.add(site)
@@ -393,6 +389,19 @@ internal object SinkSiteManifestBuilder {
             owner in appClasses -> "application"
             jar != null -> "jar:$jar"
             else -> "classpath:$owner"
+        }
+
+    private fun mergeRawSite(
+        existing: RawSinkSite?,
+        incoming: RawSinkSite,
+    ): RawSinkSite =
+        if (existing == null) {
+            incoming
+        } else {
+            existing.copy(
+                effectiveEffects = existing.effectiveEffects + incoming.effectiveEffects,
+                argumentHint = if (existing.argumentHint is StaticHoleArgument.StaticLiteral) existing.argumentHint else incoming.argumentHint,
+            )
         }
 
     private fun rawKey(

@@ -547,13 +547,29 @@ public sealed class TraceEvent {
     }
 
     public companion object {
-        public fun fromSyscallEvent(event: SyscallEvent<SyscallEventState.Resolved>): TraceEvent =
-            invoke(event.tid.value, event.syscallName, event.args.toLongArray(), event.paths, event.stackTrace).also {
+        public fun fromSyscallEvent(event: SyscallEvent<SyscallEventState.Resolved>): TraceEvent {
+            val openHowFlags = event.openHowFlags
+            val base =
+                if (event.syscallName.equals("OPENAT2", ignoreCase = true) && event.paths.isNotEmpty() && openHowFlags != null) {
+                    Open(
+                        tid = event.tid,
+                        syscallName = event.syscallName,
+                        path = event.paths[0],
+                        flags = openHowFlags,
+                        mode = 0,
+                        stackTrace = event.stackTrace,
+                        openFlagsEvidence = OpenFlagsEvidence.Complete(openHowFlags),
+                    )
+                } else {
+                    invoke(event.tid.value, event.syscallName, event.args.toLongArray(), event.paths, event.stackTrace)
+                }
+            return base.also {
                 it.resolutionEvidence = event.pathResolution
                 it.connectEvidence = event.connectResolution
                 it.execArgvEvidence = event.execArgvResolution
                 it.openerExeEvidence = event.openerExecutable
             }
+        }
 
         private const val INDEX_ADDR = 0
         private const val INDEX_LEN = 1

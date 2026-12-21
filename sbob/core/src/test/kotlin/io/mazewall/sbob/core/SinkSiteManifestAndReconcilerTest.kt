@@ -411,4 +411,104 @@ class SinkSiteManifestAndReconcilerTest {
             .port,
         )
     }
+
+    @Test
+    fun `extracts bounded StaticLiteral hints for constant FS and network calls and round-trips through JSON`(
+        @TempDir tmp: Path,
+    ) {
+        val jar =
+            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("literals.jar")) {
+                appClass(SyntheticSpringJarBuilder.DEFAULT_START_CLASS) { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "main", "([Ljava/lang/String;)V") { code ->
+                        // Files.readString(Path.of("/etc/app/defaults.conf"))
+                        SyntheticSpringJarBuilder.ldcString(code, "/etc/app/defaults.conf")
+                        code.iconst_0()
+                        code.anewarray(ClassDesc.ofInternalName("java/lang/String"))
+                        code.invokestatic(
+                            ClassDesc.ofInternalName("java/nio/file/Path"),
+                            "of",
+                            MethodTypeDesc.ofDescriptor("(Ljava/lang/String;[Ljava/lang/String;)Ljava/nio/file/Path;"),
+                        )
+                        code.invokestatic(
+                            ClassDesc.ofInternalName("java/nio/file/Files"),
+                            "readString",
+                            MethodTypeDesc.ofDescriptor("(Ljava/nio/file/Path;)Ljava/lang/String;"),
+                        )
+                        code.pop()
+
+                        // new FileInputStream("/var/data/a.txt")
+                        code.new_(ClassDesc.ofInternalName("java/io/FileInputStream"))
+                        code.dup()
+                        SyntheticSpringJarBuilder.ldcString(code, "/var/data/a.txt")
+                        code.invokespecial(
+                            ClassDesc.ofInternalName("java/io/FileInputStream"),
+                            "<init>",
+                            MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)V"),
+                        )
+                        code.pop()
+
+                        // new RandomAccessFile("/var/data/b.bin", "r")
+                        code.new_(ClassDesc.ofInternalName("java/io/RandomAccessFile"))
+                        code.dup()
+                        SyntheticSpringJarBuilder.ldcString(code, "/var/data/b.bin")
+                        SyntheticSpringJarBuilder.ldcString(code, "r")
+                        code.invokespecial(
+                            ClassDesc.ofInternalName("java/io/RandomAccessFile"),
+                            "<init>",
+                            MethodTypeDesc.ofDescriptor("(Ljava/lang/String;Ljava/lang/String;)V"),
+                        )
+                        code.pop()
+
+                        // socket.connect(new InetSocketAddress("backup.internal", 8443), 100)
+                        code.aconst_null()
+                        code.new_(ClassDesc.ofInternalName("java/net/InetSocketAddress"))
+                        code.dup()
+                        SyntheticSpringJarBuilder.ldcString(code, "backup.internal")
+                        code.sipush(8443)
+                        code.invokespecial(
+                            ClassDesc.ofInternalName("java/net/InetSocketAddress"),
+                            "<init>",
+                            MethodTypeDesc.ofDescriptor("(Ljava/lang/String;I)V"),
+                        )
+                        code.bipush(100)
+                        code.invokevirtual(
+                            ClassDesc.ofInternalName("java/net/Socket"),
+                            "connect",
+                            MethodTypeDesc.ofDescriptor("(Ljava/net/SocketAddress;I)V"),
+                        )
+                        code.return_()
+                    }
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "dynamicRead", "(Ljava/nio/file/Path;)V") { code ->
+                        code.aload(0)
+                        code.invokestatic(
+                            ClassDesc.ofInternalName("java/nio/file/Files"),
+                            "readString",
+                            MethodTypeDesc.ofDescriptor("(Ljava/nio/file/Path;)Ljava/lang/String;"),
+                        )
+                        code.pop()
+                        code.return_()
+                    }
+                }
+            }
+        val manifest = SbobGenerator.sinkSites(FatJarUniverse.open(jar))
+        val byCallee = manifest.sinkSites.associateBy { it.sinkCallee }
+        assertEquals(
+            StaticHoleArgument.StaticLiteral("/etc/app/defaults.conf"),
+            byCallee["java/nio/file/Files#readString(Ljava/nio/file/Path;)Ljava/lang/String;"]?.argumentHint,
+        )
+        assertEquals(
+            StaticHoleArgument.StaticLiteral("/var/data/a.txt"),
+            byCallee["java/io/FileInputStream#<init>(Ljava/lang/String;)V"]?.argumentHint,
+        )
+        assertEquals(
+            StaticHoleArgument.StaticLiteral("/var/data/b.bin"),
+            byCallee["java/io/RandomAccessFile#<init>(Ljava/lang/String;Ljava/lang/String;)V"]?.argumentHint,
+        )
+        assertEquals(
+            StaticHoleArgument.StaticLiteral("backup.internal:8443"),
+            byCallee["java/net/Socket#connect(Ljava/net/SocketAddress;I)V"]?.argumentHint,
+        )
+        assertTrue(manifest.toText().contains("literal=backup.internal:8443"))
+        assertEquals(manifest, SinkSiteManifest.fromJson(manifest.toJson()))
+    }
 }

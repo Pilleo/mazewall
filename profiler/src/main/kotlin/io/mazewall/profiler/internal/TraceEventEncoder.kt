@@ -19,12 +19,14 @@ internal object TraceEventEncoder {
         DataOutputStream(bytes).use { output ->
             output.writeInt(event.tid.value)
             val network = event.connectResolution != ConnectResolution.NotApplicable
+            val hasOpenHow = !network && event.openHowFlags != null
             val processContext =
-                !network &&
+                !network && !hasOpenHow &&
                     (event.execArgvResolution != ExecArgvResolution.NotApplicable || event.openerExecutable != null)
             val version =
                 when {
                     network -> ConnectResolutionWire.VERSION
+                    hasOpenHow -> OpenHowWire.VERSION
                     processContext -> ProcessContextWire.VERSION
                     else -> PathResolutionWire.VERSION
                 }
@@ -39,6 +41,8 @@ internal object TraceEventEncoder {
             PathResolutionWire.write(output, event.pathResolution)
             if (network) {
                 ConnectResolutionWire.write(output, event.syscallName, event.connectResolution)
+            } else if (hasOpenHow) {
+                OpenHowWire.write(output, event.syscallName, event.execArgvResolution, event.openerExecutable, event.openHowFlags)
             } else if (processContext) {
                 ProcessContextWire.write(output, event.syscallName, event.execArgvResolution, event.openerExecutable)
             }
