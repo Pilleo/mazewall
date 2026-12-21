@@ -19,7 +19,7 @@ private const val EXECVEAT_FLAGS_ARG_INDEX = 4
 
 /**
  * Resolves syscall path arguments by reading from the tracee's memory.
- * Transforms [SyscallEvent.Raw] into [SyscallEvent.Resolved].
+ * Transforms `SyscallEvent.Raw` into `SyscallEvent.Resolved`.
  */
 internal class SyscallPathResolver(
     private val memoryReader: ProfilerMemoryReader,

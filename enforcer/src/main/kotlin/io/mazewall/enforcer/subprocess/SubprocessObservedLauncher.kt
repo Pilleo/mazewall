@@ -64,7 +64,7 @@ internal sealed interface ListenerHandoffState {
  * Single-owner transfer slot for a freshly installed seccomp `USER_NOTIF` listener FD.
  *
  * Enforces an exhaustive state machine so every delivered listener FD is closed either once
- * by the collector thread (after [claimForCollector]) or once by the spawn thread on abort.
+ * by the collector thread (after `claimForCollector`) or once by the spawn thread on abort.
  */
 @io.mazewall.platform.lifecycle.MazewallInternal
 public class ListenerFdSlot

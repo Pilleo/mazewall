@@ -28,7 +28,7 @@ internal object SealedSpawnerRegistry {
 
 /**
  * Tracks helper-side Zone 0 ceiling state (`PR_SET_DUMPABLE=0` + Landlock probe + `TSYNC` Layer 1
- * Seccomp installed), gating [SubprocessLauncher.startFromSealedHelper].
+ * Seccomp installed), gating `SubprocessLauncher.startFromSealedHelper`.
  */
 internal object SealedSpawnerHelperState {
     private val helperSealed = AtomicBoolean(false)

@@ -8,7 +8,7 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Benchmark-only, bounded observation of raw fields before [TraceEvent] normalizes them.
+ * Benchmark-only, bounded observation of raw fields before `TraceEvent` normalizes them.
  *
  * This is deliberately not part of [io.mazewall.profiler.api.ProfilingResult]: raw syscall
  * arguments can include tracee addresses and are not application-facing profiler evidence.

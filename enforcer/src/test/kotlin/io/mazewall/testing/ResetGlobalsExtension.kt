@@ -9,7 +9,7 @@ import org.junit.platform.commons.support.AnnotationSupport
 /**
  * Project-wide safety net for reversible globals that tests may replace.
  *
- * Tests opted into [ExecutionMode.CONCURRENT] are child-process probes that do not mutate
+ * Tests opted into `ExecutionMode.CONCURRENT` are child-process probes that do not mutate
  * parent-JVM globals; skipping the reset for them prevents concurrent completions from wiping
  * `LinuxNative`, `Platform`, or `MazewallEvents` while a `SAME_THREAD` test is mid-flight.
  */

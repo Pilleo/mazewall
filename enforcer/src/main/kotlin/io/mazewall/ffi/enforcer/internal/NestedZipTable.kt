@@ -7,7 +7,7 @@ import java.nio.charset.CodingErrorAction
 internal class NestedZipTable(
     private val bytes: ByteArray,
 ) {
-    internal data class Entry(
+    internal class Entry(
         val name: String,
         val flags: Int,
         val method: Int,

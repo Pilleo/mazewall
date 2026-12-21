@@ -12,9 +12,9 @@ import kotlin.contracts.contract
 /**
  * Checks whether containment would be installed from a virtual thread.
  *
- * Ordinary [java.util.concurrent.ForkJoinWorkerThread] instances are platform threads. Their class
+ * Ordinary `java.util.concurrent.ForkJoinWorkerThread` instances are platform threads. Their class
  * and name do not establish that they are Loom's private carrier, so rejecting them would prevent
- * containment from being installed by a regular [java.util.concurrent.ForkJoinPool].
+ * containment from being installed by a regular `java.util.concurrent.ForkJoinPool`.
  */
 public fun isVirtualOrCarrierThread(thread: Thread = Thread.currentThread()): Boolean = thread.isVirtual
 

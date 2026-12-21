@@ -6,7 +6,7 @@ import io.mazewall.platform.lifecycle.Tid
 import java.io.File
 
 /**
- * Locates a NUL byte in a read-only executable mapping of the tracee (typically [vdso]).
+ * Locates a NUL byte in a read-only executable mapping of the tracee (typically `vdso`).
  * execveat(AT_EMPTY_PATH) must point pathname at memory the tracee cannot overwrite.
  */
 internal object TraceeReadOnlyNul {

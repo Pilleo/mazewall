@@ -260,7 +260,7 @@ internal object DeploymentPackagingFixture {
                 "-jar",
                 jar.toString(),
             ) +
-                arguments,
+                arguments.asList(),
         ).redirectErrorStream(true).redirectOutput(logFile.toFile())
         JvmChildProcess.stripInheritedJvmOptions(builder.environment())
 

@@ -148,7 +148,7 @@ public class ContainedThreadEnclaveExecutor
 
 /**
  * Non-kernel enclave executor for `kernelMode=dry-run` and host tests that records each
- * dispatched entrypoint and its compiled thread-local policy before running [action].
+ * dispatched entrypoint and its compiled thread-local policy before running `action`.
  */
 public class DryRunEnclaveExecutor : SbobEnclaveExecutor {
     private val records = CopyOnWriteArrayList<EnclaveExecutionRecord>()

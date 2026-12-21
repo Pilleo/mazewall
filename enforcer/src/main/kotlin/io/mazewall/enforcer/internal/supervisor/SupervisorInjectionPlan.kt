@@ -13,7 +13,11 @@ internal sealed interface SupervisorInjectionPlan {
 
     data class Connect(
         val sockaddr: ByteArray,
-    ) : SupervisorInjectionPlan
+    ) : SupervisorInjectionPlan {
+        override fun equals(other: Any?): Boolean = this === other || (other is Connect && sockaddr.contentEquals(other.sockaddr))
+
+        override fun hashCode(): Int = sockaddr.contentHashCode()
+    }
 
     data object Accept : SupervisorInjectionPlan
 

@@ -62,7 +62,7 @@ import java.util.logging.Logger
  * ### Stacking & thread-pool interaction
  * Landlock rulesets are permanent and additive-intersective for the lifetime of the OS thread.
  * In a recycled thread pool, every task execution that calls [applyRuleset] pushes a new
- * layer. After ~16 layers the kernel returns `E2BIG`. Callers (i.e. [io.mazewall.enforcer.api.ContainedExecutors])
+ * layer. After ~16 layers the kernel returns `E2BIG`. Callers (i.e. `io.mazewall.enforcer.api.ContainedExecutors`)
  * must track whether a thread has already been restricted and skip re-application.
  *
  * ### ABI versioning
@@ -89,10 +89,10 @@ import java.util.logging.Logger
  * retroactive process-wide restriction breaks sibling thread transparency in multi-threaded JVMs
  * (GC, JIT, and test runners), `mazewall` disables it by default in standard enforcement.
  *
- * @see io.mazewall.enforcer.api.PolicyBuilder.allowFsRead
- * @see io.mazewall.enforcer.api.PolicyBuilder.allowFsWrite
- * @see io.mazewall.enforcer.api.PolicyBuilder.allowJvmClasspath
- * @see io.mazewall.enforcer.api.execution.ManagedRuntime.prepare
+ * @see `io.mazewall.enforcer.api.PolicyBuilder.allowFsRead`
+ * @see `io.mazewall.enforcer.api.PolicyBuilder.allowFsWrite`
+ * @see `io.mazewall.enforcer.api.PolicyBuilder.allowJvmClasspath`
+ * @see `io.mazewall.enforcer.api.execution.ManagedRuntime.prepare`
  */
 internal object Landlock {
     /** The kernel requires the request size to stop at fields supported by its ABI. */
@@ -105,7 +105,7 @@ internal object Landlock {
 
     /**
      * ARCHITECTURAL INVARIANT: FFM Isolation boundary. Landlock must never import or leak
-     * raw FFM [java.lang.foreign] types. It must rely entirely on [ManagedSegment], [NativeArena],
+     * raw FFM `java.lang.foreign` types. It must rely entirely on `ManagedSegment`, `NativeArena`,
      * and safe wrappers provided by the [io.mazewall.ffi] package.
      *
      *

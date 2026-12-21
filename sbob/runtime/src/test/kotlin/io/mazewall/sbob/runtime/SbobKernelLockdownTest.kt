@@ -87,6 +87,21 @@ class SbobKernelLockdownTest {
     }
 
     @Test
+    fun `compileStageK0 keeps W1 tempDir as a single Landlock path element`() {
+        val tempDir = Path.of("/var/tmp/sbob-w1-test")
+        val profile =
+            sampleProfile(
+                runtimeKind = RuntimeKind.HOTSPOT_AOT,
+                drops = listOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE),
+            )
+        val plan = SbobPolicyCompiler.compileStageK0(profile, tempDir = tempDir)
+        val writePaths = requireNotNull(plan.landlockWritePaths)
+        assertTrue(tempDir in writePaths, "Expected $tempDir in $writePaths")
+        assertFalse(Path.of("var") in writePaths, "Path must not be split into segments: $writePaths")
+        assertFalse(Path.of("tmp") in writePaths, "Path must not be split into segments: $writePaths")
+    }
+
+    @Test
     fun `locks down W-xor-X PROT_EXEC for GRAALVM_NATIVE and enforces io_uring ABI v8 and SqThread checks`(
         @TempDir tmp: Path,
     ) {

@@ -36,7 +36,7 @@ import java.nio.file.Path
 import java.util.Optional
 
 /**
- * Prepares and launches both the hardened `-Xint` [SealedProcessSpawner] helper JVM and
+ * Prepares and launches both the hardened `-Xint` `SealedProcessSpawner` helper JVM and
  * catalog children spawned from inside it via [SubprocessLauncher.launchRawSpawn].
  */
 internal object SealedHelperProcessPreparation {

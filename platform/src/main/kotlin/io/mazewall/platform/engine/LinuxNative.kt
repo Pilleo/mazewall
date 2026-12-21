@@ -19,8 +19,8 @@ import kotlin.contracts.contract
 /**
  * Entry point for all native Linux interactions.
  *
- * DESIGN INVARIANT: This entry point is completely decoupled from implicit [nativeScope] or
- * raw FFM [Arena] allocations. All wrappers require pre-allocated [ManagedSegment]s,
+ * DESIGN INVARIANT: This entry point is completely decoupled from implicit `nativeScope` or
+ * raw FFM `Arena` allocations. All wrappers require pre-allocated `ManagedSegment`s,
  * shifting transient memory lifecycle management entirely to the caller.
  */
 

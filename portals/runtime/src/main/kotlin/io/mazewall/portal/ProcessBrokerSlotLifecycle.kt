@@ -609,40 +609,23 @@ internal object WorkerResourceRetirement {
         landlockCanary: Path?,
         endpoint: PrivateUnixEndpoint?,
     ): Boolean {
-        var allRetired = true
-        audit?.let { session ->
+        fun retireStep(
+            stepLabel: String,
+            action: () -> Unit,
+        ): Boolean {
             var done = false
-            cleanup.attempt("$label audit session") {
-                session.close()
+            cleanup.attempt(stepLabel) {
+                action()
                 done = true
             }
-            allRetired = allRetired && done
+            return done
         }
-        auditCanary?.let { canary ->
-            var done = false
-            cleanup.attempt("$label audit canary") {
-                Files.deleteIfExists(canary)
-                done = true
-            }
-            allRetired = allRetired && done
-        }
-        landlockCanary?.let { canary ->
-            var done = false
-            cleanup.attempt("$label landlock canary") {
-                Files.deleteIfExists(canary)
-                done = true
-            }
-            allRetired = allRetired && done
-        }
-        endpoint?.let { owned ->
-            var done = false
-            cleanup.attempt("$label endpoint") {
-                owned.close()
-                done = true
-            }
-            allRetired = allRetired && done
-        }
-        return allRetired
+
+        val auditRetired = audit?.let { session -> retireStep("$label audit session") { session.close() } } ?: true
+        val auditCanaryRetired = auditCanary?.let { canary -> retireStep("$label audit canary") { val _ = Files.deleteIfExists(canary) } } ?: true
+        val landlockCanaryRetired = landlockCanary?.let { canary -> retireStep("$label landlock canary") { val _ = Files.deleteIfExists(canary) } } ?: true
+        val endpointRetired = endpoint?.let { owned -> retireStep("$label endpoint") { owned.close() } } ?: true
+        return auditRetired && auditCanaryRetired && landlockCanaryRetired && endpointRetired
     }
 }
 

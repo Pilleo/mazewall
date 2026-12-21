@@ -21,16 +21,16 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
- * High-level behavioral contract tests for built-in [Policy] presets.
+ * High-level behavioral contract tests for built-in [io.mazewall.enforcer.api.Policy] presets.
  *
  * These tests exercise the security guarantees at the Java API level, verifying that
- * [Policy] presets block the intended operations on live Linux kernel seccomp filters.
+ * [io.mazewall.enforcer.api.Policy] presets block the intended operations on live Linux kernel seccomp filters.
  *
  * For granular per-syscall BPF instruction tests, see:
- * - [io.mazewall.seccomp.AllowListTest]       — allow/block per individual syscall
- * - [io.mazewall.seccomp.MmapProtectionTest]  — PROT_EXEC blocking via BPF argument inspection
- * - [io.mazewall.seccomp.BpfHardeningTest]    — prctl, clone argument inspection sequences
- * - [io.mazewall.seccomp.ProcessContainmentTest] — process-wide and thread-inheritance tests
+ * - `io.mazewall.seccomp.AllowListTest`       — allow/block per individual syscall
+ * - `io.mazewall.seccomp.MmapProtectionTest`  — PROT_EXEC blocking via BPF argument inspection
+ * - `io.mazewall.seccomp.BpfHardeningTest`    — prctl, clone argument inspection sequences
+ * - `io.mazewall.seccomp.ProcessContainmentTest` — process-wide and thread-inheritance tests
  */
 class SecurityPolicyTest : BaseIntegrationTest() {
     @Test

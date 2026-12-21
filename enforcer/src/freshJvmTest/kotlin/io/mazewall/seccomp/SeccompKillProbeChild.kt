@@ -21,7 +21,7 @@ import kotlin.system.exitProcess
 /**
  * Child-process entry point for KILL_* verdict probes (issue-20260823-172000, issue-20261103-235256-949).
  *
- * Runs inside a fresh JVM spawned by [io.mazewall.IsolatedProcessTester]. Installs a seccomp
+ * Runs inside a fresh JVM spawned by `io.mazewall.IsolatedProcessTester`. Installs a seccomp
  * filter on a dedicated platform thread and records explicit file-backed readiness and kernel
  * `/proc/self/task/<tid>` thread-death or survival markers so the parent never mistakes silent exit
  * or pre-install failure for SECCOMP_RET_KILL_THREAD enforcement.

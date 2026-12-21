@@ -265,7 +265,7 @@ public object ContainedExecutors {
      *   its holder before the native call so the uncontained coordinator can publish that stage
      *   before releasing the installer's handshake latch. The gap between the Landlock critical section
      *   ([applyLandlockIfNecessary]) and the Seccomp critical section ([installSeccompFilter]) —
-     *   both individually guarded by [processLock] — cannot be corrupted by concurrent
+     *   both individually guarded by `processLock` — cannot be corrupted by concurrent
      *   thread-scoped installs on other threads: their interleaved steps touch exclusively their
      *   own ThreadLocal state.
      * - Process-wide installs serialize fully per phase on the same lock. Two process-wide installs
