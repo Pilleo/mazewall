@@ -1,10 +1,5 @@
 package io.mazewall.portal.worker
 
-import io.mazewall.platform.fd.*
-import io.mazewall.platform.fd.FdOwnership
-import io.mazewall.platform.fd.FdState
-import io.mazewall.platform.fd.FileDescriptor
-import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalMethod
 import java.util.LinkedHashMap
@@ -45,15 +40,6 @@ internal class PortalDispatcherTable private constructor(
                 }
             }
             methods.forEach { method -> target[method] = handler }
-            return this
-        }
-
-        internal fun registerReplacing(
-            ids: IntArray,
-            handler: PortalDispatcherHandler,
-        ): Builder {
-            val target = activeHandlers()
-            ids.map { PortalMethod.Generated(it) }.forEach { method -> target[method] = handler }
             return this
         }
 

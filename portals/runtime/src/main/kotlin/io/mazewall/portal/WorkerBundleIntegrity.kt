@@ -8,9 +8,6 @@ import java.util.zip.ZipFile
 
 /** Associates the complete stable cache file set/content with entries of the verified ZIP. */
 internal object WorkerBundleIntegrity {
-    private const val MAX_ARCHIVE_ENTRIES = 256
-    private const val MAX_EXPANDED_BYTES = 64L * 1024 * 1024
-
     fun verify(
         source: Path,
         directory: Path,
@@ -24,13 +21,13 @@ internal object WorkerBundleIntegrity {
             val entries = zip.entries()
             while (entries.hasMoreElements()) {
                 budget.entry()
-                require(expected.size < MAX_ARCHIVE_ENTRIES) { "worker archive has too many entries" }
+                PortalWorkerBundleFormat.requireEntryCount(expected.size + 1)
                 val entry = entries.nextElement()
                 val relative = archivePath(entry)
                 val digest = zip.getInputStream(entry).use { input ->
                     hash(input, budget) {
                     expanded += it
-                    require(expanded <= MAX_EXPANDED_BYTES) { "worker archive expanded bound exceeded" }
+                    PortalWorkerBundleFormat.requireExpandedSize(expanded)
                 }
                 }
                 require(expected.put(relative, digest) == null) { "duplicate worker archive entry" }

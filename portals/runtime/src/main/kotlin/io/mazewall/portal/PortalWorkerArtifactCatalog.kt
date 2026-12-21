@@ -67,7 +67,7 @@ public object PortalWorkerArtifactCatalog {
         sha256: String,
     ): String {
         validateResource(resourceName, sha256)
-        return "format=2\nresource=$resourceName\nsha256=${sha256.lowercase()}\n"
+        return "format=2\nresource=$resourceName\nsha256=${sha256.lowercase(java.util.Locale.ROOT)}\n"
     }
 
     /** Decodes one bounded resource record. */
@@ -89,7 +89,7 @@ public object PortalWorkerArtifactCatalog {
         val name = values.getValue("resource")
         val digest = values.getValue("sha256")
         validateResource(name, digest)
-        return name to digest.lowercase()
+        return name to digest.lowercase(java.util.Locale.ROOT)
     }
 
     private fun validateResource(
@@ -97,6 +97,6 @@ public object PortalWorkerArtifactCatalog {
         sha256: String,
     ) {
         require(sha256.matches(Regex("[0-9a-fA-F]{64}"))) { "invalid worker resource digest" }
-        require(resourceName == "META-INF/mazewall/portal/worker-bundles/${sha256.lowercase()}.zip") { "worker bundle resource must be digest-addressed beneath the bundle root" }
+        require(resourceName == "META-INF/mazewall/portal/worker-bundles/${sha256.lowercase(java.util.Locale.ROOT)}.zip") { "worker bundle resource must be digest-addressed beneath the bundle root" }
     }
 }

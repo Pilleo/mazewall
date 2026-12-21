@@ -88,6 +88,7 @@ internal object PortalWireSchema {
                 )
                 method.request.parameters.forEach { parameter ->
                     token(parameter.nullable.toString())
+                    token(parameter.grantRoot.orEmpty())
                     shape(parameter.kind)
                 }
                 token(method.reply.nullable.toString())

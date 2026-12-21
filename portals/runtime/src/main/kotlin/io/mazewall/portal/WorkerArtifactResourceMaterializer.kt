@@ -18,7 +18,7 @@ internal object WorkerArtifactResourceMaterializer {
         cacheDirectory: Path,
     ): PortalWorkerArtifact {
         require(sha256.matches(Regex("[0-9a-fA-F]{64}"))) { "invalid worker resource digest" }
-        val digest = sha256.lowercase()
+        val digest = sha256.lowercase(java.util.Locale.ROOT)
         val cache = VerifiedWorkerCache.directory(cacheDirectory)
         val destination = cache.resolve(".worker-artifact-$digest.zip")
         if (Files.exists(destination, LinkOption.NOFOLLOW_LINKS)) {

@@ -1,6 +1,5 @@
 package io.mazewall.portal
 
-import io.mazewall.platform.fd.CleanupFailures
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -52,7 +51,9 @@ internal fun PortalCgroupController.attachRequired(
     createAndAttach(it, pid, profile)
 }
 
-internal object RealPortalCgroupController : PortalCgroupController {
+internal class LocalPortalCgroupController(
+    private val createGroupDirectory: (Path) -> Path = Files::createDirectory,
+) : PortalCgroupController {
     private val sequence = AtomicLong()
 
     override fun createAndAttach(
@@ -85,7 +86,7 @@ internal object RealPortalCgroupController : PortalCgroupController {
         configure: () -> Unit,
     ): PortalCgroupHandle {
         val owned = try {
-            Files.createDirectory(directory)
+            createGroupDirectory(directory)
         } catch (failure: IOException) {
             throw setupFailure(failure)
         }
@@ -212,8 +213,38 @@ internal object RealPortalCgroupController : PortalCgroupController {
         path: Path,
         value: String,
     ) {
-        Files.writeString(path, "$value\n", StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)
+        Files.writeString(path, "$value\n", StandardCharsets.UTF_8, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)
     }
+}
+
+internal object RealPortalCgroupController : PortalCgroupController {
+    private val delegate = LocalPortalCgroupController()
+
+    override fun createAndAttach(
+        root: Path,
+        pid: Long,
+        profile: PortalWorkerProfile,
+    ): PortalCgroupHandle? = delegate.createAndAttach(root, pid, profile)
+
+    override fun createAndAttachOwned(
+        root: Path,
+        pid: Long,
+        profile: PortalWorkerProfile,
+    ): PortalCgroupHandle = delegate.createAndAttachOwned(root, pid, profile)
+
+    override fun verifyTaskCount(
+        handle: PortalCgroupHandle,
+        maxTasks: Int,
+    ) = delegate.verifyTaskCount(handle, maxTasks)
+
+    override fun release(handle: PortalCgroupHandle) = delegate.release(handle)
+
+    override fun sample(handle: PortalCgroupHandle): PortalCgroupUsage = delegate.sample(handle)
+
+    internal fun createConfiguredDirectory(
+        directory: Path,
+        configure: () -> Unit,
+    ): PortalCgroupHandle = delegate.createConfiguredDirectory(directory, configure)
 }
 
 /** Read-only cgroup v2 observation collected by [PortalRuntime.health]. */

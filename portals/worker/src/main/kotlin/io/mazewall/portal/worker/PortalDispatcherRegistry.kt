@@ -1,10 +1,5 @@
 package io.mazewall.portal.worker
 
-import io.mazewall.platform.fd.*
-import io.mazewall.platform.fd.FdOwnership
-import io.mazewall.platform.fd.FdState
-import io.mazewall.platform.fd.FileDescriptor
-import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalGeneratedNames
 import io.mazewall.portal.PortalMethod
@@ -98,7 +93,7 @@ internal fun PortalDispatcherTable.Builder.bootstrapFromProperty(raw: String?): 
         // Compatibility bootstrap is tolerant of malformed entries, but it
         // must never overwrite an already-registered method ID.
         try {
-            registerEntry(entry.trim(), replace = false)
+            registerEntry(entry.trim())
             count++
         } catch (invalidEntry: IllegalArgumentException) {
             System.err.println("[PORTAL-DISPATCH] skipping '$entry': ${invalidEntry.message ?: invalidEntry.javaClass.simpleName}")
@@ -115,7 +110,7 @@ internal fun PortalDispatcherTable.Builder.bootstrapStrict(raw: String?): Int {
     requireActive()
     if (raw.isNullOrBlank()) return 0
     val entries = raw.split(',').map(String::trim)
-    entries.forEach { registerEntry(it, replace = false) }
+    entries.forEach { registerEntry(it) }
     return entries.size
 }
 
@@ -123,7 +118,7 @@ internal fun PortalDispatcherTable.Builder.registerGeneratedEntry(
     entry: String,
     loader: ClassLoader,
 ) {
-    registerEntry(entry, replace = false, loader = loader)
+    registerEntry(entry, loader = loader)
 }
 
 /** Registers a verified manifest against an instance already owned by its worker-local group. */
@@ -134,7 +129,6 @@ internal fun PortalDispatcherTable.Builder.registerGeneratedManifest(
 ) {
     registerEntry(
         "${manifest.contractName}=${manifest.implementationName};${manifest.dispatcherName}",
-        replace = false,
         loader = loader,
         implementation = implementation,
     )
@@ -142,7 +136,6 @@ internal fun PortalDispatcherTable.Builder.registerGeneratedManifest(
 
 private fun PortalDispatcherTable.Builder.registerEntry(
     entry: String,
-    replace: Boolean,
     loader: ClassLoader = PortalDispatcherRegistry::class.java.classLoader,
     implementation: Any? = null,
 ) {
@@ -173,7 +166,7 @@ private fun PortalDispatcherTable.Builder.registerEntry(
     val registered: PortalDispatcherHandler = { generatedMethod, payload, granted ->
         handle.invoke(dispatcherObject, impl, generatedMethod, payload, granted) as ByteArray
     }
-    if (replace) registerReplacing(methodIds, registered) else register(methodIds, registered)
+    register(methodIds, registered)
 }
 
 private fun resolveDispatcherClass(

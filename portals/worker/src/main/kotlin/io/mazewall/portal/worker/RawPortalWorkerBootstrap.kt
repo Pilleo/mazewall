@@ -55,9 +55,25 @@ internal object RawPortalWorkerBootstrap {
         ) {
             "raw portal worker cannot be combined with generated worker flags"
         }
-        val handlerClassName = requireOptionValue(args, RawPortalProtocol.RAW_HANDLER_ARG)
+        val handlerClassName =
+            PortalWorkerArgs
+                .optionalValue(
+                    args = args,
+                    flag = RawPortalProtocol.RAW_HANDLER_ARG,
+                    duplicateMessage = "raw portal worker requires both ${RawPortalProtocol.RAW_HANDLER_ARG} and ${RawPortalProtocol.RAW_CLASSPATH_ARG}",
+                    missingMessage = "missing or invalid value for ${RawPortalProtocol.RAW_HANDLER_ARG}",
+                )?.takeIf { it.isNotEmpty() && !it.startsWith("--") }
+                ?: throw IllegalArgumentException("missing or invalid value for ${RawPortalProtocol.RAW_HANDLER_ARG}")
         RawPortalProtocol.validateHandlerClassName(handlerClassName)
-        val rawClasspath = requireOptionValue(args, RawPortalProtocol.RAW_CLASSPATH_ARG)
+        val rawClasspath =
+            PortalWorkerArgs
+                .optionalValue(
+                    args = args,
+                    flag = RawPortalProtocol.RAW_CLASSPATH_ARG,
+                    duplicateMessage = "raw portal worker requires both ${RawPortalProtocol.RAW_HANDLER_ARG} and ${RawPortalProtocol.RAW_CLASSPATH_ARG}",
+                    missingMessage = "missing or invalid value for ${RawPortalProtocol.RAW_CLASSPATH_ARG}",
+                )?.takeIf { it.isNotEmpty() && !it.startsWith("--") }
+                ?: throw IllegalArgumentException("missing or invalid value for ${RawPortalProtocol.RAW_CLASSPATH_ARG}")
         val handlerPaths = parseHandlerClasspath(rawClasspath)
         return RawPortalWorkerConfig(handlerClassName, handlerPaths)
     }
@@ -93,18 +109,6 @@ internal object RawPortalWorkerBootstrap {
             },
             rollback = { loader.close() },
         )
-    }
-
-    private fun requireOptionValue(
-        args: Array<String>,
-        flag: String,
-    ): String {
-        val index = args.indexOf(flag)
-        val value = args.getOrNull(index + 1)
-        require(!value.isNullOrEmpty() && !value.startsWith("--")) {
-            "missing or invalid value for $flag"
-        }
-        return value
     }
 
     private fun parseHandlerClasspath(rawClasspath: String): List<Path> {

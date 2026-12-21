@@ -36,6 +36,9 @@ internal object PortalPreExecLauncher {
             "-cp",
             "-classpath",
             "--class-path",
+            "-p",
+            "--module-path",
+            "--upgrade-module-path",
         )
 
     private val ENV_JVM_INJECTION_VARS: List<String> =
@@ -60,6 +63,19 @@ internal object PortalPreExecLauncher {
             "-XX:+UseJVMCICompiler",
             "--class-path=",
             "@",
+            "-Xrun",
+            "-XX:Flags=",
+            "-XX:FlagsFile=",
+            "-Djava.system.class.loader=",
+            "-p=",
+            "--module-path=",
+            "--upgrade-module-path=",
+            "-XX:SharedArchiveFile=",
+            "-XX:ArchiveClassesAtExit=",
+            "-XX:+UseAppCDS",
+            "-XX:+EnableDynamicAgentLoading",
+            "-XX:-DisableAttachMechanism",
+            "-XX:+StartAttachListener",
         )
 
     fun resolvePreExecReadOnlyPaths(

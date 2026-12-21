@@ -65,7 +65,7 @@ public class PortalRuntimeConfig(
             WorkerBundleMaterializer.materialize(
                 artifact,
                 workerBundleCache,
-                "${artifact.sha256.lowercase()}\n${manifest.schemaId}",
+                "${artifact.sha256.lowercase(java.util.Locale.ROOT)}\n${manifest.schemaId}",
             )
         return bundle.classpath.joinToString(java.io.File.pathSeparator) { it.toString() }
     }

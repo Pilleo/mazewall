@@ -98,7 +98,7 @@ internal class PortalGroupCatalog(
         values: List<String>,
         kind: String,
     ): Map<String, String> {
-        val names = values.sorted().associateWith { value -> value.uppercase().replace(INVALID_IDENTIFIER_CHARACTER, "_") }
+        val names = values.sorted().associateWith { value -> value.uppercase(java.util.Locale.ROOT).replace(INVALID_IDENTIFIER_CHARACTER, "_") }
         val collisions = names.entries
             .groupBy { it.value }
             .values
