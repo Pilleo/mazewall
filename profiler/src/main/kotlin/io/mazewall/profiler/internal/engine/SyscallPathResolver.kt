@@ -23,7 +23,7 @@ private const val EXECVEAT_FLAGS_ARG_INDEX = 4
  */
 internal class SyscallPathResolver(
     private val memoryReader: ProfilerMemoryReader,
-    private val ledger: SessionEventLedger,
+    private val ledger: SessionEventLedger? = null,
 ) {
     context(arena: NativeArena)
     fun resolve(event: SyscallEvent<SyscallEventState.Raw>): SyscallEvent<SyscallEventState.Resolved> {
@@ -130,7 +130,7 @@ internal class SyscallPathResolver(
             return failed(index, PathResolutionFailure.Reason.Missing, "$context: missing path pointer")
         }
         val read = memoryReader.readPathString(tid, address)
-        ledger.record(SessionEvent.VmReadvResolved(System.nanoTime(), tid.value.toLong(), read is PathStringRead.Text))
+        ledger?.record(SessionEvent.VmReadvResolved(System.nanoTime(), tid.value.toLong(), read is PathStringRead.Text))
         return when (read) {
             PathStringRead.Missing -> failed(index, PathResolutionFailure.Reason.Missing, "$context: no readable path")
             is PathStringRead.Denied -> failed(index, PathResolutionFailure.Reason.VmReadDenied, "$context: memory read denied", read.cause)

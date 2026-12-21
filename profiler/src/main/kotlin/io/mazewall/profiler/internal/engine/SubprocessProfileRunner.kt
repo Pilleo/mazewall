@@ -82,6 +82,7 @@ internal object SubprocessProfileRunner {
         var stdinThread: Thread? = null
         var stdoutThread: Thread? = null
         var stderrThread: Thread? = null
+        var launchedProcess: Process? = null
         val stdoutState = StreamCaptureState()
         val stderrState = StreamCaptureState()
 
@@ -96,6 +97,7 @@ internal object SubprocessProfileRunner {
                 )
 
             val process = launch.process
+            launchedProcess = process
             stdinThread = startStdinWriter(spec, options.stdinBytes, process.outputStream, runId)
             stdoutThread = startStreamReader(process.inputStream, options.maxOutputBytes, stdoutState, "stdout", runId)
             stderrThread = startStreamReader(process.errorStream, options.maxOutputBytes, stderrState, "stderr", runId)
@@ -133,13 +135,52 @@ internal object SubprocessProfileRunner {
                 )
             return buildResult(outcome, options, collection, timedOut, drainGraceExpired)
         } finally {
-            stdinThread?.interrupt()
-            listenerSlot.abortAndCloseIfUnclaimed(engine)
-            if (collectorThread.isAlive) {
-                collector.requestStop()
-                collectorThread.join(STOP_JOIN_MS)
-            }
+            cleanupAfterRun(engine, listenerSlot, collector, collectorThread, stdinThread, launchedProcess)
+        }
+    }
+
+    private fun cleanupAfterRun(
+        engine: io.mazewall.platform.engine.NativeEngine,
+        listenerSlot: ListenerFdSlot,
+        collector: SubprocessUserNotifCollector,
+        collectorThread: Thread,
+        stdinThread: Thread?,
+        launchedProcess: Process?,
+    ) {
+        stdinThread?.interrupt()
+        listenerSlot.abortAndCloseIfUnclaimed(engine)
+        if (collectorThread.isAlive) {
+            collector.requestStop()
+            joinUninterruptibly(collectorThread, STOP_JOIN_MS)
+        }
+        if (launchedProcess != null && launchedProcess.isAlive) {
+            launchedProcess.destroyForcibly()
+            waitUninterruptibly(launchedProcess, KILL_EXIT_WAIT_MS)
+        }
+        if (!collectorThread.isAlive) {
             collector.close()
+        }
+    }
+
+    private fun joinUninterruptibly(
+        thread: Thread,
+        timeoutMs: Long,
+    ) {
+        try {
+            thread.join(timeoutMs)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+    }
+
+    private fun waitUninterruptibly(
+        process: Process,
+        timeoutMs: Long,
+    ) {
+        try {
+            process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
         }
     }
 
@@ -210,7 +251,7 @@ internal object SubprocessProfileRunner {
                 add("USER_NOTIF collector exceeded post-exit drain grace (${options.postExitDrainGrace})")
             }
         }
-        val bob = BobCompiler.compileObservations(collection.observations)
+        val bob = BobCompiler.compileObservations(collection.observations, allowIncompleteOpenFlags = true)
         val environment =
             ProfileEnvironment(
                 kernelRelease = readKernelRelease(),

@@ -72,7 +72,7 @@ class ProfilerDaemonTest {
                 buf: MemorySegment,
                 count: Long,
             ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                writes.add(replies.size + ioctlCalls.size)
+                writes.add(replies.size + ioctlCalls.count { it == NativeConstants.SECCOMP_IOCTL_NOTIF_SEND })
                 if (count == terminalFrame.size.toLong() && buf.asSlice(0L, count).toArray(ValueLayout.JAVA_BYTE).contentEquals(terminalFrame)) {
                     terminalFrames++
                 }
@@ -113,7 +113,13 @@ class ProfilerDaemonTest {
                         listenerPoll.setRevents(0)
                         assertEquals(LoopAction.Continue, reactor.handleActiveListener(poll))
                         assertTrue(handler.state is ProfilerState.WaitingForAck)
-                        assertTrue(transport.ioctlCalls.isEmpty())
+                        assertEquals(
+                            listOf(
+                                NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID,
+                                NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID,
+                            ),
+                            transport.ioctlCalls,
+                        )
                         assertTrue(replies.isEmpty())
                         assertEquals(listOf(0), writes)
                         assertEquals(0, terminalFrames)
@@ -123,7 +129,14 @@ class ProfilerDaemonTest {
                         if (expectAck) {
                             transport.ackByte = PROTOCOL_ACK_BYTE
                             assertEquals(LoopAction.Continue, reactor.handleActiveListener(poll))
-                            assertEquals(listOf(NativeConstants.SECCOMP_IOCTL_NOTIF_SEND), transport.ioctlCalls)
+                            assertEquals(
+                                listOf(
+                                    NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID,
+                                    NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID,
+                                    NativeConstants.SECCOMP_IOCTL_NOTIF_SEND,
+                                ),
+                                transport.ioctlCalls,
+                            )
                             assertEquals(listOf(NativeConstants.SECCOMP_USER_NOTIF_FLAG_CONTINUE.toInt()), transport.replyFlags)
                             assertEquals(listOf(0, 1), writes)
                             assertEquals(1, terminalFrames)
@@ -139,7 +152,13 @@ class ProfilerDaemonTest {
                             transport.ackByte = PROTOCOL_ACK_BYTE
                             assertEquals(LoopAction.Break, reactor.handleActiveListener(poll))
                             assertEquals(listOf(-NativeConstants.EPERM), replies)
-                            assertTrue(transport.ioctlCalls.isEmpty())
+                            assertEquals(
+                                listOf(
+                                    NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID,
+                                    NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID,
+                                ),
+                                transport.ioctlCalls,
+                            )
                             assertEquals(listOf(0), writes)
                             assertEquals(0, terminalFrames)
                             assertTrue(handler.state is ProfilerState.Terminated)
@@ -203,7 +222,7 @@ class ProfilerDaemonTest {
                         assertEquals(LoopAction.Break, reactor.handleActiveListener(poll))
                         assertEquals(1, replies)
                         assertEquals(0, transport.handshakeWrites)
-                        assertTrue(transport.ioctlCalls.isEmpty())
+                        assertEquals(listOf(NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID), transport.ioctlCalls)
                         assertTrue(handler.state is ProfilerState.Terminated)
                     }
                 }
@@ -214,6 +233,133 @@ class ProfilerDaemonTest {
     @AfterEach
     fun tearDown() {
         LinuxNative.resetToDefault()
+    }
+
+    @Test
+    fun `pre-prep ID_VALID ENOENT skips preparation and publication and terminates cleanly`() {
+        val transport =
+            MockTransport().apply {
+                onNotifIdValid = { LinuxNative.SyscallResult.Error(NativeConstants.ENOENT, -1L) }
+            }
+        var submitted = false
+        val preparation = ProfilerPreparation { _, _ ->
+            submitted = true
+            error("Preparation must not be submitted for an expired notification")
+        }
+        val socket = TestFileDescriptors.replace<FileDescriptorRole.UnixSocket>(10)
+        val listener = TestFileDescriptors.replace<FileDescriptorRole.SeccompNotif>(20)
+        ProfilerSessionHandler(socket, listener, transport, mapOf(2 to "OPEN"), preparation) {}.let { handler ->
+            NativeArena.ofConfined().use { arena ->
+                with(arena) {
+                    val notif = allocate(Layouts.SECCOMP_NOTIF)
+                    notif.writeLong(Layouts.SECCOMP_NOTIF_ID_OFFSET, 123)
+                    notif.writeInt(Layouts.SECCOMP_NOTIF_PID_OFFSET, 456)
+                    notif.writeInt(Layouts.SECCOMP_NOTIF_NR_OFFSET, 2)
+                    notif.writeLong(Layouts.SECCOMP_NOTIF_ARGS_OFFSET, 0x1000)
+                    handler
+                        .beginNotification(
+                            notif,
+                            allocate(Layouts.SECCOMP_NOTIF_RESP),
+                            listener,
+                            socket,
+                            io.mazewall.platform.lifecycle.Deadline
+                                .afterMillis(30_000),
+                        ).use { work ->
+                            val ready = work.poll() as io.mazewall.platform.seccomp.daemon.NotificationProgress.Ready
+                            assertEquals(NotifResult.TERMINATE, ready.result)
+                            assertEquals(io.mazewall.platform.seccomp.UserNotifReplyResult.NotificationGone, ready.reply())
+                            ready.onReply(io.mazewall.platform.seccomp.UserNotifReplyResult.NotificationGone)
+                            assertFalse(submitted)
+                            assertEquals(0, transport.handshakeWrites)
+                            assertEquals(listOf(NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID), transport.ioctlCalls)
+                            assertTrue(handler.state is ProfilerState.Terminated)
+                            assertTrue(handler.ledger.dump().any { it is SessionEvent.ReplyFailed && it.operation == "notification-gone" })
+                        }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `post-prep ID_VALID ENOENT discards prepared event without publication and terminates cleanly`() {
+        var idValidChecks = 0
+        val transport =
+            MockTransport().apply {
+                onNotifIdValid = {
+                    idValidChecks++
+                    if (idValidChecks == 1) {
+                        LinuxNative.SyscallResult.Success(0L)
+                    } else {
+                        LinuxNative.SyscallResult.Error(NativeConstants.ENOENT, -1L)
+                    }
+                }
+            }
+        withReactorWork(transport, MockReader()) { handler, work ->
+            val ready = work.poll() as io.mazewall.platform.seccomp.daemon.NotificationProgress.Ready
+            assertEquals(NotifResult.TERMINATE, ready.result)
+            assertEquals(io.mazewall.platform.seccomp.UserNotifReplyResult.NotificationGone, ready.reply())
+            ready.onReply(io.mazewall.platform.seccomp.UserNotifReplyResult.NotificationGone)
+            assertEquals(2, idValidChecks)
+            assertEquals(0, transport.handshakeWrites)
+            assertEquals(
+                listOf(
+                    NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID,
+                    NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID,
+                ),
+                transport.ioctlCalls,
+            )
+            assertTrue(handler.state is ProfilerState.Terminated)
+            assertTrue(handler.ledger.dump().any { it is SessionEvent.ReplyFailed && it.operation == "notification-gone" })
+        }
+    }
+
+    @Test
+    fun `reactor write open under bypass path is not dropped as noise`() {
+        val transport = MockTransport()
+        val reader = object : ProfilerMemoryReader {
+            context(arena: io.mazewall.ffi.memory.NativeArena)
+            override fun readStringFromProcess(
+                tid: Tid,
+                remoteAddr: Long,
+                maxLen: Int,
+            ): String = System.getProperty("java.home") + "/lib/modules"
+        }
+        val socket = TestFileDescriptors.replace<FileDescriptorRole.UnixSocket>(10)
+        val listener = TestFileDescriptors.replace<FileDescriptorRole.SeccompNotif>(20)
+        ProfilerSessionHandler(socket, listener, transport, mapOf(2 to "OPEN"), directProfilerPreparation(reader)) {}.let { handler ->
+            NativeArena.ofConfined().use { arena ->
+                with(arena) {
+                    val notif = allocate(Layouts.SECCOMP_NOTIF)
+                    notif.writeLong(Layouts.SECCOMP_NOTIF_ID_OFFSET, 123)
+                    notif.writeInt(Layouts.SECCOMP_NOTIF_PID_OFFSET, 456)
+                    notif.writeInt(Layouts.SECCOMP_NOTIF_NR_OFFSET, 2)
+                    notif.writeLong(Layouts.SECCOMP_NOTIF_ARGS_OFFSET, 0x1000)
+                    notif.writeLong(Layouts.SECCOMP_NOTIF_ARGS_OFFSET + 8L, 1L) // O_WRONLY
+                    handler
+                        .beginNotification(
+                            notif,
+                            allocate(Layouts.SECCOMP_NOTIF_RESP),
+                            listener,
+                            socket,
+                            io.mazewall.platform.lifecycle.Deadline
+                                .afterMillis(30_000),
+                        ).use { work ->
+                            work.bindCompletionWakeup(
+                                io.mazewall.platform.seccomp.daemon
+                                .NotificationCompletionWakeup {},
+                            )
+                            var progress = work.poll()
+                            if (progress is io.mazewall.platform.seccomp.daemon.NotificationProgress.Await) {
+                                progress = work.poll()
+                            }
+                            assertEquals(NotifResult.HANDLED, (progress as io.mazewall.platform.seccomp.daemon.NotificationProgress.Ready).result)
+                            assertEquals(1, transport.handshakeWrites)
+                            assertTrue(handler.ledger.dump().any { it is SessionEvent.AckReceived })
+                            assertTrue(handler.state is ProfilerState.ActiveSession)
+                        }
+                }
+            }
+        }
     }
 
     @Test
@@ -232,11 +378,18 @@ class ProfilerDaemonTest {
                 val ready = work.poll() as io.mazewall.platform.seccomp.daemon.NotificationProgress.Ready
                 ready.onReply(ready.reply())
                 assertTrue(handler.state is ProfilerState.Terminated)
-                assertEquals(listOf(NativeConstants.SECCOMP_IOCTL_NOTIF_SEND), transport.ioctlCalls)
+                assertEquals(
+                    listOf(
+                        NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID,
+                        NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID,
+                        NativeConstants.SECCOMP_IOCTL_NOTIF_SEND,
+                    ),
+                    transport.ioctlCalls,
+                )
                 assertEquals(0, transport.handshakeWrites)
                 assertTrue(handler.ledger.dump().none { it is SessionEvent.EventSent || it is SessionEvent.AckReceived })
                 assertThrows(IllegalStateException::class.java) { work.poll() }
-                assertEquals(1, transport.ioctlCalls.size)
+                assertEquals(3, transport.ioctlCalls.size)
             }
         }
     }
@@ -282,6 +435,10 @@ class ProfilerDaemonTest {
                         io.mazewall.platform.lifecycle.Deadline
                         .afterMillis(30_000),
                     ).use {
+                        it.bindCompletionWakeup(
+                            io.mazewall.platform.seccomp.daemon
+                            .NotificationCompletionWakeup {},
+                        )
                         block(handler, it)
                     }
                 }
@@ -338,7 +495,13 @@ class ProfilerDaemonTest {
                         assertEquals(NotifResult.TERMINATE, ready.result)
                         ready.onReply(ready.reply())
                         assertTrue(handler.state is ProfilerState.Terminated)
-                        assertEquals(listOf(NativeConstants.SECCOMP_IOCTL_NOTIF_SEND), transport.ioctlCalls)
+                        assertEquals(
+                            listOf(
+                                NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID,
+                                NativeConstants.SECCOMP_IOCTL_NOTIF_SEND,
+                            ),
+                            transport.ioctlCalls,
+                        )
                         assertEquals(0, transport.handshakeWrites)
                     }
                 }
@@ -385,9 +548,22 @@ class ProfilerDaemonTest {
                     }
                     val ready = progress as io.mazewall.platform.seccomp.daemon.NotificationProgress.Ready
                     assertEquals(1, completionSignals)
-                    assertTrue(transport.ioctlCalls.isEmpty())
+                    assertEquals(
+                        listOf(
+                            NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID,
+                            NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID,
+                        ),
+                        transport.ioctlCalls,
+                    )
                     assertEquals(io.mazewall.platform.seccomp.UserNotifReplyResult.Sent, ready.reply())
-                    assertEquals(listOf(NativeConstants.SECCOMP_IOCTL_NOTIF_SEND), transport.ioctlCalls)
+                    assertEquals(
+                        listOf(
+                            NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID,
+                            NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID,
+                            NativeConstants.SECCOMP_IOCTL_NOTIF_SEND,
+                        ),
+                        transport.ioctlCalls,
+                    )
                 }
             }
             }

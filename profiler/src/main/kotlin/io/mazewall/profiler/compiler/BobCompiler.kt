@@ -25,7 +25,10 @@ internal object BobCompiler {
      */
     fun compile(events: List<TraceEvent>): BillOfBehavior = compileObservations(events.map { ProfileObservation.fromTraceEvent(it) })
 
-    fun compileObservations(observations: List<ProfileObservation>): BillOfBehavior {
+    fun compileObservations(
+        observations: List<ProfileObservation>,
+        allowIncompleteOpenFlags: Boolean = false,
+    ): BillOfBehavior {
         val state = CompilerAccumulator()
         val socketKindsByTid = collectPerTidSocketKinds(observations)
 
@@ -33,7 +36,7 @@ internal object BobCompiler {
             when (obs) {
                 is ProfileObservation.IoUring -> applyIoUring(obs, state)
                 is ProfileObservation.Connect -> applyConnect(obs, socketKindsByTid, state)
-                is ProfileObservation.Syscall -> applySyscall(obs, state)
+                is ProfileObservation.Syscall -> applySyscall(obs, state, allowIncompleteOpenFlags)
             }
         }
 
@@ -105,13 +108,14 @@ internal object BobCompiler {
     private fun applySyscall(
         obs: ProfileObservation.Syscall,
         state: CompilerAccumulator,
+        allowIncompleteOpenFlags: Boolean,
     ) {
         val name = obs.name.uppercase(Locale.US)
         Syscall.tryParse(name)?.let { state.syscalls.add(it) }
 
         when (classify(name)) {
             SyscallEffect.Exec -> applyExec(obs, state)
-            SyscallEffect.Open -> applyOpen(obs, state)
+            SyscallEffect.Open -> applyOpen(obs, state, allowIncompleteOpenFlags)
             SyscallEffect.FileSystemMutation -> applyMutation(obs, name, state)
             SyscallEffect.NoPathEffect -> Unit
             SyscallEffect.Read -> state.opens.addAll(obs.paths)
@@ -137,15 +141,33 @@ internal object BobCompiler {
     private fun applyOpen(
         obs: ProfileObservation.Syscall,
         state: CompilerAccumulator,
+        allowIncompleteOpenFlags: Boolean,
     ) {
         val name = obs.name.uppercase(Locale.US)
         when (val evidence = obs.openFlagsEvidence) {
             is OpenFlagsEvidence.Complete -> applyCompleteOpen(obs.paths, evidence.value, obs.openerExecutable, state)
-            is OpenFlagsEvidence.Incomplete ->
-                throw IllegalArgumentException(
-                    "$name requires complete open flags evidence; unresolved: ${evidence.unknownSymbols.joinToString(",")}",
-                )
-            null -> throw IllegalArgumentException("$name requires open flags evidence")
+            is OpenFlagsEvidence.Incomplete -> {
+                require(allowIncompleteOpenFlags) {
+                    "$name requires complete open flags evidence; unresolved: ${evidence.unknownSymbols.joinToString(",")}"
+                }
+                recordIncompleteOpenEvidence(obs.paths, obs.openerExecutable, state)
+            }
+            null -> {
+                require(allowIncompleteOpenFlags) { "$name requires open flags evidence" }
+                recordIncompleteOpenEvidence(obs.paths, obs.openerExecutable, state)
+            }
+        }
+    }
+
+    private fun recordIncompleteOpenEvidence(
+        paths: List<String>,
+        openerExecutable: String?,
+        state: CompilerAccumulator,
+    ) {
+        if (paths.isEmpty()) return
+        val detail = ObservedOpenDetail(hasIncompleteFlags = true, processes = openerExecutable?.let(::setOf).orEmpty())
+        for (path in paths) {
+            state.openDetails[path] = state.openDetails[path]?.merge(detail) ?: detail
         }
     }
 

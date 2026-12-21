@@ -142,6 +142,25 @@ class SubprocessUserNotifIntegrationTest : BaseIntegrationTest() {
                 val offlineDoc = ProfileDocument.fromJson(result.toProfileDocumentJson())
                 val offlineCompiled = offlineDoc.toProcessSandboxSpec(spec)
                 assertEquals(onlineCompiled.spec, offlineCompiled.spec)
+                val offlineSbobDoc = offlineDoc.toRuntimeProfile("t11-workload")
+                assertEquals(sbobDoc.metadata, offlineSbobDoc.metadata)
+                assertEquals(sbobDoc.spec.execs, offlineSbobDoc.spec.execs)
+                assertEquals(sbobDoc.spec.syscalls, offlineSbobDoc.spec.syscalls)
+                assertEquals(sbobDoc.spec.egress, offlineSbobDoc.spec.egress)
+                assertEquals(
+                    sbobDoc.spec.opens.filterNot { it.path.startsWith("/proc/") },
+                    offlineSbobDoc.spec.opens.filterNot { it.path.startsWith("/proc/") },
+                )
+                assertEquals(
+                    sbobDoc.spec.opens.first { it.path == "/proc/cpuinfo" },
+                    offlineSbobDoc.spec.opens.first { it.path == "/proc/cpuinfo" },
+                )
+                val onlineProcFd = sbobDoc.spec.opens.firstOrNull { it.path == "/proc/self/fd" }
+                if (onlineProcFd != null) {
+                    val offlineProcFd = offlineSbobDoc.spec.opens.first { it.path.startsWith("/proc/") && it.path.endsWith("/fd") }
+                    assertEquals(onlineProcFd.flags, offlineProcFd.flags)
+                    assertEquals(onlineProcFd.processes, offlineProcFd.processes)
+                }
                 assertEquals(ProcAccess.BASIC_SYSINFO, onlineCompiled.spec.procAccess)
                 assertEquals(ProcessNetworkPolicy.AllowTcpConnect(setOf(port)), onlineCompiled.spec.networkPolicy)
                 assertTrue(onlineCompiled.toDsl().contains("MazewallProcess.builder("))

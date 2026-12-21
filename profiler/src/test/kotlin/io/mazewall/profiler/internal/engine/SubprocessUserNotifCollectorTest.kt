@@ -101,7 +101,7 @@ class SubprocessUserNotifCollectorTest {
     }
 
     @Test
-    fun `collector handles POLLIN before POLLHUP io_uring DENY vs ALLOW ID_VALID TOCTOU and maxObservations cap`() {
+    fun `collector handles POLLIN before POLLHUP io_uring DENY ID_VALID TOCTOU and maxObservations cap`() {
         val arch = Arch.AMD64
         val spawnerTid = Tid(10)
         val childTid = Tid(20)
@@ -119,24 +119,32 @@ class SubprocessUserNotifCollectorTest {
                         2L,
                         Triple(childTid.value, Syscall.IO_URING_SETUP.numberFor(arch), longArrayOf(8L, 0x200L, 0L, 0L, 0L, 0L)),
                     ),
-                    // Invalidated by TOCTOU (ID_VALID returns ENOENT on id=3)
+                    // Invalidated by TOCTOU (ID_VALID returns ENOENT on id=3) — MUST be checked before maxObservations=2 fills!
                     Triple(
                         NativeConstants.POLLIN,
                         3L,
                         Triple(childTid.value, Syscall.OPENAT.numberFor(arch), longArrayOf(-100L, 0x100L, 0L, 0L, 0L, 0L)),
                     ),
-                    // Observed beyond maxObservations=1? Wait: let's test cap=2 cleanly with another exec/open!
+                    // Valid observation filling maxObservations=2.
                     Triple(
                         NativeConstants.POLLIN,
                         4L,
                         Triple(childTid.value, Syscall.SOCKET.numberFor(arch), longArrayOf(NativeConstants.AF_INET.toLong(), NativeConstants.SOCK_DGRAM.toLong(), 0L, 0L, 0L, 0L)),
+                    ),
+                    // Dropped due to maxObservations=2 cap.
+                    Triple(
+                        NativeConstants.POLLIN,
+                        5L,
+                        Triple(childTid.value, Syscall.OPENAT.numberFor(arch), longArrayOf(-100L, 0x100L, 0L, 0L, 0L, 0L)),
                     ),
                 ),
             )
 
         val engine = MockNativeEngine()
         val sentReplies = mutableListOf<Triple<Long, Int, Int>>()
+        val idValidIds = mutableListOf<Long>()
         var nextNotif: Triple<Long, Int, LongArray>? = null
+        var readyCalls = 0
         engine.subprocess.onEventfd = { _, _ ->
             LinuxNative.SyscallResult.Success(30L, listOf(NativeDescriptorReceipt.acquired(30)))
         }
@@ -170,6 +178,7 @@ class SubprocessUserNotifCollectorTest {
                 }
                 NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID -> {
                     val id = seg.readLong(0L)
+                    idValidIds += id
                     if (id == 3L) {
                         LinuxNative.SyscallResult.Error(NativeConstants.ENOENT, -1L)
                     } else {
@@ -208,27 +217,271 @@ class SubprocessUserNotifCollectorTest {
             SubprocessUserNotifCollector(
                 engine = engine,
                 arch = arch,
-                maxObservations = 1,
+                maxObservations = 2,
                 ioUringMode = SubprocessIoUringMode.DENY,
                 memoryReader = reader,
-            ).collect(listenerFd, spawnerTid)
+            ).collect(listenerFd, spawnerTid, onReady = { readyCalls++ })
 
+        assertEquals(1, readyCalls)
         assertTrue(result.drainComplete)
         assertEquals(1, result.deniedIoUringAttempts)
         assertTrue(result.truncatedByLimit)
-        assertEquals(2, result.droppedEvents)
-        // ID 1 recorded EXECVE (hit maxObservations=1), ID 2 denied -EPERM without recording IO_URING_SETUP, ID 3/4 skipped & continued.
-        assertEquals(1, result.observations.size)
-        val obs = result.observations.single() as ProfileObservation.Syscall
-        assertEquals(Syscall.EXECVE.name, obs.name)
+        assertEquals(1, result.droppedEvents)
+        assertTrue(3L in idValidIds, "ID_VALID must be called for id=3 before hitting maxObservations cap")
+        assertEquals(2, result.observations.size)
+        assertEquals(
+            listOf(Syscall.EXECVE.name, Syscall.SOCKET.name),
+            result.observations.map { (it as ProfileObservation.Syscall).name },
+        )
         assertEquals(
             listOf(
                 Triple(1L, 0, NativeConstants.SECCOMP_USER_NOTIF_FLAG_CONTINUE.toInt()),
                 Triple(2L, -NativeConstants.EPERM, 0),
                 Triple(3L, 0, NativeConstants.SECCOMP_USER_NOTIF_FLAG_CONTINUE.toInt()),
                 Triple(4L, 0, NativeConstants.SECCOMP_USER_NOTIF_FLAG_CONTINUE.toInt()),
+                Triple(5L, 0, NativeConstants.SECCOMP_USER_NOTIF_FLAG_CONTINUE.toInt()),
             ),
             sentReplies,
         )
+    }
+
+    @Test
+    fun `collector io_uring ALLOW records until cap and emits limit warning`() {
+        val arch = Arch.AMD64
+        val spawnerTid = Tid(10)
+        val childTid = Tid(20)
+        val steps =
+            ArrayDeque(
+                listOf(
+                    Triple(
+                        NativeConstants.POLLIN,
+                        1L,
+                        Triple(childTid.value, Syscall.EXECVE.numberFor(arch), longArrayOf(0x100L, 0L, 0L, 0L, 0L, 0L)),
+                    ),
+                    Triple(
+                        NativeConstants.POLLIN,
+                        2L,
+                        Triple(childTid.value, Syscall.IO_URING_SETUP.numberFor(arch), longArrayOf(8L, 0x200L, 0L, 0L, 0L, 0L)),
+                    ),
+                    Triple(
+                        NativeConstants.POLLIN,
+                        3L,
+                        Triple(childTid.value, Syscall.IO_URING_ENTER.numberFor(arch), longArrayOf(3L, 1L, 0L, 0L, 0L, 0L)),
+                    ),
+                ),
+            )
+        val engine = MockNativeEngine()
+        val sentReplies = mutableListOf<Triple<Long, Int, Int>>()
+        var nextNotif: Triple<Long, Int, LongArray>? = null
+        engine.subprocess.onEventfd = { _, _ ->
+            LinuxNative.SyscallResult.Success(30L, listOf(NativeDescriptorReceipt.acquired(30)))
+        }
+        engine.onPoll = { fds, _, _ ->
+            val pfd0 = PollFdSegment.of(fds.asSlice(0L, Layouts.POLLFD_SIZE))
+            val next = steps.removeFirstOrNull()
+            if (next != null) {
+                pfd0.setRevents(next.first)
+                nextNotif = Triple(next.second, next.third.first, longArrayOf(next.third.second.toLong()) + next.third.third)
+            } else {
+                pfd0.setRevents(NativeConstants.POLLHUP)
+                nextNotif = null
+            }
+            LinuxNative.SyscallResult.Success(1L)
+        }
+        engine.onIoctl = { _, req, seg ->
+            when (req) {
+                NativeConstants.SECCOMP_IOCTL_NOTIF_RECV -> {
+                    val data = nextNotif
+                    if (data == null) {
+                        LinuxNative.SyscallResult.Error(NativeConstants.EAGAIN, -1L)
+                    } else {
+                        seg.writeLong(Layouts.SECCOMP_NOTIF_ID_OFFSET, data.first)
+                        seg.writeInt(Layouts.SECCOMP_NOTIF_PID_OFFSET, data.second)
+                        seg.writeInt(Layouts.SECCOMP_NOTIF_NR_OFFSET, data.third[0].toInt())
+                        for (i in 0..5) {
+                            seg.writeLong(Layouts.SECCOMP_NOTIF_ARGS_OFFSET + i * 8L, data.third[i + 1])
+                        }
+                        LinuxNative.SyscallResult.Success(0L)
+                    }
+                }
+                NativeConstants.SECCOMP_IOCTL_NOTIF_SEND -> {
+                    sentReplies +=
+                        Triple(
+                            seg.readLong(Layouts.SECCOMP_NOTIF_RESP_ID_OFFSET),
+                            seg.readInt(Layouts.SECCOMP_NOTIF_RESP_ERROR_OFFSET),
+                            seg.readInt(Layouts.SECCOMP_NOTIF_RESP_FLAGS_OFFSET),
+                        )
+                    LinuxNative.SyscallResult.Success(0L)
+                }
+                else -> LinuxNative.SyscallResult.Success(0L)
+            }
+        }
+
+        val listenerFd = NativeDescriptorReceipt.acquired(25).consume(FileDescriptorRole.SeccompNotif)
+        val result =
+            SubprocessUserNotifCollector(
+                engine = engine,
+                arch = arch,
+                maxObservations = 2,
+                ioUringMode = SubprocessIoUringMode.ALLOW,
+            ).collect(listenerFd, spawnerTid)
+
+        assertEquals(0, result.deniedIoUringAttempts)
+        assertTrue(result.truncatedByLimit)
+        assertEquals(1, result.droppedEvents)
+        assertTrue(result.warnings.any { it.contains("USER_NOTIF observation limit reached (2)") })
+        assertEquals(2, result.observations.size)
+        assertEquals(
+            listOf(Syscall.EXECVE.name, Syscall.IO_URING_SETUP.name),
+            result.observations.map { (it as ProfileObservation.Syscall).name },
+        )
+        assertEquals(
+            listOf(
+                Triple(1L, 0, NativeConstants.SECCOMP_USER_NOTIF_FLAG_CONTINUE.toInt()),
+                Triple(2L, 0, NativeConstants.SECCOMP_USER_NOTIF_FLAG_CONTINUE.toInt()),
+                Triple(3L, 0, NativeConstants.SECCOMP_USER_NOTIF_FLAG_CONTINUE.toInt()),
+            ),
+            sentReplies,
+        )
+    }
+
+    @Test
+    fun `SubprocessSocketInspector checks ID_VALID before pidfd_getfd`() {
+        val engine = MockNativeEngine()
+        var pidfdGetFdCalled = false
+        engine.process.onPidfdOpen = { _, _ ->
+            LinuxNative.SyscallResult.Success(40L, listOf(NativeDescriptorReceipt.acquired(40)))
+        }
+        engine.process.onPidfdGetFd = { _, _, _ ->
+            pidfdGetFdCalled = true
+            LinuxNative.SyscallResult.Success(41L, listOf(NativeDescriptorReceipt.acquired(41)))
+        }
+        engine.onIoctl = { _, req, _ ->
+            if (req == NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID) {
+                LinuxNative.SyscallResult.Error(NativeConstants.ENOENT, -1L)
+            } else {
+                LinuxNative.SyscallResult.Success(0L)
+            }
+        }
+        val listenerFd = NativeDescriptorReceipt.acquired(25).consume(FileDescriptorRole.SeccompNotif)
+        NativeArena.ofConfined().use { arena ->
+            context(arena) {
+                val kind = SubprocessSocketInspector.inspectRemoteSocketKind(engine, listenerFd, 99L, Tid(100), 3)
+                assertEquals(SocketKind.Unknown, kind)
+                assertEquals(false, pidfdGetFdCalled, "pidfd_getfd must not be called when ID_VALID fails")
+            }
+        }
+    }
+
+    @Test
+    fun `EXECVE invalidates tidSocketCache before subsequent CONNECT`() {
+        val arch = Arch.AMD64
+        val spawnerTid = Tid(10)
+        val childTid = Tid(20)
+        var overrideCalls = 0
+        val steps =
+            ArrayDeque(
+                listOf(
+                    Triple(NativeConstants.POLLIN, 1L, Triple(childTid.value, Syscall.EXECVE.numberFor(arch), longArrayOf(0x100L, 0L, 0L, 0L, 0L, 0L))),
+                    Triple(
+                        NativeConstants.POLLIN,
+                        2L,
+                        Triple(
+                            childTid.value,
+                            Syscall.SOCKET.numberFor(arch),
+                            longArrayOf(NativeConstants.AF_INET.toLong(), NativeConstants.SOCK_STREAM.toLong(), 0L, 0L, 0L, 0L),
+                        ),
+                    ),
+                    Triple(NativeConstants.POLLIN, 3L, Triple(childTid.value, Syscall.EXECVE.numberFor(arch), longArrayOf(0x100L, 0L, 0L, 0L, 0L, 0L))),
+                    Triple(NativeConstants.POLLIN, 4L, Triple(childTid.value, Syscall.CONNECT.numberFor(arch), longArrayOf(3L, 0x300L, 16L, 0L, 0L, 0L))),
+                ),
+            )
+        val sockaddr =
+            byteArrayOf(
+                2,
+                0, // AF_INET (LE)
+                0x1F,
+                0x90.toByte(), // port 8080
+                10,
+                0,
+                0,
+                1, // 10.0.0.1 (non-loopback so socket kind is resolved)
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+            )
+        val engine = MockNativeEngine()
+        var nextNotif: Triple<Long, Int, LongArray>? = null
+        engine.subprocess.onEventfd = { _, _ ->
+            LinuxNative.SyscallResult.Success(30L, listOf(NativeDescriptorReceipt.acquired(30)))
+        }
+        engine.onPoll = { fds, _, _ ->
+            val pfd0 = PollFdSegment.of(fds.asSlice(0L, Layouts.POLLFD_SIZE))
+            val next = steps.removeFirstOrNull()
+            if (next != null) {
+                pfd0.setRevents(next.first)
+                nextNotif = Triple(next.second, next.third.first, longArrayOf(next.third.second.toLong()) + next.third.third)
+            } else {
+                pfd0.setRevents(NativeConstants.POLLHUP)
+                nextNotif = null
+            }
+            LinuxNative.SyscallResult.Success(1L)
+        }
+        engine.onIoctl = { _, req, seg ->
+            when (req) {
+                NativeConstants.SECCOMP_IOCTL_NOTIF_RECV -> {
+                    val data = nextNotif
+                    if (data == null) {
+                        LinuxNative.SyscallResult.Error(NativeConstants.EAGAIN, -1L)
+                    } else {
+                        seg.writeLong(Layouts.SECCOMP_NOTIF_ID_OFFSET, data.first)
+                        seg.writeInt(Layouts.SECCOMP_NOTIF_PID_OFFSET, data.second)
+                        seg.writeInt(Layouts.SECCOMP_NOTIF_NR_OFFSET, data.third[0].toInt())
+                        for (i in 0..5) {
+                            seg.writeLong(Layouts.SECCOMP_NOTIF_ARGS_OFFSET + i * 8L, data.third[i + 1])
+                        }
+                        LinuxNative.SyscallResult.Success(0L)
+                    }
+                }
+                else -> LinuxNative.SyscallResult.Success(0L)
+            }
+        }
+        val reader =
+            object : ProfilerMemoryReader {
+                context(arena: NativeArena)
+                override fun readStringFromProcess(
+                    tid: Tid,
+                    remoteAddr: Long,
+                    maxLen: Int,
+                ): String? = "/usr/bin/app"
+
+                context(arena: NativeArena)
+                override fun readBytes(
+                    tid: Tid,
+                    remoteAddr: Long,
+                    len: Int,
+                ): ByteArray? = if (remoteAddr == 0x300L && len == 16) sockaddr else null
+            }
+        val listenerFd = NativeDescriptorReceipt.acquired(25).consume(FileDescriptorRole.SeccompNotif)
+        val result =
+            SubprocessUserNotifCollector(
+                engine = engine,
+                arch = arch,
+                maxObservations = 10,
+                ioUringMode = SubprocessIoUringMode.DENY,
+                memoryReader = reader,
+                socketKindOverride = { _, _, _, _ ->
+                    overrideCalls++
+                    SocketKind.Udp
+                },
+            ).collect(listenerFd, spawnerTid)
+
+        assertEquals(1, overrideCalls, "CONNECT after EXECVE must re-inspect socket kind instead of reusing pre-exec cache")
+        assertTrue(result.observations.any { it is ProfileObservation.Connect && it.endpoint.host.startsWith("udp:10.0.0.1") })
     }
 }

@@ -231,7 +231,14 @@ class ProfilerDesignSpec {
                     val ok = with(arena) { handler.driveNotification(notif, resp, listenerFd, socketFd) }
 
                     assertEquals(NotifResult.HANDLED, ok)
-                    assertEquals(listOf(0xc0182101L), transport.ioctlCalls)
+                    assertEquals(
+                        listOf(
+                            NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID,
+                            NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID,
+                            0xc0182101L,
+                        ),
+                        transport.ioctlCalls,
+                    )
                     assertEquals(1, preparation.events.size)
                     assertEquals("OPEN", preparation.events[0].syscallName)
                     assertEquals(Tid(456), preparation.events[0].tid)
@@ -270,7 +277,14 @@ class ProfilerDesignSpec {
                     val ok = with(arena) { handler.driveNotification(notif, resp, listenerFd, socketFd) }
 
                     assertEquals(NotifResult.HANDLED, ok)
-                    assertEquals(listOf(0xc0182101L), transport.ioctlCalls)
+                    assertEquals(
+                        listOf(
+                            NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID,
+                            NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID,
+                            0xc0182101L,
+                        ),
+                        transport.ioctlCalls,
+                    )
                     assertEquals(1, preparation.events.size)
                     assertEquals(listOf("/home/user/relative.txt"), preparation.events[0].paths)
                 } finally {

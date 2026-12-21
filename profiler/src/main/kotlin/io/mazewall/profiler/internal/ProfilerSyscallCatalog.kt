@@ -28,10 +28,12 @@ internal object ProfilerSyscallCatalog {
             "SYMLINK",
             "SYMLINKAT",
             "CHMOD",
+            "FCHMOD",
             "FCHMODAT",
             "FCHMODAT2",
             "CHOWN",
             "LCHOWN",
+            "FCHOWN",
             "FCHOWNAT",
             "CREAT",
             "TRUNCATE",
@@ -63,7 +65,7 @@ internal object ProfilerSyscallCatalog {
             -> listOf(PathOperand(0))
             "SYMLINK" -> listOf(PathOperand(1))
             "LINK", "RENAME" -> listOf(PathOperand(0), PathOperand(1))
-            "OPENAT", "EXECVEAT", "OPENAT2", "MKDIRAT", "UNLINKAT", "FCHMODAT", "FCHMODAT2", "FCHOWNAT", "UTIMENSAT", "FSTATAT", "READLINKAT",
+            "OPENAT", "EXECVEAT", "OPENAT2", "MKDIRAT", "UNLINKAT", "FCHMODAT", "FCHMODAT2", "FCHOWNAT", "UTIMENSAT", "FSTATAT", "FSTATAT64", "STATX", "READLINKAT",
             "FACCESSAT", "FACCESSAT2", "NEWFSTATAT", "MKNODAT",
             -> listOf(PathOperand(1, 0))
             "RENAMEAT", "RENAMEAT2", "LINKAT" -> listOf(PathOperand(1, 0), PathOperand(SECOND_AT_PATH_REGISTER, 2))

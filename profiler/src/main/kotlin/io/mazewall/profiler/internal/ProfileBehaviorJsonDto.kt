@@ -11,6 +11,27 @@ internal class BillOfBehaviorDto(
     val connects: Set<String> = emptySet(),
     val ioUringOps: Set<String> = emptySet(),
     val stackProfile: List<StackProfileEntryDto> = emptyList(),
+    val sbobEvidence: SbobObservationEvidenceDto? = null,
+)
+
+@Serializable
+internal class ObservedOpenDetailDto(
+    val flagMasks: Set<Long> = emptySet(),
+    val hasIncompleteFlags: Boolean = false,
+    val processes: Set<String> = emptySet(),
+)
+
+@Serializable
+internal class ObservedExecDetailDto(
+    val resolvedArgvs: Set<List<String>> = emptySet(),
+    val hasUnresolvedArgv: Boolean = false,
+)
+
+@Serializable
+internal class SbobObservationEvidenceDto(
+    val openDetails: Map<String, ObservedOpenDetailDto> = emptyMap(),
+    val execDetails: Map<String, ObservedExecDetailDto> = emptyMap(),
+    val connectProtocols: Map<String, Set<String>> = emptyMap(),
 )
 
 @Serializable

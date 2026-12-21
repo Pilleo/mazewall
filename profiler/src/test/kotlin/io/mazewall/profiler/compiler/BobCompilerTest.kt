@@ -415,4 +415,85 @@ val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE)
         assertTrue(bob.opens.contains("/tmp/opened.txt"))
         assertFalse(bob.opens.contains("/tmp/mutated.txt"))
     }
+
+    @Test
+    fun `compileObservations allows incomplete open flags only when explicitly requested and fails closed`() {
+        val corr = io.mazewall.profiler.api
+            .ObservationCorrelation(
+                1,
+                io.mazewall.platform.lifecycle
+                .Tid(1),
+            )
+        val incompleteObs =
+            io.mazewall.profiler.api.ProfileObservation
+                .Syscall(
+                    correlation = corr,
+                    source = io.mazewall.profiler.api.ObservationSource.USER_NOTIF,
+                    name = "OPENAT2",
+                    paths = listOf("/tmp/unverified.txt"),
+                    openFlagsEvidence = io.mazewall.profiler.api.OpenFlagsEvidence
+                        .Incomplete(0L, setOf("open_how.flags")),
+                ).withProcessContext(io.mazewall.profiler.api.ExecArgvResolution.NotApplicable, "/usr/bin/app")
+        val nullEvidenceObs =
+            io.mazewall.profiler.api.ProfileObservation.Syscall(
+                correlation = corr,
+                source = io.mazewall.profiler.api.ObservationSource.EBPF,
+                name = "OPENAT",
+                paths = listOf("/tmp/null-flags.txt"),
+                openFlagsEvidence = null,
+            )
+        val emptyPathObs =
+            io.mazewall.profiler.api.ProfileObservation.Syscall(
+                correlation = corr,
+                source = io.mazewall.profiler.api.ObservationSource.USER_NOTIF,
+                name = "OPENAT2",
+                paths = emptyList(),
+                openFlagsEvidence = null,
+            )
+
+        assertFailsWith<IllegalArgumentException> { BobCompiler.compileObservations(listOf(incompleteObs)) }
+        assertFailsWith<IllegalArgumentException> { BobCompiler.compileObservations(listOf(nullEvidenceObs)) }
+
+        val bob = BobCompiler.compileObservations(listOf(incompleteObs, nullEvidenceObs, emptyPathObs), allowIncompleteOpenFlags = true)
+        assertTrue(bob.syscalls.contains(io.mazewall.platform.syscall.Syscall.OPENAT2))
+        assertTrue(bob.syscalls.contains(io.mazewall.platform.syscall.Syscall.OPENAT))
+        assertTrue(bob.opens.isEmpty())
+        assertTrue(bob.fsWritePaths.isEmpty())
+        assertEquals(true, bob.sbobEvidence.openDetails["/tmp/unverified.txt"]?.hasIncompleteFlags)
+        assertEquals(setOf("/usr/bin/app"), bob.sbobEvidence.openDetails["/tmp/unverified.txt"]?.processes)
+        assertEquals(true, bob.sbobEvidence.openDetails["/tmp/null-flags.txt"]?.hasIncompleteFlags)
+    }
+
+    @Test
+    fun `FCHMOD and FCHOWN are classified as filesystem mutations rather than reads`() {
+        val corr = io.mazewall.profiler.api
+            .ObservationCorrelation(
+                1,
+                io.mazewall.platform.lifecycle
+                .Tid(1),
+            )
+        val bob =
+            BobCompiler.compileObservations(
+                listOf(
+                    io.mazewall.profiler.api.ProfileObservation
+                        .Syscall(corr, io.mazewall.profiler.api.ObservationSource.USER_NOTIF, "FCHMOD", paths = listOf("/tmp/a")),
+                    io.mazewall.profiler.api.ProfileObservation
+                        .Syscall(corr, io.mazewall.profiler.api.ObservationSource.USER_NOTIF, "FCHOWN", paths = listOf("/tmp/b")),
+                ),
+            )
+        assertEquals(setOf("/tmp/a", "/tmp/b"), bob.fsWritePaths)
+        assertTrue(bob.opens.isEmpty())
+        assertEquals(
+            1,
+            io.mazewall.profiler.internal.ProfilerSyscallCatalog
+            .pathOperands("STATX")
+            .size,
+        )
+        assertEquals(
+            1,
+            io.mazewall.profiler.internal.ProfilerSyscallCatalog
+            .pathOperands("FSTATAT64")
+            .size,
+        )
+    }
 }

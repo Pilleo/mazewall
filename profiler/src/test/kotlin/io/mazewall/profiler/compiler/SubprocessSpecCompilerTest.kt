@@ -224,6 +224,50 @@ class SubprocessSpecCompilerTest {
         }
     }
 
+    @Test
+    fun `classifySpecialPath normalizes proc bypasses and handles non-literal hosts and shebang scripts`() {
+        assertEquals(ProcClassification.RefuseUnsafeProc, SubprocessSpecCompiler.classifySpecialPath("//proc/self/mem", AccessIntent.WRITE))
+        assertEquals(ProcClassification.RefuseUnsafeProc, SubprocessSpecCompiler.classifySpecialPath("/tmp/../proc/self/mem", AccessIntent.WRITE))
+        assertEquals(ProcClassification.IgnoredStdio, SubprocessSpecCompiler.classifySpecialPath("//dev/fd/3", AccessIntent.READ))
+        assertEquals(ProcClassification.BasicSysinfo, SubprocessSpecCompiler.classifySpecialPath("/tmp/../proc/cpuinfo", AccessIntent.READ))
+
+        val shebang = tempDir.resolve("script.sh")
+        Files.writeString(shebang, "#!/bin/sh\necho ok\n")
+        val base =
+            MazewallProcess
+                .builder(shebang)
+                .workingDir(tempDir)
+                .buildSpec()
+        val bob = BillOfBehavior(connects = setOf(NetworkEndpoint("example.invalid", 443)))
+        val completeEnv = ProfileEnvironment("6.12.0", EbpfLoad.Denied("test"), ioUringDisabled = true)
+        val completeCov = ProfilingCoverage.inferSubprocess("test", emptyList(), 0, true, completeEnv)
+        val compiled = SubprocessSpecCompiler.compile(bob, completeCov.withTestBound(bob), base, allowUnrestrictedNetworkFallback = true)
+        assertEquals(ProcessNetworkPolicy.AllowTcpConnect(setOf(443)), compiled.spec.networkPolicy)
+
+        val procLink = tempDir.resolve("proc-mem-link")
+        Files.createSymbolicLink(procLink, Path.of("/proc/self/mem"))
+        val procLinkWriteBob = BillOfBehavior(fsWritePaths = setOf(procLink.toString()))
+        assertThrows(IllegalStateException::class.java) {
+            SubprocessSpecCompiler.compile(procLinkWriteBob, completeCov.withTestBound(procLinkWriteBob), base)
+        }
+
+        val procCpuLink = tempDir.resolve("proc-cpu-link")
+        Files.createSymbolicLink(procCpuLink, Path.of("/proc/cpuinfo"))
+        val procMapsLink = tempDir.resolve("proc-maps-link")
+        Files.createSymbolicLink(procMapsLink, Path.of("/proc/self/maps"))
+        val procReadBob = BillOfBehavior(opens = setOf(procCpuLink.toString(), procMapsLink.toString()))
+        val procReadCompiled = SubprocessSpecCompiler.compile(procReadBob, completeCov.withTestBound(procReadBob), base)
+        assertEquals(ProcAccess.BASIC_SYSINFO, procReadCompiled.spec.procAccess)
+        assertTrue(procReadCompiled.warnings.any { "resolved to /proc/" in it && it.endsWith("/maps)") })
+
+        val procExeLink = tempDir.resolve("proc-exe-link")
+        Files.createSymbolicLink(procExeLink, Path.of("/proc/self/environ"))
+        val procExecBob = BillOfBehavior(execs = setOf(procExeLink.toString()))
+        assertThrows(IllegalStateException::class.java) {
+            SubprocessSpecCompiler.compile(procExecBob, completeCov.withTestBound(procExecBob), base)
+        }
+    }
+
     private fun ProfilingCoverage.withTestBound(bob: BillOfBehavior): ProfilingCoverage =
         ProfilingCoverage(
             strategy = strategy,

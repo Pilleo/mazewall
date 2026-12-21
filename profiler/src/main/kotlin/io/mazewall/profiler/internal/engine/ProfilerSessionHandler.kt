@@ -12,6 +12,7 @@ import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.seccomp.UserNotifReply
 import io.mazewall.platform.seccomp.UserNotifReplyResult
+import io.mazewall.platform.seccomp.UserNotifValidation
 import io.mazewall.platform.seccomp.daemon.ControlSocketExchange
 import io.mazewall.platform.seccomp.daemon.ControlSocketFailure
 import io.mazewall.platform.seccomp.daemon.NotifResult
@@ -134,6 +135,9 @@ internal class ProfilerSessionHandler(
         context(arena: NativeArena)
         private fun advanceIdle(): NotificationProgress {
             val current = state as? ProfilerState.ActiveSession ?: return reply(NativeConstants.ECONNRESET, NotifResult.TERMINATE)
+            if (!UserNotifValidation.isNotificationValid(ioOps.raw, listenerFd, notification.id, arena)) {
+                return notificationGoneProgress()
+            }
             val job = submitPreparation()
             workPhase = WorkPhase.Preparing(job)
             return if (!job.result.isDone) {
@@ -158,6 +162,9 @@ internal class ProfilerSessionHandler(
             current: ProfilerState.ActiveSession,
             event: SyscallEvent<SyscallEventState.Resolved>,
         ): NotificationProgress {
+            if (!UserNotifValidation.isNotificationValid(ioOps.raw, listenerFd, notification.id, arena)) {
+                return notificationGoneProgress()
+            }
             if (isNoisePath(notification.nr, event)) {
                 state = ProfilerSessionMachine.evaluate(current, ProfilerSessionEvent.NoisePathBypassed).state
                 return reply(0, NotifResult.HANDLED)
@@ -231,6 +238,16 @@ internal class ProfilerSessionHandler(
                     reply(NativeConstants.ECONNRESET, NotifResult.TERMINATE, ack.reason == ProfilerHandshakeFailure.Shutdown)
                 }
             }
+
+        private fun notificationGoneProgress(): NotificationProgress {
+            ledger.record(SessionEvent.ReplyFailed(System.nanoTime(), notification.pid.toLong(), "notification-gone", null))
+            terminateSession()
+            return NotificationProgress.Ready(
+                reply = { UserNotifReplyResult.NotificationGone },
+                result = NotifResult.TERMINATE,
+                onReply = { workPhase = WorkPhase.Completed },
+            )
+        }
 
         private fun reply(
             errno: Int,
@@ -323,37 +340,33 @@ internal class ProfilerSessionHandler(
         nr: Int,
         resolvedEvent: SyscallEvent<SyscallEventState.Resolved>,
     ): Boolean {
-        if (io.mazewall.platform.seccomp.SupervisedKind
-            .classify(
+        val kind =
+            io.mazewall.platform.seccomp.SupervisedKind.classify(
                 io.mazewall.platform.lifecycle
                     .SyscallNumber(nr),
                 io.mazewall.platform.syscall.Arch
-                .current(),
+                    .current(),
             )
-            is io.mazewall.platform.seccomp.SupervisedKind.Open &&
-            resolvedEvent.paths.isNotEmpty()
-        ) {
-            val pathStr = resolvedEvent.paths.first()
-            try {
-                val normalizedPathStr = PathNormalizerHelper.normalizePath(pathStr)
-                val path = java.nio.file.Paths
-                    .get(normalizedPathStr)
-                return ProfilerNoiseClassifier.isNoise(
-                    io.mazewall.platform.seccomp.SupervisedKind
-                        .classify(
-                            io.mazewall.platform.lifecycle
-                                .SyscallNumber(nr),
-                            io.mazewall.platform.syscall.Arch
-                            .current(),
-                        ),
-                    path,
-                    ProfilerBypassPaths.safePaths,
-                )
-            } catch (_: java.nio.file.InvalidPathException) {
-                return false
-            }
+        if (kind !is io.mazewall.platform.seccomp.SupervisedKind.Open || resolvedEvent.paths.isEmpty()) {
+            return false
         }
-        return false
+        val openFlags =
+            when (resolvedEvent.syscallName.uppercase(java.util.Locale.ROOT)) {
+                "OPEN" -> resolvedEvent.args.getOrNull(1)
+                "OPENAT" -> resolvedEvent.args.getOrNull(2)
+                "OPENAT2" -> resolvedEvent.openHowFlags
+                else -> null
+            }
+        val pathStr = resolvedEvent.paths.first()
+        return try {
+            val normalizedPathStr = PathNormalizerHelper.normalizePath(pathStr)
+            val path =
+                java.nio.file.Paths
+                    .get(normalizedPathStr)
+            ProfilerNoiseClassifier.isNoise(kind, path, ProfilerBypassPaths.safePaths, openFlags)
+        } catch (_: java.nio.file.InvalidPathException) {
+            false
+        }
     }
 
     companion object {
