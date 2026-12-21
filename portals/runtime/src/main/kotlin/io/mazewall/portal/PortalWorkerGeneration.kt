@@ -60,6 +60,9 @@ public data class PortalWorkerGeneration(
             require(handlerClasspath.isNotEmpty() && handlerClasspath.size <= PortalMeasurementBudget.MAX_CLASSPATH_ENTRIES) {
                 "raw portal requires 1..${PortalMeasurementBudget.MAX_CLASSPATH_ENTRIES} handler jars"
             }
+            require(resources(workerClasspath, "$RESOURCE_ROOT/services.index", budget).isEmpty()) {
+                "raw portal worker runtime must not expose generated service manifests"
+            }
             val inputs = digest(
                 buildString {
                     appendLine("raw-inputs-v1")

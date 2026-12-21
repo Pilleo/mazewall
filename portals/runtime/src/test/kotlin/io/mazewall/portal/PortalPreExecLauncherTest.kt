@@ -59,6 +59,22 @@ internal class PortalPreExecLauncherTest {
                 "-XX:OnError=sh",
                 "-XX:OnOutOfMemoryError=sh",
                 "--patch-module=java.base=/tmp/patch",
+                "-p",
+                "-p=/tmp/mods",
+                "--module-path",
+                "--module-path=/tmp/mods",
+                "--upgrade-module-path",
+                "--upgrade-module-path=/tmp/upgrade",
+                "-Xrunhprof",
+                "-XX:Flags=/tmp/flags",
+                "-XX:FlagsFile=/tmp/flags",
+                "-Djava.system.class.loader=evil.Loader",
+                "-XX:SharedArchiveFile=/tmp/app.jsa",
+                "-XX:ArchiveClassesAtExit=/tmp/app.jsa",
+                "-XX:+UseAppCDS",
+                "-XX:+EnableDynamicAgentLoading",
+                "-XX:-DisableAttachMechanism",
+                "-XX:+StartAttachListener",
             )
         for (flag in forbidden) {
             assertThrows(IllegalArgumentException::class.java, {

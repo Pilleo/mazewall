@@ -61,6 +61,11 @@ internal data class PortalServiceSchema(
                         val snapshot = parameter.getAnnotation(io.mazewall.portal.PortalInputSnapshotAdapter::class.java)
                         val kind = BoundaryTypes.kindOfParameter(resolvedTypes.parameters[index], context, snapshot)
                         val nullable = nullability?.parameters?.get(index) ?: false
+                        if (kind is BoundaryTypes.Kind.ReadFd) {
+                            require(!nullable) {
+                                "portal ReadFd parameter must be non-null: ${service.name}.${method.name}.${parameter.name}"
+                            }
+                        }
                         val root = parameter.getAnnotation(PortalGrantFrom::class.java)?.root
                         if (root != null) {
                             PortalGrantRootId(root)
@@ -77,10 +82,15 @@ internal data class PortalServiceSchema(
                         },
                         ) { "scoped Portal methods require directly declared ReadFd slots: ${service.name}.${method.name}" }
                     }
+                    val request = PortalRequestSchema(java.util.List.copyOf(parameters))
+                    require(request.capabilityCount <= io.mazewall.portal.PortalFrame.MAX_FDS) {
+                        "portal method ${service.name}.${method.name} declares ${request.capabilityCount} ReadFd parameters, " +
+                            "exceeding limit ${io.mazewall.portal.PortalFrame.MAX_FDS}"
+                    }
                     PortalMethodSchema(
                         method = method,
                         id = id,
-                        request = PortalRequestSchema(java.util.List.copyOf(parameters)),
+                        request = request,
                         reply = PortalReplySchema(resolvedTypes.returnType, returnKind, nullability?.returnNullable ?: false),
                     )
                 }

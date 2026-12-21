@@ -2,7 +2,6 @@
 
 package io.mazewall.portal
 
-import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.syscall.ErrnoMapping
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.DirectoryNotEmptyException
@@ -54,7 +53,7 @@ public object WorkerBundleMaterializer {
             io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
                 action = {
                     extractBundle(source, staging)
-                    Files.writeString(staging.resolve(completionMarker), artifact.sha256.lowercase())
+                    Files.writeString(staging.resolve(completionMarker), artifact.sha256.lowercase(Locale.ROOT))
                     verifiedMaterialization(source, staging, artifact.sha256)
                     if (publish(staging, destination, move)) {
                         materializedBundle(destination, artifact.sha256)
@@ -119,7 +118,7 @@ public object WorkerBundleMaterializer {
     private fun cacheDirectoryName(
         artifact: PortalWorkerArtifact,
         cacheKey: String,
-    ): String = if (cacheKey.equals(artifact.sha256, ignoreCase = true)) artifact.sha256.lowercase() else sha256(cacheKey.toByteArray())
+    ): String = if (cacheKey.equals(artifact.sha256, ignoreCase = true)) artifact.sha256.lowercase(Locale.ROOT) else sha256(cacheKey.toByteArray())
 
     private fun publish(
         staging: Path,
@@ -253,7 +252,7 @@ public object WorkerBundleMaterializer {
             "worker bundle cache target is unpublished: $destination"
         }
         val markerText = budget.file(marker) { it.readNBytes(65).toString(Charsets.US_ASCII) }
-        require(markerText == digest.lowercase()) {
+        require(markerText == digest.lowercase(Locale.ROOT)) {
             "worker bundle cache target has an unexpected digest: $destination"
         }
         return destination

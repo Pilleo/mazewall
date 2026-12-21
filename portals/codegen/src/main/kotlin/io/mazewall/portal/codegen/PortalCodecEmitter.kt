@@ -319,9 +319,9 @@ internal object PortalCodecEmitter {
                 kind.components.forEach { component ->
                     val compName = componentVars.getValue(component)
                     val rhs = if (containsRecord(component.kind)) {
-                        decodeDeferred(component.kind, reader, names = names)
+                        decodeDeferred(component.kind, reader, kotlinType = component.kotlinType, names = names)
                     } else {
-                        decode(component.kind, reader)
+                        decode(component.kind, reader, kotlinType = component.kotlinType)
                     }
                     add("val %N = %L.inContext(%S) { %L }\n", compName, reader, component.name, rhs)
                 }

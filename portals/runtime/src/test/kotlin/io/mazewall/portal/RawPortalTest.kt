@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -193,6 +194,24 @@ internal class RawPortalTest {
         assertNotEquals(genA1.manifests, genDiffClass.manifests)
         assertNotEquals(genA1.inputs, genGenerated.inputs)
         assertNotEquals(genA1.manifests, genGenerated.manifests)
+    }
+
+    @Test
+    fun `PortalWorkerGeneration captureRaw rejects worker classpath containing generated manifests`(
+        @TempDir tempDir: Path,
+    ) {
+        val runtimeJar = tempDir.resolve("runtime-with-manifest.jar")
+        JarOutputStream(Files.newOutputStream(runtimeJar)).use { jar ->
+            jar.putNextEntry(JarEntry("META-INF/mazewall/portal/services.index"))
+            jar.write("echo\n".toByteArray(Charsets.UTF_8))
+            jar.closeEntry()
+        }
+        val handlerJar = writeEmptyJar(tempDir.resolve("handler.jar"))
+        val failure =
+            assertThrows(IllegalArgumentException::class.java) {
+                PortalWorkerGeneration.captureRaw(runtimeJar.toString(), "com.example.HandlerA", listOf(handlerJar))
+            }
+        assertTrue(failure.message.orEmpty().contains("generated service manifests"), failure.message)
     }
 
     @Test

@@ -67,7 +67,7 @@ public abstract class PublishPortalWorkerArtifactMetadataTask : DefaultTask() {
         val root = output.resolve("META-INF/mazewall/portal/worker-artifacts")
         Files.createDirectories(root)
         val digest = readWorkerBundleDigest(digestFile.get().asFile.toPath())
-        val resourceName = "META-INF/mazewall/portal/worker-bundles/${digest.lowercase()}.zip"
+        val resourceName = "META-INF/mazewall/portal/worker-bundles/${digest.lowercase(java.util.Locale.ROOT)}.zip"
         val record = PortalWorkerArtifactCatalog.encodeResource(resourceName, digest)
         val resource = output.resolve(resourceName)
         Files.createDirectories(resource.parent)

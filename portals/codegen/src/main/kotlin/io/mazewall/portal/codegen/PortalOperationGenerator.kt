@@ -57,7 +57,7 @@ internal object PortalOperationGenerator {
         }
     }
 
-    private fun rootName(root: String): String = root.uppercase().replace(invalidRootNameCharacter, "_")
+    private fun rootName(root: String): String = root.uppercase(java.util.Locale.ROOT).replace(invalidRootNameCharacter, "_")
 
     private fun rootMarker(
         service: Class<*>,

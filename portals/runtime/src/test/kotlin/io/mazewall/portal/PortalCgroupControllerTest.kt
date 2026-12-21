@@ -78,7 +78,7 @@ class PortalCgroupControllerTest {
         val root = cgroupRoot("io")
         val profile = blockIoProfile()
 
-        val child = checkNotNull(RealPortalCgroupController.createAndAttach(root, 4242L, profile))
+        val child = checkNotNull(simulatedCgroupController().createAndAttach(root, 4242L, blockIoProfile()))
 
         assertEquals("8:0 rbps=4096 wiops=32", Files.readString(child.directory.resolve("io.max")).trim())
         assertEquals("4242", Files.readString(child.directory.resolve("cgroup.procs")).trim())
@@ -88,7 +88,7 @@ class PortalCgroupControllerTest {
     fun `disabled I O controller rejects before creating a worker group`() {
         val root = cgroupRoot("pids")
         val failure = assertFailsWith<PortalCgroupUnavailableException> {
-            RealPortalCgroupController.createAndAttach(root, 4242L, blockIoProfile())
+            simulatedCgroupController().createAndAttach(root, 4242L, blockIoProfile())
         }
 
         assertTrue(failure.message.orEmpty().contains("io controller"))
@@ -98,7 +98,7 @@ class PortalCgroupControllerTest {
     @Test
     fun `task limit configures a dedicated cgroup without requiring other controllers`() {
         val root = cgroupRoot("pids")
-        val child = checkNotNull(RealPortalCgroupController.createAndAttach(root, 4242L, PortalWorkerProfile(maxTasks = 64)))
+        val child = checkNotNull(simulatedCgroupController().createAndAttach(root, 4242L, PortalWorkerProfile(maxTasks = 64)))
 
         assertEquals("64", Files.readString(child.directory.resolve("pids.max")).trim())
         assertEquals("4242", Files.readString(child.directory.resolve("cgroup.procs")).trim())
@@ -154,13 +154,33 @@ class PortalCgroupControllerTest {
         val root = cgroupRoot("memory cpu")
         val profile = PortalWorkerProfile(64L * MIB, 128L * MIB, PortalCpuLimit(Duration.ofMillis(50), Duration.ofMillis(100)))
 
-        val handle = RealPortalCgroupController.createAndAttach(root, 4242L, profile)
+        val handle = simulatedCgroupController().createAndAttach(root, 4242L, profile)
         val child = checkNotNull(handle)
 
         assertEquals("134217728", Files.readString(child.directory.resolve("memory.max")).trim())
         assertEquals("50000 100000", Files.readString(child.directory.resolve("cpu.max")).trim())
         assertEquals("4242", Files.readString(child.directory.resolve("cgroup.procs")).trim())
     }
+
+    @Test
+    fun `missing control files fail closed without creating regular files`() {
+        val root = cgroupRoot("memory")
+        val failure =
+            assertFailsWith<PortalCgroupUnavailableException> {
+                RealPortalCgroupController.createAndAttach(root, 4242L, PortalWorkerProfile(64L * MIB, 128L * MIB))
+            }
+        assertTrue(failure.message.orEmpty().contains("could not create or attach worker cgroup"))
+        assertTrue(Files.list(root).use { paths -> paths.noneMatch { Files.isDirectory(it) } })
+    }
+
+    private fun simulatedCgroupController(): LocalPortalCgroupController =
+        LocalPortalCgroupController { directory ->
+            Files.createDirectory(directory).also { dir ->
+                for (name in listOf("cgroup.procs", "memory.max", "cpu.max", "pids.max", "io.max")) {
+                    Files.createFile(dir.resolve(name))
+                }
+            }
+        }
 
     @Test
     fun `missing requested controller fails closed`() {

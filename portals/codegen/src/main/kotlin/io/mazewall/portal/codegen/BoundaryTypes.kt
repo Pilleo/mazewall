@@ -121,6 +121,7 @@ internal object BoundaryTypes {
             val kind: Value,
             val reader: Reader,
             val genericType: Type? = null,
+            val kotlinType: KType? = null,
         )
 
         sealed interface Reader {
@@ -391,7 +392,7 @@ internal object BoundaryTypes {
                     Kind.Reader.Method(component.accessor.name)
                 }
                 val componentKind = kindOfValue(component.genericType, fieldContext, stack)
-                Kind.Component(name, componentKind, reader, component.genericType)
+                Kind.Component(name, componentKind, reader, component.genericType, kParams?.getOrNull(index)?.type)
             }
         require(components.isNotEmpty()) { "record ${type.name} has no components" }
         return Kind.RecordT(type.asClassName(), java.util.List.copyOf(components))
@@ -452,7 +453,7 @@ internal object BoundaryTypes {
                 }
                 val reader = readableAccessor(type, name, genericType)
                 val componentKind = kindOfValue(genericType, fieldContext, stack)
-                Kind.Component(name, componentKind, reader, genericType)
+                Kind.Component(name, componentKind, reader, genericType, kParams?.getOrNull(index)?.type)
             }
         return Kind.RecordT(type.asClassName(), java.util.List.copyOf(components))
     }
