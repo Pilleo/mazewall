@@ -1,6 +1,7 @@
 package io.mazewall.portal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -78,7 +79,7 @@ class RawPortalJavaApiTest {
                 }
                 """);
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
-        assertTrue(compiler != null, "JDK javac is required");
+        assertNotNull(compiler, "JDK javac is required");
         try (StandardJavaFileManager fm = compiler.getStandardFileManager(null, null, null)) {
             var units = fm.getJavaFileObjectsFromPaths(List.of(srcFile));
             List<String> options = List.of("-d", outDir.toString(), "-classpath", System.getProperty("java.class.path"));

@@ -15,7 +15,7 @@ internal value class TraceeDirFd(
 
 /**
  * Typed open/openat/openat2 so [args][2] cannot be used as flags for openat2.
- * [OpenAt2] carries [OpenHow]; do not emulate it with [open]/[openat].
+ * [OpenAt2] carries [OpenHow]; do not emulate it with `open`/`openat`.
  */
 internal sealed interface SupervisedOpen {
     val path: String

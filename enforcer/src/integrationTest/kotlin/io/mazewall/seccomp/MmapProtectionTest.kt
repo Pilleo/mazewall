@@ -26,7 +26,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
- * Integration tests verifying that [BpfFilter] correctly performs argument inspection on both
+ * Integration tests verifying that `BpfFilter` correctly performs argument inspection on both
  * `mmap` and `mprotect` system calls to prevent dynamic shellcode execution.
  *
  * Specifically, the BPF filter intercepts these system calls and validates the third argument
@@ -389,7 +389,7 @@ class MmapProtectionTest : BaseIntegrationTest() {
     /**
      * Verifies that attempting to allocate executable memory directly using `mmap` with the
      * `PROT_EXEC` flag set causes the kernel to block the call with `EPERM`, which propagates
-     * as a [io.mazewall.enforcer.ContainmentViolationException].
+     * as a `io.mazewall.enforcer.api.ContainmentViolationException`.
      *
      * The BPF filter performs argument inspection on `mmap` by loading the lower 32 bits of
      * `args[2]` (offset 32) and checking if `PROT_EXEC` (0x04) is present.
@@ -433,7 +433,7 @@ class MmapProtectionTest : BaseIntegrationTest() {
     /**
      * Verifies that attempting to mark an existing non-executable memory region as executable
      * using `mprotect` with `PROT_EXEC` causes the kernel to block the call with `EPERM`, which
-     * propagates as a [ContainmentViolationException].
+     * propagates as a `ContainmentViolationException`.
      *
      * The BPF filter performs argument inspection on `mprotect` by loading the lower 32 bits of
      * `args[2]` (offset 32) and checking if `PROT_EXEC` (0x04) is present.

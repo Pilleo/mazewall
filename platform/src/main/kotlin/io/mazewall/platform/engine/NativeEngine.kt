@@ -24,7 +24,7 @@ import io.mazewall.platform.seccomp.BpfInstruction
  * Decoupling this allows for mocking and fault injection in tests.
  *
  * DESIGN INVARIANT: This interface is decoupled from FFM implicit Arenas and
- * the [nativeScope] utility. To enable zero-allocation execution and clear memory
+ * the `nativeScope` utility. To enable zero-allocation execution and clear memory
  * boundaries, methods requiring off-heap memory accept pre-allocated [ManagedSegment]
  * parameters exclusively. Callers are responsible for managing the lifecycles of their
  * own transient arenas (e.g., using iteration-level scopes in high-throughput reactor loops).

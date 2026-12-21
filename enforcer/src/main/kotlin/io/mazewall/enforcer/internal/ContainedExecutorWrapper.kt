@@ -25,7 +25,7 @@ import java.util.concurrent.TimeUnit
  * while tasks are executing on this wrapped executor or during its shutdown phase is unsupported and
  * can lead to unpredictable sandbox states.
  *
- * The seccomp filter is installed per-task immediately before [task.call] (or [task.run]).
+ * The seccomp filter is installed per-task immediately before `task.call()` (or `task.run()`).
  * This design is required for correctness because BPF filters are thread-scoped. In a
  * multi-thread executor (e.g. [java.util.concurrent.ThreadPoolExecutor]), each platform thread
  * that runs a task must have the filter installed on itself. Submitting a single install

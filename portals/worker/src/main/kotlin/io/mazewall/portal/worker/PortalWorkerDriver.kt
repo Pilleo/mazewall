@@ -164,7 +164,7 @@ internal class PortalWorkerDriver(
     }
 
     private sealed interface DispatchOutcome {
-        data class Succeeded(
+        class Succeeded(
             val payload: ByteArray,
         ) : DispatchOutcome
 

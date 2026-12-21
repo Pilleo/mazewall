@@ -27,7 +27,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
- * Integration tests verifying that [BpfFilter] correctly performs argument inspection on the
+ * Integration tests verifying that `BpfFilter` correctly performs argument inspection on the
  * `prctl` system call to preserve thread-naming diagnostics while blocking hazardous process-control options.
  *
  * Safe whitelisted options:

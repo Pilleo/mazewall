@@ -77,7 +77,7 @@ internal class ManagedProcessCapture private constructor(
                 val read = reader.read(buffer)
                 if (read == -1) break
                 val keep = minOf(read, maxCharacters - prefix.length)
-                prefix.append(buffer, 0, keep)
+                prefix.appendRange(buffer, 0, keep)
                 if (keep < read) truncated = true
             }
             if (truncated) prefix.append(" [truncated]")

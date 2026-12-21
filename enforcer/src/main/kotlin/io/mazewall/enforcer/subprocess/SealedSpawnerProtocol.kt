@@ -179,7 +179,7 @@ internal sealed interface SealedSpawnerResponse {
 }
 
 /**
- * Pure binary `SOCK_SEQPACKET` wire codec for [SealedProcessSpawner] host/helper IPC.
+ * Pure binary `SOCK_SEQPACKET` wire codec for `SealedProcessSpawner` host/helper IPC.
  *
  * Uses length-bounded primitives without reflection or `kotlinx-serialization` so helper boot and
  * W^X runtime closure stay minimal.

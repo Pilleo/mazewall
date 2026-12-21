@@ -3,7 +3,7 @@ package io.mazewall.profiler.strace
 import io.mazewall.profiler.api.TraceableWorkload
 
 /**
- * Subprocess entry point for the [StraceProfiler].
+ * Subprocess entry point for the `StraceProfiler`.
  * It receives the target workload class name as the first argument,
  * instantiates it via reflection using a no-arg constructor, and executes it.
  */

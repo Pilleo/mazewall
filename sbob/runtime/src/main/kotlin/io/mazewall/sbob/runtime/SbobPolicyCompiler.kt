@@ -164,7 +164,7 @@ public object SbobPolicyCompiler {
             when {
                 writableOverridePaths.isNotEmpty() -> w0SinkWritePaths + writableOverridePaths
                 writeProfile == WriteProfile.W0 -> w0SinkWritePaths
-                writeProfile == WriteProfile.W1 -> w0SinkWritePaths + tempDir
+                writeProfile == WriteProfile.W1 -> w0SinkWritePaths.plusElement(tempDir)
                 else -> null
             }
         return StageK0Plan(

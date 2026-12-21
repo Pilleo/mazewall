@@ -156,7 +156,7 @@ private class ExitPipeMonitor(
 }
 
 /**
- * Host proxy [SandboxedProcess] for a child spawned inside [SealedProcessSpawner]'s helper.
+ * Host proxy [SandboxedProcess] for a child spawned inside `SealedProcessSpawner`'s helper.
  *
  * Streams operate directly on host-side `SCM_RIGHTS` pipe/socket FDs and process termination is
  * driven by a 4-byte per-child `exitReadFd` registered on [SubprocessEpollPoller].

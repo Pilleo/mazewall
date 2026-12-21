@@ -225,7 +225,7 @@ private class ContainerCommandOwner {
         val launchFailure = (startFailure as? java.io.IOException)?.cause as? java.io.IOException
         if (launchFailure != null &&
             launchFailure.javaClass == java.io.IOException::class.java &&
-            launchFailure.message.orEmpty().matches(Regex("(?:error=2,.*|Exec failed, error: 2 \\(.*)"))
+            launchFailure.message.orEmpty().matches(Regex("error=2,.*|Exec failed, error: 2 \\(.*"))
         ) {
             return ContainerCommandResult(-1, startFailure.message.orEmpty())
         }

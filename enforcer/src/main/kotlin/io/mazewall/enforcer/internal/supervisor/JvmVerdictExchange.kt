@@ -122,22 +122,22 @@ internal class JvmVerdictExchange(
     }
 
     /** Cleanup evidence accompanies, and can never replace, the unusable exchange outcome. */
+    private fun closeUnusableExchange(result: JvmExchangeResult): JvmExchangeResult =
+        when (result) {
+            is JvmExchangeResult.Verdict -> result
+            is JvmExchangeResult.Timeout -> result.copy(cleanupFailure = closeForFailure())
+            is JvmExchangeResult.Malformed -> result.copy(cleanupFailure = closeForFailure())
+            is JvmExchangeResult.TransportFailed -> result.copy(cleanupFailure = closeForFailure())
+        }
+
     @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Retains secondary close failure alongside already-decided timeout/malformed/transport result.
-    private fun closeUnusableExchange(result: JvmExchangeResult): JvmExchangeResult {
-        if (result is JvmExchangeResult.Verdict) return result
-        val failure = try {
+    private fun closeForFailure(): Exception? =
+        try {
             close()
             null
         } catch (expectedCloseFailure: Exception) {
             expectedCloseFailure
         }
-        return when (result) {
-            is JvmExchangeResult.Timeout -> result.copy(cleanupFailure = failure)
-            is JvmExchangeResult.Malformed -> result.copy(cleanupFailure = failure)
-            is JvmExchangeResult.TransportFailed -> result.copy(cleanupFailure = failure)
-            is JvmExchangeResult.Verdict -> result
-        }
-    }
 
     private fun decode(
         request: JvmVerdictRequest,

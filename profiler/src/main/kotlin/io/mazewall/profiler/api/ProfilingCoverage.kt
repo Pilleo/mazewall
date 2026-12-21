@@ -59,7 +59,7 @@ public data class ProfileEnvironment(
 )
 
 /**
- * Completeness as a type, not a free Boolean. [toPolicy]/[BillOfBehavior.toDsl]
+ * Completeness as a type, not a free Boolean. `toPolicy`/`BillOfBehavior.toDsl`
  * must switch on this; do not replace [ProfilingCoverage.integrity] with a fabricated complete value.
  */
 public sealed interface ProfileEvidence {

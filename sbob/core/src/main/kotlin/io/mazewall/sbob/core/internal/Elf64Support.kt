@@ -70,7 +70,7 @@ internal object Elf64Support {
         val sectionBytes: ByteArray?,
     )
 
-    private data class Ehdr(
+    private class Ehdr(
         val raw: ByteArray,
         val phoff: Long,
         val shoff: Long,

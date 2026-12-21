@@ -161,17 +161,15 @@ internal fun completeScopingClose(
     state: ScopingPreparation.State,
     waitFailure: Throwable?,
 ) {
-    if (state is ScopingPreparation.State.DomainOwned || state is ScopingPreparation.State.TransferredSettled) return
     if (state is ScopingPreparation.State.PreparedSettled && waitFailure == null) {
         rethrowScopingFailure(state.failure)
         return
     }
     val retained = when (state) {
+        is ScopingPreparation.State.DomainOwned, is ScopingPreparation.State.TransferredSettled -> return
         is ScopingPreparation.State.PreparedSettled -> state.failure
         is ScopingPreparation.State.Retiring -> state.retained.failure
         is ScopingPreparation.State.Claiming -> (state.request as? ScopingPreparation.PrepareRequest.Failed)?.cause
-        is ScopingPreparation.State.DomainOwned -> state.history
-        is ScopingPreparation.State.TransferredSettled -> state.history
         is ScopingPreparation.State.Constructing, is ScopingPreparation.State.Ready -> null
     }
     val combined = if (waitFailure == null) retained else CleanupFailures.merge(retained, waitFailure)
