@@ -185,6 +185,15 @@ func BuildBehaviorKey(ev otelwire.Event) (class string, behaviorKey string, norm
 		openFlags = DecodeOpenFlags(ev.OpenFlags)
 		return "open", fmt.Sprintf("open:%s:%s", normPath, strings.Join(openFlags, ",")), normPath, openFlags
 
+	case otelwire.EventUnlink, otelwire.EventMkdir:
+		normPath = NormalizePath(ev.Path, ev.DirFD)
+		return "fs", fmt.Sprintf("fs:%s:%s", ev.LinuxSyscallName(), normPath), normPath, nil
+
+	case otelwire.EventRename:
+		normPath = NormalizePath(ev.Path, ev.DirFD)
+		normNew := NormalizePath(ev.NewPath, ev.NewDirFD)
+		return "fs", fmt.Sprintf("fs:%s:%s->%s", ev.LinuxSyscallName(), normPath, normNew), normPath, nil
+
 	case otelwire.EventExec:
 		if ev.FlagsBits&otelwire.FlagExecEmptyPath != 0 && ev.Path == "" {
 			return "exec", "exec:<empty-fd>", "", nil

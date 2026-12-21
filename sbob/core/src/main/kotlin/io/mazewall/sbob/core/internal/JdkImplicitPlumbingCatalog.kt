@@ -20,15 +20,19 @@ internal object JdkImplicitPlumbingCatalog {
             "/etc/localtime",
             "/etc/passwd",
             "/etc/group",
+            "/etc/ld.so.cache",
             "/dev/urandom",
             "/dev/random",
         )
+
+    private val procPidMetaRegex = Regex("^/proc/(<num>|\\d+)/(stat|status|maps|mountinfo|cgroup)$")
 
     private val readPathPrefixes =
         listOf(
             "/etc/ssl/certs/",
             "/etc/pki/",
             "/proc/self/",
+            "/sys/fs/cgroup/",
             "/usr/lib/jvm/",
             "/opt/java/",
             "/usr/share/zoneinfo/",
@@ -91,6 +95,7 @@ internal object JdkImplicitPlumbingCatalog {
     private fun matchReadPath(path: String): String? =
         when {
             path in exactReadPaths -> "jdk-implicit:$path"
+            procPidMetaRegex.matches(path) -> "jdk-implicit-proc-pid"
             readPathPrefixes.any { path.startsWith(it) } -> "jdk-implicit-prefix:${readPathPrefixes.first { path.startsWith(it) }}"
             path.contains("/lib/security/") || path.endsWith("/lib/tzdb.dat") -> "jdk-home-resource"
             else -> null

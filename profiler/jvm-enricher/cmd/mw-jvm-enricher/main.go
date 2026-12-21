@@ -62,6 +62,7 @@ type observationSummary struct {
 	OpenFlags        uint64                `json:"open_flags,omitempty"`
 	OpenResolve      uint64                `json:"open_resolve,omitempty"`
 	Path             string                `json:"path,omitempty"`
+	NewPath          string                `json:"new_path,omitempty"`
 	NetProto         string                `json:"net_proto,omitempty"`
 	NetAddr          string                `json:"net_addr,omitempty"`
 	NetPort          *uint16               `json:"net_port,omitempty"`
@@ -563,6 +564,7 @@ type legacyObsKey struct {
 	flags         uint64
 	resolve       uint64
 	path          string
+	newPath       string
 	netProto      string
 	netAddr       string
 	netPort       uint16
@@ -620,6 +622,7 @@ func (l *legacyCollector) record(ev otelwire.EnrichedEvent) {
 		flags:         ev.Event.OpenFlags,
 		resolve:       ev.Event.OpenResolve,
 		path:          ev.Event.Path,
+		newPath:       ev.Event.NewPath,
 		netProto:      ev.Event.NetProto,
 		netAddr:       ev.Event.NetAddr,
 		netPort:       ev.Event.NetPort,
@@ -643,6 +646,7 @@ func (l *legacyCollector) record(ev otelwire.EnrichedEvent) {
 			OpenFlags:         ev.Event.OpenFlags,
 			OpenResolve:       ev.Event.OpenResolve,
 			Path:              ev.Event.Path,
+			NewPath:           ev.Event.NewPath,
 			NetProto:          ev.Event.NetProto,
 			NetAddr:           ev.Event.NetAddr,
 			NetPort:           portPtr,

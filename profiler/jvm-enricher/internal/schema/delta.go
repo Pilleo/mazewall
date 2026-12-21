@@ -74,6 +74,7 @@ type DeltaObservation struct {
 	Syscall           string       `json:"syscall" yaml:"syscall"`
 	BehaviorKey       string       `json:"behavior_key" yaml:"behavior_key"`
 	Path              string       `json:"path,omitempty" yaml:"path,omitempty"`
+	NewPath           string       `json:"new_path,omitempty" yaml:"new_path,omitempty"`
 	OpenFlags         []string     `json:"open_flags,omitempty" yaml:"open_flags,omitempty"`
 	OpenResolve       uint64       `json:"open_resolve,omitempty" yaml:"open_resolve,omitempty"`
 	NetProto          string       `json:"net_proto,omitempty" yaml:"net_proto,omitempty"`

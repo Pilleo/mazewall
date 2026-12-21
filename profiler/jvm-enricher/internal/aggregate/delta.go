@@ -114,6 +114,7 @@ func NewAggregator(opts Options) *Aggregator {
 		windowStartNS: startNS,
 		quotas: map[string]int{
 			"open": maxOpen,
+			"fs":   maxOpen,
 			"exec": maxExec,
 			"net":  maxNet,
 		},
@@ -300,14 +301,19 @@ func (a *Aggregator) Record(ev otelwire.EnrichedEvent, meta discovery.LocalConta
 	}
 
 	obsPath := normPath
+	obsNewPath := ""
 	if ev.Event.Kind == otelwire.EventConnect || ev.Event.Kind == otelwire.EventBind {
 		obsPath = ""
+	}
+	if ev.Event.Kind == otelwire.EventRename {
+		obsNewPath = NormalizePath(ev.Event.NewPath, ev.Event.NewDirFD)
 	}
 	bucket.items[k] = &schema.DeltaObservation{
 		Class:             class,
 		Syscall:           ev.Event.LinuxSyscallName(),
 		BehaviorKey:       behaviorKey,
 		Path:              obsPath,
+		NewPath:           obsNewPath,
 		OpenFlags:         openFlags,
 		OpenResolve:       ev.Event.OpenResolve,
 		NetProto:          ev.Event.NetProto,

@@ -992,7 +992,7 @@ func ingestPartitionObservation(pa *partitionAccum, o schema.DeltaObservation, l
 
 	classLimit := 0
 	switch o.Class {
-	case "open":
+	case "open", "fs":
 		classLimit = limits.maxOpen
 	case "exec":
 		classLimit = limits.maxExec

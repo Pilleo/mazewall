@@ -345,3 +345,56 @@ func TestNormalizeProcPIDAndFlushNodeRejections(t *testing.T) {
 		t.Fatalf("expected document-level UnpinnedRejections %v, got %v", rej, activeDoc.UnpinnedRejections)
 	}
 }
+
+func TestAggregatorRecordsFilesystemMutationEvents(t *testing.T) {
+	agg := NewAggregator(Options{Node: "node-fs", WindowStartNS: 100})
+	meta := discovery.LocalContainerMeta{PodUID: "pod-fs", ContainerID: "cid-fs", CgroupID: 7}
+	target := allowlist.AdmittedTarget{
+		PID:        200,
+		CgroupID:   7,
+		Label:      allowlist.Temurin25Label,
+		JVMBuildID: allowlist.Temurin25BuildID,
+		JVMSHA256:  allowlist.Temurin25JVMSHA256,
+	}
+	frames := []schema.StackFrame{{FrameType: "jvm", FunctionName: "com.acme.Fs.mutate()"}}
+	cid, _ := schema.CanonicalStackID(schema.JVMScope{Label: target.Label, JVMBuildID: target.JVMBuildID, JVMSHA256: target.JVMSHA256}, frames)
+
+	agg.Record(otelwire.EnrichedEvent{
+		Target:           target,
+		Status:           otelwire.StatusResolved,
+		Frames:           frames,
+		CanonicalStackID: cid,
+		Event:            otelwire.Event{Kind: otelwire.EventMkdir, SyscallNR: 83, DirFD: -100, Path: "/tmp/work/dir", CaptureBootNS: 110},
+	}, meta)
+	agg.Record(otelwire.EnrichedEvent{
+		Target:           target,
+		Status:           otelwire.StatusResolved,
+		Frames:           frames,
+		CanonicalStackID: cid,
+		Event:            otelwire.Event{Kind: otelwire.EventRename, SyscallNR: 82, DirFD: -100, NewDirFD: -100, Path: "/tmp/work/a.tmp", NewPath: "/tmp/work/b.tmp", CaptureBootNS: 120},
+	}, meta)
+	agg.Record(otelwire.EnrichedEvent{
+		Target:           target,
+		Status:           otelwire.StatusResolved,
+		Frames:           frames,
+		CanonicalStackID: cid,
+		Event:            otelwire.Event{Kind: otelwire.EventUnlink, SyscallNR: 87, DirFD: -100, Path: "/tmp/work/b.tmp", CaptureBootNS: 130},
+	}, meta)
+
+	doc := agg.FlushWindow(200, nil)
+	if len(doc.Containers) != 1 || len(doc.Containers[0].Observations) != 3 {
+		t.Fatalf("expected 3 fs observations, got %+v", doc.Containers)
+	}
+	var sawRename bool
+	for _, o := range doc.Containers[0].Observations {
+		if o.Class != "fs" {
+			t.Fatalf("expected class=fs, got %+v", o)
+		}
+		if o.Syscall == "rename" && o.Path == "/tmp/work/a.tmp" && o.NewPath == "/tmp/work/b.tmp" {
+			sawRename = true
+		}
+	}
+	if !sawRename {
+		t.Fatalf("expected rename observation with NewPath, got %+v", doc.Containers[0].Observations)
+	}
+}
