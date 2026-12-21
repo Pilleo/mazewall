@@ -12,6 +12,7 @@ import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 import io.mazewall.ffi.enforcer.networking.SeccompInstallationGate
 import io.mazewall.ffi.enforcer.networking.SupervisorSeccompNotifInstaller
 import io.mazewall.ffi.enforcer.networking.SupervisorValidationChannel
+import io.mazewall.platform.MazewallException
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.ResourceRetirement
@@ -35,6 +36,8 @@ internal object SupervisorInstaller {
             targetLogger.warning("parent exec register rewrite failed: ${expectedRewriteFailure.message ?: expectedRewriteFailure.javaClass.simpleName}")
         } catch (expectedRewriteFailure: IllegalStateException) {
             targetLogger.warning("parent exec register rewrite failed: ${expectedRewriteFailure.message ?: expectedRewriteFailure.javaClass.simpleName}")
+        } catch (expectedRewriteFailure: MazewallException) {
+            targetLogger.warning("parent exec register rewrite failed: ${expectedRewriteFailure.message ?: expectedRewriteFailure.javaClass.simpleName}")
         }
         // Do not ptrace a task blocked in USER_NOTIF (deadlocks). CONTINUE uses the
         // original execve pathname; the parent-supplied path was opened and ADDFD'd
@@ -45,6 +48,8 @@ internal object SupervisorInstaller {
         } catch (expectedDenyAckTransportFailure: IOException) {
             targetLogger.warning("parent exec register rewrite deny ack failed: ${expectedDenyAckTransportFailure.message ?: expectedDenyAckTransportFailure.javaClass.simpleName}")
         } catch (expectedDenyAckTransportFailure: IllegalStateException) {
+            targetLogger.warning("parent exec register rewrite deny ack failed: ${expectedDenyAckTransportFailure.message ?: expectedDenyAckTransportFailure.javaClass.simpleName}")
+        } catch (expectedDenyAckTransportFailure: MazewallException) {
             targetLogger.warning("parent exec register rewrite deny ack failed: ${expectedDenyAckTransportFailure.message ?: expectedDenyAckTransportFailure.javaClass.simpleName}")
         }
     }

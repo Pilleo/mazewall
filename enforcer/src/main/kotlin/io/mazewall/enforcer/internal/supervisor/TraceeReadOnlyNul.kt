@@ -2,6 +2,7 @@ package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.ffi.enforcer.memory.SupervisorProcessMemoryReader
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.platform.MazewallException
 import io.mazewall.platform.lifecycle.Tid
 import java.io.File
 
@@ -54,7 +55,7 @@ internal object TraceeReadOnlyNul {
         val sampleLength = minOf(64L, mapping.end - mapping.start).toInt()
         val bytes = try {
             SupervisorProcessMemoryReader.readBytes(tid, mapping.start, sampleLength)
-        } catch (_: io.mazewall.enforcer.api.ContainmentViolationException) {
+        } catch (_: MazewallException) {
             null
         } catch (_: IllegalArgumentException) {
             null

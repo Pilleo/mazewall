@@ -6,6 +6,7 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.enforcer.memory.SupervisorProcessMemoryReader
 import io.mazewall.ffi.enforcer.networking.SupervisorValidationChannel
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.platform.MazewallException
 import io.mazewall.platform.daemon.DiagnosticLevel
 import io.mazewall.platform.daemon.DiagnosticSink
 import io.mazewall.platform.engine.NativeEngine
@@ -96,6 +97,8 @@ internal class JVMValidationListener(
         } catch (expectedStop: IOException) {
             if (!closed.get()) failure = expectedStop
         } catch (expectedStop: IllegalStateException) {
+            if (!closed.get()) failure = expectedStop
+        } catch (expectedStop: MazewallException) {
             if (!closed.get()) failure = expectedStop
         } finally {
             try {
@@ -363,6 +366,8 @@ internal class JVMValidationListener(
                     }
                 }
             } catch (expectedTraceeReadFailure: ContainmentViolationException) {
+                logExecPathFailure(pidVal, expectedTraceeReadFailure)
+            } catch (expectedTraceeReadFailure: MazewallException) {
                 logExecPathFailure(pidVal, expectedTraceeReadFailure)
             } catch (expectedTraceeReadFailure: IllegalArgumentException) {
                 logExecPathFailure(pidVal, expectedTraceeReadFailure)

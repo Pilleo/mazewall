@@ -2,6 +2,7 @@ package io.mazewall.profiler.tierE.engine
 
 import io.mazewall.ffi.memory.ConfinedSegment
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeSyscallException
 import io.mazewall.platform.engine.RawSyscallOperations
 import io.mazewall.platform.syscall.NativeArg
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -27,7 +28,7 @@ class TierEBpfProgramInfoReaderTest {
     @Test
     fun `permission errors during identity query are not converted into unavailable statistics`() {
         val native = fakeInfo(returnedLength = 232, missed = 3, errno = 1)
-        val failure = assertThrows(IllegalStateException::class.java) { TierEBpfProgramInfoReader.read(native, 123) }
+        val failure = assertThrows(NativeSyscallException::class.java) { TierEBpfProgramInfoReader.read(native, 123) }
         assertTrue("EPERM" in failure.message.orEmpty())
     }
 

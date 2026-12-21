@@ -127,7 +127,7 @@ class BpfRingBufferReaderTest {
         val mappings = FakeMappings(failFirstProducerUnmap = true)
         val reader = BpfRingBufferReader(mappings.native, 7, CAPACITY, PAYLOAD_SIZE)
         try {
-            assertFailsWith<IllegalStateException> { reader.close() }
+            assertFailsWith<NativeSyscallException> { reader.close() }
 
             reader.close()
 

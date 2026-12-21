@@ -1,6 +1,7 @@
 package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
+import io.mazewall.platform.MazewallException
 import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
@@ -51,6 +52,8 @@ internal class ConfinedHelperRejection(
             } catch (failure: IllegalArgumentException) {
                 rethrowClassified(failure, fallback)
             } catch (failure: IllegalStateException) {
+                rethrowClassified(failure, fallback)
+            } catch (failure: MazewallException) {
                 rethrowClassified(failure, fallback)
             } catch (failure: NoSuchElementException) {
                 rethrowClassified(failure, fallback)

@@ -1,7 +1,7 @@
 ---
 status: active
 owner_packages: ["io.mazewall.enforcer.api", "io.mazewall.enforcer.engine", "io.mazewall.portal"]
-last_verified: 2026-12-18
+last_verified: 2026-12-21
 ---
 
 # Mazewall Security Model & Threat Boundaries
@@ -53,3 +53,24 @@ Workloads that must retain Tier 1 `NO_EXEC_HOTSPOT` on the host JVM while spawni
 - **Inherited File Descriptors**: Seccomp/Landlock cannot revoke already-open descriptors (`read`/`write` remain permitted). Sensitive host descriptors must carry `O_CLOEXEC` and close before child handoff; use [enforcer-landlock-workers.md](enforcer-landlock-workers.md) for scoped capability passing. For `MazewallProcess`, `ProcessNetworkPolicy.PreConnectedProxy` explicitly grants the child one already-connected `AF_UNIX` `SOCK_STREAM` descriptor at FD `3` (`CHILD_FD = 3`) while denying `socket()`, `connect()`, `bind()`, `listen()`, `accept*()`, `sendmsg()`, `sendmmsg()`, and non-null `sendto()` across all Landlock ABIs.
 - **SSRF & IP Filtering**: Landlock ABI v4+ filters TCP ports (`connect`/`bind`), not IP addresses or DNS names; `169.254.169.254` on an allowed port remains reachable unless blocked at network/namespace level. Experimental `USER_NOTIF` `connect()` mediation has liveness limits documented in [usernotif-liveness.md](usernotif-liveness.md). When pairing `MazewallProcess` with an external UDS proxy via `PreConnectedProxy.UnixSocket(path)`, the host connects using `O_PATH | O_NOFOLLOW` + `/proc/self/fd` pre-spawn (`SO_PEERCRED` reflects the host JVM PID, and a single stream cannot reconnect or multiplex multiple raw `HTTP CONNECT` tunnels).
 - **Tier E Non-Authorization**: All Tier E (`ContextId` / eBPF) telemetry is tracee-controlled and carries `policy_eligibility = false`. Never feed eBPF attribution metadata into enforcement decisions.
+
+## Detecting Containment Violations & Attack Telemetry
+
+On JDK 25 (with `SecurityManager` / `AccessControlException` permanently removed by JEP 486), the JVM has **no single exception type** for kernel-enforced Seccomp-BPF or Landlock denials. Instead, kernel `EPERM` (`1`) and `EACCES` (`13`) surface differently depending on the JDK API:
+
+| Blocked operation | Observed JVM behavior |
+|---|---|
+| `java.nio.file.Files` / NIO channels (`openat`, `mkdir`, `unlink`, …) | `java.nio.file.AccessDeniedException` (extends `IOException`) |
+| Legacy `java.io.File` / `FileInputStream` / `FileOutputStream` | `java.io.FileNotFoundException` (`"(Permission denied)"` / `"(Operation not permitted)"`) |
+| `Socket` / `ServerSocket` / `DatagramSocket` / `SocketChannel` | `java.net.SocketException` (`"Permission denied"` / `"Operation not permitted"`) |
+| `ProcessBuilder.start()` / `Runtime.exec()` (`clone`/`vfork`/`execve`) | `java.io.IOException` (`"Cannot run program ...: error=1, Operation not permitted"`) |
+| FFM / JNI native calls (`mmap`/`mprotect`/`prctl`) | Raw `-1` + `errno` (wrapped as `NativeSyscallException` in Mazewall) |
+| `SeccompAction.ACT_KILL_PROCESS` / `ACT_KILL_THREAD` | **`SIGSYS`** (no Java exception; kernel audit logs `SECCOMP`) |
+
+### Recommended Catch & Blocking Pattern
+
+1. **Inside managed execution** (`ManagedRuntime`, `ContainedExecutors`, `SandboxDispatcher`, Spring AOP): catch `io.mazewall.enforcer.api.ContainmentViolationException` (subclass of `io.mazewall.platform.MazewallException`). It preserves `evidence` and, when available, structured `errno` / `syscallNr`.
+2. **Outside managed wrappers** (e.g., `installOnProcess` or global HTTP `@RestControllerAdvice` / servlet filters where raw JDK `IOException`s bubble out): catch `ContainmentViolationException` first, then pass fallback `IOException` / `Exception` instances to `ContainmentViolationDetector.diagnose(throwable)`, which walks the full cause and suppressed chain.
+3. **Auto-block vs. alert:**
+   - **`OBSERVED_POLICY_DENIAL`** (structured/wrapped `ContainmentViolationException`): high-confidence containment breach signal — safe to trigger automated session/IP blocking, WAF rules, and alerting.
+   - **`INFERRED_PERMISSION_FAILURE`** (raw `AccessDeniedException` / `SocketException` / `IOException` matched heuristically): alert, throttle, or correlate with the active policy boundary before hard-blocking, because ordinary OS file permissions can also produce `EACCES`.

@@ -10,6 +10,7 @@ import io.mazewall.enforcer.state.*
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.readLong
+import io.mazewall.platform.MazewallException
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.LinuxNative.SyscallHandledState
 import io.mazewall.platform.engine.LinuxNative.SyscallResult
@@ -256,6 +257,8 @@ public object Platform {
         } catch (e: UnsupportedOperationException) {
             KernelCapability.ProbeFailed(e)
         } catch (e: IllegalStateException) {
+            KernelCapability.ProbeFailed(e)
+        } catch (e: MazewallException) {
             KernelCapability.ProbeFailed(e)
         }
     }

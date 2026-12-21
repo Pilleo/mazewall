@@ -3,6 +3,7 @@ package io.mazewall.profiler.internal.attribution
 import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.platform.engine.LinuxNative.SyscallHandledState
 import io.mazewall.platform.engine.LinuxNative.SyscallResult
+import io.mazewall.platform.engine.NativeSyscallException
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.Syscall
@@ -362,11 +363,11 @@ class TierECollectorRuntimeTest {
             val artifact = TierEDefinitionArtifact(Path.of("ignored"), session.currentSessionEpoch())
             runtime.start()
 
-            val failure = assertFailsWith<IllegalStateException> { runtime.finish(artifact, TierEProducerClosure.PROVEN) }
+            val failure = assertFailsWith<NativeSyscallException> { runtime.finish(artifact, TierEProducerClosure.PROVEN) }
             runtime.close()
             runtime.close()
 
-            assertSame(failure, assertFailsWith<IllegalStateException> { runtime.finish(artifact, TierEProducerClosure.PROVEN) })
+            assertSame(failure, assertFailsWith<NativeSyscallException> { runtime.finish(artifact, TierEProducerClosure.PROVEN) })
             assertEquals(2, source.closeCalls)
             assertEquals(1, unmaps.count { it == metadata.address() })
             assertEquals(2, unmaps.count { it == data.address() })

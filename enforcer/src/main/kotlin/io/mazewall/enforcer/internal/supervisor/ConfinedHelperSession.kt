@@ -7,6 +7,7 @@ import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 import io.mazewall.ffi.enforcer.networking.ConfinedHelperChannel
 import io.mazewall.ffi.enforcer.networking.SupervisorHelperCredentials
 import io.mazewall.ffi.enforcer.networking.helperValue
+import io.mazewall.platform.MazewallException
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FdOwnership
@@ -188,6 +189,9 @@ internal class ConfinedHelperSession(
             stopping.set(true)
             rejectPreparation(failure)
         } catch (failure: IllegalStateException) {
+            stopping.set(true)
+            rejectPreparation(failure)
+        } catch (failure: MazewallException) {
             stopping.set(true)
             rejectPreparation(failure)
         }

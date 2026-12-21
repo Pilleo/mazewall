@@ -1,7 +1,6 @@
 package io.mazewall.enforcer.subprocess
 
-import io.mazewall.enforcer.api.ContainmentChildLaunch
-import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
+import io.mazewall.platform.MazewallException
 import io.mazewall.platform.subprocess.SubprocessEpollPoller
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -79,9 +78,7 @@ internal object EphemeralSpawnHandoff {
                         outcome = SpawnOutcome.Completed(execute { handoff.get() === HandoffState.CallerAbandoned })
                     } catch (failure: IOException) {
                         outcome = SpawnOutcome.Failed(failure)
-                    } catch (failure: ContainmentChildLaunch.Refused) {
-                        outcome = SpawnOutcome.Failed(failure)
-                    } catch (failure: UnsupportedKernelFeatureException) {
+                    } catch (failure: MazewallException) {
                         outcome = SpawnOutcome.Failed(failure)
                     } catch (failure: IllegalStateException) {
                         outcome = SpawnOutcome.Failed(failure)

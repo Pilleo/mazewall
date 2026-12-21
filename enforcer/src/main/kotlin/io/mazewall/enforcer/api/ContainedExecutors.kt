@@ -7,6 +7,7 @@ import io.mazewall.enforcer.state.*
 import io.mazewall.landlock.Landlock
 import io.mazewall.landlock.LandlockIpcScope
 import io.mazewall.landlock.toFailure
+import io.mazewall.platform.MazewallException
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.lifecycle.SandboxedPath
@@ -125,6 +126,7 @@ public object ContainedExecutors {
             TcpPortPolicy::class.java.name,
             TcpPortPolicy.Unrestricted::class.java.name,
             TcpPortPolicy.AllowPorts::class.java.name,
+            MazewallException::class.java.name,
             UnsupportedKernelFeatureException::class.java.name,
         )
         for (name in classNames) {
@@ -143,6 +145,8 @@ public object ContainedExecutors {
             io.mazewall.seccomp.InstallSelfVerifier
                 .warmup()
         } catch (e: IllegalStateException) {
+            throw IllegalStateException("Failed to warm self-verification before Seccomp installation", e)
+        } catch (e: MazewallException) {
             throw IllegalStateException("Failed to warm self-verification before Seccomp installation", e)
         }
     }

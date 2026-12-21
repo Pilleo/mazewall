@@ -1,6 +1,7 @@
 package io.mazewall.enforcer.internal.execution
 
 import io.mazewall.enforcer.api.ContainedExecutors
+import io.mazewall.enforcer.api.ContainmentChildLaunch
 import io.mazewall.enforcer.api.InstallationEnvironment
 import io.mazewall.enforcer.api.InstallationReceipt
 import io.mazewall.enforcer.api.PolicyDefinition
@@ -285,6 +286,8 @@ internal class OwnedDomain(
                 recordRejection()
                 liveRejection = recordSubmitFailure(task, rejected)
             } catch (replacementRefused: IllegalStateException) {
+                liveRejection = recordSubmitFailure(task, replacementRefused)
+            } catch (replacementRefused: ContainmentChildLaunch.Refused) {
                 liveRejection = recordSubmitFailure(task, replacementRefused)
             }
         }

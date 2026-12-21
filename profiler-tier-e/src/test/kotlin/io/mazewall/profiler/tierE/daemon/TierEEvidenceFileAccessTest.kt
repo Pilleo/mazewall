@@ -4,6 +4,7 @@ import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeFileSystem
+import io.mazewall.platform.engine.NativeSyscallException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -61,14 +62,14 @@ class TierEEvidenceFileAccessTest {
                     name: io.mazewall.ffi.memory.ManagedSegment,
                 ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Error(errno, -1)
             }
-            val failure = assertFailsWith<IllegalStateException> {
+            val failure = assertFailsWith<NativeSyscallException> {
                 TierEEvidenceFileAccess(1000).apply(file, native)
             }
             assertTrue(failure.message.orEmpty().contains("errno=$errno"))
             assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)))
             val access = TierEEvidenceFileAccess(1000)
             val target = TierERegisteredTarget("orders", 123, 0x4d5a, 99, Path.of("/agent.so"), 10, "orders.mzse")
-            assertFailsWith<IllegalStateException> {
+            assertFailsWith<NativeSyscallException> {
                 TierEEventJsonlFileSink(root, prepareTemporary = { access.apply(it, native) }).publish(
                     target,
                     io.mazewall.profiler.internal.attribution
@@ -82,7 +83,7 @@ class TierEEvidenceFileAccessTest {
             }
             assertTrue(!Files.exists(root.resolve("orders-19802.events.jsonl")))
             val final = Files.writeString(root.resolve("orders-19802.tier-e.json"), "original")
-            assertFailsWith<IllegalStateException> {
+            assertFailsWith<NativeSyscallException> {
                 TierETerminalReportFileSink(root, prepareTemporary = { access.apply(it, native) }).accept(
                     TierETerminalReport(
                         io.mazewall.profiler.internal.attribution.EvidenceIntegrity.INCOMPLETE,

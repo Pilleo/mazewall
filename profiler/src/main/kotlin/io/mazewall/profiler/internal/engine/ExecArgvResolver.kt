@@ -3,6 +3,7 @@ package io.mazewall.profiler.internal.engine
 import io.mazewall.enforcer.api.ContainmentViolationException
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.TraceeMemoryReader
+import io.mazewall.platform.MazewallException
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.profiler.api.ExecArgvResolution
 import io.mazewall.profiler.api.ExecArgvResolution.Reason
@@ -89,7 +90,7 @@ internal class ExecArgvResolver(
                 memory.readBytes(tid, slotAddr, POINTER_BYTES)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (failure: ContainmentViolationException) {
+            } catch (failure: MazewallException) {
                 return PointerRead.Failure(failed(Reason.MEMORY_READ_FAILED, pointerErrorMessage(tid, index, failure)))
             } catch (failure: IllegalStateException) {
                 return PointerRead.Failure(failed(Reason.MEMORY_READ_FAILED, pointerErrorMessage(tid, index, failure)))
@@ -147,6 +148,11 @@ internal class ExecArgvResolver(
                 )
             }
         } catch (failure: IllegalStateException) {
+            PathStringRead.Denied(
+                io.mazewall.profiler.api.PathResolutionCause
+                .from(failure),
+            )
+        } catch (failure: MazewallException) {
             PathStringRead.Denied(
                 io.mazewall.profiler.api.PathResolutionCause
                 .from(failure),

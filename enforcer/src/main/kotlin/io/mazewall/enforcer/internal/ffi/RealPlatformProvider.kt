@@ -7,6 +7,7 @@ import io.mazewall.enforcer.engine.*
 import io.mazewall.enforcer.state.*
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.landlock.LandlockCapabilityProbe
+import io.mazewall.platform.MazewallException
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.syscall.PrctlCommand
@@ -62,6 +63,8 @@ private class NativePlatformProvider(
         }
     } catch (_: IllegalStateException) {
         SeccompMode.Error(-1)
+    } catch (_: MazewallException) {
+        SeccompMode.Error(-1)
     }
 
     override fun checkSeccompSanity(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
@@ -84,6 +87,8 @@ private class NativePlatformProvider(
             }
         }
     } catch (_: IllegalStateException) {
+        false
+    } catch (_: MazewallException) {
         false
     }
 

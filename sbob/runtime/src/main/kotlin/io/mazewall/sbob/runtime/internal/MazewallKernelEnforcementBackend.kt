@@ -7,6 +7,7 @@ import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.ProcessLockdown
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
+import io.mazewall.platform.MazewallException
 import io.mazewall.sbob.runtime.KernelCapabilities
 import io.mazewall.sbob.runtime.KernelEnforcementBackend
 import io.mazewall.sbob.schema.ExitCode
@@ -75,6 +76,8 @@ internal class MazewallKernelEnforcementBackend(
             )
         } catch (ex: UnsupportedKernelFeatureException) {
             failConfinement("Landlock write-allowlist kernel feature unavailable", ex)
+        } catch (ex: MazewallException) {
+            failConfinement("Landlock write-allowlist enforcement failed", ex)
         } catch (ex: IllegalStateException) {
             failConfinement("Landlock write-allowlist enforcement failed", ex)
         } catch (ex: IllegalArgumentException) {
