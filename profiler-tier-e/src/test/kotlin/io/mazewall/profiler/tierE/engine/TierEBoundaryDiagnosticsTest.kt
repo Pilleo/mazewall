@@ -7,6 +7,7 @@ import io.mazewall.ffi.memory.native
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.LinuxNative.SyscallHandledState
 import io.mazewall.platform.engine.LinuxNative.SyscallResult
+import io.mazewall.platform.engine.NativeSyscallException
 import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
@@ -824,7 +825,7 @@ class TierEBoundaryDiagnosticsTest {
     fun secondMapFailureClosesActualAcquiredFdOnce() {
         val native = MapAcquisitionNative()
         val engine = TierEbpfEngine(native, BoundaryDiagnosticConfig(Path.of("/fixture/evidence/boundary.bpfdiag")))
-        assertFailsWith<IllegalStateException> {
+        assertFailsWith<NativeSyscallException> {
             engine.install(
                 12345,
                 0x4d5a,

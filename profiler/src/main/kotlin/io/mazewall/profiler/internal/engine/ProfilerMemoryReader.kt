@@ -1,6 +1,7 @@
 package io.mazewall.profiler.internal.engine
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.TraceeMemoryReader
+import io.mazewall.platform.engine.NativeSyscallException
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.profiler.api.PathResolution
 import io.mazewall.profiler.api.PathResolutionCause
@@ -42,6 +43,9 @@ internal interface ProfilerMemoryReader : TraceeMemoryReader {
     } catch (cancellation: java.util.concurrent.CancellationException) {
         throw cancellation
     } catch (e: IllegalStateException) {
+        throw io.mazewall.enforcer.api
+            .ContainmentViolationException(e.message ?: "Unknown containment violation", e)
+    } catch (e: NativeSyscallException) {
         throw io.mazewall.enforcer.api
             .ContainmentViolationException(e.message ?: "Unknown containment violation", e)
     }

@@ -13,6 +13,7 @@ import io.mazewall.enforcer.internal.supervisor.SupervisorOwnedFd
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.enforcer.networking.helperValue
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.platform.MazewallException
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.getFdOrThrow
@@ -155,6 +156,8 @@ internal class HelperSecurityObservation(
         } catch (observationFailure: IllegalArgumentException) {
             rejectChildObservation(observationFailure)
         } catch (observationFailure: IllegalStateException) {
+            rejectChildObservation(observationFailure)
+        } catch (observationFailure: MazewallException) {
             rejectChildObservation(observationFailure)
         } catch (observationFailure: NoSuchElementException) {
             rejectChildObservation(observationFailure)

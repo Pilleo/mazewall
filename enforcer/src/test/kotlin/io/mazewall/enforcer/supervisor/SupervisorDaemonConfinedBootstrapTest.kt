@@ -129,7 +129,7 @@ class SupervisorDaemonConfinedBootstrapTest {
             kotlin.test.assertSame(first, manager.prepareConfinedReadBootstrap())
             assertThrows<IllegalStateException> { manager.getOrSpawnSharedDaemon() }
             ContainmentStateRegistry.processState = ContainerState(filterDepth = 1, engineState = SeccompInstallationState.Verified)
-            assertThrows<IllegalStateException> { manager.prepareConfinedReadBootstrap() }
+            assertThrows<io.mazewall.enforcer.api.ContainmentChildLaunch.Refused> { manager.prepareConfinedReadBootstrap() }
             ContainmentStateRegistry.processState = ContainerState()
             manager.stop()
             assertThrows<IllegalStateException> { manager.prepareConfinedReadBootstrap() }

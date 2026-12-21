@@ -3,6 +3,7 @@ package io.mazewall.portal
 import io.mazewall.enforcer.api.execution.ExecutionDiagnosticState
 import io.mazewall.enforcer.api.execution.ExecutionDiagnostics
 import io.mazewall.enforcer.api.execution.ExecutionGeneration
+import io.mazewall.platform.MazewallException
 import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.MazewallInternal
@@ -554,10 +555,19 @@ public class ProcessBroker internal constructor(
             try {
                 resources.duplicate(grants) { lifecycle != ProcessBrokerLifecycle.Running }
             } catch (unavailable: IllegalStateException) {
-                throw PortalCallException(unavailable.message ?: "portal capability is unavailable", PortalInvocationEvidence.NOT_STARTED, unavailable)
+                throwGrantNotStarted(unavailable, "portal capability is unavailable")
+            } catch (unavailable: MazewallException) {
+                throwGrantNotStarted(unavailable, "portal capability is unavailable")
             } catch (io: java.io.IOException) {
-                throw PortalCallException(io.message ?: "portal capability admission failed", PortalInvocationEvidence.NOT_STARTED, io)
+                throwGrantNotStarted(io, "portal capability admission failed")
             }
+        }
+
+        private fun throwGrantNotStarted(
+            cause: Throwable,
+            fallbackMessage: String,
+        ): Nothing {
+            throw PortalCallException(cause.message ?: fallbackMessage, PortalInvocationEvidence.NOT_STARTED, cause)
         }
     }
 

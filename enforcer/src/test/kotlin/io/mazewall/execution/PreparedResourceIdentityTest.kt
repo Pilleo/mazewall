@@ -72,7 +72,7 @@ class PreparedResourceIdentityTest {
                     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Error(errno, -1L)
                 }
             }
-            val failure = assertFailsWith<IllegalStateException> { PreparedPath.open(path, engine) }
+            val failure = assertFailsWith<io.mazewall.platform.engine.NativeSyscallException> { PreparedPath.open(path, engine) }
             assertTrue(failure.message!!.contains("errno=$errno"))
         }
     }

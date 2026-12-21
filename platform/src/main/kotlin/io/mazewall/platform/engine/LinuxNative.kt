@@ -1,6 +1,7 @@
 package io.mazewall.platform.engine
 
 
+import io.mazewall.platform.MazewallException
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.fd.*
 
@@ -29,7 +30,7 @@ public class NativeSyscallException(
     public val errno: Int,
     public val rawValue: Long = -1L,
     message: String,
-) : IllegalStateException(message)
+) : MazewallException(message)
 
 @MazewallInternal
 public object LinuxNative : NativeEngine {    @Volatile

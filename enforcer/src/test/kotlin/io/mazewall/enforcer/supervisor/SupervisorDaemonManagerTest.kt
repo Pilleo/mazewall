@@ -520,7 +520,7 @@ class SupervisorDaemonManagerTest {
             .authorize(engine, MockProcess(12345L))
         engine.process.onPrctl = { LinuxNative.SyscallResult.Error(NativeConstants.EPERM, -1L) }
         try {
-            val failure = assertThrows<IllegalStateException> { manager.getOrSpawnSharedDaemon() }
+            val failure = assertThrows<io.mazewall.platform.engine.NativeSyscallException> { manager.getOrSpawnSharedDaemon() }
             assertTrue(failure.message!!.contains("errno=1"))
         } finally {
             manager.stop()
@@ -580,7 +580,7 @@ class SupervisorDaemonManagerTest {
         val manager = SupervisorDaemonManager(mockEngine, MockSocketManager(), MockProcessLauncher())
 
         val ex =
-            assertThrows<IllegalStateException> {
+            assertThrows<io.mazewall.enforcer.api.ContainmentChildLaunch.Refused> {
                 manager.getOrSpawnSharedDaemon()
             }
         assertTrue(ex.message!!.contains("mazewall seccomp"))

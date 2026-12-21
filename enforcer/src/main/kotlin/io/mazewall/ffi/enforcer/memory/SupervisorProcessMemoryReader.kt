@@ -4,6 +4,7 @@ import io.mazewall.enforcer.api.ContainmentViolationException
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.TraceeMemoryReader
 import io.mazewall.ffi.memory.readString
+import io.mazewall.platform.engine.NativeSyscallException
 import io.mazewall.platform.lifecycle.Tid
 
 /**
@@ -25,6 +26,8 @@ internal object SupervisorProcessMemoryReader : TraceeMemoryReader {
             }
         } catch (e: IllegalStateException) {
             throw ContainmentViolationException(e.message ?: "Unknown containment violation", e)
+        } catch (e: NativeSyscallException) {
+            throw ContainmentViolationException(e.message ?: "Unknown containment violation", e)
         }
     }
 
@@ -38,6 +41,8 @@ internal object SupervisorProcessMemoryReader : TraceeMemoryReader {
             with(reader()) { readBytes(tid, remoteAddr, len) }
         } catch (e: IllegalStateException) {
             throw ContainmentViolationException(e.message ?: "Unknown containment violation", e)
+        } catch (e: NativeSyscallException) {
+            throw ContainmentViolationException(e.message ?: "Unknown containment violation", e)
         }
 
     context(arena: NativeArena)
@@ -48,6 +53,8 @@ internal object SupervisorProcessMemoryReader : TraceeMemoryReader {
         try {
             with(reader()) { resolveLink(tid, link) }
         } catch (e: IllegalStateException) {
+            throw ContainmentViolationException(e.message ?: "Unknown containment violation", e)
+        } catch (e: NativeSyscallException) {
             throw ContainmentViolationException(e.message ?: "Unknown containment violation", e)
         }
 }

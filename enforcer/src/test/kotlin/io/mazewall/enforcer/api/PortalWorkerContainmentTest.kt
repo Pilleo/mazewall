@@ -147,7 +147,7 @@ internal class PortalWorkerContainmentTest {
         assertEquals(6, abi6Receipt.landlockAbi)
         assertTrue(abi6Receipt.signalScopedByLandlock)
 
-        assertThrows(IllegalStateException::class.java) {
+        assertThrows(io.mazewall.platform.engine.NativeSyscallException::class.java) {
             PortalWorkerContainment.installVerified(
                 preExecEngine(tsyncResult = LinuxNative.SyscallResult.Error(NativeConstants.EINVAL, -1L)),
                 abi = 6,

@@ -131,7 +131,7 @@ class PrctlBypassReproductionTest : BaseIntegrationTest() {
         val executor = Executors.newSingleThreadExecutor()
         val entered = AtomicBoolean()
         val denied = AtomicReference<LinuxNative.SyscallResult.Error<*>>()
-        val thrown = AtomicReference<IllegalStateException>()
+        val thrown = AtomicReference<NativeSyscallException>()
         // Unsafe prctl must remain blocked on the HotSpot-compatible fixture.
         val policy = prctlFixturePolicy()
 
@@ -155,7 +155,7 @@ class PrctlBypassReproductionTest : BaseIntegrationTest() {
                         if (r is LinuxNative.SyscallResult.Error) denied.set(r)
                         try {
                             r.getOrThrow("prctl(PR_SET_PDEATHSIG)")
-                        } catch (failure: IllegalStateException) {
+                        } catch (failure: NativeSyscallException) {
                             thrown.set(failure)
                             throw failure
                         }
@@ -176,7 +176,7 @@ class PrctlBypassReproductionTest : BaseIntegrationTest() {
                 assertEquals(-1L, result.rawValue)
                 val original = assertNotNull(thrown.get(), "getOrThrow must have thrown")
                 assertEquals(NativeSyscallException::class, original::class)
-                assertEquals(1, (original as NativeSyscallException).errno)
+                assertEquals(1, original.errno)
                 assertEquals("prctl(PR_SET_PDEATHSIG) failed with errno=1 (EPERM) (raw return=-1)", original.message)
                 assertSame(original, cause.cause, "Translation must preserve the actual getOrThrow exception")
                 return
@@ -197,7 +197,7 @@ class PrctlBypassReproductionTest : BaseIntegrationTest() {
         val executor = Executors.newSingleThreadExecutor()
         val entered = AtomicBoolean()
         val denied = AtomicReference<LinuxNative.SyscallResult.Error<*>>()
-        val thrown = AtomicReference<IllegalStateException>()
+        val thrown = AtomicReference<NativeSyscallException>()
         val policy = prctlFixturePolicy()
         try {
             executor
@@ -219,7 +219,7 @@ class PrctlBypassReproductionTest : BaseIntegrationTest() {
         policy: Policy<PolicyScope.ProcessWideSafe, PolicyState.Uncompiled>,
         entered: AtomicBoolean,
         denied: AtomicReference<LinuxNative.SyscallResult.Error<*>>,
-        thrown: AtomicReference<IllegalStateException>,
+        thrown: AtomicReference<NativeSyscallException>,
     ) {
         ContainedExecutors.installOnCurrentThread(policy).use { receipt ->
             receipt.requireInstalled()
@@ -243,11 +243,11 @@ class PrctlBypassReproductionTest : BaseIntegrationTest() {
     private fun capturePrctlFailure(
         label: String,
         result: LinuxNative.SyscallResult<Long, *>,
-        thrown: AtomicReference<IllegalStateException>,
+        thrown: AtomicReference<NativeSyscallException>,
     ) {
         try {
             result.getOrThrow(label)
-        } catch (failure: IllegalStateException) {
+        } catch (failure: NativeSyscallException) {
             thrown.set(failure)
             throw failure
         }
@@ -257,7 +257,7 @@ class PrctlBypassReproductionTest : BaseIntegrationTest() {
         cause: Throwable?,
         entered: AtomicBoolean,
         denied: AtomicReference<LinuxNative.SyscallResult.Error<*>>,
-        thrown: AtomicReference<IllegalStateException>,
+        thrown: AtomicReference<NativeSyscallException>,
         outer: ExecutionException,
     ) {
         if (cause is ContainmentViolationException) {
@@ -267,7 +267,7 @@ class PrctlBypassReproductionTest : BaseIntegrationTest() {
             assertEquals(-1L, result.rawValue)
             val original = assertNotNull(thrown.get(), "getOrThrow must have thrown")
             assertEquals(NativeSyscallException::class, original::class)
-            assertEquals(1, (original as NativeSyscallException).errno)
+            assertEquals(1, original.errno)
             assertEquals("prctl(PR_CAP_AMBIENT) failed with errno=1 (EPERM) (raw return=-1)", original.message)
             assertSame(original, cause.cause, "Translation must preserve the actual getOrThrow exception")
             return

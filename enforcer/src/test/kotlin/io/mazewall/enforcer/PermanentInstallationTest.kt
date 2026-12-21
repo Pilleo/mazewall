@@ -114,13 +114,14 @@ class PermanentInstallationTest {
             }
         }
         LinuxNative.setEngine(engine)
-        val failure = assertFailsWith<IllegalStateException> {
+        val failure = assertFailsWith<Exception> {
             ContainedExecutors.installOnCurrentThread(ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).block(Syscall.EXECVEAT).build())
         }
         assertFalse(
             failure is io.mazewall.enforcer.api.PartialInstallationException,
             "another installation's published state must not be attributed to this failed attempt",
         )
+        assertTrue(failure is io.mazewall.platform.engine.NativeSyscallException)
         assertEquals(0, ContainmentStateRegistry.threadState.filterDepth)
     }
 

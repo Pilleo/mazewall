@@ -56,7 +56,7 @@ class CapturedInstallationFallbackTest {
             }
         }
 
-        assertFailsWith<IllegalStateException> {
+        assertFailsWith<io.mazewall.platform.engine.NativeSyscallException> {
             ContainedExecutors.installOnCurrentThread(WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build())
         }
     }

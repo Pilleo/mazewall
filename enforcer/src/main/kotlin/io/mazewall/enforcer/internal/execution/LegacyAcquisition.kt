@@ -10,6 +10,7 @@ import io.mazewall.ffi.enforcer.internal.PreparedPath
 import io.mazewall.landlock.PreparedLandlock
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.fd.FailureBoundary
 import io.mazewall.platform.lifecycle.Deadline
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutionException

@@ -253,7 +253,7 @@ class MmapProtectionTest : BaseIntegrationTest() {
 
     @Test
     fun `quality denial boundary rejects EINVAL as permission evidence`() {
-        val failure = assertFailsWith<IllegalStateException> {
+        val failure = assertFailsWith<NativeSyscallException> {
             strictNativeReturn { LinuxNative.SyscallResult.Error(22, -1L) }
         }
         assertTrue(failure.message.orEmpty().contains("22"))
@@ -262,7 +262,7 @@ class MmapProtectionTest : BaseIntegrationTest() {
 
     @Test
     fun `quality denial boundary rejects unknown errno as permission evidence`() {
-        val failure = assertFailsWith<IllegalStateException> {
+        val failure = assertFailsWith<NativeSyscallException> {
             strictNativeReturn { LinuxNative.SyscallResult.Error(0, -1L) }
         }
         assertTrue(failure.message.orEmpty().contains("-1"))

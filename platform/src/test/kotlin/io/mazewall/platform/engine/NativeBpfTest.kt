@@ -88,7 +88,7 @@ class NativeBpfTest {
             syscallResult = LinuxNative.SyscallResult.Error(NativeConstants.EPERM, -1L)
         }
         NativeArena.ofConfined().use { arena ->
-            val failure = assertFailsWith<IllegalStateException> {
+            val failure = assertFailsWith<NativeSyscallException> {
                 raw.asBpf().openDescriptor(BpfDescriptorCommand.MAP_CREATE, arena.allocate(8), 8, "bpf(MAP_CREATE)")
             }
             assertEquals("bpf(MAP_CREATE) failed with errno=1 (EPERM) (raw return=-1)", failure.message)

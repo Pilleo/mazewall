@@ -6,6 +6,7 @@ import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.ProcessLockdown
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
+import io.mazewall.platform.MazewallException
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.SbobFailureException
@@ -122,6 +123,8 @@ public class ContainedThreadEnclaveExecutor
                     ),
                 )
             } catch (ex: UnsupportedKernelFeatureException) {
+                failEnclaveLandlock(entrypoint.id, ex)
+            } catch (ex: MazewallException) {
                 failEnclaveLandlock(entrypoint.id, ex)
             } catch (ex: IllegalStateException) {
                 failEnclaveLandlock(entrypoint.id, ex)

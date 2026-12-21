@@ -92,6 +92,12 @@ class MazewallJavaApiTest {
     }
 
     @Test
+    void testEnforcerDomainExceptionsExtendMazewallException() {
+        io.mazewall.platform.MazewallException ex = new io.mazewall.enforcer.api.UnsupportedPlatformException("probe");
+        assertNotNull(ex.getMessage());
+    }
+
+    @Test
     void testCanonicalCallableEntryIsUnambiguous() {
         try (ManagedRuntime runtime = OwnedRuntimeJavaTestSupport.open()) {
             InProcessDomain domain = runtime.prepare(WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build(), new DomainLimits(1, 1));

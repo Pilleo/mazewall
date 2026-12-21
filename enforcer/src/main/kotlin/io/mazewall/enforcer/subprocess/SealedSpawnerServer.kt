@@ -4,10 +4,10 @@ package io.mazewall.enforcer.subprocess
 
 import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.enforcer.api.ProcessSandboxSpec
-import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.writeInt
+import io.mazewall.platform.MazewallException
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.getFdPairOrThrow
@@ -208,6 +208,9 @@ internal class SealedSpawnerServer(
         } catch (integrity: IllegalStateException) {
             sendError(SpawnerErrorCode.INTEGRITY_FAILURE, integrity.message ?: "Binary integrity failure")
             null
+        } catch (integrity: MazewallException) {
+            sendError(SpawnerErrorCode.INTEGRITY_FAILURE, integrity.message ?: "Binary integrity failure")
+            null
         } catch (integrityIo: IOException) {
             sendError(SpawnerErrorCode.INTEGRITY_FAILURE, integrityIo.message ?: "Binary I/O integrity failure")
             null
@@ -239,8 +242,8 @@ internal class SealedSpawnerServer(
             } catch (failure: IOException) {
                 sendError(SpawnerErrorCode.SPAWN_FAILED, failure.message ?: "Subprocess spawn failed")
                 return
-            } catch (unsupported: UnsupportedKernelFeatureException) {
-                sendError(SpawnerErrorCode.SPAWN_FAILED, unsupported.message ?: "Unsupported kernel feature")
+            } catch (failure: MazewallException) {
+                sendError(SpawnerErrorCode.SPAWN_FAILED, failure.message ?: "Subprocess spawn failed")
                 return
             } catch (illegalState: IllegalStateException) {
                 sendError(SpawnerErrorCode.SPAWN_FAILED, illegalState.message ?: "Subprocess spawn state error")

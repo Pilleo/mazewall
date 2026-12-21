@@ -7,6 +7,7 @@ import io.mazewall.enforcer.api.IsolatedProcessTester
 import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.execution.ExecutionEnd
+import io.mazewall.enforcer.api.execution.IncompleteDrainException
 import io.mazewall.enforcer.diagnostics.ContainmentViolationDetector
 import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Test
@@ -138,7 +139,7 @@ class OwnedServiceOperationTest {
             invocation.requestCancellation()
             assertFalse(invocation.executionEnd().toCompletableFuture().isDone)
             assertIs<ExecutorDrain.Incomplete.Runtime>(owner.stopAdmissionAndDrain())
-            assertFailsWith<IllegalStateException> { owner.close() }
+            assertFailsWith<IncompleteDrainException> { owner.close() }
             assertTrue(worker.get().isAlive)
             assertFailsWith<RejectedExecutionException> { operation.call { "late" } }
             release.countDown()

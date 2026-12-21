@@ -1,8 +1,8 @@
 package io.mazewall.profiler.internal.engine
 
-import io.mazewall.enforcer.api.ContainmentViolationException
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.platform.MazewallException
 import io.mazewall.platform.lifecycle.Tid
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -34,7 +34,7 @@ internal object OpenHowFlagDecoder {
                     memoryReader.readBytes(tid, howPtr, howSize.toInt())
                 } catch (cancelled: CancellationException) {
                     throw cancelled
-                } catch (_: ContainmentViolationException) {
+                } catch (_: MazewallException) {
                     null
                 } catch (_: IllegalStateException) {
                     null

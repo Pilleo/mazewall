@@ -1,5 +1,6 @@
 package io.mazewall.profiler.api
 
+import io.mazewall.platform.MazewallException
 import io.mazewall.profiler.internal.hotspot.HotSpotCollectorProcess
 import io.mazewall.profiler.internal.hotspot.HotSpotCollectorSnapshot
 import io.mazewall.profiler.internal.hotspot.HotSpotCoverageAdapter
@@ -53,7 +54,7 @@ public class HotSpotProfilingException internal constructor(
     nativeErrnos: List<UInt>,
     public val diagnostics: String,
     public val discardedDiagnosticBytes: Long,
-) : IllegalStateException(message, cause) {
+) : MazewallException(message, cause) {
     public val nativeErrnos: List<UInt> = java.util.List.copyOf(nativeErrnos)
     public val pendingOwnership: Boolean get() = owner?.snapshot()?.pendingOwnership == true
 

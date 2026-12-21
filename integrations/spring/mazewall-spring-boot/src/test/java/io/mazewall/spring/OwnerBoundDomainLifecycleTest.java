@@ -383,7 +383,7 @@ class OwnerBoundDomainLifecycleTest {
             assertNull(closeFailure.get());
             assertFalse(failing.diagnostics().getRetirementComplete());
             int afterFailure = closes.get();
-            assertThrows(IllegalStateException.class, failing::stop);
+            assertThrows(io.mazewall.enforcer.api.execution.RuntimeAcquisitionUnknownException.class, failing::stop);
             assertEquals(afterFailure, closes.get());
         } finally {
             closeFailure.set(null);

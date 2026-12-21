@@ -457,7 +457,7 @@ class LandlockFailureModeTest {
 
         System.setProperty("io.mazewall.fallback", behavior.name)
         if (behavior == Platform.FallbackBehavior.FAIL) {
-            assertFailsWith<UnsupportedOperationException> {
+            assertFailsWith<io.mazewall.enforcer.api.UnsupportedKernelFeatureException> {
                 Landlock.applyRestrictiveBarrier()
             }
         } else {

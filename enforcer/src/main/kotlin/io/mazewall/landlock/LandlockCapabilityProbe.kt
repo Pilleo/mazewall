@@ -2,6 +2,7 @@ package io.mazewall.landlock
 
 import io.mazewall.enforcer.api.KernelCapability
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.platform.MazewallException
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.syscall.NativeArg
@@ -53,6 +54,8 @@ internal object LandlockCapabilityProbe {
         } catch (cause: UnsupportedOperationException) {
             KernelCapability.ProbeFailed(cause)
         } catch (cause: IllegalStateException) {
+            KernelCapability.ProbeFailed(cause)
+        } catch (cause: MazewallException) {
             KernelCapability.ProbeFailed(cause)
         } catch (cause: LinkageError) {
             KernelCapability.ProbeFailed(cause)

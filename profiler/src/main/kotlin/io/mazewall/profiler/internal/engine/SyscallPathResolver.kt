@@ -2,6 +2,7 @@ package io.mazewall.profiler.internal.engine
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.TraceeMemoryReader
+import io.mazewall.platform.MazewallException
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.profiler.api.PathResolution
@@ -159,6 +160,8 @@ internal class SyscallPathResolver(
             val target = resolveDirfdTarget(tid, dirfd)
             mapDirfdTarget(target, path, index, context)
         } catch (failure: io.mazewall.enforcer.api.ContainmentViolationException) {
+            failed(index, PathResolutionFailure.Reason.DirFdUnresolved, context, PathResolutionCause.from(failure))
+        } catch (failure: MazewallException) {
             failed(index, PathResolutionFailure.Reason.DirFdUnresolved, context, PathResolutionCause.from(failure))
         } catch (cancellation: java.util.concurrent.CancellationException) {
             throw cancellation

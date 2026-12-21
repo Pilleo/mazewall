@@ -1,6 +1,7 @@
 package io.mazewall.enforcer.api
 
 import io.mazewall.landlock.LandlockIpcScope
+import io.mazewall.platform.MazewallException
 
 /** Newly applied irreversible stages; inherited restrictions and cached CET proof are not included. */
 public data class InstallationProgress(
@@ -14,7 +15,7 @@ public data class InstallationProgress(
 public class PartialInstallationException(
     public val progress: InstallationProgress,
     cause: Throwable? = null,
-) : IllegalStateException("Containment installation failed after irreversible stages: $progress", cause)
+) : MazewallException("Containment installation failed after irreversible stages: $progress", cause)
 
 internal fun installationState(processWide: Boolean): io.mazewall.enforcer.state.ContainerState =
     if (processWide) {

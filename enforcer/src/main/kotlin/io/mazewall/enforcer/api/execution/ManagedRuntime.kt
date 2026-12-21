@@ -23,6 +23,7 @@ import io.mazewall.platform.engine.Enrollment
 import io.mazewall.platform.engine.InstallationOwner
 import io.mazewall.platform.engine.LiveSetup
 import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.fd.FailureBoundary
 import io.mazewall.platform.lifecycle.Deadline
 import java.time.Duration
 import java.util.concurrent.ArrayBlockingQueue

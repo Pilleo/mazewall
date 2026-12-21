@@ -34,7 +34,7 @@ class OpenGrantedReadTest {
         Files.writeString(outside, "secret")
         val link = root.resolve("escape")
         Files.createSymbolicLink(link, outside)
-        assertThrows(IllegalStateException::class.java) {
+        assertThrows(io.mazewall.platform.engine.NativeSyscallException::class.java) {
             openGrantedRead(root, "escape")
         }
         Files.deleteIfExists(outside)
@@ -45,7 +45,7 @@ class OpenGrantedReadTest {
         @TempDir root: Path,
     ) {
         assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
-        assertThrows(IllegalStateException::class.java) {
+        assertThrows(io.mazewall.platform.engine.NativeSyscallException::class.java) {
             openGrantedRead(root, "../passwd")
         }
     }

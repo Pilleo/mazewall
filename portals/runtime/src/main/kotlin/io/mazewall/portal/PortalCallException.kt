@@ -1,5 +1,7 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.MazewallException
+
 /** Whether the broker can establish that a failed invocation reached a terminal outcome. */
 public enum class PortalInvocationEvidence {
     NOT_STARTED,
@@ -12,7 +14,7 @@ public open class PortalCallException(
     message: String,
     public val evidence: PortalInvocationEvidence = PortalInvocationEvidence.UNKNOWN_COMPLETION,
     cause: Throwable? = null,
-) : IllegalStateException(message, cause)
+) : MazewallException(message, cause)
 
 /** A worker completed the call by throwing an exception; it is not a transport or containment failure. */
 public class PortalRemoteCallException(

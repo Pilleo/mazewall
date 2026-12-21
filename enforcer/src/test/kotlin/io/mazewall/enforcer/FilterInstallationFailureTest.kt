@@ -85,7 +85,7 @@ class FilterInstallationFailureTest {
         val initialState = ContainerState()
         ContainmentStateRegistry.threadState = initialState
 
-        assertFailsWith<IllegalStateException> {
+        assertFailsWith<io.mazewall.platform.engine.NativeSyscallException> {
             ContainedExecutors.installOnCurrentThread(policy)
         }
 
@@ -134,7 +134,7 @@ class FilterInstallationFailureTest {
         val initialState = ContainerState()
         ContainmentStateRegistry.threadState = initialState
 
-        assertFailsWith<IllegalStateException> {
+        assertFailsWith<io.mazewall.enforcer.api.PartialInstallationException> {
             ContainedExecutors.installOnCurrentThread(policy)
         }
 

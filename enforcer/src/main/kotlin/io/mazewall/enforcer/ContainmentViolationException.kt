@@ -1,5 +1,7 @@
 package io.mazewall.enforcer
 
+import io.mazewall.platform.MazewallException
+
 /**
  * Historical catch type for containment violations.
  *
@@ -18,4 +20,4 @@ package io.mazewall.enforcer
 public open class ContainmentViolationException(
     message: String,
     cause: Throwable? = null,
-) : RuntimeException(message, cause)
+) : MazewallException(message, cause)

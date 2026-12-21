@@ -172,11 +172,11 @@ class PureJavaBpfEngineReproductionTest {
         kotlin.test.assertEquals(2, getCalls)
 
         denyNoNewPrivsWrite(mockProcess) { LinuxNative.SyscallResult.Success(0L) }
-        val zeroEx = assertFailsWith<IllegalStateException> { PureJavaBpfEngine.lockNoNewPrivileges() }
+        val zeroEx = assertFailsWith<io.mazewall.platform.engine.NativeSyscallException> { PureJavaBpfEngine.lockNoNewPrivileges() }
         assertTrue(zeroEx.message.orEmpty().contains("PR_GET_NO_NEW_PRIVS=0"))
 
         denyNoNewPrivsWrite(mockProcess) { LinuxNative.SyscallResult.Error(13, -1L) }
-        val errEx = assertFailsWith<IllegalStateException> { PureJavaBpfEngine.lockNoNewPrivileges() }
+        val errEx = assertFailsWith<io.mazewall.platform.engine.NativeSyscallException> { PureJavaBpfEngine.lockNoNewPrivileges() }
         assertTrue(errEx.message.orEmpty().contains("PR_GET_NO_NEW_PRIVS failed with errno=13"))
     }
 

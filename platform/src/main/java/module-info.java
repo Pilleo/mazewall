@@ -2,6 +2,7 @@ module io.mazewall.platform {
     requires transitive kotlin.stdlib;
     requires java.management;
 
+    exports io.mazewall.platform;
     exports io.mazewall.platform.fd;
     exports io.mazewall.platform.lifecycle;
     exports io.mazewall.platform.process;

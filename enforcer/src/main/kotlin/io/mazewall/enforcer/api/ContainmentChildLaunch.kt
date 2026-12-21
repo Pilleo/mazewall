@@ -1,6 +1,7 @@
 package io.mazewall.enforcer.api
 
 import io.mazewall.enforcer.state.ContainmentStateRegistry
+import io.mazewall.platform.MazewallException
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.seccomp.SeccompInstallationState
 
@@ -9,7 +10,7 @@ import io.mazewall.seccomp.SeccompInstallationState
 public object ContainmentChildLaunch {
     public class Refused internal constructor(
         message: String,
-    ) : IllegalStateException(message)
+    ) : MazewallException(message)
 
     public fun requireUnfiltered(child: String) {
         // An inherited OCI profile alone does not establish a MazeWall installation.

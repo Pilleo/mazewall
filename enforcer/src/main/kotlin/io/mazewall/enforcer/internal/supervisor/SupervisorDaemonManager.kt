@@ -4,6 +4,7 @@ import io.mazewall.enforcer.api.ContainmentChildLaunch
 import io.mazewall.enforcer.diagnostics.requirePlatformThread
 import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
 import io.mazewall.ffi.memory.writeByte
+import io.mazewall.platform.MazewallException
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.getFdOrThrow
@@ -447,6 +448,8 @@ internal class SupervisorDaemonManager
         } catch (expectedTransportFailure: java.io.IOException) {
             logger.log(java.util.logging.Level.FINE, "Daemon shutdown command could not be delivered", expectedTransportFailure)
         } catch (expectedTransportFailure: IllegalStateException) {
+            logger.log(java.util.logging.Level.FINE, "Daemon shutdown command could not be delivered", expectedTransportFailure)
+        } catch (expectedTransportFailure: MazewallException) {
             logger.log(java.util.logging.Level.FINE, "Daemon shutdown command could not be delivered", expectedTransportFailure)
         } catch (expectedTransportFailure: IllegalArgumentException) {
             logger.log(java.util.logging.Level.FINE, "Daemon shutdown command could not be delivered", expectedTransportFailure)

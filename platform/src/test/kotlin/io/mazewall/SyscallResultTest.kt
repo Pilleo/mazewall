@@ -90,7 +90,7 @@ class SyscallResultTest {
         assertEquals(10L, success.getOrThrow("test"))
 
         val error = LinuxNative.SyscallResult.Error<LinuxNative.SyscallHandledState.Unhandled>(1, -1L)
-        val ex = assertThrows(IllegalStateException::class.java) {
+        val ex = assertThrows(io.mazewall.platform.engine.NativeSyscallException::class.java) {
             error.getOrThrow("test")
         }
         assertTrue(ex.message!!.contains("test failed with errno=1 (EPERM)"))
@@ -127,7 +127,7 @@ class SyscallResultTest {
     @Test
     fun `throwErrno should format correctly with unknown errno`() {
         val error = LinuxNative.SyscallResult.Error<LinuxNative.SyscallHandledState.Unhandled>(9999, -42L)
-        val ex = assertThrows(IllegalStateException::class.java) {
+        val ex = assertThrows(io.mazewall.platform.engine.NativeSyscallException::class.java) {
             error.throwErrno("action")
         }
         assertEquals("action failed with errno=9999 (raw return=-42)", ex.message)

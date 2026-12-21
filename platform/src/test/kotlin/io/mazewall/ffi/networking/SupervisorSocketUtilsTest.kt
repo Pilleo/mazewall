@@ -382,7 +382,7 @@ internal class SupervisorSocketUtilsTest {
         val mockEngine = object : MockNativeEngine(networking = mockNetworking) {}
         LinuxNative.setEngine(mockEngine)
 
-        assertThrows<IllegalStateException> {
+        assertThrows<io.mazewall.platform.engine.NativeSyscallException> {
             io.mazewall.platform.socket.RealSocketManager
                 .createUnixServer("/tmp/test_server.sock")
         }

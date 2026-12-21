@@ -352,7 +352,7 @@ class BpfProgLoadLayoutTest {
             }
         } as RawSyscallOperations
 
-        assertFailsWith<IllegalStateException> { TierEbpfEngine(native).install(42) }
+        assertFailsWith<NativeSyscallException> { TierEbpfEngine(native).install(42) }
 
         assertEquals(listOf(71L), closed)
     }
@@ -377,7 +377,7 @@ class BpfProgLoadLayoutTest {
             }
         } as RawSyscallOperations
 
-        val failure = assertFailsWith<IllegalStateException> { TierEbpfEngine(native).install(42) }
+        val failure = assertFailsWith<NativeSyscallException> { TierEbpfEngine(native).install(42) }
 
         assertEquals(1, failure.suppressed.size)
     }

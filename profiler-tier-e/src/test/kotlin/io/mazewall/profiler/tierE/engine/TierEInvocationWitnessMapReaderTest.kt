@@ -2,6 +2,7 @@ package io.mazewall.profiler.tierE.engine
 
 import io.mazewall.ffi.memory.ConfinedSegment
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeSyscallException
 import io.mazewall.platform.engine.RawSyscallOperations
 import io.mazewall.platform.syscall.NativeArg
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -22,7 +23,7 @@ class TierEInvocationWitnessMapReaderTest {
 
     @Test
     fun `native permission failure on token map lookup is terminal`() {
-        val failure = assertThrows(IllegalStateException::class.java) {
+        val failure = assertThrows(NativeSyscallException::class.java) {
             TierEBenchmarkAuditMapReader.readInvocationWitness(fakeNative(lookupErrno = 1), 17)
         }
         assertTrue("EPERM" in failure.message.orEmpty())
