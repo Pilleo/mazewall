@@ -130,14 +130,7 @@ internal class JvmVerdictExchange(
             is JvmExchangeResult.TransportFailed -> result.copy(cleanupFailure = closeForFailure())
         }
 
-    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Retains secondary close failure alongside already-decided timeout/malformed/transport result.
-    private fun closeForFailure(): Exception? =
-        try {
-            close()
-            null
-        } catch (expectedCloseFailure: Exception) {
-            expectedCloseFailure
-        }
+    private fun closeForFailure(): Exception? = FailureBoundary.captureNonFatal(::close)
 
     private fun decode(
         request: JvmVerdictRequest,

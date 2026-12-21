@@ -43,7 +43,7 @@ class NativeMappingTest {
         }
 
         val mapping = NativeMapping.map(native, 7, 4096, 1, 0)
-        assertFailsWith<IllegalStateException> { mapping.close() }
+        assertFailsWith<NativeSyscallException> { mapping.close() }
         mapping.close()
         assertEquals(listOf(0x1000L, 0x1000L), unmapped)
     }

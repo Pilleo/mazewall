@@ -221,7 +221,7 @@ public final class io/mazewall/profiler/api/HotSpotOptions {
 	public final fun getSessionDuration ()Ljava/time/Duration;
 }
 
-public final class io/mazewall/profiler/api/HotSpotProfilingException : java/lang/IllegalStateException {
+public final class io/mazewall/profiler/api/HotSpotProfilingException : io/mazewall/platform/MazewallException {
 	public final fun getDiagnostics ()Ljava/lang/String;
 	public final fun getDiscardedDiagnosticBytes ()J
 	public final fun getNativeErrnos ()Ljava/util/List;
@@ -239,7 +239,7 @@ public final class io/mazewall/profiler/api/HotSpotProfilingSession : java/lang/
 	public final fun snapshot ()Lio/mazewall/profiler/api/ProfilingResult;
 }
 
-public final class io/mazewall/profiler/api/IncompleteProfileException : java/lang/IllegalStateException {
+public final class io/mazewall/profiler/api/IncompleteProfileException : io/mazewall/platform/MazewallException {
 	public fun <init> (Lio/mazewall/profiler/api/ProfilingCoverage;Ljava/lang/String;)V
 	public synthetic fun <init> (Lio/mazewall/profiler/api/ProfilingCoverage;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getCoverage ()Lio/mazewall/profiler/api/ProfilingCoverage;

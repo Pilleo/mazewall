@@ -1,10 +1,12 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.MazewallException
+
 /** Base unchecked failure for service-isolation configuration and lifecycle errors. */
 public open class PortalIsolationException(
     message: String,
     cause: Throwable? = null,
-) : IllegalStateException(message, cause)
+) : MazewallException(message, cause)
 
 public class PortalServiceNotFoundException(
     contractName: String,

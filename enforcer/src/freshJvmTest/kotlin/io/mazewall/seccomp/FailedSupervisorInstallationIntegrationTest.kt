@@ -95,7 +95,7 @@ class FailedSupervisorInstallationIntegrationTest : BaseIntegrationTest() {
                         }
                     }.get(10, TimeUnit.SECONDS)
                 }
-                assertIs<IllegalStateException>(retry.cause)
+                assertIs<PartialInstallationException>(retry.cause)
                 assertSame(initial.cause, retry.cause, "quarantine must preserve the original installation failure")
                 val plainRejected = assertFailsWith<ExecutionException> {
                     worker

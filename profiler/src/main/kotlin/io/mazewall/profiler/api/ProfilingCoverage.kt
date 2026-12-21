@@ -1,5 +1,6 @@
 package io.mazewall.profiler.api
 
+import io.mazewall.platform.MazewallException
 import io.mazewall.profiler.api.PathResolution
 import io.mazewall.profiler.api.PathResolutionFailure
 import io.mazewall.profiler.internal.ProfilerSyscallCatalog
@@ -551,4 +552,4 @@ public class IncompleteProfileException(
     public val coverage: ProfilingCoverage,
     message: String = "Profile is incomplete (${coverage.warnings.joinToString("; ")}). " +
         "Retain diagnostics with result.toProfileDocumentJson() and resolve the collector's coverage gaps before policy conversion.",
-) : IllegalStateException(message)
+) : MazewallException(message)

@@ -1,5 +1,6 @@
 package io.mazewall.enforcer.diagnostics
 
+import io.mazewall.platform.fd.FailureBoundary
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.logging.Logger
 
@@ -84,15 +85,15 @@ public object MazewallEvents {
      * Emits [event] to every listener. Listener exceptions are isolated unless
      * [failOnListenerError] was enabled by the operator (test seam). Errors always propagate.
      */
-    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [host-boundary] Isolate listener callback exceptions unless failOnListenerError is enabled; Errors always propagate.
     public fun emit(event: Event) {
         for (listener in listeners) {
-            try {
-                listener.onEvent(event)
-            } catch (expectedListenerFailure: Exception) {
-                if (failOnListenerError) throw expectedListenerFailure
-                logger.log(java.util.logging.Level.WARNING, "MazewallEvents listener threw", expectedListenerFailure)
-            }
+            FailureBoundary.runCatchingNonFatal(
+                action = { listener.onEvent(event) },
+                onFailure = { expectedListenerFailure ->
+                    if (failOnListenerError) throw expectedListenerFailure
+                    logger.log(java.util.logging.Level.WARNING, "MazewallEvents listener threw", expectedListenerFailure)
+                },
+            )
         }
     }
 

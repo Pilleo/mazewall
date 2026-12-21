@@ -66,7 +66,7 @@ public object ContainedExecutors {
         val classNames = listOf(
             ContainmentViolationDetector::class.java.name,
             ContainmentViolationException::class.java.name,
-            "io.mazewall.enforcer.internal.execution.FailureBoundary",
+            "io.mazewall.platform.fd.FailureBoundary",
             io.mazewall.enforcer.api.Platform.FallbackBehavior::class.java.name,
             io.mazewall.enforcer.api.InstallationReceipt::class.java.name,
             // Receipt deltas and partial-failure reporting must resolve before class reads can be denied.

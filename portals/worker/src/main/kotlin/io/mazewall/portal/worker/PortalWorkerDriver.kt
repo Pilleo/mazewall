@@ -1,5 +1,6 @@
 package io.mazewall.portal.worker
 
+import io.mazewall.platform.fd.FailureBoundary
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalFrame
@@ -76,7 +77,6 @@ internal class PortalWorkerDriver(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [host-boundary] Unwrap guest Throwable, retire capabilities, and encode non-fatal Exceptions.
     private fun handle(received: PortalWorkerReceive.Frame) {
         val transition = PortalWorkerMachine.evaluate(state, PortalWorkerEvent.FrameReceived(received.frame))
         state = transition.state
@@ -85,17 +85,18 @@ internal class PortalWorkerDriver(
             return
         }
         val outcome =
-            try {
-                DispatchOutcome.Succeeded(
-                    dispatcher.dispatch(
-                        dispatch.request.method,
-                        dispatch.request.payload.copyToByteArray(),
-                        received.capabilities,
-                    ),
-                )
-            } catch (failure: Throwable) {
-                DispatchOutcome.Failed(unwrapInvocation(failure))
-            }
+            FailureBoundary.runCatchingAll(
+                action = {
+                    DispatchOutcome.Succeeded(
+                        dispatcher.dispatch(
+                            dispatch.request.method,
+                            dispatch.request.payload.copyToByteArray(),
+                            received.capabilities,
+                        ),
+                    )
+                },
+                onFailure = { failure -> DispatchOutcome.Failed(unwrapInvocation(failure)) },
+            )
         val capabilityRetirement = ResourceRetirement()
         capabilityRetirement.attempt { Capability.closeAll(received.capabilities) }
         val capabilityFailure = capabilityRetirement.finishFailure()

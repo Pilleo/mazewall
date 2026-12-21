@@ -1,5 +1,6 @@
 package io.mazewall.profiler.api
 
+import io.mazewall.platform.fd.FailureBoundary
 import io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
@@ -36,19 +37,17 @@ internal class ProfilerExecutorDrain(
             completion
         }
 
-    // SUPPRESSION-RATIONALE: [cleanup-boundary] Publish every cleanup failure to awaiting callers; rethrow fatal Errors.
-    @Suppress("TooGenericExceptionCaught")
     private fun retire(completion: CompletableFuture<SeccompCleanupOutcome>) {
-        try {
-            while (!executor.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS)) {
-                // Repeat only after an elapsed wait, never on Future completion or cancellation.
+        val failure =
+            FailureBoundary.captureThrowable {
+                while (!executor.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS)) {
+                    // Repeat only after an elapsed wait, never on Future completion or cancellation.
+                }
+                val _ = completion.complete(session.closeWithResult())
             }
-            completion.complete(session.closeWithResult())
-        } catch (failure: Exception) {
-            completion.completeExceptionally(failure)
-        } catch (failure: Error) {
-            completion.completeExceptionally(failure)
-            throw failure
+        if (failure != null) {
+            val _ = completion.completeExceptionally(failure)
+            if (failure is Error) throw failure
         }
     }
 

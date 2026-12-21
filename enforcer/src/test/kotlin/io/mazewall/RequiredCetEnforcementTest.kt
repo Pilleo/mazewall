@@ -176,9 +176,9 @@ class RequiredCetEnforcementTest {
         assertEquals(true, receipt.progress?.cetLocked)
         val failure = assertNotNull(receipt.failure)
         assertTrue(generateSequence<Throwable>(failure) { it.cause }.any { it.message.orEmpty().contains("errno=13") })
-        assertSame(failure, assertFailsWith<IllegalStateException> { receipt.requireInstalled() })
+        assertSame(failure, assertFailsWith<io.mazewall.enforcer.api.PartialInstallationException> { receipt.requireInstalled() })
         afterLockStatusError = null
-        assertSame(failure, assertFailsWith<IllegalStateException> { ContainedExecutors.installOnCurrentThread(policy) })
+        assertSame(failure, assertFailsWith<io.mazewall.enforcer.api.PartialInstallationException> { ContainedExecutors.installOnCurrentThread(policy) })
     }
 
     @Test

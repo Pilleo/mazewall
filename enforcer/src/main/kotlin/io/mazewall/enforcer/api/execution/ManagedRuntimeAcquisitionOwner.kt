@@ -1,5 +1,6 @@
 package io.mazewall.enforcer.api.execution
 
+import io.mazewall.platform.MazewallException
 import java.time.Duration
 
 /** A snapshot of the retained canonical runtime acquisition. */
@@ -26,12 +27,12 @@ public sealed interface ManagedRuntimeAcquisitionStatus {
 /** The original runtime still has outstanding physical retirement work. */
 public class RuntimeAcquisitionPendingException(
     public val status: ManagedRuntimeAcquisitionStatus.Pending,
-) : IllegalStateException("Runtime acquisition retirement remains pending", status.history)
+) : MazewallException("Runtime acquisition retirement remains pending", status.history)
 
 /** The original installation has an ambiguous outcome. */
 public class RuntimeAcquisitionUnknownException(
     public val status: ManagedRuntimeAcquisitionStatus.Unknown,
-) : IllegalStateException("Runtime acquisition installation outcome is unknown", status.history)
+) : MazewallException("Runtime acquisition installation outcome is unknown", status.history)
 
 /** Owns the canonical HotSpot process baseline and its original managed runtime. */
 public class ManagedRuntimeAcquisitionOwner private constructor(

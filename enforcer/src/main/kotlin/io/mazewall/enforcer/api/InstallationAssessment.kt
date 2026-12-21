@@ -1,5 +1,7 @@
 package io.mazewall.enforcer.api
 
+import io.mazewall.platform.MazewallException
+
 /**
  * Where a policy would be installed. Assessment does not mutate kernel state.
  */
@@ -22,7 +24,7 @@ public enum class InstallationStage {
 public class InstallationRejectedException(
     public val stages: List<InstallationStage>,
     public val reasons: List<String>,
-) : IllegalStateException(
+) : MazewallException(
         "Policy is not installable (${stages.joinToString()}): ${reasons.joinToString("; ")}",
     )
 

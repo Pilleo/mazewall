@@ -2,6 +2,7 @@
 
 package io.mazewall.portal
 
+import io.mazewall.platform.fd.FailureBoundary
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
@@ -226,32 +227,34 @@ public class PortalRuntime private constructor(
         brokers.assertOpen()
     }
 
-    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [api-boundary] Wrap every non-closed broker startup Exception in PortalWorkerStartupException; Errors propagate unwrapped.
-    private fun brokerFor(manifest: PortalServiceManifest): ProcessBroker = try {
-        brokers.acquire(manifest.isolationGroup, {
-                ProcessBroker(
-                     workerClasspath = config.workerClasspath(manifest),
-                     workerProfile = config.profile(manifest),
-                     launchProfile = config.launchProfile(manifest),
-                    cgroupRoot = config.cgroupRoot,
-                    grantRoots = config.grantRoots,
-                    policy = PortalBrokerPolicy(
-                        instanceMode = manifest.instanceMode,
-                        restartBudget = restartBudget,
-                        requestBytes = requestBytes.group(),
-                        audit = audit,
-                        grantIssuer = grantIssuer,
-                        replyBytes = replyBytes.group(),
-                    ),
-                    workerLaunch = PortalWorkerLaunch(config.manifests.filter { it.isolationGroup == manifest.isolationGroup }, config.workerArtifacts.getValue(manifest.workerArtifact)),
-                    limits = config.limits.copy(workers = config.workerProcesses(manifest)),
-                )
-            }) { it.start() }
-    } catch (closed: PortalRuntimeClosedException) {
-        throw closed
-    } catch (failure: Exception) {
-        throw PortalWorkerStartupException(manifest.serviceId, failure)
-    }
+    private fun brokerFor(manifest: PortalServiceManifest): ProcessBroker =
+        FailureBoundary.runCatchingNonFatal(
+            action = {
+                brokers.acquire(manifest.isolationGroup, {
+                    ProcessBroker(
+                        workerClasspath = config.workerClasspath(manifest),
+                        workerProfile = config.profile(manifest),
+                        launchProfile = config.launchProfile(manifest),
+                        cgroupRoot = config.cgroupRoot,
+                        grantRoots = config.grantRoots,
+                        policy = PortalBrokerPolicy(
+                            instanceMode = manifest.instanceMode,
+                            restartBudget = restartBudget,
+                            requestBytes = requestBytes.group(),
+                            audit = audit,
+                            grantIssuer = grantIssuer,
+                            replyBytes = replyBytes.group(),
+                        ),
+                        workerLaunch = PortalWorkerLaunch(config.manifests.filter { it.isolationGroup == manifest.isolationGroup }, config.workerArtifacts.getValue(manifest.workerArtifact)),
+                        limits = config.limits.copy(workers = config.workerProcesses(manifest)),
+                    )
+                }) { it.start() }
+            },
+            onFailure = { failure ->
+                if (failure is PortalRuntimeClosedException) throw failure
+                throw PortalWorkerStartupException(manifest.serviceId, failure)
+            },
+        )
 
     override fun close() {
         audit?.closed()

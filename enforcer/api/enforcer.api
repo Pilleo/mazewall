@@ -1,4 +1,4 @@
-public class io/mazewall/enforcer/ContainmentViolationException : java/lang/RuntimeException {
+public class io/mazewall/enforcer/ContainmentViolationException : io/mazewall/platform/MazewallException {
 	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 }
@@ -127,7 +127,7 @@ public final class io/mazewall/enforcer/api/ContainedExecutors {
 	public final fun installOnProcess ([Lio/mazewall/enforcer/api/Policy;)Lio/mazewall/enforcer/api/InstallationReceipt;
 }
 
-public final class io/mazewall/enforcer/api/ContainmentChildLaunch$Refused : java/lang/IllegalStateException {
+public final class io/mazewall/enforcer/api/ContainmentChildLaunch$Refused : io/mazewall/platform/MazewallException {
 }
 
 public final class io/mazewall/enforcer/api/ContainmentViolationEvidence : java/lang/Enum {
@@ -269,7 +269,7 @@ public final class io/mazewall/enforcer/api/InstallationReceipt : java/lang/Auto
 	public final fun requireInstalled ()Lio/mazewall/enforcer/api/InstallationReceipt;
 }
 
-public final class io/mazewall/enforcer/api/InstallationRejectedException : java/lang/IllegalStateException {
+public final class io/mazewall/enforcer/api/InstallationRejectedException : io/mazewall/platform/MazewallException {
 	public fun <init> (Ljava/util/List;Ljava/util/List;)V
 	public final fun getReasons ()Ljava/util/List;
 	public final fun getStages ()Ljava/util/List;
@@ -436,7 +436,7 @@ public final class io/mazewall/enforcer/api/OperationPolicyDocument$Companion {
 	public final fun fromJson (Ljava/lang/String;)Lio/mazewall/enforcer/api/OperationPolicyDocument;
 }
 
-public final class io/mazewall/enforcer/api/PartialInstallationException : java/lang/IllegalStateException {
+public final class io/mazewall/enforcer/api/PartialInstallationException : io/mazewall/platform/MazewallException {
 	public fun <init> (Lio/mazewall/enforcer/api/InstallationProgress;Ljava/lang/Throwable;)V
 	public synthetic fun <init> (Lio/mazewall/enforcer/api/InstallationProgress;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getProgress ()Lio/mazewall/enforcer/api/InstallationProgress;
@@ -1148,11 +1148,11 @@ public final class io/mazewall/enforcer/api/TrustedPolicyReview {
 	public final fun getReviewer ()Ljava/lang/String;
 }
 
-public final class io/mazewall/enforcer/api/UnsupportedKernelFeatureException : java/lang/UnsupportedOperationException {
+public final class io/mazewall/enforcer/api/UnsupportedKernelFeatureException : io/mazewall/platform/MazewallException {
 	public fun <init> (Ljava/lang/String;)V
 }
 
-public final class io/mazewall/enforcer/api/UnsupportedPlatformException : java/lang/UnsupportedOperationException {
+public final class io/mazewall/enforcer/api/UnsupportedPlatformException : io/mazewall/platform/MazewallException {
 	public fun <init> (Ljava/lang/String;)V
 }
 
@@ -1426,7 +1426,7 @@ public final class io/mazewall/enforcer/api/execution/ExecutionGeneration$Unavai
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class io/mazewall/enforcer/api/execution/ExecutionTransitionException : java/lang/IllegalStateException {
+public final class io/mazewall/enforcer/api/execution/ExecutionTransitionException : io/mazewall/platform/MazewallException {
 	public fun <init> (Ljava/lang/String;)V
 }
 
@@ -1437,7 +1437,7 @@ public final class io/mazewall/enforcer/api/execution/InProcessDomain {
 	public final fun getOperationBinding ()Lio/mazewall/enforcer/api/OperationBinding;
 }
 
-public final class io/mazewall/enforcer/api/execution/IncompleteDrainException : java/lang/IllegalStateException {
+public final class io/mazewall/enforcer/api/execution/IncompleteDrainException : io/mazewall/platform/MazewallException {
 	public fun <init> (Lio/mazewall/enforcer/api/execution/DrainReport$Incomplete;)V
 	public final fun getReport ()Lio/mazewall/enforcer/api/execution/DrainReport$Incomplete;
 }
@@ -1613,7 +1613,7 @@ public final class io/mazewall/enforcer/api/execution/PreparedResolutionOwner$Co
 	public final fun create ()Lio/mazewall/enforcer/api/execution/PreparedResolutionOwner;
 }
 
-public abstract class io/mazewall/enforcer/api/execution/PreparedResolutionPendingException : java/lang/IllegalStateException {
+public abstract class io/mazewall/enforcer/api/execution/PreparedResolutionPendingException : io/mazewall/platform/MazewallException {
 }
 
 public abstract interface class io/mazewall/enforcer/api/execution/PreparedResolutionRetirement {
@@ -1663,7 +1663,7 @@ public final class io/mazewall/enforcer/api/execution/PreparedResolutionRetireme
 	public fun toString ()Ljava/lang/String;
 }
 
-public abstract class io/mazewall/enforcer/api/execution/PreparedResolutionUnknownException : java/lang/IllegalStateException {
+public abstract class io/mazewall/enforcer/api/execution/PreparedResolutionUnknownException : io/mazewall/platform/MazewallException {
 	public synthetic fun <init> (Ljava/lang/Throwable;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 }
 
@@ -1671,12 +1671,12 @@ public final class io/mazewall/enforcer/api/execution/PreparedStackScoping : jav
 	public fun close ()V
 }
 
-public final class io/mazewall/enforcer/api/execution/RuntimeAcquisitionPendingException : java/lang/IllegalStateException {
+public final class io/mazewall/enforcer/api/execution/RuntimeAcquisitionPendingException : io/mazewall/platform/MazewallException {
 	public fun <init> (Lio/mazewall/enforcer/api/execution/ManagedRuntimeAcquisitionStatus$Pending;)V
 	public final fun getStatus ()Lio/mazewall/enforcer/api/execution/ManagedRuntimeAcquisitionStatus$Pending;
 }
 
-public final class io/mazewall/enforcer/api/execution/RuntimeAcquisitionUnknownException : java/lang/IllegalStateException {
+public final class io/mazewall/enforcer/api/execution/RuntimeAcquisitionUnknownException : io/mazewall/platform/MazewallException {
 	public fun <init> (Lio/mazewall/enforcer/api/execution/ManagedRuntimeAcquisitionStatus$Unknown;)V
 	public final fun getStatus ()Lio/mazewall/enforcer/api/execution/ManagedRuntimeAcquisitionStatus$Unknown;
 }

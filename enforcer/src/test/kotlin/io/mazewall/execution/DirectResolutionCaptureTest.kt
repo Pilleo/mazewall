@@ -148,9 +148,9 @@ class DirectResolutionCaptureTest {
             URLClassLoader(arrayOf(root.toUri().toURL()), ClassLoader.getPlatformClassLoader()).use { loader ->
                 val owner = DirectResolutionCapture.create()
                 val result = owner.prepare(RuntimeProfile.HOTSPOT_JIT, policy, loader.loadClass("sample.Selected"), emptySet())
-                val first = kotlin.test.assertFailsWith<IllegalStateException> { result.close() }
+                val first = kotlin.test.assertFailsWith<io.mazewall.enforcer.api.execution.PreparedResolutionUnknownException> { result.close() }
                 val totalAfterFirst = attempts.get()
-                val second = kotlin.test.assertFailsWith<IllegalStateException> { result.close() }
+                val second = kotlin.test.assertFailsWith<io.mazewall.enforcer.api.execution.PreparedResolutionUnknownException> { result.close() }
                 kotlin.test.assertNotSame(first, second)
                 assertSame(failure, first.cause)
                 assertSame(failure, second.cause)

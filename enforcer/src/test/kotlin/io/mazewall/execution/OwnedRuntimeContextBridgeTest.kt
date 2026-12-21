@@ -499,7 +499,7 @@ class OwnedRuntimeContextBridgeTest : OwnedRuntimeTestBase() {
             val scoping = object : StacktraceScopingPolicy {
                 override val handlers = mapOf<Syscall, ScopingHandler>(Syscall.CONNECT to { _, _, _ -> true })
             }
-            val failure = assertFailsWith<IllegalStateException> {
+            val failure = assertFailsWith<io.mazewall.enforcer.api.ContainmentChildLaunch.Refused> {
                 val allowedConnect = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allow(Syscall.CONNECT).build()
                 val domain = runtime.prepare(allowedConnect, DomainLimits(1, 1), scoping)
                 runtime.submit(domain, Callable { entries.incrementAndGet() })

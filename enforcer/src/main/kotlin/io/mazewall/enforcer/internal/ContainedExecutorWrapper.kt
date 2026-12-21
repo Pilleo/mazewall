@@ -6,6 +6,7 @@ import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.api.StacktraceScopingPolicy
 import io.mazewall.enforcer.diagnostics.ContainmentViolationDetector
 import io.mazewall.enforcer.state.ContainmentStateRegistry
+import io.mazewall.platform.fd.FailureBoundary
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Future
@@ -60,14 +61,11 @@ internal class ContainedExecutorWrapper(
         }
     }
 
-    // SUPPRESSION-RATIONALE: [host-boundary] Translate contained task throwables through caller fail-closed wrapper.
-    @Suppress("TooGenericExceptionCaught")
     private fun <T> runTask(task: () -> T): T =
-        try {
-            task()
-        } catch (failure: Throwable) {
-            throw containmentFailureForCaller(failure)
-        }
+        FailureBoundary.runCatchingAll(
+            action = task,
+            onFailure = { failure -> throw containmentFailureForCaller(failure) },
+        )
 
     override fun execute(command: Runnable) {
         delegate.execute(wrapRunnable(command))

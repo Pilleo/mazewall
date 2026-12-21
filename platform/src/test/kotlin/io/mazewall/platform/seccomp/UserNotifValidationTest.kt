@@ -162,7 +162,7 @@ class UserNotifValidationTest {
 
         NativeArena.ofConfined().use { arena ->
             val dummyFprog = arena.allocate(16L, 8L)
-            assertThrows(IllegalStateException::class.java) {
+            assertThrows(io.mazewall.platform.engine.NativeSyscallException::class.java) {
                 UserNotifValidation.installUserNotifFilter(engine, Arch.AMD64, dummyFprog)
             }
         }

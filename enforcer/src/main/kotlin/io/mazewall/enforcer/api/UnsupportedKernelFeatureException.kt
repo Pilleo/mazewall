@@ -5,6 +5,7 @@ import io.mazewall.enforcer.api.*
 import io.mazewall.enforcer.diagnostics.*
 import io.mazewall.enforcer.engine.*
 import io.mazewall.enforcer.state.*
+import io.mazewall.platform.MazewallException
 
 /**
  * Exception thrown when a requested security feature is not supported by the running Linux kernel
@@ -12,4 +13,4 @@ import io.mazewall.enforcer.state.*
  */
 public class UnsupportedKernelFeatureException(
     message: String,
-) : UnsupportedOperationException(message)
+) : MazewallException(message)

@@ -91,6 +91,7 @@ class ProfilerJavaApiTest {
         var base = Policy.PURE_COMPUTE_UNSAFE;
         var cwd = Path.of(".");
         assertThrows(IncompleteProfileException.class, behavior::toPolicy);
+        assertThrows(io.mazewall.platform.MazewallException.class, behavior::toPolicy);
         assertThrows(IncompleteProfileException.class, behavior::toDsl);
 
         var coverage = ProfilingCoverage.Companion.infer(

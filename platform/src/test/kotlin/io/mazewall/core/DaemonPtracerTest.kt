@@ -59,7 +59,7 @@ class DaemonPtracerTest {
             if (attempts.size == 2) LinuxNative.SyscallResult.Error(13, -1L) else LinuxNative.SyscallResult.Success(0L)
         }
         DaemonPtracer.authorize(engine, first)
-        assertThrows<IllegalStateException> { DaemonPtracer.authorize(engine, second) }
+        assertThrows<io.mazewall.platform.engine.NativeSyscallException> { DaemonPtracer.authorize(engine, second) }
         DaemonPtracer.authorize(engine, second)
         DaemonPtracer.authorize(engine, first)
         assertEquals(listOf(101L, 202L, 202L, 101L), attempts)

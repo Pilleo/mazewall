@@ -5,6 +5,7 @@ import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.internal.execution.DirectResolutionCapture
+import io.mazewall.platform.MazewallException
 import java.nio.file.Path
 
 /**
@@ -76,11 +77,11 @@ public sealed interface PreparedResolutionRetirement {
     ) : PreparedResolutionRetirement
 }
 
-public sealed class PreparedResolutionPendingException protected constructor() : IllegalStateException("Direct capture retirement is pending")
+public sealed class PreparedResolutionPendingException protected constructor() : MazewallException("Direct capture retirement is pending")
 
 public sealed class PreparedResolutionUnknownException protected constructor(
     history: Throwable,
-) : IllegalStateException("Direct capture retirement is unknown", history)
+) : MazewallException("Direct capture retirement is unknown", history)
 
 internal class DirectPendingException : PreparedResolutionPendingException()
 

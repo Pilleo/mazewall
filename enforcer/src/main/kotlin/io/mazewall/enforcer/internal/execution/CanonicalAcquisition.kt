@@ -12,6 +12,7 @@ import io.mazewall.enforcer.internal.supervisor.SupervisorContext
 import io.mazewall.enforcer.internal.supervisor.SupervisorDaemonManager
 import io.mazewall.ffi.enforcer.internal.CheckedBootstrapAssociation
 import io.mazewall.ffi.enforcer.internal.CheckedBootstrapRequest
+import io.mazewall.platform.fd.FailureBoundary
 import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
 import java.time.Duration

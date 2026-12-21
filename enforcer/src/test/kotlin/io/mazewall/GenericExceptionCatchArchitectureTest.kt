@@ -139,8 +139,6 @@ class GenericExceptionCatchArchitectureTest {
         return when (item.owner.name) {
             "io.mazewall.enforcer.internal.execution.OwnedResultAwait" ->
                 item.name == "await" && params == listOf("kotlin.coroutines.Continuation")
-            "io.mazewall.enforcer.internal.ContainmentFailureKt" ->
-                item.name == "containmentFailureForCaller" && params == listOf("java.lang.Throwable")
             else -> false
         }
     }
@@ -152,8 +150,6 @@ class GenericExceptionCatchArchitectureTest {
             mapOf(
                 "io.mazewall.landlock.LandlockSession" to setOf("tryApplyRuleset"),
                 "io.mazewall.enforcer.api.ContainedExecutors" to setOf("installInternal"),
-                "io.mazewall.enforcer.internal.ContainedExecutorWrapper" to setOf("runTask"),
-                "io.mazewall.enforcer.diagnostics.MazewallEvents" to setOf("emit"),
                 "io.mazewall.ffi.enforcer.networking.ConfinedDeadline\$Companion" to setOf("now"),
                 "io.mazewall.ffi.enforcer.networking.SeccompInstallHandshake" to setOf("publishApplied"),
                 "io.mazewall.platform.fd.FileDescriptor" to setOf("dispatchClose"),
@@ -175,7 +171,7 @@ class GenericExceptionCatchArchitectureTest {
             listOf(
                 "io.mazewall.platform.fd.ResourceRetirement",
                 "io.mazewall.platform.fd.ResourceRetirement\$Companion",
-                "io.mazewall.enforcer.internal.execution.FailureBoundary",
+                "io.mazewall.platform.fd.FailureBoundary",
                 "io.mazewall.enforcer.internal.execution.OwnedDomain",
                 "io.mazewall.enforcer.internal.execution.OwnedInvocation",
                 "io.mazewall.enforcer.internal.execution.PreparedRetirement",
