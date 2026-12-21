@@ -92,7 +92,7 @@ internal class HotSpotProtocol(
     fun summaryEvent(evidence: StructuredProfileEvidence): HotSpotSessionEvent.Summary {
         checkHotSpotProtocol(evidence.finalized, "partial snapshot cannot certify final accounting")
         val final = evidence.summary
-        val value = Json.parseToJsonElement(final.rawJson) as? JsonObject ?: throw HotSpotProtocolException("summary is not an object")
+        val value = Json.parseToJsonElement(final.rawJson).requireJsonObject("summary is not an object")
         val errorFree = !value.containsKey("errors") || value.array("errors").isEmpty()
         return HotSpotSessionEvent.Summary(evidence.sessionId, final.physicalDrainComplete && final.terminalAccountingComplete && errorFree)
     }
@@ -123,6 +123,7 @@ internal class HotSpotProtocol(
             raw
                 ?.takeUnless { it.isString }
                 ?.content
+                ?.takeIf { it.isNotEmpty() && it.all { ch -> ch in '0'..'9' } }
                 ?.toUIntOrNull()
                 ?.takeIf { it in 1u..MAX_LINUX_ERRNO }
                 ?: throw HotSpotProtocolException("invalid errno cause")

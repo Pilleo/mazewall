@@ -96,24 +96,10 @@ internal object HotSpotEvidenceDocument {
         )
     }.toString().also { require(it.length <= MAX_DOCUMENT_CHARS) { "Structured evidence report exceeds size limit" } }
 
-private fun JsonObject.strictUlong(key: String): ULong {
-    val primitive = this[key] as? JsonPrimitive
-    checkHotSpotProtocol(primitive != null, "missing or non-primitive $key")
-    val p = checkNotNull(primitive)
-    checkHotSpotProtocol(!p.isString && p.content.isNotEmpty() && p.content.all { it in '0'..'9' }, "invalid uint64 $key")
-    return p.content.toULongOrNull() ?: throw HotSpotProtocolException("invalid uint64 overflow $key")
-}
-
 private fun JsonObject.requireElement(
     key: String,
     missingMessage: String,
 ): JsonElement = this[key] ?: throw HotSpotProtocolException(missingMessage)
-
-private fun JsonObject.strictUint(key: String): UInt {
-    val u = strictUlong(key)
-    if (u > UInt.MAX_VALUE.toULong()) throw HotSpotProtocolException("uint32 overflow $key")
-    return u.toUInt()
-}
 
 private fun checkedAddULong(
     a: ULong,
@@ -163,42 +149,41 @@ private fun checkedAddULong(
     }
 
     private fun JsonObject.strictInt(key: String): Int {
-        val value = strictUlong(key)
+        val value = ulong(key)
         if (value > Int.MAX_VALUE.toULong()) throw HotSpotProtocolException("int overflow $key")
         return value.toInt()
     }
 
     private fun JsonObject.strictLong(key: String): Long {
-        val value = strictUlong(key)
+        val value = ulong(key)
         if (value > Long.MAX_VALUE.toULong()) throw HotSpotProtocolException("long overflow $key")
         return value.toLong()
     }
 
     private fun decodeReceipt(obj: JsonObject): HotSpotCollectionReceipt {
-        checkHotSpotProtocol(obj.strictUlong("schema") == 1uL, "unsupported collection receipt schema")
+        checkHotSpotProtocol(obj.ulong("schema") == 1uL, "unsupported collection receipt schema")
         val wireElement = obj.requireElement("wireReceipt", "missing wireReceipt")
         val wire = if (wireElement == JsonNull) {
             null
         } else {
-            checkHotSpotProtocol(wireElement is JsonObject, "invalid wireReceipt")
-            val w = wireElement as JsonObject
-            HotSpotWireReceipt(w.strictUlong("records"), w.strictUlong("bytes"), w.text("sha256"), w.boolean("validEof"))
+            val w = wireElement.requireJsonObject("invalid wireReceipt")
+            HotSpotWireReceipt(w.ulong("records"), w.ulong("bytes"), w.text("sha256"), w.boolean("validEof"))
         }
         val c = obj.objectField("counts")
         val charged = c.requireElement("chargedBytes", "missing chargedBytes")
         return HotSpotCollectionReceipt(
             wire,
             HotSpotAccumulatorCounts(
-                admittedOccurrences = c.strictUlong("admittedOccurrences"),
-                retainedOccurrences = c.strictUlong("retainedOccurrences"),
-                discardedOccurrences = c.strictUlong("discardedOccurrences"),
-                admittedRecoveries = c.strictUlong("admittedRecoveries"),
-                retainedRecoveries = c.strictUlong("retainedRecoveries"),
-                discardedRecoveries = c.strictUlong("discardedRecoveries"),
+                admittedOccurrences = c.ulong("admittedOccurrences"),
+                retainedOccurrences = c.ulong("retainedOccurrences"),
+                discardedOccurrences = c.ulong("discardedOccurrences"),
+                admittedRecoveries = c.ulong("admittedRecoveries"),
+                retainedRecoveries = c.ulong("retainedRecoveries"),
+                discardedRecoveries = c.ulong("discardedRecoveries"),
                 retainedBytes = c.strictInt("retainedBytes"),
-                resolved = c.strictUlong("resolved"),
-                unavailable = c.strictUlong("unavailable"),
-                skipped = c.strictUlong("skipped"),
+                resolved = c.ulong("resolved"),
+                unavailable = c.ulong("unavailable"),
+                skipped = c.ulong("skipped"),
                 allPaired = c.boolean("allPaired"),
                 chargedBytes = if (charged == JsonNull) null else c.strictInt("chargedBytes"),
                 admittedPayloadBytes = c.strictLong("admittedPayloadBytes"),
@@ -267,8 +252,7 @@ private fun checkedAddULong(
         val mapper = HotSpotWireMapper(limits)
         val ids = mutableSetOf<String>()
         return records.map { element ->
-            checkHotSpotProtocol(element is JsonObject, "report occurrence is not an object")
-            val item = element as JsonObject
+            val item = element.requireJsonObject("report occurrence is not an object")
             val id = item.text("eventId")
             checkHotSpotProtocol(id.startsWith("$session:") && ids.add(id), "duplicate/foreign report occurrence")
             val packet = buildJsonObject {
@@ -298,7 +282,7 @@ private fun checkedAddULong(
         val terminalPart = checkedAddULong(final.resolved, final.unavailable, "terminal counts")
         val terminalSum = checkedAddULong(terminalPart, final.skipped, "terminal counts")
         checkHotSpotProtocol(terminalSum == final.received, "summary terminal counts do not match received")
-        checkHotSpotProtocol(root.strictUlong("pendingOccurrences") == 0uL, "finalized document cannot have pending occurrences")
+        checkHotSpotProtocol(root.ulong("pendingOccurrences") == 0uL, "finalized document cannot have pending occurrences")
         if (final.received == 0uL && discardedRecoveries == 0uL && discardedOccurrences == 0uL) {
             checkHotSpotProtocol(retained == 0u, "retainedBytes must be zero when zero records are received")
         }
@@ -306,25 +290,26 @@ private fun checkedAddULong(
 
     fun decode(text: String): StructuredProfileEvidence {
         require(text.length <= MAX_DOCUMENT_CHARS) { "Structured evidence report exceeds size limit" }
-        checkDepth(text)
-        val parsed = Json.parseToJsonElement(text)
-        checkHotSpotProtocol(parsed is JsonObject, "evidence report is not an object")
-        val root = parsed as JsonObject
+        checkJsonDepth(text, MAX_DOCUMENT_DEPTH) { throw IllegalArgumentException("Evidence report nesting limit exceeded") }
+        val root = Json.parseToJsonElement(text).requireJsonObject("evidence report is not an object")
         val serializedLossComplete = root.boolean("collectionLossComplete")
-        checkHotSpotProtocol(root.strictUlong("formatVersion") == 1uL, "unsupported evidence report version")
+        checkHotSpotProtocol(root.ulong("formatVersion") == 1uL, "unsupported evidence report version")
         checkHotSpotProtocol(!root.containsKey("policyEligibility") || !root.boolean("policyEligibility"), "diagnostic report cannot grant policy eligibility")
         val runtimeProfile = root.optionalText("runtimeProfile")
-        checkHotSpotProtocol(runtimeProfile == null || runtimeProfile in setOf(HotSpotCaptureExpectation.Strict.runtimeProfile, "otel_hotspot25_observed_v1"), "unsupported diagnostic runtime profile")
+        checkHotSpotProtocol(
+            runtimeProfile == null || runtimeProfile in setOf(HotSpotCaptureExpectation.Strict.runtimeProfile, HotSpotCaptureExpectation.Observed.RUNTIME_PROFILE),
+            "unsupported diagnostic runtime profile",
+        )
         val session = root.text("sessionId")
         checkHotSpotProtocol(session.length in 1..MAX_SESSION_LENGTH, "invalid report session identity")
         val limits = HotSpotReplayLimits()
         val mapped = decodeOccurrences(root.array("records"), session, limits)
         val summary = root.objectField("summary")
         val final = HotSpotReplaySummary(
-            summary.strictUlong("received"),
-            summary.strictUlong("resolved"),
-            summary.strictUlong("unavailable"),
-            summary.strictUlong("skipped"),
+            summary.ulong("received"),
+            summary.ulong("resolved"),
+            summary.ulong("unavailable"),
+            summary.ulong("skipped"),
             summary.boolean("terminalAccountingComplete"),
             summary.boolean("physicalDrainComplete"),
             summary.optionalUlong("observedEventLoss"),
@@ -332,10 +317,10 @@ private fun checkedAddULong(
         )
         val recoveries = root.array("recoveries")
         checkHotSpotProtocol(recoveries.size <= limits.maxTrackedOccurrences, "report recovery limit exceeded")
-        val retained = root.strictUint("retainedBytes")
+        val retained = root.uint("retainedBytes")
         checkHotSpotProtocol(retained <= limits.maxRetainedBytes.toUInt(), "report retention budget exceeded")
-        val discardedOccurrences = root.strictUlong("discardedOccurrences")
-        val discardedRecoveries = root.strictUlong("discardedRecoveries")
+        val discardedOccurrences = root.ulong("discardedOccurrences")
+        val discardedRecoveries = root.ulong("discardedRecoveries")
         val finalized = root.boolean("finalized")
         if (finalized) {
             validateFinalizedReport(root, final, mapped.size, discardedOccurrences, discardedRecoveries, retained)
@@ -343,8 +328,7 @@ private fun checkedAddULong(
         checkHotSpotProtocol(!serializedLossComplete, "serialized collectionLossComplete true cannot be established from document")
         val accountingOutcome = HotSpotCollectionOutcome.Unknown("serialized collectionLossComplete false")
         val receipt = root["collectionReceipt"]?.let { element ->
-            checkHotSpotProtocol(element is JsonObject, "invalid collectionReceipt")
-            decodeReceipt(element as JsonObject).also {
+            decodeReceipt(element.requireJsonObject("invalid collectionReceipt")).also {
                 validateReceipt(it, mapped.size, recoveries.size, discardedOccurrences, discardedRecoveries, retained.toInt(), finalized)
             }
         }
@@ -367,22 +351,4 @@ private fun checkedAddULong(
     }
 
     private fun recoveryText(value: JsonElement): String = (value as? JsonPrimitive)?.takeIf { it.isString }?.content ?: throw HotSpotProtocolException("invalid report recovery")
-
-    private fun checkDepth(text: String) {
-        var depth = 0
-        var quoted = false
-        var escaped = false
-        for (character in text) {
-            when {
-                escaped -> escaped = false
-                quoted && character == '\\' -> escaped = true
-                character == '"' -> quoted = !quoted
-                !quoted && (character == '{' || character == '[') -> {
-                    depth++
-                    require(depth <= MAX_DOCUMENT_DEPTH) { "Evidence report nesting limit exceeded" }
-                }
-                !quoted && (character == '}' || character == ']') -> depth--
-            }
-        }
-    }
 }

@@ -92,3 +92,40 @@ internal fun normalizeExecutableTarget(target: TraceeMemoryReader.LinkTarget): S
         TraceeMemoryReader.LinkTarget.Unreadable,
         -> null
     }
+
+/**
+ * [ProfilerMemoryReader] backed by a captured [TraceeMemoryReader] instance (distinct from
+ * [RealMemoryReader], which dynamically resolves [TraceeMemoryReader.real] per call).
+ */
+internal class EngineBackedMemoryReader(
+    private val delegate: TraceeMemoryReader,
+) : ProfilerMemoryReader {
+    context(arena: NativeArena)
+    override fun readString(
+        tid: Tid,
+        remoteAddr: Long,
+        maxLen: Int,
+    ): String? = with(delegate) { readString(tid, remoteAddr, maxLen) }
+
+    context(arena: NativeArena)
+    override fun readBytes(
+        tid: Tid,
+        remoteAddr: Long,
+        len: Int,
+    ): ByteArray? = with(delegate) { readBytes(tid, remoteAddr, len) }
+
+    context(arena: NativeArena)
+    override fun resolveLink(
+        tid: Tid,
+        link: String,
+    ): String? = with(delegate) { resolveLink(tid, link) }
+
+    context(arena: NativeArena)
+    override fun resolveLinkResult(
+        tid: Tid,
+        link: String,
+    ): TraceeMemoryReader.LinkTarget = with(delegate) { resolveLinkResult(tid, link) }
+
+    context(arena: NativeArena)
+    override fun resolveExecutable(tid: Tid): String? = normalizeExecutableTarget(resolveLinkResult(tid, "exe"))
+}

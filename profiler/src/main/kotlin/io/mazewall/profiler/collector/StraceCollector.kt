@@ -10,6 +10,7 @@ import io.mazewall.profiler.api.ObservationSource
 import io.mazewall.profiler.api.ProfileObservation
 import io.mazewall.profiler.api.TraceableWorkload
 import io.mazewall.profiler.compiler.StraceLogParser
+import io.mazewall.profiler.internal.ProfilerSyscallCatalog
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -121,7 +122,7 @@ internal class StraceCollector(
 
     private fun hasUring(obs: ProfileObservation): Boolean =
         obs is ProfileObservation.Syscall &&
-            obs.name in setOf("IO_URING_SETUP", "IO_URING_ENTER", "IO_URING_REGISTER")
+            obs.name in ProfilerSyscallCatalog.IO_URING_SYSCALLS
 
     private fun spawnAndRead(workloadClass: Class<out TraceableWorkload>): String =
         executeTraceSession(StraceProcessTree::terminate) { tempLogDir, tempOut, tempErr, registerProcess ->

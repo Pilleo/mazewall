@@ -19,6 +19,7 @@ import io.mazewall.profiler.api.ProcessSandboxCompilation
 import io.mazewall.profiler.api.ProfileEvidence
 import io.mazewall.profiler.api.ProfilingCoverage
 import io.mazewall.profiler.api.invalidateForBehaviorMismatch
+import io.mazewall.profiler.api.kotlinStringLiteral
 import io.mazewall.profiler.api.matchesBehavior
 import java.io.IOException
 import java.net.InetAddress
@@ -471,22 +472,7 @@ internal object SubprocessSpecCompiler {
 
     private fun renderPathExpr(path: Path): String = "Path.of(${quoteKotlinString(path.toString())})"
 
-    internal fun quoteKotlinString(raw: String): String =
-        buildString(raw.length + 2) {
-            append('"')
-            for (ch in raw) {
-                when (ch) {
-                    '\\' -> append("\\\\")
-                    '"' -> append("\\\"")
-                    '$' -> append("\\$")
-                    '\n' -> append("\\n")
-                    '\r' -> append("\\r")
-                    '\t' -> append("\\t")
-                    else -> append(ch)
-                }
-            }
-            append('"')
-        }
+    internal fun quoteKotlinString(raw: String): String = kotlinStringLiteral(raw)
 
     private fun collectInterpreterIfDynamic(
         exec: Path,

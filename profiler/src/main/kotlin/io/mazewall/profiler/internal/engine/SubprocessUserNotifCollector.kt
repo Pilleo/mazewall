@@ -30,15 +30,15 @@ import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.ExecArgvResolution
-import io.mazewall.profiler.api.NetworkEndpoint
 import io.mazewall.profiler.api.ObservationCorrelation
 import io.mazewall.profiler.api.ObservationSource
 import io.mazewall.profiler.api.OpenFlagsEvidence
 import io.mazewall.profiler.api.PathResolution
 import io.mazewall.profiler.api.ProfileObservation
 import io.mazewall.profiler.api.SubprocessIoUringMode
-import io.mazewall.profiler.compiler.ObservedTransportProtocol
-import io.mazewall.profiler.internal.SockaddrDecoder
+import io.mazewall.profiler.compiler.ClassifiedEndpoint
+import io.mazewall.profiler.compiler.EndpointClassifier
+import io.mazewall.profiler.internal.ProfilerSyscallCatalog
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
@@ -108,6 +108,7 @@ internal class SubprocessUserNotifCollector(
     private var hadUninspectableOpenFlags = false
     private val ledger = SessionEventLedger()
     private val resolver = SyscallPathResolver(memoryReader, ledger)
+    private val connectResolver = ConnectAddressResolver(memoryReader)
 
     fun requestStop() {
         stopRequested.set(true)
@@ -138,7 +139,7 @@ internal class SubprocessUserNotifCollector(
                 with(arena) {
                     startedLatch.countDown()
                     onReady()
-                    drainComplete = runPollLoop(notifFd, arena)
+                    drainComplete = runPollLoop(notifFd)
                 }
             }
         } finally {
@@ -161,11 +162,8 @@ internal class SubprocessUserNotifCollector(
     }
 
     context(arena: NativeArena)
-    private fun runPollLoop(
-        notifFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
-        nativeArena: NativeArena,
-    ): Boolean {
-        val pollFds = nativeArena.allocate(Layouts.POLLFD_SIZE * 2, Int.SIZE_BYTES.toLong())
+    private fun runPollLoop(notifFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>): Boolean {
+        val pollFds = arena.allocate(Layouts.POLLFD_SIZE * 2, Int.SIZE_BYTES.toLong())
         val pfdNotif = PollFdSegment.of(pollFds.asSlice(0L, Layouts.POLLFD_SIZE))
         val pfdStop = PollFdSegment.of(pollFds.asSlice(Layouts.POLLFD_SIZE, Layouts.POLLFD_SIZE))
         pfdNotif.setFd(notifFd.value)
@@ -173,8 +171,8 @@ internal class SubprocessUserNotifCollector(
         pfdStop.setFd(stopEventFd.value)
         pfdStop.setEvents(NativeConstants.POLLIN)
 
-        val notifSeg = nativeArena.allocate(Layouts.SECCOMP_NOTIF_SIZE, Long.SIZE_BYTES.toLong())
-        val respSeg = nativeArena.allocate(Layouts.SECCOMP_NOTIF_RESP_SIZE, Long.SIZE_BYTES.toLong())
+        val notifSeg = arena.allocate(Layouts.SECCOMP_NOTIF_SIZE, Long.SIZE_BYTES.toLong())
+        val respSeg = arena.allocate(Layouts.SECCOMP_NOTIF_RESP_SIZE, Long.SIZE_BYTES.toLong())
 
         while (true) {
             pfdNotif.setRevents(0)
@@ -187,7 +185,7 @@ internal class SubprocessUserNotifCollector(
                         if (pollRes.value == 0L) {
                             if (stopRequested.get()) PollStepOutcome.Exit(drainComplete = false) else PollStepOutcome.Continue
                         } else {
-                            stepReadyPoll(notifFd, pfdNotif.getRevents(), pfdStop.getRevents(), notifSeg, respSeg, nativeArena)
+                            stepReadyPoll(notifFd, pfdNotif.getRevents(), pfdStop.getRevents(), notifSeg, respSeg)
                         }
                 }
             if (step is PollStepOutcome.Exit) return step.drainComplete
@@ -209,7 +207,6 @@ internal class SubprocessUserNotifCollector(
         stopRevents: Short,
         notifSeg: ManagedSegment,
         respSeg: ManagedSegment,
-        nativeArena: NativeArena,
     ): PollStepOutcome {
         val reventsInt = notifRevents.toInt()
         val hasPollin = (reventsInt and NativeConstants.POLLIN.toInt()) != 0
@@ -219,7 +216,7 @@ internal class SubprocessUserNotifCollector(
         val stopSignaled = ((stopRevents.toInt() and NativeConstants.POLLIN.toInt()) != 0) || stopRequested.get()
 
         if (hasPollin) {
-            return receiveAndHandleOnce(notifFd, notifSeg, respSeg, nativeArena)
+            return receiveAndHandleOnce(notifFd, notifSeg, respSeg)
         }
         return when {
             hasPollhup || hasPollnval ->
@@ -238,12 +235,11 @@ internal class SubprocessUserNotifCollector(
         notifFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
         notifSeg: ManagedSegment,
         respSeg: ManagedSegment,
-        nativeArena: NativeArena,
     ): PollStepOutcome {
         notifSeg.fill(0)
         return when (val outcome = UserNotifReceive.receiveOne(engine.raw, notifFd, notifSeg)) {
             ReceiveOutcome.Received -> {
-                handleReceivedNotification(notifFd, SeccompNotifications.read(notifSeg), respSeg, nativeArena)
+                handleReceivedNotification(notifFd, SeccompNotifications.read(notifSeg), respSeg)
                 PollStepOutcome.Continue
             }
             ReceiveOutcome.RetryAfterPoll, ReceiveOutcome.NotReady ->
@@ -264,7 +260,6 @@ internal class SubprocessUserNotifCollector(
         notifFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
         notif: SeccompNotification,
         respSeg: ManagedSegment,
-        nativeArena: NativeArena,
     ) {
         var replied = false
         try {
@@ -279,7 +274,7 @@ internal class SubprocessUserNotifCollector(
                 } else if (isIoUringSyscall(syscall)) {
                     handleIoUring(notifFd, notif, syscall, respSeg)
                 } else {
-                    processObservedSyscall(notifFd, notif, syscall, respSeg, nativeArena)
+                    processObservedSyscall(notifFd, notif, syscall, respSeg)
                     true
                 }
         } finally {
@@ -295,15 +290,14 @@ internal class SubprocessUserNotifCollector(
         notif: SeccompNotification,
         syscall: Syscall,
         respSeg: ManagedSegment,
-        nativeArena: NativeArena,
     ) {
         if (observations.size >= maxObservations) {
             truncatedByLimit = true
             droppedEvents++
             warnings.add("USER_NOTIF observation limit reached ($maxObservations)")
-        } else if (UserNotifValidation.isNotificationValid(engine.raw, notifFd, notif.id, nativeArena)) {
-            val observation = extractObservation(notifFd, notif, syscall, nativeArena)
-            if (UserNotifValidation.isNotificationValid(engine.raw, notifFd, notif.id, nativeArena)) {
+        } else if (UserNotifValidation.isNotificationValid(engine.raw, notifFd, notif.id, arena)) {
+            val observation = extractObservation(notifFd, notif, syscall)
+            if (UserNotifValidation.isNotificationValid(engine.raw, notifFd, notif.id, arena)) {
                 observation?.let(observations::add)
             }
         }
@@ -341,18 +335,17 @@ internal class SubprocessUserNotifCollector(
         notifFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
         notif: SeccompNotification,
         syscall: Syscall,
-        nativeArena: NativeArena,
     ): ProfileObservation? {
         val tid = Tid(notif.pid)
         val corr = ObservationCorrelation(tid.value, tid)
         val args = notif.args
         return when (syscall) {
             Syscall.SOCKET -> extractSocket(corr, tid, args)
-            Syscall.CONNECT -> extractConnect(notifFd, corr, tid, notif.id, args, nativeArena)
-            Syscall.BIND -> extractBind(corr, tid, args, nativeArena)
-            Syscall.OPEN, Syscall.OPENAT, Syscall.OPENAT2 -> extractOpen(corr, tid, syscall, args, nativeArena)
-            Syscall.EXECVE, Syscall.EXECVEAT -> extractExec(corr, tid, syscall, args, nativeArena)
-            else -> extractPathBearing(corr, tid, syscall, args, nativeArena)
+            Syscall.CONNECT -> extractConnect(notifFd, corr, tid, notif.id, args)
+            Syscall.BIND -> extractBind(corr, tid, args)
+            Syscall.OPEN, Syscall.OPENAT, Syscall.OPENAT2 -> extractOpen(corr, tid, syscall, args)
+            Syscall.EXECVE, Syscall.EXECVEAT -> extractExec(corr, tid, syscall, args)
+            else -> extractPathBearing(corr, tid, syscall, args)
         }
     }
 
@@ -381,19 +374,18 @@ internal class SubprocessUserNotifCollector(
         tid: Tid,
         notifId: Long,
         args: LongArray,
-        nativeArena: NativeArena,
     ): ProfileObservation {
-        val resolution = decodeConnectResolution(tid, args, nativeArena)
+        val resolution = connectResolver.resolveSockaddr(tid, args, Syscall.CONNECT.name)
         return when (resolution) {
             is ConnectResolution.Resolved -> {
                 val baseEndpoint = resolution.endpoint
                 val (tagged, protocol) =
-                    if (isLocalEndpoint(baseEndpoint)) {
+                    if (EndpointClassifier.isLocalHost(baseEndpoint.host)) {
                         baseEndpoint to null
                     } else {
                         val sockfd = args.getOrNull(0)?.toInt() ?: -1
                         val kind = resolveSocketKind(notifFd, notifId, tid, sockfd)
-                        SubprocessSocketInspector.tagEndpoint(baseEndpoint, kind) to socketKindToProtocol(kind)
+                        SubprocessSocketInspector.tagEndpoint(baseEndpoint, kind) to kind.toObservedTransportProtocol()
                     }
                 ProfileObservation.Connect(corr, ObservationSource.USER_NOTIF, tagged).withTransportProtocol(protocol)
             }
@@ -427,44 +419,25 @@ internal class SubprocessUserNotifCollector(
         corr: ObservationCorrelation,
         tid: Tid,
         args: LongArray,
-        nativeArena: NativeArena,
     ): ProfileObservation? {
-        val decoded = decodeConnectResolution(tid, args, nativeArena)
-        return when {
-            decoded is ConnectResolution.Resolved && decoded.endpoint.host.startsWith("unix:") -> {
-                val path = decoded.endpoint.host.removePrefix("unix:")
-                if (path.isNotEmpty()) {
-                    val resolution = PathResolution.Resolved(listOf(path))
-                    ProfileObservation
-                        .Syscall(corr, ObservationSource.USER_NOTIF, Syscall.CREAT.name, paths = listOf(path))
-                        .withPathResolution(resolution)
-                } else {
-                    null
+        val decoded = connectResolver.resolveSockaddr(tid, args, Syscall.BIND.name)
+        return when (decoded) {
+            is ConnectResolution.Resolved ->
+                when (val classified = EndpointClassifier.classify(decoded.endpoint)) {
+                    is ClassifiedEndpoint.UnixPath ->
+                        if (classified.path.isNotEmpty()) {
+                            val resolution = PathResolution.Resolved(listOf(classified.path))
+                            ProfileObservation
+                                .Syscall(corr, ObservationSource.USER_NOTIF, Syscall.CREAT.name, paths = listOf(classified.path))
+                                .withPathResolution(resolution)
+                        } else {
+                            null
+                        }
+                    is ClassifiedEndpoint.UnixAbstract, is ClassifiedEndpoint.Netlink -> null
+                    is ClassifiedEndpoint.Inet -> ProfileObservation.Syscall(corr, ObservationSource.USER_NOTIF, Syscall.BIND.name)
                 }
-            }
-            decoded is ConnectResolution.Resolved &&
-                (decoded.endpoint.host.startsWith("unix-abstract:") || decoded.endpoint.host.startsWith("netlink:")) -> null
-            decoded is ConnectResolution.NotApplicable -> null
-            else -> ProfileObservation.Syscall(corr, ObservationSource.USER_NOTIF, Syscall.BIND.name)
-        }
-    }
-
-    context(arena: NativeArena)
-    private fun decodeConnectResolution(
-        tid: Tid,
-        args: LongArray,
-        nativeArena: NativeArena,
-    ): ConnectResolution {
-        val address = args.getOrNull(1)
-        val length = args.getOrNull(2)?.toInt()
-        if (address == null || address == 0L || length == null || length !in MIN_SOCKADDR_BYTES..SockaddrDecoder.MAX_BYTES) {
-            return ConnectResolution.Failed(ConnectResolution.Reason.INVALID_ARGUMENTS, "socket address out of bounds")
-        }
-        val bytes = with(nativeArena) { memoryReader.readBytes(tid, address, length) }
-        return if (bytes == null || bytes.size != length) {
-            ConnectResolution.Failed(ConnectResolution.Reason.TRUNCATED, "partial or unreadable sockaddr")
-        } else {
-            SockaddrDecoder.decode(bytes)
+            ConnectResolution.NotApplicable -> null
+            is ConnectResolution.Failed -> ProfileObservation.Syscall(corr, ObservationSource.USER_NOTIF, Syscall.BIND.name)
         }
     }
 
@@ -474,17 +447,16 @@ internal class SubprocessUserNotifCollector(
         tid: Tid,
         syscall: Syscall,
         args: LongArray,
-        nativeArena: NativeArena,
     ): ProfileObservation? {
-        val pathResolution = with(nativeArena) { resolver.resolveEvidence(tid, syscall.name, args) }
-        val flags = resolveOpenFlags(tid, syscall, args, nativeArena)
+        val pathResolution = resolver.resolveEvidence(tid, syscall.name, args)
+        val flags = resolveOpenFlags(tid, syscall, args)
         if (flags == null) {
             hadUninspectableOpenFlags = true
             warnings.add("${syscall.name} open flags could not be verified completely")
             return null
         }
         val evidence = OpenFlagsEvidence.Complete(flags)
-        val openerExe = with(nativeArena) { memoryReader.resolveExecutable(tid) }
+        val openerExe = memoryReader.resolveExecutable(tid)
         return ProfileObservation
             .Syscall(
                 correlation = corr,
@@ -503,10 +475,9 @@ internal class SubprocessUserNotifCollector(
         tid: Tid,
         syscall: Syscall,
         args: LongArray,
-        nativeArena: NativeArena,
     ): ProfileObservation {
-        val pathResolution = with(nativeArena) { resolver.resolveEvidence(tid, syscall.name, args) }
-        val execArgv = with(nativeArena) { ExecArgvResolver(memoryReader).resolve(tid, syscall.name, args.toList()) }
+        val pathResolution = resolver.resolveEvidence(tid, syscall.name, args)
+        val execArgv = ExecArgvResolver(memoryReader).resolve(tid, syscall.name, args.toList())
         return ProfileObservation
             .Syscall(
                 correlation = corr,
@@ -522,7 +493,6 @@ internal class SubprocessUserNotifCollector(
         tid: Tid,
         syscall: Syscall,
         args: LongArray,
-        nativeArena: NativeArena,
     ): Long? =
         when (syscall) {
             Syscall.OPEN -> args.getOrNull(1)
@@ -532,7 +502,7 @@ internal class SubprocessUserNotifCollector(
                 val howSize = args.getOrNull(3) ?: 0L
                 val bytes =
                     if (howPtr != 0L && howSize in OPEN_HOW_MIN_SIZE..PAGE_SIZE) {
-                        with(nativeArena) { memoryReader.readBytes(tid, howPtr, howSize.toInt()) }
+                        memoryReader.readBytes(tid, howPtr, howSize.toInt())
                     } else {
                         null
                     }
@@ -547,10 +517,9 @@ internal class SubprocessUserNotifCollector(
         tid: Tid,
         syscall: Syscall,
         args: LongArray,
-        nativeArena: NativeArena,
     ): ProfileObservation {
-        val pathResolution = with(nativeArena) { resolver.resolveEvidence(tid, syscall.name, args) }
-        val openerExe = if (syscall == Syscall.CREAT) with(nativeArena) { memoryReader.resolveExecutable(tid) } else null
+        val pathResolution = resolver.resolveEvidence(tid, syscall.name, args)
+        val openerExe = if (syscall == Syscall.CREAT) memoryReader.resolveExecutable(tid) else null
         return ProfileObservation
             .Syscall(
                 correlation = corr,
@@ -589,12 +558,9 @@ internal class SubprocessUserNotifCollector(
     internal companion object {
         private const val POLL_TIMEOUT_MS = 250
         private const val WAKEUP_COUNTER_BYTES = 8L
-        private const val MIN_SOCKADDR_BYTES = 2
         private const val OPEN_HOW_MIN_SIZE = 24L
         private const val PAGE_SIZE = 4096L
         private const val FLAG_HIGH_SHIFT = 32
-        private val IO_URING_SYSCALLS: Set<Syscall> =
-            setOf(Syscall.IO_URING_SETUP, Syscall.IO_URING_ENTER, Syscall.IO_URING_REGISTER)
 
         internal fun evaluateSessionGate(
             state: SessionGateState,
@@ -640,20 +606,7 @@ internal class SubprocessUserNotifCollector(
             }
         }
 
-        private fun isIoUringSyscall(syscall: Syscall): Boolean = syscall in IO_URING_SYSCALLS
-
-        private fun socketKindToProtocol(kind: SocketKind): ObservedTransportProtocol? =
-            when (kind) {
-                SocketKind.Tcp -> ObservedTransportProtocol.TCP
-                SocketKind.Udp -> ObservedTransportProtocol.UDP
-                SocketKind.Sctp -> ObservedTransportProtocol.SCTP
-                SocketKind.Raw, SocketKind.LocalOrNetlink, SocketKind.Unknown -> null
-            }
-
-        private fun isLocalEndpoint(endpoint: NetworkEndpoint): Boolean =
-            endpoint.host.startsWith("unix:") ||
-                endpoint.host.startsWith("unix-abstract:") ||
-                endpoint.host.startsWith("netlink:")
+        private fun isIoUringSyscall(syscall: Syscall): Boolean = syscall.name in ProfilerSyscallCatalog.IO_URING_SYSCALLS
 
         private fun buildSyscallNumberMap(arch: Arch): Map<Int, Syscall> =
             buildMap {
@@ -665,37 +618,4 @@ internal class SubprocessUserNotifCollector(
                 }
             }
     }
-}
-
-private class EngineBackedMemoryReader(
-    private val delegate: TraceeMemoryReader,
-) : ProfilerMemoryReader {
-    context(arena: NativeArena)
-    override fun readString(
-        tid: Tid,
-        remoteAddr: Long,
-        maxLen: Int,
-    ): String? = with(delegate) { readString(tid, remoteAddr, maxLen) }
-
-    context(arena: NativeArena)
-    override fun readBytes(
-        tid: Tid,
-        remoteAddr: Long,
-        len: Int,
-    ): ByteArray? = with(delegate) { readBytes(tid, remoteAddr, len) }
-
-    context(arena: NativeArena)
-    override fun resolveLink(
-        tid: Tid,
-        link: String,
-    ): String? = with(delegate) { resolveLink(tid, link) }
-
-    context(arena: NativeArena)
-    override fun resolveLinkResult(
-        tid: Tid,
-        link: String,
-    ): TraceeMemoryReader.LinkTarget = with(delegate) { resolveLinkResult(tid, link) }
-
-    context(arena: NativeArena)
-    override fun resolveExecutable(tid: Tid): String? = normalizeExecutableTarget(resolveLinkResult(tid, "exe"))
 }

@@ -36,18 +36,23 @@ internal class ScopedBehaviorEngine(
     private val scopeSeqGen = AtomicLong(0L)
     private val procSelfFd: Path = Path.of("/proc/self/fd")
 
-    @Volatile
-    private var cachedProbeError: String? = null
+    private sealed interface ProbeResult {
+        data object Supported : ProbeResult
+
+        data class Unsupported(
+            val reason: String,
+        ) : ProbeResult
+    }
 
     @Volatile
-    private var probeCompleted: Boolean = false
+    private var probeResult: ProbeResult? = null
 
     @Volatile
     private var cachedHarness: HarnessExclusionDetector.Detection? = null
 
     fun isSupported(options: ScopeOptions = ScopeOptions.defaults()): Boolean {
         if (!isLinux() || !isProcSelfFdReadable()) return false
-        if (cachedKernelProbeError() != null) return false
+        if (cachedProbeResult() is ProbeResult.Unsupported) return false
         val needsJfr = options.vanishedSocketPolicy == VanishedSocketPolicy.JFR_DISAMBIGUATED || options.detectEphemeralViaJfr
         return !needsJfr || JfrSocketWriteRecorder.isAvailable()
     }
@@ -81,8 +86,9 @@ internal class ScopedBehaviorEngine(
         check(isProcSelfFdReadable()) {
             "ScopedProfiler requires readable /proc/self/fd (fail-closed)."
         }
-        cachedKernelProbeError()?.let { reason ->
-            throw UnsupportedKernelFeatureException("ScopedProfiler kernel probe failed: $reason")
+        val probe = cachedProbeResult()
+        if (probe is ProbeResult.Unsupported) {
+            throw UnsupportedKernelFeatureException("ScopedProfiler kernel probe failed: ${probe.reason}")
         }
         if (options.vanishedSocketPolicy == VanishedSocketPolicy.JFR_DISAMBIGUATED || options.detectEphemeralViaJfr) {
             check(JfrSocketWriteRecorder.isAvailable()) {
@@ -93,14 +99,11 @@ internal class ScopedBehaviorEngine(
 
     private fun isProcSelfFdReadable(): Boolean = Files.isDirectory(procSelfFd) && Files.isReadable(procSelfFd)
 
-    private fun cachedKernelProbeError(): String? {
-        if (probeCompleted) return cachedProbeError
+    private fun cachedProbeResult(): ProbeResult {
+        probeResult?.let { return it }
         return synchronized(this) {
-            if (!probeCompleted) {
-                cachedProbeError = sensor.probeKernelSupport()
-                probeCompleted = true
-            }
-            cachedProbeError
+            probeResult ?: (sensor.probeKernelSupport()?.let(ProbeResult::Unsupported) ?: ProbeResult.Supported)
+                .also { probeResult = it }
         }
     }
 
@@ -147,10 +150,10 @@ internal class ScopedBehaviorEngine(
                 val wrapped = dump?.ringWrapped ?: false
 
                 val effects = mutableListOf<SbobEffect>()
-                effects += attributeTransfers(delta.transfers, dump)
-                effects += resolveVanishedSockets(delta.vanished, dump, wrapped, options.vanishedSocketPolicy)
+                effects += ScopedEffectAttributor.attributeTransfers(delta.transfers, dump)
+                effects += ScopedEffectAttributor.resolveVanishedSockets(delta.vanished, dump, wrapped, options.vanishedSocketPolicy)
                 if (options.detectEphemeralViaJfr && dump != null && !wrapped) {
-                    effects += findEphemeralJfrWrites(dump, delta, before, after, options)
+                    effects += ScopedEffectAttributor.findEphemeralJfrWrites(dump, delta, before, after, options, harness)
                 }
                 effects += delta.ioUringActivities
                 return ScopedBillOfBehavior(name, effects, wrapped)
@@ -167,137 +170,144 @@ internal class ScopedBehaviorEngine(
                 JfrSocketWriteRecorder.releaseScope()
             }
         }
+    }
+}
 
-        private fun attributeTransfers(
-            transfers: List<SbobEffect.TcpTransfer>,
-            dump: JfrWindowDump?,
-        ): List<SbobEffect.TcpTransfer> =
-            transfers.map { transfer ->
-                val match = dump?.events?.firstOrNull {
-                    it.bytesWritten > 0L && it.port == transfer.remotePort && hostsMatch(it.address, transfer.remoteHost)
-                }
-                if (match != null) {
-                    SbobEffect.TcpTransfer(
-                        remoteHost = transfer.remoteHost,
-                        remotePort = transfer.remotePort,
-                        bytesDelta = transfer.bytesDelta,
-                        socketKey = transfer.socketKey,
-                        attribution = CallAttribution.JfrStackTrace(match.threadName, match.topFrames),
-                    )
-                } else {
-                    transfer
-                }
+internal object ScopedEffectAttributor {
+    fun attributeTransfers(
+        transfers: List<SbobEffect.TcpTransfer>,
+        dump: JfrWindowDump?,
+    ): List<SbobEffect.TcpTransfer> =
+        transfers.map { transfer ->
+            val match = dump?.events?.firstOrNull {
+                it.bytesWritten > 0L && it.port == transfer.remotePort && hostsMatch(it.address, transfer.remoteHost)
             }
-
-        private fun resolveVanishedSockets(
-            vanished: List<SbobEffect.VanishedSocket>,
-            dump: JfrWindowDump?,
-            ringWrapped: Boolean,
-            policy: VanishedSocketPolicy,
-        ): List<SbobEffect> {
-            if (policy == VanishedSocketPolicy.FAIL_CLOSED || ringWrapped || dump == null) {
-                return vanished
-            }
-            return vanished.mapNotNull { socket ->
-                val matches = dump.events.filter {
-                    it.bytesWritten > 0L && it.port == socket.remotePort && hostsMatch(it.address, socket.remoteHost)
-                }
-                if (matches.isEmpty()) {
-                    null
-                } else {
-                    val first = matches.first()
-                    val totalBytes = matches.sumOf { it.bytesWritten }
-                    SbobEffect.TcpTransfer(
-                        remoteHost = socket.remoteHost,
-                        remotePort = socket.remotePort,
-                        bytesDelta = totalBytes,
-                        socketKey = socket.socketKey,
-                        attribution = CallAttribution.JfrStackTrace(first.threadName, first.topFrames),
-                    )
-                }
+            if (match != null) {
+                SbobEffect.TcpTransfer(
+                    remoteHost = transfer.remoteHost,
+                    remotePort = transfer.remotePort,
+                    bytesDelta = transfer.bytesDelta,
+                    socketKey = transfer.socketKey,
+                    attribution = CallAttribution.JfrStackTrace(match.threadName, match.topFrames),
+                )
+            } else {
+                transfer
             }
         }
 
-        private fun findEphemeralJfrWrites(
-            dump: JfrWindowDump,
-            delta: TcpConservationDelta,
-            before: TcpSnapshot,
-            after: TcpSnapshot,
-            options: ScopeOptions,
-        ): List<SbobEffect.TcpTransfer> {
-            val explained = buildExplainedPairs(delta, before, after, options)
-            val wildcardHosts = options.excludedEndpoints.filter { it.port == null }.map { normalizeIpHost(it.host) }
-            val aggregated = LinkedHashMap<Pair<String, Int>, SbobEffect.TcpTransfer>()
-            for (ev in dump.events) {
-                if (ev.bytesWritten <= 0L) continue
-                val normHost = normalizeIpHost(ev.address)
-                val isExplained = explained.any { (h, p) -> p == ev.port && hostsMatch(normHost, h) } ||
-                    wildcardHosts.any { hostsMatch(normHost, it) } ||
-                    (isLoopbackHost(normHost) && ev.port in harness.excludedRemotePorts)
-                if (isExplained) continue
-                val key = normHost to ev.port
-                val existing = aggregated[key]
-                if (existing == null) {
-                    aggregated[key] = SbobEffect.TcpTransfer(
-                        remoteHost = normHost,
-                        remotePort = ev.port,
-                        bytesDelta = ev.bytesWritten,
-                        socketKey = SocketIdentity(0L, 0L),
-                        attribution = CallAttribution.JfrStackTrace(ev.threadName, ev.topFrames),
-                    )
-                } else {
-                    aggregated[key] = SbobEffect.TcpTransfer(
-                        remoteHost = existing.remoteHost,
-                        remotePort = existing.remotePort,
-                        bytesDelta = existing.bytesDelta + ev.bytesWritten,
-                        socketKey = existing.socketKey,
-                        attribution = existing.attribution,
-                    )
-                }
-            }
-            return aggregated.values.toList()
+    fun resolveVanishedSockets(
+        vanished: List<SbobEffect.VanishedSocket>,
+        dump: JfrWindowDump?,
+        ringWrapped: Boolean,
+        policy: VanishedSocketPolicy,
+    ): List<SbobEffect> {
+        if (policy == VanishedSocketPolicy.FAIL_CLOSED || ringWrapped || dump == null) {
+            return vanished
         }
-
-        private fun buildExplainedPairs(
-            delta: TcpConservationDelta,
-            before: TcpSnapshot,
-            after: TcpSnapshot,
-            options: ScopeOptions,
-        ): Set<Pair<String, Int>> {
-            val pairs = HashSet<Pair<String, Int>>()
-            delta.transfers.forEach { pairs += normalizeIpHost(it.remoteHost) to it.remotePort }
-            delta.vanished.forEach { pairs += normalizeIpHost(it.remoteHost) to it.remotePort }
-            options.excludedEndpoints.forEach { ep -> ep.port?.let { port -> pairs += normalizeIpHost(ep.host) to port } }
-
-            val allSockets = before.sockets.values + after.sockets.values
-            for (sock in allSockets) {
-                if (isHarnessSocketRecord(sock)) {
-                    pairs += normalizeIpHost(sock.remote.host) to sock.remote.port
-                }
+        return vanished.mapNotNull { socket ->
+            val matches = dump.events.filter {
+                it.bytesWritten > 0L && it.port == socket.remotePort && hostsMatch(it.address, socket.remoteHost)
             }
-            if (options.excludeInJvmListeningSockets) {
-                addListeningPairs(pairs, allSockets, before.listeningPorts + after.listeningPorts)
+            if (matches.isEmpty()) {
+                null
+            } else {
+                val first = matches.first()
+                val totalBytes = matches.sumOf { it.bytesWritten }
+                SbobEffect.TcpTransfer(
+                    remoteHost = socket.remoteHost,
+                    remotePort = socket.remotePort,
+                    bytesDelta = totalBytes,
+                    socketKey = socket.socketKey,
+                    attribution = CallAttribution.JfrStackTrace(first.threadName, first.topFrames),
+                )
             }
-            return pairs
         }
+    }
 
-        private fun isHarnessSocketRecord(sock: TcpSocketRecord): Boolean =
-            sock.key in harness.excludedSocketKeys ||
-                sock.local?.let { it.port in harness.excludedLocalPorts } == true
+    fun findEphemeralJfrWrites(
+        dump: JfrWindowDump,
+        delta: TcpConservationDelta,
+        before: TcpSnapshot,
+        after: TcpSnapshot,
+        options: ScopeOptions,
+        harness: HarnessExclusionDetector.Detection,
+    ): List<SbobEffect.TcpTransfer> {
+        val explained = buildExplainedPairs(delta, before, after, options, harness)
+        val wildcardHosts = options.excludedEndpoints.filter { it.port == null }.map { normalizeIpHost(it.host) }
+        val aggregated = LinkedHashMap<Pair<String, Int>, SbobEffect.TcpTransfer>()
+        for (ev in dump.events) {
+            if (ev.bytesWritten <= 0L) continue
+            val normHost = normalizeIpHost(ev.address)
+            val isExplained = explained.any { (h, p) -> p == ev.port && hostsMatch(normHost, h) } ||
+                wildcardHosts.any { hostsMatch(normHost, it) } ||
+                (isLoopbackHost(normHost) && ev.port in harness.excludedRemotePorts)
+            if (isExplained) continue
+            val key = normHost to ev.port
+            val existing = aggregated[key]
+            if (existing == null) {
+                aggregated[key] = SbobEffect.TcpTransfer(
+                    remoteHost = normHost,
+                    remotePort = ev.port,
+                    bytesDelta = ev.bytesWritten,
+                    socketKey = SocketIdentity(0L, 0L),
+                    attribution = CallAttribution.JfrStackTrace(ev.threadName, ev.topFrames),
+                )
+            } else {
+                aggregated[key] = SbobEffect.TcpTransfer(
+                    remoteHost = existing.remoteHost,
+                    remotePort = existing.remotePort,
+                    bytesDelta = existing.bytesDelta + ev.bytesWritten,
+                    socketKey = existing.socketKey,
+                    attribution = existing.attribution,
+                )
+            }
+        }
+        return aggregated.values.toList()
+    }
 
-        private fun addListeningPairs(
-            pairs: MutableSet<Pair<String, Int>>,
-            sockets: List<TcpSocketRecord>,
-            listeningPorts: Set<Int>,
-        ) {
-            for (sock in sockets) {
-                val local = sock.local ?: continue
-                if (local.isLoopback && local.port in listeningPorts) {
-                    pairs += normalizeIpHost(sock.remote.host) to sock.remote.port
-                }
-                if (sock.remote.isLoopback && sock.remote.port in listeningPorts) {
-                    pairs += normalizeIpHost(local.host) to local.port
-                }
+    private fun buildExplainedPairs(
+        delta: TcpConservationDelta,
+        before: TcpSnapshot,
+        after: TcpSnapshot,
+        options: ScopeOptions,
+        harness: HarnessExclusionDetector.Detection,
+    ): Set<Pair<String, Int>> {
+        val pairs = HashSet<Pair<String, Int>>()
+        delta.transfers.forEach { pairs += normalizeIpHost(it.remoteHost) to it.remotePort }
+        delta.vanished.forEach { pairs += normalizeIpHost(it.remoteHost) to it.remotePort }
+        options.excludedEndpoints.forEach { ep -> ep.port?.let { port -> pairs += normalizeIpHost(ep.host) to port } }
+
+        val allSockets = before.sockets.values + after.sockets.values
+        for (sock in allSockets) {
+            if (isHarnessSocketRecord(sock, harness)) {
+                pairs += normalizeIpHost(sock.remote.host) to sock.remote.port
+            }
+        }
+        if (options.excludeInJvmListeningSockets) {
+            addListeningPairs(pairs, allSockets, before.listeningPorts + after.listeningPorts)
+        }
+        return pairs
+    }
+
+    private fun isHarnessSocketRecord(
+        sock: TcpSocketRecord,
+        harness: HarnessExclusionDetector.Detection,
+    ): Boolean =
+        sock.key in harness.excludedSocketKeys ||
+            sock.local?.let { it.port in harness.excludedLocalPorts } == true
+
+    private fun addListeningPairs(
+        pairs: MutableSet<Pair<String, Int>>,
+        sockets: List<TcpSocketRecord>,
+        listeningPorts: Set<Int>,
+    ) {
+        for (sock in sockets) {
+            val local = sock.local ?: continue
+            if (local.isLoopback && local.port in listeningPorts) {
+                pairs += normalizeIpHost(sock.remote.host) to sock.remote.port
+            }
+            if (sock.remote.isLoopback && sock.remote.port in listeningPorts) {
+                pairs += normalizeIpHost(local.host) to local.port
             }
         }
     }

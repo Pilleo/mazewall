@@ -9,6 +9,7 @@ import io.mazewall.profiler.api.OpenFlagsEvidence
 import io.mazewall.profiler.api.PathResolutionFailure
 import io.mazewall.profiler.api.ProfileObservation
 import io.mazewall.profiler.api.combinePathResolution
+import io.mazewall.profiler.internal.ProfilerSyscallCatalog
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.CharBuffer
@@ -55,47 +56,6 @@ internal object StraceLogParser {
     private val inetRev = Regex("""sin_addr=inet_addr\("([^"]+)"\).*sin_port=htons\((\d+)\)""")
     private val inet6 = Regex("""sin6_port=htons\((\d+)\).*inet_pton\(AF_INET6,\s*"([^"]+)"""")
     private val inet6Rev = Regex("""inet_pton\(AF_INET6,\s*"([^"]+)".*sin6_port=htons\((\d+)\)""")
-
-    private val pathOperands = mapOf(
-        "OPEN" to intArrayOf(0),
-        "CREAT" to intArrayOf(0),
-        "UNLINK" to intArrayOf(0),
-        "RMDIR" to intArrayOf(0),
-        "MKDIR" to intArrayOf(0),
-        "CHDIR" to intArrayOf(0),
-        "CHROOT" to intArrayOf(0),
-        "ACCESS" to intArrayOf(0),
-        "STAT" to intArrayOf(0),
-        "LSTAT" to intArrayOf(0),
-        "CHMOD" to intArrayOf(0),
-        "CHOWN" to intArrayOf(0),
-        "LCHOWN" to intArrayOf(0),
-        "TRUNCATE" to intArrayOf(0),
-        "UTIME" to intArrayOf(0),
-        "UTIMES" to intArrayOf(0),
-        "READLINK" to intArrayOf(0),
-        "EXECVE" to intArrayOf(0),
-        "LINK" to intArrayOf(0, 1),
-        "SYMLINK" to intArrayOf(0, 1),
-        "RENAME" to intArrayOf(0, 1),
-        "OPENAT" to intArrayOf(1),
-        "OPENAT2" to intArrayOf(1),
-        "EXECVEAT" to intArrayOf(1),
-        "NEWFSTATAT" to intArrayOf(1),
-        "FSTATAT" to intArrayOf(1),
-        "UNLINKAT" to intArrayOf(1),
-        "MKDIRAT" to intArrayOf(1),
-        "FACCESSAT" to intArrayOf(1),
-        "FACCESSAT2" to intArrayOf(1),
-        "FCHMODAT" to intArrayOf(1),
-        "FCHOWNAT" to intArrayOf(1),
-        "READLINKAT" to intArrayOf(1),
-        "UTIMENSAT" to intArrayOf(1),
-        "SYMLINKAT" to intArrayOf(0, 2),
-        "LINKAT" to intArrayOf(1, 3),
-        "RENAMEAT" to intArrayOf(1, 3),
-        "RENAMEAT2" to intArrayOf(1, 3),
-    )
 
     public class StraceParseResult(
         observations: List<ProfileObservation>,
@@ -170,7 +130,7 @@ internal object StraceLogParser {
     ): ParsedPaths {
         val pathFailures = mutableListOf<PathResolutionFailure>()
         val paths = buildList {
-            (pathOperands[syscallName] ?: intArrayOf()).forEachIndexed { pathIndex, operandIndex ->
+            ProfilerSyscallCatalog.stracePathOperandIndices(syscallName).forEachIndexed { pathIndex, operandIndex ->
                 when (val decoded = operands.getOrNull(operandIndex)?.decodeQuoted()) {
                     is DecodedPath.Complete -> add(decoded.value)
 
