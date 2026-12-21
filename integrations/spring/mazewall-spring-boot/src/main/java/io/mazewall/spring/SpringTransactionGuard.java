@@ -78,13 +78,11 @@ public final class SpringTransactionGuard implements MethodInterceptor {
             throw rejected("NESTED requires enabled JDBC savepoints");
         }
         var rules = (RuleBasedTransactionAttribute) attribute;
-        Method implementation = org.springframework.core.BridgeMethodResolver.findBridgedMethod(org.springframework.aop.support.AopUtils.getMostSpecificMethod(method, target));
+        Method implementation = SpringDeploymentSupport.bridgedSpecificMethod(method, target);
         if (implementation.getReturnType().isRecord()) {
             if (!rules.rollbackOn(new SpringRecordResults.InvalidValue())) throw rejected("Record result validation must roll back before commit");
-            switch (propagation) {
-                case TransactionDefinition.PROPAGATION_REQUIRED, TransactionDefinition.PROPAGATION_REQUIRES_NEW,
-                     TransactionDefinition.PROPAGATION_NESTED, TransactionDefinition.PROPAGATION_MANDATORY -> { }
-                default -> throw rejected("Bounded record validation requires a physical JDBC transaction");
+            if (!SpringDeploymentSupport.isPhysicalTransactionPropagation(propagation)) {
+                throw rejected("Bounded record validation requires a physical JDBC transaction");
             }
         }
         var bridge = new TransactionalFailureBridge(new IllegalStateException("rollback compatibility probe"), null);
@@ -121,7 +119,7 @@ public final class SpringTransactionGuard implements MethodInterceptor {
         gate();
         try {
             Object value = invocation.proceed();
-            Method implementation = org.springframework.core.BridgeMethodResolver.findBridgedMethod(org.springframework.aop.support.AopUtils.getMostSpecificMethod(invocation.getMethod(), invocation.getThis().getClass()));
+            Method implementation = SpringDeploymentSupport.bridgedSpecificMethod(invocation.getMethod(), invocation.getThis().getClass());
             SpringRecordResults.validateValue(implementation.getReturnType(), value);
             gate();
             return value;
