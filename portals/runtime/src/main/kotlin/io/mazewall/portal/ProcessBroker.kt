@@ -10,6 +10,9 @@ import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 import java.util.Collections
@@ -149,6 +152,7 @@ public class ProcessBroker internal constructor(
     private val startupHandshake = StartupHandshake(
         workerProfile = workerProfile,
         launchContract = launchContract,
+        limits = limits,
         sockets = sockets,
         acceptedHandoffs = registries.acceptedHandoffs,
         retireHandoff = workerOwnership::retireHandoff,
@@ -265,7 +269,18 @@ public class ProcessBroker internal constructor(
 
     public fun echo(text: String): String {
         val payload = text.toByteArray(StandardCharsets.UTF_8)
-        return call(PortalMethod.Echo, payload, emptyList()) { reply -> reply.toString(StandardCharsets.UTF_8) }
+        return call(PortalMethod.Echo, payload, emptyList()) { reply ->
+            try {
+                StandardCharsets.UTF_8
+                    .newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(reply))
+                    .toString()
+            } catch (invalid: CharacterCodingException) {
+                throw PortalMalformedPayloadException("portal echo reply is not valid UTF-8", cause = invalid)
+            }
+        }
     }
 
     public fun invoke(
@@ -315,7 +330,9 @@ public class ProcessBroker internal constructor(
 
     public fun checksum(fd: Capability.ReadFd): Int =
         call(PortalMethod.Checksum, ByteArray(0), listOf(fd)) { payload ->
-            require(payload.size == INT_BYTES) { "checksum must be 4 bytes" }
+            if (payload.size != INT_BYTES) {
+                throw PortalMalformedPayloadException("checksum must be $INT_BYTES bytes, got ${payload.size}")
+            }
             ((payload[0].toInt() and BYTE_MASK) shl BYTE_SHIFT_3) or
                 ((payload[1].toInt() and BYTE_MASK) shl BYTE_SHIFT_2) or
                 ((payload[2].toInt() and BYTE_MASK) shl BYTE_SHIFT_1) or
@@ -481,15 +498,20 @@ public class ProcessBroker internal constructor(
             }
 
         fun rawInvoke(
-            payload: ByteArray,
+            exactWireBytes: Int,
             grants: List<Capability.ReadFd>,
+            encode: () -> ByteArray,
         ): ByteArray {
             rejectDuplicateGrants(grants)
-            return admission.withAdmission(payload.size, grants.size, PortalInvocationRetirement.deadline(this@ProcessBroker)) { deadline ->
-                val reservation = policy.requestBytes.reserve(OWNED_WIRE_COPIES * payload.size.toLong())
+            return admission.withAdmission(exactWireBytes, grants.size, PortalInvocationRetirement.deadline(this@ProcessBroker)) { deadline ->
+                val reservation = policy.requestBytes.reserve(OWNED_WIRE_COPIES * exactWireBytes.toLong())
                 val resources = PortalSnapshotResources(reservation, deadline)
                 executeWithSnapshotResources(resources, grants) {
                     admission.withReplyReservation {
+                        val payload = encode()
+                        check(payload.size == exactWireBytes) {
+                            "raw portal encoded request size ${payload.size} did not match reserved $exactWireBytes bytes"
+                        }
                         callAdmitted(PortalInternalMethods.RAW_INVOKE, payload, resources.grants, { it }, deadline)
                     }
                 }

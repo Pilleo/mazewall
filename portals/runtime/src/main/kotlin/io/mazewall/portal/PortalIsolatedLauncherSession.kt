@@ -115,7 +115,7 @@ internal class PortalIsolatedLauncherSession(
                 PortalIsolatedLauncherSessionEffect.DeliverHandoff -> {
                     val prepared = runtime.resources as? SessionResources.WorkerPrepared
                         ?: error("handoff delivery requires a prepared worker")
-                    deliver(controlSocket, control, request, prepared.worker, startupDeadline)
+                    deliver(control, request, prepared.worker, startupDeadline)
                     runtime.advance(PortalIsolatedLauncherSessionEvent.HandoffDelivered)
                 }
                 PortalIsolatedLauncherSessionEffect.AwaitControlClose -> {
@@ -133,7 +133,6 @@ internal class PortalIsolatedLauncherSession(
     }
 
     private fun deliver(
-        controlSocket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         control: PortalChannel,
         request: PortalIsolatedLaunchRequest,
         worker: PortalIsolatedPreparedWorker,
@@ -151,9 +150,7 @@ internal class PortalIsolatedLauncherSession(
             PortalFrame(PortalKind.Response, 0, PortalIsolatedLaunchReceipt.METHOD, receipt.encode(), 0),
             deadline,
         )
-        check(sockets.sendDescriptor(controlSocket, worker.workerSocket)) {
-            "isolated launcher could not deliver worker channel"
-        }
+        control.sendDescriptor(worker.workerSocket, deadline)
         worker.closeWorkerSocket(sockets)
     }
 

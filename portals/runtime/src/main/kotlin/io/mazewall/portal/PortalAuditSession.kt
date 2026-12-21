@@ -20,7 +20,8 @@ internal class PortalAuditMonitor(
     private val config: PortalDenialObservation,
     private val reader: PortalDenialReader,
 ) {
-    private val live = mutableSetOf<UUID>()
+    private val provisional = mutableSetOf<UUID>()
+    private val serving = mutableSetOf<UUID>()
     private val verified = mutableSetOf<UUID>()
     private var closed = false
 
@@ -32,15 +33,23 @@ internal class PortalAuditMonitor(
         canary: Path,
     ): PortalAuditSession {
         check(!closed)
-        live.add(id)
+        provisional.add(id)
         refresh(PortalDenialCoverageFailure.UNVERIFIED)
         return PortalAuditSession(config, id, pid, canary, this, group)
     }
 
     @Synchronized
     fun verified(id: UUID) {
-        if (id in live) {
+        if (id in provisional || id in serving) {
             verified.add(id)
+            refresh(PortalDenialCoverageFailure.UNVERIFIED)
+        }
+    }
+
+    @Synchronized
+    fun publish(id: UUID) {
+        if (provisional.remove(id) || id in serving) {
+            serving.add(id)
             refresh(PortalDenialCoverageFailure.UNVERIFIED)
         }
     }
@@ -60,14 +69,16 @@ internal class PortalAuditMonitor(
 
     @Synchronized
     fun retired(id: UUID) {
-        live.remove(id)
+        provisional.remove(id)
+        serving.remove(id)
         verified.remove(id)
         refresh(PortalDenialCoverageFailure.UNVERIFIED)
     }
 
     @Synchronized
-    fun requireCoverage() {
-        if (config.required && reader.coverage !is PortalDenialCoverage.Active) {
+    fun requireCoverage(workerInstanceId: UUID? = null) {
+        val workerCovered = workerInstanceId == null || workerInstanceId in verified
+        if (config.required && (closed || reader.coverage !is PortalDenialCoverage.Active || !workerCovered)) {
             throw PortalCallException("Required Portal denial observation is unavailable", PortalInvocationEvidence.NOT_STARTED)
         }
     }
@@ -81,7 +92,8 @@ internal class PortalAuditMonitor(
     private fun refresh(failure: PortalDenialCoverageFailure) {
         val coverage = when {
             closed -> PortalDenialCoverage.Unavailable(PortalDenialCoverageFailure.CLOSED)
-            verified.isNotEmpty() && verified == live -> PortalDenialCoverage.Active(PortalDenialSource.LANDLOCK)
+            serving.isNotEmpty() && serving.all { it in verified } -> PortalDenialCoverage.Active(PortalDenialSource.LANDLOCK)
+            serving.isEmpty() && verified.isNotEmpty() && verified == provisional -> PortalDenialCoverage.Active(PortalDenialSource.LANDLOCK)
             else -> PortalDenialCoverage.Unavailable(failure)
         }
         reader.publish(PortalDenialRecord.CoverageChanged(coverage))
@@ -110,6 +122,13 @@ internal class PortalAuditSession(
         .name("portal-audit-$id")
         .inheritInheritableThreadLocals(false)
         .start(::collect)
+
+    val workerInstanceId: UUID
+        get() = id
+
+    fun markPublished() {
+        monitor.publish(id)
+    }
 
     fun awaitWatch(deadline: Deadline) {
         val registered = watching.await(minOf(REGISTRATION_TIMEOUT_MS, deadline.remainingMillis()).toLong(), TimeUnit.MILLISECONDS)

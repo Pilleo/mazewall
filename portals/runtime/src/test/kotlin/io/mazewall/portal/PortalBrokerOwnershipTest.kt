@@ -124,4 +124,22 @@ class PortalBrokerOwnershipTest {
         owner.close()
         assertEquals(1, closes.get())
     }
+
+    @Test
+    fun `error during close leaves failed state and allows subsequent close retry`() {
+        val owner = PortalBrokerOwnership<AutoCloseable>(5_000L)
+        val fatal = AssertionError("close-fatal")
+        val attempts = AtomicInteger()
+        owner.acquire("group", {
+            AutoCloseable {
+                if (attempts.incrementAndGet() == 1) throw fatal
+            }
+        }) {}
+        val firstFailure = assertFailsWith<AssertionError> { owner.close() }
+        assertSame(fatal, firstFailure)
+        assertFalse(owner.isAccepting())
+        // Subsequent close retries cleanup instead of returning silently from a stuck Closing state.
+        owner.close()
+        assertEquals(2, attempts.get())
+    }
 }

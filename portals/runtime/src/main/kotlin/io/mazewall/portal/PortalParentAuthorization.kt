@@ -10,14 +10,26 @@ public data class PortalParentAuthorization(
     public val launch: String,
     public val resources: String = "none",
     public val isolatedLaunch: PortalIsolatedLaunchIdentity? = null,
+    public val maxRequestBytes: Int = PortalFrame.MAX_PAYLOAD,
+    public val maxResponseBytes: Int = PortalFrame.MAX_PAYLOAD,
+    public val maxCapabilities: Int = PortalFrame.MAX_FDS,
 ) {
     public constructor(session: String, childPid: Long) : this(session, childPid, PortalLaunchProfile().contract().identity)
+
+    private val hasCustomTransportBounds: Boolean
+        get() =
+            maxRequestBytes != PortalFrame.MAX_PAYLOAD ||
+                maxResponseBytes != PortalFrame.MAX_PAYLOAD ||
+                maxCapabilities != PortalFrame.MAX_FDS
 
     init {
         require(session.matches(Regex("[0-9a-f]{32}"))) { "invalid parent startup session" }
         require(childPid > 0) { "invalid parent-authorized child PID" }
         require(launch.matches(Regex("[0-9a-f]{64}"))) { "invalid parent-authorized launch identity" }
         require(resources == "none" || resources.matches(Regex("[0-9a-f]{64}"))) { "invalid parent resource identity" }
+        require(maxRequestBytes in 1..PortalFrame.MAX_PAYLOAD) { "invalid parent-authorized maxRequestBytes" }
+        require(maxResponseBytes in 1..PortalFrame.MAX_PAYLOAD) { "invalid parent-authorized maxResponseBytes" }
+        require(maxCapabilities in 0..PortalFrame.MAX_FDS) { "invalid parent-authorized maxCapabilities" }
     }
 
     public fun frame(): PortalFrame = PortalFrame(PortalKind.Request, 0, METHOD, record(), 0)
@@ -30,6 +42,11 @@ public data class PortalParentAuthorization(
             isolatedLaunch?.let { append(it.recordFields()) }
             AsciiRecordCodec.appendField(this, "launch", launch)
             AsciiRecordCodec.appendField(this, "resources", resources)
+            if (hasCustomTransportBounds) {
+                AsciiRecordCodec.appendField(this, "maxRequestBytes", maxRequestBytes)
+                AsciiRecordCodec.appendField(this, "maxResponseBytes", maxResponseBytes)
+                AsciiRecordCodec.appendField(this, "maxCapabilities", maxCapabilities)
+            }
         }
 
     public fun acknowledgement(): PortalFrame = PortalFrame(PortalKind.Response, 0, METHOD, frame().payload, 0)
@@ -45,12 +62,30 @@ public data class PortalParentAuthorization(
             expectedLaunch: String = PortalLaunchProfile().contract().identity,
             expectedResources: String = "none",
             expectedIsolatedLaunch: PortalIsolatedLaunchIdentity? = null,
-        ): PortalParentAuthorization =
-            acceptExpected(
-            frame,
-            PortalParentAuthorization(expectedSession, actualPid, expectedLaunch, expectedResources, expectedIsolatedLaunch),
-            PortalKind.Request,
-        )
+            expectedMaxRequestBytes: Int? = null,
+            expectedMaxResponseBytes: Int? = null,
+            expectedMaxCapabilities: Int? = null,
+        ): PortalParentAuthorization {
+            val actual = decode(frame, PortalKind.Request)
+            val boundsMatch =
+                (expectedMaxRequestBytes == null || actual.maxRequestBytes == expectedMaxRequestBytes) &&
+                    (expectedMaxResponseBytes == null || actual.maxResponseBytes == expectedMaxResponseBytes) &&
+                    (expectedMaxCapabilities == null || actual.maxCapabilities == expectedMaxCapabilities)
+            require(
+                PortalParentGate.evaluate(
+                    PortalParentGatePhase.WAITING,
+                    actual.session == expectedSession &&
+                        actual.childPid == actualPid &&
+                        actual.launch == expectedLaunch &&
+                        actual.resources == expectedResources &&
+                        actual.isolatedLaunch == expectedIsolatedLaunch &&
+                        boundsMatch,
+                ) == PortalParentGatePhase.AUTHORIZED,
+            ) {
+                "parent startup authorization does not match this session and child"
+            }
+            return actual
+        }
 
         public fun acceptAcknowledgement(
             frame: PortalFrame,
@@ -59,10 +94,22 @@ public data class PortalParentAuthorization(
             expectedLaunch: String = PortalLaunchProfile().contract().identity,
             expectedResources: String = "none",
             expectedIsolatedLaunch: PortalIsolatedLaunchIdentity? = null,
+            expectedMaxRequestBytes: Int = PortalFrame.MAX_PAYLOAD,
+            expectedMaxResponseBytes: Int = PortalFrame.MAX_PAYLOAD,
+            expectedMaxCapabilities: Int = PortalFrame.MAX_FDS,
         ): PortalParentAuthorization =
             acceptExpected(
             frame,
-            PortalParentAuthorization(expectedSession, actualPid, expectedLaunch, expectedResources, expectedIsolatedLaunch),
+            PortalParentAuthorization(
+                expectedSession,
+                actualPid,
+                expectedLaunch,
+                expectedResources,
+                expectedIsolatedLaunch,
+                expectedMaxRequestBytes,
+                expectedMaxResponseBytes,
+                expectedMaxCapabilities,
+            ),
             PortalKind.Response,
         )
 
@@ -119,11 +166,18 @@ public data class PortalParentAuthorization(
             val bytes = frame.payload.copyToByteArray()
             val lines = AsciiRecordCodec.decodeLines(bytes, "parent startup authorization")
             val isolated = lines.firstOrNull() == "format=3"
-            val expectedKeys =
+            val baseKeys =
                 if (isolated) {
                     listOf("format", "session", "childPid", "launchId", "brokerVisiblePid", "launch", "resources")
                 } else {
                     listOf("format", "session", "childPid", "launch", "resources")
+                }
+            val hasBounds = lines.size == baseKeys.size + 3
+            val expectedKeys =
+                if (hasBounds) {
+                    baseKeys + listOf("maxRequestBytes", "maxResponseBytes", "maxCapabilities")
+                } else {
+                    baseKeys
                 }
             val values = AsciiRecordCodec.decodeFieldValues(lines, expectedKeys, "parent startup authorization")
             require(values[0] == if (isolated) "3" else "2") { "unsupported parent startup authorization format" }
@@ -138,6 +192,7 @@ public data class PortalParentAuthorization(
                     null
                 }
             val tail = if (isolated) 5 else 3
+            val (maxRequestBytes, maxResponseBytes, maxCapabilities) = decodeTransportBounds(values, tail + 2, hasBounds)
             val permit =
                 PortalParentAuthorization(
                     session = values[1],
@@ -145,10 +200,35 @@ public data class PortalParentAuthorization(
                     launch = values[tail],
                     resources = values[tail + 1],
                     isolatedLaunch = isolatedIdentity,
+                    maxRequestBytes = maxRequestBytes,
+                    maxResponseBytes = maxResponseBytes,
+                    maxCapabilities = maxCapabilities,
                 )
             require(permit.record().contentEquals(bytes)) { "noncanonical parent startup authorization" }
             return permit
         }
+
+        private fun decodeTransportBounds(
+            values: List<String>,
+            startIndex: Int,
+            hasBounds: Boolean,
+        ): Triple<Int, Int, Int> =
+            if (hasBounds) {
+                Triple(
+                    decodeStrictInt(values[startIndex], "maxRequestBytes"),
+                    decodeStrictInt(values[startIndex + 1], "maxResponseBytes"),
+                    decodeStrictInt(values[startIndex + 2], "maxCapabilities"),
+                )
+            } else {
+                Triple(PortalFrame.MAX_PAYLOAD, PortalFrame.MAX_PAYLOAD, PortalFrame.MAX_FDS)
+            }
+
+        private fun decodeStrictInt(
+            raw: String,
+            label: String,
+        ): Int =
+            raw.toIntOrNull()?.takeIf { it.toString() == raw }
+                ?: throw IllegalArgumentException("invalid parent-authorized $label")
     }
 }
 

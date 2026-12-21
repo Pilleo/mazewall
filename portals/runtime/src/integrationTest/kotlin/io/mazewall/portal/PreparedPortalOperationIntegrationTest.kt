@@ -36,6 +36,8 @@ interface OwnedEchoService {
     fun echo(value: String): String
 }
 
+@OptIn(io.mazewall.platform.lifecycle.MazewallInternal::class)
+@PortalGeneratedContract("builtin-echo-fixture")
 class OwnedEchoServicePortalStub(
     private val broker: ProcessBroker,
 ) : OwnedEchoService {

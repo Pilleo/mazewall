@@ -107,7 +107,7 @@ class PortalGeneratedDescriptorTest {
             val failure = assertFailsWith<IllegalArgumentException> {
                 bootstrapWorkerDispatchers(PortalDispatcherTable.Builder(), null, loader)
             }
-            assertTrue(failure.message.orEmpty().contains("dispatcher schema"), failure.message)
+            assertTrue(failure.message.orEmpty().contains("schema does not match"), failure.message)
         }
     }
 
@@ -128,6 +128,36 @@ class PortalGeneratedDescriptorTest {
                 workerArtifact = "published.portal-worker.jar",
             ),
         )
+
+    @Test
+    fun `worker rejects a dispatcher missing PortalGeneratedContract before creating services`() {
+        val root = directory.resolve("META-INF/mazewall/portal")
+        root.resolve("services").createDirectories()
+        root.resolve("services.index").writeText("published-echo\n")
+        val manifest =
+            io.mazewall.portal.PortalServiceManifestCodec.encode(
+                io.mazewall.portal.PortalServiceManifest(
+                    serviceId = io.mazewall.portal.PortalServiceId("published-echo"),
+                    contractName = PublishedTableEchoService::class.java.name,
+                    implementationName = "missing.Implementation",
+                    dispatcherName = ClosingCapabilityPortalDispatcher::class.java.name,
+                    schemaId = "sha256:test",
+                    isolationGroup = "published",
+                    instanceMode = io.mazewall.portal.PortalInstanceMode.STATEFUL_SINGLETON,
+                    policyProfile = "restricted",
+                    workerArtifact = "published.portal-worker.jar",
+                ),
+            )
+        root.resolve("services/published-echo").writeText(manifest)
+        root.resolve(PublishedTableEchoService::class.java.name).writeText(ClosingCapabilityPortalDispatcher::class.java.name)
+
+        URLClassLoader(arrayOf(directory.toUri().toURL()), javaClass.classLoader).use { loader ->
+            val failure = assertFailsWith<IllegalArgumentException> {
+                bootstrapWorkerDispatchers(PortalDispatcherTable.Builder(), null, loader)
+            }
+            assertTrue(failure.message.orEmpty().contains("missing @PortalGeneratedContract"), failure.message)
+        }
+    }
 
     @Test
     fun `worker rejects incompatible manifests in one isolation group before descriptor loading`() {

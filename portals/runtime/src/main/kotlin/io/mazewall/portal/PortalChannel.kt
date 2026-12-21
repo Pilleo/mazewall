@@ -43,9 +43,9 @@ public class PortalPeerClosedException : java.io.EOFException("portal peer close
 public class PortalChannel(
     private val socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
     private val sockets: SocketManager = RealSocketManager,
-    private val sendPayloadLimit: Int = PortalFrame.MAX_PAYLOAD,
-    private val receivePayloadLimit: Int = PortalFrame.MAX_PAYLOAD,
-    private val capabilityLimit: Int = PortalFrame.MAX_FDS,
+    @Volatile private var sendPayloadLimit: Int = PortalFrame.MAX_PAYLOAD,
+    @Volatile private var receivePayloadLimit: Int = PortalFrame.MAX_PAYLOAD,
+    @Volatile private var capabilityLimit: Int = PortalFrame.MAX_FDS,
 ) : AutoCloseable {
     @MazewallInternal
     public companion object {
@@ -64,6 +64,25 @@ public class PortalChannel(
     init {
         require(sendPayloadLimit in 1..PortalFrame.MAX_PAYLOAD && receivePayloadLimit in 1..PortalFrame.MAX_PAYLOAD)
         require(capabilityLimit in 0..PortalFrame.MAX_FDS)
+    }
+
+    @MazewallInternal
+    public fun configureTransportBounds(
+        sendPayloadLimit: Int,
+        receivePayloadLimit: Int,
+        capabilityLimit: Int,
+    ) {
+        require(sendPayloadLimit in 1..PortalFrame.MAX_PAYLOAD && receivePayloadLimit in 1..PortalFrame.MAX_PAYLOAD)
+        require(capabilityLimit in 0..PortalFrame.MAX_FDS)
+        PortalAdmission.acquire(ioGate, Deadline.afterMillis(DEFAULT_TIMEOUT_MS), closed::get)
+        try {
+            check(!closed.get()) { "portal channel is closed" }
+            this.sendPayloadLimit = sendPayloadLimit
+            this.receivePayloadLimit = receivePayloadLimit
+            this.capabilityLimit = capabilityLimit
+        } finally {
+            ioGate.unlock()
+        }
     }
 
     @MazewallInternal
@@ -122,6 +141,15 @@ public class PortalChannel(
 
     @MazewallInternal
     public fun receiveControl(deadline: Deadline): PortalFrame = receiveBounded(deadline, MAX_CONTROL_BYTES, 0).first
+
+    internal fun sendDescriptor(
+        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        deadline: Deadline,
+    ) {
+        terminalOnFailure(deadline) {
+            io.sendDescriptor(fd, deadline)
+        }
+    }
 
     internal fun <R : FileDescriptorRole> receiveDescriptor(
         role: R,

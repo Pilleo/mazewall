@@ -32,8 +32,8 @@ internal object Portal {
             "refusing to load ${stubClass.name} as a portal stub"
         }
         val generated = stubClass.getAnnotation(PortalGeneratedContract::class.java)
-        require(generated == null || generated.schemaId == schemaId) {
-            "Generated stub $stubName schema does not match the registered Portal contract"
+        require(generated != null && generated.schemaId == schemaId) {
+            "Generated stub $stubName is missing @PortalGeneratedContract or its schema does not match the registered Portal contract"
         }
         val ctor =
             try {

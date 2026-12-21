@@ -50,4 +50,52 @@ class PortalParentAuthorizationTest {
         assertEquals(PortalParentGatePhase.REJECTED, PortalParentGate.evaluate(PortalParentGatePhase.REJECTED, true))
         assertFailsWith<IllegalStateException> { PortalParentGate.evaluate(PortalParentGatePhase.AUTHORIZED, true) }
     }
+
+    @Test
+    fun `custom transport bounds round-trip and reject acknowledgement mismatch or non-canonical defaults`() {
+        val custom =
+            PortalParentAuthorization(
+                session = "0123456789abcdef0123456789abcdef",
+                childPid = 42,
+                launch = "a".repeat(64),
+                resources = "b".repeat(64),
+                maxRequestBytes = 4096,
+                maxResponseBytes = 2048,
+                maxCapabilities = 2,
+            )
+        val accepted = PortalParentAuthorization.accept(custom.frame(), custom.session, 42, custom.launch, custom.resources)
+        assertEquals(custom, accepted)
+        assertEquals(
+            custom,
+            PortalParentAuthorization.acceptAcknowledgement(
+                custom.acknowledgement(),
+                custom.session,
+                42,
+                custom.launch,
+                custom.resources,
+                expectedMaxRequestBytes = 4096,
+                expectedMaxResponseBytes = 2048,
+                expectedMaxCapabilities = 2,
+            ),
+        )
+        assertFailsWith<IllegalArgumentException> {
+            PortalParentAuthorization.acceptAcknowledgement(
+                custom.acknowledgement(),
+                custom.session,
+                42,
+                custom.launch,
+                custom.resources,
+                expectedMaxRequestBytes = 4096,
+                expectedMaxResponseBytes = 1024,
+                expectedMaxCapabilities = 2,
+            )
+        }
+        val nonCanonical =
+            "format=2\nsession=${custom.session}\nchildPid=42\nlaunch=${custom.launch}\nresources=${custom.resources}\n" +
+                "maxRequestBytes=${PortalFrame.MAX_PAYLOAD}\nmaxResponseBytes=${PortalFrame.MAX_PAYLOAD}\nmaxCapabilities=${PortalFrame.MAX_FDS}\n"
+        val badFrame = PortalFrame(PortalKind.Request, 0, PortalParentAuthorization.METHOD, nonCanonical.toByteArray(Charsets.US_ASCII), 0)
+        assertFailsWith<IllegalArgumentException> {
+            PortalParentAuthorization.accept(badFrame, custom.session, 42, custom.launch, custom.resources)
+        }
+    }
 }

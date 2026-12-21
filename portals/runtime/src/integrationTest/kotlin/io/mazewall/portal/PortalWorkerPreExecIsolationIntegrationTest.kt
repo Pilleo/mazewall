@@ -213,7 +213,7 @@ class PortalWorkerPreExecIsolationIntegrationTest {
                 "PreExecProbeDispatcher.java" to DISPATCHER_JAVA,
                 "PreExecProbeImpl.java" to PROBE_IMPL_JAVA,
             ).map { (name, content) -> src.resolve(name).also { Files.writeString(it, content) } }
-        val args = listOf("-d", classes.toString()) + files.map(Path::toString)
+        val args = listOf("-cp", System.getProperty("java.class.path"), "-d", classes.toString()) + files.map(Path::toString)
         check(ToolProvider.getSystemJavaCompiler().run(null, null, null, *args.toTypedArray()) == 0) {
             "Probe Java fixture compilation failed"
         }
@@ -257,6 +257,7 @@ class PortalWorkerPreExecIsolationIntegrationTest {
             package fixture;
             import java.nio.charset.StandardCharsets;
             import java.util.List;
+            @io.mazewall.portal.PortalGeneratedContract(schemaId = "pre-exec-probe-fixture")
             public class PreExecProbeDispatcher {
                 public static final PreExecProbeDispatcher INSTANCE = new PreExecProbeDispatcher();
                 public int[] getMETHOD_IDS() { return new int[] { 4242 }; }

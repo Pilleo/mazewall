@@ -18,6 +18,7 @@ import io.mazewall.portal.PortalFrame
 import io.mazewall.portal.PortalMethod
 import io.mazewall.portal.PortalPeerClosedException
 import io.mazewall.portal.PortalReadTimeoutException
+import io.mazewall.portal.PortalRequestWriter
 import io.mazewall.portal.PortalWorkerArgs
 import io.mazewall.portal.PortalWorkerReady
 import java.nio.file.AccessDeniedException
@@ -167,7 +168,14 @@ public object PortalWorkerMain {
                     installContainment = installContainment,
                     requiredPolicy = requiredPolicy,
                     requireLandlockSignalScope = requireLandlockSignalScope,
-                    createDispatcher = { createWorkerDispatcher(rawConfig, group, auditCanary) { rawHandle = it } },
+                    createDispatcher = {
+                        createWorkerDispatcher(
+                            rawConfig = rawConfig,
+                            group = group,
+                            auditCanary = auditCanary,
+                            maxResponseBytes = startup?.maxResponseBytes ?: PortalFrame.MAX_PAYLOAD,
+                        ) { rawHandle = it }
+                    },
                     publishReady = {
                         if (parentSession != null) {
                             val checked = requireNotNull(startup)
@@ -190,12 +198,13 @@ public object PortalWorkerMain {
         rawConfig: RawPortalWorkerConfig?,
         group: String?,
         auditCanary: Path?,
+        maxResponseBytes: Int,
         onRawHandle: (RawPortalDispatcherHandle) -> Unit,
     ): PortalWorkerDispatcher {
         auditCanary?.let(::verifyAuditCanary)
         if (rawConfig != null) {
             return RawPortalWorkerBootstrap
-                .createDispatcher(rawConfig, PortalWorkerMain::class.java.classLoader)
+                .createDispatcher(rawConfig, PortalWorkerMain::class.java.classLoader, maxResponseBytes)
                 .also(onRawHandle)
                 .dispatcher
         }
@@ -208,12 +217,14 @@ public object PortalWorkerMain {
         )
         val dispatcherTable = builder.build()
         return PortalWorkerDispatcher { method, payload, fds ->
-            when (method) {
-                is PortalMethod.Generated -> dispatcherTable.dispatchOrNull(method, payload, fds) ?: throw UnknownPortalMethod(method)
-                PortalMethod.Echo,
-                PortalMethod.Checksum,
-                PortalMethod.Sleep,
-                -> PortalBuiltinDispatch.handle(method, payload, fds)
+            PortalRequestWriter.withReplyLimit(maxResponseBytes) {
+                when (method) {
+                    is PortalMethod.Generated -> dispatcherTable.dispatchOrNull(method, payload, fds) ?: throw UnknownPortalMethod(method)
+                    PortalMethod.Echo,
+                    PortalMethod.Checksum,
+                    PortalMethod.Sleep,
+                    -> PortalBuiltinDispatch.handle(method, payload, fds)
+                }
             }
         }
     }
@@ -235,6 +246,7 @@ public object PortalWorkerMain {
         val resources: String,
         val isolatedLaunch: io.mazewall.portal.PortalIsolatedLaunchIdentity?,
         val deadline: io.mazewall.platform.lifecycle.Deadline,
+        val maxResponseBytes: Int = PortalFrame.MAX_PAYLOAD,
     ) {
         fun toReady(policyBaseline: String): PortalWorkerReady =
             PortalWorkerReady(
@@ -299,6 +311,11 @@ public object PortalWorkerMain {
                 io.mazewall.portal.PortalParentAuthorization
                     .acceptIsolated(authorization, session, pid, launch.identity, resources, isolatedLaunchId)
             }
+        channel.configureTransportBounds(
+            sendPayloadLimit = permit.maxResponseBytes,
+            receivePayloadLimit = permit.maxRequestBytes,
+            capabilityLimit = permit.maxCapabilities,
+        )
         if (!preExecLandlock) {
             channel.checkStartupDescriptors(launch)
         }
@@ -312,6 +329,7 @@ public object PortalWorkerMain {
             resources = resources,
             isolatedLaunch = permit.isolatedLaunch,
             deadline = deadline,
+            maxResponseBytes = permit.maxResponseBytes,
         )
     }
 

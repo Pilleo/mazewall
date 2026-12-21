@@ -61,11 +61,11 @@ public object RawPortalProtocol {
         }
     }
 
-    public fun encodeRequest(
+    public fun exactRequestWireBytes(
         toolId: String,
         payload: ByteArray,
         maxBytes: Int,
-    ): ByteArray {
+    ): Int {
         validateToolId(toolId)
         val exactWireBytes = WIRE_FIELD_OVERHEAD_BYTES + toolId.length.toLong() + payload.size.toLong()
         if (exactWireBytes > maxBytes.toLong()) {
@@ -74,6 +74,15 @@ public object RawPortalProtocol {
                 PortalInvocationEvidence.NOT_STARTED,
             )
         }
+        return exactWireBytes.toInt()
+    }
+
+    public fun encodeRequest(
+        toolId: String,
+        payload: ByteArray,
+        maxBytes: Int,
+    ): ByteArray {
+        exactRequestWireBytes(toolId, payload, maxBytes)
         return PortalRequestWriter(maxBytes)
             .apply {
                 string(toolId)

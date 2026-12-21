@@ -76,7 +76,6 @@ internal fun <T> callAdmittedFlow(
         throw PortalCallException("portal RPC failed", cause = expectedRpcFailure)
     } catch (fatal: Error) {
         retireFatalUnreturnedSlot(returnedToPool, slot, fatal, context.destroySlotNow, context.scheduleRecycle)
-        raiseBrokerFailure(fatal)
     } finally {
         context.recordTiming(
             PortalInvocationTiming(
@@ -95,7 +94,7 @@ private fun ensureAuditCoverage(
     scheduleRecycle: (WorkerSlot) -> Unit,
 ) {
     try {
-        policy.audit?.requireCoverage()
+        policy.audit?.requireCoverage(slot.audit?.workerInstanceId)
     } catch (unavailable: PortalCallException) {
         if (slot.process.isAlive) returnToPoolOrDestroy(slot) else scheduleRecycle(slot)
         raiseBrokerFailure(unavailable)
@@ -156,15 +155,16 @@ private fun retireFatalUnreturnedSlot(
     fatal: Error,
     destroySlotNow: (WorkerSlot) -> Boolean,
     scheduleRecycle: (WorkerSlot) -> Unit,
-) {
-    if (returnedToPool) return
+): Nothing {
+    if (returnedToPool) raiseBrokerFailure(fatal)
     PortalInvocationRetirement.retain(slot.retired, fatal)
     val retirement = io.mazewall.platform.fd
         .ResourceRetirement()
     retirement.record(fatal)
     retirement.attempt { destroySlotNow(slot) }
     retirement.attempt { scheduleRecycle(slot) }
-    retirement.finishFailure()
+    retirement.finish()
+    raiseBrokerFailure(fatal)
 }
 
 @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [host-boundary] Isolate host decodeReply Exceptions so healthy workers return to pool while protocol/fatal failures retire them.

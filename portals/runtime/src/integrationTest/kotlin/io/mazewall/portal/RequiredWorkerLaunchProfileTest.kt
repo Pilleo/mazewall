@@ -46,6 +46,7 @@ class RequiredWorkerLaunchProfileTest {
             """
             package fixture;
             import io.mazewall.portal.*;
+            @io.mazewall.portal.PortalGeneratedContract(schemaId = "schema")
             public class Nested_13_LaunchFixture_8_ContractPortalStub implements LaunchFixture.Contract {
                 private final ProcessBroker broker;
                 public Nested_13_LaunchFixture_8_ContractPortalStub(ProcessBroker broker) { this.broker = broker; }
@@ -812,6 +813,7 @@ class RequiredWorkerLaunchProfileTest {
                         return sample.length;
                     }
                 }
+                @io.mazewall.portal.PortalGeneratedContract(schemaId = "schema")
                 public static class Dispatcher {
                     public static final Dispatcher INSTANCE = new Dispatcher();
                     public int[] getMETHOD_IDS() { return new int[] {102030}; }

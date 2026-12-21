@@ -200,6 +200,18 @@ internal class RawPortalWorkerBootstrapTest {
                 oversized.dispatcher.dispatch(PortalInternalMethods.RAW_INVOKE, req, emptyList())
             }
         }
+        // Tighter configured maxResponseBytes rejects smaller handler responses before send.
+        RawPortalWorkerBootstrap
+            .createDispatcher(
+            RawPortalWorkerConfig("test.handlers.EchoRawHandler", listOf(jar)),
+            RawPortalWorkerMainOrAppLoader(),
+            maxResponseBytes = 4,
+        ).useHandle { bounded ->
+            val req = RawPortalProtocol.encodeRequest("echo", byteArrayOf(1, 2, 3, 4, 5), 1024)
+            assertThrows(PortalMalformedPayloadException::class.java) {
+                bounded.dispatcher.dispatch(PortalInternalMethods.RAW_INVOKE, req, emptyList())
+            }
+        }
     }
 
     @Test

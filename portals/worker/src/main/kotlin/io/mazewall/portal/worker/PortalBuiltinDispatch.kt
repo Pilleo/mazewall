@@ -1,9 +1,9 @@
 package io.mazewall.portal.worker
 
+import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.engine.LinuxNative
-import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
@@ -48,14 +48,18 @@ internal object PortalBuiltinDispatch {
         val adler = Adler32()
         NativeArena.ofConfined().use { arena ->
             val buf = arena.allocate(4096)
+            val chunk = ByteArray(4096)
             while (true) {
                 when (val res = LinuxNative.memory.read(fd, buf, 4096)) {
-                    is LinuxNative.SyscallResult.Error<*> -> error("checksum read errno=${res.errno}")
+                    is LinuxNative.SyscallResult.Error<*> -> {
+                        if (res.errno == NativeConstants.EINTR) continue
+                        error("checksum read errno=${res.errno}")
+                    }
                     is LinuxNative.SyscallResult.Success -> {
                         if (res.value <= 0L) break
-                        val chunk = ByteArray(res.value.toInt())
-                        ManagedSegment.copy(buf, 0L, chunk, 0, chunk.size)
-                        adler.update(chunk)
+                        val readBytes = res.value.toInt()
+                        ManagedSegment.copy(buf, 0L, chunk, 0, readBytes)
+                        adler.update(chunk, 0, readBytes)
                     }
                 }
             }

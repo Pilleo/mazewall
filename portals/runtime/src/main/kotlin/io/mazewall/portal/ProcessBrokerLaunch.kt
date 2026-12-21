@@ -393,6 +393,7 @@ internal class WorkerLaunchPreparer(
 internal class StartupHandshake(
     private val workerProfile: PortalWorkerProfile,
     private val launchContract: PortalLaunchContract,
+    private val limits: PortalRuntimeLimits,
     private val sockets: SocketManager,
     private val acceptedHandoffs: MutableSet<AcceptedSocketHandoff>,
     private val retireHandoff: (AcceptedSocketHandoff) -> Unit,
@@ -409,7 +410,19 @@ internal class StartupHandshake(
         check(active()) { "portal worker acquisition cancelled before parent authorization" }
         val resources = measureAuthorizationResources(process, preExec)
         PortalMeasurementBudget(deadline, active).check()
-        channel.sendControl(PortalParentAuthorization(parentSession, process.workerPid, launchContract.identity, resources, process.isolatedIdentity).frame(), deadline)
+        channel.sendControl(
+            PortalParentAuthorization(
+                session = parentSession,
+                childPid = process.workerPid,
+                launch = launchContract.identity,
+                resources = resources,
+                isolatedLaunch = process.isolatedIdentity,
+                maxRequestBytes = limits.maxRequestBytes,
+                maxResponseBytes = limits.maxResponseBytes,
+                maxCapabilities = limits.maxCapabilities,
+            ).frame(),
+            deadline,
+        )
         PortalParentAuthorization.acceptAcknowledgement(
             channel.receiveControl(deadline),
             parentSession,
@@ -417,6 +430,9 @@ internal class StartupHandshake(
             launchContract.identity,
             resources,
             process.isolatedIdentity,
+            limits.maxRequestBytes,
+            limits.maxResponseBytes,
+            limits.maxCapabilities,
         )
         val policyBaseline = preExec?.policyBaseline ?: PortalWorkerReady.BASELINE
         PortalWorkerReady.accept(
