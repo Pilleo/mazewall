@@ -26,12 +26,9 @@ internal object SealedSpawnerClasspath {
         allowDirectoryEntries: Boolean,
         anchors: List<Class<*>> = CORE_ANCHORS,
     ): List<Path> {
-        val rawPaths =
-            if (explicitOverride.isNotEmpty()) {
-                explicitOverride
-            } else {
-                anchors.map(::codeSourcePath)
-            }
+        val rawPaths = explicitOverride.ifEmpty {
+            anchors.map(::codeSourcePath)
+        }
         val deduplicated = LinkedHashSet<Path>()
         for (entry in rawPaths) {
             val canonical = canonicalizeEntry(entry, allowDirectoryEntries)

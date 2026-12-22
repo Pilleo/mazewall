@@ -9,6 +9,8 @@ internal interface DaemonRunner {
 
 internal class RealDaemonRunner(
     private val exitFn: (Int) -> Unit = { kotlin.system.exitProcess(it) },
+    // SUPPRESSION-RATIONALE: [host-boundary] Non-owning default reader over daemon stdin; closing it would close System.in.
+    @Suppress("MissingUseCall")
     private val stdinReader: java.io.Reader = System.`in`.reader(),
     private val engineFactory: (String) -> ProfilerDaemonEngine = {
         ProfilerDaemonEngine(

@@ -330,53 +330,54 @@ internal object ConfinedHelperProtocol {
 
     fun encode(frame: Frame): ByteArray {
         val payload = ByteArrayOutputStream()
-        val output = DataOutputStream(payload)
-        output.owner(frame.binding.owner)
-        output.digest(frame.binding.manifestDigest)
-        val tag = when (frame) {
-            is Frame.Setup -> {
-                output.metadata(frame.manifest.ancestry, frame.manifest.capabilities)
-                0x40
-            }
-            is Frame.Control -> frame.tag.wire
-            is Frame.Root -> {
-                require(frame.index in if (frame.tag == RootTag.Complete) 2..65 else 0..64)
-                output.writeShort(frame.index)
-                frame.tag.wire
-            }
-            is Frame.Read -> {
-                output.requestId(frame.request.id)
-                output.writeByte(frame.request.purpose.wire)
-                output.writeShort(frame.request.index)
-                output.text(frame.request.suffix, 4095)
-                0x41
-            }
-            is Frame.Result -> {
-                output.requestId(frame.id)
-                frame.tag.wire
-            }
-            is Frame.Denied -> {
-                output.requestId(frame.id)
-                require(frame.errno in 1..4095)
-                output.writeInt(frame.errno)
-                0x53
-            }
-            is Frame.Rejected -> {
-                require(frame.errno == null || frame.errno in 1..4095)
-                output.writeShort(frame.reason.wire)
-                output.writeInt(frame.errno ?: 0)
-                0x51
-            }
-            is Frame.Stop -> {
-                output.writeByte(frame.reason.wire)
-                frame.tag.wire
-            }
-            is Frame.Retired -> {
-                require(frame.helperPid.value > 0 && frame.helperStartTicks > 0)
-                output.writeByte(frame.reason.wire)
-                output.writeInt(frame.helperPid.value)
-                output.writeLong(frame.helperStartTicks)
-                0x5b
+        val tag = DataOutputStream(payload).use { output ->
+            output.owner(frame.binding.owner)
+            output.digest(frame.binding.manifestDigest)
+            when (frame) {
+                is Frame.Setup -> {
+                    output.metadata(frame.manifest.ancestry, frame.manifest.capabilities)
+                    0x40
+                }
+                is Frame.Control -> frame.tag.wire
+                is Frame.Root -> {
+                    require(frame.index in if (frame.tag == RootTag.Complete) 2..65 else 0..64)
+                    output.writeShort(frame.index)
+                    frame.tag.wire
+                }
+                is Frame.Read -> {
+                    output.requestId(frame.request.id)
+                    output.writeByte(frame.request.purpose.wire)
+                    output.writeShort(frame.request.index)
+                    output.text(frame.request.suffix, 4095)
+                    0x41
+                }
+                is Frame.Result -> {
+                    output.requestId(frame.id)
+                    frame.tag.wire
+                }
+                is Frame.Denied -> {
+                    output.requestId(frame.id)
+                    require(frame.errno in 1..4095)
+                    output.writeInt(frame.errno)
+                    0x53
+                }
+                is Frame.Rejected -> {
+                    require(frame.errno == null || frame.errno in 1..4095)
+                    output.writeShort(frame.reason.wire)
+                    output.writeInt(frame.errno ?: 0)
+                    0x51
+                }
+                is Frame.Stop -> {
+                    output.writeByte(frame.reason.wire)
+                    frame.tag.wire
+                }
+                is Frame.Retired -> {
+                    require(frame.helperPid.value > 0 && frame.helperStartTicks > 0)
+                    output.writeByte(frame.reason.wire)
+                    output.writeInt(frame.helperPid.value)
+                    output.writeLong(frame.helperStartTicks)
+                    0x5b
+                }
             }
         }
         require(payload.size() <= MAX_PAYLOAD_BYTES)
@@ -444,11 +445,11 @@ internal object ConfinedHelperProtocol {
         capabilities: List<HelperCapability>,
     ): ByteArray {
         val bytes = ByteArrayOutputStream()
-        DataOutputStream(bytes).apply {
-            write("MWB4R1\u0000".toByteArray(Charsets.US_ASCII))
-            writeShort(1)
-            owner(binding)
-            metadata(ancestry, capabilities)
+        DataOutputStream(bytes).use { output ->
+            output.write("MWB4R1\u0000".toByteArray(Charsets.US_ASCII))
+            output.writeShort(1)
+            output.owner(binding)
+            output.metadata(ancestry, capabilities)
         }
         return bytes.toByteArray()
     }

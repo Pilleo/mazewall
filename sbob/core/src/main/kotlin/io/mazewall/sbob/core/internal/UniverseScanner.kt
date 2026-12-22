@@ -131,15 +131,16 @@ internal object UniverseScanner {
     fun computeCanonicalHash(entries: Map<String, ByteArray>): String {
         val digest = MessageDigest.getInstance("SHA-256")
         val baos = ByteArrayOutputStream(HEX_BUFFER_CAPACITY)
-        val out = DataOutputStream(baos)
         val sortedPaths = entries.keys
             .filter { path ->
             !path.endsWith("/") && !path.startsWith(SbobSealManifest.SBOB_PREFIX)
         }.sorted()
-        for (path in sortedPaths) {
-            val pathBytes = path.toByteArray(StandardCharsets.UTF_8)
-            val content = entries.getValue(path)
-            out.resetAndHash(digest, baos, pathBytes, content)
+        DataOutputStream(baos).use { out ->
+            for (path in sortedPaths) {
+                val pathBytes = path.toByteArray(StandardCharsets.UTF_8)
+                val content = entries.getValue(path)
+                out.resetAndHash(digest, baos, pathBytes, content)
+            }
         }
         return Sha256.encodeHex(digest.digest())
     }

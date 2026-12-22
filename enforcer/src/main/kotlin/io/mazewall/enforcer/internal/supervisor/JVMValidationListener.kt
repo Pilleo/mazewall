@@ -86,6 +86,8 @@ internal class JVMValidationListener(
         diagnostics.emit(DiagnosticLevel.INFO, DIAGNOSTIC_TAG, "validation reactor thread started")
         var failure: Throwable? = null
         try {
+            // SUPPRESSION-RATIONALE: [host-boundary] Non-owning wrapper over channel.inputStream; channel.close() owns the descriptor in finally.
+            @Suppress("MissingUseCall")
             val dis = DataInputStream(BufferedInputStream(channel.inputStream))
             if (!acceptHandshake(dis, readyLatch)) return
 

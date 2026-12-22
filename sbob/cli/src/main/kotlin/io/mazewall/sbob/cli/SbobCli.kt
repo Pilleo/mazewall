@@ -17,7 +17,12 @@ public object SbobCli {
     /** Standard CLI main entry point delegating to [execute] and exiting with its status code. */
     @JvmStatic
     public fun main(args: Array<String>) {
+        // SUPPRESSION-RATIONALE: [host-boundary] Non-owning writers over process stdout/stderr; closing them would close System.out/System.err.
+        @Suppress("MissingUseCall")
         val out = PrintWriter(System.out, true)
+
+        // SUPPRESSION-RATIONALE: [host-boundary] Non-owning writers over process stdout/stderr; closing them would close System.out/System.err.
+        @Suppress("MissingUseCall")
         val err = PrintWriter(System.err, true)
         val code = execute(args.toList(), out, err)
         out.flush()

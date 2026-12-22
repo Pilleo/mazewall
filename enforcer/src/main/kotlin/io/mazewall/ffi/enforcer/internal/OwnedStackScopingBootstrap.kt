@@ -312,7 +312,7 @@ internal class OwnedStackScopingBootstrap private constructor(
         require(inputs.routes.all { policy.isSyscallAllowed(it) }) { "Static policy denies reviewed route" }
         require(
             policy.defaultAction != io.mazewall.platform.syscall.SeccompAction.ACT_NOTIFY &&
-            policy.syscallActions.none { (syscall, action) -> action == io.mazewall.platform.syscall.SeccompAction.ACT_NOTIFY && syscall !in inputs.routes },
+            policy.syscallActions.all { (syscall, action) -> action != io.mazewall.platform.syscall.SeccompAction.ACT_NOTIFY || syscall in inputs.routes },
         ) { "Unrelated notification is not supported" }
         val denied = setOf(io.mazewall.platform.syscall.Syscall.OPEN, io.mazewall.platform.syscall.Syscall.OPENAT, io.mazewall.platform.syscall.Syscall.OPENAT2) - inputs.routes
         val actions = policy.syscallActions.toMutableMap()
@@ -523,7 +523,7 @@ internal class OwnedStackScopingBootstrap private constructor(
                 it.isNotEmpty() && it.size <= MAX_CAPTURE_CORRIDOR_LENGTH
             },
             ) { "Invalid capture corridors" }
-            require(captured.corridors.flatten().all { member -> captured.methods.any { it == member } }) { "Corridor member is not enrolled" }
+            require(captured.corridors.flatten().all { member -> member in captured.methods }) { "Corridor member is not enrolled" }
         }
 
         private fun validateEnrollment(

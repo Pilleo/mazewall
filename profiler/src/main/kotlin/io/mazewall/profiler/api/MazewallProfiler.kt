@@ -171,12 +171,9 @@ public class MazewallProfiler private constructor(
     }
 
     private fun <T> attachCoverage(raw: ProfilingResult<T>): ProfilingResult<T> {
-        val fromUser =
-            if (raw.observations.isNotEmpty()) {
-                raw.observations
-            } else {
-                inferObservationsFromBob(raw.behavior, raw.stackProfile.keys)
-            }
+        val fromUser = raw.observations.ifEmpty {
+            inferObservationsFromBob(raw.behavior, raw.stackProfile.keys)
+        }
         val drains = mutableListOf(
             CollectorDrain(
                 observations = fromUser,

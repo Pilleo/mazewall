@@ -66,6 +66,8 @@ internal class SupervisorValidationChannel(
 
     init {
         configureSocketNonblocking()
+        // SUPPRESSION-RATIONALE: [ownership-transfer] Owned by SupervisorValidationChannel.arena and closed in close().
+        @Suppress("MissingUseCall")
         arena = NativeArena.ofShared()
         val buffers =
             ResourceRetirement.runWithRollback(

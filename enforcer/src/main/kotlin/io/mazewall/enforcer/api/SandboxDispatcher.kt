@@ -90,6 +90,9 @@ public object SandboxDispatcher : AutoCloseable {
         block: Callable<T>,
     ): T {
         val definition = policy.definition
+
+        // SUPPRESSION-RATIONALE: [ownership-transfer] Borrowed elastic pool owned by SandboxDispatcher singleton.
+        @Suppress("MissingUseCall")
         val executor = getOrCreateElasticPool(definition)
         return executor.submit(block).get()
     }

@@ -156,7 +156,7 @@ internal class HotSpotWireReader(
             val provider = payload?.get("provider") as? JsonObject
             val canonical = listOf("name", "gadget_revision", "profiler_revision", "patch_sha256")
             checkHotSpotProtocol(
-                provider == null || provider.keys.none { key -> canonical.any { it != key && it.equals(key, ignoreCase = true) } },
+                provider == null || provider.keys.all { key -> canonical.all { it == key || !it.equals(key, ignoreCase = true) } },
                 "noncanonical provider key",
             )
         }

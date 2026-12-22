@@ -6,6 +6,72 @@ import java.lang.foreign.Arena
 import java.lang.foreign.MemoryLayout
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.contracts.ExperimentalContracts
+import kotlin.contracts.InvocationKind
+import kotlin.contracts.contract
+
+/**
+ * Non-owning allocation view over a native [Arena].
+ *
+ * Separating allocation from ownership prevents non-owners (including [NativeArena.global])
+ * from calling `close()` on arenas they do not own.
+ */
+@MazewallInternal
+public interface NativeAllocator {
+    public val isAlive: Boolean
+
+    public fun allocate(byteSize: Long): ManagedSegment
+
+    public fun allocate(
+        byteSize: Long,
+        byteAlignment: Long,
+    ): ManagedSegment
+
+    public fun allocate(layout: MemoryLayout): ManagedSegment
+
+    public fun allocate(
+        layout: MemoryLayout,
+        count: Long,
+    ): ManagedSegment
+
+    public fun allocateFrom(value: String): ManagedSegment
+
+    public fun allocatePointerArray(elements: List<ManagedSegment>): ManagedSegment
+}
+
+private class GlobalNativeAllocator(
+    private val arena: Arena,
+) : NativeAllocator {
+    override val isAlive: Boolean get() = arena.scope().isAlive
+
+    override fun allocate(byteSize: Long): ManagedSegment = SharedSegment(arena.allocate(byteSize))
+
+    override fun allocate(
+        byteSize: Long,
+        byteAlignment: Long,
+    ): ManagedSegment = SharedSegment(arena.allocate(byteSize, byteAlignment))
+
+    override fun allocate(layout: MemoryLayout): ManagedSegment = SharedSegment(arena.allocate(layout))
+
+    override fun allocate(
+        layout: MemoryLayout,
+        count: Long,
+    ): ManagedSegment = SharedSegment(arena.allocate(layout, count))
+
+    override fun allocateFrom(value: String): ManagedSegment = SharedSegment(arena.allocateFrom(value))
+
+    override fun allocatePointerArray(elements: List<ManagedSegment>): ManagedSegment {
+        val ptrSize = ValueLayout.ADDRESS.byteSize()
+        val array = arena.allocate(Math.multiplyExact((elements.size + 1).toLong(), ptrSize), ptrSize)
+        elements.forEachIndexed { index, element ->
+            array.set(ValueLayout.ADDRESS, index.toLong() * ptrSize, element.native)
+        }
+        array.set(ValueLayout.ADDRESS, elements.size.toLong() * ptrSize, MemorySegment.NULL)
+        return SharedSegment(array)
+    }
+}
 
 /**
  * An opaque wrapper for [java.lang.foreign.Arena] to isolate FFM from domain logic.
@@ -14,33 +80,46 @@ import java.lang.foreign.ValueLayout
 public class NativeArena internal constructor(
     public val arena: Arena,
     public val isShared: Boolean,
-) : AutoCloseable {
+    private val trackingId: Long,
+) : NativeAllocator,
+    AutoCloseable {
+    internal constructor(
+        arena: Arena,
+        isShared: Boolean,
+    ) : this(arena, isShared, trackingId = 0L)
+
     override fun close() {
-        if (!arena.scope().isAlive) return
-        arena.close()
+        try {
+            if (!arena.scope().isAlive) return
+            arena.close()
+        } finally {
+            if (trackingId != 0L && !arena.scope().isAlive) {
+                liveArenas.remove(trackingId)
+            }
+        }
     }
 
-    public val isAlive: Boolean get() = arena.scope().isAlive
+    override val isAlive: Boolean get() = arena.scope().isAlive
 
     private fun wrap(segment: MemorySegment): ManagedSegment = if (isShared) SharedSegment(segment) else ConfinedSegment(segment)
 
-    public fun allocate(byteSize: Long): ManagedSegment = wrap(arena.allocate(byteSize))
+    override fun allocate(byteSize: Long): ManagedSegment = wrap(arena.allocate(byteSize))
 
-    public fun allocate(
+    override fun allocate(
         byteSize: Long,
         byteAlignment: Long,
     ): ManagedSegment = wrap(arena.allocate(byteSize, byteAlignment))
 
-    public fun allocate(layout: MemoryLayout): ManagedSegment = wrap(arena.allocate(layout))
+    override fun allocate(layout: MemoryLayout): ManagedSegment = wrap(arena.allocate(layout))
 
-    public fun allocate(
+    override fun allocate(
         layout: MemoryLayout,
         count: Long,
     ): ManagedSegment = wrap(arena.allocate(layout, count))
 
-    public fun allocateFrom(value: String): ManagedSegment = wrap(arena.allocateFrom(value))
+    override fun allocateFrom(value: String): ManagedSegment = wrap(arena.allocateFrom(value))
 
-    public fun allocatePointerArray(elements: List<ManagedSegment>): ManagedSegment {
+    override fun allocatePointerArray(elements: List<ManagedSegment>): ManagedSegment {
         val ptrSize = ValueLayout.ADDRESS.byteSize()
         val array = arena.allocate(Math.multiplyExact((elements.size + 1).toLong(), ptrSize), ptrSize)
         elements.forEachIndexed { index, element ->
@@ -50,12 +129,48 @@ public class NativeArena internal constructor(
         return wrap(array)
     }
 
+    @MazewallInternal
+    public data class LiveArena(
+        public val id: Long,
+        public val isShared: Boolean,
+        public val allocationSite: Throwable?,
+    )
+
     public companion object {
-        public fun ofConfined(): NativeArena = NativeArena(Arena.ofConfined(), isShared = false)
+        private val sequence = AtomicLong()
+        private val liveArenas = ConcurrentHashMap<Long, LiveArena>()
 
-        public fun ofShared(): NativeArena = NativeArena(Arena.ofShared(), isShared = true)
+        private val leakAuditEnabled: Boolean
+            get() = System.getProperty("mazewall.leakAudit")?.equals("true", ignoreCase = true) == true
 
-        public fun global(): NativeArena = NativeArena(Arena.global(), isShared = true)
+        private fun createTracked(
+            arena: Arena,
+            isShared: Boolean,
+        ): NativeArena {
+            if (!leakAuditEnabled) return NativeArena(arena, isShared)
+            val id = sequence.incrementAndGet()
+            liveArenas[id] = LiveArena(id, isShared, Throwable("NativeArena allocation (id=$id, isShared=$isShared)"))
+            return NativeArena(arena, isShared, trackingId = id)
+        }
+
+        public fun ofConfined(): NativeArena = createTracked(Arena.ofConfined(), isShared = false)
+
+        public fun ofShared(): NativeArena = createTracked(Arena.ofShared(), isShared = true)
+
+        public fun global(): NativeAllocator = GlobalNativeAllocator(Arena.global())
+
+        /** Loans a confined [NativeAllocator] for the duration of [block] and deterministically closes it on exit. */
+        @OptIn(ExperimentalContracts::class)
+        public inline fun <T> withConfined(block: (NativeAllocator) -> T): T {
+            contract {
+                callsInPlace(block, InvocationKind.EXACTLY_ONCE)
+            }
+            return ofConfined().use { block(it) }
+        }
+
+        /** Returns currently open tracked arenas when `-Dmazewall.leakAudit=true` is enabled. */
+        @MazewallInternal
+        public fun snapshotLive(): List<LiveArena> = liveArenas.values.sortedBy { it.id }
     }
 }
 

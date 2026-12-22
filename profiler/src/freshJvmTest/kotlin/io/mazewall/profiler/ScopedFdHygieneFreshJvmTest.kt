@@ -2,17 +2,12 @@
 
 package io.mazewall.profiler
 
+import io.mazewall.core.ResourceLeakAssertions
 import io.mazewall.enforcer.api.BaseIntegrationTest
 import io.mazewall.enforcer.api.MazewallProcess
 import io.mazewall.enforcer.api.NeedsFreshJvm
-import io.mazewall.ffi.Layouts
-import io.mazewall.ffi.memory.NativeArena
-import io.mazewall.ffi.memory.readLong
-import io.mazewall.platform.engine.LinuxNative
-import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.profiler.api.ScopedProfiler
 import org.junit.jupiter.api.Test
-import java.io.File
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -116,21 +111,5 @@ class ScopedFdHygieneFreshJvmTest : BaseIntegrationTest() {
             runCatching { proc.errorStream.close() }.getOrNull()
         }
 
-    private fun snapshotOpenFdInodes(): Set<Pair<Long, Long>> {
-        val entries = File("/proc/self/fd").list() ?: return emptySet()
-        val native = LinuxNative.snapshot()
-        val inodes = HashSet<Pair<Long, Long>>()
-        NativeArena.ofConfined().use { arena ->
-            val statBuf = arena.allocate(Layouts.STAT_SIZE, 8L)
-            for (name in entries) {
-                val fd = name.toIntOrNull() ?: continue
-                if (native.fileSystem.fstat(FileDescriptor.generic(fd), statBuf) is LinuxNative.SyscallResult.Success) {
-                    val dev = statBuf.readLong(Layouts.STAT_DEV_OFFSET)
-                    val ino = statBuf.readLong(Layouts.STAT_INO_OFFSET)
-                    inodes += dev to ino
-                }
-            }
-        }
-        return inodes
-    }
+    private fun snapshotOpenFdInodes(): Set<Pair<Long, Long>> = ResourceLeakAssertions.snapshotOpenFdInodes()
 }

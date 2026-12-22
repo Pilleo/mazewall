@@ -144,7 +144,7 @@ public class PortalRuntime private constructor(
         val manifest = registry.resolve(type, id)
         return proxies
             .computeIfAbsent(manifest.serviceId) {
-                val delegate = Portal.create(type, manifest.schemaId) { brokerFor(manifest) }
+                val delegate = Portal.create(type, manifest.schemaId) { acquireBroker(manifest) }
                 createServiceProxy(type, manifest, delegate)
             }.let { value ->
                 ensureOpen()
@@ -214,11 +214,11 @@ public class PortalRuntime private constructor(
         config.manifests
             .distinctBy { it.isolationGroup }
             .sortedBy { it.isolationGroup }
-            .map { groupHealth(it, brokers.ready(it.isolationGroup)) }
+            .map { groupHealth(it, brokers.ready(it.isolationGroup)?.asHandle()) }
 
     private fun groupHealth(
         manifest: PortalServiceManifest,
-        broker: ProcessBroker?,
+        broker: PortalBrokerHandle?,
     ): PortalServiceHealth {
         val configured = statefulGate.health(manifest).copy(
             policyProfile = manifest.policyProfile,
@@ -231,7 +231,9 @@ public class PortalRuntime private constructor(
         brokers.assertOpen()
     }
 
-    private fun brokerFor(manifest: PortalServiceManifest): ProcessBroker =
+    private fun brokerFor(manifest: PortalServiceManifest): PortalBrokerHandle = acquireBroker(manifest).asHandle()
+
+    private fun acquireBroker(manifest: PortalServiceManifest): ProcessBroker =
         FailureBoundary.runCatchingNonFatal(
             action = {
                 brokers.acquire(manifest.isolationGroup, {

@@ -62,7 +62,13 @@ internal class SocketHelperProcess internal constructor(
         closeChannel = { channel.close(native.fileSystem) },
         closeEndpoint = endpoint::close,
     )
+
+    // SUPPRESSION-RATIONALE: [host-boundary] Non-owning wrappers over Process stdio pipes; terminate(process) owns pipe lifecycle.
+    @Suppress("MissingUseCall")
     private val input = if (confined == null) DataInputStream(process.inputStream) else null
+
+    // SUPPRESSION-RATIONALE: [host-boundary] Non-owning wrappers over Process stdio pipes; terminate(process) owns pipe lifecycle.
+    @Suppress("MissingUseCall")
     private val output = if (confined == null) DataOutputStream(process.outputStream) else null
 
     override fun runConfined(exchange: ConfinedHelperJob) {

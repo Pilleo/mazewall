@@ -73,3 +73,49 @@ rules:
       - pattern: sprintf(...)
       - pattern: vsprintf(...)
       - pattern: gets(...)
+
+  - id: mazewall-no-resource-apply-init
+    languages: [kotlin]
+    severity: ERROR
+    message: "Do not initialize AutoCloseable resources with .apply/.also (if setup throws before .use or return, the resource leaks). Use ResourceRetirement.applyOrClose or ResourceRetirement.transaction."
+    paths:
+      include:
+        - "platform/src/main/**"
+        - "enforcer/src/main/**"
+        - "profiler/src/main/**"
+        - "portals/**/src/main/**"
+        - "sbob/**/src/main/**"
+    pattern-either:
+      - pattern: Recording().apply { ... }
+      - pattern: Recording().also { ... }
+      - pattern: URLClassLoader(...).apply { ... }
+      - pattern: URLClassLoader(...).also { ... }
+      - pattern: JarFile(...).apply { ... }
+      - pattern: JarFile(...).also { ... }
+      - pattern: FileInputStream(...).apply { ... }
+      - pattern: FileInputStream(...).also { ... }
+      - pattern: FileOutputStream(...).apply { ... }
+      - pattern: FileOutputStream(...).also { ... }
+      - pattern: Socket(...).apply { ... }
+      - pattern: Socket(...).also { ... }
+      - pattern: ServerSocket(...).apply { ... }
+      - pattern: ServerSocket(...).also { ... }
+      - pattern: FileSystems.newFileSystem(...).apply { ... }
+      - pattern: FileSystems.newFileSystem(...).also { ... }
+
+  - id: mazewall-no-native-arena-apply-init
+    languages: [kotlin]
+    severity: ERROR
+    message: "Do not chain .apply/.also on NativeArena.ofConfined()/ofShared(). Use NativeArena.withConfined, .use { }, or ResourceRetirement.applyOrClose."
+    paths:
+      include:
+        - "platform/src/main/**"
+        - "enforcer/src/main/**"
+        - "profiler/src/main/**"
+        - "portals/**/src/main/**"
+        - "sbob/**/src/main/**"
+    pattern-either:
+      - pattern: NativeArena.ofConfined().apply { ... }
+      - pattern: NativeArena.ofConfined().also { ... }
+      - pattern: NativeArena.ofShared().apply { ... }
+      - pattern: NativeArena.ofShared().also { ... }

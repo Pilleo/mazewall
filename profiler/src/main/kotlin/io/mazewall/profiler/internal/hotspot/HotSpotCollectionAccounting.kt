@@ -606,7 +606,7 @@ internal object HotSpotCollectionAccounting {
             definitions == null -> AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("definitions receipt missing", listOf("definitions")))
             topComplete != null && finalComplete != null && topComplete != finalComplete ->
                 AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("definitions complete flags disagree", listOf("definitions")))
-            !(topComplete ?: finalComplete ?: false) ->
+            (topComplete ?: finalComplete) != true ->
                 AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("definitions accounting incomplete", listOf("definitions")))
             defLost == null -> AccountingStep.Fail(HotSpotCollectionOutcome.Unknown("definitions lost missing or malformed", listOf("definitions")))
             else ->

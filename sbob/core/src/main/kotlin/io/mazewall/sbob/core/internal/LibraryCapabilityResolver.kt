@@ -245,7 +245,7 @@ internal object LibraryCapabilityResolver {
             origin.mavenCoords.keys
                 .filter { coord -> extractVersionByArtifactPrefix(origin.jarName, coord.substringAfter(':')) != null }
                 .sorted()
-        return if (primary.isNotEmpty()) primary else origin.mavenCoords.keys.sorted()
+        return primary.ifEmpty { origin.mavenCoords.keys.sorted() }
     }
 
     private fun matchViaMavenCoords(
