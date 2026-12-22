@@ -29,6 +29,9 @@ public object PolicyPresets {
             // traps; without these blocks USER_NOTIF profiling never observes them.
             .block(Syscall.CREAT, Syscall.TRUNCATE, Syscall.FTRUNCATE)
             .block(Syscall.CHMOD, Syscall.FCHMOD, Syscall.FCHMODAT)
+            .block(Syscall.FORK, Syscall.VFORK, Syscall.UNSHARE, Syscall.SETNS)
+            .block(Syscall.MEMFD_SECRET, Syscall.USERFAULTFD, Syscall.BPF)
+            .block(Syscall.IO_URING_SETUP, Syscall.IO_URING_ENTER, Syscall.IO_URING_REGISTER)
             .build()
 
     /**
@@ -45,8 +48,10 @@ public object PolicyPresets {
     public val NO_EXEC: PolicyDefinition<PolicyScope.ProcessWideSafe> =
         PolicyBuilder
             .process()
-            .block(Syscall.EXECVE, Syscall.EXECVEAT, Syscall.MEMFD_CREATE)
-            .block(Syscall.IO_URING_SETUP, Syscall.IO_URING_ENTER)
+            .block(Syscall.EXECVE, Syscall.EXECVEAT, Syscall.MEMFD_CREATE, Syscall.MEMFD_SECRET)
+            .block(Syscall.FORK, Syscall.VFORK, Syscall.UNSHARE, Syscall.SETNS)
+            .block(Syscall.USERFAULTFD, Syscall.BPF)
+            .block(Syscall.IO_URING_SETUP, Syscall.IO_URING_ENTER, Syscall.IO_URING_REGISTER)
             .build()
 
     /**
@@ -74,8 +79,10 @@ public object PolicyPresets {
     public val NO_NETWORK: PolicyDefinition<PolicyScope.ProcessWideSafe> =
         PolicyBuilder
             .process()
+            .allowNonThreadClone()
             .block(Syscall.CONNECT, Syscall.SENDTO, Syscall.SENDMSG, Syscall.SENDMMSG, Syscall.RECVMMSG, Syscall.SOCKET)
             .block(Syscall.BIND, Syscall.LISTEN, Syscall.ACCEPT, Syscall.ACCEPT4)
+            .block(Syscall.IO_URING_SETUP, Syscall.IO_URING_ENTER, Syscall.IO_URING_REGISTER)
             .build()
 
     /**
@@ -95,6 +102,9 @@ public object PolicyPresets {
             .block(Syscall.MKDIR, Syscall.MKDIRAT, Syscall.RMDIR)
             .block(Syscall.CREAT, Syscall.TRUNCATE, Syscall.FTRUNCATE)
             .block(Syscall.CHMOD, Syscall.FCHMOD, Syscall.FCHMODAT)
+            .block(Syscall.FORK, Syscall.VFORK, Syscall.UNSHARE, Syscall.SETNS)
+            .block(Syscall.MEMFD_SECRET, Syscall.USERFAULTFD, Syscall.BPF)
+            .block(Syscall.IO_URING_SETUP, Syscall.IO_URING_ENTER, Syscall.IO_URING_REGISTER)
             .build()
 
     /**
@@ -115,6 +125,9 @@ public object PolicyPresets {
             .block(Syscall.MKDIR, Syscall.MKDIRAT, Syscall.RMDIR)
             .block(Syscall.CREAT, Syscall.TRUNCATE, Syscall.FTRUNCATE)
             .block(Syscall.CHMOD, Syscall.FCHMOD, Syscall.FCHMODAT)
+            .block(Syscall.FORK, Syscall.VFORK, Syscall.UNSHARE, Syscall.SETNS)
+            .block(Syscall.MEMFD_SECRET, Syscall.USERFAULTFD, Syscall.BPF)
+            .block(Syscall.IO_URING_SETUP, Syscall.IO_URING_ENTER, Syscall.IO_URING_REGISTER)
             .build()
 
     /**

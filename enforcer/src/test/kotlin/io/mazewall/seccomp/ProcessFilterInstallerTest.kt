@@ -129,9 +129,17 @@ class ProcessFilterInstallerTest {
             setOf(
                 Syscall.EXECVE,
                 Syscall.EXECVEAT,
+                Syscall.FORK,
+                Syscall.VFORK,
+                Syscall.UNSHARE,
+                Syscall.SETNS,
                 Syscall.MEMFD_CREATE,
+                Syscall.MEMFD_SECRET,
+                Syscall.USERFAULTFD,
+                Syscall.BPF,
                 Syscall.IO_URING_SETUP,
                 Syscall.IO_URING_ENTER,
+                Syscall.IO_URING_REGISTER,
             ),
             ProcessFilterInstaller.DENY_PROCESS_CREATION_BLOCKED_SYSCALLS,
         )

@@ -27,19 +27,21 @@ import java.util.logging.Level
 import java.util.logging.Logger
 
 /** Bounded root service; each accepted control channel owns one worker until broker disconnect. */
-internal class PortalIsolatedLauncherService private constructor(
+internal class PortalIsolatedLauncherService internal constructor(
     private val registry: PortalIsolatedLauncherRegistry,
     private val server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
     private val credentialPool: PortalIsolatedCredentialPool,
     private val backend: PortalIsolatedLauncherBackend,
     private val serviceLock: PortalIsolatedLauncherLock,
+    private val shutdownTimeoutMillis: Long = TimeUnit.SECONDS.toMillis(SHUTDOWN_TIMEOUT_SECONDS),
+    private val shutdownNowTimeoutMillis: Long = TimeUnit.SECONDS.toMillis(SHUTDOWN_NOW_TIMEOUT_SECONDS),
 ) : AutoCloseable {
     private val running = AtomicBoolean(true)
     private val serverClosed = AtomicBoolean()
     private val loopStarted = AtomicBoolean()
     private val loopExited = CountDownLatch(1)
-    private val resourcesRetired = AtomicBoolean()
     private val closeLock = Any()
+    private var fullyClosed = false
 
     @Volatile private var loopThread: Thread? = null
     private val executor =
@@ -128,31 +130,61 @@ internal class PortalIsolatedLauncherService private constructor(
         running.set(false)
         val retirement = io.mazewall.platform.fd
             .ResourceRetirement()
-        if (loopStarted.get() && loopThread !== Thread.currentThread()) {
-            retirement.attempt {
-                check(loopExited.await(SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-                    "isolated launcher accept loop did not exit before shutdown"
-                }
-            }
-        }
+        val loopDidExit = awaitAcceptLoopExit(retirement)
         synchronized(closeLock) {
-            if (!resourcesRetired.compareAndSet(false, true)) {
+            if (fullyClosed) {
                 retirement.finish()
                 return
             }
-            if (serverClosed.compareAndSet(false, true)) {
+            // Only close the listening FD once the accept loop is no longer polling it.
+            if (loopDidExit && serverClosed.compareAndSet(false, true)) {
                 retirement.attempt { RealSocketManager.close(server) }
             }
-            executor.shutdown()
-            retirement.attempt {
-                check(executor.awaitTermination(SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-                    "isolated launcher sessions did not retire before shutdown"
-                }
+            val sessionsTerminated = shutdownExecutor(retirement)
+            // Keep serviceLock held and socket in place while any session/worker remains alive so
+            // a restarted daemon cannot reclaim active worker UIDs/GIDs.
+            if (sessionsTerminated && loopDidExit) {
+                retirement.attempt { Files.deleteIfExists(registry.socketPath) }
+                retirement.attempt { serviceLock.close() }
+                fullyClosed = true
             }
-            retirement.attempt { Files.deleteIfExists(registry.socketPath) }
-            retirement.attempt { serviceLock.close() }
         }
         retirement.finish()
+    }
+
+    private fun awaitAcceptLoopExit(retirement: io.mazewall.platform.fd.ResourceRetirement): Boolean {
+        if (!loopStarted.get() || loopThread === Thread.currentThread()) return true
+        loopThread?.interrupt()
+        var exited = false
+        retirement.attempt {
+            exited = loopExited.await(shutdownTimeoutMillis, TimeUnit.MILLISECONDS)
+            check(exited) { "isolated launcher accept loop did not exit before shutdown" }
+        }
+        return exited
+    }
+
+    private fun shutdownExecutor(retirement: io.mazewall.platform.fd.ResourceRetirement): Boolean {
+        executor.shutdown()
+        if (executor.isTerminated) return true
+        var terminated = false
+        retirement.attempt {
+            terminated = executor.awaitTermination(shutdownTimeoutMillis, TimeUnit.MILLISECONDS)
+            if (!terminated) {
+                executor.shutdownNow()
+                terminated = executor.awaitTermination(shutdownNowTimeoutMillis, TimeUnit.MILLISECONDS)
+            }
+            check(terminated) { "isolated launcher sessions did not retire before shutdown" }
+        }
+        return terminated
+    }
+
+    internal fun markLoopStartedForTest(thread: Thread) {
+        loopThread = thread
+        loopStarted.set(true)
+    }
+
+    internal fun markLoopExitedForTest() {
+        loopExited.countDown()
     }
 
     companion object {
@@ -197,6 +229,7 @@ internal class PortalIsolatedLauncherService private constructor(
         private const val ECONNABORTED = 103
         private const val ACCEPT_POLL_MS = 50
         private const val SHUTDOWN_TIMEOUT_SECONDS = 15L
+        private const val SHUTDOWN_NOW_TIMEOUT_SECONDS = 5L
         private val LOGGER = Logger.getLogger(PortalIsolatedLauncherService::class.java.name)
     }
 }
@@ -222,9 +255,13 @@ internal object PortalIsolatedLauncherMain {
             service.run()
         } finally {
             try {
-                Runtime.getRuntime().removeShutdownHook(hook)
-            } catch (_: IllegalStateException) {
-                // JVM shutdown is already executing this hook.
+                service.close()
+            } finally {
+                try {
+                    Runtime.getRuntime().removeShutdownHook(hook)
+                } catch (_: IllegalStateException) {
+                    // JVM shutdown is already executing this hook.
+                }
             }
         }
     }

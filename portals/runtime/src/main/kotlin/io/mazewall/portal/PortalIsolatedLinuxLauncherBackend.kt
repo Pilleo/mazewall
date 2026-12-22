@@ -173,14 +173,10 @@ internal class PortalIsolatedLinuxLauncherBackend(
             }
             cleanup.attempt("isolated worker cgroup") { releaseCgroup(cgroup) }
             cleanup.attempt("isolated worker endpoint") { endpoint.close() }
-            var failure = cleanup.outcome().failureOrNull()
-            val diagnostics = output.snapshot()
-            if (diagnostics.lines.any { it.contains("startup rejected") || it.startsWith("Exception in thread") }) {
-                val rejected = IllegalStateException("isolated worker rejected startup: $diagnostics")
-                failure?.let(rejected::addSuppressed)
-                failure = rejected
-            }
-            failure?.let { throw it }
+            // Never inspect untrusted guest stdout/stderr to decide retirement success:
+            // throwing here after OS cleanup succeeded prevents WorkerRetired from releasing
+            // the UID/GID credential lease (permanent credential-pool exhaustion DoS).
+            cleanup.outcome().failureOrNull()?.let { throw it }
         }
     }
 

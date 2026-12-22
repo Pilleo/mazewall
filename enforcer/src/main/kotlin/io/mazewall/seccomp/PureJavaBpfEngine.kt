@@ -277,23 +277,34 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
             }
             return when (result) {
                 is LinuxNative.SyscallResult.Success -> successfulSeccompInstall(result.value, useTsync)
-                is LinuxNative.SyscallResult.Error -> fallbackToPrctl(prog, useTsync, result.errno, native)
+                is LinuxNative.SyscallResult.Error -> handleSeccompInstallError(prog, useTsync, result.errno, native)
             }
         }
     }
 
-    private fun fallbackToPrctl(
+    private fun handleSeccompInstallError(
         prog: ManagedSegment,
         useTsync: Boolean,
+        errno: Int,
+        native: NativeEngine,
+    ): SeccompInstallationState.FilterApplied {
+        if (!useTsync && errno == NativeConstants.ENOSYS) {
+            return fallbackToPrctl(prog, errno, native)
+        }
+        val message =
+            if (useTsync) {
+                "Process-wide seccomp installation (TSYNC) failed: ${tsyncFailureDetail(errno, offendingTid = null)}"
+            } else {
+                "seccomp(2) installation failed fail-closed with errno=$errno"
+            }
+        throw NativeSyscallException(errno, message = message)
+    }
+
+    private fun fallbackToPrctl(
+        prog: ManagedSegment,
         seccompErrno: Int,
         native: NativeEngine,
     ): SeccompInstallationState.FilterApplied {
-        if (useTsync) {
-            throw NativeSyscallException(
-                seccompErrno,
-                message = "Process-wide seccomp installation (TSYNC) failed: ${tsyncFailureDetail(seccompErrno, offendingTid = null)}",
-            )
-        }
         while (true) {
             val result = native.process.prctl(
                     PrctlCommand.SetSeccomp(

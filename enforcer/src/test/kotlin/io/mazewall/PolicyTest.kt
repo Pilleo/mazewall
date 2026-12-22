@@ -908,7 +908,7 @@ class PolicyTest {
                         .allowFsRead("/some/path")
                         .build(),
                     true,
-                    true,
+                    false,
                 ),
             )
 

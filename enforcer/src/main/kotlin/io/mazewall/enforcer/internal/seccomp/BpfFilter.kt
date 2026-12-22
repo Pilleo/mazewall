@@ -95,6 +95,7 @@ public object BpfFilter {
                 UnsafePrctlInspector(),
                 Clone3Inspector(),
                 SocketAddressFamilyInspector(),
+                SeccompMonotonicInspector(),
             ),
         )
     }

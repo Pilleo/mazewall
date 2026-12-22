@@ -126,6 +126,44 @@ class PureJavaBpfEngineDowncallTest(
         assertTrue(prctlSetSeccompCalled, "prctl SetSeccomp should be called as fallback on ${target.arch.name}")
     }
 
+    @org.junit.jupiter.params.ParameterizedTest(name = "seccomp errno={0} fails closed without prctl fallback")
+    @org.junit.jupiter.params.provider.ValueSource(ints = [NativeConstants.EPERM, NativeConstants.EACCES, NativeConstants.EINVAL])
+    fun `BPF downcall never falls back to prctl on non-ENOSYS errors`(errno: Int) {
+        var prctlSetSeccompCalled = false
+        val mockProcess = MockNativeProcess().apply {
+            onPrctl = { cmd ->
+                when (cmd) {
+                    is PrctlCommand.SetSeccomp -> {
+                        prctlSetSeccompCalled = true
+                        LinuxNative.SyscallResult.Success(0L)
+                    }
+                    PrctlCommand.GetSeccomp -> LinuxNative.SyscallResult.Success(0L)
+                    else -> LinuxNative.SyscallResult.Success(0L)
+                }
+            }
+        }
+        val mockEngine = MockNativeEngine(process = mockProcess, memory = MockNativeMemory()).apply {
+            onSyscall = { _, _, _, _, _, _, _ -> LinuxNative.SyscallResult.Error(errno, -1L) }
+        }
+        val compiled = ProcessPolicyBuilder
+            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .build()
+            .definition
+            .compile(target.arch)
+
+        val thrown = org.junit.jupiter.api.assertThrows<io.mazewall.platform.engine.NativeSyscallException> {
+            PureJavaBpfEngine.installWithPublication(
+                policy = compiled,
+                processWide = false,
+                native = mockEngine,
+                isLinux = true,
+                arch = target.arch,
+            ) {}
+        }
+        assertEquals(errno, thrown.errno)
+        assertTrue(!prctlSetSeccompCalled, "prctl(PR_SET_SECCOMP) must never be called when seccomp(2) fails with errno=$errno")
+    }
+
     @Test
     @EnabledOnOs(OS.LINUX)
     fun `lockNoNewPrivileges invokes SetNoNewPrivs prctl`() {
