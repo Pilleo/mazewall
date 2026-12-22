@@ -153,10 +153,10 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
         try {
             retireAvailable(owners, attempted, failures)
             joinAcquisitions(owners, attempted, failures, deadline)
-            primary = failures.fold<Throwable, Throwable?>(null) { acc, next -> CleanupFailures.merge(acc, next) }
         } catch (failure: Throwable) {
-            primary = CleanupFailures.merge(primary, failure)
+            failures.add(failure)
         } finally {
+            primary = failures.fold<Throwable, Throwable?>(null) { acc, next -> CleanupFailures.merge(acc, next) }
             try {
                 publishClose(owners, primary)
             } catch (publishFailure: Throwable) {

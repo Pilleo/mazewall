@@ -11,7 +11,7 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * Lifecycle of a UNIX-domain listen daemon shared by seccomp, profiler, and supervisor engines.
  *
- * [ShuttingDown] does not retain [serverFd]; [UnixListenDaemonEvent.AcceptLoopFinished] carries
+ * [ShuttingDown] does not retain [Listening.serverFd]; [UnixListenDaemonEvent.AcceptLoopFinished] carries
  * the accept-loop descriptor so teardown still closes it.
  */
 @MazewallInternal
@@ -141,7 +141,7 @@ public object UnixListenDaemonMachine {
         while (true) {
             val current = stateRef.get()
             val transition = evaluate(current, event)
-            if (current === transition.state || current == transition.state) {
+            if (current == transition.state) {
                 executeEffects(transition.effects)
                 return transition
             }

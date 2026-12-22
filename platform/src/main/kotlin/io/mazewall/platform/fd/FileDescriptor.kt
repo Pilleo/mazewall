@@ -86,8 +86,8 @@ public sealed interface FileDescriptorRole {
  *
  * - **Owned**: The descriptor was created by consuming a native acquisition receipt.
  *   It represents a real file descriptor that this code owns and is responsible for closing.
- * - **Unowned**: The descriptor was created via [unsafe], [generic], or role-specific factories
- *   like [unixSocket], [seccompNotif], etc. It represents an invented integer or a descriptor
+ * - **Unowned**: The descriptor was created via [FileDescriptor.generic] or role-specific factories
+ *   like [FileDescriptor.unixSocket], [FileDescriptor.seccompNotif], etc. It represents an invented integer or a descriptor
  *   owned by another component. Closing an Unowned descriptor will throw [IllegalStateException].
  */
 @MazewallInternal
@@ -270,7 +270,7 @@ private sealed interface CloseOutcome {
  *
  * @param R The role of this file descriptor (e.g., [FileDescriptorRole.UnixSocket], [FileDescriptorRole.Ruleset]).
  * @param S The state of this file descriptor (e.g., [FdState.Open], [FdState.Closed]).
- * @param O The ownership contract for this descriptor ([FdOwnership.Owned] or [FdOwnership.Borrowed]).
+ * @param O The ownership contract for this descriptor ([FdOwnership.Owned] or [FdOwnership.Unowned]).
  * @param lifecycle Internal shared lifecycle holder backing [value], [arena], and close state.
  */
 @MazewallInternal
@@ -593,7 +593,7 @@ public fun FileDescriptor<*, FdState.Open, FdOwnership.Owned>.closeResource(
  * use-after-close errors.
  *
  * **Ownership enforcement**: This method will throw [IllegalStateException] if called
- * on an Unowned descriptor (created via [unsafe], [generic], or role-specific factories).
+ * on an Unowned descriptor (created via [FileDescriptor.generic] or role-specific factories).
  * Only descriptors obtained from native acquisition receipts can be closed.
  * Concurrent typed views share a lifecycle lock; native dispatch atomically retires
  * the active identity so even a failed native close cannot be retried. A native

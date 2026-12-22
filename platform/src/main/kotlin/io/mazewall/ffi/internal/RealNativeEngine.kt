@@ -28,7 +28,7 @@ import java.lang.invoke.MethodHandle
  * Real implementation of NativeEngine using FFM to call Linux system calls.
  *
  * DESIGN INVARIANT: This implementation is completely pure and allocation-free on the per-syscall
- * hot paths. It does not utilize [nativeScope] or create internal [Arena] instances.
+ * hot paths. It does not utilize [nativeScope] or create internal [java.lang.foreign.Arena] instances.
  * Captured error states are optimized using thread-local segments via [ErrnoSegment].
  */
 
