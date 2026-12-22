@@ -9,8 +9,8 @@ import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.MazewallInternal
 
 /**
- * Wait until a stream socket is readable, bounded by [timeoutMs].
- * Implemented by the caller via poll so [SocketIo] does not take [io.mazewall.RawSyscallOperations].
+ * Wait until a stream socket is readable, bounded by `timeoutMs`.
+ * Implemented by the caller via poll so [SocketIo] does not take [io.mazewall.platform.engine.RawSyscallOperations].
  */
 @MazewallInternal
 public fun interface SocketPoll {
@@ -19,7 +19,7 @@ public fun interface SocketPoll {
 
 /**
  * Stream sockets do not preserve message boundaries. Callers must loop until
- * [total] bytes move or a non-[EINTR] error / zero-length transfer occurs.
+ * `total` bytes move or a non-[NativeConstants.EINTR] error / zero-length transfer occurs.
  */
 @MazewallInternal
 public object SocketIo {
@@ -34,8 +34,8 @@ public object SocketIo {
         }
 
     /**
-     * Reads [total] bytes, polling the remaining [deadline] before each [read].
-     * There is no unbounded read path: an expired deadline is [ETIMEDOUT].
+     * Reads [total] bytes, polling the remaining [deadline] before each [NativeMemory.read].
+     * There is no unbounded read path: an expired deadline is [NativeConstants.ETIMEDOUT].
      */
     public fun readFully(
         memory: NativeMemory,

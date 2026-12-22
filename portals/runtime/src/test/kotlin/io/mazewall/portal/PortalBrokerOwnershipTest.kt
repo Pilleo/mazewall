@@ -142,4 +142,18 @@ class PortalBrokerOwnershipTest {
         owner.close()
         assertEquals(2, attempts.get())
     }
+
+    @Test
+    fun `multiple failures during close preserve both primary and suppressed causes`() {
+        val owner = PortalBrokerOwnership<AutoCloseable>(5_000L)
+        val firstFailure = IllegalStateException("first-close-failure")
+        val secondFailure = AssertionError("second-close-fatal")
+        owner.acquire("group-a", { AutoCloseable { throw firstFailure } }) {}
+        owner.acquire("group-b", { AutoCloseable { throw secondFailure } }) {}
+        val thrown = assertFailsWith<Throwable> { owner.close() }
+        assertFalse(owner.isAccepting())
+        val allCauses = listOf(thrown) + thrown.suppressed.toList()
+        assertTrue(firstFailure in allCauses)
+        assertTrue(secondFailure in allCauses)
+    }
 }

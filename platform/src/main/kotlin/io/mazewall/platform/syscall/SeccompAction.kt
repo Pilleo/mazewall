@@ -38,7 +38,7 @@ public sealed interface SeccompAction {
             is ACT_ALLOW -> 10
         }
 
-    /** Keeps the more restrictive action; [this] wins ties (first-policy). */
+    /** Keeps the more restrictive action; `this` wins ties (first-policy). */
     public fun stricter(other: SeccompAction): SeccompAction = if (restrictivenessRank() >= other.restrictivenessRank()) this else other
 
     /** Immediately terminates the entire process. */

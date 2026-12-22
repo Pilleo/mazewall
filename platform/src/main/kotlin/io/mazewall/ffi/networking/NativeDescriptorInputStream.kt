@@ -21,9 +21,9 @@ import java.io.InterruptedIOException
  * The public primary constructor captures the current native memory dependency once;
  * the additive constructor captures an explicitly supplied dependency instead.
  *
- * [NativeStreamOwnership.Borrowed] (the default) does not release [socketFd] or [arena]
- * on [close], so [java.io.InputStream.use] is safe. [NativeStreamOwnership.OwnsArena]
- * and [NativeStreamOwnership.OwnsDescriptorAndArena] close those owners from [close].
+ * [NativeStreamOwnership.Borrowed] (the default) does not release `socketFd` or `arena`
+ * on [NativeDescriptorInputStream.close], so [java.io.InputStream.use] is safe. [NativeStreamOwnership.OwnsArena]
+ * and [NativeStreamOwnership.OwnsDescriptorAndArena] close those owners from [NativeDescriptorInputStream.close].
  */
 @MazewallInternal
 public enum class NativeStreamOwnership {

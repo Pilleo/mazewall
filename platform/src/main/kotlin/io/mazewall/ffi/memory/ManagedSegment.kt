@@ -74,7 +74,7 @@ public sealed interface ManagedSegment {
 }
 
 /**
- * A segment that is confined to a single thread and a deterministic lifecycle ([Arena]).
+ * A segment that is confined to a single thread and a deterministic lifecycle ([java.lang.foreign.Arena]).
  */
 @JvmInline
 @MazewallInternal

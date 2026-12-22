@@ -5,6 +5,7 @@ import com.tngtech.archunit.core.domain.JavaModifier
 import com.tngtech.archunit.core.domain.JavaParameterizedType
 import com.tngtech.archunit.core.domain.JavaType
 import com.tngtech.archunit.lang.ArchCondition
+import com.tngtech.archunit.lang.ArchRule
 import com.tngtech.archunit.lang.ConditionEvents
 import com.tngtech.archunit.lang.SimpleConditionEvent
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes
@@ -12,7 +13,7 @@ import io.mazewall.platform.engine.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
 
-fun singletonProviderRule() =
+fun singletonProviderRule(): ArchRule =
     classes().should(object : ArchCondition<JavaClass>("keep singleton provider seams immutable") {
     override fun check(
         item: JavaClass,

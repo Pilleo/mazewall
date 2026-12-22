@@ -78,7 +78,7 @@ public infix fun SandboxedPath.isUnder(ancestor: SandboxedPath): Boolean = isUnd
 
 /**
  * True when every child path lies beneath at least one of [parents].
- * An empty [children] set is trivially covered; no child can be covered by an empty parent set.
+ * An empty `this` set is trivially covered; no child can be covered by an empty parent set.
  */
 public fun Set<SandboxedPath>.coveredBy(parents: Set<SandboxedPath>): Boolean = all { child -> parents.any { child isUnder it } }
 

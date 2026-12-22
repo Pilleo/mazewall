@@ -174,11 +174,11 @@ private class BarrierProcess(
         }
     }
 
-    override fun getOutputStream() = child.outputStream
+    override fun getOutputStream(): java.io.OutputStream = child.outputStream
 
     override fun getInputStream(): InputStream = source
 
-    override fun getErrorStream() = child.errorStream
+    override fun getErrorStream(): InputStream = child.errorStream
 
     override fun waitFor() = child.waitFor()
 
@@ -195,7 +195,7 @@ private class BarrierProcess(
 
     override fun isAlive() = child.isAlive
 
-    override fun toHandle() = child.toHandle()
+    override fun toHandle(): ProcessHandle = child.toHandle()
 
     override fun pid() = child.pid()
 }

@@ -289,13 +289,12 @@ internal object Landlock {
         return mask
     }
 
-    internal fun getFullNetAccessMask(abi: Int): Long {
-        var mask = 0L
+    internal fun getFullNetAccessMask(abi: Int): Long =
         if (abi >= 4) {
-            mask = mask or LANDLOCK_ACCESS_NET_BIND_TCP or LANDLOCK_ACCESS_NET_CONNECT_TCP
+            LANDLOCK_ACCESS_NET_BIND_TCP or LANDLOCK_ACCESS_NET_CONNECT_TCP
+        } else {
+            0L
         }
-        return mask
-    }
 
     internal fun handleUnsupportedLandlock() {
         val outcome = handleUnsupportedLandlockOutcome()
