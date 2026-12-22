@@ -38,6 +38,15 @@ internal enum class SpawnerErrorCode(
     }
 }
 
+internal const val MAX_SEALED_SPAWNER_DURATION_MILLIS: Long = 365L * 24L * 60L * 60L * 1000L
+
+internal fun validateSealedSpawnerDurationMillis(value: Long): Long {
+    require(value in 1L..MAX_SEALED_SPAWNER_DURATION_MILLIS) {
+        "maxDurationMillis out of safe range (1..$MAX_SEALED_SPAWNER_DURATION_MILLIS): $value"
+    }
+    return value
+}
+
 internal enum class RedirectWireKind(
     val wireId: Int,
 ) {
@@ -396,7 +405,7 @@ internal object SealedSpawnerProtocol {
         out.writeByte(entry.stdoutRedirect.wireId)
         out.writeByte(entry.stderrRedirect.wireId)
         out.writeBoolean(entry.redirectErrorStream)
-        out.writeLong(entry.maxDurationMillis)
+        out.writeLong(validateSealedSpawnerDurationMillis(entry.maxDurationMillis))
         out.writeBoolean(entry.denyChildProcessFork)
     }
 
@@ -418,7 +427,7 @@ internal object SealedSpawnerProtocol {
             stdoutRedirect = RedirectWireKind.fromWireId(input.readUnsignedByte()),
             stderrRedirect = RedirectWireKind.fromWireId(input.readUnsignedByte()),
             redirectErrorStream = input.readBoolean(),
-            maxDurationMillis = input.readLong(),
+            maxDurationMillis = validateSealedSpawnerDurationMillis(input.readLong()),
             denyChildProcessFork = input.readBoolean(),
         )
 

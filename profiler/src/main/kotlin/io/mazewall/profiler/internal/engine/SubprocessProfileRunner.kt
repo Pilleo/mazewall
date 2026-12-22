@@ -51,32 +51,9 @@ internal object SubprocessProfileRunner {
                 maxObservations = options.maxObservations,
                 ioUringMode = options.ioUringMode,
             )
-        val runId = runCounter.incrementAndGet()
         val listenerSlot = ListenerFdSlot()
         val collectionRef = AtomicReference<SubprocessCollectionResult?>()
-        val collectorThread =
-            Thread
-                .ofPlatform()
-                .name("mazewall-profile-notif-$runId")
-                .daemon(true)
-                .start {
-                    try {
-                        val claimed = listenerSlot.awaitAndClaim() ?: return@start
-                        val (notifFd, spawnerTid) = claimed
-                        collectionRef.set(
-                            collector.collect(
-                                notifFd = notifFd,
-                                spawnerTid = spawnerTid,
-                                onReady = listenerSlot::signalCollectorReady,
-                            ),
-                        )
-                    } catch (_: InterruptedException) {
-                        Thread.currentThread().interrupt()
-                    } finally {
-                        listenerSlot.signalCollectorReady()
-                    }
-                }
-
+        var collectorThread: Thread? = null
         var stdinThread: Thread? = null
         var stdoutThread: Thread? = null
         var stderrThread: Thread? = null
@@ -85,6 +62,30 @@ internal object SubprocessProfileRunner {
         val stderrState = StreamCaptureState()
 
         try {
+            val runId = runCounter.incrementAndGet()
+            val startedCollector =
+                Thread
+                    .ofPlatform()
+                    .name("mazewall-profile-notif-$runId")
+                    .daemon(true)
+                    .start {
+                        try {
+                            val claimed = listenerSlot.awaitAndClaim() ?: return@start
+                            val (notifFd, spawnerTid) = claimed
+                            collectionRef.set(
+                                collector.collect(
+                                    notifFd = notifFd,
+                                    spawnerTid = spawnerTid,
+                                    onReady = listenerSlot::signalCollectorReady,
+                                ),
+                            )
+                        } catch (_: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                        } finally {
+                            listenerSlot.signalCollectorReady()
+                        }
+                    }
+            collectorThread = startedCollector
             val launch =
                 SubprocessObservedLauncher.startWithUserNotif(
                     spec = spec,
@@ -113,11 +114,11 @@ internal object SubprocessProfileRunner {
             stderrThread.join(IO_JOIN_MS)
 
             var drainGraceExpired = false
-            collectorThread.join(options.postExitDrainGrace.toMillis())
-            if (collectorThread.isAlive) {
+            startedCollector.join(options.postExitDrainGrace.toMillis())
+            if (startedCollector.isAlive) {
                 drainGraceExpired = true
                 collector.requestStop()
-                collectorThread.join(STOP_JOIN_MS)
+                startedCollector.join(STOP_JOIN_MS)
             }
 
             val collection = collectionRef.get() ?: SubprocessCollectionResult(emptyList(), 0, false, 0, false, emptyList())
@@ -141,23 +142,26 @@ internal object SubprocessProfileRunner {
         engine: io.mazewall.platform.engine.NativeEngine,
         listenerSlot: ListenerFdSlot,
         collector: SubprocessUserNotifCollector,
-        collectorThread: Thread,
+        collectorThread: Thread?,
         stdinThread: Thread?,
         launchedProcess: Process?,
     ) {
-        stdinThread?.interrupt()
-        listenerSlot.abortAndCloseIfUnclaimed(engine)
-        if (collectorThread.isAlive) {
-            collector.requestStop()
-            joinUninterruptibly(collectorThread, STOP_JOIN_MS)
+        val cleanup = io.mazewall.platform.fd
+            .ResourceRetirement()
+        cleanup.attempt { stdinThread?.interrupt() }
+        cleanup.attempt { listenerSlot.abortAndCloseIfUnclaimed(engine) }
+        if (collectorThread != null && collectorThread.isAlive) {
+            cleanup.attempt { collector.requestStop() }
+            cleanup.attempt { joinUninterruptibly(collectorThread, STOP_JOIN_MS) }
         }
         if (launchedProcess != null && launchedProcess.isAlive) {
-            launchedProcess.destroyForcibly()
-            waitUninterruptibly(launchedProcess, KILL_EXIT_WAIT_MS)
+            cleanup.attempt { launchedProcess.destroyForcibly() }
+            cleanup.attempt { waitUninterruptibly(launchedProcess, KILL_EXIT_WAIT_MS) }
         }
-        if (!collectorThread.isAlive) {
-            collector.close()
+        if (collectorThread == null || !collectorThread.isAlive) {
+            cleanup.attempt { collector.close() }
         }
+        cleanup.finish()
     }
 
     private fun joinUninterruptibly(

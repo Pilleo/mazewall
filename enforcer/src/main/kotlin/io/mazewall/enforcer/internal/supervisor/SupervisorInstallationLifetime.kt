@@ -48,10 +48,13 @@ internal class SupervisorInstallationLifetime(
     @Synchronized
     fun fail(cause: Throwable) {
         if (installationFailure == null) installationFailure = cause
-        runtime.close()
+        val cleanup = io.mazewall.platform.fd
+            .ResourceRetirement()
+        cleanup.attempt { runtime.close() }
         val owned = listener
         listener = null
-        owned?.close()
+        if (owned != null) cleanup.attempt { owned.close() }
+        cleanup.finish()
     }
 
     @Synchronized
@@ -84,13 +87,18 @@ internal class SupervisorInstallationLifetime(
     override fun close() {
         if (retired) return
         retired = true
-        runtime.close()
+        val cleanup = io.mazewall.platform.fd
+            .ResourceRetirement()
         try {
-            listener?.close()
+            cleanup.attempt { runtime.close() }
+            val owned = listener
+            listener = null
+            if (owned != null) cleanup.attempt { owned.close() }
         } finally {
             listener = null
             if (watcher !== Thread.currentThread()) watcher?.interrupt()
             retirement.countDown()
         }
+        cleanup.finish()
     }
 }

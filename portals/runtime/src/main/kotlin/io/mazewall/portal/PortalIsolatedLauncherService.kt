@@ -240,22 +240,19 @@ internal object PortalIsolatedLauncherMain {
     fun main(args: Array<String>) {
         require(args.size == 1) { "usage: PortalIsolatedLauncherMain /absolute/path/to/launcher.conf" }
         val registry = PortalIsolatedLauncherInstallation.load(Path.of(args.single()))
-        val service = PortalIsolatedLauncherService.open(registry)
-        val hook = Thread.ofPlatform().unstarted {
-            try {
-                service.close()
-            } catch (failure: java.io.IOException) {
-                System.err.println("isolated launcher shutdown failed: ${failure.message ?: failure.javaClass.simpleName}")
-            } catch (failure: IllegalStateException) {
-                System.err.println("isolated launcher shutdown failed: ${failure.message ?: failure.javaClass.simpleName}")
+        PortalIsolatedLauncherService.open(registry).use { service ->
+            val hook = Thread.ofPlatform().unstarted {
+                try {
+                    service.close()
+                } catch (failure: java.io.IOException) {
+                    System.err.println("isolated launcher shutdown failed: ${failure.message ?: failure.javaClass.simpleName}")
+                } catch (failure: IllegalStateException) {
+                    System.err.println("isolated launcher shutdown failed: ${failure.message ?: failure.javaClass.simpleName}")
+                }
             }
-        }
-        Runtime.getRuntime().addShutdownHook(hook)
-        try {
-            service.run()
-        } finally {
+            Runtime.getRuntime().addShutdownHook(hook)
             try {
-                service.close()
+                service.run()
             } finally {
                 try {
                     Runtime.getRuntime().removeShutdownHook(hook)

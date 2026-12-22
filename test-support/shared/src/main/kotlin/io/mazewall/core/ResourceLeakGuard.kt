@@ -149,6 +149,7 @@ public class FreshJvmFdLeakGuard :
         context.getStore(NAMESPACE).put(INODES_KEY, ResourceLeakAssertions.snapshotOpenFdInodes())
     }
 
+    // SUPPRESSION-RATIONALE: [junit-store] JUnit ExtensionContext.Store erases value type to Any; exact Set<Pair<Long, Long>> is stored by beforeEach.
     @Suppress("UNCHECKED_CAST")
     override fun afterEach(context: ExtensionContext) {
         val before = context.getStore(NAMESPACE).remove(INODES_KEY) as? Set<Pair<Long, Long>> ?: return

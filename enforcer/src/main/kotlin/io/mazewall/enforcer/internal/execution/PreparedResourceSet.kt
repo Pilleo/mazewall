@@ -140,7 +140,11 @@ internal class PreparedResourceSet private constructor(
             requireOwner(true)
             check(phase == Phase.CAPTURING || phase == Phase.CLOSING)
             phase = Phase.CLOSING
-            for (index in slots.indices.reversed()) slots[index].closeOwned()
+            val retirement = ResourceRetirement()
+            for (index in slots.indices.reversed()) {
+                retirement.attempt { slots[index].closeOwned() }
+            }
+            retirement.finish()
         }
     }
 

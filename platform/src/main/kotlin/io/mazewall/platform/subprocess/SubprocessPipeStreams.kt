@@ -120,13 +120,15 @@ public class PipeReadinessCoordinator(
             current.copy(closing = true, ready = true)
         }
         if (previous.closing) return
+        val cleanup = ResourceRetirement()
         previous.waiter?.let(LockSupport::unpark)
         if (previous.registered) {
-            poller.unregister(token, fd.value)
+            cleanup.attempt { poller.unregister(token, fd.value) }
         }
         if (previous.inFlightIo == 0) {
-            closeDescriptorOnce()
+            cleanup.attempt { closeDescriptorOnce() }
         }
+        cleanup.finish()
     }
 
     override fun run() {
@@ -175,12 +177,14 @@ public class PipeReadinessCoordinator(
 
     private fun closeDescriptorOnce() {
         if (!descriptorClosed.compareAndSet(false, true)) return
+        val cleanup = ResourceRetirement()
         if (stateRef.get().registered) {
-            poller.unregister(token, fd.value)
+            cleanup.attempt { poller.unregister(token, fd.value) }
         }
         if (fd.isLiveForIo()) {
-            fd.close(engine.fileSystem)
+            cleanup.attempt { fd.close(engine.fileSystem) }
         }
+        cleanup.finish()
     }
 
     private fun interruptedException(operation: String): InterruptedIOException {

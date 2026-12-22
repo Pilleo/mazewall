@@ -312,6 +312,10 @@ internal class SocketHelperProcess internal constructor(
 
         private fun terminate(process: Process) {
             var interrupted = false
+            val retirement = ResourceRetirement()
+            retirement.attempt { process.outputStream.close() }
+            retirement.attempt { process.inputStream.close() }
+            retirement.attempt { process.errorStream.close() }
             process.destroyForcibly()
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
             try {
@@ -327,6 +331,7 @@ internal class SocketHelperProcess internal constructor(
             } finally {
                 if (interrupted) Thread.currentThread().interrupt()
             }
+            retirement.finish()
         }
     }
 }

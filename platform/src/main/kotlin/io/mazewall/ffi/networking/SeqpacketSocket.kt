@@ -72,11 +72,11 @@ public object SeqpacketSocket {
             check(domain == NativeConstants.AF_UNIX && type == NativeConstants.SOCK_SEQPACKET) {
                 "inherited FD $rawFd is not AF_UNIX SOCK_SEQPACKET (domain=$domain, type=$type)"
             }
-            closeOriginal = true
             val dup =
                 engine.raw
                     .fcntl(inherited, NativeConstants.F_DUPFD_CLOEXEC, minDupFd.toLong())
                     .getFdOrThrow("dup inherited seqpacket socket", FileDescriptorRole.UnixSocket)
+            closeOriginal = true
             return ResourceRetirement.runWithRollback(
                 action = {
                     inherited.close(engine.fileSystem)

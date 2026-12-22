@@ -100,6 +100,34 @@ internal fun spawnWorkerFlow(
     )
 }
 
+private fun attachPreparedProcess(
+    attempt: StartupAttempt,
+    mode: LaunchMode,
+    process: PortalWorkerLaunchHandle,
+) {
+    if (mode is LaunchMode.Isolated) {
+        attempt.attachPeer(mode.claim.workerSocket)
+    }
+    attempt.attachProcess(process)
+}
+
+private fun acquireWorkerPeer(
+    context: BrokerSpawnContext,
+    attempt: StartupAttempt,
+    server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?,
+    process: PortalWorkerLaunchHandle,
+    ep: PrivateUnixEndpoint?,
+    mode: LaunchMode,
+    deadline: Deadline,
+    active: () -> Boolean,
+): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
+    if (mode is LaunchMode.Isolated) return mode.claim.workerSocket
+    val endpoint = checkNotNull(ep) { "portal worker endpoint missing for non-isolated launch" }
+    val accepted = context.handshake.acceptWithin(checkNotNull(server), process, endpoint.path, deadline, active)
+    attempt.attachPeer(accepted)
+    return accepted
+}
+
 private fun acquireWorkerResources(
     context: BrokerSpawnContext,
     state: BrokerSpawnState,
@@ -120,7 +148,7 @@ private fun acquireWorkerResources(
     val prepared = context.preparer.prepare(ep, instanceId, parentSession, canaries, deadline, active)
     val mode = prepared.mode
     val process = prepared.process
-    attempt.attachProcess(process)
+    attachPreparedProcess(attempt, mode, process)
     val cgroup = when (mode) {
         is LaunchMode.Isolated -> null
         is LaunchMode.DirectLegacy, is LaunchMode.DirectPreExec ->
@@ -129,14 +157,7 @@ private fun acquireWorkerResources(
     check(active()) { "portal worker acquisition cancelled" }
     val pump = PortalWorkerOutput(process.output)
     attempt.attachPump(pump)
-    val peer = when (mode) {
-        is LaunchMode.Isolated -> mode.claim.workerSocket
-        is LaunchMode.DirectLegacy, is LaunchMode.DirectPreExec -> {
-            val endpoint = checkNotNull(ep) { "portal worker endpoint missing for non-isolated launch" }
-            context.handshake.acceptWithin(checkNotNull(server), process, endpoint.path, deadline, active)
-        }
-    }
-    attempt.attachPeer(peer)
+    val peer = acquireWorkerPeer(context, attempt, server, process, ep, mode, deadline, active)
     check(process.isAlive) { "portal worker exited during handshake" }
     check(active()) { "portal worker acquisition cancelled" }
     val preExec = (mode as? LaunchMode.DirectPreExec)?.preExec

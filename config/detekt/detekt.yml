@@ -584,14 +584,13 @@ standard-library:
             - "java.io.CharArrayWriter"
             - "java.io.StringReader"
             - "java.io.StringWriter"
-            # :platform
+            # :platform — ownership-transfer factories, state-machine transitions, and shared singletons guarded by ResourceRetirement, FdEpoch, NativeArena, and LauncherSessionListener.
             - "io.mazewall.ffi.memory.SeccompSessionBuffers"
             - "io.mazewall.ffi.memory.SegmentLease"
             - "io.mazewall.ffi.memory.SegmentPool"
             - "io.mazewall.ffi.networking.SeccompConnection"
             - "io.mazewall.ffi.networking.SeccompConnection.FdAttached"
             - "io.mazewall.ffi.networking.SeccompConnection.Active"
-            - "io.mazewall.platform.engine.NativeMapping"
             - "io.mazewall.platform.process.ChildProcessResources"
             - "io.mazewall.platform.process.ChildStartupTransaction"
             - "io.mazewall.platform.seccomp.daemon.EventFdCompletionWakeup"
@@ -602,7 +601,7 @@ standard-library:
             - "io.mazewall.platform.subprocess.SubprocessPipeInputStream"
             - "io.mazewall.platform.subprocess.SubprocessPipeOutputStream"
             - "io.mazewall.platform.subprocess.SubprocessSocketChannel"
-            # :enforcer
+            # :enforcer — fluent receipts, ManagedRuntime/supervisor handles, and helper ownership transferred to callers; guarded by ResourceRetirement, FdEpoch, and FaultMatrix.
             - "io.mazewall.enforcer.api.InstallationReceipt"
             - "io.mazewall.enforcer.api.SandboxDispatcher"
             - "io.mazewall.enforcer.api.SealedProcessSpawner"
@@ -637,7 +636,6 @@ standard-library:
             - "io.mazewall.enforcer.internal.supervisor.SupervisorOwnedFd"
             - "io.mazewall.enforcer.internal.supervisor.SupervisorReplyHandoff"
             - "io.mazewall.enforcer.internal.supervisor.SupervisorRouteDispatcher"
-            - "io.mazewall.enforcer.internal.supervisor.SupervisorRouteExecutor"
             - "io.mazewall.enforcer.internal.supervisor.SupervisorRuntimeContext"
             - "io.mazewall.enforcer.internal.supervisor.SupervisorSession"
             - "io.mazewall.enforcer.internal.supervisor.SupervisorSessionHandler"
@@ -659,7 +657,7 @@ standard-library:
             - "io.mazewall.landlock.PreparedLandlock"
             - "io.mazewall.landlock.SubprocessLandlockRuleset"
             - "io.mazewall.landlock.SubprocessLandlockRuleset.Prepared"
-            # :portals:runtime & :portals:worker
+            # :portals:runtime & :portals:worker — broker/capability/channel ownership transferred via PortalBrokerOwnership, ResourceRetirement, and try-with-resources; guarded by FaultMatrix and FdEpoch.
             - "io.mazewall.portal.Capability.ReadFd"
             - "io.mazewall.portal.PortalAuditSession"
             - "io.mazewall.portal.PortalBrokerOwnership"
@@ -677,14 +675,13 @@ standard-library:
             - "io.mazewall.portal.RawPortal"
             - "io.mazewall.portal.WorkerEndpoint"
             - "io.mazewall.portal.worker.ChannelWorkerTransport"
-            # :profiler
+            # :profiler — session/scope/collector handles transferred to callers and retired via ResourceRetirement and CleanupFailures.merge; guarded by LauncherSessionListener.
             - "io.mazewall.profiler.api.HotSpotProfilingSession"
             - "io.mazewall.profiler.api.MazewallProfiler"
             - "io.mazewall.profiler.api.Profiler.ProfilerExecutorWrapper"
             - "io.mazewall.profiler.api.ProfilerSession"
             - "io.mazewall.profiler.api.ScopeHandle"
             - "io.mazewall.profiler.collector.EbpfCollector"
-            - "io.mazewall.profiler.collector.ProfileCollector"
             - "io.mazewall.profiler.internal.NativeSocketInputStream"
             - "io.mazewall.profiler.internal.ProfilerTraceListener"
             - "io.mazewall.profiler.internal.engine.ProfilerPreparationJob"
@@ -697,7 +694,6 @@ standard-library:
             - "io.mazewall.profiler.internal.scoped.JfrBackend"
             - "io.mazewall.profiler.internal.scoped.JfrBackendImpl"
             # :sbob:core
-            - "io.mazewall.sbob.core.internal.JdkRuntimeIndex"
     MultilineRawStringIndentation:
         active: false
         indentSize: 4

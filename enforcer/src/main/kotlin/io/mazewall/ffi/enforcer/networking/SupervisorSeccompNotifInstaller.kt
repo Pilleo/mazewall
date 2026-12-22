@@ -550,12 +550,14 @@ public object SupervisorSeccompNotifInstaller {
             }
 
             when (r) {
-                is LinuxNative.SyscallResult.Success -> handshake.advance(SeccompInstallStage.Applied)
+                is LinuxNative.SyscallResult.Success -> {
+                    listenerFdVal.set(r.getFdOrThrow("install seccomp listener", FileDescriptorRole.SeccompNotif))
+                    handshake.advance(SeccompInstallStage.Applied)
+                }
                 is LinuxNative.SyscallResult.Error ->
                     error("seccomp syscall failed with errno ${r.errno}")
             }
 
-            listenerFdVal.set(r.getFdOrThrow("install seccomp listener", FileDescriptorRole.SeccompNotif))
             handshake.installed.countDown()
 
             // Block tracee thread until the coordinator completes descriptor passing and listener startup

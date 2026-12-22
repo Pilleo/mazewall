@@ -117,7 +117,12 @@ internal class SubprocessUserNotifCollector(
             NativeArena.ofConfined().use { arena ->
                 val buf = arena.allocate(WAKEUP_COUNTER_BYTES, WAKEUP_COUNTER_BYTES)
                 buf.writeLong(0L, 1L)
-                engine.memory.write(stopEventFd, buf, WAKEUP_COUNTER_BYTES)
+                while (true) {
+                    val result = engine.memory.write(stopEventFd, buf, WAKEUP_COUNTER_BYTES)
+                    if (result !is LinuxNative.SyscallResult.Error || result.errno != NativeConstants.EINTR) {
+                        break
+                    }
+                }
             }
         }
     }
@@ -149,12 +154,15 @@ internal class SubprocessUserNotifCollector(
                 }
             }
         } finally {
-            startedLatch.countDown()
-            if (readySignaled.compareAndSet(false, true)) onReady()
+            val cleanup = io.mazewall.platform.fd
+                .ResourceRetirement()
+            cleanup.attempt { startedLatch.countDown() }
+            if (readySignaled.compareAndSet(false, true)) cleanup.attempt(onReady)
             if (notifFd.isLiveForIo()) {
-                notifFd.close(engine.fileSystem)
+                cleanup.attempt { notifFd.close(engine.fileSystem) }
             }
-            close()
+            cleanup.attempt(::close)
+            cleanup.finish()
         }
         val cleanDrain = drainComplete && !hadUninspectableOpenFlags
         return SubprocessCollectionResult(

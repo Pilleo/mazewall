@@ -84,8 +84,14 @@ internal class ProfilerPreparationPool(
         try {
             barrier.countDown()
             check(barrier.await(PREWARM_SECONDS, TimeUnit.SECONDS)) { "Profiler preparation prewarm barrier timed out" }
-            child = localChild.get() ?: Child(launch().also(children::add)).also {
-                localChild.set(it)
+            val existingChild = localChild.get()
+            child = existingChild ?: run {
+                val launched = launch().also(children::add)
+                io.mazewall.platform.fd.ResourceRetirement
+                    .runWithRollback(
+                        action = { Child(launched).also(localChild::set) },
+                        rollback = { reap(launched) },
+                    )
             }
             ProfilerPreparationProtocol.writeRequest(child.output, request)
             val _ = ProfilerPreparationProtocol.readResponse(child.input, request)
@@ -121,21 +127,35 @@ internal class ProfilerPreparationPool(
     }
 
     override fun close() {
-        workers.shutdown()
-        jobs.forEach(Job::close)
-        children.forEach { it.toHandle().destroyForcibly() }
+        val retirement = io.mazewall.platform.fd
+            .ResourceRetirement()
+        retirement.attempt { workers.shutdown() }
+        retirement.attempt { jobs.forEach(Job::close) }
+        retirement.attempt { children.forEach { it.toHandle().destroyForcibly() } }
         try {
             if (!workers.awaitTermination(CLOSE_SECONDS, TimeUnit.SECONDS)) {
                 cleanupFailures.add(IOException("Profiler preparation workers did not terminate"))
             }
-            ArrayList(children).forEach(::reap)
         } catch (failure: InterruptedException) {
             Thread.currentThread().interrupt()
-            throw IOException("Interrupted closing profiler preparation pool", failure)
+            retirement.record(IOException("Interrupted closing profiler preparation pool", failure))
+        } finally {
+            retirement.attempt { ArrayList(children).forEach(::reap) }
         }
         if (cleanupFailures.isNotEmpty()) {
-            throw IOException("Profiler preparation cleanup failed").also { primary -> cleanupFailures.forEach(primary::addSuppressed) }
+            var merged: Throwable? = null
+            for (failure in cleanupFailures) {
+                merged = io.mazewall.platform.fd.CleanupFailures
+                    .merge(merged, failure)
+            }
+            val primary = merged
+            if (primary is Error) {
+                retirement.record(primary)
+            } else {
+                retirement.record(IOException("Profiler preparation cleanup failed").also { ex -> cleanupFailures.forEach(ex::addSuppressed) })
+            }
         }
+        retirement.finish()
     }
 
     private inner class Job(
@@ -177,8 +197,14 @@ internal class ProfilerPreparationPool(
             var child: Child? = null
             var primary: Throwable? = null
             try {
-                child = localChild.get() ?: Child(launch().also(children::add)).also {
-                    localChild.set(it)
+                val existingChild = localChild.get()
+                child = existingChild ?: run {
+                    val launched = launch().also(children::add)
+                    io.mazewall.platform.fd.ResourceRetirement
+                        .runWithRollback(
+                            action = { Child(launched).also(localChild::set) },
+                            rollback = { reap(launched) },
+                        )
                 }
                 synchronized(this) {
                     if (result.isDone) {

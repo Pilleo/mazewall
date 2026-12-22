@@ -36,9 +36,11 @@ internal class MazewallProfileManager private constructor(
     @Volatile private var publicationPath: Path? = null
     private var publication: Publication? = null
 
-    // SUPPRESSION-RATIONALE: [worker-boundary] Retained IO owner delivers original ordinary/fatal failure after physical thread end.
-
-    /** The IO/cleanup attempt remains owned when its caller's entry budget expires. */
+    /**
+     * The IO/cleanup attempt remains owned when its caller's entry budget expires.
+     *
+     * SUPPRESSION-RATIONALE: [worker-boundary] Retained IO owner delivers original ordinary/fatal failure after physical thread end.
+     */
     @Suppress("TooGenericExceptionCaught")
     private class Publication(
         action: () -> ExecutorDrain,

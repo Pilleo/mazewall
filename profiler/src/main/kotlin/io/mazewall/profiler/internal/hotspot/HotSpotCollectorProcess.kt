@@ -61,9 +61,12 @@ internal class HotSpotCollectorProcess private constructor(
                 Thread.sleep(POLL_MILLIS)
             }
         } catch (interrupted: InterruptedException) {
-            driver.event(HotSpotSessionEvent.Failure(interrupted))
-            retireAfterInterrupt()
-            Thread.currentThread().interrupt()
+            try {
+                driver.event(HotSpotSessionEvent.Failure(interrupted))
+                retireAfterInterrupt()
+            } finally {
+                Thread.currentThread().interrupt()
+            }
         }
         if (interpreter.state is HotSpotSessionState.Failed) {
             if (!Thread.currentThread().isInterrupted) awaitRetirement(nanoTime() + timing.stopNanos)
@@ -85,15 +88,18 @@ internal class HotSpotCollectorProcess private constructor(
                 driver.event(HotSpotSessionEvent.Failure(HotSpotProtocolException("HotSpot owned cleanup deadline expired")))
             }
         } catch (interrupted: InterruptedException) {
-            driver.event(HotSpotSessionEvent.Failure(interrupted))
-            retireAfterInterrupt()
-            Thread.currentThread().interrupt()
+            try {
+                driver.event(HotSpotSessionEvent.Failure(interrupted))
+                retireAfterInterrupt()
+            } finally {
+                Thread.currentThread().interrupt()
+            }
         }
     }
 
     private fun retireAfterInterrupt() {
-        val deadline = System.nanoTime() + timing.stopNanos
-        while (System.nanoTime() - deadline < 0 && !workers.released) {
+        val deadline = nanoTime() + timing.stopNanos
+        while (nanoTime() - deadline < 0 && !workers.released) {
             workers.tryRetire()
             java.util.concurrent.locks.LockSupport
                 .parkNanos(INTERRUPTED_POLL_NANOS)
