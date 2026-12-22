@@ -168,6 +168,6 @@ public object MazewallDowncallCatalog {
             LAYOUT_INT -> "jint"
             LAYOUT_LONG -> "jlong"
             LAYOUT_ADDR -> "void*"
-            else -> layoutToken.lowercase()
+            else -> layoutToken.lowercase(java.util.Locale.ROOT)
         }
 }

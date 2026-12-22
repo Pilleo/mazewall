@@ -66,7 +66,7 @@ internal object ProfileDocumentParser {
             } else {
                 null
             }
-        val effects = SyscallEffectMapper.deriveEffects(syscall.lowercase(), openEffects)
+        val effects = SyscallEffectMapper.deriveEffects(syscall.lowercase(java.util.Locale.ROOT), openEffects)
         return RuntimeObservation(
             syscall = syscall,
             effects = effects,

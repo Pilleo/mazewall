@@ -152,7 +152,7 @@ internal object ContractValidator {
                 ?: universe.readResource("spring.properties")
                 ?: return
         val props = Properties().apply { load(ByteArrayInputStream(bytes)) }
-        val raw = props.getProperty("spring.aot.enabled")?.trim()?.lowercase()
+        val raw = props.getProperty("spring.aot.enabled")?.trim()?.lowercase(java.util.Locale.ROOT)
         if (raw == "false") {
             throw SbobFailureException(
                 ExitCode.ERR_MISSING_SPRING_AOT,

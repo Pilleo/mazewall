@@ -115,6 +115,8 @@ public object NativeConstants { // Poll events
     public const val O_DIRECTORY: Int = 0x00010000
 
     public const val S_IFMT: Int = 0xF000
+    public const val S_IFDIR: Int = 0x4000
+    public const val S_IFLNK: Int = 0xA000
     public const val S_IFSOCK: Int = 0xC000
 
     /** pidfd_open(2): acquire a pidfd for the exact thread rather than its thread-group leader. */

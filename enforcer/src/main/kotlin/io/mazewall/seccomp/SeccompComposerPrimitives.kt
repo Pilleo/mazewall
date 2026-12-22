@@ -188,7 +188,7 @@ internal object SeccompComposerPrimitives {
     ) {
         for (syscall in RESOURCE_SELF_ONLY_SYSCALLS) {
             builder.expect(syscall, arch) {
-                val denyLabel = nextLabel("${labelPrefix}_${syscall.name.lowercase()}_deny")
+                val denyLabel = nextLabel("${labelPrefix}_${syscall.name.lowercase(java.util.Locale.ROOT)}_deny")
                 if (checkArgHi) {
                     loadAbsolute(argHi(0))
                     jumpIfEqual(0, jf = denyLabel)

@@ -50,7 +50,7 @@ class HotSpotProviderAliasTest {
                     val field = Regex("\"$key\":\"([^\"]+)\"").find(rows[index])!!.value
                     val value = field.substringAfter(':')
                     for (aliasValue in listOf(value, "\"conflicting\"")) {
-                        val alias = "\"${key.uppercase()}\":$aliasValue"
+                        val alias = "\"${key.uppercase(java.util.Locale.ROOT)}\":$aliasValue"
                         for (replacement in listOf("$field,$alias", "$alias,$field")) {
                             val changed = rows.toMutableList().also { it[index] = it[index].replace(field, replacement) }
                             assertFailsWith<HotSpotProtocolException>("schema=$schema row=$index key=$key alias=$alias") {

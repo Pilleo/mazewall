@@ -130,7 +130,7 @@ public object ProfileProjectionShared {
         raw: String,
         defaultName: String,
     ): String {
-        val stripped = raw.removeSuffix(".jar").lowercase()
+        val stripped = raw.removeSuffix(".jar").lowercase(java.util.Locale.ROOT)
         val clean = stripped.replace(Regex("[^a-z0-9-]"), "-").trim('-')
         return clean.ifEmpty { defaultName }
     }

@@ -71,7 +71,7 @@ internal object CliCommandExecutor {
         parsed: ParsedCliArgs,
         out: PrintWriter,
     ) {
-        val format = (parsed.optionalSingle("format") ?: "text").lowercase()
+        val format = (parsed.optionalSingle("format") ?: "text").lowercase(Locale.ROOT)
         val maxWitnessesRaw = parsed.optionalSingle("max-witnesses")
         val maxWitnesses =
             if (maxWitnessesRaw == null) {
@@ -121,7 +121,7 @@ internal object CliCommandExecutor {
         parsed: ParsedCliArgs,
         out: PrintWriter,
     ) {
-        val format = (parsed.optionalSingle("format") ?: "text").lowercase()
+        val format = (parsed.optionalSingle("format") ?: "text").lowercase(Locale.ROOT)
         val traceRaw =
             parsed.optionalSingle("trace")
                 ?: parsed.requiredSingle("profile-doc")
@@ -496,7 +496,7 @@ internal object CliCommandExecutor {
         defaultLayout: PackagingLayout,
     ): PackagingLayout {
         val raw = parsed.optionalSingle("packaging-layout") ?: return defaultLayout
-        return when (raw.lowercase()) {
+        return when (raw.lowercase(Locale.ROOT)) {
             "fat-jar", "fat_jar" -> PackagingLayout.FAT_JAR
             "extracted-launcher", "extracted_launcher" -> PackagingLayout.EXTRACTED_LAUNCHER
             "native-binary", "native_binary" -> PackagingLayout.NATIVE_BINARY

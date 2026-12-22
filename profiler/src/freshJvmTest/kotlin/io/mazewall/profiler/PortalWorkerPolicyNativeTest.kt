@@ -90,7 +90,7 @@ class PortalWorkerPolicyNativeTest : BaseIntegrationTest() {
         directory: Path,
         stage: Stage,
     ): List<String> {
-        val mode = stage.name.lowercase()
+        val mode = stage.name.lowercase(java.util.Locale.ROOT)
         val started = System.nanoTime()
         var ended = 0L
         val output = CopyOnWriteArrayList<String>()

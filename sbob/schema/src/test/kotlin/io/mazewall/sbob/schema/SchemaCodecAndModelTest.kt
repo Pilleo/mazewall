@@ -33,7 +33,7 @@ class SchemaCodecAndModelTest {
         assertEquals("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", emptyHash)
         assertTrue(Sha256.isValidHex(emptyHash))
         assertFalse(Sha256.isValidHex(emptyHash.dropLast(2)))
-        assertFalse(Sha256.isValidHex(emptyHash.uppercase()))
+        assertFalse(Sha256.isValidHex(emptyHash.uppercase(java.util.Locale.ROOT)))
     }
 
     @Test

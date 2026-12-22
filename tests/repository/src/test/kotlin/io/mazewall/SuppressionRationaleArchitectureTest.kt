@@ -71,10 +71,25 @@ class SuppressionRationaleArchitectureTest {
     @Test
     fun `MissingUseCall ignoreClass in detekt yml stays minimal and documented`() {
         val repoRoot = findRepoRoot()
-        val detektYml = repoRoot.resolve("config/detekt/detekt.yml")
-        val lines = detektYml.readLines()
+        val lines = repoRoot.resolve("config/detekt/detekt.yml").readLines()
         val start = lines.indexOfFirst { it.trim() == "MissingUseCall:" }
         assertTrue(start >= 0, "MissingUseCall section not found in config/detekt/detekt.yml")
+        val (entries, violations) = parseAndValidateIgnoreClass(lines, start)
+        assertTrue(
+            violations.isEmpty(),
+            "MissingUseCall.ignoreClass policy violations:\n  " + violations.joinToString("\n  "),
+        )
+        assertTrue(
+            entries.size <= MAX_MISSING_USE_IGNORE_ENTRIES,
+            "MissingUseCall.ignoreClass ratchet exceeded ($MAX_MISSING_USE_IGNORE_ENTRIES max, found ${entries.size}). " +
+                "Remove dead entries or document why a new domain ownership-transfer class cannot be closed with .use {}.",
+        )
+    }
+
+    private fun parseAndValidateIgnoreClass(
+        lines: List<String>,
+        missingUseCallStart: Int,
+    ): Pair<List<String>, List<String>> {
         val allowedJdkStreams =
             setOf(
                 "java.io.ByteArrayInputStream",
@@ -85,48 +100,43 @@ class SuppressionRationaleArchitectureTest {
                 "java.io.StringWriter",
             )
         val entries = mutableListOf<String>()
-        val undocumentedOrForbidden = mutableListOf<String>()
+        val violations = mutableListOf<String>()
         var inIgnoreList = false
         var currentGroupHasComment = false
-        for (i in (start + 1) until lines.size) {
-            val line = lines[i]
-            val trimmed = line.trim()
+        for (i in (missingUseCallStart + 1) until lines.size) {
+            val trimmed = lines[i].trim()
             if (trimmed == "ignoreClass:") {
                 inIgnoreList = true
                 continue
             }
-            if (inIgnoreList) {
-                if (trimmed.isEmpty()) continue
-                if (trimmed.startsWith("#")) {
-                    currentGroupHasComment = true
-                    continue
-                }
-                if (trimmed.startsWith("- ")) {
-                    val className = trimmed.removePrefix("- ").trim().removeSurrounding("\"")
-                    entries += className
-                    if (!currentGroupHasComment) {
-                        undocumentedOrForbidden += "missing group rationale comment before: $className"
-                    }
-                    if (className.contains("NativeArena")) {
-                        undocumentedOrForbidden += "NativeArena must NEVER be ignored in MissingUseCall: $className"
-                    }
-                    if (!className.startsWith("io.mazewall.") && className !in allowedJdkStreams) {
-                        undocumentedOrForbidden += "unexpected non-Mazewall class in MissingUseCall.ignoreClass: $className"
-                    }
-                } else {
-                    break
-                }
+            if (!inIgnoreList || trimmed.isEmpty()) continue
+            if (trimmed.startsWith("#")) {
+                currentGroupHasComment = true
+                continue
             }
+            if (!trimmed.startsWith("- ")) break
+            val className = trimmed.removePrefix("- ").trim().removeSurrounding("\"")
+            entries += className
+            validateIgnoreClassEntry(className, currentGroupHasComment, allowedJdkStreams, violations)
         }
-        assertTrue(
-            undocumentedOrForbidden.isEmpty(),
-            "MissingUseCall.ignoreClass policy violations:\n  " + undocumentedOrForbidden.joinToString("\n  "),
-        )
-        assertTrue(
-            entries.size <= MAX_MISSING_USE_IGNORE_ENTRIES,
-            "MissingUseCall.ignoreClass ratchet exceeded ($MAX_MISSING_USE_IGNORE_ENTRIES max, found ${entries.size}). " +
-                "Remove dead entries or document why a new domain ownership-transfer class cannot be closed with .use {}.",
-        )
+        return entries to violations
+    }
+
+    private fun validateIgnoreClassEntry(
+        className: String,
+        hasGroupComment: Boolean,
+        allowedJdkStreams: Set<String>,
+        violations: MutableList<String>,
+    ) {
+        if (!hasGroupComment) {
+            violations += "missing group rationale comment before: $className"
+        }
+        if (className.contains("NativeArena")) {
+            violations += "NativeArena must NEVER be ignored in MissingUseCall: $className"
+        }
+        if (!className.startsWith("io.mazewall.") && className !in allowedJdkStreams) {
+            violations += "unexpected non-Mazewall class in MissingUseCall.ignoreClass: $className"
+        }
     }
 
     private fun hasRationaleInBlock(

@@ -637,12 +637,12 @@ class LandlockFailureModeTest {
         assertTrue((firstFlags and io.mazewall.ffi.NativeConstants.O_CLOEXEC) != 0, "First call must contain O_CLOEXEC")
         assertTrue((firstFlags and io.mazewall.ffi.NativeConstants.O_NOFOLLOW) != 0, "First call must contain O_NOFOLLOW")
 
-        // Second call (fallback) should be for parent /nonexistent, must contain O_PATH, O_CLOEXEC, and MUST NOT contain O_NOFOLLOW
+        // Second call (fallback) should be for parent /nonexistent, must contain O_PATH, O_CLOEXEC, and retain O_NOFOLLOW
         val (secondPath, secondFlags) = observedFlags[1]
         assertEquals("/nonexistent", secondPath)
         assertTrue((secondFlags and io.mazewall.ffi.NativeConstants.O_PATH) != 0, "Fallback call must contain O_PATH")
         assertTrue((secondFlags and io.mazewall.ffi.NativeConstants.O_CLOEXEC) != 0, "Fallback call must contain O_CLOEXEC")
-        assertTrue((secondFlags and io.mazewall.ffi.NativeConstants.O_NOFOLLOW) == 0, "Fallback call must NOT contain O_NOFOLLOW")
+        assertTrue((secondFlags and io.mazewall.ffi.NativeConstants.O_NOFOLLOW) != 0, "Fallback call must retain O_NOFOLLOW")
     }
 
     @Test

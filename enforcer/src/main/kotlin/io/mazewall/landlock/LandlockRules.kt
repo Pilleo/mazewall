@@ -89,6 +89,23 @@ internal object LandlockRules {
         return grants
     }
 
+    internal fun writeRights(
+        abi: Int,
+        directory: Boolean,
+    ): Long {
+        val file = Landlock.LANDLOCK_ACCESS_FS_WRITE_FILE or (if (abi >= ABI_TRUNCATE) Landlock.LANDLOCK_ACCESS_FS_TRUNCATE else 0L)
+        return if (directory) {
+            file or
+                Landlock.LANDLOCK_ACCESS_FS_MAKE_REG or
+                Landlock.LANDLOCK_ACCESS_FS_MAKE_DIR or
+                Landlock.LANDLOCK_ACCESS_FS_REMOVE_FILE or
+                Landlock.LANDLOCK_ACCESS_FS_REMOVE_DIR or
+                (if (abi >= ABI_REFER) Landlock.LANDLOCK_ACCESS_FS_REFER else 0L)
+        } else {
+            file
+        }
+    }
+
     context(arena: NativeArena)
     internal fun applyUserRules(
         ruleset: LandlockRuleset<RulesetState.Building>,
@@ -98,13 +115,7 @@ internal object LandlockRules {
     ) {
         if (policy.enforceFilesystemLandlock) {
             policy.allowedFsReadPaths.forEach { addPathRule(ruleset, it, allFsRead) }
-            val writeFlags =
-                Landlock.LANDLOCK_ACCESS_FS_WRITE_FILE or
-                    Landlock.LANDLOCK_ACCESS_FS_MAKE_REG or
-                    Landlock.LANDLOCK_ACCESS_FS_MAKE_DIR or
-                    Landlock.LANDLOCK_ACCESS_FS_REMOVE_FILE or
-                    Landlock.LANDLOCK_ACCESS_FS_REMOVE_DIR or
-                    if (abi >= ABI_TRUNCATE) Landlock.LANDLOCK_ACCESS_FS_TRUNCATE else 0L
+            val writeFlags = writeRights(abi, directory = true)
             policy.allowedFsWritePaths.forEach { addPathRule(ruleset, it, writeFlags) }
             policy.allowedFsExecutePaths.forEach { addPathRule(ruleset, it, Landlock.LANDLOCK_ACCESS_FS_EXECUTE) }
         }
@@ -135,7 +146,7 @@ internal object LandlockRules {
             }
 
         pathFd.use(ruleset.native.fileSystem) {
-            val finalAccess = Landlock.calculateFinalAccess(allowedAccess, isFallback, resolvedPath)
+            val finalAccess = Landlock.calculateFinalAccess(allowedAccess, isFallback, resolvedPath, pathFd, ruleset.native)
             addRuleToRulesetAndVerify(ruleset, pathFd, finalAccess, resolvedPath)
         }
     }
@@ -183,8 +194,7 @@ internal object LandlockRules {
             return OpenResult.Error(errno)
         }
         logger.info("Path $resolvedPath does not exist, falling back to parent directory: $parentPath")
-        val fallbackFlags =
-            OpenFlags((flags.value or NativeConstants.O_PATH or NativeConstants.O_CLOEXEC) and NativeConstants.O_NOFOLLOW.inv())
+        val fallbackFlags = OpenFlags(flags.value or NativeConstants.O_PATH or NativeConstants.O_CLOEXEC or NativeConstants.O_NOFOLLOW)
         return when (val openResult = openPath(parentPath, fallbackFlags, native)) {
             is LinuxNative.SyscallResult.Success -> OpenResult.Success(openResult.getFdOrThrow("open path", FileDescriptorRole.OPath), true)
             is LinuxNative.SyscallResult.Error -> OpenResult.Error(openResult.errno)

@@ -100,7 +100,7 @@ class ProcessFilterInstallerTest {
             ContainmentStateRegistry.processState = ContainerState()
             val installed = ProcessLockdown.install(preset, RuntimeProfile.HOTSPOT_JIT)
             assertEquals(1, installed.filterDepth)
-            assertEquals(Arch.current().name.lowercase(), installed.architecture)
+            assertEquals(Arch.current().name.lowercase(java.util.Locale.ROOT), installed.architecture)
             assertEquals(syscalls, ContainmentStateRegistry.processState.syscallActions.keys)
             assertEquals(1, ProcessLockdown.install(preset, RuntimeProfile.HOTSPOT_JIT).filterDepth)
         }

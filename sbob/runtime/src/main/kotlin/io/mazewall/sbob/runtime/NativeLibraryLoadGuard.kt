@@ -25,7 +25,7 @@ public data class NativeLibraryGuardPolicy(
         public fun fromProfile(profile: SbobJvmProfile): NativeLibraryGuardPolicy =
             NativeLibraryGuardPolicy(
                 allowedSha256 = profile.nativeLibraries.bundledLoadAllowed
-                    .map { it.sha256.lowercase() }
+                    .map { it.sha256.lowercase(java.util.Locale.ROOT) }
                     .toSet(),
                 denyAtStartup = JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD in profile.processEffects.absentAndDenied,
                 denyAfterStageK1 =

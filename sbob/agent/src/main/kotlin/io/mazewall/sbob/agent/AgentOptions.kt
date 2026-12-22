@@ -146,7 +146,7 @@ public data class AgentOptions(
         }
 
         private fun parseKernelMode(raw: String): KernelMode =
-            when (raw.lowercase()) {
+            when (raw.lowercase(java.util.Locale.ROOT)) {
                 "enforce" -> KernelMode.ENFORCE
                 "dry-run", "dry_run" -> KernelMode.DRY_RUN
                 "observe" -> KernelMode.OBSERVE
@@ -157,7 +157,7 @@ public data class AgentOptions(
             key: String,
             raw: String,
         ): Boolean =
-            when (raw.lowercase()) {
+            when (raw.lowercase(java.util.Locale.ROOT)) {
                 "true" -> true
                 "false" -> false
                 else -> throw invalidConfig("Invalid boolean for '$key': '$raw'")

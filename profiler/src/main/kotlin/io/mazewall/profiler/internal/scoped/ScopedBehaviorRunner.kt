@@ -71,11 +71,19 @@ internal class ScopedBehaviorEngine(
             }
         }
         val harness = harnessExclusions()
-        val before = sensor.snapshot()
         val seq = scopeSeqGen.incrementAndGet()
         if (jfrActive) {
             JfrSocketWriteRecorder.enterScope(seq)
         }
+        val before =
+            io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
+                action = { sensor.snapshot() },
+                rollback = {
+                    if (jfrActive) {
+                        JfrSocketWriteRecorder.releaseScope()
+                    }
+                },
+            )
         return ActiveScopeHandle(name, seq, options, before, harness, jfrActive)
     }
 
@@ -126,11 +134,11 @@ internal class ScopedBehaviorEngine(
 
         override fun end(): ScopedBillOfBehavior {
             check(finished.compareAndSet(false, true)) { "Scope '$name' is already closed" }
-            if (jfrActive) {
-                JfrSocketWriteRecorder.markScopeEnd(seq)
-            }
             try {
                 val after = sensor.snapshot()
+                if (jfrActive) {
+                    JfrSocketWriteRecorder.markScopeEnd(seq)
+                }
                 val delta = TcpConservationDiff.diff(
                     before = before,
                     after = after,

@@ -232,7 +232,7 @@ public object FdEpoch {
         generation: Long,
     ): Boolean =
         isOwnedThroughEpoch(fd, generation) &&
-            (System.getProperty("mazewall.fd.audit")?.lowercase() != "true" || verifyKernelLiveness(fd))
+            (System.getProperty("mazewall.fd.audit")?.lowercase(java.util.Locale.ROOT) != "true" || verifyKernelLiveness(fd))
 }
 
 /**

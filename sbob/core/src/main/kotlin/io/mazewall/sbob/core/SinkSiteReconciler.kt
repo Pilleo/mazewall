@@ -545,7 +545,7 @@ public object SinkSiteReconciler {
     ): Boolean =
         when {
             obs.effects.isNotEmpty() -> obs.effects.all { it in site.effects }
-            obs.syscall.lowercase() in socketCreationSyscalls -> site.effects.any { it in socketEffects }
+            obs.syscall.lowercase(java.util.Locale.ROOT) in socketCreationSyscalls -> site.effects.any { it in socketEffects }
             else -> false
         }
 

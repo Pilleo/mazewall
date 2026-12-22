@@ -869,6 +869,14 @@ style:
               value: "java.util.concurrent.locks.ReentrantReadWriteLock.ReadLock.lock"
             - reason: "Blocking Lock.lock() on carrier/sandboxed threads risks deadlocks and Loom pinning; use tryLock(timeout, unit) with bounded deadlines or explicit lock-free coordination."
               value: "java.util.concurrent.locks.ReentrantReadWriteLock.WriteLock.lock"
+            - reason: "Default-locale case folding breaks security/protocol checks under locales like tr-TR (I/i). Pass java.util.Locale.ROOT explicitly."
+              value: "kotlin.text.lowercase(kotlin.String)"
+            - reason: "Default-locale case folding breaks security/protocol checks under locales like tr-TR (I/i). Pass java.util.Locale.ROOT explicitly."
+              value: "kotlin.text.uppercase(kotlin.String)"
+            - reason: "Default-locale case folding breaks security/protocol checks under locales like tr-TR (I/i). Pass java.util.Locale.ROOT explicitly."
+              value: "java.lang.String.toLowerCase()"
+            - reason: "Default-locale case folding breaks security/protocol checks under locales like tr-TR (I/i). Pass java.util.Locale.ROOT explicitly."
+              value: "java.lang.String.toUpperCase()"
     ForbiddenNamedParam:
         active: false
         methods: []

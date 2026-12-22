@@ -17,6 +17,7 @@ import io.mazewall.ffi.memory.LandlockRulesetAttrSegment
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.openPath
+import io.mazewall.ffi.memory.readInt
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.getFdOrThrow
@@ -455,6 +456,8 @@ internal object Landlock {
         allowedAccess: Long,
         isFallback: Boolean,
         resolvedPath: String,
+        pathFd: FileDescriptor<FileDescriptorRole.OPath, FdState.Open, FdOwnership.Owned>? = null,
+        native: NativeEngine? = null,
     ): Long {
         if (isFallback) {
             val parentNarrowing = LANDLOCK_ACCESS_FS_READ_DIR or LANDLOCK_ACCESS_FS_MAKE_DIR or LANDLOCK_ACCESS_FS_REMOVE_DIR
@@ -462,21 +465,44 @@ internal object Landlock {
         }
         // Linux rejects any bit outside ACCESS_FILE on a non-directory (regular files, char devices, FIFOs, sockets),
         // while symlinks must retain the full mask so landlock_add_rule rejects them with EINVAL before EBADF.
-        val path =
-            java.nio.file.Path
-                .of(resolvedPath)
-        val isDir =
-            java.nio.file.Files.isDirectory(
-                path,
-                java.nio.file.LinkOption.NOFOLLOW_LINKS,
-            )
-        if (!isDir && !java.nio.file.Files
-            .isSymbolicLink(path)
-        ) {
-            return allowedAccess and FILE_RULE_ACCESS
+        val fstatMask = if (pathFd != null && native != null) fstatFileType(pathFd, native) else null
+        return if (fstatMask != null) {
+            val isDir = fstatMask == NativeConstants.S_IFDIR
+            val isSymlink = fstatMask == NativeConstants.S_IFLNK
+            if (!isDir && !isSymlink) allowedAccess and FILE_RULE_ACCESS else allowedAccess
+        } else {
+            val path =
+                java.nio.file.Path
+                    .of(resolvedPath)
+            val isDir =
+                java.nio.file.Files
+                    .isDirectory(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+            val isSymlink =
+                java.nio.file.Files
+                    .isSymbolicLink(path)
+            if (!isDir && !isSymlink) allowedAccess and FILE_RULE_ACCESS else allowedAccess
         }
-        return allowedAccess
     }
+
+    private fun fstatFileType(
+        pathFd: FileDescriptor<FileDescriptorRole.OPath, FdState.Open, FdOwnership.Owned>,
+        native: NativeEngine,
+    ): Int? =
+        NativeArena.ofConfined().use { arena ->
+            val statBuf = arena.allocate(io.mazewall.ffi.Layouts.STAT_SIZE, Long.SIZE_BYTES.toLong())
+            when (val res = native.fileSystem.fstat(pathFd, statBuf)) {
+                is LinuxNative.SyscallResult.Success -> {
+                    val mode = statBuf.readInt(io.mazewall.ffi.Layouts.STAT_MODE_OFFSET)
+                    mode and NativeConstants.S_IFMT
+                }
+                is LinuxNative.SyscallResult.Error ->
+                    if (res.errno == NativeConstants.ENOSYS) {
+                        null
+                    } else {
+                        error("fstat(fd=${pathFd.value}) failed while computing Landlock access mask: errno=${res.errno}")
+                    }
+            }
+        }
 
     internal fun enforceRuleset(
         ruleset: LandlockRuleset<RulesetState.Building>,

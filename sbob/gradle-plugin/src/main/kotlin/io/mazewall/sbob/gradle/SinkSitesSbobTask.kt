@@ -95,7 +95,7 @@ public abstract class SinkSitesSbobTask : DefaultTask() {
             )
         val manifest = SbobGenerator.sinkSites(universe = universe, options = options)
         val rendered =
-            when (val fmt = format.getOrElse("json").lowercase()) {
+            when (val fmt = format.getOrElse("json").lowercase(java.util.Locale.ROOT)) {
                 "json" -> manifest.toJson()
                 "text" -> manifest.toText()
                 else ->

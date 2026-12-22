@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit
 class GrantedFdScmRightsTest {
     @Test
     fun `sendmsg SCM_RIGHTS adopts the payload as Granted`() {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
 
         val payload = Files.createTempFile("mazewall-granted-", ".txt")
         Files.writeString(payload, "granted-fd")

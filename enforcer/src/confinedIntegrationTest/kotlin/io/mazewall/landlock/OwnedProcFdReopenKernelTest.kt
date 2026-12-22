@@ -293,7 +293,7 @@ class OwnedProcFdReopenKernelTest {
         val base = Path.of("build/owned-proc-fd-reopen-fixtures").toAbsolutePath()
         Files.createDirectories(base)
         KernelCase.entries.forEach { case ->
-            val root = Files.createTempDirectory(base, "${case.name.lowercase()}-")
+            val root = Files.createTempDirectory(base, "${case.name.lowercase(java.util.Locale.ROOT)}-")
             println("RETAINED fixture=$root case=$case")
             IsolatedProcessTester.runIsolatedMethod(javaClass.name, "verifyKernelCase", case.name, root.toString())
             println("CHILD_RETIRED case=$case fixture=$root")

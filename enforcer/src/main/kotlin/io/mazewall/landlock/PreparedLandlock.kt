@@ -283,9 +283,6 @@ internal class PreparedLandlock private constructor(
             }
         }
 
-        private const val REFER_ABI = 2
-        private const val TRUNCATE_ABI = 3
-
         internal fun allocateDirect(
             resources: PreparedResourceSet,
             environment: InstallationEnvironment,
@@ -405,22 +402,8 @@ internal class PreparedLandlock private constructor(
             abi: Int,
         ): Long {
             val read = if (grant.read) Landlock.LANDLOCK_ACCESS_FS_READ_FILE or (if (grant.path.directory) Landlock.LANDLOCK_ACCESS_FS_READ_DIR else 0) else 0
-            val write = if (grant.write) writeRights(abi, grant.path.directory) else 0
+            val write = if (grant.write) LandlockRules.writeRights(abi, grant.path.directory) else 0
             return read or write or (if (grant.execute) Landlock.LANDLOCK_ACCESS_FS_EXECUTE else 0)
-        }
-
-        private fun writeRights(
-            abi: Int,
-            directory: Boolean,
-        ): Long {
-            val file = Landlock.LANDLOCK_ACCESS_FS_WRITE_FILE or (if (abi >= TRUNCATE_ABI) Landlock.LANDLOCK_ACCESS_FS_TRUNCATE else 0)
-            return if (directory) {
-                file or Landlock.LANDLOCK_ACCESS_FS_MAKE_REG or Landlock.LANDLOCK_ACCESS_FS_MAKE_DIR or
-                    Landlock.LANDLOCK_ACCESS_FS_REMOVE_FILE or Landlock.LANDLOCK_ACCESS_FS_REMOVE_DIR or
-                    (if (abi >= REFER_ABI) Landlock.LANDLOCK_ACCESS_FS_REFER else 0)
-            } else {
-                file
-            }
         }
 
         internal fun allocateForTest(

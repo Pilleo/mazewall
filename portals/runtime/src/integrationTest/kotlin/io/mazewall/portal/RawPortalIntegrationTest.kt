@@ -364,5 +364,5 @@ internal class RawPortalIntegrationTest {
             .filter { it.isNotBlank() }
             .map(Path::of)
 
-    private fun isLinux(): Boolean = System.getProperty("os.name").lowercase().contains("linux")
+    private fun isLinux(): Boolean = System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux")
 }

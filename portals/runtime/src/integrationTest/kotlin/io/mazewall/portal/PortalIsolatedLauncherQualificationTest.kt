@@ -412,7 +412,7 @@ class PortalIsolatedLauncherQualificationTest {
                         appendLine("setpriv=$setpriv")
                         appendLine("cgroupRoot=$cgroupRoot")
                         appendLine()
-                        appendLine("entry=restricted|${artifact.sha256.lowercase()}|validated-reply")
+                        appendLine("entry=restricted|${artifact.sha256.lowercase(java.util.Locale.ROOT)}|validated-reply")
                         workerClasspath.forEach { appendLine("classpath=$it") }
                         appendLine("workerBundle=$installedBundle")
                         appendLine("maxHeapBytes=67108864")

@@ -359,17 +359,17 @@ public class ProfilingCoverage internal constructor(
             val uring = observations.filterIsInstance<ProfileObservation.IoUring>()
             return InferenceFacts(
                 openat2Uninspected = syscalls.any {
-                    it.name.uppercase() in setOf("OPEN", "OPENAT", "OPENAT2") &&
+                    it.name.uppercase(java.util.Locale.ROOT) in setOf("OPEN", "OPENAT", "OPENAT2") &&
                         it.paths.isNotEmpty() &&
                         it.openFlagsEvidence !is OpenFlagsEvidence.Complete
                 },
                 unknownOpenFlags = syscalls.mapNotNull { it.openFlagsEvidence as? OpenFlagsEvidence.Incomplete }.flatMap { it.unknownSymbols }.distinct(),
                 uringOpenUninspected = uring.any { UringOp.parse(it.opcode) is UringOp.Open },
                 hybridUnproven = strategy == ProfileStrategy.HYBRID_NO_URING && environment.ioUringDisabled != true,
-                unparsedConnectCount = syscalls.count { it.name.uppercase() == "CONNECT" },
+                unparsedConnectCount = syscalls.count { it.name.uppercase(java.util.Locale.ROOT) == "CONNECT" },
                 hasParsedConnect = observations.any { it is ProfileObservation.Connect },
                 unmappedSyscalls = syscalls
-                    .map { it.name.uppercase() }
+                    .map { it.name.uppercase(java.util.Locale.ROOT) }
                     .filter {
                         io.mazewall.platform.syscall.Syscall
                         .tryParse(it) == null
@@ -495,7 +495,7 @@ public class ProfilingCoverage internal constructor(
         private fun hasUringSyscall(observations: List<ProfileObservation>): Boolean =
             observations.any { obs ->
                 obs is ProfileObservation.Syscall &&
-                    obs.name.uppercase() in ProfilerSyscallCatalog.IO_URING_SYSCALLS
+                    obs.name.uppercase(java.util.Locale.ROOT) in ProfilerSyscallCatalog.IO_URING_SYSCALLS
             }
 
         private fun inferPaths(observations: List<ProfileObservation>): PathResolutionQuality {
