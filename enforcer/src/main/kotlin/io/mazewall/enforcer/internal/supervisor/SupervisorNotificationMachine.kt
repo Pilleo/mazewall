@@ -33,19 +33,21 @@ internal sealed interface JvmVerdictParse {
     ) : JvmVerdictParse
 }
 
+internal sealed interface TerminalSupervisorRoute : SupervisorRoute
+
 internal sealed interface SupervisorRoute {
-    data object Continue : SupervisorRoute
+    data object Continue : TerminalSupervisorRoute
 
     data object AskJvm : SupervisorRoute
 
-    data object InjectFd : SupervisorRoute
+    data object InjectFd : TerminalSupervisorRoute
 
-    data object SecureExec : SupervisorRoute
+    data object SecureExec : TerminalSupervisorRoute
 
     data class Abort(
         val errno: Int,
         val reason: String,
-    ) : SupervisorRoute
+    ) : TerminalSupervisorRoute
 }
 
 internal object SupervisorNotificationMachine {

@@ -125,11 +125,8 @@ internal class NestedZipTable(
         flags: Int,
     ): String {
         require(flags and UTF8_FLAG != 0 || raw.all { it >= 0 }) { "Non-UTF8 nested ZIP entry names are unsupported" }
-        val decoder = Charsets.UTF_8
-            .newDecoder()
-            .onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT)
-        return decoder.decode(ByteBuffer.wrap(raw)).toString()
+        return io.mazewall.platform.socket.StrictUtf8
+            .decode(raw)
     }
 
     private fun validateExtra(

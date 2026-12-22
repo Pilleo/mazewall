@@ -88,12 +88,8 @@ internal object TraceEventDecoder {
 
 /** Invalid UTF-8 is a malformed frame, not a different diagnostic or filesystem path. */
 internal fun decodeTraceUtf8(bytes: ByteArray): String =
-    StandardCharsets.UTF_8
-        .newDecoder()
-    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
-    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
-    .decode(java.nio.ByteBuffer.wrap(bytes))
-    .toString()
+    io.mazewall.platform.socket.StrictUtf8
+        .decode(bytes)
 
 internal fun writeBoundedWireString(
     output: java.io.DataOutputStream,

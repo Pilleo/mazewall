@@ -961,6 +961,27 @@ class BpfFilterTest {
         )
     }
 
+    @ParameterizedTest(name = "PURE_COMPUTE_UNSAFE bypasses implicit non-thread clone trap only in profilingMode ({0})")
+    @MethodSource("targetArchitectures")
+    fun `PURE_COMPUTE_UNSAFE bypasses implicit non-thread clone trap only in profilingMode`(targetArch: Arch) {
+        val policy = Policy.PURE_COMPUTE_UNSAFE.definition
+        val profileFilter = BpfFilter.build(targetArch, policy, profilingMode = true).instructions
+        assertEquals(
+            NativeConstants.SECCOMP_RET_ALLOW,
+            BpfSimulator.simulate(profileFilter, targetArch.clone, targetArch.audit, LongArray(6)),
+        )
+        assertEquals(
+            NativeConstants.SECCOMP_RET_USER_NOTIF,
+            BpfSimulator.simulate(profileFilter, targetArch.execve, targetArch.audit, LongArray(6)),
+        )
+
+        val enforcedFilter = BpfFilter.build(targetArch, policy, profilingMode = false).instructions
+        assertEquals(
+            NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM,
+            BpfSimulator.simulate(enforcedFilter, targetArch.clone, targetArch.audit, LongArray(6)),
+        )
+    }
+
     companion object {
         @JvmStatic
         fun targetArchitectures(): Stream<Arch> = Stream.of(Arch.AMD64, Arch.AARCH64)

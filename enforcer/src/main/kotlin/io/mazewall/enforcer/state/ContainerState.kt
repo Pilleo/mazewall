@@ -67,12 +67,14 @@ public data class ContainerState(
     }
 
     public fun withAppliedFilter(installedFilter: PolicyDefinition<*>): ContainerState {
-        val nextDefaultAction = defaultAction.stricter(installedFilter.defaultAction)
+        // Linux evaluates stacked seccomp filters newest-first and keeps the lowest action class
+        // with strict `<`, so the incoming (most recently installed) filter wins equal-rank ties.
+        val nextDefaultAction = installedFilter.defaultAction.stricter(defaultAction)
         val mergedActions = LinkedHashMap<Syscall, SeccompAction>()
         for (sys in syscallActions.keys + installedFilter.syscallActions.keys) {
             val current = effectiveAction(sys)
             val incoming = installedFilter.syscallActions[sys] ?: installedFilter.defaultAction
-            mergedActions[sys] = current.stricter(incoming)
+            mergedActions[sys] = incoming.stricter(current)
         }
 
         return copy(

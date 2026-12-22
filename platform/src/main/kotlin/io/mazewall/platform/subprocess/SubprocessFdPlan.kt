@@ -215,9 +215,8 @@ public fun <R : FileDescriptorRole> configureNonBlockingFd(
     engine: NativeEngine,
     fd: FileDescriptor<R, FdState.Open, FdOwnership.Owned>,
 ) {
-    val flags = engine.raw.fcntl(fd, NativeConstants.F_GETFL, 0L).getOrThrow("fcntl(F_GETFL)")
-    engine.raw
-        .fcntl(fd, NativeConstants.F_SETFL, flags or NativeConstants.O_NONBLOCK)
+    FdFlags
+        .setNonBlocking(engine.raw, fd, enabled = true)
         .getOrThrow("fcntl(F_SETFL, O_NONBLOCK)")
 }
 

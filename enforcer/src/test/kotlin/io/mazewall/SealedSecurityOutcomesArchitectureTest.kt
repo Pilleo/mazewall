@@ -422,6 +422,7 @@ class SealedSecurityOutcomesArchitectureTest {
                 "io.mazewall.platform.seccomp.SupervisedKind\$Unknown",
             ),
             "io.mazewall.enforcer.internal.supervisor.SupervisorRoute" to setOf(
+                "io.mazewall.enforcer.internal.supervisor.TerminalSupervisorRoute",
                 "io.mazewall.enforcer.internal.supervisor.SupervisorRoute\$Continue",
                 "io.mazewall.enforcer.internal.supervisor.SupervisorRoute\$AskJvm",
                 "io.mazewall.enforcer.internal.supervisor.SupervisorRoute\$InjectFd",

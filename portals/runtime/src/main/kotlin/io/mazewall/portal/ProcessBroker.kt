@@ -290,12 +290,8 @@ public class ProcessBroker internal constructor(
         val payload = text.toByteArray(StandardCharsets.UTF_8)
         return call(PortalMethod.Echo, payload, emptyList()) { reply ->
             try {
-                StandardCharsets.UTF_8
-                    .newDecoder()
-                    .onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT)
-                    .decode(ByteBuffer.wrap(reply))
-                    .toString()
+                io.mazewall.platform.socket.StrictUtf8
+                    .decode(reply)
             } catch (invalid: CharacterCodingException) {
                 throw PortalMalformedPayloadException("portal echo reply is not valid UTF-8", cause = invalid)
             }

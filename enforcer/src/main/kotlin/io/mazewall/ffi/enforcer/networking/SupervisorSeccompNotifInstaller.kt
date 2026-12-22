@@ -52,7 +52,10 @@ public object SupervisorSeccompNotifInstaller {
         val res = native.raw.syscall(
             arch.seccompSyscallNumber.toLong(),
             NativeArg.LongArg(NativeConstants.SECCOMP_SET_MODE_FILTER.toLong()),
-            NativeArg.LongArg(NativeConstants.SECCOMP_FILTER_FLAG_NEW_LISTENER),
+            NativeArg.LongArg(
+                io.mazewall.seccomp.SeccompInstallMode.ThreadLocalWithListener
+                    .kernelFlags(),
+            ),
             NativeArg.NullArg,
         )
         return res is LinuxNative.SyscallResult.Error && res.errno == NativeConstants.EFAULT
@@ -545,7 +548,13 @@ public object SupervisorSeccompNotifInstaller {
             // Install seccomp user notifier filter (applied to the current tracee thread)
             val r = ScopedBpfProgram.withProgram(filter, native) { prog ->
                 installationGate.commit {
-                    seccompSetModeFilter(native, arch, NativeConstants.SECCOMP_FILTER_FLAG_NEW_LISTENER, prog)
+                    seccompSetModeFilter(
+                        native,
+                        arch,
+                        io.mazewall.seccomp.SeccompInstallMode.ThreadLocalWithListener
+                            .kernelFlags(),
+                        prog,
+                    )
                 }
             }
 

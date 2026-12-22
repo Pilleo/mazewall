@@ -155,12 +155,8 @@ internal class JvmVerdictExchange(
 
     private fun decodePath(bytes: ByteArray): String? =
         try {
-            Charsets.UTF_8
-                .newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(bytes))
-                .toString()
+            io.mazewall.platform.socket.StrictUtf8
+                .decode(bytes)
                 .takeIf { '\u0000' !in it }
         } catch (_: java.nio.charset.CharacterCodingException) {
             null

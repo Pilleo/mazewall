@@ -46,3 +46,9 @@ last_verified: 2026-12-19
 ## Network Namespace (`CLONE_NEWNET`) Caveats
 
 Experimental `CLONE_NEWNET` support (`network-namespace-design.md`) requires unprivileged user namespaces (`CLONE_NEWUSER`) or `CAP_SYS_ADMIN`, which increases kernel attack surface (`CLONE_NEWUSER` unlocks privileged-looking netfilter/xattrs paths inside containers) and cannot isolate abstract Unix domain sockets shared outside the namespace without Landlock ABI v6+ scoping. Default Tier 1/2 profiles rely on Landlock + Seccomp rather than `CLONE_NEWUSER`.
+
+## Rule-Mask & Path-Type Invariants
+
+- `LandlockRules.writeRights(abi, directory)` is the single source of truth shared by both `LandlockRules.applyUserRules` and `PreparedLandlock.grantAccess`, including `LANDLOCK_ACCESS_FS_REFER` on ABI v2+ and `LANDLOCK_ACCESS_FS_TRUNCATE` on ABI v3+.
+- `Landlock.calculateFinalAccess` classifies the opened `O_PATH` descriptor via `fstat(pathFd)` (`st_mode and S_IFMT`) rather than re-statting the pathname string, falling back to `Files.isDirectory`/`Files.isSymbolicLink` only when a mock engine returns `ENOSYS`.
+- `LandlockRules.openWriteFallbackParent` retains `O_NOFOLLOW` to prevent symlink-swap traversal during missing-target parent fallback.

@@ -111,6 +111,28 @@ class StateMachineMatrixAndPropertyTest {
             }
         }
 
+    @Test
+    fun `withAppliedFilter gives incoming filter precedence on equal-rank errno ties`() {
+        val enosys = SeccompAction.ACT_ERRNO(NativeConstants.ENOSYS)
+        val eperm = SeccompAction.ACT_ERRNO(NativeConstants.EPERM)
+        val enosysFilter = PolicyDefinition<PolicyScope.ProcessWideSafe>(
+            defaultAction = enosys,
+            syscallActions = mapOf(Syscall.IO_URING_SETUP to enosys),
+        )
+        val epermFilter = PolicyDefinition<PolicyScope.ProcessWideSafe>(
+            defaultAction = eperm,
+            syscallActions = mapOf(Syscall.IO_URING_SETUP to eperm),
+        )
+
+        val enosysThenEperm = ContainerState().withAppliedFilter(enosysFilter).withAppliedFilter(epermFilter)
+        assertEquals(eperm, enosysThenEperm.defaultAction)
+        assertEquals(eperm, enosysThenEperm.effectiveAction(Syscall.IO_URING_SETUP))
+
+        val epermThenEnosys = ContainerState().withAppliedFilter(epermFilter).withAppliedFilter(enosysFilter)
+        assertEquals(enosys, epermThenEnosys.defaultAction)
+        assertEquals(enosys, epermThenEnosys.effectiveAction(Syscall.IO_URING_SETUP))
+    }
+
     @ParameterizedTest(name = "SupervisorNotification[{0} x {1}]")
     @MethodSource("supervisorMatrix")
     internal fun `SupervisorNotificationMachine evaluates full kind x verdict matrix`(

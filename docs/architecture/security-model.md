@@ -74,3 +74,9 @@ On JDK 25 (with `SecurityManager` / `AccessControlException` permanently removed
 3. **Auto-block vs. alert:**
    - **`OBSERVED_POLICY_DENIAL`** (structured/wrapped `ContainmentViolationException`): high-confidence containment breach signal — safe to trigger automated session/IP blocking, WAF rules, and alerting.
    - **`INFERRED_PERMISSION_FAILURE`** (raw `AccessDeniedException` / `SocketException` / `IOException` matched heuristically): alert, throttle, or correlate with the active policy boundary before hard-blocking, because ordinary OS file permissions can also produce `EACCES`.
+
+### Preset & Syscall Boundary Hardening
+
+- Default-allow presets (`NO_EXEC`, `NO_EXEC_HOTSPOT`, `NO_EXEC_NO_FS_WRITE`, `DEFAULT_SAFE`, `PURE_COMPUTE_UNSAFE`, `PURE_COMPUTE`) and `ProcessPolicies.denyProcessCreation` block `FORK`, `VFORK`, `UNSHARE`, `SETNS`, `MEMFD_SECRET`, `USERFAULTFD`, `BPF`, and `IO_URING_REGISTER`.
+- `NO_NETWORK` and `ProcessPolicies.denyNetwork` explicitly opt into `allowNonThreadClone()` while blocking `IO_URING_SETUP`/`ENTER`/`REGISTER`.
+- `ThreadCloneInspector` enforces `allowNonThreadClone` on default-`ACT_ALLOW` policies, and `PolicyDefinition.applyIoUringRules` blocks all `io_uring` entry points whenever default action != `ACT_ALLOW`, Landlock filesystem enforcement is enabled, TCP policy is restricted, or any `io_uring`-reachable syscall is restricted.

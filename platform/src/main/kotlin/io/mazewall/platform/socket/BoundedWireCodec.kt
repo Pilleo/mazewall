@@ -82,12 +82,7 @@ public value class BoundedWireReader(
             label: String,
         ): String =
             try {
-                StandardCharsets.UTF_8
-                    .newDecoder()
-                    .onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT)
-                    .decode(ByteBuffer.wrap(bytes))
-                    .toString()
+                StrictUtf8.decode(bytes)
             } catch (failure: CharacterCodingException) {
                 throw IOException("Invalid UTF-8 in $label", failure)
             }

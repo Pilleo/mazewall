@@ -137,17 +137,17 @@ public class PipeReadinessCoordinator(
 
     private fun armWaiterAndEpoll() {
         val currentThread = Thread.currentThread()
-        var needAdd = false
-        val updated = stateRef.updateAndGet { current ->
+        var needAdd: Boolean
+        while (true) {
+            val current = stateRef.get()
             if (current.closing) {
-                current
-            } else {
-                needAdd = !current.registered
-                current.copy(waiter = currentThread, ready = false, registered = true)
+                throw IOException("Stream closed")
             }
-        }
-        if (updated.closing) {
-            throw IOException("Stream closed")
+            val next = current.copy(waiter = currentThread, ready = false, registered = true)
+            if (stateRef.compareAndSet(current, next)) {
+                needAdd = !current.registered
+                break
+            }
         }
         val mask = epollEvents or NativeConstants.EPOLLONESHOT
         ResourceRetirement.runWithRollback(

@@ -205,8 +205,7 @@ internal object ZipHygieneScanner {
         }
     }
 
-    private fun failIntegrity(message: String): Nothing =
-        throw SbobFailureException(ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED, message)
+    private fun failIntegrity(message: String): Nothing = throw SbobFailureException(ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED, message)
 
     private fun validateExtraField(
         buf: ByteBuffer,
