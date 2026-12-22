@@ -1,0 +1,170 @@
+package io.mazewall.sbob.core.internal
+
+import io.mazewall.sbob.core.ClasspathUniverse
+import io.mazewall.sbob.core.SnapshotUniverse
+import java.io.ByteArrayInputStream
+import java.io.IOException
+import java.util.Properties
+import java.util.TreeMap
+import java.util.TreeSet
+import java.util.jar.Manifest
+
+// @ref: docs/architecture/proposal-sbob-static-generator.md
+
+/**
+ * Discovers Maven/Gradle coordinates and JPMS/OSGi module names from a [ClasspathUniverse]
+ * so offline metadata repositories can be matched without network access.
+ */
+internal object ClasspathCoordinateIndex {
+    private const val MIN_TWO_SEGMENT_GROUP_PARTS = 3
+
+    internal data class ArtifactIndex(
+        val mavenCoords: Map<String, Set<String>>,
+        val libraryJarNames: Set<String>,
+        val manifestModuleNames: Set<String>,
+        val libraryClassNames: Set<String>,
+    )
+
+    internal fun build(universe: ClasspathUniverse): ArtifactIndex =
+        ArtifactIndex(
+            mavenCoords = collectMavenCoordinates(universe),
+            libraryJarNames = (universe as? SnapshotUniverse)?.libraryJarNames.orEmpty(),
+            manifestModuleNames = collectManifestModuleNames(universe),
+            libraryClassNames = universe.libraryClassNames,
+        )
+
+    internal fun enrichWithGradleJarCoords(
+        modules: Iterable<String>,
+        artifactIndex: ArtifactIndex,
+    ): Map<String, Set<String>> {
+        val resolved = TreeMap<String, MutableSet<String>>()
+        for ((coord, versions) in artifactIndex.mavenCoords) {
+            resolved[coord] = TreeSet(versions)
+        }
+        if (artifactIndex.libraryJarNames.isEmpty()) {
+            return resolved
+        }
+        for (module in modules) {
+            if (module in resolved) {
+                continue
+            }
+            val sep = module.indexOf(':')
+            if (sep <= 0 || sep == module.lastIndex) {
+                continue
+            }
+            val groupId = module.substring(0, sep)
+            val artifactId = module.substring(sep + 1)
+            val versions = findVersionsByJarName(artifactId, artifactIndex.libraryJarNames)
+            if (versions.isNotEmpty() && groupCorroborated(groupId, artifactIndex)) {
+                resolved[module] = versions.toSortedSet()
+            }
+        }
+        return resolved
+    }
+
+    internal fun parsePomProperties(rawBytes: ByteArray): Pair<String, String>? {
+        val props = Properties()
+        val loaded =
+            try {
+                ByteArrayInputStream(rawBytes).use(props::load)
+                true
+            } catch (_: IOException) {
+                false
+            } catch (_: IllegalArgumentException) {
+                false
+            }
+        if (!loaded) {
+            return null
+        }
+        val groupId = props.getProperty("groupId")?.trim()?.takeIf(String::isNotEmpty)
+        val artifactId = props.getProperty("artifactId")?.trim()?.takeIf(String::isNotEmpty)
+        val version = props.getProperty("version")?.trim()?.takeIf(String::isNotEmpty)
+        return if (groupId != null && artifactId != null && version != null) {
+            "$groupId:$artifactId" to version
+        } else {
+            null
+        }
+    }
+
+    internal fun extractManifestModuleNames(
+        raw: ByteArray,
+        names: MutableSet<String>,
+    ) {
+        val attrs =
+            try {
+                ByteArrayInputStream(raw).use(::Manifest).mainAttributes
+            } catch (_: IOException) {
+                return
+            } catch (_: IllegalArgumentException) {
+                return
+            }
+        attrs
+            .getValue("Automatic-Module-Name")
+            ?.trim()
+            ?.takeIf(String::isNotEmpty)
+            ?.let(names::add)
+        attrs
+            .getValue("Bundle-SymbolicName")
+            ?.substringBefore(';')
+            ?.trim()
+            ?.takeIf(String::isNotEmpty)
+            ?.let(names::add)
+    }
+
+    private fun collectMavenCoordinates(universe: ClasspathUniverse): Map<String, Set<String>> {
+        val coords = TreeMap<String, MutableSet<String>>()
+        for (path in universe.listResources("META-INF/maven/")) {
+            if (!path.endsWith("/pom.properties")) {
+                continue
+            }
+            for (raw in universe.readAllResources(path)) {
+                parsePomProperties(raw)?.let { (coord, version) ->
+                    coords.computeIfAbsent(coord) { TreeSet() }.add(version)
+                }
+            }
+        }
+        return coords
+    }
+
+    private fun findVersionsByJarName(
+        artifactId: String,
+        libraryJarNames: Set<String>,
+    ): Set<String> {
+        val prefix = "$artifactId-"
+        val versions = TreeSet<String>()
+        for (jarName in libraryJarNames) {
+            if (jarName.startsWith(prefix) && jarName.endsWith(".jar")) {
+                val ver = jarName.removePrefix(prefix).removeSuffix(".jar")
+                if (ver.isNotEmpty() && ver[0] in '0'..'9') {
+                    versions.add(ver)
+                }
+            }
+        }
+        return versions
+    }
+
+    private fun groupCorroborated(
+        groupId: String,
+        artifactIndex: ArtifactIndex,
+    ): Boolean {
+        val manifestMatch = artifactIndex.manifestModuleNames.any { it == groupId || it.startsWith("$groupId.") }
+        if (manifestMatch) {
+            return true
+        }
+        val fullPrefix = groupId.replace('.', '/') + "/"
+        if (artifactIndex.libraryClassNames.any { it.startsWith(fullPrefix) }) {
+            return true
+        }
+        val segments = groupId.split('.')
+        val twoSegPrefix = if (segments.size >= MIN_TWO_SEGMENT_GROUP_PARTS) "${segments[0]}/${segments[1]}/" else null
+        return twoSegPrefix != null && artifactIndex.libraryClassNames.any { it.startsWith(twoSegPrefix) }
+    }
+
+    private fun collectManifestModuleNames(universe: ClasspathUniverse): Set<String> {
+        val names = TreeSet<String>()
+        for (raw in universe.readAllResources("META-INF/MANIFEST.MF")) {
+            extractManifestModuleNames(raw, names)
+        }
+        return names
+    }
+}
