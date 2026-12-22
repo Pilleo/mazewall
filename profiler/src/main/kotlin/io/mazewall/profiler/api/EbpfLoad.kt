@@ -36,19 +36,11 @@ public object EbpfCapability {
         uidMap: Path = Path.of("/proc/self/uid_map"),
         euid: Int? = null,
     ): EbpfLoad {
-        val statusText =
-            try {
-                Files.readString(status)
-            } catch (_: java.io.IOException) {
-                null
-            } catch (_: SecurityException) {
-                null
-            }
-        val resolvedEuid = euid ?: statusText?.let { parseEuid(it) } ?: 1
+        val statusText = readStatusText(status)
+        val resolvedEuid = euid ?: statusText?.let(::parseEuid) ?: 1
         val inInitNs = sameNamespace(selfNsUser, initNsUser, uidMap)
-        val capEff = statusText?.let { parseCapEff(it) }
-        val hasBpfCaps = capEff != null &&
-            (hasCap(capEff, CAP_BPF) || hasCap(capEff, CAP_SYS_ADMIN) || hasCap(capEff, CAP_PERFMON))
+        val capEff = statusText?.let(::parseCapEff)
+        val hasBpfCaps = hasAnyBpfCap(capEff)
         return when {
             inInitNs && hasBpfCaps -> EbpfLoad.Available
             !inInitNs && resolvedEuid == 0 -> EbpfLoad.UserNamespaceRoot
@@ -56,6 +48,17 @@ public object EbpfCapability {
             else -> EbpfLoad.Denied("missing CAP_BPF/CAP_PERFMON/CAP_SYS_ADMIN (CapEff=${capEff ?: "unreadable"})")
         }
     }
+
+    private fun readStatusText(status: Path): String? =
+        try {
+            Files.readString(status)
+        } catch (_: java.io.IOException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        }
+
+    private fun hasAnyBpfCap(capEff: Long?): Boolean = capEff != null && (hasCap(capEff, CAP_BPF) || hasCap(capEff, CAP_SYS_ADMIN) || hasCap(capEff, CAP_PERFMON))
 
     internal fun parseCapEff(statusText: String): Long? {
         val line = statusText.lineSequence().firstOrNull { it.startsWith("CapEff:") } ?: return null

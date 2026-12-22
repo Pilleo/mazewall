@@ -86,7 +86,7 @@ complexity:
         includePrivateDeclarations: false
         ignoreOverloaded: false
     CyclomaticComplexMethod:
-        active: false
+        active: true
         allowedComplexity: 15
     LabeledExpression:
         active: false

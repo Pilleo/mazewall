@@ -79,71 +79,97 @@ internal object SupervisorSessionMachine {
         event: SupervisorSessionEvent,
     ): SupervisorSessionTransition =
         when (state) {
-            SupervisorSessionState.AwaitingNotification -> when (event) {
-                SupervisorSessionEvent.NotificationReceived ->
-                    SupervisorSessionTransition(SupervisorSessionState.ResolvingPath, SupervisorSessionEffect.ResolvePath)
-                is SupervisorSessionEvent.PathResolved,
-                is SupervisorSessionEvent.JvmVerdictReceived,
-                SupervisorSessionEvent.JvmRequestSent,
-                SupervisorSessionEvent.JvmRequestFailed,
-                SupervisorSessionEvent.ReplySucceeded,
-                SupervisorSessionEvent.ReplyFailed,
-                SupervisorSessionEvent.Failed,
-                -> protocolViolation(state, event)
-            }
-            SupervisorSessionState.ResolvingPath ->
-                when (event) {
-                    is SupervisorSessionEvent.PathResolved -> routeTransition(event.route)
-                    SupervisorSessionEvent.Failed -> abort()
-                    SupervisorSessionEvent.NotificationReceived,
-                    is SupervisorSessionEvent.JvmVerdictReceived,
-                    SupervisorSessionEvent.JvmRequestSent,
-                    SupervisorSessionEvent.JvmRequestFailed,
-                    SupervisorSessionEvent.ReplySucceeded,
-                    SupervisorSessionEvent.ReplyFailed,
-                    -> protocolViolation(state, event)
-                }
-            SupervisorSessionState.SendingJvmRequest ->
-                when (event) {
-                    SupervisorSessionEvent.JvmRequestSent -> SupervisorSessionTransition(SupervisorSessionState.AwaitingJvmVerdict)
-                    SupervisorSessionEvent.JvmRequestFailed,
-                    SupervisorSessionEvent.Failed,
-                    -> abort()
-                    SupervisorSessionEvent.NotificationReceived,
-                    is SupervisorSessionEvent.PathResolved,
-                    is SupervisorSessionEvent.JvmVerdictReceived,
-                    SupervisorSessionEvent.ReplySucceeded,
-                    SupervisorSessionEvent.ReplyFailed,
-                    -> protocolViolation(state, event)
-                }
-            SupervisorSessionState.AwaitingJvmVerdict ->
-                when (event) {
-                    is SupervisorSessionEvent.JvmVerdictReceived -> terminalRouteTransition(event.route)
-                    SupervisorSessionEvent.Failed -> abort()
-                    SupervisorSessionEvent.NotificationReceived,
-                    is SupervisorSessionEvent.PathResolved,
-                    SupervisorSessionEvent.JvmRequestSent,
-                    SupervisorSessionEvent.JvmRequestFailed,
-                    SupervisorSessionEvent.ReplySucceeded,
-                    SupervisorSessionEvent.ReplyFailed,
-                    -> protocolViolation(state, event)
-                }
-            SupervisorSessionState.ExecutingReply ->
-                when (event) {
-                    SupervisorSessionEvent.ReplySucceeded -> SupervisorSessionTransition(SupervisorSessionState.Replied)
-                    SupervisorSessionEvent.ReplyFailed,
-                    SupervisorSessionEvent.Failed,
-                    -> SupervisorSessionTransition(SupervisorSessionState.Terminated)
-                    SupervisorSessionEvent.NotificationReceived,
-                    is SupervisorSessionEvent.PathResolved,
-                    is SupervisorSessionEvent.JvmVerdictReceived,
-                    SupervisorSessionEvent.JvmRequestSent,
-                    SupervisorSessionEvent.JvmRequestFailed,
-                    -> protocolViolation(state, event)
-                }
+            SupervisorSessionState.AwaitingNotification -> onAwaitingNotification(state, event)
+            SupervisorSessionState.ResolvingPath -> onResolvingPath(state, event)
+            SupervisorSessionState.SendingJvmRequest -> onSendingJvmRequest(state, event)
+            SupervisorSessionState.AwaitingJvmVerdict -> onAwaitingJvmVerdict(state, event)
+            SupervisorSessionState.ExecutingReply -> onExecutingReply(state, event)
             SupervisorSessionState.Replied,
             SupervisorSessionState.Terminated,
             -> SupervisorSessionTransition(state, SupervisorSessionEffect.PostTerminalObservation)
+        }
+
+    private fun onAwaitingNotification(
+        state: SupervisorSessionState,
+        event: SupervisorSessionEvent,
+    ): SupervisorSessionTransition =
+        when (event) {
+            SupervisorSessionEvent.NotificationReceived ->
+                SupervisorSessionTransition(SupervisorSessionState.ResolvingPath, SupervisorSessionEffect.ResolvePath)
+            is SupervisorSessionEvent.PathResolved,
+            is SupervisorSessionEvent.JvmVerdictReceived,
+            SupervisorSessionEvent.JvmRequestSent,
+            SupervisorSessionEvent.JvmRequestFailed,
+            SupervisorSessionEvent.ReplySucceeded,
+            SupervisorSessionEvent.ReplyFailed,
+            SupervisorSessionEvent.Failed,
+            -> protocolViolation(state, event)
+        }
+
+    private fun onResolvingPath(
+        state: SupervisorSessionState,
+        event: SupervisorSessionEvent,
+    ): SupervisorSessionTransition =
+        when (event) {
+            is SupervisorSessionEvent.PathResolved -> routeTransition(event.route)
+            SupervisorSessionEvent.Failed -> abort()
+            SupervisorSessionEvent.NotificationReceived,
+            is SupervisorSessionEvent.JvmVerdictReceived,
+            SupervisorSessionEvent.JvmRequestSent,
+            SupervisorSessionEvent.JvmRequestFailed,
+            SupervisorSessionEvent.ReplySucceeded,
+            SupervisorSessionEvent.ReplyFailed,
+            -> protocolViolation(state, event)
+        }
+
+    private fun onSendingJvmRequest(
+        state: SupervisorSessionState,
+        event: SupervisorSessionEvent,
+    ): SupervisorSessionTransition =
+        when (event) {
+            SupervisorSessionEvent.JvmRequestSent -> SupervisorSessionTransition(SupervisorSessionState.AwaitingJvmVerdict)
+            SupervisorSessionEvent.JvmRequestFailed,
+            SupervisorSessionEvent.Failed,
+            -> abort()
+            SupervisorSessionEvent.NotificationReceived,
+            is SupervisorSessionEvent.PathResolved,
+            is SupervisorSessionEvent.JvmVerdictReceived,
+            SupervisorSessionEvent.ReplySucceeded,
+            SupervisorSessionEvent.ReplyFailed,
+            -> protocolViolation(state, event)
+        }
+
+    private fun onAwaitingJvmVerdict(
+        state: SupervisorSessionState,
+        event: SupervisorSessionEvent,
+    ): SupervisorSessionTransition =
+        when (event) {
+            is SupervisorSessionEvent.JvmVerdictReceived -> terminalRouteTransition(event.route)
+            SupervisorSessionEvent.Failed -> abort()
+            SupervisorSessionEvent.NotificationReceived,
+            is SupervisorSessionEvent.PathResolved,
+            SupervisorSessionEvent.JvmRequestSent,
+            SupervisorSessionEvent.JvmRequestFailed,
+            SupervisorSessionEvent.ReplySucceeded,
+            SupervisorSessionEvent.ReplyFailed,
+            -> protocolViolation(state, event)
+        }
+
+    private fun onExecutingReply(
+        state: SupervisorSessionState,
+        event: SupervisorSessionEvent,
+    ): SupervisorSessionTransition =
+        when (event) {
+            SupervisorSessionEvent.ReplySucceeded -> SupervisorSessionTransition(SupervisorSessionState.Replied)
+            SupervisorSessionEvent.ReplyFailed,
+            SupervisorSessionEvent.Failed,
+            -> SupervisorSessionTransition(SupervisorSessionState.Terminated)
+            SupervisorSessionEvent.NotificationReceived,
+            is SupervisorSessionEvent.PathResolved,
+            is SupervisorSessionEvent.JvmVerdictReceived,
+            SupervisorSessionEvent.JvmRequestSent,
+            SupervisorSessionEvent.JvmRequestFailed,
+            -> protocolViolation(state, event)
         }
 
     private fun routeTransition(route: SupervisorRoute): SupervisorSessionTransition =

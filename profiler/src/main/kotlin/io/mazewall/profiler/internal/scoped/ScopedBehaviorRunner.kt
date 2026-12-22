@@ -141,16 +141,9 @@ internal class ScopedBehaviorEngine(
                     excludedRemotePorts = harness.excludedRemotePorts,
                 )
 
-                val needJfr = jfrActive && (
-                    delta.transfers.isNotEmpty() ||
-                        (options.vanishedSocketPolicy == VanishedSocketPolicy.JFR_DISAMBIGUATED && delta.vanished.isNotEmpty()) ||
-                        options.detectEphemeralViaJfr
-                    )
+                val needJfr = shouldDumpJfr(delta)
                 val dump = if (needJfr) JfrSocketWriteRecorder.dumpScope(seq) else null
-                val jfrRequiredForSoundness =
-                    options.detectEphemeralViaJfr ||
-                        (options.vanishedSocketPolicy == VanishedSocketPolicy.JFR_DISAMBIGUATED && delta.vanished.isNotEmpty())
-                val wrapped = (dump?.ringWrapped ?: false) || (needJfr && dump == null && jfrRequiredForSoundness)
+                val wrapped = (dump?.ringWrapped ?: false) || (needJfr && dump == null && isJfrRequiredForSoundness(delta))
 
                 val effects = mutableListOf<SbobEffect>()
                 effects += ScopedEffectAttributor.attributeTransfers(delta.transfers, dump)
@@ -166,6 +159,12 @@ internal class ScopedBehaviorEngine(
                 }
             }
         }
+
+        private fun shouldDumpJfr(delta: TcpConservationDelta): Boolean = jfrActive && (delta.transfers.isNotEmpty() || isJfrRequiredForSoundness(delta))
+
+        private fun isJfrRequiredForSoundness(delta: TcpConservationDelta): Boolean =
+            options.detectEphemeralViaJfr ||
+                (options.vanishedSocketPolicy == VanishedSocketPolicy.JFR_DISAMBIGUATED && delta.vanished.isNotEmpty())
 
         override fun abort() {
             if (!finished.compareAndSet(false, true)) return

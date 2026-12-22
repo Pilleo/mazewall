@@ -91,32 +91,57 @@ internal class MazewallProfileManager private constructor(
         return Paths.get("sbob.yaml").toAbsolutePath()
     }
 
-    // SUPPRESSION-RATIONALE: [worker-boundary] Captures failed publication thread startup into the retained CompletableFuture owner.
-    @Suppress("TooGenericExceptionCaught")
     internal fun publish(
         path: Path,
         budget: DrainBudget = DrainBudget(executorOwner.drainTimeout),
     ): ExecutorDrain {
-        val attempt = synchronized(stateLock) {
+        val attempt = acquireOrCreatePublication(path, budget)
+        startPublicationIfNeeded(attempt)
+        return awaitAndUnwrapPublication(attempt, budget)
+    }
+
+    private fun acquireOrCreatePublication(
+        path: Path,
+        budget: DrainBudget,
+    ): Publication =
+        synchronized(stateLock) {
             val current = publication
             check(!published.get() || current?.reported?.get() == false) { "profile evidence was already published" }
             check(publicationPath == null || publicationPath == path) { "retry must retain the original profile publication path" }
             publicationPath = path
             retained.add(this)
-            val pending = current != null && (current.thread.isAlive || !current.result.isDone)
-            val undeliveredFailure = current != null &&
-                !current.reported.get() &&
+            if (shouldReusePublication(current)) checkNotNull(current) else Publication { publishEffects(path, budget) }.also { publication = it }
+        }
+
+    private fun shouldReusePublication(current: Publication?): Boolean {
+        if (published.get()) return true
+        if (current == null) return false
+        val pending = current.thread.isAlive || !current.result.isDone
+        val undeliveredFailure =
+            !current.reported.get() &&
                 current.result.isDone &&
-                (current.result.isCompletedExceptionally || (current.result.getNow(null) as? ExecutorDrain.Incomplete)?.let { ExecutorDrain.failures(it).isNotEmpty() } == true)
-            if (pending || undeliveredFailure || published.get()) checkNotNull(current) else Publication { publishEffects(path, budget) }.also { publication = it }
+                (
+                    current.result.isCompletedExceptionally ||
+                        (current.result.getNow(null) as? ExecutorDrain.Incomplete)?.let { ExecutorDrain.failures(it).isNotEmpty() } == true
+                )
+        return pending || undeliveredFailure
+    }
+
+    // SUPPRESSION-RATIONALE: [worker-boundary] Captures failed publication thread startup into the retained CompletableFuture owner.
+    @Suppress("TooGenericExceptionCaught")
+    private fun startPublicationIfNeeded(attempt: Publication) {
+        if (!attempt.started.compareAndSet(false, true)) return
+        try {
+            attempt.thread.start()
+        } catch (failure: Throwable) {
+            attempt.result.completeExceptionally(failure)
         }
-        if (attempt.started.compareAndSet(false, true)) {
-            try {
-                attempt.thread.start()
-            } catch (failure: Throwable) {
-                attempt.result.completeExceptionally(failure)
-            }
-        }
+    }
+
+    private fun awaitAndUnwrapPublication(
+        attempt: Publication,
+        budget: DrainBudget,
+    ): ExecutorDrain {
         try {
             val remaining = budget.remaining().toNanos()
             if (remaining > 0) TimeUnit.NANOSECONDS.timedJoin(attempt.thread, remaining)

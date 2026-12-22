@@ -9,6 +9,7 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.TraceeMemoryReader
+import io.mazewall.platform.MazewallException
 import io.mazewall.platform.engine.LiveArgumentMatch
 import io.mazewall.platform.engine.LiveBinding
 import io.mazewall.platform.engine.LiveMatchArguments
@@ -44,20 +45,9 @@ internal object LiveTaskAuthorizer {
         val target = rawPath?.let(plan::resolveLiveRead)
         val narrowed =
             target != null &&
-                (
-                    target.purpose != HelperPurpose.Application ||
-                        bootstrap.narrowWithHandler(route.syscall, Tid(request.tid), checkNotNull(rawPath), route.openFlags, first)
-                )
+                isTargetNarrowed(target.purpose, route, Tid(request.tid), checkNotNull(rawPath), first, bootstrap)
         val revalidated = if (narrowed) secondSnapshot(lease, first) else null
-        val matched =
-            revalidated != null &&
-                revalidated.invocation == first.invocation &&
-                revalidated.publication == first.publication &&
-                revalidated.invocation.value > 0L &&
-                revalidated.publication.value > 0L &&
-                matchLiveArguments(lease, revalidated, expectedArgs) == LiveArgumentMatch.Match &&
-                isCurrent()
-        return if (matched && target != null) {
+        return if (target != null && isRevalidatedMatch(lease, first, revalidated, expectedArgs, isCurrent)) {
             LiveAuthorizationVerdict.AuthorizeRead(
                 target.purpose,
                 target.index,
@@ -70,6 +60,32 @@ internal object LiveTaskAuthorizer {
             LiveAuthorizationVerdict.Deny
         }
     }
+
+    private fun isTargetNarrowed(
+        purpose: HelperPurpose,
+        route: ParsedLiveOpen,
+        tid: Tid,
+        rawPath: String,
+        first: LiveSnapshot,
+        bootstrap: OwnedStackScopingBootstrap,
+    ): Boolean =
+        purpose != HelperPurpose.Application ||
+            bootstrap.narrowWithHandler(route.syscall, tid, rawPath, route.openFlags, first)
+
+    private fun isRevalidatedMatch(
+        lease: TaskLease,
+        first: LiveSnapshot,
+        revalidated: LiveSnapshot?,
+        expectedArgs: LiveMatchArguments,
+        isCurrent: () -> Boolean,
+    ): Boolean =
+        revalidated != null &&
+            revalidated.invocation == first.invocation &&
+            revalidated.publication == first.publication &&
+            revalidated.invocation.value > 0L &&
+            revalidated.publication.value > 0L &&
+            matchLiveArguments(lease, revalidated, expectedArgs) == LiveArgumentMatch.Match &&
+            isCurrent()
 
     internal fun parseLiveOpenRoute(
         arch: Int,
@@ -105,6 +121,8 @@ internal object LiveTaskAuthorizer {
             }
         } catch (_: TraceeMemoryReader.ReadInterruptedException) {
             Thread.currentThread().interrupt()
+            null
+        } catch (_: MazewallException) {
             null
         } catch (_: IllegalStateException) {
             null

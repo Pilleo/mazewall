@@ -169,18 +169,23 @@ internal class LegacyAcquisition(
         val state = ownership as? AcquisitionOwnership.DirectOperation ?: return false
         if (!Thread.holdsLock(gate) || state.permit !== candidate) return false
         val domain = state.domain
-        return if (domain != null) {
-            control.matchesDirectCommitted(this, key, candidate, domain, action)
-        } else if (!control.isOnManager(this, key)) {
-            false
-        } else {
-            val preparing = started && waiter != Waiter.ABANDONED && !rollbackRequested
-            when (action) {
-                DirectClaimAction.CLAIM -> preparing
-                DirectClaimAction.ALLOCATE_LANDLOCK, DirectClaimAction.PREPARE_LANDLOCK -> state.claimed && preparing
-                DirectClaimAction.ROLLBACK_RULESET -> state.claimed && rollbackRequested && (rulesetStep == Step.IN_FLIGHT || resourcesStep == Step.IN_FLIGHT)
-                DirectClaimAction.APPLY_WORKER, DirectClaimAction.RETIRE_DOMAIN -> false
-            }
+        return when {
+            domain != null -> control.matchesDirectCommitted(this, key, candidate, domain, action)
+            !control.isOnManager(this, key) -> false
+            else -> matchesPreparingDirectAction(state, action)
+        }
+    }
+
+    private fun matchesPreparingDirectAction(
+        state: AcquisitionOwnership.DirectOperation,
+        action: DirectClaimAction,
+    ): Boolean {
+        val preparing = started && waiter != Waiter.ABANDONED && !rollbackRequested
+        return when (action) {
+            DirectClaimAction.CLAIM -> preparing
+            DirectClaimAction.ALLOCATE_LANDLOCK, DirectClaimAction.PREPARE_LANDLOCK -> state.claimed && preparing
+            DirectClaimAction.ROLLBACK_RULESET -> state.claimed && rollbackRequested && (rulesetStep == Step.IN_FLIGHT || resourcesStep == Step.IN_FLIGHT)
+            DirectClaimAction.APPLY_WORKER, DirectClaimAction.RETIRE_DOMAIN -> false
         }
     }
 

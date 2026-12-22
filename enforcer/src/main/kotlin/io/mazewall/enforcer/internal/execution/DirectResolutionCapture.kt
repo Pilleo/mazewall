@@ -321,12 +321,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
     ) {
         check(runtime.beginDirectValidation(permit, result, binding, policy, engine, abi))
         try {
-            val data = synchronized(gate) {
-                val current = phase as? Phase.Retained
-                val active = current?.activeClaimValidation
-                check(current != null && active != null && active.thread === Thread.currentThread() && active.permit === permit)
-                checkNotNull(current.captured)
-            }
+            val data = DirectClaimValidation.requireActiveData(gate, phase, permit)
             result.validateDirectClaim(binding, policy, abi)
             afterValidationPermit()
             check(runtime.matchesDirectClaim(permit, result, binding, policy, engine, abi))
@@ -350,17 +345,37 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
             check(runtime.attachDirectPermit(permit, result)) { "Direct claim is no longer available" }
         } finally {
             synchronized(gate) {
-                val current = phase
-                if (current is Phase.Retained) {
-                    val validated = current.validatedClaim
-                    if (validated != null && validated.thread === Thread.currentThread() && validated.permit === permit) {
-                        current.validatedClaim = null
-                    }
-                    val active = current.activeClaimValidation
-                    check(active != null && active.thread === Thread.currentThread() && active.permit === permit)
-                    current.activeClaimValidation = null
-                }
+                DirectClaimValidation.release(phase, permit)
                 if (--validators == 0) validatorsQuiescent.countDown()
+            }
+        }
+    }
+
+    private object DirectClaimValidation {
+        fun requireActiveData(
+            gate: Any,
+            phase: Phase,
+            permit: DirectClaimPermit,
+        ): Captured =
+            synchronized(gate) {
+                val current = phase as? Phase.Retained
+                val active = current?.activeClaimValidation
+                check(current != null && active != null && active.thread === Thread.currentThread() && active.permit === permit)
+                checkNotNull(current.captured)
+            }
+
+        fun release(
+            phase: Phase,
+            permit: DirectClaimPermit,
+        ) {
+            if (phase is Phase.Retained) {
+                val validated = phase.validatedClaim
+                if (validated != null && validated.thread === Thread.currentThread() && validated.permit === permit) {
+                    phase.validatedClaim = null
+                }
+                val active = phase.activeClaimValidation
+                check(active != null && active.thread === Thread.currentThread() && active.permit === permit)
+                phase.activeClaimValidation = null
             }
         }
     }

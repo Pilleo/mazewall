@@ -353,29 +353,43 @@ internal object Landlock {
             Platform.FallbackBehavior.SILENT_BYPASS -> LandlockApplyResult.Bypassed(msg)
         }
 
+    private data class FilesystemAbiRequirement(
+        val minAbi: Int,
+        val syscalls: List<Syscall>,
+        val label: String,
+    )
+
+    private val filesystemAbiRequirements = listOf(
+        FilesystemAbiRequirement(
+            minAbi = LandlockRules.ABI_REFER,
+            syscalls = listOf(Syscall.RENAME, Syscall.RENAMEAT, Syscall.RENAMEAT2, Syscall.LINK, Syscall.LINKAT),
+            label = "rename/link syscalls",
+        ),
+        FilesystemAbiRequirement(
+            minAbi = LandlockRules.ABI_TRUNCATE,
+            syscalls = listOf(Syscall.TRUNCATE, Syscall.FTRUNCATE),
+            label = "truncate syscalls",
+        ),
+        FilesystemAbiRequirement(
+            minAbi = LandlockRules.ABI_IOCTL_DEV,
+            syscalls = listOf(Syscall.IOCTL),
+            label = "ioctl",
+        ),
+    )
+
     internal fun validateFilesystemAbiSupport(
         abi: Int,
         policy: PolicyDefinition<*>,
         fallback: Platform.FallbackBehavior,
     ) {
-        val unsupportedErrors = mutableListOf<String>()
-        if (abi < LandlockRules.ABI_REFER &&
-            (
-                policy.isSyscallAllowed(Syscall.RENAME) ||
-                    policy.isSyscallAllowed(Syscall.RENAMEAT) ||
-                    policy.isSyscallAllowed(Syscall.RENAMEAT2) ||
-                    policy.isSyscallAllowed(Syscall.LINK) ||
-                    policy.isSyscallAllowed(Syscall.LINKAT)
-            )
-        ) {
-            unsupportedErrors.add("Policy allows rename/link syscalls, but this kernel is too old (ABI v$abi)")
-        }
-        if (abi < LandlockRules.ABI_TRUNCATE && (policy.isSyscallAllowed(Syscall.TRUNCATE) || policy.isSyscallAllowed(Syscall.FTRUNCATE))) {
-            unsupportedErrors.add("Policy allows truncate syscalls, but this kernel is too old (ABI v$abi)")
-        }
-        if (abi < LandlockRules.ABI_IOCTL_DEV && policy.isSyscallAllowed(Syscall.IOCTL)) {
-            unsupportedErrors.add("Policy allows ioctl, but this kernel is too old (ABI v$abi)")
-        }
+        val unsupportedErrors =
+            filesystemAbiRequirements.mapNotNull { requirement ->
+                if (abi < requirement.minAbi && requirement.syscalls.any(policy::isSyscallAllowed)) {
+                    "Policy allows ${requirement.label}, but this kernel is too old (ABI v$abi)"
+                } else {
+                    null
+                }
+            }
         if (unsupportedErrors.isNotEmpty()) {
             val msg = "Fatal Security Error: ${unsupportedErrors.joinToString("; ")}"
             when (fallback) {

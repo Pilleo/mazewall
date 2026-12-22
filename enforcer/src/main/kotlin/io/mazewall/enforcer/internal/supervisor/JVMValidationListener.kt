@@ -345,17 +345,24 @@ internal class JVMValidationListener(
         return null
     }
 
+    private fun execPathPointer(
+        nr: Int,
+        argsList: List<Any>,
+        traceeArch: Arch,
+    ): Long =
+        when {
+            nr == traceeArch.execve && argsList.isNotEmpty() && argsList[0] is Long -> argsList[0] as Long
+            nr == traceeArch.execveat && argsList.size > 1 && argsList[1] is Long -> argsList[1] as Long
+            else -> 0L
+        }
+
     private fun readExecPathFromTracee(
         nr: Int,
         argsList: List<Any>,
         pidVal: Int,
         traceeArch: Arch,
     ): String? {
-        val pathPtr = when {
-            nr == traceeArch.execve && argsList.isNotEmpty() && argsList[0] is Long -> argsList[0] as Long
-            nr == traceeArch.execveat && argsList.size > 1 && argsList[1] is Long -> argsList[1] as Long
-            else -> 0L
-        }
+        val pathPtr = execPathPointer(nr, argsList, traceeArch)
         return if (pathPtr == 0L) {
             null
         } else {
