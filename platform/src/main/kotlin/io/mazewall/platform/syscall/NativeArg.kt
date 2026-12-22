@@ -121,3 +121,17 @@ public sealed interface NativeArg {
         override val asLong: Long get() = 0L
     }
 }
+
+@io.mazewall.platform.lifecycle.MazewallInternal
+public fun NativeArg.ebadfUnlessLive(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>? = if (this is NativeArg.FdArg) fd.ebadfUnlessLive() else null
+
+@io.mazewall.platform.lifecycle.MazewallInternal
+public fun ebadfUnlessLive(vararg args: NativeArg): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>? {
+    for (arg in args) {
+        val denied = arg.ebadfUnlessLive()
+        if (denied != null) {
+            return denied
+        }
+    }
+    return null
+}

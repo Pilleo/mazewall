@@ -90,6 +90,7 @@ internal class ProfilerInstallerSession(
             connectWithRetry = connectWithRetry,
             onFilterApplied = context.onFilterApplied,
             installationGate = installationGate,
+            onUnsupportedUserNotif = { msg -> throw UnsupportedKernelFeatureException(msg) },
         ) { socket, reportStartup ->
             startTraceListener(socket, accumulatedLogs, stackTracesMap, pathCache, reportStartup)
         }
