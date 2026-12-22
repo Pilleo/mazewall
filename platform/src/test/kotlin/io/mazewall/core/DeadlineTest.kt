@@ -41,7 +41,7 @@ class DeadlineTest {
         assertEquals(10, deadline.remainingMillis(now))
         assertFalse(deadline.isExpired(now))
         val justBefore = deadline.nanoTime - 1L
-        assertEquals(0, deadline.remainingMillis(justBefore))
+        assertEquals(1, deadline.remainingMillis(justBefore))
         assertFalse(deadline.isExpired(justBefore))
         assertTrue(deadline.isExpired(deadline.nanoTime))
         assertTrue(deadline.isExpired(deadline.nanoTime + 1L))

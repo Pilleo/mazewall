@@ -395,7 +395,7 @@ public object SupervisorSocketUtils {
         val cleanup = ResourceRetirement()
         descriptors.forEach { received ->
             cleanup.attempt {
-                fileSystem.close(FileDescriptor.acquired(received, role)).getOrThrow("close rejected SCM_RIGHTS descriptor")
+                FileDescriptor.acquired(received, role).close(fileSystem)
             }
         }
         cleanup.finish()

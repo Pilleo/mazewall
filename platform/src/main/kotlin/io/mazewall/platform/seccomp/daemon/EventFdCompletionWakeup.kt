@@ -87,12 +87,19 @@ public class EventFdCompletionWakeup private constructor(
     override fun signal() {
         if (!enter()) return
         try {
-            when (val result = engine.memory.write(fd, writeBuffer, COUNTER_BYTES)) {
-                is LinuxNative.SyscallResult.Success -> check(result.value == COUNTER_BYTES) {
-                    "eventfd completion signal short write: ${result.value}"
-                }
-                is LinuxNative.SyscallResult.Error -> {
-                    if (result.errno != NativeConstants.EAGAIN) result.throwErrno("eventfd completion signal")
+            while (true) {
+                when (val result = engine.memory.write(fd, writeBuffer, COUNTER_BYTES)) {
+                    is LinuxNative.SyscallResult.Success -> {
+                        check(result.value == COUNTER_BYTES) {
+                            "eventfd completion signal short write: ${result.value}"
+                        }
+                        return
+                    }
+                    is LinuxNative.SyscallResult.Error -> {
+                        if (result.errno == NativeConstants.EINTR) continue
+                        if (result.errno != NativeConstants.EAGAIN) result.throwErrno("eventfd completion signal")
+                        return
+                    }
                 }
             }
         } finally {
@@ -110,6 +117,7 @@ public class EventFdCompletionWakeup private constructor(
                         check(readBuffer.readLong(0L) > 0L) { "eventfd completion drain returned zero" }
                     }
                     is LinuxNative.SyscallResult.Error -> {
+                        if (result.errno == NativeConstants.EINTR) continue
                         if (result.errno == NativeConstants.EAGAIN) return
                         result.throwErrno("eventfd completion drain")
                     }
@@ -163,8 +171,10 @@ public class EventFdCompletionWakeup private constructor(
         }
         if (prior != null) return prior
         return try {
-            closeDescriptor(engine, fd)
-            arena.close()
+            val retirement = ResourceRetirement()
+            retirement.attempt { closeDescriptor(engine, fd) }
+            retirement.attempt { arena.close() }
+            retirement.finish()
             synchronized(gate) { state = State.Complete }
             SessionRetirement.Complete
         } catch (problem: Throwable) {

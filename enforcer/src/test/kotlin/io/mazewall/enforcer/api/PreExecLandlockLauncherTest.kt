@@ -113,18 +113,28 @@ internal class PreExecLandlockLauncherTest {
                 redirects = ProcessRedirects(Redirect.PIPE, Redirect.PIPE, Redirect.PIPE, redirectErrorStream = true),
             )
         // Use abi=5 so signalScopedByLandlock=false is covered, without touching real /dev devices in MockNativeEngine:
-        val outcome =
-            SubprocessLauncher.startLandlockOnly(
-                spec = spec,
-                engine = engine,
-                isLinux = true,
-                landlockAbiProvider = { 5 },
-                arch = Arch.AMD64,
-            )
-        assertEquals(8181L, outcome.process.pid())
-        assertEquals(5, outcome.landlockAbi)
-        assertFalse(outcome.signalScopedByLandlock)
-        assertTrue(closeRangeSeen)
-        assertFalse(seccompSeen)
+        io.mazewall.platform.subprocess.SubprocessEpollPoller(engine, threadName = "test-preexec-poller").use { poller ->
+            val outcome =
+                SubprocessLauncher.startLandlockOnly(
+                    spec = spec,
+                    engine = engine,
+                    pollerProvider = { poller },
+                    isLinux = true,
+                    landlockAbiProvider = { 5 },
+                    arch = Arch.AMD64,
+                )
+            try {
+                assertEquals(8181L, outcome.process.pid())
+                assertEquals(5, outcome.landlockAbi)
+                assertFalse(outcome.signalScopedByLandlock)
+                assertTrue(closeRangeSeen)
+                assertFalse(seccompSeen)
+            } finally {
+                outcome.process.destroyForcibly()
+                outcome.process.inputStream.close()
+                outcome.process.outputStream.close()
+                outcome.process.errorStream.close()
+            }
+        }
     }
 }

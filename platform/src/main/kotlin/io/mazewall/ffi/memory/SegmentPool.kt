@@ -17,8 +17,8 @@ public class SegmentPool private constructor(
     private val layout: MemoryLayout?,
     public val byteSize: Long,
     private val poolSize: Int,
-    private val arena: NativeArena,
-    private val ownsArena: Boolean,
+    private val allocator: NativeAllocator,
+    private val arenaForOwnership: NativeArena?,
 ) : AutoCloseable {
     private val queue = ConcurrentLinkedQueue<ManagedSegment>()
     private val checkedOut = mutableMapOf<Long, SegmentLease>()
@@ -33,7 +33,7 @@ public class SegmentPool private constructor(
     @Synchronized
     public fun rent(): SegmentLease {
         check(!closed) { "SegmentPool is closed" }
-        check(arena.isAlive) { "SegmentPool arena is closed" }
+        check(arenaForOwnership?.isAlive != false) { "SegmentPool arena is closed" }
         val nextGeneration = Math.incrementExact(generation)
         val buffer = queue.poll() ?: allocate()
         buffer.fill(0)
@@ -47,7 +47,7 @@ public class SegmentPool private constructor(
     public fun checkedSegment(lease: SegmentLease): ManagedSegment {
         require(lease.owner === this) { "Segment lease belongs to another pool" }
         check(checkedOut[lease.generation] === lease) { "Segment lease is closed" }
-        check(arena.isAlive) { "SegmentPool arena is closed" }
+        check(arenaForOwnership?.isAlive != false) { "SegmentPool arena is closed" }
         return lease.buffer
     }
 
@@ -67,12 +67,12 @@ public class SegmentPool private constructor(
     override fun close() {
         if (closed) return
         check(checkedOut.isEmpty()) { "Cannot close SegmentPool with ${checkedOut.size} outstanding lease(s)" }
-        if (ownsArena) arena.close()
+        arenaForOwnership?.close()
         queue.clear()
         closed = true
     }
 
-    private fun allocate(): ManagedSegment = layout?.let(arena::allocate) ?: arena.allocate(byteSize)
+    private fun allocate(): ManagedSegment = layout?.let(allocator::allocate) ?: allocator.allocate(byteSize)
 
     public companion object {
         public fun owned(
@@ -115,7 +115,7 @@ public class SegmentPool private constructor(
             @Suppress("MissingUseCall")
             val arena = NativeArena.ofShared()
             return io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
-                action = { SegmentPool(layout, byteSize, poolSize, arena, ownsArena = true) },
+                action = { SegmentPool(layout, byteSize, poolSize, arena, arenaForOwnership = arena) },
                 rollback = arena::close,
             )
         }
@@ -127,13 +127,22 @@ public class SegmentPool private constructor(
             arena: NativeArena,
         ): SegmentPool {
             validate(byteSize, poolSize)
-            return SegmentPool(layout, byteSize, poolSize, arena, ownsArena = false)
+            return SegmentPool(layout, byteSize, poolSize, arena, arenaForOwnership = null)
         }
 
-        /** Process-lifetime daemon pool; individual sessions close leases only. */
-        public val SECCOMP_NOTIF_POOL: SegmentPool = owned(Layouts.SECCOMP_NOTIF)
+        private fun globalPool(
+            layout: MemoryLayout,
+            poolSize: Int = 16,
+        ): SegmentPool {
+            val byteSize = layout.byteSize()
+            validate(byteSize, poolSize)
+            return SegmentPool(layout, byteSize, poolSize, NativeArena.global(), arenaForOwnership = null)
+        }
 
-        /** Process-lifetime daemon pool; individual sessions close leases only. */
-        public val SECCOMP_NOTIF_RESP_POOL: SegmentPool = owned(Layouts.SECCOMP_NOTIF_RESP)
+        /** Process-lifetime daemon pool backed by [NativeArena.global]; individual sessions close leases only. */
+        public val SECCOMP_NOTIF_POOL: SegmentPool = globalPool(Layouts.SECCOMP_NOTIF)
+
+        /** Process-lifetime daemon pool backed by [NativeArena.global]; individual sessions close leases only. */
+        public val SECCOMP_NOTIF_RESP_POOL: SegmentPool = globalPool(Layouts.SECCOMP_NOTIF_RESP)
     }
 }

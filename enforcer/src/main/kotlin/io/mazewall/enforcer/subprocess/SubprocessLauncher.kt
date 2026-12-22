@@ -120,7 +120,6 @@ internal object SubprocessLauncher {
 
     internal val logger: Logger = Logger.getLogger(SubprocessLauncher::class.java.name)
     private val spawnCounter = AtomicLong(0L)
-    internal val sharedPoller: SubprocessEpollPoller by lazy { SubprocessEpollPoller(LinuxNative.snapshot()) }
 
     init {
         preloadPostLandlockClasses()
@@ -168,7 +167,7 @@ internal object SubprocessLauncher {
     fun start(
         spec: ProcessSandboxSpec,
         engine: NativeEngine = LinuxNative.snapshot(),
-        pollerProvider: () -> SubprocessEpollPoller = { sharedPoller },
+        pollerProvider: () -> SubprocessEpollPoller = { SubprocessEpollPoller.shared() },
         isLinux: Boolean = Platform.isLinux,
         landlockAbiProvider: () -> Int = { Platform.featureSnapshot.matrix.landlockAbiVersion },
         arch: Arch = Arch.current(),
@@ -229,7 +228,7 @@ internal object SubprocessLauncher {
     fun startLandlockOnly(
         spec: ProcessSandboxSpec,
         engine: NativeEngine = LinuxNative.snapshot(),
-        pollerProvider: () -> SubprocessEpollPoller = { sharedPoller },
+        pollerProvider: () -> SubprocessEpollPoller = { SubprocessEpollPoller.shared() },
         isLinux: Boolean = Platform.isLinux,
         landlockAbiProvider: () -> Int = { Platform.featureSnapshot.matrix.landlockAbiVersion },
         arch: Arch = Arch.current(),

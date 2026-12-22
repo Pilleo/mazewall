@@ -19,6 +19,7 @@ import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.fd.use
+import io.mazewall.platform.subprocess.SubprocessEpollPoller
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.PrctlCommand
 import io.mazewall.seccomp.ProtectedProcessTarget
@@ -226,7 +227,7 @@ internal object SealedSpawnerMain {
 
         private fun warmupHelperSubsystems() {
             // Initialize shared epoll thread & preload spawn classes before TSYNC lockdown.
-            check(SubprocessLauncher.sharedPoller.allocateToken() > 0L)
+            check(SubprocessEpollPoller.shared().allocateToken() > 0L)
             check(SubprocessSeccompComposer.hashCode() != 0)
         }
 
@@ -268,7 +269,7 @@ internal object SealedSpawnerMain {
                 helperTarget = helperTarget,
                 denyChildProcessFork = denyChildProcessFork,
                 engine = engine,
-                poller = SubprocessLauncher.sharedPoller,
+                poller = SubprocessEpollPoller.shared(),
                 landlockAbi = landlockAbi,
                 arch = arch,
             )

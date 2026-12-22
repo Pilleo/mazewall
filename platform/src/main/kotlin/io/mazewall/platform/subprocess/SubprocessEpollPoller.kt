@@ -21,6 +21,7 @@ import java.util.concurrent.Executor
 import java.util.concurrent.ForkJoinPool
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 @MazewallInternal
 public sealed interface PollerRegistration {
@@ -62,11 +63,17 @@ public class SubprocessEpollPoller public constructor(
         epfd = openEpoll(engine)
         wakeupFd = openWakeupWithRollback(engine, epfd)
         registerWakeupWithRollback()
-        pollerThread = Thread
-            .ofPlatform()
-            .name(threadName)
-            .daemon(true)
-            .start(::runLoop)
+        pollerThread =
+            ResourceRetirement.runWithRollback(
+                action = {
+                    Thread
+                        .ofPlatform()
+                        .name(threadName)
+                        .daemon(true)
+                        .start(::runLoop)
+                },
+                rollback = ::closePairSafely,
+            )
     }
 
     public fun allocateToken(): Long = nextToken.getAndIncrement()
@@ -199,21 +206,36 @@ public class SubprocessEpollPoller public constructor(
             if (token == WAKEUP_TOKEN) {
                 drainWakeup(wakeupDrainBuf)
             } else {
-                when (val registration = registrations[token]) {
-                    is PollerRegistration.Pipe -> registration.onReady()
-                    is PollerRegistration.Socket -> registration.onReady(events.getEvents(index))
-                    is PollerRegistration.PidFd -> registration.onReadable()
-                    null -> Unit
-                }
+                dispatchRegistration(token, events.getEvents(index))
             }
+        }
+    }
+
+    private fun dispatchRegistration(
+        token: Long,
+        readyEvents: Int,
+    ) {
+        try {
+            when (val registration = registrations[token]) {
+                is PollerRegistration.Pipe -> registration.onReady()
+                is PollerRegistration.Socket -> registration.onReady(readyEvents)
+                is PollerRegistration.PidFd -> registration.onReadable()
+                null -> Unit
+            }
+        } catch (failure: java.io.IOException) {
+            System.err.println("SubprocessEpollPoller callback failed for token=$token: ${failure.message ?: failure.javaClass.simpleName}")
+        } catch (failure: io.mazewall.platform.engine.NativeSyscallException) {
+            System.err.println("SubprocessEpollPoller callback failed for token=$token: ${failure.message ?: failure.javaClass.simpleName}")
+        } catch (failure: IllegalStateException) {
+            System.err.println("SubprocessEpollPoller callback failed for token=$token: ${failure.message ?: failure.javaClass.simpleName}")
         }
     }
 
     private fun drainWakeup(buffer: ManagedSegment) {
         var keepReading = true
-        while (keepReading) {
+        while (keepReading && !stopped.get()) {
             when (val res = engine.memory.read(wakeupFd, buffer, WAKEUP_COUNTER_BYTES)) {
-                is LinuxNative.SyscallResult.Success -> continue
+                is LinuxNative.SyscallResult.Success -> if (res.value <= 0L) keepReading = false
                 is LinuxNative.SyscallResult.Error -> {
                     if (res.errno == NativeConstants.EINTR) continue
                     keepReading = false
@@ -233,10 +255,22 @@ public class SubprocessEpollPoller public constructor(
     override fun close() {
         if (!stopped.compareAndSet(false, true)) return
         signalWakeup()
+        var interrupted = false
         if (Thread.currentThread() !== pollerThread) {
-            pollerThread.join(JOIN_TIMEOUT_MILLIS)
+            try {
+                pollerThread.join(JOIN_TIMEOUT_MILLIS)
+            } catch (_: InterruptedException) {
+                interrupted = true
+            }
         }
-        closePairSafely()
+        try {
+            // Avoid FD-reuse races if the poller thread is still blocked in epoll_wait.
+            if (!pollerThread.isAlive || Thread.currentThread() === pollerThread) {
+                closePairSafely()
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
+        }
     }
 
     private fun signalWakeup() {
@@ -244,7 +278,11 @@ public class SubprocessEpollPoller public constructor(
         NativeArena.ofConfined().use { arena ->
             val buf = arena.allocate(WAKEUP_COUNTER_BYTES)
             buf.writeLong(0L, 1L)
-            engine.memory.write(wakeupFd, buf, WAKEUP_COUNTER_BYTES)
+            while (true) {
+                val res = engine.memory.write(wakeupFd, buf, WAKEUP_COUNTER_BYTES)
+                if (res is LinuxNative.SyscallResult.Error && res.errno == NativeConstants.EINTR) continue
+                return
+            }
         }
     }
 
@@ -274,11 +312,29 @@ public class SubprocessEpollPoller public constructor(
         private const val WAKEUP_COUNTER_BYTES = 8L
         private const val JOIN_TIMEOUT_MILLIS = 5000L
 
-        private val sharedInstance: SubprocessEpollPoller by lazy {
-            SubprocessEpollPoller(LinuxNative.snapshot())
+        private val sharedRef = AtomicReference<SubprocessEpollPoller?>()
+
+        public fun shared(): SubprocessEpollPoller {
+            sharedRef.get()?.let { return it }
+            val created = SubprocessEpollPoller(LinuxNative.snapshot())
+            if (sharedRef.compareAndSet(null, created)) {
+                return created
+            }
+            created.close()
+            return checkNotNull(sharedRef.get())
         }
 
-        public fun shared(): SubprocessEpollPoller = sharedInstance
+        /**
+         * Closes the shared poller daemon if it was initialized in this JVM (e.g., at test-suite
+         * shutdown), failing if any user registrations were left dangling.
+         */
+        @MazewallInternal
+        public fun closeSharedIfInitialized() {
+            val instance = sharedRef.getAndSet(null) ?: return
+            val dangling = instance.registrations.size
+            instance.close()
+            check(dangling == 0) { "SubprocessEpollPoller.shared() closed with $dangling dangling registration(s)" }
+        }
 
         private fun openEpoll(engine: NativeEngine): FileDescriptor<FileDescriptorRole.Epoll, FdState.Open, FdOwnership.Owned> =
             engine.subprocess

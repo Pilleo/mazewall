@@ -34,7 +34,7 @@ internal object SealedSpawnerLauncher {
         explicitHelperClasspath: List<Path>,
         securityPolicy: SpawnerSecurityPolicy,
         engine: NativeEngine = LinuxNative.snapshot(),
-        poller: SubprocessEpollPoller = SubprocessLauncher.sharedPoller,
+        poller: SubprocessEpollPoller = SubprocessEpollPoller.shared(),
         landlockAbi: Int = io.mazewall.enforcer.api.Platform.featureSnapshot.matrix.landlockAbiVersion,
         arch: Arch = Arch.current(),
     ): SealedProcessSpawner {

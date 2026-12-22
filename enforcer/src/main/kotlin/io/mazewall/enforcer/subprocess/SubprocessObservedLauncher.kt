@@ -233,7 +233,7 @@ public object SubprocessObservedLauncher {
         filterProgram: BpfProgram<BpfStatus.Verified>,
         listenerSlot: ListenerFdSlot,
         engine: NativeEngine = LinuxNative.snapshot(),
-        pollerProvider: () -> SubprocessEpollPoller = { SubprocessLauncher.sharedPoller },
+        pollerProvider: () -> SubprocessEpollPoller = { SubprocessEpollPoller.shared() },
         isLinux: Boolean = Platform.isLinux,
         arch: Arch = Arch.current(),
         procFdDir: Path = Path.of("/proc/self/fd"),
