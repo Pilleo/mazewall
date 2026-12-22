@@ -2,8 +2,12 @@ package io.mazewall.portal.worker
 
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
+import org.junit.jupiter.params.provider.MethodSource
 import java.net.URLClassLoader
 import java.nio.file.Path
+import java.util.stream.Stream
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 import kotlin.test.assertContentEquals
@@ -173,6 +177,88 @@ class PortalGeneratedDescriptorTest {
         }
     }
 
+    @Test
+    fun `verifyGeneratedWorkerConfiguration accepts valid manifest and rejects missing service or mismatched types`() {
+        val root = directory.resolve("META-INF/mazewall/portal")
+        root.resolve("services").createDirectories()
+        root.resolve("services.index").writeText("published-echo\n")
+        root.resolve("services/published-echo").writeText(echoManifest("sha256:test"))
+        root.resolve(PublishedTableEchoService::class.java.name).writeText(PublishedTableEchoServicePortalDispatcher::class.java.name)
+
+        URLClassLoader(arrayOf(directory.toUri().toURL()), javaClass.classLoader).use { loader ->
+            verifyGeneratedWorkerConfiguration(loader, setOf("published-echo"))
+            val missing = assertFailsWith<IllegalArgumentException> {
+                verifyGeneratedWorkerConfiguration(loader, setOf("missing-svc"))
+            }
+            assertTrue(missing.message.orEmpty().contains("no generated manifests"))
+            val emptyGroup = assertFailsWith<IllegalArgumentException> {
+                generatedManifestEntries(loader, group = "other-group")
+            }
+            assertTrue(emptyGroup.message.orEmpty().contains("required worker group has no generated manifests"))
+        }
+
+        // Implementation does not implement contract
+        root.resolve("services/published-echo").writeText(echoManifest("sha256:test", implementationName = Any::class.java.name))
+        URLClassLoader(arrayOf(directory.toUri().toURL()), javaClass.classLoader).use { loader ->
+            val failure = assertFailsWith<IllegalArgumentException> {
+                verifyGeneratedWorkerConfiguration(loader, setOf("published-echo"))
+            }
+            assertTrue(failure.message.orEmpty().contains("does not implement"))
+        }
+
+        // Missing implementation class wraps ClassNotFoundException
+        root.resolve("services/published-echo").writeText(echoManifest("sha256:test", implementationName = "missing.Implementation"))
+        URLClassLoader(arrayOf(directory.toUri().toURL()), javaClass.classLoader).use { loader ->
+            val failure = assertFailsWith<IllegalArgumentException> {
+                verifyGeneratedWorkerConfiguration(loader, setOf("published-echo"))
+            }
+            assertTrue(failure.message.orEmpty().contains("worker configuration:"))
+        }
+    }
+
+    @Test
+    fun `duplicate dispatcher descriptors across classpath roots are rejected`() {
+        val firstDir = directory.resolve("root1")
+        val secondDir = directory.resolve("root2")
+        val service = PublishedTableEchoService::class.java.name
+        listOf(firstDir, secondDir).forEach { base ->
+            val meta = base.resolve("META-INF/mazewall/portal")
+            meta.createDirectories()
+            meta.resolve(service).writeText(PublishedTableEchoServicePortalDispatcher::class.java.name)
+        }
+        val firstMeta = firstDir.resolve("META-INF/mazewall/portal")
+        firstMeta.resolve("services").createDirectories()
+        firstMeta.resolve("services.index").writeText("published-echo\n")
+        firstMeta.resolve("services/published-echo").writeText(echoManifest("sha256:test"))
+
+        URLClassLoader(arrayOf(firstDir.toUri().toURL(), secondDir.toUri().toURL()), javaClass.classLoader).use { loader ->
+            val failure = assertFailsWith<IllegalArgumentException> {
+                generatedManifestEntries(loader)
+            }
+            assertTrue(failure.message.orEmpty().contains("exactly one generated dispatcher descriptor"))
+        }
+    }
+
+    @ParameterizedTest(name = "bootstrapGenerated handles empty or blank raw input ({0})")
+    @MethodSource("blankLegacyEntries")
+    fun `bootstrapGenerated returns zero for null or blank legacy entries`(
+        label: String,
+        raw: String?,
+    ) {
+        assertEquals(0, PortalDispatcherTable.Builder().bootstrapGenerated(raw, javaClass.classLoader), label)
+    }
+
+    @ParameterizedTest(name = "bootstrapGenerated rejects malformed legacy entry ({0})")
+    @MethodSource("malformedLegacyEntries")
+    fun `bootstrapGenerated rejects malformed legacy entries`(
+        label: String,
+        raw: String,
+    ) {
+        assertFailsWith<IllegalArgumentException>(label) {
+            PortalDispatcherTable.Builder().bootstrapGenerated(raw, javaClass.classLoader)
+        }
+    }
+
     private fun manifest(
         serviceId: String,
         workerArtifact: String,
@@ -190,4 +276,21 @@ class PortalGeneratedDescriptorTest {
                 workerArtifact = workerArtifact,
             ),
         )
+
+    private companion object {
+        @JvmStatic
+        fun blankLegacyEntries(): Stream<Arguments> =
+            Stream.of(
+                Arguments.of("null", null),
+                Arguments.of("empty", ""),
+                Arguments.of("whitespace", "   "),
+            )
+
+        @JvmStatic
+        fun malformedLegacyEntries(): Stream<Arguments> =
+            Stream.of(
+                Arguments.of("missing-equals", "no.equals.here"),
+                Arguments.of("invalid-service-name", "bad-name=Impl"),
+            )
+    }
 }

@@ -74,7 +74,7 @@ public object PortalWorkerMain {
         }
     }
 
-    private sealed interface PreExecMode {
+    internal sealed interface PreExecMode {
         data object Disabled : PreExecMode
 
         data class Enabled(
@@ -82,7 +82,7 @@ public object PortalWorkerMain {
         ) : PreExecMode
     }
 
-    private fun parsePreExecArgs(args: Array<String>): PreExecMode {
+    internal fun parsePreExecArgs(args: Array<String>): PreExecMode {
         val enabled = PortalWorkerArgs.singleFlag(args, PortalWorkerArgs.PRE_EXEC_LANDLOCK)
         val rawCanary =
             PortalWorkerArgs.optionalValue(
@@ -111,6 +111,23 @@ public object PortalWorkerMain {
         policies: () -> Array<Policy<*, Uncompiled>>,
     ) = start(arrayOf(socketPath)) { ContainedExecutors.installOnDedicatedProcess(*policies()) }
 
+    internal fun parseIdleTimeoutMs(raw: String?): Long {
+        val timeout = raw?.toLongOrNull() ?: 30_000L
+        require(timeout > 0) { "portal worker idle timeout must be positive" }
+        return timeout
+    }
+
+    internal fun parseAuditCanary(args: Array<String>): Path? =
+        PortalWorkerArgs
+            .optionalValue(
+                args = args,
+                flag = PortalWorkerArgs.AUDIT_CANARY,
+                missingMessage = "missing --audit-canary path",
+            )?.let { raw ->
+                require(raw.isNotEmpty() && !raw.startsWith("--")) { "invalid --audit-canary path" }
+                Path.of(raw)
+            }
+
     private fun start(
         args: Array<String>,
         preExecLandlock: Boolean = false,
@@ -124,10 +141,7 @@ public object PortalWorkerMain {
         // The deadline is injectable so tests can prove
         // idle-tick survival in milliseconds instead of minutes
         // (issue-20260824-011654).
-        val idleTimeoutMs = System
-            .getProperty("io.mazewall.portal.worker.idleTimeoutMs")
-            ?.toLongOrNull() ?: 30_000L
-        require(idleTimeoutMs > 0) { "portal worker idle timeout must be positive" }
+        val idleTimeoutMs = parseIdleTimeoutMs(System.getProperty("io.mazewall.portal.worker.idleTimeoutMs"))
         val rawConfig = RawPortalWorkerBootstrap.parse(args, System.getProperty("io.mazewall.portal.worker.dispatchers"))
         val maxOpenFiles = PortalWorkerOpenFiles.apply(args)
         val receiptLifetime = PortalWorkerProcessReceiptLifetime()
@@ -148,16 +162,7 @@ public object PortalWorkerMain {
                 missingMessage = "missing required parent session",
             )
         val group = args.indexOf(PortalWorkerArgs.WORKER_GROUP).takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
-        val auditCanary =
-            PortalWorkerArgs
-                .optionalValue(
-                    args = args,
-                    flag = PortalWorkerArgs.AUDIT_CANARY,
-                    missingMessage = "missing --audit-canary path",
-                )?.let { raw ->
-                    require(raw.isNotEmpty() && !raw.startsWith("--")) { "invalid --audit-canary path" }
-                    Path.of(raw)
-                }
+        val auditCanary = parseAuditCanary(args)
         var rawHandle: RawPortalDispatcherHandle? = null
         io.mazewall.platform.fd.ResourceRetirement.runWithCleanup(
             action = {
@@ -194,7 +199,7 @@ public object PortalWorkerMain {
         )
     }
 
-    private fun createWorkerDispatcher(
+    internal fun createWorkerDispatcher(
         rawConfig: RawPortalWorkerConfig?,
         group: String?,
         auditCanary: Path?,
@@ -229,7 +234,7 @@ public object PortalWorkerMain {
         }
     }
 
-    private fun verifyAuditCanary(path: Path) {
+    internal fun verifyAuditCanary(path: Path) {
         try {
             Files.newInputStream(path).use { it.read() }
         } catch (_: AccessDeniedException) {
@@ -238,7 +243,7 @@ public object PortalWorkerMain {
         error("Portal audit canary unexpectedly readable")
     }
 
-    private data class RequiredStartup(
+    internal data class RequiredStartup(
         val session: String,
         val pid: Long,
         val generation: io.mazewall.portal.PortalWorkerGeneration,
@@ -333,7 +338,7 @@ public object PortalWorkerMain {
         )
     }
 
-    private fun isolatedLaunchId(args: Array<String>): java.util.UUID? {
+    internal fun isolatedLaunchId(args: Array<String>): java.util.UUID? {
         val rawUuid =
             PortalWorkerArgs.optionalValue(
                 args = args,
