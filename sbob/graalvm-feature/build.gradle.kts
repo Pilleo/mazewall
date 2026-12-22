@@ -1,6 +1,9 @@
+import java.math.BigDecimal
+
 plugins {
     id("mazewall.quality-conventions")
     id("mazewall.publishing-conventions")
+    id("mazewall.pitest-conventions")
     alias(libs.plugins.kotlinPluginSerialization)
 }
 
@@ -118,4 +121,33 @@ tasks.register("liveGraalvmTest") {
     description = "Runs live GraalVM 25 native-image integration test (requires host GraalVM)."
     group = org.gradle.language.base.plugins.LifecycleBasePlugin.VERIFICATION_GROUP
     dependsOn(liveGraalvmTestFocused)
+}
+
+pitest {
+    jvmArgs.addAll(
+        "--add-exports=jdk.internal.vm.ci/jdk.vm.ci.meta=ALL-UNNAMED",
+        "--add-exports=jdk.internal.vm.ci/jdk.vm.ci.meta.annotation=ALL-UNNAMED",
+    )
+    targetClasses.set(
+        setOf(
+            "io.mazewall.sbob.graalvm.AnalysisUniverseAdapter*",
+            "io.mazewall.sbob.graalvm.NativeProfileGenerator*",
+            "io.mazewall.sbob.graalvm.PointsToGraphSnapshot*",
+            "io.mazewall.sbob.graalvm.SbobArtifactWriter*",
+            "io.mazewall.sbob.graalvm.SvmCFunctionSinkCatalog*",
+            "io.mazewall.sbob.graalvm.internal.GraalBytecodeSinkLookup*",
+            "io.mazewall.sbob.graalvm.internal.GraalNativeCatalog*",
+        ),
+    )
+    targetTests.set(
+        setOf(
+            "io.mazewall.sbob.graalvm.PathBFeatureAndBenchmarkTest",
+            "io.mazewall.sbob.graalvm.SharedSinkTableAndWaiverTest",
+        ),
+    )
+    timeoutConstInMillis.set(2000)
+    timeoutFactor.set(BigDecimal.valueOf(1.25))
+    coverageThreshold.set(87)
+    mutationThreshold.set(44)
+    testStrengthThreshold.set(49)
 }

@@ -2,6 +2,7 @@
 # Manual edits can break the build and are not advised.
 # This file is expected to be part of source control.
 # To regenerate this file, run: ./gradlew :portals:codegen:dependencies --write-locks
+antlr:antlr:2.7.7=pitest
 ch.qos.logback:logback-classic:1.6.8=ktlint,ktlintRuleset
 ch.qos.logback:logback-core:1.6.8=ktlint,ktlintRuleset
 com.fasterxml:aalto-xml:1.3.0=detekt,ktlint,ktlintRuleset
@@ -84,8 +85,12 @@ io.vavr:vavr-match:0.10.4=detekt,ktlint,ktlintRuleset
 io.vavr:vavr:0.10.4=detekt,ktlint,ktlintRuleset
 javax.inject:javax.inject:1=detekt,ktlint,ktlintRuleset
 net.java.dev.jna:jna:5.19.1=ktlint,ktlintRuleset
+net.sf.jopt-simple:jopt-simple:4.9=pitest
 one.util:streamex:0.7.2=detekt,ktlint,ktlintRuleset
 org.antlr:antlr4-runtime:4.13.2=detekt,ktlint,ktlintRuleset
+org.antlr:stringtemplate:3.2.1=pitest
+org.apache.commons:commons-lang3:3.18.0=pitest
+org.apache.commons:commons-text:1.14.0=pitest
 org.apiguardian:apiguardian-api:1.1.2=testCompileClasspath
 org.bouncycastle:bcpg-jdk18on:1.84=kotlinBouncyCastleConfiguration
 org.bouncycastle:bcpkix-jdk18on:1.84=kotlinBouncyCastleConfiguration
@@ -183,9 +188,19 @@ org.junit.platform:junit-platform-launcher:6.1.3=testRuntimeClasspath
 org.junit:junit-bom:6.1.3=testCompileClasspath,testRuntimeClasspath
 org.lz4:lz4-java:1.7.1=detekt,ktlint,ktlintRuleset
 org.opentest4j:opentest4j:1.3.0=testCompileClasspath,testRuntimeClasspath
+org.ow2.asm:asm-analysis:9.9.1=pitest
 org.ow2.asm:asm-commons:9.11.1=jacocoAnt
+org.ow2.asm:asm-commons:9.9.1=pitest
 org.ow2.asm:asm-tree:9.11.1=jacocoAnt
+org.ow2.asm:asm-tree:9.9.1=pitest
+org.ow2.asm:asm-util:9.9.1=pitest
 org.ow2.asm:asm:9.11.1=jacocoAnt
+org.ow2.asm:asm:9.9.1=pitest
+org.pitest:pitest-command-line:1.22.1=pitest
+org.pitest:pitest-entry:1.22.1=pitest
+org.pitest:pitest-html-report:1.22.1=pitest
+org.pitest:pitest-junit5-plugin:1.2.3=pitest
+org.pitest:pitest:1.22.1=pitest
 org.slf4j:slf4j-api:2.0.19=ktlint,ktlintRuleset
 org.snakeyaml:snakeyaml-engine:3.2=detekt,runtimeClasspath,testRuntimeClasspath
 oro:oro:2.0.8=detekt,ktlint,ktlintRuleset

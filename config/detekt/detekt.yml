@@ -9,6 +9,19 @@ mazewall:
     MaxFileLength:
         active: true
         threshold: 800
+    PublicApiJavaInterop:
+        active: true
+        checkUnsignedTypes: true
+        # Tracked for follow-up ABI PR (83 domain value-class sites, 158 missing @JvmOverloads sites):
+        checkValueClasses: false
+        checkMissingJvmOverloads: false
+        # Pre-existing unsigned-type public APIs pending explicit ABI decision:
+        excludes:
+            - "**/ContextId.kt"
+            - "**/HotSpotObservationTarget.kt"
+            - "**/HotSpotProfilingSession.kt"
+            - "**/StructuredProfileEvent.kt"
+            - "**/StructuredProfileEvidence.kt"
 
 config:
     validation: true

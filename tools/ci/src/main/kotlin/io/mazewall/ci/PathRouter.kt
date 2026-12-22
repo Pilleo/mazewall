@@ -23,7 +23,12 @@ internal enum class PitModule(
     ENFORCER(":enforcer:pitest"),
     PROFILER(":profiler:pitest"),
     PORTALS_RUNTIME(":portals:runtime:pitest"),
+    PORTALS_WORKER(":portals:worker:pitest"),
+    PORTALS_CODEGEN(":portals:codegen:pitest"),
+    SBOB_SCHEMA(":sbob:schema:pitest"),
     SBOB_CORE(":sbob:core:pitest"),
+    SBOB_GRAALVM_FEATURE(":sbob:graalvm-feature:pitest"),
+    SBOB_CLI(":sbob:cli:pitest"),
     SBOB_RUNTIME(":sbob:runtime:pitest"),
 }
 
@@ -213,8 +218,6 @@ internal object PathRouter {
         "config/",
         "infra/",
         "tests/",
-        "portals/codegen/",
-        "portals/worker/",
         "profiler/hotspot-agentless/",
         "profiler/jvm-enricher/",
         "profiler/native/",
@@ -493,15 +496,33 @@ internal object PathRouter {
                 PitModule.ENFORCER,
                 PitModule.PROFILER,
                 PitModule.PORTALS_RUNTIME,
+                PitModule.PORTALS_WORKER,
+                PitModule.PORTALS_CODEGEN,
+                PitModule.SBOB_SCHEMA,
                 PitModule.SBOB_CORE,
+                PitModule.SBOB_GRAALVM_FEATURE,
+                PitModule.SBOB_CLI,
                 PitModule.SBOB_RUNTIME,
             )
         }
         if (ENFORCER_PREFIXES.any(path::startsWith)) {
-            return listOf(PitModule.ENFORCER, PitModule.PROFILER, PitModule.PORTALS_RUNTIME, PitModule.SBOB_RUNTIME)
+            return listOf(
+                PitModule.ENFORCER,
+                PitModule.PROFILER,
+                PitModule.PORTALS_RUNTIME,
+                PitModule.PORTALS_WORKER,
+                PitModule.PORTALS_CODEGEN,
+                PitModule.SBOB_RUNTIME,
+            )
         }
         if (path.startsWith("sbob/annotations/") || path.startsWith("sbob/core/")) {
-            return listOf(PitModule.SBOB_CORE, PitModule.SBOB_RUNTIME)
+            return listOf(PitModule.SBOB_CORE, PitModule.SBOB_GRAALVM_FEATURE, PitModule.SBOB_CLI, PitModule.SBOB_RUNTIME)
+        }
+        if (path.startsWith("sbob/graalvm-feature/")) {
+            return listOf(PitModule.SBOB_GRAALVM_FEATURE, PitModule.SBOB_CLI)
+        }
+        if (path.startsWith("sbob/cli/")) {
+            return listOf(PitModule.SBOB_CLI)
         }
         if (path.startsWith("sbob/runtime/")) {
             return listOf(PitModule.SBOB_RUNTIME)
@@ -514,7 +535,13 @@ internal object PathRouter {
             return listOf(PitModule.PROFILER)
         }
         if (path.startsWith("portals/runtime/") || path in PORTALS_RUNTIME_EXACT) {
-            return listOf(PitModule.PORTALS_RUNTIME)
+            return listOf(PitModule.PORTALS_RUNTIME, PitModule.PORTALS_WORKER, PitModule.PORTALS_CODEGEN)
+        }
+        if (path.startsWith("portals/worker/")) {
+            return listOf(PitModule.PORTALS_WORKER, PitModule.PORTALS_CODEGEN)
+        }
+        if (path.startsWith("portals/codegen/")) {
+            return listOf(PitModule.PORTALS_CODEGEN)
         }
         if (path in SAFE_SKIP_EXACT || MUTATION_SAFE_SKIP_PREFIXES.any(path::startsWith)) {
             return emptyList()
