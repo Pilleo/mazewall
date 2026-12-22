@@ -13,7 +13,11 @@ import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
+import org.junit.jupiter.params.provider.MethodSource
 import java.io.File
+import java.util.stream.Stream
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -470,42 +474,16 @@ class PolicyTest {
         assertTrue(combinedTP.enforceLandlock)
     }
 
-    @Test
-    fun `io_uring_setup is blocked if open or openat is restricted and Landlock is not active`() {
-        val p = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
-            .block(Syscall.OPEN)
-            .allow(Syscall.IO_URING_SETUP)
-            .build()
-
-        assertFalse(p.isSyscallAllowed(Syscall.OPEN))
-        assertFalse(p.isSyscallAllowed(Syscall.IO_URING_SETUP), "io_uring_setup should be blocked to prevent bypass when Landlock is not active")
-    }
-
-    @Test
-    fun `io_uring_setup remains allowed if open and openat are allowed`() {
-        val p = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
-            .allow(Syscall.OPEN)
-            .allow(Syscall.OPENAT)
-            .allow(Syscall.IO_URING_SETUP)
-            .build()
-
-        assertTrue(p.isSyscallAllowed(Syscall.OPEN))
-        assertTrue(p.isSyscallAllowed(Syscall.IO_URING_SETUP), "io_uring_setup should remain allowed when open and openat are allowed")
-    }
-
-    @Test
-    fun `io_uring_setup remains allowed if Landlock is active`() {
-        val p = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
-            .block(Syscall.OPEN)
-            .allow(Syscall.IO_URING_SETUP)
-            .allowFsRead("/some/path")
-            .build()
-
-        assertTrue(p.enforceLandlock)
-        assertTrue(p.isSyscallAllowed(Syscall.IO_URING_SETUP), "io_uring_setup should remain allowed when Landlock is active to enforce path limits")
+    @ParameterizedTest(name = "io_uring_setup allowed={3} ({0})")
+    @MethodSource("ioUringCases")
+    fun `io_uring_setup restriction tracks open or openat denial and Landlock activity`(
+        label: String,
+        policy: Policy<*, Uncompiled>,
+        expectedLandlock: Boolean,
+        expectedIoUringAllowed: Boolean,
+    ) {
+        assertEquals(expectedLandlock, policy.enforceLandlock, label)
+        assertEquals(expectedIoUringAllowed, policy.isSyscallAllowed(Syscall.IO_URING_SETUP), label)
     }
 
     @Test
@@ -525,22 +503,54 @@ class PolicyTest {
         assertFalse(combined.isSyscallAllowed(Syscall.IO_URING_SETUP), "combined policy should block io_uring_setup because open is restricted overall and Landlock is not active")
     }
 
-    @Test
-    fun `hasSupervisedSyscalls is true when defaultAction is ACT_NOTIFY`() {
+    @ParameterizedTest(name = "hasSupervisedSyscalls for default action {0} is {1}")
+    @MethodSource("supervisedDefaultActionCases")
+    fun `hasSupervisedSyscalls reflects whether defaultAction is ACT_NOTIFY`(
+        action: SeccompAction,
+        expectedSupervised: Boolean,
+    ) {
         val policy = ProcessPolicyBuilder
             .denyList(RuntimeProfile.NATIVE_IMAGE)
-            .defaultAction(SeccompAction.ACT_NOTIFY)
+            .defaultAction(action)
             .build()
-        assertTrue(policy.definition.hasSupervisedSyscalls, "hasSupervisedSyscalls should be true when defaultAction is ACT_NOTIFY")
+        assertEquals(expectedSupervised, policy.definition.hasSupervisedSyscalls)
     }
 
     @Test
-    fun `hasSupervisedSyscalls is false when defaultAction is ACT_ALLOW`() {
+    fun `hasSupervisedSyscalls is true for explicit ACT_NOTIFY syscall`() {
         val policy = ProcessPolicyBuilder
             .denyList(RuntimeProfile.NATIVE_IMAGE)
-            .defaultAction(SeccompAction.ACT_ALLOW)
+            .addAction(SeccompAction.ACT_NOTIFY, Syscall.GETPPID)
             .build()
-        assertFalse(policy.definition.hasSupervisedSyscalls, "hasSupervisedSyscalls should be false when defaultAction is ACT_ALLOW and no syscalls use ACT_NOTIFY")
+        assertTrue(policy.definition.hasSupervisedSyscalls)
+    }
+
+    @ParameterizedTest(name = "Policy combine is commutative for ({0}, {1}) -> {2}")
+    @MethodSource("actionLatticePairs")
+    fun `combine is commutative across ordered SeccompAction restrictiveness pairs`(
+        weaker: SeccompAction,
+        stronger: SeccompAction,
+        expected: SeccompAction,
+    ) {
+        val pWeaker =
+            ProcessPolicyBuilder
+                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .defaultAction(weaker)
+                .addAction(weaker, Syscall.GETPPID)
+                .build()
+        val pStronger =
+            ProcessPolicyBuilder
+                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .defaultAction(stronger)
+                .addAction(stronger, Syscall.GETPPID)
+                .build()
+
+        val left = Policy.combine(pWeaker, pStronger)
+        val right = Policy.combine(pStronger, pWeaker)
+        assertEquals(expected, left.defaultAction)
+        assertEquals(expected, right.defaultAction)
+        assertEquals(expected, left.syscallActions[Syscall.GETPPID])
+        assertEquals(expected, right.syscallActions[Syscall.GETPPID])
     }
 
     @Test
@@ -852,5 +862,84 @@ class PolicyTest {
         assertTrue(processDef.copy().isProcessClaimed())
         assertEquals(setOf("/x"), base.allowedFsExecutePaths.map { it.value }.toSet())
         assertEquals(TcpPortPolicy.allow(8080), base.tcpBindPolicy)
+    }
+
+    private companion object {
+        @JvmStatic
+        fun ioUringCases(): Stream<Arguments> =
+            Stream.of(
+                Arguments.of(
+                    "open-blocked-no-landlock",
+                    ProcessPolicyBuilder
+                        .denyList(RuntimeProfile.NATIVE_IMAGE)
+                        .block(Syscall.OPEN)
+                        .allow(Syscall.IO_URING_SETUP)
+                        .build(),
+                    false,
+                    false,
+                ),
+                Arguments.of(
+                    "openat-blocked-no-landlock",
+                    ProcessPolicyBuilder
+                        .denyList(RuntimeProfile.NATIVE_IMAGE)
+                        .block(Syscall.OPENAT)
+                        .allow(Syscall.IO_URING_SETUP)
+                        .build(),
+                    false,
+                    false,
+                ),
+                Arguments.of(
+                    "open-and-openat-allowed",
+                    ProcessPolicyBuilder
+                        .denyList(RuntimeProfile.NATIVE_IMAGE)
+                        .allow(Syscall.OPEN)
+                        .allow(Syscall.OPENAT)
+                        .allow(Syscall.IO_URING_SETUP)
+                        .build(),
+                    false,
+                    true,
+                ),
+                Arguments.of(
+                    "open-blocked-with-landlock",
+                    WorkerPolicyBuilder
+                        .denyList(RuntimeProfile.NATIVE_IMAGE)
+                        .block(Syscall.OPEN)
+                        .allow(Syscall.IO_URING_SETUP)
+                        .allowFsRead("/some/path")
+                        .build(),
+                    true,
+                    true,
+                ),
+            )
+
+        @JvmStatic
+        fun supervisedDefaultActionCases(): Stream<Arguments> =
+            Stream.of(
+                Arguments.of(SeccompAction.ACT_ALLOW, false),
+                Arguments.of(SeccompAction.ACT_ERRNO(), false),
+                Arguments.of(SeccompAction.ACT_TRACE(1), false),
+                Arguments.of(SeccompAction.ACT_KILL_THREAD, false),
+                Arguments.of(SeccompAction.ACT_KILL_PROCESS, false),
+                Arguments.of(SeccompAction.ACT_NOTIFY, true),
+            )
+
+        @JvmStatic
+        fun actionLatticePairs(): Stream<Arguments> {
+            val ordered =
+                listOf(
+                    SeccompAction.ACT_ALLOW,
+                    SeccompAction.ACT_TRACE(1),
+                    SeccompAction.ACT_NOTIFY,
+                    SeccompAction.ACT_ERRNO(io.mazewall.ffi.NativeConstants.EPERM),
+                    SeccompAction.ACT_KILL_THREAD,
+                    SeccompAction.ACT_KILL_PROCESS,
+                )
+            return Stream.of(
+                *ordered
+                    .flatMapIndexed { i, weaker ->
+                        ordered.drop(i).map { stronger -> Arguments.of(weaker, stronger, stronger) }
+                    }.toTypedArray(),
+            )
+        }
     }
 }
