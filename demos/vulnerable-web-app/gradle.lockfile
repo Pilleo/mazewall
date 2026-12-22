@@ -153,6 +153,7 @@ org.jetbrains.kotlin:kotlin-daemon-client:2.5.0=kotlinBuildToolsApiClasspath,kot
 org.jetbrains.kotlin:kotlin-daemon-embeddable:2.4.0=kotlinAbiValidationCompatClasspath
 org.jetbrains.kotlin:kotlin-daemon-embeddable:2.5.0=kotlinBuildToolsApiClasspath,kotlinCompilerClasspath,kotlinKlibCommonizerClasspath
 org.jetbrains.kotlin:kotlin-klib-commonizer-embeddable:2.5.0=kotlinKlibCommonizerClasspath
+org.jetbrains.kotlin:kotlin-metadata-jvm:2.4.21=dependencyAnalysisKotlinMetadataClasspath
 org.jetbrains.kotlin:kotlin-reflect:1.6.10=kotlinAbiValidationCompatClasspath,kotlinBuildToolsApiClasspath,kotlinCompilerClasspath,kotlinKlibCommonizerClasspath
 org.jetbrains.kotlin:kotlin-reflect:2.3.21=ktlint,ktlintRuleset
 org.jetbrains.kotlin:kotlin-reflect:2.5.0=detekt

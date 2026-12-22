@@ -68,6 +68,7 @@ dependencies {
     implementation(libs.detekt.gradle.plugin)
     implementation(libs.ktlint.gradle.plugin)
     implementation(libs.pitest.gradle.plugin)
+    implementation(libs.dependency.analysis.gradle.plugin)
     "testImplementation"(kotlin("test"))
 }
 

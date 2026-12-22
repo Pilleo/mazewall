@@ -5,6 +5,12 @@ plugins {
     id("mazewall.root-conventions")
 }
 
+val pmdCpd =
+    configurations.create("pmdCpd") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+    }
+
 val sbobRuntimeArchUnit =
     configurations.create("sbobRuntimeArchUnit") {
         isCanBeConsumed = false
@@ -64,4 +70,61 @@ dependencies {
             isTransitive = false
         }
     }
+    pmdCpd(libs.pmd.cli)
+    pmdCpd(libs.pmd.kotlin)
+    pmdCpd(libs.pmd.java)
+}
+
+val cpdSourceDirs =
+    listOf(
+        "platform/src/main/kotlin",
+        "detekt-rules/src/main/kotlin",
+        "enforcer/src/main/kotlin",
+        "profiler/src/main/kotlin",
+        "portals/runtime/src/main/kotlin",
+        "portals/codegen/src/main/kotlin",
+        "portals/worker/src/main/kotlin",
+        "sbob/schema/src/main/kotlin",
+        "sbob/core/src/main/kotlin",
+        "sbob/graalvm-feature/src/main/kotlin",
+        "sbob/cli/src/main/kotlin",
+        "sbob/gradle-plugin/src/main/kotlin",
+        "sbob/runtime/src/main/kotlin",
+        "sbob/agent/src/main/kotlin",
+        "sbob/spring-boot/src/main/kotlin",
+    ).map { layout.projectDirectory.dir(it).asFile }.filter { it.isDirectory }
+val cpdReportFile = layout.buildDirectory.file("reports/cpd/kotlin-cpd.txt")
+
+tasks.register<JavaExec>("cpdCheck") {
+    group = "verification"
+    description = "Runs PMD Copy/Paste Detector (CPD) over active production Kotlin sources."
+    classpath = pmdCpd
+    mainClass.set("net.sourceforge.pmd.cli.PmdCli")
+    isIgnoreExitValue = false
+    cpdSourceDirs.forEach { dir ->
+        inputs.files(fileTree(dir) { include("**/*.kt") }).withPathSensitivity(PathSensitivity.RELATIVE)
+    }
+    outputs.file(cpdReportFile)
+    val reportPath = cpdReportFile.map { it.asFile.absolutePath }.get()
+    val dirArgs = cpdSourceDirs.flatMap { listOf("--dir", it.absolutePath) }
+    args(
+        listOf(
+            "cpd",
+            "--minimum-tokens",
+            "185",
+            "--language",
+            "kotlin",
+            "--format",
+            "text",
+            "--report-file",
+            reportPath,
+        ) + dirArgs,
+    )
+    doFirst {
+        File(reportPath).parentFile.mkdirs()
+    }
+}
+
+tasks.named("unitCheck") {
+    dependsOn("cpdCheck")
 }

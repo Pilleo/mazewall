@@ -35,22 +35,62 @@ internal object RuntimeProfileEncoder {
         return out
     }
 
+    private data class EncodedProfileBody(
+        val capabilities: List<String>,
+        val execs: List<ExecCall>,
+        val opens: List<OpenCall>,
+        val syscalls: List<String>,
+        val endpoints: List<Endpoint>,
+        val ingress: List<NetworkNeighbor>,
+        val egress: List<NetworkNeighbor>,
+        val seccompProfile: JsonElement?,
+        val imageID: String?,
+        val imageTag: String?,
+        val rulePolicies: Map<String, JsonElement>?,
+        val identifiedCallStacks: JsonElement?,
+        val subtract: Subtract?,
+    )
+
+    private fun putProfileBody(
+        out: MutableMap<String, Any?>,
+        body: EncodedProfileBody,
+    ) {
+        putIfNotEmpty(out, "capabilities", body.capabilities)
+        putList(out, "execs", body.execs, ::encodeExec)
+        putList(out, "opens", body.opens, ::encodeOpen)
+        putIfNotEmpty(out, "syscalls", body.syscalls)
+        putList(out, "endpoints", body.endpoints, ::encodeEndpoint)
+        putList(out, "ingress", body.ingress, ::encodeNeighbor)
+        putList(out, "egress", body.egress, ::encodeNeighbor)
+        putJson(out, "seccompProfile", body.seccompProfile)
+        putIfNotNull(out, "imageID", body.imageID)
+        putIfNotNull(out, "imageTag", body.imageTag)
+        putJsonMap(out, "rulePolicies", body.rulePolicies)
+        putJson(out, "identifiedCallStacks", body.identifiedCallStacks)
+        putIfNotNull(out, "subtract", body.subtract?.let(::encodeSubtract))
+    }
+
     private fun encodeSpec(spec: Spec): Map<String, Any?> {
         val out = linkedMapOf<String, Any?>()
         putIfNotEmpty(out, "architectures", spec.architectures)
-        putIfNotEmpty(out, "capabilities", spec.capabilities)
-        putList(out, "execs", spec.execs, ::encodeExec)
-        putList(out, "opens", spec.opens, ::encodeOpen)
-        putIfNotEmpty(out, "syscalls", spec.syscalls)
-        putList(out, "endpoints", spec.endpoints, ::encodeEndpoint)
-        putList(out, "ingress", spec.ingress, ::encodeNeighbor)
-        putList(out, "egress", spec.egress, ::encodeNeighbor)
-        putJson(out, "seccompProfile", spec.seccompProfile)
-        putIfNotNull(out, "imageID", spec.imageID)
-        putIfNotNull(out, "imageTag", spec.imageTag)
-        putJsonMap(out, "rulePolicies", spec.rulePolicies)
-        putJson(out, "identifiedCallStacks", spec.identifiedCallStacks)
-        putIfNotNull(out, "subtract", spec.subtract?.let(::encodeSubtract))
+        putProfileBody(
+            out,
+            EncodedProfileBody(
+                capabilities = spec.capabilities,
+                execs = spec.execs,
+                opens = spec.opens,
+                syscalls = spec.syscalls,
+                endpoints = spec.endpoints,
+                ingress = spec.ingress,
+                egress = spec.egress,
+                seccompProfile = spec.seccompProfile,
+                imageID = spec.imageID,
+                imageTag = spec.imageTag,
+                rulePolicies = spec.rulePolicies,
+                identifiedCallStacks = spec.identifiedCallStacks,
+                subtract = spec.subtract,
+            ),
+        )
         putIfNotNull(out, "matchLabels", spec.matchLabels)
         putIfNotNull(out, "matchExpressions", spec.matchExpressions?.map(YamlSupport::fromJsonElement))
         putIfNotNull(out, "containers", spec.containers?.map(::encodeContainer))
@@ -63,19 +103,24 @@ internal object RuntimeProfileEncoder {
     private fun encodeContainer(spec: ContainerSpec): Map<String, Any?> {
         val out = linkedMapOf<String, Any?>()
         out["name"] = spec.name
-        putIfNotEmpty(out, "capabilities", spec.capabilities)
-        putList(out, "execs", spec.execs, ::encodeExec)
-        putList(out, "opens", spec.opens, ::encodeOpen)
-        putIfNotEmpty(out, "syscalls", spec.syscalls)
-        putList(out, "endpoints", spec.endpoints, ::encodeEndpoint)
-        putList(out, "ingress", spec.ingress, ::encodeNeighbor)
-        putList(out, "egress", spec.egress, ::encodeNeighbor)
-        putJson(out, "seccompProfile", spec.seccompProfile)
-        putIfNotNull(out, "imageID", spec.imageID)
-        putIfNotNull(out, "imageTag", spec.imageTag)
-        putJsonMap(out, "rulePolicies", spec.rulePolicies)
-        putJson(out, "identifiedCallStacks", spec.identifiedCallStacks)
-        putIfNotNull(out, "subtract", spec.subtract?.let(::encodeSubtract))
+        putProfileBody(
+            out,
+            EncodedProfileBody(
+                capabilities = spec.capabilities,
+                execs = spec.execs,
+                opens = spec.opens,
+                syscalls = spec.syscalls,
+                endpoints = spec.endpoints,
+                ingress = spec.ingress,
+                egress = spec.egress,
+                seccompProfile = spec.seccompProfile,
+                imageID = spec.imageID,
+                imageTag = spec.imageTag,
+                rulePolicies = spec.rulePolicies,
+                identifiedCallStacks = spec.identifiedCallStacks,
+                subtract = spec.subtract,
+            ),
+        )
         YamlSupport.mergeExtra(out, spec.extra)
         return out
     }

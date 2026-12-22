@@ -268,6 +268,7 @@ tasks.test {
 dependencies {
     api(project(":platform"))
     api(project(":enforcer"))
+    api(project(":sbob:schema"))
     api(libs.kotlinxSerialization)
     implementation(libs.kotlinxCoroutines)
     compileOnly(libs.jetbrains.annotations)
