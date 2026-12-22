@@ -26,10 +26,15 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
+import org.junit.jupiter.params.provider.MethodSource
+import org.junit.jupiter.params.provider.ValueSource
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.util.stream.Stream
 import kotlin.io.path.createTempDirectory
 
 class PortalStubGeneratorTest {
@@ -85,27 +90,27 @@ class PortalStubGeneratorTest {
         assertTrue(Regex("""val \w+: String\?""").containsMatchIn(dispatcher), dispatcher)
     }
 
-    @Test
-    fun `capability placement reports service method and nested property`() {
-        listOf(
-            io.mazewall.portal.codegen.testapi.ReturnedFdService::class.java to "acquire.return",
-            io.mazewall.portal.codegen.testapi.NestedFdService::class.java to "consume.value.fd",
-        ).forEach { (service, path) ->
-            val failure = assertThrows(IllegalArgumentException::class.java) { PortalStubGenerator.generate(service) }
-            assertTrue(failure.message!!.contains(service.name), failure.message)
-            assertTrue(failure.message!!.contains(path), failure.message)
-        }
+    @ParameterizedTest(name = "capability placement reports service method and nested property ({0})")
+    @MethodSource("misplacedCapabilityServices")
+    fun `capability placement reports service method and nested property`(
+        service: Class<*>,
+        path: String,
+    ) {
+        val failure = assertThrows(IllegalArgumentException::class.java) { PortalStubGenerator.generate(service) }
+        assertTrue(failure.message!!.contains(service.name), failure.message)
+        assertTrue(failure.message!!.contains(path), failure.message)
     }
 
-    @Test
-    fun `computed and delegated constructor components are rejected`() {
-        listOf(
-            io.mazewall.portal.codegen.testapi.ComputedDtoService::class.java,
-            io.mazewall.portal.codegen.testapi.DelegatedDtoService::class.java,
-        ).forEach { service ->
-            val failure = assertThrows(IllegalArgumentException::class.java) { PortalStubGenerator.generate(service) }
-            assertTrue(failure.message!!.contains("constructor-backed"), failure.message)
-        }
+    @ParameterizedTest(name = "computed or delegated constructor component rejected ({0})")
+    @ValueSource(
+        classes = [
+            io.mazewall.portal.codegen.testapi.ComputedDtoService::class,
+            io.mazewall.portal.codegen.testapi.DelegatedDtoService::class,
+        ],
+    )
+    fun `computed and delegated constructor components are rejected`(service: Class<*>) {
+        val failure = assertThrows(IllegalArgumentException::class.java) { PortalStubGenerator.generate(service) }
+        assertTrue(failure.message!!.contains("constructor-backed"), failure.message)
     }
 
     @Test
@@ -183,13 +188,16 @@ class PortalStubGeneratorTest {
         assertTrue(dispatcher.contains("Capability slot 0: fd"), dispatcher)
     }
 
-    @Test
-    fun `InputStream is rejected at generate time`() {
-        val ex =
-            assertThrows(IllegalArgumentException::class.java) {
-                PortalStubGenerator.generate(BadStream::class.java)
-            }
-        assertTrue(ex.message!!.contains("java.io.InputStream"))
+    @ParameterizedTest(name = "unsupported parameter type rejected at generate time ({1})")
+    @MethodSource("unsupportedParameterServices")
+    fun `unsupported parameter type is rejected at generate time`(
+        service: Class<*>,
+        expectedTypeName: String,
+    ) {
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            PortalStubGenerator.generate(service)
+        }
+        assertTrue(failure.message.orEmpty().contains(expectedTypeName), failure.message)
     }
 
     @Test
@@ -201,14 +209,6 @@ class PortalStubGeneratorTest {
         assertTrue(stub.contains("writer.inputSnapshot(source, 64)"), stub)
         assertFalse(stub.contains("PortalInputSnapshot.capture("), stub)
         assertTrue(dispatcher.contains("reader.bytes().inputStream()"), dispatcher)
-    }
-
-    @Test
-    fun `host callback is rejected at generate time`() {
-        val failure = assertThrows(IllegalArgumentException::class.java) {
-            PortalStubGenerator.generate(HostCallbackService::class.java)
-        }
-        assertTrue(failure.message.orEmpty().contains("java.lang.Runnable"))
     }
 
     interface HostCallbackService {
@@ -713,6 +713,22 @@ class PortalStubGeneratorTest {
         Files.createDirectories(dir)
         Files.writeString(dir.resolve(fileName), content)
         return dir
+    }
+
+    private companion object {
+        @JvmStatic
+        fun misplacedCapabilityServices(): Stream<Arguments> =
+            Stream.of(
+                Arguments.of(io.mazewall.portal.codegen.testapi.ReturnedFdService::class.java, "acquire.return"),
+                Arguments.of(io.mazewall.portal.codegen.testapi.NestedFdService::class.java, "consume.value.fd"),
+            )
+
+        @JvmStatic
+        fun unsupportedParameterServices(): Stream<Arguments> =
+            Stream.of(
+                Arguments.of(BadStream::class.java, "java.io.InputStream"),
+                Arguments.of(HostCallbackService::class.java, "java.lang.Runnable"),
+            )
     }
 }
 
