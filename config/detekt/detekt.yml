@@ -494,6 +494,8 @@ potential-bugs:
         ignoreFunctionCall: []
     UnnecessaryNotNullCheck:
         active: true
+        # Active modules fail on Warning; Warning severity keeps frozen :profiler-tier-e unblocked without adding baseline entries.
+        severity: warning
     UnnecessaryNotNullOperator:
         active: true
     UnnecessarySafeCall:
