@@ -101,7 +101,7 @@ internal class LiveScopingObserverFailureTest : ConfinedHelperRuntimeWhiteBoxHar
                 assertFalse(association.claimFinished.isDone)
                 release.countDown()
                 association.claimFinished.get(5, TimeUnit.SECONDS)
-                val domains = (runtimeState(fixture.runtime) as ManagedRuntime.RuntimeState).domains
+                val domains = runtimeState(fixture.runtime).domains
                 assertTrue(domains.isEmpty())
                 assertSame(if (fatal) observerFailure else timeoutFailure, assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout)).cleanupFailure)
             } finally {

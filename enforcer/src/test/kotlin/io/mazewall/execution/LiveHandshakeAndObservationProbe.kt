@@ -681,7 +681,7 @@ internal class LiveHandshakeAndObservationProbe : ConfinedHelperRuntimeWhiteBoxH
             val actual = LiveListenerHandler(received, replies, native, liveAdmission)
             val capturedWork = AtomicReference<io.mazewall.platform.seccomp.daemon.NotificationWork>()
             val handler = object : io.mazewall.platform.seccomp.daemon.SeccompNotifHandler by actual {
-                context(scope: NativeArena)
+                context(arena: NativeArena)
                 override fun beginNotification(
                     notif: ManagedSegment,
                     resp: ManagedSegment,

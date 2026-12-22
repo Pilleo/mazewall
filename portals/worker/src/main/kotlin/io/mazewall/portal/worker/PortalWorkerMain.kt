@@ -38,18 +38,20 @@ public object PortalWorkerMain {
 
     @JvmStatic
     public fun main(args: Array<String>) {
-        if (args.isEmpty()) {
-            System.err.println("Usage: PortalWorkerMain <socket_path>")
-            exitProcess(1)
-        }
-        require(PortalWorkerArgs.COMPLETE_PROFILE !in args) {
-            "Use :portals:worker:runPortalProfileDiagnostics for standalone --complete-profile launches"
-        }
-        when (val preExec = parsePreExecArgs(args)) {
+        val plan =
+            when (val decision = parseWorkerLaunchPlan(args)) {
+                WorkerLaunchDecision.MissingSocket -> {
+                    System.err.println("Usage: PortalWorkerMain <socket_path>")
+                    exitProcess(1)
+                }
+                is WorkerLaunchDecision.Ready -> decision.plan
+            }
+        when (val preExec = plan.preExec) {
             is PreExecMode.Enabled -> {
                 var preExecReceipt: PreExecWorkerContainmentReceipt? = null
                 start(
                     args = args,
+                    plan = plan,
                     preExecLandlock = true,
                     requiredPolicy = PortalWorkerContainment::expectedWorkerPolicy,
                     requireLandlockSignalScope = false,
@@ -69,8 +71,145 @@ public object PortalWorkerMain {
                 )
             }
             PreExecMode.Disabled -> {
-                start(args, requiredPolicy = ::staticWorkerPolicy, installContainment = ::installWorkerContainment)
+                start(args, plan = plan, requiredPolicy = ::staticWorkerPolicy, installContainment = ::installWorkerContainment)
             }
+        }
+    }
+
+    internal sealed interface WorkerLaunchDecision {
+        data object MissingSocket : WorkerLaunchDecision
+
+        data class Ready(
+            val plan: WorkerLaunchPlan,
+        ) : WorkerLaunchDecision
+    }
+
+    internal data class WorkerLaunchPlan(
+        val socketPath: String,
+        val preExec: PreExecMode,
+        val idleTimeoutMs: Long,
+        val rawConfig: RawPortalWorkerConfig?,
+        val parentSession: String?,
+        val parentTimeoutMs: Long?,
+        val launchContractArg: String?,
+        val requireCgroup: Boolean,
+        val isolatedLaunchId: java.util.UUID?,
+        val group: String?,
+        val bundle: Path?,
+        val expectedGeneration: String?,
+        val auditCanary: Path?,
+    )
+
+    internal interface WorkerStartupChannel {
+        fun receiveControl(deadline: io.mazewall.platform.lifecycle.Deadline): PortalFrame
+
+        fun configureTransportBounds(
+            sendPayloadLimit: Int,
+            receivePayloadLimit: Int,
+            capabilityLimit: Int,
+        )
+
+        fun checkStartupDescriptors(launch: io.mazewall.portal.PortalLaunchContract)
+
+        fun sendControl(
+            frame: PortalFrame,
+            deadline: io.mazewall.platform.lifecycle.Deadline,
+        )
+    }
+
+    internal fun parseWorkerLaunchPlan(
+        args: Array<String>,
+        property: (String) -> String? = System::getProperty,
+    ): WorkerLaunchDecision {
+        if (args.isEmpty()) return WorkerLaunchDecision.MissingSocket
+        require(PortalWorkerArgs.COMPLETE_PROFILE !in args) {
+            "Use :portals:worker:runPortalProfileDiagnostics for standalone --complete-profile launches"
+        }
+        val preExec = parsePreExecArgs(args)
+        val idleTimeoutMs = parseIdleTimeoutMs(property("io.mazewall.portal.worker.idleTimeoutMs"))
+        val rawConfig = RawPortalWorkerBootstrap.parse(args, property("io.mazewall.portal.worker.dispatchers"))
+        val parentSession =
+            PortalWorkerArgs.optionalValue(
+                args = args,
+                flag = PortalWorkerArgs.PARENT_SESSION,
+                duplicateMessage = "duplicate required parent startup session",
+                missingMessage = "missing required parent session",
+            )
+        val parent = parseParentLaunchOptions(args, parentSession)
+        val (group, bundle) = parseGenerationSelectors(args, rawConfig, enforceStrict = parentSession != null)
+        return WorkerLaunchDecision.Ready(
+            WorkerLaunchPlan(
+                socketPath = args[0],
+                preExec = preExec,
+                idleTimeoutMs = idleTimeoutMs,
+                rawConfig = rawConfig,
+                parentSession = parentSession,
+                parentTimeoutMs = parent.timeoutMs,
+                launchContractArg = parent.launchContractArg,
+                requireCgroup = parent.requireCgroup,
+                isolatedLaunchId = parent.isolatedLaunchId,
+                group = group,
+                bundle = bundle,
+                expectedGeneration = parent.expectedGeneration,
+                auditCanary = parseAuditCanary(args),
+            ),
+        )
+    }
+
+    private class ParentLaunchOptions(
+        val timeoutMs: Long?,
+        val launchContractArg: String?,
+        val requireCgroup: Boolean,
+        val isolatedLaunchId: java.util.UUID?,
+        val expectedGeneration: String?,
+    )
+
+    private fun parseParentLaunchOptions(
+        args: Array<String>,
+        parentSession: String?,
+    ): ParentLaunchOptions {
+        if (parentSession == null) {
+            return ParentLaunchOptions(null, null, false, null, null)
+        }
+        val rawTimeout = PortalWorkerArgs.requiredValue(args, PortalWorkerArgs.PARENT_TIMEOUT_MS, "missing or duplicate parent startup deadline")
+        val timeout = requireNotNull(rawTimeout.toLongOrNull()) { "invalid parent startup deadline" }
+        require(timeout > 0) { "parent startup deadline must be positive" }
+        val launchArg = PortalWorkerArgs.requiredValue(args, PortalWorkerArgs.LAUNCH_CONTRACT, "missing or duplicate required launch contract")
+        val isolatedId = isolatedLaunchId(args)
+        val requireCgroup = PortalWorkerArgs.singleFlag(args, PortalWorkerArgs.REQUIRE_CGROUP, "duplicate required cgroup selector")
+        val expectedGeneration =
+            PortalWorkerArgs.requiredValue(args, PortalWorkerArgs.WORKER_GENERATION, "missing or duplicate required worker generation")
+        return ParentLaunchOptions(timeout, launchArg, requireCgroup, isolatedId, expectedGeneration)
+    }
+
+    private fun parseGenerationSelectors(
+        args: Array<String>,
+        rawConfig: RawPortalWorkerConfig?,
+        enforceStrict: Boolean,
+    ): Pair<String?, Path?> {
+        if (!enforceStrict || rawConfig != null) {
+            val group = args.indexOf(PortalWorkerArgs.WORKER_GROUP).takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
+            return group to null
+        }
+        require(
+            args.count { it == PortalWorkerArgs.WORKER_GROUP } <= 1 &&
+                args.count { it == PortalWorkerArgs.WORKER_BUNDLE } <= 1,
+        ) { "duplicate worker generation selector" }
+        val group = args.indexOf(PortalWorkerArgs.WORKER_GROUP).takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
+        require(PortalWorkerArgs.WORKER_GROUP !in args || !group.isNullOrBlank()) { "missing required worker group" }
+        val bundle =
+            args.indexOf(PortalWorkerArgs.WORKER_BUNDLE).takeIf { it >= 0 }?.let {
+                Path.of(requireNotNull(args.getOrNull(it + 1)))
+            }
+        return group to bundle
+    }
+
+    internal fun verifyWorkerGeneration(
+        expectedGeneration: String,
+        actual: io.mazewall.portal.PortalWorkerGeneration,
+    ) {
+        require(expectedGeneration == "${actual.inputs}:${actual.manifests}:${actual.runtime}") {
+            "actual worker inputs do not match required launch generation"
         }
     }
 
@@ -109,7 +248,11 @@ public object PortalWorkerMain {
     internal fun runStandaloneProfile(
         socketPath: String,
         policies: () -> Array<Policy<*, Uncompiled>>,
-    ) = start(arrayOf(socketPath)) { ContainedExecutors.installOnDedicatedProcess(*policies()) }
+    ) {
+        val args = arrayOf(socketPath)
+        val plan = (parseWorkerLaunchPlan(args) as WorkerLaunchDecision.Ready).plan
+        start(args, plan = plan) { ContainedExecutors.installOnDedicatedProcess(*policies()) }
+    }
 
     internal fun parseIdleTimeoutMs(raw: String?): Long {
         val timeout = raw?.toLongOrNull() ?: 30_000L
@@ -130,6 +273,7 @@ public object PortalWorkerMain {
 
     private fun start(
         args: Array<String>,
+        plan: WorkerLaunchPlan,
         preExecLandlock: Boolean = false,
         requiredPolicy: () -> PolicyDefinition<*>? = { null },
         requireLandlockSignalScope: Boolean = true,
@@ -141,48 +285,40 @@ public object PortalWorkerMain {
         // The deadline is injectable so tests can prove
         // idle-tick survival in milliseconds instead of minutes
         // (issue-20260824-011654).
-        val idleTimeoutMs = parseIdleTimeoutMs(System.getProperty("io.mazewall.portal.worker.idleTimeoutMs"))
-        val rawConfig = RawPortalWorkerBootstrap.parse(args, System.getProperty("io.mazewall.portal.worker.dispatchers"))
         val maxOpenFiles = PortalWorkerOpenFiles.apply(args)
         val receiptLifetime = PortalWorkerProcessReceiptLifetime()
         val sockets = RealSocketManager
-        val connected = sockets.connect(args[0])
+        val connected = sockets.connect(plan.socketPath)
         val channel =
             io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
                 action = { PortalChannel(connected, sockets) },
                 rollback = { sockets.close(connected) },
             )
-        val transport = ChannelWorkerTransport(channel, idleTimeoutMs)
+        val startupChannel = PortalWorkerStartupChannel(channel)
+        val transport = ChannelWorkerTransport(channel, plan.idleTimeoutMs)
         var startup: RequiredStartup? = null
-        val parentSession =
-            PortalWorkerArgs.optionalValue(
-                args = args,
-                flag = PortalWorkerArgs.PARENT_SESSION,
-                duplicateMessage = "duplicate required parent startup session",
-                missingMessage = "missing required parent session",
-            )
-        val group = args.indexOf(PortalWorkerArgs.WORKER_GROUP).takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
-        val auditCanary = parseAuditCanary(args)
         var rawHandle: RawPortalDispatcherHandle? = null
         io.mazewall.platform.fd.ResourceRetirement.runWithCleanup(
             action = {
                 runWorker(
                     transport,
                     receiptLifetime = receiptLifetime,
-                    authorizeParent = { startup = authorizeRequiredStartup(args, group, channel, maxOpenFiles, preExecLandlock, rawConfig) },
+                    authorizeParent = {
+                        startup = authorizeRequiredStartup(args, plan.group, startupChannel, maxOpenFiles, preExecLandlock, plan.rawConfig)
+                    },
                     installContainment = installContainment,
                     requiredPolicy = requiredPolicy,
                     requireLandlockSignalScope = requireLandlockSignalScope,
                     createDispatcher = {
                         createWorkerDispatcher(
-                            rawConfig = rawConfig,
-                            group = group,
-                            auditCanary = auditCanary,
+                            rawConfig = plan.rawConfig,
+                            group = plan.group,
+                            auditCanary = plan.auditCanary,
                             maxResponseBytes = startup?.maxResponseBytes ?: PortalFrame.MAX_PAYLOAD,
                         ) { rawHandle = it }
                     },
                     publishReady = {
-                        if (parentSession != null) {
+                        if (plan.parentSession != null) {
                             val checked = requireNotNull(startup)
                             channel.sendControl(checked.toReady(policyBaselineProvider()).frame(), checked.deadline)
                         } else {
@@ -265,13 +401,24 @@ public object PortalWorkerMain {
             )
     }
 
-    private fun authorizeRequiredStartup(
+    internal class StartupHooks(
+        val publishPending: () -> Unit = ::publishParentAuthPending,
+        val currentPid: () -> Long = { ProcessHandle.current().pid() },
+        val checkLaunch: (io.mazewall.portal.PortalLaunchContract, Long, Boolean) -> Unit = ::verifyLaunchContract,
+        val measureResources: (Long, Boolean, Int?, Boolean) -> String = ::measureStartupResources,
+        val captureGeneration: (Array<String>, String?, RawPortalWorkerConfig?) -> io.mazewall.portal.PortalWorkerGeneration = { a, g, r ->
+            captureRequiredGeneration(a, g, r)
+        },
+    )
+
+    internal fun authorizeRequiredStartup(
         args: Array<String>,
         group: String?,
-        channel: PortalChannel,
+        channel: WorkerStartupChannel,
         maxOpenFiles: Int?,
         preExecLandlock: Boolean,
         rawConfig: RawPortalWorkerConfig?,
+        hooks: StartupHooks = StartupHooks(),
     ): RequiredStartup? {
         val session =
             PortalWorkerArgs.optionalValue(
@@ -280,41 +427,23 @@ public object PortalWorkerMain {
                 duplicateMessage = "duplicate required parent startup session",
                 missingMessage = "missing required parent session",
             ) ?: return null
-        val rawTimeout = PortalWorkerArgs.requiredValue(args, PortalWorkerArgs.PARENT_TIMEOUT_MS, "missing or duplicate parent startup deadline")
-        val timeout = requireNotNull(rawTimeout.toLongOrNull()) { "invalid parent startup deadline" }
-        require(timeout > 0) { "parent startup deadline must be positive" }
-        println("MAZEWALL_PORTAL_PARENT_AUTH_PENDING")
-        System.out.flush()
-        check(!System.out.checkError()) { "parent startup diagnostic publication failed" }
+        val parent = parseParentLaunchOptions(args, session)
         val deadline = io.mazewall.platform.lifecycle.Deadline
-            .afterMillis(timeout)
-        val launchArg = PortalWorkerArgs.requiredValue(args, PortalWorkerArgs.LAUNCH_CONTRACT, "missing or duplicate required launch contract")
+            .afterMillis(requireNotNull(parent.timeoutMs))
+        hooks.publishPending()
         val launch = io.mazewall.portal.PortalLaunchContract
-            .fromArgument(launchArg)
-        launch.checkMarkers()
-        val pid = ProcessHandle.current().pid()
-        val isolatedLaunchId = isolatedLaunchId(args)
-        if (!preExecLandlock) {
-            launch.checkDescriptors(pid)
-            launch.checkStdio(pid)
-        }
-        val requireCgroup = PortalWorkerArgs.singleFlag(args, PortalWorkerArgs.REQUIRE_CGROUP, "duplicate required cgroup selector")
+            .fromArgument(requireNotNull(parent.launchContractArg))
+        val pid = hooks.currentPid()
+        hooks.checkLaunch(launch, pid, preExecLandlock)
         val authorization = channel.receiveControl(deadline)
-        val resources =
-            if (preExecLandlock) {
-                io.mazewall.portal.PortalParentResources
-                    .measureWorkerPreExec(requireCgroup, maxOpenFiles)
-            } else {
-                io.mazewall.portal.PortalParentResources
-                    .measure(pid, requireCgroup, maxOpenFiles)
-            }
+        val resources = hooks.measureResources(pid, parent.requireCgroup, maxOpenFiles, preExecLandlock)
         val permit =
-            if (isolatedLaunchId == null) {
+            if (parent.isolatedLaunchId == null) {
                 io.mazewall.portal.PortalParentAuthorization
                     .accept(authorization, session, pid, launch.identity, resources)
             } else {
                 io.mazewall.portal.PortalParentAuthorization
-                    .acceptIsolated(authorization, session, pid, launch.identity, resources, isolatedLaunchId)
+                    .acceptIsolated(authorization, session, pid, launch.identity, resources, parent.isolatedLaunchId)
             }
         channel.configureTransportBounds(
             sendPayloadLimit = permit.maxResponseBytes,
@@ -325,7 +454,7 @@ public object PortalWorkerMain {
             channel.checkStartupDescriptors(launch)
         }
         channel.sendControl(permit.acknowledgement(), deadline)
-        val generation = captureRequiredGeneration(args, group, rawConfig)
+        val generation = hooks.captureGeneration(args, group, rawConfig)
         return RequiredStartup(
             session = session,
             pid = pid,
@@ -337,6 +466,38 @@ public object PortalWorkerMain {
             maxResponseBytes = permit.maxResponseBytes,
         )
     }
+
+    private fun publishParentAuthPending() {
+        println("MAZEWALL_PORTAL_PARENT_AUTH_PENDING")
+        System.out.flush()
+        check(!System.out.checkError()) { "parent startup diagnostic publication failed" }
+    }
+
+    private fun verifyLaunchContract(
+        launch: io.mazewall.portal.PortalLaunchContract,
+        pid: Long,
+        preExecLandlock: Boolean,
+    ) {
+        launch.checkMarkers()
+        if (!preExecLandlock) {
+            launch.checkDescriptors(pid)
+            launch.checkStdio(pid)
+        }
+    }
+
+    private fun measureStartupResources(
+        pid: Long,
+        requireCgroup: Boolean,
+        maxOpenFiles: Int?,
+        preExecLandlock: Boolean,
+    ): String =
+        if (preExecLandlock) {
+            io.mazewall.portal.PortalParentResources
+                .measureWorkerPreExec(requireCgroup, maxOpenFiles)
+        } else {
+            io.mazewall.portal.PortalParentResources
+                .measure(pid, requireCgroup, maxOpenFiles)
+        }
 
     internal fun isolatedLaunchId(args: Array<String>): java.util.UUID? {
         val rawUuid =
@@ -465,39 +626,57 @@ public object PortalWorkerMain {
                     ).build(),
         )
 
-    private fun captureRequiredGeneration(
+    internal fun captureRequiredGeneration(
         args: Array<String>,
         group: String?,
         rawConfig: RawPortalWorkerConfig?,
+        classpath: String = System.getProperty("java.class.path"),
+        classLoader: ClassLoader = PortalWorkerMain::class.java.classLoader,
+        loadManifests: (ClassLoader) -> List<io.mazewall.portal.PortalServiceManifest> =
+            io.mazewall.portal.PortalServiceManifestCatalog::load,
+        captureRaw: (String, RawPortalWorkerConfig, ClassLoader) -> io.mazewall.portal.PortalWorkerGeneration =
+            RawPortalWorkerBootstrap::captureGeneration,
+        captureStandard: (String, Path?, List<io.mazewall.portal.PortalServiceManifest>) -> io.mazewall.portal.PortalWorkerGeneration =
+            io.mazewall.portal.PortalWorkerGeneration::capture,
     ): io.mazewall.portal.PortalWorkerGeneration {
         val actual =
             if (rawConfig != null) {
-                RawPortalWorkerBootstrap.captureGeneration(
-                    System.getProperty("java.class.path"),
-                    rawConfig,
-                    PortalWorkerMain::class.java.classLoader,
-                )
+                captureRaw(classpath, rawConfig, classLoader)
             } else {
-                require(
-                    args.count { it == PortalWorkerArgs.WORKER_GROUP } <= 1 &&
-                        args.count { it == PortalWorkerArgs.WORKER_BUNDLE } <= 1,
-                ) { "duplicate worker generation selector" }
-                require(PortalWorkerArgs.WORKER_GROUP !in args || !group.isNullOrBlank()) { "missing required worker group" }
-                val manifests = io.mazewall.portal.PortalServiceManifestCatalog
-                    .load(PortalWorkerMain::class.java.classLoader)
-                    .filter { group == null || it.isolationGroup == group }
+                val (_, bundle) = parseGenerationSelectors(args, rawConfig = null, enforceStrict = true)
+                val manifests = loadManifests(classLoader).filter { group == null || it.isolationGroup == group }
                 require(group == null || manifests.isNotEmpty()) { "required worker group has no real manifest" }
-                val bundle = args.indexOf(PortalWorkerArgs.WORKER_BUNDLE).takeIf { it >= 0 }?.let {
-                    java.nio.file.Path
-                        .of(requireNotNull(args.getOrNull(it + 1)))
-                }
-                io.mazewall.portal.PortalWorkerGeneration
-                    .capture(System.getProperty("java.class.path"), bundle, manifests)
+                captureStandard(classpath, bundle, manifests)
             }
         val expectedGeneration =
             PortalWorkerArgs.requiredValue(args, PortalWorkerArgs.WORKER_GENERATION, "missing or duplicate required worker generation")
-        require(expectedGeneration == "${actual.inputs}:${actual.manifests}:${actual.runtime}") { "actual worker inputs do not match required launch generation" }
+        verifyWorkerGeneration(expectedGeneration, actual)
         return actual
+    }
+}
+
+private class PortalWorkerStartupChannel(
+    private val channel: PortalChannel,
+) : PortalWorkerMain.WorkerStartupChannel {
+    override fun receiveControl(deadline: io.mazewall.platform.lifecycle.Deadline): PortalFrame = channel.receiveControl(deadline)
+
+    override fun configureTransportBounds(
+        sendPayloadLimit: Int,
+        receivePayloadLimit: Int,
+        capabilityLimit: Int,
+    ) {
+        channel.configureTransportBounds(sendPayloadLimit, receivePayloadLimit, capabilityLimit)
+    }
+
+    override fun checkStartupDescriptors(launch: io.mazewall.portal.PortalLaunchContract) {
+        channel.checkStartupDescriptors(launch)
+    }
+
+    override fun sendControl(
+        frame: PortalFrame,
+        deadline: io.mazewall.platform.lifecycle.Deadline,
+    ) {
+        channel.sendControl(frame, deadline)
     }
 }
 

@@ -119,7 +119,6 @@ class FileDescriptorTest {
         val closed = fd.close()
         assertEquals(value, closed.value)
 
-        assertTrue(closed is FileDescriptor<*, FdState.Closed, FdOwnership>)
         assertTrue(closed.isClosedType())
         assertFalse(closed.isValid)
 
@@ -377,8 +376,7 @@ class FileDescriptorTest {
             .Success<Long, LinuxNative.SyscallHandledState.Unhandled>(
                 sourceInt.toLong(),
             )
-        assertTrue(dupResult is LinuxNative.SyscallResult.Success)
-        val dupInt = (dupResult as LinuxNative.SyscallResult.Success<Long, *>).value.toInt()
+        val dupInt = dupResult.value.toInt()
         val dup = TestFileDescriptors
             .adopt(dupInt, FileDescriptorRole.Generic)
         assertTrue(dup.isLiveForIo())

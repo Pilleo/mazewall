@@ -81,20 +81,20 @@ class ProfilerDesignSpec {
 
                 override fun syscall(
                     nr: Long,
-                    arg1: NativeArg,
-                    arg2: NativeArg,
-                    arg3: NativeArg,
-                    arg4: NativeArg,
-                    arg5: NativeArg,
-                    arg6: NativeArg,
+                    a1: NativeArg,
+                    a2: NativeArg,
+                    a3: NativeArg,
+                    a4: NativeArg,
+                    a5: NativeArg,
+                    a6: NativeArg,
                 ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success(0L)
 
                 override fun syscall4(
                     nr: Long,
-                    arg1: NativeArg,
-                    arg2: NativeArg,
-                    arg3: NativeArg,
-                    arg4: NativeArg,
+                    a1: NativeArg,
+                    a2: NativeArg,
+                    a3: NativeArg,
+                    a4: NativeArg,
                 ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success(0L)
 
                 override fun fcntl(

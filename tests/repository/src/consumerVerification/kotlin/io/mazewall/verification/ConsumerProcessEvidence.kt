@@ -111,10 +111,11 @@ internal object ConsumerProcessEvidence {
                                     action()
                                 } catch (cleanup: Throwable) {
                                     if (cleanup is InterruptedException) interrupted = true
-                                    if (failure == null) {
+                                    val existing = failure
+                                    if (existing == null) {
                                         failure = cleanup
-                                    } else if (failure !== cleanup) {
-                                        failure!!.addSuppressed(cleanup)
+                                    } else if (existing !== cleanup) {
+                                        existing.addSuppressed(cleanup)
                                     }
                                 }
                             }

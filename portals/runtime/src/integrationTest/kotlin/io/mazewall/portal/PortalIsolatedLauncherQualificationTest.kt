@@ -9,6 +9,7 @@ import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.zip.ZipFile
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -58,7 +59,7 @@ class PortalIsolatedLauncherQualificationTest {
                 deployment.verifyIsolation(second, ProcessHandle.current().pid())
                 retired += second
             }
-            retired.forEach { pid -> awaitCondition("isolated worker $pid retirement") { ProcessHandle.of(pid).isEmpty } }
+            retired.forEach { pid -> awaitProcessExit(pid, Duration.ofSeconds(15), "isolated worker $pid retirement") }
             deployment.verifyNoWorkerCgroups()
             deployment.verifyAbruptBrokerDeath(directory.resolve("abrupt-broker"))
             deployment.verifyServiceCrashAndRestart(fixture, directory.resolve("service-restart"))
@@ -195,7 +196,12 @@ class PortalIsolatedLauncherQualificationTest {
         fun verifyAbruptBrokerDeath(cache: Path) {
             val observed = startPersistentBroker(cache)
             stopPersistentBroker(observed)
-            await("worker retirement after abrupt broker death") { ProcessHandle.of(observed.workerPid).isEmpty }
+            awaitProcessExit(
+                observed.workerPid,
+                Duration.ofSeconds(10),
+                "worker retirement after abrupt broker death",
+                ::journal,
+            )
             verifyNoWorkerCgroups()
             println("ABRUPT_BROKER_RETIRED worker=${observed.workerPid}")
         }
@@ -217,7 +223,12 @@ class PortalIsolatedLauncherQualificationTest {
             await("launcher service crash") {
                 command("/usr/bin/sudo", "-n", "/usr/bin/systemctl", "is-active", "--quiet", unit).exitCode != 0
             }
-            await("worker retirement after launcher crash") { ProcessHandle.of(observed.workerPid).isEmpty }
+            awaitProcessExit(
+                observed.workerPid,
+                Duration.ofSeconds(10),
+                "worker retirement after launcher crash",
+                ::journal,
+            )
             stopPersistentBroker(observed)
             assertTrue(Files.exists(socketPath), "launcher crash did not preserve a stale socket for recovery qualification")
             val staleSocketIdentity = checkNotNull(socketIdentity())
@@ -244,7 +255,12 @@ class PortalIsolatedLauncherQualificationTest {
                 replacementPid = replacement.workerPids.single()
                 verifyIsolation(replacementPid, ProcessHandle.current().pid())
             }
-            await("replacement retirement after launcher restart") { ProcessHandle.of(replacementPid).isEmpty }
+            awaitProcessExit(
+                replacementPid,
+                Duration.ofSeconds(10),
+                "replacement retirement after launcher restart",
+                ::journal,
+            )
             verifyNoWorkerCgroups()
             println("SERVICE_RESTART_RETIRED crashed=${observed.workerPid} replacement=$replacementPid")
         }
@@ -481,6 +497,21 @@ class PortalIsolatedLauncherQualificationTest {
     )
 
     companion object {
+        private fun awaitProcessExit(
+            pid: Long,
+            timeout: Duration,
+            description: String,
+            diagnostic: () -> String = { "" },
+        ) {
+            val handle = ProcessHandle.of(pid).orElse(null) ?: return
+            try {
+                handle.onExit().get(timeout.toMillis(), TimeUnit.MILLISECONDS)
+            } catch (timeoutFailure: TimeoutException) {
+                val details = diagnostic().takeIf(String::isNotEmpty)?.let { "\n$it" }.orEmpty()
+                throw IllegalStateException("timed out waiting for $description$details", timeoutFailure)
+            }
+        }
+
         private fun command(vararg command: String): CommandResult =
             ProcessBuilder(command.toList())
                 .redirectErrorStream(true)

@@ -93,8 +93,20 @@ class JacocoCoveragePolicyTest {
         }
         assertTrue(JacocoCoveragePolicy.PLATFORM_KERNEL_CLASS_FLOORS.isNotEmpty())
         assertEquals(BigDecimal("0.82"), JacocoCoveragePolicy.unitFloor(":enforcer"))
+        assertEquals(BigDecimal("0.64"), JacocoCoveragePolicy.unitBranchFloor(":enforcer"))
         assertEquals(BigDecimal("0.74"), JacocoCoveragePolicy.combinedFloor(":portals:runtime"))
+        assertEquals(BigDecimal("0.64"), JacocoCoveragePolicy.combinedBranchFloor(":portals:runtime"))
         assertNull(JacocoCoveragePolicy.combinedFloor(":platform"))
+        assertNull(JacocoCoveragePolicy.combinedBranchFloor(":platform"))
+        assertEquals(JacocoCoveragePolicy.UNIT_COVERAGE_FLOORS.keys, JacocoCoveragePolicy.UNIT_BRANCH_FLOORS.keys)
+        for ((modulePath, combinedRaw) in JacocoCoveragePolicy.COMBINED_BRANCH_FLOORS) {
+            val unitBranch = JacocoCoveragePolicy.unitBranchFloor(modulePath)
+            assertTrue(unitBranch != null, "Combined branch floor module $modulePath must declare a unit branch floor")
+            assertTrue(
+                combinedRaw.toBigDecimal() > unitBranch!!,
+                "Combined branch floor $combinedRaw for $modulePath must strictly exceed unit branch floor $unitBranch",
+            )
+        }
 
         assertFalse(JacocoCoveragePolicy.shouldVerifyCombinedCoverageInKernelCheck(":portals:runtime", emptyList()))
         assertFalse(JacocoCoveragePolicy.shouldVerifyCombinedCoverageInKernelCheck(":platform", listOf("integrationTest")))

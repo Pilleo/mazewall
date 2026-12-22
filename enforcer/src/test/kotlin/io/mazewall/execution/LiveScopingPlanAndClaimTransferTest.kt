@@ -563,7 +563,7 @@ internal class LiveScopingPlanAndClaimTransferTest : ConfinedHelperRuntimeWhiteB
                 release.countDown()
                 association.claimFinished.get(5, TimeUnit.SECONDS)
                 assertFalse(interrupted.get(), "accepted manager job must not be interrupted")
-                val domains = (runtimeState(fixture.runtime) as ManagedRuntime.RuntimeState).domains
+                val domains = runtimeState(fixture.runtime).domains
                 assertTrue(domains.isEmpty(), "failed waiter must prevent later domain registration without drain")
                 assertEquals(1, installs.get())
                 val report = assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout))
@@ -632,7 +632,7 @@ internal class LiveScopingPlanAndClaimTransferTest : ConfinedHelperRuntimeWhiteB
                     }
                 }
                 assertNotNull(reused, "a real newly owned descriptor must reuse the closed ruleset number")
-                println("REUSED_RULESET_FD original=${originalFd.value} replacement=${reused!!.descriptor.value}")
+                println("REUSED_RULESET_FD original=${originalFd.value} replacement=${reused.descriptor.value}")
             }
             ready.value.close()
             assertIs<DrainReport.Incomplete>(fixture.runtime.drain(Duration.ofMillis(500)))

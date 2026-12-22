@@ -235,13 +235,13 @@ class ProfilerSessionApiTest {
             """100 bind(3, {sa_family=AF_INET, sin_port=htons(80), sin_addr=inet_addr("127.0.0.1")}, 16) = 0""",
         )
         assertTrue(bind is ProfileObservation.Syscall)
-        assertEquals("BIND", (bind as ProfileObservation.Syscall).name)
+        assertEquals("BIND", bind.name)
         val sendto = StraceLogParser.parseLine(
             """100 sendto(3, "payload", 7, 0, {sa_family=AF_INET, sin_port=htons(80), sin_addr=inet_addr("127.0.0.1")}, 16) = 7""",
         )
         assertTrue(sendto is ProfileObservation.Syscall)
-        assertEquals("SENDTO", (sendto as ProfileObservation.Syscall).name)
-        assertTrue((sendto as ProfileObservation.Syscall).paths.isEmpty())
+        assertEquals("SENDTO", sendto.name)
+        assertTrue(sendto.paths.isEmpty())
         val rename = StraceLogParser.parseLine(
             """100 rename("/tmp/old", "/tmp/new") = 0""",
         ) as ProfileObservation.Syscall
@@ -250,7 +250,7 @@ class ProfilerSessionApiTest {
             """100 connect(3, {sa_family=AF_INET6, sin6_port=htons(443), inet_pton(AF_INET6, "2001:db8::1", &sin6_addr)}, 28) = 0""",
         )
         assertTrue(v6 is ProfileObservation.Connect)
-        assertEquals(NetworkEndpoint("2001:db8::1", 443), (v6 as ProfileObservation.Connect).endpoint)
+        assertEquals(NetworkEndpoint("2001:db8::1", 443), v6.endpoint)
     }
 
     data class CoverageInferenceCase(

@@ -27,11 +27,9 @@ class PathRouterTest {
             ".editorconfig",
             ".agents/CODE_QUALITY.md",
             "demos/vulnerable-web-app/build.gradle.kts",
-            "integrations/spring/mazewall-spring-boot/build.gradle.kts",
             "detekt-rules/src/main/kotlin/Rule.kt",
             "config/detekt/detekt.yml",
             "tests/repository/src/test/kotlin/RepoTest.kt",
-            "sbob/agent/src/main/kotlin/Agent.kt",
             "test-support/containers/build.gradle.kts",
         )
         val decision = PathRouter.classifyPaths(safePaths)
@@ -77,12 +75,10 @@ class PathRouterTest {
             ".github/dependabot.yml",
             ".github/workflows/_publish-preview.yml",
             "demos/vulnerable-web-app/build.gradle.kts",
-            "integrations/spring/mazewall-spring-boot/build.gradle.kts",
             "detekt-rules/src/main/kotlin/Rule.kt",
             "config/detekt/detekt.yml",
             "infra/dev/Containerfile",
             "tests/repository/src/test/kotlin/RepoTest.kt",
-            "sbob/agent/src/main/kotlin/Agent.kt",
             "profiler/hotspot-agentless/main.go",
             "profiler/native/src/agent.cpp",
             "scripts/test_ci_required_gate.py",
@@ -171,6 +167,9 @@ class PathRouterTest {
             PitModule.PORTALS_WORKER,
             PitModule.PORTALS_CODEGEN,
             PitModule.SBOB_RUNTIME,
+            PitModule.SBOB_AGENT,
+            PitModule.SBOB_SPRING_BOOT,
+            PitModule.SPRING_INTEGRATION,
         )
         val sbobSchemaExpected = listOf(
             PitModule.ENFORCER,
@@ -182,7 +181,11 @@ class PathRouterTest {
             PitModule.SBOB_CORE,
             PitModule.SBOB_GRAALVM_FEATURE,
             PitModule.SBOB_CLI,
+            PitModule.SBOB_GRADLE_PLUGIN,
             PitModule.SBOB_RUNTIME,
+            PitModule.SBOB_AGENT,
+            PitModule.SBOB_SPRING_BOOT,
+            PitModule.SPRING_INTEGRATION,
         )
         assertEquals(enforcerExpected, PathRouter.classifyPaths(listOf("enforcer/src/main/kotlin/Policy.kt")).mutationTasks)
         assertEquals(enforcerExpected, PathRouter.classifyPaths(listOf("test-support/enforcer-fixtures/src/main/kotlin/F.kt")).mutationTasks)
@@ -199,7 +202,15 @@ class PathRouterTest {
         val sbobCore = PathRouter.classifyPaths(listOf("sbob/core/src/main/kotlin/Core.kt"))
         assertFalse(sbobCore.runConfined)
         assertEquals(
-            listOf(PitModule.SBOB_CORE, PitModule.SBOB_GRAALVM_FEATURE, PitModule.SBOB_CLI, PitModule.SBOB_RUNTIME),
+            listOf(
+                PitModule.SBOB_CORE,
+                PitModule.SBOB_GRAALVM_FEATURE,
+                PitModule.SBOB_CLI,
+                PitModule.SBOB_GRADLE_PLUGIN,
+                PitModule.SBOB_RUNTIME,
+                PitModule.SBOB_AGENT,
+                PitModule.SBOB_SPRING_BOOT,
+            ),
             sbobCore.mutationTasks,
         )
         assertEquals(
@@ -211,12 +222,36 @@ class PathRouterTest {
         assertTrue(sbobCore.runSpringDemos)
 
         assertEquals(
-            listOf(PitModule.SBOB_CORE, PitModule.SBOB_GRAALVM_FEATURE, PitModule.SBOB_CLI, PitModule.SBOB_RUNTIME),
+            listOf(
+                PitModule.SBOB_CORE,
+                PitModule.SBOB_GRAALVM_FEATURE,
+                PitModule.SBOB_CLI,
+                PitModule.SBOB_GRADLE_PLUGIN,
+                PitModule.SBOB_RUNTIME,
+                PitModule.SBOB_AGENT,
+                PitModule.SBOB_SPRING_BOOT,
+            ),
             PathRouter.classifyPaths(listOf("sbob/annotations/src/main/java/io/mazewall/sbob/annotations/SbobScope.java")).mutationTasks,
         )
         assertEquals(
-            listOf(PitModule.SBOB_RUNTIME),
+            listOf(PitModule.SBOB_RUNTIME, PitModule.SBOB_AGENT, PitModule.SBOB_SPRING_BOOT),
             PathRouter.classifyPaths(listOf("sbob/runtime/src/main/kotlin/Runtime.kt")).mutationTasks,
+        )
+        assertEquals(
+            listOf(PitModule.SBOB_AGENT, PitModule.SBOB_SPRING_BOOT),
+            PathRouter.classifyPaths(listOf("sbob/agent/src/main/kotlin/Agent.kt")).mutationTasks,
+        )
+        assertEquals(
+            listOf(PitModule.SBOB_SPRING_BOOT),
+            PathRouter.classifyPaths(listOf("sbob/spring-boot/src/main/kotlin/AutoConfig.kt")).mutationTasks,
+        )
+        assertEquals(
+            listOf(PitModule.SBOB_GRADLE_PLUGIN),
+            PathRouter.classifyPaths(listOf("sbob/gradle-plugin/src/main/kotlin/SbobGradlePlugin.kt")).mutationTasks,
+        )
+        assertEquals(
+            listOf(PitModule.SPRING_INTEGRATION),
+            PathRouter.classifyPaths(listOf("integrations/spring/mazewall-spring-boot/src/main/java/io/mazewall/spring/SpringOperationBinder.java")).mutationTasks,
         )
 
         val sbobConsumer = PathRouter.classifyPaths(listOf("tests/consumers/sbob-plugin/build.gradle"))
@@ -236,7 +271,7 @@ class PathRouterTest {
             PathRouter.classifyPaths(listOf("portals/worker/src/main/kotlin/Worker.kt")).mutationTasks,
         )
         assertEquals(
-            listOf(PitModule.SBOB_GRAALVM_FEATURE, PitModule.SBOB_CLI),
+            listOf(PitModule.SBOB_GRAALVM_FEATURE, PitModule.SBOB_CLI, PitModule.SBOB_GRADLE_PLUGIN),
             PathRouter.classifyPaths(listOf("sbob/graalvm-feature/src/main/kotlin/Feature.kt")).mutationTasks,
         )
         assertEquals(listOf(PitModule.SBOB_CLI), PathRouter.classifyPaths(listOf("sbob/cli/src/main/kotlin/Cli.kt")).mutationTasks)
@@ -309,6 +344,9 @@ class PathRouterTest {
                 PitModule.PORTALS_WORKER,
                 PitModule.PORTALS_CODEGEN,
                 PitModule.SBOB_RUNTIME,
+                PitModule.SBOB_AGENT,
+                PitModule.SBOB_SPRING_BOOT,
+                PitModule.SPRING_INTEGRATION,
             ),
             renameDecision.mutationTasks,
         )
@@ -348,6 +386,9 @@ class PathRouterTest {
                 PitModule.PORTALS_WORKER,
                 PitModule.PORTALS_CODEGEN,
                 PitModule.SBOB_RUNTIME,
+                PitModule.SBOB_AGENT,
+                PitModule.SBOB_SPRING_BOOT,
+                PitModule.SPRING_INTEGRATION,
             ),
             enforcerSrcMd.mutationTasks,
         )
@@ -421,8 +462,21 @@ class PathRouterTest {
             val expectedPit =
                 when {
                     sbobKernelPath.startsWith("sbob/annotations/") || sbobKernelPath.startsWith("sbob/core/") ->
-                        listOf(PitModule.SBOB_CORE, PitModule.SBOB_GRAALVM_FEATURE, PitModule.SBOB_CLI, PitModule.SBOB_RUNTIME)
-                    sbobKernelPath.startsWith("sbob/runtime/") -> listOf(PitModule.SBOB_RUNTIME)
+                        listOf(
+                            PitModule.SBOB_CORE,
+                            PitModule.SBOB_GRAALVM_FEATURE,
+                            PitModule.SBOB_CLI,
+                            PitModule.SBOB_GRADLE_PLUGIN,
+                            PitModule.SBOB_RUNTIME,
+                            PitModule.SBOB_AGENT,
+                            PitModule.SBOB_SPRING_BOOT,
+                        )
+                    sbobKernelPath.startsWith("sbob/runtime/") ->
+                        listOf(PitModule.SBOB_RUNTIME, PitModule.SBOB_AGENT, PitModule.SBOB_SPRING_BOOT)
+                    sbobKernelPath.startsWith("sbob/agent/") ->
+                        listOf(PitModule.SBOB_AGENT, PitModule.SBOB_SPRING_BOOT)
+                    sbobKernelPath.startsWith("sbob/spring-boot/") ->
+                        listOf(PitModule.SBOB_SPRING_BOOT)
                     else -> emptyList()
                 }
             assertEquals(expectedPit, sbobDecision.mutationTasks, "Unexpected PIT tasks for $sbobKernelPath")
@@ -615,6 +669,7 @@ class PathRouterTest {
                 "sbob/runtime/",
                 "sbob/agent/",
                 "sbob/spring-boot/",
+                "sbob/gradle-plugin/",
                 "sbob/",
                 "test-support/enforcer-fixtures/",
                 "portals/build.gradle.kts",

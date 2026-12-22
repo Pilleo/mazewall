@@ -46,6 +46,9 @@ import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.LockSupport
 import kotlin.io.path.createDirectories
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -275,7 +278,8 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
         val queuedReplies = ConcurrentLinkedQueue<ByteArray>()
         val peerThreads = mutableListOf<Thread>()
         val dummyBundle = Files.write(projectDir.resolve("dummy-worker.zip"), ByteArray(0))
-        val launcher = newStrictStubMockLauncher(generation, queuedReplies, peerThreads)
+        val readySignals = Semaphore(0)
+        val launcher = newStrictStubMockLauncher(generation, queuedReplies, peerThreads, readySignals)
         val broker =
             ProcessBroker(
                 launcher = launcher,
@@ -287,7 +291,7 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
         try {
             broker.start()
             val classesDir = projectDir.resolve("build/classes/kotlin/main").toUri().toURL()
-            exerciseStubMalformedReplies(classesDir, broker, launcher, generation, dummyBundle, queuedReplies)
+            exerciseStubMalformedReplies(classesDir, broker, launcher, generation, dummyBundle, queuedReplies, readySignals)
             exerciseDispatcherCapabilityGrants(broker)
         } finally {
             broker.close()
@@ -429,6 +433,7 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
         generation: PortalWorkerGeneration,
         queuedReplies: ConcurrentLinkedQueue<ByteArray>,
         peerThreads: MutableList<Thread>,
+        readySignals: Semaphore,
     ): ProcessLauncher =
         object : ProcessLauncher by RealProcessLauncher {
             override fun startProcess(
@@ -455,6 +460,7 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
                             val deadline = Deadline.afterMillis(10_000)
                             channel.sendControl(PortalParentAuthorization(session, child.pid(), launch, resources).acknowledgement(), deadline)
                             channel.sendControl(PortalWorkerReady(session, child.pid(), generation, launch, resources).frame(), deadline)
+                            readySignals.release()
                             while (!Thread.currentThread().isInterrupted) {
                                 val req = runCatching { channel.receive(10_000).first }.getOrNull() ?: break
                                 val body = queuedReplies.poll() ?: ByteArray(0)
@@ -476,15 +482,24 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
         generation: PortalWorkerGeneration,
         dummyBundle: Path,
         queuedReplies: ConcurrentLinkedQueue<ByteArray>,
+        readySignals: Semaphore,
     ) {
         URLClassLoader(arrayOf(classesDir), javaClass.classLoader).use { loader ->
             val stubClass = loader.loadClass("io.mazewall.portal.codegen.testapi.StrictContractServicePortalStub")
             val stub = stubClass.getConstructor(ProcessBroker::class.java).newInstance(broker) as StrictContractService
+            var observedReady = 1
 
             fun awaitReplaced(expectedSpawns: Int) {
                 val wait = Deadline.afterMillis(5_000)
+                while (observedReady < expectedSpawns) {
+                    val remainingMs = wait.remainingMillis()
+                    check(remainingMs > 0 && readySignals.tryAcquire(remainingMs.toLong(), TimeUnit.MILLISECONDS)) {
+                        "timed out waiting for replacement worker $expectedSpawns ready signal"
+                    }
+                    observedReady++
+                }
                 while ((broker.spawnedWorkers() < expectedSpawns || broker.idleSize() == 0) && wait.remainingMillis() > 0) {
-                    Thread.sleep(10)
+                    LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1))
                 }
                 assertEquals(expectedSpawns, broker.spawnedWorkers())
             }

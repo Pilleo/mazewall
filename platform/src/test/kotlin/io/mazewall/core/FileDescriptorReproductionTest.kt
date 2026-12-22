@@ -40,15 +40,14 @@ class FileDescriptorReproductionTest {
             .adopt(realFd(), FileDescriptorRole.Generic)
         val value = fd.value
 
-        val isAutoCloseable = fd as? AutoCloseable
-        assertNull(isAutoCloseable, "FileDescriptor should not directly be AutoCloseable")
+        assertFalse(AutoCloseable::class.java.isInstance(fd), "FileDescriptor should not directly be AutoCloseable")
 
         val closedFd = fd.close()
         assertEquals(value, closedFd.value)
         assertFalse(fd.isValid)
         assertFalse(closedFd.isValid)
 
-        assertTrue(closedFd is FileDescriptor<*, FdState.Closed, FdOwnership>)
+        assertTrue(closedFd.isClosedType())
     }
 
     @Test
@@ -62,7 +61,7 @@ class FileDescriptorReproductionTest {
         val denied = leftover.ebadfUnlessLive()
         assertNotNull(denied)
         assertTrue(denied is LinuxNative.SyscallResult.Error)
-        assertEquals(io.mazewall.ffi.NativeConstants.EBADF, (denied as LinuxNative.SyscallResult.Error).errno)
+        assertEquals(io.mazewall.ffi.NativeConstants.EBADF, denied.errno)
 
         // The kernel hands back the just-closed lowest integer; adopting it proves
         // generation separation between the leftover token and the new owner.

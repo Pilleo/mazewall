@@ -99,7 +99,7 @@ class ProtectionDemonstrationTest {
                         )
 
                         assertTrue(res is LinuxNative.SyscallResult.Error, "memfd_create should be blocked by NO_EXEC")
-                        assertEquals(NativeConstants.EPERM, (res as LinuxNative.SyscallResult.Error).errno)
+                        assertEquals(NativeConstants.EPERM, res.errno)
                     }
                 },
                 ),
@@ -243,7 +243,7 @@ class ProtectionDemonstrationTest {
 
                         // If Landlock restricts the path, open returns -1 and errno is EACCES (13)
                         assertTrue(openResult is LinuxNative.SyscallResult.Error, "open of /etc/hosts should fail under Landlock")
-                        val errno = (openResult as LinuxNative.SyscallResult.Error).errno
+                        val errno = openResult.errno
                         assertTrue(
                             errno == 1 || errno == 13,
                             "Expected EPERM (1) or EACCES (13), got: $errno",

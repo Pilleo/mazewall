@@ -143,11 +143,12 @@ pitest {
         setOf(
             "io.mazewall.sbob.graalvm.PathBFeatureAndBenchmarkTest",
             "io.mazewall.sbob.graalvm.SharedSinkTableAndWaiverTest",
+            "io.mazewall.sbob.graalvm.GraalVmFeatureBranchAndMutationTest",
         ),
     )
     timeoutConstInMillis.set(2000)
     timeoutFactor.set(BigDecimal.valueOf(1.25))
-    coverageThreshold.set(87)
-    mutationThreshold.set(44)
-    testStrengthThreshold.set(49)
+    coverageThreshold.set(90)
+    mutationThreshold.set(59)
+    testStrengthThreshold.set(66)
 }

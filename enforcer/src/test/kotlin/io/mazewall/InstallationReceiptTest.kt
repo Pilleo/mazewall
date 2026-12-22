@@ -7,6 +7,7 @@ import io.mazewall.platform.lifecycle.*
 import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
+import org.junit.jupiter.api.Assertions.assertDoesNotThrow
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -48,7 +49,7 @@ class InstallationReceiptTest {
     @Test
     fun `unsupervised receipts can be released by fire-and-forget install APIs`() {
         val receipt = InstallationReceipt(false, ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().definition)
-        receipt.releaseIfUnsupervised()
+        assertDoesNotThrow { receipt.releaseIfUnsupervised() }
     }
 
     @Test

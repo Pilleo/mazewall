@@ -49,7 +49,7 @@ class PortalRuntimeTest {
         val fatal = AssertionError("fatal invocation")
         val actual = assertThrows(AssertionError::class.java) { gate.invoke(manifest) { throw fatal } }
         check(actual === fatal)
-        assertThrows(PortalStateLostException::class.java) { gate.invoke(manifest) { "must not run" } }
+        assertThrows(PortalStateLostException::class.java) { gate.invoke<String>(manifest) { error("must not run") } }
     }
 
     @Test
@@ -163,7 +163,7 @@ class PortalRuntimeTest {
             }
         }
 
-        assertThrows(PortalStateLostException::class.java) { gate.invoke(manifest) { "must not run" } }
+        assertThrows(PortalStateLostException::class.java) { gate.invoke<String>(manifest) { error("must not run") } }
         assertEquals(PortalServiceHealthState.STATE_LOST, gate.health(manifest).state)
     }
 

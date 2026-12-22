@@ -22,8 +22,8 @@ class ProfilerAckPreloadTest {
             io.mazewall.profiler.compiler.ClassifiedEndpoint::class,
         )
         for (root in roots) {
-            for (type in listOf(root) + root.sealedSubclasses) {
-                assertTrue(type.java.name in ProfilerAckPreload.requiredBinaryNames, "ACK path type was omitted from pre-install initialization: ${type.java.name}")
+            for (type in listOf(root.java) + root.java.permittedSubclasses.orEmpty()) {
+                assertTrue(type.name in ProfilerAckPreload.requiredBinaryNames, "ACK path type was omitted from pre-install initialization: ${type.name}")
             }
         }
         ProfilerAckPreload.ensureLoaded()
