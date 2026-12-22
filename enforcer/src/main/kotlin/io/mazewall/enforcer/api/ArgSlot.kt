@@ -68,7 +68,9 @@ public sealed interface ArgSlot {
      */
     @ApiStatus.Experimental
     @MazewallExperimental
-    public class Token(
+    public class Token
+        @JvmOverloads
+        constructor(
         public override val name: String,
         public val pattern: String,
         public val maxLength: Int = DEFAULT_MAX_LENGTH,
@@ -103,7 +105,9 @@ public sealed interface ArgSlot {
      */
     @ApiStatus.Experimental
     @MazewallExperimental
-    public class ScopedPath(
+    public class ScopedPath
+        @JvmOverloads
+        constructor(
         public override val name: String,
         public val root: Path,
         public val writable: Boolean = false,
@@ -159,6 +163,7 @@ public sealed interface ArgSlot {
         ): Token = Token(name, pattern, maxLength)
 
         @JvmStatic
+        @JvmOverloads
         public fun scopedPath(
             name: String,
             root: Path,

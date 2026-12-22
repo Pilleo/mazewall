@@ -19,6 +19,7 @@ public final class io/mazewall/platform/lifecycle/AttributionKind : java/lang/En
 }
 
 public final class io/mazewall/platform/lifecycle/CloneFlags {
+	public fun <init> (J)V
 	public static final synthetic fun box-impl (J)Lio/mazewall/platform/lifecycle/CloneFlags;
 	public static fun constructor-impl (J)J
 	public fun equals (Ljava/lang/Object;)Z
@@ -60,6 +61,7 @@ public final class io/mazewall/platform/lifecycle/ContextId$Companion {
 
 public final class io/mazewall/platform/lifecycle/Deadline {
 	public static final field Companion Lio/mazewall/platform/lifecycle/Deadline$Companion;
+	public fun <init> (J)V
 	public static final synthetic fun box-impl (J)Lio/mazewall/platform/lifecycle/Deadline;
 	public static fun constructor-impl (J)J
 	public fun equals (Ljava/lang/Object;)Z
@@ -68,8 +70,10 @@ public final class io/mazewall/platform/lifecycle/Deadline {
 	public final fun getNanoTime ()J
 	public fun hashCode ()I
 	public static fun hashCode-impl (J)I
+	public final fun isExpired (J)Z
 	public static final fun isExpired-impl (JJ)Z
 	public static synthetic fun isExpired-impl$default (JJILjava/lang/Object;)Z
+	public final fun remainingMillis (J)I
 	public static final fun remainingMillis-impl (JJ)I
 	public static synthetic fun remainingMillis-impl$default (JJILjava/lang/Object;)I
 	public fun toString ()Ljava/lang/String;
@@ -92,6 +96,7 @@ public abstract interface annotation class io/mazewall/platform/lifecycle/Mazewa
 }
 
 public final class io/mazewall/platform/lifecycle/MemoryAddress {
+	public fun <init> (J)V
 	public static final synthetic fun box-impl (J)Lio/mazewall/platform/lifecycle/MemoryAddress;
 	public static fun constructor-impl (J)J
 	public fun equals (Ljava/lang/Object;)Z
@@ -100,6 +105,7 @@ public final class io/mazewall/platform/lifecycle/MemoryAddress {
 	public final fun getValue ()J
 	public fun hashCode ()I
 	public static fun hashCode-impl (J)I
+	public final fun toLong ()J
 	public static final fun toLong-impl (J)J
 	public fun toString ()Ljava/lang/String;
 	public static fun toString-impl (J)Ljava/lang/String;
@@ -107,6 +113,7 @@ public final class io/mazewall/platform/lifecycle/MemoryAddress {
 }
 
 public final class io/mazewall/platform/lifecycle/MmapFlags {
+	public fun <init> (I)V
 	public static final synthetic fun box-impl (I)Lio/mazewall/platform/lifecycle/MmapFlags;
 	public static fun constructor-impl (I)I
 	public fun equals (Ljava/lang/Object;)Z
@@ -121,6 +128,7 @@ public final class io/mazewall/platform/lifecycle/MmapFlags {
 }
 
 public final class io/mazewall/platform/lifecycle/MmapProt {
+	public fun <init> (I)V
 	public static final synthetic fun box-impl (I)Lio/mazewall/platform/lifecycle/MmapProt;
 	public static fun constructor-impl (I)I
 	public fun equals (Ljava/lang/Object;)Z
@@ -136,11 +144,15 @@ public final class io/mazewall/platform/lifecycle/MmapProt {
 
 public final class io/mazewall/platform/lifecycle/NewFdFlags {
 	public static final field Companion Lio/mazewall/platform/lifecycle/NewFdFlags$Companion;
+	public fun <init> (I)V
 	public static final synthetic fun box-impl (I)Lio/mazewall/platform/lifecycle/NewFdFlags;
 	public static fun constructor-impl (I)I
 	public fun equals (Ljava/lang/Object;)Z
 	public static fun equals-impl (ILjava/lang/Object;)Z
 	public static final fun equals-impl0 (II)Z
+	public static final fun forAccept-8Tj3eGE (I)I
+	public static final fun forExec-rF5r3tU ()I
+	public static final fun forOpen-aAOPxEg (I)I
 	public final fun getValue ()I
 	public fun hashCode ()I
 	public static fun hashCode-impl (I)I
@@ -159,12 +171,14 @@ public final class io/mazewall/platform/lifecycle/NewFdFlags$Companion {
 
 public final class io/mazewall/platform/lifecycle/OpenFlags {
 	public static final field Companion Lio/mazewall/platform/lifecycle/OpenFlags$Companion;
+	public fun <init> (I)V
 	public static final synthetic fun box-impl (I)Lio/mazewall/platform/lifecycle/OpenFlags;
 	public static fun constructor-impl (I)I
 	public fun equals (Ljava/lang/Object;)Z
 	public static fun equals-impl (ILjava/lang/Object;)Z
 	public static final fun equals-impl0 (II)Z
 	public final fun getValue ()I
+	public final fun has (I)Z
 	public static final fun has-impl (II)Z
 	public fun hashCode ()I
 	public static fun hashCode-impl (I)I
@@ -178,6 +192,7 @@ public final class io/mazewall/platform/lifecycle/OpenFlags$Companion {
 }
 
 public final class io/mazewall/platform/lifecycle/Pid {
+	public fun <init> (I)V
 	public static final synthetic fun box-impl (I)Lio/mazewall/platform/lifecycle/Pid;
 	public static fun constructor-impl (I)I
 	public fun equals (Ljava/lang/Object;)Z
@@ -233,6 +248,7 @@ public final class io/mazewall/platform/lifecycle/ThreadLocalDelegateKt {
 }
 
 public final class io/mazewall/platform/lifecycle/Tid {
+	public fun <init> (I)V
 	public static final synthetic fun box-impl (I)Lio/mazewall/platform/lifecycle/Tid;
 	public static fun constructor-impl (I)I
 	public fun equals (Ljava/lang/Object;)Z
@@ -247,6 +263,7 @@ public final class io/mazewall/platform/lifecycle/Tid {
 }
 
 public final class io/mazewall/platform/lifecycle/Uid {
+	public fun <init> (I)V
 	public static final synthetic fun box-impl (I)Lio/mazewall/platform/lifecycle/Uid;
 	public static fun constructor-impl (I)I
 	public fun equals (Ljava/lang/Object;)Z
@@ -423,7 +440,10 @@ public final class io/mazewall/platform/syscall/Arch {
 	public final fun component99 ()I
 	public final fun copy (Ljava/lang/String;IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII)Lio/mazewall/platform/syscall/Arch;
 	public static synthetic fun copy$default (Lio/mazewall/platform/syscall/Arch;Ljava/lang/String;IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIILjava/lang/Object;)Lio/mazewall/platform/syscall/Arch;
+	public static final fun current ()Lio/mazewall/platform/syscall/Arch;
+	public static final fun current (Ljava/lang/String;)Lio/mazewall/platform/syscall/Arch;
 	public fun equals (Ljava/lang/Object;)Z
+	public static final fun fromAudit (I)Lio/mazewall/platform/syscall/Arch;
 	public final fun getAccept ()I
 	public final fun getAccept4 ()I
 	public final fun getAddKey ()I
@@ -576,6 +596,7 @@ public final class io/mazewall/platform/syscall/Arch {
 }
 
 public final class io/mazewall/platform/syscall/Arch$Companion {
+	public final fun current ()Lio/mazewall/platform/syscall/Arch;
 	public final fun current (Ljava/lang/String;)Lio/mazewall/platform/syscall/Arch;
 	public static synthetic fun current$default (Lio/mazewall/platform/syscall/Arch$Companion;Ljava/lang/String;ILjava/lang/Object;)Lio/mazewall/platform/syscall/Arch;
 	public final fun fromAudit (I)Lio/mazewall/platform/syscall/Arch;
@@ -594,6 +615,7 @@ public abstract interface class io/mazewall/platform/syscall/SeccompAction {
 	public abstract fun getPriority ()I
 	public fun restrictivenessRank ()I
 	public fun stricter (Lio/mazewall/platform/syscall/SeccompAction;)Lio/mazewall/platform/syscall/SeccompAction;
+	public static fun stricterOf (Lio/mazewall/platform/syscall/SeccompAction;Lio/mazewall/platform/syscall/SeccompAction;)Lio/mazewall/platform/syscall/SeccompAction;
 	public fun toKernelReturnCode ()I
 }
 
@@ -863,6 +885,7 @@ public final class io/mazewall/platform/syscall/Syscall : java/lang/Enum {
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public final fun getLinuxName ()Ljava/lang/String;
 	public final fun numberFor (Lio/mazewall/platform/syscall/Arch;)I
+	public static final fun tryParse (Ljava/lang/String;)Lio/mazewall/platform/syscall/Syscall;
 	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/platform/syscall/Syscall;
 	public static fun values ()[Lio/mazewall/platform/syscall/Syscall;
 }

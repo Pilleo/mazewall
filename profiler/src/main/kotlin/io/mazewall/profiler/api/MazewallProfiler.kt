@@ -17,7 +17,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 
-public data class ProfileOptions(
+public data class ProfileOptions
+    @JvmOverloads
+    constructor(
     val strategy: ProfileStrategy = ProfileStrategy.AUTO,
     val captureStacks: Boolean = true,
     val processWide: Boolean = false,
@@ -75,6 +77,12 @@ public class MazewallProfiler private constructor(
         }
     }
 
+    /** Java-friendly overload for profiling a [java.util.concurrent.Callable]. */
+    public fun <T> profile(callable: java.util.concurrent.Callable<T>): ProfilingResult<T> = profile { callable.call() }
+
+    /** Java-friendly overload for profiling a [Runnable]. */
+    public fun profile(runnable: Runnable): ProfilingResult<Unit> = profile { runnable.run() }
+
     /** Separate immutable configuration keeps existing ProfileOptions constructor/copy descriptors intact. */
     public fun <T> profile(
         hotSpotOptions: HotSpotOptions,
@@ -95,7 +103,21 @@ public class MazewallProfiler private constructor(
         }
     }
 
+    /** Java-friendly overload for profiling a [java.util.concurrent.Callable] with [hotSpotOptions]. */
+    public fun <T> profile(
+        hotSpotOptions: HotSpotOptions,
+        callable: java.util.concurrent.Callable<T>,
+    ): ProfilingResult<T> = profile(hotSpotOptions) { callable.call() }
+
+    /** Java-friendly overload for profiling a [Runnable] with [hotSpotOptions]. */
+    public fun profile(
+        hotSpotOptions: HotSpotOptions,
+        runnable: Runnable,
+    ): ProfilingResult<Unit> = profile(hotSpotOptions) { runnable.run() }
+
     /** Session owns its collector independently; keep target alive through finish and close the returned owner. */
+    @OptIn(ExperimentalStdlibApi::class)
+    @JvmExposeBoxed
     public fun attach(
         pid: Pid,
         hotSpotOptions: HotSpotOptions,
@@ -239,6 +261,7 @@ public class MazewallProfiler private constructor(
 
     public companion object {
         /** Observe an ordinary JVM without granting policy eligibility. Keep the target alive through finish. */
+        @JvmStatic
         public fun observeHotSpot(
             target: HotSpotObservationTarget,
             options: HotSpotOptions,
@@ -256,10 +279,13 @@ public class MazewallProfiler private constructor(
             io.mazewall.profiler.internal.engine.SubprocessProfileRunner
                 .run(spec, options)
 
+        @JvmStatic
+        @JvmOverloads
         public fun open(options: ProfileOptions = ProfileOptions()): MazewallProfiler {
             return open(options, null, RealHotSpotSessionFactory)
         }
 
+        @JvmStatic
         public fun open(
             options: ProfileOptions,
             hotSpotOptions: HotSpotOptions,

@@ -51,6 +51,7 @@ public sealed class PortalMethod(
         private const val FIRST_BUILTIN_METHOD_ID = 1
         private const val LAST_BUILTIN_METHOD_ID = 3
 
+        @JvmStatic
         public fun fromWire(wire: Int): PortalMethod =
             when (wire) {
                 Echo.wire -> Echo

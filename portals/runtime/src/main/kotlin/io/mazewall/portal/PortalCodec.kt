@@ -24,6 +24,7 @@ public object PortalCodec {
     private const val STRING_BYTE_CHARGE = 8L
     private const val MAX_REPLY_DECIMAL_BYTES = 4_096
 
+    @JvmOverloads
     public fun requireCapabilityCount(
         actual: Int,
         expected: Int,

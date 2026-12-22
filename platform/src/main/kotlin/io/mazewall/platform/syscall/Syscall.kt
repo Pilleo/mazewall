@@ -196,6 +196,7 @@ public enum class Syscall private constructor(
         }
 
         /** Null if [name] is not a [Syscall] enum constant (e.g. recvmsg). */
+        @JvmStatic
         public fun tryParse(name: String): Syscall? = entries.find { it.name == name.uppercase(Locale.US) }
 
         /** Exact byte-for-byte lowercase Linux syscall lookup (SBOB 2.8.1). */

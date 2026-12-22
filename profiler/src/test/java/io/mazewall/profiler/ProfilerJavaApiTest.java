@@ -147,4 +147,60 @@ class ProfilerJavaApiTest {
         assertEquals(42, valueResult.getValue());
         valueResult.getBehavior().assertNoTcp();
     }
+
+    @Test
+    void testProfilerJavaBoxedValueClassesAndStaticFactories() {
+        var options = new ProfileOptions();
+        try (var profiler = MazewallProfiler.open(options)) {
+            assertNotNull(profiler);
+        }
+        try (var defaultProfiler = MazewallProfiler.open()) {
+            assertNotNull(defaultProfiler);
+        }
+        assertNotNull(EbpfCapability.probe());
+        assertNotNull(AddressFamily.fromRaw(2));
+        assertNotNull(ObservedSyscall.parse("openat"));
+        assertNotNull(UringOp.parse("openat"));
+        assertNotNull(FsEffect.ofUring(UringOp.parse("openat"), List.of("/tmp/x")));
+
+        var tid = new io.mazewall.platform.lifecycle.Tid(7);
+        var socketEvent = new TraceEvent.Socket(tid, 2, 1, 6, null);
+        assertEquals(7, socketEvent.getTid().getValue());
+        assertEquals(1, socketEvent.getSocketType().getRaw());
+        assertEquals(6, socketEvent.getIpProtocol().getRaw());
+
+        var mmapEvent = new TraceEvent.Mmap(
+                tid, 0L, 4096L, new MmapProtection(4), new MmapFlags(2), new MmapFileDescriptor(-1), 0L, null
+        );
+        assertEquals(7, mmapEvent.getTid().getValue());
+        assertEquals(4, mmapEvent.getProtection().getBits());
+        assertEquals(2, mmapEvent.getMappingFlags().getBits());
+        assertEquals(-1, mmapEvent.getFileDescriptor().getValue());
+
+        assertNotNull(ProfileObservation.fromTraceEvent(socketEvent));
+        var syscallEvent = SyscallEvent.<SyscallEventState.Resolved>fromResolution(
+                tid, "openat", List.of(), PathResolution.NotApplicable.INSTANCE
+        );
+        assertNotNull(syscallEvent);
+
+        var coverage = ProfilingCoverage.infer(
+                ProfileStrategy.USER_NOTIF, "test", false, List.of(), StackAttribution.SKIPPED,
+                0, true, new ProfileEnvironment("test", new EbpfLoad.Denied("test"), null, null)
+        );
+        assertNotNull(coverage);
+    }
+
+    @SuppressWarnings("unused")
+    private void verifyProfilerJavaOverloadsCompile(
+            MazewallProfiler profiler,
+            HotSpotObservationTarget target,
+            HotSpotOptions hotSpotOptions,
+            ProfilingResult<?> result
+    ) {
+        profiler.profile((java.util.concurrent.Callable<String>) () -> "ok");
+        profiler.profile((Runnable) () -> {});
+        profiler.attach(new io.mazewall.platform.lifecycle.Pid(1), hotSpotOptions);
+        MazewallProfiler.observeHotSpot(target, hotSpotOptions);
+        ProfileDocument.from(result);
+    }
 }

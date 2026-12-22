@@ -38,6 +38,8 @@ public sealed interface SyscallEventState {
  * @property paths The list of resolved filesystem paths extracted from the tracee's memory.
  * @property stackTrace The captured JVM stack trace of the triggering thread, if available.
  */
+@OptIn(ExperimentalStdlibApi::class)
+@JvmExposeBoxed
 public class SyscallEvent<out S : SyscallEventState>(
     public val tid: Tid,
     public val syscallName: String,
@@ -122,6 +124,10 @@ public class SyscallEvent<out S : SyscallEventState>(
             )
         }
 
+        @OptIn(ExperimentalStdlibApi::class)
+        @JvmStatic
+        @JvmExposeBoxed
+        @JvmOverloads
         public fun <S : SyscallEventState> fromResolution(
             tid: Tid,
             syscallName: String,

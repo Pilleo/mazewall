@@ -94,6 +94,15 @@ public object SandboxDispatcher : AutoCloseable {
         return executor.submit(block).get()
     }
 
+    /** Java-friendly overload for executing a [Runnable] inside [policy]. */
+    @JvmStatic
+    public fun execute(
+        policy: Policy<*, *>,
+        block: Runnable,
+    ) {
+        execute(policy, Callable { block.run() })
+    }
+
     /**
      * Executes the given Kotlin lambda [block] on a thread pool perfectly constrained by the [policy].
      * Blocks the calling thread until the execution completes.

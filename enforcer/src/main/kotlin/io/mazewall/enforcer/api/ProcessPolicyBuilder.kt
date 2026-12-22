@@ -67,6 +67,12 @@ public class ProcessPolicyBuilder private constructor(
     @IgnorableReturnValue
     public fun customViolationRegex(regex: Regex): ProcessPolicyBuilder = apply { configuration.customViolationRegex(regex) }
 
+    @IgnorableReturnValue
+    public fun customViolationRegex(pattern: String): ProcessPolicyBuilder = customViolationRegex(Regex(pattern))
+
+    @IgnorableReturnValue
+    public fun customViolationRegex(pattern: java.util.regex.Pattern): ProcessPolicyBuilder = customViolationRegex(pattern.toRegex())
+
     public fun build(): Policy<PolicyScope.ProcessWideSafe, Uncompiled> {
         val definition = configuration.build()
         definition.claimProcessScope()

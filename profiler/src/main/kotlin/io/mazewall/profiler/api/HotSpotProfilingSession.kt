@@ -56,6 +56,10 @@ public class HotSpotProfilingException internal constructor(
     public val discardedDiagnosticBytes: Long,
 ) : MazewallException(message, cause) {
     public val nativeErrnos: List<UInt> = java.util.List.copyOf(nativeErrnos)
+
+    /** Java-friendly view of [nativeErrnos] as signed integers. */
+    public fun nativeErrnoInts(): List<Int> = nativeErrnos.map { it.toInt() }
+
     public val pendingOwnership: Boolean get() = owner?.snapshot()?.pendingOwnership == true
 
     /** Explicit retry of resource retirement; the original failed collection never becomes policy-complete. */

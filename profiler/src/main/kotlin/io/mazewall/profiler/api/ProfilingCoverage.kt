@@ -311,6 +311,7 @@ public class ProfilingCoverage internal constructor(
             ).withPathEvidence(observations)
         }
 
+        @JvmStatic
         public fun infer(
             strategy: ProfileStrategy,
             strategyReason: String,

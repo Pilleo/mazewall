@@ -39,6 +39,7 @@ object SupportedApiSurfacePolicy {
             "io/mazewall/platform/MazewallException",
             "io/mazewall/platform/lifecycle/Pid",
             "io/mazewall/platform/lifecycle/SandboxedPath",
+            "io/mazewall/platform/lifecycle/Tid",
             "io/mazewall/platform/syscall/Arch",
             "io/mazewall/platform/syscall/SeccompAction",
             "io/mazewall/platform/syscall/Syscall",

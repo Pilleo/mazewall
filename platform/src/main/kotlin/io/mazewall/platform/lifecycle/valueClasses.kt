@@ -24,16 +24,22 @@ public value class Errno(
     override fun toString(): String = "errno($value)"
 }
 
+@OptIn(ExperimentalStdlibApi::class)
+@JvmExposeBoxed
 @JvmInline
 public value class Pid(
     public val value: Int,
 )
 
+@OptIn(ExperimentalStdlibApi::class)
+@JvmExposeBoxed
 @JvmInline
 public value class Tid(
     public val value: Int,
 )
 
+@OptIn(ExperimentalStdlibApi::class)
+@JvmExposeBoxed
 @JvmInline
 public value class Uid(
     public val value: Int,
@@ -42,6 +48,8 @@ public value class Uid(
 /**
  * Type-safe wrapper for native memory addresses.
  */
+@OptIn(ExperimentalStdlibApi::class)
+@JvmExposeBoxed
 @JvmInline
 public value class MemoryAddress(
     public val value: Long,
@@ -56,6 +64,8 @@ private const val HEX_RADIX = 16
 /**
  * Type-safe wrapper for open system call flags (e.g., O_RDONLY, O_CLOEXEC).
  */
+@OptIn(ExperimentalStdlibApi::class)
+@JvmExposeBoxed
 @JvmInline
 public value class OpenFlags(
     public val value: Int,
@@ -73,6 +83,8 @@ public value class OpenFlags(
  * `newfd_flags` for SECCOMP_ADDFD. Built from the **tracee syscall** flags, not a
  * hardcoded CLOEXEC. Exec inject is [forExec].
  */
+@OptIn(ExperimentalStdlibApi::class)
+@JvmExposeBoxed
 @JvmInline
 public value class NewFdFlags(
     public val value: Int,
@@ -81,10 +93,13 @@ public value class NewFdFlags(
         public val NONE: NewFdFlags = NewFdFlags(0)
         public val CLOEXEC: NewFdFlags = NewFdFlags(io.mazewall.ffi.NativeConstants.O_CLOEXEC)
 
+        @JvmStatic
         public fun forOpen(flags: OpenFlags): NewFdFlags = if (flags.has(io.mazewall.ffi.NativeConstants.O_CLOEXEC)) CLOEXEC else NONE
 
+        @JvmStatic
         public fun forAccept(sockFlags: Int): NewFdFlags = if ((sockFlags and io.mazewall.ffi.NativeConstants.SOCK_CLOEXEC) != 0) CLOEXEC else NONE
 
+        @JvmStatic
         public fun forExec(): NewFdFlags = CLOEXEC
     }
 
@@ -94,6 +109,8 @@ public value class NewFdFlags(
 /**
  * Type-safe wrapper for mmap memory protection flags (e.g., PROT_READ, PROT_WRITE).
  */
+@OptIn(ExperimentalStdlibApi::class)
+@JvmExposeBoxed
 @JvmInline
 public value class MmapProt(
     public val value: Int,
@@ -104,6 +121,8 @@ public value class MmapProt(
 /**
  * Type-safe wrapper for mmap mapping flags (e.g., MAP_SHARED, MAP_PRIVATE).
  */
+@OptIn(ExperimentalStdlibApi::class)
+@JvmExposeBoxed
 @JvmInline
 public value class MmapFlags(
     public val value: Int,
@@ -114,6 +133,8 @@ public value class MmapFlags(
 /**
  * Type-safe wrapper for clone flags (e.g., CLONE_VM, CLONE_THREAD).
  */
+@OptIn(ExperimentalStdlibApi::class)
+@JvmExposeBoxed
 @JvmInline
 public value class CloneFlags(
     public val value: Long,
@@ -122,6 +143,8 @@ public value class CloneFlags(
 }
 
 /** A monotonic deadline comparable by signed difference within [Long.MAX_VALUE] nanoseconds. */
+@OptIn(ExperimentalStdlibApi::class)
+@JvmExposeBoxed
 @JvmInline
 public value class Deadline(
     public val nanoTime: Long,

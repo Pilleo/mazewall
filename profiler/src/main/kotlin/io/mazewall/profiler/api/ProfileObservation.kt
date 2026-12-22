@@ -15,6 +15,8 @@ public enum class ObservationSource {
 }
 
 /** Correlation key for merging collectors (eBPF + USER_NOTIF) later. */
+@OptIn(ExperimentalStdlibApi::class)
+@JvmExposeBoxed
 public data class ObservationCorrelation(
     val tgid: Int,
     val tid: Tid,
@@ -281,12 +283,16 @@ public sealed interface ProfileObservation {
     }
 
     public companion object {
+        @JvmStatic
+        @JvmOverloads
         public fun fromSyscallEvent(
             event: SyscallEvent<SyscallEventState.Resolved>,
             source: ObservationSource = ObservationSource.USER_NOTIF,
             tgid: Int = 0,
         ): ProfileObservation = fromTraceEvent(TraceEvent.fromSyscallEvent(event), source, tgid)
 
+        @JvmStatic
+        @JvmOverloads
         public fun fromTraceEvent(
             event: TraceEvent,
             source: ObservationSource = ObservationSource.USER_NOTIF,

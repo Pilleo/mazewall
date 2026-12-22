@@ -341,6 +341,8 @@ public class ProcessBroker internal constructor(
         }
 
     /** Grants a read-only descriptor below a root authorized at broker startup. */
+    @OptIn(ExperimentalStdlibApi::class)
+    @JvmExposeBoxed
     public fun openReadOnly(
         rootId: PortalGrantRootId,
         relative: String,
