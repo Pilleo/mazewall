@@ -104,6 +104,7 @@ internal object FilterInstallationPlanner {
             return policy
         }
         val builder = PolicyBuilder<PolicyScope.ThreadLocalOnly>()
+        builder.allowIoUringWithKernelRestriction = true
         for ((sys, action) in newBlocksMap) {
             builder.addAction(action, sys)
         }

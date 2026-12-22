@@ -69,10 +69,16 @@ public object SbobPolicyCompiler {
             Syscall.FINIT_MODULE,
             Syscall.PERF_EVENT_OPEN,
             Syscall.USERFAULTFD,
+            Syscall.MEMFD_SECRET,
             Syscall.MOUNT,
             Syscall.UMOUNT2,
+            Syscall.MOVE_MOUNT,
+            Syscall.FSOPEN,
+            Syscall.OPEN_TREE,
             Syscall.PIVOT_ROOT,
             Syscall.CHROOT,
+            Syscall.UNSHARE,
+            Syscall.SETNS,
             Syscall.SHMGET,
             Syscall.SHMAT,
             Syscall.SHMCTL,
@@ -105,6 +111,9 @@ public object SbobPolicyCompiler {
             Syscall.FCHOWN,
             Syscall.FCHOWNAT,
             Syscall.LCHOWN,
+            Syscall.UTIME,
+            Syscall.UTIMES,
+            Syscall.UTIMENSAT,
         )
 
     private val fsReadSyscalls: Set<Syscall> =

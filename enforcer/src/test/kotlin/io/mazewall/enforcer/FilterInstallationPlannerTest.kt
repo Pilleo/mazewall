@@ -309,7 +309,13 @@ class FilterInstallationPlannerTest {
                     .definition
             val explicitState =
                 ContainerState(
-                    syscallActions = mapOf(Syscall.GETPPID to existing),
+                    syscallActions =
+                        mapOf(
+                            Syscall.GETPPID to existing,
+                            Syscall.IO_URING_SETUP to SeccompAction.ACT_ERRNO(),
+                            Syscall.IO_URING_ENTER to SeccompAction.ACT_ERRNO(),
+                            Syscall.IO_URING_REGISTER to SeccompAction.ACT_ERRNO(),
+                        ),
                     defaultAction = SeccompAction.ACT_ALLOW,
                     allowsMmapExec = false,
                     allowsNonThreadClone = false,
@@ -631,7 +637,13 @@ class FilterInstallationPlannerTest {
                 ContainerState(
                     filterDepth = 1,
                     defaultAction = SeccompAction.ACT_ALLOW,
-                    syscallActions = mapOf(Syscall.GETPPID to same),
+                    syscallActions =
+                        mapOf(
+                            Syscall.GETPPID to same,
+                            Syscall.IO_URING_SETUP to SeccompAction.ACT_ERRNO(),
+                            Syscall.IO_URING_ENTER to SeccompAction.ACT_ERRNO(),
+                            Syscall.IO_URING_REGISTER to SeccompAction.ACT_ERRNO(),
+                        ),
                     allowsMmapExec = false,
                     allowsNonThreadClone = false,
                     allowsUnsafePrctl = false,

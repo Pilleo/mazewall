@@ -7,6 +7,7 @@ import io.mazewall.enforcer.engine.*
 import io.mazewall.enforcer.state.*
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
+import io.mazewall.platform.syscall.SyscallGroups
 
 public object PolicyPresets {
     /**
@@ -17,21 +18,17 @@ public object PolicyPresets {
         PolicyBuilder
             .process()
             .defaultAction(SeccompAction.ACT_ALLOW)
-            .block(Syscall.CONNECT, Syscall.SENDTO, Syscall.SENDMSG, Syscall.SENDMMSG, Syscall.RECVMMSG, Syscall.SOCKET)
-            .block(Syscall.BIND, Syscall.LISTEN, Syscall.ACCEPT, Syscall.ACCEPT4)
-            .block(Syscall.EXECVE, Syscall.EXECVEAT)
-            .block(Syscall.OPEN, Syscall.OPENAT, Syscall.OPENAT2)
-            .block(Syscall.RENAME, Syscall.RENAMEAT, Syscall.RENAMEAT2)
-            .block(Syscall.LINK, Syscall.LINKAT, Syscall.UNLINK, Syscall.UNLINKAT)
-            .block(Syscall.SYMLINK, Syscall.SYMLINKAT, Syscall.READLINK, Syscall.READLINKAT)
-            .block(Syscall.MKDIR, Syscall.MKDIRAT, Syscall.RMDIR)
+            .blockAll(SyscallGroups.NETWORK_ALL)
+            .blockAll(SyscallGroups.PROCESS_EXEC)
+            .blockAll(SyscallGroups.FS_OPEN)
+            .blockAll(SyscallGroups.FS_MUTATE_PATH)
+            .block(Syscall.READLINK, Syscall.READLINKAT)
             // File content mutations (issue-20260821-113000): creat/truncate bypass open-based
             // traps; without these blocks USER_NOTIF profiling never observes them.
-            .block(Syscall.CREAT, Syscall.TRUNCATE, Syscall.FTRUNCATE)
-            .block(Syscall.CHMOD, Syscall.FCHMOD, Syscall.FCHMODAT)
+            .block(Syscall.FTRUNCATE, Syscall.FCHMOD)
             .block(Syscall.FORK, Syscall.VFORK, Syscall.UNSHARE, Syscall.SETNS)
-            .block(Syscall.MEMFD_SECRET, Syscall.USERFAULTFD, Syscall.BPF)
-            .block(Syscall.IO_URING_SETUP, Syscall.IO_URING_ENTER, Syscall.IO_URING_REGISTER)
+            .block(Syscall.MEMFD_CREATE, Syscall.MEMFD_SECRET, Syscall.USERFAULTFD, Syscall.BPF)
+            .blockAll(SyscallGroups.IO_URING)
             .build()
 
     /**
@@ -48,10 +45,11 @@ public object PolicyPresets {
     public val NO_EXEC: PolicyDefinition<PolicyScope.ProcessWideSafe> =
         PolicyBuilder
             .process()
-            .block(Syscall.EXECVE, Syscall.EXECVEAT, Syscall.MEMFD_CREATE, Syscall.MEMFD_SECRET)
+            .blockAll(SyscallGroups.PROCESS_EXEC)
+            .block(Syscall.MEMFD_CREATE, Syscall.MEMFD_SECRET)
             .block(Syscall.FORK, Syscall.VFORK, Syscall.UNSHARE, Syscall.SETNS)
             .block(Syscall.USERFAULTFD, Syscall.BPF)
-            .block(Syscall.IO_URING_SETUP, Syscall.IO_URING_ENTER, Syscall.IO_URING_REGISTER)
+            .blockAll(SyscallGroups.IO_URING)
             .build()
 
     /**
@@ -80,9 +78,8 @@ public object PolicyPresets {
         PolicyBuilder
             .process()
             .allowNonThreadClone()
-            .block(Syscall.CONNECT, Syscall.SENDTO, Syscall.SENDMSG, Syscall.SENDMMSG, Syscall.RECVMMSG, Syscall.SOCKET)
-            .block(Syscall.BIND, Syscall.LISTEN, Syscall.ACCEPT, Syscall.ACCEPT4)
-            .block(Syscall.IO_URING_SETUP, Syscall.IO_URING_ENTER, Syscall.IO_URING_REGISTER)
+            .blockAll(SyscallGroups.NETWORK_ALL)
+            .blockAll(SyscallGroups.IO_URING)
             .build()
 
     /**
@@ -102,9 +99,6 @@ public object PolicyPresets {
             .block(Syscall.MKDIR, Syscall.MKDIRAT, Syscall.RMDIR)
             .block(Syscall.CREAT, Syscall.TRUNCATE, Syscall.FTRUNCATE)
             .block(Syscall.CHMOD, Syscall.FCHMOD, Syscall.FCHMODAT)
-            .block(Syscall.FORK, Syscall.VFORK, Syscall.UNSHARE, Syscall.SETNS)
-            .block(Syscall.MEMFD_SECRET, Syscall.USERFAULTFD, Syscall.BPF)
-            .block(Syscall.IO_URING_SETUP, Syscall.IO_URING_ENTER, Syscall.IO_URING_REGISTER)
             .build()
 
     /**
@@ -117,17 +111,13 @@ public object PolicyPresets {
         PolicyBuilder
             .process()
             .base(NO_EXEC_HOTSPOT)
-            .block(Syscall.CONNECT, Syscall.SENDTO, Syscall.SENDMSG, Syscall.SENDMMSG, Syscall.SOCKET)
-            .block(Syscall.BIND, Syscall.LISTEN, Syscall.ACCEPT, Syscall.ACCEPT4)
+            .blockAll(SyscallGroups.NETWORK_ALL)
             .block(Syscall.RENAME, Syscall.RENAMEAT, Syscall.RENAMEAT2)
             .block(Syscall.LINK, Syscall.LINKAT, Syscall.UNLINK, Syscall.UNLINKAT)
             .block(Syscall.SYMLINK, Syscall.SYMLINKAT)
             .block(Syscall.MKDIR, Syscall.MKDIRAT, Syscall.RMDIR)
             .block(Syscall.CREAT, Syscall.TRUNCATE, Syscall.FTRUNCATE)
             .block(Syscall.CHMOD, Syscall.FCHMOD, Syscall.FCHMODAT)
-            .block(Syscall.FORK, Syscall.VFORK, Syscall.UNSHARE, Syscall.SETNS)
-            .block(Syscall.MEMFD_SECRET, Syscall.USERFAULTFD, Syscall.BPF)
-            .block(Syscall.IO_URING_SETUP, Syscall.IO_URING_ENTER, Syscall.IO_URING_REGISTER)
             .build()
 
     /**
