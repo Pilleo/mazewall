@@ -417,6 +417,15 @@ object SbobFiveActRunner {
             events.add("LANDLOCK:tsync=$tsync")
         }
 
+        override fun applyProcessLandlockWriteAllowlist(
+            writablePaths: Set<Path>,
+            tsync: Boolean,
+            denyExecute: Boolean,
+            denyTcpBind: Boolean,
+        ) {
+            events.add("LANDLOCK:tsync=$tsync")
+        }
+
         override fun applyPerTaskIoUringRestriction(allowConnect: Boolean) {
             events.add("IO_URING:$allowConnect")
         }

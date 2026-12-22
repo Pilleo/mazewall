@@ -178,18 +178,28 @@ public class SubprocessReaper private constructor(
     }
 
     private fun withReaperLock(block: () -> Unit) {
-        val acquired =
-            try {
-                reaperLock.tryLock(REAPER_LOCK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            } catch (interrupted: InterruptedException) {
-                Thread.currentThread().interrupt()
-                error("Interrupted acquiring subprocess reaper lock for pid $childPid (${interrupted.message ?: interrupted.javaClass.simpleName})")
-            }
-        check(acquired) { "Timed out acquiring subprocess reaper lock for pid $childPid" }
+        val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(REAPER_LOCK_TIMEOUT_SECONDS)
+        var wasInterrupted = Thread.interrupted()
+        var acquired = false
         try {
+            while (!acquired) {
+                val remainingNanos = deadlineNanos - System.nanoTime()
+                if (remainingNanos <= 0L) break
+                try {
+                    acquired = reaperLock.tryLock(remainingNanos, TimeUnit.NANOSECONDS)
+                } catch (_: InterruptedException) {
+                    wasInterrupted = true
+                }
+            }
+            check(acquired) { "Timed out acquiring subprocess reaper lock for pid $childPid" }
             block()
         } finally {
-            reaperLock.unlock()
+            if (acquired) {
+                reaperLock.unlock()
+            }
+            if (wasInterrupted) {
+                Thread.currentThread().interrupt()
+            }
         }
     }
 

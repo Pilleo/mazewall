@@ -435,6 +435,7 @@ internal class SocketHelperPool private constructor(
             return checkNotNull(job.reapingForTest()) { "Expected active reap latch" }
         }
 
+        @Synchronized
         internal fun isClosed(): Boolean = retired || closed
     }
 

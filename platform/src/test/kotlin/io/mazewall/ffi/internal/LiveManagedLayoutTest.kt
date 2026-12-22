@@ -119,7 +119,9 @@ class LiveManagedLayoutTest {
 
     @Test
     fun `finite candidate accepts exact structural prefix without touching filesystem`() {
-        prefix(identity())
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow {
+            prefix(identity())
+        }
     }
 
     @Test

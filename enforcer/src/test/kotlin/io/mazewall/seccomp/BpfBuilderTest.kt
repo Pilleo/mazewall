@@ -137,32 +137,36 @@ class BpfBuilderTest {
 
     @Test
     fun `test Active helper methods`() {
-        BpfProgram.dsl(Arch.AMD64) {
-            expect(1) {
+        val program =
+            BpfProgram.dsl(Arch.AMD64) {
+                expect(1) {
+                    allow()
+                }
+                expect(2, Function { it.deny(1) })
+                expect(Syscall.OPEN, Arch.AMD64) {
+                    killThread()
+                }
+                expect(Syscall.CLOSE, Arch.AMD64, Function { it.notifyUser() })
+
+                jumpIfSet(1, null, null)
+                and(1)
                 allow()
             }
-            expect(2, Function { it.deny(1) })
-            expect(Syscall.OPEN, Arch.AMD64) {
-                killThread()
-            }
-            expect(Syscall.CLOSE, Arch.AMD64, Function { it.notifyUser() })
-
-            jumpIfSet(1, null, null)
-            and(1)
-            allow()
-        }
+        assertTrue(program.instructions.isNotEmpty())
     }
 
     @Test
     fun `test dsl Function overload`() {
-        BpfProgram.dsl(
-            Arch.AMD64,
-            object : Function<BpfBuilder.Active, BpfBuilder.Terminated> {
-            override fun apply(t: BpfBuilder.Active): BpfBuilder.Terminated {
-                return t.allow()
-            }
-        },
-        )
+        val program =
+            BpfProgram.dsl(
+                Arch.AMD64,
+                object : Function<BpfBuilder.Active, BpfBuilder.Terminated> {
+                override fun apply(t: BpfBuilder.Active): BpfBuilder.Terminated {
+                    return t.allow()
+                }
+            },
+            )
+        assertTrue(program.instructions.isNotEmpty())
     }
 
     @Test

@@ -475,21 +475,29 @@ public data class Arch(
 
     @io.mazewall.platform.lifecycle.MazewallInternal
     public fun isSimpleDescriptorCreatingSyscall(nr: Long): Boolean {
+        if (nr !in 0L..Int.MAX_VALUE) return false
         val num = nr.toInt()
-        return num == open ||
-            num == openat ||
-            num == openat2 ||
-            num == socket ||
-            num == memfdCreate ||
-            num == pidfdOpen ||
-            num == pidfdGetFd ||
-            num == accept ||
-            num == accept4 ||
-            num == userfaultfd ||
-            num == ioUringSetup ||
-            num == perfEventOpen ||
-            num == memfdSecret ||
-            num == fsopen ||
-            num == openTree
+        return num in simpleDescriptorCreatingSyscalls
+    }
+
+    private val simpleDescriptorCreatingSyscalls: Set<Int> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        buildSet {
+            add(open)
+            add(openat)
+            add(openat2)
+            add(creat)
+            add(socket)
+            add(memfdCreate)
+            add(pidfdOpen)
+            add(pidfdGetFd)
+            add(accept)
+            add(accept4)
+            add(userfaultfd)
+            add(ioUringSetup)
+            add(perfEventOpen)
+            add(memfdSecret)
+            add(fsopen)
+            add(openTree)
+        }
     }
 }

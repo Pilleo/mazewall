@@ -161,11 +161,14 @@ public object SbobPolicyCompiler {
             builder.addAction(enosysAction, syscall)
         }
         val landlockWrites =
-            when {
-                writableOverridePaths.isNotEmpty() -> w0SinkWritePaths + writableOverridePaths
-                writeProfile == WriteProfile.W0 -> w0SinkWritePaths
-                writeProfile == WriteProfile.W1 -> w0SinkWritePaths.plusElement(tempDir)
-                else -> null
+            if (writableOverridePaths.isNotEmpty()) {
+                w0SinkWritePaths + writableOverridePaths
+            } else {
+                when (writeProfile) {
+                    WriteProfile.W0 -> w0SinkWritePaths
+                    WriteProfile.W1 -> w0SinkWritePaths.plusElement(tempDir)
+                    WriteProfile.W2 -> null
+                }
             }
         return StageK0Plan(
             runtimeProfile = runtime,
@@ -196,10 +199,14 @@ public object SbobPolicyCompiler {
             builder.block(syscall)
         }
         val narrowedLandlock =
-            when {
-                writableOverridePaths.isNotEmpty() && writeProfile == WriteProfile.W2 -> w0SinkWritePaths + writableOverridePaths
-                droppedWrite -> w0SinkWritePaths
-                else -> null
+            when (writeProfile) {
+                WriteProfile.W2 ->
+                    when {
+                        writableOverridePaths.isNotEmpty() -> w0SinkWritePaths + writableOverridePaths
+                        droppedWrite -> w0SinkWritePaths
+                        else -> null
+                    }
+                WriteProfile.W0, WriteProfile.W1 -> if (droppedWrite) w0SinkWritePaths else null
             }
         val pathScopedW2 = writeProfile == WriteProfile.W2 && writableOverridePaths.isNotEmpty()
         return StageK1Plan(

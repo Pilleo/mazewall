@@ -60,6 +60,8 @@ class PureJavaBpfEngineCascadingFailureTest {
 
         // The installation should succeed because the engine realizes prctl is already blocked
         // by a previous filter and skips the verification call that would otherwise fail.
-        PureJavaBpfEngine.install(compiled)
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow {
+            PureJavaBpfEngine.install(compiled)
+        }
     }
 }

@@ -51,6 +51,7 @@ public object SupervisorSocketUtils {
         val sockaddrUn = SockaddrUnSegment(arena.allocate(Layouts.SOCKADDR_UN).unwrap)
         sockaddrUn.segment.fill(0)
         sockaddrUn.setSunFamily(AF_UNIX.toShort())
+        require('\u0000' !in socketPath) { "Socket path must not contain NUL bytes" }
         val pathBytes = socketPath.toByteArray(StandardCharsets.UTF_8)
         // Strict bounds check to prevent native buffer overflow / OutOfBoundsException on long paths
         require(pathBytes.size < SUN_PATH_MAX_BYTES) {
@@ -103,11 +104,13 @@ public object SupervisorSocketUtils {
         var transferred = false
         try {
             val connRes = native.networking.connect(fd, ConfinedSegment(sockaddrUn.segment), SOCKADDR_UN_SIZE)
-            if (connRes is LinuxNative.SyscallResult.Success) {
-                transferred = true
-                return fd to 0
+            return when (connRes) {
+                is LinuxNative.SyscallResult.Success -> {
+                    transferred = true
+                    fd to 0
+                }
+                is LinuxNative.SyscallResult.Error -> null to connRes.errno
             }
-            return null to (connRes as LinuxNative.SyscallResult.Error).errno
         } finally {
             if (!transferred) {
                 val _ = native.fileSystem.close(fd)

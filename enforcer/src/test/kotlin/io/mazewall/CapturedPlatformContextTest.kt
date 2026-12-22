@@ -186,6 +186,10 @@ class CapturedPlatformContextTest {
             override fun checkSeccompSanity(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Error(22, -1L)
         })
 
-        ContainedExecutors.installOnCurrentThread(WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()).use { it.requireInstalled() }
+        ContainedExecutors.installOnCurrentThread(WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()).use { receipt ->
+            org.junit.jupiter.api.Assertions.assertDoesNotThrow {
+                receipt.requireInstalled()
+            }
+        }
     }
 }

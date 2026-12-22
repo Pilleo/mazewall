@@ -77,9 +77,11 @@ class LandlockSubsetRealpathTest {
         )
 
         // Same dentry spelled through the symlink: must NOT be treated as permission expansion.
-        ContainedExecutors.installOnCurrentThread(
-            WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsRead(link.toString()).build(),
-        )
+        val nested =
+            ContainedExecutors.installOnCurrentThread(
+                WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsRead(link.toString()).build(),
+            )
+        kotlin.test.assertTrue(nested.landlockApplied)
     }
 
     @Test

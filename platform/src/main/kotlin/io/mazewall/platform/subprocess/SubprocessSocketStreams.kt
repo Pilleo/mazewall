@@ -31,6 +31,7 @@ public enum class SocketDirection {
     WRITE,
 }
 
+// Orthogonal full-duplex read/write axes + inFlightIo refcount stay an immutable snapshot rather than a cross-product sealed FSM.
 private data class SocketState(
     val closing: Boolean = false,
     val readClosed: Boolean = false,
@@ -369,18 +370,28 @@ public class SocketReadinessCoordinator(
     }
 
     private fun <T> withEpollStateLock(block: () -> T): T {
-        val acquired =
-            try {
-                epollStateLock.tryLock(EPOLL_STATE_LOCK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            } catch (interrupted: InterruptedException) {
-                Thread.currentThread().interrupt()
-                error("Interrupted acquiring socket epoll state lock (${interrupted.message ?: interrupted.javaClass.simpleName})")
-            }
-        check(acquired) { "Timed out acquiring socket epoll state lock" }
+        val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(EPOLL_STATE_LOCK_TIMEOUT_SECONDS)
+        var wasInterrupted = Thread.interrupted()
+        var acquired = false
         try {
+            while (!acquired) {
+                val remainingNanos = deadlineNanos - System.nanoTime()
+                if (remainingNanos <= 0L) break
+                try {
+                    acquired = epollStateLock.tryLock(remainingNanos, TimeUnit.NANOSECONDS)
+                } catch (_: InterruptedException) {
+                    wasInterrupted = true
+                }
+            }
+            check(acquired) { "Timed out acquiring socket epoll state lock" }
             return block()
         } finally {
-            epollStateLock.unlock()
+            if (acquired) {
+                epollStateLock.unlock()
+            }
+            if (wasInterrupted) {
+                Thread.currentThread().interrupt()
+            }
         }
     }
 

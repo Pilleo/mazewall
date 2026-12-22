@@ -689,6 +689,15 @@ class SbobAgentUnitTest {
             events.add("LANDLOCK:tsync=$tsync")
         }
 
+        override fun applyProcessLandlockWriteAllowlist(
+            writablePaths: Set<Path>,
+            tsync: Boolean,
+            denyExecute: Boolean,
+            denyTcpBind: Boolean,
+        ) {
+            applyProcessLandlockWriteAllowlist(writablePaths, tsync)
+        }
+
         override fun applyPerTaskIoUringRestriction(allowConnect: Boolean) {
             events.add("IO_URING:$allowConnect")
         }

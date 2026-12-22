@@ -33,6 +33,7 @@ internal object ZipHygieneScanner {
     private const val CD_OFFSET_COMMENT_LEN = 32
     private const val CD_OFFSET_LOCAL_HEADER = 42
     private const val LFH_SIG = 0x04034b50
+    private const val MAX_ASCII_CODE_POINT = 0x7F
     private const val LFH_FIXED_HEADER_BYTES = 30
     private const val LFH_OFFSET_NAME_LEN = 26
     private const val EXTRA_HEADER_BYTES = 4
@@ -86,7 +87,7 @@ internal object ZipHygieneScanner {
         var hasSignature = false
 
         for (index in 0 until totalEntries) {
-            val (name, nextCursor) = readNextCdEntry(bytes, buf, cursor, cdEnd, index, sourceLabel, seen, allowDuplicateDirectories)
+            val (name, nextCursor) = readNextCdEntry(bytes, buf, cursor, cdOffset.toInt(), cdEnd, index, sourceLabel, seen, allowDuplicateDirectories)
             names.add(name)
             if (isSignatureEntry(name)) {
                 hasSignature = true
@@ -118,7 +119,7 @@ internal object ZipHygieneScanner {
         seen: MutableSet<String>,
         allowDuplicateDirectories: Boolean = false,
     ) {
-        if (name.isEmpty() || name.startsWith("/") || name.contains('\\')) {
+        if (name.isEmpty() || name.startsWith("/") || name.contains('\\') || name.contains('\u0000')) {
             throw SbobFailureException(
                 ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
                 "Illegal non-normalized ZIP entry name: '$name'",
@@ -148,6 +149,7 @@ internal object ZipHygieneScanner {
         bytes: ByteArray,
         buf: ByteBuffer,
         cursor: Int,
+        cdOffset: Int,
         cdEnd: Int,
         index: Int,
         sourceLabel: String,
@@ -175,10 +177,22 @@ internal object ZipHygieneScanner {
             )
         }
         validateExtraField(buf, extraStart, extraLen, sourceLabel)
-        val charset = if ((flags and UTF8_EFS_FLAG) != 0) StandardCharsets.UTF_8 else StandardCharsets.ISO_8859_1
-        val name = String(bytes, nameStart, nameLen, charset)
+        val name =
+            try {
+                StandardCharsets.UTF_8
+                    .newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(bytes, nameStart, nameLen))
+                    .toString()
+            } catch (_: java.nio.charset.CharacterCodingException) {
+                failIntegrity("Invalid UTF-8 ZIP entry name at entry #$index in $sourceLabel")
+            }
+        if ((flags and UTF8_EFS_FLAG) == 0 && name.any { it.code > MAX_ASCII_CODE_POINT }) {
+            failIntegrity("Non-ASCII ZIP entry name missing UTF-8 EFS flag at entry #$index in $sourceLabel")
+        }
         validateEntryName(name, seen, allowDuplicateDirectories)
-        validateLocalHeaderName(bytes, buf, localHeaderOffset, nameStart, nameLen, cdEnd, index, sourceLabel)
+        validateLocalHeaderName(bytes, buf, localHeaderOffset, nameStart, nameLen, cdOffset, index, sourceLabel)
         return name to nextCursor.toInt()
     }
 
@@ -238,11 +252,11 @@ internal object ZipHygieneScanner {
         localOffset: Long,
         cdNameStart: Int,
         cdNameLen: Int,
-        cdEnd: Int,
+        cdOffset: Int,
         index: Int,
         sourceLabel: String,
     ) {
-        if (localOffset < 0L || localOffset + LFH_FIXED_HEADER_BYTES > cdEnd.toLong()) {
+        if (localOffset < 0L || localOffset + LFH_FIXED_HEADER_BYTES > cdOffset.toLong()) {
             failIntegrity("ZIP local file header out of bounds at entry #$index in $sourceLabel")
         }
         val lfh = localOffset.toInt()
@@ -251,7 +265,7 @@ internal object ZipHygieneScanner {
         }
         val lfhNameLen = buf.getShort(lfh + LFH_OFFSET_NAME_LEN).toInt() and UINT16_MASK
         val lfhNameStart = lfh + LFH_FIXED_HEADER_BYTES
-        if (lfhNameLen != cdNameLen || lfhNameStart.toLong() + lfhNameLen > cdEnd.toLong()) {
+        if (lfhNameLen != cdNameLen || lfhNameStart.toLong() + lfhNameLen > cdOffset.toLong()) {
             failIntegrity("ZIP local/central filename length mismatch at entry #$index in $sourceLabel")
         }
         for (i in 0 until cdNameLen) {

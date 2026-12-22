@@ -177,7 +177,9 @@ class LandlockFailureModeTest {
         LinuxNative.setEngine(mockEngine)
 
         val session = LandlockSession(ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().definition, processWide = true)
-        session.applyRuleset()
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow {
+            session.applyRuleset()
+        }
     }
 
     @Test
@@ -192,7 +194,9 @@ class LandlockFailureModeTest {
         // Should log warning and continue with thread-scoped
         System.setProperty("io.mazewall.fallback", "WARN_AND_BYPASS")
         val session = LandlockSession(ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().definition, processWide = true)
-        session.applyRuleset()
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow {
+            session.applyRuleset()
+        }
     }
 
     @Test
@@ -252,15 +256,20 @@ class LandlockFailureModeTest {
 
         // Branch: isFallback = true
         // handleInitialOpenFailure returns true if errno is 2 (ENOENT)
+        val attemptedPaths = mutableListOf<String>()
+        val openedPaths = mutableListOf<String>()
         val mockFallback = SupportedLandlockMock(
             fileSystem = object : MockNativeFileSystem() {
                 override fun open(
                     path: ManagedSegment,
                     flags: io.mazewall.platform.lifecycle.OpenFlags,
                 ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                    return if (path.readString(0L) == "/nonexistent/file") {
+                    val pathStr = path.readString(0L)
+                    attemptedPaths += pathStr
+                    return if (pathStr == "/nonexistent/file") {
                         LinuxNative.SyscallResult.Error<LinuxNative.SyscallHandledState.Unhandled>(2, -1)
                     } else {
+                        openedPaths += pathStr
                         LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(100).testAcquisition()
                     }
                 }
@@ -276,7 +285,14 @@ class LandlockFailureModeTest {
             .definition,
         )
         session1.applyRuleset()
+        assertTrue("/nonexistent/file" in attemptedPaths, "Expected initial open attempt for /nonexistent/file")
+        assertTrue("/nonexistent" in openedPaths, "Expected fallback parent open for /nonexistent, got: $openedPaths")
 
+        val readOpenedPaths = mutableListOf<String>()
+        mock.fileSystem.onOpen = { path, _, _ ->
+            readOpenedPaths += path.readString(0L)
+            mock.fileSystem.openResult
+        }
         LinuxNative.setEngine(mock)
         val tempFile = java.io.File.createTempFile("landlock-test", "txt")
         try {
@@ -288,6 +304,7 @@ class LandlockFailureModeTest {
                 .definition,
             )
             session2.applyRuleset()
+            assertTrue(tempFile.absolutePath in readOpenedPaths, "Expected open for ${tempFile.absolutePath}, got: $readOpenedPaths")
         } finally {
             tempFile.delete()
         }
@@ -496,7 +513,9 @@ class LandlockFailureModeTest {
         System.setProperty("io.mazewall.fallback", "SILENT_BYPASS")
         val session = LandlockSession(ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().definition, processWide = true)
         // Should run and apply thread-scoped silently without warning or exception
-        session.applyRuleset()
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow {
+            session.applyRuleset()
+        }
     }
 
     @Test

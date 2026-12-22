@@ -242,7 +242,8 @@ class HotSpotAssetsTest {
                 "\"oci/index.json\":\"${hash(updated)}\"",
             ),
         )
-        HotSpotAssets.load(directory)
+        val loaded = HotSpotAssets.load(directory)
+        kotlin.test.assertNotNull(loaded)
     }
 
     @Test
@@ -262,7 +263,8 @@ class HotSpotAssetsTest {
     fun `selected root accepts OCI index media`() {
         fixture()
         replaceRootDescriptors(rootDescriptor.replace("application/vnd.oci.image.manifest.v1+json", "application/vnd.oci.image.index.v1+json"))
-        HotSpotAssets.load(directory)
+        val loaded = HotSpotAssets.load(directory)
+        kotlin.test.assertNotNull(loaded)
     }
 
     private fun replaceRootDescriptors(descriptors: String) {

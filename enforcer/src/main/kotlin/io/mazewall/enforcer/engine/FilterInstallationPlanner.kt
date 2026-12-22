@@ -56,14 +56,15 @@ internal object FilterInstallationPlanner {
         policy: PolicyDefinition<*>,
         state: ContainerState,
     ): PlanDecision {
-        val effectiveNewDefaultAction = state.defaultAction.stricter(policy.defaultAction)
+        // Linux evaluates stacked seccomp filters newest-first with strict `<`, so incoming wins equal-rank ties.
+        val effectiveNewDefaultAction = policy.defaultAction.stricter(state.defaultAction)
         val needsDefaultActionEscalation = effectiveNewDefaultAction != state.defaultAction
 
         val newBlocksMap = LinkedHashMap<Syscall, SeccompAction>()
         for (sys in state.syscallActions.keys + policy.syscallActions.keys) {
             val currentAction = state.effectiveAction(sys)
             val incomingAction = policy.syscallActions[sys] ?: policy.defaultAction
-            val tightenedAction = currentAction.stricter(incomingAction)
+            val tightenedAction = incomingAction.stricter(currentAction)
             if (tightenedAction != currentAction) {
                 newBlocksMap[sys] = tightenedAction
             }

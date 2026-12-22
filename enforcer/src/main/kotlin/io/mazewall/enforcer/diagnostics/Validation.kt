@@ -36,6 +36,10 @@ public fun validateNotVirtual() {
 /**
  * Seccomp is bound to the OS thread. Installing from a virtual thread contaminates its
  * carrier for every later virtual task on that carrier.
+ *
+ * Intentionally enforced at runtime rather than via a compile-time `PlatformThreadProof` token:
+ * JVM thread identity cannot be lexically confined, so a capturable token would create false
+ * security (see `.agents/CODE_QUALITY.md`).
  */
 @JvmOverloads
 @OptIn(ExperimentalContracts::class)

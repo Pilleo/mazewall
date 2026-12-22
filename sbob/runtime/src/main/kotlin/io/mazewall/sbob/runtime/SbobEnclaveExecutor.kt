@@ -90,6 +90,7 @@ public class ContainedThreadEnclaveExecutor
         try {
             worker.join()
         } catch (ex: InterruptedException) {
+            worker.interrupt()
             Thread.currentThread().interrupt()
             throw SbobFailureException(
                 ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,

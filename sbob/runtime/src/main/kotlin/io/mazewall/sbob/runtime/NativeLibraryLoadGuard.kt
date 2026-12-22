@@ -219,7 +219,7 @@ public class NativeLibraryGuardEvaluator(
             try {
                 val attrs = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
                 validateRegularFileAttributes(attrs, rawLabel)
-                Files.readAllBytes(path)
+                readBoundedChannel(path, rawLabel)
             } catch (ioe: IOException) {
                 throw SecurityException("Cannot read native library '$rawLabel': ${ioe.message.orEmpty()}", ioe)
             }
@@ -228,6 +228,27 @@ public class NativeLibraryGuardEvaluator(
         }
         return bytes
     }
+
+    private fun readBoundedChannel(
+        path: Path,
+        rawLabel: String,
+    ): ByteArray =
+        java.nio.channels.FileChannel
+            .open(path, java.nio.file.StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+            .use { channel ->
+                val size = channel.size()
+                if (size !in 1L..MAX_LIBRARY_BYTES) {
+                    throw SecurityException("Native library '$rawLabel' size $size is outside 1..$MAX_LIBRARY_BYTES bytes")
+                }
+                val buf = java.nio.ByteBuffer.allocate(size.toInt())
+                while (buf.hasRemaining()) {
+                    if (channel.read(buf) < 0) break
+                }
+                if (buf.hasRemaining()) {
+                    throw SecurityException("Native library '$rawLabel' truncated while reading")
+                }
+                buf.array()
+            }
 
     private fun validateRegularFileAttributes(
         attrs: BasicFileAttributes,

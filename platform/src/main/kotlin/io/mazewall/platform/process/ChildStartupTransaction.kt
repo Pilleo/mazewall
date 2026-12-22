@@ -285,6 +285,8 @@ public class ChildProcessResources internal constructor(
     @MazewallInternal
     public var hook: Thread? = null
         internal set
+
+    // Independent retryable teardown flags for orthogonal OS resources (intentionally not a cross-product sealed FSM).
     private val closed = AtomicBoolean()
     private var retired = false
     private var reaped = false

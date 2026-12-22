@@ -394,20 +394,17 @@ public class SeccompDaemonEngine(
             }
         } ?: return
         val outcome = pair.second.retireCompletion()
-        val stop = synchronized(admissionGate) {
+        synchronized(admissionGate) {
             val running = pair.first.state as? SeccompAdmissionState.Running
             check(admissions.any { it === pair.first } && running != null && running.session === pair.second && running.retirement is SessionRetirement.Pending)
             pair.first.state = running.copy(retirement = outcome, advancing = false)
             if (outcome is SessionRetirement.Unknown) {
                 admissionClosed = true
-                true
-            } else {
-                false
             }
         }
-        if (stop) {
+        if (outcome is SessionRetirement.Unknown) {
             triggerGlobalShutdown("eventfd retirement unknown")
-            val failure = (outcome as SessionRetirement.Unknown).failure
+            val failure = outcome.failure
             SeccompCleanupInterpreter.closeResources(listOf({ throw failure }), ::recordCleanup)
         }
     }

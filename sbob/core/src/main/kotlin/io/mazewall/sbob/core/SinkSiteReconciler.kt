@@ -199,13 +199,12 @@ public data class SinkSiteReconciliationReport(
     }
 
     private fun appendBoundSites(sb: StringBuilder) {
-        val bound = siteBindings.filter { it.valueState is ObservedValueState.Observed }
+        val bound = siteBindings.mapNotNull { binding -> (binding.valueState as? ObservedValueState.Observed)?.let { binding to it } }
         sb.appendLine("Bound Primary Sink Sites")
         if (bound.isEmpty()) {
             sb.appendLine("  (none)")
         } else {
-            for (binding in bound) {
-                val obs = binding.valueState as ObservedValueState.Observed
+            for ((binding, obs) in bound) {
                 sb.appendLine("  - [${binding.siteId}] ${binding.tier.name} ${binding.callerMethod} -> ${binding.sinkCallee}")
                 sb.appendLine("    values=${obs.values} witnesses=${obs.witnessKinds.sorted()}")
             }

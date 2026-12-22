@@ -228,7 +228,7 @@ internal class ConfinedHelperControl(
                 Conversation(socket).also { conversation = it }
             }
             owner = accepted
-            converse(channel, received, accepted)
+            converse(channel, received, frame, accepted)
         } else {
             retire(channel, received)
         }
@@ -260,9 +260,9 @@ internal class ConfinedHelperControl(
     private fun converse(
         channel: ConfinedHelperChannel,
         received: ConfinedHelperChannel.ReceivedFrame,
+        frame: ConfinedHelperProtocol.Frame.Setup,
         owner: Conversation,
     ) {
-        val frame = received.frame as ConfinedHelperProtocol.Frame.Setup
         var relay: ConfinedHelperRelay? = null
         var retirementFrame: ConfinedHelperChannel.ReceivedFrame? = null
         val cleanup = SocketCleanup()

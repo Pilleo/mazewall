@@ -121,7 +121,9 @@ class PortalCgroupControllerTest {
         val group = PortalCgroupHandle(Files.createTempDirectory("portal-task-count"))
         Files.writeString(group.directory.resolve("pids.current"), "64\n")
 
-        RealPortalCgroupController.verifyTaskCount(group, 64)
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow {
+            RealPortalCgroupController.verifyTaskCount(group, 64)
+        }
     }
 
     @Test

@@ -289,4 +289,21 @@ class SubprocessSocketStreamsTest {
             assertEquals(listOf(62), harness.closedFds)
         }
     }
+
+    @Test
+    fun `closing socket channel on an interrupted thread closes FD and preserves interrupt status`() {
+        val harness = SocketPollerHarness()
+        harness.createPoller().use { poller ->
+            val fd63 = TestFileDescriptors.adopt(63, FileDescriptorRole.UnixSocket)
+            val ch = SubprocessSocketChannel(harness.engine, poller, fd63)
+            Thread.currentThread().interrupt()
+            try {
+                ch.close()
+                assertTrue(Thread.currentThread().isInterrupted, "close() must preserve caller interrupt flag")
+            } finally {
+                Thread.interrupted()
+            }
+            assertEquals(listOf(63), harness.closedFds)
+        }
+    }
 }

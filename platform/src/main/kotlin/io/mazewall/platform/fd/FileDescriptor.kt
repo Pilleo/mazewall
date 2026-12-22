@@ -623,6 +623,9 @@ public fun FileDescriptor<*, FdState.Open, FdOwnership.Owned>.closeResource(
  * @return A new [FileDescriptor] instance with the same value but [FdState.Closed] state.
  * @throws IllegalStateException if this descriptor is Unowned.
  * @throws NativeCloseFailure if the native close(2) result is an error.
+ *
+ * `@IgnorableReturnValue` is intentional: Kotlin lacks destructive moves, so use-after-close
+ * safety comes from `FdLifecycle`/`FdEpoch`/`FileDescriptor.use` (see `.agents/CODE_QUALITY.md`).
  */
 @IgnorableReturnValue
 @MazewallInternal

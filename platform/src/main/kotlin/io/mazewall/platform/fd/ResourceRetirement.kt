@@ -4,7 +4,11 @@ import io.mazewall.platform.lifecycle.MazewallInternal
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Rollback-safe builder scope for multi-step resource construction. */
+/**
+ * Rollback-safe builder scope for linear, pre-commit multi-step startup factories.
+ *
+ * Do NOT force onto retryable or multi-owner lifecycles (see `.agents/CODE_QUALITY.md`).
+ */
 @MazewallInternal
 public class RollbackScope internal constructor() {
     private val cleanups = ArrayList<() -> Unit>()
@@ -138,6 +142,34 @@ public class ResourceRetirement {
             retirement.attempt { retirement.cleanup() }
             retirement.finish()
             return result
+        }
+
+        /**
+         * Closes [resource] in an inline `finally` boundary, merging failures fatal-first against [primary].
+         *
+         * SUPPRESSION-RATIONALE: [cleanup-boundary] Preserves primary failure and promotes fatal close Error via CleanupFailures.merge.
+         */
+        @PublishedApi
+        @Suppress("TooGenericExceptionCaught")
+        internal fun closeMerging(
+            resource: AutoCloseable,
+            primary: Throwable?,
+        ) {
+            val closeFailure =
+                try {
+                    resource.close()
+                    null
+                } catch (caught: Throwable) {
+                    caught
+                }
+            if (closeFailure != null) {
+                if (primary != null) {
+                    val merged = CleanupFailures.merge(primary, closeFailure)
+                    if (merged !== primary) throw merged
+                } else {
+                    throw closeFailure
+                }
+            }
         }
     }
 
