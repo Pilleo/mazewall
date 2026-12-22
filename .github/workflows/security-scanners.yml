@@ -20,6 +20,10 @@ jobs:
         name: CodeQL (${{ matrix.language }})
         runs-on: ubuntu-26.04
         timeout-minutes: 45
+        env:
+            # CodeQL bundle v2.27.7 supports Kotlin < 2.4.30; Mazewall targets Kotlin 2.5.0.
+            # Keep Java extraction active now and remove this env var once CodeQL adds Kotlin 2.5 support.
+            CODEQL_EXTRACTOR_JAVA_AGENT_DISABLE_KOTLIN: "true"
         permissions:
             actions: read
             contents: read
@@ -54,9 +58,12 @@ jobs:
                   :portals:runtime:compileKotlin :portals:runtime:compileJava
                   :portals:worker:compileKotlin :portals:worker:compileJava
                   :sbob:schema:compileKotlin
+                  :sbob:annotations:compileJava
                   :sbob:core:compileKotlin
                   :sbob:runtime:compileKotlin
-                  :sbob:agent:compileKotlin
+                  :sbob:agent:compileKotlin :sbob:agent:compileJava
+                  :sbob:graalvm-feature:compileJava
+                  :sbob:spring-boot:compileJava
                   --no-daemon --no-build-cache --no-configuration-cache --console=plain
             - name: Build Native C++ Targets for CodeQL
               if: matrix.language == 'cpp'
