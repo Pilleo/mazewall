@@ -1,0 +1,75 @@
+rules:
+  - id: mazewall-no-tsync-with-new-listener
+    languages: [kotlin]
+    severity: ERROR
+    message: "Never combine SECCOMP_FILTER_FLAG_TSYNC with SECCOMP_FILTER_FLAG_NEW_LISTENER."
+    paths:
+      include:
+        - "platform/src/main/**"
+        - "enforcer/src/main/**"
+        - "profiler/src/main/**"
+        - "portals/**/src/main/**"
+        - "sbob/**/src/main/**"
+    patterns:
+      - pattern-either:
+          - pattern: SECCOMP_FILTER_FLAG_TSYNC or SECCOMP_FILTER_FLAG_NEW_LISTENER
+          - pattern: SECCOMP_FILTER_FLAG_NEW_LISTENER or SECCOMP_FILTER_FLAG_TSYNC
+          - pattern: $A.SECCOMP_FILTER_FLAG_TSYNC or $B.SECCOMP_FILTER_FLAG_NEW_LISTENER
+          - pattern: $A.SECCOMP_FILTER_FLAG_NEW_LISTENER or $B.SECCOMP_FILTER_FLAG_TSYNC
+
+  - id: mazewall-no-sock-filter-java-long
+    languages: [kotlin]
+    severity: ERROR
+    message: "sock_filter members code (16-bit) and k (32-bit) must never use ValueLayout.JAVA_LONG."
+    paths:
+      include:
+        - "platform/src/main/kotlin/io/mazewall/ffi/**"
+    patterns:
+      - pattern-either:
+          - pattern: ValueLayout.JAVA_LONG.withName("k")
+          - pattern: ValueLayout.JAVA_LONG.withName("code")
+
+  - id: mazewall-no-runtime-exec
+    languages: [kotlin, java]
+    severity: ERROR
+    message: "Avoid Runtime.getRuntime().exec(...); use explicit Mazewall process launchers."
+    paths:
+      include:
+        - "platform/src/main/**"
+        - "enforcer/src/main/**"
+        - "profiler/src/main/**"
+        - "portals/**/src/main/**"
+        - "sbob/**/src/main/**"
+    pattern: Runtime.getRuntime().exec(...)
+
+  - id: mazewall-no-github-token-access
+    languages: [kotlin, java, cpp]
+    severity: ERROR
+    message: "Never read, modify, or filter GITHUB_TOKEN in mazewall code."
+    paths:
+      include:
+        - "platform/src/main/**"
+        - "enforcer/src/main/**"
+        - "profiler/src/main/**"
+        - "profiler/native/src/**"
+        - "profiler/native/include/**"
+        - "portals/**/src/main/**"
+        - "sbob/**/src/main/**"
+    pattern-either:
+      - pattern: System.getenv("GITHUB_TOKEN")
+      - pattern: getenv("GITHUB_TOKEN")
+
+  - id: mazewall-cpp-no-unsafe-string-funcs
+    languages: [cpp]
+    severity: ERROR
+    message: "Avoid unbounded C string functions (strcpy/strcat/sprintf/vsprintf/gets) in native agent code."
+    paths:
+      include:
+        - "profiler/native/src/**"
+        - "profiler/native/include/**"
+    pattern-either:
+      - pattern: strcpy(...)
+      - pattern: strcat(...)
+      - pattern: sprintf(...)
+      - pattern: vsprintf(...)
+      - pattern: gets(...)

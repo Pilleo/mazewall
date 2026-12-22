@@ -1,0 +1,91 @@
+name: Security Scanners
+
+on:
+    push:
+        branches: [main, master]
+    pull_request:
+        branches: [main, master]
+    schedule:
+        - cron: '0 3 * * 1'
+    workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+    codeql:
+        name: CodeQL (${{ matrix.language }})
+        runs-on: ubuntu-26.04
+        timeout-minutes: 45
+        permissions:
+            actions: read
+            contents: read
+            security-events: write
+        strategy:
+            fail-fast: false
+            matrix:
+                language: ['java-kotlin', 'cpp']
+        steps:
+            - name: Checkout Code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - name: Setup JDK 25 & Gradle
+              if: matrix.language == 'java-kotlin'
+              uses: ./.github/actions/setup-jdk-gradle
+              with:
+                  cache-read-only: "true"
+            - name: Initialize CodeQL
+              uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+              with:
+                  languages: ${{ matrix.language }}
+                  build-mode: manual
+                  queries: security-extended
+            - name: Build JVM Modules for CodeQL
+              if: matrix.language == 'java-kotlin'
+              run: >-
+                  ./gradlew
+                  :platform:compileKotlin :platform:compileJava
+                  :enforcer:compileKotlin :enforcer:compileJava
+                  :profiler:compileKotlin :profiler:compileJava
+                  :portals:runtime:compileKotlin :portals:runtime:compileJava
+                  :portals:worker:compileKotlin :portals:worker:compileJava
+                  :sbob:schema:compileKotlin
+                  :sbob:core:compileKotlin
+                  :sbob:runtime:compileKotlin
+                  :sbob:agent:compileKotlin
+                  --no-daemon --no-build-cache --no-configuration-cache --console=plain
+            - name: Build Native C++ Targets for CodeQL
+              if: matrix.language == 'cpp'
+              run: |
+                  set -euo pipefail
+                  cmake -S profiler/native -B "$RUNNER_TEMP/codeql-native-build"
+                  cmake --build "$RUNNER_TEMP/codeql-native-build" \
+                      --target mazewall_live_stack mazewall_tier_e_profiler mazewall_manifest_probe \
+                      -j"$(nproc)"
+            - name: Perform CodeQL Analysis
+              uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+              with:
+                  category: "/language:${{ matrix.language }}"
+
+    semgrep:
+        name: Semgrep OSS Rules
+        runs-on: ubuntu-26.04
+        timeout-minutes: 15
+        permissions:
+            contents: read
+        steps:
+            - name: Checkout Code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - name: Run Semgrep OSS Custom Rules
+              run: |
+                  set -euo pipefail
+                  docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -w /src \
+                      semgrep/semgrep@sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402 \
+                      semgrep scan --config config/semgrep/ --error --metrics=off --no-git-ignore \
+                      platform enforcer profiler portals sbob
