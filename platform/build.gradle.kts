@@ -125,6 +125,12 @@ tasks.register<Exec>("verifyCAbi") {
 tasks.test {
     dependsOn(compileCAbiOracle)
     inputs.file(cAbiOracle).withPropertyName("cAbiOracle").withPathSensitivity(PathSensitivity.NONE)
+    jvmArgs(
+        "--add-opens=java.base/java.lang=ALL-UNNAMED",
+        "--add-opens=java.base/java.util=ALL-UNNAMED",
+        "-XX:+EnableDynamicAgentLoading",
+        "-XX:-UseCompactObjectHeaders",
+    )
 }
 
 dependencies {
@@ -134,6 +140,7 @@ dependencies {
     testImplementation(kotlin("test"))
     testImplementation(libs.junit.jupiter.api)
     testImplementation(libs.junit.jupiter.params)
+    testImplementation(libs.lincheck)
     testRuntimeOnly(kotlin("reflect"))
     testRuntimeOnly(libs.junit.jupiter.engine)
     testRuntimeOnly(libs.slf4j.nop)

@@ -5,6 +5,9 @@
 antlr:antlr:2.7.7=pitest
 ch.qos.logback:logback-classic:1.6.8=ktlint,ktlintRuleset
 ch.qos.logback:logback-core:1.6.8=ktlint,ktlintRuleset
+com.code-intelligence:jazzer-api:0.30.0=testCompileClasspath,testRuntimeClasspath
+com.code-intelligence:jazzer-junit:0.30.0=testCompileClasspath,testRuntimeClasspath
+com.code-intelligence:jazzer:0.30.0=testCompileClasspath,testRuntimeClasspath
 com.fasterxml:aalto-xml:1.3.0=detekt,ktlint,ktlintRuleset
 com.github.ajalt.clikt:clikt-core-jvm:5.2.1=detekt,ktlint,ktlintRuleset
 com.github.ajalt.clikt:clikt-core:5.2.1=detekt,ktlint,ktlintRuleset

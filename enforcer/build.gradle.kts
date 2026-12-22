@@ -258,6 +258,11 @@ dependencies {
     testImplementation(libs.archunit.junit6)
     testImplementation(libs.kotest.property)
     testImplementation(libs.kotlinxCoroutines)
+    testImplementation(libs.lincheck)
+    testImplementation(libs.jazzer.junit) {
+        exclude(group = "org.junit.jupiter")
+        exclude(group = "org.junit.platform")
+    }
     testRuntimeOnly(libs.junit.jupiter.engine)
     testRuntimeOnly(libs.slf4j.nop)
 }
@@ -324,6 +329,12 @@ val managedLayoutFixtureJar =
     }
 
 tasks.named<Test>("test") {
+    jvmArgs(
+        "--add-opens=java.base/java.lang=ALL-UNNAMED",
+        "--add-opens=java.base/java.util=ALL-UNNAMED",
+        "-XX:+EnableDynamicAgentLoading",
+        "-XX:-UseCompactObjectHeaders",
+    )
     val probeParallelism =
         providers
             .gradleProperty("mazewall.test.probeParallelism")
