@@ -10,6 +10,8 @@ import io.mazewall.profiler.api.*
 import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.compiler.BobCompiler
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Files
 import java.nio.file.Paths
 import kotlin.test.assertEquals
@@ -104,35 +106,34 @@ class BillOfBehaviorTest {
         assertTrue(behavior.syscalls.isEmpty())
     }
 
-    @Test
-    fun `unsupported io uring observations make coverage incomplete without granting paths`() {
-        for (opcode in listOf("CONNECT", "FALLOCATE", "FTRUNCATE", "BIND", "URING_CMD", "FUTURE_OP")) {
-            val observations = listOf(
-                ProfileObservation.IoUring(
-                    ObservationCorrelation(1, Tid(1)),
-                    ObservationSource.USER_NOTIF,
-                    "IORING_OP_$opcode",
-                    listOf("/tmp/observed"),
-                ),
-            )
-            val behavior = BobCompiler.compileObservations(observations)
-            val coverage = ProfilingCoverage.infer(
-                strategy = ProfileStrategy.USER_NOTIF,
-                strategyReason = "test",
-                processWide = false,
-                observations = observations,
-                stacks = StackAttribution.SKIPPED,
-                droppedEvents = 0,
-                drainComplete = true,
-                environment = ProfileEnvironment("test", EbpfLoad.Denied("test")),
-            )
+    @ParameterizedTest(name = "unsupported io_uring opcode IORING_OP_{0} makes coverage incomplete")
+    @ValueSource(strings = ["CONNECT", "FALLOCATE", "FTRUNCATE", "BIND", "URING_CMD", "FUTURE_OP"])
+    fun `unsupported io uring observations make coverage incomplete without granting paths`(opcode: String) {
+        val observations = listOf(
+            ProfileObservation.IoUring(
+                ObservationCorrelation(1, Tid(1)),
+                ObservationSource.USER_NOTIF,
+                "IORING_OP_$opcode",
+                listOf("/tmp/observed"),
+            ),
+        )
+        val behavior = BobCompiler.compileObservations(observations)
+        val coverage = ProfilingCoverage.infer(
+            strategy = ProfileStrategy.USER_NOTIF,
+            strategyReason = "test",
+            processWide = false,
+            observations = observations,
+            stacks = StackAttribution.SKIPPED,
+            droppedEvents = 0,
+            drainComplete = true,
+            environment = ProfileEnvironment("test", EbpfLoad.Denied("test")),
+        )
 
-            assertTrue(behavior.opens.isEmpty(), opcode)
-            assertTrue(behavior.fsWritePaths.isEmpty(), opcode)
-            assertFalse(coverage.complete, opcode)
-            assertFailsWith<IncompleteProfileException> { behavior.toPolicy(coverage = coverage) }
-            assertNotNull(behavior.toPolicyAllowingIncomplete(coverage = coverage))
-        }
+        assertTrue(behavior.opens.isEmpty(), opcode)
+        assertTrue(behavior.fsWritePaths.isEmpty(), opcode)
+        assertFalse(coverage.complete, opcode)
+        assertFailsWith<IncompleteProfileException> { behavior.toPolicy(coverage = coverage) }
+        assertNotNull(behavior.toPolicyAllowingIncomplete(coverage = coverage))
     }
 
     @Test

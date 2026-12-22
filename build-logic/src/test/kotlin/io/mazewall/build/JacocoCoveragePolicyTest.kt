@@ -93,7 +93,7 @@ class JacocoCoveragePolicyTest {
         }
         assertTrue(JacocoCoveragePolicy.PLATFORM_KERNEL_CLASS_FLOORS.isNotEmpty())
         assertEquals(BigDecimal("0.82"), JacocoCoveragePolicy.unitFloor(":enforcer"))
-        assertEquals(BigDecimal("0.70"), JacocoCoveragePolicy.combinedFloor(":portals:runtime"))
+        assertEquals(BigDecimal("0.74"), JacocoCoveragePolicy.combinedFloor(":portals:runtime"))
         assertNull(JacocoCoveragePolicy.combinedFloor(":platform"))
 
         assertFalse(JacocoCoveragePolicy.shouldVerifyCombinedCoverageInKernelCheck(":portals:runtime", emptyList()))

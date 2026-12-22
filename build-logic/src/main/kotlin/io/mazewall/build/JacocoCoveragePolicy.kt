@@ -24,27 +24,27 @@ object JacocoCoveragePolicy {
     val UNIT_COVERAGE_FLOORS: Map<String, String> =
         mapOf(
             ":enforcer" to "0.82",
-            ":profiler" to "0.70",
-            ":platform" to "0.65",
-            ":portals:runtime" to "0.60",
-            ":portals:codegen" to "0.65",
-            ":portals:worker" to "0.55",
-            ":integrations:spring:mazewall-spring-boot" to "0.80",
-            ":sbob:schema" to "0.80",
-            ":sbob:core" to "0.75",
-            ":sbob:graalvm-feature" to "0.75",
-            ":sbob:cli" to "0.75",
-            ":sbob:gradle-plugin" to "0.75",
-            ":sbob:runtime" to "0.75",
-            ":sbob:agent" to "0.75",
-            ":sbob:spring-boot" to "0.75",
+            ":profiler" to "0.80",
+            ":platform" to "0.75",
+            ":portals:runtime" to "0.62",
+            ":portals:codegen" to "0.74",
+            ":portals:worker" to "0.70",
+            ":integrations:spring:mazewall-spring-boot" to "0.83",
+            ":sbob:schema" to "0.87",
+            ":sbob:core" to "0.83",
+            ":sbob:graalvm-feature" to "0.87",
+            ":sbob:cli" to "0.82",
+            ":sbob:gradle-plugin" to "0.90",
+            ":sbob:runtime" to "0.84",
+            ":sbob:agent" to "0.83",
+            ":sbob:spring-boot" to "0.79",
         )
 
     // Only modules whose combined floor strictly exceeds UNIT_COVERAGE_FLOORS run
     // jacocoKernelCoverageVerification inside kernelCheck; equal floors are enforced by unitCheck.
     val COMBINED_COVERAGE_FLOORS: Map<String, String> =
         mapOf(
-            ":portals:runtime" to "0.70",
+            ":portals:runtime" to "0.74",
         )
 
     val PLATFORM_KERNEL_CLASS_FLOORS =
