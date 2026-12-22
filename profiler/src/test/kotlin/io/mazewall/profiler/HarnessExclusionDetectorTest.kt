@@ -14,7 +14,7 @@ class HarnessExclusionDetectorTest {
             "   1: malformed line",
             "   2: 0100007F:9C40 0100007F:1539 01 00000000:00000000 00:00000000 00000000  1000        0 0 1",
         )
-        val v4 = HarnessExclusionDetector.parseProcNetTcpLines(v4Lines, isV6 = false)
+        val v4 = ProcNetTcpParser.parseLines(v4Lines, isV6 = false)
         assertEquals(1, v4.size)
         assertEquals(12345L, v4["127.0.0.1:40000->127.0.0.1:5432"])
 
@@ -23,7 +23,7 @@ class HarnessExclusionDetectorTest {
             "   0: 0000000000000000FFFF00000100007F:A000 00000000000000000000000001000000:1538 01 00000000:00000000 00:00000000 00000000  1000        0 99999 1",
             "   1: B80D0120000000000000000001000000:1F90 B80D0120000000000000000002000000:1538 01 00000000:00000000 00:00000000 00000000  1000        0 55555 1",
         )
-        val v6 = HarnessExclusionDetector.parseProcNetTcpLines(v6Lines, isV6 = true)
+        val v6 = ProcNetTcpParser.parseLines(v6Lines, isV6 = true)
         assertEquals(99999L, v6["127.0.0.1:40960->::1:5432"])
         assertEquals(55555L, v6["2001:db8:0:0:0:0:0:1:8080->2001:db8:0:0:0:0:0:2:5432"])
         assertNull(v6["127.0.0.1:1->127.0.0.1:2"])

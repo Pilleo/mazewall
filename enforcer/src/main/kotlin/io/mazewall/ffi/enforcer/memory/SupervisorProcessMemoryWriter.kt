@@ -1,10 +1,5 @@
 package io.mazewall.ffi.enforcer.memory
 
-import io.mazewall.enforcer.*
-import io.mazewall.enforcer.api.*
-import io.mazewall.enforcer.diagnostics.*
-import io.mazewall.enforcer.engine.*
-import io.mazewall.enforcer.state.*
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.memory.ConfinedSegment
 import io.mazewall.ffi.memory.IovecSegment
@@ -13,7 +8,6 @@ import io.mazewall.ffi.memory.unwrap
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
-import java.lang.foreign.Arena
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
 

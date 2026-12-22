@@ -101,4 +101,15 @@ class PackageCycleArchitectureTest {
             .resideInAPackage("io.mazewall.enforcer.api..")
             .check(allClasses)
     }
+
+    @ArchTest
+    fun ffiEnforcerMemoryDoesNotDependOnEnforcerApi(allClasses: JavaClasses) {
+        noClasses()
+            .that()
+            .resideInAPackage("io.mazewall.ffi.enforcer.memory..")
+            .should()
+            .dependOnClassesThat()
+            .resideInAPackage("io.mazewall.enforcer.api..")
+            .check(allClasses)
+    }
 }
