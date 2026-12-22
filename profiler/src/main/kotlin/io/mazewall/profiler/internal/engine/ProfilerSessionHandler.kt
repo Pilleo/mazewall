@@ -76,6 +76,8 @@ internal class ProfilerSessionHandler(
         resp: ManagedSegment,
         listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
     ): NotificationWork =
+        // SUPPRESSION-RATIONALE: [ownership-transfer] Returned NotificationWork is owned and closed by the session handler.
+        @Suppress("MissingUseCall")
         object : NotificationWork {
             context(arena: NativeArena)
             override fun poll(): NotificationProgress =

@@ -15,7 +15,12 @@ internal object ProfilerPreparationMain {
     @JvmStatic
     fun main(args: Array<String>) {
         require(args.isEmpty())
+        // SUPPRESSION-RATIONALE: [host-boundary] Non-owning wrappers over child process stdin/stdout binary protocol pipe.
+        @Suppress("MissingUseCall")
         val input = DataInputStream(System.`in`)
+
+        // SUPPRESSION-RATIONALE: [host-boundary] Non-owning wrappers over child process stdin/stdout binary protocol pipe.
+        @Suppress("MissingUseCall")
         val output = DataOutputStream(System.out)
         while (true) {
             val request = ProfilerPreparationProtocol.readRequest(input)

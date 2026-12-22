@@ -1,12 +1,90 @@
 package io.mazewall.platform.fd
 
 import io.mazewall.platform.lifecycle.MazewallInternal
+import java.io.Closeable
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** Rollback-safe builder scope for multi-step resource construction. */
+@MazewallInternal
+public class RollbackScope internal constructor() {
+    private val cleanups = ArrayList<() -> Unit>()
+
+    /** Registers [resource] for LIFO close on rollback (or [closeAll]) and returns it. */
+    public fun <T : AutoCloseable> bind(resource: T): T {
+        cleanups.add(resource::close)
+        return resource
+    }
+
+    /** Registers an arbitrary cleanup action for LIFO execution on rollback (or [closeAll]). */
+    public fun bindCleanup(cleanup: () -> Unit) {
+        cleanups.add(cleanup)
+    }
+
+    /** Runs every registered cleanup in reverse LIFO order, merging failures fatal-first. */
+    public fun closeAll() {
+        val retirement = ResourceRetirement()
+        for (index in cleanups.lastIndex downTo 0) {
+            retirement.attempt(cleanups[index])
+        }
+        retirement.finish()
+    }
+
+    /** Returns an idempotent [Closeable] that invokes [closeAll] at most once. */
+    public fun asCloseable(): Closeable {
+        val closed = AtomicBoolean(false)
+        return Closeable {
+            if (closed.compareAndSet(false, true)) {
+                closeAll()
+            }
+        }
+    }
+}
 
 /** Local cleanup fold: attempt every independent release, then propagate failures, fatal first. */
 @MazewallInternal
 public class ResourceRetirement {
     @MazewallInternal
     public companion object {
+        /**
+         * Configures [resource] and returns it; if [configure] throws, closes [resource]
+         * and merges any cleanup failure fatal-first via [CleanupFailures].
+         */
+        public fun <T : AutoCloseable> applyOrClose(
+            resource: T,
+            configure: (T) -> Unit,
+        ): T =
+            runWithRollback(
+                action = {
+                    configure(resource)
+                    resource
+                },
+                rollback = { resource.close() },
+            )
+
+        /**
+         * Executes [block] inside a [RollbackScope]. If [block] throws any [Throwable], all
+         * bound resources are closed in reverse LIFO order and merged fatal-first.
+         * If [block] succeeds, rollback is disarmed and the return value is preserved.
+         */
+        public fun <T> transaction(block: RollbackScope.() -> T): T {
+            val scope = RollbackScope()
+            return runWithFailureRollback(
+                action = { scope.block() },
+                rollback = { attempt { scope.closeAll() } },
+            )
+        }
+
+        /** Closes every non-null resource independently, preserving fatal-first failure precedence. */
+        public fun closeAll(vararg resources: AutoCloseable?) {
+            val retirement = ResourceRetirement()
+            for (resource in resources) {
+                if (resource != null) {
+                    retirement.attempt(resource::close)
+                }
+            }
+            retirement.finish()
+        }
+
         /**
          * Preserve the startup failure unless rollback discovers a fatal failure.
          */

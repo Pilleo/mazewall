@@ -72,9 +72,26 @@ potential-bugs:
     UnreachableCode:
         active: false # Requires Analysis API
 
+exceptions:
+    active: true
+    severity: error
+    ObjectExtendsThrowable:
+        active: true
+
 style:
     active: true
     severity: warning
+    DoubleNegativeExpression:
+        active: true
+    ForbiddenAnnotation:
+        active: true
+        annotations:
+            - reason: "it is a java annotation. Use `Suppress` instead."
+              value: "java.lang.SuppressWarnings"
+            - reason: "it is a java annotation. Use `kotlin.Deprecated` instead."
+              value: "java.lang.Deprecated"
+    UnnecessaryInnerClass:
+        active: true
     ForbiddenSuppress:
         active: true
         severity: error

@@ -32,6 +32,10 @@ public suspend fun <T> SandboxDispatcher.executeSuspend(
  * the [SandboxDispatcher]'s elastic thread pool for this specific policy.
  */
 public fun Policy<*, *>.asDispatcher(): CoroutineDispatcher {
+    // SUPPRESSION-RATIONALE: [ownership-transfer] Borrowed elastic pool owned by SandboxDispatcher singleton.
+    @Suppress("MissingUseCall")
     val executor = SandboxDispatcher.getOrCreateElasticPool(this.definition)
+    // SUPPRESSION-RATIONALE: [ownership-transfer] Returned non-owning dispatcher wrapper over SandboxDispatcher's cached pool.
+    @Suppress("MissingUseCall")
     return executor.asCoroutineDispatcher()
 }

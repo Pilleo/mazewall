@@ -197,6 +197,8 @@ public class EventFdCompletionWakeup private constructor(
             val fd = result.getFdOrThrow("eventfd2 completion wakeup", FileDescriptorRole.Generic)
             return ResourceRetirement.runWithRollback(
                 action = {
+                    // SUPPRESSION-RATIONALE: [ownership-transfer] Rolled back on failure via ResourceRetirement; otherwise owned by returned EventFdCompletionWakeup.
+                    @Suppress("MissingUseCall")
                     val arena = NativeArena.ofShared()
                     ResourceRetirement.runWithRollback(
                         action = { EventFdCompletionWakeup(engine, fd, arena, allocateBuffer(arena), allocateBuffer(arena)) },

@@ -46,7 +46,12 @@ internal object SocketHelperMain {
     }
 
     private fun serveLegacy(channel: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
+        // SUPPRESSION-RATIONALE: [host-boundary] Non-owning wrappers over helper process stdin/stdout binary protocol pipe.
+        @Suppress("MissingUseCall")
         val input = DataInputStream(System.`in`)
+
+        // SUPPRESSION-RATIONALE: [host-boundary] Non-owning wrappers over helper process stdin/stdout binary protocol pipe.
+        @Suppress("MissingUseCall")
         val output = DataOutputStream(System.out)
         while (true) {
             val tag = try {

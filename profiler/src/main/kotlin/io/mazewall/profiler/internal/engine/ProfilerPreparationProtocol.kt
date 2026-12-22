@@ -70,35 +70,36 @@ internal object ProfilerPreparationProtocol {
         val size = input.readInt()
         require(size in 1..MAX_FRAME_BYTES) { "Invalid preparation response length" }
         val bytes = ByteArray(size).also(input::readFully)
-        val frame = DataInputStream(ByteArrayInputStream(bytes))
-        val tid = frame.readInt()
-        require(tid == request.notification.pid) { "Preparation response TID mismatch" }
-        return when (val decoded = TraceEventDecoder.decodeBody(frame, tid)) {
-            is TraceEventDecodeResult.Event -> {
-                require(decoded.event.syscallName == request.syscallName && frame.available() == 0) { "Preparation response operation mismatch" }
-                require(decoded.rawArguments == request.notification.args.toList()) { "Preparation response arguments mismatch" }
-                val decodedOpen = decoded.event as? io.mazewall.profiler.api.TraceEvent.Open
-                val openHowFlags =
-                    if (decodedOpen != null &&
-                        request.syscallName.equals("OPENAT2", ignoreCase = true) &&
-                        decodedOpen.openFlagsEvidence is io.mazewall.profiler.api.OpenFlagsEvidence.Complete
-                    ) {
-                        decodedOpen.openFlagsEvidence.value
-                    } else {
-                        null
-                    }
-                SyscallEvent.fromEvidence(
-                    Tid(tid),
-                    request.syscallName,
-                    request.notification.args.toList(),
-                    decoded.event.pathResolution,
-                    decoded.event.connectResolution,
-                    execArgvResolution = decoded.event.execArgvResolution,
-                    openerExecutable = decoded.event.openerExecutableInternal,
-                    openHowFlags = openHowFlags,
-                )
+        return DataInputStream(ByteArrayInputStream(bytes)).use { frame ->
+            val tid = frame.readInt()
+            require(tid == request.notification.pid) { "Preparation response TID mismatch" }
+            when (val decoded = TraceEventDecoder.decodeBody(frame, tid)) {
+                is TraceEventDecodeResult.Event -> {
+                    require(decoded.event.syscallName == request.syscallName && frame.available() == 0) { "Preparation response operation mismatch" }
+                    require(decoded.rawArguments == request.notification.args.toList()) { "Preparation response arguments mismatch" }
+                    val decodedOpen = decoded.event as? io.mazewall.profiler.api.TraceEvent.Open
+                    val openHowFlags =
+                        if (decodedOpen != null &&
+                            request.syscallName.equals("OPENAT2", ignoreCase = true) &&
+                            decodedOpen.openFlagsEvidence is io.mazewall.profiler.api.OpenFlagsEvidence.Complete
+                        ) {
+                            decodedOpen.openFlagsEvidence.value
+                        } else {
+                            null
+                        }
+                    SyscallEvent.fromEvidence(
+                        Tid(tid),
+                        request.syscallName,
+                        request.notification.args.toList(),
+                        decoded.event.pathResolution,
+                        decoded.event.connectResolution,
+                        execArgvResolution = decoded.event.execArgvResolution,
+                        openerExecutable = decoded.event.openerExecutableInternal,
+                        openHowFlags = openHowFlags,
+                    )
+                }
+                is TraceEventDecodeResult.ProtocolViolation -> throw IOException("Malformed preparation response")
             }
-            is TraceEventDecodeResult.ProtocolViolation -> throw IOException("Malformed preparation response")
         }
     }
 }

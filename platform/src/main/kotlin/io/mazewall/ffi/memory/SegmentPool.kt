@@ -111,6 +111,8 @@ public class SegmentPool private constructor(
             poolSize: Int,
         ): SegmentPool {
             validate(byteSize, poolSize)
+            // SUPPRESSION-RATIONALE: [ownership-transfer] Rolled back on failure via ResourceRetirement; otherwise owned by returned SegmentPool.
+            @Suppress("MissingUseCall")
             val arena = NativeArena.ofShared()
             return io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
                 action = { SegmentPool(layout, byteSize, poolSize, arena, ownsArena = true) },

@@ -67,6 +67,8 @@ internal class SupervisorReplyInterpreter(
         // executable into the tracee before the peer can consume that ownership: a
         // negative rewrite request preserves protocol framing and fails closed.
         val exchange = rewrite.begin(effect.request, -1, 0, deadline)
+        // SUPPRESSION-RATIONALE: [ownership-transfer] Returned NotificationWork is owned and closed by the supervisor loop.
+        @Suppress("MissingUseCall")
         return object : NotificationWork {
             context(arena: NativeArena)
             override fun poll(): NotificationProgress {

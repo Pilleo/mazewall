@@ -250,6 +250,8 @@ public class SeccompSessionHandler(
     }
 
     private fun passThroughWork(notificationId: Long): NotificationWork =
+        // SUPPRESSION-RATIONALE: [ownership-transfer] NotificationWork is passed to the worker queue which closes it on completion.
+        @Suppress("MissingUseCall")
         object : NotificationWork {
             context(arena: NativeArena)
             override fun poll(): NotificationProgress =

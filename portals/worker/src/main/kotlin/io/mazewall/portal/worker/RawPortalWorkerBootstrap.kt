@@ -98,6 +98,9 @@ internal object RawPortalWorkerBootstrap {
             "raw portal maxResponseBytes out of bounds: $maxResponseBytes"
         }
         val urls = config.handlerClasspath.map { it.toUri().toURL() }.toTypedArray()
+
+        // SUPPRESSION-RATIONALE: [ownership-transfer] Rolled back via ResourceRetirement.runWithRollback on failure or transferred to RawPortalDispatcherHandle.
+        @Suppress("MissingUseCall")
         val loader = URLClassLoader(urls, parentLoader)
         return io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
             action = {

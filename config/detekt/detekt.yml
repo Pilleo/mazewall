@@ -151,10 +151,11 @@ coroutines:
     active: true
     severity: warning
     CoroutineLaunchedInTestWithoutRunTest:
-        active: false
+        active: true
     GlobalCoroutineUsage:
         active: true
     MissingStackTraceRecoverable:
+        # Non-coroutine modules (:platform, :sbob:*, :profiler) do not depend on kotlinx-coroutines; implementing StackTraceRecoverable is inapplicable.
         active: false
     InjectDispatcher:
         active: true
@@ -173,7 +174,7 @@ coroutines:
         active: true
         severity: error
     SuspendFunWithCoroutineScopeReceiver:
-        active: false
+        active: true
         aliases: ["SuspendFunctionOnCoroutineScope"]
     SuspendFunWithFlowReturnType:
         active: true
@@ -219,7 +220,7 @@ exceptions:
     active: true
     severity: error
     ErrorUsageWithThrowable:
-        active: false
+        active: true
     ExceptionRaisedInUnexpectedLocation:
         active: true
         methodNames:
@@ -233,7 +234,7 @@ exceptions:
     NotImplementedDeclaration:
         active: true
     ObjectExtendsThrowable:
-        active: false
+        active: true
     PrintStackTrace:
         active: true
     RethrowCaughtException:
@@ -251,7 +252,9 @@ exceptions:
     ThrowingExceptionFromFinally:
         active: true
     ThrowingExceptionInMain:
-        active: false
+        active: true
+        # Active modules fail on Warning; Warning severity keeps frozen :profiler-tier-e unblocked without adding baseline entries.
+        severity: warning
     ThrowingExceptionsWithoutMessageOrCause:
         active: true
         excludes: ["**/test/**", "**/androidTest/**", "**/commonTest/**", "**/jvmTest/**", "**/androidUnitTest/**", "**/androidInstrumentedTest/**", "**/jsTest/**", "**/iosTest/**"]
@@ -392,13 +395,13 @@ performance:
         active: true
         excludes: ["**/test/**", "**/androidTest/**", "**/commonTest/**", "**/jvmTest/**", "**/androidUnitTest/**", "**/androidInstrumentedTest/**", "**/jsTest/**", "**/iosTest/**"]
     UnnecessaryInitOnArray:
-        active: false
+        active: true
     UnnecessaryPartOfBinaryExpression:
-        active: false
+        active: true
     UnnecessaryTemporaryInstantiation:
         active: true
     UnnecessaryTypeCasting:
-        active: false
+        active: true
     UnnecessarySubjectlessWhen:
         active: true
 
@@ -478,10 +481,10 @@ potential-bugs:
         excludes: ["**/test/**", "**/androidTest/**", "**/commonTest/**", "**/jvmTest/**", "**/androidUnitTest/**", "**/androidInstrumentedTest/**", "**/jsTest/**", "**/iosTest/**"]
         ignoreOnClassesPattern: ""
     MissingPackageDeclaration:
-        active: false
+        active: true
         excludes: ["**/*.kts"]
     MissingSuperCall:
-        active: false
+        active: true
         mustInvokeSuperAnnotations:
             - "androidx.annotation.CallSuper"
             - "javax.annotation.OverridingMethodsMustInvokeSuper"
@@ -536,12 +539,12 @@ standard-library:
     ArrayPrimitive:
         active: true
     CharArrayToStringCall:
-        active: false
+        active: true
     CouldBeSequence:
         active: false
         allowedOperations: 2
     DontDowncastCollectionTypes:
-        active: false
+        active: true
     DoubleMutabilityForCollection:
         active: true
         severity: error
@@ -568,12 +571,133 @@ standard-library:
         active: true
         severity: error
     MissingUseCall:
-        # Flags ownership-transferring factory methods/constructors that return AutoCloseable to callers;
-        # Kotlin ReturnValueCheckerMode.Full enforces return-value handling.
-        active: false
+        # Enforces `.use {}` on JDK/external AutoCloseable types and NativeArena.
+        # Ignore pure in-memory JDK streams and long-lived/borrowed Mazewall domain types
+        # guarded by Layer 1 (NativeAllocator/PortalBrokerHandle/ResourceRetirement) and
+        # Layer 2 (FdEpoch/NativeArena/FreshJvmFdLeakGuard).
+        active: true
         ignoreClass:
+            # Pure in-memory JDK streams (no OS handle)
             - "java.io.ByteArrayInputStream"
             - "java.io.ByteArrayOutputStream"
+            - "java.io.CharArrayReader"
+            - "java.io.CharArrayWriter"
+            - "java.io.StringReader"
+            - "java.io.StringWriter"
+            # :platform
+            - "io.mazewall.ffi.memory.SeccompSessionBuffers"
+            - "io.mazewall.ffi.memory.SegmentLease"
+            - "io.mazewall.ffi.memory.SegmentPool"
+            - "io.mazewall.ffi.networking.SeccompConnection"
+            - "io.mazewall.ffi.networking.SeccompConnection.FdAttached"
+            - "io.mazewall.ffi.networking.SeccompConnection.Active"
+            - "io.mazewall.platform.engine.NativeMapping"
+            - "io.mazewall.platform.process.ChildProcessResources"
+            - "io.mazewall.platform.process.ChildStartupTransaction"
+            - "io.mazewall.platform.seccomp.daemon.EventFdCompletionWakeup"
+            - "io.mazewall.platform.seccomp.daemon.NotificationWork"
+            - "io.mazewall.platform.seccomp.daemon.SeccompSessionHandler"
+            - "io.mazewall.platform.socket.PrivateUnixEndpoint"
+            - "io.mazewall.platform.subprocess.SubprocessEpollPoller"
+            - "io.mazewall.platform.subprocess.SubprocessPipeInputStream"
+            - "io.mazewall.platform.subprocess.SubprocessPipeOutputStream"
+            - "io.mazewall.platform.subprocess.SubprocessSocketChannel"
+            # :enforcer
+            - "io.mazewall.enforcer.api.InstallationReceipt"
+            - "io.mazewall.enforcer.api.SandboxDispatcher"
+            - "io.mazewall.enforcer.api.SealedProcessSpawner"
+            - "io.mazewall.enforcer.api.SubprocessChannel"
+            - "io.mazewall.enforcer.api.execution.ManagedRuntime"
+            - "io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionOwner"
+            - "io.mazewall.enforcer.api.execution.PreparedOperationResources"
+            - "io.mazewall.enforcer.api.execution.PreparedResolutionOwner"
+            - "io.mazewall.enforcer.api.execution.PreparedStackScoping"
+            - "io.mazewall.enforcer.internal.ContainedExecutorWrapper"
+            - "io.mazewall.enforcer.internal.execution.DirectResolutionCapture"
+            - "io.mazewall.enforcer.internal.execution.PreparedHelperReadPlan"
+            - "io.mazewall.enforcer.internal.execution.PreparedResourceSet"
+            - "io.mazewall.enforcer.internal.supervisor.BoundedHelperStderrDrain"
+            - "io.mazewall.enforcer.internal.supervisor.ConfinedHelperConfinement"
+            - "io.mazewall.enforcer.internal.supervisor.ConfinedHelperControl.LiveAdmission"
+            - "io.mazewall.enforcer.internal.supervisor.LiveInstallationLifetime"
+            - "io.mazewall.enforcer.internal.supervisor.LiveNotificationWork"
+            - "io.mazewall.enforcer.internal.supervisor.PoolSocketRouteExecutor"
+            - "io.mazewall.enforcer.internal.supervisor.SocketHelper"
+            - "io.mazewall.enforcer.internal.supervisor.SocketHelperPool"
+            - "io.mazewall.enforcer.internal.supervisor.SocketHelperPool.Session"
+            - "io.mazewall.enforcer.internal.supervisor.SocketHelperProcess"
+            - "io.mazewall.enforcer.internal.supervisor.SocketHelperRequest"
+            - "io.mazewall.enforcer.internal.supervisor.SocketHelperRequest.Authority"
+            - "io.mazewall.enforcer.internal.supervisor.SocketHelperRequest.Operation"
+            - "io.mazewall.enforcer.internal.supervisor.SocketHelperSlot"
+            - "io.mazewall.enforcer.internal.supervisor.SocketHelperStartupRetirement"
+            - "io.mazewall.enforcer.internal.supervisor.SocketHelperLifetime"
+            - "io.mazewall.enforcer.internal.supervisor.SupervisorInstallationLifetime"
+            - "io.mazewall.enforcer.internal.supervisor.SupervisorNotificationWork"
+            - "io.mazewall.enforcer.internal.supervisor.SupervisorOwnedFd"
+            - "io.mazewall.enforcer.internal.supervisor.SupervisorReplyHandoff"
+            - "io.mazewall.enforcer.internal.supervisor.SupervisorRouteDispatcher"
+            - "io.mazewall.enforcer.internal.supervisor.SupervisorRouteExecutor"
+            - "io.mazewall.enforcer.internal.supervisor.SupervisorRuntimeContext"
+            - "io.mazewall.enforcer.internal.supervisor.SupervisorSession"
+            - "io.mazewall.enforcer.internal.supervisor.SupervisorSessionHandler"
+            - "io.mazewall.enforcer.internal.supervisor.TraceeAuthorityJob"
+            - "io.mazewall.enforcer.internal.supervisor.TraceeAuthorityNotificationWork"
+            - "io.mazewall.enforcer.internal.supervisor.TraceeProcAuthority"
+            - "io.mazewall.enforcer.internal.supervisor.TraceeTaskIdentity"
+            - "io.mazewall.enforcer.subprocess.BoundedHelperStderrDrain"
+            - "io.mazewall.enforcer.subprocess.RealSubprocessChannel"
+            - "io.mazewall.enforcer.subprocess.SealedSpawnerClient"
+            - "io.mazewall.enforcer.subprocess.SealedSpawnerTransport"
+            - "io.mazewall.enforcer.subprocess.SeqpacketSpawnerTransport"
+            - "io.mazewall.ffi.enforcer.internal.ExplodedArtifact"
+            - "io.mazewall.ffi.enforcer.internal.ImplementationArtifact"
+            - "io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap"
+            - "io.mazewall.ffi.enforcer.internal.PreparedPath"
+            - "io.mazewall.ffi.enforcer.networking.SupervisorSeccompNotifInstaller.UncontainedCoordinator"
+            - "io.mazewall.ffi.enforcer.networking.SupervisorValidationChannel"
+            - "io.mazewall.landlock.PreparedLandlock"
+            - "io.mazewall.landlock.SubprocessLandlockRuleset"
+            - "io.mazewall.landlock.SubprocessLandlockRuleset.Prepared"
+            # :portals:runtime & :portals:worker
+            - "io.mazewall.portal.Capability.ReadFd"
+            - "io.mazewall.portal.PortalAuditSession"
+            - "io.mazewall.portal.PortalBrokerOwnership"
+            - "io.mazewall.portal.PortalChannel"
+            - "io.mazewall.portal.PortalInputSnapshot"
+            - "io.mazewall.portal.PortalIsolatedCredentialLease"
+            - "io.mazewall.portal.PortalIsolatedLaunchAcquisition"
+            - "io.mazewall.portal.PortalIsolatedLauncherLock"
+            - "io.mazewall.portal.PortalIsolatedLauncherService"
+            - "io.mazewall.portal.PortalIsolatedLinuxLauncherBackend.WorkerEndpoint"
+            - "io.mazewall.portal.PortalReadGrant"
+            - "io.mazewall.portal.PortalRequestByteBudget.Group.GroupReservation"
+            - "io.mazewall.portal.PortalRequestByteBudget.Reservation"
+            - "io.mazewall.portal.ProcessBroker"
+            - "io.mazewall.portal.RawPortal"
+            - "io.mazewall.portal.WorkerEndpoint"
+            - "io.mazewall.portal.worker.ChannelWorkerTransport"
+            # :profiler
+            - "io.mazewall.profiler.api.HotSpotProfilingSession"
+            - "io.mazewall.profiler.api.MazewallProfiler"
+            - "io.mazewall.profiler.api.Profiler.ProfilerExecutorWrapper"
+            - "io.mazewall.profiler.api.ProfilerSession"
+            - "io.mazewall.profiler.api.ScopeHandle"
+            - "io.mazewall.profiler.collector.EbpfCollector"
+            - "io.mazewall.profiler.collector.ProfileCollector"
+            - "io.mazewall.profiler.internal.NativeSocketInputStream"
+            - "io.mazewall.profiler.internal.ProfilerTraceListener"
+            - "io.mazewall.profiler.internal.engine.ProfilerPreparationJob"
+            - "io.mazewall.profiler.internal.engine.ProfilerPreparationPool.Job"
+            - "io.mazewall.profiler.internal.engine.ProfilerSessionHandler.ActiveNotificationWork"
+            - "io.mazewall.profiler.internal.engine.SubprocessUserNotifCollector"
+            - "io.mazewall.profiler.internal.hotspot.HotSpotCollectorProcess"
+            - "io.mazewall.profiler.internal.hotspot.HotSpotProfilingSession"
+            - "io.mazewall.profiler.internal.scoped.ScopedBehaviorEngine.ActiveScopeHandle"
+            - "io.mazewall.profiler.internal.scoped.JfrBackend"
+            - "io.mazewall.profiler.internal.scoped.JfrBackendImpl"
+            # :sbob:core
+            - "io.mazewall.sbob.core.internal.JdkRuntimeIndex"
     MultilineRawStringIndentation:
         active: false
         indentSize: 4
@@ -599,7 +723,7 @@ standard-library:
             - "trimIndent"
             - "trimMargin"
     UnnecessaryAny:
-        active: false
+        active: true
     UnnecessaryApply:
         active: true
     UnnecessaryFilter:
@@ -607,7 +731,7 @@ standard-library:
     UnnecessaryLet:
         active: false
     UnnecessaryReversed:
-        active: false
+        active: true
     UseAnyOrNoneInsteadOfFind:
         active: true
     UseCheckNotNull:
@@ -615,9 +739,9 @@ standard-library:
     UseCheckOrError:
         active: true
     UseEmptyCounterpart:
-        active: false
+        active: true
     UseIfEmptyOrIfBlank:
-        active: false
+        active: true
     UseIsNullOrEmpty:
         active: true
     UseLet:
@@ -629,7 +753,7 @@ standard-library:
     UseRequireNotNull:
         active: true
     UseSumOfInsteadOfFlatMapSize:
-        active: false
+        active: true
     UselessCallOnNotNull:
         active: true
 
@@ -673,9 +797,9 @@ style:
         active: true
         maxDestructuringEntries: 3
     DoubleNegativeExpression:
-        active: false
+        active: true
     DoubleNegativeLambda:
-        active: false
+        active: true
         negativeFunctions:
             - reason: "Use `takeIf` instead."
               value: "takeUnless"
@@ -698,7 +822,7 @@ style:
         active: false
         includeLineWrapping: false
     ForbiddenAnnotation:
-        active: false
+        active: true
         annotations:
             - reason: "it is a java annotation. Use `Suppress` instead."
               value: "java.lang.SuppressWarnings"
@@ -855,7 +979,7 @@ style:
     NoTabs:
         active: false
     NullableBooleanCheck:
-        active: false
+        active: true
     ObjectLiteralToLambda:
         active: true
     OneTopLevelClassOrObjectPerFile:
@@ -926,7 +1050,7 @@ style:
     UnnecessaryInheritance:
         active: true
     UnnecessaryInnerClass:
-        active: false
+        active: true
     UnnecessaryParentheses:
         active: false
         allowForUnclearPrecedence: false

@@ -112,11 +112,22 @@ public object FdEpoch {
     private data class Slot(
         val generation: Long,
         val owned: Boolean,
+        val allocationSite: Throwable? = null,
+    )
+
+    @MazewallInternal
+    public data class LiveOwnedDescriptor(
+        public val fd: Int,
+        public val generation: Long,
+        public val allocationSite: Throwable?,
     )
 
     private val sequence = java.util.concurrent.atomic
         .AtomicLong()
     private val table = ConcurrentHashMap<Int, Slot>()
+
+    private val leakAuditEnabled: Boolean
+        get() = System.getProperty("mazewall.leakAudit")?.equals("true", ignoreCase = true) == true
 
     public fun claimOpen(fd: Int): Long = if (fd < 0) 0L else table.computeIfAbsent(fd) { Slot(nextIdentity(), false) }.generation
 
@@ -125,9 +136,18 @@ public object FdEpoch {
     public fun adoptKernelReuse(fd: Int): Long {
         if (fd < 0) return 0L
         val identity = nextIdentity()
-        table[fd] = Slot(identity, true)
+        val allocationSite = if (leakAuditEnabled) Throwable("FdEpoch owned allocation (fd=$fd)") else null
+        table[fd] = Slot(identity, true, allocationSite)
         return identity
     }
+
+    /** Returns every currently live owned descriptor tracked in the epoch registry. */
+    @MazewallInternal
+    public fun snapshotOwned(): List<LiveOwnedDescriptor> =
+        table.entries
+            .filter { it.value.owned }
+            .map { LiveOwnedDescriptor(it.key, it.value.generation, it.value.allocationSite) }
+            .sortedBy { it.generation }
 
     private fun nextIdentity(): Long =
         sequence.updateAndGet { previous ->

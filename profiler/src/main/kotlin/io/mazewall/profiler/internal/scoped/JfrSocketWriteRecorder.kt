@@ -18,7 +18,7 @@ internal data class JfrWindowDump(
 )
 
 /** Clean seam isolating `jdk.jfr` bytecode from [JfrSocketWriteRecorder]. */
-internal interface JfrBackend {
+internal interface JfrBackend : AutoCloseable {
     fun enterScope(scopeSeq: Long)
 
     fun markScopeEnd(scopeSeq: Long)
@@ -26,6 +26,8 @@ internal interface JfrBackend {
     fun dumpScope(scopeSeq: Long): JfrWindowDump?
 
     fun releaseScope()
+
+    override fun close() {}
 }
 
 /**

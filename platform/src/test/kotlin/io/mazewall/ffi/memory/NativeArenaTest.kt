@@ -53,11 +53,52 @@ class NativeArenaTest {
         assertEquals(16L, segment.byteSize())
         assertTrue(segment is SharedSegment)
 
-        // Global arena close should throw UnsupportedOperationException
-        assertFailsWith<UnsupportedOperationException> {
-            arena.close()
-        }
+        // Global allocator must not implement AutoCloseable so callers cannot close it.
+        assertFalse(arena is AutoCloseable)
         assertTrue(arena.isAlive)
+    }
+
+    @Test
+    fun `test NativeArena withConfined closes on normal return and exception`() {
+        lateinit var captured: NativeAllocator
+        val value = NativeArena.withConfined { allocator ->
+            captured = allocator
+            assertTrue(allocator.isAlive)
+            allocator.allocate(8L).byteSize()
+        }
+        assertEquals(8L, value)
+        assertFalse(captured.isAlive)
+
+        lateinit var failing: NativeAllocator
+        assertFailsWith<IllegalStateException> {
+            NativeArena.withConfined { allocator ->
+                failing = allocator
+                throw IllegalStateException("boom")
+            }
+        }
+        assertFalse(failing.isAlive)
+    }
+
+    @Test
+    fun `test NativeArena snapshotLive tracks open arenas when leakAudit enabled`() {
+        val prev = System.getProperty("mazewall.leakAudit")
+        System.setProperty("mazewall.leakAudit", "true")
+        try {
+            val before = NativeArena.snapshotLive().map { it.id }.toSet()
+            val arena = NativeArena.ofConfined()
+            try {
+                val added = NativeArena.snapshotLive().filter { it.id !in before }
+                assertEquals(1, added.size)
+                assertFalse(added.single().isShared)
+                assertTrue(added.single().allocationSite != null)
+            } finally {
+                arena.close()
+            }
+            val remaining = NativeArena.snapshotLive().filter { it.id !in before }
+            assertTrue(remaining.isEmpty())
+        } finally {
+            if (prev == null) System.clearProperty("mazewall.leakAudit") else System.setProperty("mazewall.leakAudit", prev)
+        }
     }
 
     @Test

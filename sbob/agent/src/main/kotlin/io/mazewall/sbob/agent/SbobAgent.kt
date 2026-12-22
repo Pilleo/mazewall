@@ -293,7 +293,12 @@ public object SbobAgent {
             ?.takeIf { it.protocol == "file" }
             ?.let(::toLocalPathOrNull)
             ?.takeIf { Files.isRegularFile(it) && it.fileName.toString().endsWith(".jar") }
-            ?.let { path -> instrumentation.appendToBootstrapClassLoaderSearch(JarFile(path.toFile())) }
+            ?.let { path ->
+                // SUPPRESSION-RATIONALE: [host-boundary] Instrumentation.appendToBootstrapClassLoaderSearch takes ownership of the JarFile for the JVM lifetime.
+                @Suppress("MissingUseCall")
+                val jarFile = JarFile(path.toFile())
+                instrumentation.appendToBootstrapClassLoaderSearch(jarFile)
+            }
     }
 
     private fun toLocalPathOrNull(url: URL): Path? =

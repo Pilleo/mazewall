@@ -105,22 +105,39 @@ internal class JdkRuntimeIndex private constructor(
                 )
             }
             val resolvedHome = candidateHome.toRealPath()
-            val (fs, closable) = openJrtFileSystem(resolvedHome, runningHome)
-            val version = detectJdkVersion(fs, resolvedHome)
-            val classMap = indexModuleClasses(fs)
-            val hiddenCallers = discoverHiddenClassCallers(fs, classMap)
-            return JdkRuntimeIndex(
-                jdkVersion = version,
-                jrtFs = fs,
-                closeableFs = closable,
-                classToModule = classMap,
-                allowedJdkHiddenClassCallers = hiddenCallers,
-            )
+            return openWithJrtOpener(resolvedHome, runningHome, ::openJrtFileSystem)
         }
 
-        private fun openJrtFileSystem(
+        internal fun openWithJrtOpener(
             resolvedHome: Path,
             runningHome: Path,
+            openJrt: (Path, Path) -> Pair<FileSystem, Closeable?>,
+        ): JdkRuntimeIndex {
+            val (fs, closable) = openJrt(resolvedHome, runningHome)
+            return try {
+                val version = detectJdkVersion(fs, resolvedHome)
+                val classMap = indexModuleClasses(fs)
+                val hiddenCallers = discoverHiddenClassCallers(fs, classMap)
+                JdkRuntimeIndex(
+                    jdkVersion = version,
+                    jrtFs = fs,
+                    closeableFs = closable,
+                    classToModule = classMap,
+                    allowedJdkHiddenClassCallers = hiddenCallers,
+                )
+            } catch (
+                // SUPPRESSION-RATIONALE: [cleanup-boundary] Close opened JRT filesystem on any init failure, merging fatal Errors first.
+                @Suppress("TooGenericExceptionCaught")
+                failure: Throwable,
+            ) {
+                throw closeAndMerge(failure, closable)
+            }
+        }
+
+        internal fun openJrtFileSystem(
+            resolvedHome: Path,
+            runningHome: Path,
+            newFileSystem: (URI, Map<String, Any>, ClassLoader) -> FileSystem = FileSystems::newFileSystem,
         ): Pair<FileSystem, Closeable?> {
             if (resolvedHome == runningHome) {
                 return FileSystems.getFileSystem(URI.create("jrt:/")) to null
@@ -132,13 +149,89 @@ internal class JdkRuntimeIndex private constructor(
                     "Target JDK image is missing lib/jrt-fs.jar: $resolvedHome",
                 )
             }
+            // SUPPRESSION-RATIONALE: [ownership-transfer] URLClassLoader is closed on rollback here or by the returned closer.
+            @Suppress("MissingUseCall")
             val loader = URLClassLoader(arrayOf(jrtJar.toUri().toURL()), null)
-            val fs = FileSystems.newFileSystem(URI.create("jrt:/"), emptyMap<String, Any>(), loader)
-            val closer = Closeable {
-                fs.close()
-                loader.close()
+            return openJrtWithLoader(loader, newFileSystem)
+        }
+
+        internal fun openJrtWithLoader(
+            loader: URLClassLoader,
+            newFileSystem: (URI, Map<String, Any>, ClassLoader) -> FileSystem,
+        ): Pair<FileSystem, Closeable> {
+            val fs = try {
+                newFileSystem(URI.create("jrt:/"), emptyMap(), loader)
+            } catch (
+                // SUPPRESSION-RATIONALE: [cleanup-boundary] Roll back loader on any failure creating the JRT FileSystem, merging fatal Errors first.
+                @Suppress("TooGenericExceptionCaught")
+                failure: Throwable,
+            ) {
+                throw closeAndMerge(failure, loader)
             }
+
+            // SUPPRESSION-RATIONALE: [ownership-transfer] Returned as the composite closer owned by JdkRuntimeIndex.
+            @Suppress("MissingUseCall")
+            val closer = Closeable { closeIndependently(fs, loader) }
             return fs to closer
+        }
+
+        internal fun closeIndependently(
+            first: Closeable,
+            second: Closeable,
+        ) {
+            var failure: Throwable? = null
+            try {
+                first.close()
+            } catch (
+                // SUPPRESSION-RATIONALE: [cleanup-boundary] Always proceed to close second resource and merge failures fatal-first.
+                @Suppress("TooGenericExceptionCaught")
+                caught: Throwable,
+            ) {
+                failure = mergeFailure(failure, caught)
+            }
+            try {
+                second.close()
+            } catch (
+                // SUPPRESSION-RATIONALE: [cleanup-boundary] Merge second close failure fatal-first with any prior failure.
+                @Suppress("TooGenericExceptionCaught")
+                caught: Throwable,
+            ) {
+                failure = mergeFailure(failure, caught)
+            }
+            failure?.let { throw it }
+        }
+
+        private fun closeAndMerge(
+            primary: Throwable,
+            resource: Closeable?,
+        ): Throwable {
+            if (resource == null) return primary
+            return try {
+                resource.close()
+                primary
+            } catch (
+                // SUPPRESSION-RATIONALE: [cleanup-boundary] Merge rollback close failure fatal-first with primary failure.
+                @Suppress("TooGenericExceptionCaught")
+                cleanup: Throwable,
+            ) {
+                mergeFailure(primary, cleanup)
+            }
+        }
+
+        private fun mergeFailure(
+            current: Throwable?,
+            next: Throwable,
+        ): Throwable {
+            if (current == null) return next
+            val currentFatal = current is Error
+            val nextFatal = next is Error
+            return if (!currentFatal && nextFatal) {
+                next.addSuppressed(current)
+                next
+            } else {
+                current.addSuppressed(next)
+                current
+            }
         }
 
         private fun detectJdkVersion(

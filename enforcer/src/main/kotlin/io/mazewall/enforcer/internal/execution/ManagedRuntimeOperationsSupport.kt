@@ -295,7 +295,7 @@ internal fun executeLegacyGenerationOperation(
         is LegacyGenerationAction.Commit -> {
             check(candidate.isPendingDomain(action.domain, action.ref))
             check(candidate.canCommit()) { "Preparation waiter abandoned before domain commit" }
-            check(shared.domains.values.none { it.failedRetirementPending() || it.cleanupFailure.get() != null }) { "Prior failed generation still has live execution or cleanup" }
+            check(shared.domains.values.all { !it.failedRetirementPending() && it.cleanupFailure.get() == null }) { "Prior failed generation still has live execution or cleanup" }
             check(action.domain.generation <= shared.nextGeneration)
             releaseCleanupSuccessful(shared.domains)
             shared.domains[action.domain.generation] = action.domain

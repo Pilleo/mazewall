@@ -28,6 +28,24 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.logging.Logger
 
+/** Non-owning borrowed view of a [ProcessBroker]; prevents callers from calling `close()`. */
+internal class PortalBrokerHandle(
+    private val delegate: ProcessBroker,
+) {
+    val operations: PortalOperationOwner get() = delegate.operations
+    val replies: ProcessBroker.ReplyCalls get() = delegate.replies
+
+    fun openReadOnly(
+        rootId: PortalGrantRootId,
+        relative: String,
+        provenance: PortalGrantProvenance?,
+    ): Capability.ReadFd = delegate.openReadOnly(rootId, relative, provenance)
+
+    fun health(baseline: PortalServiceHealth): PortalServiceHealth = delegate.health(baseline)
+
+    fun diagnostics(): ExecutionDiagnostics = delegate.diagnostics()
+}
+
 /**
  * Placement: pooled worker JVMs plus capability FDs. Not a USER_NOTIF supervisor.
  * Owns a pool of portal worker JVMs and Unix RPC sockets.
@@ -386,6 +404,8 @@ public class ProcessBroker internal constructor(
             lastInvocation = mostRecentInvocation,
         )
     }
+
+    internal fun asHandle(): PortalBrokerHandle = PortalBrokerHandle(this)
 
     internal fun diagnostics(): ExecutionDiagnostics {
         val state = when (lifecycle) {

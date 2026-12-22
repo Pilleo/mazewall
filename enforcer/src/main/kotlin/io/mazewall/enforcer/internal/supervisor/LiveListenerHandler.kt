@@ -90,6 +90,8 @@ internal class LiveListenerHandler(
             }
         }
         val id = notification.id
+        // SUPPRESSION-RATIONALE: [ownership-transfer] Returned NotificationWork is owned and closed by the live listener loop.
+        @Suppress("MissingUseCall")
         return object : NotificationWork {
             context(arena: NativeArena)
             override fun poll(): NotificationProgress =

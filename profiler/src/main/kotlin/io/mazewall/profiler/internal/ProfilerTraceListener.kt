@@ -34,6 +34,8 @@ import java.util.concurrent.atomic.AtomicReference
 import java.util.logging.Logger
 
 internal data class ListenerStartupHooks(
+    // SUPPRESSION-RATIONALE: [ownership-transfer] Factory lambda transfers NativeArena ownership to ProfilerTraceListener, which closes it via closeArena.
+    @Suppress("MissingUseCall")
     val openArena: () -> NativeArena = { NativeArena.ofShared() },
     val closeArena: (NativeArena) -> Unit = { it.close() },
     val createInputStream: (
@@ -530,6 +532,8 @@ internal class ProfilerTraceListener(
         reportStartup: ListenerStartupReporter,
     ) {
         try {
+            // SUPPRESSION-RATIONALE: [ownership-transfer] Wraps the listener-owned socket InputStream; closed when the socket closes.
+            @Suppress("MissingUseCall")
             val dis = openTraceStream(inputStream, reportStartup)
             while (true) {
                 advanceListener(TraceListenerEvent.AwaitEvent)
@@ -552,6 +556,8 @@ internal class ProfilerTraceListener(
     ): DataInputStream {
         val stream = ResourceRetirement.runWithFailureRollback(
             action = {
+                // SUPPRESSION-RATIONALE: [ownership-transfer] Returned to runListenerLoop; underlying socket stream is owned by the listener lifecycle.
+                @Suppress("MissingUseCall")
                 DataInputStream(BufferedInputStream(inputStream)).also {
                     val ack = it.readByte()
                     if (ack != PROTOCOL_ACK_BYTE) {

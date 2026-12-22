@@ -1,5 +1,6 @@
 package io.mazewall.profiler.internal.scoped
 
+import io.mazewall.platform.fd.ResourceRetirement
 import jdk.jfr.Category
 import jdk.jfr.Enabled
 import jdk.jfr.Event
@@ -19,6 +20,11 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** Factory isolated in its own file so `jdk.jfr` classes are verified only when `jdk.jfr` is present. */
 internal fun createJfrBackend(): JfrBackend = JfrBackendImpl()
+
+internal fun <T : AutoCloseable> configureAndStartRecording(
+    recording: T,
+    configure: (T) -> Unit,
+): T = ResourceRetirement.applyOrClose(recording, configure)
 
 @Name("io.mazewall.ScopeFence")
 @Label("Mazewall Scope Fence")
@@ -149,6 +155,8 @@ private class JfrBackendImpl : JfrBackend {
             synchronized(lock) {
                 val remaining = activeScopes.decrementAndGet().coerceAtLeast(0)
                 if (remaining == 0) {
+                    // SUPPRESSION-RATIONALE: [ownership-transfer] Returned Recording is stopped and closed in the try/finally immediately below.
+                    @Suppress("MissingUseCall")
                     rotateLocked()
                 } else {
                     null
@@ -197,16 +205,25 @@ private class JfrBackendImpl : JfrBackend {
     }
 
     private fun startNewRecording(): Recording =
-        Recording().apply {
-            name = "mazewall-scoped-sbob-socket-write"
-            isToDisk = false
-            enable(ScopeFenceEvent::class.java)
-            enable(JfrFenceFilter.DATA_LOSS_EVENT_NAME)
-            enable(JfrFenceFilter.SOCKET_WRITE_EVENT_NAME)
+        // SUPPRESSION-RATIONALE: [ownership-transfer] Recording is closed via applyOrClose on setup failure or owned by JfrBackendImpl.recording.
+        @Suppress("MissingUseCall")
+        configureAndStartRecording(Recording()) { recording ->
+            recording.name = "mazewall-scoped-sbob-socket-write"
+            recording.isToDisk = false
+            recording.enable(ScopeFenceEvent::class.java)
+            recording.enable(JfrFenceFilter.DATA_LOSS_EVENT_NAME)
+            recording
+                .enable(JfrFenceFilter.SOCKET_WRITE_EVENT_NAME)
                 .withThreshold(Duration.ZERO)
                 .withStackTrace()
-            start()
+            recording.start()
         }
+
+    override fun close() {
+        synchronized(lock) {
+            recording.close()
+        }
+    }
 
     private fun readRawEvents(file: Path): List<RawJfrEvent> {
         val out = mutableListOf<RawJfrEvent>()

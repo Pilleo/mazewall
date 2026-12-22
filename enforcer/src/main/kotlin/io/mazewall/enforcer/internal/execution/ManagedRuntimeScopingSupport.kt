@@ -380,7 +380,7 @@ internal fun prepareAndCommitScopingDomain(
         requireRuntimeOpen(shared.phase == ManagedRuntimePhase.Open)
         val current = preparation.state as? ScopingPreparation.State.Claiming
         check(current != null && current.acquisition === carrier && current.request is ScopingPreparation.PrepareRequest.Awaiting) { "Scoping claim cannot commit" }
-        check(shared.domains.values.none { it.failedRetirementPending() || it.cleanupFailure.get() != null }) { "Prior failed generation still has live execution or cleanup" }
+        check(shared.domains.values.all { !it.failedRetirementPending() && it.cleanupFailure.get() == null }) { "Prior failed generation still has live execution or cleanup" }
         releaseCleanupSuccessful(shared.domains)
         shared.domains[carrier.generation] = domain
         try {

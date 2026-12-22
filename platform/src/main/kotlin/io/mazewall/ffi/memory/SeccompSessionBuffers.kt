@@ -48,6 +48,8 @@ public class SeccompSessionBuffers private constructor(
             notifPool: SegmentPool = SegmentPool.SECCOMP_NOTIF_POOL,
             respPool: SegmentPool = SegmentPool.SECCOMP_NOTIF_RESP_POOL,
         ): SeccompSessionBuffers {
+            // SUPPRESSION-RATIONALE: [ownership-transfer] Rolled back on failure via ResourceRetirement; otherwise owned by returned SeccompSessionBuffers.
+            @Suppress("MissingUseCall")
             val arena = NativeArena.ofShared()
             var notif: SegmentLease? = null
             var resp: SegmentLease? = null

@@ -1,8 +1,10 @@
 package io.mazewall.enforcer.api
 
 import com.tngtech.archunit.base.DescribedPredicate
+import com.tngtech.archunit.core.domain.JavaClass
 import com.tngtech.archunit.core.domain.JavaClasses
 import com.tngtech.archunit.core.domain.JavaMethodCall
+import com.tngtech.archunit.core.domain.JavaModifier
 import com.tngtech.archunit.core.importer.ImportOption
 import com.tngtech.archunit.junit.AnalyzeClasses
 import com.tngtech.archunit.junit.ArchTest
@@ -58,5 +60,61 @@ class CrossModuleSecurityArchitectureTest {
                 },
             ).because("Virtual threads pin/contaminate carrier threads inside containment modules.")
             .check(allClasses)
+    }
+
+    @ArchTest
+    fun classesHoldingOsOrNativeResourceFieldsMustImplementAutoCloseable(allClasses: JavaClasses) {
+        val highRiskResourceTypes =
+            setOf(
+                "java.lang.foreign.Arena",
+                "io.mazewall.ffi.memory.NativeArena",
+                "java.nio.channels.Selector",
+                "java.nio.channels.SocketChannel",
+                "java.nio.channels.ServerSocketChannel",
+                "java.nio.channels.FileChannel",
+                "java.nio.channels.DatagramChannel",
+                "java.net.Socket",
+                "java.net.ServerSocket",
+                "java.net.DatagramSocket",
+                "java.net.URLClassLoader",
+                "java.util.zip.ZipFile",
+                "java.util.jar.JarFile",
+                "java.nio.file.FileSystem",
+                "jdk.jfr.Recording",
+            )
+        val borrowedViewAllowlist =
+            setOf(
+                // Intentionally non-closeable wrapper over Arena.global().
+                "io.mazewall.ffi.memory.GlobalNativeAllocator",
+                // Holds process-lifetime Arena.global() symbol lookup.
+                "io.mazewall.ffi.internal.RealNativeStackContexts\$Binding",
+                // Private borrowed line reader over SocketChannel/Selector owned by PortalAuditSession.
+                "io.mazewall.portal.PortalAuditSession\$AuditInput",
+                // Shared lifecycle token holding an optional borrowed NativeArena reference closed via FileDescriptor.close().
+                "io.mazewall.platform.fd.FdLifecycle",
+                // Private scratch-buffer holder borrowing the caller's scoped NativeArena.
+                "io.mazewall.profiler.internal.scoped.TcpConservationSensor\$SnapshotBuffers",
+            )
+        val violations = mutableListOf<String>()
+        for (javaClass in allClasses) {
+            if (!javaClass.packageName.startsWith("io.mazewall.")) continue
+            if (javaClass.packageName.startsWith("io.mazewall.profiler.tiere")) continue
+            if (javaClass.packageName.startsWith("io.mazewall.detekt")) continue
+            if (javaClass.isInterface || javaClass.isEnum || javaClass.isAnonymousClass || (javaClass.isMemberClass && javaClass.simpleName == "Companion")) continue
+            if (javaClass.name in borrowedViewAllowlist) continue
+            if (javaClass.isAssignableTo(AutoCloseable::class.java)) continue
+            for (field in javaClass.fields) {
+                if (field.modifiers.contains(JavaModifier.STATIC)) continue
+                val fieldType: JavaClass = field.rawType
+                if (fieldType.name in highRiskResourceTypes || highRiskResourceTypes.any { fieldType.isAssignableTo(it) }) {
+                    violations += "${javaClass.name}.${field.name}: ${fieldType.name}"
+                }
+            }
+        }
+        check(violations.isEmpty()) {
+            "Production classes holding high-risk OS/native resource fields must implement AutoCloseable " +
+                "(or be explicitly justified in borrowedViewAllowlist):\n  " +
+                violations.sorted().joinToString("\n  ")
+        }
     }
 }
