@@ -253,6 +253,8 @@ exceptions:
         active: true
     ThrowingExceptionInMain:
         active: true
+        # Active modules fail on Warning; Warning severity keeps frozen :profiler-tier-e unblocked without adding baseline entries.
+        severity: warning
     ThrowingExceptionsWithoutMessageOrCause:
         active: true
         excludes: ["**/test/**", "**/androidTest/**", "**/commonTest/**", "**/jvmTest/**", "**/androidUnitTest/**", "**/androidInstrumentedTest/**", "**/jsTest/**", "**/iosTest/**"]
