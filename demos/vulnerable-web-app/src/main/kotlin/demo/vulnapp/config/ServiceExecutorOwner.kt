@@ -369,16 +369,8 @@ internal class ServiceExecutorOwner(
 
     fun stopAdmissionAndDrain(): ExecutorDrain = stopAdmissionAndDrain(DrainBudget(drainTimeout))
 
-    // SUPPRESSION-RATIONALE: [cleanup-boundary] All exact owners get a cleanup attempt before preserving original fatal identity.
-    @Suppress("TooGenericExceptionCaught")
     internal fun stopAdmissionAndDrain(budget: DrainBudget): ExecutorDrain {
-        synchronized(stateLock) {
-            if (result == ExecutorDrain.Complete) return ExecutorDrain.Complete
-            retained.add(this) // Root before shutdown/native/collector effects, including exceptional exits.
-            closed = true
-            admitting.set(false)
-            executors.forEach(ProfiledServiceExecutor::rejectAdmission)
-        }
+        if (markClosingAndRejectAdmission()) return ExecutorDrain.Complete
         if (!budget.acquire(cleanupLock)) {
             val previous = result as? ExecutorDrain.Incomplete
             val pending = ExecutorDrain.Incomplete.InProgress("cleanup already running or caller interrupted")
@@ -386,49 +378,75 @@ internal class ServiceExecutorOwner(
         }
         try {
             val snapshot = synchronized(stateLock) { Triple(runtime, executors.toList(), revision) }
-            var outcome: ExecutorDrain = ExecutorDrain.Complete
-
-            fun attempt(action: () -> ExecutorDrain) {
-                val drained = try {
-                    action()
-                } catch (failure: Throwable) {
-                    ExecutorDrain.Incomplete.ProfilerCleanup(failure)
-                }
-                if (drained is ExecutorDrain.Incomplete) outcome = ExecutorDrain.combine(outcome, drained)
-            }
-            snapshot.second.forEach { executor ->
-                attempt {
-                    executor.stopAdmission()
-                    ExecutorDrain.Complete
-                }
-            }
-            snapshot.first?.let { owned ->
-                attempt {
-                    when (val report = owned.drain(budget.remaining())) {
-                        DrainReport.Complete -> ExecutorDrain.Complete
-                        is DrainReport.Incomplete -> ExecutorDrain.Incomplete.Runtime(report)
-                    }
-                }
-            }
-            snapshot.second.forEach { executor -> attempt { executor.awaitDrain(budget) } }
-            if (Thread.currentThread().isInterrupted && outcome == ExecutorDrain.Complete) outcome = ExecutorDrain.Incomplete.Interrupted
-            synchronized(stateLock) {
-                if (acquisitions != 0 || revision != snapshot.third) outcome = ExecutorDrain.combine(outcome, ExecutorDrain.Incomplete.InProgress("acquisition/publication still requires retirement"))
-                result = outcome
-                if (outcome == ExecutorDrain.Complete) retained.remove(this)
-            }
-            if (outcome is ExecutorDrain.Incomplete) {
-                val failures = ExecutorDrain.failures(outcome)
-                failures.firstOrNull { it is Error }?.let { fatal ->
-                    for (failure in failures) if (failure !== fatal && failure !in fatal.suppressed) fatal.addSuppressed(failure)
-                    fatal.addSuppressed(ServiceDrainException(outcome, fatal))
-                    throw fatal
-                }
-            }
+            val outcome = executeDrainSteps(snapshot.first, snapshot.second, snapshot.third, budget)
+            rethrowFatalDrainError(outcome)
             return outcome
         } finally {
             cleanupLock.unlock()
         }
+    }
+
+    private fun markClosingAndRejectAdmission(): Boolean =
+        synchronized(stateLock) {
+            if (result == ExecutorDrain.Complete) return true
+            retained.add(this) // Root before shutdown/native/collector effects, including exceptional exits.
+            closed = true
+            admitting.set(false)
+            executors.forEach(ProfiledServiceExecutor::rejectAdmission)
+            false
+        }
+
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] All exact owners get a cleanup attempt before preserving original fatal identity.
+    @Suppress("TooGenericExceptionCaught")
+    private fun executeDrainSteps(
+        ownedRuntime: ManagedRuntime?,
+        snapshotExecutors: List<ProfiledServiceExecutor>,
+        snapshotRevision: Long,
+        budget: DrainBudget,
+    ): ExecutorDrain {
+        var outcome: ExecutorDrain = ExecutorDrain.Complete
+
+        fun attempt(action: () -> ExecutorDrain) {
+            val drained = try {
+                action()
+            } catch (failure: Throwable) {
+                ExecutorDrain.Incomplete.ProfilerCleanup(failure)
+            }
+            if (drained is ExecutorDrain.Incomplete) outcome = ExecutorDrain.combine(outcome, drained)
+        }
+        snapshotExecutors.forEach { executor ->
+            attempt {
+                executor.stopAdmission()
+                ExecutorDrain.Complete
+            }
+        }
+        ownedRuntime?.let { owned ->
+            attempt {
+                when (val report = owned.drain(budget.remaining())) {
+                    DrainReport.Complete -> ExecutorDrain.Complete
+                    is DrainReport.Incomplete -> ExecutorDrain.Incomplete.Runtime(report)
+                }
+            }
+        }
+        snapshotExecutors.forEach { executor -> attempt { executor.awaitDrain(budget) } }
+        if (Thread.currentThread().isInterrupted && outcome == ExecutorDrain.Complete) outcome = ExecutorDrain.Incomplete.Interrupted
+        synchronized(stateLock) {
+            if (acquisitions != 0 || revision != snapshotRevision) outcome = ExecutorDrain.combine(outcome, ExecutorDrain.Incomplete.InProgress("acquisition/publication still requires retirement"))
+            result = outcome
+            if (outcome == ExecutorDrain.Complete) retained.remove(this)
+        }
+        return outcome
+    }
+
+    private fun rethrowFatalDrainError(outcome: ExecutorDrain) {
+        if (outcome !is ExecutorDrain.Incomplete) return
+        val failures = ExecutorDrain.failures(outcome)
+        val fatal = failures.firstOrNull { it is Error } ?: return
+        for (failure in failures) {
+            if (failure !== fatal && failure !in fatal.suppressed) fatal.addSuppressed(failure)
+        }
+        fatal.addSuppressed(ServiceDrainException(outcome, fatal))
+        throw fatal
     }
 
     @PreDestroy

@@ -115,32 +115,36 @@ internal object LinuxOpenFlags {
             else -> OpenAccessMode.READ
         }
 
+    private val ARCH_INDEPENDENT_FLAGS: Map<String, Long> = mapOf(
+        "O_RDONLY" to ACCMODE_RDONLY,
+        "O_WRONLY" to ACCMODE_WRONLY,
+        "O_RDWR" to ACCMODE_RDWR,
+        "O_ACCMODE" to ACCMODE_MASK,
+        "O_CREAT" to O_CREAT,
+        "O_EXCL" to O_EXCL,
+        "O_NOCTTY" to O_NOCTTY,
+        "O_TRUNC" to O_TRUNC,
+        "O_APPEND" to O_APPEND,
+        "O_NONBLOCK" to O_NONBLOCK,
+        "O_DSYNC" to O_DSYNC,
+        "O_ASYNC" to O_ASYNC,
+        "O_NOATIME" to O_NOATIME,
+        "O_CLOEXEC" to O_CLOEXEC,
+        "O_SYNC" to O_SYNC,
+        "O_PATH" to O_PATH,
+    )
+
     fun flagValue(
         symbol: String,
         arch: Arch = Arch.current(),
     ): Long? {
+        ARCH_INDEPENDENT_FLAGS[symbol]?.let { return it }
         val bits = archBits(arch)
         return when (symbol) {
-            "O_RDONLY" -> ACCMODE_RDONLY
-            "O_WRONLY" -> ACCMODE_WRONLY
-            "O_RDWR" -> ACCMODE_RDWR
-            "O_ACCMODE" -> ACCMODE_MASK
-            "O_CREAT" -> O_CREAT
-            "O_EXCL" -> O_EXCL
-            "O_NOCTTY" -> O_NOCTTY
-            "O_TRUNC" -> O_TRUNC
-            "O_APPEND" -> O_APPEND
-            "O_NONBLOCK" -> O_NONBLOCK
-            "O_DSYNC" -> O_DSYNC
-            "O_ASYNC" -> O_ASYNC
             "O_DIRECT" -> bits.direct
             "O_LARGEFILE" -> bits.largefile
             "O_DIRECTORY" -> bits.directory
             "O_NOFOLLOW" -> bits.nofollow
-            "O_NOATIME" -> O_NOATIME
-            "O_CLOEXEC" -> O_CLOEXEC
-            "O_SYNC" -> O_SYNC
-            "O_PATH" -> O_PATH
             "O_TMPFILE" -> O_TMPFILE_UPPER or bits.directory
             else -> null
         }

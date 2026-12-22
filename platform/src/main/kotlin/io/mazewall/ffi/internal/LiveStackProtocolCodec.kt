@@ -471,28 +471,51 @@ public object LiveStackProtocolCodec {
         val taskId = output.get(JAVA_LONG, LiveStackLayouts.receiptTask)
         when (command) {
             is LiveStackCommand.Reserve -> nativeCheck(semanticId(installation) && workerId == 0L && taskId == 0L)
-            is LiveStackCommand.Seal -> nativeCheck(installation == command.owner.installation.value && workerId == 0L && taskId == 0L)
+            is LiveStackCommand.Seal -> verifyExactIds(installation, workerId, taskId, command.owner.installation.value)
+            is LiveStackCommand.Invalidate -> verifyExactIds(installation, workerId, taskId, command.owner.installation.value)
+            is LiveStackCommand.RetireInstallation -> verifyExactIds(installation, workerId, taskId, command.owner.installation.value)
             is LiveStackCommand.Register -> {
-                nativeCheck(installation == command.owner.installation.value && semanticId(workerId) && taskId == 0L)
-                nativeCheck(workerId !in knownIds(command.owner, null, null))
+                nativeCheck(installation == command.owner.installation.value && taskId == 0L)
+                verifyFreshId(workerId, knownIds(command.owner, null, null))
             }
             is LiveStackCommand.Begin -> {
-                nativeCheck(installation == command.worker.owner.installation.value && workerId == command.worker.worker.value && semanticId(taskId))
-                nativeCheck(taskId !in knownIds(command.worker.owner, command.worker, null))
+                nativeCheck(installation == command.worker.owner.installation.value && workerId == command.worker.worker.value)
+                verifyFreshId(taskId, knownIds(command.worker.owner, command.worker, null))
             }
-            is LiveStackCommand.End -> nativeCheck(
-                installation == command.task.worker.owner.installation.value &&
-                    workerId == command.task.worker.worker.value &&
-                    taskId == command.task.task.value,
+            is LiveStackCommand.End -> verifyExactIds(
+                installation,
+                workerId,
+                taskId,
+                command.task.worker.owner.installation.value,
+                command.task.worker.worker.value,
+                command.task.task.value,
             )
-            is LiveStackCommand.Invalidate -> nativeCheck(installation == command.owner.installation.value && workerId == 0L && taskId == 0L)
-            is LiveStackCommand.RetireWorker -> nativeCheck(
-                installation == command.worker.owner.installation.value &&
-                    workerId == command.worker.worker.value &&
-                    taskId == 0L,
+            is LiveStackCommand.RetireWorker -> verifyExactIds(
+                installation,
+                workerId,
+                taskId,
+                command.worker.owner.installation.value,
+                command.worker.worker.value,
             )
-            is LiveStackCommand.RetireInstallation -> nativeCheck(installation == command.owner.installation.value && workerId == 0L && taskId == 0L)
         }
+    }
+
+    private fun verifyExactIds(
+        installation: Long,
+        workerId: Long,
+        taskId: Long,
+        expectedInstallation: Long,
+        expectedWorker: Long = 0L,
+        expectedTask: Long = 0L,
+    ) {
+        nativeCheck(installation == expectedInstallation && workerId == expectedWorker && taskId == expectedTask)
+    }
+
+    private fun verifyFreshId(
+        id: Long,
+        known: Set<Long>,
+    ) {
+        nativeCheck(semanticId(id) && id !in known)
     }
 
     private fun knownIds(

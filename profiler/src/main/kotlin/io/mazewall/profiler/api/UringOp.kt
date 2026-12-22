@@ -46,25 +46,28 @@ public sealed interface UringOp {
         }
 
     public companion object {
+        private val PATH_PREFIX_RULES: List<Pair<String, UringOp>> = listOf(
+            "OPEN" to Open,
+            "WRITE" to Write,
+            "UNLINK" to Unlink,
+            "RENAME" to Rename,
+            "MKDIR" to Mkdir,
+            "RMDIR" to Rmdir,
+            "TRUNCATE" to Truncate,
+        )
+
+        private val NETWORK_PREFIXES: List<String> = listOf("CONNECT", "SEND", "RECV", "ACCEPT")
+
         @JvmStatic
         public fun parse(opcode: String): UringOp {
             val raw = opcode.uppercase(Locale.US)
             val token = raw.removePrefix("IORING_OP_")
+            PATH_PREFIX_RULES.firstOrNull { (prefix, _) -> token.startsWith(prefix) }?.let { return it.second }
             return when {
-                token.startsWith("OPEN") -> Open
-                token.startsWith("WRITE") -> Write
-                token.startsWith("UNLINK") -> Unlink
-                token.startsWith("RENAME") -> Rename
-                token.startsWith("MKDIR") -> Mkdir
-                token.startsWith("RMDIR") -> Rmdir
-                token.startsWith("TRUNCATE") -> Truncate
                 token == "LINK" || token == "SYMLINK" || token.endsWith("LINKAT") -> Link
                 token.contains("FSYNC") || token == "SYNC" || token.endsWith("_SYNC") -> Sync
                 token.contains("CLOSE") && token.contains("DIRECT") -> CloseDirect
-                token.startsWith("CONNECT") ||
-                    token.startsWith("SEND") ||
-                    token.startsWith("RECV") ||
-                    token.startsWith("ACCEPT") -> Network
+                NETWORK_PREFIXES.any(token::startsWith) -> Network
                 else -> Unknown(raw)
             }
         }

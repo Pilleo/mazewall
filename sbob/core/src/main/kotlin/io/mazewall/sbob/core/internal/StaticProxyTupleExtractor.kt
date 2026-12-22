@@ -472,25 +472,12 @@ internal object StaticProxyTupleExtractor {
         el: CodeElement,
         env: SimEnv,
     ) {
+        if (stepAllocation(el, env)) return
         when {
-            el is NewReferenceArrayInstruction -> stepNewRefArray(el, env)
-            el is NewObjectInstruction -> env.push(AbsVal.Unknown)
-            el is NewPrimitiveArrayInstruction -> {
-                env.pop()
-                env.push(AbsVal.Unknown)
-            }
-            el is NewMultiArrayInstruction -> {
-                env.popCount(el.dimensions())
-                env.push(AbsVal.Unknown)
-            }
             el is InvokeInstruction -> stepInvoke(el, env)
             el is InvokeDynamicInstruction -> stepInvokeDynamic(el, env)
             el is OperatorInstruction -> stepOperator(el, env)
-            el is ConvertInstruction -> {
-                env.pop()
-                val wide = el.toType() == TypeKind.LONG || el.toType() == TypeKind.DOUBLE
-                env.push(if (wide) AbsVal.WideUnknown else AbsVal.Unknown)
-            }
+            el is ConvertInstruction -> stepConvert(el, env)
             el is TypeCheckInstruction -> if (el.opcode() == Opcode.INSTANCEOF) {
                 env.pop()
                 env.push(AbsVal.Unknown)
@@ -500,6 +487,41 @@ internal object StaticProxyTupleExtractor {
             el is TableSwitchInstruction || el is LookupSwitchInstruction || el is MonitorInstruction -> env.pop()
         }
     }
+
+    private fun stepConvert(
+        el: ConvertInstruction,
+        env: SimEnv,
+    ) {
+        env.pop()
+        val wide = el.toType() == TypeKind.LONG || el.toType() == TypeKind.DOUBLE
+        env.push(if (wide) AbsVal.WideUnknown else AbsVal.Unknown)
+    }
+
+    private fun stepAllocation(
+        el: CodeElement,
+        env: SimEnv,
+    ): Boolean =
+        when {
+            el is NewReferenceArrayInstruction -> {
+                stepNewRefArray(el, env)
+                true
+            }
+            el is NewObjectInstruction -> {
+                env.push(AbsVal.Unknown)
+                true
+            }
+            el is NewPrimitiveArrayInstruction -> {
+                env.pop()
+                env.push(AbsVal.Unknown)
+                true
+            }
+            el is NewMultiArrayInstruction -> {
+                env.popCount(el.dimensions())
+                env.push(AbsVal.Unknown)
+                true
+            }
+            else -> false
+        }
 
     private fun stepNewRefArray(
         el: NewReferenceArrayInstruction,

@@ -264,6 +264,29 @@ internal class RtaPassRunner(
         }
     }
 
+    private object RtaPassHelpers {
+        fun shouldSkipPhase0Body(
+            steadyStateNativeOnly: Boolean,
+            isNative: Boolean,
+            sig: MethodSignature,
+            skipClasses: Set<String>,
+            clinitSkipClasses: Set<String>,
+        ): Boolean = steadyStateNativeOnly && !isNative && (sig.owner in skipClasses || (sig.name == "<clinit>" && sig.owner in clinitSkipClasses))
+
+        fun applyBuiltinEffects(
+            internalName: String,
+            steadyStateNativeOnly: Boolean,
+            readOnlySummaries: Boolean,
+            librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries,
+            effects: MutableSet<JvmEffect>,
+        ) {
+            JniLibraryCatalog.findBuiltinForClass(internalName)?.let { builtin ->
+                val raw = if (steadyStateNativeOnly) builtin.steadyStateEffects else builtin.phase0Effects
+                effects.addAll(librarySummaries.cap(internalName, raw, steadyStateNativeOnly, readOnlySummaries))
+            }
+        }
+    }
+
     private fun initializeClass(
         rawName: String,
         caller: MethodSignature?,
@@ -285,19 +308,9 @@ internal class RtaPassRunner(
         }
         model?.superclass()?.ifPresent { initializeClass(it.asInternalName(), caller) }
         BytecodeLookupHelpers.findSuperinterfacesWithCode(internalName, hierarchy).forEach { initializeClass(it, caller) }
-        hierarchy
-            .resolveMethodHierarchy(internalName, "<clinit>", "()V")
-            ?.takeIf { it.owner == internalName }
-            ?.let { enqueueMethod(it, caller) }
-        if (!steadyStateNativeOnly && !readOnlySummaries) {
-            librarySummaries.markTouched(internalName)
-        }
-        if (model != null) {
-            JniLibraryCatalog.findBuiltinForClass(internalName)?.let { builtin ->
-                val raw = if (steadyStateNativeOnly) builtin.steadyStateEffects else builtin.phase0Effects
-                effects.addAll(librarySummaries.cap(internalName, raw, steadyStateNativeOnly, readOnlySummaries))
-            }
-        }
+        hierarchy.resolveMethodHierarchy(internalName, "<clinit>", "()V")?.takeIf { it.owner == internalName }?.let { enqueueMethod(it, caller) }
+        if (!steadyStateNativeOnly && !readOnlySummaries) librarySummaries.markTouched(internalName)
+        if (model != null) RtaPassHelpers.applyBuiltinEffects(internalName, steadyStateNativeOnly, readOnlySummaries, librarySummaries, effects)
     }
 
     private fun instantiateReflectionTarget(
@@ -345,42 +358,28 @@ internal class RtaPassRunner(
     }
 
     private fun analyzeMethod(sig: MethodSignature) {
-        if (BytecodeLookupHelpers.isIsolatedTcbOrBuildTool(sig.owner)) return
-        val model = hierarchy.findMethod(sig) ?: return
+        val model = if (BytecodeLookupHelpers.isIsolatedTcbOrBuildTool(sig.owner)) null else hierarchy.findMethod(sig)
+        if (model == null) return
         val isNative = (model.flags().flagsMask() and ClassFile.ACC_NATIVE) != 0
-        if (isNative && !jdkIndex.classExists(sig.owner)) {
-            handleNativeMethod(sig)
-        }
-        val skipPhase0Body =
-            steadyStateNativeOnly &&
-                !isNative &&
-                (
-                    sig.owner in phase0SkipClasses ||
-                        (sig.name == "<clinit>" && sig.owner in phase0ClinitSkipClasses)
-                )
-        val code =
-            if (skipPhase0Body) {
-                null
-            } else {
-                syntheticEdges[sig]?.forEach { target ->
-                    instantiateClass(target, sig)
-                    hierarchy.methodSignaturesForClass(target).forEach { enqueueMethod(it, sig) }
-                }
-                model.code().orElse(null)
+        if (isNative && !jdkIndex.classExists(sig.owner)) handleNativeMethod(sig)
+        val skip = RtaPassHelpers.shouldSkipPhase0Body(steadyStateNativeOnly, isNative, sig, phase0SkipClasses, phase0ClinitSkipClasses)
+        val code = if (skip) {
+            null
+        } else {
+            syntheticEdges[sig]?.forEach { target ->
+                instantiateClass(target, sig)
+                hierarchy.methodSignaturesForClass(target).forEach { enqueueMethod(it, sig) }
             }
-                ?: return
+            model.code().orElse(null)
+        } ?: return
         val elements = code.elementList()
         val cursor = MethodLocationCursor()
         currentCursor = cursor
         for (index in elements.indices) {
             val el = elements[index]
-            if (el is LineNumber) {
-                cursor.lineNumber = el.line()
-            }
+            if (el is LineNumber) cursor.lineNumber = el.line()
             inspectElement(sig, elements, index)
-            if (el is Instruction) {
-                cursor.bytecodeIndex += el.sizeInBytes()
-            }
+            if (el is Instruction) cursor.bytecodeIndex += el.sizeInBytes()
         }
     }
 

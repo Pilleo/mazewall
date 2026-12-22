@@ -376,21 +376,7 @@ internal object BytecodeLookupHelpers {
                     "MethodHandle/method-reference MethodHandles.Lookup.${target.name} in $caller",
                     io.mazewall.sbob.schema.EscapeKind.DYNAMIC_CLASS_FOR_NAME,
                 )
-            isDefineClassCall(target) ->
-                EscapeCallOutcome.UnboundEscape(
-                    RtaCallGraphEngine.EscapeType.DYNAMIC_DEFINE_CLASS,
-                    "Dynamic defineClass via $target",
-                    null,
-                )
-            isUnsafeJacksonCall(target) ->
-                EscapeCallOutcome.UnboundEscape(
-                    RtaCallGraphEngine.EscapeType.UNSAFE_JACKSON_TYPING,
-                    "Unsafe Jackson default typing via $target",
-                    null,
-                )
-            target.owner == "java/lang/foreign/Linker" && target.name == "downcallHandle" ->
-                classifyFfiDowncall(caller)
-            else -> null
+            else -> EscapeCallClassifier.classifyUnboundOrFfiEscape(caller, target)
         }
 
     fun classifyEscapeCallSite(
@@ -399,9 +385,11 @@ internal object BytecodeLookupHelpers {
         index: Int,
         callee: MethodSignature,
         hierarchy: HierarchyIndex,
-    ): EscapeCallOutcome? =
-        when {
-            callee.owner == "java/lang/Class" && callee.name == "forName" && isSbobRatchetPhase0ClassInit(caller) -> null
+    ): EscapeCallOutcome? {
+        if (callee.owner == "java/lang/Class" && callee.name == "forName" && isSbobRatchetPhase0ClassInit(caller)) {
+            return null
+        }
+        return when {
             callee.owner == "java/lang/Class" && callee.name == "forName" ->
                 classifyClassForName(caller, elements, index, callee)
             callee.owner == "org/springframework/util/ClassUtils" && callee.name in springClassUtilsLookupMethods ->
@@ -415,22 +403,46 @@ internal object BytecodeLookupHelpers {
                     io.mazewall.sbob.schema.EscapeKind.DYNAMIC_CLASS_FOR_NAME,
                     targetsJdkSinkClass = referencesJdkSinkClassConstant(elements, index),
                 )
-            isDefineClassCall(callee) ->
-                EscapeCallOutcome.UnboundEscape(
-                    RtaCallGraphEngine.EscapeType.DYNAMIC_DEFINE_CLASS,
-                    "Dynamic defineClass via $callee",
-                    null,
-                )
-            isUnsafeJacksonCall(callee) ->
-                EscapeCallOutcome.UnboundEscape(
-                    RtaCallGraphEngine.EscapeType.UNSAFE_JACKSON_TYPING,
-                    "Unsafe Jackson default typing via $callee",
-                    null,
-                )
-            callee.owner == "java/lang/foreign/Linker" && callee.name == "downcallHandle" ->
-                classifyFfiDowncall(caller)
-            else -> null
+            else -> EscapeCallClassifier.classifyUnboundOrFfiEscape(caller, callee)
         }
+    }
+
+    private object EscapeCallClassifier {
+        fun classifyUnboundOrFfiEscape(
+            caller: MethodSignature,
+            callee: MethodSignature,
+        ): EscapeCallOutcome? =
+            when {
+                isDefineClassCall(callee) ->
+                    EscapeCallOutcome.UnboundEscape(
+                        RtaCallGraphEngine.EscapeType.DYNAMIC_DEFINE_CLASS,
+                        "Dynamic defineClass via $callee",
+                        null,
+                    )
+                isUnsafeJacksonCall(callee) ->
+                    EscapeCallOutcome.UnboundEscape(
+                        RtaCallGraphEngine.EscapeType.UNSAFE_JACKSON_TYPING,
+                        "Unsafe Jackson default typing via $callee",
+                        null,
+                    )
+                callee.owner == "java/lang/foreign/Linker" && callee.name == "downcallHandle" ->
+                    classifyFfiDowncall(caller)
+                else -> null
+            }
+
+        private fun classifyFfiDowncall(caller: MethodSignature): EscapeCallOutcome {
+            val builtin = JniLibraryCatalog.findBuiltinFfi(caller.toString())
+            return if (builtin != null) {
+                EscapeCallOutcome.BuiltinFfi(builtin)
+            } else {
+                EscapeCallOutcome.UnboundEscape(
+                    RtaCallGraphEngine.EscapeType.FFI_DOWNCALL,
+                    "Foreign linker downcallHandle in $caller",
+                    io.mazewall.sbob.schema.EscapeKind.FFI_DOWNCALL,
+                )
+            }
+        }
+    }
 
     private fun isSbobRatchetPhase0ClassInit(caller: MethodSignature): Boolean = caller.owner == RATCHET_LISTENER_OWNER || caller.owner.startsWith("$RATCHET_LISTENER_OWNER$")
 
@@ -506,19 +518,6 @@ internal object BytecodeLookupHelpers {
                     io.mazewall.sbob.schema.EscapeKind.DYNAMIC_CLASS_FOR_NAME,
                 )
             else -> null
-        }
-    }
-
-    private fun classifyFfiDowncall(caller: MethodSignature): EscapeCallOutcome {
-        val builtin = JniLibraryCatalog.findBuiltinFfi(caller.toString())
-        return if (builtin != null) {
-            EscapeCallOutcome.BuiltinFfi(builtin)
-        } else {
-            EscapeCallOutcome.UnboundEscape(
-                RtaCallGraphEngine.EscapeType.FFI_DOWNCALL,
-                "Foreign linker downcallHandle in $caller",
-                io.mazewall.sbob.schema.EscapeKind.FFI_DOWNCALL,
-            )
         }
     }
 

@@ -520,6 +520,17 @@ internal object WorkflowValidator {
                 verifyBaselineResults = false,
                 reason = "validator",
             )
+        validateActionOutputForwarding(declaredOutputs, dummyDecision, violations)
+        validatePrepareOutputReferences(ciJobs, violations)
+        val execKeyToOutputName = buildExecKeyToOutputMap(declaredOutputs)
+        validateJobRouteStepOutputs(ciJobs, declaredOutputs, dummyDecision, execKeyToOutputName, violations)
+    }
+
+    private fun validateActionOutputForwarding(
+        declaredOutputs: Map<String, Any?>,
+        dummyDecision: RoutingDecision,
+        violations: MutableList<String>,
+    ) {
         val singleScopes = RoutingScope.entries.filter { it != RoutingScope.ALL }
         val emittedKeys =
             singleScopes
@@ -534,6 +545,12 @@ internal object WorkflowValidator {
                 )
             }
         }
+    }
+
+    private fun validatePrepareOutputReferences(
+        ciJobs: Map<String, Any?>,
+        violations: MutableList<String>,
+    ) {
         val prepareOutputs = asStringMap(asStringMap(ciJobs["prepare-ci-tool"])?.get("outputs")) ?: emptyMap()
 
         fun scanPrepareRefs(
@@ -556,14 +573,28 @@ internal object WorkflowValidator {
         for ((jobId, rawJob) in ciJobs) {
             scanPrepareRefs(rawJob, jobId)
         }
+    }
+
+    private fun buildExecKeyToOutputMap(declaredOutputs: Map<String, Any?>): Map<String, String> {
         val execKeyToOutputName = linkedMapOf<String, String>()
+        val execOutputRe = Regex("""^\$\{\{\s*steps\.exec\.outputs\.([A-Za-z0-9_-]+)\s*}}$""")
         for ((actionKey, rawOut) in declaredOutputs) {
             val expr = asStringMap(rawOut)?.get("value") as? String ?: continue
-            val match = Regex("""^\$\{\{\s*steps\.exec\.outputs\.([A-Za-z0-9_-]+)\s*}}$""").matchEntire(expr.trim())
+            val match = execOutputRe.matchEntire(expr.trim())
             if (match != null) {
                 execKeyToOutputName[match.groupValues[1]] = actionKey
             }
         }
+        return execKeyToOutputName
+    }
+
+    private fun validateJobRouteStepOutputs(
+        ciJobs: Map<String, Any?>,
+        declaredOutputs: Map<String, Any?>,
+        dummyDecision: RoutingDecision,
+        execKeyToOutputName: Map<String, String>,
+        violations: MutableList<String>,
+    ) {
         for ((jobId, rawJob) in ciJobs) {
             val steps = asListOfMaps(asStringMap(rawJob)?.get("steps"))
             val ciToolRouteSteps =
@@ -585,24 +616,36 @@ internal object WorkflowValidator {
                 }
                 val stepWith = asStringMap(ciToolRouteSteps[stepId]?.get("with"))
                 if (stepWith?.get("command") == "route") {
-                    val scopeRaw = (stepWith["scope"] as? String).orEmpty()
-                    val scope = RoutingScope.fromCliValue(scopeRaw)
-                    if (scope == null) {
-                        violations.add("ci.yml: job '$jobId' step '$stepId' has invalid run-ci-tool scope '$scopeRaw'")
-                    } else {
-                        val allowedOutputs =
-                            dummyDecision
-                                .githubOutputPairs(scope)
-                                .map { (rawKey, _) -> execKeyToOutputName[rawKey] ?: rawKey }
-                                .toSet()
-                        if (outputKey !in allowedOutputs) {
-                            violations.add(
-                                "ci.yml: job '$jobId' references steps.$stepId.outputs.$outputKey which is not emitted by scope '${scope.cliValue}'",
-                            )
-                        }
-                    }
+                    validateRouteStepScopeOutput(jobId, stepId, outputKey, stepWith, dummyDecision, execKeyToOutputName, violations)
                 }
             }
+        }
+    }
+
+    private fun validateRouteStepScopeOutput(
+        jobId: String,
+        stepId: String,
+        outputKey: String,
+        stepWith: Map<String, Any?>,
+        dummyDecision: RoutingDecision,
+        execKeyToOutputName: Map<String, String>,
+        violations: MutableList<String>,
+    ) {
+        val scopeRaw = (stepWith["scope"] as? String).orEmpty()
+        val scope = RoutingScope.fromCliValue(scopeRaw)
+        if (scope == null) {
+            violations.add("ci.yml: job '$jobId' step '$stepId' has invalid run-ci-tool scope '$scopeRaw'")
+            return
+        }
+        val allowedOutputs =
+            dummyDecision
+                .githubOutputPairs(scope)
+                .map { (rawKey, _) -> execKeyToOutputName[rawKey] ?: rawKey }
+                .toSet()
+        if (outputKey !in allowedOutputs) {
+            violations.add(
+                "ci.yml: job '$jobId' references steps.$stepId.outputs.$outputKey which is not emitted by scope '${scope.cliValue}'",
+            )
         }
     }
 
