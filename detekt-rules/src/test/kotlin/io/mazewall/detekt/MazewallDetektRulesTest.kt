@@ -264,9 +264,98 @@ class MazewallDetektRulesTest {
         assertEquals(emptyList<Issue>(), issues)
     }
 
+    @Test
+    fun `PublicApiJavaInterop flags unsigned types value classes and missing JvmOverloads`() {
+        val issues = analyzeSource(
+            """
+            @JvmInline
+            value class Token(val raw: String)
+
+            class PublicService(val name: String, val retries: Int = 3) {
+                val badge: UByte = 1u
+                fun fetch(id: ULongArray): UInt = 0u
+                fun wrap(token: Token): Token = token
+                fun greet(who: String = "world"): String = who
+            }
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "PublicApiJavaInterop" }
+
+        assertEquals(5, issues.size, "Unexpected issues: ${issues.map { it.message }}")
+    }
+
+    @Test
+    fun `PublicApiJavaInterop allows JvmOverloads internal private and exempt declarations`() {
+        val issues = analyzeSource(
+            """
+            @JvmInline
+            value class InternalToken(val raw: String)
+
+            interface Contract {
+                fun run(timeout: Long = 10L)
+            }
+
+            enum class Mode(val label: String = "default") {
+                A,
+            }
+
+            sealed class Outcome(val code: Int = 0) {
+                data object Ok : Outcome()
+            }
+
+            open class Base : Contract {
+                override fun run(timeout: Long) = Unit
+                open fun handle(value: Int = 1) = value
+                @JvmOverloads
+                fun ok(value: Int = 1): Int = value
+                internal fun internalFn(token: InternalToken, x: UInt = 1u): UInt = x
+                private fun privateFn(x: ULong = 1u): ULong = x
+                suspend fun asyncFn(x: Int = 1): Int = x
+                inline fun <reified T> typed(flag: Boolean = false): Boolean = flag
+            }
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "PublicApiJavaInterop" }
+
+        assertEquals(emptyList<Issue>(), issues, "Unexpected issues: ${issues.map { it.message }}")
+    }
+
+    @Test
+    fun `PublicApiJavaInterop skips internal package declarations`() {
+        val issues = analyzeSource(
+            """
+            package io.mazewall.example.internal
+
+            fun helper(x: UInt = 1u): UInt = x
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "PublicApiJavaInterop" }
+
+        assertEquals(emptyList<Issue>(), issues)
+    }
+
+    @Test
+    fun `PublicApiJavaInterop supports unsigned-only configuration`() {
+        val issues = analyzeSource(
+            """
+            @JvmInline
+            value class Token(val raw: String)
+
+            class Service(val label: String = "a") {
+                fun ok(token: Token, count: Int = 1): Token = token
+                fun bad(id: UInt): ULong = id.toULong()
+            }
+            """.trimIndent(),
+            checkValueClasses = false,
+            checkMissingJvmOverloads = false,
+        ).filter { it.ruleInstance.id == "PublicApiJavaInterop" }
+
+        assertEquals(1, issues.size, "Unexpected issues: ${issues.map { it.message }}")
+        assertTrue(issues.single().message.contains("kotlin.UInt"))
+    }
+
     private fun analyzeSource(
         source: String,
         maxFileLength: Int = 800,
+        checkValueClasses: Boolean = true,
+        checkMissingJvmOverloads: Boolean = true,
     ): List<Issue> {
         val sourceFile = tempDir.resolve("Sample.kt")
         val configFile = tempDir.resolve("detekt.yml")
@@ -285,6 +374,11 @@ class MazewallDetektRulesTest {
                 MaxFileLength:
                     active: true
                     threshold: $maxFileLength
+                PublicApiJavaInterop:
+                    active: true
+                    checkUnsignedTypes: true
+                    checkValueClasses: $checkValueClasses
+                    checkMissingJvmOverloads: $checkMissingJvmOverloads
             """.trimIndent(),
         )
 

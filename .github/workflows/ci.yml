@@ -740,7 +740,7 @@ jobs:
                   fi
                   for task in "${tasks[@]}"; do
                       case "$task" in
-                          :platform:pitest|:enforcer:pitest|:profiler:pitest|:portals:runtime:pitest|:sbob:core:pitest|:sbob:runtime:pitest) ;;
+                          :platform:pitest|:enforcer:pitest|:profiler:pitest|:portals:runtime:pitest|:portals:worker:pitest|:portals:codegen:pitest|:sbob:schema:pitest|:sbob:core:pitest|:sbob:graalvm-feature:pitest|:sbob:cli:pitest|:sbob:runtime:pitest) ;;
                           *)
                               echo "ERROR: Unexpected PIT task token: $task" >&2
                               exit 1

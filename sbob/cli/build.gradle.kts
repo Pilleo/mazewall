@@ -1,6 +1,9 @@
+import java.math.BigDecimal
+
 plugins {
     id("mazewall.quality-conventions")
     id("mazewall.publishing-conventions")
+    id("mazewall.pitest-conventions")
     application
 }
 
@@ -59,4 +62,25 @@ dependencies {
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.junit.jupiter.params)
     testRuntimeOnly(libs.junit.platform.launcher)
+}
+
+pitest {
+    targetClasses.set(
+        setOf(
+            "io.mazewall.sbob.cli.SbobCli*",
+            "io.mazewall.sbob.cli.internal.CliArgsParser*",
+            "io.mazewall.sbob.cli.internal.CliCommandExecutor*",
+            "io.mazewall.sbob.cli.internal.SignatureAttacher*",
+        ),
+    )
+    targetTests.set(
+        setOf(
+            "io.mazewall.sbob.cli.SbobCliTest",
+        ),
+    )
+    timeoutConstInMillis.set(2000)
+    timeoutFactor.set(BigDecimal.valueOf(1.25))
+    coverageThreshold.set(87)
+    mutationThreshold.set(59)
+    testStrengthThreshold.set(63)
 }

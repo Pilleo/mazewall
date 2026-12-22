@@ -8,6 +8,8 @@ mazewall:
         active: false
     EnumStateWithNullablePayload:
         active: false
+    PublicApiJavaInterop:
+        active: false
 
 config:
     validation: true

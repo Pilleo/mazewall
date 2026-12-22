@@ -1,9 +1,11 @@
 import io.mazewall.build.configureJpmsModule
 import io.mazewall.build.registerKernelSourceSet
+import java.math.BigDecimal
 
 plugins {
     id("mazewall.quality-conventions")
     id("mazewall.publishing-conventions")
+    id("mazewall.pitest-conventions")
 }
 
 publishing {
@@ -87,4 +89,34 @@ tasks.register<JavaExec>("runPortalProfileDiagnostics") {
         configurations.getByName(profileDiagnostics.runtimeClasspathConfigurationName)
     mainClass.set("io.mazewall.portal.worker.PortalProfileDiagnosticsMain")
     jvmArgs("--enable-native-access=ALL-UNNAMED")
+}
+
+pitest {
+    targetClasses.set(
+        setOf(
+            "io.mazewall.portal.worker.PortalWorkerMachine*",
+            "io.mazewall.portal.worker.PortalBuiltinDispatch*",
+            "io.mazewall.portal.worker.PortalDispatcherRegistry*",
+            "io.mazewall.portal.worker.PortalDispatcherTable*",
+            "io.mazewall.portal.worker.PortalGeneratedDescriptors*",
+            "io.mazewall.portal.worker.PortalWorkerConstructionContext*",
+            "io.mazewall.portal.worker.PortalWorkerServiceRegistry*",
+        ),
+    )
+    targetTests.set(
+        setOf(
+            "io.mazewall.portal.worker.PortalWorkerMachineTest",
+            "io.mazewall.portal.worker.PortalBuiltinDispatchTest",
+            "io.mazewall.portal.worker.PortalDispatcherRegistryTest",
+            "io.mazewall.portal.worker.PortalDispatcherTableTest",
+            "io.mazewall.portal.worker.PortalGeneratedDescriptorTest",
+            "io.mazewall.portal.worker.PortalWorkerConstructionContextTest",
+            "io.mazewall.portal.worker.PortalWorkerServiceRegistryTest",
+        ),
+    )
+    timeoutConstInMillis.set(2000)
+    timeoutFactor.set(BigDecimal.valueOf(1.25))
+    coverageThreshold.set(92)
+    mutationThreshold.set(72)
+    testStrengthThreshold.set(76)
 }
