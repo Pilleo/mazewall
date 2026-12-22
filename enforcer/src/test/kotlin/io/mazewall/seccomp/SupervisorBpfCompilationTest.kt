@@ -41,7 +41,8 @@ class SupervisorBpfCompilationTest {
     @Test
     fun `profiler can observe operations without enforcement handlers`() {
         val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).addAction(SeccompAction.ACT_NOTIFY, Syscall.UNLINKAT).build()
-        BpfFilter.build(arch, policy.definition, profilingMode = true)
+        val program = BpfFilter.build(arch, policy.definition, profilingMode = true)
+        assertTrue(program.instructions.isNotEmpty())
     }
 
     @Test

@@ -3,15 +3,15 @@ package io.mazewall.portal.worker
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.PortalSignalFixture
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.io.TempDir
 import sun.misc.Signal
 import java.lang.management.ManagementFactory
 import java.lang.ref.Reference
-import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit.NANOSECONDS
 import java.util.concurrent.TimeUnit.SECONDS
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
@@ -19,28 +19,30 @@ import kotlin.test.assertTrue
 
 class PortalWorkerSignalIsolationTest {
     @Test
-    fun `actual worker signal scope reaches existing and new threads while preserving worker coordination`(
-        @TempDir dir: Path,
-    ) {
+    fun `actual worker signal scope reaches existing and new threads while preserving worker coordination`() {
         val deliveries = LinkedBlockingQueue<Signal>()
         val previous = Signal.handle(PortalSignalFixture.signal) { deliveries.add(it) }
         try {
-            runFixture(dir, "recipient") { recipient, recipientLog ->
-                awaitLine(recipient, recipientLog, "RECIPIENT_READY")
-                runFixture(dir, "sender", recipient.pid().toString()) { sender, senderLog ->
-                    awaitLine(sender, senderLog, "CONTROLS_SENT")
+            runFixture("recipient") { recipient ->
+                recipient.awaitLine("RECIPIENT_READY")
+                runFixture("sender", recipient.process.pid().toString()) { sender ->
+                    sender.awaitLine("CONTROLS_SENT")
                     assertEquals(PortalSignalFixture.signal, deliveries.poll(10, SECONDS), "broker control signal")
-                    awaitLine(recipient, recipientLog, "RECIPIENT_SIGNAL")
-                    sender.outputStream.bufferedWriter().use { it.write("install\n") }
+                    recipient.awaitLine("RECIPIENT_SIGNAL")
+                    sender.process.outputStream
+                        .bufferedWriter()
+                        .use { it.write("install\n") }
 
-                    assertTrue(sender.waitFor(30, SECONDS), Files.readString(senderLog))
-                    assertEquals(0, sender.exitValue(), Files.readString(senderLog))
-                    awaitLine(sender, senderLog, "SCOPED_SIGNALS_OK")
+                    assertTrue(sender.process.waitFor(30, SECONDS), sender.output())
+                    assertEquals(0, sender.process.exitValue(), sender.output())
+                    sender.awaitLine("SCOPED_SIGNALS_OK")
                     assertTrue(deliveries.isEmpty(), "worker delivered a signal to the broker")
-                    recipient.outputStream.bufferedWriter().use { it.write("done\n") }
-                    assertTrue(recipient.waitFor(10, SECONDS), Files.readString(recipientLog))
-                    assertEquals(0, recipient.exitValue(), Files.readString(recipientLog))
-                    assertEquals(1, Files.readAllLines(recipientLog).count { it == "RECIPIENT_SIGNAL" })
+                    recipient.process.outputStream
+                        .bufferedWriter()
+                        .use { it.write("done\n") }
+                    assertTrue(recipient.process.waitFor(10, SECONDS), recipient.output())
+                    assertEquals(0, recipient.process.exitValue(), recipient.output())
+                    assertEquals(1, recipient.lineCount("RECIPIENT_SIGNAL"))
                 }
             }
         } finally {
@@ -49,12 +51,10 @@ class PortalWorkerSignalIsolationTest {
     }
 
     private fun runFixture(
-        dir: Path,
         role: String,
         vararg arguments: String,
-        run: (Process, Path) -> Unit,
+        run: (FixtureProcess) -> Unit,
     ) {
-        val log = dir.resolve("$role.log")
         val command = listOf(
             Path.of(System.getProperty("java.home"), "bin", "java").toString(),
             "--enable-native-access=ALL-UNNAMED",
@@ -65,24 +65,61 @@ class PortalWorkerSignalIsolationTest {
             role,
         ) +
             arguments
-        val child = ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log.toFile()).start()
+        val child = ProcessBuilder(command).redirectErrorStream(true).start()
+        val fixture = FixtureProcess(child)
         try {
-            run(child, log)
+            run(fixture)
         } finally {
             if (child.isAlive) child.destroyForcibly()
             check(child.waitFor(10, SECONDS)) { "fixture process $role remained alive" }
+            fixture.closeReader()
         }
     }
 
-    private fun awaitLine(
-        child: Process,
-        log: Path,
-        line: String,
+    private class FixtureProcess(
+        val process: Process,
     ) {
-        val deadline = System.nanoTime() + SECONDS.toNanos(20)
-        while (line !in Files.readAllLines(log)) {
-            check(child.isAlive && System.nanoTime() < deadline) { "Missing $line:\n${Files.readString(log)}" }
-            Thread.sleep(10)
+        private val queue = LinkedBlockingQueue<String>()
+        private val captured = CopyOnWriteArrayList<String>()
+        private val reader =
+            Thread.ofPlatform().daemon().start {
+                try {
+                    process.inputStream.bufferedReader().useLines { lines ->
+                        lines.forEach { line ->
+                            captured += line
+                            queue.add(line)
+                        }
+                    }
+                } finally {
+                    queue.add(EOF_SENTINEL)
+                }
+            }
+
+        fun awaitLine(expected: String) {
+            if (expected in captured) return
+            val deadline = System.nanoTime() + SECONDS.toNanos(20)
+            while (true) {
+                val remaining = deadline - System.nanoTime()
+                check(remaining > 0) { "Missing $expected:\n${output()}" }
+                val next = queue.poll(remaining, NANOSECONDS)
+                check(next != null && next != EOF_SENTINEL) { "Missing $expected:\n${output()}" }
+                if (next == expected) return
+            }
+        }
+
+        fun lineCount(expected: String): Int {
+            reader.join(5_000)
+            return captured.count { it == expected }
+        }
+
+        fun output(): String = captured.joinToString("\n")
+
+        fun closeReader() {
+            reader.join(5_000)
+        }
+
+        private companion object {
+            const val EOF_SENTINEL = "\u0000__MAZEWALL_EOF__"
         }
     }
 }

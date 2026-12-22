@@ -34,6 +34,9 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
         }
         if (name == "compileKotlin") {
             allWarningsAsErrors.set(true)
+        } else if (name == "compileTestKotlin" && project.path != ":profiler-tier-e") {
+            freeCompilerArgs.add("-Xwarning-level=DEPRECATION:disabled")
+            allWarningsAsErrors.set(true)
         }
     }
 }

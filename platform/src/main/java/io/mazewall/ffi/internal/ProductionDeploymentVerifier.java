@@ -106,6 +106,38 @@ final class ProductionDeploymentVerifier {
             new LiveStackBootstrap.DependencyTarget("libjvm", 0x178cb88, "libjvm", 0xb0f040),
             new LiveStackBootstrap.DependencyTarget("libjvm", 0x178cba8, "libjvm", 0xb05e90));
 
+    @FunctionalInterface
+    interface WitnessLookup {
+        Class<?> load(String name) throws ClassNotFoundException;
+    }
+
+    record ObservationEnv(
+            String runtimeVersion,
+            String vmName,
+            String vendor,
+            String osName,
+            String osArch,
+            Path javaHome,
+            List<String> vmArguments,
+            List<String> classpath,
+            Map<String, String> fixedHashes,
+            WitnessLookup witnessLookup) {
+        static ObservationEnv current() {
+            ClassLoader systemLoader = ClassLoader.getSystemClassLoader();
+            return new ObservationEnv(
+                    System.getProperty("java.runtime.version"),
+                    System.getProperty("java.vm.name"),
+                    System.getProperty("java.vendor"),
+                    System.getProperty("os.name"),
+                    System.getProperty("os.arch"),
+                    Path.of(System.getProperty("java.home")),
+                    ManagementFactory.getRuntimeMXBean().getInputArguments(),
+                    List.of(System.getProperty("java.class.path").split(File.pathSeparator, -1)),
+                    FIXED_RUNTIME_HASHES,
+                    name -> Class.forName(name, false, systemLoader));
+        }
+    }
+
     private ProductionDeploymentVerifier() {}
 
     static String[] observe(LiveStackBootstrap.LiveDeploymentIdentity identity) {
@@ -285,9 +317,19 @@ final class ProductionDeploymentVerifier {
             List<String> classpath,
             List<String> baseNativeRoles,
             boolean allowOptionalZipSimd) {
+        checkManagedLayout(identity, artifacts, classpath, baseNativeRoles, allowOptionalZipSimd, ObservationEnv.current());
+    }
+
+    static void checkManagedLayout(
+            LiveStackBootstrap.LiveDeploymentIdentity identity,
+            Map<String, LiveStackBootstrap.ArtifactIdentity> artifacts,
+            List<String> classpath,
+            List<String> baseNativeRoles,
+            boolean allowOptionalZipSimd,
+            ObservationEnv env) {
         checkManagedPrefix(identity, artifacts, classpath, baseNativeRoles, allowOptionalZipSimd);
         try {
-            if (!List.of(System.getProperty("java.class.path").split(File.pathSeparator, -1)).equals(classpath)) {
+            if (!env.classpath().equals(classpath)) {
                 throw new UnsupportedOperationException("live deployment: actual managed classpath");
             }
             var files = new ArrayList<Path>();
@@ -334,7 +376,7 @@ final class ProductionDeploymentVerifier {
                             "io.mazewall.ffi.internal.OwnedStackScopingPackagedWorkload"));
             for (String role : MANAGED_ROLES) {
                 for (String name : witnesses.get(role)) {
-                    var type = Class.forName(name, false, ClassLoader.getSystemClassLoader());
+                    var type = env.witnessLookup().load(name);
                     checkManagedWitness(type, artifacts.get(role).canonicalPath());
                     String expectedPackage = role.equals("enforcer") ? "io.mazewall.ffi.enforcer.internal" : LiveStackBootstrap.class.getPackageName();
                     if (List.of("helper", "enforcer", "managed_fixture").contains(role)
@@ -343,8 +385,8 @@ final class ProductionDeploymentVerifier {
                     }
                 }
             }
-            checkBridgeSignature(Class.forName("io.mazewall.ffi.internal.OwnedStackScopingPackagedBridge", false, ClassLoader.getSystemClassLoader()));
-            checkFixtureSignature(Class.forName("io.mazewall.ffi.internal.OwnedStackScopingPackagedFixture", false, ClassLoader.getSystemClassLoader()));
+            checkBridgeSignature(env.witnessLookup().load("io.mazewall.ffi.internal.OwnedStackScopingPackagedBridge"));
+            checkFixtureSignature(env.witnessLookup().load("io.mazewall.ffi.internal.OwnedStackScopingPackagedFixture"));
         } catch (IOException | URISyntaxException | NoSuchAlgorithmException | ReflectiveOperationException failure) {
             throw new UnsupportedOperationException("live deployment: managed component inspection", failure);
         }
@@ -357,20 +399,31 @@ final class ProductionDeploymentVerifier {
             boolean requireStrictSource,
             boolean includeSyslookup,
             List<String> roles) throws IOException, URISyntaxException, NoSuchAlgorithmException, ClassNotFoundException {
-        if (!PINNED_RUNTIME_VERSION.equals(System.getProperty("java.runtime.version"))
-                || !PINNED_VM_NAME.equals(System.getProperty("java.vm.name"))
-                || !PINNED_VENDOR.equals(System.getProperty("java.vendor"))
-                || !PINNED_OS.equals(System.getProperty("os.name"))
-                || !PINNED_ARCH.equals(System.getProperty("os.arch"))) {
+        return verifyDeploymentInputs(identity, retransform, fixture, requireStrictSource, includeSyslookup, roles, ObservationEnv.current());
+    }
+
+    static Map<String, LiveStackBootstrap.ArtifactIdentity> verifyDeploymentInputs(
+            LiveStackBootstrap.LiveDeploymentIdentity identity,
+            boolean retransform,
+            LiveStackBootstrap.RetransformFixture fixture,
+            boolean requireStrictSource,
+            boolean includeSyslookup,
+            List<String> roles,
+            ObservationEnv env) throws IOException, URISyntaxException, NoSuchAlgorithmException, ClassNotFoundException {
+        if (!PINNED_RUNTIME_VERSION.equals(env.runtimeVersion())
+                || !PINNED_VM_NAME.equals(env.vmName())
+                || !PINNED_VENDOR.equals(env.vendor())
+                || !PINNED_OS.equals(env.osName())
+                || !PINNED_ARCH.equals(env.osArch())) {
             throw new UnsupportedOperationException("live deployment: runtime mismatch");
         }
-        var actualArguments = ManagementFactory.getRuntimeMXBean().getInputArguments();
+        var actualArguments = env.vmArguments();
         if (!actualArguments.equals(identity.effectiveVmArguments())) {
             throw new UnsupportedOperationException("live deployment: effective VM arguments mismatch");
         }
         checkRequiredFlags(actualArguments, BASE_REQUIRED_FLAGS, true);
         checkNoForbiddenVmArguments(actualArguments, retransform, "live deployment: incompatible launch participant/override");
-        var classpath = List.of(System.getProperty("java.class.path").split(File.pathSeparator, -1));
+        var classpath = env.classpath();
         if (!classpath.equals(identity.orderedClasspath()) || classpath.isEmpty()
                 || LiveStackBootstrap.class.getClassLoader() != ClassLoader.getSystemClassLoader()
                 || LiveStackBootstrap.class.getModule() != ClassLoader.getSystemClassLoader().getUnnamedModule()) {
@@ -379,9 +432,9 @@ final class ProductionDeploymentVerifier {
         if (!identity.sourceEvidenceId().matches("sha256:[0-9a-f]{64}") || !identity.helperArtifactId().equals("helper")) {
             throw new UnsupportedOperationException("live deployment: missing source/build evidence identity");
         }
-        var fixedHashes = new HashMap<>(FIXED_RUNTIME_HASHES);
+        var fixedHashes = new HashMap<>(env.fixedHashes());
         if (retransform) {
-            fixedHashes.put("libinstrument", RETRANSFORM_LIBINSTRUMENT_HASH);
+            fixedHashes.putIfAbsent("libinstrument", RETRANSFORM_LIBINSTRUMENT_HASH);
         }
         if (identity.artifacts().size() != roles.size()) {
             throw new UnsupportedOperationException("live deployment: artifact set");
@@ -414,7 +467,7 @@ final class ProductionDeploymentVerifier {
                 throw new UnsupportedOperationException("live deployment: non-ELF build identity");
             }
         }
-        var home = Path.of(System.getProperty("java.home"));
+        var home = env.javaHome();
         var relative = new HashMap<>(Map.of(
                 "java", "bin/java", "release", "release", "modules", "lib/modules",
                 "libjvm", "lib/server/libjvm.so", "libjava", "lib/libjava.so", "libnio", "lib/libnio.so"));
@@ -437,7 +490,7 @@ final class ProductionDeploymentVerifier {
                     || !actualArguments.contains(expectedJavaAgent)) {
                 throw new UnsupportedOperationException("live deployment: extra/renamed/substituted retransform javaagent");
             }
-            Class<?> controller = Class.forName(fixture.controllerClass(), false, ClassLoader.getSystemClassLoader());
+            Class<?> controller = env.witnessLookup().load(fixture.controllerClass());
             checkManagedWitness(controller, retransformJarPath);
         }
         for (String entry : classpath) {
@@ -461,6 +514,10 @@ final class ProductionDeploymentVerifier {
     }
 
     private static String[] observeCheckedV2(LiveStackBootstrap.LiveDeploymentIdentity identity, String[] witnessNames) throws Exception {
+        return observeCheckedV2(identity, witnessNames, ObservationEnv.current());
+    }
+
+    static String[] observeCheckedV2(LiveStackBootstrap.LiveDeploymentIdentity identity, String[] witnessNames, ObservationEnv env) throws Exception {
         if (identity == null || witnessNames == null || witnessNames.length < 5 || witnessNames.length > 64) {
             throw new UnsupportedOperationException("live deployment: invalid v2 inputs");
         }
@@ -473,11 +530,11 @@ final class ProductionDeploymentVerifier {
         if (!seenWitnesses.containsAll(V2_CORE_WITNESSES)) {
             throw new UnsupportedOperationException("live deployment: missing core witness");
         }
-        var runtimeVersion = System.getProperty("java.runtime.version");
-        var vmName = System.getProperty("java.vm.name");
-        var vendor = System.getProperty("java.vendor");
-        var osName = System.getProperty("os.name");
-        var osArch = System.getProperty("os.arch");
+        var runtimeVersion = env.runtimeVersion();
+        var vmName = env.vmName();
+        var vendor = env.vendor();
+        var osName = env.osName();
+        var osArch = env.osArch();
         if (runtimeVersion == null || runtimeVersion.isBlank()
                 || vmName == null || vmName.isBlank()
                 || vendor == null || vendor.isBlank()
@@ -485,7 +542,7 @@ final class ProductionDeploymentVerifier {
             throw new UnsupportedOperationException("live deployment: runtime mismatch");
         }
         var runtime = List.of(runtimeVersion, vmName, vendor, osName, osArch);
-        var arguments = ManagementFactory.getRuntimeMXBean().getInputArguments();
+        var arguments = env.vmArguments();
         if (arguments.size() > 128) throw new UnsupportedOperationException("live deployment: too many arguments");
         checkRequiredFlags(arguments, V2_REQUIRED_FLAGS, false);
         checkNoForbiddenVmArguments(arguments, false, "live deployment: launch participant");
@@ -495,7 +552,7 @@ final class ProductionDeploymentVerifier {
             throw new UnsupportedOperationException("live deployment: requested routes");
         }
         checkAgentArgument(identity, arguments);
-        var classpath = List.of(System.getProperty("java.class.path").split(File.pathSeparator, -1));
+        var classpath = env.classpath();
         if (classpath.size() < 2 || classpath.size() > 64) {
             throw new UnsupportedOperationException("live deployment: classpath count");
         }
@@ -503,12 +560,12 @@ final class ProductionDeploymentVerifier {
         var hashes = new ArrayList<String>();
         measureClasspath(classpath, paths, hashes);
         var projection = new ArrayList<String>();
-        appendObservedHeader(projection, "mazewall-observed-java/2", runtime, arguments, paths, hashes);
+        appendObservedHeader(projection, "mazewall-observed-java/2", runtime, env.javaHome(), arguments, paths, hashes);
         projection.add(Integer.toString(witnessNames.length));
         var systemLoader = ClassLoader.getSystemClassLoader();
         var unnamedModule = systemLoader.getUnnamedModule();
         for (int i = 0; i < witnessNames.length; i++) {
-            var type = Class.forName(witnessNames[i], false, systemLoader);
+            var type = env.witnessLookup().load(witnessNames[i]);
             var source = type.getProtectionDomain().getCodeSource();
             if (type.getClassLoader() != systemLoader || type.getModule() != unnamedModule || source == null) {
                 throw new UnsupportedOperationException("live deployment: witness loader/module");
@@ -526,10 +583,11 @@ final class ProductionDeploymentVerifier {
         return validateAndCopyProjection(projection);
     }
 
-    private static void appendObservedHeader(
+    static void appendObservedHeader(
             List<String> projection,
             String version,
             List<String> runtime,
+            Path javaHome,
             List<String> arguments,
             List<Path> paths,
             List<String> hashes) throws Exception {
@@ -537,7 +595,6 @@ final class ProductionDeploymentVerifier {
         projection.add("CLOSED_V1");
         projection.add("ONLY");
         projection.addAll(runtime);
-        var javaHome = Path.of(System.getProperty("java.home"));
         if (!javaHome.isAbsolute() || !javaHome.toRealPath().equals(javaHome)) {
             throw new UnsupportedOperationException("live deployment: Java home");
         }
@@ -555,7 +612,7 @@ final class ProductionDeploymentVerifier {
         }
     }
 
-    private static void checkAgentArgument(LiveStackBootstrap.LiveDeploymentIdentity identity, List<String> arguments) throws Exception {
+    static void checkAgentArgument(LiveStackBootstrap.LiveDeploymentIdentity identity, List<String> arguments) throws Exception {
         var agents = identity.artifacts().stream().filter(artifact -> artifact.role().equals("agent")).toList();
         if (agents.size() != 1) throw new UnsupportedOperationException("live deployment: requested agent");
         if (arguments.stream().filter(arg -> arg.startsWith("-agentpath:")).count() != 1
@@ -571,7 +628,7 @@ final class ProductionDeploymentVerifier {
         }
     }
 
-    private static void measureClasspath(List<String> classpath, List<Path> paths, List<String> hashes) throws Exception {
+    static void measureClasspath(List<String> classpath, List<Path> paths, List<String> hashes) throws Exception {
         var names = new HashSet<String>();
         for (String entry : classpath) {
             var path = Path.of(entry);
@@ -600,7 +657,7 @@ final class ProductionDeploymentVerifier {
         }
     }
 
-    private static String[] validateAndCopyProjection(List<String> projection) throws Exception {
+    static String[] validateAndCopyProjection(List<String> projection) throws Exception {
         int total = 0;
         for (String field : projection) {
             if (field.indexOf('\0') >= 0) throw new UnsupportedOperationException("live deployment: NUL field");
@@ -615,12 +672,19 @@ final class ProductionDeploymentVerifier {
     }
 
     private static String[] observeChecked(LiveStackBootstrap.LiveDeploymentIdentity identity) throws Exception {
-        var runtime = List.of(System.getProperty("java.runtime.version"), System.getProperty("java.vm.name"),
-                System.getProperty("java.vendor"), System.getProperty("os.name"), System.getProperty("os.arch"));
-        if (!runtime.equals(List.of(PINNED_RUNTIME_VERSION, PINNED_VM_NAME, PINNED_VENDOR, PINNED_OS, PINNED_ARCH))) {
+        return observeChecked(identity, ObservationEnv.current());
+    }
+
+    static String[] observeChecked(LiveStackBootstrap.LiveDeploymentIdentity identity, ObservationEnv env) throws Exception {
+        if (!PINNED_RUNTIME_VERSION.equals(env.runtimeVersion())
+                || !PINNED_VM_NAME.equals(env.vmName())
+                || !PINNED_VENDOR.equals(env.vendor())
+                || !PINNED_OS.equals(env.osName())
+                || !PINNED_ARCH.equals(env.osArch())) {
             throw new UnsupportedOperationException("live deployment: runtime mismatch");
         }
-        var arguments = ManagementFactory.getRuntimeMXBean().getInputArguments();
+        var runtime = List.of(env.runtimeVersion(), env.vmName(), env.vendor(), env.osName(), env.osArch());
+        var arguments = env.vmArguments();
         if (arguments.size() > 128) throw new UnsupportedOperationException("live deployment: too many arguments");
         checkRequiredFlags(arguments, BASE_REQUIRED_FLAGS, false);
         checkNoForbiddenVmArguments(arguments, false, "live deployment: launch participant");
@@ -628,18 +692,18 @@ final class ProductionDeploymentVerifier {
             throw new UnsupportedOperationException("live deployment: requested routes");
         }
         checkAgentArgument(identity, arguments);
-        var classpath = List.of(System.getProperty("java.class.path").split(File.pathSeparator, -1));
+        var classpath = env.classpath();
         if (classpath.size() != 7) throw new UnsupportedOperationException("live deployment: classpath count");
         var paths = new ArrayList<Path>();
         var hashes = new ArrayList<String>();
         measureClasspath(classpath, paths, hashes);
         var projection = new ArrayList<String>();
-        appendObservedHeader(projection, "mazewall-observed-java/1", runtime, arguments, paths, hashes);
+        appendObservedHeader(projection, "mazewall-observed-java/1", runtime, env.javaHome(), arguments, paths, hashes);
         projection.add(Integer.toString(V1_WITNESSES.size()));
         var systemLoader = ClassLoader.getSystemClassLoader();
         var unnamedModule = systemLoader.getUnnamedModule();
         for (int i = 0; i < V1_WITNESSES.size(); i++) {
-            var type = Class.forName(V1_WITNESSES.get(i), false, systemLoader);
+            var type = env.witnessLookup().load(V1_WITNESSES.get(i));
             var source = type.getProtectionDomain().getCodeSource();
             if (type.getClassLoader() != systemLoader || type.getModule() != unnamedModule || source == null) {
                 throw new UnsupportedOperationException("live deployment: witness loader/module");

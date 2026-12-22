@@ -80,7 +80,7 @@ class SocketHelperPrewarmTest {
             object : SocketHelper {
                 override fun execute(
                     operation: SocketOperation,
-                    descriptor: SupervisorOwnedFd,
+                    socket: SupervisorOwnedFd,
                 ): SocketHelperResult = error("prewarm must not perform an operation")
 
                 override fun close() {

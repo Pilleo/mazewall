@@ -27,8 +27,27 @@ sourceSets.test {
     resources.setSrcDirs(listOf("tests/repository/src/test/resources"))
 }
 
+val assertionReachabilityModules =
+    listOf(
+        ":platform",
+        ":enforcer",
+        ":profiler",
+        ":portals:runtime",
+        ":portals:codegen",
+        ":portals:worker",
+        ":sbob:schema",
+        ":sbob:core",
+        ":sbob:graalvm-feature",
+        ":sbob:cli",
+        ":sbob:gradle-plugin",
+        ":sbob:runtime",
+        ":sbob:agent",
+        ":sbob:spring-boot",
+    )
+
 tasks.named<Test>("test") {
     useJUnitPlatform()
+    dependsOn(assertionReachabilityModules.map { "$it:testClasses" })
     classpath += sbobRuntimeArchUnit
     // SingletonProviderArchitectureTest + PackageCycleArchitectureTest share one CacheMode.FOREVER ArchUnit import.
     maxParallelForks = 1

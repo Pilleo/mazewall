@@ -25,6 +25,7 @@ import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertDoesNotThrow
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
@@ -73,7 +74,7 @@ class LandlockFailureModeTest {
     @Test
     fun `test handleUnsupportedLandlock with WARN_AND_BYPASS`() {
         System.setProperty("io.mazewall.fallback", "WARN_AND_BYPASS")
-        Landlock.handleUnsupportedLandlock()
+        assertDoesNotThrow { Landlock.handleUnsupportedLandlock() }
     }
 
     @Test

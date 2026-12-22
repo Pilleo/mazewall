@@ -484,4 +484,312 @@ class SubprocessUserNotifCollectorTest {
         assertEquals(1, overrideCalls, "CONNECT after EXECVE must re-inspect socket kind instead of reusing pre-exec cache")
         assertTrue(result.observations.any { it is ProfileObservation.Connect && it.endpoint.host.startsWith("udp:10.0.0.1") })
     }
+
+    @Test
+    fun `evaluateSessionGate accepts EXECVEAT as initial child exec`() {
+        val spawner = Tid(100)
+        val child = Tid(200)
+        val awaiting = SessionGateState.AwaitingInitialChildExec(spawner)
+        val observing = SessionGateState.ObservingChildTree(spawner)
+        assertEquals(
+            observing to GateAction.RECORD_AND_CONTINUE,
+            SubprocessUserNotifCollector.evaluateSessionGate(awaiting, child, Syscall.EXECVEAT),
+        )
+    }
+
+    @Test
+    fun `requestStop writes wakeup counter when live and is safe after close`() {
+        val engine = MockNativeEngine()
+        var writes = 0
+        engine.subprocess.onEventfd = { _, _ ->
+            LinuxNative.SyscallResult.Success(30L, listOf(NativeDescriptorReceipt.acquired(30)))
+        }
+        engine.memory.onWrite = { _, _, _ ->
+            writes++
+            LinuxNative.SyscallResult.Success(8L)
+        }
+        val collector = SubprocessUserNotifCollector(engine, Arch.AMD64, 10, SubprocessIoUringMode.DENY)
+        collector.requestStop()
+        assertEquals(1, writes)
+        collector.close()
+        collector.requestStop()
+        assertEquals(1, writes)
+    }
+
+    @Test
+    fun `poll errors and ready poll flags handle EINTR fatal POLLERR POLLNVAL stop-fd and empty revents`() {
+        val arch = Arch.AMD64
+        val spawner = Tid(10)
+        // EINTR then empty revents then POLLERR
+        val rErr =
+            runPollScenario(
+                arch,
+                spawner,
+                listOf(
+                    { _, _ -> err(NativeConstants.EINTR) },
+                    { fds, _ ->
+                        PollFdSegment.of(fds.asSlice(0L, Layouts.POLLFD_SIZE)).setRevents(0)
+                        ok(1L)
+                    },
+                    { fds, _ ->
+                        PollFdSegment.of(fds.asSlice(0L, Layouts.POLLFD_SIZE)).setRevents(NativeConstants.POLLERR)
+                        ok(1L)
+                    },
+                ),
+            )
+        assertFalse(rErr.drainComplete)
+        assertTrue(rErr.warnings.any { it.contains("POLLERR") })
+
+        // Fatal poll errno
+        val rFatal = runPollScenario(arch, spawner, listOf { _, _ -> err(NativeConstants.EIO) })
+        assertFalse(rFatal.drainComplete)
+        assertTrue(rFatal.warnings.any { it.contains("errno=${NativeConstants.EIO}") })
+
+        // POLLNVAL
+        val rNval =
+            runPollScenario(
+                arch,
+                spawner,
+                listOf { fds, _ ->
+                    PollFdSegment.of(fds.asSlice(0L, Layouts.POLLFD_SIZE)).setRevents(NativeConstants.POLLNVAL)
+                    ok(1L)
+                },
+            )
+        assertFalse(rNval.drainComplete)
+
+        // stop-fd POLLIN
+        val rStop =
+            runPollScenario(
+                arch,
+                spawner,
+                listOf { fds, _ ->
+                    PollFdSegment.of(fds.asSlice(Layouts.POLLFD_SIZE, Layouts.POLLFD_SIZE)).setRevents(NativeConstants.POLLIN)
+                    ok(1L)
+                },
+            )
+        assertFalse(rStop.drainComplete)
+    }
+
+    @Test
+    fun `receiveAndHandleOnce handles EAGAIN EINTR EBADF and fatal errno`() {
+        val arch = Arch.AMD64
+        val spawner = Tid(10)
+        val recvResults =
+            ArrayDeque(
+                listOf(
+                    err(NativeConstants.EAGAIN),
+                    err(NativeConstants.EINTR),
+                    err(NativeConstants.EBADF),
+                ),
+            )
+        val closed =
+            runPollScenario(
+                arch,
+                spawner,
+                listOf(
+                    { fds, _ ->
+                        PollFdSegment.of(fds.asSlice(0L, Layouts.POLLFD_SIZE)).setRevents(NativeConstants.POLLIN)
+                        ok(1L)
+                    },
+                    { fds, _ ->
+                        PollFdSegment.of(fds.asSlice(0L, Layouts.POLLFD_SIZE)).setRevents(NativeConstants.POLLIN)
+                        ok(1L)
+                    },
+                    { fds, _ ->
+                        PollFdSegment.of(fds.asSlice(0L, Layouts.POLLFD_SIZE)).setRevents(NativeConstants.POLLIN)
+                        ok(1L)
+                    },
+                ),
+                onRecv = { recvResults.removeFirst() },
+            )
+        assertFalse(closed.drainComplete)
+        assertTrue(closed.warnings.any { it.contains("EBADF") })
+
+        val failed =
+            runPollScenario(
+                arch,
+                spawner,
+                listOf { fds, _ ->
+                    PollFdSegment.of(fds.asSlice(0L, Layouts.POLLFD_SIZE)).setRevents(NativeConstants.POLLIN)
+                    ok(1L)
+                },
+                onRecv = { err(NativeConstants.EINVAL) },
+            )
+        assertFalse(failed.drainComplete)
+        assertTrue(failed.warnings.any { it.contains("errno=${NativeConstants.EINVAL}") })
+    }
+
+    @Test
+    fun `extractBind extractOpen extractPathBearing extractSocket cache and extractConnect cover all branches`() {
+        val arch = Arch.AMD64
+        val child = Tid(20)
+        val unixSock = byteArrayOf(1, 0) + "/tmp/test.sock".encodeToByteArray() + byteArrayOf(0)
+        val inetLoopback = byteArrayOf(2, 0, 0x00, 0x50, 127, 0, 0, 1) + ByteArray(8)
+        val inetRemote = byteArrayOf(2, 0, 0x1F, 0x90.toByte(), 10, 0, 0, 2) + ByteArray(8)
+        val openHow = ByteArray(24)
+        ByteBuffer.wrap(openHow).order(ByteOrder.nativeOrder()).putLong(0, 0x02L)
+        val reader =
+            object : ProfilerMemoryReader {
+                context(arena: NativeArena)
+                override fun readStringFromProcess(
+                    tid: Tid,
+                    remoteAddr: Long,
+                    maxLen: Int,
+                ): String? = "/tmp/file"
+
+                context(arena: NativeArena)
+                override fun readBytes(
+                    tid: Tid,
+                    remoteAddr: Long,
+                    len: Int,
+                ): ByteArray? =
+                    when (remoteAddr) {
+                        0x10L -> unixSock.copyOf(len)
+                        0x20L -> inetLoopback.copyOf(len)
+                        0x30L -> inetRemote.copyOf(len)
+                        0x40L -> openHow
+                        else -> null
+                    }
+
+                context(arena: NativeArena)
+                override fun resolveExecutable(tid: Tid): String? = "/usr/bin/app"
+            }
+
+        val notifications =
+            listOf(
+                Triple(child.value, 999999, LongArray(6)), // unknown syscall -> CONTINUE_AND_DISCARD
+                Triple(child.value, Syscall.EXECVE.numberFor(arch), longArrayOf(0x100L, 0L, 0L, 0L, 0L, 0L)),
+                Triple(child.value, Syscall.BIND.numberFor(arch), longArrayOf(3L, 0x10L, unixSock.size.toLong(), 0L, 0L, 0L)),
+                Triple(child.value, Syscall.BIND.numberFor(arch), longArrayOf(3L, 0x20L, 16L, 0L, 0L, 0L)),
+                Triple(child.value, Syscall.BIND.numberFor(arch), longArrayOf(3L, 0x99L, 16L, 0L, 0L, 0L)),
+                Triple(child.value, Syscall.OPEN.numberFor(arch), longArrayOf(0x100L, 0L, 0L, 0L, 0L, 0L)),
+                Triple(child.value, Syscall.OPENAT2.numberFor(arch), longArrayOf(-100L, 0x100L, 0x40L, 24L, 0L, 0L)),
+                Triple(child.value, Syscall.CREAT.numberFor(arch), longArrayOf(0x100L, 0x1B6L, 0L, 0L, 0L, 0L)),
+                Triple(child.value, Syscall.UNLINKAT.numberFor(arch), longArrayOf(-100L, 0x100L, 0L, 0L, 0L, 0L)),
+                // Socket cache transitions: Homogeneous(Tcp) -> same -> Heterogeneous -> stays Heterogeneous
+                Triple(child.value, Syscall.SOCKET.numberFor(arch), longArrayOf(NativeConstants.AF_INET.toLong(), NativeConstants.SOCK_STREAM.toLong(), 0L, 0L, 0L, 0L)),
+                Triple(child.value, Syscall.SOCKET.numberFor(arch), longArrayOf(NativeConstants.AF_INET.toLong(), NativeConstants.SOCK_STREAM.toLong(), 0L, 0L, 0L, 0L)),
+                Triple(child.value, Syscall.CONNECT.numberFor(arch), longArrayOf(3L, 0x30L, 16L, 0L, 0L, 0L)),
+                Triple(child.value, Syscall.SOCKET.numberFor(arch), longArrayOf(NativeConstants.AF_INET.toLong(), NativeConstants.SOCK_DGRAM.toLong(), 0L, 0L, 0L, 0L)),
+                Triple(child.value, Syscall.SOCKET.numberFor(arch), longArrayOf(NativeConstants.AF_INET.toLong(), NativeConstants.SOCK_RAW.toLong(), 1L, 0L, 0L, 0L)),
+                Triple(child.value, Syscall.CONNECT.numberFor(arch), longArrayOf(3L, 0x20L, 16L, 0L, 0L, 0L)),
+                Triple(child.value, Syscall.CONNECT.numberFor(arch), longArrayOf(3L, 0x30L, 16L, 0L, 0L, 0L)),
+                Triple(child.value, Syscall.CONNECT.numberFor(arch), longArrayOf(3L, 0x99L, 16L, 0L, 0L, 0L)),
+            )
+
+        val result =
+            collectNotifications(arch, Tid(10), notifications, reader) { _, _, _, _ ->
+                SocketKind.Unknown
+            }
+        assertTrue(result.observations.any { it is ProfileObservation.Syscall && it.name == Syscall.CREAT.name && it.paths == listOf("/tmp/test.sock") })
+        assertTrue(result.observations.any { it is ProfileObservation.Syscall && it.name == Syscall.BIND.name })
+        assertTrue(result.observations.any { it is ProfileObservation.Syscall && it.name == Syscall.OPEN.name })
+        assertTrue(result.observations.any { it is ProfileObservation.Syscall && it.name == Syscall.OPENAT2.name })
+        assertTrue(result.observations.any { it is ProfileObservation.Syscall && it.name == Syscall.UNLINKAT.name })
+        assertTrue(result.observations.any { it is ProfileObservation.Connect && it.endpoint.host == "127.0.0.1" })
+        assertTrue(result.warnings.any { it.contains("could not verify socket protocol") })
+    }
+
+    @Test
+    fun `extractOpen with uninspectable OPENAT2 flags marks drainComplete false`() {
+        val arch = Arch.AMD64
+        val child = Tid(20)
+        val reader =
+            object : ProfilerMemoryReader {
+                context(arena: NativeArena)
+                override fun readStringFromProcess(
+                    tid: Tid,
+                    remoteAddr: Long,
+                    maxLen: Int,
+                ): String? = "/tmp/file"
+
+                context(arena: NativeArena)
+                override fun readBytes(
+                    tid: Tid,
+                    remoteAddr: Long,
+                    len: Int,
+                ): ByteArray? = null
+            }
+        val result =
+            collectNotifications(
+                arch,
+                Tid(10),
+                listOf(
+                    Triple(child.value, Syscall.EXECVE.numberFor(arch), longArrayOf(0x100L, 0L, 0L, 0L, 0L, 0L)),
+                    Triple(child.value, Syscall.OPENAT2.numberFor(arch), longArrayOf(-100L, 0x100L, 0x40L, 24L, 0L, 0L)),
+                ),
+                reader,
+            )
+        assertFalse(result.drainComplete)
+        assertTrue(result.warnings.any { it.contains("OPENAT2 open flags could not be verified") })
+    }
+
+    private fun ok(value: Long): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success(value)
+
+    private fun err(errno: Int): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Error(errno, -1L)
+
+    private fun runPollScenario(
+        arch: Arch,
+        spawner: Tid,
+        pollSteps: List<(ManagedSegment, Long) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>>,
+        onRecv: () -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { err(NativeConstants.EAGAIN) },
+    ): SubprocessCollectionResult {
+        val queue = ArrayDeque(pollSteps)
+        val engine = MockNativeEngine()
+        engine.subprocess.onEventfd = { _, _ ->
+            LinuxNative.SyscallResult.Success(30L, listOf(NativeDescriptorReceipt.acquired(30)))
+        }
+        engine.onPoll = { fds, nfds, _ ->
+            queue.removeFirstOrNull()?.invoke(fds, nfds) ?: run {
+                PollFdSegment.of(fds.asSlice(0L, Layouts.POLLFD_SIZE)).setRevents(NativeConstants.POLLHUP)
+                LinuxNative.SyscallResult.Success(1L)
+            }
+        }
+        engine.onIoctl = { _, req, _ ->
+            if (req == NativeConstants.SECCOMP_IOCTL_NOTIF_RECV) onRecv() else LinuxNative.SyscallResult.Success(0L)
+        }
+        val listenerFd = NativeDescriptorReceipt.acquired(25).consume(FileDescriptorRole.SeccompNotif)
+        return SubprocessUserNotifCollector(engine, arch, 32, SubprocessIoUringMode.DENY).collect(listenerFd, spawner)
+    }
+
+    private fun collectNotifications(
+        arch: Arch,
+        spawner: Tid,
+        items: List<Triple<Int, Int, LongArray>>,
+        reader: ProfilerMemoryReader,
+        socketKindOverride: ((Tid, Int, Long, FileDescriptor<FileDescriptorRole.SeccompNotif, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership.Owned>) -> SocketKind)? = null,
+    ): SubprocessCollectionResult {
+        val queue = ArrayDeque(items.mapIndexed { idx, triple -> (idx + 1L) to triple })
+        var current: Pair<Long, Triple<Int, Int, LongArray>>? = null
+        val engine = MockNativeEngine()
+        engine.subprocess.onEventfd = { _, _ ->
+            LinuxNative.SyscallResult.Success(30L, listOf(NativeDescriptorReceipt.acquired(30)))
+        }
+        engine.onPoll = { fds, _, _ ->
+            val pfd0 = PollFdSegment.of(fds.asSlice(0L, Layouts.POLLFD_SIZE))
+            current = queue.removeFirstOrNull()
+            pfd0.setRevents(if (current != null) NativeConstants.POLLIN else NativeConstants.POLLHUP)
+            LinuxNative.SyscallResult.Success(1L)
+        }
+        engine.onIoctl = { _, req, seg ->
+            if (req == NativeConstants.SECCOMP_IOCTL_NOTIF_RECV) {
+                val data = current
+                if (data == null) {
+                    LinuxNative.SyscallResult.Error(NativeConstants.EAGAIN, -1L)
+                } else {
+                    seg.writeLong(Layouts.SECCOMP_NOTIF_ID_OFFSET, data.first)
+                    seg.writeInt(Layouts.SECCOMP_NOTIF_PID_OFFSET, data.second.first)
+                    seg.writeInt(Layouts.SECCOMP_NOTIF_NR_OFFSET, data.second.second)
+                    for (i in 0..5) {
+                        seg.writeLong(Layouts.SECCOMP_NOTIF_ARGS_OFFSET + i * 8L, data.second.third[i])
+                    }
+                    LinuxNative.SyscallResult.Success(0L)
+                }
+            } else {
+                LinuxNative.SyscallResult.Success(0L)
+            }
+        }
+        val listenerFd = NativeDescriptorReceipt.acquired(25).consume(FileDescriptorRole.SeccompNotif)
+        return SubprocessUserNotifCollector(engine, arch, 64, SubprocessIoUringMode.DENY, reader, socketKindOverride).collect(listenerFd, spawner)
+    }
 }

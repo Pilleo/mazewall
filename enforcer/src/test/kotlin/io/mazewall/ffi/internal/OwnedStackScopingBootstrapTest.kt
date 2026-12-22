@@ -171,7 +171,7 @@ internal fun captureSynthetic257(
     )
     val preparation = runtime.admitScopingPreparation()
     val ready = kotlin.test.assertIs<io.mazewall.platform.engine.LiveSetup.Ready<*>>(
-        invokeCaptureAdmittedForTest(runtime, preparation, inputs, recording.contexts, { _ -> Unit }, { _ -> Unit }),
+        invokeCaptureAdmittedForTest(runtime, preparation, inputs, recording.contexts, { }, { }),
     )
     return preparation to kotlin.test.assertIs<io.mazewall.enforcer.api.execution.PreparedStackScoping>(ready.value)
 }

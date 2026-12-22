@@ -67,6 +67,7 @@ pitest {
             "io.mazewall.sbob.schema.SchemaCodecAndModelTest",
             "io.mazewall.sbob.schema.SchemaEdgeCasesTest",
             "io.mazewall.sbob.schema.WaiverPatternTest",
+            "io.mazewall.sbob.schema.SbobBundleManifestTest",
         ),
     )
     timeoutConstInMillis.set(2000)

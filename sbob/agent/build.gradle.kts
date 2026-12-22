@@ -7,10 +7,12 @@ import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.bundling.Jar
 import org.gradle.api.tasks.testing.Test
 import org.gradle.process.CommandLineArgumentProvider
+import java.math.BigDecimal
 
 plugins {
     id("mazewall.quality-conventions")
     id("mazewall.publishing-conventions")
+    id("mazewall.pitest-conventions")
 }
 
 base {
@@ -135,4 +137,27 @@ dependencies {
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.junit.jupiter.params)
     testRuntimeOnly(libs.junit.platform.launcher)
+}
+
+pitest {
+    targetClasses.set(
+        setOf(
+            "io.mazewall.sbob.agent.AgentOptions*",
+            "io.mazewall.sbob.agent.SbobClassFileTransformer*",
+            "io.mazewall.sbob.agent.SbobAgent*",
+            "io.mazewall.sbob.agent.SbobPremain*",
+            "io.mazewall.sbob.agent.internal.NativeLibraryCallSiteRewriter*",
+            "io.mazewall.sbob.agent.internal.RuntimeDiagnosticsProbe*",
+        ),
+    )
+    targetTests.set(
+        setOf(
+            "io.mazewall.sbob.agent.SbobAgentUnitTest",
+        ),
+    )
+    timeoutConstInMillis.set(2000)
+    timeoutFactor.set(BigDecimal.valueOf(1.25))
+    coverageThreshold.set(84)
+    mutationThreshold.set(77)
+    testStrengthThreshold.set(83)
 }

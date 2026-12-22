@@ -24,20 +24,39 @@ object JacocoCoveragePolicy {
     val UNIT_COVERAGE_FLOORS: Map<String, String> =
         mapOf(
             ":enforcer" to "0.82",
-            ":profiler" to "0.80",
-            ":platform" to "0.77",
+            ":profiler" to "0.83",
+            ":platform" to "0.79",
             ":portals:runtime" to "0.63",
-            ":portals:codegen" to "0.79",
-            ":portals:worker" to "0.70",
-            ":integrations:spring:mazewall-spring-boot" to "0.83",
-            ":sbob:schema" to "0.87",
-            ":sbob:core" to "0.83",
-            ":sbob:graalvm-feature" to "0.87",
-            ":sbob:cli" to "0.82",
-            ":sbob:gradle-plugin" to "0.90",
-            ":sbob:runtime" to "0.84",
-            ":sbob:agent" to "0.83",
+            ":portals:codegen" to "0.81",
+            ":portals:worker" to "0.77",
+            ":integrations:spring:mazewall-spring-boot" to "0.84",
+            ":sbob:schema" to "0.89",
+            ":sbob:core" to "0.86",
+            ":sbob:graalvm-feature" to "0.89",
+            ":sbob:cli" to "0.83",
+            ":sbob:gradle-plugin" to "0.91",
+            ":sbob:runtime" to "0.85",
+            ":sbob:agent" to "0.84",
             ":sbob:spring-boot" to "0.79",
+        )
+
+    val UNIT_BRANCH_FLOORS: Map<String, String> =
+        mapOf(
+            ":enforcer" to "0.64",
+            ":profiler" to "0.70",
+            ":platform" to "0.65",
+            ":portals:runtime" to "0.54",
+            ":portals:codegen" to "0.70",
+            ":portals:worker" to "0.71",
+            ":integrations:spring:mazewall-spring-boot" to "0.67",
+            ":sbob:schema" to "0.72",
+            ":sbob:core" to "0.68",
+            ":sbob:graalvm-feature" to "0.73",
+            ":sbob:cli" to "0.75",
+            ":sbob:gradle-plugin" to "0.65",
+            ":sbob:runtime" to "0.73",
+            ":sbob:agent" to "0.70",
+            ":sbob:spring-boot" to "0.63",
         )
 
     // Only modules whose combined floor strictly exceeds UNIT_COVERAGE_FLOORS run
@@ -45,6 +64,11 @@ object JacocoCoveragePolicy {
     val COMBINED_COVERAGE_FLOORS: Map<String, String> =
         mapOf(
             ":portals:runtime" to "0.74",
+        )
+
+    val COMBINED_BRANCH_FLOORS: Map<String, String> =
+        mapOf(
+            ":portals:runtime" to "0.64",
         )
 
     val PLATFORM_KERNEL_CLASS_FLOORS =
@@ -128,9 +152,13 @@ object JacocoCoveragePolicy {
     fun shouldVerifyCombinedCoverageInKernelCheck(
         projectPath: String,
         kernelTestTaskNames: Collection<String>,
-    ): Boolean = kernelTestTaskNames.isNotEmpty() && projectPath in COMBINED_COVERAGE_FLOORS
+    ): Boolean = kernelTestTaskNames.isNotEmpty() && (projectPath in COMBINED_COVERAGE_FLOORS || projectPath in COMBINED_BRANCH_FLOORS)
 
     fun unitFloor(projectPath: String): BigDecimal? = UNIT_COVERAGE_FLOORS[projectPath]?.toBigDecimal()
 
+    fun unitBranchFloor(projectPath: String): BigDecimal? = UNIT_BRANCH_FLOORS[projectPath]?.toBigDecimal()
+
     fun combinedFloor(projectPath: String): BigDecimal? = COMBINED_COVERAGE_FLOORS[projectPath]?.toBigDecimal()
+
+    fun combinedBranchFloor(projectPath: String): BigDecimal? = COMBINED_BRANCH_FLOORS[projectPath]?.toBigDecimal()
 }

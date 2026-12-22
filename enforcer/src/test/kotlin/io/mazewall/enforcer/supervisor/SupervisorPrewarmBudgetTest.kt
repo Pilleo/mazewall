@@ -172,7 +172,7 @@ class SupervisorPrewarmBudgetTest {
                 object : SocketHelper {
                     override fun execute(
                         operation: SocketOperation,
-                        descriptor: SupervisorOwnedFd,
+                        socket: SupervisorOwnedFd,
                     ): SocketHelperResult = error("prewarm must not execute an operation")
 
                     override fun close() = Unit

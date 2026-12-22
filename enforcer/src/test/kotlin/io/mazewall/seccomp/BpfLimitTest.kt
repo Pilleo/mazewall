@@ -80,9 +80,11 @@ class BpfLimitTest {
         }
 
         NativeArena.ofConfined().use { arena ->
-            with(arena) {
-                LinuxNative.memory.newSockFProg(instructions)
-            }
+            val prog =
+                with(arena) {
+                    LinuxNative.memory.newSockFProg(instructions)
+                }
+            kotlin.test.assertTrue(prog.byteSize() > 0L)
         }
     }
 }

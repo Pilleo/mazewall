@@ -159,6 +159,16 @@ if (JacocoCoveragePolicy.isCoveredSubproject(project.path, isRootProject = proje
                         }
                     }
                 }
+                JacocoCoveragePolicy.unitBranchFloor(project.path)?.let { minRatio ->
+                    rule {
+                        element = "BUNDLE"
+                        limit {
+                            counter = "BRANCH"
+                            value = "COVEREDRATIO"
+                            minimum = minRatio
+                        }
+                    }
+                }
             }
         }
 
@@ -177,6 +187,16 @@ if (JacocoCoveragePolicy.isCoveredSubproject(project.path, isRootProject = proje
                         element = "BUNDLE"
                         limit {
                             counter = "INSTRUCTION"
+                            value = "COVEREDRATIO"
+                            minimum = minRatio
+                        }
+                    }
+                }
+                JacocoCoveragePolicy.combinedBranchFloor(project.path)?.let { minRatio ->
+                    rule {
+                        element = "BUNDLE"
+                        limit {
+                            counter = "BRANCH"
                             value = "COVEREDRATIO"
                             minimum = minRatio
                         }

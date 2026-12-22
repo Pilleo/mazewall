@@ -148,7 +148,7 @@ internal class LiveScopingClaimGateAndPreAwaitTest : ConfinedHelperRuntimeWhiteB
                 assertEquals(io.mazewall.enforcer.internal.execution.ScopingPreparation.ResourceDisposition.AvailableOwned, retiring.disposition)
                 assertEquals("AVAILABLE", preparedResourcesPhaseName(fixture.resources))
                 assertEquals(0, creates.get())
-                assertTrue((runtimeState(fixture.runtime) as ManagedRuntime.RuntimeState).domains.isEmpty())
+                assertTrue(runtimeState(fixture.runtime).domains.isEmpty())
                 release.countDown()
                 assertSame(failure, assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout)).cleanupFailure)
                 assertEquals(0, creates.get())
@@ -248,7 +248,7 @@ internal class LiveScopingClaimGateAndPreAwaitTest : ConfinedHelperRuntimeWhiteB
                 assertIs<IllegalStateException>(result.get(5, TimeUnit.SECONDS))
                 assertEquals(before, runtimeState(fixture.runtime).nextGeneration)
                 assertEquals(nativeCalls, recording.retireCalls.get())
-                val domains = (runtimeState(fixture.runtime) as ManagedRuntime.RuntimeState).domains
+                val domains = runtimeState(fixture.runtime).domains
                 assertTrue(domains.isEmpty())
             } finally {
                 release.countDown()
@@ -357,7 +357,7 @@ internal class LiveScopingClaimGateAndPreAwaitTest : ConfinedHelperRuntimeWhiteB
                 release.countDown()
                 association.claimFinished.get(5, TimeUnit.SECONDS)
                 assertFalse(managerInterrupted.get())
-                val domains = (runtimeState(fixture.runtime) as ManagedRuntime.RuntimeState).domains
+                val domains = runtimeState(fixture.runtime).domains
                 assertTrue(domains.isEmpty())
                 assertSame(failure, assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout)).cleanupFailure)
             } finally {
@@ -625,7 +625,7 @@ internal class LiveScopingClaimGateAndPreAwaitTest : ConfinedHelperRuntimeWhiteB
                     },
                     retiring.disposition,
                 )
-                val domains = (runtimeState(fixture.runtime) as ManagedRuntime.RuntimeState).domains
+                val domains = runtimeState(fixture.runtime).domains
                 assertTrue(domains.isEmpty())
                 assertFalse(fixture.managerThread.isInterrupted)
             } finally {

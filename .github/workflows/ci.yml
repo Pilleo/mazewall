@@ -738,16 +738,24 @@ jobs:
                       echo "ERROR: PIT_TASKS resolved empty while run == 'true'" >&2
                       exit 1
                   fi
+                  include_spring=false
                   for task in "${tasks[@]}"; do
                       case "$task" in
-                          :platform:pitest|:enforcer:pitest|:profiler:pitest|:portals:runtime:pitest|:portals:worker:pitest|:portals:codegen:pitest|:sbob:schema:pitest|:sbob:core:pitest|:sbob:graalvm-feature:pitest|:sbob:cli:pitest|:sbob:runtime:pitest) ;;
+                          :platform:pitest|:enforcer:pitest|:profiler:pitest|:portals:runtime:pitest|:portals:worker:pitest|:portals:codegen:pitest|:sbob:schema:pitest|:sbob:core:pitest|:sbob:graalvm-feature:pitest|:sbob:cli:pitest|:sbob:gradle-plugin:pitest|:sbob:runtime:pitest|:sbob:agent:pitest|:sbob:spring-boot:pitest) ;;
+                          :integrations:spring:mazewall-spring-boot:pitest)
+                              include_spring=true
+                              ;;
                           *)
                               echo "ERROR: Unexpected PIT task token: $task" >&2
                               exit 1
                               ;;
                       esac
                   done
-                  ./gradlew "${tasks[@]}" --max-workers=2 --build-cache --no-daemon --console=plain
+                  if [[ "$include_spring" == "true" ]]; then
+                      ./gradlew "${tasks[@]}" -PincludeSpringIntegration=true --max-workers=2 --build-cache --no-daemon --console=plain
+                  else
+                      ./gradlew "${tasks[@]}" --max-workers=2 --build-cache --no-daemon --console=plain
+                  fi
             - name: Upload PIT Reports on Failure
               if: failure()
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

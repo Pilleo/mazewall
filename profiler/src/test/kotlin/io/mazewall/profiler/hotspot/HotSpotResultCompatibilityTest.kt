@@ -20,27 +20,35 @@ class HotSpotResultCompatibilityTest {
     @Test
     fun `legacy public result constructor and copy descriptors remain present`() {
         val type = ProfilingResult::class.java
-        type.getConstructor(Any::class.java, BillOfBehavior::class.java, Map::class.java, ProfilingCoverage::class.java, List::class.java)
-        type.getConstructor(
-            Any::class.java,
-            BillOfBehavior::class.java,
-            Map::class.java,
-            ProfilingCoverage::class.java,
-            List::class.java,
-            Int::class.javaPrimitiveType,
-            kotlin.jvm.internal.DefaultConstructorMarker::class.java,
-        )
-        type.getMethod("copy", Any::class.java, BillOfBehavior::class.java, Map::class.java, ProfilingCoverage::class.java, List::class.java)
-        type.getMethod(
-            "copy\$default",
+        assertSame(type, type.getConstructor(Any::class.java, BillOfBehavior::class.java, Map::class.java, ProfilingCoverage::class.java, List::class.java).declaringClass)
+        assertSame(
             type,
-            Any::class.java,
-            BillOfBehavior::class.java,
-            Map::class.java,
-            ProfilingCoverage::class.java,
-            List::class.java,
-            Int::class.javaPrimitiveType,
-            Any::class.java,
+            type
+                .getConstructor(
+                    Any::class.java,
+                    BillOfBehavior::class.java,
+                    Map::class.java,
+                    ProfilingCoverage::class.java,
+                    List::class.java,
+                    Int::class.javaPrimitiveType,
+                    kotlin.jvm.internal.DefaultConstructorMarker::class.java,
+                ).declaringClass,
+        )
+        assertSame(type, type.getMethod("copy", Any::class.java, BillOfBehavior::class.java, Map::class.java, ProfilingCoverage::class.java, List::class.java).declaringClass)
+        assertSame(
+            type,
+            type
+                .getMethod(
+                    "copy\$default",
+                    type,
+                    Any::class.java,
+                    BillOfBehavior::class.java,
+                    Map::class.java,
+                    ProfilingCoverage::class.java,
+                    List::class.java,
+                    Int::class.javaPrimitiveType,
+                    Any::class.java,
+                ).declaringClass,
         )
     }
 

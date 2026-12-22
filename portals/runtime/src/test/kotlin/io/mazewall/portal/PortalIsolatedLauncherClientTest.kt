@@ -13,6 +13,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -114,20 +115,25 @@ class PortalIsolatedLauncherClientTest {
                 resourceContract = PortalIsolatedResourceContract.from(PortalWorkerProfile()).identity,
                 generation = PortalWorkerGeneration("a".repeat(64), "b".repeat(64), "c".repeat(64)),
             )
+        val release = CountDownLatch(1)
         val service = Thread.ofPlatform().start {
             PortalChannel(RealSocketManager.accept(server)).use { control ->
                 control.receive(5_000)
-                Thread.sleep(1_500)
+                release.await(5, TimeUnit.SECONDS)
             }
         }
         val uid = (Files.getAttribute(Path.of("/proc/self"), "unix:uid") as Number).toLong()
         val gid = (Files.getAttribute(Path.of("/proc/self"), "unix:gid") as Number).toLong()
 
-        assertFailsWith<PortalReadTimeoutException> {
-            PortalIsolatedLauncherClient.acquire(
-                PortalIsolatedLauncherEndpoint(Path.of(socketPath), uid, gid),
-                request,
-            )
+        try {
+            assertFailsWith<PortalReadTimeoutException> {
+                PortalIsolatedLauncherClient.acquire(
+                    PortalIsolatedLauncherEndpoint(Path.of(socketPath), uid, gid),
+                    request,
+                )
+            }
+        } finally {
+            release.countDown()
         }
 
         service.join(5_000)

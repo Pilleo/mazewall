@@ -108,11 +108,14 @@ pitest {
             "io.mazewall.sbob.core.SinkSiteManifestAndReconcilerTest",
             "io.mazewall.sbob.core.SbobTamperRejectionTest",
             "io.mazewall.sbob.core.EdgeCasesAndCoverageTest",
+            "io.mazewall.sbob.core.SealVerifierEdgeCasesTest",
+            "io.mazewall.sbob.core.StaticProxyTupleExtractorMatrixTest",
+            "io.mazewall.sbob.core.ReachabilityMetadataParserMatrixTest",
         ),
     )
     timeoutConstInMillis.set(2000)
     timeoutFactor.set(BigDecimal.valueOf(1.25))
-    coverageThreshold.set(88)
-    mutationThreshold.set(59)
-    testStrengthThreshold.set(63)
+    coverageThreshold.set(92)
+    mutationThreshold.set(61)
+    testStrengthThreshold.set(64)
 }

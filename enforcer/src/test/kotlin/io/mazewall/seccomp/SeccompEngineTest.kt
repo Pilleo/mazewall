@@ -22,9 +22,7 @@ class SeccompEngineTest {
             override val state: EngineState
                 get() = object : EngineState.Unprivileged {}
 
-            override fun install(policy: CompiledSandbox<*>): SeccompEngine<EngineState.Loaded> {
-                return this as SeccompEngine<EngineState.Loaded>
-            }
+            override fun install(policy: CompiledSandbox<*>): SeccompEngine<EngineState.Loaded> = error("not used in default installOnProcess test")
 
             override val isSupported: Boolean
                 get() = true

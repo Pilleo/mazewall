@@ -35,8 +35,8 @@ class TraceListenerMachineTest {
             TraceListenerEvent.DrainConfirmed(SeccompStreamEnd.PRODUCER_EXIT, false),
             TraceListenerEvent.ProtocolRejected("invalid terminal"),
         )
-        assertEquals(TraceListenerState::class.sealedSubclasses.toSet(), states.map { it::class }.toSet())
-        assertEquals(TraceListenerEvent::class.sealedSubclasses.toSet(), events.map { it::class }.toSet())
+        assertEquals(TraceListenerState::class.java.permittedSubclasses.toSet(), states.map { it::class.java }.toSet())
+        assertEquals(TraceListenerEvent::class.java.permittedSubclasses.toSet(), events.map { it::class.java }.toSet())
         val violation = TraceListenerState.ProtocolViolation::class
         val awaiting = TraceListenerState.AwaitingEvent::class
         val closed = TraceListenerState.Disconnected::class

@@ -1,5 +1,7 @@
 package io.mazewall.platform.daemon
 
+import java.io.ByteArrayOutputStream
+import java.io.PrintStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -28,6 +30,14 @@ class DiagnosticSinkTest {
 
     @Test
     fun `NOOP sink accepts emissions without error`() {
-        DiagnosticSink.NOOP.emit(DiagnosticLevel.ERROR, "TAG", "ignored")
+        val originalErr = System.err
+        val captured = ByteArrayOutputStream()
+        try {
+            System.setErr(PrintStream(captured, true))
+            DiagnosticSink.NOOP.emit(DiagnosticLevel.ERROR, "TAG", "ignored")
+        } finally {
+            System.setErr(originalErr)
+        }
+        assertEquals(0, captured.size())
     }
 }

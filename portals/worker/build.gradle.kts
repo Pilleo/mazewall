@@ -112,6 +112,7 @@ pitest {
             "io.mazewall.portal.worker.PortalGeneratedDescriptorTest",
             "io.mazewall.portal.worker.PortalWorkerConstructionContextTest",
             "io.mazewall.portal.worker.PortalWorkerServiceRegistryTest",
+            "io.mazewall.portal.worker.PortalWorkerMainDecisionTest",
         ),
     )
     timeoutConstInMillis.set(2000)

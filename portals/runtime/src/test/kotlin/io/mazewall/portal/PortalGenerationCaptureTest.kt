@@ -315,8 +315,7 @@ class PortalGenerationCaptureTest {
     @Test
     fun `expired or inactive capture never enters measurement IO`() {
         val captures = PortalGenerationCaptures()
-        val expired = Deadline.afterMillis(1)
-        Thread.sleep(5)
+        val expired = Deadline(System.nanoTime() - 1L)
         assertThrows(IllegalStateException::class.java) { captures.measure(expired, { true }) { error("IO entered after deadline") } }
         assertThrows(IllegalStateException::class.java) { captures.measure(Deadline.afterMillis(1000), { false }) { error("IO entered after cancellation") } }
         assertEquals(0, captures.retainedCount)

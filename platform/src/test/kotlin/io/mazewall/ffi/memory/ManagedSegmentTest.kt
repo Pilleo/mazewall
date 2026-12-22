@@ -24,8 +24,6 @@ class ManagedSegmentTest {
             assertEquals(raw, confined.native)
             assertEquals(raw.address(), confined.address())
             assertEquals(10L, confined.byteSize())
-
-            assertTrue(confined is ManagedSegment)
         }
     }
 
@@ -37,8 +35,6 @@ class ManagedSegmentTest {
             assertEquals(raw, shared.native)
             assertEquals(raw.address(), shared.address())
             assertEquals(10L, shared.byteSize())
-
-            assertTrue(shared is ManagedSegment)
         }
     }
 

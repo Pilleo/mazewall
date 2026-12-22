@@ -10,6 +10,7 @@ import io.mazewall.platform.lifecycle.*
 import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
+import org.junit.jupiter.api.Assertions.assertDoesNotThrow
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
@@ -39,8 +40,7 @@ class ValidationTest {
 
     @Test
     fun `test validateNotVirtual passes on platform thread`() {
-        // Should not throw
-        validateNotVirtual()
+        assertDoesNotThrow { validateNotVirtual() }
     }
 
     @Test
@@ -58,20 +58,18 @@ class ValidationTest {
     @Test
     fun `test validateNotVirtual passes on ordinary ForkJoinPool worker`() {
         ForkJoinPool(1).use { pool ->
-            pool
-                .submit {
-                validateNotVirtual()
-            }.get()
+            assertDoesNotThrow {
+                pool.submit { validateNotVirtual() }.get()
+            }
         }
     }
 
     @Test
     fun `test validateNotVirtual ignores platform thread name`() {
         Executors.newSingleThreadExecutor(Thread.ofPlatform().name("application-carrier-worker").factory()).use { executor ->
-            executor
-                .submit {
-                validateNotVirtual()
-            }.get()
+            assertDoesNotThrow {
+                executor.submit { validateNotVirtual() }.get()
+            }
         }
     }
 }

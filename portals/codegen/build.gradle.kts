@@ -190,6 +190,7 @@ pitest {
     targetTests.set(
         setOf(
             "io.mazewall.portal.codegen.BoundaryTypesStrictTest",
+            "io.mazewall.portal.codegen.BoundaryTypesMatrixTest",
             "io.mazewall.portal.codegen.PortalCodecEmitterMatrixTest",
             "io.mazewall.portal.codegen.PortalGroupCatalogTest",
             "io.mazewall.portal.codegen.PortalManifestGeneratorTest",
@@ -200,7 +201,7 @@ pitest {
     )
     timeoutConstInMillis.set(2000)
     timeoutFactor.set(BigDecimal.valueOf(1.25))
-    coverageThreshold.set(85)
-    mutationThreshold.set(50)
-    testStrengthThreshold.set(59)
+    coverageThreshold.set(89)
+    mutationThreshold.set(58)
+    testStrengthThreshold.set(65)
 }

@@ -7,10 +7,12 @@ import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.process.CommandLineArgumentProvider
+import java.math.BigDecimal
 
 plugins {
     id("mazewall.quality-conventions")
     id("mazewall.publishing-conventions")
+    id("mazewall.pitest-conventions")
     `java-gradle-plugin`
 }
 
@@ -170,4 +172,23 @@ tasks.register<Test>("functionalTest") {
             sbobVersion.set(project.version.toString())
         }
     jvmArgumentProviders.add(consumerArgs)
+}
+
+pitest {
+    jvmArgs.add("-Xmx512m")
+    targetClasses.set(
+        setOf(
+            "io.mazewall.sbob.gradle.internal.TaskOptionsMapper*",
+        ),
+    )
+    targetTests.set(
+        setOf(
+            "io.mazewall.sbob.gradle.TaskOptionsMapperTest",
+        ),
+    )
+    timeoutConstInMillis.set(2000)
+    timeoutFactor.set(BigDecimal.valueOf(1.25))
+    coverageThreshold.set(95)
+    mutationThreshold.set(86)
+    testStrengthThreshold.set(86)
 }

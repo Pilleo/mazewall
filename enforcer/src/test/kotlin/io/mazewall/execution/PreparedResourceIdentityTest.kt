@@ -91,18 +91,18 @@ class PreparedResourceIdentityTest {
 
     @Test
     fun `fatal rollback failure is primary and original replacement rejection is retained`() {
-        val path = Files.writeString(directory.resolve("required.txt"), "required")
+        val filePath = Files.writeString(directory.resolve("required.txt"), "required")
         val real = LinuxNative.snapshot()
         val fatal = AssertionError("fatal close")
         val engine = object : NativeEngine by real {
             override val fileSystem = object : NativeFileSystem by real.fileSystem {
                 override fun open(
-                    nativePath: ManagedSegment,
+                    path: ManagedSegment,
                     flags: OpenFlags,
                 ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                    val opened = real.fileSystem.open(nativePath, flags)
-                    Files.move(path, directory.resolve("old.txt"))
-                    Files.writeString(path, "replaced")
+                    val opened = real.fileSystem.open(path, flags)
+                    Files.move(filePath, directory.resolve("old.txt"))
+                    Files.writeString(filePath, "replaced")
                     return opened
                 }
 
@@ -112,7 +112,7 @@ class PreparedResourceIdentityTest {
                 }
             }
         }
-        val failure = assertFailsWith<AssertionError> { PreparedPath.open(path, engine) }
+        val failure = assertFailsWith<AssertionError> { PreparedPath.open(filePath, engine) }
         assertTrue(failure === fatal)
         assertTrue(failure.suppressed.any { it is IllegalStateException })
     }

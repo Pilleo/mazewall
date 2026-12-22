@@ -29,7 +29,11 @@ internal enum class PitModule(
     SBOB_CORE(":sbob:core:pitest"),
     SBOB_GRAALVM_FEATURE(":sbob:graalvm-feature:pitest"),
     SBOB_CLI(":sbob:cli:pitest"),
+    SBOB_GRADLE_PLUGIN(":sbob:gradle-plugin:pitest"),
     SBOB_RUNTIME(":sbob:runtime:pitest"),
+    SBOB_AGENT(":sbob:agent:pitest"),
+    SBOB_SPRING_BOOT(":sbob:spring-boot:pitest"),
+    SPRING_INTEGRATION(":integrations:spring:mazewall-spring-boot:pitest"),
 }
 
 internal enum class BaselineKernelTarget(
@@ -213,7 +217,6 @@ internal object PathRouter {
         "docs/",
         ".agents/",
         "demos/",
-        "integrations/spring/",
         "detekt-rules/",
         "config/",
         "infra/",
@@ -502,7 +505,11 @@ internal object PathRouter {
                 PitModule.SBOB_CORE,
                 PitModule.SBOB_GRAALVM_FEATURE,
                 PitModule.SBOB_CLI,
+                PitModule.SBOB_GRADLE_PLUGIN,
                 PitModule.SBOB_RUNTIME,
+                PitModule.SBOB_AGENT,
+                PitModule.SBOB_SPRING_BOOT,
+                PitModule.SPRING_INTEGRATION,
             )
         }
         if (ENFORCER_PREFIXES.any(path::startsWith)) {
@@ -513,19 +520,42 @@ internal object PathRouter {
                 PitModule.PORTALS_WORKER,
                 PitModule.PORTALS_CODEGEN,
                 PitModule.SBOB_RUNTIME,
+                PitModule.SBOB_AGENT,
+                PitModule.SBOB_SPRING_BOOT,
+                PitModule.SPRING_INTEGRATION,
             )
         }
         if (path.startsWith("sbob/annotations/") || path.startsWith("sbob/core/")) {
-            return listOf(PitModule.SBOB_CORE, PitModule.SBOB_GRAALVM_FEATURE, PitModule.SBOB_CLI, PitModule.SBOB_RUNTIME)
+            return listOf(
+                PitModule.SBOB_CORE,
+                PitModule.SBOB_GRAALVM_FEATURE,
+                PitModule.SBOB_CLI,
+                PitModule.SBOB_GRADLE_PLUGIN,
+                PitModule.SBOB_RUNTIME,
+                PitModule.SBOB_AGENT,
+                PitModule.SBOB_SPRING_BOOT,
+            )
         }
         if (path.startsWith("sbob/graalvm-feature/")) {
-            return listOf(PitModule.SBOB_GRAALVM_FEATURE, PitModule.SBOB_CLI)
+            return listOf(PitModule.SBOB_GRAALVM_FEATURE, PitModule.SBOB_CLI, PitModule.SBOB_GRADLE_PLUGIN)
         }
         if (path.startsWith("sbob/cli/")) {
             return listOf(PitModule.SBOB_CLI)
         }
+        if (path.startsWith("sbob/gradle-plugin/")) {
+            return listOf(PitModule.SBOB_GRADLE_PLUGIN)
+        }
         if (path.startsWith("sbob/runtime/")) {
-            return listOf(PitModule.SBOB_RUNTIME)
+            return listOf(PitModule.SBOB_RUNTIME, PitModule.SBOB_AGENT, PitModule.SBOB_SPRING_BOOT)
+        }
+        if (path.startsWith("sbob/agent/")) {
+            return listOf(PitModule.SBOB_AGENT, PitModule.SBOB_SPRING_BOOT)
+        }
+        if (path.startsWith("sbob/spring-boot/")) {
+            return listOf(PitModule.SBOB_SPRING_BOOT)
+        }
+        if (path.startsWith("integrations/spring/")) {
+            return listOf(PitModule.SPRING_INTEGRATION)
         }
         if (
             path == "profiler/native/tests/TierEAllTargetWorkload.java" ||
