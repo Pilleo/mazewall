@@ -96,14 +96,19 @@ public class SocketReadinessCoordinator(
     public fun enterIo(direction: SocketDirection) {
         acquireDirectionLock(direction)
         val accepted =
-            withEpollStateLock {
-                if (state.isDirectionClosed(direction)) {
-                    false
-                } else {
-                    state = state.copy(inFlightIo = state.inFlightIo + 1)
-                    true
-                }
-            }
+            ResourceRetirement.runWithRollback(
+                action = {
+                    withEpollStateLock {
+                        if (state.isDirectionClosed(direction)) {
+                            false
+                        } else {
+                            state = state.copy(inFlightIo = state.inFlightIo + 1)
+                            true
+                        }
+                    }
+                },
+                rollback = { directionLock(direction).unlock() },
+            )
         if (!accepted) {
             directionLock(direction).unlock()
             throw IOException(closedMessage(direction))
@@ -111,20 +116,26 @@ public class SocketReadinessCoordinator(
     }
 
     public fun leaveIo(direction: SocketDirection) {
-        val closeNow =
-            withEpollStateLock {
-                state = state.copy(inFlightIo = maxOf(0, state.inFlightIo - 1))
-                val shouldClose = state.shouldCloseDescriptor()
-                if (shouldClose && state.registered) {
-                    poller.unregister(token, fd.value)
-                    state = state.copy(registered = false)
+        val cleanup = ResourceRetirement()
+        var closeNow = false
+        try {
+            closeNow =
+                withEpollStateLock {
+                    state = state.copy(inFlightIo = maxOf(0, state.inFlightIo - 1))
+                    val shouldClose = state.shouldCloseDescriptor()
+                    if (shouldClose && state.registered) {
+                        state = state.copy(registered = false)
+                        cleanup.attempt { poller.unregister(token, fd.value) }
+                    }
+                    shouldClose
                 }
-                shouldClose
-            }
-        directionLock(direction).unlock()
-        if (closeNow) {
-            closeDescriptorOnce()
+        } finally {
+            directionLock(direction).unlock()
         }
+        if (closeNow) {
+            cleanup.attempt { closeDescriptorOnce() }
+        }
+        cleanup.finish()
     }
 
     public fun awaitReady(
@@ -170,35 +181,40 @@ public class SocketReadinessCoordinator(
     public fun close() {
         var rWaiter: Thread? = null
         var wWaiter: Thread? = null
+        val cleanup = ResourceRetirement()
         val closeNow =
-            withEpollStateLock {
-                if (state.closing) {
-                    return@withEpollStateLock false
+            try {
+                withEpollStateLock {
+                    if (state.closing) {
+                        return@withEpollStateLock false
+                    }
+                    rWaiter = state.readWaiter
+                    wWaiter = state.writeWaiter
+                    val wasRegistered = state.registered
+                    state =
+                        state.copy(
+                            closing = true,
+                            readClosed = true,
+                            writeClosed = true,
+                            readReady = true,
+                            writeReady = true,
+                            readWaiter = null,
+                            writeWaiter = null,
+                            registered = false,
+                        )
+                    if (wasRegistered) {
+                        cleanup.attempt { poller.unregister(token, fd.value) }
+                    }
+                    state.inFlightIo == 0
                 }
-                rWaiter = state.readWaiter
-                wWaiter = state.writeWaiter
-                val wasRegistered = state.registered
-                state =
-                    state.copy(
-                        closing = true,
-                        readClosed = true,
-                        writeClosed = true,
-                        readReady = true,
-                        writeReady = true,
-                        readWaiter = null,
-                        writeWaiter = null,
-                        registered = false,
-                    )
-                if (wasRegistered) {
-                    poller.unregister(token, fd.value)
-                }
-                state.inFlightIo == 0
+            } finally {
+                rWaiter?.let(LockSupport::unpark)
+                wWaiter?.let(LockSupport::unpark)
             }
-        rWaiter?.let(LockSupport::unpark)
-        wWaiter?.let(LockSupport::unpark)
         if (closeNow) {
-            closeDescriptorOnce()
+            cleanup.attempt { closeDescriptorOnce() }
         }
+        cleanup.finish()
     }
 
     override fun run() {
@@ -310,19 +326,21 @@ public class SocketReadinessCoordinator(
                     }
             }
         } finally {
+            val cleanup = ResourceRetirement()
             val closeNow =
                 withEpollStateLock {
                     state = state.copy(inFlightIo = maxOf(0, state.inFlightIo - 1))
                     val shouldClose = state.shouldCloseDescriptor()
                     if (shouldClose && state.registered) {
-                        poller.unregister(token, fd.value)
                         state = state.copy(registered = false)
+                        cleanup.attempt { poller.unregister(token, fd.value) }
                     }
                     shouldClose
                 }
             if (closeNow) {
-                closeDescriptorOnce()
+                cleanup.attempt { closeDescriptorOnce() }
             }
+            cleanup.finish()
         }
     }
 

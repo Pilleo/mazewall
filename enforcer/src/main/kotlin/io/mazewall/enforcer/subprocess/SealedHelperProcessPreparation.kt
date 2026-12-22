@@ -53,7 +53,7 @@ internal object SealedHelperProcessPreparation {
     fun startSealedHelper(
         request: SealedHelperLaunchRequest,
         engine: NativeEngine = LinuxNative.snapshot(),
-        poller: SubprocessEpollPoller = SubprocessLauncher.sharedPoller,
+        poller: SubprocessEpollPoller = SubprocessEpollPoller.shared(),
         isLinux: Boolean = Platform.isLinux,
         landlockAbi: Int = Platform.featureSnapshot.matrix.landlockAbiVersion,
         arch: Arch = Arch.current(),
@@ -89,7 +89,7 @@ internal object SealedHelperProcessPreparation {
         helperTarget: ProtectedProcessTarget,
         denyChildProcessFork: Boolean,
         engine: NativeEngine = LinuxNative.snapshot(),
-        poller: SubprocessEpollPoller = SubprocessLauncher.sharedPoller,
+        poller: SubprocessEpollPoller = SubprocessEpollPoller.shared(),
         landlockAbi: Int = Platform.featureSnapshot.matrix.landlockAbiVersion,
         arch: Arch = Arch.current(),
     ): HelperSpawnedChild {

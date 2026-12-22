@@ -355,23 +355,26 @@ public object SupervisorSocketUtils {
         val bound = minOf(controlLength, control.byteSize())
         if (bound < Layouts.CMSGHDR_DATA_OFFSET) return false
         var offset = 0L
-        var valid = true
-        while (valid && offset < bound) {
-            if (offset + Layouts.CMSGHDR_DATA_OFFSET > bound) {
-                valid = false
-            } else {
-                val header = CmsghdrSegment(control.asSlice(offset))
-                val cmsgLen = header.getCmsgLen()
-                val step = CmsghdrSegment.align8(cmsgLen)
-                val isRights = header.getCmsgLevel() == SOL_SOCKET && header.getCmsgType() == SCM_RIGHTS
-                if (!isRights || cmsgLen < Layouts.CMSGHDR_DATA_OFFSET || offset + cmsgLen > bound || step <= 0L) {
-                    valid = false
-                } else {
-                    offset += step
-                }
-            }
+        while (offset < bound) {
+            val step = rightsHeaderStep(control, offset, bound) ?: return false
+            offset += step
         }
-        return valid && offset == bound
+        return offset == bound
+    }
+
+    private fun rightsHeaderStep(
+        control: MemorySegment,
+        offset: Long,
+        bound: Long,
+    ): Long? {
+        val remaining = bound - offset
+        if (remaining < Layouts.CMSGHDR_DATA_OFFSET) return null
+        val header = CmsghdrSegment(control.asSlice(offset))
+        val cmsgLen = header.getCmsgLen()
+        val isRights = header.getCmsgLevel() == SOL_SOCKET && header.getCmsgType() == SCM_RIGHTS
+        if (!isRights || cmsgLen < Layouts.CMSGHDR_DATA_OFFSET || cmsgLen > remaining) return null
+        val step = CmsghdrSegment.align8(cmsgLen)
+        return step.takeIf { it > 0L && it <= remaining }
     }
 
     private fun appendRightsFds(
@@ -395,7 +398,7 @@ public object SupervisorSocketUtils {
         val cleanup = ResourceRetirement()
         descriptors.forEach { received ->
             cleanup.attempt {
-                fileSystem.close(FileDescriptor.acquired(received, role)).getOrThrow("close rejected SCM_RIGHTS descriptor")
+                FileDescriptor.acquired(received, role).close(fileSystem)
             }
         }
         cleanup.finish()

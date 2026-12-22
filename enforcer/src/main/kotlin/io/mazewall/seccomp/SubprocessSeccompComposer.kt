@@ -105,6 +105,7 @@ internal object SubprocessSeccompComposer {
         additionalProtectedTargets: List<ProtectedProcessTarget> = emptyList(),
         denyChildProcessFork: Boolean = false,
     ): BpfProgram<BpfStatus.Verified> {
+        PureJavaBpfEngine.preloadInstallClasses()
         val protectedTargets = listOf(ProtectedProcessTarget(parentTgid, parentPgid)) + additionalProtectedTargets
         val builder =
             BpfProgram

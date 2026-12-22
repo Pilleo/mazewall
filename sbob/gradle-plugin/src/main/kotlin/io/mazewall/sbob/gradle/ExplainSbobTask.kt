@@ -104,7 +104,7 @@ public abstract class ExplainSbobTask : DefaultTask() {
                 maxWitnessesPerEffect = maxWitnessesPerEffect.getOrElse(SbobGenerator.DEFAULT_MAX_WITNESSES_PER_EFFECT),
             )
         val rendered =
-            when (val fmt = format.getOrElse("text").lowercase()) {
+            when (val fmt = format.getOrElse("text").lowercase(java.util.Locale.ROOT)) {
                 "text" -> report.toText()
                 "json" -> report.toJson()
                 else ->

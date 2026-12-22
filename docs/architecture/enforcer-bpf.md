@@ -45,5 +45,13 @@ All UAPI structs live exclusively in `io.mazewall.ffi.Layouts` using explicit `M
 1. **Platform-thread guard**: Verify `!Thread.currentThread().isVirtual()`. Virtual threads fail closed immediately (carrier contamination).
 2. **Landlock first**: Create ruleset, add `path_beneath` / `net_port` rules, and call `landlock_restrict_self` (with `LANDLOCK_RESTRICT_SELF_TSYNC` when installing process-wide Tier 1 / ABI v8+ workers).
 3. **`PR_SET_NO_NEW_PRIVS`**: Execute `prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)` (skipped only if already permanently set).
-4. **`seccomp(SECCOMP_SET_MODE_FILTER, flags, &fprog)`**: Install BPF filter (with `SECCOMP_FILTER_FLAG_TSYNC` for Tier 1 baseline; without `NEW_LISTENER`). Do not silently fall back to `prctl(PR_SET_SECCOMP)` on `EPERM`/`EACCES`.
+4. **`seccomp(SECCOMP_SET_MODE_FILTER, flags, &fprog)`**: Install BPF filter (with `SECCOMP_FILTER_FLAG_TSYNC` for Tier 1 baseline; without `NEW_LISTENER`). Fallback to `prctl(PR_SET_SECCOMP)` is gated strictly on `!useTsync && errno == ENOSYS` (fail-closed on `EPERM`/`EACCES`/`EINVAL`).
 5. **Immutable state publication**: Update `ContainmentStateRegistry` (`ContainerState`) only after kernel installation succeeds. Tier 1 locks down the baseline before Tier 2 worker threads tighten further.
+
+### Internal Monotonicity & Compile-Time Proofs
+
+- `SeccompMonotonicInspector` permits strictly `seccomp(SECCOMP_SET_MODE_FILTER, flags in {0, TSYNC}, ...)` on default-deny (`ALLOW_LIST`) policies (rejecting `NEW_LISTENER`, `STRICT`, `GET_ACTION_AVAIL`, and non-zero high-32-bit flags).
+- `SeccompInstallMode` (`ThreadLocal` | `ProcessWideTsync` | `ThreadLocalWithListener`) makes combining `TSYNC` and `NEW_LISTENER` unrepresentable at compile time.
+- `LandlockOrderProof` documents the internal ADR-001 ordering witness separating Landlock enforcement from Seccomp filter installation.
+- `TerminalSupervisorRoute` narrows `SupervisorRoute` to terminal decisions excluding `AskJvm`.
+- `BpfFilter.build(..., profilingMode = true)` bypasses implicit `allowNonThreadClone = false` on default-ALLOW policies to avoid glibc `fork()` malloc-arena deadlock under synchronous `USER_NOTIF` ACK while still trapping `execve`/`execveat`.

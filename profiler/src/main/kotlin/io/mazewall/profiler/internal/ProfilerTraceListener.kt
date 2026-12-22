@@ -93,7 +93,11 @@ internal class ProfilerTraceListener(
                 listOf(socketCleanupOutcome, arenaCleanupOutcome, threadCleanupOutcome),
                 retryableOwnership(),
             )
+
+    @Volatile
     private var workerThread: Thread? = null
+
+    @Volatile
     private var collectorThread: Thread? = null
 
     private enum class CollectionOutcome { COLLECTING, DRAINED, FAILED }

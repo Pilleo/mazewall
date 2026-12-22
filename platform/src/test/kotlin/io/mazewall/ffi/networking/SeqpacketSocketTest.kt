@@ -231,5 +231,5 @@ internal class SeqpacketSocketTest {
 
     private fun openFdCount(): Int = Files.list(Path.of("/proc/self/fd")).use { it.count().toInt() }
 
-    private fun isLinux(): Boolean = System.getProperty("os.name").lowercase().contains("linux")
+    private fun isLinux(): Boolean = System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux")
 }

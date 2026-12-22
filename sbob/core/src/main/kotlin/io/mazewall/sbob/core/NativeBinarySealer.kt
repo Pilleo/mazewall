@@ -359,20 +359,41 @@ public object NativeBinarySealer {
     ) {
         val outAbs = outputBinary.toAbsolutePath().normalize()
         outAbs.parent?.let { Files.createDirectories(it) }
-        val payloadFile = Files.createTempFile("sbob-elf-payload-", ".zip")
-        val tempOut = Files.createTempFile(outAbs.parent, ".sbob-elf-", ".tmp")
-        val logFile = Files.createTempFile("sbob-objcopy-", ".log")
+        var payloadFile: Path? = null
+        var tempOut: Path? = null
+        var logFile: Path? = null
+        var bodyFailure: Throwable? = null
+        var deleteFailure: IOException? = null
         try {
-            Files.write(payloadFile, payloadZip)
-            val command = buildObjcopyCommand(objcopyExecutable, inputBinary, tempOut, payloadFile, replaceExisting)
-            runObjcopy(command, objcopyExecutable, logFile)
-            copyPosixPermissions(inputBinary, tempOut)
-            Files.move(tempOut, outAbs, StandardCopyOption.REPLACE_EXISTING)
+            val payload = Files.createTempFile("sbob-elf-payload-", ".zip").also { payloadFile = it }
+            val temp = Files.createTempFile(outAbs.parent, ".sbob-elf-", ".tmp").also { tempOut = it }
+            val log = Files.createTempFile("sbob-objcopy-", ".log").also { logFile = it }
+            Files.write(payload, payloadZip)
+            val command = buildObjcopyCommand(objcopyExecutable, inputBinary, temp, payload, replaceExisting)
+            runObjcopy(command, objcopyExecutable, log)
+            copyPosixPermissions(inputBinary, temp)
+            Files.move(temp, outAbs, StandardCopyOption.REPLACE_EXISTING)
+        } catch (
+            // SUPPRESSION-RATIONALE: [cleanup-boundary] Capture primary failure so temp-file deletion failures attach as suppressed instead of masking it.
+            @Suppress("TooGenericExceptionCaught")
+            failure: Throwable,
+        ) {
+            bodyFailure = failure
         } finally {
-            Files.deleteIfExists(payloadFile)
-            Files.deleteIfExists(tempOut)
-            Files.deleteIfExists(logFile)
+            for (path in listOfNotNull(payloadFile, tempOut, logFile)) {
+                try {
+                    Files.deleteIfExists(path)
+                } catch (ex: IOException) {
+                    if (deleteFailure == null) deleteFailure = ex else deleteFailure.addSuppressed(ex)
+                }
+            }
         }
+        val primary = bodyFailure
+        if (primary != null) {
+            deleteFailure?.let(primary::addSuppressed)
+            throw primary
+        }
+        deleteFailure?.let { throw it }
     }
 
     private fun buildObjcopyCommand(
@@ -415,10 +436,40 @@ public object NativeBinarySealer {
                     cause = ex,
                 )
             }
-        val completed = process.waitFor(OBJCOPY_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        if (!completed) {
-            process.destroyForcibly()
-        }
+        val completed =
+            try {
+                try {
+                    process.outputStream.close()
+                } catch (_: IOException) {
+                    // Best-effort close of unused stdin pipe before waiting.
+                }
+                try {
+                    process.waitFor(OBJCOPY_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                } catch (interrupted: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw SbobFailureException(
+                        ExitCode.ERR_INVALID_CONFIGURATION,
+                        "Interrupted while running '$objcopyExecutable' to embed $ELF_SECTION_NAME",
+                        cause = interrupted,
+                    )
+                }
+            } finally {
+                if (process.isAlive) {
+                    process.destroyForcibly()
+                    try {
+                        process.waitFor(2L, TimeUnit.SECONDS)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    }
+                }
+                for (stream in listOf(process.outputStream, process.inputStream, process.errorStream)) {
+                    try {
+                        stream.close()
+                    } catch (_: IOException) {
+                        // Best-effort close after process exit/kill.
+                    }
+                }
+            }
         requireConfig(completed) {
             "'$objcopyExecutable' timed out after ${OBJCOPY_TIMEOUT_SECONDS}s embedding $ELF_SECTION_NAME"
         }

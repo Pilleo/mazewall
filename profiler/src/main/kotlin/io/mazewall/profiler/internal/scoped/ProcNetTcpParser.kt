@@ -103,7 +103,7 @@ internal object ProcNetTcpParser {
     }
 
     private fun decodeIpv6Hex(hex: String): String? {
-        val upper = hex.uppercase()
+        val upper = hex.uppercase(java.util.Locale.ROOT)
         return when {
             upper.startsWith("0000000000000000FFFF0000") -> decodeIpv4Hex(hex.substring(IPV4_MAPPED_HEX_START))
             upper == "00000000000000000000000001000000" -> "::1"

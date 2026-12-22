@@ -33,7 +33,7 @@ import java.util.concurrent.atomic.AtomicReference
 class ProcessBrokerStartupCleanupIntegrationTest {
     @Test
     fun `failed launch preserves ordinary and fatal identity and closes actual listener once`() {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         for (fatalLaunch in listOf(false, true)) {
             for (cleanupFailure in listOf(null, java.io.IOException("listener close denied"), AssertionError("fatal listener close"))) {
                 assertFailedLaunchCase(fatalLaunch, cleanupFailure)
@@ -155,7 +155,7 @@ class ProcessBrokerStartupCleanupIntegrationTest {
 
     @Test
     fun `join timeout retains late process publication until it is reaped`() {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         val launchEntered = CountDownLatch(1)
         val setupObserved = CountDownLatch(1)
         val releaseLaunch = CountDownLatch(1)
@@ -242,7 +242,7 @@ class ProcessBrokerStartupCleanupIntegrationTest {
 
     @Test
     fun `interrupted close retains active acquisition for later cleanup`() {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         val launchEntered = CompletableFuture<Unit>()
         val releaseLaunch = CountDownLatch(1)
         var lateChild: Process? = null
@@ -320,7 +320,7 @@ class ProcessBrokerStartupCleanupIntegrationTest {
 
     @Test
     fun `interrupted close while worker reap is active classifies as incomplete cleanup and retries cleanly`() {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         val reapEntered = CountDownLatch(1)
         val releaseReap = CountDownLatch(1)
         val receipts = ChildReceipts()
@@ -403,7 +403,7 @@ class ProcessBrokerStartupCleanupIntegrationTest {
 
     @Test
     fun `fatal close still publishes failure and releases concurrent close waiter`() {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         val closeEntered = CountDownLatch(1)
         val releaseClose = CountDownLatch(1)
         val fatal = AssertionError("fatal pre-native close")
@@ -469,7 +469,7 @@ class ProcessBrokerStartupCleanupIntegrationTest {
 
     @Test
     fun `close waits for cancelled startup and reaps every provisional child`() {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         val secondLaunchEntered = CountDownLatch(1)
         val releaseSecondLaunch = CountDownLatch(1)
         val children = java.util.concurrent.CopyOnWriteArrayList<Process>()
@@ -527,7 +527,7 @@ class ProcessBrokerStartupCleanupIntegrationTest {
 
     @Test
     fun `failed provisional rollback is retained for close retry`() {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         val starts = AtomicInteger()
         val launcher = object : ProcessLauncher by RealProcessLauncher {
             override fun startProcess(
@@ -560,7 +560,7 @@ class ProcessBrokerStartupCleanupIntegrationTest {
 
     @Test
     fun `fatal provisional rollback remains retryable after startup publishes failure`() {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         val starts = AtomicInteger()
         val primary = IllegalStateException("second worker launch failed")
         var firstChild: Process? = null
@@ -609,7 +609,7 @@ class ProcessBrokerStartupCleanupIntegrationTest {
 
     @Test
     fun `second worker startup failure rolls back the unpublished first worker`() {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         val starts = AtomicInteger()
         var first: Process? = null
         val launcher = object : ProcessLauncher by RealProcessLauncher {
@@ -635,7 +635,7 @@ class ProcessBrokerStartupCleanupIntegrationTest {
 
     @Test
     fun `worker connection and readiness share one bounded startup deadline`() {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         val launcherEntered = AtomicBoolean()
         val child = AtomicReference<Process>()
         val launcher = object : ProcessLauncher by RealProcessLauncher {

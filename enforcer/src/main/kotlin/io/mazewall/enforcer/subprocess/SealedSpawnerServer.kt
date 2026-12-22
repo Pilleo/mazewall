@@ -259,7 +259,8 @@ internal class SealedSpawnerServer(
         exitWriteFd: OwnedPipeFd,
     ) {
         val handleId = nextHandleId.getAndIncrement()
-        val deadlineNanos = clockNanos() + entry.maxDurationMillis * NANOS_PER_MILLI
+        val safeDurationMillis = validateSealedSpawnerDurationMillis(entry.maxDurationMillis)
+        val deadlineNanos = clockNanos() + safeDurationMillis * NANOS_PER_MILLI
         activeChildren[handleId] = ActiveHelperChild(handleId, spawned, exitWriteFd, deadlineNanos)
         spawned.reaper.onExitFuture().thenAccept { code -> finishActiveChild(handleId, code) }
 

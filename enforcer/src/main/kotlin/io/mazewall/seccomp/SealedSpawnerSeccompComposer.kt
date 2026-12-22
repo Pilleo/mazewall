@@ -171,7 +171,7 @@ internal object SealedSpawnerSeccompComposer {
         )
         for (syscall in PROT_EXEC_ONLY_SYSCALLS) {
             builder.expect(syscall, arch) {
-                val denyLabel = nextLabel("helper_${syscall.name.lowercase()}_deny")
+                val denyLabel = nextLabel("helper_${syscall.name.lowercase(java.util.Locale.ROOT)}_deny")
                 loadAbsolute(argLo(MMAP_PROT_ARG_INDEX))
                 jumpIfSet(PROT_EXEC_FLAG, jt = denyLabel)
                 allow()

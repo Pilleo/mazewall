@@ -49,7 +49,7 @@ internal object EbpfEventParser {
         val paths = if (path.isNullOrEmpty()) emptyList() else listOf(path)
         return when (fields["kind"] ?: "uring") {
             "uring" -> fields["opcode"]?.let { ProfileObservation.IoUring(corr, ObservationSource.EBPF, it, paths) }
-            "syscall" -> fields["name"]?.let { ProfileObservation.Syscall(corr, ObservationSource.EBPF, it.uppercase(), paths = paths) }
+            "syscall" -> fields["name"]?.let { ProfileObservation.Syscall(corr, ObservationSource.EBPF, it.uppercase(java.util.Locale.ROOT), paths = paths) }
             "connect" -> fields["host"]?.let { host ->
                 val port = fields["port"]?.toIntOrNull()
                 ProfileObservation.Connect(corr, ObservationSource.EBPF, NetworkEndpoint(host, port))

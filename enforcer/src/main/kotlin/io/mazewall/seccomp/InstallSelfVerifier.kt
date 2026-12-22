@@ -48,7 +48,7 @@ internal object InstallSelfVerifier {
     private const val ENABLED_PROPERTY = "io.mazewall.selfVerify"
 
     fun isEnabled(native: RuntimeSnapshot = LinuxNative.snapshot()): Boolean {
-        when (System.getProperty(ENABLED_PROPERTY)?.lowercase()) {
+        when (System.getProperty(ENABLED_PROPERTY)?.lowercase(java.util.Locale.ROOT)) {
             "false" -> return false
             "true" -> return true
         }

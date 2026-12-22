@@ -255,14 +255,16 @@ internal object StraceProcessTree {
             awaitGroupAndHandles(owned, ownedPgid, initialHandles, timeout, native, interruption)
 
             if (hasLivingTargets(owned, ownedPgid, initialHandles, native)) {
-                val killDeadline = System.nanoTime() + timeout.toNanos()
+                val killStart = System.nanoTime()
+                val killTimeoutNanos = timeout.toNanos()
+                val killDeadline = killStart + killTimeoutNanos
                 var liveHandles = initialHandles
                 do {
                     liveHandles = (snapshotTree(owned.process) + liveHandles).distinct()
                     liveHandles.filter(ProcessHandle::isAlive).forEach(ProcessHandle::destroyForcibly)
                     ownedPgid?.let { pgid -> val _ = native.process.kill(-pgid, NativeConstants.SIGKILL) }
                     awaitStep(owned, ownedPgid, liveHandles, killDeadline, native, interruption)
-                } while (hasLivingTargets(owned, ownedPgid, liveHandles, native) && System.nanoTime() < killDeadline)
+                } while (hasLivingTargets(owned, ownedPgid, liveHandles, native) && System.nanoTime() - killStart < killTimeoutNanos)
             }
 
             awaitProcess(owned.process, timeout, interruption)
@@ -291,7 +293,7 @@ internal object StraceProcessTree {
         native: NativeEngine,
     ): Int? {
         if (callerPgid == null || childPid <= 0 || childPid == callerPgid) return null
-        val deadline = System.nanoTime() + PGID_SETTLE_TIMEOUT_NANOS
+        val startNanos = System.nanoTime()
         var verified: Int? = null
         while (verified == null) {
             val matches =
@@ -302,7 +304,7 @@ internal object StraceProcessTree {
                         .anyMatch { descendant -> readProcessGroup(native.process.getpgid(descendant.pid().toInt())) == childPid }
             if (matches || (!process.isAlive && isGroupAlive(native, childPid))) {
                 verified = childPid
-            } else if (!process.isAlive || System.nanoTime() >= deadline) {
+            } else if (!process.isAlive || System.nanoTime() - startNanos >= PGID_SETTLE_TIMEOUT_NANOS) {
                 break
             } else {
                 LockSupport.parkNanos(POLL_STEP_NANOS)

@@ -341,7 +341,12 @@ public class PolicyDefinition<out S : PolicyScope>(
             val combinedPhrases = policies.flatMap { it.customViolationPhrases }.distinct()
             val combinedRegexes = policies.flatMap { it.customViolationRegexes }.distinct()
 
-            applyLandlockOpenAndIoUringRules(enforceFilesystemLandlock, combinedDefaultAction, combinedSyscalls)
+            applyLandlockOpenAndIoUringRules(
+                enforceFilesystemLandlock = enforceFilesystemLandlock,
+                hasRestrictedTcpPolicy = combinedTcpConnect !is TcpPortPolicy.Unrestricted || combinedTcpBind !is TcpPortPolicy.Unrestricted,
+                combinedDefaultAction = combinedDefaultAction,
+                combinedSyscalls = combinedSyscalls,
+            )
 
             return PolicyDefinition<S>(
                 defaultAction = combinedDefaultAction,
@@ -371,8 +376,44 @@ public class PolicyDefinition<out S : PolicyScope>(
                 policies.map(selector).reduce { acc, set -> intersectPaths(acc, set) }
             }
 
+        private val IO_URING_SYSCALLS: List<Syscall> =
+            listOf(Syscall.IO_URING_SETUP, Syscall.IO_URING_ENTER, Syscall.IO_URING_REGISTER)
+
+        private val IO_URING_REACHABLE_SYSCALLS: List<Syscall> =
+            listOf(
+                Syscall.OPEN,
+                Syscall.OPENAT,
+                Syscall.OPENAT2,
+                Syscall.CREAT,
+                Syscall.UNLINK,
+                Syscall.UNLINKAT,
+                Syscall.RENAME,
+                Syscall.RENAMEAT,
+                Syscall.RENAMEAT2,
+                Syscall.MKDIR,
+                Syscall.MKDIRAT,
+                Syscall.LINK,
+                Syscall.LINKAT,
+                Syscall.SYMLINK,
+                Syscall.SYMLINKAT,
+                Syscall.TRUNCATE,
+                Syscall.FTRUNCATE,
+                Syscall.SOCKET,
+                Syscall.CONNECT,
+                Syscall.BIND,
+                Syscall.LISTEN,
+                Syscall.ACCEPT,
+                Syscall.ACCEPT4,
+                Syscall.SENDTO,
+                Syscall.SENDMSG,
+                Syscall.SENDMMSG,
+                Syscall.RECVFROM,
+                Syscall.RECVMMSG,
+            )
+
         private fun applyLandlockOpenAndIoUringRules(
             enforceFilesystemLandlock: Boolean,
+            hasRestrictedTcpPolicy: Boolean,
             combinedDefaultAction: SeccompAction,
             combinedSyscalls: MutableMap<Syscall, SeccompAction>,
         ) {
@@ -384,14 +425,27 @@ public class PolicyDefinition<out S : PolicyScope>(
                     }
                 }
             }
-            val openAction = combinedSyscalls[Syscall.OPEN] ?: combinedDefaultAction
-            val openatAction = combinedSyscalls[Syscall.OPENAT] ?: combinedDefaultAction
-            val ioUringAction = combinedSyscalls[Syscall.IO_URING_SETUP] ?: combinedDefaultAction
-            val openBlocked = openAction != SeccompAction.ACT_ALLOW
-            val openatBlocked = openatAction != SeccompAction.ACT_ALLOW
-            val ioUringAllowed = ioUringAction == SeccompAction.ACT_ALLOW
-            if ((openBlocked || openatBlocked) && ioUringAllowed) {
-                combinedSyscalls[Syscall.IO_URING_SETUP] = SeccompAction.ACT_ERRNO()
+            applyIoUringRules(enforceFilesystemLandlock, hasRestrictedTcpPolicy, combinedDefaultAction, combinedSyscalls)
+        }
+
+        internal fun applyIoUringRules(
+            enforceFilesystemLandlock: Boolean,
+            hasRestrictedTcpPolicy: Boolean,
+            defaultAction: SeccompAction,
+            syscalls: MutableMap<Syscall, SeccompAction>,
+        ) {
+            val restrictsAnyReachable =
+                defaultAction != SeccompAction.ACT_ALLOW ||
+                    enforceFilesystemLandlock ||
+                    hasRestrictedTcpPolicy ||
+                    IO_URING_REACHABLE_SYSCALLS.any { sys -> (syscalls[sys] ?: defaultAction) != SeccompAction.ACT_ALLOW }
+            if (restrictsAnyReachable) {
+                for (ioUringSys in IO_URING_SYSCALLS) {
+                    val current = syscalls[ioUringSys] ?: defaultAction
+                    if (current == SeccompAction.ACT_ALLOW) {
+                        syscalls[ioUringSys] = SeccompAction.ACT_ERRNO()
+                    }
+                }
             }
         }
 

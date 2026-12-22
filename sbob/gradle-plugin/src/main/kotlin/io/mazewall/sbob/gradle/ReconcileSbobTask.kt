@@ -156,7 +156,7 @@ public abstract class ReconcileSbobTask : DefaultTask() {
     }
 
     private fun renderReport(report: SinkSiteReconciliationReport): String =
-        when (val fmt = format.getOrElse("text").lowercase()) {
+        when (val fmt = format.getOrElse("text").lowercase(Locale.ROOT)) {
             "text" -> report.toText()
             "json" -> report.toJson()
             else ->

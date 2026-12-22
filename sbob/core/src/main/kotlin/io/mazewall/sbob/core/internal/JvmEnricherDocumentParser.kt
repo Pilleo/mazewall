@@ -50,10 +50,10 @@ internal object JvmEnricherDocumentParser {
     private fun decodeObservation(obj: JsonObject): RuntimeObservation {
         val syscall = (obj["syscall"] as? JsonPrimitive)?.contentOrNull.orEmpty()
         val openEffects = parseOpenEffects(obj["open_flags"])
-        val netProto = (obj["net_proto"] as? JsonPrimitive)?.contentOrNull?.lowercase()
+        val netProto = (obj["net_proto"] as? JsonPrimitive)?.contentOrNull?.lowercase(java.util.Locale.ROOT)
         val resources = extractResources(obj)
         val frames = extractJavaFrames(obj)
-        val effects = SyscallEffectMapper.deriveEffects(syscall.lowercase(), openEffects, netProto)
+        val effects = SyscallEffectMapper.deriveEffects(syscall.lowercase(java.util.Locale.ROOT), openEffects, netProto)
         return RuntimeObservation(
             syscall = syscall,
             effects = effects,
@@ -103,10 +103,10 @@ internal object JvmEnricherDocumentParser {
 
     private fun decodeJavaFrame(elem: JsonElement): RuntimeStackFrame? {
         val f = elem as? JsonObject ?: return null
-        val frameType = (f["frame_type"] as? JsonPrimitive)?.contentOrNull?.lowercase()
+        val frameType = (f["frame_type"] as? JsonPrimitive)?.contentOrNull?.lowercase(java.util.Locale.ROOT)
         val isJvmFrame = frameType == null || frameType in jvmFrameTypes
         val isError = (f["error_frame"] as? JsonPrimitive)?.booleanOrNull ?: false
-        val isStub = (f["scope_lookup"] as? JsonPrimitive)?.contentOrNull?.lowercase() == "stub"
+        val isStub = (f["scope_lookup"] as? JsonPrimitive)?.contentOrNull?.lowercase(java.util.Locale.ROOT) == "stub"
         val qualified =
             if (isJvmFrame && !isError && !isStub) {
                 parseQualifiedJavaMethod((f["function_name"] as? JsonPrimitive)?.contentOrNull)

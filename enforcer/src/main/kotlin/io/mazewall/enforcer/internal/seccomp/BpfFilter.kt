@@ -68,7 +68,10 @@ public object BpfFilter {
             policy.defaultAction,
             getSyscallInspectionPipeline(),
             policy.allowMmapExec || profilingMode,
-            policy.allowNonThreadClone,
+            // Profiling bypasses implicit non-thread clone trapping on default-ALLOW policies:
+            // glibc fork() holds malloc arena locks across clone(), which would deadlock against
+            // synchronous in-JVM ProfilerTraceListener ACK/stack capture (execve is still trapped).
+            policy.allowNonThreadClone || profilingMode,
             policy.allowUnsafePrctl,
             profilingMode,
         )
@@ -95,6 +98,7 @@ public object BpfFilter {
                 UnsafePrctlInspector(),
                 Clone3Inspector(),
                 SocketAddressFamilyInspector(),
+                SeccompMonotonicInspector(),
             ),
         )
     }

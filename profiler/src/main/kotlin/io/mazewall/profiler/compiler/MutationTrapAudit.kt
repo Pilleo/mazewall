@@ -35,6 +35,6 @@ internal object MutationTrapAudit {
                 (action ushr 16) == (NativeConstants.SECCOMP_RET_ERRNO ushr 16) ||
                     action == NativeConstants.SECCOMP_RET_USER_NOTIF
                 )
-            if (trapped) null else "${sys.name.lowercase()}(nr=$nr)"
+            if (trapped) null else "${sys.name.lowercase(java.util.Locale.ROOT)}(nr=$nr)"
         }
 }

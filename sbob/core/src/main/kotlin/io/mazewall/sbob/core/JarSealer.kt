@@ -139,7 +139,7 @@ public object JarSealer {
         if (existing != null) {
             props.load(ByteArrayInputStream(existing))
         }
-        if (props.getProperty("spring.aot.enabled")?.trim()?.lowercase() == "false") {
+        if (props.getProperty("spring.aot.enabled")?.trim()?.lowercase(java.util.Locale.ROOT) == "false") {
             throw SbobFailureException(
                 ExitCode.ERR_MISSING_SPRING_AOT,
                 "Explicit spring.aot.enabled=false in archive spring.properties conflicts with SBoB sealing",

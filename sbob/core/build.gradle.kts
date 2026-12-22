@@ -58,6 +58,7 @@ dependencies {
     implementation(libs.kotlinxSerialization)
 
     testImplementation(platform(libs.junit.bom))
+    testImplementation(project(":test-support:shared"))
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.junit.jupiter.params)
     testImplementation(libs.jazzer.junit) {

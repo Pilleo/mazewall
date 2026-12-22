@@ -51,7 +51,7 @@ class NativeLibraryLoadGuardTest {
                             listOf(
                                 SbobJvmProfile.BundledLibrary(
                                     entryPath = "META-INF/native/libdriver.so",
-                                    sha256 = sha.uppercase(),
+                                    sha256 = sha.uppercase(java.util.Locale.ROOT),
                                     jniSummaryCatalogId = "test-driver",
                                 ),
                             ),

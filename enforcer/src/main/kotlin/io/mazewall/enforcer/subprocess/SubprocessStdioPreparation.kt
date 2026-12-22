@@ -63,7 +63,7 @@ internal object SubprocessStdioPreparation {
 
         return ResourceRetirement.runWithRollback(
             action = {
-                prepareInputRedirect(spec.stdinRedirect, engine, childOwned, bindings, hostStdioOpen[STDIN_FD], minSafeFd)?.let { parentStdin = it }
+                prepareInputRedirect(spec.stdinRedirect, engine, childOwned, bindings, hostStdioOpen[STDIN_FD], minSafeFd) { parentStdin = it }
                 val stdoutSourceFd =
                     prepareOutputRedirect(
                         redirect = spec.stdoutRedirect,
@@ -114,16 +114,17 @@ internal object SubprocessStdioPreparation {
         bindings: MutableList<Dup2Binding>,
         hostStdinOpen: Boolean,
         minSafeFd: Int,
-    ): OwnedPipeFd? {
+        onParentPipe: (OwnedPipeFd) -> Unit,
+    ) {
         val redirectType: Redirect.Type = redirect.type()
-        return when (redirectType) {
+        when (redirectType) {
             Redirect.Type.PIPE -> {
                 val (readEnd, writeEnd) = createPipePair(engine)
+                onParentPipe(writeEnd)
                 configurePipeNonBlocking(engine, writeEnd, closeOnFailure = listOf(readEnd, writeEnd))
                 val normalizedChild = normalizeOrRollback(engine, readEnd, extraClose = writeEnd, minSafeFd = minSafeFd)
                 childOwned.add(normalizedChild)
                 bindings.add(Dup2Binding(normalizedChild.value, STDIN_FD))
-                writeEnd
             }
             Redirect.Type.INHERIT -> {
                 if (!hostStdinOpen) {
@@ -132,7 +133,6 @@ internal object SubprocessStdioPreparation {
                     childOwned.add(normalized)
                     bindings.add(Dup2Binding(normalized.value, STDIN_FD))
                 }
-                null
             }
             Redirect.Type.READ -> {
                 val file = requireNotNull(redirect.file()) { "Redirect.Type.READ requires a non-null file" }
@@ -140,7 +140,6 @@ internal object SubprocessStdioPreparation {
                 val normalized = normalizeChildStdioFd(engine, fileFd, FileDescriptorRole.Generic, minSafeFd)
                 childOwned.add(normalized)
                 bindings.add(Dup2Binding(normalized.value, STDIN_FD))
-                null
             }
             Redirect.Type.WRITE, Redirect.Type.APPEND ->
                 throw IllegalArgumentException("Unsupported stdin redirect type: $redirectType")

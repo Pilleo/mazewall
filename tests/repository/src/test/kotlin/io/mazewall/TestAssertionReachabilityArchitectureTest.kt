@@ -166,7 +166,7 @@ class TestAssertionReachabilityArchitectureTest {
         val owner = ref.owner
         val name = ref.name
         if (VERIFIER_OWNER_PREFIXES.any(owner::startsWith)) return true
-        val lowerName = name.lowercase()
+        val lowerName = name.lowercase(java.util.Locale.ROOT)
         return VERIFIER_METHOD_PREFIXES.any(lowerName::startsWith)
     }
 

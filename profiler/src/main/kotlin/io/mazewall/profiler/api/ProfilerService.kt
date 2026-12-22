@@ -114,8 +114,7 @@ internal class ProfilerService(
                     start()
                 }
             } catch (startupFailure: Throwable) {
-                retireSessionQuietly(session, startupFailure)
-                throw startupFailure
+                throw retireSessionQuietly(session, startupFailure)
             }
         try {
             worker.join(limits.workerTimeoutMillis)
@@ -152,8 +151,7 @@ internal class ProfilerService(
             )
         }
         failure.get()?.let { workerFailure ->
-            retireSessionQuietly(session, workerFailure)
-            throw workerFailure
+            throw retireSessionQuietly(session, workerFailure)
         }
         session.close()
         return session.result(result.get())
@@ -163,27 +161,27 @@ internal class ProfilerService(
         session: ProfilerSession,
         primaryFailure: Throwable,
         incompleteMessage: String = "Profiler session cleanup was incomplete",
-    ) {
+    ): Throwable {
         val cleanup = ResourceRetirement()
         var outcome = session.cleanupOutcome
         cleanup.attempt { outcome = session.closeWithResult() }
+        var merged = primaryFailure
         cleanup.finishFailure()?.let { cleanupFailure ->
-            if (cleanupFailure !== primaryFailure) {
-                primaryFailure.addSuppressed(cleanupFailure)
-            }
+            merged = io.mazewall.platform.fd.CleanupFailures
+                .merge(merged, cleanupFailure)
         }
         val settledOutcome = outcome
         if (settledOutcome is SeccompCleanupOutcome.Incomplete) {
             if (settledOutcome.failures.isEmpty()) {
-                primaryFailure.addSuppressed(IllegalStateException(incompleteMessage))
+                merged.addSuppressed(IllegalStateException(incompleteMessage))
             } else {
                 settledOutcome.failures.forEach { cleanupFailure ->
-                    if (cleanupFailure !== primaryFailure) {
-                        primaryFailure.addSuppressed(cleanupFailure)
-                    }
+                    merged = io.mazewall.platform.fd.CleanupFailures
+                        .merge(merged, cleanupFailure)
                 }
             }
         }
+        return merged
     }
 
     private fun retireWorker(
@@ -194,16 +192,17 @@ internal class ProfilerService(
         primaryFailure: Throwable,
         restoreCallerInterrupt: Boolean,
     ): Nothing {
-        retireSessionQuietly(
-            session = session,
-            primaryFailure = primaryFailure,
-            incompleteMessage = "Profiler session cleanup was incomplete during worker retirement",
-        )
+        val mergedPrimary =
+            retireSessionQuietly(
+                session = session,
+                primaryFailure = primaryFailure,
+                incompleteMessage = "Profiler session cleanup was incomplete during worker retirement",
+            )
         worker.interrupt()
         val interruptedDuringGrace = joinWithGrace(worker, limits.workerGraceMillis)
         if (worker.isAlive) {
             survivingWorkers.add(worker)
-            primaryFailure.addSuppressed(
+            mergedPrimary.addSuppressed(
                 IllegalStateException(
                     "Profiler worker '${worker.name}' remained alive after ${limits.workerGraceMillis}ms grace",
                 ),
@@ -211,15 +210,15 @@ internal class ProfilerService(
         } else {
             survivingWorkers.remove(worker)
         }
+        var finalPrimary = mergedPrimary
         failure.get()?.let { workerFailure ->
-            if (workerFailure !== primaryFailure) {
-                primaryFailure.addSuppressed(workerFailure)
-            }
+            finalPrimary = io.mazewall.platform.fd.CleanupFailures
+                .merge(finalPrimary, workerFailure)
         }
         if (restoreCallerInterrupt || interruptedDuringGrace) {
             Thread.currentThread().interrupt()
         }
-        throw primaryFailure
+        throw finalPrimary
     }
 
     private fun joinWithGrace(

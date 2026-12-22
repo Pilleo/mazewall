@@ -40,7 +40,7 @@ public data class GeneratorOptions(
         public const val DEFAULT_MAX_CLASSFILE_MAJOR: Int = 69
 
         private fun defaultArch(): String =
-            when (val arch = System.getProperty("os.arch")?.lowercase() ?: "amd64") {
+            when (val arch = System.getProperty("os.arch")?.lowercase(java.util.Locale.ROOT) ?: "amd64") {
                 "x86_64", "amd64" -> "amd64"
                 "aarch64", "arm64" -> "arm64"
                 else -> arch

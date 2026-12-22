@@ -472,7 +472,7 @@ internal object UniverseScanner {
      * Returns true only for Linux ELF shared objects (`libx.so`, `libx.so.1.2`). Windows `.dll` and macOS `.dylib`
      * resources in multi-platform JARs are never loadable on the Linux target and are ignored.
      */
-    internal fun isLinuxSharedLibrary(path: String): Boolean = linuxSharedLibraryName.matches(path.lowercase())
+    internal fun isLinuxSharedLibrary(path: String): Boolean = linuxSharedLibraryName.matches(path.lowercase(java.util.Locale.ROOT))
 
     /** Parses `META-INF/versions/<v>/<internal>.class` into `(v, internal)`; null for other entries or module-info. */
     internal fun parseVersionedClassEntry(name: String): Pair<Int, String>? {

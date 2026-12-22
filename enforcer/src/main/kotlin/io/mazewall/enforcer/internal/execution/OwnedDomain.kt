@@ -280,15 +280,26 @@ internal class OwnedDomain(
             task = liveTask ?: OwnedInvocation(this, action, liveCancellationPermit)
             pending.add(task)
             admitted.incrementAndGet()
+            var submitted = false
             try {
                 executor.execute(task)
+                submitted = true
             } catch (rejected: RejectedExecutionException) {
+                submitted = true
                 recordRejection()
                 liveRejection = recordSubmitFailure(task, rejected)
             } catch (replacementRefused: IllegalStateException) {
+                submitted = true
                 liveRejection = recordSubmitFailure(task, replacementRefused)
             } catch (replacementRefused: ContainmentChildLaunch.Refused) {
+                submitted = true
                 liveRejection = recordSubmitFailure(task, replacementRefused)
+            } finally {
+                if (!submitted) {
+                    // An unexpected Error/RuntimeException escaped before the executor accepted the task.
+                    pending.remove(task)
+                    admission.release()
+                }
             }
         }
         liveRejection?.let(::fail)
@@ -778,22 +789,5 @@ internal class OwnedDomain(
             executor.shutdown()
             retirement?.request()
         }
-    }
-}
-
-private val noAfterDomainCommit: () -> Unit = {}
-
-internal fun OwnedDomain.ownsThread(thread: Thread): Boolean = threads.any { it === thread }
-
-private fun domainResourcesRetired(
-    lock: Any,
-    directResult: Boolean,
-    checkRetired: (Boolean) -> Boolean,
-): Boolean = synchronized(lock) { checkRetired(directResult) }
-
-internal fun requireSupportedScopingStart(scoping: FrozenStackScoping) {
-    when (scoping) {
-        is FrozenStackScoping.Legacy -> Unit
-        is FrozenStackScoping.Live -> throw UnsupportedOperationException("Live stack scoping dispatcher is not available")
     }
 }

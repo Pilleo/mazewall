@@ -405,7 +405,8 @@ class ProfilerSessionApiTest {
             bob.toPolicy(Policy.PURE_COMPUTE_UNSAFE, coverage = coverage)
         }
         val policy = bob.toPolicyAllowingIncomplete(Policy.PURE_COMPUTE_UNSAFE, coverage = coverage)
-        assertTrue(policy.isSyscallAllowed(Syscall.IO_URING_ENTER))
+        // PURE_COMPUTE_UNSAFE restricts open/connect/socket, so io_uring_enter stays denied fail-closed.
+        assertFalse(policy.isSyscallAllowed(Syscall.IO_URING_ENTER))
     }
 
     @Test

@@ -1,0 +1,41 @@
+package io.mazewall.portal
+
+import io.mazewall.core.StateMachineModelChecker
+import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class PortalBrokerCallMachineModelTest {
+    @Test
+    fun `exhaustive BFS proves every broker call state reaches Completed or Failed and releases worker`() {
+        val req = PortalFrame(PortalKind.Request, 1, PortalMethod.Echo, ByteArray(0), 0)
+        val okReply = PortalFrame(PortalKind.Response, 1, PortalMethod.Echo, ByteArray(0), 0)
+        val events =
+            listOf(
+                PortalBrokerCallEvent.RequestSent(req),
+                PortalBrokerCallEvent.ReplyReceived(okReply),
+                PortalBrokerCallEvent.ReplyValidated,
+                PortalBrokerCallEvent.ReplyValidationFailed("bad"),
+                PortalBrokerCallEvent.TransportFailed,
+            )
+        var sawRelease = false
+        var sawRecycle = false
+        val initial: PortalBrokerCallState = PortalBrokerCallState.Idle
+        val report =
+            StateMachineModelChecker.verify(
+                initialState = initial,
+                eventsFor = { events },
+                step = { state, event ->
+                    val transition = PortalBrokerCallMachine.evaluate(state, event)
+                    if (transition.effect is PortalBrokerCallEffect.ReleaseWorker) sawRelease = true
+                    if (transition.effect is PortalBrokerCallEffect.RecycleWorker) sawRecycle = true
+                    transition.state
+                },
+                isTerminal = { it == PortalBrokerCallState.Completed || it == PortalBrokerCallState.Failed },
+            )
+        assertTrue(report.visitedCount >= 5, "Expected all 5 broker call states, got ${report.visitedCount}")
+        assertEquals(2, report.terminalCount)
+        assertTrue(sawRelease)
+        assertTrue(sawRecycle)
+    }
+}

@@ -137,7 +137,7 @@ public object JvmRuntimeFlagValidator {
         systemProperties: Map<String, String>,
         springPropertiesContent: String?,
     ) {
-        val sysVal = systemProperties["spring.aot.enabled"]?.trim()?.lowercase()
+        val sysVal = systemProperties["spring.aot.enabled"]?.trim()?.lowercase(Locale.ROOT)
         if (sysVal == "false") {
             throw SbobFailureException(
                 ExitCode.ERR_MISSING_SPRING_AOT,
@@ -160,7 +160,7 @@ public object JvmRuntimeFlagValidator {
         }
         val props = Properties()
         props.load(StringReader(content))
-        return props.getProperty("spring.aot.enabled")?.trim()?.lowercase()
+        return props.getProperty("spring.aot.enabled")?.trim()?.lowercase(Locale.ROOT)
     }
 
     private fun checkNoFileWriterFlags(

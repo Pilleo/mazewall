@@ -88,7 +88,7 @@ internal object JdkImplicitPlumbingCatalog {
         val leadingJdk = stackTrace.takeWhile(::isJdkFrame)
         val hasNetProperties = leadingJdk.any { frame -> frame.className.replace('.', '/') == "sun/net/NetProperties" }
         val isLoadDefaultCanonicalize =
-            syscall.lowercase() in readlinkSyscalls &&
+            syscall.lowercase(java.util.Locale.ROOT) in readlinkSyscalls &&
                 leadingJdk.any { frame ->
                     frame.className.replace('.', '/') == "sun/net/NetProperties" &&
                         frame.methodName == "loadDefaultProperties"

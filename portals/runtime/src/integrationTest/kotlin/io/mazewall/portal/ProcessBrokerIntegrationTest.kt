@@ -69,7 +69,7 @@ class ProcessBrokerIntegrationTest {
 
     @Test
     fun `granted-fd checksum works through a startup-authorized root`() {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         assumeTrue(
             java.nio.file.Files
             .exists(
@@ -93,7 +93,7 @@ class ProcessBrokerIntegrationTest {
 
     @Test
     fun `echo and granted-fd checksum round trip`() {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         val payload = Files.createTempFile("mazewall-portal-", ".bin")
         Files.write(payload, byteArrayOf(1, 2, 3, 4, 5))
         ProcessBroker(grantRoots = PortalGrantRoots.of(PortalGrantRoot(FIXTURE_ROOT, payload.parent))).use { broker ->
@@ -109,7 +109,7 @@ class ProcessBrokerIntegrationTest {
 
     @Test
     fun `pool of two serves concurrent echoes`() {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         ProcessBroker(limits = PortalRuntimeLimits(workers = 2)).use { broker ->
             broker.start()
             val a = CompletableFuture.supplyAsync { broker.echo("alpha") }
@@ -121,7 +121,7 @@ class ProcessBrokerIntegrationTest {
 
     @Test
     fun `configured admission rejects overlap without consuming worker transport`() {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         val limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 1, callTimeoutMs = 5_000L)
         ProcessBroker(limits = limits).use { broker ->
             broker.start()
@@ -137,7 +137,7 @@ class ProcessBrokerIntegrationTest {
     @Test
     @OptIn(io.mazewall.platform.lifecycle.MazewallInternal::class)
     fun `reply reservation outlives worker checkout and retires when materialization unwinds`() {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         val budget = PortalReplyBudget(groupLimit = 128L * 1024 * 1024).group()
         ProcessBroker(policy = PortalBrokerPolicy(replyBytes = budget)).use { broker ->
             broker.start()
@@ -169,7 +169,7 @@ class ProcessBrokerIntegrationTest {
 
     @Test
     fun `stateful timeout never recreates guest state even with a restart budget`() {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         val policy = PortalBrokerPolicy(
             instanceMode = PortalInstanceMode.STATEFUL_SINGLETON,
             restartBudget = PortalRestartBudget(3, java.time.Duration.ofMinutes(1)),
@@ -209,7 +209,7 @@ class ProcessBrokerIntegrationTest {
 
     @Test
     fun `timeout kills worker and later call succeeds`() {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         ProcessBroker(limits = PortalRuntimeLimits(callTimeoutMs = 800)).use { broker ->
             broker.start()
             assertThrows(PortalCallException::class.java) { broker.sleep(10_000) }
@@ -220,7 +220,7 @@ class ProcessBrokerIntegrationTest {
 
     @Test
     fun `crashed worker is replaced and later call succeeds`() {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         ProcessBroker().use { broker ->
             broker.start()
             broker.crashIdleWorkerProcess()
@@ -315,7 +315,7 @@ class ProcessBrokerIntegrationTest {
 
     @Test
     fun `close destroys checked-out workers instead of orphaning them`() {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         val receipts = ChildReceipts()
         val socketReceipts = SocketReceipts()
         ProcessBroker(launcher = receipts, sockets = socketReceipts).use { broker ->
@@ -363,7 +363,7 @@ class ProcessBrokerIntegrationTest {
 
     @Test
     fun `recycled worker is retired before asynchronous replacement`() {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         ProcessBroker(limits = PortalRuntimeLimits(workers = 2)).use { broker ->
             broker.start()
             assertEquals(2, broker.trackedWorkers())
@@ -494,7 +494,7 @@ class ProcessBrokerIntegrationTest {
 
     @Test
     fun `replacement rejected during close remains owned after a retryable cleanup failure`() {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         val replacementReady = CountDownLatch(1)
         val releaseReplacement = CompletableFuture<Unit>()
         val receipts = ChildReceipts()
@@ -591,7 +591,7 @@ class ProcessBrokerIntegrationTest {
 
     @Test
     fun `worker survives multiple idle ticks and still serves calls`() {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         // Regression for the pooled-worker self-exit bug (011654): a 500ms receive deadline
         // fires twice during this sleep. Keep the request away from the exact deadline edge:
         // once a header byte arrives, expiry is correctly a terminal partial-frame timeout.
@@ -610,7 +610,7 @@ class ProcessBrokerIntegrationTest {
     fun `malformed generated reply holds checkout during validation retires exact child and never replays`(
         @TempDir directory: Path,
     ) {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         val fixture = validatedReplyBrokerFixture(directory, mode = PortalInstanceMode.STATELESS)
         val receipts = ChildReceipts()
         val socketReceipts = SocketReceipts()
@@ -721,7 +721,7 @@ class ProcessBrokerIntegrationTest {
     fun `malformed generated reply terminally loses stateful singleton worker without replacement`(
         @TempDir directory: Path,
     ) {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         val fixture = validatedReplyBrokerFixture(directory, mode = PortalInstanceMode.STATEFUL_SINGLETON)
         val receipts = ChildReceipts()
         val socketReceipts = SocketReceipts()
@@ -788,7 +788,7 @@ class ProcessBrokerIntegrationTest {
     fun `fatal error and concurrent close during held reply validation retire exact child without checkout leak`(
         @TempDir directory: Path,
     ) {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         val fixture = validatedReplyBrokerFixture(directory, mode = PortalInstanceMode.STATELESS)
         val method = PortalMethod.Generated(4242)
 

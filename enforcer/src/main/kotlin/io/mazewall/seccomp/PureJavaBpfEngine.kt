@@ -35,6 +35,20 @@ import java.util.logging.Level
 internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
     private val logger = Logger.getLogger(PureJavaBpfEngine::class.java.name)
 
+    init {
+        preloadInstallClasses()
+    }
+
+    internal fun preloadInstallClasses() {
+        val _ = Class.forName(SeccompInstallMode::class.java.name)
+        val _ = SeccompInstallMode.ThreadLocal.kernelFlags()
+        val _ = SeccompInstallMode.ProcessWideTsync.kernelFlags()
+        val _ = SeccompInstallMode.ThreadLocalWithListener.kernelFlags()
+        val _ =
+            io.mazewall.landlock.LandlockOrderProof
+                .applied()
+    }
+
     override val state: EngineState
         get() = when (ContainerState.resolveCurrentState().engineState) {
             is SeccompInstallationState.Uninitialized -> EngineState.UnprivilegedImpl
@@ -87,6 +101,9 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
             EngineState.UnprivilegedImpl,
             EngineState.LoadedImpl,
             EngineState.ConfiguredImpl,
+            SeccompInstallMode.ThreadLocal,
+            SeccompInstallMode.ProcessWideTsync,
+            SeccompInstallMode.ThreadLocalWithListener,
             SeccompInstallationState.Uninitialized,
             SeccompInstallationState.SystemCallApplied,
             SeccompInstallationState.FallbackPrctlApplied,
@@ -94,6 +111,7 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
         )
         check(preloaded.isNotEmpty())
         val preloadedClasses = listOf(
+            SeccompInstallMode::class.java,
             SeccompInstallationState.PrivilegesLocked::class.java,
             SeccompInstallationState.FilterBuilt::class.java,
             SeccompInstallationState.Failed::class.java,
@@ -264,7 +282,8 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
         useTsync: Boolean,
         native: NativeEngine = LinuxNative.snapshot(),
     ): SeccompInstallationState.FilterApplied {
-        val flags = if (useTsync) NativeConstants.SECCOMP_FILTER_FLAG_TSYNC.toLong() else 0L
+        val mode = if (useTsync) SeccompInstallMode.ProcessWideTsync else SeccompInstallMode.ThreadLocal
+        val flags = mode.kernelFlags()
         while (true) {
             val result = native.raw.syscall(
                 arch.seccompSyscallNumber.toLong(),
@@ -277,23 +296,34 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
             }
             return when (result) {
                 is LinuxNative.SyscallResult.Success -> successfulSeccompInstall(result.value, useTsync)
-                is LinuxNative.SyscallResult.Error -> fallbackToPrctl(prog, useTsync, result.errno, native)
+                is LinuxNative.SyscallResult.Error -> handleSeccompInstallError(prog, useTsync, result.errno, native)
             }
         }
     }
 
-    private fun fallbackToPrctl(
+    private fun handleSeccompInstallError(
         prog: ManagedSegment,
         useTsync: Boolean,
+        errno: Int,
+        native: NativeEngine,
+    ): SeccompInstallationState.FilterApplied {
+        if (!useTsync && errno == NativeConstants.ENOSYS) {
+            return fallbackToPrctl(prog, errno, native)
+        }
+        val message =
+            if (useTsync) {
+                "Process-wide seccomp installation (TSYNC) failed: ${tsyncFailureDetail(errno, offendingTid = null)}"
+            } else {
+                "seccomp(2) installation failed fail-closed with errno=$errno"
+            }
+        throw NativeSyscallException(errno, message = message)
+    }
+
+    private fun fallbackToPrctl(
+        prog: ManagedSegment,
         seccompErrno: Int,
         native: NativeEngine,
     ): SeccompInstallationState.FilterApplied {
-        if (useTsync) {
-            throw NativeSyscallException(
-                seccompErrno,
-                message = "Process-wide seccomp installation (TSYNC) failed: ${tsyncFailureDetail(seccompErrno, offendingTid = null)}",
-            )
-        }
         while (true) {
             val result = native.process.prctl(
                     PrctlCommand.SetSeccomp(

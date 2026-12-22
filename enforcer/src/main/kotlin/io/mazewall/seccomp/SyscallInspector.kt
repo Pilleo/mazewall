@@ -128,17 +128,19 @@ internal class ThreadCloneInspector : SyscallInspector {
 
         val nr = arch.clone
         val effectiveAction = context.resolveEffectiveAction(nr)
-        if (effectiveAction == SeccompAction.ACT_ALLOW) {
+        if (effectiveAction == SeccompAction.ACT_ALLOW && context.allowNonThreadClone) {
             return emptyList()
         }
 
+        val nonThreadAction =
+            if (effectiveAction != SeccompAction.ACT_ALLOW) effectiveAction else SeccompAction.ACT_ERRNO()
         return listOf(
             SyscallInspection(
                 syscallNumber = nr,
                 argument = SyscallArgument.FIRST,
                 check = ArgCheck.MaskEquals(CLONE_THREAD or CLONE_NEW_MASK, CLONE_THREAD),
                 ifMatched = SeccompAction.ACT_ALLOW, // Bypass supervisor for JVM threads without CLONE_NEW_*
-                ifNotMatched = effectiveAction,
+                ifNotMatched = nonThreadAction,
             ),
         )
     }
@@ -228,5 +230,57 @@ internal class SocketAddressFamilyInspector : SyscallInspector {
 
     private companion object {
         private const val AF_UNIX = 1
+    }
+}
+
+/**
+ * Permits monotonic `seccomp(SECCOMP_SET_MODE_FILTER, 0 | SECCOMP_FILTER_FLAG_TSYNC, ...)`
+ * narrowing on default-deny (`ALLOW_LIST`) policies while rejecting `NEW_LISTENER`, `LOG`,
+ * `STRICT`, `GET_ACTION_AVAIL`, and any high-32-bit garbage in register arguments.
+ */
+internal class SeccompMonotonicInspector : SyscallInspector {
+    override fun emitSpecial(
+        builder: BpfBuilder.Active,
+        arch: Arch,
+        context: InspectionContext,
+        handledNrs: MutableSet<Int>,
+    ) {
+        val nr = arch.seccompSyscallNumber
+        if (nr < 0) return
+        val effectiveAction = context.resolveEffectiveAction(nr)
+        if (effectiveAction == SeccompAction.ACT_ALLOW) return
+
+        require(handledNrs.add(nr)) { "Duplicate inspection for syscall $nr" }
+        builder.expect(nr) {
+            val deny = nextLabel("seccomp_deny")
+            val checkArg0Lo = nextLabel("seccomp_arg0_lo")
+            val checkArg1Hi = nextLabel("seccomp_arg1_hi")
+            val checkArg1Lo = nextLabel("seccomp_arg1_lo")
+            val allow = nextLabel("seccomp_allow")
+
+            loadAbsolute(ARG0_HI)
+            jumpIfEqual(0, jt = checkArg0Lo, jf = deny)
+            mark(checkArg0Lo)
+            loadAbsolute(ARG0_LO)
+            jumpIfEqual(NativeConstants.SECCOMP_SET_MODE_FILTER, jt = checkArg1Hi, jf = deny)
+            mark(checkArg1Hi)
+            loadAbsolute(ARG1_HI)
+            jumpIfEqual(0, jt = checkArg1Lo, jf = deny)
+            mark(checkArg1Lo)
+            loadAbsolute(ARG1_LO)
+            jumpIfEqual(0, jt = allow, jf = null)
+            jumpIfEqual(NativeConstants.SECCOMP_FILTER_FLAG_TSYNC, jt = allow, jf = deny)
+            mark(deny)
+            ret(effectiveAction)
+            mark(allow)
+            ret(SeccompAction.ACT_ALLOW)
+        }
+    }
+
+    private companion object {
+        private const val ARG0_LO = 16
+        private const val ARG0_HI = 20
+        private const val ARG1_LO = 24
+        private const val ARG1_HI = 28
     }
 }

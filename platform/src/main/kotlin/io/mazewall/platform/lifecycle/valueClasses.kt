@@ -172,7 +172,9 @@ public value class Deadline(
     }
 
     public fun remainingMillis(nowNanoTime: Long = System.nanoTime()): Int {
-        val millis = remainingNanos(nowNanoTime) / 1_000_000L
+        val remaining = remainingNanos(nowNanoTime)
+        if (remaining == 0L) return 0
+        val millis = ((remaining - 1L) / 1_000_000L) + 1L
         return millis.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
     }
 

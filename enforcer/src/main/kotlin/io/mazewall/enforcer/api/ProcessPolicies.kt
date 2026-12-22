@@ -24,6 +24,7 @@ public object ProcessPolicies {
     public fun denyNetwork(runtime: RuntimeProfile): Policy<PolicyScope.ProcessWideSafe, Uncompiled> =
         ProcessPolicyBuilder
             .denyList(runtime)
+            .allowNonThreadClone()
             .block(
                 Syscall.CONNECT,
                 Syscall.SENDTO,
@@ -32,6 +33,7 @@ public object ProcessPolicies {
                 Syscall.RECVMMSG,
                 Syscall.SOCKET,
             ).block(Syscall.BIND, Syscall.LISTEN, Syscall.ACCEPT, Syscall.ACCEPT4)
+            .block(Syscall.IO_URING_SETUP, Syscall.IO_URING_ENTER, Syscall.IO_URING_REGISTER)
             .forRuntime(runtime)
             .build()
 

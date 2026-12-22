@@ -190,8 +190,8 @@ internal class HotSpotCollectorWorkers(
                 callbacks.event(HotSpotSessionEvent.Failure(failure))
             }
         }
-        leases.add(thread)
         thread.start()
+        leases.add(thread)
         return thread
     }
 }

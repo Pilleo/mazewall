@@ -32,7 +32,7 @@ class PortalWorkerPreExecIsolationIntegrationTest {
     fun `strict pre-exec direct worker handles ReadFd enforces kernel containment and cleans canary`(
         @TempDir directory: Path,
     ) {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         val grantRoot = PortalGrantRootId("pre-exec-root")
         val payloadDir = Files.createDirectory(directory.resolve("granted"))
         val payloadFile = Files.write(payloadDir.resolve("sample.bin"), byteArrayOf(10, 20, 30, 40, 50))
@@ -82,7 +82,7 @@ class PortalWorkerPreExecIsolationIntegrationTest {
     fun `pre-exec guest containment blocks escape syscalls on main and spawned platform threads`(
         @TempDir directory: Path,
     ) {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         val ungrantedSecret = Files.writeString(directory.resolve("broker-secret.txt"), "top-secret")
         val bundle = buildProbeBundle(directory)
         val materialized = WorkerBundleMaterializer.materialize(bundle.artifact, Files.createDirectory(directory.resolve("cache")))
@@ -130,7 +130,7 @@ class PortalWorkerPreExecIsolationIntegrationTest {
     fun `spoofing --pre-exec-landlock without pre-exec Landlock fails closed before READY`(
         @TempDir directory: Path,
     ) {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         PrivateUnixEndpoint.create(RealProcessLauncher, "portal-spoof-", "portal.sock").use { ep ->
             val listener = RealSocketManager.createUnixServer(ep.path)
             var accepted: io.mazewall.platform.fd.FileDescriptor<
@@ -167,7 +167,7 @@ class PortalWorkerPreExecIsolationIntegrationTest {
 
     @Test
     fun `verifyDirectWorkerPeerCredentials rejects mismatched expected PID on live Unix socket`() {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         PrivateUnixEndpoint.create(RealProcessLauncher, "portal-cred-", "portal.sock").use { ep ->
             val listener = RealSocketManager.createUnixServer(ep.path)
             val client = RealSocketManager.connect(ep.path)

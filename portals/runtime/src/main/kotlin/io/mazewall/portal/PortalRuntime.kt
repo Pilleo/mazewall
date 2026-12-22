@@ -263,9 +263,12 @@ public class PortalRuntime private constructor(
         )
 
     override fun close() {
-        audit?.closed()
-        brokers.close()
-        proxies.clear()
+        val retirement = io.mazewall.platform.fd
+            .ResourceRetirement()
+        retirement.attempt { audit?.closed() }
+        retirement.attempt { brokers.close() }
+        retirement.attempt { proxies.clear() }
+        retirement.finish()
     }
 
     public companion object {

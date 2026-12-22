@@ -29,7 +29,7 @@ class OpenGrantedReadTest {
     fun `symlink escaping the root does not yield a granted FD`(
         @TempDir root: Path,
     ) {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         val outside = Files.createTempFile("mazewall-outside-", ".txt")
         Files.writeString(outside, "secret")
         val link = root.resolve("escape")
@@ -44,7 +44,7 @@ class OpenGrantedReadTest {
     fun `dot-dot escape does not yield a granted FD`(
         @TempDir root: Path,
     ) {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         assertThrows(io.mazewall.platform.engine.NativeSyscallException::class.java) {
             openGrantedRead(root, "../passwd")
         }
@@ -54,7 +54,7 @@ class OpenGrantedReadTest {
     fun `writerless FIFO is rejected without blocking while regular file clears O_NONBLOCK`(
         @TempDir root: Path,
     ) {
-        assumeTrue(System.getProperty("os.name").lowercase().contains("linux"))
+        assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         val fifo = root.resolve("input.fifo")
         val mkfifo = ProcessBuilder("mkfifo", fifo.toString()).redirectErrorStream(true).start()
         assertTrue(mkfifo.waitFor(5, TimeUnit.SECONDS))

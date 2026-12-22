@@ -74,29 +74,29 @@ public object SeccompCleanupInterpreter {
         return CapturedFailures(failures, fatal)
     }
 
-    // SUPPRESSION-RATIONALE: [cleanup-boundary] Run every sibling cleanup action, retain non-fatal failures, and preserve fatal Errors.
-    @Suppress("TooGenericExceptionCaught")
     private fun captureRelease(
         release: () -> Unit,
         failures: MutableList<Exception>,
         currentFatal: Error?,
-    ): Error? =
-        try {
-            release()
-            currentFatal
-        } catch (error: Error) {
-            when {
-                currentFatal == null -> error
-                error !== currentFatal -> currentFatal.apply { addSuppressed(error) }
-                else -> currentFatal
+    ): Error? {
+        val caught = FailureBoundary.captureThrowable(release) ?: return currentFatal
+        return when (caught) {
+            is Error ->
+                when {
+                    currentFatal == null -> caught
+                    caught !== currentFatal -> currentFatal.apply { addSuppressed(caught) }
+                    else -> currentFatal
+                }
+            is Exception -> {
+                failures += caught
+                currentFatal
             }
-        } catch (failure: Exception) {
-            failures += failure
-            currentFatal
-        } catch (failure: Throwable) {
-            failures += Exception("Non-standard cleanup failure", failure)
-            currentFatal
+            else -> {
+                failures += Exception("Non-standard cleanup failure", caught)
+                currentFatal
+            }
         }
+    }
 
     private fun cleanupOutcome(
         failures: List<Exception>,
@@ -106,19 +106,14 @@ public object SeccompCleanupInterpreter {
         return if (reported.isEmpty()) SeccompCleanupOutcome.Complete else SeccompCleanupOutcome.Incomplete(reported, emptyList())
     }
 
-    // SUPPRESSION-RATIONALE: [cleanup-boundary] Outcome recording cannot suppress an existing fatal Error from cleanup.
-    @Suppress("TooGenericExceptionCaught")
     private fun publishOutcome(
         record: (SeccompCleanupOutcome) -> Unit,
         outcome: SeccompCleanupOutcome,
         fatal: Error?,
     ) {
-        try {
-            record(outcome)
-        } catch (recordFailure: Throwable) {
-            if (fatal == null || recordFailure === fatal) throw recordFailure
-            fatal.addSuppressed(recordFailure)
-        }
+        val recordFailure = FailureBoundary.captureThrowable { record(outcome) } ?: return
+        if (fatal == null || recordFailure === fatal) throw recordFailure
+        fatal.addSuppressed(recordFailure)
     }
 
     private fun restoreInterrupt(failures: List<Exception>) {

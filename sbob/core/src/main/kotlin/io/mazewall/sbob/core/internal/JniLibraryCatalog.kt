@@ -179,7 +179,7 @@ internal object JniLibraryCatalog {
     fun findBuiltinForClass(internalClassName: String): JniModel? = builtinModels.firstOrNull { model -> internalClassName.startsWith(model.classPrefix) }
 
     fun findMatchingCatalogId(entryPath: String): String {
-        val lower = entryPath.lowercase()
+        val lower = entryPath.lowercase(java.util.Locale.ROOT)
         return when {
             lower.contains("io_uring") || lower.contains("uring") -> "io.netty:netty-transport-native-io_uring:4.2"
             lower.contains("epoll") -> "io.netty:netty-transport-native-epoll:4.2"

@@ -25,7 +25,7 @@ public object ProcessLockdown {
             internal fun from(installed: ProcessFilterInstaller.InstalledProcessFilter): Installation =
                 Installation(
                     filterDepth = installed.filterDepth,
-                    architecture = installed.arch.name.lowercase(),
+                    architecture = installed.arch.name.lowercase(java.util.Locale.ROOT),
                     spawnerChannelOpen = installed.spawnerChannelOpen,
                 )
         }

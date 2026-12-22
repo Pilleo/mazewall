@@ -156,7 +156,7 @@ class PortalWorkerBundleCacheFunctionalTest {
             workerDigest.set(digest.toFile())
         }
 
-        digest.writeText(" \t" + expectedDigest.uppercase() + "\r\n" + " ".repeat(4096 - 68))
+        digest.writeText(" \t" + expectedDigest.uppercase(java.util.Locale.ROOT) + "\r\n" + " ".repeat(4096 - 68))
         task.publish()
         val index = output.resolve("META-INF/mazewall/portal/worker-artifacts.index")
         val prior = Files.readAllBytes(index)

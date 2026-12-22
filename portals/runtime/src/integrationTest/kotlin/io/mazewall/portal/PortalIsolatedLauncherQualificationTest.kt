@@ -6,6 +6,7 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -412,7 +413,7 @@ class PortalIsolatedLauncherQualificationTest {
                         appendLine("setpriv=$setpriv")
                         appendLine("cgroupRoot=$cgroupRoot")
                         appendLine()
-                        appendLine("entry=restricted|${artifact.sha256.lowercase()}|validated-reply")
+                        appendLine("entry=restricted|${artifact.sha256.lowercase(Locale.ROOT)}|validated-reply")
                         workerClasspath.forEach { appendLine("classpath=$it") }
                         appendLine("workerBundle=$installedBundle")
                         appendLine("maxHeapBytes=67108864")

@@ -34,7 +34,7 @@ internal object BootArtifact {
             "Boot loader inputs escape selected finished artifact"
         }
         JarFile(path.descriptorPath().toFile()).use { jar ->
-            validateEntries(jar)
+            validateEntries(jar, path)
             inputs.forEach { input -> requireNotNull(jar.getJarEntry(input.nestedEntry)) { "Boot loader input is absent from pinned outer artifact" } }
         }
     }
@@ -83,7 +83,11 @@ internal object BootArtifact {
         checkNotNull(selected) { "Selected class is absent from pinned nested library" }
     }
 
-    private fun validateEntries(jar: JarFile) {
+    private fun validateEntries(
+        jar: JarFile,
+        path: PreparedPath,
+    ) {
+        validateOuterZipStructure(path.descriptorPath())
         val names = mutableSetOf<String>()
         val entries = jar.entries()
         while (entries.hasMoreElements()) {
@@ -92,4 +96,133 @@ internal object BootArtifact {
             require(names.size < ArtifactBytes.MAX_ENTRIES && names.add(entry.name)) { "Ambiguous or oversized Boot JAR entry table" }
         }
     }
+
+    private fun validateOuterZipStructure(path: java.nio.file.Path) {
+        java.nio.channels.FileChannel
+            .open(path, java.nio.file.StandardOpenOption.READ)
+            .use { ch ->
+            val fileSize = ch.size()
+            require(fileSize >= OUTER_EOCD_MIN_SIZE) { "Truncated outer Boot JAR end record" }
+            val tailLen = minOf(fileSize, (OUTER_EOCD_MIN_SIZE + OUTER_MAX_COMMENT).toLong()).toInt()
+            val tailStart = fileSize - tailLen
+            val tailBuf = java.nio.ByteBuffer
+                .allocate(tailLen)
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            readChannelFully(ch, tailStart, tailBuf)
+            val eocdRel = findStrictEocd(tailBuf, tailStart, fileSize)
+            val totalEntries = tailBuf.getShort(eocdRel + OUTER_EOCD_ENTRIES_OFF).toInt() and OUTER_U16_MASK
+            val cdSize = tailBuf.getInt(eocdRel + OUTER_EOCD_CD_SIZE_OFF).toLong() and OUTER_U32_MASK
+            val cdOffset = tailBuf.getInt(eocdRel + OUTER_EOCD_CD_OFF_OFF).toLong() and OUTER_U32_MASK
+            val eocdAbs = tailStart + eocdRel
+            require(
+                totalEntries in 1..ArtifactBytes.MAX_ENTRIES &&
+                    cdSize != OUTER_U32_MASK &&
+                    cdOffset != OUTER_U32_MASK &&
+                    cdOffset + cdSize <= eocdAbs,
+            ) { "Outer Boot JAR central directory bounds are invalid or ZIP64" }
+            val cdBuf = java.nio.ByteBuffer
+                .allocate(cdSize.toInt())
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            readChannelFully(ch, cdOffset, cdBuf)
+            val seen = HashSet<String>(totalEntries)
+            var cursor = 0
+            val lfhHeader = java.nio.ByteBuffer
+                .allocate(OUTER_LFH_FIXED_SIZE)
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            repeat(totalEntries) {
+                require(cursor + OUTER_CD_FIXED_SIZE <= cdBuf.capacity() && cdBuf.getInt(cursor) == OUTER_CD_SIG) {
+                    "Corrupt outer Boot JAR central directory header"
+                }
+                val flags = cdBuf.getShort(cursor + OUTER_CD_FLAGS_OFF).toInt() and OUTER_U16_MASK
+                val nameLen = cdBuf.getShort(cursor + OUTER_CD_NAME_LEN_OFF).toInt() and OUTER_U16_MASK
+                val extraLen = cdBuf.getShort(cursor + OUTER_CD_EXTRA_LEN_OFF).toInt() and OUTER_U16_MASK
+                val commentLen = cdBuf.getShort(cursor + OUTER_CD_COMMENT_LEN_OFF).toInt() and OUTER_U16_MASK
+                val lfhOffset = cdBuf.getInt(cursor + OUTER_CD_LFH_OFF).toLong() and OUTER_U32_MASK
+                val nameStart = cursor + OUTER_CD_FIXED_SIZE
+                val next = nameStart + nameLen + extraLen + commentLen
+                require(next <= cdBuf.capacity()) { "Truncated outer Boot JAR central directory entry" }
+                val cdNameBytes = ByteArray(nameLen)
+                cdBuf.position(nameStart)
+                cdBuf.get(cdNameBytes)
+                val charset = if ((flags and OUTER_UTF8_FLAG) != 0) Charsets.UTF_8 else Charsets.ISO_8859_1
+                val name = String(cdNameBytes, charset)
+                require(seen.add(name)) { "Duplicate outer Boot JAR central directory entry: $name" }
+                verifyOuterLocalHeader(ch, lfhHeader, lfhOffset, cdNameBytes, cdOffset)
+                cursor = next
+            }
+            require(cursor == cdBuf.capacity()) { "Outer Boot JAR central directory length mismatch" }
+        }
+    }
+
+    private fun verifyOuterLocalHeader(
+        ch: java.nio.channels.FileChannel,
+        lfhHeader: java.nio.ByteBuffer,
+        lfhOffset: Long,
+        cdNameBytes: ByteArray,
+        cdOffset: Long,
+    ) {
+        require(lfhOffset + OUTER_LFH_FIXED_SIZE <= cdOffset) { "Outer Boot JAR local file header out of bounds" }
+        lfhHeader.clear()
+        readChannelFully(ch, lfhOffset, lfhHeader)
+        require(lfhHeader.getInt(0) == OUTER_LFH_SIG) { "Invalid outer Boot JAR local file header signature" }
+        val lfhNameLen = lfhHeader.getShort(OUTER_LFH_NAME_LEN_OFF).toInt() and OUTER_U16_MASK
+        require(lfhNameLen == cdNameBytes.size && lfhOffset + OUTER_LFH_FIXED_SIZE + lfhNameLen <= cdOffset) {
+            "Outer Boot JAR local/central filename length mismatch"
+        }
+        val lfhNameBuf = java.nio.ByteBuffer.allocate(lfhNameLen)
+        readChannelFully(ch, lfhOffset + OUTER_LFH_FIXED_SIZE, lfhNameBuf)
+        require(lfhNameBuf.array().contentEquals(cdNameBytes)) { "Outer Boot JAR local/central filename mismatch" }
+    }
+
+    private fun findStrictEocd(
+        tailBuf: java.nio.ByteBuffer,
+        tailStart: Long,
+        fileSize: Long,
+    ): Int {
+        for (idx in (tailBuf.capacity() - OUTER_EOCD_MIN_SIZE) downTo 0) {
+            if (tailBuf.getInt(idx) == OUTER_EOCD_SIG) {
+                val commentLen = tailBuf.getShort(idx + OUTER_EOCD_COMMENT_LEN_OFF).toInt() and OUTER_U16_MASK
+                if (tailStart + idx + OUTER_EOCD_MIN_SIZE + commentLen == fileSize) {
+                    return idx
+                }
+            }
+        }
+        throw IllegalArgumentException("Outer Boot JAR end record is missing or inconsistent")
+    }
+
+    private fun readChannelFully(
+        ch: java.nio.channels.FileChannel,
+        position: Long,
+        dest: java.nio.ByteBuffer,
+    ) {
+        dest.clear()
+        var pos = position
+        while (dest.hasRemaining()) {
+            val n = ch.read(dest, pos)
+            require(n > 0) { "Unexpected EOF reading outer Boot JAR" }
+            pos += n
+        }
+        dest.flip()
+    }
+
+    private const val OUTER_EOCD_SIG = 0x06054b50
+    private const val OUTER_CD_SIG = 0x02014b50
+    private const val OUTER_LFH_SIG = 0x04034b50
+    private const val OUTER_EOCD_MIN_SIZE = 22
+    private const val OUTER_MAX_COMMENT = 65_535
+    private const val OUTER_EOCD_ENTRIES_OFF = 10
+    private const val OUTER_EOCD_CD_SIZE_OFF = 12
+    private const val OUTER_EOCD_CD_OFF_OFF = 16
+    private const val OUTER_EOCD_COMMENT_LEN_OFF = 20
+    private const val OUTER_CD_FIXED_SIZE = 46
+    private const val OUTER_CD_FLAGS_OFF = 8
+    private const val OUTER_CD_NAME_LEN_OFF = 28
+    private const val OUTER_CD_EXTRA_LEN_OFF = 30
+    private const val OUTER_CD_COMMENT_LEN_OFF = 32
+    private const val OUTER_CD_LFH_OFF = 42
+    private const val OUTER_LFH_FIXED_SIZE = 30
+    private const val OUTER_LFH_NAME_LEN_OFF = 26
+    private const val OUTER_UTF8_FLAG = 0x0800
+    private const val OUTER_U16_MASK = 0xFFFF
+    private const val OUTER_U32_MASK = 0xFFFFFFFFL
 }

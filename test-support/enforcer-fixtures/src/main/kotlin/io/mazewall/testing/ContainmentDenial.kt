@@ -14,7 +14,7 @@ import java.util.concurrent.ExecutionException
 
 /** Shared kernel-denial classification and fatal-first failure ordering helpers for tests. */
 public object ContainmentDenial {
-    private val execReceiptPattern = Regex("""Exec failed, error: (\d+) \(([^\r\n]*)\) ?""")
+    private val execReceiptPattern = Regex("""(?:Exec|fork|vfork) failed, error: (\d+) \(([^\r\n]*)\) ?""")
     private val errnoReceiptPattern = Regex("""(?:^|[ (,])(?:error|errno)[=:]\s*(\d+)(?:,\s*([^\r\n]*)|\))?$""")
     private val denialErrnos = listOf(1, 13)
 

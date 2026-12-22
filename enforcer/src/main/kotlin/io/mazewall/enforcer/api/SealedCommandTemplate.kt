@@ -500,7 +500,7 @@ public class SealedCommandTemplate internal constructor(
                 require(key.isNotEmpty()) { "environment key must not be empty" }
                 require(!key.contains('=')) { "environment key must not contain '=': $key" }
                 requireNoNul(key, "environment key")
-                val upper = key.uppercase()
+                val upper = key.uppercase(java.util.Locale.ROOT)
                 require(FORBIDDEN_ENV_PREFIXES.none(upper::startsWith) && upper !in FORBIDDEN_ENV_KEYS) {
                     "SealedCommandTemplate forbids security-sensitive environment variable: $key"
                 }

@@ -187,17 +187,22 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
         failures: MutableList<Throwable>,
         deadline: Long,
     ) {
-        owners.forEach { entry ->
-            try {
-                if (!entry.acquired.await((deadline - System.nanoTime()).coerceAtLeast(0L), TimeUnit.NANOSECONDS)) {
-                    failures.add(PortalIsolationException("Portal runtime close could not join pending broker acquisition"))
-                } else if (entry !in attempted) {
-                    retire(entry, failures)
+        var interrupted = false
+        try {
+            owners.forEach { entry ->
+                try {
+                    if (!entry.acquired.await((deadline - System.nanoTime()).coerceAtLeast(0L), TimeUnit.NANOSECONDS)) {
+                        failures.add(PortalIsolationException("Portal runtime close could not join pending broker acquisition"))
+                    } else if (entry !in attempted) {
+                        retire(entry, failures)
+                    }
+                } catch (caught: InterruptedException) {
+                    interrupted = true
+                    failures.add(caught)
                 }
-            } catch (interrupted: InterruptedException) {
-                Thread.currentThread().interrupt()
-                failures.add(interrupted)
             }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
         }
     }
 

@@ -181,12 +181,8 @@ public object PortalCodec {
         ): String {
             val raw = readBytes(maxBytes, shape)
             return try {
-                StandardCharsets.UTF_8
-                    .newDecoder()
-                    .onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT)
-                    .decode(ByteBuffer.wrap(raw))
-                    .toString()
+                io.mazewall.platform.socket.StrictUtf8
+                    .decode(raw)
             } catch (invalid: CharacterCodingException) {
                 throw malformed("malformed UTF-8 string", invalid)
             }

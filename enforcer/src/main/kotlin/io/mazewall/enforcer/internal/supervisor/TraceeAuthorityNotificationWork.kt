@@ -161,6 +161,7 @@ internal class TraceeAuthorityNotificationWork(
             is Phase.ReplyOffered -> cleanup.attempt { previous.handoff.close() }
             Phase.Closed -> Unit
         }
+        cleanup.attempt(job::close)
         cleanup.attempt(session::cancel)
         cleanup.rethrow()
     }

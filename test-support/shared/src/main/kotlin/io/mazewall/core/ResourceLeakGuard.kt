@@ -7,13 +7,14 @@ import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.FdEpoch
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.lifecycle.MazewallInternal
+import io.mazewall.platform.subprocess.SubprocessEpollPoller
 import org.junit.jupiter.api.extension.AfterEachCallback
 import org.junit.jupiter.api.extension.BeforeEachCallback
 import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.api.extension.ExtensionContext
 import org.junit.jupiter.api.extension.ExtensionContext.Namespace
-import org.junit.platform.launcher.TestExecutionListener
-import org.junit.platform.launcher.TestPlan
+import org.junit.platform.launcher.LauncherSession
+import org.junit.platform.launcher.LauncherSessionListener
 import java.io.File
 import java.lang.annotation.Inherited
 
@@ -148,6 +149,7 @@ public class FreshJvmFdLeakGuard :
         context.getStore(NAMESPACE).put(INODES_KEY, ResourceLeakAssertions.snapshotOpenFdInodes())
     }
 
+    // SUPPRESSION-RATIONALE: [junit-store] JUnit ExtensionContext.Store erases value type to Any; exact Set<Pair<Long, Long>> is stored by beforeEach.
     @Suppress("UNCHECKED_CAST")
     override fun afterEach(context: ExtensionContext) {
         val before = context.getStore(NAMESPACE).remove(INODES_KEY) as? Set<Pair<Long, Long>> ?: return
@@ -164,19 +166,77 @@ public class FreshJvmFdLeakGuard :
 }
 
 /**
- * Suite-level JUnit Platform listener verifying that zero tracked [NativeArena] instances remain
- * open when a test JVM fork finishes. Opt out temporarily only for diagnostics with
- * `-Dmazewall.leakAudit=false`.
+ * Suite-level JUnit Platform [LauncherSessionListener] verifying that zero tracked [NativeArena]
+ * instances and zero live Mazewall-owned threads remain open when a test JVM session closes, and
+ * that [SubprocessEpollPoller.shared] (if initialized) had zero dangling registrations.
+ *
+ * Unlike `TestExecutionListener`, JUnit Platform propagates exceptions thrown from
+ * [launcherSessionClosed] so leaks reliably fail the Gradle/CI build. Owned [FdEpoch] deltas are
+ * enforced per-test by [GuardResourceLeaks], [ResourceLeakAssertions.assertNoResourceLeaks], and
+ * fault-injection suites (since unit tests hold static `TestFileDescriptors.adopt` fixtures).
+ *
+ * Opt out temporarily only for diagnostics with `-Dmazewall.leakAudit=false`.
  */
 @OptIn(MazewallInternal::class)
-public class NativeArenaSuiteLeakListener : TestExecutionListener {
-    override fun testPlanExecutionFinished(testPlan: TestPlan) {
-        if (System.getProperty("mazewall.leakAudit")?.equals("true", ignoreCase = true) != true) return
+public class NativeArenaSuiteLeakListener : LauncherSessionListener {
+    override fun launcherSessionClosed(session: LauncherSession) {
+        if (System.getProperty("mazewall.leakAudit")?.equals("false", ignoreCase = true) == true) return
+        val failures = ArrayList<String>()
+        try {
+            SubprocessEpollPoller.closeSharedIfInitialized()
+        } catch (pollerFailure: IllegalStateException) {
+            failures.add(pollerFailure.message ?: pollerFailure.javaClass.simpleName)
+        }
         val leakedArenas = NativeArena.snapshotLive()
         if (leakedArenas.isNotEmpty()) {
-            throw AssertionError(
-                ResourceLeakAssertions.formatLeakReport("NativeArenaSuiteLeakListener", leakedArenas, emptyList()),
-            )
+            failures.add(ResourceLeakAssertions.formatLeakReport("NativeArenaSuiteLeakListener", leakedArenas, emptyList()))
         }
+        val leakedThreads = findLiveMazewallThreads()
+        if (leakedThreads.isNotEmpty()) {
+            val report =
+                "NativeArenaSuiteLeakListener detected ${leakedThreads.size} live Mazewall thread(s): " +
+                    leakedThreads.joinToString(", ") { "${it.name}(id=${it.threadId()}, state=${it.state})" }
+            if (System.getProperty("mazewall.leakAudit.threads")?.equals("true", ignoreCase = true) == true) {
+                failures.add(report)
+            } else {
+                System.err.println(report)
+            }
+        }
+        if (failures.isNotEmpty()) {
+            throw AssertionError(failures.joinToString("\n"))
+        }
+    }
+
+    private fun findLiveMazewallThreads(): List<Thread> {
+        val current = Thread.currentThread()
+        var matches = snapshotMazewallThreads(current)
+        if (matches.isEmpty()) return emptyList()
+        val deadlineNanos = System.nanoTime() + THREAD_SETTLE_NANOS
+        while (matches.isNotEmpty() && (deadlineNanos - System.nanoTime()) > 0L) {
+            val remainingMs = (((deadlineNanos - System.nanoTime()) - 1L) / 1_000_000L + 1L).coerceIn(1L, 25L)
+            try {
+                matches.first().join(remainingMs)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                break
+            }
+            matches = snapshotMazewallThreads(current)
+        }
+        return matches
+    }
+
+    private fun snapshotMazewallThreads(current: Thread): List<Thread> =
+        Thread
+            .getAllStackTraces()
+            .keys
+            .filter { thread ->
+                thread !== current &&
+                    thread.isAlive &&
+                    OWNED_THREAD_PREFIXES.any { prefix -> thread.name.startsWith(prefix) }
+            }.sortedBy { it.name }
+
+    private companion object {
+        val OWNED_THREAD_PREFIXES = listOf("mazewall-", "supervisor-", "portal-", "seccomp-")
+        const val THREAD_SETTLE_NANOS = 200_000_000L
     }
 }

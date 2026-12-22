@@ -78,7 +78,7 @@ internal object StraceLogParser {
         val openParen = cleaned.indexOf('(')
         val beforeParen = cleaned.takeIf { openParen > 0 }?.substring(0, openParen)?.trim() ?: return null
         val prefix = beforeParen.split(Regex("\\s+"))
-        val name = prefix.lastOrNull()?.uppercase()?.takeIf(String::isNotEmpty) ?: return null
+        val name = prefix.lastOrNull()?.uppercase(java.util.Locale.ROOT)?.takeIf(String::isNotEmpty) ?: return null
         return ParsedCallHeader(name, prefix.firstOrNull()?.toIntOrNull() ?: 0, openParen)
     }
 

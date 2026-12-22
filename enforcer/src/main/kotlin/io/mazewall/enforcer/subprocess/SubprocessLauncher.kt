@@ -120,7 +120,6 @@ internal object SubprocessLauncher {
 
     internal val logger: Logger = Logger.getLogger(SubprocessLauncher::class.java.name)
     private val spawnCounter = AtomicLong(0L)
-    internal val sharedPoller: SubprocessEpollPoller by lazy { SubprocessEpollPoller(LinuxNative.snapshot()) }
 
     init {
         preloadPostLandlockClasses()
@@ -168,7 +167,7 @@ internal object SubprocessLauncher {
     fun start(
         spec: ProcessSandboxSpec,
         engine: NativeEngine = LinuxNative.snapshot(),
-        pollerProvider: () -> SubprocessEpollPoller = { sharedPoller },
+        pollerProvider: () -> SubprocessEpollPoller = { SubprocessEpollPoller.shared() },
         isLinux: Boolean = Platform.isLinux,
         landlockAbiProvider: () -> Int = { Platform.featureSnapshot.matrix.landlockAbiVersion },
         arch: Arch = Arch.current(),
@@ -187,6 +186,7 @@ internal object SubprocessLauncher {
         val landlockAbi = landlockAbiProvider()
 
         val landlock = SubprocessLandlockComposer.prepare(spec, linkages, landlockAbi, engine)
+        var stdio: PreparedStdio? = null
         return ResourceRetirement.runWithRollback(
             action = {
                 val parentPgid =
@@ -203,8 +203,9 @@ internal object SubprocessLauncher {
                         degradedPolicy = spec.degradedPolicy,
                     )
                 val minUnreservedFd = minUnreservedFdFor(spec.networkPolicy)
-                val stdio = prepareStdio(spec, engine, minUnreservedFd)
-                val closeStrategy = buildCloseStrategy(engine, useExplicitCloseFallback, stdio, procFdDir, minUnreservedFd)
+                val preparedStdio = prepareStdio(spec, engine, minUnreservedFd)
+                stdio = preparedStdio
+                val closeStrategy = buildCloseStrategy(engine, useExplicitCloseFallback, preparedStdio, procFdDir, minUnreservedFd)
                 val inputs =
                     SpawnExecutionInputs(
                         engine = engine,
@@ -213,14 +214,18 @@ internal object SubprocessLauncher {
                         resolvedExecutable = resolvedExecutable,
                         argv = listOf(resolvedExecutable.toString()) + spec.command.drop(1),
                         envp = spec.environment.entries.map { (key, value) -> "$key=$value" },
-                        fileActionsPlan = SubprocessFileActionsPlan(resolvedWorkingDir.toString(), stdio.bindings, closeStrategy, minUnreservedFd),
+                        fileActionsPlan = SubprocessFileActionsPlan(resolvedWorkingDir.toString(), preparedStdio.bindings, closeStrategy, minUnreservedFd),
                         landlock = landlock,
                         bpfProgram = bpfProgram,
-                        stdio = stdio,
+                        stdio = preparedStdio,
                     )
+                stdio = null
                 launchAndAwait(inputs)
             },
-            rollback = { landlock.close() },
+            rollback = {
+                stdio?.let { closeDescriptorsQuietly(engine, it.allOwnedFds()) }
+                landlock.close()
+            },
         )
     }
 
@@ -229,7 +234,7 @@ internal object SubprocessLauncher {
     fun startLandlockOnly(
         spec: ProcessSandboxSpec,
         engine: NativeEngine = LinuxNative.snapshot(),
-        pollerProvider: () -> SubprocessEpollPoller = { sharedPoller },
+        pollerProvider: () -> SubprocessEpollPoller = { SubprocessEpollPoller.shared() },
         isLinux: Boolean = Platform.isLinux,
         landlockAbiProvider: () -> Int = { Platform.featureSnapshot.matrix.landlockAbiVersion },
         arch: Arch = Arch.current(),
@@ -245,11 +250,13 @@ internal object SubprocessLauncher {
         val linkages = parseExecutableLinkages(spec)
         val resolvedExecutable = linkages.keys.first()
         val landlock = SubprocessLandlockComposer.prepare(spec, linkages, landlockAbi, engine)
+        var stdio: PreparedStdio? = null
         val process =
             ResourceRetirement.runWithRollback(
                 action = {
                     val minUnreservedFd = minUnreservedFdFor(spec.networkPolicy)
-                    val stdio = prepareStdio(spec, engine, minUnreservedFd)
+                    val preparedStdio = prepareStdio(spec, engine, minUnreservedFd)
+                    stdio = preparedStdio
                     val closeStrategy =
                         if (caps.hasAddCloseFromNp) {
                             ChildCloseStrategy.CloseFrom(minUnreservedFd)
@@ -264,16 +271,20 @@ internal object SubprocessLauncher {
                             resolvedExecutable = resolvedExecutable,
                             argv = listOf(resolvedExecutable.toString()) + spec.command.drop(1),
                             envp = spec.environment.entries.map { (key, value) -> "$key=$value" },
-                            fileActionsPlan = SubprocessFileActionsPlan(resolvedWorkingDir.toString(), stdio.bindings, closeStrategy, minUnreservedFd),
+                            fileActionsPlan = SubprocessFileActionsPlan(resolvedWorkingDir.toString(), preparedStdio.bindings, closeStrategy, minUnreservedFd),
                             landlock = landlock,
                             bpfProgram = null,
-                            stdio = stdio,
+                            stdio = preparedStdio,
                             securityMode = SpawnSecurityMode.UnfilteredHost("Portal worker"),
                             logNewExec = logNewExec,
                         )
+                    stdio = null
                     launchAndAwait(inputs)
                 },
-                rollback = { landlock.close() },
+                rollback = {
+                    stdio?.let { closeDescriptorsQuietly(engine, it.allOwnedFds()) }
+                    landlock.close()
+                },
             )
         return PreExecLandlockOutcome(
             process = process,
@@ -496,18 +507,40 @@ internal object SubprocessLauncher {
                 action = { SubprocessReaper.attach(engine, poller, childPid) },
                 rollback = { closeDescriptorsQuietly(engine, stdio.parentOwnedFds()) },
             )
-        val stdinStream: OutputStream =
-            stdio.parentStdinFd?.let { SubprocessPipeOutputStream(engine, poller, it) }
-                ?: OutputStream.nullOutputStream()
-        val stdoutStream: InputStream =
-            stdio.parentStdoutFd?.let { SubprocessPipeInputStream(engine, poller, it) }
-                ?: InputStream.nullInputStream()
-        val stderrStream: InputStream =
-            stdio.parentStderrFd?.let { SubprocessPipeInputStream(engine, poller, it) }
-                ?: InputStream.nullInputStream()
-        val proxyChannel =
-            stdio.parentProxyFd?.let { RealSubprocessChannel(SubprocessSocketChannel(engine, poller, it)) }
-        return RealSandboxedProcess(reaper, stdinStream, stdoutStream, stderrStream, proxyChannel)
+        var stdinStream: OutputStream? = null
+        var stdoutStream: InputStream? = null
+        var stderrStream: InputStream? = null
+        var proxyChannel: RealSubprocessChannel? = null
+        return ResourceRetirement.runWithFailureRollback(
+            action = {
+                val createdStdin: OutputStream =
+                    stdio.parentStdinFd?.let { SubprocessPipeOutputStream(engine, poller, it) }
+                        ?: OutputStream.nullOutputStream()
+                stdinStream = createdStdin
+                val createdStdout: InputStream =
+                    stdio.parentStdoutFd?.let { SubprocessPipeInputStream(engine, poller, it) }
+                        ?: InputStream.nullInputStream()
+                stdoutStream = createdStdout
+                val createdStderr: InputStream =
+                    stdio.parentStderrFd?.let { SubprocessPipeInputStream(engine, poller, it) }
+                        ?: InputStream.nullInputStream()
+                stderrStream = createdStderr
+                val createdProxy =
+                    stdio.parentProxyFd?.let { RealSubprocessChannel(SubprocessSocketChannel(engine, poller, it)) }
+                proxyChannel = createdProxy
+                RealSandboxedProcess(reaper, createdStdin, createdStdout, createdStderr, createdProxy)
+            },
+            rollback = {
+                attempt { reaper.destroyForcibly() }
+                stdinStream?.let { stream -> attempt { stream.close() } }
+                stdoutStream?.let { stream -> attempt { stream.close() } }
+                stderrStream?.let { stream -> attempt { stream.close() } }
+                proxyChannel?.let { channel -> attempt { channel.close() } }
+                stdio.parentOwnedFds().forEach { fd ->
+                    if (fd.isLiveForIo()) attempt { fd.close(engine.fileSystem) }
+                }
+            },
+        )
     }
 
     private fun closeChildAndRulesetQuietly(inputs: SpawnExecutionInputs) {

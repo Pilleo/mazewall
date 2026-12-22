@@ -299,7 +299,7 @@ public sealed interface ProfileObservation {
             tgid: Int = 0,
         ): ProfileObservation {
             val corr = ObservationCorrelation(tgid = tgid, tid = event.tid)
-            val name = event.syscallName.uppercase()
+            val name = event.syscallName.uppercase(java.util.Locale.ROOT)
             val observation = when (event) {
                 is TraceEvent.Open ->
                     Syscall(corr, source, name, emptyList(), event.paths, event.flags, openFlagsEvidence = event.openFlagsEvidence)

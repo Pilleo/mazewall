@@ -20,6 +20,7 @@ import java.security.MessageDigest
  * embedded non-ALLOC seal sections safely.
  */
 internal object Elf64Support {
+    private const val MAX_PHDR_BYTES = 16L * 1024L * 1024L
     private const val ELF_EHDR_SIZE = 64
     private const val ELF_PHDR_MIN_SIZE = 56
     private const val ELF_SHDR_MIN_SIZE = 64
@@ -199,7 +200,11 @@ internal object Elf64Support {
         fileSize: Long,
         path: Path,
     ): Pair<ByteArray, List<Phdr>> {
-        val totalBytes = ehdr.phnum * ehdr.phentsize
+        val totalBytesLong = ehdr.phnum.toLong() * ehdr.phentsize.toLong()
+        requireIntegrity(totalBytesLong in 1L..MAX_PHDR_BYTES) {
+            "ELF64 program header table size ($totalBytesLong bytes) exceeds limit ($MAX_PHDR_BYTES) in $path"
+        }
+        val totalBytes = totalBytesLong.toInt()
         val raw = readExact(channel, ehdr.phoff, totalBytes)
         val buf = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN)
         val parsed = ArrayList<Phdr>(ehdr.phnum)
