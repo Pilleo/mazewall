@@ -238,12 +238,12 @@ internal object ReachabilityMetadataParser {
         attrs: ReflectionEntryAttrs,
         state: Accumulator,
     ) {
-        when {
-            typeElem is JsonPrimitive -> {
+        when (typeElem) {
+            is JsonPrimitive -> {
                 val internal = toInternalName(typeElem.contentOrNull) ?: return
                 state.recordReflection(internal, attrs)
             }
-            typeElem is JsonObject -> {
+            is JsonObject -> {
                 val proxyList = (typeElem["proxy"] as? JsonArray)
                     ?.mapNotNull { item ->
                         toInternalName((item as? JsonPrimitive)?.contentOrNull)
@@ -252,6 +252,7 @@ internal object ReachabilityMetadataParser {
                     state.recordProxy(attrs.condition, proxyList)
                 }
             }
+            is JsonArray -> Unit
         }
     }
 

@@ -423,16 +423,17 @@ internal class RtaPassRunner(
         index: Int,
     ) {
         val el = elements[index]
-        when {
-            el is NewObjectInstruction -> instantiateClass(el.className().asInternalName(), caller)
-            el is NewReferenceArrayInstruction -> instantiateClass(el.componentType().asInternalName(), caller)
-            el is NewMultiArrayInstruction -> instantiateClass(el.arrayType().asInternalName(), caller)
-            el is TypeCheckInstruction -> allowClass(el.type().asInternalName(), caller)
-            el is FieldInstruction -> handleFieldInstruction(caller, el)
-            el is ExceptionCatch -> el.catchType().ifPresent { allowClass(it.asInternalName(), caller) }
-            el is ConstantInstruction -> handleConstantInstruction(caller, el)
-            el is InvokeDynamicInstruction -> handleInvokeDynamic(caller, el)
-            el is InvokeInstruction -> handleInvoke(caller, elements, index, el)
+        when (el) {
+            is NewObjectInstruction -> instantiateClass(el.className().asInternalName(), caller)
+            is NewReferenceArrayInstruction -> instantiateClass(el.componentType().asInternalName(), caller)
+            is NewMultiArrayInstruction -> instantiateClass(el.arrayType().asInternalName(), caller)
+            is TypeCheckInstruction -> allowClass(el.type().asInternalName(), caller)
+            is FieldInstruction -> handleFieldInstruction(caller, el)
+            is ExceptionCatch -> el.catchType().ifPresent { allowClass(it.asInternalName(), caller) }
+            is ConstantInstruction -> handleConstantInstruction(caller, el)
+            is InvokeDynamicInstruction -> handleInvokeDynamic(caller, el)
+            is InvokeInstruction -> handleInvoke(caller, elements, index, el)
+            else -> Unit
         }
     }
 

@@ -8,7 +8,8 @@ internal object SupervisorInstallTimeout {
 
     fun parse(raw: String?): Long {
         if (raw == null) return DEFAULT_MILLIS
-        return requireNotNull(raw.toLongOrNull()?.takeIf { it in 1..MAX_MILLIS }) {
+        val parsed = requireNotNull(raw.toLongOrNull()) { "$PROPERTY must be in 1..$MAX_MILLIS" }
+        return requireNotNull(parsed.takeIf { it in 1..MAX_MILLIS }) {
             "$PROPERTY must be in 1..$MAX_MILLIS"
         }
     }

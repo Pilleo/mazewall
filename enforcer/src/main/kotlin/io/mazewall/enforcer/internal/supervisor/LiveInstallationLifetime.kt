@@ -102,7 +102,7 @@ internal class LiveInstallationLifetime(
                 } finally {
                     ready.countDown()
                     if (started) {
-                        checkNotNull(receiver).started(checkNotNull(thread))
+                        checkNotNull(receiver).started(thread)
                     } else {
                         completed.countDown()
                         receiver?.unstartedClosed()

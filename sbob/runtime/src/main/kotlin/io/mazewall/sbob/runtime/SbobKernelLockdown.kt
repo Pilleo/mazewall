@@ -104,8 +104,9 @@ public object SbobKernelLockdown {
 
         val denyExecute = io.mazewall.sbob.schema.JvmEffect.JVM_EFFECT_PROCESS_EXEC in request.profile.processEffects.absentAndDenied
         val denyTcpBind = io.mazewall.sbob.schema.JvmEffect.JVM_EFFECT_NET_BIND_LISTEN in request.profile.processEffects.absentAndDenied
-        val applyLandlock = plan.landlockWritePaths != null
-        if (applyLandlock) {
+        val writePaths = plan.landlockWritePaths
+        val applyLandlock = writePaths != null
+        if (writePaths != null) {
             if (!caps.landlockSupported || caps.landlockAbiVersion < 1) {
                 throw SbobFailureException(
                     ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
@@ -114,7 +115,7 @@ public object SbobKernelLockdown {
                 )
             }
             backend.applyProcessLandlockWriteAllowlist(
-                writablePaths = checkNotNull(plan.landlockWritePaths),
+                writablePaths = writePaths,
                 tsync = false,
                 denyExecute = denyExecute,
                 denyTcpBind = denyTcpBind,

@@ -119,15 +119,29 @@ internal class SocketHelperProcess internal constructor(
         val notification = job.notification
         output.writeByte(TraceeAuthorityProtocol.OPERATION)
         TraceeAuthorityProtocol.writeRequest(output, notification, job.bypassRoots)
-        if (input.readLong() != notification.id) throw IOException("Authority snapshot identity mismatch")
+        requireMatchingNotificationId(input, notification.id, "Authority snapshot identity mismatch")
         job.prepared.complete(TraceeAuthorityProtocol.readSnapshot(input))
         val decision = job.decision.get(job.deadline.remainingMillis().toLong(), TimeUnit.MILLISECONDS)
         TraceeAuthorityProtocol.writeDecision(output, decision)
-        if (input.readLong() != notification.id) throw IOException("Authority result identity mismatch")
+        requireMatchingNotificationId(input, notification.id, "Authority result identity mismatch")
         return TraceeAuthorityProtocol.readEffect(input) {
-            val fd = RealSocketManager.recvDescriptor(channel, FileDescriptorRole.Generic) ?: throw IOException("Missing authority descriptor")
-            SupervisorOwnedFd(fd, LinuxNative.fileSystem)
+            receiveAuthorityDescriptor()
         }
+    }
+
+    private fun requireMatchingNotificationId(
+        input: DataInputStream,
+        expectedId: Long,
+        errorMessage: String,
+    ) {
+        if (input.readLong() != expectedId) {
+            throw IOException(errorMessage)
+        }
+    }
+
+    private fun receiveAuthorityDescriptor(): SupervisorOwnedFd {
+        val fd = RealSocketManager.recvDescriptor(channel, FileDescriptorRole.Generic) ?: throw IOException("Missing authority descriptor")
+        return SupervisorOwnedFd(fd, LinuxNative.fileSystem)
     }
 
     override fun execute(

@@ -124,8 +124,13 @@ private fun acquireWorkerResources(
     check(active()) { "portal worker acquisition cancelled" }
     val pump = PortalWorkerOutput(process.output)
     attempt.attachPump(pump)
-    val peer = prepared.isolated?.workerSocket
-        ?: context.handshake.acceptWithin(checkNotNull(server), process, checkNotNull(ep).path, deadline, active)
+    val peer =
+        if (prepared.isolated != null) {
+            prepared.isolated.workerSocket
+        } else {
+            val endpoint = checkNotNull(ep) { "portal worker endpoint missing for non-isolated launch" }
+            context.handshake.acceptWithin(checkNotNull(server), process, endpoint.path, deadline, active)
+        }
     attempt.attachPeer(peer)
     check(process.isAlive) { "portal worker exited during handshake" }
     check(active()) { "portal worker acquisition cancelled" }

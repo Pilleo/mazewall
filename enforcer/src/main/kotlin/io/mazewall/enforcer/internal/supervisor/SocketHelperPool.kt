@@ -229,7 +229,8 @@ internal class SocketHelperPool private constructor(
         fun checkConfinedActive(now: Long) = exchange().checkActive(now)
 
         fun setupConfined(deadline: ConfinedDeadline): CompletableFuture<ConfinedSetupResult> {
-            val plan = requireNotNull(confined?.plan) { "Relay session has no local resource plan" }
+            val localConfined = requireNotNull(confined) { "Relay session has no local resource plan" }
+            val plan = requireNotNull(localConfined.plan) { "Relay session has no local resource plan" }
             synchronized(gate) {
                 check(!directSetupStarted && !retired && !closed) { "Confined setup already spent or retired" }
                 directSetupStarted = true
@@ -242,7 +243,8 @@ internal class SocketHelperPool private constructor(
             request: ConfinedReadRequest,
             deadline: ConfinedDeadline,
         ): CompletableFuture<SupervisorDescriptorResult> {
-            requireNotNull(confined?.plan) { "Relay session cannot publish a local result" }.validate()
+            val localConfined = requireNotNull(confined) { "Relay session cannot publish a local result" }
+            requireNotNull(localConfined.plan) { "Relay session cannot publish a local result" }.validate()
             return beginRead(request, deadline).result
         }
 
@@ -262,7 +264,8 @@ internal class SocketHelperPool private constructor(
                     -> error("Unexpected direct setup stage")
                 }
                 if (exchange().cancelled) return@attempt
-                val plan = requireNotNull(confined?.plan)
+                val localConfined = requireNotNull(confined)
+                val plan = requireNotNull(localConfined.plan)
                 if (index == plan.manifest.capabilities.size) {
                     plan.validate()
                     val _ = finishSetup(index, deadline)
@@ -738,7 +741,8 @@ internal class SocketHelperPool private constructor(
             range: IntRange,
         ): Int {
             val raw = System.getProperty(name) ?: return fallback
-            return requireNotNull(raw.toIntOrNull()?.takeIf { it in range }) { "$name must be in $range" }
+            val parsed = requireNotNull(raw.toIntOrNull()) { "$name must be in $range" }
+            return requireNotNull(parsed.takeIf { it in range }) { "$name must be in $range" }
         }
     }
 }

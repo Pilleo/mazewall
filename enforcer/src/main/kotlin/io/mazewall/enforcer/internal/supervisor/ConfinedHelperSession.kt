@@ -80,7 +80,8 @@ internal class ConfinedHelperSession(
     internal fun readyChannel(): ConfinedHelperChannel =
         synchronized(stateLock) {
             check(!stopping.get()) { "Confined helper is stopping" }
-            checkNotNull((state as? State.Ready)?.connection?.channel) { "Confined helper is not Ready" }
+            val ready = checkNotNull(state as? State.Ready) { "Confined helper is not Ready" }
+            ready.connection.channel
         }
 
     internal fun matchesOriginal(

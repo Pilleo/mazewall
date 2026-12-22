@@ -13,7 +13,7 @@ mazewall:
 config:
     validation: true
     warningsAsErrors: false
-    checkExhaustiveness: false
+    checkExhaustiveness: true
     # when writing own rules with new properties, exclude the property path e.g.: ['my_rule_set', '.*>.*>[my_property]']
     excludes: []
 
@@ -47,7 +47,7 @@ comments:
         active: false
         excludes: ["**/test/**", "**/androidTest/**", "**/commonTest/**", "**/jvmTest/**", "**/androidUnitTest/**", "**/androidInstrumentedTest/**", "**/jsTest/**", "**/iosTest/**"]
     OutdatedDocumentation:
-        active: false
+        active: true
         matchTypeParameters: true
         matchDeclarationsOrder: true
         allowParamOnConstructorProperties: false
@@ -144,6 +144,8 @@ coroutines:
     CoroutineLaunchedInTestWithoutRunTest:
         active: false
     GlobalCoroutineUsage:
+        active: true
+    MissingStackTraceRecoverable:
         active: false
     InjectDispatcher:
         active: true
@@ -220,7 +222,7 @@ exceptions:
         active: true
         excludes: ["**/test/**", "**/androidTest/**", "**/commonTest/**", "**/jvmTest/**", "**/androidUnitTest/**", "**/androidInstrumentedTest/**", "**/jsTest/**", "**/iosTest/**"]
     NotImplementedDeclaration:
-        active: false
+        active: true
     ObjectExtendsThrowable:
         active: false
     PrintStackTrace:
@@ -388,6 +390,8 @@ performance:
         active: true
     UnnecessaryTypeCasting:
         active: false
+    UnnecessarySubjectlessWhen:
+        active: true
 
 potential-bugs:
     active: true
@@ -400,7 +404,7 @@ potential-bugs:
         active: true
         ignorePlatformTypes: true
     CastToNullableType:
-        active: false
+        active: true
     Deprecation:
         active: false
         aliases: ["DEPRECATION"]
@@ -412,15 +416,25 @@ potential-bugs:
             - "io.mazewall.platform.syscall.Syscall"
             # JDK FFM layout hierarchy; remaining layouts are MemorySegment.
             - "java.lang.foreign.MemoryLayout"
+            # JDK 25 ClassFile API sealed hierarchies; callers inspect only a subset of elements.
+            - "java.lang.classfile.AnnotationValue"
+            - "java.lang.classfile.CodeElement"
+            - "java.lang.classfile.constantpool.PoolEntry"
     EqualsAlwaysReturnsTrueOrFalse:
         active: true
     EqualsWithHashCodeExist:
         active: true
+    EqualsWithHashCodeUseSameFields:
+        # Detekt 2.0 intraprocedural check does not follow equals() helper methods (e.g. matchesCore && matchesOptions).
+        active: false
     ExitOutsideMain:
+        # Intentional fail-closed Runtime.getRuntime().halt() / daemon exit boundaries (premain, helper owner death, stranded USER_NOTIF).
         active: false
     ExplicitGarbageCollectionCall:
         active: true
     HasPlatformType:
+        active: true
+    IgnoredJavaDefaultMethod:
         active: true
     IgnoredReturnValue:
         active: true
@@ -468,6 +482,7 @@ potential-bugs:
         active: true
         severity: error
     PropertyUsedBeforeDeclaration:
+        # Detekt 2.0 flags compile-time const val properties declared in bottom companion objects.
         active: false
     UnconditionalJumpStatementInLoop:
         active: true
@@ -478,7 +493,9 @@ potential-bugs:
         ignoreArgumentsMatchingNames: true
         ignoreFunctionCall: []
     UnnecessaryNotNullCheck:
-        active: false
+        active: true
+        # Active modules fail on Warning; Warning severity keeps frozen :profiler-tier-e unblocked without adding baseline entries.
+        severity: warning
     UnnecessaryNotNullOperator:
         active: true
     UnnecessarySafeCall:
@@ -542,6 +559,8 @@ standard-library:
         active: true
         severity: error
     MissingUseCall:
+        # Flags ownership-transferring factory methods/constructors that return AutoCloseable to callers;
+        # Kotlin ReturnValueCheckerMode.Full enforces return-value handling.
         active: false
         ignoreClass:
             - "java.io.ByteArrayInputStream"
@@ -612,6 +631,8 @@ style:
         active: true
     AbstractClassCanBeInterface:
         active: true
+    AvoidDollarLiteralInterpolation:
+        active: false
     BracesOnIfStatements:
         active: false
         singleLine: "never"
@@ -621,11 +642,14 @@ style:
         singleLine: "necessary"
         multiLine: "consistent"
     CanBeNonNullable:
+        # Detekt 2.0.0-alpha.8 falsely flags nullable parameters guarded by `if (x == null) return` or defaulted to `= null`.
         active: false
     CascadingCallWrapping:
         active: false
         includeElvis: true
     ClassOrdering:
+        active: false
+    CollapseAnnotationUseSiteTargets:
         active: false
     CollapsibleIfStatements:
         active: false
@@ -635,7 +659,7 @@ style:
             - "to"
         allowOperators: false
     DataClassShouldBeImmutable:
-        active: false
+        active: true
     DestructuringDeclarationWithTooManyEntries:
         active: true
         maxDestructuringEntries: 3
@@ -722,6 +746,8 @@ style:
     ForbiddenOptIn:
         active: false
         markerClasses: []
+    ForbiddenSuperclass:
+        active: false
     ForbiddenSuppress:
         # These debt categories are prohibited project-wide. A new exception must be modeled in
         # types/control flow instead of silenced locally; security-boundary catches are audited
@@ -823,6 +849,8 @@ style:
         active: false
     ObjectLiteralToLambda:
         active: true
+    OneTopLevelClassOrObjectPerFile:
+        active: false
     OptionalAbstractKeyword:
         active: true
     OptionalUnit:
@@ -880,6 +908,10 @@ style:
         active: false
     UnnecessaryBracesAroundTrailingLambda:
         active: false
+    UnnecessaryChainedSafeCall:
+        active: true
+    UnnecessaryCompanionObjectAccess:
+        active: true
     UnnecessaryFullyQualifiedName:
         active: false
     UnnecessaryInheritance:

@@ -69,9 +69,9 @@ internal object JdkModuleClosure {
         jdkIndex: JdkRuntimeIndex,
         outModules: MutableSet<String>,
     ): Boolean =
-        when {
-            entry is ClassEntry -> recordJdkClass(entry.asInternalName(), jdkIndex, outModules)
-            entry is Utf8Entry -> scanUtf8Descriptors(entry.stringValue(), jdkIndex, outModules)
+        when (entry) {
+            is ClassEntry -> recordJdkClass(entry.asInternalName(), jdkIndex, outModules)
+            is Utf8Entry -> scanUtf8Descriptors(entry.stringValue(), jdkIndex, outModules)
             else -> false
         }
 

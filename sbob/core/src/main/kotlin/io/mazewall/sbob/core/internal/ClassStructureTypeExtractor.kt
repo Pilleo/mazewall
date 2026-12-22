@@ -232,17 +232,18 @@ internal object ClassStructureTypeExtractor {
         out: MutableCollection<String>?,
         enumsOut: MutableCollection<String>? = null,
     ) {
-        when {
-            value is AnnotationValue.OfClass -> if (out != null) addClassDesc(value.classSymbol(), out)
-            value is AnnotationValue.OfEnum -> {
+        when (value) {
+            is AnnotationValue.OfClass -> if (out != null) addClassDesc(value.classSymbol(), out)
+            is AnnotationValue.OfEnum -> {
                 if (out != null) addClassDesc(value.classSymbol(), out)
                 if (enumsOut != null) addClassDesc(value.classSymbol(), enumsOut)
             }
-            value is AnnotationValue.OfAnnotation -> collectAnnotation(value.annotation(), out, enumsOut)
-            value is AnnotationValue.OfArray ->
+            is AnnotationValue.OfAnnotation -> collectAnnotation(value.annotation(), out, enumsOut)
+            is AnnotationValue.OfArray ->
                 for (item in value.values()) {
                     collectAnnotationValue(item, out, enumsOut)
                 }
+            else -> Unit
         }
     }
 

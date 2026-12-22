@@ -2,6 +2,7 @@ package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.seccomp.SeccompNotification
 import java.io.DataInputStream
 import java.io.DataOutputStream
 
@@ -16,36 +17,54 @@ internal object TraceeAuthorityHelper {
         val (notification, roots) = TraceeAuthorityProtocol.readRequest(input)
         NativeArena.ofConfined().use { arena ->
             with(arena) {
-                var authority: TraceeProcAuthority? = null
-                try {
-                    var execution: TraceeAuthorityExecution? = null
-                    val snapshot = try {
-                        val acquired = TraceeProcAuthority.capture(notification.pid, LinuxNative).also { authority = it }
-                        TraceeAuthorityExecution(LinuxNative, acquired, notification, roots).also { execution = it }.prepare()
-                    } catch (failure: TraceeAuthorityFailure) {
-                        TraceeAuthoritySnapshot(0, null, null, SupervisorRoute.Abort(failure.errno, "authority acquisition failed"))
-                    }
-                    output.writeLong(notification.id)
-                    TraceeAuthorityProtocol.writeSnapshot(output, snapshot)
-                    val decision = TraceeAuthorityProtocol.readDecision(input)
-                    val authorized = decision.copy(route = TraceeAuthorityDecisionMachine.evaluate(snapshot.route, decision.route))
-                    val effect = try {
-                        if (authorized.route is SupervisorRoute.Abort) {
-                            SupervisorReplyEffect.Error(authorized.route.errno)
-                        } else {
-                            checkNotNull(execution).execute(authorized)
-                        }
-                    } catch (failure: TraceeAuthorityFailure) {
-                        SupervisorReplyEffect.Error(failure.errno)
-                    }
-                    SupervisorReplyHandoff(effect).use {
-                        output.writeLong(notification.id)
-                        TraceeAuthorityProtocol.writeEffect(output, effect, send)
-                    }
-                } finally {
-                    authority?.close()
-                }
+                serveInArena(notification, roots, input, output, send)
             }
         }
     }
+
+    context(arena: NativeArena)
+    private fun serveInArena(
+        notification: SeccompNotification,
+        roots: List<String>,
+        input: DataInputStream,
+        output: DataOutputStream,
+        send: (SupervisorOwnedFd) -> Unit,
+    ) {
+        var authority: TraceeProcAuthority? = null
+        try {
+            var execution: TraceeAuthorityExecution? = null
+            val snapshot = try {
+                val acquired = TraceeProcAuthority.capture(notification.pid, LinuxNative).also { authority = it }
+                TraceeAuthorityExecution(LinuxNative, acquired, notification, roots).also { execution = it }.prepare()
+            } catch (failure: TraceeAuthorityFailure) {
+                TraceeAuthoritySnapshot(0, null, null, SupervisorRoute.Abort(failure.errno, "authority acquisition failed"))
+            }
+            output.writeLong(notification.id)
+            TraceeAuthorityProtocol.writeSnapshot(output, snapshot)
+            val decision = TraceeAuthorityProtocol.readDecision(input)
+            val authorized = decision.copy(route = TraceeAuthorityDecisionMachine.evaluate(snapshot.route, decision.route))
+            val effect = executeAuthorized(execution, authorized)
+            SupervisorReplyHandoff(effect).use {
+                output.writeLong(notification.id)
+                TraceeAuthorityProtocol.writeEffect(output, effect, send)
+            }
+        } finally {
+            authority?.close()
+        }
+    }
+
+    context(arena: NativeArena)
+    private fun executeAuthorized(
+        execution: TraceeAuthorityExecution?,
+        authorized: TraceeAuthorityDecision,
+    ): SupervisorReplyEffect =
+        try {
+            if (authorized.route is SupervisorRoute.Abort) {
+                SupervisorReplyEffect.Error(authorized.route.errno)
+            } else {
+                checkNotNull(execution).execute(authorized)
+            }
+        } catch (failure: TraceeAuthorityFailure) {
+            SupervisorReplyEffect.Error(failure.errno)
+        }
 }

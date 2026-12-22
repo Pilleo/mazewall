@@ -248,6 +248,7 @@ internal object Landlock {
     /**
      * Builds and applies a Landlock ruleset to the calling thread based on the given [policy].
      *
+     * @param policy Policy definition supplying allowed read, write, execute, and network port rules.
      * @param processWide If true, attempts to synchronize the ruleset across all threads (Linux 7.0+).
      */
     fun applyRuleset(

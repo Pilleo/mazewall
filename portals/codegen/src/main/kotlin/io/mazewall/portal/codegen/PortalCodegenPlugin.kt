@@ -333,7 +333,7 @@ internal object GeneratedOutputPublisher {
         }
     }
 
-    private data class PublishedOutput(
+    private class PublishedOutput(
         val staged: Path,
         val destination: Path,
         val backup: Path,

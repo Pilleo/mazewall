@@ -15,6 +15,8 @@ import io.mazewall.seccomp.BpfStatus
  * It contains the original [PolicyDefinition] and the generated BPF artifacts.
  *
  * @param S The [PolicyScope] (ProcessWideSafe or ThreadLocalOnly).
+ * @property definition The original [PolicyDefinition] that was compiled.
+ * @property program The verified BPF program generated from [definition].
  */
 internal data class CompiledSandbox<out S : PolicyScope>(
     public val definition: PolicyDefinition<S>,

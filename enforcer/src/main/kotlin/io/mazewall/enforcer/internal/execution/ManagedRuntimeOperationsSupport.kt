@@ -252,7 +252,7 @@ internal fun requestScopingReleaseFlow(
                     )
             )
         if (shared.phase == ManagedRuntimePhase.Closed || settledOrStopped) return null
-        if (checkNotNull(state).retained.inFlight) return opsState.scopingRelease
+        if (state.retained.inFlight) return opsState.scopingRelease
         val effects = transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.ReleaseRequested)
         check(ScopingPreparation.Effect.SubmitRelease in effects)
         opsState.scopingRelease = candidate

@@ -244,7 +244,7 @@ internal fun submitPreparedScopingClaim(
         val observed = current?.state as? ScopingPreparation.State.Ready
         require(observed != null && observed.result.value === scoping) { "Prepared scoping does not belong to this runtime" }
         require(limits == observed.frozen.bootstrap.limits) { "Prepared scoping limits do not match" }
-        preparation = checkNotNull(current)
+        preparation = current
         generation = Math.addExact(shared.nextGeneration, 1L)
         observed
     }

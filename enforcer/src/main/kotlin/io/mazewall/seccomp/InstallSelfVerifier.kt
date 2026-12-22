@@ -81,6 +81,8 @@ internal object InstallSelfVerifier {
      * @param arch The architecture
      * @param priorFilterDepth The number of existing filters on this thread (0 for first install)
      * @param mergedState The merged container state for union-aware verification (used when priorFilterDepth > 0)
+     * @param native Runtime snapshot used to execute post-install self-verification probes.
+     * @param enabled Whether self-verification probes are enabled for this installation.
      * @throws SelfVerificationException when kernel behavior diverges from the oracle, or when the
      *         post-install liveness probe fails.
      */
@@ -177,6 +179,7 @@ internal object InstallSelfVerifier {
      * @param arch The architecture
      * @param mergedState The merged container state representing the union of all stacked filters
      * @param priorFilterDepth The number of existing filters before this install
+     * @param native Native engine used to execute the union-aware verification probes.
      */
     private fun verifyWithUnion(
         instructions: List<BpfInstruction>,

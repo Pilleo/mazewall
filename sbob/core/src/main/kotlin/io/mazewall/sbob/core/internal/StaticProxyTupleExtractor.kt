@@ -346,19 +346,19 @@ internal object StaticProxyTupleExtractor {
         catchLabels: Set<Label>,
         recordedStatics: MutableMap<String, List<Set<String>>>?,
     ) {
-        when {
-            el is LabelTarget -> if (el.label() in catchLabels) {
+        when (el) {
+            is LabelTarget -> if (el.label() in catchLabels) {
                 env.clearStack()
                 env.push(AbsVal.Unknown)
             }
-            el is PseudoInstruction -> Unit
-            el is ConstantInstruction -> stepConstant(el, env)
-            el is LoadInstruction -> env.loadLocal(el.slot(), el.typeKind())
-            el is StoreInstruction -> env.storeLocal(el.slot())
-            el is StackInstruction -> env.handleStackOp(el.opcode())
-            el is ArrayLoadInstruction -> stepArrayLoad(el, env)
-            el is ArrayStoreInstruction -> stepArrayStore(el, env)
-            el is FieldInstruction -> stepField(el, env, state, recordedStatics)
+            is PseudoInstruction -> Unit
+            is ConstantInstruction -> stepConstant(el, env)
+            is LoadInstruction -> env.loadLocal(el.slot(), el.typeKind())
+            is StoreInstruction -> env.storeLocal(el.slot())
+            is StackInstruction -> env.handleStackOp(el.opcode())
+            is ArrayLoadInstruction -> stepArrayLoad(el, env)
+            is ArrayStoreInstruction -> stepArrayStore(el, env)
+            is FieldInstruction -> stepField(el, env, state, recordedStatics)
             else -> stepControlOrMisc(el, env)
         }
     }
@@ -473,18 +473,19 @@ internal object StaticProxyTupleExtractor {
         env: SimEnv,
     ) {
         if (stepAllocation(el, env)) return
-        when {
-            el is InvokeInstruction -> stepInvoke(el, env)
-            el is InvokeDynamicInstruction -> stepInvokeDynamic(el, env)
-            el is OperatorInstruction -> stepOperator(el, env)
-            el is ConvertInstruction -> stepConvert(el, env)
-            el is TypeCheckInstruction -> if (el.opcode() == Opcode.INSTANCEOF) {
+        when (el) {
+            is InvokeInstruction -> stepInvoke(el, env)
+            is InvokeDynamicInstruction -> stepInvokeDynamic(el, env)
+            is OperatorInstruction -> stepOperator(el, env)
+            is ConvertInstruction -> stepConvert(el, env)
+            is TypeCheckInstruction -> if (el.opcode() == Opcode.INSTANCEOF) {
                 env.pop()
                 env.push(AbsVal.Unknown)
             }
-            el is BranchInstruction -> stepBranch(el.opcode(), env)
-            el is ReturnInstruction || el is ThrowInstruction -> env.clearStack()
-            el is TableSwitchInstruction || el is LookupSwitchInstruction || el is MonitorInstruction -> env.pop()
+            is BranchInstruction -> stepBranch(el.opcode(), env)
+            is ReturnInstruction, is ThrowInstruction -> env.clearStack()
+            is TableSwitchInstruction, is LookupSwitchInstruction, is MonitorInstruction -> env.pop()
+            else -> Unit
         }
     }
 
@@ -501,21 +502,21 @@ internal object StaticProxyTupleExtractor {
         el: CodeElement,
         env: SimEnv,
     ): Boolean =
-        when {
-            el is NewReferenceArrayInstruction -> {
+        when (el) {
+            is NewReferenceArrayInstruction -> {
                 stepNewRefArray(el, env)
                 true
             }
-            el is NewObjectInstruction -> {
+            is NewObjectInstruction -> {
                 env.push(AbsVal.Unknown)
                 true
             }
-            el is NewPrimitiveArrayInstruction -> {
+            is NewPrimitiveArrayInstruction -> {
                 env.pop()
                 env.push(AbsVal.Unknown)
                 true
             }
-            el is NewMultiArrayInstruction -> {
+            is NewMultiArrayInstruction -> {
                 env.popCount(el.dimensions())
                 env.push(AbsVal.Unknown)
                 true

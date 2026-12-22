@@ -385,11 +385,17 @@ public data class SinkSiteManifest(
 
         private fun strArray(values: List<String>): JsonArray = buildJsonArray { values.forEach { add(JsonPrimitive(it)) } }
 
-        private fun JsonObject.reqString(key: String): String = requireNotNull((this[key] as? JsonPrimitive)?.contentOrNull) { "Missing '$key' in SinkSiteManifest JSON" }
+        private fun JsonObject.reqString(key: String): String {
+            val primitive = requireNotNull(this[key] as? JsonPrimitive) { "Missing '$key' in SinkSiteManifest JSON" }
+            return requireNotNull(primitive.contentOrNull) { "Missing '$key' in SinkSiteManifest JSON" }
+        }
 
         private fun JsonObject.optString(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 
-        private fun JsonObject.reqInt(key: String): Int = requireNotNull((this[key] as? JsonPrimitive)?.intOrNull) { "Missing integer '$key' in SinkSiteManifest JSON" }
+        private fun JsonObject.reqInt(key: String): Int {
+            val primitive = requireNotNull(this[key] as? JsonPrimitive) { "Missing integer '$key' in SinkSiteManifest JSON" }
+            return requireNotNull(primitive.intOrNull) { "Missing integer '$key' in SinkSiteManifest JSON" }
+        }
 
         private fun JsonObject.strList(key: String): List<String> = (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
 
