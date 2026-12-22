@@ -107,28 +107,45 @@ internal object PortalIsolatedLauncherSocket {
 /** Removes only empty, structurally verified state left by an abruptly killed launcher. */
 internal object PortalIsolatedLauncherRecovery {
     fun reconcile(registry: PortalIsolatedLauncherRegistry) {
-        reconcileCgroups(requireNotNull(registry.cgroupRoot))
+        reconcileWithPolicy(
+            registry = registry,
+            expectedOwnerUid = ROOT_UID,
+            identityAvailable = PortalIsolatedHostIdentityCatalog::isAvailable,
+        )
+    }
+
+    internal fun reconcileWithPolicy(
+        registry: PortalIsolatedLauncherRegistry,
+        expectedOwnerUid: Long,
+        identityAvailable: (Long, Long) -> Boolean = PortalIsolatedHostIdentityCatalog::isAvailable,
+        deleteCgroup: (Path) -> Unit = Files::delete,
+    ) {
+        reconcileCgroups(requireNotNull(registry.cgroupRoot), expectedOwnerUid, deleteCgroup)
         repeat(registry.credentialCount) { offset ->
             val uid = registry.workerUidStart + offset
             val gid = registry.workerGidStart + offset
-            require(PortalIsolatedHostIdentityCatalog.isAvailable(uid, gid)) {
+            require(identityAvailable(uid, gid)) {
                 "isolated launcher recovery found a live reserved worker identity"
             }
         }
-        reconcileWorkerEndpoints(registry.socketPath.parent.resolve("workers"), registry)
+        reconcileWorkerEndpoints(registry.socketPath.parent.resolve("workers"), registry, expectedOwnerUid)
     }
 
-    private fun reconcileCgroups(root: Path) {
+    private fun reconcileCgroups(
+        root: Path,
+        expectedOwnerUid: Long,
+        deleteCgroup: (Path) -> Unit,
+    ) {
         Files.newDirectoryStream(root).use { entries ->
             entries.filter { Files.isDirectory(it, NOFOLLOW_LINKS) }.toList().forEach { directory ->
-                requireTrustedDirectory(directory, ROOT_UID)
+                requireTrustedDirectory(directory, expectedOwnerUid)
                 require(directory.fileName.toString().matches(CGROUP_NAME)) {
                     "isolated launcher cgroup root contains an unrecognized child"
                 }
                 require(Files.readString(directory.resolve("cgroup.procs")).isBlank()) {
                     "isolated launcher recovery found a live worker cgroup"
                 }
-                Files.delete(directory)
+                deleteCgroup(directory)
             }
         }
     }
@@ -136,10 +153,11 @@ internal object PortalIsolatedLauncherRecovery {
     private fun reconcileWorkerEndpoints(
         root: Path,
         registry: PortalIsolatedLauncherRegistry,
+        expectedOwnerUid: Long,
     ) {
         Files.newDirectoryStream(root).use { entries ->
             entries.toList().forEach { directory ->
-                requireTrustedDirectory(directory, ROOT_UID)
+                requireTrustedDirectory(directory, expectedOwnerUid)
                 require(directory.fileName.toString().matches(ENDPOINT_NAME)) {
                     "isolated launcher worker root contains an unrecognized entry"
                 }
