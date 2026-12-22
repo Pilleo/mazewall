@@ -351,6 +351,84 @@ class MazewallDetektRulesTest {
         assertTrue(issues.single().message.contains("kotlin.UInt"))
     }
 
+    @Test
+    fun `UnclosedLocalResource flags unclosed local AutoCloseable and Files stream`() {
+        val issues = analyzeSource(
+            """
+            import java.io.FileInputStream
+            import java.nio.file.Files
+            import java.nio.file.Path
+
+            fun leakLocal(path: Path): Int {
+                val stream = FileInputStream(path.toFile())
+                return stream.read()
+            }
+
+            fun leakChained(path: Path): ByteArray =
+                Files.newInputStream(path).readAllBytes()
+
+            fun leakDirStream(dir: Path): List<Path> =
+                Files.list(dir).toList()
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "UnclosedLocalResource" }
+
+        assertEquals(3, issues.size, "Unexpected issues: ${issues.map { it.message }}")
+    }
+
+    @Test
+    fun `UnclosedLocalResource allows use, finally close, ownership transfer, and ignored memory streams`() {
+        val issues = analyzeSource(
+            """
+            import java.io.BufferedInputStream
+            import java.io.ByteArrayInputStream
+            import java.io.ByteArrayOutputStream
+            import java.io.FileInputStream
+            import java.nio.file.Files
+            import java.nio.file.Path
+
+            class Holder {
+                var owned: AutoCloseable? = null
+
+                fun useClosed(path: Path): ByteArray =
+                    Files.newInputStream(path).use { it.readAllBytes() }
+
+                fun finallyClosed(path: Path): Int {
+                    val stream = FileInputStream(path.toFile())
+                    try {
+                        return stream.read()
+                    } finally {
+                        stream.close()
+                    }
+                }
+
+                fun transferredToField(path: Path) {
+                    val stream = FileInputStream(path.toFile())
+                    owned = stream
+                }
+
+                fun returnedStream(path: Path): AutoCloseable {
+                    val stream = FileInputStream(path.toFile())
+                    return stream
+                }
+
+                fun wrappedStream(path: Path): Int {
+                    val raw = FileInputStream(path.toFile())
+                    return BufferedInputStream(raw).use { it.read() }
+                }
+
+                fun memoryStreamsAndListStream(): Int {
+                    val bytes = ByteArrayOutputStream()
+                    bytes.write(1)
+                    val input = ByteArrayInputStream(bytes.toByteArray())
+                    return input.read() + listOf("a", "b").stream().toList().size
+                }
+            }
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "UnclosedLocalResource" }
+
+        assertEquals(emptyList<Issue>(), issues)
+    }
+
     private fun analyzeSource(
         source: String,
         maxFileLength: Int = 800,
@@ -379,6 +457,8 @@ class MazewallDetektRulesTest {
                     checkUnsignedTypes: true
                     checkValueClasses: $checkValueClasses
                     checkMissingJvmOverloads: $checkMissingJvmOverloads
+                UnclosedLocalResource:
+                    active: true
             """.trimIndent(),
         )
 

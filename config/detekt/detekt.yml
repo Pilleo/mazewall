@@ -18,6 +18,8 @@ mazewall:
         # Pre-existing unsigned-type public API pending Tier E unfreeze:
         excludes:
             - "**/ContextId.kt"
+    UnclosedLocalResource:
+        active: true
 
 config:
     validation: true
