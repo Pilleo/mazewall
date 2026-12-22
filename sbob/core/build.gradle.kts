@@ -1,8 +1,10 @@
 import io.mazewall.build.configureJpmsModule
+import java.math.BigDecimal
 
 plugins {
     id("mazewall.quality-conventions")
     id("mazewall.publishing-conventions")
+    id("mazewall.pitest-conventions")
     alias(libs.plugins.kotlinPluginSerialization)
 }
 
@@ -67,4 +69,36 @@ tasks.register<JavaExec>("generateJdkSinkCatalog") {
             .asFile.absolutePath,
         providers.gradleProperty("targetJdkHome").orElse("").get(),
     )
+}
+
+pitest {
+    targetClasses.set(
+        setOf(
+            "io.mazewall.sbob.core.internal.Elf64Support*",
+            "io.mazewall.sbob.core.internal.SyscallEffectMapper*",
+            "io.mazewall.sbob.core.internal.CorridorCompilationAdvisor*",
+            "io.mazewall.sbob.core.internal.RuntimeProfileProjector*",
+            "io.mazewall.sbob.core.internal.ProfileDocumentParser*",
+            "io.mazewall.sbob.core.internal.JvmEnricherDocumentParser*",
+            "io.mazewall.sbob.core.internal.ZipHygieneScanner*",
+            "io.mazewall.sbob.core.SealVerifier*",
+        ),
+    )
+    targetTests.set(
+        setOf(
+            "io.mazewall.sbob.core.NativeBinarySealTest",
+            "io.mazewall.sbob.core.SteadyStateDropAndIoUringTest",
+            "io.mazewall.sbob.core.SbobCoreSoundnessRegressionTest",
+            "io.mazewall.sbob.core.CorridorCompilationAdvisorTest",
+            "io.mazewall.sbob.core.JvmEnricherReconcileParityTest",
+            "io.mazewall.sbob.core.SinkSiteManifestAndReconcilerTest",
+            "io.mazewall.sbob.core.SbobTamperRejectionTest",
+            "io.mazewall.sbob.core.EdgeCasesAndCoverageTest",
+        ),
+    )
+    timeoutConstInMillis.set(2000)
+    timeoutFactor.set(BigDecimal.valueOf(1.25))
+    coverageThreshold.set(88)
+    mutationThreshold.set(59)
+    testStrengthThreshold.set(63)
 }

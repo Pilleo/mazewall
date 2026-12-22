@@ -23,6 +23,8 @@ internal enum class PitModule(
     ENFORCER(":enforcer:pitest"),
     PROFILER(":profiler:pitest"),
     PORTALS_RUNTIME(":portals:runtime:pitest"),
+    SBOB_CORE(":sbob:core:pitest"),
+    SBOB_RUNTIME(":sbob:runtime:pitest"),
 }
 
 internal enum class BaselineKernelTarget(
@@ -486,8 +488,23 @@ internal object PathRouter {
         if (path in MUTATION_ALL_EXACT || MUTATION_ALL_PREFIXES.any(path::startsWith)) {
             return PitModule.entries
         }
+        if (path.startsWith("sbob/schema/")) {
+            return listOf(
+                PitModule.ENFORCER,
+                PitModule.PROFILER,
+                PitModule.PORTALS_RUNTIME,
+                PitModule.SBOB_CORE,
+                PitModule.SBOB_RUNTIME,
+            )
+        }
         if (ENFORCER_PREFIXES.any(path::startsWith)) {
-            return listOf(PitModule.ENFORCER, PitModule.PROFILER, PitModule.PORTALS_RUNTIME)
+            return listOf(PitModule.ENFORCER, PitModule.PROFILER, PitModule.PORTALS_RUNTIME, PitModule.SBOB_RUNTIME)
+        }
+        if (path.startsWith("sbob/annotations/") || path.startsWith("sbob/core/")) {
+            return listOf(PitModule.SBOB_CORE, PitModule.SBOB_RUNTIME)
+        }
+        if (path.startsWith("sbob/runtime/")) {
+            return listOf(PitModule.SBOB_RUNTIME)
         }
         if (
             path == "profiler/native/tests/TierEAllTargetWorkload.java" ||

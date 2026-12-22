@@ -20,6 +20,12 @@ if(MAZEWALL_ENABLE_TIER_E_USDT)
     endif()
 endif()
 
+option(MAZEWALL_ENABLE_SANITIZERS "Build native C++ targets with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+if(MAZEWALL_ENABLE_SANITIZERS)
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
 # Keep private inline/template instantiations hidden without changing diagnostic exports.
 set(MAZEWALL_LIVE_CORE_SOURCES
     src/live_stack_context.cpp
@@ -838,3 +844,126 @@ add_test(
     COMMAND /bin/sh -c "set -e; printf 'out_dir=${MANIFEST_PROBE_WORK}/out\\ntarget_agent=$<TARGET_FILE:mazewall_live_stack>\\nsource=probe:ctest\\ncp_role=0:helper\\ncp_role=1:enforcer\\nwitness=io.mazewall.ffi.internal.LiveStackBootstrap:helper\\nwitness=io.mazewall.ffi.internal.ProductionDeploymentVerifier:helper\\nwitness=io.mazewall.ffi.internal.RealNativeStackContexts:helper\\nwitness=io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap:enforcer\\nwitness=io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt:enforcer\\n' > '${MANIFEST_PROBE_WORK}/spec.conf'; '${Java_JAVA_EXECUTABLE}' -XX:+DisableAttachMechanism -XX:-EnableDynamicAgentLoading -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI --enable-native-access=ALL-UNNAMED --add-opens=java.base/sun.nio.fs=ALL-UNNAMED '-agentpath:$<TARGET_FILE:mazewall_manifest_probe>=${MANIFEST_PROBE_WORK}/spec.conf' -cp '${MANIFEST_PROBE_WORK}/helper.jar:${MANIFEST_PROBE_WORK}/enforcer.jar' LiveManifestProbeDriver io.mazewall.ffi.internal.LiveStackBootstrap io.mazewall.ffi.internal.ProductionDeploymentVerifier io.mazewall.ffi.internal.RealNativeStackContexts io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt; '$<TARGET_FILE:live_manifest_probe_v2_test>' '${MANIFEST_PROBE_WORK}/out'"
 )
 set_tests_properties(live_manifest_probe_v2_test PROPERTIES TIMEOUT 60)
+
+add_custom_target(mazewall_sanitizer_tests
+    DEPENDS
+        private_sha256_test
+        live_startup_binding_test
+        live_startup_capture_fault_test
+        live_stack_context_test
+        live_stack_agent_test
+        live_stack_only_agent_test
+        open_boundary_recorder_test
+        invocation_registry_test
+        binding_manifest_test
+        capture_profile_test
+        capture_yield_recorder_test
+        capture_yield_agent_test
+        capture_yield_file_test
+        definition_watermark_test
+        invocation_fd_recorder_test
+        session_bound_definition_file_test
+        marker_export_test
+        marker_version_proof_test
+        usdt_marker_note_test
+        seccomp_boundary_fixture
+        symbolization_generation_test
+        canonical_admission_test
+        allocation_boundary_test
+        capture_timing_diagnostic_test
+        lifecycle_identity_fixture
+        lifecycle_identity_stress_fixture
+        lifecycle_barrier_test
+        live_stack_projection_test
+        mazewall_live_stack
+        mazewall_tier_e_profiler)
+
+set(MAZEWALL_SANITIZER_CTESTS
+    private_sha256_test
+    live_startup_binding_test
+    live_startup_binding_v2_test
+    live_startup_capture_fault_test
+    live_startup_capture_fault_v2_test
+    live_stack_agent_options
+    live_stack_agent_bind_exclusion
+    live_stack_agent_startup
+    live_stack_agent_guard
+    live_stack_agent_guard_component
+    live_stack_agent_guard_component_openat0
+    live_stack_agent_capture
+    live_stack_agent_capture_component
+    live_stack_agent_capture_component_openat0
+    open_boundary_recorder_test
+    open_boundary_export_test
+    live_stack_only_options
+    live_stack_only_startup
+    live_stack_only_bind_exclusion
+    live_stack_only_guard
+    live_stack_only_guard_component
+    live_stack_only_guard_component_openat0
+    live_stack_only_capture_component
+    live_stack_only_capture_component_openat0
+    live_stack_only_exports
+    live_stack_context_test
+    live_stack_context_shutdown_test
+    live_stack_context_ids_test
+    live_stack_context_serial_test
+    live_stack_context_runtime_test
+    live_stack_context_binding_test
+    live_stack_context_helper_test
+    live_stack_context_hooks_test
+    live_stack_context_publish-shutdown_test
+    live_stack_context_publish-generation_test
+    live_stack_context_read-shutdown_test
+    live_stack_context_read-generation_test
+    live_stack_context_probe-shutdown_test
+    live_stack_context_probe-ids_test
+    live_stack_context_probe-serial_test
+    live_stack_context_probe-replacement_test
+    live_stack_context_export_test
+    live_stack_context_export_profiler_test
+    invocation_registry_test
+    binding_manifest_test
+    capture_profile_test
+    capture_yield_recorder_test
+    definition_watermark_test
+    capture_yield_agent_overlap
+    capture_yield_agent_close-error
+    capture_yield_agent_clean
+    capture_yield_agent_unload
+    capture_yield_agent_hole
+    capture_yield_agent_stale-close
+    capture_yield_agent_stale-full
+    capture_yield_agent_overflow
+    capture_yield_agent_errno
+    capture_yield_agent_last-slot
+    capture_yield_agent_disabled
+    capture_yield_agent_zero
+    capture_yield_agent_open-error
+    capture_yield_agent_flush-error
+    capture_yield_agent_rename-error
+    capture_yield_agent_allocation-error
+    capture_yield_agent_full
+    invocation_fd_recorder_test
+    marker_export_test
+    marker_version_proof_test
+    usdt_marker_note_test
+    live_stack_no_usdt_test
+    seccomp_boundary_fixture
+    symbolization_generation_test
+    canonical_admission_test
+    allocation_boundary_test
+    capture_timing_diagnostic_test
+    lifecycle_identity_fixture
+    lifecycle_identity_stress_fixture
+    lifecycle_barrier_test
+    live_stack_projection_test)
+
+foreach(sanitizer_test IN LISTS MAZEWALL_SANITIZER_CTESTS)
+    set_property(TEST "${sanitizer_test}" APPEND PROPERTY LABELS "sanitizer")
+endforeach()
+
+if(MAZEWALL_ENABLE_SANITIZERS)
+    set_tests_properties(seccomp_boundary_fixture PROPERTIES
+        ENVIRONMENT "ASAN_OPTIONS=halt_on_error=1:abort_on_error=1:detect_leaks=0")
+endif()

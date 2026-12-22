@@ -33,7 +33,7 @@ class PathRouterTest {
             "tests/repository/src/test/kotlin/RepoTest.kt",
             "portals/codegen/src/main/kotlin/Gen.kt",
             "portals/worker/src/main/kotlin/Worker.kt",
-            "sbob/core/src/main/kotlin/Core.kt",
+            "sbob/cli/src/main/kotlin/Cli.kt",
             "test-support/containers/build.gradle.kts",
         )
         val decision = PathRouter.classifyPaths(safePaths)
@@ -164,14 +164,15 @@ class PathRouterTest {
 
     @Test
     fun `enforcer profiler and portals runtime closures preserve canonical ordering`() {
-        val enforcerExpected = listOf(PitModule.ENFORCER, PitModule.PROFILER, PitModule.PORTALS_RUNTIME)
+        val enforcerExpected = listOf(PitModule.ENFORCER, PitModule.PROFILER, PitModule.PORTALS_RUNTIME, PitModule.SBOB_RUNTIME)
+        val sbobSchemaExpected = listOf(PitModule.ENFORCER, PitModule.PROFILER, PitModule.PORTALS_RUNTIME, PitModule.SBOB_CORE, PitModule.SBOB_RUNTIME)
         assertEquals(enforcerExpected, PathRouter.classifyPaths(listOf("enforcer/src/main/kotlin/Policy.kt")).mutationTasks)
         assertEquals(enforcerExpected, PathRouter.classifyPaths(listOf("test-support/enforcer-fixtures/src/main/kotlin/F.kt")).mutationTasks)
         assertTrue(PathRouter.classifyPaths(listOf("enforcer/src/confinedIntegrationTest/kotlin/ConfinedTest.kt")).runConfined)
 
         val sbobSchema = PathRouter.classifyPaths(listOf("sbob/schema/src/main/kotlin/Schema.kt"))
         assertTrue(sbobSchema.runConfined)
-        assertEquals(enforcerExpected, sbobSchema.mutationTasks)
+        assertEquals(sbobSchemaExpected, sbobSchema.mutationTasks)
         assertEquals(listOf(BaselineKernelTarget.FULL), sbobSchema.baselineKernelTasks)
         assertTrue(sbobSchema.verifyBaselineResults)
         assertFalse(sbobSchema.runBuildLogic || sbobSchema.runToolsCi)
@@ -179,7 +180,7 @@ class PathRouterTest {
 
         val sbobCore = PathRouter.classifyPaths(listOf("sbob/core/src/main/kotlin/Core.kt"))
         assertFalse(sbobCore.runConfined)
-        assertEquals(emptyList<PitModule>(), sbobCore.mutationTasks)
+        assertEquals(listOf(PitModule.SBOB_CORE, PitModule.SBOB_RUNTIME), sbobCore.mutationTasks)
         assertEquals(
             listOf(BaselineKernelTarget.SBOB_AGENT, BaselineKernelTarget.SBOB_SPRING_BOOT),
             sbobCore.baselineKernelTasks,
@@ -187,6 +188,15 @@ class PathRouterTest {
         assertFalse(sbobCore.verifyBaselineResults)
         assertFalse(sbobCore.runBuildLogic || sbobCore.runToolsCi || sbobCore.runConsumers)
         assertTrue(sbobCore.runSpringDemos)
+
+        assertEquals(
+            listOf(PitModule.SBOB_CORE, PitModule.SBOB_RUNTIME),
+            PathRouter.classifyPaths(listOf("sbob/annotations/src/main/java/io/mazewall/sbob/annotations/SbobScope.java")).mutationTasks,
+        )
+        assertEquals(
+            listOf(PitModule.SBOB_RUNTIME),
+            PathRouter.classifyPaths(listOf("sbob/runtime/src/main/kotlin/Runtime.kt")).mutationTasks,
+        )
 
         val sbobConsumer = PathRouter.classifyPaths(listOf("tests/consumers/sbob-plugin/build.gradle"))
         assertTrue(sbobConsumer.runSpringDemos)
@@ -253,7 +263,7 @@ class PathRouterTest {
         repo.mergeNoFf("pr-rename")
         val renameDecision = PathRouter.classify(GitDiff.resolvePrMergeDiff("pull_request", renamePrHead, repo.root))
         assertTrue(renameDecision.runConfined)
-        assertEquals(listOf(PitModule.ENFORCER, PitModule.PROFILER, PitModule.PORTALS_RUNTIME), renameDecision.mutationTasks)
+        assertEquals(listOf(PitModule.ENFORCER, PitModule.PROFILER, PitModule.PORTALS_RUNTIME, PitModule.SBOB_RUNTIME), renameDecision.mutationTasks)
 
         // Single-parent HEAD fails closed.
         repo.git("checkout", prHeadDocs)
@@ -282,7 +292,7 @@ class PathRouterTest {
 
         val enforcerSrcMd = PathRouter.classifyPaths(listOf("enforcer/src/test/resources/fixture.md"))
         assertTrue(enforcerSrcMd.runConfined)
-        assertEquals(listOf(PitModule.ENFORCER, PitModule.PROFILER, PitModule.PORTALS_RUNTIME), enforcerSrcMd.mutationTasks)
+        assertEquals(listOf(PitModule.ENFORCER, PitModule.PROFILER, PitModule.PORTALS_RUNTIME, PitModule.SBOB_RUNTIME), enforcerSrcMd.mutationTasks)
 
         val rootSrcMd = PathRouter.classifyPaths(listOf("src/fixture.md"))
         assertTrue(rootSrcMd.runConfined)
@@ -350,7 +360,14 @@ class PathRouterTest {
             )
             assertFalse(sbobDecision.verifyBaselineResults)
             assertFalse(sbobDecision.runConfined)
-            assertEquals(emptyList<PitModule>(), sbobDecision.mutationTasks)
+            val expectedPit =
+                when {
+                    sbobKernelPath.startsWith("sbob/annotations/") || sbobKernelPath.startsWith("sbob/core/") ->
+                        listOf(PitModule.SBOB_CORE, PitModule.SBOB_RUNTIME)
+                    sbobKernelPath.startsWith("sbob/runtime/") -> listOf(PitModule.SBOB_RUNTIME)
+                    else -> emptyList()
+                }
+            assertEquals(expectedPit, sbobDecision.mutationTasks, "Unexpected PIT tasks for $sbobKernelPath")
             assertTrue(sbobDecision.runSpringDemos)
         }
 
