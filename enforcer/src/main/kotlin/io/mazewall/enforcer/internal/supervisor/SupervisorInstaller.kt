@@ -173,6 +173,7 @@ internal object SupervisorInstaller {
                     },
                     SeccompInstallationGate.Direct,
                     coordinator,
+                    onUnsupportedUserNotif = { msg -> throw UnsupportedKernelFeatureException(msg) },
                 ) { socket, ready ->
                     lifetime.start()
                     lifetime.attach(socket, ready)
@@ -238,6 +239,7 @@ internal object SupervisorInstaller {
                         onFilterApplied()
                     },
                     coordinator = coordinator,
+                    onUnsupportedUserNotif = { msg -> throw UnsupportedKernelFeatureException(msg) },
                 ) { socketFd, readyLatch ->
                     val listener = JVMValidationListener(
                         socketFd,

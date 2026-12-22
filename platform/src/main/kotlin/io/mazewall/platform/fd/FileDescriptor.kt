@@ -4,7 +4,6 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.lifecycle.MazewallInternal
-import io.mazewall.platform.syscall.NativeArg
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -576,22 +575,6 @@ public fun FileDescriptor<*, *, FdOwnership>.ebadfUnlessMmapBacking(): LinuxNati
         return null
     }
     return LinuxNative.SyscallResult.Error(NativeConstants.EBADF, -1L)
-}
-
-@MazewallInternal
-public fun NativeArg.ebadfUnlessLive(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>? {
-    return if (this is NativeArg.FdArg) fd.ebadfUnlessLive() else null
-}
-
-@MazewallInternal
-public fun ebadfUnlessLive(vararg args: NativeArg): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>? {
-    for (arg in args) {
-        val denied = arg.ebadfUnlessLive()
-        if (denied != null) {
-            return denied
-        }
-    }
-    return null
 }
 
 @MazewallInternal

@@ -79,4 +79,26 @@ class PackageCycleArchitectureTest {
                 "io.mazewall.ffi..",
             ).check(allClasses)
     }
+
+    @ArchTest
+    fun platformFdDoesNotDependOnSyscall(allClasses: JavaClasses) {
+        noClasses()
+            .that()
+            .resideInAPackage("io.mazewall.platform.fd..")
+            .should()
+            .dependOnClassesThat()
+            .resideInAPackage("io.mazewall.platform.syscall..")
+            .check(allClasses)
+    }
+
+    @ArchTest
+    fun ffiEnforcerNetworkingDoesNotDependOnEnforcerApi(allClasses: JavaClasses) {
+        noClasses()
+            .that()
+            .resideInAPackage("io.mazewall.ffi.enforcer.networking..")
+            .should()
+            .dependOnClassesThat()
+            .resideInAPackage("io.mazewall.enforcer.api..")
+            .check(allClasses)
+    }
 }

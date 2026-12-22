@@ -5,15 +5,10 @@ import io.mazewall.sbob.schema.SbobJvmProfile
 import io.mazewall.sbob.schema.Sha256
 import java.io.File
 import java.io.IOException
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.BasicFileAttributes
-import java.nio.file.attribute.PosixFilePermissions
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -50,13 +45,11 @@ public class NativeLibraryGuardEvaluator(
     public val policy: NativeLibraryGuardPolicy,
     private val javaHome: Path? = defaultJavaHome(),
     private val libraryPathEntries: List<Path> = defaultLibraryPathEntries(),
-    private val stagingRootParent: Path? = null,
+    stagingRootParent: Path? = null,
     private val observeRecorder: SbobObservationRecorder? = null,
 ) {
     private val steadyState = AtomicBoolean(false)
-    private val stagingLock = Any()
-    private val stagingDirRef = AtomicReference<Path?>(null)
-    private val stagedByDigest = ConcurrentHashMap<String, Path>()
+    private val stager = NativeLibraryStager(stagingRootParent)
 
     /** Transitions this evaluator permanently into steady state for Stage K1 cutoff enforcement. */
     public fun markSteadyState() {
@@ -85,8 +78,7 @@ public class NativeLibraryGuardEvaluator(
                 "Unauthorized native library SHA-256 '$sha' for '$rawPath'",
             )
         }
-        val fileName = safeStagedFileName(sourcePath, sha)
-        val staged = stagedByDigest.computeIfAbsent(sha) { stageVerifiedBytes(sha, fileName, bytes) }
+        val staged = stager.stageIfAbsent(sourcePath, sha, bytes)
         return staged.toAbsolutePath().toString()
     }
 
@@ -187,8 +179,7 @@ public class NativeLibraryGuardEvaluator(
                 "Unauthorized native library '$candidate' in java.library.path (sha256=$sha)",
             )
         }
-        val fileName = safeStagedFileName(candidate, sha)
-        val staged = stagedByDigest.computeIfAbsent(sha) { stageVerifiedBytes(sha, fileName, bytes) }
+        val staged = stager.stageIfAbsent(candidate, sha, bytes)
         return staged.toAbsolutePath().toString()
     }
 
@@ -250,117 +241,11 @@ public class NativeLibraryGuardEvaluator(
         }
     }
 
-    private fun safeStagedFileName(
-        sourcePath: Path,
-        sha: String,
-    ): String {
-        val candidate = sourcePath.fileName?.toString()
-        return if (candidate != null && !candidate.contains("..") && SAFE_STAGED_FILENAME_REGEX.matches(candidate)) {
-            candidate
-        } else {
-            "lib-$sha.so"
-        }
-    }
-
-    private fun stageVerifiedBytes(
-        sha: String,
-        fileName: String,
-        bytes: ByteArray,
-    ): Path {
-        val digestDir = createDigestStagingDir(sha)
-        val target = digestDir.resolve(fileName)
-        val tmp =
-            try {
-                Files.createTempFile(digestDir, "stage-", ".tmp")
-            } catch (ioe: IOException) {
-                throw SecurityException("Failed to stage verified native library '$sha': ${ioe.message.orEmpty()}", ioe)
-            }
-        try {
-            Files.write(tmp, bytes)
-            applyPosixPermissions(tmp, STAGED_FILE_PERMS)
-            try {
-                Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
-            }
-        } catch (ioe: IOException) {
-            Files.deleteIfExists(tmp)
-            throw SecurityException("Failed to stage verified native library '$sha': ${ioe.message.orEmpty()}", ioe)
-        }
-        target.toFile().deleteOnExit()
-        return target
-    }
-
-    private fun createDigestStagingDir(sha: String): Path {
-        val digestDir = getOrCreateStagingDir().resolve("lib-$sha")
-        try {
-            Files.createDirectories(digestDir)
-            applyPosixPermissions(digestDir, STAGING_DIR_PERMS)
-            digestDir.toFile().deleteOnExit()
-        } catch (ioe: IOException) {
-            throw SecurityException("Failed to create staging directory for '$sha': ${ioe.message.orEmpty()}", ioe)
-        }
-        return digestDir
-    }
-
-    private fun getOrCreateStagingDir(): Path {
-        stagingDirRef.get()?.let { return it }
-        synchronized(stagingLock) {
-            stagingDirRef.get()?.let { return it }
-            val parent = stagingRootParent
-            val created =
-                if (parent != null) {
-                    Files.createDirectories(parent)
-                    createPrivateTempDirectory(parent, "sbob-native-stage-")
-                } else {
-                    createPrivateTempDirectory(null, "sbob-native-stage-")
-                }
-            created.toFile().deleteOnExit()
-            stagingDirRef.set(created)
-            return created
-        }
-    }
-
-    private fun createPrivateTempDirectory(
-        parent: Path?,
-        prefix: String,
-    ): Path {
-        val dir =
-            if (isPosixFileSystem()) {
-                val attr = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString(STAGING_DIR_PERMS))
-                if (parent != null) {
-                    Files.createTempDirectory(parent, prefix, attr)
-                } else {
-                    Files.createTempDirectory(prefix, attr)
-                }
-            } else if (parent != null) {
-                Files.createTempDirectory(parent, prefix)
-            } else {
-                Files.createTempDirectory(prefix)
-            }
-        applyPosixPermissions(dir, STAGING_DIR_PERMS)
-        return dir
-    }
-
-    private fun applyPosixPermissions(
-        path: Path,
-        permissions: String,
-    ) {
-        if (isPosixFileSystem()) {
-            Files.setPosixFilePermissions(path, PosixFilePermissions.fromString(permissions))
-        }
-    }
-
-    private fun isPosixFileSystem(): Boolean = FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
-
     private companion object {
         const val BYTES_PER_KIB: Long = 1024L
         const val BYTES_PER_MIB: Long = BYTES_PER_KIB * BYTES_PER_KIB
         const val MAX_LIBRARY_MIB: Long = 128L
         const val MAX_LIBRARY_BYTES: Long = MAX_LIBRARY_MIB * BYTES_PER_MIB
-        const val STAGING_DIR_PERMS: String = "rwx------"
-        const val STAGED_FILE_PERMS: String = "r-x------"
-        val SAFE_STAGED_FILENAME_REGEX: Regex = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
         fun defaultJavaHome(): Path? =
             System

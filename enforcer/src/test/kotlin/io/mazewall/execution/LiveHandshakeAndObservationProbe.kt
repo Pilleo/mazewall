@@ -297,6 +297,7 @@ internal class LiveHandshakeAndObservationProbe : ConfinedHelperRuntimeWhiteBoxH
                 receipt = originalReceipt,
                 onFilterApplied = { error("unsupported Live install applied a filter") },
                 installationGate = SeccompInstallationGate.Direct,
+                onUnsupportedUserNotif = { msg -> throw UnsupportedKernelFeatureException(msg) },
                 onSocketConnected = { _, _ -> error("unsupported Live install connected a socket") },
             )
         }

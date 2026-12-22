@@ -1,9 +1,6 @@
 package io.mazewall.ffi.enforcer.networking
 
 import io.mazewall.enforcer.*
-import io.mazewall.enforcer.api.*
-import io.mazewall.enforcer.api.Platform
-import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.enforcer.diagnostics.*
 import io.mazewall.enforcer.engine.*
 import io.mazewall.enforcer.internal.execution.LiveValidationTransport
@@ -13,6 +10,7 @@ import io.mazewall.ffi.enforcer.ScopedBpfProgram
 import io.mazewall.ffi.memory.ConfinedSegment
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.networking.SupervisorSocketUtils
+import io.mazewall.platform.MazewallException
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.getFdOrThrow
@@ -42,6 +40,23 @@ import java.util.concurrent.atomic.AtomicReference
 public object SupervisorSeccompNotifInstaller {
     private val defaultConnect: (String) -> FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> = { SupervisorSocketUtils.connectDescriptorWithRetry(it) }
     private val defaultSend: (Int, Int) -> Boolean = { socket, listener -> SupervisorSocketUtils.sendDescriptor(socket, listener) }
+    private val defaultOnUnsupportedUserNotif: (String) -> Nothing = { msg -> throw MazewallException(msg) }
+
+    private fun probeUserNotifSupported(native: NativeEngine): Boolean {
+        if (!System.getProperty("os.name").equals("Linux", ignoreCase = true)) return false
+        val arch = try {
+            Arch.current()
+        } catch (_: UnsupportedOperationException) {
+            return false
+        }
+        val res = native.raw.syscall(
+            arch.seccompSyscallNumber.toLong(),
+            NativeArg.LongArg(NativeConstants.SECCOMP_SET_MODE_FILTER.toLong()),
+            NativeArg.LongArg(NativeConstants.SECCOMP_FILTER_FLAG_NEW_LISTENER),
+            NativeArg.NullArg,
+        )
+        return res is LinuxNative.SyscallResult.Error && res.errno == NativeConstants.EFAULT
+    }
 
     private fun seccompSetModeFilter(
         native: NativeEngine,
@@ -108,6 +123,7 @@ public object SupervisorSeccompNotifInstaller {
         val connect: (String) -> FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         val send: (Int, Int) -> Boolean,
         val listener: ListenerConnection,
+        val onUnsupportedUserNotif: (String) -> Nothing = defaultOnUnsupportedUserNotif,
     )
 
     private fun interface ListenerConnection {
@@ -318,9 +334,10 @@ public object SupervisorSeccompNotifInstaller {
         onFilterApplied: () -> Unit = {},
         onSocketConnected: (socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>, readyLatch: CountDownLatch) -> Unit,
     ) {
+        val native = LinuxNative.snapshot()
         installOwned(
-            LinuxNative.snapshot(),
-            Platform.featureMatrix.seccompUserNotifSupported,
+            native,
+            probeUserNotifSupported(native),
             socketPath,
             filter,
             processWide,
@@ -398,6 +415,7 @@ public object SupervisorSeccompNotifInstaller {
         filter: BpfProgram<BpfStatus.Verified>,
         onFilterApplied: () -> Unit,
         coordinator: UncontainedCoordinator?,
+        onUnsupportedUserNotif: (String) -> Nothing = defaultOnUnsupportedUserNotif,
         onSocketConnected: (socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>, readyLatch: CountDownLatch) -> Unit,
     ) {
         installOwnedInternal(
@@ -406,7 +424,7 @@ public object SupervisorSeccompNotifInstaller {
             socketPath,
             filter,
             processWide = false,
-            hooks = CoordinatorHooks(defaultConnect, defaultSend, latchListener(onSocketConnected)),
+            hooks = CoordinatorHooks(defaultConnect, defaultSend, latchListener(onSocketConnected), onUnsupportedUserNotif),
             onFilterApplied = onFilterApplied,
             installationGate = SeccompInstallationGate.Direct,
             mode = ValidationMode.Legacy,
@@ -425,6 +443,7 @@ public object SupervisorSeccompNotifInstaller {
         connectWithRetry: ((String) -> FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>)?,
         onFilterApplied: () -> Unit,
         installationGate: SeccompInstallationGate,
+        onUnsupportedUserNotif: (String) -> Nothing = defaultOnUnsupportedUserNotif,
         onSocketConnected: (FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>, ListenerStartupReporter) -> Unit,
     ) {
         val listener = ListenerConnection { socket, handshake ->
@@ -445,7 +464,7 @@ public object SupervisorSeccompNotifInstaller {
             socketPath,
             filter,
             processWide,
-            CoordinatorHooks(connectWithRetry ?: defaultConnect, defaultSend, listener),
+            CoordinatorHooks(connectWithRetry ?: defaultConnect, defaultSend, listener, onUnsupportedUserNotif),
             onFilterApplied,
             installationGate,
             ValidationMode.Legacy,
@@ -463,6 +482,7 @@ public object SupervisorSeccompNotifInstaller {
         onFilterApplied: () -> Unit,
         installationGate: SeccompInstallationGate,
         coordinator: UncontainedCoordinator? = null,
+        onUnsupportedUserNotif: (String) -> Nothing = defaultOnUnsupportedUserNotif,
         onSocketConnected: (FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>, CountDownLatch) -> Unit,
     ) {
         installOwnedInternal(
@@ -471,7 +491,7 @@ public object SupervisorSeccompNotifInstaller {
             socketPath,
             filter,
             false,
-            CoordinatorHooks(defaultConnect, defaultSend, latchListener(onSocketConnected)),
+            CoordinatorHooks(defaultConnect, defaultSend, latchListener(onSocketConnected), onUnsupportedUserNotif),
             onFilterApplied,
             installationGate,
             ValidationMode.Live(receipt),
@@ -492,7 +512,7 @@ public object SupervisorSeccompNotifInstaller {
         coordinator: UncontainedCoordinator?,
     ) {
         validateNotVirtual()
-        requireUserNotif(userNotifSupported)
+        requireUserNotif(userNotifSupported, hooks.onUnsupportedUserNotif)
 
         // Mandatory for non-privileged seccomp
         PureJavaBpfEngine.lockNoNewPrivileges(native)
@@ -554,8 +574,11 @@ public object SupervisorSeccompNotifInstaller {
         installation.finishFailure()?.let { throw cleanupFailedInstallation(handshake, listenerFdVal, native, it) }
     }
 
-    private fun requireUserNotif(supported: Boolean) {
-        if (!supported) throw UnsupportedKernelFeatureException("Seccomp User Notifications are required.")
+    private fun requireUserNotif(
+        supported: Boolean,
+        onUnsupported: (String) -> Nothing,
+    ) {
+        if (!supported) onUnsupported("Seccomp User Notifications are required.")
     }
 
     internal fun cleanupFailedInstallation(
