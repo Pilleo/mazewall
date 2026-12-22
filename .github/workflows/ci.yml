@@ -243,6 +243,22 @@ jobs:
                   cmake --build "$RUNNER_TEMP/profiler-native-build" -j"$(nproc)"
                   ccache --show-stats
                   ctest --test-dir "$RUNNER_TEMP/profiler-native-build" --output-on-failure -LE host-excluded
+            - name: Run Native Stack Agent ASan and UBSan CTest
+              if: needs.prepare-ci-tool.outputs.native_run == 'true'
+              run: |
+                  set -euo pipefail
+                  export CCACHE_DIR="$RUNNER_TEMP/ccache"
+                  export CCACHE_COMPILERCHECK=content
+                  export CCACHE_MAXSIZE=256M
+                  export CCACHE_COMPRESS=true
+                  mkdir -p "$CCACHE_DIR"
+                  cmake -S profiler/native -B "$RUNNER_TEMP/profiler-native-asan-build" \
+                      -DMAZEWALL_ENABLE_SANITIZERS=ON \
+                      -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+                  cmake --build "$RUNNER_TEMP/profiler-native-asan-build" --target mazewall_sanitizer_tests -j"$(nproc)"
+                  ASAN_OPTIONS="halt_on_error=1:abort_on_error=1:detect_leaks=1" \
+                      UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" \
+                      ctest --test-dir "$RUNNER_TEMP/profiler-native-asan-build" --output-on-failure -L sanitizer -LE host-excluded
             - name: Save Native Ccache
               if: success() && needs.prepare-ci-tool.outputs.native_run == 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) && steps.cache-ccache.outputs.cache-hit != 'true'
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -724,7 +740,7 @@ jobs:
                   fi
                   for task in "${tasks[@]}"; do
                       case "$task" in
-                          :platform:pitest|:enforcer:pitest|:profiler:pitest|:portals:runtime:pitest) ;;
+                          :platform:pitest|:enforcer:pitest|:profiler:pitest|:portals:runtime:pitest|:sbob:core:pitest|:sbob:runtime:pitest) ;;
                           *)
                               echo "ERROR: Unexpected PIT task token: $task" >&2
                               exit 1
