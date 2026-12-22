@@ -22,7 +22,7 @@ internal fun observedTargetIdentity(pid: Pid): HotSpotObservationTarget {
     val inode = (Files.getAttribute(visible, "unix:ino") as Long).toULong()
     val mount = observedMountNamespace(Files.readSymbolicLink(proc.resolve("ns/mnt")).toString())
     require(inode > 0uL && ProcHotSpotTargetIdentity.startTicks(pid) == birth) { "Target identity changed during discovery" }
-    return HotSpotObservationTarget(pid, birth, inode, mount)
+    return HotSpotObservationTarget(pid, birth.toLong(), inode.toLong(), mount.toLong())
 }
 
 internal fun observedCgroupPath(text: String): Path {

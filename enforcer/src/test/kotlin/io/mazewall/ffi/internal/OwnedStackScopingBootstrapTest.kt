@@ -62,7 +62,7 @@ class OwnedStackScopingBootstrapTest {
             listOf(ReviewedHelperSupport(Path.of("/not-opened/support.jar"), "a".repeat(64))),
             HelperSupportLifetime.NoWriters,
         )
-        val owner = newCheckedRuntimeOwner(path, LiveDeploymentHandle.fromRaw(requestIdentity(path)), support)
+        val owner = newCheckedRuntimeOwner(path, LiveDeploymentHandles.of(requestIdentity(path)), support)
         try {
             kotlin.test.assertIs<io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionStatus.NotStarted>(owner.status())
             kotlin.test.assertSame(support, owner.checkedHelperSupportForTest())
@@ -130,7 +130,7 @@ class OwnedStackScopingBootstrapTest {
             ),
             io.mazewall.enforcer.internal.execution.HelperSupportLifetime.NoWriters,
         )
-        val failure = kotlin.test.assertFailsWith<CheckedBootstrapRefusal> { CheckedBootstrapRequest(path, LiveDeploymentHandle.fromRaw(identity), support).check(snapshot) }
+        val failure = kotlin.test.assertFailsWith<CheckedBootstrapRefusal> { CheckedBootstrapRequest(path, LiveDeploymentHandles.of(identity), support).check(snapshot) }
         kotlin.test.assertEquals(io.mazewall.platform.engine.LiveFailureStatus.Unsupported, failure.failure.status)
         kotlin.test.assertEquals(io.mazewall.platform.engine.LiveFailureReason.RuntimeMismatch, failure.failure.reason)
         kotlin.test.assertEquals(0, calls.get())
@@ -159,7 +159,7 @@ internal fun captureSynthetic257(
         java.util.Optional.empty(),
     )
     val inputs = OwnedStackScopingBootstrap.captureInputs(
-        LiveDeploymentHandle.fromRaw(identity),
+        LiveDeploymentHandles.of(identity),
         reviewed,
         io.mazewall.enforcer.api.execution
             .DomainLimits(1, 1),

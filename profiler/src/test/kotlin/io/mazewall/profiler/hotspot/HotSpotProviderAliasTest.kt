@@ -113,7 +113,7 @@ class HotSpotProviderAliasTest {
         rows: List<String>,
     ) {
         val expectation = if (schema == 3uL) {
-            HotSpotCaptureExpectation.Observed(HotSpotObservationTarget(Pid(123), 456uL, 789uL, 42uL))
+            HotSpotCaptureExpectation.Observed(HotSpotObservationTarget(Pid(123), 456L, 789L, 42L))
         } else {
             HotSpotCaptureExpectation.Strict
         }

@@ -8,4 +8,5 @@ module io.mazewall.sbob.core {
     requires org.snakeyaml.engine;
 
     exports io.mazewall.sbob.core;
+    exports io.mazewall.sbob.core.internal to io.mazewall.sbob.graalvm;
 }

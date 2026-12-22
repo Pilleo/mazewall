@@ -72,13 +72,13 @@ internal class HotSpotBackend(
         val profileArguments = when (expectation) {
             HotSpotCaptureExpectation.Strict -> listOf("--hotspot-identity=safepoint-epoch")
             is HotSpotCaptureExpectation.Observed -> {
-                require(generation == expectation.target.processStartTicks) { "Observed target generation changed before acquisition" }
+                require(generation == expectation.target.processStartTicks.toULong()) { "Observed target generation changed before acquisition" }
                 listOf(
                     "--runtime-profile=${expectation.runtimeProfile}",
                     "--hotspot-identity=unknown",
-                    "--expected-start-ticks=${expectation.target.processStartTicks}",
-                    "--expected-cgroup-id=${expectation.target.cgroupId}",
-                    "--expected-mntns=${expectation.target.mountNamespace}",
+                    "--expected-start-ticks=${java.lang.Long.toUnsignedString(expectation.target.processStartTicks)}",
+                    "--expected-cgroup-id=${java.lang.Long.toUnsignedString(expectation.target.cgroupId)}",
+                    "--expected-mntns=${java.lang.Long.toUnsignedString(expectation.target.mountNamespace)}",
                 )
             }
         }

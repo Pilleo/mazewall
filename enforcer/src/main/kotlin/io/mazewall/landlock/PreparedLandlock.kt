@@ -285,7 +285,6 @@ internal class PreparedLandlock private constructor(
 
         private const val REFER_ABI = 2
         private const val TRUNCATE_ABI = 3
-        private val noAfterTypedStore: () -> Unit = {}
 
         internal fun allocateDirect(
             resources: PreparedResourceSet,
@@ -340,12 +339,6 @@ internal class PreparedLandlock private constructor(
             }
             return prepareRetainedWithPostStore(policy, environment, retained, afterTypedStore)
         }
-
-        internal fun prepareRetained(
-            policy: PolicyDefinition<*>,
-            environment: InstallationEnvironment,
-            retained: PreparedLandlock,
-        ): PreparedLandlock? = prepareRetainedWithPostStore(policy, environment, retained, noAfterTypedStore)
 
         internal fun prepareRetainedWithPostStore(
             policy: PolicyDefinition<*>,

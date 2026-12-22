@@ -612,16 +612,6 @@ internal object Landlock {
         return mapCreateRuleset(res)
     }
 
-    private val noAfterTypedStore: () -> Unit = {}
-
-    context(arena: NativeArena)
-    internal fun tryCreateRulesetRetained(
-        accessMaskFs: Long,
-        accessMaskNet: Long,
-        abi: Int,
-        retained: PreparedLandlock,
-    ): LandlockFdOutcome = tryCreateRulesetRetainedWithPostStore(accessMaskFs, accessMaskNet, abi, retained, noAfterTypedStore)
-
     context(arena: NativeArena)
     internal fun tryCreateRulesetRetainedWithPostStore(
         accessMaskFs: Long,

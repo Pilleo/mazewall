@@ -1,0 +1,95 @@
+name: Nightly Fuzz
+
+on:
+    schedule:
+        - cron: '0 2 * * *'
+    workflow_dispatch:
+        inputs:
+            max_duration:
+                description: 'Per-target Jazzer fuzz duration (e.g. 60s, 90s)'
+                required: false
+                default: '60s'
+                type: string
+
+permissions: {}
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+    cancel-in-progress: false
+
+jobs:
+    fuzz:
+        name: Jazzer (${{ matrix.module }}:${{ matrix.short_name }})
+        runs-on: ubuntu-26.04
+        timeout-minutes: 25
+        permissions:
+            contents: read
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - module: ':enforcer'
+                      short_name: 'NestedZipTable-raw'
+                      target: 'io.mazewall.fuzz.NestedZipTableFuzzTest.fuzzValidateRawBytes'
+                      artifact_dir: 'enforcer'
+                    - module: ':enforcer'
+                      short_name: 'NestedZipTable-mutated'
+                      target: 'io.mazewall.fuzz.NestedZipTableFuzzTest.fuzzValidateMutatedZip'
+                      artifact_dir: 'enforcer'
+                    - module: ':enforcer'
+                      short_name: 'SealedSpawnerProtocol'
+                      target: 'io.mazewall.fuzz.SealedSpawnerProtocolFuzzTest.fuzzDecodeRequestAndResponse'
+                      artifact_dir: 'enforcer'
+                    - module: ':enforcer'
+                      short_name: 'TraceeAuthorityProtocol'
+                      target: 'io.mazewall.fuzz.TraceeAuthorityProtocolFuzzTest.fuzzReadFrames'
+                      artifact_dir: 'enforcer'
+                    - module: ':sbob:core'
+                      short_name: 'Elf64Support'
+                      target: 'io.mazewall.sbob.core.fuzz.Elf64SupportFuzzTest.fuzzInspectElf'
+                      artifact_dir: 'sbob/core'
+                    - module: ':portals:runtime'
+                      short_name: 'PortalCodec'
+                      target: 'io.mazewall.portal.fuzz.PortalCodecFuzzTest.fuzzReaderOperations'
+                      artifact_dir: 'portals/runtime'
+        steps:
+            - name: Checkout Code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - name: Setup JDK 25 & Gradle
+              uses: ./.github/actions/setup-jdk-gradle
+              with:
+                  cache-read-only: "true"
+            - name: Run Jazzer Target
+              env:
+                  JAZZER_FUZZ: "1"
+                  MODULE: ${{ matrix.module }}
+                  TARGET: ${{ matrix.target }}
+                  MAX_DURATION: ${{ inputs.max_duration }}
+              run: |
+                  set -euo pipefail
+                  export JAZZER_MAX_DURATION="${MAX_DURATION:-60s}"
+                  ./gradlew "${MODULE}:test" \
+                      --tests "$TARGET" \
+                      -Pmazewall.coverage=false \
+                      --rerun \
+                      --no-build-cache \
+                      --no-configuration-cache \
+                      --no-daemon \
+                      --console=plain
+            - name: Upload Fuzz Crash Artifacts
+              if: failure()
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.6.2
+              with:
+                  name: jazzer-crash-${{ matrix.short_name }}
+                  if-no-files-found: ignore
+                  retention-days: 30
+                  path: |
+                      ${{ matrix.artifact_dir }}/crash-*
+                      ${{ matrix.artifact_dir }}/timeout-*
+                      ${{ matrix.artifact_dir }}/oom-*
+                      ${{ matrix.artifact_dir }}/Crash_*.java
+                      ${{ matrix.artifact_dir }}/src/test/resources/**/crash-*
+                      ${{ matrix.artifact_dir }}/src/test/resources/**/timeout-*
+                      ${{ matrix.artifact_dir }}/src/test/resources/**/oom-*

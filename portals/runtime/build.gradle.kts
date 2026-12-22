@@ -164,7 +164,7 @@ tasks.register<Test>("isolatedLauncherQualification") {
 
 tasks.test {
     useJUnitPlatform()
-    jvmArgs("--enable-native-access=ALL-UNNAMED")
+    jvmArgs("--enable-native-access=ALL-UNNAMED", "-XX:+EnableDynamicAgentLoading")
     jvmArgumentProviders.add(portalWorkerCpArgProvider)
 }
 

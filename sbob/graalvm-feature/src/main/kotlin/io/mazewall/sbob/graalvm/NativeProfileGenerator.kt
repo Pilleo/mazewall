@@ -3,6 +3,7 @@ package io.mazewall.sbob.graalvm
 import io.mazewall.sbob.core.ClasspathUniverse
 import io.mazewall.sbob.core.GeneratorOptions
 import io.mazewall.sbob.core.GeneratorResult
+import io.mazewall.sbob.core.internal.ProfileProjectionShared
 import io.mazewall.sbob.graalvm.internal.GraalBytecodeSinkLookup
 import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.PackagingLayout
@@ -10,8 +11,6 @@ import io.mazewall.sbob.schema.RuntimeKind
 import io.mazewall.sbob.schema.RuntimeProfileCodec
 import io.mazewall.sbob.schema.RuntimeProfileDocument
 import io.mazewall.sbob.schema.SbobJvmProfile
-import io.mazewall.sbob.schema.SbobPatternRenderer
-import io.mazewall.sbob.schema.SbobSealManifest
 import io.mazewall.sbob.schema.Sha256
 import java.nio.charset.StandardCharsets
 
@@ -38,15 +37,8 @@ internal object NativeProfileGenerator {
 
         val processEffects = snapshot.processEffects
         val steadyEffects = snapshot.steadyStateEffects
-        val classesAllow = formatSortedLines(snapshot.reachableClasses)
-        val proxiesAllow = if (snapshot.dynamicProxyTuples.isEmpty()) {
-            ""
-        } else {
-            snapshot.dynamicProxyTuples
-                .map { it.joinToString(",") }
-                .sorted()
-                .joinToString("\n", postfix = "\n")
-        }
+        val classesAllow = ProfileProjectionShared.formatSortedLines(snapshot.reachableClasses)
+        val proxiesAllow = ProfileProjectionShared.formatProxyTuples(snapshot.dynamicProxyTuples)
         val loaderSha = ""
 
         val classesBytes = classesAllow.toByteArray(StandardCharsets.UTF_8)
@@ -86,16 +78,14 @@ internal object NativeProfileGenerator {
         val baseBytes = RuntimeProfileCodec.toYaml(baseProfile).toByteArray(StandardCharsets.UTF_8)
 
         val seal =
-            SbobSealManifest(
-                subject = SbobSealManifest.Subject(classpathUniverse.jarName, classpathUniverse.canonicalContentSha256),
-                artifacts =
-                    listOf(
-                        artifact(SbobSealManifest.PATH_BASE_YAML, baseBytes),
-                        artifact(SbobSealManifest.PATH_JVM_YAML, jvmBytes),
-                        artifact(SbobSealManifest.PATH_CLASSES_ALLOW, classesBytes),
-                        artifact(SbobSealManifest.PATH_PROXIES_ALLOW, proxiesBytes),
-                        artifact(SbobSealManifest.PATH_LOADER_SHA256, loaderBytes),
-                    ),
+            ProfileProjectionShared.buildSealManifest(
+                jarName = classpathUniverse.jarName,
+                canonicalContentSha256 = classpathUniverse.canonicalContentSha256,
+                baseBytes = baseBytes,
+                jvmBytes = jvmBytes,
+                classesBytes = classesBytes,
+                proxiesBytes = proxiesBytes,
+                loaderBytes = loaderBytes,
             )
         return GeneratorResult(
             baseProfile = baseProfile,
@@ -184,68 +174,18 @@ internal object NativeProfileGenerator {
         processEffects: Set<JvmEffect>,
         waiverCount: Int,
         jvmProfileSha256: String,
-    ): RuntimeProfileDocument {
-        val annotations = linkedMapOf<String, String>()
-        if (options.assertVendor) {
-            annotations[RuntimeProfileDocument.ANNOTATION_MANAGED_BY] = "User"
-        }
-        annotations[RuntimeProfileDocument.ANNOTATION_SPEC_VERSION] = RuntimeProfileDocument.SBOB_SPEC_VERSION
-        annotations[RuntimeProfileDocument.ANNOTATION_STATUS] = "completed"
-        annotations[RuntimeProfileDocument.ANNOTATION_COMPLETION] = "partial"
-        annotations[RuntimeProfileDocument.ANNOTATION_PROVENANCE] = "graalvm-native-aot"
-        annotations[RuntimeProfileDocument.ANNOTATION_WAIVER_COUNT] = waiverCount.toString()
-        annotations[RuntimeProfileDocument.ANNOTATION_CANONICAL_JAR_SHA256] = classpathUniverse.canonicalContentSha256
-        annotations[RuntimeProfileDocument.ANNOTATION_JVM_PROFILE_SHA256] = jvmProfileSha256
-
-        return RuntimeProfileDocument(
-            metadata =
-                RuntimeProfileDocument.Metadata(
-                    name = options.profileName ?: sanitizeName(classpathUniverse.jarName),
-                    labels =
-                        linkedMapOf(
-                            RuntimeProfileDocument.LABEL_SUBJECT_TYPE to RuntimeProfileDocument.SUBJECT_CONTAINER,
-                            RuntimeProfileDocument.LABEL_FRAGMENT_CLASS to "base",
-                        ),
-                    annotations = annotations,
-                ),
-            spec =
-                RuntimeProfileDocument.Spec(
-                    architectures = options.architectures,
-                    capabilities = emptyList(),
-                    execs =
-                        SbobPatternRenderer.renderExecs(
-                            layout = PackagingLayout.NATIVE_BINARY,
-                            jarName = classpathUniverse.jarName,
-                            nativeBinaryPath = options.nativeBinaryPath,
-                        ),
-                    subtract =
-                        SbobPatternRenderer.defaultSubtract(
-                            layout = PackagingLayout.NATIVE_BINARY,
-                            ioUringAbsent = JvmEffect.JVM_EFFECT_IO_URING !in processEffects,
-                        ),
-                ),
+    ): RuntimeProfileDocument =
+        ProfileProjectionShared.buildBaseProfile(
+            ProfileProjectionShared.BaseProfileRequest(
+                jarName = classpathUniverse.jarName,
+                canonicalContentSha256 = classpathUniverse.canonicalContentSha256,
+                options = options,
+                provenance = "graalvm-native-aot",
+                waiverCount = waiverCount,
+                jvmProfileSha256 = jvmProfileSha256,
+                defaultProfileName = "spring-native-app",
+                containerJarPath = null,
+                ioUringAbsent = JvmEffect.JVM_EFFECT_IO_URING !in processEffects,
+            ),
         )
-    }
-
-    private fun artifact(
-        path: String,
-        bytes: ByteArray,
-    ): SbobSealManifest.ArtifactEntry =
-        SbobSealManifest.ArtifactEntry(
-            path = path,
-            role = SbobSealManifest.ROLE_BY_PATH.getValue(path),
-            sizeBytes = bytes.size.toLong(),
-            sha256 = Sha256.hex(bytes),
-        )
-
-    private fun formatSortedLines(items: Collection<String>): String = if (items.isEmpty()) "" else items.sorted().joinToString("\n", postfix = "\n")
-
-    private fun sanitizeName(raw: String): String {
-        val clean = raw
-            .removeSuffix(".jar")
-            .lowercase()
-            .replace(Regex("[^a-z0-9-]"), "-")
-            .trim('-')
-        return clean.ifEmpty { "spring-native-app" }
-    }
 }

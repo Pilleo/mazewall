@@ -72,7 +72,7 @@ internal class HelperSupportCapture private constructor(
     fun authorizeCarrierCleanup(preparation: ScopingPreparation) {
         val current = owner as? Owner.Carrier ?: error("Helper support is not carrier owned")
         val state = preparation.state as? ScopingPreparation.State.Retiring
-        check(state != null && state.retained.inFlight && state.retained.helperCapture === this)
+        check(state != null && state.progress.inFlight && state.helperCapture === this)
         check(current.carrier.helperCapture === this)
         check(current.actor === Thread.currentThread() || preparation.claimFinished.isDone)
         current.state = CarrierState.Cleaning(Thread.currentThread())

@@ -28,7 +28,13 @@ kotlin {
         optIn.set(emptyList())
     }
     @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
-    abiValidation()
+    abiValidation {
+        filters {
+            exclude {
+                byNames.add("io.mazewall.sbob.core.internal.**")
+            }
+        }
+    }
 }
 
 configureJpmsModule("io.mazewall.sbob.core")
@@ -59,6 +65,10 @@ dependencies {
         exclude(group = "org.junit.platform")
     }
     testRuntimeOnly(libs.junit.platform.launcher)
+}
+
+tasks.named<Test>("test") {
+    jvmArgs("-XX:+EnableDynamicAgentLoading")
 }
 
 tasks.register<JavaExec>("generateJdkSinkCatalog") {

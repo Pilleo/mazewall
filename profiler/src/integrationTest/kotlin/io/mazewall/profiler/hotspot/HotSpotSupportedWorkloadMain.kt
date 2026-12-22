@@ -59,9 +59,9 @@ object HotSpotSupportedWorkloadMain {
         var markedEnd = 0L
         var ended = 0L
         var outcome = "rejected"
-        var received = 0uL
+        var received = 0L
         var retained = 0
-        var pending = 0uL
+        var pending = 0L
         var pendingOwnership = false
         Files.writeString(output.resolve("current-progress.txt"), "admitting\n")
         try {
@@ -123,9 +123,9 @@ object HotSpotSupportedWorkloadMain {
                 put("warmup_nanos", if (warmupEnd == 0L) null else warmupEnd - ready)
                 put("marked_nanos", if (markedEnd == 0L) null else markedEnd - warmupEnd)
                 put("finish_nanos", if (markedEnd == 0L || ended == 0L) null else ended - markedEnd)
-                put("received", received.toLong())
+                put("received", received)
                 put("retained", retained)
-                put("pending", pending.toLong())
+                put("pending", pending)
                 put("pending_ownership", pendingOwnership)
                 put("collection_loss_complete", false)
             }

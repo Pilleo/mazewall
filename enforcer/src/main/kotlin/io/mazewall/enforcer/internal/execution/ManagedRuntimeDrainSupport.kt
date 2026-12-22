@@ -110,7 +110,7 @@ private fun snapshotFromScopingState(state: ScopingPreparation.State): DomainDra
         is ScopingPreparation.State.Claiming -> DomainDrainSnapshot(false, 0, 1, (state.request as? ScopingPreparation.PrepareRequest.Failed)?.cause)
         is ScopingPreparation.State.DomainOwned -> DomainDrainSnapshot(true, 0, 0, state.history)
         is ScopingPreparation.State.TransferredSettled -> DomainDrainSnapshot(true, 0, 0, state.history)
-        is ScopingPreparation.State.Retiring -> DomainDrainSnapshot(false, 0, 1, state.retained.failure)
+        is ScopingPreparation.State.Retiring -> DomainDrainSnapshot(false, 0, 1, state.progress.failure)
         is ScopingPreparation.State.PreparedSettled -> DomainDrainSnapshot(true, 0, 0, state.failure)
     }
 

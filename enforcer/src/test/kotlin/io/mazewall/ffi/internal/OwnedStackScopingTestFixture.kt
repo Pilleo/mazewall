@@ -91,7 +91,7 @@ internal fun captureWithMissingAgent(
         DomainLimits(1, 1),
         resources,
         Path.of("/no-such-live-agent.so"),
-        LiveDeploymentHandle.fromRaw(identity),
+        LiveDeploymentHandles.of(identity),
         listOf(entry.declaringClass, boundary.declaringClass),
         listOf(entry, boundary),
         if (omitCorridor) emptyList() else listOf(listOf(boundary, entry)),
@@ -558,7 +558,7 @@ internal fun captureSyntheticWithPreparation(
         Optional.empty(),
     )
     val inputs = CaptureInputs(
-        LiveDeploymentHandle.fromRaw(identity),
+        LiveDeploymentHandles.of(identity),
         reviewed,
         DomainLimits(1, 1),
         resources,
@@ -664,7 +664,7 @@ internal fun assertActualCaptureFreezesInputs(
             }
     }
     val captured = OwnedStackScopingBootstrap.captureInputs(
-        LiveDeploymentHandle.fromRaw(identity),
+        LiveDeploymentHandles.of(identity),
         reviewed,
         DomainLimits(1, 1),
         resources,
@@ -680,7 +680,7 @@ internal fun assertActualCaptureFreezesInputs(
     handlerMap.clear()
 
     kotlin.test.assertTrue(
-        captured.identity.isSameRawIdentity(LiveDeploymentHandle.fromRaw(identity)),
+        captured.identity.isSameRawIdentity(LiveDeploymentHandles.of(identity)),
     )
     kotlin.test.assertEquals(listOf(entry.declaringClass, boundary.declaringClass), captured.owners)
     kotlin.test.assertEquals(listOf(boundary, entry), captured.methods)
@@ -724,7 +724,7 @@ internal fun captureSyntheticStage2(
         Optional.empty(),
     )
     val inputs = CaptureInputs(
-        LiveDeploymentHandle.fromRaw(identity),
+        LiveDeploymentHandles.of(identity),
         reviewed,
         limits,
         resources,

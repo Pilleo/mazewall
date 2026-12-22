@@ -110,9 +110,9 @@ internal object HotSpotChildFixture {
             .use { it.readText() }
             .replace("\"pid\":123", "\"pid\":${target.pid.value}")
             .replace("\"host_pid\":123", "\"host_pid\":${target.pid.value}")
-            .replace("\"process_start_ticks\":456", "\"process_start_ticks\":${target.processStartTicks}")
-            .replace("\"cgroup_id\":789", "\"cgroup_id\":${target.cgroupId}")
-            .replace("\"mount_namespace\":42", "\"mount_namespace\":${target.mountNamespace}")
+            .replace("\"process_start_ticks\":456", "\"process_start_ticks\":${java.lang.Long.toUnsignedString(target.processStartTicks)}")
+            .replace("\"cgroup_id\":789", "\"cgroup_id\":${java.lang.Long.toUnsignedString(target.cgroupId)}")
+            .replace("\"mount_namespace\":42", "\"mount_namespace\":${java.lang.Long.toUnsignedString(target.mountNamespace)}")
         val rows = text.lines().filter { it.isNotEmpty() }
         val failure = rows
             .first()

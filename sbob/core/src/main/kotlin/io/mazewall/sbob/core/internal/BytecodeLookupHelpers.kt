@@ -4,28 +4,16 @@ import io.mazewall.sbob.core.MethodSignature
 import io.mazewall.sbob.schema.JvmEffect
 import java.lang.classfile.CodeElement
 import java.lang.classfile.Label
-import java.lang.classfile.Opcode
 import java.lang.classfile.PseudoInstruction
-import java.lang.classfile.instruction.ArrayStoreInstruction
-import java.lang.classfile.instruction.BranchInstruction
 import java.lang.classfile.instruction.ConstantInstruction
-import java.lang.classfile.instruction.ExceptionCatch
-import java.lang.classfile.instruction.FieldInstruction
 import java.lang.classfile.instruction.InvokeInstruction
 import java.lang.classfile.instruction.LabelTarget
-import java.lang.classfile.instruction.LookupSwitchInstruction
-import java.lang.classfile.instruction.ReturnInstruction
-import java.lang.classfile.instruction.StackInstruction
-import java.lang.classfile.instruction.StoreInstruction
-import java.lang.classfile.instruction.TableSwitchInstruction
-import java.lang.classfile.instruction.ThrowInstruction
 import java.lang.constant.ClassDesc
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
 internal object BytecodeLookupHelpers {
     private const val CLASS_NAME_LOOKBACK = 8
-    private const val OPEN_OPTION_LOOKBACK = 20
 
     private val isolatedTcbAndBuildToolPrefixes = listOf(
         "io/mazewall/platform/",
@@ -72,18 +60,7 @@ internal object BytecodeLookupHelpers {
         elements: List<CodeElement>,
         beforeIndex: Int,
         jumpTargets: Set<Label> = collectJumpTargets(elements),
-    ): CodeElement? {
-        for (idx in (beforeIndex - 1) downTo 0) {
-            val el = elements[idx]
-            if (el is LabelTarget && el.label() in jumpTargets) {
-                return null
-            }
-            if (el !is PseudoInstruction) {
-                return el
-            }
-        }
-        return null
-    }
+    ): CodeElement? = BytecodeLookupShared.prevRealInstruction(elements, beforeIndex, jumpTargets)
 
     fun findImmediateConstantString(
         elements: List<CodeElement>,
@@ -150,104 +127,25 @@ internal object BytecodeLookupHelpers {
     fun classifyRandomAccessFileMode(
         elements: List<CodeElement>,
         callIndex: Int,
-    ): Set<JvmEffect> {
-        val modeArg = prevRealInstruction(elements, callIndex)
-        val mode: Any? = (modeArg as? ConstantInstruction)?.constantValue()
-        return if (mode == "r") {
-            setOf(JvmEffect.JVM_EFFECT_FS_READ)
-        } else {
-            setOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
-        }
-    }
+    ): Set<JvmEffect> = BytecodeLookupShared.classifyRandomAccessFileMode(elements, callIndex)
 
     fun classifyChannelOpenEffects(
         elements: List<CodeElement>,
         callIndex: Int,
-    ): Set<JvmEffect> {
-        val invoke = elements[callIndex] as? InvokeInstruction
-        val isVarargsOpenOption = invoke?.typeSymbol()?.descriptorString()?.contains("[Ljava/nio/file/OpenOption;") == true
-        val jumpTargets = collectJumpTargets(elements)
-        var sawWriteOption = false
-        var sawReadOption = false
-        var inspected = 0
-        var i = callIndex - 1
-        while (i >= 0 && inspected < OPEN_OPTION_LOOKBACK) {
-            val step = classifyOpenOptionStep(elements, i, jumpTargets, isVarargsOpenOption)
-            if (step == OpenOptionStep.STOP) break
-            if (step != OpenOptionStep.SKIP) {
-                inspected++
-                if (step == OpenOptionStep.READ) sawReadOption = true
-                if (step == OpenOptionStep.WRITE) sawWriteOption = true
-            }
-            i--
-        }
-        return if (sawReadOption && !sawWriteOption) {
-            setOf(JvmEffect.JVM_EFFECT_FS_READ)
-        } else {
-            setOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
-        }
-    }
+    ): Set<JvmEffect> =
+        BytecodeLookupShared.classifyChannelOpenEffects(
+            elements = elements,
+            callIndex = callIndex,
+            isStatementBoundary = ::isStatementBoundary,
+            isConfigurableChannelInvoke = ::isConfigurableChannelInvoke,
+        )
 
-    private enum class OpenOptionStep { STOP, SKIP, IGNORE, READ, WRITE }
-
-    private fun classifyOpenOptionStep(
-        elements: List<CodeElement>,
-        index: Int,
-        jumpTargets: Set<Label>,
-        isVarargsOpenOption: Boolean,
-    ): OpenOptionStep {
-        val el = elements[index]
-        return when {
-            el is LabelTarget -> if (el.label() in jumpTargets) OpenOptionStep.STOP else OpenOptionStep.SKIP
-            el is PseudoInstruction -> OpenOptionStep.SKIP
-            isStatementBoundary(el) || isConfigurableChannelInvoke(el) -> OpenOptionStep.STOP
-            isVarargsOpenOption && el is ArrayStoreInstruction ->
-                if (isPrecededByReadOpenOption(elements, index, jumpTargets)) OpenOptionStep.IGNORE else OpenOptionStep.WRITE
-            el is FieldInstruction && el.owner().asInternalName() == OPEN_OPTION_OWNER ->
-                if (el.name().stringValue() == "READ") OpenOptionStep.READ else OpenOptionStep.WRITE
-            else -> OpenOptionStep.IGNORE
-        }
-    }
-
-    private const val OPEN_OPTION_OWNER = "java/nio/file/StandardOpenOption"
-
-    fun collectJumpTargets(elements: List<CodeElement>): Set<Label> {
-        val targets = HashSet<Label>()
-        elements.forEach { el -> addJumpTargets(el, targets) }
-        return targets
-    }
-
-    private fun addJumpTargets(
-        el: CodeElement,
-        targets: MutableSet<Label>,
-    ) {
-        if (el is BranchInstruction) targets.add(el.target())
-        if (el is ExceptionCatch) targets.add(el.handler())
-        if (el is TableSwitchInstruction) {
-            targets.add(el.defaultTarget())
-            el.cases().forEach { targets.add(it.target()) }
-        }
-        if (el is LookupSwitchInstruction) {
-            targets.add(el.defaultTarget())
-            el.cases().forEach { targets.add(it.target()) }
-        }
-    }
+    fun collectJumpTargets(elements: List<CodeElement>): Set<Label> = BytecodeLookupShared.collectJumpTargets(elements)
 
     private fun isConfigurableChannelInvoke(el: CodeElement): Boolean {
         val invoke = el as? InvokeInstruction ?: return false
         val sig = MethodSignature(invoke.owner().asInternalName(), invoke.name().stringValue(), invoke.typeSymbol().descriptorString())
         return SinkCatalog.isConfigurableOpenChannel(sig)
-    }
-
-    private fun isPrecededByReadOpenOption(
-        elements: List<CodeElement>,
-        arrayStoreIndex: Int,
-        jumpTargets: Set<Label>,
-    ): Boolean {
-        val prev = prevRealInstruction(elements, arrayStoreIndex, jumpTargets)
-        return prev is FieldInstruction &&
-            prev.owner().asInternalName() == OPEN_OPTION_OWNER &&
-            prev.name().stringValue() == "READ"
     }
 
     fun resolveForNameConstant(
@@ -281,27 +179,13 @@ internal object BytecodeLookupHelpers {
                     callee.owner.startsWith("tools/jackson/databind/")
             )
 
-    fun descriptorToInternal(desc: String): String {
-        return if (desc.startsWith('L') && desc.endsWith(';')) desc.substring(1, desc.length - 1) else desc
-    }
+    fun descriptorToInternal(desc: String): String = BytecodeLookupShared.descriptorToInternal(desc)
 
-    private fun isStatementBoundary(el: CodeElement): Boolean =
-        el is BranchInstruction ||
-            el is TableSwitchInstruction ||
-            el is LookupSwitchInstruction ||
-            el is ThrowInstruction ||
-            el is ReturnInstruction ||
-            el is StoreInstruction ||
-            (el is StackInstruction && (el.opcode() == Opcode.POP || el.opcode() == Opcode.POP2)) ||
-            (el is FieldInstruction && el.opcode().name.startsWith("PUT")) ||
-            isTerminatingOrLookupInvoke(el)
+    private fun isStatementBoundary(el: CodeElement): Boolean = BytecodeLookupShared.isBaseStatementBoundary(el) || isLookupInvoke(el)
 
-    private fun isTerminatingOrLookupInvoke(el: CodeElement): Boolean {
+    private fun isLookupInvoke(el: CodeElement): Boolean {
         if (el !is InvokeInstruction) {
             return false
-        }
-        if (el.typeSymbol().returnType().descriptorString() == "V") {
-            return true
         }
         val owner = el.owner().asInternalName()
         val name = el.name().stringValue()

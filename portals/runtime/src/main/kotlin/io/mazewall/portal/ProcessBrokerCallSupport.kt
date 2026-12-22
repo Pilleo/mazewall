@@ -94,7 +94,7 @@ private fun ensureAuditCoverage(
     scheduleRecycle: (WorkerSlot) -> Unit,
 ) {
     try {
-        policy.audit?.requireCoverage(slot.audit?.workerInstanceId)
+        policy.audit?.requireCoverage(slot.direct?.audit?.workerInstanceId)
     } catch (unavailable: PortalCallException) {
         if (slot.process.isAlive) returnToPoolOrDestroy(slot) else scheduleRecycle(slot)
         raiseBrokerFailure(unavailable)

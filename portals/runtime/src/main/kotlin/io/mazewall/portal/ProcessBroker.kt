@@ -407,7 +407,7 @@ public class ProcessBroker internal constructor(
     }
 
     internal val cgroupUsage: List<PortalCgroupUsage>
-        get() = registries.trackedSlots.mapNotNull { slot -> slot.cgroup?.let(cgroupController::sample) }.sortedBy { it.directory }
+        get() = registries.trackedSlots.mapNotNull { slot -> slot.direct?.cgroup?.let(cgroupController::sample) }.sortedBy { it.directory }
 
     internal fun crashIdleWorkerProcess() {
         val slot = idle.poll(limits.callTimeoutMs, TimeUnit.MILLISECONDS) ?: throw PortalCallException("no idle worker to crash")

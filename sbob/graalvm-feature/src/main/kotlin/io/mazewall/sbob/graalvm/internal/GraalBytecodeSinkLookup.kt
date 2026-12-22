@@ -2,6 +2,7 @@ package io.mazewall.sbob.graalvm.internal
 
 import io.mazewall.sbob.core.ClasspathUniverse
 import io.mazewall.sbob.core.MethodSignature
+import io.mazewall.sbob.core.internal.BytecodeLookupShared
 import io.mazewall.sbob.graalvm.SvmCFunctionSinkCatalog
 import io.mazewall.sbob.schema.EscapeKind
 import io.mazewall.sbob.schema.ExitCode
@@ -14,22 +15,9 @@ import java.lang.classfile.ClassFile
 import java.lang.classfile.ClassModel
 import java.lang.classfile.CodeElement
 import java.lang.classfile.Label
-import java.lang.classfile.Opcode
-import java.lang.classfile.PseudoInstruction
-import java.lang.classfile.instruction.ArrayStoreInstruction
-import java.lang.classfile.instruction.BranchInstruction
 import java.lang.classfile.instruction.ConstantInstruction
-import java.lang.classfile.instruction.ExceptionCatch
-import java.lang.classfile.instruction.FieldInstruction
 import java.lang.classfile.instruction.InvokeDynamicInstruction
 import java.lang.classfile.instruction.InvokeInstruction
-import java.lang.classfile.instruction.LabelTarget
-import java.lang.classfile.instruction.LookupSwitchInstruction
-import java.lang.classfile.instruction.ReturnInstruction
-import java.lang.classfile.instruction.StackInstruction
-import java.lang.classfile.instruction.StoreInstruction
-import java.lang.classfile.instruction.TableSwitchInstruction
-import java.lang.classfile.instruction.ThrowInstruction
 import java.lang.constant.DirectMethodHandleDesc
 import java.lang.constant.DirectMethodHandleDesc.Kind
 import java.nio.charset.StandardCharsets
@@ -43,11 +31,9 @@ import java.time.ZoneOffset
  * for GraalVM Path B `PointsToUniverseExtractor`.
  */
 internal object GraalBytecodeSinkLookup {
-    private const val OPEN_OPTION_LOOKBACK = 20
     private const val SINK_TABLE_RESOURCE = "/io/mazewall/sbob/core/jdk-sink-catalog.tsv"
     private const val SINK_TABLE_COLUMNS = 3
     private const val EFFECT_PREFIX = "JVM_EFFECT_"
-    private const val OPEN_OPTION_OWNER = "java/nio/file/StandardOpenOption"
 
     /** Sink data shared byte-for-byte with Path A (`:sbob:core` `SinkCatalog`) via [SINK_TABLE_RESOURCE]. */
     private class SharedSinkTable(
@@ -212,7 +198,7 @@ internal object GraalBytecodeSinkLookup {
         ctx: ScanContext,
         elements: List<CodeElement>,
     ) {
-        val jumpTargets = collectJumpTargets(elements)
+        val jumpTargets = BytecodeLookupShared.collectJumpTargets(elements)
         for (idx in elements.indices) {
             val el = elements[idx]
             if (el is InvokeInstruction) {
@@ -245,10 +231,18 @@ internal object GraalBytecodeSinkLookup {
             recordBaseCalleeEffects(ctx, callee)
         }
         if (key in sinkTable.openOptions) {
-            ctx.outEffects.addAll(classifyChannelOptions(elements, idx, jumpTargets))
+            ctx.outEffects.addAll(
+                BytecodeLookupShared.classifyChannelOpenEffects(
+                    elements = elements,
+                    callIndex = idx,
+                    jumpTargets = jumpTargets,
+                    isStatementBoundary = BytecodeLookupShared::isBaseStatementBoundary,
+                    isConfigurableChannelInvoke = ::isOpenOptionChannelInvoke,
+                ),
+            )
         }
         if (key in sinkTable.randomAccessModes) {
-            ctx.outEffects.addAll(classifyRandomAccessFileMode(elements, idx, jumpTargets))
+            ctx.outEffects.addAll(BytecodeLookupShared.classifyRandomAccessFileMode(elements, idx, jumpTargets))
         }
         checkFfiDowncall(ctx, callee)
     }
@@ -261,8 +255,7 @@ internal object GraalBytecodeSinkLookup {
         if (kind == Kind.GETTER || kind == Kind.SETTER || kind == Kind.STATIC_GETTER || kind == Kind.STATIC_SETTER) {
             return
         }
-        val desc = arg.owner().descriptorString()
-        val owner = if (desc.startsWith('L') && desc.endsWith(';')) desc.substring(1, desc.length - 1) else desc
+        val owner = BytecodeLookupShared.descriptorToInternal(arg.owner().descriptorString())
         val target = MethodSignature(owner, arg.methodName(), arg.lookupDescriptor())
         val key = target.toString()
         if (!isExemptBuiltinFfiCall(ctx.caller, target)) {
@@ -330,133 +323,9 @@ internal object GraalBytecodeSinkLookup {
             .filter { it.escapeKind == EscapeKind.JNI_NATIVE_SUMMARY && it.matchesCaller(sig) }
             .maxByOrNull { if (it.isWildcard) it.caller.length else Int.MAX_VALUE }
 
-    private fun prevRealInstruction(
-        elements: List<CodeElement>,
-        beforeIndex: Int,
-        jumpTargets: Set<Label>,
-    ): CodeElement? {
-        for (idx in (beforeIndex - 1) downTo 0) {
-            val el = elements[idx]
-            if (el is LabelTarget && el.label() in jumpTargets) {
-                return null
-            }
-            if (el !is PseudoInstruction) {
-                return el
-            }
-        }
-        return null
-    }
-
-    private fun classifyRandomAccessFileMode(
-        elements: List<CodeElement>,
-        callIndex: Int,
-        jumpTargets: Set<Label>,
-    ): Set<JvmEffect> {
-        val modeArg = prevRealInstruction(elements, callIndex, jumpTargets)
-        val mode: Any? = (modeArg as? ConstantInstruction)?.constantValue()
-        return if (mode == "r") {
-            setOf(JvmEffect.JVM_EFFECT_FS_READ)
-        } else {
-            setOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
-        }
-    }
-
-    private enum class OpenOptionStep { STOP, SKIP, IGNORE, READ, WRITE }
-
-    private fun classifyChannelOptions(
-        elements: List<CodeElement>,
-        callIndex: Int,
-        jumpTargets: Set<Label>,
-    ): Set<JvmEffect> {
-        val invoke = elements[callIndex] as? InvokeInstruction
-        val isVarargsOpenOption = invoke?.typeSymbol()?.descriptorString()?.contains("[Ljava/nio/file/OpenOption;") == true
-        var sawWriteOption = false
-        var sawReadOption = false
-        var inspected = 0
-        var i = callIndex - 1
-        while (i >= 0 && inspected < OPEN_OPTION_LOOKBACK) {
-            val step = classifyOpenOptionStep(elements, i, jumpTargets, isVarargsOpenOption)
-            if (step == OpenOptionStep.STOP) break
-            if (step != OpenOptionStep.SKIP) {
-                inspected++
-                if (step == OpenOptionStep.READ) sawReadOption = true
-                if (step == OpenOptionStep.WRITE) sawWriteOption = true
-            }
-            i--
-        }
-        return if (sawReadOption && !sawWriteOption) {
-            setOf(JvmEffect.JVM_EFFECT_FS_READ)
-        } else {
-            setOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
-        }
-    }
-
-    private fun classifyOpenOptionStep(
-        elements: List<CodeElement>,
-        index: Int,
-        jumpTargets: Set<Label>,
-        isVarargsOpenOption: Boolean,
-    ): OpenOptionStep {
-        val el = elements[index]
-        return when {
-            el is LabelTarget -> if (el.label() in jumpTargets) OpenOptionStep.STOP else OpenOptionStep.SKIP
-            el is PseudoInstruction -> OpenOptionStep.SKIP
-            isStatementBoundary(el) || isOpenOptionChannelInvoke(el) -> OpenOptionStep.STOP
-            isVarargsOpenOption && el is ArrayStoreInstruction ->
-                if (isPrecededByReadOpenOption(elements, index, jumpTargets)) OpenOptionStep.IGNORE else OpenOptionStep.WRITE
-            el is FieldInstruction && el.owner().asInternalName() == OPEN_OPTION_OWNER ->
-                if (el.name().stringValue() == "READ") OpenOptionStep.READ else OpenOptionStep.WRITE
-            else -> OpenOptionStep.IGNORE
-        }
-    }
-
-    private fun collectJumpTargets(elements: List<CodeElement>): Set<Label> {
-        val targets = HashSet<Label>()
-        elements.forEach { el -> addJumpTargets(el, targets) }
-        return targets
-    }
-
-    private fun addJumpTargets(
-        el: CodeElement,
-        targets: MutableSet<Label>,
-    ) {
-        if (el is BranchInstruction) targets.add(el.target())
-        if (el is ExceptionCatch) targets.add(el.handler())
-        if (el is TableSwitchInstruction) {
-            targets.add(el.defaultTarget())
-            el.cases().forEach { targets.add(it.target()) }
-        }
-        if (el is LookupSwitchInstruction) {
-            targets.add(el.defaultTarget())
-            el.cases().forEach { targets.add(it.target()) }
-        }
-    }
-
-    private fun isStatementBoundary(el: CodeElement): Boolean =
-        el is BranchInstruction ||
-            el is TableSwitchInstruction ||
-            el is LookupSwitchInstruction ||
-            el is ThrowInstruction ||
-            el is ReturnInstruction ||
-            el is StoreInstruction ||
-            (el is StackInstruction && (el.opcode() == Opcode.POP || el.opcode() == Opcode.POP2)) ||
-            (el is FieldInstruction && el.opcode().name.startsWith("PUT")) ||
-            (el is InvokeInstruction && el.typeSymbol().returnType().descriptorString() == "V")
-
     private fun isOpenOptionChannelInvoke(el: CodeElement): Boolean {
         val invoke = el as? InvokeInstruction ?: return false
         val sig = MethodSignature(invoke.owner().asInternalName(), invoke.name().stringValue(), invoke.typeSymbol().descriptorString()).toString()
         return sig in sinkTable.openOptions
-    }
-
-    private fun isPrecededByReadOpenOption(
-        elements: List<CodeElement>,
-        arrayStoreIndex: Int,
-        jumpTargets: Set<Label>,
-    ): Boolean {
-        val prev = prevRealInstruction(elements, arrayStoreIndex, jumpTargets)
-        return prev is FieldInstruction &&
-            prev.owner().asInternalName() == OPEN_OPTION_OWNER &&
-            prev.name().stringValue() == "READ"
     }
 }

@@ -67,7 +67,11 @@ internal object HotSpotObservedWire {
         ready: Boolean,
     ) {
         checkHotSpotProtocol(value.ulong("boot_ns") > 0uL, "missing lifecycle timestamp")
-        for ((key, expected) in listOf("process_start_ticks" to target.processStartTicks, "cgroup_id" to target.cgroupId, "mount_namespace" to target.mountNamespace)) {
+        for ((key, expected) in listOf(
+            "process_start_ticks" to target.processStartTicks.toULong(),
+            "cgroup_id" to target.cgroupId.toULong(),
+            "mount_namespace" to target.mountNamespace.toULong(),
+        )) {
             val actual = value.optionalUlong(key) ?: 0uL
             checkHotSpotProtocol((!ready && actual == 0uL) || actual == expected, "observed lifecycle $key mismatch")
         }
@@ -82,7 +86,10 @@ internal object HotSpotObservedWire {
         target: HotSpotObservationTarget,
     ) {
         val value = row.objectValue.objectField("event")
-        checkHotSpotProtocol(value.uint("host_pid").toInt() == target.pid.value && value.ulong("process_start_ticks") == target.processStartTicks, "event target generation mismatch")
+        checkHotSpotProtocol(
+            value.uint("host_pid").toInt() == target.pid.value && value.ulong("process_start_ticks") == target.processStartTicks.toULong(),
+            "event target generation mismatch",
+        )
         checkHotSpotProtocol(
             value.text("session_id") == row.sessionId &&
                 value.text("event_id") == row.eventId &&
@@ -93,7 +100,7 @@ internal object HotSpotObservedWire {
         val cpu = value.uint("cpu")
         val sequence = value.ulong("sequence")
         checkHotSpotProtocol(sequence > 0uL && row.eventId == "${row.sessionId}:$cpu:$sequence", "event sequence/identity mismatch")
-        checkHotSpotProtocol(value.ulong("cgroup_id") == target.cgroupId && value.uint("host_tid") in 1u..Int.MAX_VALUE.toUInt(), "event cgroup/thread mismatch")
+        checkHotSpotProtocol(value.ulong("cgroup_id") == target.cgroupId.toULong() && value.uint("host_tid") in 1u..Int.MAX_VALUE.toUInt(), "event cgroup/thread mismatch")
         checkHotSpotProtocol(value.ulong("capture_boot_ns") > 0uL && value.ulong("correlation_id") <= Long.MAX_VALUE.toULong(), "invalid event timestamp/correlation")
         arguments(value)
     }
@@ -122,7 +129,7 @@ internal object HotSpotObservedWire {
     fun summary(
         row: HotSpotWireRecord,
         target: HotSpotObservationTarget,
-    ) = HotSpotNegotiatedSummary.validate(row, target.pid.value, target.processStartTicks)
+    ) = HotSpotNegotiatedSummary.validate(row, target.pid.value, target.processStartTicks.toULong())
 
     private fun required(
         value: JsonObject,

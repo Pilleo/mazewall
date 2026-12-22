@@ -41,6 +41,7 @@ import io.mazewall.seccomp.BpfProgram
 import io.mazewall.seccomp.BpfStatus
 import io.mazewall.seccomp.ProtectedProcessTarget
 import io.mazewall.seccomp.PureJavaBpfEngine
+import io.mazewall.seccomp.SeccompComposerPrimitives
 import io.mazewall.seccomp.SeccompInstallationState
 import io.mazewall.seccomp.SubprocessSeccompComposer
 import java.io.IOException
@@ -141,6 +142,7 @@ internal object SubprocessLauncher {
                 SubprocessLandlockRuleset.Skipped::class.java.name,
                 SubprocessLandlockRuleset.Prepared::class.java.name,
                 SubprocessSeccompComposer::class.java.name,
+                SeccompComposerPrimitives::class.java.name,
                 SealedSpawnerHelperState::class.java.name,
                 ProtectedProcessTarget::class.java.name,
                 SpawnSecurityMode.SealedHelperChild::class.java.name,

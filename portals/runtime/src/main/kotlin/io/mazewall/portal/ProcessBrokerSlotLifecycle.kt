@@ -262,10 +262,10 @@ internal class SlotDestroyer(
             slot.retirement.retireEndpoint(
                 cleanup = cleanup,
                 label = "worker",
-                audit = slot.audit,
+                audit = slot.direct?.audit,
                 auditCanary = null,
                 landlockCanary = null,
-                endpoint = slot.endpoint,
+                endpoint = slot.direct?.endpoint,
                 finalizeAbsent = true,
             )
             val attemptFailure = recordCleanupOutcome(slot, cleanup)
@@ -384,7 +384,9 @@ internal class WorkerOwnership(
     fun publishSlot(acquired: AcquiredWorker) {
         registries.trackedSlots.add(acquired.slot)
         check(registries.provisionalSlots.remove(acquired.slot)) { "portal worker was not registered before publication" }
-        acquired.slot.audit?.markPublished()
+        acquired.slot.direct
+            ?.audit
+            ?.markPublished()
         registries.idle.add(acquired.slot)
         onStartedLifecycle(acquired.startedLifecycle)
     }

@@ -51,14 +51,14 @@ public class HotSpotProfilingException internal constructor(
     cause: Throwable,
     public val partialResult: ProfilingResult<Unit>?,
     private val owner: HotSpotCollectorProcess?,
-    nativeErrnos: List<UInt>,
+    nativeErrnos: List<Int>,
     public val diagnostics: String,
     public val discardedDiagnosticBytes: Long,
 ) : MazewallException(message, cause) {
-    public val nativeErrnos: List<UInt> = java.util.List.copyOf(nativeErrnos)
+    public val nativeErrnos: List<Int> = java.util.List.copyOf(nativeErrnos)
 
-    /** Java-friendly view of [nativeErrnos] as signed integers. */
-    public fun nativeErrnoInts(): List<Int> = nativeErrnos.map { it.toInt() }
+    /** Retained for backwards compatibility; [nativeErrnos] now directly holds signed integers. */
+    public fun nativeErrnoInts(): List<Int> = nativeErrnos
 
     public val pendingOwnership: Boolean get() = owner?.snapshot()?.pendingOwnership == true
 
@@ -80,7 +80,11 @@ public class HotSpotProfilingException internal constructor(
                 failure,
                 result,
                 failure.owner,
-                causes.filterIsInstance<io.mazewall.profiler.internal.hotspot.HotSpotCollectorFailure>().flatMap { it.nativeErrnos }.distinct(),
+                causes
+                    .filterIsInstance<io.mazewall.profiler.internal.hotspot.HotSpotCollectorFailure>()
+                    .flatMap { it.nativeErrnos }
+                    .distinct()
+                    .map { it.toInt() },
                 failure.snapshot.stderr,
                 failure.snapshot.discardedStderrBytes,
             )

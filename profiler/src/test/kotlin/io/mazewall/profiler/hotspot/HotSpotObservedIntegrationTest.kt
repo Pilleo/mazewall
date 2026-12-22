@@ -61,9 +61,9 @@ class HotSpotObservedIntegrationTest {
                 directory.resolve("target-identity.json"),
                 buildJsonObject {
                 put("pid", identity.pid.value)
-                put("process_start_ticks", identity.processStartTicks.toString())
-                put("cgroup_id", identity.cgroupId.toString())
-                put("mount_namespace", identity.mountNamespace.toString())
+                put("process_start_ticks", identity.processStartTicks.toULong().toString())
+                put("cgroup_id", identity.cgroupId.toULong().toString())
+                put("mount_namespace", identity.mountNamespace.toULong().toString())
             }.toString(),
                 CREATE_NEW,
             )
@@ -83,7 +83,7 @@ class HotSpotObservedIntegrationTest {
             val result = collector.finish()
             val evidence = requireNotNull(result.structuredEvidence)
             Files.writeString(directory.resolve("evidence.json"), evidence.toJson(), CREATE_NEW)
-            verifyObservedCorpus(evidence, directory, identity.pid, identity.processStartTicks)
+            verifyObservedCorpus(evidence, directory, identity.pid, identity.processStartTicks.toULong())
             assertFalse(result.coverage.complete || evidence.policyEligibility || evidence.collectionLossComplete || collector.pendingOwnership)
             assertFailsWith<IncompleteProfileException> { result.toDedicatedWorkerPolicies() }
         } catch (caught: Throwable) {
@@ -178,7 +178,7 @@ private fun verifyObservedCorpus(
     for (record in records) {
         val (route, tid) = expected.getValue(record.event.filename.substringAfterLast('/'))
         assertEquals(pid, record.event.pid)
-        assertEquals(birth, record.event.processStartTicks)
+        assertEquals(birth, record.event.processStartTicks.toULong())
         assertEquals(tid, record.event.tid.value)
         assertFalse(record.event.pathTruncated)
         val frames = record.evidence.frames
@@ -193,7 +193,7 @@ private fun verifyObservedCorpus(
     }
     assertTrue(useful >= 360, "Only $useful of 400 marked operations have useful correct routes")
     assertTrue(evidence.finalized && evidence.terminalAccountingComplete && evidence.summary.physicalDrainComplete)
-    assertEquals(0uL, evidence.pendingOccurrences)
+    assertEquals(0L, evidence.pendingOccurrences)
     val markedNames = (0..3)
         .flatMap { worker ->
             Files.readAllLines(directory.resolve("oracle-$worker.tsv")).map { it.substringBefore('\t') }

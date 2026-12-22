@@ -2,6 +2,7 @@ package io.mazewall.execution;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.net.URI;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -32,7 +33,7 @@ public final class ReviewCustomSystemLoader extends SecureClassLoader {
 
     @Override public URL getResource(String name) {
         if (!name.equals("fixture/Operation.class")) return super.getResource(name);
-        try { return new URL("jar:" + Path.of(System.getProperty("task5.original.jar")).toUri() + "!/" + name); }
+        try { return URI.create("jar:" + Path.of(System.getProperty("task5.original.jar")).toUri() + "!/" + name).toURL(); }
         catch (Exception failure) { throw new IllegalStateException(failure); }
     }
 

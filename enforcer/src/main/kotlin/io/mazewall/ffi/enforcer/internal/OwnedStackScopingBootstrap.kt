@@ -656,17 +656,12 @@ internal class OwnedStackScopingBootstrap private constructor(
                 .Live(bootstrap)
             val _ = runtime.attachScopingCapture(preparation, sealed, frozen, ready)
             val readyState = io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Ready(
-                io.mazewall.enforcer.internal.execution.ScopingPreparation.Retained(
-                    staging,
-                    enrollment,
-                    sealed,
-                    inputs.resources,
-                    frozen,
-                    ready,
-                    disposition = io.mazewall.enforcer.internal.execution.ScopingPreparation.ResourceDisposition.AvailableOwned,
-                ),
-                frozen,
-                ready,
+                owner = staging,
+                enrollment = enrollment,
+                sealed = sealed,
+                resources = inputs.resources,
+                frozen = frozen,
+                result = ready,
             )
             beforePublish(ready)
             return if (runtime.publishScopingPreparation(preparation, readyState)) {

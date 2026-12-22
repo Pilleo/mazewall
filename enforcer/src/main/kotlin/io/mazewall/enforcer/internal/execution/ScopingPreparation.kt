@@ -46,33 +46,82 @@ internal class ScopingPreparation(
         }
     }
 
-    internal data class Retained(
-        val owner: InstallationOwner? = null,
-        val enrollment: Enrollment? = null,
-        val sealed: InstallationOwner? = null,
-        val resources: PreparedOperationResources? = null,
-        val frozen: FrozenStackScoping.Live? = null,
-        val result: LiveSetup.Ready<PreparedStackScoping>? = null,
-        val nativeOutcome: LiveCompletion? = null,
+    internal sealed interface ConstructionProgress {
+        object Empty : ConstructionProgress
+
+        class Reserved(
+            val owner: InstallationOwner,
+        ) : ConstructionProgress
+
+        class Enrolled(
+            val owner: InstallationOwner,
+            val enrollment: Enrollment,
+        ) : ConstructionProgress
+
+        class Sealed(
+            val owner: InstallationOwner,
+            val enrollment: Enrollment,
+            val sealed: InstallationOwner,
+        ) : ConstructionProgress
+
+        class Captured(
+            val owner: InstallationOwner,
+            val enrollment: Enrollment,
+            val sealed: InstallationOwner,
+            val frozen: FrozenStackScoping.Live,
+            val result: LiveSetup.Ready<PreparedStackScoping>,
+        ) : ConstructionProgress
+    }
+
+    internal sealed interface RetirementTarget {
+        class ConstructionOnly(
+            val frozen: FrozenStackScoping.Live? = null,
+            val result: LiveSetup.Ready<PreparedStackScoping>? = null,
+        ) : RetirementTarget
+
+        class ReadyOwned(
+            val resources: PreparedOperationResources,
+        ) : RetirementTarget
+
+        class ClaimOwned(
+            val resources: PreparedOperationResources,
+            val landlock: io.mazewall.landlock.PreparedLandlock,
+            val observationIdentity: ScopingObservationToken,
+            val disposition: ResourceDisposition,
+            val helperCapture: HelperSupportCapture? = null,
+        ) : RetirementTarget
+    }
+
+    internal class RetirementProgress(
         val step: ReleaseStage = ReleaseStage.INVALIDATE,
         val inFlight: Boolean = false,
-        val failure: Throwable? = null,
-        val landlock: io.mazewall.landlock.PreparedLandlock? = null,
-        val disposition: ResourceDisposition = ResourceDisposition.Borrowed,
+        val nativeOutcome: LiveCompletion? = null,
+        val helperStep: ReleaseStep = ReleaseStep.NotAttempted,
         val landlockStep: ReleaseStep = ReleaseStep.NotAttempted,
         val resourceStep: ReleaseStep = ReleaseStep.NotAttempted,
-        val observationIdentity: ScopingObservationToken? = null,
-        val helperCapture: HelperSupportCapture? = null,
-        val helperStep: ReleaseStep = ReleaseStep.NotAttempted,
-    )
+        val failure: Throwable? = null,
+    ) {
+        fun copy(
+            step: ReleaseStage = this.step,
+            inFlight: Boolean = this.inFlight,
+            nativeOutcome: LiveCompletion? = this.nativeOutcome,
+            helperStep: ReleaseStep = this.helperStep,
+            landlockStep: ReleaseStep = this.landlockStep,
+            resourceStep: ReleaseStep = this.resourceStep,
+            failure: Throwable? = this.failure,
+        ): RetirementProgress = RetirementProgress(step, inFlight, nativeOutcome, helperStep, landlockStep, resourceStep, failure)
+    }
 
     internal sealed interface State {
-        data class Constructing(
-            val retained: Retained = Retained(),
+        class Constructing(
+            val progress: ConstructionProgress = ConstructionProgress.Empty,
         ) : State
 
-        data class Ready(
-            val retained: Retained,
+        class Ready(
+            val owner: InstallationOwner,
+            val enrollment: Enrollment,
+            val sealed: InstallationOwner,
+            val resources: PreparedOperationResources,
             val frozen: FrozenStackScoping.Live,
             val result: LiveSetup.Ready<PreparedStackScoping>,
         ) : State
@@ -94,9 +143,36 @@ internal class ScopingPreparation(
             val history: Throwable? = null,
         ) : State
 
-        data class Retiring(
-            val retained: Retained,
-        ) : State
+        class Retiring(
+            val owner: InstallationOwner,
+            val target: RetirementTarget,
+            val progress: RetirementProgress = RetirementProgress(),
+        ) : State {
+            val observationIdentity: ScopingObservationToken?
+                get() = (target as? RetirementTarget.ClaimOwned)?.observationIdentity
+
+            val helperCapture: HelperSupportCapture?
+                get() = (target as? RetirementTarget.ClaimOwned)?.helperCapture
+
+            val landlock: io.mazewall.landlock.PreparedLandlock?
+                get() = (target as? RetirementTarget.ClaimOwned)?.landlock
+
+            val resources: PreparedOperationResources?
+                get() = when (target) {
+                    is RetirementTarget.ConstructionOnly -> null
+                    is RetirementTarget.ReadyOwned -> target.resources
+                    is RetirementTarget.ClaimOwned -> target.resources
+                }
+
+            val disposition: ResourceDisposition
+                get() = when (target) {
+                    is RetirementTarget.ConstructionOnly -> ResourceDisposition.Borrowed
+                    is RetirementTarget.ReadyOwned -> ResourceDisposition.AvailableOwned
+                    is RetirementTarget.ClaimOwned -> target.disposition
+                }
+
+            fun copy(progress: RetirementProgress = this.progress): Retiring = Retiring(owner, target, progress)
+        }
 
         data class PreparedSettled(
             val failure: Throwable?,
@@ -194,7 +270,7 @@ internal class ScopingPreparation(
         data object ReleaseRequested : Event
 
         data class ReleaseCompleted(
-            val retained: Retained,
+            val retiring: State.Retiring,
         ) : Event
     }
 
@@ -269,14 +345,23 @@ internal class ScopingPreparation(
         private fun reserved(
             state: State,
             event: Event.Reserved,
-        ): Decision =
-            when (state) {
-                is State.Constructing -> if (state.retained.owner == null || state.retained.owner === event.owner) {
-                    Decision(State.Constructing(state.retained.copy(owner = event.owner)))
-                } else {
-                    reject(state)
-                }
-                is State.Ready, is State.Retiring, is State.PreparedSettled, is State.Claiming, is State.DomainOwned, is State.TransferredSettled -> reject(state)
+        ): Decision {
+            if (state !is State.Constructing) return reject(state)
+            val progress = state.progress
+            if (progress is ConstructionProgress.Empty) {
+                return Decision(State.Constructing(ConstructionProgress.Reserved(event.owner)))
+            }
+            val currentOwner = progressOwner(progress)
+            return if (currentOwner === event.owner) Decision(state) else reject(state)
+        }
+
+        private fun progressOwner(progress: ConstructionProgress): InstallationOwner? =
+            when (progress) {
+                ConstructionProgress.Empty -> null
+                is ConstructionProgress.Reserved -> progress.owner
+                is ConstructionProgress.Enrolled -> progress.owner
+                is ConstructionProgress.Sealed -> progress.owner
+                is ConstructionProgress.Captured -> progress.owner
             }
 
         private fun enrolled(
@@ -284,10 +369,18 @@ internal class ScopingPreparation(
             event: Event.Enrolled,
         ): Decision =
             when (state) {
-                is State.Constructing -> if (state.retained.owner === event.enrollment.owner) {
-                    Decision(State.Constructing(state.retained.copy(enrollment = event.enrollment)))
-                } else {
-                    reject(state)
+                is State.Constructing -> when (val progress = state.progress) {
+                    is ConstructionProgress.Reserved -> if (progress.owner === event.enrollment.owner) {
+                        Decision(State.Constructing(ConstructionProgress.Enrolled(progress.owner, event.enrollment)))
+                    } else {
+                        reject(state)
+                    }
+                    is ConstructionProgress.Enrolled -> if (progress.owner === event.enrollment.owner) {
+                        Decision(State.Constructing(ConstructionProgress.Enrolled(progress.owner, event.enrollment)))
+                    } else {
+                        reject(state)
+                    }
+                    ConstructionProgress.Empty, is ConstructionProgress.Sealed, is ConstructionProgress.Captured -> reject(state)
                 }
                 is State.Ready, is State.Retiring, is State.PreparedSettled, is State.Claiming, is State.DomainOwned, is State.TransferredSettled -> reject(state)
             }
@@ -295,46 +388,67 @@ internal class ScopingPreparation(
         private fun sealed(
             state: State,
             event: Event.Sealed,
-        ): Decision =
-            when (state) {
-                is State.Constructing -> if (sealedMatches(state.retained, event.owner)) {
-                    if ((event.frozen == null) != (event.result == null) ||
-                        (event.frozen != null && state.retained.sealed !== event.owner)
-                    ) {
-                        reject(state)
-                    } else {
-                        Decision(
-                            State.Constructing(
-                                state.retained.copy(
-                                    sealed = event.owner,
-                                    frozen = event.frozen ?: state.retained.frozen,
-                                    result =
-                        event.result ?: state.retained.result,
-                                ),
-                            ),
-                        )
-                    }
-                } else {
-                    reject(state)
-                }
-                is State.Ready, is State.Retiring, is State.PreparedSettled, is State.Claiming, is State.DomainOwned, is State.TransferredSettled -> reject(state)
+        ): Decision {
+            if (state !is State.Constructing) return reject(state)
+            return when (val progress = state.progress) {
+                is ConstructionProgress.Enrolled -> sealEnrolled(state, progress, event)
+                is ConstructionProgress.Sealed -> sealCapturedOrRepeat(state, progress, event)
+                ConstructionProgress.Empty, is ConstructionProgress.Reserved, is ConstructionProgress.Captured -> reject(state)
             }
+        }
+
+        private fun sealEnrolled(
+            state: State,
+            progress: ConstructionProgress.Enrolled,
+            event: Event.Sealed,
+        ): Decision =
+            if (event.frozen == null && event.result == null && sealedMatches(progress.owner, progress.enrollment, event.owner)) {
+                Decision(State.Constructing(ConstructionProgress.Sealed(progress.owner, progress.enrollment, event.owner)))
+            } else {
+                reject(state)
+            }
+
+        private fun sealCapturedOrRepeat(
+            state: State,
+            progress: ConstructionProgress.Sealed,
+            event: Event.Sealed,
+        ): Decision {
+            if (!sealedMatches(progress.owner, progress.enrollment, event.owner) || (event.frozen == null) != (event.result == null)) {
+                return reject(state)
+            }
+            val frozen = event.frozen
+            val result = event.result
+            return when {
+                frozen == null || result == null -> Decision(state)
+                progress.sealed === event.owner ->
+                    Decision(
+                        State.Constructing(
+                            ConstructionProgress.Captured(progress.owner, progress.enrollment, progress.sealed, frozen, result),
+                        ),
+                    )
+                else -> reject(state)
+            }
+        }
 
         private fun publish(
             state: State,
             event: Event.Publish,
         ): Decision =
             when (state) {
-                is State.Constructing -> if (event.next.retained.owner === state.retained.owner &&
-                    event.next.retained.enrollment === state.retained.enrollment &&
-                    event.next.retained.sealed === state.retained.sealed &&
-                    event.next.frozen === state.retained.frozen &&
-                    event.next.result === state.retained.result
-                ) {
+                is State.Constructing -> {
+                    val progress = state.progress
+                    if (progress is ConstructionProgress.Captured &&
+                        event.next.owner === progress.owner &&
+                        event.next.enrollment === progress.enrollment &&
+                        event.next.sealed === progress.sealed &&
+                        event.next.frozen === progress.frozen &&
+                        event.next.result === progress.result
+                    ) {
                         Decision(event.next)
                     } else {
                         reject(state)
                     }
+                }
                 is State.Ready, is State.Retiring, is State.PreparedSettled, is State.Claiming, is State.DomainOwned, is State.TransferredSettled -> reject(state)
             }
 
@@ -343,20 +457,31 @@ internal class ScopingPreparation(
             event: Event.ConstructionFailed,
         ): Decision =
             when (state) {
-                is State.Constructing -> if (state.retained.owner ==
-                    null
-                ) {
-                        Decision(State.PreparedSettled(event.cause), listOf(Effect.Notify))
-                    } else {
-                        Decision(State.Retiring(state.retained.copy(failure = event.cause)), listOf(Effect.Notify))
-                    }
+                is State.Constructing -> when (val progress = state.progress) {
+                    ConstructionProgress.Empty -> Decision(State.PreparedSettled(event.cause), listOf(Effect.Notify))
+                    is ConstructionProgress.Reserved ->
+                        Decision(State.Retiring(progress.owner, RetirementTarget.ConstructionOnly(), RetirementProgress(failure = event.cause)), listOf(Effect.Notify))
+                    is ConstructionProgress.Enrolled ->
+                        Decision(State.Retiring(progress.owner, RetirementTarget.ConstructionOnly(), RetirementProgress(failure = event.cause)), listOf(Effect.Notify))
+                    is ConstructionProgress.Sealed ->
+                        Decision(State.Retiring(progress.owner, RetirementTarget.ConstructionOnly(), RetirementProgress(failure = event.cause)), listOf(Effect.Notify))
+                    is ConstructionProgress.Captured ->
+                        Decision(
+                            State.Retiring(
+                                progress.owner,
+                                RetirementTarget.ConstructionOnly(progress.frozen, progress.result),
+                                RetirementProgress(failure = event.cause),
+                            ),
+                            listOf(Effect.Notify),
+                        )
+                }
                 is State.Ready, is State.Retiring, is State.PreparedSettled, is State.Claiming, is State.DomainOwned, is State.TransferredSettled -> reject(state)
             }
 
         private fun closeOrDrain(state: State): Decision =
             when (state) {
                 is State.Constructing -> Decision(state)
-                is State.Ready -> Decision(State.Retiring(state.retained))
+                is State.Ready -> Decision(State.Retiring(state.owner, RetirementTarget.ReadyOwned(state.resources)))
                 is State.Claiming -> Decision(state, listOf(Effect.ObserveClaim))
                 is State.DomainOwned -> Decision(state, listOf(Effect.ObserveDomain))
                 is State.Retiring, is State.PreparedSettled, is State.TransferredSettled -> Decision(state)
@@ -364,36 +489,41 @@ internal class ScopingPreparation(
 
         private fun releaseRequested(state: State): Decision =
             when (state) {
-                is State.Retiring -> if (!state.retained.inFlight) Decision(State.Retiring(state.retained.copy(inFlight = true)), listOf(Effect.SubmitRelease)) else Decision(state)
+                is State.Retiring -> if (!state.progress.inFlight) {
+                    Decision(state.copy(progress = state.progress.copy(inFlight = true)), listOf(Effect.SubmitRelease))
+                } else {
+                    Decision(state)
+                }
                 is State.Constructing, is State.Ready, is State.PreparedSettled, is State.Claiming, is State.DomainOwned, is State.TransferredSettled -> reject(state)
             }
 
         private fun sameReleaseOwner(
-            original: Retained,
-            next: Retained,
+            original: State.Retiring,
+            next: State.Retiring,
         ): Boolean =
             next.owner === original.owner &&
+                next.target === original.target &&
                 next.landlock === original.landlock &&
                 next.helperCapture === original.helperCapture &&
                 next.observationIdentity === original.observationIdentity &&
-                (next.step != ReleaseStage.SETTLED || next.helperCapture == null || next.helperStep == ReleaseStep.Complete)
+                (next.progress.step != ReleaseStage.SETTLED || next.helperCapture == null || next.progress.helperStep == ReleaseStep.Complete)
 
         private fun releaseCompleted(
             state: State,
             event: Event.ReleaseCompleted,
         ): Decision =
             when (state) {
-                is State.Retiring -> if (state.retained.inFlight &&
-                    sameReleaseOwner(state.retained, event.retained)
+                is State.Retiring -> if (state.progress.inFlight &&
+                    sameReleaseOwner(state, event.retiring)
                 ) {
-                    val history = event.retained.failure?.let {
+                    val history = event.retiring.progress.failure?.let {
                         io.mazewall.platform.fd.CleanupFailures
-                            .merge(state.retained.failure, it)
-                    } ?: state.retained.failure
-                    if (event.retained.step == ReleaseStage.SETTLED) {
-                        Decision(State.PreparedSettled(history, event.retained.observationIdentity), listOf(Effect.Notify))
+                            .merge(state.progress.failure, it)
+                    } ?: state.progress.failure
+                    if (event.retiring.progress.step == ReleaseStage.SETTLED) {
+                        Decision(State.PreparedSettled(history, event.retiring.observationIdentity), listOf(Effect.Notify))
                     } else {
-                        Decision(State.Retiring(event.retained.copy(inFlight = false, failure = history)), listOf(Effect.Notify))
+                        Decision(event.retiring.copy(progress = event.retiring.progress.copy(inFlight = false, failure = history)), listOf(Effect.Notify))
                     }
                 } else {
                     reject(state)
@@ -410,7 +540,6 @@ internal class ScopingPreparation(
                 !event.runtimeOpen ||
                 event.generation <= 0 ||
                 !matchesCarrier(state, event) ||
-                state.retained.disposition != ResourceDisposition.AvailableOwned ||
                 !matchesClaimInputs(state, event)
             ) {
                 return reject(state)
@@ -450,7 +579,7 @@ internal class ScopingPreparation(
         fun observationOrigin(state: State): ObservationOrigin =
             when (state) {
                 is State.Claiming -> ObservationOrigin.Claim(state.acquisition.observationIdentity)
-                is State.Retiring -> ObservationOrigin.Claim(checkNotNull(state.retained.observationIdentity))
+                is State.Retiring -> ObservationOrigin.Claim(checkNotNull(state.observationIdentity))
                 is State.PreparedSettled -> ObservationOrigin.Claim(checkNotNull(state.observationIdentity))
                 is State.DomainOwned -> ObservationOrigin.Domain(state.domain)
                 is State.TransferredSettled -> ObservationOrigin.Domain(state.domain)
@@ -476,7 +605,7 @@ internal class ScopingPreparation(
                 } else {
                     Decision(state)
                 }
-                is State.DomainOwned -> if (containsFailure(state.history, cause)) {
+                is State.DomainOwned -> if (containsScopingFailure(state.history, cause)) {
                     Decision(state)
                 } else {
                     Decision(
@@ -487,7 +616,7 @@ internal class ScopingPreparation(
                             listOf(Effect.FailDomain(state.domain, cause)),
                     )
                 }
-                is State.TransferredSettled -> if (containsFailure(state.history, cause)) {
+                is State.TransferredSettled -> if (containsScopingFailure(state.history, cause)) {
                     Decision(state)
                 } else {
                     Decision(
@@ -499,10 +628,10 @@ internal class ScopingPreparation(
                     )
                 }
                 is State.Retiring -> Decision(
-                    State.Retiring(
-                        state.retained.copy(
+                    state.copy(
+                        progress = state.progress.copy(
                             failure = io.mazewall.platform.fd.CleanupFailures
-                    .merge(state.retained.failure, cause),
+                                .merge(state.progress.failure, cause),
                         ),
                     ),
                 )
@@ -529,10 +658,10 @@ internal class ScopingPreparation(
                     ),
                 )
                 is State.Retiring -> Decision(
-                    State.Retiring(
-                        state.retained.copy(
+                    state.copy(
+                        progress = state.progress.copy(
                             failure = io.mazewall.platform.fd.CleanupFailures
-                    .merge(state.retained.failure, merged),
+                                .merge(state.progress.failure, merged),
                         ),
                     ),
                 )
@@ -566,7 +695,7 @@ internal class ScopingPreparation(
             val exact = when (val origin = observation.origin) {
                 is ObservationOrigin.Claim -> when (state) {
                     is State.Claiming -> state.acquisition.observationIdentity === origin.identity
-                    is State.Retiring -> state.retained.observationIdentity === origin.identity
+                    is State.Retiring -> state.observationIdentity === origin.identity
                     is State.PreparedSettled -> state.observationIdentity === origin.identity
                     is State.Constructing, is State.Ready, is State.DomainOwned, is State.TransferredSettled -> false
                 }
@@ -576,13 +705,13 @@ internal class ScopingPreparation(
                     is State.Constructing, is State.Ready, is State.Claiming, is State.Retiring, is State.PreparedSettled -> false
                 }
             }
-            return exact && containsFailure(history, observation.original)
+            return exact && containsScopingFailure(history, observation.original)
         }
 
         private fun observationHistory(state: State): Throwable? =
             when (state) {
                 is State.Claiming -> state.history
-                is State.Retiring -> state.retained.failure
+                is State.Retiring -> state.progress.failure
                 is State.PreparedSettled -> state.failure
                 is State.DomainOwned -> state.history
                 is State.TransferredSettled -> state.history
@@ -616,13 +745,15 @@ internal class ScopingPreparation(
                 .merge(waitFailure, event.cause)
             return Decision(
                 State.Retiring(
-                    claim.ready.retained.copy(
-                        observationIdentity = claim.observationIdentity,
+                    claim.ready.owner,
+                    RetirementTarget.ClaimOwned(
+                        resources = claim.ready.resources,
                         landlock = claim.landlock,
+                        observationIdentity = claim.observationIdentity,
                         disposition = state.disposition,
-                        failure = cause,
                         helperCapture = claim.helperCapture,
                     ),
+                    RetirementProgress(failure = cause),
                 ),
                 listOf(Effect.Notify),
             )
@@ -653,37 +784,11 @@ internal class ScopingPreparation(
         }
 
         private fun sealedMatches(
-            retained: Retained,
+            owner: InstallationOwner,
+            enrollment: Enrollment,
             sealed: InstallationOwner,
-        ): Boolean {
-            val owner = retained.owner ?: return false
-            val enrollment = retained.enrollment ?: return false
-            val sealedEnrollment = (sealed.state as? io.mazewall.platform.engine.InstallationState.Sealed)?.enrollment
-            return sealedEnrollment === enrollment &&
-                sealed.capability === owner.capability &&
-                sealed.process == owner.process &&
-                sealed.installation == owner.installation &&
-                sealed.capacity == owner.capacity
-        }
+        ): Boolean = sealedMatchesOwner(owner, enrollment, sealed)
 
         private fun reject(state: State) = Decision(state, listOf(Effect.Reject(IllegalStateException("Invalid scoping transition"))))
     }
-}
-
-private fun containsFailure(
-    root: Throwable?,
-    target: Throwable,
-): Boolean {
-    if (root == null) return false
-    val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Throwable, Boolean>())
-    val pending = java.util.ArrayDeque<Throwable>()
-    pending.add(root)
-    while (pending.isNotEmpty()) {
-        val current = pending.removeLast()
-        if (current === target) return true
-        if (seen.add(current)) {
-            current.suppressed.forEach(pending::add)
-        }
-    }
-    return false
 }
