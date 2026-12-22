@@ -34,12 +34,6 @@ internal object ReachabilityMetadataParser {
         "void" to "V",
     )
 
-    data class ReflectionBinding(
-        val conditionTypeInternal: String?,
-        val targetTypeInternal: String,
-        val unsafeAllocated: Boolean,
-    )
-
     data class ReflectiveMethodRef(
         val name: String,
         /** JVM parameter descriptor prefix such as `"()"` or `"(I[Ljava/lang/String;)"`, or `null` when `parameterTypes` is omitted. */

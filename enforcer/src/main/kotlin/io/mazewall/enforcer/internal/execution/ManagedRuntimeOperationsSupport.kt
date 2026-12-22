@@ -38,7 +38,7 @@ internal class CanonicalRuntimeOps(
     private val runtimeOwner: ManagedRuntime,
     private val shared: ManagedRuntime.RuntimeState,
     private val permit: RuntimeOperationsPermit,
-    private val opsInstance: Any,
+    private val opsInstance: ManagedRuntime.RuntimeOperations,
     private val opsState: RuntimeOperationsState,
     private val manager: ThreadPoolExecutor,
     private val managerThread: AtomicReference<Thread?>,
@@ -155,7 +155,7 @@ internal fun checkTransferredHelperRetired(
             shared.preparations == 0 &&
             !shared.scoping.checkedUnknown &&
             domain != null &&
-            (shared.domains as Map<*, *>)[domain.registrationKey] === domain &&
+            shared.domains[domain.registrationKey] === domain &&
             live != null &&
             live.bootstrap.helperContext === context &&
             shared.domains.values.all { it.retired() }
@@ -240,9 +240,9 @@ internal fun requestScopingReleaseFlow(
         val state = preparation.state as? ScopingPreparation.State.Retiring
         val settledOrStopped = state == null ||
             (
-                !state.retained.inFlight &&
+                !state.progress.inFlight &&
                     (
-                        state.retained.step in setOf(
+                        state.progress.step in setOf(
                             ScopingPreparation.ReleaseStage.RESOURCES_UNKNOWN,
                             ScopingPreparation.ReleaseStage.NATIVE_UNKNOWN,
                             ScopingPreparation.ReleaseStage.NATIVE_REFUSED,
@@ -252,7 +252,7 @@ internal fun requestScopingReleaseFlow(
                     )
             )
         if (shared.phase == ManagedRuntimePhase.Closed || settledOrStopped) return null
-        if (state.retained.inFlight) return opsState.scopingRelease
+        if (state.progress.inFlight) return opsState.scopingRelease
         val effects = transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.ReleaseRequested)
         check(ScopingPreparation.Effect.SubmitRelease in effects)
         opsState.scopingRelease = candidate
@@ -273,7 +273,7 @@ private fun submitScopingReleaseTask(
     } catch (_: RejectedExecutionException) {
         val effects = synchronized(shared.lock) {
             val state = preparation.state as ScopingPreparation.State.Retiring
-            transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.ReleaseCompleted(state.retained))
+            transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.ReleaseCompleted(state))
         }
         check(ScopingPreparation.Effect.Notify in effects)
         // FutureTask cancellation wakes every waiter; no release work was accepted.

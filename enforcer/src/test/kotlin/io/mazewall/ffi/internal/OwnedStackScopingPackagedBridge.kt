@@ -264,7 +264,7 @@ internal object OwnedStackScopingPackagedBridge {
         check(identityAgent == agent) { "manifest agent does not match -agentpath: $identityAgent vs $agent" }
         val owner = newCheckedRuntimeOwner(
             agent,
-            LiveDeploymentHandle.fromRaw(identity),
+            LiveDeploymentHandles.of(identity),
             TrustedHelperSupport.reviewed(support, HelperSupportLifetime.NoWriters),
         )
         prepareOpenatFixture()
@@ -335,7 +335,7 @@ internal object OwnedStackScopingPackagedBridge {
                 limits,
                 setup.resources,
                 agent,
-                LiveDeploymentHandle.fromRaw(identity),
+                LiveDeploymentHandles.of(identity),
                 owners,
                 methods,
                 corridors,
@@ -392,7 +392,7 @@ internal object OwnedStackScopingPackagedBridge {
         val byRole = identity.artifacts().associateBy { it.role() }
         if (mode != "t4-reject-absent-binding") prepareOpenatFixture()
         val agentPath = Path.of(checkNotNull(byRole["agent"]).canonicalPath())
-        val contexts = LiveDeploymentHandle.fromRaw(identity).bootstrap(
+        val contexts = LiveDeploymentHandles.of(identity).bootstrap(
             agentPath,
             io.mazewall.platform.engine.LinuxNative
             .snapshot(),
@@ -505,7 +505,7 @@ internal object OwnedStackScopingPackagedBridge {
                 limits,
                 setup.resources,
                 agent,
-                LiveDeploymentHandle.fromRaw(identity),
+                LiveDeploymentHandles.of(identity),
                 owners,
                 methods,
                 corridors,
@@ -695,7 +695,7 @@ internal object OwnedStackScopingPackagedBridge {
     private fun exerciseCanonicalFrontier(request: FrontierRequest) {
         val sync = FrontierSync(request.mode, request.runtime)
         val observations = CheckedObservations(sync.beforeClaim, sync.afterClaim, sync.afterReserve, sync.beforeNotification)
-        val checkedRequest = CheckedBootstrapRequest(request.agent, LiveDeploymentHandle.fromRaw(request.identity))
+        val checkedRequest = CheckedBootstrapRequest(request.agent, LiveDeploymentHandles.of(request.identity))
         val actor = Thread.ofPlatform().unstarted {
             try {
                 sync.outcome.set(
@@ -779,8 +779,7 @@ internal object OwnedStackScopingPackagedBridge {
             "after-claim", "after-reserve-fatal" -> verifyRetiringFrontierState(request, sync, prep, state, count, unknown, raw)
             "notification-fatal" -> {
                 check(state is ScopingPreparation.State.Retiring && count == 0 && !future.isDone && unknown && raw == null)
-                val retained = state.retained
-                check(retained.owner === sync.observedRawOwner.get() && retained.resources == null)
+                check(state.owner === sync.observedRawOwner.get() && state.resources == null)
                 check(runtimeScoping.checkedRawFailure === sync.earlier)
                 check(runtimeScoping.checkedNotificationFailure === sync.fatal)
                 println("CANONICAL_NOTIFICATION_UNKNOWN_ORIGINAL_RETAINED")
@@ -808,10 +807,9 @@ internal object OwnedStackScopingPackagedBridge {
         raw: Any?,
     ) {
         check(state is ScopingPreparation.State.Retiring && count == 0 && prep.constructionFinished.isDone && !unknown && raw == null)
-        val retained = state.retained
-        check(retained.owner === sync.observedRawOwner.get())
-        check(retained.resources == null)
-        val observation = retained.observationIdentity // legitimately null on construction failure
+        check(state.owner === sync.observedRawOwner.get())
+        check(state.resources == null)
+        val observation = state.observationIdentity // legitimately null on construction failure
         val retirement = request.owner.retire(Duration.ofSeconds(10)) // one authorized retirement after actor return
         val settled = prep.state as ScopingPreparation.State.PreparedSettled
         check(settled.observationIdentity === observation)
@@ -872,7 +870,7 @@ internal object OwnedStackScopingPackagedBridge {
                 DomainLimits(1, 1),
                 setup.resources,
                 Path.of("/no-such-live-agent.so"),
-                LiveDeploymentHandle.fromRaw(identity),
+                LiveDeploymentHandles.of(identity),
                 listOf(entry.declaringClass, boundary.declaringClass),
                 listOf(entry, boundary),
                 listOf(listOf(boundary, entry)),

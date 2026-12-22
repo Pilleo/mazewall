@@ -201,17 +201,21 @@ public final class io/mazewall/profiler/api/FsEffect$Write : io/mazewall/profile
 
 public final class io/mazewall/profiler/api/HotSpotObservationTarget {
 	public synthetic fun <init> (IJJJLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lio/mazewall/platform/lifecycle/Pid;JJJ)V
+	public final fun component1 ()Lio/mazewall/platform/lifecycle/Pid;
 	public final fun component1-ctsCsiY ()I
-	public final fun component2-s-VKNKU ()J
-	public final fun component3-s-VKNKU ()J
-	public final fun component4-s-VKNKU ()J
-	public final fun copy-tyXXpVs (IJJJ)Lio/mazewall/profiler/api/HotSpotObservationTarget;
-	public static synthetic fun copy-tyXXpVs$default (Lio/mazewall/profiler/api/HotSpotObservationTarget;IJJJILjava/lang/Object;)Lio/mazewall/profiler/api/HotSpotObservationTarget;
+	public final fun component2 ()J
+	public final fun component3 ()J
+	public final fun component4 ()J
+	public final fun copy (Lio/mazewall/platform/lifecycle/Pid;JJJ)Lio/mazewall/profiler/api/HotSpotObservationTarget;
+	public final fun copy-Rwx5Da4 (IJJJ)Lio/mazewall/profiler/api/HotSpotObservationTarget;
+	public static synthetic fun copy-Rwx5Da4$default (Lio/mazewall/profiler/api/HotSpotObservationTarget;IJJJILjava/lang/Object;)Lio/mazewall/profiler/api/HotSpotObservationTarget;
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getCgroupId-s-VKNKU ()J
-	public final fun getMountNamespace-s-VKNKU ()J
+	public final fun getCgroupId ()J
+	public final fun getMountNamespace ()J
+	public final fun getPid ()Lio/mazewall/platform/lifecycle/Pid;
 	public final fun getPid-ctsCsiY ()I
-	public final fun getProcessStartTicks-s-VKNKU ()J
+	public final fun getProcessStartTicks ()J
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -1045,18 +1049,20 @@ public final class io/mazewall/profiler/api/StackAttribution : java/lang/Enum {
 
 public final class io/mazewall/profiler/api/StructuredProfileEvent {
 	public final fun getArgumentRead ()Ljava/lang/Integer;
-	public final fun getCaptureBootNanos-s-VKNKU ()J
-	public final fun getCorrelationId-s-VKNKU ()J
+	public final fun getCaptureBootNanos ()J
+	public final fun getCorrelationId ()J
 	public final fun getDirfd ()Ljava/lang/Integer;
 	public final fun getFilename ()Ljava/lang/String;
 	public final fun getFilenameBytes ()[B
-	public final fun getFlags-6VbMDqA ()Lkotlin/ULong;
-	public final fun getMode-6VbMDqA ()Lkotlin/ULong;
+	public final fun getFlags ()Ljava/lang/Long;
+	public final fun getMode ()Ljava/lang/Long;
 	public final fun getPathTruncated ()Z
+	public final fun getPid ()Lio/mazewall/platform/lifecycle/Pid;
 	public final fun getPid-ctsCsiY ()I
-	public final fun getProcessStartTicks-s-VKNKU ()J
+	public final fun getProcessStartTicks ()J
 	public final fun getRawJson ()Ljava/lang/String;
 	public final fun getRegisterRead ()Ljava/lang/Integer;
+	public final fun getTid ()Lio/mazewall/platform/lifecycle/Tid;
 	public final fun getTid-svFTz9k ()I
 }
 
@@ -1064,10 +1070,10 @@ public final class io/mazewall/profiler/api/StructuredProfileEvidence {
 	public static final field Companion Lio/mazewall/profiler/api/StructuredProfileEvidence$Companion;
 	public static final fun fromJson (Ljava/lang/String;)Lio/mazewall/profiler/api/StructuredProfileEvidence;
 	public final fun getCollectionLossComplete ()Z
-	public final fun getDiscardedOccurrences-s-VKNKU ()J
-	public final fun getDiscardedRecoveries-s-VKNKU ()J
+	public final fun getDiscardedOccurrences ()J
+	public final fun getDiscardedRecoveries ()J
 	public final fun getFinalized ()Z
-	public final fun getPendingOccurrences-s-VKNKU ()J
+	public final fun getPendingOccurrences ()J
 	public final fun getPolicyEligibility ()Z
 	public final fun getRecords ()Ljava/util/List;
 	public final fun getRecoveries ()Ljava/util/List;
@@ -1085,24 +1091,24 @@ public final class io/mazewall/profiler/api/StructuredProfileEvidence$Companion 
 }
 
 public final class io/mazewall/profiler/api/StructuredProfileFrame {
-	public final fun getBci-0hXNFcg ()Lkotlin/UInt;
+	public final fun getBci ()Ljava/lang/Long;
 	public final fun getBciState ()Ljava/lang/String;
 	public final fun getErrorFrame ()Z
 	public final fun getFrameType ()Ljava/lang/String;
 	public final fun getFunctionName ()Ljava/lang/String;
-	public final fun getFunctionOffset-0hXNFcg ()Lkotlin/UInt;
-	public final fun getNativeAddress-6VbMDqA ()Lkotlin/ULong;
+	public final fun getFunctionOffset ()Ljava/lang/Long;
+	public final fun getNativeAddress ()Ljava/lang/Long;
 	public final fun getPositionDomain ()Ljava/lang/String;
-	public final fun getProviderType-pVg5ArA ()I
+	public final fun getProviderType ()I
 	public final fun getQualityDiagnostic ()Ljava/lang/String;
-	public final fun getRawBci-0hXNFcg ()Lkotlin/UInt;
+	public final fun getRawBci ()Ljava/lang/Long;
 	public final fun getRawJson ()Ljava/lang/String;
-	public final fun getRawPosition-s-VKNKU ()J
+	public final fun getRawPosition ()J
 	public final fun getScopeLookup ()Ljava/lang/String;
 	public final fun getScopeWalk ()Ljava/lang/String;
-	public final fun getSourceColumn-0hXNFcg ()Lkotlin/UInt;
+	public final fun getSourceColumn ()Ljava/lang/Long;
 	public final fun getSourceFile ()Ljava/lang/String;
-	public final fun getSourceLine-0hXNFcg ()Lkotlin/UInt;
+	public final fun getSourceLine ()Ljava/lang/Long;
 }
 
 public final class io/mazewall/profiler/api/StructuredProfileOccurrence {
@@ -1130,14 +1136,14 @@ public final class io/mazewall/profiler/api/StructuredProfileStackEvidence {
 }
 
 public final class io/mazewall/profiler/api/StructuredProfileSummary {
-	public final fun getObservedEventLoss-6VbMDqA ()Lkotlin/ULong;
+	public final fun getObservedEventLoss ()Ljava/lang/Long;
 	public final fun getPhysicalDrainComplete ()Z
 	public final fun getRawJson ()Ljava/lang/String;
-	public final fun getReceived-s-VKNKU ()J
-	public final fun getResolved-s-VKNKU ()J
-	public final fun getSkipped-s-VKNKU ()J
+	public final fun getReceived ()J
+	public final fun getResolved ()J
+	public final fun getSkipped ()J
 	public final fun getTerminalAccountingComplete ()Z
-	public final fun getUnavailable-s-VKNKU ()J
+	public final fun getUnavailable ()J
 }
 
 public final class io/mazewall/profiler/api/SubprocessIoUringMode : java/lang/Enum {

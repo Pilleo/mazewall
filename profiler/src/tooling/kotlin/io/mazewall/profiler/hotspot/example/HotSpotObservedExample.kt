@@ -59,9 +59,9 @@ internal object HotSpotObservedExample {
             "target-identity.json",
             buildJsonObject {
                 put("host_pid", pid)
-                put("birth_ticks", target.processStartTicks.toString())
-                put("cgroupv2_id", target.cgroupId.toString())
-                put("mount_namespace_inode", target.mountNamespace.toString())
+                put("birth_ticks", java.lang.Long.toUnsignedString(target.processStartTicks))
+                put("cgroupv2_id", java.lang.Long.toUnsignedString(target.cgroupId))
+                put("mount_namespace_inode", java.lang.Long.toUnsignedString(target.mountNamespace))
                 put("assets", assets.toString())
                 put("window_millis", window)
                 put("collector_admission", false)
@@ -77,10 +77,10 @@ internal object HotSpotObservedExample {
 
     private fun decimal(text: String): Boolean = text.isNotEmpty() && text.all { it in '0'..'9' }
 
-    private fun identity(text: String): ULong {
+    private fun identity(text: String): Long {
         val value = text.takeIf(::decimal)?.toULongOrNull()
         require(value != null && value > 0uL) { "Identity fields must be positive decimal ULong values" }
-        return value
+        return value.toLong()
     }
 
     // Also used by host tests to force CREATE_NEW collisions without permission or timing assumptions.
@@ -254,13 +254,13 @@ internal object HotSpotObservedExample {
             put("physical_drain_complete", summary?.physicalDrainComplete.json())
             put("retention_complete", evidence?.retentionComplete.json())
             put("collection_loss_complete", evidence?.collectionLossComplete.json())
-            put("received", summary?.received?.toString().json())
-            put("resolved", summary?.resolved?.toString().json())
-            put("unavailable", summary?.unavailable?.toString().json())
-            put("skipped", summary?.skipped?.toString().json())
-            put("observed_event_loss", summary?.observedEventLoss?.toString().json())
-            put("discarded_occurrences", evidence?.discardedOccurrences?.toString().json())
-            put("pending_occurrences", evidence?.pendingOccurrences?.toString().json())
+            put("received", summary?.received?.let(java.lang.Long::toUnsignedString).json())
+            put("resolved", summary?.resolved?.let(java.lang.Long::toUnsignedString).json())
+            put("unavailable", summary?.unavailable?.let(java.lang.Long::toUnsignedString).json())
+            put("skipped", summary?.skipped?.let(java.lang.Long::toUnsignedString).json())
+            put("observed_event_loss", summary?.observedEventLoss?.let(java.lang.Long::toUnsignedString).json())
+            put("discarded_occurrences", evidence?.discardedOccurrences?.let(java.lang.Long::toUnsignedString).json())
+            put("pending_occurrences", evidence?.pendingOccurrences?.let(java.lang.Long::toUnsignedString).json())
             put("retained_bytes", evidence?.retainedBytes?.let(::JsonPrimitive) ?: JsonNull)
             put("original_pending_ownership", originalOwnership.json())
             put("close_attempted", session != null)

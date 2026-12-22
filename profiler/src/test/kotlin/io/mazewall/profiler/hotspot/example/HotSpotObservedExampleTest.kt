@@ -129,7 +129,7 @@ class HotSpotObservedExampleTest {
 
     @Test
     fun `ordinary observation retains typed evidence and never becomes policy eligible`() {
-        val target = target().copy(cgroupId = ULong.MAX_VALUE, mountNamespace = ULong.MAX_VALUE)
+        val target = target().copy(cgroupId = ULong.MAX_VALUE.toLong(), mountNamespace = ULong.MAX_VALUE.toLong())
         val args = fixtureArgs("success", target = target)
         HotSpotObservedExample.main(args)
         val output = Path.of(args[1])
@@ -145,16 +145,16 @@ class HotSpotObservedExampleTest {
         assertTrue(evidence.finalized)
         assertFalse(evidence.collectionLossComplete || evidence.policyEligibility)
         assertTrue(evidence.terminalAccountingComplete && evidence.summary.physicalDrainComplete && evidence.retentionComplete)
-        assertEquals(1uL, evidence.summary.received)
-        assertEquals(1uL, evidence.summary.resolved)
-        assertEquals(0uL, evidence.summary.unavailable)
-        assertEquals(0uL, evidence.summary.skipped)
-        assertEquals(0uL, evidence.pendingOccurrences)
-        assertEquals(0uL, evidence.discardedOccurrences)
+        assertEquals(1L, evidence.summary.received)
+        assertEquals(1L, evidence.summary.resolved)
+        assertEquals(0L, evidence.summary.unavailable)
+        assertEquals(0L, evidence.summary.skipped)
+        assertEquals(0L, evidence.pendingOccurrences)
+        assertEquals(0L, evidence.discardedOccurrences)
         assertTrue(evidence.retainedBytes > 0)
         val identity = json(output, "target-identity.json")
         assertEquals(target.pid.value.toString(), identity.getValue("host_pid").jsonPrimitive.content)
-        assertEquals(target.processStartTicks.toString(), identity.getValue("birth_ticks").jsonPrimitive.content)
+        assertEquals(java.lang.Long.toUnsignedString(target.processStartTicks), identity.getValue("birth_ticks").jsonPrimitive.content)
         assertEquals(ULong.MAX_VALUE.toString(), identity.getValue("cgroupv2_id").jsonPrimitive.content)
         assertEquals(ULong.MAX_VALUE.toString(), identity.getValue("mount_namespace_inode").jsonPrimitive.content)
         val raw = Files.readString(output.resolve("evidence.json"))
@@ -170,7 +170,7 @@ class HotSpotObservedExampleTest {
         assertEquals(JsonPrimitive(false), outcome["retry_cleanup_attempted"])
         assertEquals(
             evidence.summary.observedEventLoss
-                ?.toString()
+                ?.let(java.lang.Long::toUnsignedString)
                 ?.let(::JsonPrimitive) ?: JsonNull,
             outcome["observed_event_loss"],
         )
@@ -236,7 +236,7 @@ class HotSpotObservedExampleTest {
             withConsole(console) { assertFailsWith<HotSpotProfilingException> { HotSpotObservedExample.main(args) } }
         }
         assertEquals("", bytes.toString(UTF_8))
-        assertEquals(listOf(5u, 13u), failure.nativeErrnos)
+        assertEquals(listOf(5, 13), failure.nativeErrnos)
         val output = Path.of(args[1])
         val outcome = json(output)
         assertEquals(JsonArray(listOf(JsonPrimitive(5), JsonPrimitive(13))), outcome["native_errnos"])
@@ -418,7 +418,7 @@ class HotSpotObservedExampleTest {
 
     private fun target(): HotSpotObservationTarget {
         val pid = Pid(Math.toIntExact(ProcessHandle.current().pid()))
-        return HotSpotObservationTarget(pid, ProcHotSpotTargetIdentity.startTicks(pid), 789uL, 42uL)
+        return HotSpotObservationTarget(pid, ProcHotSpotTargetIdentity.startTicks(pid).toLong(), 789L, 42L)
     }
 
     private fun fixtureArgs(
@@ -435,9 +435,9 @@ class HotSpotObservedExampleTest {
             directory.resolve("output").toString(),
             prefixFile.toString(),
             target.pid.value.toString(),
-            target.processStartTicks.toString(),
-            target.cgroupId.toString(),
-            target.mountNamespace.toString(),
+            java.lang.Long.toUnsignedString(target.processStartTicks),
+            java.lang.Long.toUnsignedString(target.cgroupId),
+            java.lang.Long.toUnsignedString(target.mountNamespace),
             "1",
         )
     }

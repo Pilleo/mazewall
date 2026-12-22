@@ -143,9 +143,9 @@ internal class LiveScopingClaimGateAndPreAwaitTest : ConfinedHelperRuntimeWhiteB
                     fixture.runtime.prepare((fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy, DomainLimits(1, 1), ready.value)
                 }
                 assertTrue(entered.await(5, TimeUnit.SECONDS))
-                val retained = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Retiring>(association.state).retained
-                assertSame(failure, retained.failure)
-                assertEquals(io.mazewall.enforcer.internal.execution.ScopingPreparation.ResourceDisposition.AvailableOwned, retained.disposition)
+                val retiring = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Retiring>(association.state)
+                assertSame(failure, retiring.progress.failure)
+                assertEquals(io.mazewall.enforcer.internal.execution.ScopingPreparation.ResourceDisposition.AvailableOwned, retiring.disposition)
                 assertEquals("AVAILABLE", preparedResourcesPhaseName(fixture.resources))
                 assertEquals(0, creates.get())
                 assertTrue((runtimeState(fixture.runtime) as ManagedRuntime.RuntimeState).domains.isEmpty())
@@ -298,7 +298,16 @@ internal class LiveScopingClaimGateAndPreAwaitTest : ConfinedHelperRuntimeWhiteB
                 }
             }
             try {
-                attempt(original.copy(), shell, before + 1)
+                val duplicateReady =
+                    ScopingPreparation.State.Ready(
+                        owner = original.owner,
+                        enrollment = original.enrollment,
+                        sealed = original.sealed,
+                        resources = original.resources,
+                        frozen = original.frozen,
+                        result = original.result,
+                    )
+                attempt(duplicateReady, shell, before + 1)
                 attempt(original, otherShell, before + 1)
                 attempt(original, shell, before + 2)
                 assertEquals(before, runtimeState(fixture.runtime).nextGeneration)
@@ -397,10 +406,10 @@ internal class LiveScopingClaimGateAndPreAwaitTest : ConfinedHelperRuntimeWhiteB
                 releaseManager.countDown()
                 assertTrue(cleanup.await(5, TimeUnit.SECONDS))
                 val retiring = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Retiring>(association.state)
-                assertSame(failure, retiring.retained.failure)
+                assertSame(failure, retiring.progress.failure)
                 assertEquals(
                     io.mazewall.enforcer.internal.execution.ScopingPreparation.ResourceDisposition.AvailableOwned,
-                    retiring.retained.disposition,
+                    retiring.disposition,
                     "failed queued waiter must prevent the sole resource claim",
                 )
                 fixture.resources.validate()
@@ -607,14 +616,14 @@ internal class LiveScopingClaimGateAndPreAwaitTest : ConfinedHelperRuntimeWhiteB
                 releaseManager.countDown()
                 assertTrue(cleanupEntered.await(5, TimeUnit.SECONDS))
                 val retiring = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Retiring>(association.state)
-                assertSame(fatal, retiring.retained.failure)
+                assertSame(fatal, retiring.progress.failure)
                 assertEquals(
                     if (inFlight) {
                         io.mazewall.enforcer.internal.execution.ScopingPreparation.ResourceDisposition.ClaimedOwned
                     } else {
                         io.mazewall.enforcer.internal.execution.ScopingPreparation.ResourceDisposition.AvailableOwned
                     },
-                    retiring.retained.disposition,
+                    retiring.disposition,
                 )
                 val domains = (runtimeState(fixture.runtime) as ManagedRuntime.RuntimeState).domains
                 assertTrue(domains.isEmpty())
@@ -661,9 +670,9 @@ internal class LiveScopingClaimGateAndPreAwaitTest : ConfinedHelperRuntimeWhiteB
                 assertSame(original, thrown)
                 assertTrue(entered.await(5, TimeUnit.SECONDS))
                 val retiring = assertIs<io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Retiring>(association.state)
-                assertSame(original, retiring.retained.failure)
-                assertNotNull(retiring.retained.landlock)
-                assertEquals(io.mazewall.enforcer.internal.execution.ScopingPreparation.ResourceDisposition.ClaimedOwned, retiring.retained.disposition)
+                assertSame(original, retiring.progress.failure)
+                assertNotNull(retiring.landlock)
+                assertEquals(io.mazewall.enforcer.internal.execution.ScopingPreparation.ResourceDisposition.ClaimedOwned, retiring.disposition)
                 fixture.resources.validate()
                 release.countDown()
                 assertSame(original, assertIs<DrainReport.Incomplete>(fixture.runtime.drain(timeout)).cleanupFailure)

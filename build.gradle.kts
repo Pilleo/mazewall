@@ -88,7 +88,6 @@ val cpdSourceDirs =
         "sbob/core/src/main/kotlin",
         "sbob/graalvm-feature/src/main/kotlin",
         "sbob/cli/src/main/kotlin",
-        "sbob/gradle-plugin/src/main/kotlin",
         "sbob/runtime/src/main/kotlin",
         "sbob/agent/src/main/kotlin",
         "sbob/spring-boot/src/main/kotlin",
@@ -111,7 +110,7 @@ tasks.register<JavaExec>("cpdCheck") {
         listOf(
             "cpd",
             "--minimum-tokens",
-            "185",
+            "155",
             "--language",
             "kotlin",
             "--format",

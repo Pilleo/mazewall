@@ -144,7 +144,7 @@ internal class HotSpotEvidenceAssembler(
                 val expectedPid = (expectation as? HotSpotCaptureExpectation.Observed)?.target?.pid?.value
                     ?: expectedTarget?.first
                     ?: target?.first
-                val expectedStartTicks = (expectation as? HotSpotCaptureExpectation.Observed)?.target?.processStartTicks
+                val expectedStartTicks = (expectation as? HotSpotCaptureExpectation.Observed)?.target?.processStartTicks?.toULong()
                     ?: expectedTarget?.second
                     ?: target?.second
                 HotSpotNegotiatedSummary.validate(row, expectedPid, expectedStartTicks)

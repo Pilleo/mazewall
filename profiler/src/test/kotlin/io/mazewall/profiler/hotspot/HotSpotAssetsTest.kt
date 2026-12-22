@@ -26,7 +26,7 @@ class HotSpotAssetsTest {
     @Test
     fun `observed manifest requires explicit observed admission`() {
         fixture(observed = true)
-        val expected = HotSpotCaptureExpectation.Observed(HotSpotObservationTarget(Pid(123), 456uL, 789uL, 42uL))
+        val expected = HotSpotCaptureExpectation.Observed(HotSpotObservationTarget(Pid(123), 456L, 789L, 42L))
         assertFailsWith<IllegalArgumentException> { HotSpotAssets.load(directory) }
         assertEquals(directory.resolve("mw-hotspot-collector"), HotSpotAssets.load(directory, expected).collector)
         val manifest = directory.resolve("manifest.json")

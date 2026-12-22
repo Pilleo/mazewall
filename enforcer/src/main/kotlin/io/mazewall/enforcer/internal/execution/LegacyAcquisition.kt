@@ -155,8 +155,6 @@ internal class LegacyAcquisition(
     private var initialCleanup = true
     private var started = false
     private var rollbackRequested = false
-    internal val directPermit: DirectClaimPermit?
-        get() = (ownership as? AcquisitionOwnership.DirectOperation)?.permit
 
     init {
         check(runtime.matchesLegacyControl(key, control) && control.contextMatches(key, gate, manager, environment, effects))

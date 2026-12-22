@@ -83,15 +83,17 @@ public class RealNativeStackContexts private constructor(
         val invalidation: AtomicReference<LiveCompletion?> = AtomicReference<LiveCompletion?>()
     }
 
-    private val corruption = AtomicReference<Corruption?>()
-    private val receiptKey = Any()
+    private class ReceiptKey
 
-    public fun matchesReceiptKey(candidate: Any): Boolean = candidate === receiptKey
+    private val corruption = AtomicReference<Corruption?>()
+    private val receiptKey = ReceiptKey()
+
+    private fun matchesReceiptKey(candidate: ReceiptKey): Boolean = candidate === receiptKey
 
     internal val bindingForTest: Binding get() = binding
     internal val corruptionForTest: Corruption? get() = corruption.get()
 
-    internal fun forgeUnboundReceiptForTest(owner: InstallationOwner): WorkerRegistrationReceipt = AttachedReceipt(this, Any(), binding, runtime, bridge, owner, null, afterValidated)
+    internal fun forgeUnboundReceiptForTest(owner: InstallationOwner): WorkerRegistrationReceipt = AttachedReceipt(this, ReceiptKey(), binding, runtime, bridge, owner, null, afterValidated)
 
     internal class Binding(
         val arena: Arena,
@@ -101,7 +103,7 @@ public class RealNativeStackContexts private constructor(
 
     private class AttachedReceipt(
         private val adapter: RealNativeStackContexts,
-        private val key: Any,
+        private val key: ReceiptKey,
         private val retained: Binding,
         private val runtime: RuntimeSnapshot,
         private val bridge: LiveStackBridge,

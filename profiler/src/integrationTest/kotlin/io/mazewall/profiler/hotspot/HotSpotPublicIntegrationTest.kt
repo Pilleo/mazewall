@@ -134,9 +134,9 @@ class HotSpotPublicIntegrationTest {
                     val final = session.finish()
                     val evidence = requireNotNull(final.structuredEvidence)
                     assertEquals(0, evidence.records.size)
-                    assertTrue(evidence.discardedOccurrences >= 100uL)
+                    assertTrue(evidence.discardedOccurrences >= 100L)
                     assertEquals(evidence.summary.received, evidence.discardedOccurrences)
-                    assertEquals(0uL, evidence.pendingOccurrences)
+                    assertEquals(0L, evidence.pendingOccurrences)
                     assertTrue(evidence.terminalAccountingComplete)
                     assertFalse(evidence.retentionComplete || final.coverage.complete || session.pendingOwnership)
                     report(fixture, "retention", evidence)
@@ -156,7 +156,7 @@ class HotSpotPublicIntegrationTest {
             fixture.start(10)
             profiler().use { profiler ->
                 val denied = assertFailsWith<HotSpotProfilingException> { profiler.attach(Pid(fixture.pid), fixture.options(privileged = false)) }
-                assertTrue(denied.nativeErrnos.any { it == 1u || it == 13u })
+                assertTrue(denied.nativeErrnos.any { it == 1 || it == 13 })
                 assertFalse(denied.pendingOwnership)
                 val timeout = assertFailsWith<HotSpotProfilingException> { profiler.attach(Pid(fixture.pid), fixture.options(timeout = Duration.ofMillis(25))) }
                 if (timeout.pendingOwnership) timeout.retryCleanup()
@@ -329,7 +329,7 @@ class HotSpotPublicIntegrationTest {
             assertEquals(0, commandResult.first)
             assertTrue(Files.readString(directory.resolve("current-result.txt")).startsWith("workload-value"))
             assertTrue(evidence.finalized && evidence.summary.physicalDrainComplete)
-            assertEquals(0uL, evidence.pendingOccurrences)
+            assertEquals(0L, evidence.pendingOccurrences)
         } else {
             assertTrue(commandResult.first != 0, "Rejected collection must retain a failing exit")
             assertTrue(Files.exists(directory.resolve("current-failure.txt")))
@@ -409,7 +409,8 @@ class HotSpotPublicIntegrationTest {
         assertEquals(
             evidence.records
                 .first()
-                .event.processStartTicks,
+                .event.processStartTicks
+                .toULong(),
             number("process_start_ticks"),
         )
         assertTrue(number("map_id") > 0uL && number("possible_cpus") > 0uL)
@@ -418,8 +419,8 @@ class HotSpotPublicIntegrationTest {
         assertTrue(submitted <= attempted)
         assertEquals(attempted - submitted, number("reserve_failed"))
         assertTrue(number("received") <= submitted)
-        assertEquals(evidence.summary.received, number("received"))
-        assertEquals(evidence.summary.received, number("terminals"))
+        assertEquals(evidence.summary.received.toULong(), number("received"))
+        assertEquals(evidence.summary.received.toULong(), number("terminals"))
         assertEquals("true", selected.getValue("complete").jsonPrimitive.content)
         assertFalse(evidence.collectionLossComplete)
         verifyUnprovenSources(evidence)
@@ -459,9 +460,9 @@ class HotSpotPublicIntegrationTest {
         val selectedTerminals = selected.getValue("terminals").jsonPrimitive
         assertFalse(selectedTerminals.isString)
         assertEquals(received, selectedTerminals.content.toULong())
-        assertEquals(evidence.summary.received, received)
+        assertEquals(evidence.summary.received.toULong(), received)
         assertTrue(evidence.terminalAccountingComplete)
-        assertEquals(0uL, evidence.pendingOccurrences)
+        assertEquals(0L, evidence.pendingOccurrences)
         assertEquals(
             listOf("definitions", "wire", "retention"),
             summary

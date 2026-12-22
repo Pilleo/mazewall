@@ -437,7 +437,7 @@ internal class LiveSessionRetirementAndNativeRetentionTest : ConfinedHelperRunti
     ) {
         val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
         val state = assertIs<ScopingPreparation.State.Retiring>(association.state)
-        assertSame(expected, state.retained.nativeOutcome, "actual native outcome was not retained")
+        assertSame(expected, state.progress.nativeOutcome, "actual native outcome was not retained")
     }
 
     @Test
@@ -507,9 +507,10 @@ internal class LiveSessionRetirementAndNativeRetentionTest : ConfinedHelperRunti
             assertSame(original, failure)
             val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val retiring = assertIs<ScopingPreparation.State.Retiring>(association.state)
-            assertSame(preallocated.get(), retiring.retained.result)
+            val target = assertIs<ScopingPreparation.RetirementTarget.ConstructionOnly>(retiring.target)
+            assertSame(preallocated.get(), target.result)
             val wrapper = assertIs<PreparedStackScoping>(assertIs<LiveSetup.Ready<*>>(preallocated.get()).value)
-            assertTrue(wrapper.wrapsBootstrapForTest(retiring.retained.frozen?.bootstrap))
+            assertTrue(wrapper.wrapsBootstrapForTest(target.frozen?.bootstrap))
             fixture.runtime.drain(timeout)
             assertSame(recording.reserved.get(), recording.retiredOwner.get())
             assertEquals(2, recording.retireCalls.get())

@@ -8,8 +8,6 @@ import io.mazewall.sbob.schema.RuntimeKind
 import io.mazewall.sbob.schema.RuntimeProfileCodec
 import io.mazewall.sbob.schema.RuntimeProfileDocument
 import io.mazewall.sbob.schema.SbobJvmProfile
-import io.mazewall.sbob.schema.SbobPatternRenderer
-import io.mazewall.sbob.schema.SbobSealManifest
 import io.mazewall.sbob.schema.Sha256
 import java.nio.charset.StandardCharsets
 
@@ -38,8 +36,8 @@ internal object RuntimeProfileProjector {
         jdkModules: SbobJvmProfile.JdkModules,
         appliedLibrarySummaries: List<SbobJvmProfile.AppliedLibrarySummary> = emptyList(),
     ): GeneratorResult {
-        val classesAllow = formatSortedLines(outcome.callGraph.reachableClasses)
-        val proxiesAllow = formatProxyTuples(outcome.callGraph.dynamicProxyTuples)
+        val classesAllow = ProfileProjectionShared.formatSortedLines(outcome.callGraph.reachableClasses)
+        val proxiesAllow = ProfileProjectionShared.formatProxyTuples(outcome.callGraph.dynamicProxyTuples)
         val loaderSha256 = formatLoaderDigests(universe)
 
         val classesBytes = classesAllow.toByteArray(StandardCharsets.UTF_8)
@@ -81,20 +79,14 @@ internal object RuntimeProfileProjector {
         val baseBytes = RuntimeProfileCodec.toYaml(baseProfile).toByteArray(StandardCharsets.UTF_8)
 
         val sealManifest =
-            SbobSealManifest(
-                subject =
-                    SbobSealManifest.Subject(
-                        jarName = universe.jarName,
-                        canonicalContentSha256 = universe.canonicalContentSha256,
-                    ),
-                artifacts =
-                    listOf(
-                        artifact(SbobSealManifest.PATH_BASE_YAML, baseBytes),
-                        artifact(SbobSealManifest.PATH_JVM_YAML, jvmBytes),
-                        artifact(SbobSealManifest.PATH_CLASSES_ALLOW, classesBytes),
-                        artifact(SbobSealManifest.PATH_PROXIES_ALLOW, proxiesBytes),
-                        artifact(SbobSealManifest.PATH_LOADER_SHA256, loaderBytes),
-                    ),
+            ProfileProjectionShared.buildSealManifest(
+                jarName = universe.jarName,
+                canonicalContentSha256 = universe.canonicalContentSha256,
+                baseBytes = baseBytes,
+                jvmBytes = jvmBytes,
+                classesBytes = classesBytes,
+                proxiesBytes = proxiesBytes,
+                loaderBytes = loaderBytes,
             )
 
         return GeneratorResult(
@@ -203,20 +195,6 @@ internal object RuntimeProfileProjector {
         waiverCount: Int,
         jvmProfileSha256: String,
     ): RuntimeProfileDocument {
-        val name = options.profileName ?: sanitizeProfileName(universe.jarName)
-        val annotations = linkedMapOf<String, String>()
-        if (options.assertVendor) {
-            annotations[RuntimeProfileDocument.ANNOTATION_MANAGED_BY] = "User"
-        }
-        annotations[RuntimeProfileDocument.ANNOTATION_SPEC_VERSION] = RuntimeProfileDocument.SBOB_SPEC_VERSION
-        annotations[RuntimeProfileDocument.ANNOTATION_STATUS] = "completed"
-        annotations[RuntimeProfileDocument.ANNOTATION_COMPLETION] = "partial"
-        annotations[RuntimeProfileDocument.ANNOTATION_PROVENANCE] =
-            if (universe.runtimeKind == RuntimeKind.GRAALVM_NATIVE) "graalvm-native-aot" else "static-aot-rta"
-        annotations[RuntimeProfileDocument.ANNOTATION_WAIVER_COUNT] = waiverCount.toString()
-        annotations[RuntimeProfileDocument.ANNOTATION_CANONICAL_JAR_SHA256] = universe.canonicalContentSha256
-        annotations[RuntimeProfileDocument.ANNOTATION_JVM_PROFILE_SHA256] = jvmProfileSha256
-
         val endpoints =
             aotGraph.httpEndpoints
                 .filter { it.handlerMethod.owner in outcome.callGraph.reachableClasses }
@@ -231,57 +209,20 @@ internal object RuntimeProfileProjector {
                     )
                 }
 
-        return RuntimeProfileDocument(
-            metadata =
-                RuntimeProfileDocument.Metadata(
-                    name = name,
-                    labels =
-                        linkedMapOf(
-                            RuntimeProfileDocument.LABEL_SUBJECT_TYPE to RuntimeProfileDocument.SUBJECT_CONTAINER,
-                            RuntimeProfileDocument.LABEL_FRAGMENT_CLASS to "base",
-                        ),
-                    annotations = annotations,
-                ),
-            spec =
-                RuntimeProfileDocument.Spec(
-                    architectures = options.architectures,
-                    capabilities = emptyList(),
-                    execs =
-                        SbobPatternRenderer.renderExecs(
-                            layout = options.packagingLayout,
-                            jarName = universe.jarName,
-                            containerJarPath = options.containerJarPath,
-                            launcherMainClass = contract.launcherMainClass,
-                            nativeBinaryPath = options.nativeBinaryPath,
-                        ),
-                    endpoints = endpoints,
-                    subtract =
-                        SbobPatternRenderer.defaultSubtract(
-                            layout = options.packagingLayout,
-                            ioUringAbsent = JvmEffect.JVM_EFFECT_IO_URING !in outcome.phaseAEffects,
-                        ),
-                ),
+        return ProfileProjectionShared.buildBaseProfile(
+            ProfileProjectionShared.BaseProfileRequest(
+                jarName = universe.jarName,
+                canonicalContentSha256 = universe.canonicalContentSha256,
+                options = options,
+                provenance = if (universe.runtimeKind == RuntimeKind.GRAALVM_NATIVE) "graalvm-native-aot" else "static-aot-rta",
+                waiverCount = waiverCount,
+                jvmProfileSha256 = jvmProfileSha256,
+                defaultProfileName = "spring-boot-app",
+                launcherMainClass = contract.launcherMainClass,
+                endpoints = endpoints,
+                ioUringAbsent = JvmEffect.JVM_EFFECT_IO_URING !in outcome.phaseAEffects,
+            ),
         )
-    }
-
-    private fun artifact(
-        path: String,
-        bytes: ByteArray,
-    ): SbobSealManifest.ArtifactEntry =
-        SbobSealManifest.ArtifactEntry(
-            path = path,
-            role = SbobSealManifest.ROLE_BY_PATH.getValue(path),
-            sizeBytes = bytes.size.toLong(),
-            sha256 = Sha256.hex(bytes),
-        )
-
-    private fun formatSortedLines(items: Collection<String>): String = if (items.isEmpty()) "" else items.sorted().joinToString("\n", postfix = "\n")
-
-    private fun formatProxyTuples(tuples: Set<List<String>>): String {
-        if (tuples.isEmpty()) {
-            return ""
-        }
-        return tuples.map { it.joinToString(",") }.sorted().joinToString("\n", postfix = "\n")
     }
 
     private fun formatLoaderDigests(universe: ClasspathUniverse): String {
@@ -290,11 +231,5 @@ internal object RuntimeProfileProjector {
             "${Sha256.hex(bytes)}  $internal.class"
         }
         return if (lines.isEmpty()) "" else lines.joinToString("\n", postfix = "\n")
-    }
-
-    private fun sanitizeProfileName(jarName: String): String {
-        val stripped = jarName.removeSuffix(".jar").lowercase()
-        val clean = stripped.replace(Regex("[^a-z0-9-]"), "-").trim('-')
-        return clean.ifEmpty { "spring-boot-app" }
     }
 }

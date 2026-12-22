@@ -15,11 +15,11 @@ public class StructuredProfileEvidence internal constructor(
     public val sessionId: String = owner.sessionId
     public val records: List<StructuredProfileOccurrence> = java.util.List.copyOf(owner.records.map(::StructuredProfileOccurrence))
     public val summary: StructuredProfileSummary = StructuredProfileSummary(owner.summary)
-    public val discardedOccurrences: ULong = owner.discardedOccurrences
+    public val discardedOccurrences: Long = owner.discardedOccurrences.toLong()
     public val retainedBytes: Int = owner.retainedBytes
     public val recoveries: List<String> = owner.recoveries
-    public val discardedRecoveries: ULong = owner.discardedRecoveries
-    public val pendingOccurrences: ULong = owner.pendingOccurrences
+    public val discardedRecoveries: Long = owner.discardedRecoveries.toLong()
+    public val pendingOccurrences: Long = owner.pendingOccurrences.toLong()
     public val finalized: Boolean = owner.finalized
     public val collectionLossComplete: Boolean = false
     public val policyEligibility: Boolean = false
@@ -70,17 +70,17 @@ public class StructuredProfileProvider internal constructor(
 public class StructuredProfileFrame internal constructor(
     private val value: HotSpotFrame,
 ) {
-    public val providerType: UInt = value.providerType
+    public val providerType: Int = value.providerType.toInt()
     public val frameType: String = value.frameType
     public val functionName: String = value.functionName
-    public val functionOffset: UInt? = value.functionOffset
+    public val functionOffset: Long? = value.functionOffset?.toLong()
     public val sourceFile: String? = value.sourceFile
-    public val sourceLine: UInt? = value.sourceLine
-    public val sourceColumn: UInt? = value.sourceColumn
-    public val nativeAddress: ULong? = value.nativeAddress
-    public val bci: UInt? = value.bci
-    public val rawBci: UInt? = value.rawBci
-    public val rawPosition: ULong = value.rawPosition
+    public val sourceLine: Long? = value.sourceLine?.toLong()
+    public val sourceColumn: Long? = value.sourceColumn?.toLong()
+    public val nativeAddress: Long? = value.nativeAddress?.toLong()
+    public val bci: Long? = value.bci?.toLong()
+    public val rawBci: Long? = value.rawBci?.toLong()
+    public val rawPosition: Long = value.rawPosition.toLong()
     public val positionDomain: String = value.positionDomain
     public val errorFrame: Boolean = value.errorFrame
     public val scopeLookup: String? = value.scopeLookup
@@ -93,12 +93,12 @@ public class StructuredProfileFrame internal constructor(
 public class StructuredProfileSummary internal constructor(
     value: HotSpotReplaySummary,
 ) {
-    public val received: ULong = value.received
-    public val resolved: ULong = value.resolved
-    public val unavailable: ULong = value.unavailable
-    public val skipped: ULong = value.skipped
+    public val received: Long = value.received.toLong()
+    public val resolved: Long = value.resolved.toLong()
+    public val unavailable: Long = value.unavailable.toLong()
+    public val skipped: Long = value.skipped.toLong()
     public val terminalAccountingComplete: Boolean = value.terminalAccountingComplete
     public val physicalDrainComplete: Boolean = value.physicalDrainComplete
-    public val observedEventLoss: ULong? = value.observedEventLoss
+    public val observedEventLoss: Long? = value.observedEventLoss?.toLong()
     public val rawJson: String = value.rawJson
 }

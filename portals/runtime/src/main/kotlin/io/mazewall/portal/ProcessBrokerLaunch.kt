@@ -30,14 +30,18 @@ internal data class AcquiredWorker(
     val startedLifecycle: PortalWorkerLifecycle,
 )
 
+internal data class DirectWorkerResources(
+    val endpoint: PrivateUnixEndpoint,
+    val cgroup: PortalCgroupHandle?,
+    val audit: PortalAuditSession?,
+)
+
 internal class WorkerSlot(
     val process: PortalWorkerLaunchHandle,
     val channel: PortalChannel,
-    val endpoint: PrivateUnixEndpoint?,
-    val server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?,
+    server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?,
     val pump: PortalWorkerOutput,
-    val cgroup: PortalCgroupHandle?,
-    val audit: PortalAuditSession?,
+    val direct: DirectWorkerResources?,
 ) {
     val retirementLock = ReentrantLock()
     val retired = java.util.concurrent.CompletableFuture<Unit>()
@@ -48,7 +52,7 @@ internal class WorkerSlot(
         channel = ResourceSlot.Live(ChannelTarget.Bound(channel)),
         server = server?.let { ResourceSlot.Live(it) } ?: ResourceSlot.Retired,
         process = ProcessLifecycle.Running(process),
-        cgroup = cgroup?.let { ResourceSlot.Live(it) } ?: ResourceSlot.Retired,
+        cgroup = direct?.cgroup?.let { ResourceSlot.Live(it) } ?: ResourceSlot.Retired,
         pump = ResourceSlot.Live(pump),
     )
     val fullyRetired: Boolean
@@ -114,34 +118,41 @@ private fun acquireWorkerResources(
     val landlockCanary = if (ep != null && context.preparer.usesPreExecLandlock) attempt.createLandlockCanary(instanceId) else null
     val canaries = WorkerCanaries(auditCanary, landlockCanary)
     val prepared = context.preparer.prepare(ep, instanceId, parentSession, canaries, deadline, active)
+    val mode = prepared.mode
     val process = prepared.process
     attempt.attachProcess(process)
-    val cgroup = if (prepared.isolated == null) {
-        attempt.attachCgroup(context.cgroupController, context.cgroupRoot, process.brokerPid, context.workerProfile)
-    } else {
-        null
+    val cgroup = when (mode) {
+        is LaunchMode.Isolated -> null
+        is LaunchMode.DirectLegacy, is LaunchMode.DirectPreExec ->
+            attempt.attachCgroup(context.cgroupController, context.cgroupRoot, process.brokerPid, context.workerProfile)
     }
     check(active()) { "portal worker acquisition cancelled" }
     val pump = PortalWorkerOutput(process.output)
     attempt.attachPump(pump)
-    val peer =
-        if (prepared.isolated != null) {
-            prepared.isolated.workerSocket
-        } else {
+    val peer = when (mode) {
+        is LaunchMode.Isolated -> mode.claim.workerSocket
+        is LaunchMode.DirectLegacy, is LaunchMode.DirectPreExec -> {
             val endpoint = checkNotNull(ep) { "portal worker endpoint missing for non-isolated launch" }
             context.handshake.acceptWithin(checkNotNull(server), process, endpoint.path, deadline, active)
         }
+    }
     attempt.attachPeer(peer)
     check(process.isAlive) { "portal worker exited during handshake" }
     check(active()) { "portal worker acquisition cancelled" }
-    if (prepared.preExec != null) {
+    val preExec = (mode as? LaunchMode.DirectPreExec)?.preExec
+    if (preExec != null) {
         PortalPreExecLauncher.verifyDirectWorkerPeerCredentials(peer, process.brokerPid)
     }
     val channel = PortalChannel(peer, context.sockets, context.limits.maxRequestBytes, context.limits.maxResponseBytes, context.limits.maxCapabilities)
     attempt.upgradePeerToChannel(channel)
-    val audit = if (prepared.canary != null) {
+    val auditRegistration = when (mode) {
+        is LaunchMode.Isolated -> null
+        is LaunchMode.DirectLegacy -> mode.audit
+        is LaunchMode.DirectPreExec -> mode.audit
+    }
+    val audit = if (auditRegistration != null) {
         checkNotNull(context.policy.audit)
-            .watch(prepared.instanceId, process.brokerPid, requireNotNull(prepared.group), prepared.canary)
+            .watch(prepared.instanceId, process.brokerPid, auditRegistration.group, auditRegistration.canary)
             .also { session ->
                 attempt.attachAudit(session)
                 session.awaitWatch(deadline)
@@ -154,14 +165,15 @@ private fun acquireWorkerResources(
         channel,
         prepared.parentSession,
         prepared.expectedGeneration,
-        prepared.preExec,
+        preExec,
         deadline,
         active,
     )
     audit?.awaitIdentification(deadline)
-    prepared.canary?.let(Files::deleteIfExists)
-    prepared.preExec?.landlockCanary?.let(::verifyAndDeleteLandlockCanary)
-    val slot = WorkerSlot(process, channel, attempt.endpoint, server, pump, cgroup, audit)
+    auditRegistration?.canary?.let(Files::deleteIfExists)
+    preExec?.landlockCanary?.let(::verifyAndDeleteLandlockCanary)
+    val directResources = attempt.endpoint?.let { DirectWorkerResources(it, cgroup, audit) }
+    val slot = WorkerSlot(process, channel, server, pump, directResources)
     attempt.tryTransfer(active) { state.registries.provisionalSlots.add(slot) }
     state.spawned.incrementAndGet()
     val gen = prepared.expectedGeneration
@@ -204,16 +216,41 @@ internal data class PreExecLaunchMetadata(
     val workerBundle: Path?,
 )
 
+internal data class AuditRegistration(
+    val group: String,
+    val canary: Path,
+)
+
+internal sealed interface LaunchMode {
+    data class Isolated(
+        val claim: PortalIsolatedLaunchClaim,
+    ) : LaunchMode
+
+    data class DirectLegacy(
+        val process: PortalWorkerLaunchHandle,
+        val audit: AuditRegistration?,
+    ) : LaunchMode
+
+    data class DirectPreExec(
+        val process: PortalWorkerLaunchHandle,
+        val preExec: PreExecLaunchMetadata,
+        val audit: AuditRegistration?,
+    ) : LaunchMode
+}
+
 internal data class PreparedWorkerLaunch(
     val instanceId: UUID,
     val parentSession: String,
-    val group: String?,
-    val canary: Path?,
-    val isolated: PortalIsolatedLaunchClaim?,
-    val process: PortalWorkerLaunchHandle,
+    val mode: LaunchMode,
     val expectedGeneration: PortalWorkerGeneration,
-    val preExec: PreExecLaunchMetadata? = null,
-)
+) {
+    val process: PortalWorkerLaunchHandle
+        get() = when (mode) {
+            is LaunchMode.Isolated -> mode.claim.handle
+            is LaunchMode.DirectLegacy -> mode.process
+            is LaunchMode.DirectPreExec -> mode.process
+        }
+}
 
 internal class WorkerLaunchPreparer(
     private val workerClasspath: String,
@@ -246,33 +283,37 @@ internal class WorkerLaunchPreparer(
             }
         }
         val group = workerLaunch?.manifests?.firstOrNull()?.isolationGroup
-        val isolated = launchProfile.isolatedEndpoint?.let {
-            acquireIsolatedLaunch(it, generation, parentSession, deadline, active)
-        }
-        val (process, preExec) =
-            if (isolated != null) {
-                isolated.handle to null
+        val mode: LaunchMode
+        val expectedGeneration: PortalWorkerGeneration
+        val isolatedEndpoint = launchProfile.isolatedEndpoint
+        if (isolatedEndpoint != null) {
+            val claim = acquireIsolatedLaunch(isolatedEndpoint, generation, parentSession, deadline, active)
+            mode = LaunchMode.Isolated(claim)
+            expectedGeneration = claim.handle.receipt.generation
+        } else {
+            val audit = canaries.audit?.let { canary -> AuditRegistration(requireNotNull(group) { "portal audit registration requires a worker group" }, canary) }
+            val (process, preExec) = startDirectWorker(
+                checkNotNull(endpoint),
+                classpath,
+                generation,
+                group,
+                canaries,
+                parentSession,
+                deadline,
+                active,
+            )
+            mode = if (preExec == null) {
+                LaunchMode.DirectLegacy(process, audit)
             } else {
-                startDirectWorker(
-                    checkNotNull(endpoint),
-                    classpath,
-                    generation,
-                    group,
-                    canaries,
-                    parentSession,
-                    deadline,
-                    active,
-                )
+                LaunchMode.DirectPreExec(process, preExec, audit)
             }
+            expectedGeneration = generation
+        }
         return PreparedWorkerLaunch(
-            instanceId,
-            parentSession,
-            group,
-            canaries.audit,
-            isolated,
-            process,
-            isolated?.handle?.receipt?.generation ?: generation,
-            preExec,
+            instanceId = instanceId,
+            parentSession = parentSession,
+            mode = mode,
+            expectedGeneration = expectedGeneration,
         )
     }
 

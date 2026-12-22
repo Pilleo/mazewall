@@ -55,7 +55,7 @@ internal class OwnedDomain(
 ) {
     private enum class HelperRelease { Retained, Releasing, Released }
 
-    internal val registrationKey: Any = generation
+    internal val registrationKey: Long = generation
     private val lock = Any()
     private var liveRelease: LiveRelease? = if (scoping is FrozenStackScoping.Live) LiveRelease() else null
     private var phase: GenerationPhase = GenerationPhase.Preparing

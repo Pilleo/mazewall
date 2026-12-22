@@ -4,8 +4,6 @@ package io.mazewall.seccomp
 
 import io.mazewall.enforcer.api.ProcessDegradedPolicy
 import io.mazewall.enforcer.api.ProcessNetworkPolicy
-import io.mazewall.enforcer.internal.seccomp.BpfFilter
-import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.enforcer.ScopedBpfProgram
 import io.mazewall.ffi.memory.ManagedSegment
@@ -13,6 +11,12 @@ import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
+import io.mazewall.seccomp.SeccompComposerPrimitives.CLONE_THREAD_FLAG
+import io.mazewall.seccomp.SeccompComposerPrimitives.CLONE_VM_VFORK_MASK
+import io.mazewall.seccomp.SeccompComposerPrimitives.argHi
+import io.mazewall.seccomp.SeccompComposerPrimitives.argLo
+import io.mazewall.seccomp.SeccompComposerPrimitives.emitRestrictedUnixSocketPair
+import io.mazewall.seccomp.SeccompComposerPrimitives.emitTcpConnectSocketRule
 
 internal data class ProtectedProcessTarget(
     val tgid: Int,
@@ -28,40 +32,9 @@ internal data class ProtectedProcessTarget(
  * `MazewallProcess` ephemeral spawner threads (`flags = 0`, never `TSYNC`).
  */
 internal object SubprocessSeccompComposer {
-    private const val ARG_STRIDE_BYTES = 8
-    private const val ARG_HI_OFFSET_BYTES = 4
-    private const val EXECVEAT_FLAGS_ARG_INDEX = 4
     private const val SENDTO_ADDR_ARG_INDEX = 4
     private const val SENDTO_ADDRLEN_ARG_INDEX = 5
-    private const val CLONE_VM_VFORK_MASK = 0x00004100
-    private const val CLONE_THREAD_FLAG = 0x00010000
-    private val SECCOMP_DATA_ARGS_OFFSET = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt()
     private val FORK_VFORK_DENYLIST: List<Syscall> = listOf(Syscall.FORK, Syscall.VFORK)
-
-    private val RESOURCE_SELF_ONLY_SYSCALLS: List<Syscall> =
-        listOf(
-            Syscall.PRLIMIT64,
-            Syscall.SCHED_SETAFFINITY,
-            Syscall.SCHED_SETSCHEDULER,
-            Syscall.SCHED_SETPARAM,
-            Syscall.SCHED_SETATTR,
-        )
-
-    private val DENIED_FCNTL_COMMANDS: List<Int> =
-        listOf(
-            NativeConstants.F_SETOWN,
-            NativeConstants.F_SETSIG,
-            NativeConstants.F_SETOWN_EX,
-            NativeConstants.F_SETLEASE,
-            NativeConstants.F_NOTIFY,
-        )
-
-    private val DENIED_IOCTL_REQUESTS: List<Int> =
-        listOf(
-            NativeConstants.FIOSETOWN,
-            NativeConstants.SIOCSPGRP,
-            NativeConstants.FIOASYNC,
-        )
 
     private val STRICT_SOCKET_CONFINEMENT_DENYLIST: List<Syscall> =
         listOf(
@@ -140,10 +113,16 @@ internal object SubprocessSeccompComposer {
                 .loadSyscallNr()
 
         emitCloneRules(builder, arch, denyChildProcessFork)
-        emitExecRules(builder, arch)
-        emitSignalingRules(builder, arch, protectedTargets)
-        emitAsyncSignalRules(builder, arch)
-        emitResourceSchedulerRules(builder, arch)
+        SeccompComposerPrimitives.emitExecveatNoEmptyPathRule(builder, arch, labelPrefix = "subprocess")
+        SeccompComposerPrimitives.emitProtectedTargetSignalRules(
+            builder = builder,
+            arch = arch,
+            targets = protectedTargets,
+            labelPrefix = "subprocess",
+        )
+        SeccompComposerPrimitives.emitAsyncFcntlRule(builder, arch, labelPrefix = "subprocess")
+        SeccompComposerPrimitives.emitDeniedIoctlRule(builder, arch, labelPrefix = "subprocess")
+        SeccompComposerPrimitives.emitResourceSelfOnlyRules(builder, arch, checkArgHi = false, labelPrefix = "subprocess")
         emitSocketRules(builder, arch, networkPolicy, degradedPolicy)
         emitUnconditionalDenylist(builder, arch, networkPolicy, denyChildProcessFork)
 
@@ -204,127 +183,6 @@ internal object SubprocessSeccompComposer {
         }
     }
 
-    private fun emitExecRules(
-        builder: BpfBuilder.Active,
-        arch: Arch,
-    ) {
-        builder.expect(Syscall.EXECVEAT, arch) {
-            val denyLabel = nextLabel("execveat_deny")
-            loadAbsolute(argLo(EXECVEAT_FLAGS_ARG_INDEX))
-            jumpIfSet(NativeConstants.AT_EMPTY_PATH, jt = denyLabel)
-            allow()
-            mark(denyLabel)
-            deny(NativeConstants.EPERM)
-        }
-    }
-
-    private fun emitSignalingRules(
-        builder: BpfBuilder.Active,
-        arch: Arch,
-        targets: List<ProtectedProcessTarget>,
-    ) {
-        val deniedKillTargets =
-            buildSet {
-                add(-1)
-                targets.forEach { target ->
-                    add(target.tgid)
-                    add(-target.pgid)
-                }
-            }
-        val deniedTgkillTargets = targets.mapTo(LinkedHashSet()) { it.tgid }
-        builder.expect(Syscall.SETPGID, arch) {
-            val denyLabel = nextLabel("setpgid_deny")
-            loadAbsolute(argLo(0))
-            jumpIfEqual(0, jf = denyLabel)
-            loadAbsolute(argLo(1))
-            jumpIfEqual(0, jf = denyLabel)
-            allow()
-            mark(denyLabel)
-            deny(NativeConstants.EPERM)
-        }
-        builder.expect(Syscall.KILL, arch) {
-            val denyLabel = nextLabel("kill_deny")
-            loadAbsolute(argLo(0))
-            for (target in deniedKillTargets) {
-                jumpIfEqual(target, jt = denyLabel)
-            }
-            allow()
-            mark(denyLabel)
-            deny(NativeConstants.EPERM)
-        }
-        builder.expect(Syscall.TGKILL, arch) {
-            val denyLabel = nextLabel("tgkill_deny")
-            loadAbsolute(argLo(0))
-            for (tgid in deniedTgkillTargets) {
-                jumpIfEqual(tgid, jt = denyLabel)
-            }
-            jumpIfEqual(0, jt = denyLabel)
-            jumpIfSet(Int.MIN_VALUE, jt = denyLabel)
-            allow()
-            mark(denyLabel)
-            deny(NativeConstants.EPERM)
-        }
-    }
-
-    private fun emitAsyncSignalRules(
-        builder: BpfBuilder.Active,
-        arch: Arch,
-    ) {
-        builder.expect(Syscall.FCNTL, arch) {
-            val allowLabel = nextLabel("subprocess_fcntl_allow")
-            val denyLabel = nextLabel("subprocess_fcntl_deny")
-            val checkSetfl = nextLabel("subprocess_fcntl_setfl")
-            loadAbsolute(argLo(1))
-            for (cmd in DENIED_FCNTL_COMMANDS) {
-                jumpIfEqual(cmd, jt = denyLabel)
-            }
-            jumpIfEqual(NativeConstants.F_SETFL, jt = checkSetfl, jf = allowLabel)
-            mark(checkSetfl)
-            loadAbsolute(argLo(2))
-            jumpIfSet(NativeConstants.O_ASYNC, jt = denyLabel, jf = allowLabel)
-            mark(allowLabel)
-            allow()
-            mark(denyLabel)
-            deny(NativeConstants.EPERM)
-        }
-        builder.expect(Syscall.IOCTL, arch) {
-            val denyLabel = nextLabel("subprocess_ioctl_deny")
-            loadAbsolute(argLo(1))
-            for (req in DENIED_IOCTL_REQUESTS) {
-                jumpIfEqual(req, jt = denyLabel)
-            }
-            allow()
-            mark(denyLabel)
-            deny(NativeConstants.EPERM)
-        }
-    }
-
-    private fun emitResourceSchedulerRules(
-        builder: BpfBuilder.Active,
-        arch: Arch,
-    ) {
-        for (syscall in RESOURCE_SELF_ONLY_SYSCALLS) {
-            builder.expect(syscall, arch) {
-                val denyLabel = nextLabel("${syscall.name.lowercase()}_deny")
-                loadAbsolute(argLo(0))
-                jumpIfEqual(0, jf = denyLabel)
-                allow()
-                mark(denyLabel)
-                deny(NativeConstants.EPERM)
-            }
-        }
-        builder.expect(Syscall.SETPRIORITY, arch) {
-            val denyLabel = nextLabel("setpriority_deny")
-            loadAbsolute(argLo(0))
-            jumpIfEqual(NativeConstants.PRIO_PROCESS, jf = denyLabel)
-            loadAbsolute(argLo(1))
-            jumpIfEqual(0, jf = denyLabel)
-            allow()
-            mark(denyLabel)
-            deny(NativeConstants.EPERM)
-        }
-    }
-
     private fun emitSocketRules(
         builder: BpfBuilder.Active,
         arch: Arch,
@@ -335,14 +193,17 @@ internal object SubprocessSeccompComposer {
             ProcessNetworkPolicy.DenyAll,
             is ProcessNetworkPolicy.PreConnectedProxy,
             -> {
-                builder.expect(Syscall.SOCKETPAIR, arch) { emitRestrictedUnixSocketPair() }
+                builder.expect(Syscall.SOCKETPAIR, arch) { emitRestrictedUnixSocketPair(labelPrefix = "subprocess") }
                 builder.expect(Syscall.SOCKET, arch) { deny(NativeConstants.EPERM) }
                 builder.expect(Syscall.SENDTO, arch) { emitSendtoNullAddrOnly() }
             }
             is ProcessNetworkPolicy.AllowTcpConnect -> {
-                builder.expect(Syscall.SOCKETPAIR, arch) { emitRestrictedUnixSocketPair() }
+                builder.expect(Syscall.SOCKETPAIR, arch) { emitRestrictedUnixSocketPair(labelPrefix = "subprocess") }
                 builder.expect(Syscall.SOCKET, arch) {
-                    emitAllowTcpConnectSocket(allowUnix = degradedPolicy == ProcessDegradedPolicy.BEST_EFFORT_LINUX)
+                    emitTcpConnectSocketRule(
+                        allowUnix = degradedPolicy == ProcessDegradedPolicy.BEST_EFFORT_LINUX,
+                        labelPrefix = "subprocess",
+                    )
                 }
             }
             ProcessNetworkPolicy.Unrestricted -> {
@@ -359,26 +220,6 @@ internal object SubprocessSeccompComposer {
                 builder.expect(Syscall.SOCKET, arch) { emitUnrestrictedSocket() }
             }
         }
-    }
-
-    private fun BpfBuilder.Active.emitRestrictedUnixSocketPair(): BpfBuilder.Terminated {
-        val allowLabel = nextLabel("socketpair_unix_allow")
-        val denyLabel = nextLabel("socketpair_unix_deny")
-        val typeMask = (NativeConstants.SOCK_NONBLOCK or NativeConstants.SOCK_CLOEXEC).inv()
-
-        loadAbsolute(argLo(0))
-        jumpIfEqual(NativeConstants.AF_UNIX, jf = denyLabel)
-        loadAbsolute(argLo(2))
-        jumpIfEqual(0, jf = denyLabel)
-        loadAbsolute(argLo(1))
-        and(typeMask)
-        jumpIfEqual(NativeConstants.SOCK_STREAM, jt = allowLabel)
-        jumpIfEqual(NativeConstants.SOCK_SEQPACKET, jt = allowLabel, jf = denyLabel)
-
-        mark(allowLabel)
-        allow()
-        mark(denyLabel)
-        return deny(NativeConstants.EPERM)
     }
 
     private fun BpfBuilder.Active.emitSendtoNullAddrOnly(): BpfBuilder.Terminated {
@@ -407,34 +248,6 @@ internal object SubprocessSeccompComposer {
         deny(NativeConstants.EPERM)
         mark(allowLabel)
         return allow()
-    }
-
-    private fun BpfBuilder.Active.emitAllowTcpConnectSocket(allowUnix: Boolean): BpfBuilder.Terminated {
-        val denyLabel = nextLabel("socket_tcp_deny")
-        val allowLabel = nextLabel("socket_tcp_allow")
-        val inetCheckLabel = nextLabel("socket_tcp_inet")
-        val tcpTypeMask = (NativeConstants.SOCK_NONBLOCK or NativeConstants.SOCK_CLOEXEC).inv()
-
-        loadAbsolute(argLo(0))
-        if (allowUnix) {
-            jumpIfEqual(NativeConstants.AF_UNIX, jt = allowLabel)
-        }
-        jumpIfEqual(NativeConstants.AF_INET, jt = inetCheckLabel)
-        jumpIfEqual(NativeConstants.AF_INET6, jt = inetCheckLabel, jf = denyLabel)
-
-        mark(inetCheckLabel)
-        loadAbsolute(argLo(1))
-        and(tcpTypeMask)
-        jumpIfEqual(NativeConstants.SOCK_STREAM, jf = denyLabel)
-
-        loadAbsolute(argLo(2))
-        jumpIfEqual(0, jt = allowLabel)
-        jumpIfEqual(NativeConstants.IPPROTO_TCP, jt = allowLabel, jf = denyLabel)
-
-        mark(allowLabel)
-        allow()
-        mark(denyLabel)
-        return deny(NativeConstants.EPERM)
     }
 
     private fun BpfBuilder.Active.emitUnrestrictedSocket(): BpfBuilder.Terminated {
@@ -476,25 +289,11 @@ internal object SubprocessSeccompComposer {
                 -> emptyList()
             }
         val forkDenied = if (denyChildProcessFork) FORK_VFORK_DENYLIST else emptyList()
-        val nrs =
-            (UNCONDITIONAL_EPERM_SYSCALLS + extraDenied + forkDenied)
-                .map { it.numberFor(arch) }
-                .filter { it >= 0 }
-                .distinct()
-                .sorted()
-        builder.loadAbsolute(BpfFilter.SECCOMP_DATA_NR_OFFSET)
-        val denyLabel = builder.nextLabel("subprocess_eperm")
-        val skipLabel = builder.nextLabel("subprocess_allow")
-        for (nr in nrs) {
-            builder.jumpIfEqual(nr, jt = denyLabel)
-        }
-        builder.jumpUnconditional(skipLabel)
-        builder.mark(denyLabel)
-        builder.ret(SeccompAction.ACT_ERRNO(NativeConstants.EPERM))
-        builder.mark(skipLabel)
+        SeccompComposerPrimitives.emitUnconditionalEpermDenylist(
+            builder = builder,
+            arch = arch,
+            syscalls = UNCONDITIONAL_EPERM_SYSCALLS + extraDenied + forkDenied,
+            labelPrefix = "subprocess",
+        )
     }
-
-    private fun argLo(argIndex: Int): Int = SECCOMP_DATA_ARGS_OFFSET + argIndex * ARG_STRIDE_BYTES
-
-    private fun argHi(argIndex: Int): Int = argLo(argIndex) + ARG_HI_OFFSET_BYTES
 }

@@ -1,11 +1,12 @@
 package io.mazewall.seccomp
 
-import io.mazewall.enforcer.internal.seccomp.BpfFilter
-import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
+import io.mazewall.seccomp.SeccompComposerPrimitives.CLONE_THREAD_FLAG
+import io.mazewall.seccomp.SeccompComposerPrimitives.argHi
+import io.mazewall.seccomp.SeccompComposerPrimitives.argLo
 
 /**
  * Compiles the hardened process-wide Seccomp-BPF filter installed via `SECCOMP_FILTER_FLAG_TSYNC`
@@ -18,11 +19,6 @@ import io.mazewall.platform.syscall.Syscall
  * Never cache across PIDs because `selfPid` is embedded in the `kill`/`tgkill` argument checks.
  */
 internal object PortalWorkerSeccompComposer {
-    private const val ARG_STRIDE_BYTES = 8
-    private const val ARG_HI_OFFSET_BYTES = 4
-    private const val CLONE_THREAD_FLAG = 0x00010000
-    private val SECCOMP_DATA_ARGS_OFFSET = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt()
-
     private val SAFE_PRCTL_OPTIONS: List<Int> =
         listOf(
             NativeConstants.PR_SET_NAME,
@@ -33,30 +29,12 @@ internal object PortalWorkerSeccompComposer {
             NativeConstants.PR_GET_NO_NEW_PRIVS,
         )
 
-    private val DENIED_FCNTL_COMMANDS: List<Int> =
-        listOf(
-            NativeConstants.F_SETOWN,
-            NativeConstants.F_SETSIG,
-            NativeConstants.F_SETOWN_EX,
-            NativeConstants.F_SETLEASE,
-            NativeConstants.F_NOTIFY,
-        )
-
     private val ALLOWED_IOCTL_REQUESTS: List<Int> =
         listOf(
             NativeConstants.TCGETS,
             NativeConstants.FIONREAD,
             NativeConstants.FIONBIO,
             NativeConstants.FIOCLEX,
-        )
-
-    private val RESOURCE_SELF_ONLY_SYSCALLS: List<Syscall> =
-        listOf(
-            Syscall.PRLIMIT64,
-            Syscall.SCHED_SETAFFINITY,
-            Syscall.SCHED_SETSCHEDULER,
-            Syscall.SCHED_SETPARAM,
-            Syscall.SCHED_SETATTR,
         )
 
     internal val UNCONDITIONAL_EPERM_SYSCALLS: List<Syscall> =
@@ -220,8 +198,15 @@ internal object PortalWorkerSeccompComposer {
         emitCloneAndPrctlRules(builder, arch)
         emitSignalRules(builder, arch, selfPid)
         emitAsyncSignalRules(builder, arch)
-        emitResourceRules(builder, arch)
-        emitUnconditionalDenylist(builder, arch)
+        SeccompComposerPrimitives.emitResourceSelfOnlyRules(builder, arch, checkArgHi = true, labelPrefix = "worker")
+        SeccompComposerPrimitives.emitUnconditionalEpermDenylist(
+            builder = builder,
+            arch = arch,
+            syscalls = UNCONDITIONAL_EPERM_SYSCALLS,
+            extraNrs = extraUnconditionalEpermNrs(arch),
+            labelPrefix = "worker",
+            criticalOverlapMessagePrefix = "Portal worker Seccomp denylist overlapped JVM critical syscalls",
+        )
 
         val program = builder.ret(SeccompAction.ACT_ALLOW).build()
         return BpfStaticVerifier.verify(program)
@@ -243,20 +228,12 @@ internal object PortalWorkerSeccompComposer {
             mark(denyLabel)
             deny(NativeConstants.EPERM)
         }
-        builder.expect(Syscall.PRCTL, arch) {
-            val allowLabel = nextLabel("worker_prctl_allow")
-            val denyLabel = nextLabel("worker_prctl_deny")
-            loadAbsolute(argHi(0))
-            jumpIfEqual(0, jf = denyLabel)
-            loadAbsolute(argLo(0))
-            for (option in SAFE_PRCTL_OPTIONS) {
-                jumpIfEqual(option, jt = allowLabel)
-            }
-            mark(denyLabel)
-            deny(NativeConstants.EPERM)
-            mark(allowLabel)
-            allow()
-        }
+        SeccompComposerPrimitives.emitPrctlAllowlistRule(
+            builder = builder,
+            arch = arch,
+            allowedOptions = SAFE_PRCTL_OPTIONS,
+            labelPrefix = "worker",
+        )
     }
 
     private fun emitSignalRules(
@@ -286,23 +263,7 @@ internal object PortalWorkerSeccompComposer {
         builder: BpfBuilder.Active,
         arch: Arch,
     ) {
-        builder.expect(Syscall.FCNTL, arch) {
-            val allowLabel = nextLabel("worker_fcntl_allow")
-            val denyLabel = nextLabel("worker_fcntl_deny")
-            val checkSetfl = nextLabel("worker_fcntl_setfl")
-            loadAbsolute(argLo(1))
-            for (cmd in DENIED_FCNTL_COMMANDS) {
-                jumpIfEqual(cmd, jt = denyLabel)
-            }
-            jumpIfEqual(NativeConstants.F_SETFL, jt = checkSetfl, jf = allowLabel)
-            mark(checkSetfl)
-            loadAbsolute(argLo(2))
-            jumpIfSet(NativeConstants.O_ASYNC, jt = denyLabel, jf = allowLabel)
-            mark(allowLabel)
-            allow()
-            mark(denyLabel)
-            deny(NativeConstants.EPERM)
-        }
+        SeccompComposerPrimitives.emitAsyncFcntlRule(builder, arch, labelPrefix = "worker")
         builder.expect(Syscall.IOCTL, arch) {
             val allowLabel = nextLabel("worker_ioctl_allow")
             val denyLabel = nextLabel("worker_ioctl_deny")
@@ -318,65 +279,4 @@ internal object PortalWorkerSeccompComposer {
             allow()
         }
     }
-
-    private fun emitResourceRules(
-        builder: BpfBuilder.Active,
-        arch: Arch,
-    ) {
-        for (syscall in RESOURCE_SELF_ONLY_SYSCALLS) {
-            builder.expect(syscall, arch) {
-                val denyLabel = nextLabel("worker_${syscall.name.lowercase()}_deny")
-                loadAbsolute(argHi(0))
-                jumpIfEqual(0, jf = denyLabel)
-                loadAbsolute(argLo(0))
-                jumpIfEqual(0, jf = denyLabel)
-                allow()
-                mark(denyLabel)
-                deny(NativeConstants.EPERM)
-            }
-        }
-        builder.expect(Syscall.SETPRIORITY, arch) {
-            val denyLabel = nextLabel("worker_setpriority_deny")
-            loadAbsolute(argHi(0))
-            jumpIfEqual(0, jf = denyLabel)
-            loadAbsolute(argLo(0))
-            jumpIfEqual(NativeConstants.PRIO_PROCESS, jf = denyLabel)
-            loadAbsolute(argHi(1))
-            jumpIfEqual(0, jf = denyLabel)
-            loadAbsolute(argLo(1))
-            jumpIfEqual(0, jf = denyLabel)
-            allow()
-            mark(denyLabel)
-            deny(NativeConstants.EPERM)
-        }
-    }
-
-    private fun emitUnconditionalDenylist(
-        builder: BpfBuilder.Active,
-        arch: Arch,
-    ) {
-        val critical = BpfFilter.getJvmCriticalNrs(arch)
-        val nrs =
-            (UNCONDITIONAL_EPERM_SYSCALLS.map { it.numberFor(arch) } + extraUnconditionalEpermNrs(arch))
-                .filter { it >= 0 }
-                .distinct()
-                .sorted()
-        require(nrs.none { it in critical }) {
-            "Portal worker Seccomp denylist overlapped JVM critical syscalls: ${nrs.filter { it in critical }}"
-        }
-        builder.loadAbsolute(BpfFilter.SECCOMP_DATA_NR_OFFSET)
-        val denyLabel = builder.nextLabel("worker_eperm")
-        val skipLabel = builder.nextLabel("worker_allow")
-        for (nr in nrs) {
-            builder.jumpIfEqual(nr, jt = denyLabel)
-        }
-        builder.jumpUnconditional(skipLabel)
-        builder.mark(denyLabel)
-        builder.ret(SeccompAction.ACT_ERRNO(NativeConstants.EPERM))
-        builder.mark(skipLabel)
-    }
-
-    private fun argLo(argIndex: Int): Int = SECCOMP_DATA_ARGS_OFFSET + argIndex * ARG_STRIDE_BYTES
-
-    private fun argHi(argIndex: Int): Int = argLo(argIndex) + ARG_HI_OFFSET_BYTES
 }

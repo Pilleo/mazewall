@@ -92,7 +92,7 @@ internal class BoundLiveWorkerAdmission(
         check(state.phase == ManagedRuntimePhase.Open && state.scoping.preparation === preparation) { "Live worker registration was not admitted" }
         val current = preparation.state
         check(current is ScopingPreparation.State.DomainOwned && current.domain === domain) { "Live worker registration was not admitted" }
-        check((state.domains as Map<*, *>)[domain.registrationKey] === domain) { "Live worker registration was not admitted" }
+        check(state.domains[domain.registrationKey] === domain) { "Live worker registration was not admitted" }
         val live = domain.scoping
         check(live is FrozenStackScoping.Live && live.bootstrap === bootstrap) {
             "Live worker registration was not admitted"
@@ -168,7 +168,7 @@ internal fun completeScopingClose(
     val retained = when (state) {
         is ScopingPreparation.State.DomainOwned, is ScopingPreparation.State.TransferredSettled -> return
         is ScopingPreparation.State.PreparedSettled -> state.failure
-        is ScopingPreparation.State.Retiring -> state.retained.failure
+        is ScopingPreparation.State.Retiring -> state.progress.failure
         is ScopingPreparation.State.Claiming -> (state.request as? ScopingPreparation.PrepareRequest.Failed)?.cause
         is ScopingPreparation.State.Constructing, is ScopingPreparation.State.Ready -> null
     }
@@ -439,13 +439,13 @@ internal fun claimRetainedForScopingRelease(
     shared: ManagedRuntime.RuntimeState,
     preparation: ScopingPreparation,
     mayRelease: () -> Boolean,
-): ScopingPreparation.Retained =
+): ScopingPreparation.State.Retiring =
     synchronized(shared.lock) {
         check(mayRelease())
         val state = preparation.state as ScopingPreparation.State.Retiring
-        check(state.retained.inFlight)
-        state.retained.helperCapture?.authorizeCarrierCleanup(preparation)
-        state.retained
+        check(state.progress.inFlight)
+        state.helperCapture?.authorizeCarrierCleanup(preparation)
+        state
     }
 
 internal fun prepareScopingClaimResources(
@@ -490,81 +490,98 @@ internal fun resolveFailedScopingClaimOrigin(
 }
 
 internal fun observeScopingInvalidation(
-    progress: ScopingPreparation.Retained,
+    retiring: ScopingPreparation.State.Retiring,
     outcome: LiveCompletion,
-): ScopingPreparation.Retained =
+): ScopingPreparation.State.Retiring =
     when (outcome) {
-        LiveCompletion.Complete -> progress.copy(step = ScopingPreparation.ReleaseStage.RETIRE, nativeOutcome = null)
-        is LiveCompletion.Pending -> progress.copy(nativeOutcome = outcome)
-        is LiveCompletion.Refused -> progress.copy(
-            step = ScopingPreparation.ReleaseStage.NATIVE_REFUSED,
-            nativeOutcome = outcome,
-            failure = CleanupFailures.merge(progress.failure, IllegalStateException("Native invalidation refused: ${outcome.failure}", outcome.failure.cause)),
+        LiveCompletion.Complete -> retiring.copy(progress = retiring.progress.copy(step = ScopingPreparation.ReleaseStage.RETIRE, nativeOutcome = null))
+        is LiveCompletion.Pending -> retiring.copy(progress = retiring.progress.copy(nativeOutcome = outcome))
+        is LiveCompletion.Refused -> retiring.copy(
+            progress = retiring.progress.copy(
+                step = ScopingPreparation.ReleaseStage.NATIVE_REFUSED,
+                nativeOutcome = outcome,
+                failure = CleanupFailures.merge(retiring.progress.failure, IllegalStateException("Native invalidation refused: ${outcome.failure}", outcome.failure.cause)),
+            ),
         )
     }
 
 internal fun observeScopingRetirement(
-    progress: ScopingPreparation.Retained,
+    retiring: ScopingPreparation.State.Retiring,
     outcome: LiveCompletion,
-): ScopingPreparation.Retained =
+): ScopingPreparation.State.Retiring =
     when (outcome) {
-        LiveCompletion.Complete -> progress.copy(step = ScopingPreparation.ReleaseStage.RESOURCES, nativeOutcome = null)
-        is LiveCompletion.Pending -> progress.copy(nativeOutcome = outcome)
-        is LiveCompletion.Refused -> progress.copy(
-            step = ScopingPreparation.ReleaseStage.NATIVE_REFUSED,
-            nativeOutcome = outcome,
-            failure = CleanupFailures.merge(progress.failure, IllegalStateException("Native retirement refused: ${outcome.failure}", outcome.failure.cause)),
+        LiveCompletion.Complete -> retiring.copy(progress = retiring.progress.copy(step = ScopingPreparation.ReleaseStage.RESOURCES, nativeOutcome = null))
+        is LiveCompletion.Pending -> retiring.copy(progress = retiring.progress.copy(nativeOutcome = outcome))
+        is LiveCompletion.Refused -> retiring.copy(
+            progress = retiring.progress.copy(
+                step = ScopingPreparation.ReleaseStage.NATIVE_REFUSED,
+                nativeOutcome = outcome,
+                failure = CleanupFailures.merge(retiring.progress.failure, IllegalStateException("Native retirement refused: ${outcome.failure}", outcome.failure.cause)),
+            ),
         )
     }
 
-internal fun runNativeScopingReleaseSteps(initial: ScopingPreparation.Retained): ScopingPreparation.Retained {
-    val owner = checkNotNull(initial.owner)
-    var progress = initial
-    if (progress.step == ScopingPreparation.ReleaseStage.INVALIDATE) progress = observeScopingInvalidation(progress, owner.capability.invalidate(owner))
-    if (progress.step == ScopingPreparation.ReleaseStage.RETIRE) progress = observeScopingRetirement(progress, owner.capability.retireInstallation(owner))
-    return progress
+internal fun runNativeScopingReleaseSteps(initial: ScopingPreparation.State.Retiring): ScopingPreparation.State.Retiring {
+    val owner = initial.owner
+    var retiring = initial
+    if (retiring.progress.step == ScopingPreparation.ReleaseStage.INVALIDATE) {
+        retiring = observeScopingInvalidation(retiring, owner.capability.invalidate(owner))
+    }
+    if (retiring.progress.step == ScopingPreparation.ReleaseStage.RETIRE) {
+        retiring = observeScopingRetirement(retiring, owner.capability.retireInstallation(owner))
+    }
+    return retiring
 }
 
-internal fun closeRetainedScopingResources(progress: ScopingPreparation.Retained) {
-    when (progress.disposition) {
+internal fun closeRetainedScopingResources(retiring: ScopingPreparation.State.Retiring) {
+    when (retiring.disposition) {
         ScopingPreparation.ResourceDisposition.Borrowed -> Unit
-        ScopingPreparation.ResourceDisposition.AvailableOwned -> progress.resources?.close()
-        ScopingPreparation.ResourceDisposition.ClaimedOwned -> progress.resources?.retire()
+        ScopingPreparation.ResourceDisposition.AvailableOwned -> retiring.resources?.close()
+        ScopingPreparation.ResourceDisposition.ClaimedOwned -> retiring.resources?.retire()
     }
 }
 
 internal fun markScopingLandlockUnknown(
-    progress: ScopingPreparation.Retained,
+    retiring: ScopingPreparation.State.Retiring,
     failure: Throwable,
-): ScopingPreparation.Retained =
-    progress.copy(
-        step = ScopingPreparation.ReleaseStage.RESOURCES_UNKNOWN,
-        landlockStep = ScopingPreparation.ReleaseStep.Unknown,
-        failure = CleanupFailures.merge(progress.failure, failure),
+): ScopingPreparation.State.Retiring =
+    retiring.copy(
+        progress = retiring.progress.copy(
+            step = ScopingPreparation.ReleaseStage.RESOURCES_UNKNOWN,
+            landlockStep = ScopingPreparation.ReleaseStep.Unknown,
+            failure = CleanupFailures.merge(retiring.progress.failure, failure),
+        ),
     )
 
 internal fun markScopingResourceUnknown(
-    progress: ScopingPreparation.Retained,
+    retiring: ScopingPreparation.State.Retiring,
     failure: Throwable,
-): ScopingPreparation.Retained =
-    progress.copy(
-        step = ScopingPreparation.ReleaseStage.RESOURCES_UNKNOWN,
-        resourceStep = ScopingPreparation.ReleaseStep.Unknown,
-        failure = CleanupFailures.merge(progress.failure, failure),
+): ScopingPreparation.State.Retiring =
+    retiring.copy(
+        progress = retiring.progress.copy(
+            step = ScopingPreparation.ReleaseStage.RESOURCES_UNKNOWN,
+            resourceStep = ScopingPreparation.ReleaseStep.Unknown,
+            failure = CleanupFailures.merge(retiring.progress.failure, failure),
+        ),
     )
 
 internal fun markScopingNativeUnknown(
-    progress: ScopingPreparation.Retained,
+    retiring: ScopingPreparation.State.Retiring,
     failure: Throwable,
-): ScopingPreparation.Retained =
-    if (progress.step == ScopingPreparation.ReleaseStage.RESOURCES_UNKNOWN) {
-        progress
+): ScopingPreparation.State.Retiring =
+    if (retiring.progress.step == ScopingPreparation.ReleaseStage.RESOURCES_UNKNOWN) {
+        retiring
     } else {
-        progress.copy(step = ScopingPreparation.ReleaseStage.NATIVE_UNKNOWN, failure = CleanupFailures.merge(progress.failure, failure))
+        retiring.copy(
+            progress = retiring.progress.copy(
+                step = ScopingPreparation.ReleaseStage.NATIVE_UNKNOWN,
+                failure = CleanupFailures.merge(retiring.progress.failure, failure),
+            ),
+        )
     }
 
-internal fun canReleaseScopingLandlock(progress: ScopingPreparation.Retained): Boolean =
-    progress.step == ScopingPreparation.ReleaseStage.RESOURCES && progress.landlockStep == ScopingPreparation.ReleaseStep.NotAttempted
+internal fun canReleaseScopingLandlock(retiring: ScopingPreparation.State.Retiring): Boolean =
+    retiring.progress.step == ScopingPreparation.ReleaseStage.RESOURCES && retiring.progress.landlockStep == ScopingPreparation.ReleaseStep.NotAttempted
 
 @IgnorableReturnValue
 internal fun transitionScoping(

@@ -10,7 +10,7 @@ import java.nio.file.Path
  * so `:enforcer` can drive live stack scoping without splitting `io.mazewall.ffi.internal`.
  */
 @MazewallInternal
-public class LiveDeploymentHandle private constructor(
+public class LiveDeploymentHandle internal constructor(
     private val raw: LiveStackBootstrap.LiveDeploymentIdentity,
 ) {
     public data class ArtifactEntry(
@@ -54,11 +54,4 @@ public class LiveDeploymentHandle private constructor(
     override fun equals(other: Any?): Boolean = other is LiveDeploymentHandle && raw == other.raw
 
     override fun hashCode(): Int = raw.hashCode()
-
-    public companion object {
-        public fun fromRaw(raw: Any): LiveDeploymentHandle {
-            require(raw is LiveStackBootstrap.LiveDeploymentIdentity) { "Expected LiveDeploymentIdentity" }
-            return LiveDeploymentHandle(raw)
-        }
-    }
 }

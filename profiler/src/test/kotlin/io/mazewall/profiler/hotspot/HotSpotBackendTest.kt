@@ -30,7 +30,7 @@ class HotSpotBackendTest {
     @Test
     fun `observed launch binds independent target without changing operator arguments`() {
         HotSpotAssetsTest().also { it.directory = directory }.fixture(observed = true)
-        val target = HotSpotObservationTarget(Pid(123), 456uL, 789uL, 42uL)
+        val target = HotSpotObservationTarget(Pid(123), 456L, 789L, 42L)
         val child = HotSpotChildFixture.argv("success", directory, observedTarget = target)
         val launcher = object : ProcessLauncher by RealProcessLauncher {
             override fun startProcess(
@@ -74,7 +74,7 @@ class HotSpotBackendTest {
         }
         assertFailsWith<IllegalArgumentException> {
             HotSpotBackend(launcher, HotSpotTargetIdentity { 457uL }).observe(
-                HotSpotObservationTarget(Pid(123), 456uL, 789uL, 42uL),
+                HotSpotObservationTarget(Pid(123), 456L, 789L, 42L),
                 HotSpotAttachOptions(directory),
             )
         }
@@ -84,7 +84,7 @@ class HotSpotBackendTest {
     fun `public observed session preserves provenance and compound failures with a synthetic child`() {
         HotSpotAssetsTest().also { it.directory = directory }.fixture(observed = true)
         val pid = Pid(ProcessHandle.current().pid().toInt())
-        val target = HotSpotObservationTarget(pid, ProcHotSpotTargetIdentity.startTicks(pid), 789uL, 42uL)
+        val target = HotSpotObservationTarget(pid, ProcHotSpotTargetIdentity.startTicks(pid).toLong(), 789L, 42L)
         val prefix = HotSpotChildFixture.argv("success", directory, observedTarget = target)
         MazewallProfiler.observeHotSpot(target, HotSpotOptions(directory, prefix)).use { session ->
             val result = session.finish()
@@ -102,7 +102,7 @@ class HotSpotBackendTest {
         val failure = assertFailsWith<HotSpotProfilingException> {
             MazewallProfiler.observeHotSpot(target, HotSpotOptions(directory, HotSpotChildFixture.argv("denied", directory, observedTarget = target)))
         }
-        assertEquals(listOf(5u, 13u), failure.nativeErrnos)
+        assertEquals(listOf(5, 13), failure.nativeErrnos)
         assertFalse(failure.pendingOwnership)
     }
 

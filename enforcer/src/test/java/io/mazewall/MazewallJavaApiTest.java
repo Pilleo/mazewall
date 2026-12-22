@@ -169,7 +169,7 @@ class MazewallJavaApiTest {
     void testInstallationReceiptAccessors() {
         InstallationReceipt receipt = new InstallationReceipt(
                 true,
-                io.mazewall.enforcer.api.PolicyPresets.INSTANCE.NO_EXEC,
+                io.mazewall.enforcer.api.PolicyPresets.NO_EXEC,
                 12345L,
                 true,
                 Platform.configuredFallback(),
@@ -190,7 +190,7 @@ class MazewallJavaApiTest {
         IllegalStateException sentinel = new IllegalStateException("sentinel failure");
         assertThrows(IllegalArgumentException.class, () -> new InstallationReceipt(
                 false,
-                io.mazewall.enforcer.api.PolicyPresets.INSTANCE.NO_EXEC,
+                io.mazewall.enforcer.api.PolicyPresets.NO_EXEC,
                 12345L,
                 true,
                 Platform.FallbackBehavior.FAIL,
@@ -203,7 +203,7 @@ class MazewallJavaApiTest {
         InstallationProgress progress = new InstallationProgress(false, true, false, false);
         InstallationReceipt partial = new InstallationReceipt(
                 false,
-                io.mazewall.enforcer.api.PolicyPresets.INSTANCE.NO_EXEC,
+                io.mazewall.enforcer.api.PolicyPresets.NO_EXEC,
                 12345L,
                 false,
                 Platform.FallbackBehavior.FAIL,

@@ -168,7 +168,7 @@ internal fun canonicalRequestValidation() {
     )
     val valid = identity(listOf(agent, enforcer), listOf(2, 257), LiveStackBootstrap.Variant.ONLY)
     val equivalentPath = Path.of(path.toString())
-    val owner = newCheckedRuntimeOwner(equivalentPath, LiveDeploymentHandle.fromRaw(valid))
+    val owner = newCheckedRuntimeOwner(equivalentPath, LiveDeploymentHandles.of(valid))
     check(owner.status() === ManagedRuntimeAcquisitionStatus.NotStarted)
     check(owner.retire(Duration.ofSeconds(1)) is ManagedRuntimeAcquisitionStatus.Complete)
     val invalid = listOf(
@@ -178,8 +178,8 @@ internal fun canonicalRequestValidation() {
         identity(listOf(agent, enforcer), listOf(257, 2), LiveStackBootstrap.Variant.ONLY),
         identity(listOf(agent, enforcer), listOf(2, 257), LiveStackBootstrap.Variant.SHARED),
     )
-    for (candidate in invalid) check(runCatching { newCheckedRuntimeOwner(path, LiveDeploymentHandle.fromRaw(candidate)) }.exceptionOrNull() is IllegalArgumentException)
-    check(runCatching { newCheckedRuntimeOwner(path.resolveSibling("different.so"), LiveDeploymentHandle.fromRaw(valid)) }.exceptionOrNull() is IllegalArgumentException)
+    for (candidate in invalid) check(runCatching { newCheckedRuntimeOwner(path, LiveDeploymentHandles.of(candidate)) }.exceptionOrNull() is IllegalArgumentException)
+    check(runCatching { newCheckedRuntimeOwner(path.resolveSibling("different.so"), LiveDeploymentHandles.of(valid)) }.exceptionOrNull() is IllegalArgumentException)
 }
 
 internal fun buildManagedLayoutIdentity(mode: String): Pair<LiveStackBootstrap.LiveDeploymentIdentity, List<String>> {
@@ -271,7 +271,7 @@ internal fun protectedOwner(
     val contexts = if (mode == "protected-checked") {
         verifyProtectedCheckedBootstrap(agent, identity)
     } else {
-        LiveDeploymentHandle.fromRaw(identity).bootstrap(agent, LinuxNative.snapshot())
+        LiveDeploymentHandles.of(identity).bootstrap(agent, LinuxNative.snapshot())
     }
     val result = contexts.reserve(WorkerCapacity(1))
     when {
@@ -290,7 +290,7 @@ private fun verifyProtectedCheckedBootstrap(
     identity: LiveStackBootstrap.LiveDeploymentIdentity,
 ): NativeStackContexts {
     val captured = LinuxNative.snapshot()
-    val handle = LiveDeploymentHandle.fromRaw(identity)
+    val handle = LiveDeploymentHandles.of(identity)
     val typed = handle.bootstrapChecked(agent, captured)
     check(typed is RealNativeStackContexts.BootstrapResult.Checked) { "Actual checked bootstrap refused: $typed" }
     val original = handle.contextsFor(typed, captured)
@@ -309,7 +309,7 @@ private fun verifyProtectedCheckedBootstrap(
         identity.retransformFixture(),
     )
     check(equalIdentity == identity && equalIdentity !== identity)
-    val equalHandle = LiveDeploymentHandle.fromRaw(equalIdentity)
+    val equalHandle = LiveDeploymentHandles.of(equalIdentity)
     val otherSnapshot = LinuxNative.snapshot()
     check(otherSnapshot !== captured && otherSnapshot.engineIdentity === captured.engineIdentity)
     check(handle.revalidate(typed, captured) === typed)
@@ -455,7 +455,7 @@ internal fun verifyCheckedFixtureForeignRejections(
         identity.routeSubset(),
         identity.retransformFixture(),
     )
-    val mismatchedContexts = LiveDeploymentHandle.fromRaw(changedIdentity).bootstrap(agentPath, LinuxNative.snapshot())
+    val mismatchedContexts = LiveDeploymentHandles.of(changedIdentity).bootstrap(agentPath, LinuxNative.snapshot())
     val mismatch = mismatchedContexts.reserve(WorkerCapacity(1))
     check(
         mismatch is LiveSetup.Refused && mismatch.failure.cause
@@ -465,7 +465,7 @@ internal fun verifyCheckedFixtureForeignRejections(
         "different original identity did not refuse: $mismatch"
     }
     println("MANAGED_T4_FOREIGN_IDENTITY_REJECTED")
-    val foreignContexts = LiveDeploymentHandle.fromRaw(identity).bootstrap(agentPath, LinuxNative.snapshot())
+    val foreignContexts = LiveDeploymentHandles.of(identity).bootstrap(agentPath, LinuxNative.snapshot())
     val foreignRetirement = foreignContexts.retireInstallation(owner)
     check(foreignRetirement is LiveCompletion.Refused && foreignRetirement.failure.reason == LiveFailureReason.IdentityMismatch) {
         "foreign adapter accepted original owner: $foreignRetirement"
@@ -586,11 +586,11 @@ internal fun createProtectedProducerOwner(
         identity.routeSubset(),
         identity.retransformFixture(),
     )
-    check(runCatching { newCheckedRuntimeOwner(agent, LiveDeploymentHandle.fromRaw(missingEnforcer)) }.exceptionOrNull() is IllegalArgumentException)
+    check(runCatching { newCheckedRuntimeOwner(agent, LiveDeploymentHandles.of(missingEnforcer)) }.exceptionOrNull() is IllegalArgumentException)
     return if (support == null) {
-        newCheckedRuntimeOwner(agent, LiveDeploymentHandle.fromRaw(identity))
+        newCheckedRuntimeOwner(agent, LiveDeploymentHandles.of(identity))
     } else {
-        newCheckedRuntimeOwner(agent, LiveDeploymentHandle.fromRaw(identity), TrustedHelperSupport.reviewed(support, HelperSupportLifetime.NoWriters))
+        newCheckedRuntimeOwner(agent, LiveDeploymentHandles.of(identity), TrustedHelperSupport.reviewed(support, HelperSupportLifetime.NoWriters))
     }
 }
 

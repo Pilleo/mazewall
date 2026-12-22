@@ -20,7 +20,7 @@ import kotlin.test.assertIs
 /** Synthetic wire-contract checks, not native profiling or qualification evidence. */
 @EnabledIfLinuxAndSupported
 class HotSpotObservedProtocolTest {
-    private val target = HotSpotObservationTarget(Pid(123), 456uL, 789uL, 42uL)
+    private val target = HotSpotObservationTarget(Pid(123), 456L, 789L, 42L)
 
     @Test
     fun `definition reader diagnostics reject malformed known scalar types`() {

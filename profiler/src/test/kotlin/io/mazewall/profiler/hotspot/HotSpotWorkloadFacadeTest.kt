@@ -43,7 +43,7 @@ class HotSpotWorkloadFacadeTest {
             val caught = assertFailsWith<IllegalArgumentException> { profiler.profile<Unit> { throw user } }
             assertSame(user, caught)
             val cleanup = caught.suppressed.filterIsInstance<HotSpotProfilingException>().single()
-            assertEquals(1uL, requireNotNull(cleanup.partialResult?.structuredEvidence).pendingOccurrences)
+            assertEquals(1L, requireNotNull(cleanup.partialResult?.structuredEvidence).pendingOccurrences)
             assertFalse(cleanup.pendingOwnership)
         }
     }

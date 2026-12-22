@@ -313,7 +313,7 @@ public class ManagedRuntime private constructor(
 
     internal fun matchesOriginalState(
         candidate: RuntimeState,
-        candidateOps: Any?,
+        candidateOps: RuntimeOperations?,
         permit: RuntimeOperationsPermit?,
     ): Boolean = candidate === shared && permit === operationsPermit && (candidateOps == null || candidateOps === operations)
 
@@ -717,41 +717,46 @@ public class ManagedRuntime private constructor(
         }
 
     private fun releaseScopingOnManager(preparation: ScopingPreparation) {
-        var progress = claimRetainedForScopingRelease(shared, preparation) { operations.mayReleaseScoping(operationsPermit, preparation) }
+        var retiring = claimRetainedForScopingRelease(shared, preparation) { operations.mayReleaseScoping(operationsPermit, preparation) }
         var fatalFailure: Error? = null
         try {
             FailureBoundary
                 .captureThrowable {
-                progress = runNativeScopingReleaseSteps(progress)
-                val helperResult = releaseCarrierHelper(progress)
-                progress = helperResult.first
+                retiring = runNativeScopingReleaseSteps(retiring)
+                val helperResult = releaseCarrierHelper(retiring)
+                retiring = helperResult.first
                 fatalFailure = helperResult.second
-                if (canReleaseScopingLandlock(progress)) {
+                if (canReleaseScopingLandlock(retiring)) {
                     FailureBoundary
                         .captureThrowable {
-                        progress.landlock?.close()
-                        progress = progress.copy(landlockStep = ScopingPreparation.ReleaseStep.Complete)
+                        retiring.landlock?.close()
+                        retiring = retiring.copy(progress = retiring.progress.copy(landlockStep = ScopingPreparation.ReleaseStep.Complete))
                     }?.let { failure ->
-                        progress = markScopingLandlockUnknown(progress, failure)
+                        retiring = markScopingLandlockUnknown(retiring, failure)
                         fatalFailure = (failure as? Error) ?: fatalFailure
                     }
                 }
-                if (progress.step == ScopingPreparation.ReleaseStage.RESOURCES) {
+                if (retiring.progress.step == ScopingPreparation.ReleaseStage.RESOURCES) {
                     FailureBoundary
                         .captureThrowable {
-                        closeRetainedScopingResources(progress)
-                        progress = progress.copy(step = ScopingPreparation.ReleaseStage.SETTLED, resourceStep = ScopingPreparation.ReleaseStep.Complete)
+                        closeRetainedScopingResources(retiring)
+                        retiring = retiring.copy(
+                            progress = retiring.progress.copy(
+                                step = ScopingPreparation.ReleaseStage.SETTLED,
+                                resourceStep = ScopingPreparation.ReleaseStep.Complete,
+                            ),
+                        )
                     }?.let { failure ->
-                        progress = markScopingResourceUnknown(progress, failure)
+                        retiring = markScopingResourceUnknown(retiring, failure)
                         fatalFailure = (failure as? Error) ?: fatalFailure
                     }
                 }
             }?.let { failure ->
-                progress = markScopingNativeUnknown(progress, failure)
+                retiring = markScopingNativeUnknown(retiring, failure)
                 fatalFailure = (failure as? Error) ?: fatalFailure
             }
         } finally {
-            val effects = synchronized(lock) { transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.ReleaseCompleted(progress)) }
+            val effects = synchronized(lock) { transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.ReleaseCompleted(retiring)) }
             check(ScopingPreparation.Effect.Notify in effects)
         }
         rethrowScopingFailure(fatalFailure)
@@ -765,18 +770,22 @@ public class ManagedRuntime private constructor(
     }
 }
 
-private fun releaseCarrierHelper(initial: ScopingPreparation.Retained): Pair<ScopingPreparation.Retained, Error?> {
-    if (initial.step != ScopingPreparation.ReleaseStage.RESOURCES || initial.helperStep != ScopingPreparation.ReleaseStep.NotAttempted) return initial to null
+private fun releaseCarrierHelper(initial: ScopingPreparation.State.Retiring): Pair<ScopingPreparation.State.Retiring, Error?> {
+    if (initial.progress.step != ScopingPreparation.ReleaseStage.RESOURCES || initial.progress.helperStep != ScopingPreparation.ReleaseStep.NotAttempted) {
+        return initial to null
+    }
     return FailureBoundary.runCatchingAll(
         action = {
             initial.helperCapture?.close()
-            initial.copy(helperStep = ScopingPreparation.ReleaseStep.Complete) to null
+            initial.copy(progress = initial.progress.copy(helperStep = ScopingPreparation.ReleaseStep.Complete)) to null
         },
         onFailure = { failure ->
             initial.copy(
-                step = ScopingPreparation.ReleaseStage.RESOURCES_UNKNOWN,
-                helperStep = ScopingPreparation.ReleaseStep.Unknown,
-                failure = CleanupFailures.merge(initial.failure, failure),
+                progress = initial.progress.copy(
+                    step = ScopingPreparation.ReleaseStage.RESOURCES_UNKNOWN,
+                    helperStep = ScopingPreparation.ReleaseStep.Unknown,
+                    failure = CleanupFailures.merge(initial.progress.failure, failure),
+                ),
             ) to (failure as? Error)
         },
     )

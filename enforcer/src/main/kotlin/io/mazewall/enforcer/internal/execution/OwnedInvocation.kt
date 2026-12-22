@@ -211,12 +211,6 @@ internal class OwnedInvocation<T>(
 
     internal fun isRunning(): Boolean = synchronized(lock) { phase is Phase.Running }
 
-    internal fun isRunningOn(thread: Thread): Boolean =
-        synchronized(lock) {
-            val current = phase
-            current is Phase.Running && current.worker === thread
-        }
-
     fun generationFailed(failure: Throwable) {
         val neverStarted = synchronized(lock) {
             when (val current = phase) {

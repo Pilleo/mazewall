@@ -77,9 +77,9 @@ class HotSpotObservedAcceptanceEvidenceTest {
         val identity = target()
         val changed = listOf(
             identity.copy(pid = Pid(124)),
-            identity.copy(processStartTicks = 457uL),
-            identity.copy(cgroupId = 790uL),
-            identity.copy(mountNamespace = 43uL),
+            identity.copy(processStartTicks = 457L),
+            identity.copy(cgroupId = 790L),
+            identity.copy(mountNamespace = 43L),
         )
         val maps = directory.resolve("maps")
         val destination = directory.resolve("target-maps")
@@ -346,12 +346,12 @@ class HotSpotObservedAcceptanceEvidenceTest {
             AccessDeniedException("process memory"),
             HotSpotCoverageAdapter.toLiveResult(evidence("exact_pc").owner, false),
             null,
-            listOf(13u),
+            listOf(13),
             "original collector diagnostic\n",
             7,
         )
 
-    private fun target(): HotSpotObservationTarget = HotSpotObservationTarget(Pid(123), 456uL, 789uL, 42uL)
+    private fun target(): HotSpotObservationTarget = HotSpotObservationTarget(Pid(123), 456L, 789L, 42L)
 
     private fun syntheticSession(
         directory: Path,

@@ -85,9 +85,9 @@ class HotSpotObservedConsumerTest {
             .single()
             .evidence.frames
         assertEquals(listOf("leaf", "caller"), frames.map { it.functionName })
-        assertEquals(9007199254740993uL, frames.first().rawPosition)
-        assertEquals(ULong.MAX_VALUE, frames.last().rawPosition)
-        assertEquals(0u, frames.first().bci)
+        assertEquals(9007199254740993L, frames.first().rawPosition)
+        assertEquals(ULong.MAX_VALUE.toLong(), frames.last().rawPosition)
+        assertEquals(0L, frames.first().bci)
         assertNull(frames.last().bci)
     }
 
@@ -125,7 +125,7 @@ class HotSpotObservedConsumerTest {
         text: String,
         limits: HotSpotReplayLimits = HotSpotReplayLimits(),
     ): StructuredProfileEvidence {
-        val expected = HotSpotCaptureExpectation.Observed(HotSpotObservationTarget(Pid(123), 456uL, 789uL, 42uL))
+        val expected = HotSpotCaptureExpectation.Observed(HotSpotObservationTarget(Pid(123), 456L, 789L, 42L))
         val protocol = HotSpotProtocol(123, 456uL, expected)
         val accumulator = HotSpotEvidenceAssembler(limits, expected).begin()
         HotSpotWireReader(limits, 3uL).read(text.byteInputStream()) { row ->

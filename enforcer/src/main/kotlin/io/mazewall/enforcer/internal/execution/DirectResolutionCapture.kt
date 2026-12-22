@@ -55,12 +55,25 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
             var staged: Metadata? = null,
         ) : Phase
 
+        sealed interface ClaimValidation {
+            object None : ClaimValidation
+
+            class InProgress(
+                val actor: ClaimActor,
+            ) : ClaimValidation
+
+            class Validated(
+                val actor: ClaimActor,
+            ) : ClaimValidation
+        }
+
+        object RetainedSlots : Phase
+
         class Retained(
-            val captured: Captured?,
-            val associated: PreparedOperationResources?,
+            val captured: Captured,
+            val associated: PreparedOperationResources,
             var retirementRequested: Boolean = false,
-            var activeClaimValidation: ClaimActor? = null,
-            var validatedClaim: ClaimActor? = null,
+            var claimValidation: ClaimValidation = ClaimValidation.None,
         ) : Phase
 
         class Claimed(
@@ -135,7 +148,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
                 is Phase.Retained -> current.captured
                 is Phase.Claimed -> current.captured
                 is Phase.Retiring -> current.claim?.captured
-                Phase.New, is Phase.Resolving, is Phase.Complete, is Phase.Unknown -> null
+                Phase.New, is Phase.Resolving, Phase.RetainedSlots, is Phase.Complete, is Phase.Unknown -> null
             }
         }
 
@@ -144,7 +157,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
             when (val current = phase) {
                 is Phase.Claimed -> current.permit
                 is Phase.Retiring -> current.claim?.permit
-                Phase.New, is Phase.Resolving, is Phase.Retained, is Phase.Complete, is Phase.Unknown -> null
+                Phase.New, is Phase.Resolving, Phase.RetainedSlots, is Phase.Retained, is Phase.Complete, is Phase.Unknown -> null
             }
         }
 
@@ -193,7 +206,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
                         deliveredResolveError = it as? Error
                     }
                     if (phase is Phase.Resolving) {
-                        phase = Phase.Retained(captured = null, associated = null)
+                        phase = Phase.RetainedSlots
                     }
                 }
             },
@@ -213,11 +226,11 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
     ): Boolean =
         synchronized(gate) {
             val current = phase as? Phase.Retained ?: return@synchronized false
-            val validated = current.validatedClaim ?: return@synchronized false
-            val data = current.captured ?: return@synchronized false
+            val validated = current.claimValidation as? Phase.ClaimValidation.Validated ?: return@synchronized false
+            val data = current.captured
             if (current.retirementRequested ||
                 current.associated !== result ||
-                !matchesValidatedClaim(validated, permit) ||
+                !matchesValidatedClaim(validated.actor, permit) ||
                 !runtime.matchesDirectPermitLocked(permit, result, DirectClaimAction.CLAIM)
             ) {
                 false
@@ -237,14 +250,14 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
             val current = phase as? Phase.Retained ?: return@synchronized false
             if (current.retirementRequested ||
                 current.associated !== result ||
-                current.activeClaimValidation != null ||
+                current.claimValidation !== Phase.ClaimValidation.None ||
                 native.engineIdentity !== engine.engineIdentity ||
                 !runtime.matchesDirectPermitLocked(permit, result, DirectClaimAction.CLAIM)
             ) {
                 false
             } else {
                 if (validators++ == 0) validatorsQuiescent = CountDownLatch(1)
-                current.activeClaimValidation = ClaimActor(Thread.currentThread(), permit)
+                current.claimValidation = Phase.ClaimValidation.InProgress(ClaimActor(Thread.currentThread(), permit))
                 true
             }
         }
@@ -339,8 +352,9 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
             ImplementationArtifact.verifyDirect(declaring, root, data.entries)
             synchronized(gate) {
                 val current = phase as? Phase.Retained
-                check(current != null && !current.retirementRequested && current.associated === result && current.validatedClaim == null)
-                current.validatedClaim = ClaimActor(Thread.currentThread(), permit)
+                val active = (current?.claimValidation as? Phase.ClaimValidation.InProgress)?.actor
+                check(current != null && !current.retirementRequested && current.associated === result && active != null && matchesValidatedClaim(active, permit))
+                current.claimValidation = Phase.ClaimValidation.Validated(active)
             }
             check(runtime.attachDirectPermit(permit, result)) { "Direct claim is no longer available" }
         } finally {
@@ -359,9 +373,9 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
         ): Captured =
             synchronized(gate) {
                 val current = phase as? Phase.Retained
-                val active = current?.activeClaimValidation
+                val active = (current?.claimValidation as? Phase.ClaimValidation.InProgress)?.actor
                 check(current != null && active != null && active.thread === Thread.currentThread() && active.permit === permit)
-                checkNotNull(current.captured)
+                current.captured
             }
 
         fun release(
@@ -369,13 +383,13 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
             permit: DirectClaimPermit,
         ) {
             if (phase is Phase.Retained) {
-                val validated = phase.validatedClaim
-                if (validated != null && validated.thread === Thread.currentThread() && validated.permit === permit) {
-                    phase.validatedClaim = null
+                val actor = when (val validation = phase.claimValidation) {
+                    is Phase.ClaimValidation.InProgress -> validation.actor
+                    is Phase.ClaimValidation.Validated -> validation.actor
+                    Phase.ClaimValidation.None -> null
                 }
-                val active = phase.activeClaimValidation
-                check(active != null && active.thread === Thread.currentThread() && active.permit === permit)
-                phase.activeClaimValidation = null
+                check(actor != null && actor.thread === Thread.currentThread() && actor.permit === permit)
+                phase.claimValidation = Phase.ClaimValidation.None
             }
         }
     }
@@ -503,7 +517,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
                         history = it
                         deliveredResolveError = it as? Error
                     }
-                    phase = Phase.Retained(captured = null, associated = null)
+                    phase = Phase.RetainedSlots
                 }
             },
         )
@@ -640,6 +654,10 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
                 is Phase.Claimed -> Retirement.Transferred
                 is Phase.Complete -> if (current.transferred) Retirement.Transferred else Retirement.Complete(history)
                 is Phase.Unknown -> if (current.transferred) Retirement.Transferred else Retirement.Unknown(checkNotNull(history))
+                Phase.RetainedSlots -> {
+                    phase = Phase.Retiring(Thread.currentThread())
+                    null
+                }
                 is Phase.Retained -> reserveRetainedRetirement(current, validators, history) { phase = Phase.Retiring(Thread.currentThread()) }
             }
         }
@@ -733,6 +751,7 @@ private fun retirementSnapshotFrom(
         is DirectResolutionCapture.Phase.Unknown -> if (observedPhase.transferred) PreparedResolutionRetirement.Transferred(saved) else PreparedResolutionRetirement.Unknown(checkNotNull(saved))
         DirectResolutionCapture.Phase.New,
         is DirectResolutionCapture.Phase.Resolving,
+        DirectResolutionCapture.Phase.RetainedSlots,
         is DirectResolutionCapture.Phase.Retained,
         -> PreparedResolutionRetirement.Pending(saved)
     }
@@ -746,6 +765,7 @@ private fun validationCaptureFor(
         is DirectResolutionCapture.Phase.Claimed -> if (!current.retirementReserved && current.associated === result) current.captured else null
         DirectResolutionCapture.Phase.New,
         is DirectResolutionCapture.Phase.Resolving,
+        DirectResolutionCapture.Phase.RetainedSlots,
         is DirectResolutionCapture.Phase.Retiring,
         is DirectResolutionCapture.Phase.Complete,
         is DirectResolutionCapture.Phase.Unknown,

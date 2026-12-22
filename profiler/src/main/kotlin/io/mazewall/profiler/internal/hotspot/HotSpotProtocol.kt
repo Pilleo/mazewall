@@ -28,7 +28,7 @@ internal class HotSpotProtocol(
     init {
         require(expectedPid > 0 && expectedStartTicks > 0uL)
         if (expectation is HotSpotCaptureExpectation.Observed) {
-            require(expectation.target.pid.value == expectedPid && expectation.target.processStartTicks == expectedStartTicks)
+            require(expectation.target.pid.value == expectedPid && expectation.target.processStartTicks.toULong() == expectedStartTicks)
         }
     }
 
