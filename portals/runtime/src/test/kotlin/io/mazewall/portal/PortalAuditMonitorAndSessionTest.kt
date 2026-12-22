@@ -10,7 +10,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -83,6 +85,7 @@ class PortalAuditMonitorAndSessionTest {
         val socketPath = dir.resolve("s.sock")
         val executor = Executors.newSingleThreadExecutor()
         val connections = AtomicInteger(0)
+        val allowDisconnect = CountDownLatch(1)
         val server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
         try {
             server.bind(UnixDomainSocketAddress.of(socketPath))
@@ -96,6 +99,7 @@ class PortalAuditMonitorAndSessionTest {
                         writeAll(client, "WATCHING\nBOUND\nLIVE\n")
                         writeAll(client, "DENIED 1 1700000000000 1700000000.001:10 fs.open\n")
                         writeAll(client, "DENIED 1 1700000000001 1700000000.002:11 fs.open\n")
+                        allowDisconnect.await(5, TimeUnit.SECONDS)
                         // Invalid frame triggers reconnect with RESUME
                         writeAll(client, "INVALID FRAME\n")
                     }
@@ -121,6 +125,7 @@ class PortalAuditMonitorAndSessionTest {
                 session.awaitWatch(Deadline.afterMillis(5_000))
                 session.awaitIdentification(Deadline.afterMillis(5_000))
                 session.markPublished()
+                allowDisconnect.countDown()
 
                 val deadline = Deadline.afterMillis(5_000)
                 while (!deadline.isExpired() && connections.get() < 2) {
@@ -132,6 +137,7 @@ class PortalAuditMonitorAndSessionTest {
                 assertTrue(firstConnRead.toString().startsWith("PORTAL-LANDLOCK-1 WATCH $workerId "))
             }
         } finally {
+            allowDisconnect.countDown()
             server.close()
             executor.shutdownNow()
             Files.walk(dir).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)

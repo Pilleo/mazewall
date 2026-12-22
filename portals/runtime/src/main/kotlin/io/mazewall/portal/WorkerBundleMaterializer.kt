@@ -108,7 +108,8 @@ public object WorkerBundleMaterializer {
         require(classpath.length <= PortalMeasurementBudget.MAX_CLASSPATH_CHARS) { "worker classpath exceeds character bound" }
         val paths = classpath.split(java.io.File.pathSeparator).map(Path::of)
         require(paths.isNotEmpty() && paths.size <= PortalMeasurementBudget.MAX_CLASSPATH_ENTRIES) { "invalid verified launch classpath" }
-        val directory = requireNotNull(paths.first().parent?.parent) { "worker classpath has no cache root" }
+        val parentDir = requireNotNull(paths.first().parent) { "worker classpath has no cache root" }
+        val directory = requireNotNull(parentDir.parent) { "worker classpath has no cache root" }
         val _ = verifiedPublishedBundle(directory, artifact.sha256, budget)
         WorkerBundleIntegrity.verify(verifiedArtifact(artifact, budget), directory, paths, budget)
     }

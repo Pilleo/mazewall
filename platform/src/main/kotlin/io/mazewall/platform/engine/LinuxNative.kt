@@ -98,9 +98,12 @@ public object LinuxNative : NativeEngine {    @Volatile
      * Represents the result of a native Linux system call.
      *
      * @param T The type of the value returned on success.
+     * @param Handled Whether the result has already been handled at the boundary.
      */
     public sealed interface SyscallResult<out T, out Handled : SyscallHandledState> {
         /** The call succeeded. */
+        // SUPPRESSION-RATIONALE: [abi-compatibility] Public data class; @JvmSynthetic vars track one-shot descriptor receipt consumption without changing ABI or copy/equals semantics.
+        @Suppress("DataClassShouldBeImmutable")
         public data class Success<out T, out Handled : SyscallHandledState>(
             val value: T,
             @get:JvmSynthetic

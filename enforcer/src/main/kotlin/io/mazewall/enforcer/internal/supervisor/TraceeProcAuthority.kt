@@ -103,21 +103,40 @@ internal class TraceeProcAuthority private constructor(
         address: Long,
         length: Int,
     ) {
-        if (address <= 0 || length <= 0 || address > Long.MAX_VALUE - length) throw TraceeAuthorityFailure(NativeConstants.EFAULT)
+        requireValidReadRange(address, length)
         val end = address + length
         var covered = address
         val maps = readFile(proc, "maps", MAX_MAPS_BYTES, engine)
         for (line in maps.lineSequence()) {
-            val range = line.substringBefore(' ').split('-')
-            val first = range.firstOrNull()?.toLongOrNull(16) ?: continue
-            val last = range.getOrNull(1)?.toLongOrNull(16) ?: continue
-            if (first <= covered && covered < last) {
-                if (!line.substringAfter(' ').trimStart().startsWith('r')) throw TraceeAuthorityFailure(NativeConstants.EFAULT)
-                covered = minOf(end, last)
-                if (covered == end) return
-            }
+            val next = advanceReadableCoverage(line, covered, end) ?: continue
+            covered = next
+            if (covered == end) return
         }
         throw TraceeAuthorityFailure(NativeConstants.EFAULT)
+    }
+
+    private fun requireValidReadRange(
+        address: Long,
+        length: Int,
+    ) {
+        if (address <= 0 || length <= 0 || address > Long.MAX_VALUE - length) {
+            throw TraceeAuthorityFailure(NativeConstants.EFAULT)
+        }
+    }
+
+    private fun advanceReadableCoverage(
+        line: String,
+        covered: Long,
+        end: Long,
+    ): Long? {
+        val range = line.substringBefore(' ').split('-')
+        val first = range.firstOrNull()?.toLongOrNull(16)
+        val last = range.getOrNull(1)?.toLongOrNull(16)
+        return when {
+            first == null || last == null || first > covered || covered >= last -> null
+            !line.substringAfter(' ').trimStart().startsWith('r') -> throw TraceeAuthorityFailure(NativeConstants.EFAULT)
+            else -> minOf(end, last)
+        }
     }
 
     // SUPPRESSION-RATIONALE: Malformed or non-executable proc-map records are skipped independently; only a validated readable executable mapping can supply the snapshot.
@@ -125,18 +144,21 @@ internal class TraceeProcAuthority private constructor(
     fun readOnlyNul(): Long {
         val maps = readFile(proc, "maps", MAX_MAPS_BYTES, engine)
         for (line in maps.lineSequence()) {
-            val columns = line.split(' ', limit = 3)
-            val permissions = columns.getOrNull(1) ?: continue
-            if (permissions != "r-xp") continue
-            val bounds = columns[0].split('-')
-            val start = bounds[0].toLongOrNull(16) ?: continue
-            val end = bounds.getOrNull(1)?.toLongOrNull(16) ?: continue
-            if (end <= start) continue
-            val bytes = read(start, minOf(64L, end - start).toInt())
+            val candidate = parseExecutableMapRange(line) ?: continue
+            val bytes = read(candidate.first, minOf(64L, candidate.second - candidate.first).toInt())
             val nul = bytes.indexOf(0)
-            if (nul >= 0) return start + nul
+            if (nul >= 0) return candidate.first + nul
         }
         return 0
+    }
+
+    private fun parseExecutableMapRange(line: String): Pair<Long, Long>? {
+        val columns = line.split(' ', limit = 3)
+        if (columns.getOrNull(1) != "r-xp") return null
+        val bounds = columns[0].split('-')
+        val start = bounds[0].toLongOrNull(16)
+        val end = bounds.getOrNull(1)?.toLongOrNull(16)
+        return if (start != null && end != null && end > start) start to end else null
     }
 
     context(arena: NativeArena)

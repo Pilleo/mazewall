@@ -115,6 +115,7 @@ public object SyscallProbeMatrix {
     /**
      * Architecture-independent structural probes every compiled filter must decide on.
      *
+     * @param arch target CPU architecture used to resolve architecture-specific syscall numbers.
      * @param excludedNrs probes whose NR is named by the policy under test (or force-manipulated,
      *        e.g. ioctl in profiling mode) must be skipped here — structural probes are only
      *        meaningful as *unmatched* decisions.

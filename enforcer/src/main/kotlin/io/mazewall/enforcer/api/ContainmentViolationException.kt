@@ -32,9 +32,11 @@ public enum class ContainmentViolationEvidence {
  * FIRST; locale-sensitive message regexes are only a fallback for third-party exceptions that
  * cross the boundary from JDK/library internals, where no structured signal exists.
  *
- * @param errno kernel errno of the denied decision, when known (see `NativeConstants`).
- * @param syscallNr syscall number whose execution was denied, when known.
- * @param evidence whether Mazewall observed the denial or only has incomplete provenance.
+ * @param message human-readable description of the violation.
+ * @param cause underlying exception that triggered or accompanied the violation, if any.
+ * @property errno kernel errno of the denied decision, when known (see `NativeConstants`).
+ * @property syscallNr syscall number whose execution was denied, when known.
+ * @property evidence whether Mazewall observed the denial or only has incomplete provenance.
  */
 @Suppress("DEPRECATION") // SUPPRESSION-RATIONALE: [abi-compatibility] Extends deprecated io.mazewall.enforcer.ContainmentViolationException so legacy catch blocks keep matching.
 public class ContainmentViolationException(

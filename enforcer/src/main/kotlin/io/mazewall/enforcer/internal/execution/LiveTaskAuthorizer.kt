@@ -45,7 +45,7 @@ internal object LiveTaskAuthorizer {
         val target = rawPath?.let(plan::resolveLiveRead)
         val narrowed =
             target != null &&
-                isTargetNarrowed(target.purpose, route, Tid(request.tid), checkNotNull(rawPath), first, bootstrap)
+                isTargetNarrowed(target.purpose, route, Tid(request.tid), rawPath, first, bootstrap)
         val revalidated = if (narrowed) secondSnapshot(lease, first) else null
         return if (target != null && isRevalidatedMatch(lease, first, revalidated, expectedArgs, isCurrent)) {
             LiveAuthorizationVerdict.AuthorizeRead(

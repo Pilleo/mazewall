@@ -21,7 +21,7 @@ internal fun containmentFailureForCaller(failure: Throwable): Throwable {
     val structured = diagnostic?.violation
     return when {
         diagnostic == null -> failure
-        failure === structured -> checkNotNull(structured)
+        structured != null && failure === structured -> structured
         else ->
             ContainmentViolationException(
                 message = "Task reported a containment policy violation",

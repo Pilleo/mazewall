@@ -228,31 +228,41 @@ internal object SocketHelperMain {
         channel: io.mazewall.platform.fd.FileDescriptor<FileDescriptorRole.UnixSocket, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership.Owned>,
         result: SocketHelperResult,
     ) {
-                try {
-                    when (result) {
-                        is SocketHelperResult.Authority -> throw IOException("Authority reply in socket protocol")
-                        SocketHelperResult.Connected -> output.writeByte(0)
-                        is SocketHelperResult.Failed -> {
-                            output.writeByte(1)
-                            output.writeInt(result.errno)
-                        }
-                        is SocketHelperResult.Accepted -> {
-                            output.writeByte(2)
-                            output.writeInt(result.length)
-                            SocketHelperProtocol.writeBytes(output, result.address)
-                            output.flush()
-                            if (!RealSocketManager.sendDescriptor(channel, result.descriptor.handle)) throw IOException("Accepted descriptor send failed")
-                        }
-                        is SocketHelperResult.Opened -> {
-                            output.writeByte(SocketHelperProtocol.OPENED_RESULT)
-                            output.flush()
-                            if (!RealSocketManager.sendDescriptor(channel, result.descriptor.handle)) throw IOException("Opened descriptor send failed")
-                        }
-                    }
-                    output.flush()
-                } finally {
-                    result.dispose()
+        try {
+            when (result) {
+                is SocketHelperResult.Authority -> throw IOException("Authority reply in socket protocol")
+                SocketHelperResult.Connected -> output.writeByte(0)
+                is SocketHelperResult.Failed -> {
+                    output.writeByte(1)
+                    output.writeInt(result.errno)
                 }
+                is SocketHelperResult.Accepted -> {
+                    output.writeByte(2)
+                    output.writeInt(result.length)
+                    SocketHelperProtocol.writeBytes(output, result.address)
+                    output.flush()
+                    sendDescriptorOrThrow(channel, result.descriptor, "Accepted descriptor send failed")
+                }
+                is SocketHelperResult.Opened -> {
+                    output.writeByte(SocketHelperProtocol.OPENED_RESULT)
+                    output.flush()
+                    sendDescriptorOrThrow(channel, result.descriptor, "Opened descriptor send failed")
+                }
+            }
+            output.flush()
+        } finally {
+            result.dispose()
+        }
+    }
+
+    private fun sendDescriptorOrThrow(
+        channel: io.mazewall.platform.fd.FileDescriptor<FileDescriptorRole.UnixSocket, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership.Owned>,
+        descriptor: SupervisorOwnedFd,
+        errorMessage: String,
+    ) {
+        if (!RealSocketManager.sendDescriptor(channel, descriptor.handle)) {
+            throw IOException(errorMessage)
+        }
     }
 }
 

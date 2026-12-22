@@ -270,8 +270,8 @@ private sealed interface CloseOutcome {
  *
  * @param R The role of this file descriptor (e.g., [FileDescriptorRole.UnixSocket], [FileDescriptorRole.Ruleset]).
  * @param S The state of this file descriptor (e.g., [FdState.Open], [FdState.Closed]).
- * @property value The raw integer file descriptor.
- * @property arena An optional [NativeArena] that owns the native memory lifetime of this descriptor.
+ * @param O The ownership contract for this descriptor ([FdOwnership.Owned] or [FdOwnership.Borrowed]).
+ * @param lifecycle Internal shared lifecycle holder backing [value], [arena], and close state.
  */
 @MazewallInternal
 public class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O : FdOwnership> internal constructor(

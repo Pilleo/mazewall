@@ -34,9 +34,9 @@ public sealed interface SyscallEventState {
  * @param S The resolution state of the event (e.g., [SyscallEventState.Raw], [SyscallEventState.Resolved]).
  * @property tid The Thread ID (LWP) of the process that triggered the system call.
  * @property syscallName The mnemonic name of the system call (e.g., "OPENAT").
- * @property args The raw register arguments captured from the kernel.
- * @property paths The list of resolved filesystem paths extracted from the tracee's memory.
- * @property stackTrace The captured JVM stack trace of the triggering thread, if available.
+ * @param args The raw register arguments captured from the kernel.
+ * @param paths The list of resolved filesystem paths extracted from the tracee's memory.
+ * @param stackTrace The captured JVM stack trace of the triggering thread, if available.
  */
 @OptIn(ExperimentalStdlibApi::class)
 @JvmExposeBoxed

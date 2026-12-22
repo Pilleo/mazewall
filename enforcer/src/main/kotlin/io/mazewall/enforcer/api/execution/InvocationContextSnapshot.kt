@@ -15,5 +15,8 @@ public class InvocationContextSnapshot(
 ) {
     private val metadata = java.util.Map.copyOf(metadata)
 
-    internal fun apply(): AutoCloseable = checkNotNull(installer.apply(metadata)) { "Context installer must return restoration" }
+    internal fun apply(): AutoCloseable {
+        val restoration: AutoCloseable? = installer.apply(metadata)
+        return checkNotNull(restoration) { "Context installer must return restoration" }
+    }
 }

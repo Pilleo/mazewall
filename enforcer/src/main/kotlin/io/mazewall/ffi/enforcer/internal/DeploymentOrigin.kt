@@ -45,7 +45,9 @@ internal data class DeploymentOrigin(
 
     companion object {
         fun of(type: Class<*>): DeploymentOrigin {
-            val source = checkNotNull(type.protectionDomain?.codeSource?.location) { "Implementation has no resolvable code source" }
+            val protectionDomain = checkNotNull(type.protectionDomain) { "Implementation has no resolvable code source" }
+            val codeSource = checkNotNull(protectionDomain.codeSource) { "Implementation has no resolvable code source" }
+            val source = checkNotNull(codeSource.location) { "Implementation has no resolvable code source" }
             return when (source.protocol) {
                 "file" -> DeploymentOrigin(Path.of(source.toURI()).toAbsolutePath().normalize(), null)
                 "jar" -> parseBoot(source.toExternalForm(), "")

@@ -42,10 +42,15 @@ internal object TraceeAuthorityProtocol {
     fun readRequest(input: DataInputStream): Pair<SeccompNotification, List<String>> {
         val notification = SeccompNotification(input.readLong(), input.readInt(), input.readInt(), input.readInt(), LongArray(REGISTER_COUNT) { input.readLong() })
         if (notification.pid <= 0) throw IOException("Invalid authority tracee identity")
+        val roots = readBypassRoots(input)
+        return notification to roots
+    }
+
+    private fun readBypassRoots(input: DataInputStream): List<String> {
         val count = bounded(input.readInt(), 0..MAX_ROOTS, "bypass roots")
         val roots = List(count) { readPath(input) ?: throw IOException("Null bypass root") }
         if (roots.any { !it.startsWith('/') }) throw IOException("Relative bypass root")
-        return notification to roots
+        return roots
     }
 
     fun writeSnapshot(

@@ -94,8 +94,12 @@ internal object SbobProjector {
             }
             return BehavioralSections.fromSpec(spec)
         }
+        val nonNullContainer =
+            requireNotNull(container) {
+                "Grouped RuntimeProfile '${document.metadata.name}' requires a container name for projection"
+            }
         val requestedContainer =
-            requireNotNull(container?.takeIf(String::isNotBlank)) {
+            requireNotNull(nonNullContainer.takeIf(String::isNotBlank)) {
                 "Grouped RuntimeProfile '${document.metadata.name}' requires a container name for projection"
             }
         val candidates =

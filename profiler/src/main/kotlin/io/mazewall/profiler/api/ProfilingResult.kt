@@ -5,9 +5,13 @@ import io.mazewall.profiler.api.TraceEvent
 /**
  * The result of a [Profiler.profile] invocation.
  *
- * @param value    The value returned by the profiled lambda.
- * @param behavior Everything the profiler observed during the run.
+ * @param T The type of value returned by the profiled lambda.
+ * @property value    The value returned by the profiled lambda.
+ * @property behavior Everything the profiler observed during the run.
  * @param stackProfile Map of events to their captured stack traces.
+ * @param coverage Measured coverage metadata for the profiled run.
+ * @param observations Recorded observation events associated with the result.
+ * @param structuredOwner Optional owner retaining structured profiling evidence.
  *
  * To compile a policy: result.toPolicy() (refuses incomplete coverage)
  * To get DSL:          result.toDsl() (same coverage gate as toPolicy)
