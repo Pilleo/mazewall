@@ -330,9 +330,9 @@ internal object UniverseScanner {
             jarManifestModules: MutableSet<String>,
         ) {
             if (entryName == JAR_MANIFEST) {
-                OfflineMetadataRepoResolver.extractManifestModuleNames(bytes, jarManifestModules)
+                ClasspathCoordinateIndex.extractManifestModuleNames(bytes, jarManifestModules)
             } else if (entryName.startsWith("META-INF/maven/") && entryName.endsWith("/pom.properties")) {
-                OfflineMetadataRepoResolver.parsePomProperties(bytes)?.let { (coord, ver) ->
+                ClasspathCoordinateIndex.parsePomProperties(bytes)?.let { (coord, ver) ->
                     jarCoords.computeIfAbsent(coord) { sortedSetOf() }.add(ver)
                 }
             }
