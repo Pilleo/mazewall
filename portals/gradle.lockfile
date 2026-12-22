@@ -68,6 +68,7 @@ org.jetbrains.kotlin:kotlin-analysis-api-intellij-api-surface-components:2.5.0=k
 org.jetbrains.kotlin:kotlin-analysis-api-intellij-implementation-components:2.5.0=ktlint,ktlintRuleset
 org.jetbrains.kotlin:kotlin-analysis-api-platform-interface:2.5.0=ktlint,ktlintRuleset
 org.jetbrains.kotlin:kotlin-analysis-api-surface:2.5.0=ktlint,ktlintRuleset
+org.jetbrains.kotlin:kotlin-metadata-jvm:2.4.21=dependencyAnalysisKotlinMetadataClasspath
 org.jetbrains.kotlin:kotlin-reflect:2.3.21=ktlint,ktlintRuleset
 org.jetbrains.kotlin:kotlin-stdlib:2.5.0=ktlint,ktlintReporter,ktlintRuleset
 org.jetbrains.kotlinx:kotlinx-collections-immutable-jvm:0.5.1=ktlint,ktlintRuleset

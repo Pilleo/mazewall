@@ -17,6 +17,8 @@ slf4j = "2.0.20"
 junitPlatform = "6.1.3"
 springBoot4 = "4.2.1"
 snakeyamlEngine = "3.2"
+dependencyAnalysis = "3.21.0"
+pmd = "7.30.0"
 
 [libraries]
 kotlinGradlePlugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
@@ -42,6 +44,10 @@ junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher
 pitest-gradle-plugin = { module = "info.solidsoft.gradle.pitest:gradle-pitest-plugin", version.ref = "pitest" }
 spring-boot4-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "springBoot4" }
 snakeyaml-engine = { module = "org.snakeyaml:snakeyaml-engine", version.ref = "snakeyamlEngine" }
+dependency-analysis-gradle-plugin = { module = "com.autonomousapps:dependency-analysis-gradle-plugin", version.ref = "dependencyAnalysis" }
+pmd-cli = { module = "net.sourceforge.pmd:pmd-cli", version.ref = "pmd" }
+pmd-kotlin = { module = "net.sourceforge.pmd:pmd-kotlin", version.ref = "pmd" }
+pmd-java = { module = "net.sourceforge.pmd:pmd-java", version.ref = "pmd" }
 
 [plugins]
 kotlin = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

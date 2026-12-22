@@ -105,9 +105,24 @@ internal object RuntimeProfileDecoder {
             extra = YamlSupport.extractExtra(map, metadataKeys),
         )
 
-    private fun decodeSpec(map: Map<String, Any?>): Spec =
-        Spec(
-            architectures = map.optionalStringList("architectures"),
+    private data class DecodedProfileBody(
+        val capabilities: List<String>,
+        val execs: List<ExecCall>,
+        val opens: List<OpenCall>,
+        val syscalls: List<String>,
+        val endpoints: List<Endpoint>,
+        val ingress: List<NetworkNeighbor>,
+        val egress: List<NetworkNeighbor>,
+        val seccompProfile: JsonElement?,
+        val imageID: String?,
+        val imageTag: String?,
+        val rulePolicies: Map<String, JsonElement>?,
+        val identifiedCallStacks: JsonElement?,
+        val subtract: Subtract?,
+    )
+
+    private fun decodeProfileBody(map: Map<String, Any?>): DecodedProfileBody =
+        DecodedProfileBody(
             capabilities = map.optionalStringList("capabilities"),
             execs = map.optionalMapList("execs").map(::decodeExec),
             opens = map.optionalMapList("opens").map(::decodeOpen),
@@ -121,6 +136,25 @@ internal object RuntimeProfileDecoder {
             rulePolicies = decodeJsonMap(map.optionalMap("rulePolicies")),
             identifiedCallStacks = map["identifiedCallStacks"]?.let(YamlSupport::toJsonElement),
             subtract = map.optionalMap("subtract")?.let(::decodeSubtract),
+        )
+
+    private fun decodeSpec(map: Map<String, Any?>): Spec {
+        val body = decodeProfileBody(map)
+        return Spec(
+            architectures = map.optionalStringList("architectures"),
+            capabilities = body.capabilities,
+            execs = body.execs,
+            opens = body.opens,
+            syscalls = body.syscalls,
+            endpoints = body.endpoints,
+            ingress = body.ingress,
+            egress = body.egress,
+            seccompProfile = body.seccompProfile,
+            imageID = body.imageID,
+            imageTag = body.imageTag,
+            rulePolicies = body.rulePolicies,
+            identifiedCallStacks = body.identifiedCallStacks,
+            subtract = body.subtract,
             matchLabels = map.optionalMap("matchLabels")?.mapValues { it.value?.toString().orEmpty() },
             matchExpressions = decodeJsonList(map["matchExpressions"]),
             containers = decodeContainerList(map, "containers"),
@@ -128,6 +162,7 @@ internal object RuntimeProfileDecoder {
             ephemeralContainers = decodeContainerList(map, "ephemeralContainers"),
             extra = YamlSupport.extractExtra(map, specKeys),
         )
+    }
 
     private fun decodeContainerList(
         map: Map<String, Any?>,
@@ -139,24 +174,26 @@ internal object RuntimeProfileDecoder {
             map.optionalMapList(key).map(::decodeContainer)
         }
 
-    private fun decodeContainer(map: Map<String, Any?>): ContainerSpec =
-        ContainerSpec(
+    private fun decodeContainer(map: Map<String, Any?>): ContainerSpec {
+        val body = decodeProfileBody(map)
+        return ContainerSpec(
             name = map.requireString("name", "container"),
-            capabilities = map.optionalStringList("capabilities"),
-            execs = map.optionalMapList("execs").map(::decodeExec),
-            opens = map.optionalMapList("opens").map(::decodeOpen),
-            syscalls = map.optionalStringList("syscalls"),
-            endpoints = map.optionalMapList("endpoints").map(::decodeEndpoint),
-            ingress = map.optionalMapList("ingress").map(::decodeNeighbor),
-            egress = map.optionalMapList("egress").map(::decodeNeighbor),
-            seccompProfile = map["seccompProfile"]?.let(YamlSupport::toJsonElement),
-            imageID = map.optionalString("imageID"),
-            imageTag = map.optionalString("imageTag"),
-            rulePolicies = decodeJsonMap(map.optionalMap("rulePolicies")),
-            identifiedCallStacks = map["identifiedCallStacks"]?.let(YamlSupport::toJsonElement),
-            subtract = map.optionalMap("subtract")?.let(::decodeSubtract),
+            capabilities = body.capabilities,
+            execs = body.execs,
+            opens = body.opens,
+            syscalls = body.syscalls,
+            endpoints = body.endpoints,
+            ingress = body.ingress,
+            egress = body.egress,
+            seccompProfile = body.seccompProfile,
+            imageID = body.imageID,
+            imageTag = body.imageTag,
+            rulePolicies = body.rulePolicies,
+            identifiedCallStacks = body.identifiedCallStacks,
+            subtract = body.subtract,
             extra = YamlSupport.extractExtra(map, containerKeys),
         )
+    }
 
     private fun decodeExec(map: Map<String, Any?>): ExecCall =
         ExecCall(

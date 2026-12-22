@@ -54,7 +54,6 @@ dependencies {
     api(project(":sbob:schema"))
     api(project(":sbob:core"))
     api(project(":sbob:graalvm-feature"))
-    implementation(libs.kotlinxSerialization)
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)

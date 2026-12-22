@@ -197,7 +197,6 @@ dependencies {
 
     testImplementation("org.springframework.boot:spring-boot")
     testImplementation("org.springframework.boot:spring-boot-autoconfigure")
-    testImplementation("org.springframework.boot:spring-boot-actuator")
     testImplementation("org.springframework.boot:spring-boot-test")
     testImplementation("org.springframework:spring-test")
     testImplementation("org.assertj:assertj-core")

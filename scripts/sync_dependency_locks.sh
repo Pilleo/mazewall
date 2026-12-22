@@ -100,6 +100,10 @@ allprojects {
                 .forEach { cfg -> cfg.resolve() }
             proj.configurations
                 .filter { it.isCanBeResolved }
+                .filterNot { cfg ->
+                    cfg.attributes.keySet().any { it.name == "dagp.internal.artifacts" } ||
+                        cfg.attributes.getAttribute(org.gradle.api.attributes.Category.CATEGORY_ATTRIBUTE)?.name == "dependency-analysis"
+                }
                 .forEach { cfg -> cfg.resolve() }
         }
     }
