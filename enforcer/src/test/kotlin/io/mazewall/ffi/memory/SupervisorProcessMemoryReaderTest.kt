@@ -4,7 +4,7 @@ import io.mazewall.enforcer.api.*
 import io.mazewall.enforcer.api.ContainmentViolationException
 import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.enforcer.api.MockNativeMemory
-import io.mazewall.ffi.enforcer.memory.SupervisorProcessMemoryReader
+import io.mazewall.enforcer.internal.supervisor.SupervisorProcessMemoryReader
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.*

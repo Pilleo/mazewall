@@ -1,4 +1,4 @@
-package io.mazewall.ffi.enforcer.memory
+package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.enforcer.api.ContainmentViolationException
 import io.mazewall.ffi.memory.NativeArena

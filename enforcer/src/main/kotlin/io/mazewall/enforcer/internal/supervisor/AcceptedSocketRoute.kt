@@ -1,6 +1,5 @@
 package io.mazewall.enforcer.internal.supervisor
 
-import io.mazewall.ffi.enforcer.memory.SupervisorProcessMemoryReader
 import io.mazewall.ffi.enforcer.memory.SupervisorProcessMemoryWriter
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
