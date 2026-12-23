@@ -6,9 +6,13 @@ import io.mazewall.sbob.runtime.ClassLoadDecision
 import io.mazewall.sbob.runtime.ClassLoadRequest
 import io.mazewall.sbob.runtime.LoaderKind
 import io.mazewall.sbob.runtime.SbobObservationRecorder
+import java.io.IOException
 import java.lang.classfile.ClassFile
 import java.lang.classfile.attribute.NestHostAttribute
 import java.lang.instrument.ClassFileTransformer
+import java.net.URISyntaxException
+import java.nio.file.FileSystemNotFoundException
+import java.nio.file.Path
 import java.security.ProtectionDomain
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
@@ -27,6 +31,9 @@ public class SbobClassFileTransformer(
     private val observeRecorder: SbobObservationRecorder? = null,
 ) : ClassFileTransformer {
     private val platformClassLoader: ClassLoader? = ClassLoader.getPlatformClassLoader()
+    private val agentCodeSourcePath: Path? =
+        canonicalCodeSourcePath(SbobClassFileTransformer::class.java.protectionDomain)
+            ?: canonicalCodeSourcePath(SbobAgent::class.java.protectionDomain)
 
     /** Intercepts module-aware class definition and retransformation events. */
     public override fun transform(
@@ -36,7 +43,7 @@ public class SbobClassFileTransformer(
         classBeingRedefined: Class<*>?,
         protectionDomain: ProtectionDomain?,
         classfileBuffer: ByteArray?,
-    ): ByteArray? = evaluateTransform(module, loader, className, classBeingRedefined != null, classfileBuffer)
+    ): ByteArray? = evaluateTransform(module, loader, className, classBeingRedefined != null, protectionDomain, classfileBuffer)
 
     /** Intercepts classical 5-argument class definition and retransformation events. */
     public override fun transform(
@@ -45,17 +52,18 @@ public class SbobClassFileTransformer(
         classBeingRedefined: Class<*>?,
         protectionDomain: ProtectionDomain?,
         classfileBuffer: ByteArray?,
-    ): ByteArray? = evaluateTransform(null, loader, className, classBeingRedefined != null, classfileBuffer)
+    ): ByteArray? = evaluateTransform(null, loader, className, classBeingRedefined != null, protectionDomain, classfileBuffer)
 
     private fun evaluateTransform(
         module: Module?,
         loader: ClassLoader?,
         className: String?,
         isRedefinition: Boolean,
+        protectionDomain: ProtectionDomain?,
         classfileBuffer: ByteArray?,
     ): ByteArray? {
         val bytes = classfileBuffer ?: return null
-        val loaderKind = classifyLoader(module, loader, className)
+        val loaderKind = classifyLoader(module, loader, className, protectionDomain)
         val isHidden = className == null
         val request = buildRequest(loaderKind, className, isHidden, isRedefinition, bytes)
         return when (val decision = guardEngine.evaluate(request)) {
@@ -140,6 +148,7 @@ public class SbobClassFileTransformer(
         module: Module?,
         loader: ClassLoader?,
         className: String?,
+        protectionDomain: ProtectionDomain?,
     ): LoaderKind =
         when {
             loader == null || loader === platformClassLoader || isBootLayerNamedModule(module) -> LoaderKind.BOOTSTRAP
@@ -147,13 +156,39 @@ public class SbobClassFileTransformer(
             loader === systemClassLoader ->
                 if (className != null && className.startsWith(BOOT_LOADER_PREFIX)) {
                     LoaderKind.APP_CLASSLOADER
-                } else if (loader === agentClassLoader) {
+                } else if (loader === agentClassLoader && isFromAgentCodeSource(protectionDomain)) {
                     LoaderKind.AGENT
                 } else {
                     LoaderKind.APP_CLASSLOADER
                 }
             else -> LoaderKind.LAUNCHED_CLASSLOADER
         }
+
+    private fun isFromAgentCodeSource(protectionDomain: ProtectionDomain?): Boolean {
+        val expected = agentCodeSourcePath ?: return false
+        return canonicalCodeSourcePath(protectionDomain) == expected
+    }
+
+    private fun canonicalCodeSourcePath(protectionDomain: ProtectionDomain?): Path? {
+        val location = protectionDomain?.codeSource?.location ?: return null
+        if (location.protocol != "file") {
+            return null
+        }
+        return try {
+            val path = Path.of(location.toURI())
+            try {
+                path.toRealPath()
+            } catch (_: IOException) {
+                path.toAbsolutePath().normalize()
+            }
+        } catch (_: URISyntaxException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: FileSystemNotFoundException) {
+            null
+        }
+    }
 
     private fun isBootLayerNamedModule(module: Module?): Boolean = module != null && module.isNamed && module.layer === ModuleLayer.boot()
 
@@ -168,7 +203,13 @@ public class SbobClassFileTransformer(
     private fun extractProxyInterfaces(bytes: ByteArray): List<String> =
         try {
             val model = ClassFile.of().parse(bytes)
-            model.interfaces().map { it.asInternalName() }
+            val superName = model.superclass().orElse(null)?.asInternalName()
+            val isFinal = (model.flags().flagsMask() and ClassFile.ACC_FINAL) != 0
+            if (superName != JDK_PROXY_SUPERCLASS || !isFinal) {
+                listOf(MALFORMED_CLASSFILE_SENTINEL)
+            } else {
+                model.interfaces().map { it.asInternalName() }
+            }
         } catch (_: IllegalArgumentException) {
             listOf(MALFORMED_CLASSFILE_SENTINEL)
         }
@@ -188,6 +229,7 @@ public class SbobClassFileTransformer(
 
     public companion object {
         private const val BOOT_LOADER_PREFIX = "org/springframework/boot/loader/"
+        private const val JDK_PROXY_SUPERCLASS = "java/lang/reflect/Proxy"
         private const val MALFORMED_CLASSFILE_SENTINEL = "<malformed-classfile>"
         private val skippedCallerPrefixes =
             listOf(

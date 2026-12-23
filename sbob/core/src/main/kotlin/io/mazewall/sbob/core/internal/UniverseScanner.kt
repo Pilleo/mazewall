@@ -20,7 +20,6 @@ import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.TreeMap
 import java.util.jar.Manifest
-import java.util.zip.ZipInputStream
 import kotlin.io.path.invariantSeparatorsPathString
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
@@ -33,7 +32,7 @@ internal object UniverseScanner {
         scan: ZipHygieneScanner.CentralDirectoryScan,
     ): ClasspathUniverse {
         val unsealedSha = Sha256.hex(rawJarBytes)
-        val rawEntries = readZipEntries(rawJarBytes)
+        val (_, rawEntries) = ZipHygieneScanner.readVerifiedEntries(rawJarBytes, jarFileName)
         val builder = UniverseBuilder(
             runtimeKind = RuntimeKind.HOTSPOT_AOT,
             packagingLayout = layout,
@@ -177,21 +176,6 @@ internal object UniverseScanner {
         digest.update(content)
     }
 
-    private fun readZipEntries(rawJarBytes: ByteArray): Map<String, ByteArray> {
-        val entries = TreeMap<String, ByteArray>()
-        ZipInputStream(ByteArrayInputStream(rawJarBytes)).use { zis ->
-            var entry = zis.nextEntry
-            while (entry != null) {
-                if (!entry.isDirectory) {
-                    entries[entry.name] = zis.readAllBytes()
-                }
-                zis.closeEntry()
-                entry = zis.nextEntry
-            }
-        }
-        return entries
-    }
-
     private class UniverseBuilder(
         private val runtimeKind: RuntimeKind,
         private val packagingLayout: PackagingLayout,
@@ -239,35 +223,18 @@ internal object UniverseScanner {
             canonicalEntries.putIfAbsent(jarEntryPath, jarBytes)
             val jarName = jarEntryPath.substringAfterLast('/')
             libraryJarNames.add(jarName)
-            val nestedScan = ZipHygieneScanner.scanBytes(jarBytes, jarEntryPath, allowDuplicateDirectories = true)
-            val seen = HashSet<String>()
+            val (_, nestedEntries) = ZipHygieneScanner.readVerifiedEntries(jarBytes, jarEntryPath, allowDuplicateDirectories = true)
             val insertedBase = HashSet<String>()
             val versioned = HashMap<String, MutableMap<Int, ByteArray>>()
             val jarCoords = TreeMap<String, MutableSet<String>>()
             val jarManifestModules = sortedSetOf<String>()
             val jarClasses = sortedSetOf<String>()
             var multiRelease = false
-            ZipInputStream(ByteArrayInputStream(jarBytes)).use { zis ->
-                var nested = zis.nextEntry
-                while (nested != null) {
-                    if (!nested.isDirectory) {
-                        ZipHygieneScanner.validateEntryName(nested.name, seen)
-                        val bytes = zis.readAllBytes()
-                        recordJarMetadata(nested.name, bytes, jarCoords, jarManifestModules)
-                        if (ingestLibraryJarEntry(nested.name, bytes, versioned, insertedBase, jarName, jarClasses)) {
-                            multiRelease = true
-                        }
-                    }
-                    zis.closeEntry()
-                    nested = zis.nextEntry
+            for ((entryName, bytes) in nestedEntries) {
+                recordJarMetadata(entryName, bytes, jarCoords, jarManifestModules)
+                if (ingestLibraryJarEntry(entryName, bytes, versioned, insertedBase, jarName, jarClasses)) {
+                    multiRelease = true
                 }
-            }
-            val cdFiles = nestedScan.entryNames.filterNot { it.endsWith("/") }.toSet()
-            if (seen != cdFiles) {
-                throw SbobFailureException(
-                    ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
-                    "ZIP Central Directory and local file headers diverge in nested library JAR: $jarEntryPath",
-                )
             }
             if (multiRelease) {
                 mergeVersionedOverlays(versioned, insertedBase, jarName, jarClasses)

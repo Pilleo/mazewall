@@ -46,6 +46,18 @@ class SbobAgentSubprocessTest {
         assertTrue(poisonRun.stdout.contains("POISON_BLOCKED"), "Expected POISON_BLOCKED, stdout=${poisonRun.stdout}")
         assertTrue(poisonRun.stderr.contains("POISON_CLASS"), "Expected POISON_CLASS diagnostic, stderr=${poisonRun.stderr}")
 
+        val systemBypassRun =
+            runChildAgent(
+                javaBin,
+                agentJar,
+                emptyList(),
+                sealedJar,
+                listOf("--load-system-class", "com.acme.orders.RootClasspathLeak"),
+            )
+        assertEquals(0, systemBypassRun.exitCode, "AppClassLoader poison should be caught by test driver, stderr=${systemBypassRun.stderr}")
+        assertTrue(systemBypassRun.stdout.contains("POISON_BLOCKED"), "Expected POISON_BLOCKED for AppClassLoader class, stdout=${systemBypassRun.stdout}")
+        assertTrue(systemBypassRun.stderr.contains("POISON_CLASS"), "Expected POISON_CLASS diagnostic for AppClassLoader class, stderr=${systemBypassRun.stderr}")
+
         val aotDisabled = runChildAgent(javaBin, agentJar, listOf("-Dspring.aot.enabled=false"), sealedJar)
         assertEquals(ExitCode.ERR_MISSING_SPRING_AOT.code, aotDisabled.exitCode)
         assertTrue(aotDisabled.stderr.contains("ERR_MISSING_SPRING_AOT"))
@@ -153,6 +165,7 @@ class SbobAgentSubprocessTest {
                     aotInitJava(),
                 ),
                 writeJavaSource(srcDir, "com/acme/orders/DeadGadget.java", deadGadgetJava()),
+                writeJavaSource(srcDir, "com/acme/orders/RootClasspathLeak.java", rootClasspathLeakJava()),
             )
         val compiler = requireNotNull(ToolProvider.getSystemJavaCompiler()) { "JDK javac required" }
         compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8).use { fm ->
@@ -193,7 +206,11 @@ class SbobAgentSubprocessTest {
             for (path in compiledFiles) {
                 val rel = outDir.relativize(path).invariantSeparatorsPathString
                 val target =
-                    if (rel.startsWith("org/springframework/boot/loader/")) rel else "BOOT-INF/classes/$rel"
+                    if (rel.startsWith("org/springframework/boot/loader/") || rel == "com/acme/orders/RootClasspathLeak.class") {
+                        rel
+                    } else {
+                        "BOOT-INF/classes/$rel"
+                    }
                 putZipBytes(jos, target, Files.readAllBytes(path))
             }
         }
@@ -275,6 +292,15 @@ class SbobAgentSubprocessTest {
             public static void exec() throws Exception {
                 new ProcessBuilder("true").start();
             }
+        }
+        """.trimIndent()
+
+    private fun rootClasspathLeakJava(): String =
+        """
+        package com.acme.orders;
+
+        public final class RootClasspathLeak {
+            public static void ping() {}
         }
         """.trimIndent()
 

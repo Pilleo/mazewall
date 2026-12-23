@@ -52,8 +52,6 @@ public object SbobPolicyCompiler {
     private const val AF_INET6 = 10
     private const val AF_NETLINK = 16
 
-    private val baselineSocketDomains: Set<Int> = setOf(AF_UNIX, AF_INET, AF_INET6, AF_NETLINK)
-
     private val ioUringSyscalls: Set<Syscall> =
         setOf(
             Syscall.IO_URING_SETUP,
@@ -135,6 +133,26 @@ public object SbobPolicyCompiler {
             JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET,
         )
 
+    private fun computeAllowedSocketDomains(absent: Set<JvmEffect>): Set<Int> {
+        if (socketCreationEffects.all { it in absent }) {
+            return emptySet()
+        }
+        val allowIp =
+            JvmEffect.JVM_EFFECT_NET_CONNECT_TCP !in absent ||
+                JvmEffect.JVM_EFFECT_NET_DATAGRAM !in absent ||
+                JvmEffect.JVM_EFFECT_NET_BIND_LISTEN !in absent
+        return buildSet {
+            if (JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET !in absent) {
+                add(AF_UNIX)
+            }
+            if (allowIp) {
+                add(AF_INET)
+                add(AF_INET6)
+            }
+            add(AF_NETLINK)
+        }
+    }
+
     internal val w0SinkWritePaths: Set<Path> =
         setOf(
             Path.of("/dev/null"),
@@ -188,7 +206,7 @@ public object SbobPolicyCompiler {
             landlockWritePaths = landlockWrites,
             requiresIoUringPerTaskRestriction = !ioUringAbsent,
             allowIoUringConnect = JvmEffect.JVM_EFFECT_NET_CONNECT_TCP in profile.processEffects.required,
-            allowedSocketDomains = baselineSocketDomains,
+            allowedSocketDomains = computeAllowedSocketDomains(absent),
         )
     }
 
@@ -199,32 +217,33 @@ public object SbobPolicyCompiler {
     ): StageK1Plan {
         val runtime = toEnforcerRuntime(profile.runtimeKind)
         val drops = profile.processEffects.steadyStatePostStartupDrop.toSet()
+        val cumulativeDenied = profile.processEffects.absentAndDenied.toSet() + drops
         val writeProfile = profile.processEffects.writeProfile
         val droppedWrite = JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in drops
         val enforcePathWriteDeny = droppedWrite && writableOverridePaths.isEmpty()
-        val droppedSyscalls = collectStageK1Syscalls(drops, enforcePathWriteDeny)
+        val droppedSyscalls = collectStageK1Syscalls(drops, cumulativeDenied, enforcePathWriteDeny)
         val builder = ProcessPolicyBuilder.denyList(runtime)
         for (syscall in droppedSyscalls) {
             builder.block(syscall)
         }
         val narrowedLandlock =
             when (writeProfile) {
-                WriteProfile.W2 ->
+                WriteProfile.W1, WriteProfile.W2 ->
                     when {
                         writableOverridePaths.isNotEmpty() -> w0SinkWritePaths + writableOverridePaths
                         droppedWrite -> w0SinkWritePaths
                         else -> null
                     }
-                WriteProfile.W0, WriteProfile.W1 -> if (droppedWrite) w0SinkWritePaths else null
+                WriteProfile.W0 -> if (droppedWrite) w0SinkWritePaths else null
             }
-        val pathScopedW2 = writeProfile == WriteProfile.W2 && writableOverridePaths.isNotEmpty()
+        val pathScopedNarrowing = (writeProfile == WriteProfile.W1 || writeProfile == WriteProfile.W2) && writableOverridePaths.isNotEmpty()
         return StageK1Plan(
             runtimeProfile = runtime,
             writeProfile = writeProfile,
             seccompPolicy = builder.build(),
             droppedSyscalls = droppedSyscalls,
             landlockNarrowedWritePaths = narrowedLandlock,
-            requiresPathScopedLandlockTsync = pathScopedW2,
+            requiresPathScopedLandlockTsync = pathScopedNarrowing,
             phase0PreInitClasses = profile.classUniverse.phase0PreInitClasses,
             verifyNoIoUringSqThread = JvmEffect.JVM_EFFECT_IO_URING in profile.processEffects.required,
         )
@@ -259,17 +278,24 @@ public object SbobPolicyCompiler {
         if (enforcePathWriteDeny) {
             blocked.addAll(pathWriteMutateSyscalls)
         }
+        if (socketCreationEffects.all { it in absent }) {
+            blocked.add(Syscall.SOCKET)
+        }
         return blocked
     }
 
     private fun collectStageK1Syscalls(
         drops: Set<JvmEffect>,
+        cumulativeDenied: Set<JvmEffect>,
         enforcePathWriteDeny: Boolean,
     ): Set<Syscall> {
         val blocked = linkedSetOf<Syscall>()
         addCommonEffectDenials(drops, blocked)
         if (enforcePathWriteDeny) {
             blocked.addAll(pathWriteMutateSyscalls)
+        }
+        if (drops.any { it in socketCreationEffects } && socketCreationEffects.all { it in cumulativeDenied }) {
+            blocked.add(Syscall.SOCKET)
         }
         return blocked
     }
@@ -304,12 +330,14 @@ public object SbobPolicyCompiler {
             dest.addAll(listOf(Syscall.ACCEPT, Syscall.ACCEPT4))
         }
         // OpenJDK sun.nio.ch.UnixDispatcher requires anonymous socketpair(AF_UNIX, SOCK_STREAM, 0) for its
-        // internal preCloseFD sentinel; external Unix socket connections remain blocked by CONNECT/SOCKET.
+        // internal preCloseFD sentinel; external connections and datagram sends are blocked via CONNECT/SENDMSG/SENDMMSG.
+        // SENDTO is intentionally left unblocked at syscall-number granularity because ARM64 lowers send() to
+        // sendto(..., NULL, 0) on socketpair FDs.
         if (JvmEffect.JVM_EFFECT_NET_CONNECT_TCP in effects &&
             JvmEffect.JVM_EFFECT_NET_DATAGRAM in effects &&
             JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET in effects
         ) {
-            dest.add(Syscall.CONNECT)
+            dest.addAll(listOf(Syscall.CONNECT, Syscall.SENDMSG, Syscall.SENDMMSG))
         }
     }
 }

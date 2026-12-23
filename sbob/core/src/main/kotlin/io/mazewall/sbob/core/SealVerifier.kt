@@ -12,14 +12,11 @@ import io.mazewall.sbob.schema.SbobFailureException
 import io.mazewall.sbob.schema.SbobJvmProfile
 import io.mazewall.sbob.schema.SbobSealManifest
 import io.mazewall.sbob.schema.Sha256
-import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.util.TreeMap
-import java.util.zip.ZipException
-import java.util.zip.ZipInputStream
 import kotlin.io.path.invariantSeparatorsPathString
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
@@ -63,39 +60,14 @@ public object SealVerifier {
             throw SbobFailureException(ExitCode.ERR_INVALID_INPUT, "Archive is not a regular file: $jarPath")
         }
         val rawBytes = Files.readAllBytes(jarPath)
-        val scan = ZipHygieneScanner.scanBytes(rawBytes, jarPath.toString())
+        val (scan, entries) = ZipHygieneScanner.readVerifiedEntries(rawBytes, jarPath.toString())
         if (scan.hasOuterSignature) {
             throw SbobFailureException(
                 ExitCode.ERR_SIGNED_JAR_UNSUPPORTED,
                 "Outer signed Fat JARs are rejected during SBoB verification: $jarPath",
             )
         }
-        val entries = readFatJarEntries(rawBytes, jarPath, scan)
         return verifyAndParseEntries(PackagingLayout.FAT_JAR, entries)
-    }
-
-    private fun readFatJarEntries(
-        rawBytes: ByteArray,
-        jarPath: Path,
-        scan: ZipHygieneScanner.CentralDirectoryScan,
-    ): TreeMap<String, ByteArray> {
-        val entries = TreeMap<String, ByteArray>()
-        try {
-            ZipInputStream(ByteArrayInputStream(rawBytes)).use { zis ->
-                drainZipEntries(zis, entries)
-            }
-        } catch (ex: ZipException) {
-            throw SbobFailureException(
-                ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
-                "Corrupt ZIP stream in Fat JAR $jarPath: ${ex.message.orEmpty()}",
-                cause = ex,
-            )
-        }
-        val cdFiles = scan.entryNames.filterNot { it.endsWith("/") }.toSet()
-        if (entries.keys != cdFiles) {
-            failIntegrity("ZIP Central Directory and local file headers diverge in $jarPath")
-        }
-        return entries
     }
 
     /** Verifies an extracted `--launcher` directory [appRoot], rejecting symlinks and tampered entries. */
@@ -202,9 +174,9 @@ public object SealVerifier {
         payloadBytes: ByteArray,
         sourceLabel: String,
     ): TreeMap<String, ByteArray> {
-        val scan =
+        val (scan, entries) =
             try {
-                ZipHygieneScanner.scanBytes(payloadBytes, sourceLabel)
+                ZipHygieneScanner.readVerifiedEntries(payloadBytes, sourceLabel)
             } catch (ex: SbobFailureException) {
                 throw SbobFailureException(
                     ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
@@ -215,41 +187,8 @@ public object SealVerifier {
         if (scan.hasOuterSignature) {
             failIntegrity("Unexpected JAR signature entry inside native seal archive: $sourceLabel")
         }
-        val entries = TreeMap<String, ByteArray>()
-        try {
-            ZipInputStream(ByteArrayInputStream(payloadBytes)).use { zis ->
-                drainZipEntries(zis, entries)
-            }
-        } catch (ex: ZipException) {
-            throw SbobFailureException(
-                ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
-                "Corrupt ZIP stream in native seal archive $sourceLabel: ${ex.message.orEmpty()}",
-                cause = ex,
-            )
-        }
-        val cdFiles = scan.entryNames.filterNot { it.endsWith("/") }.toSet()
-        if (entries.keys != cdFiles) {
-            failIntegrity("ZIP Central Directory and local file headers diverge in $sourceLabel")
-        }
         verifyStrictClosedSet(entries.keys)
         return entries
-    }
-
-    private fun drainZipEntries(
-        zis: ZipInputStream,
-        out: TreeMap<String, ByteArray>,
-    ) {
-        var entry = zis.nextEntry
-        while (entry != null) {
-            if (!entry.isDirectory) {
-                val content = zis.readAllBytes()
-                if (out.putIfAbsent(entry.name, content) != null) {
-                    failIntegrity("Duplicate entry in native seal archive: ${entry.name}")
-                }
-            }
-            zis.closeEntry()
-            entry = zis.nextEntry
-        }
     }
 
     private fun collectSafeExtractedEntries(appRoot: Path): Map<String, ByteArray> {
