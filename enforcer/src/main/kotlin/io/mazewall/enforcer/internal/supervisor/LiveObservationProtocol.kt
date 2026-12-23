@@ -91,8 +91,7 @@ internal object LiveObservationProtocol {
     const val AUTHORIZATION_HEADER_BYTES = REQUEST_BYTES + Int.SIZE_BYTES * 5 + Long.SIZE_BYTES * 2
     const val MAX_LIVE_SUFFIX_BYTES = 4095
     const val MAX_LIVE_RUNTIME_CAPABILITIES = 64
-    private const val O_LARGEFILE_X64 = 0x8000
-    const val LIVE_ALLOWED_OPEN_FLAGS = NativeConstants.O_CLOEXEC or O_LARGEFILE_X64
+    val LIVE_ALLOWED_OPEN_FLAGS: Int = NativeConstants.O_CLOEXEC or NativeConstants.O_LARGEFILE
 
     private const val MAGIC = 0x4d574f42
     private const val VERSION = 1

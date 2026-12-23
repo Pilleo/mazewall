@@ -35,7 +35,7 @@ internal class PortalGrantIssuer
 internal data class PortalGrantProvenance(
     val issuer: PortalGrantIssuer,
     val root: PortalGrantRootId,
-    val recipient: PortalServiceId,
+    val recipient: PortalServiceId?,
 )
 
 internal class PortalGrantTransfer(
@@ -44,6 +44,7 @@ internal class PortalGrantTransfer(
     private val method: PortalMethod.Generated,
     private val scopedSlots: List<PortalGrantRootId?>,
     private val requireProvenance: Boolean = false,
+    private val requireScopedRecipient: Boolean = false,
 ) {
     fun <T> run(block: () -> T): T = ScopedValue.where(current, this).call<T, Throwable> { block() }
 
@@ -57,18 +58,26 @@ internal class PortalGrantTransfer(
         if (scopedSlots.isNotEmpty() && scopedSlots.size != grants.size) {
             reject("Portal grant slots do not match the selected method")
         }
-        grants.forEachIndexed { index, grant ->
-            val provenance = grant.provenance
-            if (requireProvenance && provenance == null) {
-                reject("Portal grant requires broker-issued provenance")
-            }
-            if (provenance != null && (provenance.issuer !== issuer || provenance.recipient != recipient)) {
-                reject("Portal grant is not authorized for the selected runtime, service and method")
-            }
-            val requiredRoot = scopedSlots.getOrNull(index)
-            if (requiredRoot != null && provenance?.root != requiredRoot) {
-                reject("Portal grant slot $index requires root ${requiredRoot.value}")
-            }
+        grants.forEachIndexed { index, grant -> validateGrant(index, grant) }
+    }
+
+    private fun validateGrant(
+        index: Int,
+        grant: Capability.ReadFd,
+    ) {
+        val provenance = grant.provenance
+        if (requireProvenance && provenance == null) {
+            reject("Portal grant requires broker-issued provenance")
+        }
+        if (provenance != null && (provenance.issuer !== issuer || (provenance.recipient != null && provenance.recipient != recipient))) {
+            reject("Portal grant is not authorized for the selected runtime, service and method")
+        }
+        if (requireScopedRecipient && provenance?.recipient != recipient) {
+            reject("Portal grant is not authorized for the selected runtime, service and method")
+        }
+        val requiredRoot = scopedSlots.getOrNull(index)
+        if (requiredRoot != null && provenance?.root != requiredRoot) {
+            reject("Portal grant slot $index requires root ${requiredRoot.value}")
         }
     }
 
@@ -79,13 +88,15 @@ internal class PortalGrantTransfer(
             issuer: PortalGrantIssuer,
             recipient: PortalServiceId,
             method: PortalMethod.Generated,
-        ): PortalGrantTransfer = PortalGrantTransfer(issuer, recipient, method, emptyList(), requireProvenance = true)
+        ): PortalGrantTransfer = PortalGrantTransfer(issuer, recipient, method, emptyList(), requireProvenance = true, requireScopedRecipient = true)
 
         fun forMethod(
             issuer: PortalGrantIssuer,
             recipient: PortalServiceId,
             contract: Class<*>,
             method: Method,
+            requireProvenance: Boolean = true,
+            requireScopedRecipient: Boolean = false,
         ): PortalGrantTransfer {
             val signature = portalMethodSignature(method)
             val slots = contract.methods
@@ -95,7 +106,14 @@ internal class PortalGrantTransfer(
                 .distinct()
                 .toList()
             if (slots.size != 1) reject("Portal grant slots are ambiguous for ${contract.name}.${method.name}")
-            return PortalGrantTransfer(issuer, recipient, generatedPortalMethod(contract, method), slots.single())
+            return PortalGrantTransfer(
+                issuer = issuer,
+                recipient = recipient,
+                method = generatedPortalMethod(contract, method),
+                scopedSlots = slots.single(),
+                requireProvenance = requireProvenance,
+                requireScopedRecipient = requireScopedRecipient,
+            )
         }
 
         private fun declaredSlots(method: Method): List<PortalGrantRootId?> {

@@ -169,13 +169,14 @@ internal class UnsafePrctlInspector : SyscallInspector {
         if (context.allowUnsafePrctl || arch.prctl < 0) return emptyList()
 
         val nr = arch.prctl
+        val effectiveAction = context.resolveEffectiveAction(nr)
         return listOf(
             SyscallInspection(
                 syscallNumber = nr,
                 argument = SyscallArgument.FIRST,
                 check = ArgCheck.EqualsAny32(SAFE_PRCTL_OPTIONS),
                 ifMatched = SeccompAction.ACT_ALLOW,
-                ifNotMatched = SeccompAction.ACT_ERRNO(),
+                ifNotMatched = effectiveAction.stricter(SeccompAction.ACT_ERRNO()),
             ),
         )
     }

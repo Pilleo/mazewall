@@ -259,6 +259,61 @@ internal class RawPortalTest {
         }
     }
 
+    @Test
+    fun `PortalGrantTransfer forMethod rejects unprovenanced and cross-runtime grants on unannotated slots`(
+        @TempDir tempDir: Path,
+    ) {
+        Files.writeString(tempDir.resolve("doc.txt"), "hello")
+        val issuerA = PortalGrantIssuer()
+        val issuerB = PortalGrantIssuer()
+        val rootId = PortalGrantRootId("data")
+        val serviceId = PortalServiceId("svc")
+        val method = UnannotatedReadContract::class.java.getMethod("read", Capability.ReadFd::class.java)
+        val grantUnprovenanced = openGrantedRead(tempDir, "doc.txt", provenance = null)
+        val grantFromOtherRuntime = openGrantedRead(tempDir, "doc.txt", PortalGrantProvenance(issuerB, rootId, recipient = null))
+        val grantValidUnscoped = openGrantedRead(tempDir, "doc.txt", PortalGrantProvenance(issuerA, rootId, recipient = null))
+        val grantValidScoped = openGrantedRead(tempDir, "doc.txt", PortalGrantProvenance(issuerA, rootId, recipient = serviceId))
+
+        val scopedTransfer =
+            PortalGrantTransfer.forMethod(
+                issuer = issuerA,
+                recipient = serviceId,
+                contract = UnannotatedReadContract::class.java,
+                method = method,
+                requireProvenance = true,
+                requireScopedRecipient = true,
+            )
+        val unscopedTransfer =
+            PortalGrantTransfer.forMethod(
+                issuer = issuerA,
+                recipient = serviceId,
+                contract = UnannotatedReadContract::class.java,
+                method = method,
+                requireProvenance = true,
+                requireScopedRecipient = false,
+            )
+        try {
+            val generated = generatedPortalMethod(UnannotatedReadContract::class.java, method)
+            assertThrows(PortalCallException::class.java) {
+                scopedTransfer.run { PortalGrantTransfer.verify(issuerA, generated, listOf(grantUnprovenanced)) }
+            }
+            assertThrows(PortalCallException::class.java) {
+                scopedTransfer.run { PortalGrantTransfer.verify(issuerA, generated, listOf(grantValidUnscoped)) }
+            }
+            assertThrows(PortalCallException::class.java) {
+                unscopedTransfer.run { PortalGrantTransfer.verify(issuerA, generated, listOf(grantFromOtherRuntime)) }
+            }
+            scopedTransfer.run { PortalGrantTransfer.verify(issuerA, generated, listOf(grantValidScoped)) }
+            unscopedTransfer.run { PortalGrantTransfer.verify(issuerA, generated, listOf(grantValidUnscoped)) }
+        } finally {
+            Capability.closeAll(listOf(grantUnprovenanced, grantFromOtherRuntime, grantValidUnscoped, grantValidScoped))
+        }
+    }
+
+    private interface UnannotatedReadContract {
+        fun read(fd: Capability.ReadFd): String
+    }
+
     private fun writeEmptyJar(
         path: Path,
         entryText: String = "content",

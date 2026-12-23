@@ -216,7 +216,11 @@ internal object SealedSpawnerMain {
                         "SECCOMP_FILTER_FLAG_TSYNC required in sealed spawner helper"
                     }
                     warmupHelperSubsystems()
-                    installLayer1Seccomp(sealRequest, hostTarget = ProtectedProcessTarget(sealRequest.hostPid, sealRequest.hostPgid))
+                    installLayer1Seccomp(
+                        sealRequest,
+                        hostTarget = ProtectedProcessTarget(sealRequest.hostPid, sealRequest.hostPgid),
+                        helperTarget = helperTarget,
+                    )
                     SealedSpawnerHelperState.markSealed()
                     InitializedHelperCeiling(hostPidfd = hostPidfd, landlockAbi = landlockAbi)
                 },
@@ -235,6 +239,7 @@ internal object SealedSpawnerMain {
         private fun installLayer1Seccomp(
             sealRequest: SealedSpawnerRequest.SealCatalog,
             hostTarget: ProtectedProcessTarget,
+            helperTarget: ProtectedProcessTarget,
         ) {
             val allowTcp = sealRequest.entries.any { it.networkPolicy is ProcessNetworkPolicy.AllowTcpConnect }
             val allowDynLibs = sealRequest.entries.any { it.includeSystemLibraries }
@@ -246,6 +251,7 @@ internal object SealedSpawnerMain {
                     allowTcpConnect = allowTcp,
                     allowDynamicSharedLibs = allowDynLibs,
                     allowChildFork = allowChildFork,
+                    helperTarget = helperTarget,
                 )
             SubprocessSeccompComposer.withPreparedProgram(program, engine) { sockFprog ->
                 val _ = PureJavaBpfEngine.installFilter(arch, sockFprog, io.mazewall.seccomp.SeccompInstallMode.ProcessWideTsync, native = engine)

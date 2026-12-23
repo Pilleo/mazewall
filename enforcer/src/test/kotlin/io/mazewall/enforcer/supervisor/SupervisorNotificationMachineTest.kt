@@ -72,8 +72,38 @@ internal class SupervisorNotificationMachineTest {
             SupervisedKind.Open,
             resolvedPath = javaHome,
             rawPath = javaHome.toString(),
+            openFlags = NativeConstants.O_RDONLY.toLong(),
+            arch = arch,
         )
         assertEquals(SupervisorRoute.InjectFd, route)
+    }
+
+    @Test
+    fun `open of a bypass path with mutating or unknown flags never fast-paths to InjectFd`() {
+        val javaHome = Path.of(System.getProperty("java.home")).resolve("release")
+        val amd64 = NativeConstants.openFlagsFor(Arch.AMD64)
+        val aarch64 = NativeConstants.openFlagsFor(Arch.AARCH64)
+        val mutatingCases = listOf(
+            Arch.AMD64 to NativeConstants.O_WRONLY.toLong(),
+            Arch.AMD64 to NativeConstants.O_RDWR.toLong(),
+            Arch.AMD64 to NativeConstants.O_CREAT.toLong(),
+            Arch.AMD64 to NativeConstants.O_TRUNC.toLong(),
+            Arch.AMD64 to NativeConstants.O_APPEND.toLong(),
+            Arch.AMD64 to amd64.tmpfile.toLong(),
+            Arch.AARCH64 to aarch64.tmpfile.toLong(),
+            Arch.AMD64 to (1L shl 32),
+            Arch.AMD64 to null,
+        )
+        for ((targetArch, flags) in mutatingCases) {
+            val route = SupervisorNotificationMachine.evaluateFastPath(
+                SupervisedKind.Open,
+                resolvedPath = javaHome,
+                rawPath = javaHome.toString(),
+                openFlags = flags,
+                arch = targetArch,
+            )
+            assertEquals(SupervisorRoute.AskJvm, route, "Expected AskJvm for arch=${targetArch.name}, flags=$flags")
+        }
     }
 
     @ParameterizedTest

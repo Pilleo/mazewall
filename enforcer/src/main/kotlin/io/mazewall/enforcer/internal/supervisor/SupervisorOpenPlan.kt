@@ -21,7 +21,11 @@ internal data class SupervisorOpenPlan(
                         request.how.flags.value
                             .toLong(),
                         request.how.mode,
-                        request.how.resolve or NativeConstants.RESOLVE_BENEATH,
+                        if (request.path.startsWith("/")) {
+                            request.how.resolve
+                        } else {
+                            request.how.resolve or NativeConstants.RESOLVE_BENEATH
+                        },
                     )
                 }
             val dirfd =

@@ -5,6 +5,9 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.writeLong
 import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.getFdOrThrow
+import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.use
 import io.mazewall.platform.lifecycle.NewFdFlags
 import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.lifecycle.SyscallNumber
@@ -27,6 +30,7 @@ internal class TraceeAuthorityExecution(
     private val bypass = roots.map(Path::of)
     private var capturedArguments: SyscallArguments? = null
     private var execPreparationErrno: Int? = null
+    private var pinnedBypassTarget: Pair<Path, Path>? = null
     private val arguments: SyscallArguments get() = checkNotNull(capturedArguments)
 
     context(arena: NativeArena)
@@ -44,10 +48,18 @@ internal class TraceeAuthorityExecution(
             val _ = authority.directory(arguments.dirfd, checkNotNull(arguments.pathStr).startsWith('/'))
         }
         val route = when (kind) {
-            is SupervisedKind.Open -> when {
-                resolved == null -> SupervisorRoute.Abort(NativeConstants.EPERM, "unresolved open path")
-                bypass.any { isUnder(resolved, it) } -> SupervisorRoute.InjectFd
-                else -> SupervisorRoute.AskJvm
+            is SupervisedKind.Open -> {
+                val openFlags = SupervisorNotificationMachine.extractOpenFlags(notification.nr, notification.args, arguments.openHow, arch)
+                val readOnlyEligible = openFlags != null && SupervisorNotificationMachine.isReadOnlyBypassEligible(openFlags, arch)
+                val matchedRoot = if (resolved != null && readOnlyEligible) bypass.firstOrNull { isUnder(resolved, it) } else null
+                when {
+                    resolved == null -> SupervisorRoute.Abort(NativeConstants.EPERM, "unresolved open path")
+                    matchedRoot != null -> {
+                        pinnedBypassTarget = matchedRoot.toRealPath() to resolved
+                        SupervisorRoute.InjectFd
+                    }
+                    else -> SupervisorRoute.AskJvm
+                }
             }
             is SupervisedKind.Exec, is SupervisedKind.Spawn, is SupervisedKind.Connect, is SupervisedKind.Accept -> SupervisorRoute.AskJvm
             is SupervisedKind.Unknown -> SupervisorRoute.Abort(NativeConstants.EPERM, "unsupported supervised operation")
@@ -103,7 +115,14 @@ internal class TraceeAuthorityExecution(
         is SupervisorInjectionPlan.Deny -> SupervisorReplyEffect.Error(plan.errno)
         is SupervisorInjectionPlan.Open -> {
             val open = SupervisorOpenPlan.create(plan.request)
-            descriptorEffect(openAt(open.path, open.flags, open.mode, open.resolve), NewFdFlags.forOpen(OpenFlags(open.flags.toInt())))
+            val pinned = pinnedBypassTarget
+            val result =
+                if (pinned != null) {
+                    openPinnedBypass(pinned.first, pinned.second, open.flags, open.mode)
+                } else {
+                    openAt(open.path, open.flags, open.mode, open.resolve)
+                }
+            descriptorEffect(result, NewFdFlags.forOpen(OpenFlags(open.flags.toInt())))
         }
         is SupervisorInjectionPlan.Connect -> authority.import(notification.args[0].toInt()).use { socket ->
             when (val result = SocketOperationExecutor(engine).execute(SocketOperation.Connect(plan.sockaddr), socket)) {
@@ -187,6 +206,54 @@ internal class TraceeAuthorityExecution(
         val confinement = if (absolute) NativeConstants.RESOLVE_IN_ROOT else NativeConstants.RESOLVE_BENEATH
         how.writeLong(Layouts.OPEN_HOW_RESOLVE_OFFSET, resolve or confinement)
         return SupervisorDescriptorResult.from(engine.fileSystem.openat2(directory.handle, arena.allocateFrom(path), how, Layouts.OPEN_HOW_SIZE), engine)
+    }
+
+    context(arena: NativeArena)
+    private fun openPinnedBypass(
+        canonicalRoot: Path,
+        canonicalTarget: Path,
+        flags: Long,
+        mode: Long,
+    ): SupervisorDescriptorResult {
+        val isExactFileRoot =
+            canonicalRoot == canonicalTarget &&
+                !java.nio.file.Files
+                    .isDirectory(canonicalRoot, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+        val pinnedDir = if (isExactFileRoot) canonicalRoot.parent else canonicalRoot
+        val relative =
+            if (isExactFileRoot) {
+                canonicalRoot.fileName.toString()
+            } else {
+                canonicalRoot.relativize(canonicalTarget).toString().ifEmpty { "." }
+            }
+        return when {
+            !SupervisorNotificationMachine.isReadOnlyBypassEligible(flags, arch) -> SupervisorDescriptorResult.Denied(NativeConstants.EPERM)
+            pinnedDir == null -> SupervisorDescriptorResult.Denied(NativeConstants.EPERM)
+            else -> openRelativeUnderPinnedDir(pinnedDir, relative, flags, mode)
+        }
+    }
+
+    context(arena: NativeArena)
+    private fun openRelativeUnderPinnedDir(
+        pinnedDir: Path,
+        relative: String,
+        flags: Long,
+        mode: Long,
+    ): SupervisorDescriptorResult {
+        val rootFlags = OpenFlags(NativeConstants.O_PATH or NativeConstants.O_DIRECTORY or NativeConstants.O_NOFOLLOW or NativeConstants.O_CLOEXEC)
+        return when (val rootOpen = engine.fileSystem.open(arena.allocateFrom(pinnedDir.toString()), rootFlags)) {
+            is io.mazewall.platform.engine.LinuxNative.SyscallResult.Error -> SupervisorDescriptorResult.Denied(rootOpen.errno)
+            is io.mazewall.platform.engine.LinuxNative.SyscallResult.Success -> {
+                val rootFd = rootOpen.getFdOrThrow("open pinned bypass root $pinnedDir", FileDescriptorRole.OPath)
+                rootFd.use(engine.fileSystem) { dir ->
+                    val how = arena.allocate(Layouts.OPEN_HOW_SIZE)
+                    how.writeLong(Layouts.OPEN_HOW_FLAGS_OFFSET, flags)
+                    how.writeLong(Layouts.OPEN_HOW_MODE_OFFSET, mode)
+                    how.writeLong(Layouts.OPEN_HOW_RESOLVE_OFFSET, NativeConstants.RESOLVE_BENEATH or NativeConstants.RESOLVE_NO_SYMLINKS)
+                    SupervisorDescriptorResult.from(engine.fileSystem.openat2(dir, arena.allocateFrom(relative), how, Layouts.OPEN_HOW_SIZE), engine)
+                }
+            }
+        }
     }
 
     private fun descriptorEffect(

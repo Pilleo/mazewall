@@ -1,6 +1,17 @@
 package io.mazewall.ffi
 
 import io.mazewall.platform.lifecycle.MazewallInternal
+import io.mazewall.platform.syscall.Arch
+
+/** Architecture-dependent Linux `fcntl.h` open(2) bitmasks. */
+@MazewallInternal
+public data class ArchOpenFlags(
+    public val direct: Int,
+    public val largefile: Int,
+    public val directory: Int,
+    public val nofollow: Int,
+    public val tmpfile: Int,
+)
 
 /**
  * Centralized registry for all Linux kernel constants and system call numbers.
@@ -94,7 +105,7 @@ public object NativeConstants { // Poll events
     public const val ETIMEDOUT: Int = 110
     public const val EAGAIN: Int = 11
 
-    // File options
+    // File options (arch-independent)
     public const val O_PATH: Int = 0x00200000
     public const val MSG_CMSG_CLOEXEC: Int = 0x40000000
     public const val MSG_PEEK: Int = 0x02
@@ -105,17 +116,55 @@ public object NativeConstants { // Poll events
     public const val MSG_NOSIGNAL: Int = 0x4000
     public const val SCM_RIGHTS: Int = 1
     public const val O_CLOEXEC: Int = 0x00080000
-    public const val O_NOFOLLOW: Int = 0x00020000
     public const val O_RDONLY: Int = 0
     public const val O_WRONLY: Int = 1
+    public const val O_RDWR: Int = 2
+    public const val O_ACCMODE: Int = 3
     public const val O_CREAT: Int = 0x40
     public const val O_TRUNC: Int = 0x200
     public const val O_APPEND: Int = 0x400
     public const val DEFAULT_FILE_CREATE_MODE: Int = 438 // 0666 octal
-    public const val O_DIRECTORY: Int = 0x00010000
+
+    private const val O_TMPFILE_BASE: Int = 0x00400000
+
+    private val AMD64_OPEN_FLAGS: ArchOpenFlags =
+        ArchOpenFlags(
+            direct = 0x00004000,
+            largefile = 0x00008000,
+            directory = 0x00010000,
+            nofollow = 0x00020000,
+            tmpfile = O_TMPFILE_BASE or 0x00010000,
+        )
+
+    private val AARCH64_OPEN_FLAGS: ArchOpenFlags =
+        ArchOpenFlags(
+            direct = 0x00010000,
+            largefile = 0x00020000,
+            directory = 0x00004000,
+            nofollow = 0x00008000,
+            tmpfile = O_TMPFILE_BASE or 0x00004000,
+        )
+
+    private const val HEX_RADIX: Int = 16
+
+    /** Returns exact Linux `fcntl.h` open(2) bitmasks for [arch] (x86_64 vs aarch64 diverge). */
+    public fun openFlagsFor(arch: Arch): ArchOpenFlags =
+        when (arch.audit) {
+            Arch.AUDIT_ARCH_AARCH64 -> AARCH64_OPEN_FLAGS
+            Arch.AUDIT_ARCH_X86_64 -> AMD64_OPEN_FLAGS
+            else -> throw IllegalArgumentException("Unsupported Linux architecture for open flags: ${arch.name} (audit=0x${arch.audit.toString(HEX_RADIX)})")
+        }
+
+    // Host-arch open(2) flags; use openFlagsFor(arch) when inspecting cross-arch syscalls.
+    public val O_DIRECT: Int by lazy { openFlagsFor(Arch.current()).direct }
+    public val O_LARGEFILE: Int by lazy { openFlagsFor(Arch.current()).largefile }
+    public val O_DIRECTORY: Int by lazy { openFlagsFor(Arch.current()).directory }
+    public val O_NOFOLLOW: Int by lazy { openFlagsFor(Arch.current()).nofollow }
+    public val O_TMPFILE: Int by lazy { openFlagsFor(Arch.current()).tmpfile }
 
     public const val S_IFMT: Int = 0xF000
     public const val S_IFDIR: Int = 0x4000
+    public const val S_IFREG: Int = 0x8000
     public const val S_IFLNK: Int = 0xA000
     public const val S_IFSOCK: Int = 0xC000
 

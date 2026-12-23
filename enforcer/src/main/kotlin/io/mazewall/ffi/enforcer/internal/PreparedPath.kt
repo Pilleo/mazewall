@@ -1,7 +1,10 @@
 package io.mazewall.ffi.enforcer.internal
 
+import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.readInt
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FdOwnership
@@ -33,8 +36,24 @@ internal class PreparedPath private constructor(
         check(requested.toRealPath() == resolved) { "Prepared symlink resolution changed: $requested" }
         val current = Files.readAttributes(requested, BasicFileAttributes::class.java)
         val pinned = Files.readAttributes(descriptorPath(), BasicFileAttributes::class.java)
-        check(current.fileKey() == key && pinned.fileKey() == key && current.isDirectory == directory) {
+        check(current.fileKey() == key && pinned.fileKey() == key && current.isDirectory == directory && pinned.isDirectory == directory) {
             "Prepared filesystem object was replaced: $requested"
+        }
+        // Check the pinned descriptor inode itself via fstat(2) — never pass NOFOLLOW_LINKS to /proc/self/fd/N.
+        NativeArena.ofConfined().use { arena ->
+            val statBuf = arena.allocate(Layouts.STAT_SIZE, Long.SIZE_BYTES.toLong())
+            when (val res = native.fileSystem.fstat(descriptor, statBuf)) {
+                is LinuxNative.SyscallResult.Success -> {
+                    val fileType = statBuf.readInt(Layouts.STAT_MODE_OFFSET) and NativeConstants.S_IFMT
+                    check(fileType != NativeConstants.S_IFLNK) { "Prepared descriptor points to a symlink inode: $requested" }
+                    val expectedType = if (directory) NativeConstants.S_IFDIR else NativeConstants.S_IFREG
+                    check(fileType == expectedType) { "Prepared descriptor file type changed: $requested" }
+                }
+                is LinuxNative.SyscallResult.Error ->
+                    if (res.errno != NativeConstants.ENOSYS) {
+                        error("fstat failed validating prepared descriptor for $requested: errno=${res.errno}")
+                    }
+            }
         }
     }
 

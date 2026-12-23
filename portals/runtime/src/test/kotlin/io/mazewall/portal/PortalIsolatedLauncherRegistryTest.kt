@@ -79,6 +79,9 @@ class PortalIsolatedLauncherRegistryTest {
             record.replace("cpuPeriodMicros=100000", "cpuPeriodMicros=none"),
             record.replace("blockIo=8:0|1048576|none|none|1000", "blockIo=8:0|none|none|none|none"),
             record.replace("workerUidStart=61297", "workerUidStart=0"),
+            record.replace("brokerUid=1000", "brokerUid=4294967296"),
+            record.replace("brokerGid=1000", "brokerGid=4294967296"),
+            record.replace("brokerGid=1000", "brokerGid=4294967295"),
             record.replace("credentialCount=32", "credentialCount=0"),
             record.replace("classpath=/opt/mazewall/runtime.jar", "classpath=relative.jar"),
         ).forEach { invalid ->

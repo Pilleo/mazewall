@@ -42,7 +42,7 @@ class OpenRouteExecutorTest {
         val cases = listOf(
             SupervisedOpen.Open("/tmp/new", OpenFlags(524353), 416) to 0L,
             SupervisedOpen.OpenAt(TraceeDirFd(5), "/tmp/new", OpenFlags(524353), 416) to 0L,
-            SupervisedOpen.OpenAt2(TraceeDirFd(5), "/tmp/new", OpenHow(OpenFlags(524353), 416, 1)) to 9L,
+            SupervisedOpen.OpenAt2(TraceeDirFd(5), "/tmp/new", OpenHow(OpenFlags(524353), 416, 1)) to 1L,
         )
         for ((request, resolve) in cases) {
             val fixture = SupervisorBoundaryFixture()

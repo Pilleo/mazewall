@@ -355,7 +355,8 @@ internal class LandlockSession(
         if (processWide && !capabilities.matrix.landlockTsyncSupported) handleProcessWideUnsupported()
         if (abi < 1) return applyUnsupportedAbi()
         if (policy?.requiresLandlockNet == true && abi < LandlockRules.ABI_NET) return handleNetAbiUnsupported(abi)
-        return applySupportedRuleset(abi)
+        val effectiveProcessWide = processWide && capabilities.matrix.landlockTsyncSupported
+        return applySupportedRuleset(abi, effectiveProcessWide)
     }
 
     private fun rejectCapability(errno: Int): LandlockApplyResult {
@@ -385,7 +386,10 @@ internal class LandlockSession(
         return outcome
     }
 
-    private fun applySupportedRuleset(abi: Int): LandlockApplyResult {
+    private fun applySupportedRuleset(
+        abi: Int,
+        effectiveProcessWide: Boolean,
+    ): LandlockApplyResult {
         val (filesystemAccess, networkAccess) = accessMasks(abi)
         val createRuleset =
             when (val effect = transition(LandlockInstallEvent.Begin(abi, filesystemAccess, networkAccess)).single()) {
@@ -401,7 +405,7 @@ internal class LandlockSession(
             }
             return when (created) {
                 is LandlockFdOutcome.Err -> failNativeStep("landlock_create_ruleset", created.errno)
-                is LandlockFdOutcome.Ok -> applyRulesAndRestrict(created.fd, abi, arena)
+                is LandlockFdOutcome.Ok -> applyRulesAndRestrict(created.fd, abi, effectiveProcessWide, arena)
             }
         }
     }
@@ -409,6 +413,7 @@ internal class LandlockSession(
     private fun applyRulesAndRestrict(
         rulesetFd: FileDescriptor<FileDescriptorRole.Ruleset, FdState.Open, FdOwnership.Owned>,
         abi: Int,
+        effectiveProcessWide: Boolean,
         arena: NativeArena,
     ): LandlockApplyResult {
         val ruleset = LandlockRuleset<RulesetState.Building>(rulesetFd, native)
@@ -422,7 +427,7 @@ internal class LandlockSession(
             }
         val added = LandlockLifecycle.RulesetCreated(addRules.ruleset, addRules.abi, addRules.policy).addRules(arena)
         val restrictSelf =
-            when (val effect = transition(LandlockInstallEvent.RulesAdded(added.ruleset, processWide)).single()) {
+            when (val effect = transition(LandlockInstallEvent.RulesAdded(added.ruleset, effectiveProcessWide)).single()) {
                 is LandlockInstallEffect.RestrictSelf -> effect
                 is LandlockInstallEffect.CreateRuleset,
                 is LandlockInstallEffect.AddRules,

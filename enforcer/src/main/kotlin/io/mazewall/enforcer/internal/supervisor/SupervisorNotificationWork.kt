@@ -50,7 +50,13 @@ internal class SupervisorNotificationWork(
     override fun poll(): NotificationProgress =
         when (val current = phase) {
             Phase.Unstarted -> {
+                if (!replies.isNotificationValid(notification.id)) {
+                    return terminal(SupervisorReplyEffect.Error(io.mazewall.ffi.NativeConstants.ENOENT), NotifResult.TERMINATE)
+                }
                 val route = preparation.prepare(notification, response)
+                if (!replies.isNotificationValid(notification.id)) {
+                    return terminal(SupervisorReplyEffect.Error(io.mazewall.ffi.NativeConstants.ENOENT), NotifResult.TERMINATE)
+                }
                 phase =
                     if (route.route == SupervisorRoute.AskJvm) {
                         Phase.AwaitVerdict(route, exchange.begin(route.context.request, deadline))
@@ -69,6 +75,9 @@ internal class SupervisorNotificationWork(
     context(arena: NativeArena)
     private fun pollVerdict(current: Phase.AwaitVerdict): NotificationProgress {
         val bytes = current.control.poll() ?: return NotificationProgress.Await
+        if (!replies.isNotificationValid(notification.id)) {
+            return terminal(SupervisorReplyEffect.Error(io.mazewall.ffi.NativeConstants.ENOENT), NotifResult.TERMINATE)
+        }
         return when (val verdict = exchange.decode(current.route.context.request, bytes)) {
             is JvmExchangeResult.Verdict -> {
                 phase = Phase.AwaitRoute(routes.execute(verdict.route, current.route.context, verdict.path))
@@ -80,16 +89,24 @@ internal class SupervisorNotificationWork(
     }
 
     context(arena: NativeArena)
-    private fun pollRoute(current: Phase.AwaitRoute): NotificationProgress {
-        if (!current.future.isDone) return NotificationProgress.Await
-        val effect = current.future.join()
-        if (effect is SupervisorReplyEffect.SecureExecAndReply) {
-            val work = replies.prepareSecureExec(effect, SupervisorReplyContext(notification.id, response), deadline)
-            phase = Phase.AwaitSecureExec(work)
-            return NotificationProgress.Await
+    private fun pollRoute(current: Phase.AwaitRoute): NotificationProgress =
+        if (!current.future.isDone) {
+            NotificationProgress.Await
+        } else {
+            val effect = current.future.join()
+            when {
+                !replies.isNotificationValid(notification.id) -> {
+                    SupervisorReplyHandoff(effect).close()
+                    terminal(SupervisorReplyEffect.Error(io.mazewall.ffi.NativeConstants.ENOENT), NotifResult.TERMINATE)
+                }
+                effect is SupervisorReplyEffect.SecureExecAndReply -> {
+                    val work = replies.prepareSecureExec(effect, SupervisorReplyContext(notification.id, response), deadline)
+                    phase = Phase.AwaitSecureExec(work)
+                    NotificationProgress.Await
+                }
+                else -> terminal(effect)
+            }
         }
-        return terminal(effect)
-    }
 
     context(arena: NativeArena)
     private fun terminal(

@@ -80,14 +80,57 @@ internal object SupervisorNotificationMachine {
     private const val JVM_DECISION_DENY = 0
     private const val JVM_DECISION_ALLOW = 1
     private const val JVM_DECISION_INJECT_FD = 2
+    private const val UINT32_MASK = 0xFFFF_FFFFL
+    private const val FLAG_HIGH_SHIFT = 32
+
+    fun extractOpenFlags(
+        nr: Int,
+        args: LongArray,
+        openHow: OpenHowDecode,
+        arch: Arch,
+    ): Long? =
+        when (nr) {
+            arch.open -> args.getOrNull(1)
+            arch.openat -> args.getOrNull(2)
+            arch.openat2 ->
+                when (openHow) {
+                    is OpenHowDecode.Parsed ->
+                        openHow.how.flags.value
+                            .toLong() and UINT32_MASK
+                    is OpenHowDecode.Rejected, OpenHowDecode.Absent -> null
+                }
+            else -> null
+        }
+
+    /** 64-bit allowlist: only pure read-only opens without create/truncate/append/tmpfile/high bits may bypass to InjectFd. */
+    fun isReadOnlyBypassEligible(
+        flags: Long,
+        arch: Arch,
+    ): Boolean {
+        if ((flags ushr FLAG_HIGH_SHIFT) != 0L) return false
+        if ((flags and NativeConstants.O_ACCMODE.toLong()) != NativeConstants.O_RDONLY.toLong()) return false
+        val archFlags = NativeConstants.openFlagsFor(arch)
+        val allowed =
+            (
+                NativeConstants.O_CLOEXEC or
+                    NativeConstants.O_NONBLOCK.toInt() or
+                    archFlags.directory or
+                    archFlags.nofollow or
+                    archFlags.largefile or
+                    NativeConstants.O_PATH
+            ).toLong()
+        return (flags and allowed.inv()) == 0L
+    }
 
     fun evaluateFastPath(
         kind: SupervisedKind,
         resolvedPath: java.nio.file.Path?,
         rawPath: String?,
+        openFlags: Long? = null,
+        arch: Arch = Arch.current(),
     ): SupervisorRoute {
         return when (kind) {
-            is SupervisedKind.Open -> evaluateOpenFastPath(resolvedPath, rawPath)
+            is SupervisedKind.Open -> evaluateOpenFastPath(resolvedPath, rawPath, openFlags, arch)
             is SupervisedKind.Connect,
             is SupervisedKind.Accept,
             is SupervisedKind.Exec,
@@ -137,11 +180,14 @@ internal object SupervisorNotificationMachine {
     private fun evaluateOpenFastPath(
         resolvedPath: java.nio.file.Path?,
         rawPath: String?,
+        openFlags: Long?,
+        arch: Arch,
     ): SupervisorRoute {
         if (resolvedPath == null || rawPath == null) {
             return SupervisorRoute.Abort(NativeConstants.EPERM, "unresolved open path")
         }
-        if (BypassPaths.isBypassPath(resolvedPath)) {
+        val readOnlyEligible = openFlags != null && isReadOnlyBypassEligible(openFlags, arch)
+        if (readOnlyEligible && BypassPaths.isBypassPath(resolvedPath)) {
             // Even a trusted path must execute the copied request: CONTINUE would
             // let a sibling mutate the tracee pathname after authorization.
             return SupervisorRoute.InjectFd

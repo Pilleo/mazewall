@@ -73,7 +73,15 @@ public class PortalRuntime private constructor(
         ensureOpen()
         val manifest = registry.resolve(operation.contract, id)
         val method = operation.validate(manifest)
-        val transfer = PortalGrantTransfer.forMethod(grantIssuer, id, operation.contract, method)
+        val transfer =
+            PortalGrantTransfer.forMethod(
+                issuer = grantIssuer,
+                recipient = id,
+                contract = operation.contract,
+                method = method,
+                requireProvenance = true,
+                requireScopedRecipient = config.grantRoots.isScoped,
+            )
         val broker = brokerFor(manifest)
         return PreparedPortalOperation({ arguments, timeout ->
             broker.replies.submit(operation, arguments, timeout) { call ->
@@ -130,7 +138,7 @@ public class PortalRuntime private constructor(
         val service = registry.resolve(serviceId)
         val _ = config.grantRoots.directory(rootId)
         val provenance = config.grantRoots.provenance(grantIssuer, rootId, serviceId)
-        require(!scoped || provenance != null) { "Portal typed grants require scoped root configuration" }
+        require(!scoped || config.grantRoots.isScoped) { "Portal typed grants require scoped root configuration" }
         return brokerFor(service).openReadOnly(rootId, relative, provenance)
     }
 
@@ -169,7 +177,17 @@ public class PortalRuntime private constructor(
                     else ->
                         statefulGate.invoke(manifest) {
                             ensureOpen()
-                            val transfer = transfers.computeIfAbsent(method) { PortalGrantTransfer.forMethod(grantIssuer, manifest.serviceId, type, it) }
+                            val transfer =
+                                transfers.computeIfAbsent(method) {
+                                    PortalGrantTransfer.forMethod(
+                                        issuer = grantIssuer,
+                                        recipient = manifest.serviceId,
+                                        contract = type,
+                                        method = it,
+                                        requireProvenance = true,
+                                        requireScopedRecipient = config.grantRoots.isScoped,
+                                    )
+                                }
                             transfer.run {
                                 try {
                                     // SUPPRESSION-RATIONALE: [reflection-boundary] java.lang.reflect.Method.invoke exposes only a varargs API.

@@ -20,6 +20,7 @@
 #include <sys/eventfd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/uio.h>
 #include <sys/un.h>
 #include <sys/wait.h>
@@ -39,6 +40,144 @@
 
 int main(void) {
     printf("flag.O_PATH=%d\n", O_PATH);
+    printf("flag.O_NOFOLLOW=%d\n", O_NOFOLLOW);
+    printf("flag.O_DIRECTORY=%d\n", O_DIRECTORY);
+    printf("flag.O_CLOEXEC=%d\n", O_CLOEXEC);
+    printf("flag.O_NONBLOCK=%d\n", O_NONBLOCK);
+    printf("flag.O_CREAT=%d\n", O_CREAT);
+    printf("flag.O_TRUNC=%d\n", O_TRUNC);
+    printf("flag.O_APPEND=%d\n", O_APPEND);
+    printf("flag.O_RDONLY=%d\n", O_RDONLY);
+    printf("flag.O_WRONLY=%d\n", O_WRONLY);
+    printf("flag.O_RDWR=%d\n", O_RDWR);
+    printf("flag.O_ACCMODE=%d\n", O_ACCMODE);
+    printf("flag.O_DIRECT=%d\n", O_DIRECT);
+    printf("flag.O_LARGEFILE=%d\n", O_LARGEFILE);
+#ifdef O_TMPFILE
+    printf("flag.O_TMPFILE=%d\n", O_TMPFILE);
+#endif
+    CONST(RESOLVE_BENEATH);
+    CONST(RESOLVE_IN_ROOT);
+    CONST(S_IFREG);
+    CONST(S_IFDIR);
+    CONST(S_IFLNK);
+#ifdef __NR_open
+    CONST(__NR_open);
+#endif
+#ifdef __NR_openat
+    CONST(__NR_openat);
+#endif
+#ifdef __NR_openat2
+    CONST(__NR_openat2);
+#endif
+#ifdef __NR_fork
+    CONST(__NR_fork);
+#endif
+#ifdef __NR_vfork
+    CONST(__NR_vfork);
+#endif
+#ifdef __NR_clone
+    CONST(__NR_clone);
+#endif
+#ifdef __NR_clone3
+    CONST(__NR_clone3);
+#endif
+#ifdef __NR_execve
+    CONST(__NR_execve);
+#endif
+#ifdef __NR_execveat
+    CONST(__NR_execveat);
+#endif
+#ifdef __NR_socket
+    CONST(__NR_socket);
+#endif
+#ifdef __NR_connect
+    CONST(__NR_connect);
+#endif
+#ifdef __NR_bind
+    CONST(__NR_bind);
+#endif
+#ifdef __NR_listen
+    CONST(__NR_listen);
+#endif
+#ifdef __NR_accept
+    CONST(__NR_accept);
+#endif
+#ifdef __NR_accept4
+    CONST(__NR_accept4);
+#endif
+#ifdef __NR_sendto
+    CONST(__NR_sendto);
+#endif
+#ifdef __NR_sendmsg
+    CONST(__NR_sendmsg);
+#endif
+#ifdef __NR_sendmmsg
+    CONST(__NR_sendmmsg);
+#endif
+#ifdef __NR_recvmmsg
+    CONST(__NR_recvmmsg);
+#endif
+#ifdef __NR_seccomp
+    CONST(__NR_seccomp);
+#endif
+#ifdef __NR_prctl
+    CONST(__NR_prctl);
+#endif
+#ifdef __NR_pidfd_open
+    CONST(__NR_pidfd_open);
+#endif
+#ifdef __NR_pidfd_getfd
+    CONST(__NR_pidfd_getfd);
+#endif
+#ifdef __NR_pidfd_send_signal
+    CONST(__NR_pidfd_send_signal);
+#endif
+#ifdef __NR_kill
+    CONST(__NR_kill);
+#endif
+#ifdef __NR_tgkill
+    CONST(__NR_tgkill);
+#endif
+#ifdef __NR_tkill
+    CONST(__NR_tkill);
+#endif
+#ifdef __NR_fstat
+    CONST(__NR_fstat);
+#endif
+#ifdef __NR_io_uring_setup
+    CONST(__NR_io_uring_setup);
+#endif
+#ifdef __NR_io_uring_enter
+    CONST(__NR_io_uring_enter);
+#endif
+#ifdef __NR_io_uring_register
+    CONST(__NR_io_uring_register);
+#endif
+#ifdef __NR_landlock_create_ruleset
+    CONST(__NR_landlock_create_ruleset);
+#endif
+#ifdef __NR_landlock_add_rule
+    CONST(__NR_landlock_add_rule);
+#endif
+#ifdef __NR_landlock_restrict_self
+    CONST(__NR_landlock_restrict_self);
+#endif
+#ifdef __NR_ptrace
+    CONST(__NR_ptrace);
+#endif
+#ifdef __NR_process_vm_readv
+    CONST(__NR_process_vm_readv);
+#endif
+#ifdef __NR_process_vm_writev
+    CONST(__NR_process_vm_writev);
+#endif
+#ifdef __NR_memfd_create
+    CONST(__NR_memfd_create);
+#endif
+#ifdef __NR_bpf
+    CONST(__NR_bpf);
+#endif
     SIZE(sock_filter); OFFSET(sock_filter, code); OFFSET(sock_filter, jt); OFFSET(sock_filter, jf); OFFSET(sock_filter, k);
     SIZE(sock_fprog); OFFSET(sock_fprog, len); OFFSET(sock_fprog, filter);
     SIZE(seccomp_data); OFFSET(seccomp_data, nr); OFFSET(seccomp_data, arch); OFFSET(seccomp_data, args);

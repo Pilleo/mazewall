@@ -484,7 +484,33 @@ internal object Landlock {
         }
     }
 
-    private fun fstatFileType(
+    /**
+     * Classifies an already-opened `O_PATH | O_NOFOLLOW` descriptor via `fstat(2)` so symlink
+     * swaps between path resolution and open cannot spoof directory vs regular-file access masks.
+     */
+    internal fun classifyOpenedPathOrThrow(
+        pathFd: FileDescriptor<FileDescriptorRole.OPath, FdState.Open, FdOwnership.Owned>,
+        pathLabel: String,
+        native: NativeEngine,
+    ): Boolean =
+        when (fstatFileType(pathFd, native)) {
+            NativeConstants.S_IFLNK -> throw IllegalArgumentException("Refusing symlink for Landlock rule: $pathLabel")
+            NativeConstants.S_IFDIR -> true
+            null -> {
+                val path =
+                    java.nio.file.Path
+                        .of(pathLabel)
+                require(
+                    !java.nio.file.Files
+                        .isSymbolicLink(path),
+                ) { "Refusing symlink for Landlock rule: $pathLabel" }
+                java.nio.file.Files
+                    .isDirectory(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+            }
+            else -> false
+        }
+
+    internal fun fstatFileType(
         pathFd: FileDescriptor<FileDescriptorRole.OPath, FdState.Open, FdOwnership.Owned>,
         native: NativeEngine,
     ): Int? =
