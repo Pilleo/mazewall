@@ -50,8 +50,8 @@ class PortalOwnershipDeadlineTest {
         val grants = listOf(openGrantedRead(dir, "first"), openGrantedRead(dir, "second"))
         val server = RealSocketManager.createUnixServer(dir.resolve("order.sock").toString())
         try {
-            PortalChannel(RealSocketManager.connect(dir.resolve("order.sock").toString())).use { sender ->
-                PortalChannel(RealSocketManager.accept(server)).use { receiver ->
+            PortalChannel(RealSocketManager.connect(dir.resolve("order.sock").toString())).retireAfter { sender ->
+                PortalChannel(RealSocketManager.accept(server)).retireAfter { receiver ->
                     val frame = PortalFrame(PortalKind.Request, 3, PortalMethod.Echo, PortalPayload(byteArrayOf(5, 6)), 2)
                     sender.sendCapabilities(frame, grants, Deadline.afterMillis(2_000))
                     val (received, owners) = receiver.receive(2_000)
@@ -163,7 +163,7 @@ class PortalOwnershipDeadlineTest {
                     assertThrows(Exception::class.java) { channel.receive(30_000) }
                 }
                 assertTrue(entered.await(1, TimeUnit.SECONDS))
-                channel.close()
+                channel.retire()
                 result.get(1, TimeUnit.SECONDS)
             } finally {
                 executor.shutdownNow()
@@ -223,7 +223,7 @@ class PortalOwnershipDeadlineTest {
             val server = RealSocketManager.createUnixServer(path)
             val sender = RealSocketManager.connect(path)
             try {
-                PortalChannel(RealSocketManager.accept(server)).use { channel ->
+                PortalChannel(RealSocketManager.accept(server)).retireAfter { channel ->
                     val frame = PortalFrame(PortalKind.Request, 1, PortalMethod.Checksum, PortalPayload(ByteArray(0)), 2)
                     NativeArena.ofConfined().use { arena ->
                         val bytes = frame.headerBytes()
@@ -322,7 +322,7 @@ class PortalOwnershipDeadlineTest {
         val server = RealSocketManager.createUnixServer(path)
         try {
             SocketChannel.open(UnixDomainSocketAddress.of(path)).use { peer ->
-                PortalChannel(RealSocketManager.accept(server)).use { channel -> block(channel, peer) }
+                PortalChannel(RealSocketManager.accept(server)).retireAfter { channel -> block(channel, peer) }
             }
         } finally {
             RealSocketManager.close(server)

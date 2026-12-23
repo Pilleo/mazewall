@@ -28,7 +28,7 @@ internal class SupervisorSessionHandler internal constructor(
     authorityRoots: List<String>?,
     ownership: ControlSocketOwnership,
 ) : SeccompNotifHandler,
-    AutoCloseable {
+    Retireable {
     constructor(
         socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
@@ -74,10 +74,10 @@ internal class SupervisorSessionHandler internal constructor(
             if (!terminated.compareAndSet(false, true)) return
         }
         ResourceRetirement.runWithCleanup(
-            action = notifications::close,
+            action = notifications::retire,
             cleanup = { attempt(exchange::close) },
         )
     }
 
-    override fun close() = recycle()
+    override fun retire() = recycle()
 }

@@ -1,5 +1,6 @@
 package io.mazewall.profiler.internal.hotspot
 
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
 import java.util.concurrent.atomic.AtomicReference
@@ -13,7 +14,7 @@ internal class HotSpotCollectorProcess private constructor(
     private val workers: HotSpotCollectorWorkers,
     private val timing: HotSpotCollectorTiming,
     private val nanoTime: () -> Long,
-) : AutoCloseable {
+) : Retireable {
     private val completed = AtomicReference<HotSpotCollectorSnapshot?>()
 
     companion object {
@@ -50,7 +51,7 @@ internal class HotSpotCollectorProcess private constructor(
         return checkNotNull(completed.get())
     }
 
-    override fun close() {
+    override fun retire() {
         val _ = finish()
     }
 

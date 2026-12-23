@@ -118,7 +118,7 @@ class SocketHelperProcessTest {
                     job.cancel(failure)
                     job.quiesce()
                 } finally {
-                    helper.close()
+                    helper.retire()
                 }
                 assertFalse(process.isAlive)
                 assertEquals(listOf(81185), wire.closed)
@@ -167,7 +167,7 @@ class SocketHelperProcessTest {
                     }
                 }
                 if (change == TimeChange.None) {
-                    start().use { assertTrue(child.isAlive) }
+                    start().retireAfter { assertTrue(child.isAlive) }
                 } else {
                     assertThrows(Exception::class.java) { start() }
                 }
@@ -209,7 +209,7 @@ class SocketHelperProcessTest {
                 job.cancel(failure)
                 job.quiesce()
             } finally {
-                helper.close()
+                helper.retire()
             }
             assertFalse(process.isAlive)
             assertEquals(listOf(81182), wire.closed)
@@ -245,21 +245,21 @@ class SocketHelperProcessTest {
                 assertTrue(child.isAlive)
                 assertThrows(IllegalStateException::class.java) { pool.prewarm() }
                 assertThrows(IllegalStateException::class.java) { pool.reserveConfined(ConfinedHelperTestData.manifest(), ConfinedDeadline(5_000_000_000)) }
-                assertSame(reapFailure, assertThrows(IllegalStateException::class.java) { pool.close() })
+                assertSame(reapFailure, assertThrows(IllegalStateException::class.java) { pool.retire() })
                 assertTrue(child.isAlive)
                 assertEquals(2, reaps)
-                pool.close()
+                pool.retire()
                 assertFalse(child.isAlive)
                 assertEquals(3, reaps)
-                pool.close()
+                pool.retire()
                 assertEquals(3, reaps)
                 assertEquals(1, creates)
                 assertEquals(listOf(wire.socket.value), wire.closed)
                 assertSame(startup, failure.cause)
             } finally {
                 child.setAlive(false)
-                pool.close()
-                endpoint.close()
+                pool.retire()
+                endpoint.retire()
             }
         }
         }
@@ -303,7 +303,7 @@ class SocketHelperProcessTest {
             assertTrue(process.isAlive)
             assertThrows(IllegalStateException::class.java) { helper.runConfined(job) }
         } finally {
-            helper.close()
+            helper.retire()
         }
         assertFalse(process.isAlive)
         assertFalse(wire.socket.isLiveForIo())
@@ -346,7 +346,7 @@ class SocketHelperProcessTest {
                 job.cancel(failure)
                 job.quiesce()
             } finally {
-                helper.close()
+                helper.retire()
             }
         }
         }
@@ -381,7 +381,7 @@ class SocketHelperProcessTest {
             } finally {
                 job.cancel(denied)
                 job.quiesce()
-                helper.close()
+                helper.retire()
             }
         }
         }
@@ -403,7 +403,7 @@ class SocketHelperProcessTest {
             LinuxNative.SyscallResult.Success(0L)
         }
         val socket = (SupervisorDescriptorResult.from(native.networking.socket(1, 1, 0), native) as SupervisorDescriptorResult.Opened).descriptor
-        socket.use {
+        socket.retireAfter {
             assertEquals(SupervisorHelperCredentials.PeerCredentials(Pid(42), 4294967295L, 2147483648L), SupervisorHelperCredentials.observe(native, it.handle))
             SupervisorHelperCredentials.verify(native, it.handle, 42)
             assertThrows(IllegalStateException::class.java) { SupervisorHelperCredentials.verify(native, it.handle, 43) }
@@ -420,12 +420,12 @@ class SocketHelperProcessTest {
                 LinuxNative.SyscallResult.Success(0L)
             }
             val socket = (SupervisorDescriptorResult.from(native.networking.socket(1, 1, 0), native) as SupervisorDescriptorResult.Opened).descriptor
-            socket.use { assertThrows(IllegalStateException::class.java) { SupervisorHelperCredentials.observe(native, it.handle) } }
+            socket.retireAfter { assertThrows(IllegalStateException::class.java) { SupervisorHelperCredentials.observe(native, it.handle) } }
         }
         for (errno in listOf(1, 13)) {
             val native = MockNativeEngine().also { it.syscallResult = LinuxNative.SyscallResult.Error(errno, -1L) }
             val socket = (SupervisorDescriptorResult.from(native.networking.socket(1, 1, 0), native) as SupervisorDescriptorResult.Opened).descriptor
-            socket.use {
+            socket.retireAfter {
                 val failure = assertThrows(ConfinedHelperRejection::class.java) { SupervisorHelperCredentials.observe(native, it.handle) }
                 assertEquals(ConfinedRejectReason.Permission, failure.reason)
                 assertEquals(errno, failure.errno)
@@ -444,7 +444,7 @@ class SocketHelperProcessTest {
                 Thread.ofPlatform().start {
                     try {
                         ready.await()
-                        helper.close()
+                        helper.retire()
                         assertFalse(handle.isAlive, "close returned before child exit")
                     } catch (failure: Throwable) {
                         errors.add(failure)
@@ -462,10 +462,10 @@ class SocketHelperProcessTest {
 
     @Test
     fun `helper connects original stream and datagram descriptions and remains reusable`() {
-        SocketHelperProcess.start().use { helper ->
+        SocketHelperProcess.start().retireAfter { helper ->
             ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { server ->
                 server.soTimeout = 5000
-                socket(1).use { original ->
+                socket(1).retireAfter { original ->
                     assertEquals(SocketHelperResult.Connected, helper.execute(SocketOperation.Connect(address(server.localPort)), original))
                     server.accept().use { peer ->
                         peer.soTimeout = 5000
@@ -476,7 +476,7 @@ class SocketHelperProcessTest {
             }
             DatagramSocket(0, InetAddress.getLoopbackAddress()).use { server ->
                 server.soTimeout = 5000
-                socket(2).use { original ->
+                socket(2).retireAfter { original ->
                     assertEquals(SocketHelperResult.Connected, helper.execute(SocketOperation.Connect(address(server.localPort)), original))
                     write(original, 43)
                     val packet = DatagramPacket(ByteArray(1), 1)
@@ -491,8 +491,8 @@ class SocketHelperProcessTest {
     fun `nonblocking connect retains EINPROGRESS rather than creating a blocking stream`() {
         ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { server ->
             server.soTimeout = 5000
-            SocketHelperProcess.start().use { helper ->
-                socket(1 or 2048).use { original ->
+            SocketHelperProcess.start().retireAfter { helper ->
+                socket(1 or 2048).retireAfter { original ->
                     assertEquals(SocketHelperResult.Failed(115), helper.execute(SocketOperation.Connect(address(server.localPort)), original))
                     server.accept().close()
                 }

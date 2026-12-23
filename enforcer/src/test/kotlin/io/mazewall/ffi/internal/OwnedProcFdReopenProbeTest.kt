@@ -12,6 +12,7 @@ import io.mazewall.ffi.memory.readString
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.OpenFlags
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -93,8 +94,8 @@ internal class OwnedProcFdReopenProbeTest {
         }
 
         override fun close() {
-            pin.close()
-            proc.close()
+            pin.retire()
+            proc.retire()
             if (root.isLiveForIo()) native.fileSystem.close(root).getOrThrow("retire mock root")
         }
     }
@@ -114,11 +115,11 @@ internal class OwnedProcFdReopenProbeTest {
             LinuxNative.SyscallResult.Success(102L)
         }
         // Retire the setup pin before reusing the mock's acquisition number.
-        f.pin.close()
+        f.pin.retire()
         val acquired = (f.probe.acquire(f.root, "sub/file") as SupervisorDescriptorResult.Opened).descriptor
-        acquired.use { pin ->
+        acquired.retireAfter { pin ->
             val result = f.probe.reopenRegular(pin, f.proc) as SupervisorDescriptorResult.Opened
-            result.descriptor.use { assertTrue(pin.handle.isLiveForIo()) }
+            result.descriptor.retireAfter { assertTrue(pin.handle.isLiveForIo()) }
         }
         assertEquals(listOf("acquire", "metadata:102", "reopen", "metadata:102", "metadata:103"), f.events)
     }
@@ -144,7 +145,7 @@ internal class OwnedProcFdReopenProbeTest {
             assertFalse("reopen" in f.events)
         }
         Fixture().use { f ->
-            f.pin.close()
+            f.pin.retire()
             assertThrows(IllegalStateException::class.java) { f.probe.reopenRegular(f.pin, f.proc) }
             assertTrue(f.events.isEmpty())
         }
@@ -202,9 +203,9 @@ internal class OwnedProcFdReopenProbeTest {
         assertTrue(readable.handle.isLiveForIo())
         assertTrue(f.pin.handle.isLiveForIo())
         assertTrue(f.closed.isEmpty())
-        readable.close()
-        readable.close()
-        f.pin.close()
+        readable.retire()
+        readable.retire()
+        f.pin.retire()
         assertEquals(listOf(103, 102), f.closed)
     }
 

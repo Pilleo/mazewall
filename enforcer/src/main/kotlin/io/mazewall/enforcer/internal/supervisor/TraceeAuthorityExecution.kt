@@ -7,6 +7,7 @@ import io.mazewall.ffi.memory.writeLong
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.fd.use
 import io.mazewall.platform.lifecycle.NewFdFlags
 import io.mazewall.platform.lifecycle.OpenFlags
@@ -124,7 +125,7 @@ internal class TraceeAuthorityExecution(
                 }
             descriptorEffect(result, NewFdFlags.forOpen(OpenFlags(open.flags.toInt())))
         }
-        is SupervisorInjectionPlan.Connect -> authority.import(notification.args[0].toInt()).use { socket ->
+        is SupervisorInjectionPlan.Connect -> authority.import(notification.args[0].toInt()).retireAfter { socket ->
             when (val result = SocketOperationExecutor(engine).execute(SocketOperation.Connect(plan.sockaddr), socket)) {
                 SocketHelperResult.Connected -> SupervisorReplyEffect.Value(0)
                 is SocketHelperResult.Failed -> SupervisorReplyEffect.Error(result.errno)
@@ -145,7 +146,7 @@ internal class TraceeAuthorityExecution(
             return SupervisorReplyEffect.UnsupportedAuthority(UnsupportedTraceeAuthority.AcceptPeerMemory)
         }
         val flags = if (notification.nr == arch.accept4) notification.args[3].toInt() else 0
-        return authority.import(notification.args[0].toInt()).use { socket ->
+        return authority.import(notification.args[0].toInt()).retireAfter { socket ->
             when (val result = SocketOperationExecutor(engine).execute(SocketOperation.Accept(flags), socket)) {
                 is SocketHelperResult.Failed -> SupervisorReplyEffect.Error(result.errno)
                 is SocketHelperResult.Accepted -> SupervisorReplyEffect.AddFdAndReply(result.descriptor, NewFdFlags.forAccept(flags))

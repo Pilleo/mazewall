@@ -1,5 +1,6 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.process.JavaAgentSelection
 import io.mazewall.platform.process.JvmChildProcess
 import io.mazewall.platform.process.JvmChildSpec
@@ -92,7 +93,7 @@ class PortalIsolatedBrokerIntegrationTest {
             >? = null
             try {
                 val controlSocket = RealSocketManager.accept(server)
-                PortalChannel(controlSocket).use { control ->
+                PortalChannel(controlSocket).retireAfter { control ->
                     val requestFrame = control.receive(5_000).first
                     assertEquals(PortalIsolatedLaunchRequest.METHOD, requestFrame.method)
                     val request = PortalIsolatedLaunchRequest.decode(requestFrame.payload.copyToByteArray())
@@ -165,7 +166,7 @@ class PortalIsolatedBrokerIntegrationTest {
                     it.waitFor(5, TimeUnit.SECONDS)
                 }
                 workerServer?.let(RealSocketManager::close)
-                endpoint?.close()
+                endpoint?.retire()
                 RealSocketManager.close(server)
             }
         }

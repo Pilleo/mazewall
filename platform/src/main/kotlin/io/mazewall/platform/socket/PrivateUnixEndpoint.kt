@@ -19,13 +19,13 @@ public class PrivateUnixEndpoint private constructor(
     public val socketFileName: String,
     public val path: String,
     private val launcher: ProcessLauncher,
-) : AutoCloseable {
+) : Retireable {
     private var closed = false
 
     public fun socketFile(): Path = dir.resolve(socketFileName)
 
     @Synchronized
-    override fun close() {
+    override fun retire() {
         if (closed) return
         val cleanup = ResourceRetirement()
         cleanup.attempt { val _ = launcher.deleteIfExists(socketFile()) }
@@ -48,11 +48,11 @@ public class PrivateUnixEndpoint private constructor(
             var dir = launcher.createTempDirectory(dirPrefix, attr)
             var path = dir.resolve(socketFileName).toAbsolutePath().toString()
             if (utf8Length(path) > MAX_SUN_PATH_BYTES) {
-                PrivateUnixEndpoint(dir, socketFileName, path, launcher).close()
+                PrivateUnixEndpoint(dir, socketFileName, path, launcher).retire()
                 dir = launcher.createTempDirectory(Path.of("/tmp"), dirPrefix, attr)
                 path = dir.resolve(socketFileName).toAbsolutePath().toString()
                 if (utf8Length(path) > MAX_SUN_PATH_BYTES) {
-                    PrivateUnixEndpoint(dir, socketFileName, path, launcher).close()
+                    PrivateUnixEndpoint(dir, socketFileName, path, launcher).retire()
                 }
                 require(utf8Length(path) <= MAX_SUN_PATH_BYTES) {
                     "Failed to generate a safe UNIX socket path (exceeds $MAX_SUN_PATH_BYTES bytes): $path"

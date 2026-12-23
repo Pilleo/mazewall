@@ -45,13 +45,13 @@ class NotificationDeadlineTest {
                 fixture.replyErrno = errno
                 fixture.tick()
                 fixture.tick()
-                fixture.handler.close()
-                fixture.handler.close()
+                fixture.handler.retire()
+                fixture.handler.retire()
             }
         }
         Fixture().use { fixture ->
             fixture.tick()
-            fixture.handler.close()
+            fixture.handler.retire()
         }
         val after = NotificationLivenessMetrics.snapshot()
         assertEquals(4, after.started - before.started)
@@ -71,7 +71,7 @@ class NotificationDeadlineTest {
                 fixture.duringPoll = { fixture.now = 30_000_000_000L }
                 assertEquals(LoopAction.Break, fixture.tick())
                 assertEquals(LoopAction.Break, fixture.tick())
-                fixture.handler.close()
+                fixture.handler.retire()
             }
         }
         val after = NotificationLivenessMetrics.snapshot()
@@ -341,7 +341,7 @@ class NotificationDeadlineTest {
                         }
                     }
 
-                    override fun close() {
+                    override fun retire() {
                         closes++
                         closeFailure?.let { throw it }
                     }
@@ -367,7 +367,7 @@ class NotificationDeadlineTest {
         }
 
         override fun close() {
-            handler.close()
+            handler.retire()
             arena.close()
         }
     }

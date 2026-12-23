@@ -32,7 +32,7 @@ internal class ProfilerSession(
     private val processWide: Boolean,
     private val captureStackTraces: Boolean,
     private val onClosed: (ProfilerSession) -> Unit,
-) : AutoCloseable {
+) : Retireable {
     internal val evidence = BoundedSessionEvidence(runtime.retentionLimits, captureStackTraces)
     val logs: List<TraceEvent>
         get() = evidence.snapshotLogs()
@@ -55,10 +55,47 @@ internal class ProfilerSession(
     private val lifecycleLock = Any()
     private val cleanupLock = Any()
     private val closed = AtomicBoolean(false)
-    private var closureNotified = false
-    private var installations = 0
-    private var collectorRequested = false
-    private var executorScope: ExecutorScope? = null
+
+    private sealed interface SessionPhase {
+        val installations: Int
+        val collectorRequested: Boolean
+        val executorScope: ExecutorScope?
+
+        data class Active(
+            override val installations: Int = 0,
+            override val collectorRequested: Boolean = false,
+            override val executorScope: ExecutorScope? = null,
+        ) : SessionPhase
+
+        data class Closing(
+            override val installations: Int,
+            override val collectorRequested: Boolean,
+            override val executorScope: ExecutorScope?,
+        ) : SessionPhase
+
+        data class Closed(
+            override val collectorRequested: Boolean,
+            override val executorScope: ExecutorScope?,
+        ) : SessionPhase {
+            override val installations: Int = 0
+        }
+    }
+
+    private var sessionPhase: SessionPhase = SessionPhase.Active()
+    private val closureNotified: Boolean get() = sessionPhase is SessionPhase.Closed
+    private val installations: Int get() = sessionPhase.installations
+    private val collectorRequested: Boolean get() = sessionPhase.collectorRequested
+    private val executorScope: ExecutorScope? get() = sessionPhase.executorScope
+
+    private fun updateInstallations(delta: Int) {
+        sessionPhase =
+            when (val current = sessionPhase) {
+                is SessionPhase.Active -> current.copy(installations = current.installations + delta)
+                is SessionPhase.Closing -> current.copy(installations = current.installations + delta)
+                is SessionPhase.Closed -> current
+            }
+    }
+
     private val installer = runtime.installer.forSession(
         SeccompInstallationGate { operation ->
             synchronized(lifecycleLock) {
@@ -74,15 +111,21 @@ internal class ProfilerSession(
 
     private enum class ExecutorEvidence { Waiting, WorkEnded, CutOff }
 
-    private class ExecutorScope(
+    private data class ExecutorScope(
         val executor: ExecutorService,
-        var evidence: ExecutorEvidence,
+        val evidence: ExecutorEvidence,
     )
 
     fun bindExecutor(executor: ExecutorService) {
         synchronized(lifecycleLock) {
             check(executorScope == null) { "Profiler session already has an executor" }
-            executorScope = ExecutorScope(executor, if (closed.get()) ExecutorEvidence.CutOff else ExecutorEvidence.Waiting)
+            val scope = ExecutorScope(executor, if (closed.get()) ExecutorEvidence.CutOff else ExecutorEvidence.Waiting)
+            sessionPhase =
+                when (val current = sessionPhase) {
+                    is SessionPhase.Active -> current.copy(executorScope = scope)
+                    is SessionPhase.Closing -> current.copy(executorScope = scope)
+                    is SessionPhase.Closed -> current.copy(executorScope = scope)
+                }
         }
     }
 
@@ -91,14 +134,19 @@ internal class ProfilerSession(
         synchronized(lifecycleLock) {
             // Existing wrapped workers retain their kernel filters in pass-through after session close.
             if (closed.get() || thread in appliedThreads) return
-            collectorRequested = true
+            sessionPhase =
+                when (val current = sessionPhase) {
+                    is SessionPhase.Active -> current.copy(collectorRequested = true)
+                    is SessionPhase.Closing -> current.copy(collectorRequested = true)
+                    is SessionPhase.Closed -> current.copy(collectorRequested = true)
+                }
         }
         validateNotVirtual()
         val tid = runtime.tid()
         synchronized(lifecycleLock) {
             if (closed.get()) return
             state.register(tid, thread)
-            installations++
+            updateInstallations(+1)
         }
         var installed = false
         try {
@@ -157,23 +205,30 @@ internal class ProfilerSession(
     ) {
         val dispose = synchronized(lifecycleLock) {
             if (!installed) state.remove(tid)
-            installations--
+            updateInstallations(-1)
             closed.get()
         }
         if (dispose) closeWithResult()
+    }
+
+    private fun closeSessionPhase() {
+        synchronized(lifecycleLock) {
+            if (closed.getAndSet(true)) return
+            val nextScope =
+                executorScope?.let { scope ->
+                    scope.copy(evidence = if (scope.executor.isTerminated) ExecutorEvidence.WorkEnded else ExecutorEvidence.CutOff)
+                }
+            if (sessionPhase is SessionPhase.Active) {
+                sessionPhase = SessionPhase.Closing(sessionPhase.installations, sessionPhase.collectorRequested, nextScope)
+            }
+        }
     }
 
     // SUPPRESSION-RATIONALE: [cleanup-boundary] Record aborted cleanup before propagating the original fatal error.
     @Suppress("TooGenericExceptionCaught")
     @IgnorableReturnValue
     fun closeWithResult(): SeccompCleanupOutcome {
-        synchronized(lifecycleLock) {
-            if (!closed.getAndSet(true)) {
-                executorScope?.let { scope ->
-                    scope.evidence = if (scope.executor.isTerminated) ExecutorEvidence.WorkEnded else ExecutorEvidence.CutOff
-                }
-            }
-        }
+        closeSessionPhase()
         val (outcome, completedNormal) = synchronized(cleanupLock) {
             try {
                 listeners.forEach { it.closeWithResult() }
@@ -202,7 +257,9 @@ internal class ProfilerSession(
         if (!shouldNotify) return outcome
         return try {
             onClosed(this)
-            synchronized(lifecycleLock) { closureNotified = true }
+            synchronized(lifecycleLock) {
+                sessionPhase = SessionPhase.Closed(sessionPhase.collectorRequested, sessionPhase.executorScope)
+            }
             outcome
         } catch (failure: Exception) {
             synchronized(cleanupLock) {
@@ -220,7 +277,7 @@ internal class ProfilerSession(
 
     private fun currentCleanupOutcome(failure: Throwable? = null): SeccompCleanupOutcome = profilerCleanupOutcome(listeners.map { it.cleanupOutcome }, retryableOwnership(), failure)
 
-    override fun close() {
+    override fun retire() {
         closeWithResult().throwIfIncomplete("Profiler session cleanup failed")
     }
 

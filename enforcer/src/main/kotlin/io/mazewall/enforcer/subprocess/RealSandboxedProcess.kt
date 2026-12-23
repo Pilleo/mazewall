@@ -25,7 +25,7 @@ internal class RealSubprocessChannel(
     }
 
     override fun close() {
-        delegate.close()
+        delegate.retire()
     }
 }
 

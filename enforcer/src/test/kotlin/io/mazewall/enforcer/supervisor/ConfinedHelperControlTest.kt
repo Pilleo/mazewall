@@ -53,6 +53,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.close
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.lifecycle.Pid
@@ -162,7 +163,7 @@ class ConfinedHelperControlTest {
                     }
                 }
 
-                override fun close() {
+                override fun retire() {
                     reaps.incrementAndGet()
                     beforeReap()
                     if (failReap.get()) throw reapFailure
@@ -355,10 +356,10 @@ class ConfinedHelperControlTest {
                 val received = Frame.Root(RootTag.Received, manifest.binding, index, deadline)
                 connection.parent.sendFrame(offer)
                 assertEquals(expected, connection.parent.receiveFrame(deadline).frame)
-                duplicateHelperResource(root.descriptor, native).use { connection.parent.sendDescriptor(it, deadline) }
+                duplicateHelperResource(root.descriptor, native).retireAfter { connection.parent.sendDescriptor(it, deadline) }
                 assertEquals(offer, helper.receiveFrame(deadline).frame)
                 helper.sendFrame(expected)
-                helper.receiveDescriptor(deadline).use { assertEquals(manifest.capabilities[index].identity, observations.observeRoot(it.handle)) }
+                helper.receiveDescriptor(deadline).retireAfter { assertEquals(manifest.capabilities[index].identity, observations.observeRoot(it.handle)) }
                 helper.sendFrame(received)
                 assertEquals(received, connection.parent.receiveFrame(deadline).frame, "Root $index must complete before the next offer")
             }
@@ -376,12 +377,12 @@ class ConfinedHelperControlTest {
                 connections.forEach(Connection::close)
             } finally {
                 try {
-                    pool.close()
+                    pool.retire()
                 } finally {
                     if (helperSockets.second.isLiveForIo()) helperSockets.second.close(native.fileSystem)
-                    roots.asReversed().forEach(PreparedPath::close)
-                    plan.close()
-                    resources.close()
+                    roots.asReversed().forEach(PreparedPath::retire)
+                    plan.retire()
+                    resources.retire()
                 }
             }
         }
@@ -474,7 +475,7 @@ class ConfinedHelperControlTest {
                     f.manifest.capabilities.forEachIndexed { index, capability ->
                         assertEquals(Frame.Root(RootTag.Offer, binding, index, deadline), f.helper.receiveFrame(deadline).frame)
                         f.helper.sendFrame(Frame.Root(RootTag.Expected, binding, index, deadline))
-                        f.helper.receiveDescriptor(deadline).use { assertEquals(capability.identity, f.observations.observeRoot(it.handle)) }
+                        f.helper.receiveDescriptor(deadline).retireAfter { assertEquals(capability.identity, f.observations.observeRoot(it.handle)) }
                         assertTrue(!result.isDone)
                         f.helper.sendFrame(Frame.Root(RootTag.Received, binding, index, deadline))
                     }
@@ -638,17 +639,17 @@ class ConfinedHelperControlTest {
                 val descriptor = f.native.fileSystem
                     .open(arena.allocateFrom(f.roots[1].requested.toString()), OpenFlags(0x80000))
                     .getFdOrThrow("control result", FileDescriptorRole.Generic)
-                SupervisorOwnedFd(descriptor, f.native.fileSystem).use { result ->
+                SupervisorOwnedFd(descriptor, f.native.fileSystem).retireAfter { result ->
                     f.helper.sendDescriptor(result, deadline)
                     assertEquals(opened, connection.parent.receiveFrame(deadline).frame)
                     connection.parent.sendFrame(expected)
-                    connection.parent.receiveDescriptor(deadline).use { quarantine ->
+                    connection.parent.receiveDescriptor(deadline).retireAfter { quarantine ->
                         assertEquals(f.observations.observeReadable(descriptor, f.native), f.observations.observeReadable(quarantine.handle, f.native))
                         assertEquals(null, f.helper.pollFrame(deadline), "No helper receipt before parent receipt")
                         assertEquals(null, connection.parent.pollFrame(deadline), "No parent DONE before helper close")
                         connection.parent.sendFrame(received)
                         assertEquals(received, f.helper.receiveFrame(deadline).frame)
-                        result.close()
+                        result.retire()
                         val done = Frame.Result(ResultTag.Done, binding, 1, deadline)
                         f.helper.sendFrame(done)
                         assertEquals(done, connection.parent.receiveFrame(deadline).frame)
@@ -732,7 +733,7 @@ class ConfinedHelperControlTest {
             val descriptor = f.native.fileSystem
                 .open(arena.allocateFrom(f.roots[1].requested.toString()), OpenFlags(0x80000))
                 .getFdOrThrow("ordering result", FileDescriptorRole.Generic)
-            SupervisorOwnedFd(descriptor, f.native.fileSystem).use { result ->
+            SupervisorOwnedFd(descriptor, f.native.fileSystem).retireAfter { result ->
                 f.helper.sendDescriptor(result, deadline)
                 assertEquals(opened, connection.parent.receiveFrame(deadline).frame)
                 connection.parent.sendFrame(expected)
@@ -751,7 +752,7 @@ class ConfinedHelperControlTest {
         sync: PollForwardingSync,
     ) {
         val received = Frame.Result(ResultTag.Received, binding, 1, deadline)
-        connection.parent.receiveDescriptor(deadline).use { actual ->
+        connection.parent.receiveDescriptor(deadline).retireAfter { actual ->
             assertEquals(f.observations.observeReadable(descriptor, f.native), f.observations.observeReadable(actual.handle, f.native))
             assertTrue(sync.forwarding.await(2, TimeUnit.SECONDS))
             sync.armed.set(true)
@@ -762,7 +763,7 @@ class ConfinedHelperControlTest {
             sync.allowPoll.countDown()
             val helperReceipt = receiveHelperReceiptOrFail(f, connection, deadline)
             assertEquals(received, helperReceipt)
-            result.close()
+            result.retire()
             val done = Frame.Result(ResultTag.Done, binding, 1, deadline)
             f.helper.sendFrame(done)
             assertEquals(done, connection.parent.receiveFrame(deadline).frame)
@@ -853,7 +854,7 @@ class ConfinedHelperControlTest {
                 val descriptor = f.native.fileSystem
                     .open(arena.allocateFrom(f.roots[1].requested.toString()), OpenFlags(0x80000))
                     .getFdOrThrow("claimed control result", FileDescriptorRole.Generic)
-                SupervisorOwnedFd(descriptor, f.native.fileSystem).use { result ->
+                SupervisorOwnedFd(descriptor, f.native.fileSystem).retireAfter { result ->
                     f.helper.sendDescriptor(result, deadline)
                     assertEquals(opened, old.parent.receiveFrame(deadline).frame)
                     val reconnect = f.connect(holdClose = true)

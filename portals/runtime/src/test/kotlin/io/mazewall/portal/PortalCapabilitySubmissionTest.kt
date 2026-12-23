@@ -101,7 +101,7 @@ class PortalCapabilitySubmissionTest {
                 assertTrue(resources.retire().complete)
                 assertTrue(duplicate.isRetired)
                 assertFalse(first.isRetired)
-                group.reserve(8).close()
+                group.reserve(8).retire()
             } finally {
                 resources.retire()
             }
@@ -150,7 +150,7 @@ class PortalCapabilitySubmissionTest {
                 assertEquals(0, owner.unfinishedInvocations())
                 assertEquals(2, closeAttempts)
                 assertEquals(3, original.read(ByteArray(3)))
-                group.reserve(8).close()
+                group.reserve(8).retire()
             } finally {
                 owner.stop()
                 owner.await(Deadline.afterMillis(5_000))

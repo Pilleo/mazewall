@@ -1,5 +1,6 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.process.JavaAgentSelection
 import io.mazewall.platform.process.JvmChildProcess
 import io.mazewall.platform.process.JvmChildSpec
@@ -131,7 +132,7 @@ class PortalWorkerPreExecIsolationIntegrationTest {
         @TempDir directory: Path,
     ) {
         assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
-        PrivateUnixEndpoint.create(RealProcessLauncher, "portal-spoof-", "portal.sock").use { ep ->
+        PrivateUnixEndpoint.create(RealProcessLauncher, "portal-spoof-", "portal.sock").retireAfter { ep ->
             val listener = RealSocketManager.createUnixServer(ep.path)
             var accepted: io.mazewall.platform.fd.FileDescriptor<
                 io.mazewall.platform.fd.FileDescriptorRole.UnixSocket,
@@ -168,7 +169,7 @@ class PortalWorkerPreExecIsolationIntegrationTest {
     @Test
     fun `verifyDirectWorkerPeerCredentials rejects mismatched expected PID on live Unix socket`() {
         assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
-        PrivateUnixEndpoint.create(RealProcessLauncher, "portal-cred-", "portal.sock").use { ep ->
+        PrivateUnixEndpoint.create(RealProcessLauncher, "portal-cred-", "portal.sock").retireAfter { ep ->
             val listener = RealSocketManager.createUnixServer(ep.path)
             val client = RealSocketManager.connect(ep.path)
             val serverPeer = RealSocketManager.accept(listener)

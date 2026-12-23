@@ -21,7 +21,7 @@ internal class PortalSnapshotResources(
         val outcome = Capability.retireAll(duplicates)
         duplicates.clear()
         duplicates.addAll(outcome.retained)
-        if (duplicates.isEmpty()) bytes.close()
+        if (duplicates.isEmpty()) bytes.retire()
         return PortalAdmissionRetirement(duplicates.isEmpty(), outcome.failureOrNull())
     }
 }

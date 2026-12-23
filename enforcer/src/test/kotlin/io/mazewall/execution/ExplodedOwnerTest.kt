@@ -42,11 +42,11 @@ class ExplodedOwnerTest {
         }
         URLClassLoader(arrayOf(root.toUri().toURL()), ClassLoader.getPlatformClassLoader()).use { loader ->
             val owner = ImplementationArtifact.resolve(loader.loadClass("fixture.Operation"), engine) { true }
-            assertTrue(assertFailsWith<AssertionError> { owner.close() } === fatal)
+            assertTrue(assertFailsWith<AssertionError> { owner.retire() } === fatal)
             assertEquals(4, closed.size)
             assertTrue(closed.none { it.isLiveForIo() })
             assertTrue(DeploymentOwnerAssertions.pathsBelow(root).isEmpty())
-            assertTrue(assertFailsWith<AssertionError> { owner.close() } === fatal)
+            assertTrue(assertFailsWith<AssertionError> { owner.retire() } === fatal)
             assertEquals(4, closed.size, "Retired actual tokens cannot be closed twice")
         }
     }

@@ -284,7 +284,7 @@ class ProfilerDogfoodingIntegrationTest : BaseIntegrationTest() {
         } finally {
             server.close(LinuxNative.fileSystem)
             acceptThread.join(TimeUnit.SECONDS.toMillis(JOIN_TIMEOUT_SECONDS))
-            endpoint.close()
+            endpoint.retire()
         }
     }
 

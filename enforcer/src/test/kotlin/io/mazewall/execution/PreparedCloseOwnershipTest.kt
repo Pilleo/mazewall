@@ -742,14 +742,14 @@ internal object PreparedCloseOwnershipProbe {
         val prepareFailure = runCatching { runtime.prepare(reviewed, DomainLimits(1, 1), operation) }.exceptionOrNull()
         if (mode.direct && prepareFailure !== original) {
             runtime.drain(fiveSeconds)
-            directOwner?.close()
+            directOwner?.retire()
             error("direct manager failed before retained ruleset: $prepareFailure")
         }
         check(prepareFailure === original)
         val owned = grants + artifactFd
         when {
             mode.pendingSlot -> verifyClaimedManagerPendingSlotOutcome(jar, originalNative, runtime, operation, directOwner, grants, artifactFd, original, state.observed) {
-                check(readActiveLegacy(runtime).resourcesStep == LegacyAcquisition.Step.UNKNOWN)
+                check(readActiveLegacy(runtime).resourcesStep == io.mazewall.enforcer.internal.execution.LegacyStep.Unknown)
                 val manager = readFieldFrom(ManagedRuntime::class.java, runtime, "managerThread") as AtomicReference<*>
                 check((manager.get() as Thread).isAlive.not())
             }
@@ -906,7 +906,7 @@ internal object PreparedCloseOwnershipProbe {
                     { slot.retirementSnapshot().retired },
                 )
             } finally {
-                reused.forEach { it.close() }
+                reused.forEach { it.retire() }
             }
         } finally {
             releaseSweep.countDown()

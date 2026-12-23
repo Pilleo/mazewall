@@ -5,6 +5,7 @@ import io.mazewall.enforcer.api.execution.ExecutionDiagnostics
 import io.mazewall.enforcer.api.execution.ExecutionGeneration
 import io.mazewall.platform.MazewallException
 import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.process.ProcessLauncher
@@ -26,6 +27,7 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import java.util.logging.Logger
 
 /** Non-owning borrowed view of a [ProcessBroker]; prevents callers from calling `close()`. */
@@ -139,7 +141,7 @@ public class ProcessBroker internal constructor(
     private val idle = ArrayBlockingQueue<WorkerSlot>(limits.workers)
     private val admission = PortalCallAdmission(limits, policy.replyBytes) {
         rejectFailedAdmission()
-        check(lifecycle == ProcessBrokerLifecycle.Running) { "broker not running: $lifecycle" }
+        check(runtimeState.lifecycle == ProcessBrokerLifecycle.Running) { "broker not running: ${runtimeState.lifecycle}" }
     }
     internal val operations = PortalOperationOwner(this, limits, admission, ::rejectFailedAdmission)
     internal val replies = ReplyCalls()
@@ -156,16 +158,16 @@ public class ProcessBroker internal constructor(
     )
     private val startupRetirement = StartupRetirement(sockets, cgroupController, logger)
     private val slotDestroyer = SlotDestroyer(sockets, cgroupController, registries, logger) { retiredLifecycle ->
-        mostRecentWorkerLifecycle = retiredLifecycle
+        observationRef.updateAndGet { it.copy(workerLifecycle = retiredLifecycle) }
     }
     private val workerOwnership = WorkerOwnership(
         policy = policy,
         registries = registries,
         destroyer = slotDestroyer,
         spawnWorkerFn = { spawnWorker() },
-        getLifecycle = { lifecycle },
-        setLifecycle = { lifecycle = it },
-        onStartedLifecycle = { mostRecentWorkerLifecycle = it },
+        getLifecycle = { runtimeState.lifecycle },
+        setLifecycle = { next -> runtimeState = runtimeState.copy(lifecycle = next) },
+        onStartedLifecycle = { started -> observationRef.updateAndGet { it.copy(workerLifecycle = started) } },
         logger = logger,
     )
     private val startupHandshake = StartupHandshake(
@@ -204,8 +206,8 @@ public class ProcessBroker internal constructor(
         registries = registries,
         spawned = spawned,
         logger = logger,
-        onGeneration = { mostRecentGeneration = it },
-        onFailedLifecycle = { mostRecentWorkerLifecycle = it },
+        onGeneration = { gen -> observationRef.updateAndGet { it.copy(generation = gen) } },
+        onFailedLifecycle = { failed -> observationRef.updateAndGet { it.copy(workerLifecycle = failed) } },
     )
     private val callContext = BrokerCallContext(
         broker = this,
@@ -215,32 +217,55 @@ public class ProcessBroker internal constructor(
         returnToPoolOrDestroy = workerOwnership::returnToPoolOrDestroy,
         scheduleRecycle = workerOwnership::scheduleRecycle,
         destroySlotNow = { slot -> slotDestroyer.destroySlot(slot) },
-        recordTiming = { mostRecentInvocation = it },
+        recordTiming = { timing -> observationRef.updateAndGet { it.copy(invocation = timing) } },
     )
 
-    @Volatile private var mostRecentInvocation: PortalInvocationTiming? = null
+    private sealed interface BrokerTransition {
+        data object Idle : BrokerTransition
 
-    @Volatile private var mostRecentWorkerLifecycle: PortalWorkerLifecycle = PortalWorkerLifecycle.notStarted()
+        data class Starting(
+            val completion: CountDownLatch,
+            val cancelled: Boolean = false,
+        ) : BrokerTransition
 
-    @Volatile private var mostRecentGeneration: ExecutionGeneration = ExecutionGeneration.Unavailable
+        data class Closing(
+            val operation: CloseOperation,
+            val startupCompletion: CountDownLatch?,
+        ) : BrokerTransition
+    }
 
-    @Volatile private var startupCancelled = false
+    private data class BrokerObservation(
+        val invocation: PortalInvocationTiming? = null,
+        val workerLifecycle: PortalWorkerLifecycle = PortalWorkerLifecycle.notStarted(),
+        val generation: ExecutionGeneration = ExecutionGeneration.Unavailable,
+    )
 
-    @Volatile private var startupCompletion: CountDownLatch? = null
+    private data class BrokerRuntimeState(
+        val lifecycle: ProcessBrokerLifecycle = ProcessBrokerLifecycle.New,
+        val transition: BrokerTransition = BrokerTransition.Idle,
+    )
 
-    @Volatile private var closeOperation: CloseOperation? = null
+    private val observationRef = AtomicReference(BrokerObservation())
 
-    @Volatile private var lifecycle: ProcessBrokerLifecycle = ProcessBrokerLifecycle.New
+    @Volatile private var runtimeState = BrokerRuntimeState()
+
+    private val isStartupCancelled: Boolean
+        get() =
+            when (val current = runtimeState.transition) {
+                is BrokerTransition.Starting -> current.cancelled
+                is BrokerTransition.Closing -> true
+                BrokerTransition.Idle -> false
+            }
 
     public fun start() {
         synchronized(registries.lifecycleGate) {
-            val transition = ProcessBrokerLifecycleMachine.evaluate(lifecycle, ProcessBrokerLifecycleEvent.StartRequested)
-            lifecycle = when (transition) {
-                is ProcessBrokerLifecycleTransition.Advanced -> transition.state
-                is ProcessBrokerLifecycleTransition.ProtocolViolation -> error(transition.reason)
+            val current = runtimeState
+            val next = ProcessBrokerLifecycleMachine.evaluate(current.lifecycle, ProcessBrokerLifecycleEvent.StartRequested)
+            val nextLifecycle = when (next) {
+                is ProcessBrokerLifecycleTransition.Advanced -> next.state
+                is ProcessBrokerLifecycleTransition.ProtocolViolation -> error(next.reason)
             }
-            startupCancelled = false
-            startupCompletion = CountDownLatch(1)
+            runtimeState = BrokerRuntimeState(nextLifecycle, BrokerTransition.Starting(CountDownLatch(1)))
         }
         val deadline = Deadline.afterMillis(limits.startupTimeoutMs)
         val acquired = ArrayList<AcquiredWorker>(limits.workers)
@@ -248,30 +273,40 @@ public class ProcessBroker internal constructor(
             io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
                 action = {
                     repeat(limits.workers) {
-                        check(lifecycle == ProcessBrokerLifecycle.Starting && !startupCancelled) { "broker startup cancelled" }
-                        val worker = spawnWorker(deadline) { lifecycle == ProcessBrokerLifecycle.Starting && !startupCancelled }
+                        check(runtimeState.lifecycle == ProcessBrokerLifecycle.Starting && !isStartupCancelled) { "broker startup cancelled" }
+                        val worker = spawnWorker(deadline) { runtimeState.lifecycle == ProcessBrokerLifecycle.Starting && !isStartupCancelled }
                         acquired += worker
-                        check(lifecycle == ProcessBrokerLifecycle.Starting && !startupCancelled) { "broker startup cancelled" }
+                        check(runtimeState.lifecycle == ProcessBrokerLifecycle.Starting && !isStartupCancelled) { "broker startup cancelled" }
                     }
                     synchronized(registries.lifecycleGate) {
-                        check(lifecycle == ProcessBrokerLifecycle.Starting) { "broker closed during startup" }
+                        val current = runtimeState
+                        check(current.lifecycle == ProcessBrokerLifecycle.Starting) { "broker closed during startup" }
                         acquired.forEach(workerOwnership::publishSlot)
-                        lifecycle = ProcessBrokerLifecycleMachine.evaluate(lifecycle, ProcessBrokerLifecycleEvent.StartupSucceeded).state
+                        runtimeState = current.copy(
+                            lifecycle = ProcessBrokerLifecycleMachine.evaluate(current.lifecycle, ProcessBrokerLifecycleEvent.StartupSucceeded).state,
+                        )
                     }
                 },
                 rollback = { failure ->
                     acquired.forEach { worker -> attempt { slotDestroyer.destroySlot(worker.slot) } }
                     synchronized(registries.lifecycleGate) {
-                        if (lifecycle == ProcessBrokerLifecycle.Starting) {
-                            lifecycle = ProcessBrokerLifecycleMachine
-                                .evaluate(lifecycle, ProcessBrokerLifecycleEvent.StartupFailed(failure.message ?: "worker startup failed"))
-                                .state
+                        val current = runtimeState
+                        if (current.lifecycle == ProcessBrokerLifecycle.Starting) {
+                            runtimeState = current.copy(
+                                lifecycle = ProcessBrokerLifecycleMachine
+                                    .evaluate(current.lifecycle, ProcessBrokerLifecycleEvent.StartupFailed(failure.message ?: "worker startup failed"))
+                                    .state,
+                            )
                         }
                     }
                 },
             )
         } finally {
-            startupCompletion?.countDown()
+            when (val current = runtimeState.transition) {
+                is BrokerTransition.Starting -> current.completion.countDown()
+                is BrokerTransition.Closing -> current.startupCompletion?.countDown()
+                BrokerTransition.Idle -> Unit
+            }
         }
     }
 
@@ -282,7 +317,7 @@ public class ProcessBroker internal constructor(
     public fun idleSize(): Int = idle.size
 
     @MazewallInternal
-    public fun lifecycleState(): ProcessBrokerLifecycle = lifecycle
+    public fun lifecycleState(): ProcessBrokerLifecycle = runtimeState.lifecycle
 
     internal fun provisionalWorkers(): Int = registries.provisionalSlots.size + registries.provisionalAttempts.size
 
@@ -368,8 +403,8 @@ public class ProcessBroker internal constructor(
         provenance: PortalGrantProvenance?,
     ): Capability.ReadFd {
         val root = grantRoots.directory(rootId)
-        check(lifecycle == ProcessBrokerLifecycle.New || lifecycle == ProcessBrokerLifecycle.Running) {
-            "broker is not accepting grants: $lifecycle"
+        check(runtimeState.lifecycle == ProcessBrokerLifecycle.New || runtimeState.lifecycle == ProcessBrokerLifecycle.Running) {
+            "broker is not accepting grants: ${runtimeState.lifecycle}"
         }
         return openGrantedRead(root, relative, provenance)
     }
@@ -392,19 +427,19 @@ public class ProcessBroker internal constructor(
         get() = registries.trackedSlots.mapNotNull { slot -> slot.process.takeIf(PortalWorkerLaunchHandle::isAlive)?.brokerPid }.sorted()
 
     internal fun health(baseline: PortalServiceHealth): PortalServiceHealth {
-        val (workerLifecycle, pids) = synchronized(registries.lifecycleGate) { mostRecentWorkerLifecycle to workerPids }
+        val (workerLifecycle, pids) = synchronized(registries.lifecycleGate) { observationRef.get().workerLifecycle to workerPids }
         return baseline.copy(
             cgroupUsage = cgroupUsage,
             lastWorkerLifecycle = workerLifecycle,
             workerPids = pids,
-            lastInvocation = mostRecentInvocation,
+            lastInvocation = observationRef.get().invocation,
         )
     }
 
     internal fun asHandle(): PortalBrokerHandle = PortalBrokerHandle(this)
 
     internal fun diagnostics(): ExecutionDiagnostics {
-        val state = when (lifecycle) {
+        val state = when (runtimeState.lifecycle) {
             ProcessBrokerLifecycle.New -> ExecutionDiagnosticState.UNKNOWN
             ProcessBrokerLifecycle.Starting -> ExecutionDiagnosticState.PREPARING
             ProcessBrokerLifecycle.Running -> ExecutionDiagnosticState.READY
@@ -414,7 +449,7 @@ public class ProcessBroker internal constructor(
         }
         return ExecutionDiagnostics(
             state,
-            mostRecentGeneration,
+            observationRef.get().generation,
             operations.diagnostics(),
             registries.trackedSlots.count { it.process.isAlive },
             operations.unfinishedInvocations(),
@@ -454,10 +489,10 @@ public class ProcessBroker internal constructor(
             finish: (D) -> T,
         ): T =
             admission.withAdmission(0, granted.size, PortalInvocationRetirement.deadline(this@ProcessBroker)) { deadline ->
-                policy.requestBytes.reserve(OWNED_WIRE_COPIES * limits.maxRequestBytes).use { reservation ->
+                policy.requestBytes.reserve(OWNED_WIRE_COPIES * limits.maxRequestBytes).retireAfter { reservation ->
                     val writer = newRequestWriter()
                     encode(writer)
-                    if (deadline.isExpired() || lifecycle != ProcessBrokerLifecycle.Running) {
+                    if (deadline.isExpired() || runtimeState.lifecycle != ProcessBrokerLifecycle.Running) {
                         throw PortalCallException("Portal request expired or broker stopped during encoding", PortalInvocationEvidence.NOT_STARTED)
                     }
                     val payload = writer.toByteArray()
@@ -481,7 +516,7 @@ public class ProcessBroker internal constructor(
             ) { resources ->
                 val originals = operation.grants?.invoke(arguments).orEmpty()
                 admission.validate(0, originals.size)
-                resources.duplicate(originals) { lifecycle != ProcessBrokerLifecycle.Running }
+                resources.duplicate(originals) { runtimeState.lifecycle != ProcessBrokerLifecycle.Running }
                 val writer = newRequestWriter()
                 operation.encode(writer, arguments)
                 val payload = writer.toByteArray()
@@ -509,7 +544,7 @@ public class ProcessBroker internal constructor(
             finish: (D) -> T,
         ): T =
             admission.withAdmission(payload.size, fds.size, PortalInvocationRetirement.deadline(this@ProcessBroker)) { deadline ->
-                policy.requestBytes.reserve((OWNED_WIRE_COPIES - 1) * payload.size).use {
+                policy.requestBytes.reserve((OWNED_WIRE_COPIES - 1) * payload.size).retireAfter {
                     admission.withReplyReservation {
                         finish(callAdmitted(method, payload, fds, decodeReply, deadline))
                     }
@@ -523,7 +558,7 @@ public class ProcessBroker internal constructor(
         ): ByteArray {
             rejectDuplicateGrants(grants)
             return admission.withAdmission(exactWireBytes, grants.size, PortalInvocationRetirement.deadline(this@ProcessBroker)) { deadline ->
-                policy.requestBytes.reserve(OWNED_WIRE_COPIES * exactWireBytes.toLong()).use { reservation ->
+                policy.requestBytes.reserve(OWNED_WIRE_COPIES * exactWireBytes.toLong()).retireAfter { reservation ->
                     val resources = PortalSnapshotResources(reservation, deadline)
                     executeWithSnapshotResources(resources, grants) {
                         admission.withReplyReservation {
@@ -572,7 +607,7 @@ public class ProcessBroker internal constructor(
             grants: List<Capability.ReadFd>,
         ) {
             try {
-                resources.duplicate(grants) { lifecycle != ProcessBrokerLifecycle.Running }
+                resources.duplicate(grants) { runtimeState.lifecycle != ProcessBrokerLifecycle.Running }
             } catch (unavailable: IllegalStateException) {
                 throwGrantNotStarted(unavailable, "portal capability is unavailable")
             } catch (unavailable: MazewallException) {
@@ -643,11 +678,14 @@ public class ProcessBroker internal constructor(
             failure = cleanup.outcome().failureOrNull()?.let { CleanupFailures.merge(it, unexpected) } ?: unexpected
         } finally {
             synchronized(registries.lifecycleGate) {
-                lifecycle = ProcessBrokerLifecycleMachine
-                    .evaluate(
-                        lifecycle,
-                        if (allRetired && failure == null) ProcessBrokerLifecycleEvent.CleanupSucceeded else ProcessBrokerLifecycleEvent.CleanupFailed("broker cleanup failed"),
-                    ).state
+                val current = runtimeState
+                runtimeState = current.copy(
+                    lifecycle = ProcessBrokerLifecycleMachine
+                        .evaluate(
+                            current.lifecycle,
+                            if (allRetired && failure == null) ProcessBrokerLifecycleEvent.CleanupSucceeded else ProcessBrokerLifecycleEvent.CleanupFailed("broker cleanup failed"),
+                        ).state,
+                )
                 operation.result.complete(failure?.let(BrokerCloseResult::Failed) ?: BrokerCloseResult.Succeeded)
             }
         }
@@ -682,28 +720,31 @@ public class ProcessBroker internal constructor(
 
     private fun prepareClose(): ClosePreparation =
         synchronized(registries.lifecycleGate) {
-            if (lifecycle == ProcessBrokerLifecycle.Closed) return@synchronized ClosePreparation.AlreadyClosed
-            if (lifecycle == ProcessBrokerLifecycle.Closing) return@synchronized ClosePreparation.Wait(checkNotNull(closeOperation))
-            val transition = ProcessBrokerLifecycleMachine.evaluate(lifecycle, ProcessBrokerLifecycleEvent.CloseRequested)
-            lifecycle = when (transition) {
-                is ProcessBrokerLifecycleTransition.Advanced -> transition.state
-                is ProcessBrokerLifecycleTransition.ProtocolViolation -> error(transition.reason)
+            val current = runtimeState
+            if (current.lifecycle == ProcessBrokerLifecycle.Closed) return@synchronized ClosePreparation.AlreadyClosed
+            if (current.lifecycle == ProcessBrokerLifecycle.Closing) {
+                return@synchronized ClosePreparation.Wait((current.transition as BrokerTransition.Closing).operation)
             }
-            startupCancelled = true
+            val next = ProcessBrokerLifecycleMachine.evaluate(current.lifecycle, ProcessBrokerLifecycleEvent.CloseRequested)
+            val nextLifecycle = when (next) {
+                is ProcessBrokerLifecycleTransition.Advanced -> next.state
+                is ProcessBrokerLifecycleTransition.ProtocolViolation -> error(next.reason)
+            }
+            val startupLatch = (current.transition as? BrokerTransition.Starting)?.completion
             val operation = CloseOperation(Deadline.afterMillis(limits.closeTimeoutMs), CompletableFuture())
-            closeOperation = operation
-            ClosePreparation.Execute(operation, startupCompletion)
+            runtimeState = BrokerRuntimeState(nextLifecycle, BrokerTransition.Closing(operation, startupLatch))
+            ClosePreparation.Execute(operation, startupLatch)
         }
 
     private fun spawnWorker(
         deadline: Deadline = Deadline.afterMillis(limits.startupTimeoutMs),
-        active: () -> Boolean = { lifecycle == ProcessBrokerLifecycle.Running },
+        active: () -> Boolean = { runtimeState.lifecycle == ProcessBrokerLifecycle.Running },
     ): AcquiredWorker = spawnWorkerFlow(spawnContext, spawnState, deadline, active)
 
     private fun rejectFailedAdmission() {
         // The runtime's stateful gate owns the public state-loss outcome.
         if (policy.instanceMode == PortalInstanceMode.STATEFUL_SINGLETON) return
-        val failed = lifecycle as? ProcessBrokerLifecycle.Failed ?: return
+        val failed = runtimeState.lifecycle as? ProcessBrokerLifecycle.Failed ?: return
         throw PortalCallException(failed.reason, PortalInvocationEvidence.NOT_STARTED)
     }
 }

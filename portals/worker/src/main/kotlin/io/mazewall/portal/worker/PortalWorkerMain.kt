@@ -565,7 +565,7 @@ public object PortalWorkerMain {
                         System.err.println("portal worker startup rejected: ${failure.message?.take(MAX_REJECTION_MESSAGE_CHARS) ?: failure.javaClass.simpleName}")
                         System.err.flush()
                     }
-                    attempt { transport.close() }
+                    attempt { transport.retire() }
                     attempt { receipt?.let(receiptLifetime::executionEnded) }
                 },
             )
@@ -693,8 +693,8 @@ private class ChannelWorkerTransport(
         channel.send(frame)
     }
 
-    override fun close() {
-        channel.close()
+    override fun retire() {
+        channel.retire()
     }
 }
 

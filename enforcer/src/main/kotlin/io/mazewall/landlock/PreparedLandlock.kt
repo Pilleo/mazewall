@@ -22,6 +22,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.syscall.NativeArg
 
 /** One immutable ruleset and pinned object set, reused by every worker in a physical generation. */
@@ -29,7 +30,7 @@ internal class PreparedLandlock private constructor(
     private val resources: PreparedResourceSet,
     private val mode: Mode,
     private var ruleset: LandlockRuleset<RulesetState.Building>? = null,
-) : AutoCloseable {
+) : Retireable {
     private enum class ResourceOwnership { Owned, Borrowed }
 
     private enum class DirectPhase {
@@ -235,7 +236,7 @@ internal class PreparedLandlock private constructor(
     }
 
     @Synchronized
-    override fun close() {
+    override fun retire() {
         when (mode) {
             is Mode.Direct -> error("Direct shell requires guarded close")
             is Mode.Borrowed -> {
@@ -268,7 +269,7 @@ internal class PreparedLandlock private constructor(
             }
         }
         if (closeResources) {
-            cleanup.attempt { resources.close() }
+            cleanup.attempt { resources.retire() }
         }
         cleanup.finish()
     }

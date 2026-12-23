@@ -1,6 +1,7 @@
 package io.mazewall.platform.seccomp.daemon
 
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.seccomp.UserNotifReplyResult
 import java.util.concurrent.atomic.AtomicBoolean
@@ -12,7 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * arranges disposal of late results; it must not wait for arbitrary code to finish.
  */
 @MazewallInternal
-public interface NotificationWork : AutoCloseable {
+public interface NotificationWork : Retireable {
     /**
      * Registers the reactor-owned completion signal before the first [poll].
      * Worker threads may signal readiness, but only the reactor may claim a reply lease.
@@ -22,7 +23,7 @@ public interface NotificationWork : AutoCloseable {
     context(arena: NativeArena)
     public fun poll(): NotificationProgress
 
-    override fun close() {}
+    override fun retire() {}
 }
 
 /** A bounded, session-local signal used only to wake the reactor after preparation completes. */

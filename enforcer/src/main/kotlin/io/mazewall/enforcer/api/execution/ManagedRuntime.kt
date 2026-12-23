@@ -331,8 +331,8 @@ public class ManagedRuntime private constructor(
                     .captureThrowable {
                     attachCheckedScopingOwnerStep(shared, preparation, owner)
                 }?.let { failure ->
-                    if (shared.scoping.checkedAttachmentFailure == null) shared.scoping.checkedAttachmentFailure = failure
-                    shared.scoping.checkedUnknown = true
+                    shared.scoping.recordCheckedAttachmentFailure(failure)
+                    shared.scoping.setCheckedUnknown(true)
                     throw failure
                 }
             }
@@ -729,7 +729,7 @@ public class ManagedRuntime private constructor(
                 if (canReleaseScopingLandlock(retiring)) {
                     FailureBoundary
                         .captureThrowable {
-                        retiring.landlock?.close()
+                        retiring.landlock?.retire()
                         retiring = retiring.copy(progress = retiring.progress.copy(landlockStep = ScopingPreparation.ReleaseStep.Complete))
                     }?.let { failure ->
                         retiring = markScopingLandlockUnknown(retiring, failure)

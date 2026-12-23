@@ -46,6 +46,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.seccomp.daemon.SeccompSessionHandler
 import io.mazewall.platform.syscall.Arch
@@ -404,7 +405,7 @@ internal class LiveHandshakeAndObservationProbe : ConfinedHelperRuntimeWhiteBoxH
         )
         domainAdmission(domain).acquire()
         check(domainPending(domain).add(queued))
-        lifetime.close()
+        lifetime.retire()
         assertIs<ExecutionEnd.NotStarted>(queued.executionEnd().toCompletableFuture().get(1, TimeUnit.SECONDS))
         assertIs<io.mazewall.enforcer.internal.execution.GenerationPhase.Failed>(domainPhase(domain))
         assertEquals(0, bodyEntries.get())
@@ -543,7 +544,7 @@ internal class LiveHandshakeAndObservationProbe : ConfinedHelperRuntimeWhiteBoxH
         latches: HandshakeLatches,
     ) {
         check(latches.beginEntered.await(5, TimeUnit.SECONDS))
-        lifetime.close()
+        lifetime.retire()
         latches.beginRelease.countDown()
         invocation.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS)
         assertEquals(1L, latches.taskBody.count)
@@ -596,7 +597,7 @@ internal class LiveHandshakeAndObservationProbe : ConfinedHelperRuntimeWhiteBoxH
                 invocation.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS)
             }
             "b6_handshake_observe_task_copy_cancel" -> invocation.requestCancellation()
-            "b6_handshake_observe_task_copy_loss" -> lifetime.close()
+            "b6_handshake_observe_task_copy_loss" -> lifetime.retire()
         }
         latches.copyRelease.countDown()
         check(latches.copyResumed.await(5, TimeUnit.SECONDS))
@@ -695,7 +696,7 @@ internal class LiveHandshakeAndObservationProbe : ConfinedHelperRuntimeWhiteBoxH
                     }
             }
             var now = System.nanoTime()
-            SeccompSessionHandler(live.accepted, received, handler, engine = native, nanoTime = { now }).use { reactor ->
+            SeccompSessionHandler(live.accepted, received, handler, engine = native, nanoTime = { now }).retireAfter { reactor ->
                 val poll = arena.allocate(io.mazewall.ffi.Layouts.POLLFD, 2)
                 PollFdSegment.of(poll).setRevents(NativeConstants.POLLIN)
                 with(arena) { reactor.handleActiveListener(poll) }

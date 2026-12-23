@@ -2,6 +2,7 @@
 
 package io.mazewall.portal
 
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.MazewallInternal
 import java.net.ConnectException
 import java.net.UnixDomainSocketAddress
@@ -19,8 +20,8 @@ import java.nio.file.attribute.PosixFilePermissions
 internal class PortalIsolatedLauncherLock private constructor(
     private val channel: FileChannel,
     private val lock: FileLock,
-) : AutoCloseable {
-    override fun close() {
+) : Retireable {
+    override fun retire() {
         val cleanup = CleanupCollector()
         cleanup.attempt("isolated launcher lock") { lock.close() }
         cleanup.attempt("isolated launcher lock channel") { channel.close() }

@@ -197,7 +197,7 @@ internal fun admitScopingPreparationFlow(
         if (busy) throw RejectedExecutionException("Scoping requires one exclusive preparation")
         shared.scoping.preparation = preparation
         if (hasCheckedOperations) {
-            shared.scoping.checkedOrigin = CheckedBootstrapOrigin(preparation, Thread.currentThread())
+            shared.scoping.beginChecked(CheckedBootstrapOrigin(preparation, Thread.currentThread()))
         }
         helperSweep.mode = true
         shared.preparations++
@@ -609,7 +609,7 @@ internal fun attachCheckedScopingOwnerStep(
     check(scoping.preparation === preparation && scoping.checkedClaimed && scoping.checkedOrigin?.producer === Thread.currentThread())
     check(!scoping.checkedUnknown && scoping.checkedRawOwner === owner)
     transitionScoping(scoping.preparation, preparation, ScopingPreparation.Event.Reserved(owner))
-    scoping.checkedAttachPhase = CheckedAttachPhase.ReducerAttached
+    scoping.attachCheckedReducer()
 }
 
 internal fun recordResourcesClaimedLocked(

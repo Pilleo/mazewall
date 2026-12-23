@@ -72,7 +72,7 @@ class OwnedRuntimeTest : OwnedRuntimeTestBase() {
         }
         val daemon = SupervisorDaemonManager(engine, MockSocketManager(), launcher)
         val owner = ManagedRuntime.newCanonicalAcquisition()
-        owner.state = CanonicalAcquisitionState.Starting(Thread.currentThread())
+        owner.lifecycle = owner.lifecycle.copy(state = CanonicalAcquisitionState.Starting(Thread.currentThread()))
         try {
             System.setProperty(property, "15001")
             assertFailsWith<IllegalArgumentException> { owner.startHelperForBootstrap(daemon) }
@@ -147,7 +147,7 @@ class OwnedRuntimeTest : OwnedRuntimeTestBase() {
                         runCatching { operation.close() }
                     }
                 } finally {
-                    owner.close()
+                    owner.retire()
                 }
             }
         } finally {
@@ -231,7 +231,7 @@ class OwnedRuntimeTest : OwnedRuntimeTestBase() {
         assertIs<DrainReport.Complete>(ctx.runtime.drain(timeout))
         assertFalse(worker.isAlive)
         assertFalse(ctx.pin.isLiveForIo())
-        assertEquals(DirectResolutionCapture.Retirement.Transferred, ctx.owner.retire())
+        assertEquals(DirectResolutionCapture.Retirement.Transferred, ctx.owner.retireWithResult())
         assertFalse(ctx.runtime.matchesDirectPermit(permit, ctx.operation, DirectClaimAction.RETIRE_DOMAIN))
         val observed = synchronized(ctx.hooks.closes) { ctx.hooks.closes.toList() }
         assertTrue(observed.indexOfFirst { it === ruleset } >= 0)
@@ -290,12 +290,12 @@ class OwnedRuntimeTest : OwnedRuntimeTestBase() {
                 caller.join(5000)
                 raceRuntime.drain(timeout)
                 raceOwner.afterValidationPermit = originalRaceHook
-                raceOwner.close()
+                raceOwner.retire()
             }
             assertFalse(caller.isAlive)
             assertFalse(racePin.isLiveForIo())
         } finally {
-            raceOwner.close()
+            raceOwner.retire()
         }
     }
 
@@ -333,7 +333,7 @@ class OwnedRuntimeTest : OwnedRuntimeTestBase() {
         ctx.operation.close()
         assertEquals(PreparedResolutionRetirement.Transferred(null), ctx.publicOwner.retirement())
         assertEquals(PreparedResolutionRetirement.Transferred(null), ctx.publicOwner.retryRetirement())
-        assertEquals(DirectResolutionCapture.Retirement.Transferred, ctx.owner.retire())
+        assertEquals(DirectResolutionCapture.Retirement.Transferred, ctx.owner.retireWithResult())
         assertTrue(ctx.pin.isLiveForIo())
         ctx.operation.validate()
         val other = newRuntimeForDirectTest(ctx.capturedEnv)

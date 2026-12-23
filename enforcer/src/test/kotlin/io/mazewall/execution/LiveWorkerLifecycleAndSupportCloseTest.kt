@@ -13,6 +13,7 @@ import io.mazewall.platform.engine.LiveCompletion
 import io.mazewall.platform.engine.LivePendingReason
 import io.mazewall.platform.engine.LiveSetup
 import io.mazewall.platform.fd.NativeCloseFailure
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
@@ -331,7 +332,7 @@ internal class LiveWorkerLifecycleAndSupportCloseTest : ConfinedHelperRuntimeHar
                 setup.manifest.capabilities.forEachIndexed { index, capability ->
                     assertEquals(Frame.Root(ConfinedHelperProtocol.RootTag.Offer, setup.binding, index, setup.deadline), helper.receiveFrame(deadline).frame)
                     helper.sendFrame(Frame.Root(ConfinedHelperProtocol.RootTag.Expected, setup.binding, index, setup.deadline))
-                    helper.receiveDescriptor(deadline).use { assertEquals(capability.identity, fixture.relay.observations.observeRoot(it.handle)) }
+                    helper.receiveDescriptor(deadline).retireAfter { assertEquals(capability.identity, fixture.relay.observations.observeRoot(it.handle)) }
                     helper.sendFrame(Frame.Root(ConfinedHelperProtocol.RootTag.Received, setup.binding, index, setup.deadline))
                 }
                 assertEquals(Frame.Root(ConfinedHelperProtocol.RootTag.Complete, setup.binding, 2, setup.deadline), helper.receiveFrame(deadline).frame)

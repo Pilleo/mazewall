@@ -28,10 +28,10 @@ internal class SocketHelperSlot(
     }
 
     @Synchronized
-    override fun close() {
+    override fun retire() {
         accepting = false
         if (closed) return
-        delegate.close()
+        delegate.retire()
         closed = true
     }
 }

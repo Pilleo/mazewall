@@ -11,6 +11,8 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.Retireable
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.socket.NonblockingUnixStream
 import io.mazewall.platform.socket.RealSocketManager
 import java.nio.file.Files
@@ -35,7 +37,7 @@ internal class PortalIsolatedLauncherService internal constructor(
     private val serviceLock: PortalIsolatedLauncherLock,
     private val shutdownTimeoutMillis: Long = TimeUnit.SECONDS.toMillis(SHUTDOWN_TIMEOUT_SECONDS),
     private val shutdownNowTimeoutMillis: Long = TimeUnit.SECONDS.toMillis(SHUTDOWN_NOW_TIMEOUT_SECONDS),
-) : AutoCloseable {
+) : Retireable {
     private sealed interface AcceptLoopState {
         data object NotStarted : AcceptLoopState
 
@@ -83,7 +85,7 @@ internal class PortalIsolatedLauncherService internal constructor(
         } finally {
             acceptLoopState.set(AcceptLoopState.Exited)
             loopExited.countDown()
-            close()
+            retire()
         }
     }
 
@@ -144,7 +146,7 @@ internal class PortalIsolatedLauncherService internal constructor(
         }
     }
 
-    override fun close() {
+    override fun retire() {
         running.set(false)
         val retirement = io.mazewall.platform.fd
             .ResourceRetirement()
@@ -164,7 +166,7 @@ internal class PortalIsolatedLauncherService internal constructor(
             // a restarted daemon cannot reclaim active worker UIDs/GIDs.
             if (sessionsTerminated && loopDidExit) {
                 retirement.attempt { Files.deleteIfExists(registry.socketPath) }
-                retirement.attempt { serviceLock.close() }
+                retirement.attempt { serviceLock.retire() }
                 closeStage = CloseStage.FULLY_CLOSED
             }
         }
@@ -244,7 +246,7 @@ internal class PortalIsolatedLauncherService internal constructor(
                 rollback = {
                     server?.let { fd -> attempt { RealSocketManager.close(fd) } }
                     attempt { Files.deleteIfExists(registry.socketPath) }
-                    attempt { serviceLock.close() }
+                    attempt { serviceLock.retire() }
                 },
             )
         }
@@ -263,10 +265,10 @@ internal object PortalIsolatedLauncherMain {
     fun main(args: Array<String>) {
         require(args.size == 1) { "usage: PortalIsolatedLauncherMain /absolute/path/to/launcher.conf" }
         val registry = PortalIsolatedLauncherInstallation.load(Path.of(args.single()))
-        PortalIsolatedLauncherService.open(registry).use { service ->
+        PortalIsolatedLauncherService.open(registry).retireAfter { service ->
             val hook = Thread.ofPlatform().unstarted {
                 try {
-                    service.close()
+                    service.retire()
                 } catch (failure: java.io.IOException) {
                     System.err.println("isolated launcher shutdown failed: ${failure.message ?: failure.javaClass.simpleName}")
                 } catch (failure: IllegalStateException) {

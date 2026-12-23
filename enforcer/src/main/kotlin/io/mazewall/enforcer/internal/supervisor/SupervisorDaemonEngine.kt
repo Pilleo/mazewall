@@ -23,7 +23,7 @@ internal class SupervisorDaemonEngine(
     connectionExecutor: java.util.concurrent.ExecutorService? = null,
     peerAuthenticator: ((FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) -> Unit)? = null,
     private val onConfinedSealed: (() -> Unit)? = null,
-) : AutoCloseable {
+) : Retireable {
     private val admission = SupervisorAdmission()
     private var confinedControl: ConfinedHelperControl? = null
 
@@ -124,15 +124,18 @@ internal class SupervisorDaemonEngine(
         closeHelpersAfter { delegate.triggerGlobalShutdown(source) }
     }
 
-    override fun close() {
-        ResourceRetirement.closeAll(delegate, socketHelpers)
+    override fun retire() {
+        ResourceRetirement.runWithCleanup(
+            action = delegate::close,
+            cleanup = { attempt(socketHelpers::retire) },
+        )
     }
 
     private fun closeHelpersAfter(action: () -> Unit) {
         ResourceRetirement.runWithCleanup(
             action = action,
             cleanup = {
-                attempt(socketHelpers::close)
+                attempt(socketHelpers::retire)
             },
         )
     }

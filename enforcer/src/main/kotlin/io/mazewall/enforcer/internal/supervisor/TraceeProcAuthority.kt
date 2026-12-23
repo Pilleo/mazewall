@@ -6,6 +6,8 @@ import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.fd.Retireable
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.lifecycle.Pid
 import java.io.ByteArrayOutputStream
@@ -19,13 +21,13 @@ internal class TraceeTaskIdentity(
     val tid: Int,
     val tgid: Int,
     private val pidfd: SupervisorOwnedFd,
-) : AutoCloseable {
+) : Retireable {
     fun import(
         fd: Int,
         engine: NativeEngine,
     ): SupervisorOwnedFd = TraceeProcAuthority.own(engine.process.pidfdGetFd(pidfd.handle, fd, 0), engine)
 
-    override fun close() = pidfd.close()
+    override fun retire() = pidfd.retire()
 }
 
 /** Child-owned proc and pidfd handles. All proc lookups after acquisition stay relative to the pinned task. */
@@ -34,7 +36,7 @@ internal class TraceeProcAuthority private constructor(
     private val proc: SupervisorOwnedFd,
     val task: TraceeTaskIdentity,
     val ppid: Int,
-) : AutoCloseable {
+) : Retireable {
     private var memory: SupervisorOwnedFd? = null
     private val directories = mutableMapOf<DirectoryKey, SupervisorOwnedFd>()
 
@@ -168,12 +170,12 @@ internal class TraceeProcAuthority private constructor(
         flags: Int,
     ): SupervisorOwnedFd = own(engine.fileSystem.openat(proc.handle, arena.allocateFrom(path), OpenFlags(flags)), engine)
 
-    override fun close() {
+    override fun retire() {
         val cleanup = SocketCleanup()
-        directories.values.forEach { cleanup.attempt(it::close) }
-        cleanup.attempt { memory?.close() }
-        cleanup.attempt(task::close)
-        cleanup.attempt(proc::close)
+        directories.values.forEach { cleanup.attempt(it::retire) }
+        cleanup.attempt { memory?.retire() }
+        cleanup.attempt(task::retire)
+        cleanup.attempt(proc::retire)
         cleanup.rethrow()
     }
 
@@ -197,7 +199,7 @@ internal class TraceeProcAuthority private constructor(
             val authority = capture(tid, engine)
             return io.mazewall.platform.fd.ResourceRetirement.runWithCleanup(
                 action = { block(authority) },
-                cleanup = { attempt(authority::close) },
+                cleanup = { attempt(authority::retire) },
             )
         }
 
@@ -232,8 +234,8 @@ internal class TraceeProcAuthority private constructor(
                 },
                 rollback = {
                     val cleanup = SocketCleanup()
-                    cleanup.attempt { pidfd?.close() }
-                    cleanup.attempt(proc::close)
+                    cleanup.attempt { pidfd?.retire() }
+                    cleanup.attempt(proc::retire)
                     cleanup.rethrow()
                 },
             )
@@ -257,7 +259,7 @@ internal class TraceeProcAuthority private constructor(
             limit: Int,
             engine: NativeEngine,
         ): String =
-            own(engine.fileSystem.openat(proc.handle, arena.allocateFrom(name), OpenFlags(NativeConstants.O_CLOEXEC)), engine).use { source ->
+            own(engine.fileSystem.openat(proc.handle, arena.allocateFrom(name), OpenFlags(NativeConstants.O_CLOEXEC)), engine).retireAfter { source ->
                 val output = ByteArrayOutputStream()
                 val buffer = arena.allocate(PAGE_BYTES.toLong())
                 while (true) {

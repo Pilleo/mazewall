@@ -284,7 +284,7 @@ class PortalWorkerMainDecisionTest {
 
             override fun send(frame: PortalFrame) = Unit
 
-            override fun close() {
+            override fun retire() {
                 closed = true
             }
         }

@@ -29,6 +29,7 @@ import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.close
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.seccomp.daemon.PreludeOutcome
@@ -118,7 +119,7 @@ class ConfinedHelperPreludeAndLiveControlTest {
         java.nio.channels.ServerSocketChannel.open(java.net.StandardProtocolFamily.UNIX).use { server ->
             server.bind(java.net.UnixDomainSocketAddress.of(path))
             val socket = native.networking.socket(1, 1 or 0x80000 or 0x800, 0).getFdOrThrow("bounded connection", FileDescriptorRole.UnixSocket)
-            SupervisorOwnedFd(socket, native.fileSystem).use {
+            SupervisorOwnedFd(socket, native.fileSystem).retireAfter {
                 val channel = ConfinedHelperChannel(native, socket, { false }, { true })
                 val deadline = ConfinedDeadline.mint(native) { 1_000_000_000 }
                 channel.connect(path.toString(), deadline)
@@ -154,7 +155,7 @@ class ConfinedHelperPreludeAndLiveControlTest {
                     socket: SupervisorOwnedFd,
                 ): SocketHelperResult = error("Legacy work")
 
-                override fun close() {
+                override fun retire() {
                     reaps++
                     if (failReap) throw IOException("controlled reap failure")
                 }
@@ -212,7 +213,7 @@ class ConfinedHelperPreludeAndLiveControlTest {
         override fun close() {
             failReap = false
             try {
-                pool.close()
+                pool.retire()
             } finally {
                 wire.close()
             }
@@ -323,7 +324,7 @@ class ConfinedHelperPreludeAndLiveControlTest {
                     if (overlap) {
                         assertEquals(null, admission.begin(live.accepted))
                     } else {
-                        admission.close()
+                        admission.retire()
                     }
                     val finished: Any = admission.finish(serial, true)
                     assertEquals(false, finished)
@@ -441,11 +442,11 @@ class ConfinedHelperPreludeAndLiveControlTest {
         NativeArena.ofConfined().use { arena ->
             val pair = native.networking.socketpair(1, 1 or 0x80000, 0, arena.allocate(8))
             val receiver = pair.getFdOrThrow("final frame receiver", FileDescriptorRole.UnixSocket)
-            SupervisorOwnedFd(receiver, native.fileSystem).use {
+            SupervisorOwnedFd(receiver, native.fileSystem).retireAfter {
                 val sender = pair.getFdOrThrow("final frame sender", FileDescriptorRole.UnixSocket)
                 val deadline = ConfinedDeadline.mint(native) { 1_000_000_000 }
                 val frame = Frame.Retired(ConfinedHelperTestData.manifest().binding, StopReason.Normal, Pid(1234), 19, deadline)
-                SupervisorOwnedFd(sender, native.fileSystem).use {
+                SupervisorOwnedFd(sender, native.fileSystem).retireAfter {
                     ConfinedHelperChannel(native, sender, { false }, { true }).sendFrame(frame)
                 }
                 val channel = ConfinedHelperChannel(native, receiver, { false }, { true })
@@ -461,11 +462,11 @@ class ConfinedHelperPreludeAndLiveControlTest {
         NativeArena.ofConfined().use { arena ->
             val pair = native.networking.socketpair(1, 1 or 0x80000, 0, arena.allocate(8))
             val receiver = pair.getFdOrThrow("prelude socketpair receiver", FileDescriptorRole.UnixSocket)
-            SupervisorOwnedFd(receiver, native.fileSystem).use {
+            SupervisorOwnedFd(receiver, native.fileSystem).retireAfter {
                 val sender = pair.getFdOrThrow("prelude socketpair sender", FileDescriptorRole.UnixSocket)
-                SupervisorOwnedFd(sender, native.fileSystem).use {
+                SupervisorOwnedFd(sender, native.fileSystem).retireAfter {
                     val source = native.networking.socket(1, 1 or 0x80000, 0).getFdOrThrow("prelude transferred socket", FileDescriptorRole.UnixSocket)
-                    SupervisorOwnedFd(source, native.fileSystem).use { owner ->
+                    SupervisorOwnedFd(source, native.fileSystem).retireAfter { owner ->
                         val read = ConfinedHelperChannel(native, receiver, { false }, { true })
                         val write = ConfinedHelperChannel(native, sender, { false }, { true })
                         val deadline = ConfinedDeadline.mint(native) { 1_000_000_000 }
@@ -473,7 +474,7 @@ class ConfinedHelperPreludeAndLiveControlTest {
                         repeat(3) { assertEquals(0, read.peekByte(deadline)) }
                         assertTrue(source.isLiveForIo())
                         val key = Files.readAttributes(Path.of("/proc/self/fd/${source.value}"), "unix:fileKey").getValue("fileKey")
-                        read.receiveDescriptor(deadline).use { received ->
+                        read.receiveDescriptor(deadline).retireAfter { received ->
                             assertTrue(received.handle.value != source.value)
                             assertEquals(key, Files.readAttributes(Path.of("/proc/self/fd/${received.handle.value}"), "unix:fileKey").getValue("fileKey"))
                         }

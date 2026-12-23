@@ -64,11 +64,35 @@ internal class SupervisorDaemonManager
 
         data class Running(
             val context: SupervisorContext,
+            val provisioning: PoolProvisioning,
         ) : DaemonHandle
 
         data class Defunct(
             val context: SupervisorContext,
         ) : DaemonHandle
+    }
+
+    private sealed interface ConfinedTracking {
+        val retirementViewOrNull: HelperSecurityObservation.RetirementView? get() = null
+
+        data object Unused : ConfinedTracking
+
+        data class Starting(
+            val startup: ChildStartupTransaction,
+            override val retirementViewOrNull: HelperSecurityObservation.RetirementView? = null,
+            val process: Process? = null,
+        ) : ConfinedTracking
+
+        data class FailedBeforeCommit(
+            val startup: ChildStartupTransaction,
+            override val retirementViewOrNull: HelperSecurityObservation.RetirementView? = null,
+            val process: Process? = null,
+        ) : ConfinedTracking
+
+        data class Committed(
+            val originalContext: SupervisorContext,
+            override val retirementViewOrNull: HelperSecurityObservation.RetirementView? = null,
+        ) : ConfinedTracking
     }
 
     private val handleRef = java.util.concurrent.atomic
@@ -80,29 +104,23 @@ internal class SupervisorDaemonManager
         }
 
     @Volatile private var ownedResources: ChildProcessResources? = null
-    private var pendingStartup: ChildStartupTransaction? = null
-    private var confinedOriginalProcess: Process? = null
-    private var confinedOriginalContext: SupervisorContext? = null
-    private var confinedRetirementView: HelperSecurityObservation.RetirementView? = null
+    private var legacyPendingStartup: ChildStartupTransaction? = null
+    private var confined: ConfinedTracking = ConfinedTracking.Unused
 
-    internal fun confinedOriginalContextForTest(): SupervisorContext? = synchronized(daemonLock) { confinedOriginalContext }
+    internal fun confinedOriginalContextForTest(): SupervisorContext? = synchronized(daemonLock) { (confined as? ConfinedTracking.Committed)?.originalContext }
 
-    internal fun confinedRetirementViewForTest(): HelperSecurityObservation.RetirementView? = synchronized(daemonLock) { confinedRetirementView }
+    internal fun confinedRetirementViewForTest(): HelperSecurityObservation.RetirementView? = synchronized(daemonLock) { confined.retirementViewOrNull }
 
     internal val outputPumpThreadForTest: Thread?
         get() = ownedResources?.pump?.thread
 
     internal fun overrideRunningConfinedContextForTest(context: SupervisorContext) {
         synchronized(daemonLock) {
-            check(daemonHandle is DaemonHandle.Running) { "Expected running daemon handle" }
-            daemonHandle = DaemonHandle.Running(context)
-            confinedOriginalContext = context
+            val running = checkNotNull(daemonHandle as? DaemonHandle.Running) { "Expected running daemon handle" }
+            daemonHandle = running.copy(context = context)
+            confined = ConfinedTracking.Committed(context, confined.retirementViewOrNull)
         }
     }
-
-    private var confinedCommitted = false
-    private var provisioning = PoolProvisioning.Legacy
-    private var confinedAttempted = false
 
     public companion object {
         private const val SHUTDOWN_COMMAND_BYTE = 0x53.toByte() // 'S'
@@ -158,15 +176,14 @@ internal class SupervisorDaemonManager
         requested: PoolProvisioning,
         callerNative: NativeEngine,
     ): SpawnStep {
+        val confinedAttempted = confined !== ConfinedTracking.Unused
         check(!confinedAttempted || requested == PoolProvisioning.PrestartedConfined) { "Confined daemon cannot switch to legacy mode" }
         val existing = checkExistingDaemonLocked(requested, callerNative)
         if (existing != null) return existing
         if (requested == PoolProvisioning.PrestartedConfined) {
             check(!confinedAttempted) { "Confined daemon startup is spent; no replacement is permitted" }
-            confinedAttempted = true
         }
-        provisioning = requested
-        val spawned = spawnDaemon()
+        val spawned = spawnDaemon(requested)
         return if (!spawned.daemonProcess.isAlive && markDefunctIfRunning(spawned)) {
             SpawnStep.ReportDefunct(spawned, spawned.daemonProcess.exitValue(), spawned)
         } else {
@@ -180,7 +197,7 @@ internal class SupervisorDaemonManager
     ): SpawnStep? {
         when (val handle = daemonHandle) {
             is DaemonHandle.Running -> {
-                check(requested == provisioning) { "Supervisor daemon mode differs from requested bootstrap" }
+                check(requested == handle.provisioning) { "Supervisor daemon mode differs from requested bootstrap" }
                 if (handle.context.daemonProcess.isAlive) {
                     DaemonPtracer.authorize(callerNative, handle.context.daemonProcess)
                     return SpawnStep.Ready(handle.context)
@@ -213,8 +230,8 @@ internal class SupervisorDaemonManager
     internal fun requireConfinedHelperRetired() {
         synchronized(daemonLock) {
             check(daemonHandle == DaemonHandle.NotStarted) { "Confined daemon has not stopped" }
-            val context = checkNotNull(confinedOriginalContext)
-            observations.requireRetiredHelper(checkNotNull(confinedRetirementView), checkNotNull(context.confinedHelper))
+            val committed = checkNotNull(confined as? ConfinedTracking.Committed)
+            observations.requireRetiredHelper(checkNotNull(committed.retirementViewOrNull), checkNotNull(committed.originalContext.confinedHelper))
         }
     }
 
@@ -252,9 +269,10 @@ internal class SupervisorDaemonManager
     }
 
     private fun cleanupDaemon(context: SupervisorContext) {
-        val resources = when (provisioning) {
-            PoolProvisioning.PrestartedConfined -> checkNotNull(ownedResources)
-            PoolProvisioning.Legacy -> ownedResources
+        val resources = if (confined !== ConfinedTracking.Unused) {
+            checkNotNull(ownedResources)
+        } else {
+            ownedResources
         }
         val process = context.daemonProcess
         if (resources != null) {
@@ -268,7 +286,7 @@ internal class SupervisorDaemonManager
                 if (process.isAlive) triggerDaemonShutdown(context.socketPath, process)
             }
             cleanup.attempt {
-                resources.close()
+                resources.retire()
                 ownedResources = null
             }
         }
@@ -276,34 +294,52 @@ internal class SupervisorDaemonManager
     }
 
     private fun retirePendingResources() {
-        pendingStartup?.close()
-        if (provisioning != PoolProvisioning.PrestartedConfined) pendingStartup = null
-        ownedResources?.close()
+        when (val current = confined) {
+            is ConfinedTracking.Starting -> current.startup.retire()
+            is ConfinedTracking.FailedBeforeCommit -> current.startup.retire()
+            ConfinedTracking.Unused, is ConfinedTracking.Committed -> Unit
+        }
+        legacyPendingStartup?.retire()
+        legacyPendingStartup = null
+        ownedResources?.retire()
         ownedResources = null
     }
 
-    private fun spawnDaemon(): SupervisorContext {
+    private fun spawnDaemon(requested: PoolProvisioning): SupervisorContext {
         ContainmentChildLaunch.requireUnfiltered("SupervisorDaemon")
-        val startup = when (provisioning) {
+        val startup = when (requested) {
             PoolProvisioning.Legacy -> ChildStartupTransaction(processLauncher, "mazewall-supervisor-", "supervisor.sock")
             PoolProvisioning.PrestartedConfined -> ChildStartupTransaction.confined(processLauncher, "mazewall-supervisor-", "supervisor.sock")
         }
-        pendingStartup = startup
-        val context = when (provisioning) {
-            PoolProvisioning.Legacy -> startup.runStartup(::startDaemon)
-            PoolProvisioning.PrestartedConfined -> runConfinedStartup(startup)
+        val context = when (requested) {
+            PoolProvisioning.Legacy -> {
+                legacyPendingStartup = startup
+                startup.runStartup { startDaemon(it, requested) }.also { legacyPendingStartup = null }
+            }
+            PoolProvisioning.PrestartedConfined -> {
+                confined = ConfinedTracking.Starting(startup)
+                runConfinedStartup(startup, requested)
+            }
         }
-        pendingStartup = null
         return context
     }
 
     @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Retires uncommitted confined ptracer bookkeeping on any startup Throwable before rethrowing.
-    private fun runConfinedStartup(startup: ChildStartupTransaction): SupervisorContext =
+    private fun runConfinedStartup(
+        startup: ChildStartupTransaction,
+        requested: PoolProvisioning,
+    ): SupervisorContext =
         try {
-            startup.runStartup(::startDaemon)
+            startup.runStartup { startDaemon(it, requested) }
         } catch (failure: Throwable) {
-            val process = confinedOriginalProcess
-            if (process != null && !confinedCommitted) retireFailedStartupPtracer(process, failure) else throw failure
+            val starting = confined as? ConfinedTracking.Starting
+            if (starting != null) {
+                confined = ConfinedTracking.FailedBeforeCommit(starting.startup, starting.retirementViewOrNull, starting.process)
+                val process = starting.process
+                if (process != null) retireFailedStartupPtracer(process, failure) else throw failure
+            } else {
+                throw failure
+            }
         }
 
     @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Isolates ptracer-retire and addSuppressed metadata Throwables while keeping fatal Error precedence.
@@ -327,7 +363,10 @@ internal class SupervisorDaemonManager
         throw selected
     }
 
-    private fun startDaemon(startup: ChildStartupTransaction): SupervisorContext {
+    private fun startDaemon(
+        startup: ChildStartupTransaction,
+        requested: PoolProvisioning,
+    ): SupervisorContext {
         val endpoint = startup.endpoint
         val socketDir = endpoint.dir
         val socketPath = endpoint.path
@@ -335,7 +374,7 @@ internal class SupervisorDaemonManager
         val spec =
             JvmChildSpec(
                 mainClass = SupervisorDaemon::class.java.name,
-                mainArgs = when (provisioning) {
+                mainArgs = when (requested) {
                     PoolProvisioning.Legacy -> listOf(socketPath)
                     PoolProvisioning.PrestartedConfined -> listOf(socketPath, "--confined-read-v1")
                 },
@@ -346,7 +385,7 @@ internal class SupervisorDaemonManager
         val pbArgs = JvmChildProcess.commandLine(spec)
         logger.info("Spawning SupervisorDaemon: ${pbArgs.joinToString(" ")}")
 
-        val parent = when (provisioning) {
+        val parent = when (requested) {
             PoolProvisioning.Legacy -> null
             PoolProvisioning.PrestartedConfined -> {
                 val pid = Pid(ProcessHandle.current().pid().toInt())
@@ -357,9 +396,16 @@ internal class SupervisorDaemonManager
                 }
             }
         }
-        if (parent != null) confinedRetirementView = observations.captureRetirementView(parent)
+        val retirementView = parent?.let { observations.captureRetirementView(it) }
+        if (retirementView != null) {
+            val starting = checkNotNull(confined as? ConfinedTracking.Starting)
+            confined = starting.copy(retirementViewOrNull = retirementView)
+        }
         val daemonProcess = startup.start(spec)
-        if (provisioning == PoolProvisioning.PrestartedConfined) confinedOriginalProcess = daemonProcess
+        if (requested == PoolProvisioning.PrestartedConfined) {
+            val starting = checkNotNull(confined as? ConfinedTracking.Starting)
+            confined = starting.copy(process = daemonProcess)
+        }
         val confinedBootstrap = parent?.let {
             val pid = Pid(Math.toIntExact(daemonProcess.pid()))
             SocketHelperProcess.ConfinedStartup(it, observeConfined(pid, Tid(pid.value))).also(SocketHelperProcess.ConfinedStartup::requireCommon)
@@ -391,11 +437,10 @@ internal class SupervisorDaemonManager
         }
         val confinedHelper = confinedBootstrap?.let { observations.observeOnlyChild(it.child) }
         val context = SupervisorContext(socketPath, socketDir, daemonProcess, startup.shutdownHook, confinedBootstrap, confinedHelper, logTail)
-        val running = DaemonHandle.Running(context)
+        val running = DaemonHandle.Running(context, requested)
         val resources = startup.commit()
-        if (provisioning == PoolProvisioning.PrestartedConfined) {
-            confinedOriginalContext = context
-            confinedCommitted = true
+        if (requested == PoolProvisioning.PrestartedConfined) {
+            confined = ConfinedTracking.Committed(context, confined.retirementViewOrNull)
         }
         ownedResources = resources
         daemonHandle = running

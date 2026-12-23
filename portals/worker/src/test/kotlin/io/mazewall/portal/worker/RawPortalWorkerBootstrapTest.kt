@@ -353,7 +353,7 @@ internal class RawPortalWorkerBootstrapTest {
                     sent.add(frame)
                 }
 
-                override fun close() = Unit
+                override fun retire() = Unit
             }
         RawPortalWorkerBootstrap.createDispatcher(RawPortalWorkerConfig("test.handlers.ThrowingHandler", listOf(jar)), RawPortalWorkerMainOrAppLoader()).useHandle { handle ->
             PortalWorkerDriver(transport, handle.dispatcher).run()

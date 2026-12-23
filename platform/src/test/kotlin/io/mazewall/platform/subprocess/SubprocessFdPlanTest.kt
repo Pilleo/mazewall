@@ -13,6 +13,7 @@ import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.UnsupportedNativeSubprocess
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.TestFileDescriptors
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -373,7 +374,7 @@ class SubprocessFdPlanTest {
                 runnable.run()
                 latch.countDown()
             }
-        SubprocessEpollPoller(RealNativeEngine, executor, threadName = "test-poller-unrestricted").use { poller ->
+        SubprocessEpollPoller(RealNativeEngine, executor, threadName = "test-poller-unrestricted").retireAfter { poller ->
             poller.enqueueUnrestrictedTask {}
             assertTrue(latch.await(5, java.util.concurrent.TimeUnit.SECONDS))
             assertEquals(listOf("test-poller-unrestricted"), seenThreads)

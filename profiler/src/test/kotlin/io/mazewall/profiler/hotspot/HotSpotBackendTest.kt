@@ -1,5 +1,6 @@
 package io.mazewall.profiler.hotspot
 
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
@@ -57,7 +58,7 @@ class HotSpotBackendTest {
                 return RealProcessLauncher.startProcess(child, redirectErrorStream)
             }
         }
-        HotSpotBackend(launcher, HotSpotTargetIdentity { 456uL }).observe(target, HotSpotAttachOptions(directory, listOf("operator launcher", "argument with spaces"))).use { session ->
+        HotSpotBackend(launcher, HotSpotTargetIdentity { 456uL }).observe(target, HotSpotAttachOptions(directory, listOf("operator launcher", "argument with spaces"))).retireAfter { session ->
             assertEquals(1, requireNotNull(session.finish().evidence).records.size)
             assertFalse(session.snapshot().pendingOwnership)
         }
@@ -138,7 +139,7 @@ class HotSpotBackendTest {
             }
         }
         val assets = Path.of(requireNotNull(System.getenv("MW_HOTSPOT_ASSET_TEST_DIR")))
-        HotSpotBackend(launcher, HotSpotTargetIdentity { 456uL }).attach(Pid(123), HotSpotAttachOptions(assets, listOf("operator launcher", "argument with spaces"))).use { session ->
+        HotSpotBackend(launcher, HotSpotTargetIdentity { 456uL }).attach(Pid(123), HotSpotAttachOptions(assets, listOf("operator launcher", "argument with spaces"))).retireAfter { session ->
             assertTrue(requireNotNull(session.finish().evidence).finalized)
             assertFalse(session.snapshot().pendingOwnership)
         }

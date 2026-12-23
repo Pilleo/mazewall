@@ -103,7 +103,7 @@ class ProfilerDaemonTest {
             }
         }
         ProfilerSessionHandler(socket, listener, transport, mapOf(2 to "OPEN"), directProfilerPreparation(reader)) {}.let { handler ->
-            SeccompSessionHandler(socket, listener, handler, engine = native, socketManager = transport, nanoTime = { now }).use { reactor ->
+            SeccompSessionHandler(socket, listener, handler, engine = native, socketManager = transport, nanoTime = { now }).retireAfter { reactor ->
                 NativeArena.ofConfined().use { arena ->
                     with(arena) {
                         val poll = allocate(Layouts.POLLFD, 2)
@@ -177,7 +177,7 @@ class ProfilerDaemonTest {
             object : ProfilerPreparationJob {
                 override val result = future
 
-                override fun close() {
+                override fun retire() {
                     cancellations++
                 }
             }
@@ -202,7 +202,7 @@ class ProfilerDaemonTest {
             }
         }
         ProfilerSessionHandler(socket, listener, transport, mapOf(2 to "OPEN"), preparation) {}.let { handler ->
-            io.mazewall.platform.seccomp.daemon.SeccompSessionHandler(socket, listener, handler, engine = native, socketManager = transport, nanoTime = { now }).use { reactor ->
+            io.mazewall.platform.seccomp.daemon.SeccompSessionHandler(socket, listener, handler, engine = native, socketManager = transport, nanoTime = { now }).retireAfter { reactor ->
                 io.mazewall.ffi.memory.NativeArena.ofConfined().use { arena ->
                     with(arena) {
                         val poll = allocate(Layouts.POLLFD, 2)
@@ -264,7 +264,7 @@ class ProfilerDaemonTest {
                             socket,
                             io.mazewall.platform.lifecycle.Deadline
                                 .afterMillis(30_000),
-                        ).use { work ->
+                        ).retireAfter { work ->
                             val ready = work.poll() as io.mazewall.platform.seccomp.daemon.NotificationProgress.Ready
                             assertEquals(NotifResult.TERMINATE, ready.result)
                             assertEquals(io.mazewall.platform.seccomp.UserNotifReplyResult.NotificationGone, ready.reply())
@@ -343,7 +343,7 @@ class ProfilerDaemonTest {
                             socket,
                             io.mazewall.platform.lifecycle.Deadline
                                 .afterMillis(30_000),
-                        ).use { work ->
+                        ).retireAfter { work ->
                             work.bindCompletionWakeup(
                                 io.mazewall.platform.seccomp.daemon
                                 .NotificationCompletionWakeup {},
@@ -434,7 +434,7 @@ class ProfilerDaemonTest {
                         socket,
                         io.mazewall.platform.lifecycle.Deadline
                         .afterMillis(30_000),
-                    ).use {
+                    ).retireAfter {
                         it.bindCompletionWakeup(
                             io.mazewall.platform.seccomp.daemon
                             .NotificationCompletionWakeup {},
@@ -490,7 +490,7 @@ class ProfilerDaemonTest {
                         socket,
                         io.mazewall.platform.lifecycle.Deadline
                         .afterMillis(30_000),
-                    ).use { work ->
+                    ).retireAfter { work ->
                         val ready = work.poll() as io.mazewall.platform.seccomp.daemon.NotificationProgress.Ready
                         assertEquals(NotifResult.TERMINATE, ready.result)
                         ready.onReply(ready.reply())
@@ -536,7 +536,7 @@ class ProfilerDaemonTest {
                     socket,
                     io.mazewall.platform.lifecycle.Deadline
                     .afterMillis(30_000),
-                ).use { work ->
+                ).retireAfter { work ->
                     var completionSignals = 0
                     work.bindCompletionWakeup(
                         io.mazewall.platform.seccomp.daemon

@@ -18,6 +18,8 @@ import io.mazewall.enforcer.internal.execution.RuntimeLegacyControl
 import io.mazewall.enforcer.internal.execution.RuntimeOperationsPermit
 import io.mazewall.enforcer.internal.execution.ScopingPreparation
 import io.mazewall.enforcer.internal.execution.ScopingTestEffects
+import io.mazewall.enforcer.internal.execution.setHelperPlanForTest
+import io.mazewall.enforcer.internal.execution.setHelperSessionForTest
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperControl
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperSession
 import io.mazewall.enforcer.internal.supervisor.SupervisorDaemonManager
@@ -34,6 +36,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.seccomp.daemon.NotificationWork
@@ -71,7 +74,7 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
         domain: OwnedDomain,
         plan: PreparedHelperReadPlan?,
     ) {
-        domain.helperPlan = plan
+        domain.setHelperPlanForTest(plan)
     }
 
     protected fun domainHelperCapture(domain: OwnedDomain): HelperSupportCapture = checkNotNull(domain.helperCapture)
@@ -88,7 +91,7 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
         domain: OwnedDomain,
         session: ConfinedHelperSession?,
     ) {
-        domain.helperSession = session
+        domain.setHelperSessionForTest(session)
     }
 
     protected fun domainHelperSession(domain: OwnedDomain): ConfinedHelperSession? = domain.helperSession
@@ -242,7 +245,7 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
                     fixture.relay.native.fileSystem
                         .open(arena.allocateFrom("/dev/null"), OpenFlags.RDONLY)
                         .getFdOrThrow("synthetic owned listener", FileDescriptorRole.SeccompNotif)
-                SupervisorOwnedFd(listener, fixture.relay.native.fileSystem).use {
+                SupervisorOwnedFd(listener, fixture.relay.native.fileSystem).retireAfter {
                     assertTrue(
                         SupervisorSeccompNotifInstaller.transferLiveListener(
                             fixture.relay.native,
@@ -254,7 +257,7 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
                     )
                     val accepted = assertIs<PreludeOutcome.LiveListener>(live.loopEnded.get(5, TimeUnit.SECONDS))
                     val received = checkNotNull(RealSocketManager.capture(fixture.relay.native).recvDescriptor(live.accepted))
-                    SupervisorOwnedFd(received, fixture.relay.native.fileSystem).use {
+                    SupervisorOwnedFd(received, fixture.relay.native.fileSystem).retireAfter {
                         val admission = assertIs<ConfinedHelperControl.LiveAdmission>(accepted.admission)
                         admission.attach(live.accepted)
                         body(live, received, admission)

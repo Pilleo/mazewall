@@ -3,6 +3,7 @@ package io.mazewall.enforcer.internal.supervisor
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.seccomp.SeccompNotification
@@ -20,7 +21,7 @@ internal class SupervisorNotificationSession(
     private val replies: SupervisorReplyInterpreter,
     private val reportUncaught: (Throwable) -> Unit,
     private val authority: ((SeccompNotification, ManagedSegment, Deadline) -> NotificationWork)? = null,
-) : AutoCloseable {
+) : Retireable {
     private val active = mutableSetOf<NotificationWork>()
     private var closed = false
 
@@ -61,11 +62,11 @@ internal class SupervisorNotificationSession(
                     context(arena: NativeArena)
                     override fun poll(): NotificationProgress = delegate.poll()
 
-                    override fun close() {
+                    override fun retire() {
                         if (retired) return
                         retired = true
                         val cleanup = SocketCleanup()
-                        cleanup.attempt { delegate.close() }
+                        cleanup.attempt { delegate.retire() }
                         cleanup.attempt { acquired?.cancel() }
                         cleanup.attempt { capacity.close() }
                         active -= this
@@ -75,7 +76,7 @@ internal class SupervisorNotificationSession(
             },
             rollback = {
                 val cleanup = SocketCleanup()
-                cleanup.attempt { createdDelegate?.close() }
+                cleanup.attempt { createdDelegate?.retire() }
                 cleanup.attempt { acquired?.cancel() }
                 cleanup.attempt { capacity.close() }
                 cleanup.rethrow()
@@ -83,10 +84,10 @@ internal class SupervisorNotificationSession(
         )
     }
 
-    override fun close() {
+    override fun retire() {
         closed = true
         val cleanup = SocketCleanup()
-        active.toList().forEach { work -> cleanup.attempt { work.close() } }
+        active.toList().forEach { work -> cleanup.attempt { work.retire() } }
         cleanup.rethrow()
     }
 }

@@ -4,6 +4,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.SocketManager
@@ -32,7 +33,7 @@ class StartupRetirementTest {
 
         val landlockCanary = attempt.createLandlockCanary(UUID.randomUUID())
         val auditCanary = Files.createFile(endpoint.dir.resolve("audit-${UUID.randomUUID()}"))
-        attempt.auditCanary = auditCanary
+        attempt.attachAuditCanaryForTest(auditCanary)
         attempt.finishAcquisition()
 
         assertTrue(retirement.retireStartupAttempt(attempt, provisional))
@@ -50,7 +51,7 @@ class StartupRetirementTest {
         val auditCanary = Files.createFile(endpoint.dir.resolve("audit-canary"))
         val landlockCanary = Files.createFile(endpoint.dir.resolve("landlock-canary"))
         val cleanup = CleanupCollector()
-        val failingAudit = AutoCloseable { throw IOException("audit close boom") }
+        val failingAudit = Retireable { throw IOException("audit close boom") }
 
         val retired = WorkerResourceRetirement.retireEndpointResources(
             cleanup = cleanup,

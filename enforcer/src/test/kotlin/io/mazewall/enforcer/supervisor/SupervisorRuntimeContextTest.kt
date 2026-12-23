@@ -18,10 +18,10 @@ class SupervisorRuntimeContextTest {
         val runtime = SupervisorRuntimeContext()
         val tid = Tid(44)
         runtime.register(tid)
-        SupervisorSession(tid, runtime).close()
+        SupervisorSession(tid, runtime).retire()
         runtime.register(tid)
         assertSame(Thread.currentThread(), runtime.resolve(tid))
-        runtime.close()
+        runtime.retire()
     }
 
     @Test
@@ -32,12 +32,12 @@ class SupervisorRuntimeContextTest {
         val outer = SupervisorSession(tid, runtime)
         runtime.register(tid)
         val inner = SupervisorSession(tid, runtime)
-        inner.close()
-        inner.close()
+        inner.retire()
+        inner.retire()
         assertSame(Thread.currentThread(), runtime.resolve(tid))
-        outer.close()
+        outer.retire()
         assertNull(runtime.resolve(tid))
-        runtime.close()
+        runtime.retire()
     }
 
     @Test
@@ -50,7 +50,7 @@ class SupervisorRuntimeContextTest {
 
         first.register(tid, firstThread)
         second.register(tid, secondThread)
-        SupervisorSession(tid, first).close()
+        SupervisorSession(tid, first).retire()
 
         assertNull(first.resolve(tid))
         assertSame(secondThread, second.resolve(tid))

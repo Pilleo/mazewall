@@ -102,7 +102,7 @@ class SupervisorTerminalFailureTest {
                                 fixture.listener,
                                 fixture.socket,
                                 Deadline.afterMillis(50),
-                            ).use { work ->
+                            ).retireAfter { work ->
                                 if (case.expectsControlFailure) {
                                     assertThrows(ControlSocketFailure::class.java) { pollUntilDone(work) }
                                     assertEquals(0, fixture.replies.size)
@@ -113,7 +113,7 @@ class SupervisorTerminalFailureTest {
                                     assertEquals(listOf(KernelReply(42, -1, 0, false)), fixture.replies)
                                 }
                             }
-                        assertSame(closer.failure, assertThrows(IllegalStateException::class.java) { handler.close() })
+                        assertSame(closer.failure, assertThrows(IllegalStateException::class.java) { handler.retire() })
                         fixture.engine.pollResult = SupervisorBoundaryFixture.success(1)
                         fixture.pathLength = null
                         fixture.frameLength = Layouts.SUPERVISOR_RESPONSE_SIZE

@@ -69,45 +69,25 @@ internal class ProfilerTraceListener(
     private val startupHooks: ListenerStartupHooks = ListenerStartupHooks(),
     private val evidence: BoundedSessionEvidence? = null,
     private val maxDedupEntries: Int = ProfilerRetentionLimits.DEFAULT.maxDedupEntries,
-) : AutoCloseable {
-    private sealed interface SocketCloseState {
-        data object Open : SocketCloseState
-
-        data class Closed(
-            val outcome: SeccompCleanupOutcome,
-        ) : SocketCloseState
-
-        data class FailedRetryable(
-            val outcome: SeccompCleanupOutcome.Incomplete,
-        ) : SocketCloseState
-    }
-
-    private sealed interface ArenaCloseState {
-        data object Open : ArenaCloseState
-
-        data object Closing : ArenaCloseState
-
-        data class Closed(
-            val outcome: SeccompCleanupOutcome,
-        ) : ArenaCloseState
-    }
-
-    private enum class DrainLifecycle {
-        RUNNING,
-        CLOSING_GRACEFUL,
-        CLOSED_IMMEDIATE,
+) : Retireable {
+    private fun compareAndSetDrain(
+        expect: DrainLifecycle,
+        update: DrainLifecycle,
+    ): Boolean {
+        while (true) {
+            val cur = runtimeRef.get()
+            if (cur.drainLifecycle != expect) return false
+            if (runtimeRef.compareAndSet(cur, cur.copy(drainLifecycle = update))) return true
+        }
     }
 
     private val logger = Logger.getLogger(ProfilerTraceListener::class.java.name)
-    private val drainLifecycle = AtomicReference(DrainLifecycle.RUNNING)
+    private val drainLifecycle: DrainLifecycle get() = runtimeRef.get().drainLifecycle
 
     // Thread-safe idempotent close guards to prevent native double-close.
     private val socketCloseLock = Any()
     private var socketCloseState: SocketCloseState = SocketCloseState.Open
     private val arenaCloseState = AtomicReference<ArenaCloseState>(ArenaCloseState.Open)
-
-    @Volatile
-    private var threadCleanupOutcome: SeccompCleanupOutcome = SeccompCleanupOutcome.Complete
 
     private val socketCleanupOutcome: SeccompCleanupOutcome
         get() = synchronized(socketCloseLock) {
@@ -131,28 +111,13 @@ internal class ProfilerTraceListener(
                 retryableOwnership(),
             )
 
-    @Volatile
-    private var workerThread: Thread? = null
+    private val runtimeRef = AtomicReference(ListenerRuntimeState())
+    private val workerThread: Thread? get() = runtimeRef.get().worker
+    private val collectorThread: Thread? get() = runtimeRef.get().collector
+    private val collectionOutcome: CollectionOutcome get() = runtimeRef.get().collectionOutcome
+    private val threadCleanupOutcome: SeccompCleanupOutcome get() = runtimeRef.get().threadCleanupOutcome
 
-    @Volatile
-    private var collectorThread: Thread? = null
-
-    private enum class CollectionOutcome { COLLECTING, DRAINED, FAILED }
-
-    @Volatile private var collectionOutcome = CollectionOutcome.COLLECTING
-
-    /**
-     * Closes the underlying socket file descriptor exactly once in a thread-safe and idempotent manner.
-     *
-     * Since [FileDescriptor] is immutable and calling [FileDescriptor.close] returns a closed copy without
-     * mutating the original reference, the standard [FileDescriptor.isClosedType] checks are insufficient
-     * when close is invoked concurrently or sequentially across different lifecycle phases (e.g., worker
-     * thread shutdown vs listener close).
-     *
-     * This helper uses the [socketClosed] [AtomicBoolean] guard to ensure that [FileDescriptor.close] (and
-     * the underlying native close system call) is executed at most once, eliminating native double-close
-     * vulnerabilities and preventing file descriptor recycling corruption inside the JVM.
-     */
+    /** Closes the socket descriptor at most once via [socketCloseLock] to prevent native double-close. */
     @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Persist pre-dispatch native dependency failures for the session owner.
     private fun closeSocketOnce() {
         synchronized(socketCloseLock) {
@@ -198,25 +163,17 @@ internal class ProfilerTraceListener(
     internal val workerTerminatedLatch = CountDownLatch(1)
     internal val collectorTerminatedLatch = CountDownLatch(1)
 
-    internal var onEventCollected: ((TraceEvent) -> Unit)? = null
+    internal val onEventCollected: ((TraceEvent) -> Unit)? get() = runtimeRef.get().onEventCollected
 
-    @Volatile
-    var state: TraceListenerState = TraceListenerState.Disconnected
-        private set
+    internal fun registerEventCallbackForTest(callback: ((TraceEvent) -> Unit)?) {
+        runtimeRef.updateAndGet { it.copy(onEventCollected = callback) }
+    }
 
-    /** True only after a complete terminal record and physical reader/collector retirement. */
-    @Volatile
-    var drainComplete: Boolean = false
-        private set
-
-    private val droppedEventsCounter = AtomicInteger(0)
-
+    val state: TraceListenerState get() = runtimeRef.get().state
+    val drainComplete: Boolean get() = runtimeRef.get().drainComplete
     val droppedEvents: Int
-        get() = (droppedEventsCounter.get().toLong() + eventQueue.droppedCount).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-
-    @Volatile
-    internal var ackWriteFailure: TraceCommandWriteResult? = null
-        private set
+        get() = (runtimeRef.get().droppedEvents.toLong() + eventQueue.droppedCount).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    internal val ackWriteFailure: TraceCommandWriteResult? get() = runtimeRef.get().ackWriteFailure
 
     companion object {
         private const val JOIN_TIMEOUT_MS = 5000L
@@ -251,7 +208,7 @@ internal class ProfilerTraceListener(
      * Starts the background listener and collector threads transactionally.
      */
     fun start(reportStartup: ListenerStartupReporter) {
-        check(drainLifecycle.get() == DrainLifecycle.RUNNING) { "Listener is already closed" }
+        check(drainLifecycle == DrainLifecycle.RUNNING) { "Listener is already closed" }
 
         val coordinator = StartupCoordinator(reportStartup)
         val arenaRef = AtomicReference<NativeArena?>()
@@ -261,16 +218,18 @@ internal class ProfilerTraceListener(
                 val allocatedArena = startupHooks.openArena().also { arenaRef.set(it) }
                 val inputStream = startupHooks.createInputStream(socketFd, allocatedArena, native.memory)
 
-                workerThread =
+                val startedWorker =
                     startupHooks.startThread("trace-listener-${socketFd.value}") {
                         runReaderWorker(inputStream, allocatedArena, coordinator::report)
                     }
+                runtimeRef.updateAndGet { it.copy(worker = startedWorker) }
                 readerStarted = true
 
-                collectorThread =
+                val startedCollector =
                     startupHooks.startThread("trace-collector-${socketFd.value}") {
                         runCollectorWorker()
                     }
+                runtimeRef.updateAndGet { it.copy(collector = startedCollector) }
                 if (coordinator.markSettled()) {
                     reportStartup(SeccompListenerStartup.Ready)
                 }
@@ -287,7 +246,7 @@ internal class ProfilerTraceListener(
                 } else {
                     eventQueue.close()
                     closeArenaIfPresent(allocatedArena)
-                    drainLifecycle.compareAndSet(DrainLifecycle.RUNNING, DrainLifecycle.CLOSED_IMMEDIATE)
+                    val _ = compareAndSetDrain(DrainLifecycle.RUNNING, DrainLifecycle.CLOSED_IMMEDIATE)
                     attempt { closeSocketOnce() }
                 }
             },
@@ -411,7 +370,7 @@ internal class ProfilerTraceListener(
 
     private fun cleanupReaderResources(allocatedArena: NativeArena): Throwable? {
         val retirement = ResourceRetirement()
-        if (drainLifecycle.compareAndSet(DrainLifecycle.RUNNING, DrainLifecycle.CLOSED_IMMEDIATE)) {
+        if (compareAndSetDrain(DrainLifecycle.RUNNING, DrainLifecycle.CLOSED_IMMEDIATE)) {
             retirement.attempt { closeSocketOnce() }
         }
         retirement.closeArenaIfPresent(allocatedArena)
@@ -439,17 +398,17 @@ internal class ProfilerTraceListener(
                     onEventCollected?.invoke(event)
                 }
             }
-            collectionOutcome = CollectionOutcome.DRAINED
+            runtimeRef.updateAndGet { it.copy(collectionOutcome = CollectionOutcome.DRAINED) }
         } catch (expectedCollectorFailure: Exception) {
-            collectionOutcome = CollectionOutcome.FAILED
+            runtimeRef.updateAndGet { it.copy(collectionOutcome = CollectionOutcome.FAILED) }
             logger.log(
                 java.util.logging.Level.SEVERE,
                 "ProfilerTraceListener collector thread crashed",
                 expectedCollectorFailure,
             )
         } finally {
-            if (collectionOutcome == CollectionOutcome.COLLECTING) {
-                collectionOutcome = CollectionOutcome.FAILED
+            runtimeRef.updateAndGet {
+                if (it.collectionOutcome == CollectionOutcome.COLLECTING) it.copy(collectionOutcome = CollectionOutcome.FAILED) else it
             }
             collectorTerminatedLatch.countDown()
         }
@@ -464,14 +423,14 @@ internal class ProfilerTraceListener(
      * This prevents the race condition where the JVM closes the socket FD while the daemon is
      * still writing the last event (sendTraceEvent → write → EPIPE → event lost).
      */
-    override fun close() {
+    override fun retire() {
         closeWithResult().throwIfIncomplete("Profiler trace listener cleanup failed")
     }
 
     @Synchronized
     @IgnorableReturnValue
     fun closeWithResult(): SeccompCleanupOutcome {
-        val requestDrain = drainLifecycle.compareAndSet(DrainLifecycle.RUNNING, DrainLifecycle.CLOSING_GRACEFUL)
+        val requestDrain = compareAndSetDrain(DrainLifecycle.RUNNING, DrainLifecycle.CLOSING_GRACEFUL)
         if (!requestDrain && workerThread == null && collectorThread == null) {
             closeSocketOnce()
             return cleanupOutcome
@@ -496,13 +455,16 @@ internal class ProfilerTraceListener(
                 collectorJoined = joinThreadForDrain(it, "collector", postInterruptJoinMs = null)
             }
 
-            drainComplete = workerJoined &&
+            val complete = workerJoined &&
                 collectorJoined &&
                 collectionOutcome == CollectionOutcome.DRAINED &&
                 droppedEvents == 0 &&
                 state is TraceListenerState.Drained
-            if (!collectorJoined) {
-                droppedEventsCounter.incrementAndGet()
+            runtimeRef.updateAndGet {
+                it.copy(
+                    drainComplete = complete,
+                    droppedEvents = if (!collectorJoined) it.droppedEvents + 1 else it.droppedEvents,
+                )
             }
         } finally {
             // Step 3: Retire the descriptor once and retain unfinished thread owners.
@@ -513,12 +475,20 @@ internal class ProfilerTraceListener(
     }
 
     private fun retainUnfinishedThreads() {
-        if (workerThread?.isAlive == false) workerThread = null
-        if (collectorThread?.isAlive == false) collectorThread = null
-        threadCleanupOutcome = if (workerThread != null || collectorThread != null) {
+        val current = runtimeRef.get()
+        val liveWorker = current.worker?.takeIf { it.isAlive }
+        val liveCollector = current.collector?.takeIf { it.isAlive }
+        val outcome = if (liveWorker != null || liveCollector != null) {
             SeccompCleanupOutcome.Incomplete(listOf(IllegalStateException("Profiler reader or collector is still physically alive")), emptyList())
         } else {
             SeccompCleanupOutcome.Complete
+        }
+        runtimeRef.updateAndGet {
+            it.copy(
+                worker = it.worker?.takeIf { thread -> thread.isAlive },
+                collector = it.collector?.takeIf { thread -> thread.isAlive },
+                threadCleanupOutcome = outcome,
+            )
         }
     }
 
@@ -528,7 +498,7 @@ internal class ProfilerTraceListener(
      * for all notifications until the tracee process fully exits.
      * The daemon will close its end of the socket, which sends EOF to our listener thread.
      */
-    fun passThrough() = close()
+    fun passThrough() = retire()
 
     private fun joinThreadForDrain(
         thread: Thread,
@@ -590,7 +560,7 @@ internal class ProfilerTraceListener(
         } catch (e: java.io.IOException) {
             logger.log(java.util.logging.Level.WARNING, "Trace listener error", e)
         } finally {
-            state = TraceListenerMachine.evaluate(state, TraceListenerEvent.SocketClosed)
+            runtimeRef.updateAndGet { it.copy(state = TraceListenerMachine.evaluate(it.state, TraceListenerEvent.SocketClosed)) }
             eventQueue.close()
         }
     }
@@ -624,7 +594,7 @@ internal class ProfilerTraceListener(
         } catch (_: java.io.EOFException) {
             null
         } catch (expectedCloseIoFailure: java.io.IOException) {
-            if (drainLifecycle.get() != DrainLifecycle.RUNNING && state !is TraceListenerState.ProtocolViolation) {
+            if (drainLifecycle != DrainLifecycle.RUNNING && state !is TraceListenerState.ProtocolViolation) {
                 logger.log(java.util.logging.Level.FINE, "Trace listener loop interrupted by close", expectedCloseIoFailure)
                 null
             } else {
@@ -644,7 +614,7 @@ internal class ProfilerTraceListener(
             is TraceEventDecodeResult.ProtocolViolation -> {
                 // A complete TID header identifies an outstanding notification. Settle it before
                 // rejecting the frame, just as processEvent settles accepted events in its finally.
-                droppedEventsCounter.incrementAndGet()
+                runtimeRef.updateAndGet { it.copy(droppedEvents = it.droppedEvents + 1) }
                 sendAck()
                 throw java.io.IOException(decoded.reason)
             }
@@ -671,17 +641,20 @@ internal class ProfilerTraceListener(
             advanceListener(TraceListenerEvent.ProtocolRejected("Invalid trace terminal record"))
             return
         }
-        advanceListener(TraceListenerEvent.DrainConfirmed(reason, drainLifecycle.get() == DrainLifecycle.CLOSING_GRACEFUL))
+        advanceListener(TraceListenerEvent.DrainConfirmed(reason, drainLifecycle == DrainLifecycle.CLOSING_GRACEFUL))
     }
 
     private fun advanceListener(event: TraceListenerEvent) {
-        val next = TraceListenerMachine.evaluate(state, event)
-        state = next
+        val updated = runtimeRef.updateAndGet { current ->
+            val next = TraceListenerMachine.evaluate(current.state, event)
+            if (next is TraceListenerState.ProtocolViolation) {
+                current.copy(state = next, droppedEvents = current.droppedEvents + 1, drainComplete = false)
+            } else {
+                current.copy(state = next)
+            }
+        }
+        val next = updated.state
         if (next is TraceListenerState.ProtocolViolation) {
-            // Retirement may already be draining. Preserve lost evidence before propagating so
-            // close cannot mistake joined threads for a complete event stream.
-            droppedEventsCounter.incrementAndGet()
-            drainComplete = false
             throw TraceListenerProtocolException(next.reason)
         }
     }
@@ -731,9 +704,7 @@ internal class ProfilerTraceListener(
             is TraceCommandWriteResult.ShortWrite -> java.io.IOException("Profiler ACK incomplete: bytes=${result.bytes}")
             is TraceCommandWriteResult.Threw -> java.io.IOException("Profiler ACK write threw", result.cause)
         }
-        ackWriteFailure = result
-        droppedEventsCounter.incrementAndGet()
-        drainComplete = false
+        runtimeRef.updateAndGet { it.copy(ackWriteFailure = result, droppedEvents = it.droppedEvents + 1, drainComplete = false) }
         // The daemon is still waiting for this ACK. Closing immediately exposes failure even if
         // another complete frame is buffered locally; no subsequent frame may be processed.
         closeSocketOnce()

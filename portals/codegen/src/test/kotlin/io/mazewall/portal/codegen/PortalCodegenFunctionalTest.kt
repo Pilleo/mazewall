@@ -1,5 +1,6 @@
 package io.mazewall.portal.codegen
 
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.process.JvmLaunchPreparation
 import io.mazewall.platform.process.ProcessLauncher
@@ -446,7 +447,7 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
                 val child = ProcessBuilder("cat").redirectErrorStream(true).start()
                 val peer =
                     Thread {
-                        PortalChannel(RealSocketManager.connect(epPath)).use { channel ->
+                        PortalChannel(RealSocketManager.connect(epPath)).retireAfter { channel ->
                             val authFrame = channel.receive(10_000).first
                             val lines =
                                 authFrame.payload
@@ -806,7 +807,7 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
                     val child = ProcessBuilder("cat").redirectErrorStream(true).start()
                     val peer =
                         Thread {
-                            PortalChannel(RealSocketManager.connect(epPath)).use { channel ->
+                            PortalChannel(RealSocketManager.connect(epPath)).retireAfter { channel ->
                                 val authFrame = channel.receive(10_000).first
                                 val lines =
                                     authFrame.payload

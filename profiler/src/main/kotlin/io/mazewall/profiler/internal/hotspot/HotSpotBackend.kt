@@ -1,5 +1,6 @@
 package io.mazewall.profiler.internal.hotspot
 
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
@@ -106,10 +107,10 @@ internal class HotSpotBackend(
 /** Internal ownership session; public result/strategy wiring is reviewed in milestone 5. */
 internal class HotSpotProfilingSession(
     private val owner: HotSpotCollectorProcess,
-) : AutoCloseable {
+) : Retireable {
     fun snapshot(): HotSpotCollectorSnapshot = owner.snapshot()
 
     fun finish(): HotSpotCollectorSnapshot = owner.finish()
 
-    override fun close() = owner.close()
+    override fun retire() = owner.retire()
 }

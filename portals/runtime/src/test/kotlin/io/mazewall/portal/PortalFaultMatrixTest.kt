@@ -28,7 +28,7 @@ class PortalFaultMatrixTest {
                     )
                 AutoCloseable {
                     ResourceRetirement.runWithCleanup(
-                        action = { owner.close() },
+                        action = { owner.retire() },
                         cleanup = {
                             if (!closed) {
                                 handle.close()

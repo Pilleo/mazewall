@@ -205,7 +205,7 @@ internal object SealedSpawnerLauncher {
                 poller = poller,
                 transport = transport,
                 helperReaper = started.reaper,
-                extraCloseAction = { started.stderrDrain.close() },
+                extraCloseAction = { started.stderrDrain.retire() },
                 onClosed = {
                     if (registered.compareAndSet(true, false)) {
                         SealedSpawnerRegistry.unregisterOpen()
@@ -234,7 +234,7 @@ internal object SealedSpawnerLauncher {
                 },
                 rollback = {
                     val helperStderr = started.stderrDrain.snapshot()
-                    client.close()
+                    client.retire()
                     if (helperStderr.isNotBlank()) {
                         error("Sealed helper failed during startup:\n$helperStderr")
                     }

@@ -13,6 +13,7 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.NativeCloseFailure
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.lifecycle.OpenFlags
@@ -46,7 +47,7 @@ public class PortalChannel(
     @Volatile private var sendPayloadLimit: Int = PortalFrame.MAX_PAYLOAD,
     @Volatile private var receivePayloadLimit: Int = PortalFrame.MAX_PAYLOAD,
     @Volatile private var capabilityLimit: Int = PortalFrame.MAX_FDS,
-) : AutoCloseable {
+) : Retireable {
     @MazewallInternal
     public companion object {
         public const val DEFAULT_TIMEOUT_MS: Long = 30_000L
@@ -186,7 +187,7 @@ public class PortalChannel(
                         }
                     }
                 },
-                rollback = { close() },
+                rollback = { retire() },
             )
         } finally {
             ioGate.unlock()
@@ -211,7 +212,7 @@ public class PortalChannel(
         }
     }
 
-    public override fun close(): Unit = retire(null)
+    public override fun retire(): Unit = retire(null)
 
     internal fun retire(deadline: Deadline?) {
         // Signal first so bounded polling leaves the I/O gate before releasing the integer.
@@ -273,7 +274,7 @@ public class PortalChannel(
                         throw idle
                     }
                 },
-                rollback = { if (!idleTimeout) close() },
+                rollback = { if (!idleTimeout) retire() },
             )
         } finally {
             ioGate.unlock()

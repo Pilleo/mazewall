@@ -60,7 +60,7 @@ class GrantedFdScmRightsTest {
             RealSocketManager.close(peer)
         } finally {
             RealSocketManager.close(server)
-            endpoint.close()
+            endpoint.retire()
             executor.shutdownNow()
             Files.deleteIfExists(payload)
         }

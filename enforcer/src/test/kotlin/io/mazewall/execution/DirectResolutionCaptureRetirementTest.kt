@@ -40,8 +40,8 @@ class DirectResolutionCaptureRetirementTest {
         val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(file).build()
         val owner = DirectResolutionCapture.create()
         owner.capture(policy.definition, setOf(file))
-        assertEquals(DirectResolutionCapture.Retirement.Complete(null), owner.retire())
-        assertEquals(DirectResolutionCapture.Retirement.Complete(null), owner.retire())
+        assertEquals(DirectResolutionCapture.Retirement.Complete(null), owner.retireWithResult())
+        assertEquals(DirectResolutionCapture.Retirement.Complete(null), owner.retireWithResult())
     }
 
     @Test
@@ -79,12 +79,12 @@ class DirectResolutionCaptureRetirementTest {
         }
         try {
             check(entered.await(5, TimeUnit.SECONDS))
-            assertEquals(DirectResolutionCapture.Retirement.Pending(null), owner.retire())
+            assertEquals(DirectResolutionCapture.Retirement.Pending(null), owner.retireWithResult())
             release.countDown()
             worker.join(5000)
             check(!worker.isAlive)
             assertNull(error.get())
-            assertEquals(DirectResolutionCapture.Retirement.Complete(null), owner.retire())
+            assertEquals(DirectResolutionCapture.Retirement.Complete(null), owner.retireWithResult())
         } finally {
             release.countDown()
             worker.join(5000)
@@ -120,9 +120,9 @@ class DirectResolutionCaptureRetirementTest {
         try {
             val owner = DirectResolutionCapture.create()
             owner.capture(policy.definition, setOf(file))
-            assertSame(fault, (owner.retire() as DirectResolutionCapture.Retirement.Unknown).history)
+            assertSame(fault, (owner.retireWithResult() as DirectResolutionCapture.Retirement.Unknown).history)
             val totalAfterFirst = attempts.get()
-            assertSame(fault, (owner.retire() as DirectResolutionCapture.Retirement.Unknown).history)
+            assertSame(fault, (owner.retireWithResult() as DirectResolutionCapture.Retirement.Unknown).history)
             assertTrue(totalAfterFirst >= 2, "independent sibling slots must still close")
             assertEquals(totalAfterFirst, attempts.get())
             assertTrue(attemptsPerFd.values.all { it == 1 })
@@ -140,8 +140,8 @@ class DirectResolutionCaptureRetirementTest {
         val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(allowed).build()
         val owner = DirectResolutionCapture.create()
         val original = assertFailsWith<IllegalArgumentException> { owner.capture(policy.definition, setOf(forbidden)) }
-        assertSame(original, (owner.retire() as DirectResolutionCapture.Retirement.Complete).history)
-        assertSame(original, (owner.retire() as DirectResolutionCapture.Retirement.Complete).history)
+        assertSame(original, (owner.retireWithResult() as DirectResolutionCapture.Retirement.Complete).history)
+        assertSame(original, (owner.retireWithResult() as DirectResolutionCapture.Retirement.Complete).history)
     }
 
     @Test
@@ -168,9 +168,9 @@ class DirectResolutionCaptureRetirementTest {
         try {
             val owner = DirectResolutionCapture.create()
             owner.capture(policy.definition, setOf(file))
-            assertSame(fatal, assertFailsWith<AssertionError> { owner.retire() })
+            assertSame(fatal, assertFailsWith<AssertionError> { owner.retireWithResult() })
             val totalAfterFirst = attempts.get()
-            assertSame(fatal, (owner.retire() as DirectResolutionCapture.Retirement.Unknown).history)
+            assertSame(fatal, (owner.retireWithResult() as DirectResolutionCapture.Retirement.Unknown).history)
             assertTrue(totalAfterFirst >= 2, "independent sibling slots must still close")
             assertEquals(totalAfterFirst, attempts.get())
             assertTrue(attemptsPerFd.values.all { it == 1 })
@@ -204,9 +204,9 @@ class DirectResolutionCaptureRetirementTest {
         var worker: Thread? = null
         try {
             owner.capture(policy.definition, setOf(file))
-            worker = Thread.ofPlatform().start { result.set(owner.retire()) }
+            worker = Thread.ofPlatform().start { result.set(owner.retireWithResult()) }
             check(entered.await(5, TimeUnit.SECONDS))
-            assertEquals(DirectResolutionCapture.Retirement.Pending(null), owner.retire())
+            assertEquals(DirectResolutionCapture.Retirement.Pending(null), owner.retireWithResult())
             assertEquals(1, calls.get())
             release.countDown()
             worker.join(5000)

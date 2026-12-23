@@ -19,6 +19,7 @@ import io.mazewall.platform.engine.SpawnCapabilities
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.testAcquisition
 import io.mazewall.platform.subprocess.SubprocessEpollPoller
 import io.mazewall.platform.syscall.Arch
@@ -174,7 +175,7 @@ internal class MazewallProcessUnitTest {
         val engine = configuredMockEngine()
         val executor = Executors.newSingleThreadExecutor()
         try {
-            SubprocessEpollPoller(engine, executor).use { poller ->
+            SubprocessEpollPoller(engine, executor).retireAfter { poller ->
                 val spec = MazewallProcess.builder(exec).degradedPolicy(ProcessDegradedPolicy.BEST_EFFORT_LINUX).buildSpecWithHostEnv(emptyMap(), tempDir)
                 assertThrows<UnsupportedPlatformException> {
                     SubprocessLauncher.start(spec, engine, { poller }, isLinux = false, { 6 }, Arch.current(), 1000)
@@ -231,7 +232,7 @@ internal class MazewallProcessUnitTest {
         }
         val executor = Executors.newSingleThreadExecutor()
         try {
-            SubprocessEpollPoller(engine, executor).use { poller ->
+            SubprocessEpollPoller(engine, executor).retireAfter { poller ->
                 val procFdDir = Files.createDirectory(tempDir.resolve("procfd"))
                 Files.createFile(procFdDir.resolve("0"))
                 Files.createFile(procFdDir.resolve("55"))
@@ -323,7 +324,7 @@ internal class MazewallProcessUnitTest {
         }
         val executor = Executors.newSingleThreadExecutor()
         try {
-            SubprocessEpollPoller(engine, executor).use { poller ->
+            SubprocessEpollPoller(engine, executor).retireAfter { poller ->
                 val spec = MazewallProcess.builder(exec).withoutSystemLibraries().buildSpecWithHostEnv(emptyMap(), tempDir)
                 val callerDone = CountDownLatch(1)
                 val capturedError = arrayOfNulls<Throwable>(1)
@@ -378,7 +379,7 @@ internal class MazewallProcessUnitTest {
 
         val executor = Executors.newSingleThreadExecutor()
         try {
-            SubprocessEpollPoller(engine, executor).use { poller ->
+            SubprocessEpollPoller(engine, executor).retireAfter { poller ->
                 val socketPairSpec =
                     MazewallProcess
                         .builder(exec)
@@ -500,7 +501,7 @@ internal class MazewallProcessUnitTest {
         }
         val executor = Executors.newSingleThreadExecutor()
         try {
-            SubprocessEpollPoller(reaperEngine, executor, "test-reaper-rollback").use { poller ->
+            SubprocessEpollPoller(reaperEngine, executor, "test-reaper-rollback").retireAfter { poller ->
                 val spec =
                     MazewallProcess
                         .builder(exec)
@@ -572,7 +573,7 @@ internal class MazewallProcessUnitTest {
         val mockEngine = MockNativeEngine()
         io.mazewall.enforcer.internal.supervisor
             .SupervisorDaemonEngine("/unused/wave-c-close.sock", engine = mockEngine)
-            .use { daemon ->
+            .retireAfter { daemon ->
                 daemon.triggerGlobalShutdown("wave-c-test")
                 assertTrue(daemon.state is io.mazewall.platform.daemon.UnixListenDaemonState.ShuttingDown)
             }

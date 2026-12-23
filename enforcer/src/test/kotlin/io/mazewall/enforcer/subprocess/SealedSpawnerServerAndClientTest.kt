@@ -79,7 +79,7 @@ internal class SealedSpawnerServerAndClientTest {
 
         fun recvServerPacket(): SeqpacketMessage? = if (closed) null else SeqpacketMessage(inboundRequests.take(), emptyList())
 
-        override fun close() {
+        override fun retire() {
             closed = true
         }
     }
@@ -234,7 +234,7 @@ internal class SealedSpawnerServerAndClientTest {
             server.closeAllActiveAndMarkClosed()
         } finally {
             epollStop.countDown()
-            poller.close()
+            poller.retire()
         }
     }
 
@@ -292,7 +292,7 @@ internal class SealedSpawnerServerAndClientTest {
         } finally {
             remote.shutdownCleanerForClose()
             epollStop.countDown()
-            poller.close()
+            poller.retire()
         }
     }
 
@@ -331,11 +331,11 @@ internal class SealedSpawnerServerAndClientTest {
 
             // Clean close sends Shutdown
             transport.outboundReplies.put(SeqpacketMessage(SealedSpawnerProtocol.encodeResponse(SealedSpawnerResponse.Ack), emptyList()))
-            client.close()
+            client.retire()
             assertFalse(client.isOpen)
         } finally {
             epollStop.countDown()
-            poller.close()
+            poller.retire()
         }
     }
 
@@ -349,10 +349,10 @@ internal class SealedSpawnerServerAndClientTest {
         val drain = BoundedHelperStderrDrain(engine, poller, readEnd)
         try {
             assertEquals("", drain.snapshot())
-            drain.close()
+            drain.retire()
         } finally {
             epollStop.countDown()
-            poller.close()
+            poller.retire()
         }
     }
 
@@ -416,7 +416,7 @@ internal class SealedSpawnerServerAndClientTest {
             p1.shutdownCleanerForClose()
             p2.shutdownCleanerForClose()
         } finally {
-            poller.close()
+            poller.retire()
         }
     }
 
@@ -458,7 +458,7 @@ internal class SealedSpawnerServerAndClientTest {
             assertFalse(genericFd.isLiveForIo())
         } finally {
             epollStop.countDown()
-            poller.close()
+            poller.retire()
         }
     }
 
@@ -545,7 +545,7 @@ internal class SealedSpawnerServerAndClientTest {
             assertEquals(SealedSpawnerRequest.Signal(42L, force = true), SealedSpawnerProtocol.decodeRequest(fcntlTransport.inboundRequests.take()))
         } finally {
             epollStop.countDown()
-            poller.close()
+            poller.retire()
         }
     }
 
@@ -658,7 +658,7 @@ internal class SealedSpawnerServerAndClientTest {
             assertEquals(-1, decodedExit)
         } finally {
             epollStop.countDown()
-            poller.close()
+            poller.retire()
         }
     }
 }

@@ -11,6 +11,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.syscall.ErrnoMapping
@@ -458,7 +459,7 @@ public class SubprocessSocketChannel(
     engine: NativeEngine,
     poller: SubprocessEpollPoller,
     public val fd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
-) : AutoCloseable {
+) : Retireable {
     private val coordinator = SocketReadinessCoordinator(engine, poller, fd)
     private val cleanable = SubprocessPipeCleaner.CLEANER.register(this, coordinator)
 
@@ -475,7 +476,7 @@ public class SubprocessSocketChannel(
     }
 
     @Throws(IOException::class)
-    override fun close() {
+    override fun retire() {
         coordinator.markExplicitClose()
         cleanable.clean()
     }

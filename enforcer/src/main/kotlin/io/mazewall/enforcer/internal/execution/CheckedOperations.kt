@@ -18,22 +18,90 @@ internal data class CheckedBootstrapOrigin(
     val producer: Thread,
 )
 
+internal sealed interface CheckedBootstrapState {
+    val originOrNull: CheckedBootstrapOrigin? get() = null
+    val isClaimed: Boolean get() = false
+    val attachPhase: CheckedAttachPhase get() = CheckedAttachPhase.Awaiting
+    val isUnknown: Boolean get() = false
+
+    data class None(
+        override val isUnknown: Boolean = false,
+    ) : CheckedBootstrapState
+
+    data class Active(
+        override val originOrNull: CheckedBootstrapOrigin,
+        override val isClaimed: Boolean = false,
+        override val attachPhase: CheckedAttachPhase = CheckedAttachPhase.Awaiting,
+        override val isUnknown: Boolean = false,
+    ) : CheckedBootstrapState
+}
+
+internal data class CheckedFailureLedger(
+    val raw: Throwable? = null,
+    val attachment: Throwable? = null,
+    val notification: Throwable? = null,
+)
+
 internal class RuntimeScopingState {
     var preparation: ScopingPreparation? = null
-    var checkedOrigin: CheckedBootstrapOrigin? = null
-    var checkedClaimed = false
+    var checked: CheckedBootstrapState = CheckedBootstrapState.None()
 
-    @Volatile var checkedAttachPhase: CheckedAttachPhase = CheckedAttachPhase.Awaiting
+    @Volatile var checkedFailures: CheckedFailureLedger = CheckedFailureLedger()
 
-    val checkedRawOwner: InstallationOwner?
-        get() = (checkedAttachPhase as? CheckedAttachPhase.RawRetained)?.rawOwner
+    val checkedOrigin: CheckedBootstrapOrigin? get() = checked.originOrNull
+    val checkedClaimed: Boolean get() = checked.isClaimed
+    val checkedAttachPhase: CheckedAttachPhase get() = checked.attachPhase
+    val checkedRawOwner: InstallationOwner? get() = (checked.attachPhase as? CheckedAttachPhase.RawRetained)?.rawOwner
+    val checkedUnknown: Boolean get() = checked.isUnknown
+    val checkedRawFailure: Throwable? get() = checkedFailures.raw
 
-    @Volatile var checkedRawFailure: Throwable? = null
+    fun beginChecked(origin: CheckedBootstrapOrigin) {
+        checked = CheckedBootstrapState.Active(origin)
+    }
 
-    @Volatile var checkedAttachmentFailure: Throwable? = null
+    fun claimChecked() {
+        val current = checkNotNull(checked as? CheckedBootstrapState.Active)
+        checked = current.copy(isClaimed = true)
+    }
 
-    @Volatile var checkedNotificationFailure: Throwable? = null
-    var checkedUnknown = false
+    fun retainCheckedRaw(owner: InstallationOwner) {
+        val current = checkNotNull(checked as? CheckedBootstrapState.Active)
+        checked = current.copy(attachPhase = CheckedAttachPhase.RawRetained(owner))
+    }
+
+    fun attachCheckedReducer() {
+        val current = checkNotNull(checked as? CheckedBootstrapState.Active)
+        checked = current.copy(attachPhase = CheckedAttachPhase.ReducerAttached)
+    }
+
+    fun setCheckedUnknown(unknown: Boolean) {
+        checked = when (val current = checked) {
+            is CheckedBootstrapState.Active -> current.copy(isUnknown = unknown)
+            is CheckedBootstrapState.None -> current.copy(isUnknown = unknown)
+        }
+    }
+
+    fun recordCheckedRawFailure(failure: Throwable?) {
+        if (checkedFailures.raw == null && failure != null) {
+            checkedFailures = checkedFailures.copy(raw = failure)
+        }
+    }
+
+    fun clearCheckedRawFailureForTest() {
+        checkedFailures = checkedFailures.copy(raw = null)
+    }
+
+    fun recordCheckedAttachmentFailure(failure: Throwable) {
+        if (checkedFailures.attachment == null) {
+            checkedFailures = checkedFailures.copy(attachment = failure)
+        }
+    }
+
+    fun recordCheckedNotificationFailure(failure: Throwable) {
+        if (checkedFailures.notification == null) {
+            checkedFailures = checkedFailures.copy(notification = failure)
+        }
+    }
 }
 
 internal sealed interface CheckedAttachPhase {
@@ -98,15 +166,15 @@ internal class CheckedOperationsImpl(
             contexts.reserve(capacity)
         } catch (failure: InterruptedException) {
             synchronized(shared.lock) {
-                if (shared.scoping.checkedRawFailure == null) shared.scoping.checkedRawFailure = failure
-                shared.scoping.checkedUnknown = true
+                shared.scoping.recordCheckedRawFailure(failure)
+                shared.scoping.setCheckedUnknown(true)
             }
             Thread.currentThread().interrupt()
             throw failure
         } catch (failure: Throwable) {
             synchronized(shared.lock) {
-                if (shared.scoping.checkedRawFailure == null) shared.scoping.checkedRawFailure = failure
-                shared.scoping.checkedUnknown = true
+                shared.scoping.recordCheckedRawFailure(failure)
+                shared.scoping.setCheckedUnknown(true)
             }
             throw failure
         }
@@ -123,7 +191,7 @@ internal class CheckedOperationsImpl(
     ) {
         synchronized(shared.lock) {
             val scoping = shared.scoping
-            scoping.checkedAttachPhase = CheckedAttachPhase.RawRetained(owner)
+            scoping.retainCheckedRaw(owner)
             val origin = scoping.checkedOrigin
             val originMatches =
                 origin != null &&
@@ -133,8 +201,8 @@ internal class CheckedOperationsImpl(
             val ownerMatches = scoping.checkedClaimed && !scoping.checkedUnknown && owner.capability === contexts
             if (!originMatches || !ownerMatches) {
                 val failure = IllegalStateException("Published checked scoping owner failed validation")
-                if (scoping.checkedAttachmentFailure == null) scoping.checkedAttachmentFailure = failure
-                scoping.checkedUnknown = true
+                scoping.recordCheckedAttachmentFailure(failure)
+                scoping.setCheckedUnknown(true)
                 throw failure
             }
         }
@@ -154,7 +222,7 @@ internal class CheckedOperationsImpl(
                 shared.preparations--
                 true
             } catch (failure: Throwable) {
-                shared.scoping.checkedAttachmentFailure = shared.scoping.checkedAttachmentFailure ?: failure
+                shared.scoping.recordCheckedAttachmentFailure(failure)
                 throw failure
             }
         }
@@ -162,9 +230,9 @@ internal class CheckedOperationsImpl(
         try {
             beforeNotification()
             check(preparation.constructionFinished.complete(Unit))
-            synchronized(shared.lock) { shared.scoping.checkedUnknown = false }
+            synchronized(shared.lock) { shared.scoping.setCheckedUnknown(false) }
         } catch (failure: Throwable) {
-            synchronized(shared.lock) { if (shared.scoping.checkedNotificationFailure == null) shared.scoping.checkedNotificationFailure = failure }
+            synchronized(shared.lock) { shared.scoping.recordCheckedNotificationFailure(failure) }
             throw failure
         }
     }
@@ -187,7 +255,7 @@ private fun reserveCheckedScopingFlow(
             beforeClaim()
             val claimed = synchronized(shared.lock) {
                 if (mayStartChecked(shared, preparation) && checkedAwaiting(shared)) {
-                    shared.scoping.checkedClaimed = true
+                    shared.scoping.claimChecked()
                     true
                 } else {
                     false
@@ -240,14 +308,14 @@ private fun prepareCheckedAbandonGuards(
     val scoping = shared.scoping
     val origin = scoping.checkedOrigin
     check(origin != null && origin.preparation === preparation && scoping.preparation === preparation && origin.producer === Thread.currentThread())
-    if (scoping.checkedRawFailure == null) scoping.checkedRawFailure = cause
+    shared.scoping.recordCheckedRawFailure(cause)
     val retainedRaw = scoping.checkedRawOwner != null || scoping.checkedAttachPhase is CheckedAttachPhase.RawRetained
     if (retainedRaw) {
-        scoping.checkedUnknown = true
+        scoping.setCheckedUnknown(true)
         return false
     }
     val settledOrUnknown = scoping.checkedUnknown || (preparation.state is ScopingPreparation.State.PreparedSettled && preparation.constructionFinished.isDone)
     if (settledOrUnknown) return false
-    scoping.checkedUnknown = true
+    scoping.setCheckedUnknown(true)
     return true
 }

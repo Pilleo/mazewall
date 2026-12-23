@@ -1,5 +1,6 @@
 package io.mazewall.enforcer.internal.supervisor
 
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.seccomp.SeccompNotification
 import java.util.concurrent.CompletableFuture
@@ -9,14 +10,14 @@ internal class TraceeAuthorityJob(
     notification: SeccompNotification,
     val deadline: Deadline,
     bypassRoots: List<String>,
-) : AutoCloseable {
+) : Retireable {
     private val captured = notification.copy(args = notification.args.copyOf())
     val notification: SeccompNotification get() = captured.copy(args = captured.args.copyOf())
     val bypassRoots: List<String> = java.util.List.copyOf(bypassRoots)
     val prepared = CompletableFuture<TraceeAuthoritySnapshot>()
     val decision = CompletableFuture<TraceeAuthorityDecision>()
 
-    override fun close() {
+    override fun retire() {
         decision.cancel(false)
     }
 }

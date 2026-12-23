@@ -26,12 +26,96 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicReference
 
+internal sealed interface BootstrapReservation {
+    val ownerOrNull: CanonicalAcquisition? get() = null
+    val taskOrNull: FutureTask<Unit>? get() = null
+    val isBaselineReserved: Boolean get() = false
+    val isDispatchReserved: Boolean get() = false
+
+    data object Idle : BootstrapReservation
+
+    data object LegacyBaselineReserved : BootstrapReservation {
+        override val isBaselineReserved: Boolean = true
+    }
+
+    data object LegacyDispatched : BootstrapReservation {
+        override val isBaselineReserved: Boolean = true
+        override val isDispatchReserved: Boolean = true
+    }
+
+    data class CanonicalClaimed(
+        override val ownerOrNull: CanonicalAcquisition,
+    ) : BootstrapReservation
+
+    data class CanonicalSubmitted(
+        override val ownerOrNull: CanonicalAcquisition,
+        override val taskOrNull: FutureTask<Unit>,
+    ) : BootstrapReservation {
+        override val isBaselineReserved: Boolean = true
+    }
+
+    data class CanonicalDispatched(
+        override val ownerOrNull: CanonicalAcquisition,
+        override val taskOrNull: FutureTask<Unit>,
+    ) : BootstrapReservation {
+        override val isBaselineReserved: Boolean = true
+        override val isDispatchReserved: Boolean = true
+    }
+}
+
 internal class RuntimeOperationsState {
-    var canonicalOwner: CanonicalAcquisition? = null
-    var canonicalTask: FutureTask<Unit>? = null
-    var initialBaselineReserved = false
-    var baselineDispatchReserved = false
+    var bootstrap: BootstrapReservation = BootstrapReservation.Idle
+        private set
     var scopingRelease: Future<*>? = null
+
+    val canonicalOwner: CanonicalAcquisition? get() = bootstrap.ownerOrNull
+    val canonicalTask: FutureTask<Unit>? get() = bootstrap.taskOrNull
+    val initialBaselineReserved: Boolean get() = bootstrap.isBaselineReserved
+    val baselineDispatchReserved: Boolean get() = bootstrap.isDispatchReserved
+
+    fun claimCanonical(owner: CanonicalAcquisition) {
+        check(bootstrap === BootstrapReservation.Idle) { "Initial baseline already reserved" }
+        bootstrap = BootstrapReservation.CanonicalClaimed(owner)
+    }
+
+    fun submitCanonical(
+        owner: CanonicalAcquisition,
+        task: FutureTask<Unit>,
+    ) {
+        val current = bootstrap
+        check(current is BootstrapReservation.CanonicalClaimed && current.ownerOrNull === owner)
+        bootstrap = BootstrapReservation.CanonicalSubmitted(owner, task)
+    }
+
+    fun reserveLegacyBaseline() {
+        check(!bootstrap.isBaselineReserved) { "Initial baseline already reserved" }
+        bootstrap = BootstrapReservation.LegacyBaselineReserved
+    }
+
+    fun tryReserveDispatch(owner: CanonicalAcquisition?): Boolean {
+        val current = bootstrap
+        return when (current) {
+            is BootstrapReservation.CanonicalSubmitted ->
+                if (current.ownerOrNull === owner) {
+                    bootstrap = BootstrapReservation.CanonicalDispatched(current.ownerOrNull, current.taskOrNull)
+                    true
+                } else {
+                    false
+                }
+            BootstrapReservation.LegacyBaselineReserved ->
+                if (owner == null) {
+                    bootstrap = BootstrapReservation.LegacyDispatched
+                    true
+                } else {
+                    false
+                }
+            BootstrapReservation.Idle,
+            BootstrapReservation.LegacyDispatched,
+            is BootstrapReservation.CanonicalClaimed,
+            is BootstrapReservation.CanonicalDispatched,
+            -> false
+        }
+    }
 }
 
 internal class CanonicalRuntimeOps(
@@ -52,8 +136,8 @@ internal class CanonicalRuntimeOps(
         authenticate(candidatePermit)
         check(owner.matchesRuntime(runtimeOwner))
         synchronized(shared.lock) {
-            check(shared.phase == ManagedRuntimePhase.Bootstrapping && opsState.canonicalOwner == null && !opsState.initialBaselineReserved)
-            opsState.canonicalOwner = owner
+            check(shared.phase == ManagedRuntimePhase.Bootstrapping)
+            opsState.claimCanonical(owner)
         }
     }
 
@@ -131,13 +215,9 @@ internal fun reserveBaselineDispatchOp(
     owner: CanonicalAcquisition?,
 ): Boolean =
     synchronized(shared.lock) {
-        val eligible = Thread.currentThread() === managerThread.get() &&
+        Thread.currentThread() === managerThread.get() &&
             shared.phase == ManagedRuntimePhase.Bootstrapping &&
-            opsState.initialBaselineReserved &&
-            !opsState.baselineDispatchReserved &&
-            opsState.canonicalOwner === owner
-        if (eligible) opsState.baselineDispatchReserved = true
-        eligible
+            opsState.tryReserveDispatch(owner)
     }
 
 internal fun checkTransferredHelperRetired(
@@ -178,8 +258,8 @@ internal fun installInitialBaselineFlow(
     require(!baseline.definition.hasWorkerFilesystemIntent()) { "The host baseline must have process-safe scope" }
     require(baseline.allowMmapExec == runtime.allowsExecutableMappings) { "Process mapping floor does not match the declared runtime" }
     synchronized(shared.lock) {
-        check(shared.phase == ManagedRuntimePhase.Bootstrapping && !opsState.initialBaselineReserved) { "Initial baseline already reserved" }
-        opsState.initialBaselineReserved = true
+        check(shared.phase == ManagedRuntimePhase.Bootstrapping) { "Initial baseline already reserved" }
+        opsState.reserveLegacyBaseline()
     }
     val _ = awaitPreparation(submitInstall(), preparationTimeout)
     synchronized(shared.lock) {
@@ -501,9 +581,8 @@ internal fun enqueueCanonicalTaskOp(
     onReturn: Runnable,
 ) {
     synchronized(shared.lock) {
-        check(opsState.canonicalOwner === owner && shared.phase == ManagedRuntimePhase.Bootstrapping && !opsState.initialBaselineReserved)
-        opsState.initialBaselineReserved = true
-        opsState.canonicalTask = task
+        check(shared.phase == ManagedRuntimePhase.Bootstrapping)
+        opsState.submitCanonical(owner, task)
     }
     manager.execute(task)
     manager.execute(onReturn)

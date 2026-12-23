@@ -32,10 +32,10 @@ class PoolSocketRouteExecutorTest {
                     socket: SupervisorOwnedFd,
                 ): SocketHelperResult = SocketHelperResult.Accepted(accepted, byteArrayOf(2, 0), 3)
 
-                override fun close() = Unit
+                override fun retire() = Unit
             }
-        }.use { pool ->
-            PoolSocketRouteExecutor(TraceeDescriptorImporter(fixture.engine) { it }, pool.session()).use { routes ->
+        }.retireAfter { pool ->
+            PoolSocketRouteExecutor(TraceeDescriptorImporter(fixture.engine) { it }, pool.session()).retireAfter { routes ->
                 assertFailsWith<java.util.concurrent.ExecutionException> {
                     routes.accept(AcceptRequest(Tid(Int.MAX_VALUE), 55, 1, 1, 0)).get(5, TimeUnit.SECONDS)
                 }
@@ -59,14 +59,14 @@ class PoolSocketRouteExecutorTest {
                     socket: SupervisorOwnedFd,
                 ): SocketHelperResult = SocketHelperResult.Accepted(accepted, byteArrayOf(2, 0), 2)
 
-                override fun close() = Unit
+                override fun retire() = Unit
             }
-        }.use { pool ->
-            PoolSocketRouteExecutor(TraceeDescriptorImporter(fixture.engine) { it }, pool.session()).use { routes ->
+        }.retireAfter { pool ->
+            PoolSocketRouteExecutor(TraceeDescriptorImporter(fixture.engine) { it }, pool.session()).retireAfter { routes ->
                 // Deliberately invalid tracee pointers: preparing a heap effect must not dereference them.
                 val effect = routes.accept(AcceptRequest(Tid(Int.MAX_VALUE), 55, 1, 1, 0)).get(5, TimeUnit.SECONDS)
                 assertInstanceOf(SupervisorReplyEffect.AcceptedSocket::class.java, effect)
-                SupervisorReplyHandoff(effect).close()
+                SupervisorReplyHandoff(effect).retire()
             }
         }
         assertEquals(listOf(51005, 51006, 52600), fixture.closed)

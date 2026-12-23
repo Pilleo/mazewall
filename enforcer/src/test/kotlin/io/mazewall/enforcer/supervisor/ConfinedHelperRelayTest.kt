@@ -285,7 +285,7 @@ class ConfinedHelperRelayTest {
 
         private fun verifyClaimedRetirement() {
             session.cancel()
-            assertFails { session.close() }
+            assertFails { session.retire() }
             assertFalse(session.confinedRetired)
             assertEquals(0, reaps.get(), "A claimed relay owner still counts against retirement")
             assertTrue(helper.closed.isEmpty(), "The reaper cannot close a claimant's descriptor")
@@ -420,7 +420,7 @@ class ConfinedHelperRelayTest {
                 parent.outgoing.toByteArray().copyOfRange(beforeDone, parent.outgoing.size()),
             )
             relay.accept(ConfinedRelayEvent.Cancel(IOException("Completed staged fixture")))
-            session.close()
+            session.retire()
             assertTrue(session.confinedRetired)
         }
 
@@ -465,7 +465,7 @@ class ConfinedHelperRelayTest {
             parent.nextError = 13
             val failure = assertFails { relay.accept(ConfinedRelayEvent.Tick) }
             assertTrue(failure.message.orEmpty().contains("errno=13"))
-            session.close()
+            session.retire()
             assertTrue(session.confinedRetired)
             assertEquals(listOf(814), helper.closed)
             assertEquals(beforeDone, parent.outgoing.size())
@@ -492,7 +492,7 @@ class ConfinedHelperRelayTest {
 
         private fun stop(cause: Throwable) {
             relay.accept(ConfinedRelayEvent.Cancel(cause))
-            session.close()
+            session.retire()
             assertTrue(session.confinedRetired)
             assertEquals(1, reaps.get())
             assertEquals(1, creates)
@@ -529,14 +529,14 @@ class ConfinedHelperRelayTest {
                     }
                 }
 
-                override fun close() {
+                override fun retire() {
                     reaps.incrementAndGet()
                 }
             }
         }
 
         override fun close() {
-            pool.close()
+            pool.retire()
         }
     }
 }

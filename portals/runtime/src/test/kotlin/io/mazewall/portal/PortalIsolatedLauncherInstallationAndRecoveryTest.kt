@@ -1,5 +1,6 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.fd.retireAfter
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.net.StandardProtocolFamily
@@ -212,14 +213,14 @@ class PortalIsolatedLauncherInstallationAndRecoveryTest {
         val f = createFixture(tempDir)
         val lockPath = f.socketDir.resolve("launcher.sock.lock")
 
-        PortalIsolatedLauncherLock.acquire(f.socketPath, f.uid).use {
+        PortalIsolatedLauncherLock.acquire(f.socketPath, f.uid).retireAfter {
             assertTrue(Files.isRegularFile(lockPath))
             assertFailsWith<IllegalStateException> {
                 PortalIsolatedLauncherLock.acquire(f.socketPath, f.uid)
             }
         }
         // Re-acquiring after close succeeds.
-        PortalIsolatedLauncherLock.acquire(f.socketPath, f.uid).use { }
+        PortalIsolatedLauncherLock.acquire(f.socketPath, f.uid).retireAfter { }
 
         // Wrong owner fails closed.
         assertFailsWith<IllegalArgumentException> {

@@ -46,7 +46,7 @@ class PortalWorkerDriverTest {
 
             override fun send(frame: PortalFrame) = Unit
 
-            override fun close(): Unit = throw fatal
+            override fun retire(): Unit = throw fatal
         }) { _, _, _ -> ByteArray(0) }
         assertSame(fatal, assertThrows(AssertionError::class.java) { driver.run() })
         assertTrue(fatal.suppressed.isEmpty())
@@ -62,7 +62,7 @@ class PortalWorkerDriverTest {
 
                 override fun send(frame: PortalFrame) = Unit
 
-                override fun close() = Unit
+                override fun retire() = Unit
             },
             dispatcher = PortalWorkerDispatcher { _, _, _ -> ByteArray(0) },
         )
@@ -314,7 +314,7 @@ class PortalWorkerDriverTest {
             sent += frame
         }
 
-        override fun close() {
+        override fun retire() {
             closeAttempts++
             closeFailure?.let { throw it }
         }

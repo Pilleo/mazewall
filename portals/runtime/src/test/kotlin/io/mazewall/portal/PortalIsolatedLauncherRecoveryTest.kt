@@ -1,5 +1,6 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.socket.RealSocketManager
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -18,10 +19,10 @@ class PortalIsolatedLauncherRecoveryTest {
     fun `lifetime lock excludes another service and is recoverable after owner exit`() {
         val uid = identity("unix:uid")
         val socket = directory.resolve("launcher.sock")
-        PortalIsolatedLauncherLock.acquire(socket, uid).use {
+        PortalIsolatedLauncherLock.acquire(socket, uid).retireAfter {
             assertFailsWith<IllegalStateException> { PortalIsolatedLauncherLock.acquire(socket, uid) }
         }
-        PortalIsolatedLauncherLock.acquire(socket, uid).close()
+        PortalIsolatedLauncherLock.acquire(socket, uid).retire()
     }
 
     @Test

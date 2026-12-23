@@ -29,7 +29,7 @@ class SupervisorPostReplyFailureTest {
         }
         NativeArena.ofConfined().use { arena ->
             with(arena) {
-                fixture.handler().use { handler ->
+                fixture.handler().retireAfter { handler ->
                     handler
                         .beginNotification(
                             fixture.notification(arena, Arch.AMD64.open),
@@ -37,7 +37,7 @@ class SupervisorPostReplyFailureTest {
                             fixture.listener,
                             fixture.socket,
                             Deadline.afterMillis(30_000),
-                        ).use { work ->
+                        ).retireAfter { work ->
                             var progress: NotificationProgress
                             do {
                                 progress = work.poll()

@@ -2,6 +2,7 @@ package io.mazewall.ffi.enforcer.internal
 
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.Retireable
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -12,7 +13,7 @@ internal class ExplodedArtifact private constructor(
     private val root: PreparedPath,
     private val entries: Map<String, PreparedPath>,
     val sha256: String,
-) : AutoCloseable {
+) : Retireable {
     val generation: String = generationDirect(entries)
 
     fun validate() {
@@ -23,12 +24,12 @@ internal class ExplodedArtifact private constructor(
         return selectedBytes(entries, name)
     }
 
-    override fun close() {
+    override fun retire() {
         val cleanup = ResourceRetirement()
         entries.values
             .toList()
             .asReversed()
-            .forEach { cleanup.attempt(it::close) }
+            .forEach { cleanup.attempt(it::retire) }
         cleanup.finish()
     }
 
@@ -66,7 +67,7 @@ internal class ExplodedArtifact private constructor(
                         owned.values
                             .toList()
                             .asReversed()
-                            .forEach { attempt(it::close) }
+                            .forEach { attempt(it::retire) }
                     }
                 },
             )

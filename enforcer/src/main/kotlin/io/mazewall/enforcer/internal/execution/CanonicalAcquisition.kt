@@ -20,9 +20,27 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
+internal sealed interface CanonicalActivity {
+    data object Idle : CanonicalActivity
+
+    data object SetupInFlight : CanonicalActivity
+
+    data object RetirementInFlight : CanonicalActivity
+}
+
 internal class CanonicalAcquisition(
     internal val checkedRequest: CheckedBootstrapRequest? = null,
 ) {
+    internal data class CanonicalLifecycle(
+        val state: CanonicalAcquisitionState = CanonicalAcquisitionState.New,
+        val activity: CanonicalActivity = CanonicalActivity.Idle,
+        val physicalComplete: Boolean = false,
+        val closeBudget: Duration? = null,
+    ) {
+        val setupInFlight: Boolean get() = activity === CanonicalActivity.SetupInFlight
+        val retirementInFlight: Boolean get() = activity === CanonicalActivity.RetirementInFlight
+    }
+
     internal var originalAssociation: CheckedBootstrapAssociation? = null
     internal var helper: CanonicalHelperLifecycle = CanonicalHelperLifecycle.None
         private set
@@ -38,7 +56,7 @@ internal class CanonicalAcquisition(
 
     private fun startHelper(manager: SupervisorDaemonManager): SupervisorContext {
         synchronized(gate) {
-            val current = state
+            val current = lifecycle.state
             check(
                 current is CanonicalAcquisitionState.Starting &&
                     current.startActor === Thread.currentThread() &&
@@ -68,13 +86,9 @@ internal class CanonicalAcquisition(
     internal val taskReturned = CountDownLatch(1)
 
     @Volatile internal var original: ManagedRuntime? = null
-    internal var state: CanonicalAcquisitionState = CanonicalAcquisitionState.New
-    internal var closeBudget: Duration? = null
-    internal var setupInFlight = false
-    internal var retirementInFlight = false
+    internal var lifecycle: CanonicalLifecycle = CanonicalLifecycle()
     internal var dispatch: CanonicalDispatchState = CanonicalDispatchState()
     internal val failures: CanonicalFailureLedger = CanonicalFailureLedger()
-    internal var physicalComplete = false
     internal var helperProcessLauncherForTest: ProcessLauncher = RealProcessLauncher
 
     internal fun startHelperForBootstrap(manager: SupervisorDaemonManager): SupervisorContext = startHelper(manager)
@@ -103,7 +117,7 @@ internal class CanonicalAcquisition(
 
     fun permitsBootstrap(candidatePermit: RuntimeOperationsPermit): Boolean =
         synchronized(gate) {
-            val current = state
+            val current = lifecycle.state
             candidatePermit === canonicalPermit &&
                 current is CanonicalAcquisitionState.Starting &&
                 current.startActor === Thread.currentThread() &&
@@ -117,7 +131,7 @@ internal class CanonicalAcquisition(
         context: SupervisorContext,
     ) {
         val currentHelper = helper
-        val currentState = state
+        val currentState = lifecycle.state
         check(Thread.holdsLock(gate) && currentState is CanonicalAcquisitionState.Starting && currentState.startActor === Thread.currentThread() && original == null)
         check(originalAssociation === association && currentHelper is CanonicalHelperLifecycle.Running && currentHelper.context === context)
     }
@@ -184,7 +198,7 @@ internal class CanonicalAcquisition(
             createdRuntime = rt
             original = rt
             rt.canonicalOps.claimCanonicalOwner(canonicalPermit, this)
-            if (synchronized(gate) { state is CanonicalAcquisitionState.Starting }) {
+            if (synchronized(gate) { lifecycle.state is CanonicalAcquisitionState.Starting }) {
                 rt.canonicalOps.canonicalSubmit(canonicalPermit, this)
             } else {
                 synchronized(gate) { dispatch = dispatch.markNeverStarted() }
@@ -243,7 +257,7 @@ internal class CanonicalAcquisition(
                 finalizeCanonicalTermination(report, terminated, ::mergeHistory, ::retireStartedHelper, ::publishRetirement)
             }
         } finally {
-            synchronized(gate) { retirementInFlight = false }
+            synchronized(gate) { lifecycle = lifecycle.copy(activity = CanonicalActivity.Idle) }
         }
         return synchronized(gate) { snapshotCanonicalStatus(this) }
     }
@@ -269,7 +283,7 @@ internal class CanonicalAcquisition(
 }
 
 internal fun snapshotCanonicalStatus(acquisition: CanonicalAcquisition): ManagedRuntimeAcquisitionStatus =
-    when (acquisition.state) {
+    when (acquisition.lifecycle.state) {
         CanonicalAcquisitionState.New -> ManagedRuntimeAcquisitionStatus.NotStarted
         is CanonicalAcquisitionState.Starting -> ManagedRuntimeAcquisitionStatus.Starting
         CanonicalAcquisitionState.Active -> ManagedRuntimeAcquisitionStatus.Active
@@ -288,10 +302,12 @@ private fun beginCanonicalStart(
     requirePositiveTimeout(closeTimeout)
     requireUnrestrictedBootstrapState()
     synchronized(acquisition.gate) {
-        check(acquisition.state === CanonicalAcquisitionState.New) { "Runtime acquisition is single use" }
-        acquisition.state = CanonicalAcquisitionState.Starting(Thread.currentThread())
-        acquisition.closeBudget = closeTimeout
-        acquisition.setupInFlight = true
+        check(acquisition.lifecycle.state === CanonicalAcquisitionState.New) { "Runtime acquisition is single use" }
+        acquisition.lifecycle = acquisition.lifecycle.copy(
+            state = CanonicalAcquisitionState.Starting(Thread.currentThread()),
+            closeBudget = closeTimeout,
+            activity = CanonicalActivity.SetupInFlight,
+        )
     }
 }
 
@@ -301,13 +317,13 @@ private fun failCanonicalBootstrap(
 ) {
     synchronized(acquisition.gate) {
         acquisition.failures.recordCaller(failure)
-        acquisition.setupInFlight = false
-        if (acquisition.failures.cleanupUnknown || acquisition.original != null) {
+        val nextState = if (acquisition.failures.cleanupUnknown || acquisition.original != null) {
             acquisition.failures.markInstallUnknown()
-            acquisition.state = CanonicalAcquisitionState.Unknown
+            CanonicalAcquisitionState.Unknown
         } else {
-            acquisition.state = CanonicalAcquisitionState.Retiring
+            CanonicalAcquisitionState.Retiring
         }
+        acquisition.lifecycle = acquisition.lifecycle.copy(state = nextState, activity = CanonicalActivity.Idle)
         if (failure is Error) acquisition.failures.markDelivered(failure)
     }
 }
@@ -338,7 +354,9 @@ private fun cancelCanonicalWait(
 ) {
     synchronized(acquisition.gate) {
         acquisition.failures.recordCaller(failure)
-        if (acquisition.state is CanonicalAcquisitionState.Starting) acquisition.state = CanonicalAcquisitionState.Retiring
+        if (acquisition.lifecycle.state is CanonicalAcquisitionState.Starting) {
+            acquisition.lifecycle = acquisition.lifecycle.copy(state = CanonicalAcquisitionState.Retiring)
+        }
     }
     cancelOnRuntime()
 }
@@ -352,16 +370,16 @@ private fun publishCanonicalStartOutcome(
         val problem = acquisition.failures.installFailure
         when {
             problem != null -> {
-                acquisition.state = CanonicalAcquisitionState.Unknown
+                acquisition.lifecycle = acquisition.lifecycle.copy(state = CanonicalAcquisitionState.Unknown)
                 if (problem is Error) acquisition.failures.markDelivered(problem)
                 problem
             }
-            !acquisition.dispatch.finished || acquisition.state !is CanonicalAcquisitionState.Starting || !activate() -> {
-                acquisition.state = CanonicalAcquisitionState.Retiring
+            !acquisition.dispatch.finished || acquisition.lifecycle.state !is CanonicalAcquisitionState.Starting || !activate() -> {
+                acquisition.lifecycle = acquisition.lifecycle.copy(state = CanonicalAcquisitionState.Retiring)
                 retiredFailure.also { acquisition.failures.recordCaller(it) }
             }
             else -> {
-                acquisition.state = CanonicalAcquisitionState.Active
+                acquisition.lifecycle = acquisition.lifecycle.copy(state = CanonicalAcquisitionState.Active)
                 null
             }
         }
@@ -374,7 +392,7 @@ private fun enterCanonicalDispatch(
     synchronized(acquisition.gate) {
         if (!acquisition.dispatch.canEnter()) {
             false
-        } else if (acquisition.state is CanonicalAcquisitionState.Starting && reserveDispatch()) {
+        } else if (acquisition.lifecycle.state is CanonicalAcquisitionState.Starting && reserveDispatch()) {
             acquisition.dispatch = acquisition.dispatch.markEntered()
             true
         } else {
@@ -402,28 +420,32 @@ private fun publishCanonicalRetirementState(
             is CanonicalHelperLifecycle.Running -> false
             is CanonicalHelperLifecycle.Starting, is CanonicalHelperLifecycle.Stopped -> terminated
         }
-    if (report == DrainReport.Complete && acquisition.dispatch.physicallyExited(terminated) && helperSettled) {
-        acquisition.physicalComplete = true
-    }
-    acquisition.state = when {
+    val complete = acquisition.lifecycle.physicalComplete ||
+        (report == DrainReport.Complete && acquisition.dispatch.physicallyExited(terminated) && helperSettled)
+    val nextState = when {
         acquisition.failures.retirementTerminalUnknown -> CanonicalAcquisitionState.Unknown
-        acquisition.physicalComplete -> CanonicalAcquisitionState.Complete
+        complete -> CanonicalAcquisitionState.Complete
         else -> CanonicalAcquisitionState.Retiring
     }
+    acquisition.lifecycle = acquisition.lifecycle.copy(state = nextState, physicalComplete = complete)
 }
 
 private fun claimCanonicalRetirement(acquisition: CanonicalAcquisition): Pair<ManagedRuntime?, ManagedRuntimeAcquisitionStatus?> =
     synchronized(acquisition.gate) {
-        if (acquisition.state === CanonicalAcquisitionState.New) acquisition.state = CanonicalAcquisitionState.Complete
-        if (acquisition.state === CanonicalAcquisitionState.Complete || acquisition.physicalComplete || acquisition.failures.claimBlockedByUnknown) {
+        if (acquisition.lifecycle.state === CanonicalAcquisitionState.New) {
+            acquisition.lifecycle = acquisition.lifecycle.copy(state = CanonicalAcquisitionState.Complete)
+        }
+        val current = acquisition.lifecycle
+        if (current.state === CanonicalAcquisitionState.Complete || current.physicalComplete || acquisition.failures.claimBlockedByUnknown) {
             null to snapshotCanonicalStatus(acquisition)
         } else {
-            if (acquisition.state !== CanonicalAcquisitionState.Unknown) acquisition.state = CanonicalAcquisitionState.Retiring
-            if (acquisition.setupInFlight || acquisition.retirementInFlight) {
+            val nextState = if (current.state !== CanonicalAcquisitionState.Unknown) CanonicalAcquisitionState.Retiring else current.state
+            acquisition.lifecycle = current.copy(state = nextState)
+            if (current.setupInFlight || current.retirementInFlight) {
                 null to snapshotCanonicalStatus(acquisition)
             } else {
                 val claim = acquisition.original to null
-                acquisition.retirementInFlight = true
+                acquisition.lifecycle = acquisition.lifecycle.copy(activity = CanonicalActivity.RetirementInFlight)
                 claim
             }
         }
@@ -437,9 +459,15 @@ private fun retireCanonicalHistoryOnly(
     val historyRuntime = synchronized(acquisition.gate) {
         val eligible = acquisition.failures.isHistoryOnlyHelperEligible &&
             acquisition.helper.isRunning &&
-            !acquisition.setupInFlight &&
-            !acquisition.retirementInFlight
-        if (eligible) acquisition.original?.also { acquisition.retirementInFlight = true } else null
+            !acquisition.lifecycle.setupInFlight &&
+            !acquisition.lifecycle.retirementInFlight
+        if (eligible) {
+            acquisition.original?.also {
+                acquisition.lifecycle = acquisition.lifecycle.copy(activity = CanonicalActivity.RetirementInFlight)
+            }
+        } else {
+            null
+        }
     } ?: return null
     try {
         val context = synchronized(acquisition.gate) {
@@ -448,7 +476,7 @@ private fun retireCanonicalHistoryOnly(
         }
         if (context != null && transferredHelperRetired(historyRuntime, context)) retireStartedHelper()
     } finally {
-        synchronized(acquisition.gate) { acquisition.retirementInFlight = false }
+        synchronized(acquisition.gate) { acquisition.lifecycle = acquisition.lifecycle.copy(activity = CanonicalActivity.Idle) }
     }
     return synchronized(acquisition.gate) { snapshotCanonicalStatus(acquisition) }
 }
@@ -458,7 +486,7 @@ private fun recordCanonicalCleanupFailure(
     failure: Throwable,
 ) = synchronized(acquisition.gate) {
     acquisition.failures.recordCleanup(failure)
-    acquisition.state = CanonicalAcquisitionState.Unknown
+    acquisition.lifecycle = acquisition.lifecycle.copy(state = CanonicalAcquisitionState.Unknown)
 }
 
 private fun recordCanonicalMetadataFailure(
@@ -466,7 +494,7 @@ private fun recordCanonicalMetadataFailure(
     failure: Throwable,
 ) = synchronized(acquisition.gate) {
     acquisition.failures.recordMetadata(failure)
-    acquisition.state = CanonicalAcquisitionState.Unknown
+    acquisition.lifecycle = acquisition.lifecycle.copy(state = CanonicalAcquisitionState.Unknown)
 }
 
 private fun captureCanonicalEnvironment(
@@ -479,7 +507,7 @@ private fun captureCanonicalEnvironment(
     val environment = InstallationEnvironment.capture(Platform.FallbackBehavior.FAIL)
     val association: CheckedBootstrapAssociation = request.check(environment.native)
     synchronized(acquisition.gate) {
-        val current = acquisition.state
+        val current = acquisition.lifecycle.state
         check(
             candidatePermit === acquisition.canonicalPermit &&
                 current is CanonicalAcquisitionState.Starting &&
@@ -503,11 +531,11 @@ private fun captureCanonicalEnvironment(
 
 private fun closeCanonicalAcquisition(acquisition: CanonicalAcquisition) {
     val budget = synchronized(acquisition.gate) {
-        if (acquisition.state === CanonicalAcquisitionState.New) {
-            acquisition.state = CanonicalAcquisitionState.Complete
+        if (acquisition.lifecycle.state === CanonicalAcquisitionState.New) {
+            acquisition.lifecycle = acquisition.lifecycle.copy(state = CanonicalAcquisitionState.Complete)
             return
         }
-        acquisition.closeBudget
+        acquisition.lifecycle.closeBudget
     }
     val result = if (budget == null) acquisition.status() else acquisition.retire(budget)
     val undelivered = synchronized(acquisition.gate) {
@@ -534,7 +562,7 @@ private fun completeCanonicalStart(
     activate: () -> Boolean,
 ) {
     if (synchronized(acquisition.gate) {
-            acquisition.setupInFlight = false
+            acquisition.lifecycle = acquisition.lifecycle.copy(activity = CanonicalActivity.Idle)
             acquisition.dispatch.neverStarted
         }
     ) {
@@ -551,7 +579,11 @@ private fun retireUnstartedCanonical(
     retireHelper: () -> Unit,
 ) {
     retireHelper()
-    synchronized(acquisition.gate) { if (!acquisition.failures.cleanupUnknown) acquisition.state = CanonicalAcquisitionState.Complete }
+    synchronized(acquisition.gate) {
+        if (!acquisition.failures.cleanupUnknown) {
+            acquisition.lifecycle = acquisition.lifecycle.copy(state = CanonicalAcquisitionState.Complete)
+        }
+    }
 }
 
 private fun recordIncompleteDrainFailure(

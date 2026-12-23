@@ -13,6 +13,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.fd.recordDescriptorAcquisition
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.syscall.Arch
@@ -36,20 +37,20 @@ public sealed interface SessionRetirement {
 @MazewallInternal
 public interface SessionCompletionWakeup :
     NotificationCompletionWakeup,
-    AutoCloseable {
+    Retireable {
     public val pollFd: Int
 
     public fun drain()
 
-    // SUPPRESSION-RATIONALE: [cleanup-boundary] Default conservatively preserves any unknown close failure.
+        // SUPPRESSION-RATIONALE: [cleanup-boundary] Default conservatively preserves any unknown retire failure.
     @Suppress("TooGenericExceptionCaught")
-    public fun retire(): SessionRetirement =
+    public fun retireWithStatus(): SessionRetirement =
         try {
-        close()
-        SessionRetirement.Complete
-    } catch (failure: Throwable) {
-        SessionRetirement.Unknown(failure)
-    }
+            retire()
+            SessionRetirement.Complete
+        } catch (failure: Throwable) {
+            SessionRetirement.Unknown(failure)
+        }
 }
 
 @MazewallInternal
@@ -142,8 +143,8 @@ public class EventFdCompletionWakeup private constructor(
         }
     }
 
-    override fun close() {
-        when (val outcome = retire()) {
+    override fun retire() {
+        when (val outcome = retireWithStatus()) {
             SessionRetirement.Complete -> Unit
             SessionRetirement.Pending -> error("eventfd completion close is pending")
             is SessionRetirement.Unknown -> throw outcome.failure
@@ -152,7 +153,7 @@ public class EventFdCompletionWakeup private constructor(
 
     // SUPPRESSION-RATIONALE: [cleanup-boundary] Retain the exact dispatched close or arena failure before publication.
     @Suppress("TooGenericExceptionCaught")
-    override fun retire(): SessionRetirement {
+    override fun retireWithStatus(): SessionRetirement {
         val prior = synchronized(gate) {
             when (val current = state) {
                 State.Complete -> SessionRetirement.Complete

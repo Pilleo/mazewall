@@ -20,6 +20,12 @@ public class RollbackScope internal constructor() {
         return resource
     }
 
+    /** Registers [resource] for LIFO retirement on rollback (or [closeAll]) and returns it. */
+    public fun <T : Retireable> bindRetireable(resource: T): T {
+        cleanups.add(resource::retire)
+        return resource
+    }
+
     /** Registers an owned [FileDescriptor] for LIFO close via [fs] if it is still live for I/O. */
     public fun <R : FileDescriptorRole> bindFd(
         fd: FileDescriptor<R, FdState.Open, FdOwnership.Owned>,
@@ -92,6 +98,22 @@ public class ResourceRetirement {
             )
 
         /**
+         * Configures [resource] and returns it; if [configure] throws, retires [resource]
+         * and merges any cleanup failure fatal-first via [CleanupFailures].
+         */
+        public fun <T : Retireable> applyOrRetire(
+            resource: T,
+            configure: (T) -> Unit,
+        ): T =
+            runWithRollback(
+                action = {
+                    configure(resource)
+                    resource
+                },
+                rollback = { resource.retire() },
+            )
+
+        /**
          * Executes [block] inside a [RollbackScope]. If [block] does not complete normally, all
          * bound resources are closed in reverse LIFO order and merged fatal-first.
          * Intentionally non-inline to forbid non-local returns and avoid copying catch bytecode into callers.
@@ -124,6 +146,17 @@ public class ResourceRetirement {
             for (resource in resources) {
                 if (resource != null) {
                     retirement.attempt(resource::close)
+                }
+            }
+            retirement.finish()
+        }
+
+        /** Retires every non-null resource independently, preserving fatal-first failure precedence. */
+        public fun retireAll(vararg resources: Retireable?) {
+            val retirement = ResourceRetirement()
+            for (resource in resources) {
+                if (resource != null) {
+                    retirement.attempt(resource::retire)
                 }
             }
             retirement.finish()
@@ -208,6 +241,34 @@ public class ResourceRetirement {
                     if (merged !== primary) throw merged
                 } else {
                     throw closeFailure
+                }
+            }
+        }
+
+        /**
+         * Retires [resource] in an inline `finally` boundary, merging failures fatal-first against [primary].
+         *
+         * SUPPRESSION-RATIONALE: [cleanup-boundary] Preserves primary failure and promotes fatal retire Error via CleanupFailures.merge.
+         */
+        @PublishedApi
+        @Suppress("TooGenericExceptionCaught")
+        internal fun retireMerging(
+            resource: Retireable,
+            primary: Throwable?,
+        ) {
+            val retireFailure =
+                try {
+                    resource.retire()
+                    null
+                } catch (caught: Throwable) {
+                    caught
+                }
+            if (retireFailure != null) {
+                if (primary != null) {
+                    val merged = CleanupFailures.merge(primary, retireFailure)
+                    if (merged !== primary) throw merged
+                } else {
+                    throw retireFailure
                 }
             }
         }

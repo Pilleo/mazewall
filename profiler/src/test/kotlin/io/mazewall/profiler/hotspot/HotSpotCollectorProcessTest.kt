@@ -33,7 +33,7 @@ class HotSpotCollectorProcessTest {
         assertFalse(final.pendingOwnership)
         assertFalse(requireNotNull(partial.evidence).finalized)
         assertEquals(final, owner.finish())
-        owner.close()
+        owner.retire()
     }
 
     @Test
@@ -67,7 +67,7 @@ class HotSpotCollectorProcessTest {
         val stopped = assertFailsWith<HotSpotSessionFailure> { owner.finish() }
         assertNotNull(stopped.snapshot.evidence)
         assertTrue(stopped.snapshot.pendingOwnership)
-        assertFailsWith<HotSpotSessionFailure> { stopped.owner.close() }
+        assertFailsWith<HotSpotSessionFailure> { stopped.owner.retire() }
         assertFalse(stopped.owner.snapshot().pendingOwnership)
     }
 
@@ -90,7 +90,7 @@ class HotSpotCollectorProcessTest {
 
         val exitedWithoutCaller = child.join().waitFor(5, TimeUnit.SECONDS)
         val beforeCleanup = owner.snapshot()
-        val failure = assertFailsWith<HotSpotSessionFailure> { owner.close() }
+        val failure = assertFailsWith<HotSpotSessionFailure> { owner.retire() }
 
         assertTrue(exitedWithoutCaller, "The autonomous timer must abort the child before close")
         val failed = assertIs<HotSpotSessionState.Failed>(beforeCleanup.state)

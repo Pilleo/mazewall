@@ -118,11 +118,11 @@ internal class ProfilerSessionHandler(
             }
         }
 
-        override fun close() {
+        override fun retire() {
             val previous = workPhase
             workPhase = WorkPhase.Completed
             if (previous !is WorkPhase.Completed) terminateSession()
-            if (previous is WorkPhase.Preparing) previous.job.close()
+            if (previous is WorkPhase.Preparing) previous.job.retire()
         }
 
         context(arena: NativeArena)

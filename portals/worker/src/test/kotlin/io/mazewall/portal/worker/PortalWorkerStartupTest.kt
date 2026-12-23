@@ -18,7 +18,7 @@ class PortalWorkerStartupTest {
 
             override fun send(frame: PortalFrame) = Unit
 
-            override fun close() {
+            override fun retire() {
                 diagnosticBeforeClose = output.toString(Charsets.UTF_8).contains(failure.message!!)
             }
         }
@@ -52,7 +52,7 @@ class PortalWorkerStartupTest {
 
                 override fun send(frame: PortalFrame) = Unit
 
-                override fun close() = Unit
+                override fun retire() = Unit
             }
             assertSame(
                 fatal,
@@ -362,7 +362,7 @@ class PortalWorkerStartupTest {
 
         override fun send(frame: PortalFrame) = error("no request")
 
-        override fun close() {
+        override fun retire() {
             events += "close"
             failure?.let { throw it }
         }

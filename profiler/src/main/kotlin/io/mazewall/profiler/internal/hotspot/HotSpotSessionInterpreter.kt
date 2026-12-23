@@ -14,14 +14,42 @@ internal class HotSpotSessionInterpreter(
     expectation: HotSpotCaptureExpectation = HotSpotCaptureExpectation.Strict,
     private val nanoTime: () -> Long = System::nanoTime,
 ) {
+    private sealed interface SessionBinding {
+        val sessionIdOrNull: String?
+        val discarded: Long
+
+        data class Unbound(
+            override val discarded: Long = 0L,
+        ) : SessionBinding {
+            override val sessionIdOrNull: String? = null
+        }
+
+        data class Active(
+            override val sessionIdOrNull: String,
+            val accumulator: HotSpotEvidenceAssembler.Accumulator,
+            override val discarded: Long = 0L,
+        ) : SessionBinding
+
+        data class Finalized(
+            override val sessionIdOrNull: String,
+            val evidence: StructuredProfileEvidence,
+            override val discarded: Long = 0L,
+        ) : SessionBinding
+
+        fun addDiscarded(delta: Long): SessionBinding =
+            when (this) {
+                is Unbound -> copy(discarded = discarded + delta)
+                is Active -> copy(discarded = discarded + delta)
+                is Finalized -> copy(discarded = discarded + delta)
+            }
+    }
+
     private val machine = HotSpotSessionMachine(timing.startupNanos, timing.sessionNanos, timing.stopNanos)
     private val current = AtomicReference<HotSpotSessionState>(HotSpotSessionState.Created)
     private val protocol = HotSpotProtocol(expectedPid, expectedStartTicks, expectation)
-    private val accumulator = HotSpotEvidenceAssembler(limits, expectation, expectedPid to expectedStartTicks).begin()
+    private val assembler = HotSpotEvidenceAssembler(limits, expectation, expectedPid to expectedStartTicks)
     private val stderr = ByteArrayOutputStream()
-    private var discarded = 0L
-    private var session: String? = null
-    private var finalEvidence: StructuredProfileEvidence? = null
+    private var binding: SessionBinding = SessionBinding.Unbound()
     val state: HotSpotSessionState get() = current.get()
 
     @Synchronized
@@ -33,26 +61,33 @@ internal class HotSpotSessionInterpreter(
 
     @Synchronized
     fun record(row: HotSpotWireRecord): List<HotSpotSessionEffect> {
-        checkHotSpotProtocol(session == null || session == row.sessionId, "collector session changed")
+        val activeSession = binding.sessionIdOrNull
+        checkHotSpotProtocol(activeSession == null || activeSession == row.sessionId, "collector session changed")
         val control = protocol.controlEvent(row)
         return if (control != null) {
             if (control is HotSpotSessionEvent.Started) {
-                session = row.sessionId
-                accumulator.attachSession(row.sessionId)
+                val acc = assembler.begin().apply { attachSession(row.sessionId) }
+                binding = SessionBinding.Active(row.sessionId, acc, binding.discarded)
             }
             val effects = event(control)
             if (control is HotSpotSessionEvent.Ready && state is HotSpotSessionState.Ready) effects + event(HotSpotSessionEvent.BeginWork) else effects
         } else {
-            checkHotSpotProtocol(session != null, "payload preceded session start")
-            accumulator.accept(row)
+            val active = binding as? SessionBinding.Active
+            if (active == null) {
+                checkHotSpotProtocol(false, "payload preceded session start")
+            } else {
+                active.accumulator.accept(row)
+            }
             emptyList()
         }
     }
 
     @Synchronized
     fun wireReceipt(receipt: HotSpotWireReceipt): List<HotSpotSessionEffect> {
+        val currentBinding = binding
+        val accumulator = (currentBinding as? SessionBinding.Active)?.accumulator ?: assembler.begin()
         val proof = accumulator.finish(receipt)
-        finalEvidence = proof
+        binding = SessionBinding.Finalized(checkNotNull(currentBinding.sessionIdOrNull), proof, currentBinding.discarded)
         return event(protocol.summaryEvent(proof))
     }
 
@@ -63,22 +98,20 @@ internal class HotSpotSessionInterpreter(
     ) {
         val retained = count.coerceAtMost(STDERR_BYTES - stderr.size())
         stderr.write(bytes, 0, retained)
-        discarded += count - retained
+        binding = binding.addDiscarded((count - retained).toLong())
     }
 
     @Synchronized
     fun snapshot(pendingOwnership: Boolean): HotSpotCollectorSnapshot =
         HotSpotCollectorSnapshot(
         state,
-        if (state is HotSpotSessionState.Completed) {
-            finalEvidence
-        } else if (accumulator.hasSession) {
-            accumulator.snapshot()
-        } else {
-            null
+        when (val currentBinding = binding) {
+            is SessionBinding.Finalized -> if (state is HotSpotSessionState.Completed) currentBinding.evidence else null
+            is SessionBinding.Active -> currentBinding.accumulator.snapshot()
+            is SessionBinding.Unbound -> null
         },
         stderr.toString(Charsets.UTF_8),
-            discarded,
-            pendingOwnership,
+        binding.discarded,
+        pendingOwnership,
     )
 }

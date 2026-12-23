@@ -7,6 +7,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.process.JavaAgentSelection
 import io.mazewall.platform.process.JvmChildProcess
@@ -361,7 +362,7 @@ internal class WorkerLaunchPreparer(
             generation = generation,
         )
         PortalMeasurementBudget(deadline, active).check()
-        return PortalIsolatedLauncherClient.acquire(endpoint, request, deadline).use { it.claimLaunch() }
+        return PortalIsolatedLauncherClient.acquire(endpoint, request, deadline).retireAfter { it.claimLaunch() }
     }
 
     private fun startDirectWorker(
@@ -633,16 +634,24 @@ internal sealed interface AttemptPhase {
 internal class StartupAttempt(
     val endpoint: PrivateUnixEndpoint?,
 ) {
+    private data class AttemptResources(
+        val audit: PortalAuditSession? = null,
+        val auditCanary: Path? = null,
+        val landlockCanary: Path? = null,
+        val processOutput: java.io.InputStream? = null,
+        val diagnosticsPump: PortalWorkerOutput? = null,
+    )
+
     val retirementLock = ReentrantLock()
     val retirement = WorkerRetirementTracker()
     var phase: AttemptPhase = AttemptPhase.Acquiring()
         private set
-    var audit: PortalAuditSession? = null
-    var auditCanary: Path? = null
-    var landlockCanary: Path? = null
-    var processOutput: java.io.InputStream? = null
-        private set
-    private var diagnosticsPump: PortalWorkerOutput? = null
+    private var resources = AttemptResources()
+
+    val audit: PortalAuditSession? get() = resources.audit
+    val auditCanary: Path? get() = resources.auditCanary
+    val landlockCanary: Path? get() = resources.landlockCanary
+    val processOutput: java.io.InputStream? get() = resources.processOutput
 
     val endpointRetired: Boolean
         get() = retirement.endpointRetired
@@ -651,34 +660,34 @@ internal class StartupAttempt(
 
     fun attachServer(server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?) {
         retirementLock.withLock {
-            if (server != null) retirement.server = ResourceSlot.Live(server)
+            if (server != null) retirement.attachServer(ResourceSlot.Live(server))
         }
     }
 
     fun attachProcess(process: PortalWorkerLaunchHandle) {
         retirementLock.withLock {
-            processOutput = process.output
-            retirement.process = ProcessLifecycle.Running(process)
+            resources = resources.copy(processOutput = process.output)
+            retirement.attachProcess(ProcessLifecycle.Running(process))
         }
     }
 
     fun attachPump(pump: PortalWorkerOutput) {
         retirementLock.withLock {
-            diagnosticsPump = pump
-            retirement.pump = ResourceSlot.Live(pump)
+            resources = resources.copy(diagnosticsPump = pump)
+            retirement.attachPump(ResourceSlot.Live(pump))
         }
     }
 
     fun attachPeer(peer: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
-        retirementLock.withLock { retirement.channel = ResourceSlot.Live(ChannelTarget.Peer(peer)) }
+        retirementLock.withLock { retirement.attachChannel(ResourceSlot.Live(ChannelTarget.Peer(peer))) }
     }
 
     fun upgradePeerToChannel(channel: PortalChannel) {
-        retirementLock.withLock { retirement.channel = ResourceSlot.Live(ChannelTarget.Bound(channel)) }
+        retirementLock.withLock { retirement.attachChannel(ResourceSlot.Live(ChannelTarget.Bound(channel))) }
     }
 
     fun attachAudit(session: PortalAuditSession) {
-        retirementLock.withLock { audit = session }
+        retirementLock.withLock { resources = resources.copy(audit = session) }
     }
 
     fun requestRetirement() {
@@ -709,7 +718,11 @@ internal class StartupAttempt(
         }
     }
 
-    fun pumpSnapshot(): PortalWorkerDiagnostics? = diagnosticsPump?.snapshot()
+    fun pumpSnapshot(): PortalWorkerDiagnostics? = resources.diagnosticsPump?.snapshot()
+
+    internal fun attachAuditCanaryForTest(path: Path) {
+        retirementLock.withLock { resources = resources.copy(auditCanary = path) }
+    }
 
     fun createAuditCanary(
         monitor: PortalAuditMonitor?,
@@ -718,14 +731,14 @@ internal class StartupAttempt(
         monitor?.let {
             val owner = checkNotNull(endpoint) { "audit canary requires a broker-owned endpoint" }
             Files.createFile(owner.dir.resolve("audit-$instanceId")).also { path ->
-                retirementLock.withLock { auditCanary = path }
+                retirementLock.withLock { resources = resources.copy(auditCanary = path) }
             }
         }
 
     fun createLandlockCanary(instanceId: UUID): Path {
         val owner = checkNotNull(endpoint) { "landlock canary requires a broker-owned endpoint" }
         return Files.createFile(owner.dir.resolve("landlock-$instanceId")).also { path ->
-            retirementLock.withLock { landlockCanary = path }
+            retirementLock.withLock { resources = resources.copy(landlockCanary = path) }
         }
     }
 
@@ -738,7 +751,7 @@ internal class StartupAttempt(
         val attached = controller.attachRequired(root, pid, profile)
         // Retain ownership before verification so rejection can reap the worker and remove its group.
         retirementLock.withLock {
-            if (attached != null) retirement.cgroup = ResourceSlot.Live(attached)
+            if (attached != null) retirement.attachCgroup(ResourceSlot.Live(attached))
         }
         profile.maxTasks?.let { controller.verifyTaskCount(checkNotNull(attached), it) }
         return attached

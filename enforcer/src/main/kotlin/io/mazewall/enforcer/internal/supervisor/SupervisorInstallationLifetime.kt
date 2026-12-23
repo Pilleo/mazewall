@@ -2,6 +2,7 @@ package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.enforcer.api.DefaultStacktraceScopingPolicy
 import io.mazewall.enforcer.api.StacktraceScopingPolicy
+import io.mazewall.platform.fd.Retireable
 
 internal class CapturedScopingPolicy private constructor(
     val original: StacktraceScopingPolicy,
@@ -26,77 +27,107 @@ internal class SupervisorInstallationLifetime(
     private val owner: Thread,
     val runtime: SupervisorRuntimeContext,
     val capturedScoping: CapturedScopingPolicy = CapturedScopingPolicy.capture(DefaultStacktraceScopingPolicy),
-) : AutoCloseable {
-    private var retired = false
-    private var installationFailure: Throwable? = null
+) : Retireable {
+    private sealed interface Phase {
+        val failureOrNull: Throwable?
+        val watcherOrNull: Thread?
+
+        data class Active(
+            val listener: AutoCloseable? = null,
+            override val watcherOrNull: Thread? = null,
+        ) : Phase {
+            override val failureOrNull: Throwable? = null
+        }
+
+        data class Failed(
+            override val failureOrNull: Throwable,
+            override val watcherOrNull: Thread? = null,
+        ) : Phase
+
+        data class Retired(
+            override val failureOrNull: Throwable? = null,
+            override val watcherOrNull: Thread? = null,
+        ) : Phase
+    }
+
+    private var phase: Phase = Phase.Active()
     private val retirement = java.util.concurrent.CountDownLatch(1)
-    private var listener: AutoCloseable? = null
-    private var watcher: Thread? = null
 
     @Synchronized
-    fun healthFailure(): Throwable? = installationFailure
+    fun healthFailure(): Throwable? = phase.failureOrNull
 
     @Synchronized
     fun requireReusable() {
-        val failure = installationFailure
-        if (retired || failure != null) {
-            throw IllegalStateException("Permanent supervisor installation failed or retired; use a new platform thread", failure)
+        when (val current = phase) {
+            is Phase.Active -> Unit
+            is Phase.Failed, is Phase.Retired ->
+                throw IllegalStateException("Permanent supervisor installation failed or retired; use a new platform thread", current.failureOrNull)
         }
     }
 
     /** A permanent kernel filter remains recorded, but failed setup never grants another lease. */
     @Synchronized
     fun fail(cause: Throwable) {
-        if (installationFailure == null) installationFailure = cause
+        val owned = (phase as? Phase.Active)?.listener
+        val primary = phase.failureOrNull ?: cause
+        phase = when (val current = phase) {
+            is Phase.Active -> Phase.Failed(primary, current.watcherOrNull)
+            is Phase.Failed -> current
+            is Phase.Retired -> Phase.Retired(primary, current.watcherOrNull)
+        }
         val cleanup = io.mazewall.platform.fd
             .ResourceRetirement()
-        cleanup.attempt { runtime.close() }
-        val owned = listener
-        listener = null
+        cleanup.attempt { runtime.retire() }
         if (owned != null) cleanup.attempt { owned.close() }
         cleanup.finish()
     }
 
     @Synchronized
     fun attach(resource: AutoCloseable) {
-        check(listener == null) { "validation listener already attached" }
-        if (retired || installationFailure != null) resource.close() else listener = resource
+        when (val current = phase) {
+            is Phase.Active -> {
+                check(current.listener == null) { "validation listener already attached" }
+                phase = current.copy(listener = resource)
+            }
+            is Phase.Failed, is Phase.Retired -> resource.close()
+        }
     }
 
     @Synchronized
     fun start() {
-        check(watcher == null && !retired) { "installation lifetime already started or retired" }
-        watcher = Thread({
+        val current = phase
+        check(current is Phase.Active && current.watcherOrNull == null) { "installation lifetime already started or retired" }
+        val started = Thread({
             try {
                 owner.join()
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             } finally {
-                close()
+                retire()
             }
         }, "supervisor-owner-${owner.threadId()}").apply {
             isDaemon = true
             start()
         }
+        phase = current.copy(watcherOrNull = started)
     }
 
     @Synchronized
-    fun retirementComplete(): Boolean = retired && retirement.count == 0L && watcher?.isAlive != true
+    fun retirementComplete(): Boolean = phase is Phase.Retired && retirement.count == 0L && phase.watcherOrNull?.isAlive != true
 
     @Synchronized
-    override fun close() {
-        if (retired) return
-        retired = true
+    override fun retire() {
+        val current = phase
+        if (current is Phase.Retired) return
+        val owned = (current as? Phase.Active)?.listener
+        phase = Phase.Retired(current.failureOrNull, current.watcherOrNull)
         val cleanup = io.mazewall.platform.fd
             .ResourceRetirement()
         try {
-            cleanup.attempt { runtime.close() }
-            val owned = listener
-            listener = null
+            cleanup.attempt { runtime.retire() }
             if (owned != null) cleanup.attempt { owned.close() }
         } finally {
-            listener = null
-            if (watcher !== Thread.currentThread()) watcher?.interrupt()
+            if (current.watcherOrNull !== Thread.currentThread()) current.watcherOrNull?.interrupt()
             retirement.countDown()
         }
         cleanup.finish()

@@ -116,7 +116,7 @@ internal class StraceCollector(
         )
     }
 
-    override fun close() {
+    override fun retire() {
         logText = null
     }
 

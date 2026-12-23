@@ -38,7 +38,7 @@ class SocketHelperPrewarmTest {
                     check(release.await(2, TimeUnit.SECONDS))
                 }
 
-                override fun close() {
+                override fun retire() {
                     if (closes.incrementAndGet() == 1) throw reapFailure
                 }
             }
@@ -57,17 +57,17 @@ class SocketHelperPrewarmTest {
             session.cancel()
             assertTrue(seen.get().cancelled)
             release.countDown()
-            assertThrows(IllegalStateException::class.java) { session.close() }
+            assertThrows(IllegalStateException::class.java) { session.retire() }
             assertFalse(session.confinedRetired)
             assertEquals(1, closes.get())
-            session.close()
+            session.retire()
             assertTrue(session.confinedRetired)
             assertEquals(2, closes.get())
             assertThrows(IllegalStateException::class.java) { pool.reserveConfined(manifest, deadline) }
             assertEquals(1, created.get())
         } finally {
             release.countDown()
-            pool.close()
+            pool.retire()
         }
     }
 
@@ -83,11 +83,11 @@ class SocketHelperPrewarmTest {
                     socket: SupervisorOwnedFd,
                 ): SocketHelperResult = error("prewarm must not perform an operation")
 
-                override fun close() {
+                override fun retire() {
                     closes.incrementAndGet()
                 }
             }
-        }.use { pool ->
+        }.retireAfter { pool ->
             pool.prewarm()
             assertEquals(3, starts.get())
             assertEquals(0, closes.get())
@@ -112,7 +112,7 @@ class SocketHelperPrewarmTest {
                         socket: SupervisorOwnedFd,
                     ): SocketHelperResult = error("prewarm must not perform an operation")
 
-                    override fun close() {
+                    override fun retire() {
                         closed.incrementAndGet()
                     }
                 }
@@ -120,7 +120,7 @@ class SocketHelperPrewarmTest {
             val failure = assertThrows(IllegalStateException::class.java) { pool.prewarm() }
             assertTrue(failure.message.orEmpty().contains("prewarm timed out"), failure.message)
             assertFalse(failure.message.orEmpty().contains("cleanup timed out"), failure.message)
-            pool.close()
+            pool.retire()
             assertTrue(created.get() >= 1)
             assertEquals(created.get(), closed.get())
         } finally {

@@ -73,17 +73,16 @@ class SupervisorDaemonManagerTest {
             supervisorBootstrapObservations(mutableListOf()),
         )
         val owner = ManagedRuntime.newCanonicalAcquisition()
-        owner.state = CanonicalAcquisitionState.Starting(Thread.currentThread())
-        owner.setupInFlight = true
+        owner.lifecycle = owner.lifecycle.copy(state = CanonicalAcquisitionState.Starting(Thread.currentThread()), activity = io.mazewall.enforcer.internal.execution.CanonicalActivity.SetupInFlight)
         val observed = AtomicReference<Throwable>()
         val starter = Thread {
-            owner.state = CanonicalAcquisitionState.Starting(Thread.currentThread())
+            owner.lifecycle = owner.lifecycle.copy(state = CanonicalAcquisitionState.Starting(Thread.currentThread()))
             try {
                 owner.startHelperForBootstrap(manager)
             } catch (failure: Throwable) {
                 observed.set(failure)
             } finally {
-                owner.setupInFlight = false
+                owner.lifecycle = owner.lifecycle.copy(activity = io.mazewall.enforcer.internal.execution.CanonicalActivity.Idle)
             }
         }
         try {
@@ -106,8 +105,7 @@ class SupervisorDaemonManagerTest {
     @Test
     fun `unknown acquisition is not reported pending while setup is still marked in flight`() {
         val owner = ManagedRuntime.newCanonicalAcquisition()
-        owner.state = CanonicalAcquisitionState.Unknown
-        owner.setupInFlight = true
+        owner.lifecycle = owner.lifecycle.copy(state = CanonicalAcquisitionState.Unknown, activity = io.mazewall.enforcer.internal.execution.CanonicalActivity.SetupInFlight)
         val cause = IllegalStateException("helper cleanup failed")
         owner.failures.seedPrimaryForTest(cause)
 
@@ -118,7 +116,7 @@ class SupervisorDaemonManagerTest {
 
     private fun startedCanonicalHelper(manager: SupervisorDaemonManager): CanonicalAcquisition {
         val owner = ManagedRuntime.newCanonicalAcquisition()
-        owner.state = CanonicalAcquisitionState.Starting(Thread.currentThread())
+        owner.lifecycle = owner.lifecycle.copy(state = CanonicalAcquisitionState.Starting(Thread.currentThread()))
         owner.startHelperForBootstrap(manager)
         return owner
     }
@@ -164,15 +162,15 @@ class SupervisorDaemonManagerTest {
             ),
             onUnexpectedExit = {},
         )
-        val prior = owner.state
-        owner.state = CanonicalAcquisitionState.Starting(Thread.currentThread())
+        val prior = owner.lifecycle.state
+        owner.lifecycle = owner.lifecycle.copy(state = CanonicalAcquisitionState.Starting(Thread.currentThread()))
         val previousProcessState = ContainmentStateRegistry.processState
         try {
             ContainmentStateRegistry.processState = ContainerState()
             owner.startHelperForBootstrap(manager)
         } finally {
             ContainmentStateRegistry.processState = previousProcessState
-            owner.state = prior
+            owner.lifecycle = owner.lifecycle.copy(state = prior)
         }
         val context = relayContext.copy(daemonProcess = process)
         manager.overrideRunningConfinedContextForTest(context)
@@ -418,7 +416,7 @@ class SupervisorDaemonManagerTest {
         val owner = startedCanonicalHelper(manager)
         child.setAlive(false)
         assertSame(fatal, assertFailsWith<AssertionError> { owner.retire(Duration.ofSeconds(5)) })
-        assertFalse(owner.retirementInFlight)
+        assertFalse(owner.lifecycle.retirementInFlight)
         val unknown = assertIs<ManagedRuntimeAcquisitionStatus.Unknown>(owner.retire(Duration.ofSeconds(5)))
         assertSame(fatal, unknown.history)
         assertEquals(1, attempts.get())

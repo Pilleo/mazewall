@@ -1,5 +1,6 @@
 package io.mazewall.ffi.memory
 
+import io.mazewall.platform.fd.retireAfter
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -8,15 +9,15 @@ import kotlin.test.assertTrue
 class SegmentPoolContractTest {
     @Test
     fun `owned pool zeroes reused segments, rejects double-close corruption, and guards close atomically`() {
-        SegmentPool.owned(byteSize = 64L, poolSize = 1).use { pool ->
+        SegmentPool.owned(byteSize = 64L, poolSize = 1).retireAfter { pool ->
             val first = pool.rent()
             first.segment.writeByte(0L, 0x7A.toByte())
             first.segment.writeByte(63L, 0x3C.toByte())
 
-            assertFailsWith<IllegalStateException> { pool.close() }
+            assertFailsWith<IllegalStateException> { pool.retire() }
 
-            first.close()
-            first.close() // idempotent double-close must not double-enqueue
+            first.retire()
+            first.retire() // idempotent double-close must not double-enqueue
 
             assertFailsWith<IllegalStateException> { pool.checkedSegment(first) }
 
@@ -29,19 +30,19 @@ class SegmentPoolContractTest {
                     overflow.segment.writeByte(0L, 1.toByte())
                     assertEquals(1.toByte(), overflow.segment.readByte(0L))
                 } finally {
-                    overflow.close()
+                    overflow.retire()
                 }
             } finally {
-                reused.close()
+                reused.retire()
             }
         }
     }
 
     @Test
     fun `cross-pool lease operations are rejected`() {
-        SegmentPool.owned(byteSize = 32L, poolSize = 1).use { poolA ->
-            SegmentPool.owned(byteSize = 32L, poolSize = 1).use { poolB ->
-                poolA.rent().use { leaseA ->
+        SegmentPool.owned(byteSize = 32L, poolSize = 1).retireAfter { poolA ->
+            SegmentPool.owned(byteSize = 32L, poolSize = 1).retireAfter { poolB ->
+                poolA.rent().retireAfter { leaseA ->
                     assertFailsWith<IllegalArgumentException> { poolB.checkedSegment(leaseA) }
                     assertFailsWith<IllegalArgumentException> { poolB.returnLease(leaseA) }
                 }
@@ -56,18 +57,18 @@ class SegmentPoolContractTest {
         try {
             val lease = pool.rent()
             lease.segment.writeByte(0L, 42.toByte())
-            lease.close()
-            pool.close()
+            lease.retire()
+            pool.retire()
             assertTrue(arena.isAlive, "closing a borrowed pool must not close caller arena")
 
-            SegmentPool.borrowed(byteSize = 32L, arena = arena, poolSize = 1).use { second ->
+            SegmentPool.borrowed(byteSize = 32L, arena = arena, poolSize = 1).retireAfter { second ->
                 val held = second.rent()
                 try {
                     arena.close()
                     assertFailsWith<IllegalStateException> { second.checkedSegment(held) }
                     assertFailsWith<IllegalStateException> { second.rent() }
                 } finally {
-                    held.close()
+                    held.retire()
                 }
             }
         } finally {

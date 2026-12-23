@@ -205,10 +205,10 @@ class LiveObservationProtocolAndPlanTest {
             )) {
                 assertNull(plan.resolveLiveRead(rejected), "Expected rejection for $rejected")
             }
-            plan.close()
+            plan.retire()
             assertNull(plan.resolveLiveRead(allowedFile.toString()))
         } finally {
-            resources.close()
+            resources.retire()
         }
     }
 }

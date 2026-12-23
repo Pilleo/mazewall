@@ -22,6 +22,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.close
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
@@ -264,7 +265,7 @@ class ConfinedHelperChannelTest {
             val owner = f.channel.receiveDescriptor(ConfinedDeadline(2_000_000_000))
             assertTrue(owner.handle.isLiveForIo())
             assertTrue(f.closed.isEmpty())
-            owner.close()
+            owner.retire()
             assertEquals(listOf(812), f.closed)
         }
         Fixture().use { f ->
@@ -289,7 +290,7 @@ class ConfinedHelperChannelTest {
             val handle = f.native.networking
                 .socket(1, 1, 0)
                 .getFdOrThrow("mock transfer owner")
-            SupervisorOwnedFd(handle, f.native.fileSystem).use { owner ->
+            SupervisorOwnedFd(handle, f.native.fileSystem).retireAfter { owner ->
                 f.channel.sendDescriptor(owner, ConfinedDeadline(2_000_000_000))
                 assertContentEquals(byteArrayOf(0), f.outgoing.toByteArray())
                 assertTrue(owner.handle.isLiveForIo())

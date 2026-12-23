@@ -6,6 +6,7 @@ import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.subprocess.SubprocessEpollPoller
 import io.mazewall.platform.subprocess.SubprocessPipeInputStream
@@ -34,7 +35,7 @@ internal class SealedSpawnerClient(
     private val helperReaper: SubprocessReaper?,
     private val extraCloseAction: () -> Unit = {},
     private val onClosed: () -> Unit = {},
-) : AutoCloseable {
+) : Retireable {
     private val rpcLock = ReentrantLock()
     private val closed = AtomicBoolean(false)
     private val poisoned = AtomicBoolean(false)
@@ -97,11 +98,11 @@ internal class SealedSpawnerClient(
         }
     }
 
-    override fun close() {
+    override fun retire() {
         if (!closed.compareAndSet(false, true)) return
         val retirement = ResourceRetirement()
         retirement.attempt { tryGracefulShutdown() }
-        retirement.attempt { transport.close() }
+        retirement.attempt { transport.retire() }
         retirement.attempt { reapHelperQuietly() }
         retirement.attempt { extraCloseAction() }
         retirement.attempt { onClosed() }
@@ -193,7 +194,7 @@ internal class SealedSpawnerClient(
     private fun poisonFailClosed() {
         poisoned.set(true)
         try {
-            transport.close()
+            transport.retire()
         } catch (_: IOException) {
             // Transport close failure on poison does not unblock the poisoned client.
         }

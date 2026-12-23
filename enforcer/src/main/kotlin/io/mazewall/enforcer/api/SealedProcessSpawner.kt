@@ -42,7 +42,7 @@ public class SealedProcessSpawner internal constructor(
 
     /** Shuts down the sealed helper process and terminates any remaining child processes. */
     override fun close() {
-        client.close()
+        client.retire()
     }
 
     /** Creates a [Builder] for configuring an immutable [SealedProcessSpawner] catalog. */

@@ -2,11 +2,12 @@ package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.Retireable
 
 /** Owns an effect until its one-way transfer to the interpreter, or disposal before that transfer. */
 internal class SupervisorReplyHandoff(
     effect: SupervisorReplyEffect,
-) : AutoCloseable {
+) : Retireable {
     private var pending: SupervisorReplyEffect? = effect
 
     /** The interpreter consumes the effect's descriptors even when execution or cleanup throws. */
@@ -20,16 +21,16 @@ internal class SupervisorReplyHandoff(
         return interpreter.execute(effect, context)
     }
 
-    override fun close() {
+    override fun retire() {
         val effect = pending ?: return
         // Retire before attempting disposal: a failing close must not cause a second attempt.
         pending = null
         when (effect) {
-            is SupervisorReplyEffect.AddFdAndReply -> effect.descriptor.close()
-            is SupervisorReplyEffect.AcceptedSocket -> effect.descriptor.close()
+            is SupervisorReplyEffect.AddFdAndReply -> effect.descriptor.retire()
+            is SupervisorReplyEffect.AcceptedSocket -> effect.descriptor.retire()
             is SupervisorReplyEffect.SecureExecAndReply ->
                 when (val target = effect.target) {
-                    is SupervisorDescriptorResult.Opened -> target.descriptor.close()
+                    is SupervisorDescriptorResult.Opened -> target.descriptor.retire()
                     is SupervisorDescriptorResult.Denied -> Unit
                 }
             SupervisorReplyEffect.Continue, is SupervisorReplyEffect.Value, is SupervisorReplyEffect.Error, is SupervisorReplyEffect.Recycle,
@@ -47,7 +48,7 @@ internal class SupervisorReplyHandoff(
             val handoff = SupervisorReplyHandoff(effect)
             return ResourceRetirement.runWithCleanup(
                 action = { block(handoff) },
-                cleanup = { attempt(handoff::close) },
+                cleanup = { attempt(handoff::retire) },
             )
         }
     }

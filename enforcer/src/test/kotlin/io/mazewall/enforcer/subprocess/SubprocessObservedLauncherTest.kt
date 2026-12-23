@@ -189,7 +189,7 @@ class SubprocessObservedLauncherTest {
                     }
                 assertTrue(ex.cause is AssertionError || ex.message?.contains("uncaught-spawn-error") == true)
             } finally {
-                createdPoller?.close()
+                createdPoller?.retire()
             }
         } finally {
             tempDir.toFile().deleteRecursively()

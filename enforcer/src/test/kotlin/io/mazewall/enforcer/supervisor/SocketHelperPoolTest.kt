@@ -33,7 +33,7 @@ class SocketHelperPoolTest {
                     return SocketHelperResult.Connected
                 }
 
-                override fun close() {
+                override fun retire() {
                     release.countDown()
                 }
             }
@@ -48,14 +48,14 @@ class SocketHelperPoolTest {
             session.submit(SocketOperation.Accept(0), fd)
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             Thread.currentThread().interrupt()
-            session.close()
-            pool.close()
+            session.retire()
+            pool.retire()
             assertTrue(Thread.currentThread().isInterrupted)
             assertEquals(listOf(52500), fixture.closed)
         } finally {
             Thread.interrupted()
             release.countDown()
-            pool.close()
+            pool.retire()
         }
     }
 
@@ -83,10 +83,10 @@ class SocketHelperPoolTest {
                     socket: SupervisorOwnedFd,
                 ): SocketHelperResult = SocketHelperResult.Accepted(accepted, byteArrayOf(), 0)
 
-                override fun close() = Unit
+                override fun retire() = Unit
             }
-        }.use { pool ->
-            pool.session().use { session ->
+        }.retireAfter { pool ->
+            pool.session().retireAfter { session ->
                 assertEquals(SocketHelperResult.Failed(5), session.submit(SocketOperation.Accept(0), source).get(5, TimeUnit.SECONDS))
             }
         }
@@ -113,12 +113,12 @@ class SocketHelperPoolTest {
                     throw fatal
                 }
 
-                override fun close() {
+                override fun retire() {
                     if (closes.incrementAndGet() == 1) throw IllegalStateException("reap failed")
                 }
             }
-        }.use { pool ->
-            pool.session().use { session ->
+        }.retireAfter { pool ->
+            pool.session().retireAfter { session ->
                 val fd = SupervisorOwnedFd(
                     TestFileDescriptors.replace<FileDescriptorRole.Generic>(52310),
                     fixture.engine.fileSystem,
@@ -160,10 +160,10 @@ class SocketHelperPoolTest {
                     throw fatal
                 }
 
-                override fun close() = Unit
+                override fun retire() = Unit
             }
-        }.use { pool ->
-            pool.session().use { session ->
+        }.retireAfter { pool ->
+            pool.session().retireAfter { session ->
                 val fd = SupervisorOwnedFd(
                     TestFileDescriptors
                     .replace<FileDescriptorRole.Generic>(52300),
@@ -196,11 +196,11 @@ class SocketHelperPoolTest {
                     return SocketHelperResult.Connected
                 }
 
-                override fun close() {
+                override fun retire() {
                     stopped.countDown()
                 }
             }
-        }.use { pool ->
+        }.retireAfter { pool ->
             val session = pool.session()
 
             fun fd(n: Int) =
@@ -214,7 +214,7 @@ class SocketHelperPoolTest {
             val queued = session.submit(SocketOperation.Connect(byteArrayOf(2, 0)), fd(52001))
             val overload = session.submit(SocketOperation.Connect(byteArrayOf(2, 0)), fd(52002))
             assertEquals(SocketHelperResult.Failed(11), overload.get(5, TimeUnit.SECONDS))
-            session.close()
+            session.retire()
             assertTrue(first.isCompletedExceptionally)
             assertTrue(queued.isCompletedExceptionally)
             assertEquals(1, calls.get())
@@ -239,10 +239,10 @@ class SocketHelperPoolTest {
                     return SocketHelperResult.Connected
                 }
 
-                override fun close() = Unit
+                override fun retire() = Unit
             }
-        }.use { pool ->
-            pool.session().use { session ->
+        }.retireAfter { pool ->
+            pool.session().retireAfter { session ->
                 repeat(3) { index ->
                     val fd = SupervisorOwnedFd(
                         TestFileDescriptors
@@ -281,13 +281,13 @@ class SocketHelperPoolTest {
                     socket: SupervisorOwnedFd,
                 ): SocketHelperResult = SocketHelperResult.Connected
 
-                override fun close() {
+                override fun retire() {
                     helperCloseEntered.countDown()
                     assertTrue(releaseHelperClose.await(5, TimeUnit.SECONDS))
                 }
             }
         }
-        pool.session().use { session ->
+        pool.session().retireAfter { session ->
             val fd = SupervisorOwnedFd(
                 TestFileDescriptors.replace<FileDescriptorRole.Generic>(52600),
                 fixture.engine.fileSystem,
@@ -299,12 +299,12 @@ class SocketHelperPoolTest {
         // Holding pool's intrinsic monitor must not block close().
         synchronized(pool) {
             Thread.ofPlatform().start {
-                pool.close()
+                pool.retire()
                 firstCloseDone.countDown()
             }
             assertTrue(helperCloseEntered.await(5, TimeUnit.SECONDS))
             Thread.ofPlatform().start {
-                pool.close()
+                pool.retire()
                 secondCloseDone.countDown()
             }
             releaseHelperClose.countDown()

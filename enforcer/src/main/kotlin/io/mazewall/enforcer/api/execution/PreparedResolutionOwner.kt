@@ -36,7 +36,7 @@ public class PreparedResolutionOwner private constructor() : AutoCloseable {
 
     /** Attempts at most one eligible retirement pass. */
     public fun retryRetirement(): PreparedResolutionRetirement {
-        val _ = capture.retire()
+        val _ = capture.retireWithResult()
         return capture.retirementSnapshot()
     }
 
@@ -47,7 +47,7 @@ public class PreparedResolutionOwner private constructor() : AutoCloseable {
      * @throws PreparedResolutionPendingException if retirement is still pending.
      * @throws PreparedResolutionUnknownException if an earlier dispatched cleanup has unknown outcome.
      */
-    override fun close(): Unit = capture.close()
+    override fun close(): Unit = capture.retire()
 
     public companion object {
         @JvmStatic

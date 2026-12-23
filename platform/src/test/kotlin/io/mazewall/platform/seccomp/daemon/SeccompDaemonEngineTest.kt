@@ -700,7 +700,7 @@ class SeccompDaemonEngineTest {
         } finally {
             releaseAccept.countDown()
             acceptThread.join(5000)
-            replacements.forEach { it.close() }
+            replacements.forEach { it.retire() }
             if (server.isLiveForIo()) server.close(real.fileSystem)
             if (accepted.isLiveForIo()) accepted.close(real.fileSystem)
             if (socket.isLiveForIo()) socket.close(real.fileSystem)

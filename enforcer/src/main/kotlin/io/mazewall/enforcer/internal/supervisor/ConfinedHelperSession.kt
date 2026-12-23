@@ -221,7 +221,7 @@ internal class ConfinedHelperSession(
                     synchronized(stateLock) { state = State.Stopped }
                     val cleanup = SocketCleanup()
                     cleanup.attempt {
-                        activeTransfer?.close()
+                        activeTransfer?.retire()
                         activeTransfer = null
                     }
                     cleanup.attempt {
@@ -260,7 +260,7 @@ internal class ConfinedHelperSession(
             expect(connected, ConfinedHelperProtocol.Frame.Root(ConfinedHelperProtocol.RootTag.Expected, binding, index, deadline), deadline)
             connected.sendDescriptor(transfer, deadline)
             expect(connected, ConfinedHelperProtocol.Frame.Root(ConfinedHelperProtocol.RootTag.Received, binding, index, deadline), deadline)
-            transfer.close()
+            transfer.retire()
             onTransfer(null)
         }
         connected.sendFrame(ConfinedHelperProtocol.Frame.Root(ConfinedHelperProtocol.RootTag.Complete, binding, plan.manifest.capabilities.size, deadline))
@@ -430,6 +430,6 @@ internal class ConfinedHelperSession(
     }
 
     private fun closeSocket(target: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
-        SupervisorOwnedFd(target, native.fileSystem).close()
+        SupervisorOwnedFd(target, native.fileSystem).retire()
     }
 }

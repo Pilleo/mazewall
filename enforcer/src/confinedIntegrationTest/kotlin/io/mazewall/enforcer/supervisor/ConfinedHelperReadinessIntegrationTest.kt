@@ -40,6 +40,7 @@ import io.mazewall.platform.engine.RawSyscallOperations
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.process.ProcessLauncher
@@ -507,7 +508,7 @@ class ConfinedHelperReadinessIntegrationTest {
         channel.sendFrame(Frame.Read(request, deadline))
         assertEquals(Frame.Result(ConfinedHelperProtocol.ResultTag.Opened, binding, 1, deadline), channel.receiveFrame(deadline).frame)
         channel.sendFrame(Frame.Result(ConfinedHelperProtocol.ResultTag.Expected, binding, 1, deadline))
-        channel.receiveDescriptor(deadline).use { quarantine ->
+        channel.receiveDescriptor(deadline).retireAfter { quarantine ->
             assertEquals(null, channel.pollFrame(deadline), "No DONE while parent receipt is withheld")
             assertEquals(1, descriptorsFor(daemonPid, path), "Daemon retains its claimed intermediate")
             // Sealed SocketHelperMain locks PR_SET_DUMPABLE=0, hiding /proc/<helperPid>/fd from same-UID peers.

@@ -2,6 +2,7 @@ package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.fd.Retireable
 import java.util.concurrent.CompletableFuture
 
 /**
@@ -12,7 +13,7 @@ internal class SupervisorRouteDispatcher(
     engine: NativeEngine,
     descriptors: TraceeDescriptorImporter,
     helpers: SocketHelperPool = SupervisorSocketHelpers.pool,
-) : AutoCloseable {
+) : Retireable {
     private val executor = SupervisorRouteExecutor(engine, descriptors, helpers)
 
     context(arena: NativeArena)
@@ -32,5 +33,5 @@ internal class SupervisorRouteDispatcher(
     /** Stop route helper admission while preserving cleanup ownership inside this boundary. */
     fun cancel() = executor.cancel()
 
-    override fun close() = executor.close()
+    override fun retire() = executor.retire()
 }

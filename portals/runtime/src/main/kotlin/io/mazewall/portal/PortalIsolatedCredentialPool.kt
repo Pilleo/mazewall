@@ -1,5 +1,6 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.fd.Retireable
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal data class PortalIsolatedWorkerCredentials(
@@ -54,10 +55,10 @@ internal class PortalIsolatedCredentialPool(
 internal class PortalIsolatedCredentialLease(
     val credentials: PortalIsolatedWorkerCredentials,
     private val release: () -> Unit,
-) : AutoCloseable {
+) : Retireable {
     private val closed = AtomicBoolean()
 
-    override fun close() {
+    override fun retire() {
         check(closed.compareAndSet(false, true)) { "isolated worker credential lease already released" }
         release()
     }

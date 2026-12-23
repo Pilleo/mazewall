@@ -5,6 +5,7 @@ import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.socket.RealSocketManager
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -65,9 +66,9 @@ class PortalIsolatedLauncherSessionTest {
         val request = request(registry)
         PortalIsolatedLauncherClient
             .acquire(PortalIsolatedLauncherEndpoint(registry.socketPath, uid, gid), request)
-            .use { acquired ->
+            .retireAfter { acquired ->
                 assertEquals(1, acquired.receipt.workerPid)
-                acquired.workerChannel().use { channel ->
+                acquired.workerChannel().retireAfter { channel ->
                     val frame = PortalFrame(PortalKind.Request, 7, PortalMethod.Echo, byteArrayOf(1, 2, 3), 0)
                     channel.send(frame)
                     assertEquals(frame, workerPeer.get().receive(5_000).first)
@@ -80,8 +81,8 @@ class PortalIsolatedLauncherSessionTest {
         failure.get()?.let { throw AssertionError("isolated launcher session failed", it) }
         assertTrue(retired.get())
         assertEquals(PortalIsolatedWorkerCredentials(61_297, 71_297), selected.get())
-        assertEquals(selected.get(), pool.acquire().use { it.credentials })
-        workerPeer.get().close()
+        assertEquals(selected.get(), pool.acquire().retireAfter { it.credentials })
+        workerPeer.get().retire()
         RealSocketManager.close(server)
     }
 
@@ -108,7 +109,7 @@ class PortalIsolatedLauncherSessionTest {
         service.join(5_000)
         assertFalse(service.isAlive)
         assertFalse(invoked.get())
-        assertEquals(PortalIsolatedWorkerCredentials(61_297, 71_297), pool.acquire().use { it.credentials })
+        assertEquals(PortalIsolatedWorkerCredentials(61_297, 71_297), pool.acquire().retireAfter { it.credentials })
         RealSocketManager.close(server)
     }
 
@@ -166,7 +167,7 @@ class PortalIsolatedLauncherSessionTest {
         }
         service.join(5_000)
         assertFalse(service.isAlive)
-        assertEquals(PortalIsolatedWorkerCredentials(61_297, 71_297), pool.acquire().use { it.credentials })
+        assertEquals(PortalIsolatedWorkerCredentials(61_297, 71_297), pool.acquire().retireAfter { it.credentials })
         RealSocketManager.close(server)
     }
 
@@ -207,12 +208,12 @@ class PortalIsolatedLauncherSessionTest {
         }
         PortalIsolatedLauncherClient
             .acquire(PortalIsolatedLauncherEndpoint(registry.socketPath, uid, gid), request(registry))
-            .close()
+            .retire()
         service.join(5_000)
         assertFalse(service.isAlive)
         assertTrue(failure.get() is IllegalStateException)
         assertFails { pool.acquire() }
-        workerPeer.get().close()
+        workerPeer.get().retire()
         RealSocketManager.close(server)
     }
 

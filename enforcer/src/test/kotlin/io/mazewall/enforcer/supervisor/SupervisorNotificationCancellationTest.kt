@@ -39,12 +39,12 @@ class SupervisorNotificationCancellationTest {
                     return SocketHelperResult.Accepted(accepted, byteArrayOf(), 0)
                 }
 
-                override fun close() {
+                override fun retire() {
                     release.countDown()
                 }
             }
-        }.use { pool ->
-            fixture.handler(admission = admission, socketHelpers = pool).use { handler ->
+        }.retireAfter { pool ->
+            fixture.handler(admission = admission, socketHelpers = pool).retireAfter { handler ->
                 NativeArena.ofConfined().use { arena ->
                     with(arena) {
                         val work = handler.beginNotification(
@@ -56,11 +56,11 @@ class SupervisorNotificationCancellationTest {
                         )
                         repeat(3) { assertEquals(NotificationProgress.Await, work.poll()) }
                         assertTrue(executing.await(5, TimeUnit.SECONDS))
-                        work.close()
-                        work.close()
+                        work.retire()
+                        work.retire()
                         val leases = (0 until 8).map { checkNotNull(admission.acquire(Tid(1))) }
                         leases.forEach { it.close() }
-                        pool.close()
+                        pool.retire()
                         assertTrue(fixture.replies.isEmpty())
                         assertEquals(1, fixture.closed.count { it == 52700 })
                         assertEquals(1, fixture.closed.count { it == 51006 })
@@ -80,7 +80,7 @@ class SupervisorNotificationCancellationTest {
                 LinuxNative.SyscallResult.Success(0L)
             }
         }
-        fixture.handler().use { handler ->
+        fixture.handler().retireAfter { handler ->
             NativeArena.ofConfined().use { arena ->
                 with(arena) {
                     val work = handler.beginNotification(
@@ -92,7 +92,7 @@ class SupervisorNotificationCancellationTest {
                     )
                     val progress = assertInstanceOf(NotificationProgress.Ready::class.java, work.poll())
                     assertEquals(io.mazewall.platform.seccomp.daemon.NotifResult.TERMINATE, progress.result)
-                    work.close()
+                    work.retire()
                 }
             }
         }
@@ -102,7 +102,7 @@ class SupervisorNotificationCancellationTest {
     fun `session wrapper forwards bindCompletionWakeup to delegate work`() {
         val fixture = SupervisorBoundaryFixture()
         var signalled = false
-        fixture.handler().use { handler ->
+        fixture.handler().retireAfter { handler ->
             NativeArena.ofConfined().use { arena ->
                 with(arena) {
                     val work =
@@ -115,7 +115,7 @@ class SupervisorNotificationCancellationTest {
                         )
                     work.bindCompletionWakeup { signalled = true }
                     work.poll()
-                    work.close()
+                    work.retire()
                 }
             }
         }

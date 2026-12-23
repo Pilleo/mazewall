@@ -9,6 +9,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.seccomp.SeccompNotification
 import io.mazewall.platform.seccomp.daemon.NotifResult
@@ -35,7 +36,7 @@ internal fun ProfilerSessionHandler.driveNotification(
     timeoutMillis: Long = DEFAULT_DRIVE_TIMEOUT_MILLIS,
 ): NotifResult {
     val hardStop = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis + DRIVE_GRACE_MILLIS)
-    beginNotification(notif, resp, listenerFd, socketFd, Deadline.afterMillis(timeoutMillis)).use { work ->
+    return beginNotification(notif, resp, listenerFd, socketFd, Deadline.afterMillis(timeoutMillis)).retireAfter { work ->
         val wakeups = Semaphore(0)
         work.bindCompletionWakeup { wakeups.release() }
         while (true) {
@@ -46,10 +47,12 @@ internal fun ProfilerSessionHandler.driveNotification(
                 }
                 is NotificationProgress.Ready -> {
                     progress.onReply(progress.reply())
-                    return progress.result
+                    return@retireAfter progress.result
                 }
             }
         }
+        @Suppress("UNREACHABLE_CODE")
+        error("unreachable")
     }
 }
 

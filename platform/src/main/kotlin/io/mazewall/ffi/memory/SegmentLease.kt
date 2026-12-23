@@ -1,5 +1,6 @@
 package io.mazewall.ffi.memory
 
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.MazewallInternal
 
 /**
@@ -14,10 +15,10 @@ public class SegmentLease internal constructor(
     public val owner: SegmentPool,
     public val generation: Long,
     public val buffer: ManagedSegment,
-) : AutoCloseable {
+) : Retireable {
     public val segment: ManagedSegment get() = owner.checkedSegment(this)
 
-    override fun close() {
+    override fun retire() {
         owner.returnLease(this)
     }
 }

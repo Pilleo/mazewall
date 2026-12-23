@@ -152,11 +152,11 @@ class ProfilerTraceListenerTest {
                 ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success(count)
             },
         )
-        ProfilerTraceListener(TestFileDescriptors.replace(312), logs, null, mutableMapOf(), { null }, native).use { listener ->
+        ProfilerTraceListener(TestFileDescriptors.replace(312), logs, null, mutableMapOf(), { null }, native).retireAfter { listener ->
             listener.start {}
             assertTrue(listener.workerTerminatedLatch.await(3, TimeUnit.SECONDS))
             assertTrue(listener.collectorTerminatedLatch.await(3, TimeUnit.SECONDS))
-            listener.close()
+            listener.retire()
             assertTrue(logs.isEmpty(), "The accepted event was not retained")
             assertFalse(listener.drainComplete, "Collector failure must refuse complete evidence even after a normal terminal record")
         }
@@ -197,10 +197,10 @@ class ProfilerTraceListenerTest {
                     }
                 },
             )
-            ProfilerTraceListener(TestFileDescriptors.replace(311), mutableListOf(), null, mutableMapOf(), { null }, native).use { listener ->
+            ProfilerTraceListener(TestFileDescriptors.replace(311), mutableListOf(), null, mutableMapOf(), { null }, native).retireAfter { listener ->
                 listener.start {}
                 assertTrue(listener.workerTerminatedLatch.await(3, TimeUnit.SECONDS))
-                listener.close()
+                listener.retire()
                 assertEquals(complete, listener.drainComplete, "terminal bytes=${bytes.toList()}")
             }
         }
@@ -241,7 +241,7 @@ class ProfilerTraceListenerTest {
                 }
             },
         )
-        ProfilerTraceListener(TestFileDescriptors.replace(309), logs, null, mutableMapOf(), { null }, native).use { listener ->
+        ProfilerTraceListener(TestFileDescriptors.replace(309), logs, null, mutableMapOf(), { null }, native).retireAfter { listener ->
             listener.start {}
             assertTrue(listener.workerTerminatedLatch.await(3, TimeUnit.SECONDS))
             assertEquals(0, writes.get())
@@ -341,7 +341,7 @@ class ProfilerTraceListenerTest {
                 }
             },
         )
-        ProfilerTraceListener(TestFileDescriptors.replace(308), mutableListOf(), null, mutableMapOf(), { null }, native).use { listener ->
+        ProfilerTraceListener(TestFileDescriptors.replace(308), mutableListOf(), null, mutableMapOf(), { null }, native).retireAfter { listener ->
             listener.start {}
             assertTrue(listener.workerTerminatedLatch.await(3, TimeUnit.SECONDS))
             assertEquals(1, ackAttempts.get(), "ACK failure must stop before the second buffered frame")
@@ -451,7 +451,7 @@ class ProfilerTraceListenerTest {
             pathCache = mutableMapOf(),
             threadFor = { null },
             native = native,
-        ).use { listener ->
+        ).retireAfter { listener ->
             listener.start {}
             org.junit.jupiter.api.Assertions
                 .assertTrue(eof.await(3, TimeUnit.SECONDS))
@@ -562,14 +562,14 @@ class ProfilerTraceListenerTest {
         val ready = CountDownLatch(1)
         listener.start { ready.countDown() }
         assertTrue(ready.await(2, TimeUnit.SECONDS))
-        listener.close()
+        listener.retire()
         val expectedTimeline = if (expectedAck) listOf("write:84", "write:172", "close") else listOf("write:84", "close")
         assertEquals(expectedTimeline, timeline)
         assertTrue(logs.isEmpty(), "Malformed evidence must not become an observation")
         assertFalse(listener.drainComplete, "A protocol rejection is not a completed drain")
         assertEquals(1, listener.droppedEvents)
         assertFalse(listenerCoverage(emptyList(), listener.droppedEvents, listener.drainComplete).complete)
-        listener.close()
+        listener.retire()
         assertEquals(expectedTimeline, timeline, "Repeated cleanup must not acknowledge or close twice")
         assertEquals(1, listener.droppedEvents)
         assertFalse(listener.drainComplete)
@@ -593,6 +593,6 @@ class ProfilerTraceListenerTest {
         }
         assertTrue(listener.eventQueue.droppedCount > 0)
         assertEquals(listener.eventQueue.droppedCount.toInt(), listener.droppedEvents)
-        listener.close()
+        listener.retire()
     }
 }

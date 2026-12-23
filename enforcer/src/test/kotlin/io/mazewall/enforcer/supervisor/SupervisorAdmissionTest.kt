@@ -53,16 +53,16 @@ class SupervisorAdmissionTest {
                 val pending = (0 until 8).map { index ->
                     (if (index < 4) first else second).beginNotification(notification, arena.allocate(Layouts.SECCOMP_NOTIF_RESP), fixture.listener, fixture.socket, Deadline.afterMillis(30000))
                 }
-                second.beginNotification(notification, arena.allocate(Layouts.SECCOMP_NOTIF_RESP), fixture.listener, fixture.socket, Deadline.afterMillis(30000)).use {
+                second.beginNotification(notification, arena.allocate(Layouts.SECCOMP_NOTIF_RESP), fixture.listener, fixture.socket, Deadline.afterMillis(30000)).retireAfter {
                     (it.poll() as NotificationProgress.Ready).reply()
                 }
                 assertEquals(listOf(-11), fixture.replies.map { it.error })
-                first.close()
-                first.close()
+                first.retire()
+                first.retire()
                 val replacements = (0 until 4).map { checkNotNull(admission.acquire(Tid(1))) }
                 assertNull(admission.acquire(Tid(1)))
-                second.close()
-                pending.forEach { it.close() }
+                second.retire()
+                pending.forEach { it.retire() }
                 replacements.forEach { it.close() }
                 val all = (0 until 8).map { checkNotNull(admission.acquire(Tid(1))) }
                 assertNull(admission.acquire(Tid(1)))
@@ -87,15 +87,15 @@ class SupervisorAdmissionTest {
                 io(fd, command, buffer)
             }
         }
-        fixture.handler(admission = admission).use { handler ->
-            SeccompSessionHandler(fixture.socket, fixture.listener, handler, engine = fixture.engine, socketManager = fixture.sockets).use { reactor ->
+        fixture.handler(admission = admission).retireAfter { handler ->
+            SeccompSessionHandler(fixture.socket, fixture.listener, handler, engine = fixture.engine, socketManager = fixture.sockets).retireAfter { reactor ->
                 NativeArena.ofConfined().use { arena ->
                     with(arena) {
                         val poll = arena.allocate(Layouts.POLLFD, 2)
                         PollFdSegment.of(poll).setRevents(NativeConstants.POLLIN)
                         assertEquals(LoopAction.Break, reactor.handleActiveListener(poll))
                         assertEquals(LoopAction.Break, reactor.handleActiveListener(poll))
-                        reactor.close()
+                        reactor.retire()
                         assertEquals(listOf(-11), fixture.replies.map { it.error })
                         assertEquals(0, fixture.readCount)
                     }
@@ -122,8 +122,8 @@ class SupervisorAdmissionTest {
             }
         }
         var now = System.nanoTime()
-        fixture.handler(admission = admission).use { handler ->
-            SeccompSessionHandler(fixture.socket, fixture.listener, handler, engine = fixture.engine, socketManager = fixture.sockets, nanoTime = { now }).use { reactor ->
+        fixture.handler(admission = admission).retireAfter { handler ->
+            SeccompSessionHandler(fixture.socket, fixture.listener, handler, engine = fixture.engine, socketManager = fixture.sockets, nanoTime = { now }).retireAfter { reactor ->
                 NativeArena.ofConfined().use { arena ->
                     exerciseTerminalPath(arena, reactor, admission, path) { now += 30_000_000_000L }
                     assertEquals(1, fixture.replies.size)
@@ -154,16 +154,16 @@ class SupervisorAdmissionTest {
                         advanceClock()
                         reactor.handleActiveListener(poll)
                     }
-                    "shutdown" -> reactor.close()
+                    "shutdown" -> reactor.retire()
                     else -> repeat(3) { reactor.handleActiveListener(poll) }
                 }
             }
             // Closing the reactor retires any still-pending work before capacity is
             // borrowed for the teardown assertion.
-            reactor.close()
+            reactor.retire()
             checkNotNull(admission.acquire(Tid(1))).use {
                 assertNull(admission.acquire(Tid(1)))
-                reactor.close()
+                reactor.retire()
                 assertNull(admission.acquire(Tid(1)), "repeated teardown must not release twice")
             }
         }
@@ -182,7 +182,7 @@ class SupervisorAdmissionTest {
     @Test
     fun `ninth pending notification from one TID is rejected before preparation`() {
         val fixture = SupervisorBoundaryFixture()
-        fixture.handler().use { handler ->
+        fixture.handler().retireAfter { handler ->
             NativeArena.ofConfined().use { arena ->
                 with(arena) {
                     val notification = fixture.notification(arena, 999999)
@@ -196,7 +196,7 @@ class SupervisorAdmissionTest {
                         assertEquals(listOf(-11), fixture.replies.map { it.error })
                         assertEquals(0, fixture.readCount)
                     } finally {
-                        pending.forEach { it.close() }
+                        pending.forEach { it.retire() }
                     }
                 }
             }

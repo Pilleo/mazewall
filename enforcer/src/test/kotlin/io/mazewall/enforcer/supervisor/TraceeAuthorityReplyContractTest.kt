@@ -92,14 +92,14 @@ class TraceeAuthorityReplyContractTest {
                     return execute(job.decision.get(5, TimeUnit.SECONDS))
                 }
 
-                override fun close() = Unit
+                override fun retire() = Unit
             }
-        }.use { pool ->
-            SupervisorSessionHandler(fixture.socket, fixture.listener, fixture.engine, fixture.sockets, socketHelpers = pool, authorityRoots = emptyList()).use { handler ->
+        }.retireAfter { pool ->
+            SupervisorSessionHandler(fixture.socket, fixture.listener, fixture.engine, fixture.sockets, socketHelpers = pool, authorityRoots = emptyList()).retireAfter { handler ->
                 NativeArena.ofConfined().use { arena ->
                     with(arena) {
                     val work = handler.beginNotification(fixture.notification(arena, nr), arena.allocate(Layouts.SECCOMP_NOTIF_RESP), fixture.listener, fixture.socket, Deadline.afterMillis(30000))
-                    work.use {
+                    work.retireAfter {
                         var terminal: NotificationProgress.Ready? = null
                         awaitCondition(description = "authority terminal reply") {
                             terminal = work.poll() as? NotificationProgress.Ready
@@ -107,7 +107,7 @@ class TraceeAuthorityReplyContractTest {
                         }
                         verify(checkNotNull(terminal))
                     }
-                    work.close()
+                    work.retire()
                     assertThrows(IllegalStateException::class.java) { work.poll() }
                 }
                 }

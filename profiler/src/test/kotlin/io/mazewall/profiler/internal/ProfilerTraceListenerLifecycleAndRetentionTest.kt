@@ -91,7 +91,7 @@ class ProfilerTraceListenerLifecycleAndRetentionTest {
             listener.start { readyLatch.countDown() }
 
             // Close the listener, which unblocks the read latch and drains
-            listener.close()
+            listener.retire()
 
             // Verify close was called exactly once
             assertEquals(1, closeCount.get())
@@ -145,7 +145,7 @@ class ProfilerTraceListenerLifecycleAndRetentionTest {
             assertEquals(1, closeCount.get())
 
             // Calling close on listener now should be a no-op and not close it again
-            listener.close()
+            listener.retire()
 
             // Verify total close calls remains 1
             assertEquals(1, closeCount.get())
@@ -232,7 +232,7 @@ class ProfilerTraceListenerLifecycleAndRetentionTest {
             )
 
             val eventCollectedLatch = CountDownLatch(1)
-            listener.onEventCollected = { eventCollectedLatch.countDown() }
+            listener.registerEventCallbackForTest { eventCollectedLatch.countDown() }
 
             val readyLatch = CountDownLatch(1)
             listener.start { readyLatch.countDown() }
@@ -242,7 +242,7 @@ class ProfilerTraceListenerLifecycleAndRetentionTest {
             org.junit.jupiter.api.Assertions
                 .assertTrue(collected, "Event should be collected by collector thread")
 
-            listener.close()
+            listener.retire()
             val collectorTerminated = listener.collectorTerminatedLatch.await(2, TimeUnit.SECONDS)
             org.junit.jupiter.api.Assertions
                 .assertTrue(collectorTerminated, "Collector thread should terminate cleanly on close")
@@ -281,14 +281,14 @@ class ProfilerTraceListenerLifecycleAndRetentionTest {
             // Concurrently invoke close() multiple times to ensure idempotency is strictly enforced
             val threads = List(10) {
                 Thread {
-                    listener.close()
+                    listener.retire()
                 }
             }
             threads.forEach { it.start() }
             threads.forEach { it.join() }
 
             // Double close on the listener directly should also be safe
-            listener.close()
+            listener.retire()
 
             assertEquals(1, closeCount.get())
         }
@@ -320,9 +320,9 @@ class ProfilerTraceListenerLifecycleAndRetentionTest {
 
             // Trigger close across all possible sequences:
             // 1. Explicit listener.close()
-            listener.close()
+            listener.retire()
             // 2. Sequential call to close()
-            listener.close()
+            listener.retire()
             // 3. Sequential call to passThrough() which also closes the socket
             listener.passThrough()
 
@@ -378,7 +378,7 @@ class ProfilerTraceListenerLifecycleAndRetentionTest {
             assertEquals(1, socketCloses.get(), "Socket must be rolled back once on input-stream startup failure")
             val failedStartup = assertIs<SeccompListenerStartup.Failed>(startups.single())
             assertSame(boom, failedStartup.cause)
-            listener.close()
+            listener.retire()
             assertEquals(1, arenaCloses.get(), "Subsequent close must never double-close arena")
         }
     }
@@ -428,7 +428,7 @@ class ProfilerTraceListenerLifecycleAndRetentionTest {
         assertEquals(1, socketCloses.get())
         val failedStartup = assertIs<SeccompListenerStartup.Failed>(startups.single())
         assertSame(boom, failedStartup.cause)
-        listener.close()
+        listener.retire()
         assertEquals(1, arenaCloses.get())
     }
 

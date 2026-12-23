@@ -7,6 +7,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.NativeCloseFailure
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.SocketManager
@@ -70,13 +71,51 @@ internal sealed interface ChannelTarget {
 }
 
 internal class WorkerRetirementTracker(
-    var channel: ResourceSlot<ChannelTarget> = ResourceSlot.Pending,
-    var server: ResourceSlot<UnixSocketFd> = ResourceSlot.Pending,
-    var process: ProcessLifecycle = ProcessLifecycle.Pending,
-    var cgroup: ResourceSlot<PortalCgroupHandle> = ResourceSlot.Pending,
-    var pump: ResourceSlot<PortalWorkerOutput> = ResourceSlot.Pending,
-    var endpointRetired: Boolean = false,
+    channel: ResourceSlot<ChannelTarget> = ResourceSlot.Pending,
+    server: ResourceSlot<UnixSocketFd> = ResourceSlot.Pending,
+    process: ProcessLifecycle = ProcessLifecycle.Pending,
+    cgroup: ResourceSlot<PortalCgroupHandle> = ResourceSlot.Pending,
+    pump: ResourceSlot<PortalWorkerOutput> = ResourceSlot.Pending,
+    endpointRetired: Boolean = false,
 ) {
+    private data class TrackerState(
+        val channel: ResourceSlot<ChannelTarget>,
+        val server: ResourceSlot<UnixSocketFd>,
+        val process: ProcessLifecycle,
+        val cgroup: ResourceSlot<PortalCgroupHandle>,
+        val pump: ResourceSlot<PortalWorkerOutput>,
+        val endpointRetired: Boolean,
+    )
+
+    private var state = TrackerState(channel, server, process, cgroup, pump, endpointRetired)
+
+    val channel: ResourceSlot<ChannelTarget> get() = state.channel
+    val server: ResourceSlot<UnixSocketFd> get() = state.server
+    val process: ProcessLifecycle get() = state.process
+    val cgroup: ResourceSlot<PortalCgroupHandle> get() = state.cgroup
+    val pump: ResourceSlot<PortalWorkerOutput> get() = state.pump
+    val endpointRetired: Boolean get() = state.endpointRetired
+
+    fun attachChannel(slot: ResourceSlot<ChannelTarget>) {
+        state = state.copy(channel = slot)
+    }
+
+    fun attachServer(slot: ResourceSlot<UnixSocketFd>) {
+        state = state.copy(server = slot)
+    }
+
+    fun attachProcess(lifecycle: ProcessLifecycle) {
+        state = state.copy(process = lifecycle)
+    }
+
+    fun attachCgroup(slot: ResourceSlot<PortalCgroupHandle>) {
+        state = state.copy(cgroup = slot)
+    }
+
+    fun attachPump(slot: ResourceSlot<PortalWorkerOutput>) {
+        state = state.copy(pump = slot)
+    }
+
     val allRetired: Boolean
         get() = channel.isRetired && server.isRetired && process.isReaped && cgroup.isRetired && pump.isRetired && endpointRetired
 
@@ -89,14 +128,14 @@ internal class WorkerRetirementTracker(
     ) {
         when (val current = channel) {
             ResourceSlot.Retired -> Unit
-            ResourceSlot.Pending -> if (finalizeAbsent) channel = ResourceSlot.Retired
+            ResourceSlot.Pending -> if (finalizeAbsent) state = state.copy(channel = ResourceSlot.Retired)
             is ResourceSlot.Live -> {
                 val action: () -> Unit = when (val target = current.value) {
                     is ChannelTarget.Bound -> ({ target.channel.retire(deadline) })
                     is ChannelTarget.Peer -> ({ sockets.close(target.socket) })
                 }
                 WorkerResourceRetirement.retireChannel(cleanup, resource, action) {
-                    channel = ResourceSlot.Retired
+                    state = state.copy(channel = ResourceSlot.Retired)
                 }
             }
         }
@@ -110,10 +149,10 @@ internal class WorkerRetirementTracker(
     ) {
         when (val current = server) {
             ResourceSlot.Retired -> Unit
-            ResourceSlot.Pending -> if (finalizeAbsent) server = ResourceSlot.Retired
+            ResourceSlot.Pending -> if (finalizeAbsent) state = state.copy(server = ResourceSlot.Retired)
             is ResourceSlot.Live ->
                 WorkerResourceRetirement.retireServer(cleanup, resource, sockets, current.value) {
-                    server = ResourceSlot.Retired
+                    state = state.copy(server = ResourceSlot.Retired)
                 }
         }
     }
@@ -128,13 +167,13 @@ internal class WorkerRetirementTracker(
         when (val current = process) {
             ProcessLifecycle.Reaped -> return
             ProcessLifecycle.Pending -> {
-                if (finalizeAbsent) process = ProcessLifecycle.Reaped
+                if (finalizeAbsent) state = state.copy(process = ProcessLifecycle.Reaped)
                 return
             }
             is ProcessLifecycle.Running ->
                 attemptInterruptibleRetirement(cleanup, label) {
                     current.handle.terminate(deadline)
-                    process = ProcessLifecycle.Destroyed(current.handle)
+                    state = state.copy(process = ProcessLifecycle.Destroyed(current.handle))
                 }
             is ProcessLifecycle.Destroyed -> Unit
         }
@@ -143,7 +182,7 @@ internal class WorkerRetirementTracker(
             val exited = destroyed.handle.awaitExit(deadline.retirementWaitMillis(WORKER_REAP_TIMEOUT_MS), TimeUnit.MILLISECONDS)
             if (checkRetiredOrInterrupted(exited, unreapedMessage)) {
                 cleanup.attempt("$label launch streams") { destroyed.handle.closeStreams() }
-                process = ProcessLifecycle.Reaped
+                state = state.copy(process = ProcessLifecycle.Reaped)
             }
         }
     }
@@ -156,10 +195,10 @@ internal class WorkerRetirementTracker(
     ) {
         when (val current = cgroup) {
             ResourceSlot.Retired -> Unit
-            ResourceSlot.Pending -> if (finalizeAbsent) cgroup = ResourceSlot.Retired
+            ResourceSlot.Pending -> if (finalizeAbsent) state = state.copy(cgroup = ResourceSlot.Retired)
             is ResourceSlot.Live ->
                 WorkerResourceRetirement.retireCgroup(cleanup, resource, controller, current.value) {
-                    cgroup = ResourceSlot.Retired
+                    state = state.copy(cgroup = ResourceSlot.Retired)
                 }
         }
     }
@@ -174,7 +213,7 @@ internal class WorkerRetirementTracker(
     ) {
         when (val current = pump) {
             ResourceSlot.Retired -> Unit
-            ResourceSlot.Pending -> if (finalizeAbsent) pump = ResourceSlot.Retired
+            ResourceSlot.Pending -> if (finalizeAbsent) state = state.copy(pump = ResourceSlot.Retired)
             is ResourceSlot.Live ->
                 WorkerResourceRetirement.retirePump(
                     cleanup = cleanup,
@@ -184,7 +223,7 @@ internal class WorkerRetirementTracker(
                     deadline = deadline,
                     unstoppedMessage = unstoppedMessage,
                 ) { stopped ->
-                    if (stopped) pump = ResourceSlot.Retired
+                    if (stopped) state = state.copy(pump = ResourceSlot.Retired)
                 }
         }
     }
@@ -192,7 +231,7 @@ internal class WorkerRetirementTracker(
     fun retireEndpoint(
         cleanup: CleanupCollector,
         label: String,
-        audit: AutoCloseable?,
+        audit: Retireable?,
         auditCanary: Path?,
         landlockCanary: Path?,
         endpoint: PrivateUnixEndpoint?,
@@ -200,7 +239,7 @@ internal class WorkerRetirementTracker(
     ) {
         if (endpointRetired) return
         if (!finalizeAbsent) {
-            audit?.let { session -> cleanup.attempt("$label audit session") { session.close() } }
+            audit?.let { session -> cleanup.attempt("$label audit session") { session.retire() } }
             return
         }
         if (
@@ -213,7 +252,7 @@ internal class WorkerRetirementTracker(
                 endpoint = endpoint,
             )
         ) {
-            endpointRetired = true
+            state = state.copy(endpointRetired = true)
         }
     }
 }
@@ -602,7 +641,7 @@ internal object WorkerResourceRetirement {
     fun retireEndpointResources(
         cleanup: CleanupCollector,
         label: String,
-        audit: AutoCloseable?,
+        audit: Retireable?,
         auditCanary: Path?,
         landlockCanary: Path?,
         endpoint: PrivateUnixEndpoint?,
@@ -619,10 +658,10 @@ internal object WorkerResourceRetirement {
             return done
         }
 
-        val auditRetired = audit?.let { session -> retireStep("$label audit session") { session.close() } } ?: true
+        val auditRetired = audit?.let { session -> retireStep("$label audit session") { session.retire() } } ?: true
         val auditCanaryRetired = auditCanary?.let { canary -> retireStep("$label audit canary") { val _ = Files.deleteIfExists(canary) } } ?: true
         val landlockCanaryRetired = landlockCanary?.let { canary -> retireStep("$label landlock canary") { val _ = Files.deleteIfExists(canary) } } ?: true
-        val endpointRetired = endpoint?.let { owned -> retireStep("$label endpoint") { owned.close() } } ?: true
+        val endpointRetired = endpoint?.let { owned -> retireStep("$label endpoint") { owned.retire() } } ?: true
         return auditRetired && auditCanaryRetired && landlockCanaryRetired && endpointRetired
     }
 }

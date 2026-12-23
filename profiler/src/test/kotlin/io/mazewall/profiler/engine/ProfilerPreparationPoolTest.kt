@@ -1,5 +1,7 @@
 package io.mazewall.profiler.internal.engine
+
 import io.mazewall.platform.engine.*
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.seccomp.SeccompNotification
 import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.*
@@ -61,7 +63,7 @@ class ProfilerPreparationPoolTest {
             assertEquals(1, launches.get())
         } finally {
             finishReap.countDown()
-            assertThrows(java.io.IOException::class.java) { pool.close() }
+            assertThrows(java.io.IOException::class.java) { pool.retire() }
         }
     }
 
@@ -86,12 +88,12 @@ class ProfilerPreparationPoolTest {
         ProfilerPreparationPool(parallelism = 1, capacity = 1, launch = {
             launches.incrementAndGet()
             ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.INHERIT).start()
-        }).use { pool ->
+        }).retireAfter { pool ->
             val first = pool.submit(SeccompNotification(1, 7, 0, 39, LongArray(6)), "GETPID")
             assertEquals("GETPID", first.result.get(5, TimeUnit.SECONDS).syscallName)
             val second = pool.submit(SeccompNotification(2, 7, 0, 39, LongArray(6)), "GETPID")
-            first.close()
-            first.close()
+            first.retire()
+            first.retire()
             assertEquals("GETPID", second.result.get(5, TimeUnit.SECONDS).syscallName)
             assertEquals(1, launches.get())
         }
@@ -118,7 +120,7 @@ class ProfilerPreparationPoolTest {
         ProfilerPreparationPool(parallelism = 2, capacity = 8, launch = {
             launches.incrementAndGet()
             ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.INHERIT).start()
-        }).use { pool ->
+        }).retireAfter { pool ->
             pool.prewarm()
             assertEquals(2, launches.get(), "prewarm must launch every slot eagerly")
             val jobs = (1..4).map { id ->
@@ -126,7 +128,7 @@ class ProfilerPreparationPoolTest {
             }
             jobs.forEach { job ->
                 assertEquals("GETPID", job.result.get(2, TimeUnit.SECONDS).syscallName)
-                job.close()
+                job.retire()
             }
             assertEquals(2, launches.get(), "concurrent submits must reuse prewarmed helpers without extra spawns")
         }
@@ -142,11 +144,11 @@ class ProfilerPreparationPoolTest {
                 child.set(it)
                 started.countDown()
             }
-        }).use { pool ->
+        }).retireAfter { pool ->
             val pending = pool.submit(SeccompNotification(1, 7, 0, 2, LongArray(6)), "OPEN")
             assertTrue(started.await(3, TimeUnit.SECONDS))
             assertFalse(pending.result.isDone)
-            pending.close()
+            pending.retire()
             assertTrue(pending.result.isCancelled)
             assertTrue(child.get().waitFor(3, TimeUnit.SECONDS))
             assertFalse(child.get().isAlive)
@@ -164,15 +166,15 @@ class ProfilerPreparationPoolTest {
                 launches.incrementAndGet()
                 started.countDown()
             }
-        }).use { pool ->
+        }).retireAfter { pool ->
             val notification = SeccompNotification(1, 7, 0, 2, LongArray(6))
             val active = pool.submit(notification, "OPEN")
             assertTrue(started.await(3, TimeUnit.SECONDS))
             val queued = pool.submit(notification.copy(id = 2), "OPEN")
             val rejected = pool.submit(notification.copy(id = 3), "OPEN")
             assertTrue(rejected.result.isCompletedExceptionally)
-            queued.close()
-            active.close()
+            queued.retire()
+            active.retire()
             assertTrue(queued.result.isCancelled)
             assertEquals(1, launches.get())
         }
@@ -204,7 +206,7 @@ class ProfilerPreparationPoolTest {
             )
             assertEquals(0, launches.get())
         } finally {
-            assertThrows(java.io.IOException::class.java) { pool.close() }
+            assertThrows(java.io.IOException::class.java) { pool.retire() }
         }
     }
 }

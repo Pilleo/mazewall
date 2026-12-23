@@ -34,8 +34,8 @@ class TraceeAuthorityIntegrationTest {
         val cwd = Files.createDirectory(directory.resolve("cwd"))
         Files.writeString(cwd.resolve("target"), "authority contents")
         probe(cwd, "target").use { tracee ->
-            SocketHelperPool(1, 1, SocketHelperProcess::start).use { pool ->
-                pool.session().use { session ->
+            SocketHelperPool(1, 1, SocketHelperProcess::start).retireAfter { pool ->
+                pool.session().retireAfter { session ->
                     val job = tracee.open()
                     val result = session.submitAuthority(job)
                     val prepared = job.prepared.get(10, TimeUnit.SECONDS)
@@ -70,7 +70,7 @@ class TraceeAuthorityIntegrationTest {
         val owned = java.util.concurrent.atomic
             .AtomicReference<ProcessHandle>()
         probe(directory, "fifo").use { tracee ->
-            SocketHelperPool(1, 1) { startHelper(pid, owned) }.use { pool ->
+            SocketHelperPool(1, 1) { startHelper(pid, owned) }.retireAfter { pool ->
                 val session = pool.session()
                 val job = tracee.open()
                 val result = session.submitAuthority(job)
@@ -80,11 +80,11 @@ class TraceeAuthorityIntegrationTest {
                 val before = System.nanoTime()
                 session.cancel()
                 assertTrue(System.nanoTime() - before < TimeUnit.MILLISECONDS.toNanos(500), "reactor cancellation must not join reaping")
-                session.close()
+                session.retire()
                 assertTrue(result.isCancelled)
                 assertFalse(checkNotNull(owned.get()).isAlive)
                 val replacement = tracee.open().also { it.decision.complete(TraceeAuthorityDecision(SupervisorRoute.Abort(13, "test deny"), null)) }
-                pool.session().use { next ->
+                pool.session().retireAfter { next ->
                     val effect = authority(next.submitAuthority(replacement))
                     assertEffect(effect) {
                         assertEquals(SupervisorReplyEffect.Error(13), effect)
@@ -100,8 +100,8 @@ class TraceeAuthorityIntegrationTest {
         val owned = java.util.concurrent.atomic
             .AtomicReference<ProcessHandle>()
         probe(directory, "missing").use { tracee ->
-            SocketHelperPool(1, 1) { startHelper(pid, owned) }.use { pool ->
-                pool.session().use { session ->
+            SocketHelperPool(1, 1) { startHelper(pid, owned) }.retireAfter { pool ->
+                pool.session().retireAfter { session ->
                     val job = tracee.open()
                     val result = session.submitAuthority(job)
                     job.prepared.get(10, TimeUnit.SECONDS)
@@ -121,8 +121,8 @@ class TraceeAuthorityIntegrationTest {
         val owned = java.util.concurrent.atomic
             .AtomicReference<ProcessHandle>()
         probe(directory, "missing").use { tracee ->
-            SocketHelperPool(1, 1) { startHelper(pid, owned) }.use { pool ->
-                pool.session().use { session ->
+            SocketHelperPool(1, 1) { startHelper(pid, owned) }.retireAfter { pool ->
+                pool.session().retireAfter { session ->
                     val job = tracee.open(Deadline.afterMillis(1500))
                     val result = session.submitAuthority(job)
                     job.prepared.get(10, TimeUnit.SECONDS)
@@ -137,8 +137,8 @@ class TraceeAuthorityIntegrationTest {
     @Test
     fun `secure exec captures target and read-only NUL in the helper preserving vector registers`() {
         probe(directory, "/bin/true").use { tracee ->
-            SocketHelperPool(1, 1, SocketHelperProcess::start).use { pool ->
-                pool.session().use { session ->
+            SocketHelperPool(1, 1, SocketHelperProcess::start).retireAfter { pool ->
+                pool.session().retireAfter { session ->
                     val arch = Arch.current()
                     val notification = SeccompNotification(46, tracee.tid, arch.audit, arch.execve, longArrayOf(tracee.address, 0x1234, 0x5678, 0, 0, 0))
                     val job = TraceeAuthorityJob(notification, Deadline.afterMillis(30000), emptyList())
@@ -176,9 +176,9 @@ class TraceeAuthorityIntegrationTest {
 
     private fun invalidDirfdCannotSelectRoot(exec: Boolean) {
         probe(directory, "bin/true").use { tracee ->
-            SocketHelperPool(1, 1, SocketHelperProcess::start).use { pool ->
+            SocketHelperPool(1, 1, SocketHelperProcess::start).retireAfter { pool ->
                 for (dirfd in listOf(Int.MIN_VALUE, Int.MIN_VALUE + 1, -101, -1)) {
-                    pool.session().use { session ->
+                    pool.session().retireAfter { session ->
                         val arch = Arch.current()
                         val args = if (exec) longArrayOf(dirfd.toLong(), tracee.address, 0x1234, 0x5678, 0, 0) else longArrayOf(dirfd.toLong(), tracee.address, 524288, 0, 0, 0)
                         val notification = SeccompNotification(47, tracee.tid, arch.audit, if (exec) arch.execveat else arch.openat, args)
@@ -187,7 +187,7 @@ class TraceeAuthorityIntegrationTest {
                         job.prepared.get(10, TimeUnit.SECONDS)
                         job.decision.complete(TraceeAuthorityDecision(if (exec) SupervisorRoute.SecureExec else SupervisorRoute.InjectFd, null))
                         val effect = authority(result)
-                        SupervisorReplyHandoff(effect).use {
+                        SupervisorReplyHandoff(effect).retireAfter {
                             assertEquals(SupervisorReplyEffect.Error(9), effect, "invalid relative dirfd $dirfd must return EBADF")
                         }
                     }
@@ -209,7 +209,7 @@ class TraceeAuthorityIntegrationTest {
                 owned?.set(actual)
                 pid.set(actual.pid())
             },
-            rollback = listOf({ helper -> helper.close() }),
+            rollback = listOf({ helper -> helper.retire() }),
         )
     }
 
@@ -341,8 +341,8 @@ class TraceeAuthorityIntegrationTest {
             .acquireForHandoff(
             acquire = { SupervisorReplyHandoff(effect) },
             verify = { assertions() },
-            rollback = listOf({ owner -> owner.close() }),
-        ).close()
+            rollback = listOf({ owner -> owner.retire() }),
+        ).retire()
     }
 
     private fun assertResult(
@@ -474,7 +474,7 @@ class TraceeAuthorityIntegrationTest {
             )
             escaped = checkNotNull(owned).processHandle.isAlive
         } finally {
-            owned?.close()
+            owned?.retire()
         }
         assertFalse(checkNotNull(owned).processHandle.isAlive)
         assertFalse(escaped, "Discovery failure escaped actual helper")
@@ -518,7 +518,7 @@ class TraceeAuthorityIntegrationTest {
         val decoy = ProcessBuilder("sleep", "30").start()
         try {
             val pid = AtomicLong()
-            startHelper(pid) { decoy.toHandle() }.use { helper ->
+            startHelper(pid) { decoy.toHandle() }.retireAfter { helper ->
                 assertEquals(helper.processHandle.pid(), pid.get(), "Only actual acquired helper may supply identity")
             }
         } finally {
@@ -593,8 +593,8 @@ class TraceeAuthorityIntegrationTest {
 
     @Test
     fun `quality F11 effect assertion failure disposes whole actual descriptor owner`() {
-            SocketHelperPool(1, 1, SocketHelperProcess::start).use { pool ->
-                pool.session().use { session ->
+            SocketHelperPool(1, 1, SocketHelperProcess::start).retireAfter { pool ->
+                pool.session().retireAfter { session ->
                     Files.writeString(directory.resolve("owned"), "owned")
                     probe(directory, "owned").use { readable ->
                         val job = readable.open()
@@ -625,8 +625,8 @@ class TraceeAuthorityIntegrationTest {
     @Test
     fun `quality F11 secure exec assertion failure disposes whole actual target owner`() {
         probe(directory, "/bin/true").use { tracee ->
-            SocketHelperPool(1, 1, SocketHelperProcess::start).use { pool ->
-                pool.session().use { session ->
+            SocketHelperPool(1, 1, SocketHelperProcess::start).retireAfter { pool ->
+                pool.session().retireAfter { session ->
                     val arch = Arch.current()
                     val notification = SeccompNotification(46, tracee.tid, arch.audit, arch.execve, longArrayOf(tracee.address, 0x1234, 0x5678, 0, 0, 0))
                     val job = TraceeAuthorityJob(notification, Deadline.afterMillis(30000), emptyList())

@@ -54,7 +54,7 @@ internal class EbpfCollector(
         )
     }
 
-    override fun close() {
+    override fun retire() {
         started = false
     }
 

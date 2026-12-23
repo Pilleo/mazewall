@@ -32,11 +32,11 @@ class PortalIsolatedLauncherServiceShutdownTest {
                 shutdownNowTimeoutMillis = 100L,
             )
 
-        service.close()
+        service.retire()
 
         assertFalse(server.isLiveForIo(), "server FD should be closed on clean shutdown")
         assertFalse(Files.exists(socketPath), "socket path should be unlinked on clean shutdown")
-        PortalIsolatedLauncherLock.acquire(socketPath, ownerUid).close()
+        PortalIsolatedLauncherLock.acquire(socketPath, ownerUid).retire()
     }
 
     @Test
@@ -67,7 +67,7 @@ class PortalIsolatedLauncherServiceShutdownTest {
         service.markLoopStartedForTest(dummyThread)
 
         try {
-            assertFailsWith<IllegalStateException> { service.close() }
+            assertFailsWith<IllegalStateException> { service.retire() }
             assertTrue(server.isLiveForIo(), "server FD must remain open while accept loop has not exited")
             assertTrue(Files.exists(socketPath), "socket path must not be deleted while accept loop is active")
             assertFailsWith<IllegalStateException> {
@@ -77,7 +77,7 @@ class PortalIsolatedLauncherServiceShutdownTest {
             release.countDown()
             dummyThread.join(1_000L)
             service.markLoopExitedForTest()
-            service.close()
+            service.retire()
         }
     }
 

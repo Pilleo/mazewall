@@ -27,16 +27,16 @@ class SocketHelperRequestCancellationTest {
                     socket: SupervisorOwnedFd,
                 ) = SocketHelperResult.Connected
 
-                override fun close() {
+                override fun retire() {
                     if (closes.incrementAndGet() == 1) throw IllegalStateException("reap failed")
                 }
             }
         }
-        pool.session().use { session ->
+        pool.session().retireAfter { session ->
             assertEquals(SocketHelperResult.Connected, session.submit(SocketOperation.Accept(0), descriptor(fixture, 52606)).get(5, TimeUnit.SECONDS))
         }
-        assertThrows(IllegalStateException::class.java) { pool.close() }
-        assertDoesNotThrow { pool.close() }
+        assertThrows(IllegalStateException::class.java) { pool.retire() }
+        assertDoesNotThrow { pool.retire() }
         assertEquals(2, closes.get())
     }
 
@@ -58,11 +58,11 @@ class SocketHelperRequestCancellationTest {
                     return SocketHelperResult.Connected
                 }
 
-                override fun close() {
+                override fun retire() {
                     release.countDown()
                 }
             }
-        }.use { pool ->
+        }.retireAfter { pool ->
             val active = pool.session()
             val first = active.submit(SocketOperation.Accept(0), descriptor(fixture, 52603))
             assertTrue(executing.await(5, TimeUnit.SECONDS))
@@ -73,14 +73,14 @@ class SocketHelperRequestCancellationTest {
             assertTrue(cancelled.isCancelled)
             assertEquals(listOf(52604), fixture.closed)
             assertFalse(first.isDone)
-            pool.session().use { next ->
+            pool.session().retireAfter { next ->
                 val replacement = next.submit(SocketOperation.Accept(0), descriptor(fixture, 52605))
                 assertFalse(replacement.isDone)
                 release.countDown()
                 assertEquals(SocketHelperResult.Connected, first.get(5, TimeUnit.SECONDS))
                 assertEquals(SocketHelperResult.Connected, replacement.get(5, TimeUnit.SECONDS))
             }
-            active.close()
+            active.retire()
             assertEquals(2, calls.get())
         }
         assertEquals(listOf(52604, 52603, 52605), fixture.closed)
@@ -109,7 +109,7 @@ class SocketHelperRequestCancellationTest {
                     return SocketHelperResult.Connected
                 }
 
-                override fun close() {
+                override fun retire() {
                     if (number == 1) {
                         closes.incrementAndGet()
                         stopping.countDown()
@@ -117,7 +117,7 @@ class SocketHelperRequestCancellationTest {
                     }
                 }
             }
-        }.use { pool ->
+        }.retireAfter { pool ->
             val session = pool.session()
             val first = session.submit(SocketOperation.Accept(0), descriptor(fixture, 52600))
             assertTrue(executing.await(5, TimeUnit.SECONDS))
@@ -128,7 +128,7 @@ class SocketHelperRequestCancellationTest {
             try {
                 assertTrue(returned.await(500, TimeUnit.MILLISECONDS), "reactor cancellation must not wait for reap")
                 assertTrue(stopping.await(5, TimeUnit.SECONDS))
-                pool.session().use { next ->
+                pool.session().retireAfter { next ->
                     val second = next.submit(SocketOperation.Accept(0), descriptor(fixture, 52601))
                     assertFalse(second.isDone)
                     assertEquals(1, created.get())
@@ -165,11 +165,11 @@ class SocketHelperRequestCancellationTest {
                     return SocketHelperResult.Connected
                 }
 
-                override fun close() {
+                override fun retire() {
                     closes.incrementAndGet()
                 }
             }
-        }.use { pool ->
+        }.retireAfter { pool ->
             val session = pool.session()
             val result = session.submit(SocketOperation.Accept(0), descriptor(fixture, 52602))
             assertTrue(starting.await(5, TimeUnit.SECONDS))
@@ -183,7 +183,7 @@ class SocketHelperRequestCancellationTest {
                 ready.countDown()
                 cancelling.join(5000)
             }
-            session.close()
+            session.retire()
             assertTrue(result.isCompletedExceptionally)
         }
         assertEquals(0, calls.get())

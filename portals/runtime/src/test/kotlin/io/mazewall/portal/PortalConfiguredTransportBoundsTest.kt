@@ -1,5 +1,6 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.socket.RealSocketManager
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -20,7 +21,7 @@ class PortalConfiguredTransportBoundsTest {
         val server = RealSocketManager.createUnixServer(path)
         try {
             SocketChannel.open(UnixDomainSocketAddress.of(path)).use { peer ->
-                PortalChannel(RealSocketManager.accept(server), receivePayloadLimit = 4).use { channel ->
+                PortalChannel(RealSocketManager.accept(server), receivePayloadLimit = 4).retireAfter { channel ->
                     val frame = PortalFrame(PortalKind.Response, 1, PortalMethod.Echo, ByteArray(5), 0)
                     peer.write(ByteBuffer.wrap(frame.headerBytes()))
                     assertFailsWith<IllegalArgumentException> { channel.receive(1_000L) }

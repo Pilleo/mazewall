@@ -69,11 +69,11 @@ internal fun probePath(dir: Path) {
     target = selected.descriptor.value
     val identity = Files.readAttributes(selected.descriptorPath(), BasicFileAttributes::class.java).fileKey()
     armed = true
-    check(runCatching { resources.close() }.exceptionOrNull() === failure)
+    check(runCatching { resources.retire() }.exceptionOrNull() === failure)
     check(attempts.size == resources.grants.size) { "independent owners must all be attempted" }
     check(selected.descriptor.isLiveForIo()) { "predispatch failure must retain the original typed owner" }
     check(Files.readAttributes(selected.descriptorPath(), BasicFileAttributes::class.java).fileKey() == identity)
-    resources.close()
+    resources.retire()
     check(!selected.descriptor.isLiveForIo())
     val selectedAttempts = attempts.filter { it.value == target }
     check(selectedAttempts.size == 2)
@@ -83,9 +83,9 @@ internal fun probePath(dir: Path) {
     target = terminal.descriptor.value
     val before = attempts.size
     syntheticError = true
-    val closeFailure = checkNotNull(runCatching { terminal.close() }.exceptionOrNull())
+    val closeFailure = checkNotNull(runCatching { terminal.retire() }.exceptionOrNull())
     check(!terminal.descriptor.isLiveForIo())
-    check(runCatching { terminal.close() }.exceptionOrNull() === closeFailure)
+    check(runCatching { terminal.retire() }.exceptionOrNull() === closeFailure)
     check(attempts.size == before + 1) { "dispatched generation must not be closed twice" }
     check(attempts.last() === terminal.descriptor)
 }
@@ -111,7 +111,7 @@ internal fun probeLegacyClaimed338(directory: Path) {
         var retirementAttempted = false
         try {
             check(PreparedLandlock.prepareOwnedAcquisitionWithPostStore(policy.definition, environment, shell) {} === shell)
-            shell.close()
+            shell.retire()
             rulesetClosed = true
             check(operation.resources.grants.all { it.path.descriptor.isLiveForIo() }) { "shell must not retire claimed aggregate" }
             retirementAttempted = true
@@ -142,8 +142,8 @@ internal fun probeLegacyProvenance338(directory: Path) {
         check(runCatching { PreparedLandlock.prepareOwnedAcquisitionWithPostStore(policy.definition, environment, wrongEngineShell, afterStore) }.isFailure)
         check(stores == 0 && local.grants.all { it.path.descriptor.isLiveForIo() } && foreign.grants.all { it.path.descriptor.isLiveForIo() })
     } finally {
-        local.close()
-        foreign.close()
+        local.retire()
+        foreign.retire()
     }
 }
 
@@ -193,15 +193,15 @@ internal fun probePlan(directory: Path) {
         observation.ancestry,
     )
     armed = true
-    check(runCatching { plan.close() }.exceptionOrNull() === failure)
+    check(runCatching { plan.retire() }.exceptionOrNull() === failure)
     val retained = checkNotNull(selected)
     check(retained.isLiveForIo())
     check(borrowed.all { it.isLiveForIo() })
-    plan.close()
+    plan.retire()
     check(!retained.isLiveForIo()) { "plan must retry the retained support owner" }
     check(attempts.count { it == retained.value } == 2)
     check(borrowed.all { it.isLiveForIo() })
-    resources.close()
+    resources.retire()
 }
 
 internal fun probeOperation(
@@ -286,10 +286,10 @@ internal fun probeLandlock(
     val resources = PreparedResourceSet.capture(policy.definition, native)
     val owner = newPreparedLandlock(resources, ruleset)
     armed = true
-    check(runCatching { owner.close() }.exceptionOrNull() === failure)
+    check(runCatching { owner.retire() }.exceptionOrNull() === failure)
     check(outcome.fd.isLiveForIo()) { "predispatch ruleset close must retain its owner" }
     check(resources.grants.all { !it.path.descriptor.isLiveForIo() })
-    owner.close()
+    owner.retire()
     check(!outcome.fd.isLiveForIo())
     check(attempts.count { it == target } == 2)
 }

@@ -66,7 +66,7 @@ internal class OwnedProcFdReopen(
                 action = {
                     require(regularKey(pinned) == before && regularKey(result.descriptor) == before) { "Pinned/readable object identity changed" }
                 },
-                rollback = result.descriptor::close,
+                rollback = result.descriptor::retire,
             )
         }
         return result

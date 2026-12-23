@@ -37,7 +37,7 @@ class TraceeAuthorityCwdTest {
                         Tid(tracee.pid().toInt()),
                     )
                     val opened = assertInstanceOf(SupervisorReplyEffect.AddFdAndReply::class.java, effect)
-                    opened.descriptor.use {
+                    opened.descriptor.retireAfter {
                         assertEquals("tracee contents", Files.readString(Path.of("/proc/self/fd/${it.handle.value}")))
                     }
                 }

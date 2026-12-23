@@ -153,7 +153,7 @@ internal class ProfilerService(
         failure.get()?.let { workerFailure ->
             throw retireSessionQuietly(session, workerFailure)
         }
-        session.close()
+        session.retire()
         return session.result(result.get())
     }
 

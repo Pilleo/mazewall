@@ -31,7 +31,7 @@ class TraceeAuthorityNativeContractTest {
         NativeArena.ofConfined().use { arena ->
             with(arena) {
             val notification = notification(Arch.current().openat, longArrayOf(-100, arena.allocateFrom(target.toString()).address(), NativeConstants.O_CLOEXEC.toLong(), 0, 0, 0))
-            TraceeProcAuthority.capture(notification.pid, LinuxNative).use { authority ->
+            TraceeProcAuthority.capture(notification.pid, LinuxNative).retireAfter { authority ->
                 assertEquals(notification.pid, authority.task.tid)
                 assertEquals(ProcessHandle.current().pid().toInt(), authority.task.tgid)
                 val execution = TraceeAuthorityExecution(LinuxNative, authority, notification, emptyList())
@@ -41,7 +41,7 @@ class TraceeAuthorityNativeContractTest {
                 assertEquals(SupervisorReplyEffect.Error(13), execution.execute(TraceeAuthorityDecision(SupervisorRoute.Abort(13, "policy"), null)))
                 val opened = assertInstanceOf(SupervisorReplyEffect.AddFdAndReply::class.java, execution.execute(TraceeAuthorityDecision(SupervisorRoute.InjectFd, null)))
                 val descriptor = opened.descriptor.handle.value
-                opened.descriptor.use {
+                opened.descriptor.retireAfter {
                     assertEquals("captured contents", Files.readString(Path.of("/proc/self/fd/$descriptor")))
                     assertEquals(NativeConstants.O_CLOEXEC, opened.flags.value)
                 }
@@ -57,7 +57,7 @@ class TraceeAuthorityNativeContractTest {
             with(arena) {
             val target = root.resolve("missing.class")
             val notification = notification(Arch.current().openat, longArrayOf(-100, arena.allocateFrom(target.toString()).address(), 0, 0, 0, 0))
-            TraceeProcAuthority.capture(notification.pid, LinuxNative).use { authority ->
+            TraceeProcAuthority.capture(notification.pid, LinuxNative).retireAfter { authority ->
                 val execution = TraceeAuthorityExecution(LinuxNative, authority, notification, listOf(root.toString()))
                 val route = assertInstanceOf(SupervisorRoute.Abort::class.java, execution.prepare().route)
                 assertEquals(NativeConstants.EPERM, route.errno)
@@ -71,11 +71,11 @@ class TraceeAuthorityNativeContractTest {
         NativeArena.ofConfined().use { arena ->
             with(arena) {
             val notification = notification(Arch.current().execve, longArrayOf(arena.allocateFrom("/bin/true").address(), 12, 13, 0, 0, 0))
-            TraceeProcAuthority.capture(notification.pid, LinuxNative).use { authority ->
+            TraceeProcAuthority.capture(notification.pid, LinuxNative).retireAfter { authority ->
                 val execution = TraceeAuthorityExecution(LinuxNative, authority, notification, emptyList())
                 assertEquals(SupervisorRoute.AskJvm, execution.prepare().route)
                 val result = assertInstanceOf(SupervisorReplyEffect.SecureExecAndReply::class.java, execution.execute(TraceeAuthorityDecision(SupervisorRoute.SecureExec, null)))
-                SupervisorReplyHandoff(result).use {
+                SupervisorReplyHandoff(result).retireAfter {
                     val opened = assertInstanceOf(SupervisorDescriptorResult.Opened::class.java, result.target)
                     assertEquals(Path.of("/bin/true").toRealPath(), Path.of("/proc/self/fd/${opened.descriptor.handle.value}").toRealPath())
                     assertTrue(checkNotNull(result.capturedEmptyPath) > 0)
@@ -92,7 +92,7 @@ class TraceeAuthorityNativeContractTest {
     fun `scalar spawn alone accepts continue while unknown and pointer routes deny it`() {
         NativeArena.ofConfined().use { arena ->
             with(arena) {
-            TraceeProcAuthority.capture(LinuxNative.process.gettid().value, LinuxNative).use { authority ->
+            TraceeProcAuthority.capture(LinuxNative.process.gettid().value, LinuxNative).retireAfter { authority ->
                 for (nr in listOf(Arch.current().clone, Int.MAX_VALUE, Arch.current().accept4)) {
                     val execution = TraceeAuthorityExecution(LinuxNative, authority, notification(nr, LongArray(6)), emptyList())
                     val prepared = execution.prepare()
@@ -116,7 +116,7 @@ class TraceeAuthorityNativeContractTest {
     fun `approved accept continues in the tracee and denial stays terminal`() {
         NativeArena.ofConfined().use { arena ->
             with(arena) {
-                TraceeProcAuthority.capture(LinuxNative.process.gettid().value, LinuxNative).use { authority ->
+                TraceeProcAuthority.capture(LinuxNative.process.gettid().value, LinuxNative).retireAfter { authority ->
                     verifyAcceptDecisions(arena, authority)
                     verifyNonAcceptRefusesContinue(arena, authority)
                 }
@@ -177,7 +177,7 @@ class TraceeAuthorityNativeContractTest {
     fun `unsupported accept output and invalid path fail before descriptor import`() {
         NativeArena.ofConfined().use { arena ->
             with(arena) {
-            TraceeProcAuthority.capture(LinuxNative.process.gettid().value, LinuxNative).use { authority ->
+            TraceeProcAuthority.capture(LinuxNative.process.gettid().value, LinuxNative).retireAfter { authority ->
                 val accept = TraceeAuthorityExecution(LinuxNative, authority, notification(Arch.current().accept4, longArrayOf(-1, 1, 0, 0, 0, 0)), emptyList())
                 accept.prepare()
                 assertEquals(SupervisorReplyEffect.Continue, accept.execute(TraceeAuthorityDecision(SupervisorRoute.InjectFd, null)))

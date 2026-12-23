@@ -37,7 +37,7 @@ class ChildStartupTransactionTest {
         assertSame(fatal, assertThrows(LinkageError::class.java) { owner.shutdownHook.run() })
         assertFalse(process.isAlive)
         assertTrue(fatal.suppressed.contains(cleanupFailure))
-        owner.close()
+        owner.retire()
         assertTrue(launcher.shutdownHooks.isEmpty())
     }
 
@@ -67,7 +67,7 @@ class ChildStartupTransactionTest {
         assertSame(fatal, assertThrows(LinkageError::class.java) { startup.runStartup<Nothing> { throw fatal } })
         assertSame(ordinary, fatal.suppressed.single())
         assertEquals(2, deletes)
-        startup.close()
+        startup.retire()
         assertEquals(4, deletes)
     }
 
@@ -114,7 +114,7 @@ class ChildStartupTransactionTest {
             }
         }
         val endpoint = PrivateUnixEndpoint.create(launcher, "test-", "child.sock")
-        assertSame(fatal, assertThrows(LinkageError::class.java) { endpoint.close() })
+        assertSame(fatal, assertThrows(LinkageError::class.java) { endpoint.retire() })
         assertEquals(2, deletes)
         assertTrue(fatal.suppressed.contains(later))
     }
@@ -150,8 +150,8 @@ class ChildStartupTransactionTest {
         startup.registerShutdownHook()
         startup.awaitReady(1)
         val owner = startup.commit()
-        assertThrows(java.io.IOException::class.java) { owner.close() }
-        owner.close()
+        assertThrows(java.io.IOException::class.java) { owner.retire() }
+        owner.retire()
         assertEquals(4, deletes)
         assertEquals(1, destroys)
         assertEquals(1, reaps)
@@ -217,11 +217,11 @@ class ChildStartupTransactionTest {
         startup.start(JvmChildSpec("test.Main"))
         startup.startOutputPump("READY", {}, "test-cleanup-failure-pump")
         startup.registerShutdownHook()
-        assertSame(fatal, assertThrows(LinkageError::class.java) { startup.close() })
+        assertSame(fatal, assertThrows(LinkageError::class.java) { startup.retire() })
         assertTrue(fatal.suppressed.contains(ordinary))
         assertEquals(listOf("hook", "destroy", "reap", "child.sock", "mock-dir"), calls)
-        startup.close()
-        startup.close()
+        startup.retire()
+        startup.retire()
         assertEquals(6, calls.size)
     }
 
@@ -230,7 +230,7 @@ class ChildStartupTransactionTest {
         val launcher = MockProcessLauncher(MockProcess(123, "not ready\n"))
         try {
             assertThrows(InterruptedException::class.java) {
-                ChildStartupTransaction(launcher, "test-", "child.sock").use { startup ->
+                ChildStartupTransaction(launcher, "test-", "child.sock").retireAfter { startup ->
                     startup.start(JvmChildSpec("test.Main"))
                     startup.startOutputPump("READY", {}, "test-interrupt-pump")
                     startup.registerShutdownHook()
@@ -264,7 +264,7 @@ class ChildStartupTransactionTest {
                 override fun deleteIfExists(path: Path): Boolean = deleted.add(path)
             }
             var owner: ChildProcessResources? = null
-            ChildStartupTransaction(launcher, "test-", "child.sock").use { startup ->
+            ChildStartupTransaction(launcher, "test-", "child.sock").retireAfter { startup ->
                 startup.start(JvmChildSpec("test.Main"))
                 startup.startOutputPump("READY", {}, "test-owned-pump")
                 startup.registerShutdownHook()
@@ -272,8 +272,8 @@ class ChildStartupTransactionTest {
                 if (commit) owner = startup.commit()
             }
             assertEquals(commit, process.isAlive)
-            owner?.close()
-            owner?.close()
+            owner?.retire()
+            owner?.retire()
             assertFalse(process.isAlive)
             assertTrue(reaped > 0)
             assertTrue(launcher.shutdownHooks.isEmpty())
@@ -286,7 +286,7 @@ class ChildStartupTransactionTest {
         val launcher = MockProcessLauncher(MockProcess(123, "no readiness\n"))
         assertTimeoutPreemptively(java.time.Duration.ofSeconds(2)) {
             assertThrows(IllegalStateException::class.java) {
-                ChildStartupTransaction(launcher, "test-", "child.sock").use { startup ->
+                ChildStartupTransaction(launcher, "test-", "child.sock").retireAfter { startup ->
                     startup.start(JvmChildSpec("test.Main"))
                     startup.startOutputPump("READY", {}, "test-eof-pump")
                     startup.registerShutdownHook()
@@ -317,12 +317,12 @@ class ChildStartupTransactionTest {
         val startup = ChildStartupTransaction(launcher, "test-", "child.sock")
         startup.start(JvmChildSpec("test.Main"))
         startup.startOutputPump("READY", {}, "test-early-endpoint-pump")
-        startup.registerShutdownHook { startup.endpoint.close() }
+        startup.registerShutdownHook { startup.endpoint.retire() }
         startup.awaitReady(1)
         val owner = startup.commit()
 
         owner.shutdownHook.run()
-        owner.close()
+        owner.retire()
 
         assertFalse(process.isAlive)
         assertEquals(listOf("child.sock", "mock-dir", "destroy"), calls)
@@ -353,13 +353,13 @@ class ChildStartupTransactionTest {
         val startup = ChildStartupTransaction(launcher, "test-", "child.sock")
         startup.start(JvmChildSpec("test.Main"))
         startup.startOutputPump("READY", {}, "test-retry-endpoint-pump")
-        startup.registerShutdownHook { startup.endpoint.close() }
+        startup.registerShutdownHook { startup.endpoint.retire() }
         startup.awaitReady(1)
         val owner = startup.commit()
 
         val thrown = assertThrows(java.io.IOException::class.java) { owner.shutdownHook.run() }
         assertSame(cleanupFailure, thrown)
-        owner.close()
+        owner.retire()
 
         assertFalse(process.isAlive)
         assertEquals(listOf("child.sock", "mock-dir", "destroy", "child.sock", "mock-dir"), calls)
@@ -389,7 +389,7 @@ class ChildStartupTransactionTest {
         startup.awaitReady(1)
         val owner = startup.commit()
 
-        val thrown = assertThrows(LinkageError::class.java) { owner.close() }
+        val thrown = assertThrows(LinkageError::class.java) { owner.retire() }
         assertSame(removalFatal, thrown)
         assertTrue(thrown.suppressed.contains(cleanupFailure))
     }

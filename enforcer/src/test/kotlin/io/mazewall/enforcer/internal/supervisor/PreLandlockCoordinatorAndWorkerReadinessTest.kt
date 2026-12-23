@@ -26,6 +26,7 @@ import io.mazewall.ffi.internal.RecordingCapture
 import io.mazewall.ffi.internal.captureSyntheticWithSupport
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.LiveSetup
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Test
@@ -55,7 +56,7 @@ internal class PreLandlockCoordinatorAndWorkerReadinessTest : ConfinedHelperRunt
     fun `uncontained coordinator retires cleanly without dispatch and rejects reuse`() {
         val unused = SupervisorSeccompNotifInstaller.UncontainedCoordinator.start()
         assertTrue(unused.isAliveForTest(), "Pre-armed coordinator should be live before close")
-        unused.close()
+        unused.retire()
         assertFalse(unused.isAliveForTest(), "Unused coordinator must exit on close")
 
         val executedOn = AtomicReference<String?>(null)
@@ -79,7 +80,7 @@ internal class PreLandlockCoordinatorAndWorkerReadinessTest : ConfinedHelperRunt
         assertFailsWith<IllegalStateException> {
             used.dispatch {}
         }
-        used.close()
+        used.retire()
     }
 
     @Test
@@ -185,7 +186,7 @@ internal class PreLandlockCoordinatorAndWorkerReadinessTest : ConfinedHelperRunt
                     HelperSupportLifetime.NoWriters,
                     real,
                     observation.ancestry,
-                ).use { plan ->
+                ).retireAfter { plan ->
                 plan.validateDescriptors()
                 plan.validate()
 
@@ -201,7 +202,7 @@ internal class PreLandlockCoordinatorAndWorkerReadinessTest : ConfinedHelperRunt
                 assertFails { plan.validateDescriptors() }
             }
         } finally {
-            resources.close()
+            resources.retire()
         }
     }
 

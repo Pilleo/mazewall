@@ -781,7 +781,7 @@ internal object OwnedStackScopingPackagedBridge {
                 check(state is ScopingPreparation.State.Retiring && count == 0 && !future.isDone && unknown && raw == null)
                 check(state.owner === sync.observedRawOwner.get() && state.resources == null)
                 check(runtimeScoping.checkedRawFailure === sync.earlier)
-                check(runtimeScoping.checkedNotificationFailure === sync.fatal)
+                check(runtimeScoping.checkedFailures.notification === sync.fatal)
                 println("CANONICAL_NOTIFICATION_UNKNOWN_ORIGINAL_RETAINED")
                 writeCanonicalUnknownReceipt(request.mode, request.token, checkNotNull(sync.observedRawOwner.get()), sync.earlier, sync.fatal)
                 Runtime.getRuntime().halt(0) // Test process containment only; never runtime completion.
@@ -789,7 +789,7 @@ internal object OwnedStackScopingPackagedBridge {
             "old-abandon-after-reserve" -> {
                 check(state is ScopingPreparation.State.Constructing && count == 1 && !future.isDone && unknown)
                 check(raw === sync.observedRawOwner.get())
-                check(runtimeScoping.checkedAttachmentFailure === sync.failure.get())
+                check(runtimeScoping.checkedFailures.attachment === sync.failure.get())
                 println("CANONICAL_OLD_ABANDON_UNKNOWN_ORIGINAL_RETAINED")
                 writeCanonicalUnknownReceipt(request.mode, request.token, checkNotNull(sync.observedRawOwner.get()), checkNotNull(sync.failure.get()), null)
                 Runtime.getRuntime().halt(0) // Test process containment only; never runtime completion.

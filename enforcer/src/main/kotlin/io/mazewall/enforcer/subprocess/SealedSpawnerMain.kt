@@ -18,6 +18,7 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.fd.use
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.subprocess.SubprocessEpollPoller
@@ -67,7 +68,7 @@ internal object SealedSpawnerMain {
         val spawner = DefaultHelperChildSpawner(engine, arch, landlockAbi)
         val server = SealedSpawnerServer(engine, transport, bootstrap, spawner, helperTarget)
 
-        transport.use {
+        transport.retireAfter {
             try {
                 if (server.performInitialSeal()) {
                     runEventLoop(engine, transport, server)

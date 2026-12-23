@@ -1,5 +1,6 @@
 package io.mazewall.enforcer.internal.supervisor
 
+import io.mazewall.platform.fd.Retireable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -10,8 +11,10 @@ internal class SocketHelperLifetime(
     private val reap: () -> Unit,
     private val closeChannel: () -> Unit,
     private val closeEndpoint: () -> Unit,
-) : AutoCloseable {
+) : Retireable {
     private enum class ConfinedIo { NotStarted, Active, Quiesced }
+
+    private enum class ReleaseStep { Reap, Channel, Endpoint }
 
     private val ioGate = Any()
     private var confinedIo = ConfinedIo.NotStarted
@@ -34,35 +37,30 @@ internal class SocketHelperLifetime(
     var accepting: Boolean = true
         private set
 
-    private var reaped = false
-    private var channelClosed = false
-    private var endpointClosed = false
+    private var released: Set<ReleaseStep> = emptySet()
     private var closingAttempt: CountDownLatch? = null
 
-    override fun close() {
+    private fun retireStep(
+        cleanup: SocketCleanup,
+        step: ReleaseStep,
+        action: () -> Unit,
+    ) {
+        if (step in released) return
+        cleanup.attempt {
+            action()
+            released = released + step
+        }
+    }
+
+    override fun retire() {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(IO_QUIESCENCE_TIMEOUT_SECONDS)
         val (attempt, active) = acquireCloseSlot(deadline)
         try {
             if (active) SocketCleanup.await(deadline - System.nanoTime()) { ioQuiesced.await(it, TimeUnit.NANOSECONDS) }
             val cleanup = SocketCleanup()
-            if (!reaped) {
-                cleanup.attempt {
-                    reap()
-                    reaped = true
-                }
-            }
-            if (!channelClosed) {
-                cleanup.attempt {
-                    closeChannel()
-                    channelClosed = true
-                }
-            }
-            if (!endpointClosed) {
-                cleanup.attempt {
-                    closeEndpoint()
-                    endpointClosed = true
-                }
-            }
+            retireStep(cleanup, ReleaseStep.Reap, reap)
+            retireStep(cleanup, ReleaseStep.Channel, closeChannel)
+            retireStep(cleanup, ReleaseStep.Endpoint, closeEndpoint)
             cleanup.rethrow()
         } finally {
             synchronized(ioGate) {

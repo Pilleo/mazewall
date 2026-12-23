@@ -31,7 +31,7 @@ class SupervisorSessionHandlerTest {
         val fixture = SupervisorBoundaryFixture()
         NativeArena.ofConfined().use { arena ->
             with(arena) {
-                fixture.handler().use { handler ->
+                fixture.handler().retireAfter { handler ->
                     handler
                         .beginNotification(
                             arena.allocate(Layouts.SECCOMP_NOTIF).also(::notification),
@@ -39,7 +39,7 @@ class SupervisorSessionHandlerTest {
                             fixture.listener,
                             fixture.socket,
                             Deadline.afterMillis(30_000),
-                        ).use { work ->
+                        ).retireAfter { work ->
                             var progress: NotificationProgress
                             do {
                                 progress = work.poll()
@@ -78,10 +78,10 @@ class SupervisorSessionHandlerTest {
             assertEquals(ReceiveOutcome.RetryAfterPoll, UserNotifReceive.receiveOne(fixture.engine.raw, fixture.listener, notif))
             assertEquals(ReceiveOutcome.Received, UserNotifReceive.receiveOne(fixture.engine.raw, fixture.listener, notif))
             with(arena) {
-                fixture.handler().use { handler ->
+                fixture.handler().retireAfter { handler ->
                     handler
                         .beginNotification(notif, arena.allocate(Layouts.SECCOMP_NOTIF_RESP), fixture.listener, fixture.socket, Deadline.afterMillis(30_000))
-                        .use { work ->
+                        .retireAfter { work ->
                             var progress: NotificationProgress
                             do {
                                 progress = work.poll()
@@ -102,7 +102,7 @@ class SupervisorSessionHandlerTest {
         fixture.replyResult = SupervisorBoundaryFixture.failure(13)
         NativeArena.ofConfined().use { arena ->
             with(arena) {
-                fixture.handler().use { handler ->
+                fixture.handler().retireAfter { handler ->
                     handler
                         .beginNotification(
                             arena.allocate(Layouts.SECCOMP_NOTIF).also(::notification),
@@ -110,7 +110,7 @@ class SupervisorSessionHandlerTest {
                             fixture.listener,
                             fixture.socket,
                             Deadline.afterMillis(30_000),
-                        ).use { work ->
+                        ).retireAfter { work ->
                             var progress: NotificationProgress
                             do {
                                 progress = work.poll()
@@ -132,7 +132,7 @@ class SupervisorSessionHandlerTest {
         fixture.engine.memory.onWrite = { _, _, _ -> SupervisorBoundaryFixture.failure(13) }
         NativeArena.ofConfined().use { arena ->
             with(arena) {
-                fixture.handler().use { handler ->
+                fixture.handler().retireAfter { handler ->
                     handler
                         .beginNotification(
                             arena.allocate(Layouts.SECCOMP_NOTIF).also(::notification),
@@ -140,7 +140,7 @@ class SupervisorSessionHandlerTest {
                             fixture.listener,
                             fixture.socket,
                             Deadline.afterMillis(30_000),
-                        ).use { work ->
+                        ).retireAfter { work ->
                             assertEquals(NotificationProgress.Await, work.poll())
                             val failure = assertThrows(ControlSocketFailure::class.java) { work.poll() }
                             assertEquals(13, failure.errno)
@@ -157,7 +157,7 @@ class SupervisorSessionHandlerTest {
         fixture.engine.memory.onWrite = { _, _, _ -> throw OutOfMemoryError("test heap exhaustion") }
         NativeArena.ofConfined().use { arena ->
             with(arena) {
-                fixture.handler().use { handler ->
+                fixture.handler().retireAfter { handler ->
                     handler
                         .beginNotification(
                             arena.allocate(Layouts.SECCOMP_NOTIF).also(::notification),
@@ -165,7 +165,7 @@ class SupervisorSessionHandlerTest {
                             fixture.listener,
                             fixture.socket,
                             Deadline.afterMillis(30_000),
-                        ).use { work ->
+                        ).retireAfter { work ->
                             assertEquals(NotificationProgress.Await, work.poll())
                             assertThrows(OutOfMemoryError::class.java) { work.poll() }
                         }
@@ -180,7 +180,7 @@ class SupervisorSessionHandlerTest {
         val fixture = SupervisorBoundaryFixture()
         NativeArena.ofConfined().use { arena ->
             with(arena) {
-                fixture.handler().use { handler ->
+                fixture.handler().retireAfter { handler ->
                     handler
                         .beginNotification(
                             arena.allocate(Layouts.SECCOMP_NOTIF).also(::notification),
@@ -188,7 +188,7 @@ class SupervisorSessionHandlerTest {
                             fixture.listener,
                             fixture.socket,
                             Deadline.afterMillis(30_000),
-                        ).use { work ->
+                        ).retireAfter { work ->
                             var progress: NotificationProgress
                             do {
                                 progress = work.poll()

@@ -219,7 +219,7 @@ private class JfrBackendImpl : JfrBackend {
             recording.start()
         }
 
-    override fun close() {
+    override fun retire() {
         synchronized(lock) {
             recording.close()
         }

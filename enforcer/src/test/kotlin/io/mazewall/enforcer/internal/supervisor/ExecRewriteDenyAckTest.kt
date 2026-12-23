@@ -76,7 +76,7 @@ class ExecRewriteDenyAckTest {
                 SupervisorInstaller.completeParentExecRewrite(DataInputStream(ByteArrayInputStream(requestBytes)), channel)
             }
         } finally {
-            channel.close()
+            channel.retire()
         }
 
         assertEquals(1, writeCalls.get())
@@ -93,7 +93,7 @@ class ExecRewriteDenyAckTest {
                 SupervisorInstaller.completeParentExecRewrite(DataInputStream(ByteArrayInputStream(truncated)), channel)
             }
         } finally {
-            channel.close()
+            channel.retire()
         }
 
         assertEquals(1, writeCalls.get())

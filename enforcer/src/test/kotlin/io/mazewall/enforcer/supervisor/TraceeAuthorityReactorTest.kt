@@ -50,12 +50,12 @@ class TraceeAuthorityReactorTest {
                     )
                 }
 
-                override fun close() {
+                override fun retire() {
                     stopped.countDown()
                 }
             }
-        }.use { pool ->
-            SupervisorSessionHandler(fixture.socket, fixture.listener, fixture.engine, fixture.sockets, socketHelpers = pool, authorityRoots = emptyList()).use { handler ->
+        }.retireAfter { pool ->
+            SupervisorSessionHandler(fixture.socket, fixture.listener, fixture.engine, fixture.sockets, socketHelpers = pool, authorityRoots = emptyList()).retireAfter { handler ->
                 NativeArena.ofConfined().use { arena ->
                     with(arena) {
                     val work = handler.beginNotification(
@@ -68,8 +68,8 @@ class TraceeAuthorityReactorTest {
                     assertEquals(NotificationProgress.Await, work.poll())
                     assertTrue(started.await(5, TimeUnit.SECONDS))
                     assertEquals(NotificationProgress.Await, work.poll())
-                    work.close()
-                    pool.close()
+                    work.retire()
+                    pool.retire()
                     assertEquals(1, fixture.closed.count { it == 52900 })
                     assertTrue(fixture.replies.isEmpty())
                     assertEquals(0, fixture.writeCount)
@@ -96,11 +96,11 @@ class TraceeAuthorityReactorTest {
                     return SupervisorReplyEffect.Error()
                 }
 
-                override fun close() {
+                override fun retire() {
                     stopped.countDown()
                 }
             }
-        }.use { pool ->
+        }.retireAfter { pool ->
             fun job() =
                 TraceeAuthorityJob(
                 io.mazewall.platform.seccomp
@@ -139,9 +139,9 @@ class TraceeAuthorityReactorTest {
                     )
                 }
 
-                override fun close() = Unit
+                override fun retire() = Unit
             }
-        }.use { pool ->
+        }.retireAfter { pool ->
             SupervisorSessionHandler(
                 fixture.socket,
                 fixture.listener,
@@ -149,7 +149,7 @@ class TraceeAuthorityReactorTest {
                 fixture.sockets,
                 socketHelpers = pool,
                 authorityRoots = emptyList(),
-            ).use { handler ->
+            ).retireAfter { handler ->
                 NativeArena.ofConfined().use { arena ->
                     with(arena) {
                         val work =
@@ -169,8 +169,8 @@ class TraceeAuthorityReactorTest {
                             "Expected ReplyOffered phase failure, got: ${repollFailure.message}",
                         )
 
-                        work.close()
-                        work.close()
+                        work.retire()
+                        work.retire()
                         val closedFailure = assertThrows(IllegalStateException::class.java) { work.poll() }
                         assertTrue(
                             closedFailure.message?.contains("Closed") == true,
@@ -210,11 +210,11 @@ class TraceeAuthorityReactorTest {
                         )
                     }
 
-                    override fun close() {
+                    override fun retire() {
                         releaseHelper.countDown()
                     }
                 }
-            }.use { pool ->
+            }.retireAfter { pool ->
                 SupervisorSessionHandler(
                     fixture.socket,
                     fixture.listener,
@@ -222,7 +222,7 @@ class TraceeAuthorityReactorTest {
                     fixture.sockets,
                     socketHelpers = pool,
                     authorityRoots = emptyList(),
-                ).use { handler ->
+                ).retireAfter { handler ->
                     NativeArena.ofConfined().use { arena ->
                         with(arena) {
                             val work =
@@ -236,9 +236,9 @@ class TraceeAuthorityReactorTest {
                             assertTrue(verdictPhase.await(5, TimeUnit.SECONDS))
                             assertEquals(NotificationProgress.Await, work.poll()) // AwaitingSnapshot -> AwaitingVerdict
                             assertEquals(NotificationProgress.Await, work.poll()) // polling AwaitingVerdict
-                            work.close()
+                            work.retire()
                             releaseHelper.countDown()
-                            pool.close()
+                            pool.retire()
                             assertEquals(1, fixture.closed.count { it == 52920 })
                             assertTrue(fixture.replies.isEmpty())
                         }
@@ -275,9 +275,9 @@ class TraceeAuthorityReactorTest {
                         )
                     }
 
-                    override fun close() = Unit
+                    override fun retire() = Unit
                 }
-            }.use { pool ->
+            }.retireAfter { pool ->
                 SupervisorSessionHandler(
                     fixture.socket,
                     fixture.listener,
@@ -285,7 +285,7 @@ class TraceeAuthorityReactorTest {
                     fixture.sockets,
                     socketHelpers = pool,
                     authorityRoots = emptyList(),
-                ).use { handler ->
+                ).retireAfter { handler ->
                     NativeArena.ofConfined().use { arena ->
                         with(arena) {
                             val work =
@@ -303,8 +303,8 @@ class TraceeAuthorityReactorTest {
                                 work.poll() == NotificationProgress.Await && enteredPreparingExec.count == 0L
                             }
                             assertEquals(NotificationProgress.Await, work.poll())
-                            work.close()
-                            work.close()
+                            work.retire()
+                            work.retire()
                             assertTrue(fixture.replies.isEmpty())
                         }
                     }
@@ -346,11 +346,11 @@ class TraceeAuthorityReactorTest {
                         )
                     }
 
-                    override fun close() {
+                    override fun retire() {
                         releaseHelper.countDown()
                     }
                 }
-            }.use { pool ->
+            }.retireAfter { pool ->
                 SupervisorSessionHandler(
                     fixture.socket,
                     fixture.listener,
@@ -358,7 +358,7 @@ class TraceeAuthorityReactorTest {
                     fixture.sockets,
                     socketHelpers = pool,
                     authorityRoots = emptyList(),
-                ).use { handler ->
+                ).retireAfter { handler ->
                     NativeArena.ofConfined().use { arena ->
                         with(arena) {
                             val work =
@@ -374,7 +374,7 @@ class TraceeAuthorityReactorTest {
                             val ready = assertInstanceOf(NotificationProgress.Ready::class.java, work.poll())
                             assertEquals(NotifResult.TERMINATE, ready.result)
                             releaseHelper.countDown()
-                            pool.close()
+                            pool.retire()
                             awaitCondition(
                                 description = "Late helper FD disposed after AwaitingSnapshot invalidation",
                                 timeout = java.time.Duration.ofSeconds(5),
@@ -384,7 +384,7 @@ class TraceeAuthorityReactorTest {
                                 count == 1
                             }
                             assertEquals(1, disposedLate.get(), "Late helper FD after AwaitingSnapshot invalidation must be disposed")
-                            work.close()
+                            work.retire()
                         }
                     }
                 }

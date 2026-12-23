@@ -1,5 +1,6 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.fd.retireAfter
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -14,12 +15,12 @@ class PortalRuntimeLimitsTest {
         assertEquals(PortalInvocationEvidence.NOT_STARTED, assertFailsWith<PortalCallException> { first.reserve(1) }.evidence)
         assertEquals(PortalInvocationEvidence.NOT_STARTED, assertFailsWith<PortalCallException> { second.reserve(3) }.evidence)
         active.shrinkTo(2)
-        second.reserve(8).use {
+        second.reserve(8).retireAfter {
             assertFailsWith<PortalCallException> { first.reserve(1) }
         }
-        active.close()
-        active.close()
-        first.reserve(8).close()
+        active.retire()
+        active.retire()
+        first.reserve(8).retire()
     }
 
     @Test

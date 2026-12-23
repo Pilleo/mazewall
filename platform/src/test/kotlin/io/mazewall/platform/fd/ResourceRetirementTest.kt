@@ -198,6 +198,62 @@ class ResourceRetirementTest {
     }
 
     @Test
+    fun `Retireable retireAfter applyOrRetire retireAll bindRetireable and retireMerging preserve fatal-first semantics`() {
+        var retired = false
+        val value = Retireable { retired = true }.retireAfter { 99 }
+        assertEquals(99, value)
+        assertTrue(retired)
+
+        val primary = IllegalStateException("primary")
+        val suppressed = assertFailsWith<IllegalStateException> {
+            Retireable { throw IOException("retire err") }.retireAfter { throw primary }
+        }
+        assertSame(primary, suppressed)
+        assertEquals(1, suppressed.suppressed.size)
+
+        val fatal = AssertionError("fatal retire")
+        val promoted = assertFailsWith<AssertionError> {
+            Retireable { throw fatal }.retireAfter { throw primary }
+        }
+        assertSame(fatal, promoted)
+
+        var configuredRetired = false
+        val okResource = Retireable { configuredRetired = true }
+        assertSame(okResource, ResourceRetirement.applyOrRetire(okResource) { })
+        assertEquals(false, configuredRetired)
+        val applyThrown = assertFailsWith<IllegalStateException> {
+            ResourceRetirement.applyOrRetire(okResource) { throw primary }
+        }
+        assertSame(primary, applyThrown)
+        assertTrue(configuredRetired)
+
+        val events = mutableListOf<String>()
+        val allErr = IOException("all")
+        val allThrown = assertFailsWith<IOException> {
+            ResourceRetirement.retireAll(
+                null,
+                Retireable {
+                    events += "r1"
+                    throw allErr
+                },
+                Retireable { events += "r2" },
+            )
+        }
+        assertSame(allErr, allThrown)
+        assertEquals(listOf("r1", "r2"), events)
+
+        val rollbackEvents = mutableListOf<String>()
+        assertFailsWith<IllegalStateException> {
+            ResourceRetirement.transaction {
+                bindRetireable(Retireable { rollbackEvents += "b1" })
+                bindRetireable(Retireable { rollbackEvents += "b2" })
+                throw primary
+            }
+        }
+        assertEquals(listOf("b2", "b1"), rollbackEvents)
+    }
+
+    @Test
     fun `RollbackScope bindFd closes live descriptor once and skips already-closed descriptor`() {
         val closedFds = mutableListOf<Int>()
         val fakeFs = FakeCloseFileSystem(closedFds)

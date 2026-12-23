@@ -17,6 +17,7 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.process.ChildStartupTransaction
 import io.mazewall.platform.process.JavaAgentSelection
 import io.mazewall.platform.process.JvmChildProcess
@@ -117,7 +118,7 @@ class PortalWorkerPolicyNativeTest : BaseIntegrationTest() {
         var failure: Throwable? = null
         Files.write(directory.resolve("$mode-child.argv"), JvmChildProcess.commandLine(spec))
         try {
-            ChildStartupTransaction(RealProcessLauncher, "task5a-", "unused.sock").use { startup ->
+            ChildStartupTransaction(RealProcessLauncher, "task5a-", "unused.sock").retireAfter { startup ->
                 val process = startup.start(spec)
                 child = process
                 startup.startOutputPump(
@@ -140,7 +141,7 @@ class PortalWorkerPolicyNativeTest : BaseIntegrationTest() {
                 }
                 val owner = startup.commit()
                 pump = owner.pump?.thread
-                owner.use {
+                owner.retireAfter {
                     process.outputStream.write(1)
                     process.outputStream.flush()
                     assertTrue(process.waitFor(90, TimeUnit.SECONDS), "Actual disposable JVM deadline")

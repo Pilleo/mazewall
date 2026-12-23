@@ -60,7 +60,7 @@ internal class SocketHelperProcess internal constructor(
     private val lifetime = SocketHelperLifetime(
         reap = { terminate(process) },
         closeChannel = { channel.close(native.fileSystem) },
-        closeEndpoint = endpoint::close,
+        closeEndpoint = endpoint::retire,
     )
 
     // SUPPRESSION-RATIONALE: [host-boundary] Non-owning wrappers over Process stdio pipes; terminate(process) owns pipe lifecycle.
@@ -166,7 +166,7 @@ internal class SocketHelperProcess internal constructor(
         }
     }
 
-    override fun close() = lifetime.close()
+    override fun retire() = lifetime.retire()
 
     companion object {
         fun startConfined(
@@ -242,7 +242,7 @@ internal class SocketHelperProcess internal constructor(
                 }
                 RealSocketManager.close(server)
                 server = null
-                endpoint.close()
+                endpoint.retire()
                 return SocketHelperProcess(process, channel, endpoint, native, confined, observations)
             } catch (failure: Throwable) {
                 rollbackStartup(failure, process, channel, server, endpoint, native)
@@ -265,10 +265,10 @@ internal class SocketHelperProcess internal constructor(
                     channels.attempt { server?.close(native.fileSystem) }
                     channels.rethrow()
                 },
-                closeEndpoint = endpoint::close,
+                closeEndpoint = endpoint::retire,
             )
             val retirement = SocketCleanup()
-            retirement.attempt(lifetime::close)
+            retirement.attempt(lifetime::retire)
             val cleanup = SocketCleanup(failure)
             retirement.failure?.let { incomplete ->
                 cleanup.attempt { throw incomplete }
@@ -347,7 +347,7 @@ internal class SocketHelperStartupRetirement(
         socket: SupervisorOwnedFd,
     ): SocketHelperResult = error("Socket helper startup failed; only retirement is permitted")
 
-    override fun close() = lifetime.close()
+    override fun retire() = lifetime.retire()
 }
 
 /** The retained pool job alone executes these helper-socket effects. */
@@ -373,7 +373,7 @@ internal class ConfinedHelperProcessIo(
                 expect(Frame.Root(RootTag.Expected, binding, command.index, command.deadline))
                 channel.sendDescriptor(command.owner, command.deadline)
                 expect(Frame.Root(RootTag.Received, binding, command.index, command.deadline))
-                command.owner.close()
+                command.owner.retire()
                 exchange.acknowledge(ticket, ConfinedStage.RootAdopted(binding, command.index))
             }
             is Command.FinishSetup -> {
@@ -414,7 +414,7 @@ internal class ConfinedHelperProcessIo(
             transferred = true
             exchange.quarantine(ticket, owner)
         } finally {
-            if (!transferred) owner.close()
+            if (!transferred) owner.retire()
         }
         when (requireNotNull(ticket.read).delivery) {
             ConfinedDelivery.Direct -> commit(request.id, deadline)

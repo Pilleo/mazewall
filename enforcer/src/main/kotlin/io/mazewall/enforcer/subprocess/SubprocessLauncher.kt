@@ -226,7 +226,7 @@ internal object SubprocessLauncher {
             },
             rollback = {
                 stdio?.let { closeDescriptorsQuietly(engine, it.allOwnedFds()) }
-                landlock.close()
+                landlock.retire()
             },
         )
     }
@@ -285,7 +285,7 @@ internal object SubprocessLauncher {
                 },
                 rollback = {
                     stdio?.let { closeDescriptorsQuietly(engine, it.allOwnedFds()) }
-                    landlock.close()
+                    landlock.retire()
                 },
             )
         return PreExecLandlockOutcome(
@@ -486,7 +486,7 @@ internal object SubprocessLauncher {
     ) {
         val cleanupActions =
             mutableListOf<() -> Unit>(
-                { inputs.landlock.close() },
+                { inputs.landlock.retire() },
                 { closeDescriptorsQuietly(inputs.engine, inputs.stdio.allOwnedFds()) },
             )
         if (outcome is SpawnOutcome.Completed) {
@@ -555,7 +555,7 @@ internal object SubprocessLauncher {
 
     private fun closeChildAndRulesetQuietly(inputs: SpawnExecutionInputs) {
         val actions =
-            mutableListOf<() -> Unit>({ inputs.landlock.close() }) +
+            mutableListOf<() -> Unit>({ inputs.landlock.retire() }) +
                 inputs.stdio.childOwnedFds.map { fd ->
                     {
                         if (fd.isLiveForIo()) {

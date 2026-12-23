@@ -452,11 +452,11 @@ internal fun verifyDirectBindingPostRefusal(
     check(paths.all { (fd, path) -> Files.isSameFile(Path.of("/proc/self/fd/${fd.value}"), path) })
     verifyNoDomains()
     check(actualRuntime.drain(Duration.ofSeconds(5)) == DrainReport.Complete)
-    val retired = actualOwner.retire() as DirectResolutionCapture.Retirement.Complete
+    val retired = actualOwner.retireWithResult() as DirectResolutionCapture.Retirement.Complete
     check(retired.history == null)
     check(owned.all { fd -> !fd.isLiveForIo() && state.closeSuccess[fd] == true && synchronized(state.closes) { state.closes.count { it === fd } == 1 } })
     check(owned.all { fd -> !Files.exists(Path.of("/proc/self/fd/${fd.value}")) })
-    check(actualOwner.retire() == retired)
+    check(actualOwner.retireWithResult() == retired)
     check(owned.all { fd -> synchronized(state.closes) { state.closes.count { it === fd } == 1 } })
 }
 
@@ -511,10 +511,10 @@ internal fun verifyClaimedManagerPendingSlotOutcome(
         }
         check(synchronized(observed) { observed.count { it === artifactFd } } == 1)
         operation.close()
-        directOwner?.close()
+        directOwner?.retire()
         replacement.validate()
     } finally {
-        reused.forEach { it.close() }
+        reused.forEach { it.retire() }
     }
 }
 
@@ -537,10 +537,10 @@ internal fun verifyClaimedManagerUnknownOutcome(
         replacement.validate()
         check(synchronized(observed) { observed.count { it === ruleset } } == 1)
         operation.close()
-        directOwner?.close()
+        directOwner?.retire()
         check(replacement.descriptor.isLiveForIo())
     } finally {
-        reused.forEach { it.close() }
+        reused.forEach { it.retire() }
     }
 }
 
@@ -715,7 +715,7 @@ internal fun verifyPreReturnOutcome(
     } finally {
         runtime.drain(Duration.ofSeconds(5))
         val retained = fd.get()
-        reused.forEach { it.close() }
+        reused.forEach { it.retire() }
         if (!closeThenError && retained != null && retained.isLiveForIo()) {
             original.fileSystem.close(retained)
             retained.markClosed()
@@ -901,7 +901,7 @@ internal fun capturePendingSlotFailureWithHook(
             check(!validator.isAlive && validationFailure.get() == null)
         }
     } finally {
-        pendingOwner.close()
+        pendingOwner.retire()
     }
 }
 
@@ -939,7 +939,7 @@ internal fun closeDirectTeardown(
         runtime?.drain(Duration.ofSeconds(5))
     } finally {
         try {
-            owner?.close()
+            owner?.retire()
         } finally {
             try {
                 restoreProvider?.invoke()

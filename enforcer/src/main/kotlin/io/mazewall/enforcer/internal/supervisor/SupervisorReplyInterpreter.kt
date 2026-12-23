@@ -16,6 +16,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.NewFdFlags
 import io.mazewall.platform.seccomp.UserNotifReply
@@ -61,7 +62,7 @@ internal class SupervisorReplyInterpreter(
     ): NotificationWork {
         val errno = when (val target = effect.target) {
             is SupervisorDescriptorResult.Denied -> target.errno
-            is SupervisorDescriptorResult.Opened -> target.descriptor.use { NativeConstants.EPERM }
+            is SupervisorDescriptorResult.Opened -> target.descriptor.retireAfter { NativeConstants.EPERM }
         }
         // Register rewriting is not implemented by the JVM peer.  Do not inject an
         // executable into the tracee before the peer can consume that ownership: a
@@ -102,7 +103,7 @@ internal class SupervisorReplyInterpreter(
                         .warning("Unsupported tracee authority: ${effect.authority}; notification=${context.id}; denied with EPERM")
                     sendError(context, NativeConstants.EPERM)
                 }
-                is SupervisorReplyEffect.AddFdAndReply -> effect.descriptor.use { injectReply(context, it, effect.flags) }
+                is SupervisorReplyEffect.AddFdAndReply -> effect.descriptor.retireAfter { injectReply(context, it, effect.flags) }
                 is SupervisorReplyEffect.AcceptedSocket -> acceptedReply(effect, context)
                 is SupervisorReplyEffect.SecureExecAndReply -> secureExec(effect, context)
                 is SupervisorReplyEffect.Recycle -> ReplyExecutionResult.ReplyFailed.unconfirmed(IllegalStateException(effect.reason))
@@ -116,7 +117,7 @@ internal class SupervisorReplyInterpreter(
         effect: SupervisorReplyEffect.AcceptedSocket,
         context: SupervisorReplyContext,
     ): ReplyExecutionResult =
-        effect.descriptor.use { descriptor ->
+        effect.descriptor.retireAfter { descriptor ->
             val snapshot = effect.address
             val address = arena.allocate(maxOf(1, snapshot.size).toLong())
             io.mazewall.ffi.memory.ManagedSegment
@@ -203,7 +204,7 @@ internal class SupervisorReplyInterpreter(
     ): ReplyExecutionResult =
         when (val target = effect.target) {
             is SupervisorDescriptorResult.Denied -> abortExec(effect.request, context, target.errno)
-            is SupervisorDescriptorResult.Opened -> target.descriptor.use { abortExec(effect.request, context, NativeConstants.EPERM) }
+            is SupervisorDescriptorResult.Opened -> target.descriptor.retireAfter { abortExec(effect.request, context, NativeConstants.EPERM) }
         }
 
     context(arena: NativeArena)

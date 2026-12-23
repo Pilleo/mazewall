@@ -13,26 +13,40 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.Retireable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 
 /** Owns the Live validation socket without interpreting Legacy validation requests. */
 internal class LiveInstallationLifetime(
     private val owner: Thread,
     private val native: NativeEngine,
     private val receipt: LiveValidationTransport?,
-) : AutoCloseable {
+) : Retireable {
     constructor(owner: Thread, native: NativeEngine) : this(owner, native, null)
 
     private companion object {
         const val RETIRE_TIMEOUT_SECONDS = 5L
     }
 
-    private val stopped = AtomicBoolean(false)
+    private sealed interface OwnerPhase {
+        val watcherOrNull: Thread?
+        val failureOrNull: Throwable?
+
+        data class Active(
+            override val watcherOrNull: Thread? = null,
+        ) : OwnerPhase {
+            override val failureOrNull: Throwable? = null
+        }
+
+        data class Stopped(
+            override val failureOrNull: Throwable? = null,
+            override val watcherOrNull: Thread? = null,
+        ) : OwnerPhase
+    }
+
+    @Volatile private var phase: OwnerPhase = OwnerPhase.Active()
     private val completed = CountDownLatch(1)
-    private var failure: Throwable? = null
-    private var watcher: Thread? = null
 
     @Volatile private var reactor: Thread? = null
 
@@ -49,30 +63,35 @@ internal class LiveInstallationLifetime(
     @Volatile private var endpoint: LiveObservationEndpoint? = null
 
     @Synchronized
-    fun healthFailure(): Throwable? = failure
+    fun healthFailure(): Throwable? = phase.failureOrNull
 
     @Synchronized
     fun requireReusable() {
-        val cause = failure
-        if (stopped.get() || cause != null) {
-            throw IllegalStateException("Permanent Live supervisor installation failed or retired; use a new platform thread", cause)
+        val current = phase
+        if (current is OwnerPhase.Stopped) {
+            throw IllegalStateException("Permanent Live supervisor installation failed or retired; use a new platform thread", current.failureOrNull)
         }
     }
 
     @Synchronized
     fun start() {
-        if (watcher != null) return
-        watcher = Thread({
+        val current = phase
+        if (current.watcherOrNull != null) return
+        val started = Thread({
             try {
                 owner.join()
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             } finally {
-                close()
+                retire()
             }
         }, "live-supervisor-owner-${owner.threadId()}").apply {
             isDaemon = true
             start()
+        }
+        phase = when (current) {
+            is OwnerPhase.Active -> current.copy(watcherOrNull = started)
+            is OwnerPhase.Stopped -> current.copy(watcherOrNull = started)
         }
     }
 
@@ -125,10 +144,10 @@ internal class LiveInstallationLifetime(
             check(SupervisorValidationDecoder.handshake(ack) == SupervisorValidationDecodeResult.HandshakeAccepted) { "Invalid Live listener acknowledgement" }
             val installed = receipt?.install(socket)
             endpoint = installed
-            if (stopped.get()) installed?.revoke()
+            if (phase is OwnerPhase.Stopped) installed?.revoke()
             ready.countDown()
             var sequence = 0L
-            while (!stopped.get()) {
+            while (phase is OwnerPhase.Active) {
                 val idleCap = ConfinedDeadline.mint(native) { TimeUnit.SECONDS.toNanos(1) }
                 if (!channel.pollObservationInput(idleCap)) continue
                 // mint clamps this once to the existing maximum; the offered deadline can only shorten it.
@@ -183,7 +202,7 @@ internal class LiveInstallationLifetime(
 
         override fun physicallyExited(): Boolean = resolved.count == 0L && started?.isAlive != true
 
-        override fun failure(): Throwable? = synchronized(this@LiveInstallationLifetime) { failure }
+        override fun failure(): Throwable? = synchronized(this@LiveInstallationLifetime) { phase.failureOrNull }
 
         override fun awaitPhysicalExit() {
             requireNotReceiverThread()
@@ -213,27 +232,37 @@ internal class LiveInstallationLifetime(
     }
 
     fun fail(cause: Throwable) {
-        stopped.set(true)
+        synchronized(this) {
+            val current = phase
+            phase = OwnerPhase.Stopped(current.failureOrNull, current.watcherOrNull)
+        }
         val cleanup = ResourceRetirement()
         cleanup.attempt { endpoint?.revoke() }
         val revokeFailure = cleanup.finishFailure()
         val retained = if (revokeFailure == null) cause else CleanupFailures.merge(cause, revokeFailure)
-        synchronized(this) { failure = CleanupFailures.merge(failure, retained) }
+        synchronized(this) {
+            val current = phase
+            phase = OwnerPhase.Stopped(CleanupFailures.merge(current.failureOrNull, retained), current.watcherOrNull)
+        }
     }
 
     fun closeAndAwait() {
-        close()
+        retire()
         check(Thread.currentThread() !== reactor) { "Live listener cannot await its own retirement" }
         SocketCleanup.await(TimeUnit.SECONDS.toNanos(RETIRE_TIMEOUT_SECONDS)) { completed.await(it, TimeUnit.NANOSECONDS) }
-        synchronized(this) { failure }?.let { throw it }
+        synchronized(this) { phase.failureOrNull }?.let { throw it }
     }
 
-    override fun close() {
-        stopped.set(true)
+    override fun retire() {
+        val currentWatcher = synchronized(this) {
+            val current = phase
+            phase = OwnerPhase.Stopped(current.failureOrNull, current.watcherOrNull)
+            current.watcherOrNull
+        }
         try {
             endpoint?.revoke()
         } finally {
-            synchronized(this) { watcher }?.interrupt()
+            currentWatcher?.interrupt()
         }
     }
 }

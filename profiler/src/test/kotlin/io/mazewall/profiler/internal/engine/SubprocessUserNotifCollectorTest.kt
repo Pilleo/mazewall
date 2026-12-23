@@ -511,7 +511,7 @@ class SubprocessUserNotifCollectorTest {
         val collector = SubprocessUserNotifCollector(engine, Arch.AMD64, 10, SubprocessIoUringMode.DENY)
         collector.requestStop()
         assertEquals(1, writes)
-        collector.close()
+        collector.retire()
         collector.requestStop()
         assertEquals(1, writes)
     }

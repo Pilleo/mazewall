@@ -2,6 +2,7 @@ package io.mazewall.ffi.enforcer.internal
 
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.Retireable
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -13,7 +14,7 @@ internal class ImplementationArtifact private constructor(
     private val origin: DeploymentOrigin,
     private val tree: ExplodedArtifact?,
     private val inputs: List<String>,
-) : AutoCloseable {
+) : Retireable {
     val generation: String = generationDirect(path.identity, origin.nestedEntry, tree?.generation, inputs)
 
     fun validate() {
@@ -44,10 +45,10 @@ internal class ImplementationArtifact private constructor(
         requireSelectedBytes(selected, pinned)
     }
 
-    override fun close() {
+    override fun retire() {
         val cleanup = ResourceRetirement()
-        tree?.let { cleanup.attempt(it::close) }
-        cleanup.attempt(path::close)
+        tree?.let { cleanup.attempt(it::retire) }
+        cleanup.attempt(path::retire)
         cleanup.finish()
     }
 
@@ -165,8 +166,8 @@ internal class ImplementationArtifact private constructor(
                 },
                 cleanup = {
                     if (!committed) {
-                        tree?.let { attempt(it::close) }
-                        attempt(path::close)
+                        tree?.let { attempt(it::retire) }
+                        attempt(path::retire)
                     }
                 },
             )

@@ -33,7 +33,7 @@ class PortalBrokerOwnershipTest {
                 }
             }
             check(starting.await(5, TimeUnit.SECONDS))
-            owner.close()
+            owner.retire()
             assertFailsWith<java.util.concurrent.ExecutionException> { acquisition.get(5, TimeUnit.SECONDS) }
             assertEquals(1, closes.get())
         }
@@ -55,8 +55,8 @@ class PortalBrokerOwnershipTest {
             owner.acquire("group", { error("the failed owner must remain registered") }) {}
         }
         assertSame(fatal, joined)
-        owner.close()
-        owner.close()
+        owner.retire()
+        owner.retire()
         assertEquals(2, calls.get())
     }
 
@@ -77,7 +77,7 @@ class PortalBrokerOwnershipTest {
                     }) { starts.incrementAndGet() }
                 }
                 check(acquired.await(5, TimeUnit.SECONDS))
-                val closing = threads.submit { owner.close() }
+                val closing = threads.submit { owner.retire() }
                 val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
                 while (owner.isAccepting() && System.nanoTime() < deadline) Thread.yield()
                 assertFalse(owner.isAccepting())
@@ -99,10 +99,10 @@ class PortalBrokerOwnershipTest {
         val owner = PortalBrokerOwnership<AutoCloseable>(5_000L)
         val attempts = AtomicInteger()
         owner.acquire("group", { AutoCloseable { if (attempts.incrementAndGet() == 1) throw IOException("close-before-native-dispatch") } }) {}
-        assertFailsWith<IOException> { owner.close() }
+        assertFailsWith<IOException> { owner.retire() }
         assertFalse(owner.isAccepting())
-        owner.close()
-        owner.close()
+        owner.retire()
+        owner.retire()
         assertEquals(2, attempts.get())
     }
 
@@ -121,7 +121,7 @@ class PortalBrokerOwnershipTest {
             owner.acquire("group", { AutoCloseable { closes.incrementAndGet() } }) { throw fatal }
         }
         assertTrue(failure === fatal)
-        owner.close()
+        owner.retire()
         assertEquals(1, closes.get())
     }
 
@@ -135,11 +135,11 @@ class PortalBrokerOwnershipTest {
                 if (attempts.incrementAndGet() == 1) throw fatal
             }
         }) {}
-        val firstFailure = assertFailsWith<AssertionError> { owner.close() }
+        val firstFailure = assertFailsWith<AssertionError> { owner.retire() }
         assertSame(fatal, firstFailure)
         assertFalse(owner.isAccepting())
         // Subsequent close retries cleanup instead of returning silently from a stuck Closing state.
-        owner.close()
+        owner.retire()
         assertEquals(2, attempts.get())
     }
 
@@ -150,7 +150,7 @@ class PortalBrokerOwnershipTest {
         val secondFailure = AssertionError("second-close-fatal")
         owner.acquire("group-a", { AutoCloseable { throw firstFailure } }) {}
         owner.acquire("group-b", { AutoCloseable { throw secondFailure } }) {}
-        val thrown = assertFailsWith<Throwable> { owner.close() }
+        val thrown = assertFailsWith<Throwable> { owner.retire() }
         assertFalse(owner.isAccepting())
         val allCauses = listOf(thrown) + thrown.suppressed.toList()
         assertTrue(firstFailure in allCauses)

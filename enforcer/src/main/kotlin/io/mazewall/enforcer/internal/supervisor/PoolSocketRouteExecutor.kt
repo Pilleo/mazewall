@@ -2,6 +2,7 @@ package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.NewFdFlags
 import io.mazewall.platform.lifecycle.Tid
 import java.util.concurrent.CompletableFuture
@@ -10,7 +11,7 @@ import java.util.concurrent.CompletableFuture
 internal class PoolSocketRouteExecutor(
     private val descriptors: TraceeDescriptorImporter,
     private val session: SocketHelperPool.Session,
-) : AutoCloseable {
+) : Retireable {
     fun connect(
         tid: Tid,
         fd: Int,
@@ -43,7 +44,7 @@ internal class PoolSocketRouteExecutor(
                             transferred = true
                         }
                     } finally {
-                        if (!transferred) result.descriptor.close()
+                        if (!transferred) result.descriptor.retire()
                     }
                 }
             }
@@ -60,7 +61,7 @@ internal class PoolSocketRouteExecutor(
             is SupervisorDescriptorResult.Opened -> session.submit(operation, imported.descriptor).thenApply(map)
         }
 
-    override fun close() = session.close()
+    override fun retire() = session.retire()
 
     fun cancel() = session.cancel()
 }

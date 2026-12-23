@@ -9,6 +9,7 @@ import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
 import io.mazewall.ffi.networking.UnixPeerCredentials
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
@@ -69,7 +70,7 @@ internal object SupervisorDaemon {
         ) -> Unit = { socket -> UnixPeerCredentials.verifyPeer(native, socket, parentPid) }
         val exitCode =
             when (mode) {
-                PoolProvisioning.Legacy -> SupervisorDaemonEngine(socketPath, engine = native, peerAuthenticator = peerAuth).use(::runEngine)
+                PoolProvisioning.Legacy -> SupervisorDaemonEngine(socketPath, engine = native, peerAuthenticator = peerAuth).retireAfter(::runEngine)
                 PoolProvisioning.PrestartedConfined -> {
                     val parentPidInt = Math.toIntExact(parentPid)
                     val parentPgid =
@@ -101,7 +102,7 @@ internal object SupervisorDaemon {
                                 verifyProcTaskStatus = true,
                             )
                         },
-                    ).use(::runEngine)
+                    ).retireAfter(::runEngine)
                 }
             }
         if (exitCode != 0) exitProcess(exitCode)

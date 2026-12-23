@@ -54,7 +54,7 @@ class SuppressionRationaleArchitectureTest {
         val lines = repoRoot.resolve("config/detekt/detekt.yml").readLines()
         val start = lines.indexOfFirst { it.trim() == "MissingUseCall:" }
         assertTrue(start >= 0, "MissingUseCall section not found in config/detekt/detekt.yml")
-        val (entries, violations) = parseAndValidateIgnoreClass(lines, start)
+        val (entries, violations) = parseAndValidateIgnoreClass(repoRoot, lines, start)
         assertTrue(
             violations.isEmpty(),
             "MissingUseCall.ignoreClass policy violations:\n  " + violations.joinToString("\n  "),
@@ -98,15 +98,21 @@ class SuppressionRationaleArchitectureTest {
         val entries = mutableListOf<String>()
         val seen = mutableSetOf<String>()
         val violations = mutableListOf<String>()
+        val ruleIndent = lines[ruleStart].indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
         var inExcludes = false
         var currentGroupHasComment = false
         for (i in (ruleStart + 1) until lines.size) {
-            val trimmed = lines[i].trim()
+            val rawLine = lines[i]
+            val trimmed = rawLine.trim()
+            if (trimmed.isEmpty()) continue
+            val indent = rawLine.indexOfFirst { !it.isWhitespace() }
+            if (!trimmed.startsWith("#") && indent <= ruleIndent) break
+            if (trimmed == "excludes: []") break
             if (trimmed == "excludes:") {
                 inExcludes = true
                 continue
             }
-            if (!inExcludes || trimmed.isEmpty()) continue
+            if (!inExcludes) continue
             if (trimmed.startsWith("#")) {
                 currentGroupHasComment = true
                 continue
@@ -114,25 +120,36 @@ class SuppressionRationaleArchitectureTest {
             if (!trimmed.startsWith("- ")) break
             val pattern = trimmed.removePrefix("- ").trim().removeSurrounding("\"")
             entries += pattern
-            if (!currentGroupHasComment) {
-                violations += "missing group rationale comment before: $pattern"
-            }
-            if (!seen.add(pattern)) {
-                violations += "duplicate exclude entry: $pattern"
-            }
-            if (!pattern.startsWith("**/")) {
-                violations += "exclude entry must start with '**/' for base-path independence: $pattern"
-            } else {
-                val suffix = pattern.removePrefix("**/")
-                if (allActiveKotlinFiles.none { it.endsWith("/$suffix") }) {
-                    violations += "stale exclude entry does not match any active src/main Kotlin file: $pattern"
-                }
-            }
+            validateConcurrentExcludeEntry(pattern, currentGroupHasComment, seen, allActiveKotlinFiles, violations)
         }
         return entries to violations
     }
 
+    private fun validateConcurrentExcludeEntry(
+        pattern: String,
+        hasGroupComment: Boolean,
+        seen: MutableSet<String>,
+        allActiveKotlinFiles: List<String>,
+        violations: MutableList<String>,
+    ) {
+        if (!hasGroupComment) {
+            violations += "missing group rationale comment before: $pattern"
+        }
+        if (!seen.add(pattern)) {
+            violations += "duplicate exclude entry: $pattern"
+        }
+        if (!pattern.startsWith("**/")) {
+            violations += "exclude entry must start with '**/' for base-path independence: $pattern"
+            return
+        }
+        val suffix = pattern.removePrefix("**/")
+        if (allActiveKotlinFiles.none { it.endsWith("/$suffix") }) {
+            violations += "stale exclude entry does not match any active src/main Kotlin file: $pattern"
+        }
+    }
+
     private fun parseAndValidateIgnoreClass(
+        repoRoot: Path,
         lines: List<String>,
         missingUseCallStart: Int,
     ): Pair<List<String>, List<String>> {
@@ -145,6 +162,15 @@ class SuppressionRationaleArchitectureTest {
                 "java.io.StringReader",
                 "java.io.StringWriter",
             )
+        val apiText =
+            Files.walk(repoRoot).use { stream ->
+                stream
+                    .filter { path ->
+                        val normalized = path.toString().replace('\\', '/')
+                        !normalized.contains("/.git/") && !normalized.contains("/build/") && normalized.endsWith(".api")
+                    }.toList()
+                    .joinToString("\n") { it.readLines().joinToString("\n") }
+            }
         val entries = mutableListOf<String>()
         val violations = mutableListOf<String>()
         var inIgnoreList = false
@@ -163,7 +189,7 @@ class SuppressionRationaleArchitectureTest {
             if (!trimmed.startsWith("- ")) break
             val className = trimmed.removePrefix("- ").trim().removeSurrounding("\"")
             entries += className
-            validateIgnoreClassEntry(className, currentGroupHasComment, allowedJdkStreams, violations)
+            validateIgnoreClassEntry(className, currentGroupHasComment, allowedJdkStreams, apiText, violations)
         }
         return entries to violations
     }
@@ -172,6 +198,7 @@ class SuppressionRationaleArchitectureTest {
         className: String,
         hasGroupComment: Boolean,
         allowedJdkStreams: Set<String>,
+        apiText: String,
         violations: MutableList<String>,
     ) {
         if (!hasGroupComment) {
@@ -182,6 +209,23 @@ class SuppressionRationaleArchitectureTest {
         }
         if (!className.startsWith("io.mazewall.") && className !in allowedJdkStreams) {
             violations += "unexpected non-Mazewall class in MissingUseCall.ignoreClass: $className"
+        }
+        if (className.startsWith("io.mazewall.") && className !in ALLOWED_JDK_OR_API_ADAPTERS && !isDeclaredInApi(className, apiText)) {
+            violations +=
+                "internal Mazewall class '$className' must migrate to Retireable instead of being listed in MissingUseCall.ignoreClass"
+        }
+    }
+
+    private fun isDeclaredInApi(
+        fqName: String,
+        apiText: String,
+    ): Boolean {
+        val parts = fqName.split(".")
+        return parts.indices.any { split ->
+            val candidate =
+                parts.take(split + 1).joinToString("/") +
+                    if (split + 1 < parts.size) "$" + parts.drop(split + 1).joinToString("$") else ""
+            Regex("""class ${Regex.escape(candidate)}(?: |:|\n)""").containsMatchIn(apiText)
         }
     }
 
@@ -235,12 +279,23 @@ class SuppressionRationaleArchitectureTest {
                 "test-support/shared/src/main",
             )
 
-        // Ratchet cap: 6 pure in-memory JDK streams + 105 audited Mazewall domain classes whose
-        // ownership transfers out of factories or across ResourceRetirement / field lifetimes.
-        const val MAX_MISSING_USE_IGNORE_ENTRIES = 109
+        // Explicit JDK InputStream/OutputStream/ExecutorService or public interface adapters that cannot migrate to Retireable.
+        val ALLOWED_JDK_OR_API_ADAPTERS =
+            setOf(
+                "io.mazewall.enforcer.internal.ContainedExecutorWrapper",
+                "io.mazewall.enforcer.subprocess.RealSubprocessChannel",
+                "io.mazewall.platform.subprocess.SubprocessPipeInputStream",
+                "io.mazewall.platform.subprocess.SubprocessPipeOutputStream",
+                "io.mazewall.profiler.internal.NativeSocketInputStream",
+                "io.mazewall.profiler.internal.scoped.ScopedBehaviorEngine.ActiveScopeHandle",
+            )
 
-        // Ratchet cap for pre-existing legacy concurrent coordinators pending sealed state machine refactoring.
-        const val MAX_CONCURRENT_STATE_BUDGET_EXCLUDES = 27
+        // Ratchet cap: 6 pure in-memory JDK streams + 16 public *.api AutoCloseable types + 6 JDK/public-interface adapters.
+        // Zero pure internal Mazewall classes allowed.
+        const val MAX_MISSING_USE_IGNORE_ENTRIES = 28
+
+        // Zero exclusions allowed: all legacy concurrent coordinators now use sealed state machines.
+        const val MAX_CONCURRENT_STATE_BUDGET_EXCLUDES = 0
     }
 
     private fun findRepoRoot(): Path {

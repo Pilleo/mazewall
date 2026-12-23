@@ -6,6 +6,7 @@ import io.mazewall.enforcer.subprocess.SubprocessLauncher
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.SpawnCapabilities
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.syscall.Arch
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -113,7 +114,7 @@ internal class PreExecLandlockLauncherTest {
                 redirects = ProcessRedirects(Redirect.PIPE, Redirect.PIPE, Redirect.PIPE, redirectErrorStream = true),
             )
         // Use abi=5 so signalScopedByLandlock=false is covered, without touching real /dev devices in MockNativeEngine:
-        io.mazewall.platform.subprocess.SubprocessEpollPoller(engine, threadName = "test-preexec-poller").use { poller ->
+        io.mazewall.platform.subprocess.SubprocessEpollPoller(engine, threadName = "test-preexec-poller").retireAfter { poller ->
             val outcome =
                 SubprocessLauncher.startLandlockOnly(
                     spec = spec,

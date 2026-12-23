@@ -148,7 +148,7 @@ internal class TraceeAuthorityNotificationWork(
         }, result)
     }
 
-    override fun close() {
+    override fun retire() {
         val previous = phase
         if (previous is Phase.Closed) return
         phase = Phase.Closed
@@ -157,11 +157,11 @@ internal class TraceeAuthorityNotificationWork(
             is Phase.AwaitingSnapshot -> disposeWhenDone(previous.pending)
             is Phase.AwaitingVerdict -> disposeWhenDone(previous.pending)
             is Phase.AwaitingResult -> disposeWhenDone(previous.pending)
-            is Phase.PreparingExec -> cleanup.attempt { previous.work.close() }
-            is Phase.ReplyOffered -> cleanup.attempt { previous.handoff.close() }
+            is Phase.PreparingExec -> cleanup.attempt { previous.work.retire() }
+            is Phase.ReplyOffered -> cleanup.attempt { previous.handoff.retire() }
             Phase.Closed -> Unit
         }
-        cleanup.attempt(job::close)
+        cleanup.attempt(job::retire)
         cleanup.attempt(session::cancel)
         cleanup.rethrow()
     }

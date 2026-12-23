@@ -65,7 +65,7 @@ class SupervisorAcceptIntegrationTest : BaseIntegrationTest() {
         val raw = Executors.newSingleThreadExecutor()
         val readOnly = if (peer == Peer.READ_ONLY) LinuxNative.fileSystem.mmap(0, 4096, MmapProt(1), MmapFlags(0x22), FileDescriptor.ANON, 0).getOrThrow("mmap") else 0L
         try {
-            listeningSocket().use { listener ->
+            listeningSocket().retireAfter { listener ->
                 Socket("127.0.0.1", port(listener)).use { client ->
                     val future = raw.submit<LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>> {
                         runContainedAccept(policy, scopingPolicy, peer, listener, readOnly)
@@ -137,7 +137,7 @@ class SupervisorAcceptIntegrationTest : BaseIntegrationTest() {
         if (peer == Peer.READ_ONLY) {
             assertEquals(14, assertInstanceOf(SupervisorDescriptorResult.Denied::class.java, observed).errno)
         } else {
-            assertInstanceOf(SupervisorDescriptorResult.Opened::class.java, observed).descriptor.close()
+            assertInstanceOf(SupervisorDescriptorResult.Opened::class.java, observed).descriptor.retire()
         }
         assertTrue(authorized.get() > 0, "JVM policy must authorize the request before helper execution")
     }

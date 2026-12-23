@@ -85,7 +85,7 @@ internal object ContainedExecutorSeccompInstaller {
                 fallback = attempt.fallback,
                 progress = attempt.snapshot(),
                 cetOutcome = attempt.cetOutcome,
-                supervisorRegistration = supervisorRegistration,
+                supervisorRegistration = AutoCloseable(supervisorRegistration::retire),
             )
         } else {
             InstallationReceipt.installed(

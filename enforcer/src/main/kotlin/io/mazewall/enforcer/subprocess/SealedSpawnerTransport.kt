@@ -6,10 +6,11 @@ import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.fd.close
 
 /** Framed message + descriptor transport boundary for testing and real `SOCK_SEQPACKET` IPC. */
-internal interface SealedSpawnerTransport : AutoCloseable {
+internal interface SealedSpawnerTransport : Retireable {
     val rawFd: Int
 
     fun writeRequest(payload: ByteArray)
@@ -56,7 +57,7 @@ internal class SeqpacketSpawnerTransport(
             rejectAnyAncillary = rejectAnyAncillary,
         )
 
-    override fun close() {
+    override fun retire() {
         if (socket.isLiveForIo()) {
             socket.close(engine.fileSystem)
         }

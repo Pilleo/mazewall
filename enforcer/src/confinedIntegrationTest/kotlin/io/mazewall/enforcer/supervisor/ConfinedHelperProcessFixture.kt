@@ -31,6 +31,7 @@ import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.process.JavaAgentSelection
@@ -255,15 +256,15 @@ internal object ConfinedHelperProcessFixture {
         val tracker = ChildTracker()
         try {
             try {
-                createConfinedPool(workspace, tracker, observeChild).use { pool ->
+                createConfinedPool(workspace, tracker, observeChild).retireAfter { pool ->
                     exercisePoolCase(pool, workspace, tracker, observeChild)
                 }
             } finally {
-                if (tracker.child?.isAlive != true) workspace.plan.close()
+                if (tracker.child?.isAlive != true) workspace.plan.retire()
             }
         } finally {
-            if (tracker.child?.isAlive != true) workspace.resources.close()
-            workspace.wrongRoot?.close()
+            if (tracker.child?.isAlive != true) workspace.resources.retire()
+            workspace.wrongRoot?.retire()
         }
         check(tracker.child?.isAlive == false)
         if (workspace.childEffects) verifyChildEffectEvidence(selected, workspace.childLog)
@@ -370,7 +371,7 @@ internal object ConfinedHelperProcessFixture {
         val setupStarted = System.nanoTime()
         val cap = ConfinedDeadline.mint(workspace.native) { 5_000_000_000L }
         val session = pool.reserveConfined(workspace.plan, cap)
-        session.use {
+        session.retireAfter {
             val ready = session.setupConfined(cap).get(6, TimeUnit.SECONDS)
             if (workspace.fault.setupFault) {
                 verifySetupRejected(workspace, ready, setupStarted)
@@ -442,7 +443,7 @@ internal object ConfinedHelperProcessFixture {
     ) {
         val result = session.readConfined(request, ConfinedDeadline.mint(native) { 5_000_000_000L }).get(6, TimeUnit.SECONDS)
         check(result is SupervisorDescriptorResult.Opened) { "Allowed helper read refused: $result" }
-        result.descriptor.use { owner ->
+        result.descriptor.retireAfter { owner ->
             val bytes = NativeArena.ofConfined().use { arena ->
                 val buffer = arena.allocate(64)
                 val count = native.memory.read(owner.handle, buffer, 64).getOrThrow("allowed direct FD read")
@@ -476,7 +477,7 @@ internal object ConfinedHelperProcessFixture {
                 ConfinedDeadline.mint(workspace.native) { 5_000_000_000L },
             ).get(6, TimeUnit.SECONDS)
         check(supportResult is SupervisorDescriptorResult.Opened)
-        supportResult.descriptor.use { owner ->
+        supportResult.descriptor.retireAfter { owner ->
             val digest = MessageDigest.getInstance("SHA-256")
             NativeArena.ofConfined().use { arena ->
                 val buffer = arena.allocate(65536)
@@ -856,7 +857,7 @@ internal object ConfinedHelperProcessFixture {
             try {
                 SocketHelperMain.main(args.drop(2).toTypedArray())
             } finally {
-                preopen?.close()
+                preopen?.retire()
             }
         }
     }

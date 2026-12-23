@@ -19,6 +19,8 @@ import io.mazewall.platform.engine.RuntimeSnapshot
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.Retireable
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.seccomp.DaemonSecurityAttestation
 import io.mazewall.seccomp.ProtectedProcessTarget
@@ -33,7 +35,7 @@ internal class ConfinedHelperConfinement(
     private val observations: HelperSecurityObservation,
     private val channelFd: Int,
     private val hostTarget: ProtectedProcessTarget? = null,
-) : AutoCloseable {
+) : Retireable {
     private val roots = mutableListOf<SupervisorOwnedFd>()
     private val reopen = OwnedProcFdReopen(native) { Files.readAttributes(it, BasicFileAttributes::class.java) }
     private val proc = PreparedPath.open(Path.of("/proc/self/fd"), native)
@@ -49,7 +51,7 @@ internal class ConfinedHelperConfinement(
             check(observations.observeRoot(owner.handle) == capability.identity) { "Helper root identity mismatch" }
             if (capability.purpose == HelperPurpose.RuntimeSupport) observations.requireContent(owner.handle, capability.contentDigest)
             roots.add(owner)
-        }, owner::close)
+        }, owner::retire)
     }
 
     fun seal(
@@ -76,7 +78,7 @@ internal class ConfinedHelperConfinement(
                     is LandlockFdOutcome.Ok -> created.fd
                     is LandlockFdOutcome.Err -> throw ConfinedHelperRejection(ConfinedRejectReason.Permission, created.errno)
                 }
-                SupervisorOwnedFd(ruleset, native.fileSystem).use {
+                SupervisorOwnedFd(ruleset, native.fileSystem).retireAfter {
                     val rules = LandlockRuleset<RulesetState.Building>(ruleset, native)
                     addRules(rules, manifest)
                     observations.requireRuntimeInventory(manifest, roots.map { owner -> owner.handle.value }.toSet() + setOf(proc.descriptor.value, channelFd, ruleset.value), native)
@@ -141,7 +143,7 @@ internal class ConfinedHelperConfinement(
     private fun health() {
         when (val result = reopen.reopenRegular(roots[1], SupervisorOwnedFd(proc.descriptor, native.fileSystem))) {
             is SupervisorDescriptorResult.Denied -> throw ConfinedHelperRejection(ConfinedRejectReason.Permission, result.errno)
-            is SupervisorDescriptorResult.Opened -> result.descriptor.use { owner ->
+            is SupervisorDescriptorResult.Opened -> result.descriptor.retireAfter { owner ->
                 val _ = observations.observeReadable(owner.handle, native)
                 NativeArena.ofConfined().use { arena ->
                     val buffer = arena.allocate(1)
@@ -151,10 +153,10 @@ internal class ConfinedHelperConfinement(
         }
     }
 
-    override fun close() {
+    override fun retire() {
         val cleanup = SocketCleanup()
-        roots.asReversed().forEach { cleanup.attempt(it::close) }
-        cleanup.attempt(proc::close)
+        roots.asReversed().forEach { cleanup.attempt(it::retire) }
+        cleanup.attempt(proc::retire)
         cleanup.rethrow()
     }
 }
