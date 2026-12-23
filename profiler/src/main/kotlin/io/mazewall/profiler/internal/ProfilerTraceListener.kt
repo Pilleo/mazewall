@@ -281,7 +281,9 @@ internal class ProfilerTraceListener(
                 val allocatedArena = arenaRef.get()
                 if (readerStarted) {
                     attempt { closeWithResult() }
-                    closeArenaIfPresent(allocatedArena)
+                    if (workerThread?.isAlive != true) {
+                        closeArenaIfPresent(allocatedArena)
+                    }
                 } else {
                     eventQueue.close()
                     closeArenaIfPresent(allocatedArena)

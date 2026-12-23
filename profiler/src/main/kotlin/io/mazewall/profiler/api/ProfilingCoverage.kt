@@ -85,9 +85,13 @@ internal class ProfileIntegrity internal constructor(
         boundBehaviorDigest: String? = this.boundBehaviorDigest,
     ): ProfileIntegrity = ProfileIntegrity(complete, warnings, boundBehaviorDigest)
 
-    override fun equals(other: Any?): Boolean = other is ProfileIntegrity && complete == other.complete && warnings == other.warnings
+    override fun equals(other: Any?): Boolean =
+        other is ProfileIntegrity &&
+            complete == other.complete &&
+            warnings == other.warnings &&
+            boundBehaviorDigest == other.boundBehaviorDigest
 
-    override fun hashCode(): Int = 31 * complete.hashCode() + warnings.hashCode()
+    override fun hashCode(): Int = (31 * complete.hashCode() + warnings.hashCode()) * 31 + (boundBehaviorDigest?.hashCode() ?: 0)
 }
 
 /**

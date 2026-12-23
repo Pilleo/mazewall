@@ -59,19 +59,17 @@ public class PortalChannel(
     private val ioGate = ReentrantLock()
     private var socketRetired = false
     private val received = ArrayList<Capability.ReadFd>(PortalFrame.MAX_FDS)
-    private val io = PortalIo(socket) { closed.get() }
-
-    init {
+    private val io: PortalIo =
         ResourceRetirement.runWithFailureRollback(
             action = {
                 require(sendPayloadLimit in 1..PortalFrame.MAX_PAYLOAD && receivePayloadLimit in 1..PortalFrame.MAX_PAYLOAD)
                 require(capabilityLimit in 0..PortalFrame.MAX_FDS)
+                PortalIo(socket) { closed.get() }
             },
             rollback = {
                 attempt { sockets.close(socket) }
             },
         )
-    }
 
     @MazewallInternal
     public fun configureTransportBounds(
@@ -307,6 +305,7 @@ internal fun openGrantedRead(
             LinuxNative.fileSystem
                 .open(arena.allocateFrom(rootDir.toAbsolutePath().toString()), rootFlags)
                 .getFdOrThrow("open grant root")
+        var rootClosed = false
         try {
             val how = arena.allocate(Layouts.OPEN_HOW_SIZE)
             how.writeLong(
@@ -333,11 +332,23 @@ internal fun openGrantedRead(
 
                 is LinuxNative.SyscallResult.Success -> {
                     val granted = opened.getFdOrThrow("open grant", FileDescriptorRole.Granted)
-                    return Capability.ReadFd(granted, provenance).requireRegularFile(relative)
+                    val readFd = Capability.ReadFd(granted, provenance).requireRegularFile(relative)
+                    rootClosed = true
+                    return ResourceRetirement.runWithFailureRollback(
+                        action = {
+                            rootFd.close(LinuxNative.fileSystem)
+                            readFd
+                        },
+                        rollback = {
+                            attempt { readFd.close() }
+                        },
+                    )
                 }
             }
         } finally {
-            rootFd.close(LinuxNative.fileSystem)
+            if (!rootClosed) {
+                rootFd.close(LinuxNative.fileSystem)
+            }
         }
     }
 }

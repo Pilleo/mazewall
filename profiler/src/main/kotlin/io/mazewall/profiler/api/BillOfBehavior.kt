@@ -89,12 +89,15 @@ public class BillOfBehavior(
             execs == other.execs &&
             connects == other.connects &&
             ioUringOps == other.ioUringOps &&
-        stackProfileStorage == other.stackProfileStorage
+        stackProfileStorage == other.stackProfileStorage &&
+            sbobEvidence == other.sbobEvidence
 
     override fun hashCode(): Int =
-        listOf(opens, fsWritePaths, syscalls, execs, connects, ioUringOps).hashCode() *
-            31 +
-            stackProfileStorage.hashCode()
+        (
+            listOf(opens, fsWritePaths, syscalls, execs, connects, ioUringOps).hashCode() *
+                31 +
+                stackProfileStorage.hashCode()
+        ) * 31 + sbobEvidence.hashCode()
 
     /**
      * Compiles this bill of behavior into a [io.mazewall.enforcer.api.Policy] starting from [base].

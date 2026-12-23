@@ -159,6 +159,7 @@ public sealed class TraceEvent {
             (copy as TraceEvent).execArgvEvidence = execArgvEvidence
         }
         if (this is Generic && copy is Generic && copy.syscallName == syscallName && copy.args == args) (copy as TraceEvent).connectEvidence = connectEvidence
+        jvmStackTraceStorage?.let { (copy as TraceEvent).jvmStackTraceStorage = it }
         return copy
     }
 

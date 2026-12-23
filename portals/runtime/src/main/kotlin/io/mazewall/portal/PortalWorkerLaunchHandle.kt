@@ -36,7 +36,19 @@ internal class DirectPortalWorkerLaunch(
     override val isAlive: Boolean get() = child.isAlive
     override val output: InputStream get() = child.inputStream
 
-    override fun terminate(deadline: Deadline?) = child.destroyForciblyWithDescendants()
+    override fun terminate(deadline: Deadline?) {
+        child.destroyForciblyWithDescendants()
+        try {
+            child.outputStream.close()
+        } catch (_: java.io.IOException) {
+            // Best-effort cleanup if the child already closed stdin.
+        }
+        try {
+            child.errorStream.close()
+        } catch (_: java.io.IOException) {
+            // Best-effort cleanup; redirectErrorStream merges stderr into stdout when configured.
+        }
+    }
 
     override fun awaitExit(
         timeout: Long,

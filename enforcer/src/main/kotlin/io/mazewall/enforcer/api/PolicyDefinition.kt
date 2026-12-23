@@ -240,7 +240,9 @@ public class PolicyDefinition<out S : PolicyScope>(
             allowedFsWritePaths == other.allowedFsWritePaths &&
             allowedFsExecutePaths == other.allowedFsExecutePaths &&
             customViolationPhrases == other.customViolationPhrases &&
-            customViolationRegexes == other.customViolationRegexes
+            regexKeys(customViolationRegexes) == regexKeys(other.customViolationRegexes)
+
+    private fun regexKeys(regexes: List<Regex>): List<Pair<String, Set<RegexOption>>> = regexes.map { it.pattern to it.options }
 
     override fun hashCode(): Int =
         java.util.Objects.hash(
@@ -258,7 +260,7 @@ public class PolicyDefinition<out S : PolicyScope>(
             tcpBindPolicy,
             allowIoUringWithKernelRestriction,
             customViolationPhrases,
-            customViolationRegexes,
+            regexKeys(customViolationRegexes),
         )
 
     override fun toString(): String =
@@ -350,7 +352,7 @@ public class PolicyDefinition<out S : PolicyScope>(
             val combinedTcpBind = policies.map { it.tcpBindPolicy }.reduce(TcpPortPolicy::intersect)
 
             val combinedPhrases = policies.flatMap { it.customViolationPhrases }.distinct()
-            val combinedRegexes = policies.flatMap { it.customViolationRegexes }.distinct()
+            val combinedRegexes = policies.flatMap { it.customViolationRegexes }.distinctBy { it.pattern to it.options }
 
             val allowIoUringRestricted = policies.all { it.allowIoUringWithKernelRestriction }
 

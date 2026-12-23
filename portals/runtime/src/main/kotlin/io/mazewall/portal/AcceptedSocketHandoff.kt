@@ -206,40 +206,48 @@ internal class AcceptedSocketHandoff(
             val handoff = AcceptedSocketHandoff(sockets::close)
             hooks.onCreated(handoff)
             return try {
-                executor.use {
-                    val accepted = executor.submit {
-                        try {
-                            handoff.publish(sockets.accept(listener))
-                        } finally {
-                            handoff.completeProducer()
-                        }
+                val accepted = executor.submit {
+                    try {
+                        handoff.publish(sockets.accept(listener))
+                    } finally {
+                        handoff.completeProducer()
                     }
-                    ResourceRetirement.runWithFailureRollback(
-                        action = {
-                            awaitClaim(handoff, accepted, deadline, label, pollSliceMs, isAlive, hooks.active)
-                                .also { hooks.onClaimed(handoff) }
-                        },
-                        rollback = {
-                            attempt { handoff.cancel() }
-                            attempt { terminate() }
-                            try {
-                                SocketChannel.open(UnixDomainSocketAddress.of(socketPath)).use { }
-                            } catch (pokeFailure: IOException) {
-                                record(pokeFailure)
-                            }
-                            accepted.cancel(true)
-                            hooks.onRollback(this, handoff)
-                        },
-                    )
                 }
+                ResourceRetirement.runWithFailureRollback(
+                    action = {
+                        awaitClaim(handoff, accepted, deadline, label, pollSliceMs, isAlive, hooks.active)
+                            .also { hooks.onClaimed(handoff) }
+                    },
+                    rollback = {
+                        attempt { handoff.cancel() }
+                        attempt { terminate() }
+                        try {
+                            SocketChannel.open(UnixDomainSocketAddress.of(socketPath)).use { }
+                        } catch (pokeFailure: IOException) {
+                            record(pokeFailure)
+                        }
+                        accepted.cancel(true)
+                        hooks.onRollback(this, handoff)
+                    },
+                )
             } finally {
+                executor.shutdownNow()
+                val terminated =
+                    try {
+                        executor.awaitTermination(TERMINATION_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        executor.isTerminated
+                    }
                 // A task cancelled before dispatch never runs the producer's finally.
-                if (executor.isTerminated) {
+                if (terminated) {
                     handoff.completeProducer()
                     hooks.onFinallyTerminated(handoff)
                 }
             }
         }
+
+        private const val TERMINATION_TIMEOUT_MS: Long = 1_000L
 
         private fun awaitClaim(
             handoff: AcceptedSocketHandoff,

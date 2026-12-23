@@ -33,6 +33,52 @@ class BillOfBehaviorTest {
     }
 
     @Test
+    fun `DTO equality and copy preserve sbobEvidence boundBehaviorDigest jvmStackTrace and openFlagsEvidence`() {
+        val evidence =
+            io.mazewall.profiler.compiler.SbobObservationEvidence(
+                openDetails =
+                    mapOf(
+                        "/tmp/input" to
+                            io.mazewall.profiler.compiler.ObservedOpenDetail(
+                                flagMasks = setOf(0L),
+                                hasIncompleteFlags = false,
+                                processes = setOf("java"),
+                            ),
+                    ),
+            )
+        val plain = BillOfBehavior(opens = setOf("/tmp/input"))
+        val withEvidence = BillOfBehavior.withEvidence(opens = setOf("/tmp/input"), sbobEvidence = evidence)
+        assertFalse(plain == withEvidence)
+        assertEquals(withEvidence, withEvidence.copy())
+        assertEquals(withEvidence.hashCode(), withEvidence.copy().hashCode())
+
+        val i1 = ProfileIntegrity(complete = true, warnings = emptyList(), boundBehaviorDigest = "aaa")
+        val i2 = ProfileIntegrity(complete = true, warnings = emptyList(), boundBehaviorDigest = "bbb")
+        assertFalse(i1 == i2)
+        assertEquals(i1, i1.copy())
+
+        val event = TraceEvent.Open(Tid(1), "OPENAT", "/tmp/a", 0L, 0)
+        event.jvmStackTrace = arrayOf(StackTraceElement("Pkg", "fn", "Pkg.kt", 10))
+        val copiedEvent = event.copy(tid = Tid(2))
+        assertEquals(1, copiedEvent.jvmStackTrace?.size)
+        assertEquals("fn", copiedEvent.jvmStackTrace?.single()?.methodName)
+
+        val obs =
+            ProfileObservation.Syscall(
+                correlation = ObservationCorrelation(1, Tid(1)),
+                source = ObservationSource.USER_NOTIF,
+                name = "OPENAT",
+                args = listOf(0L, 1L, 2L),
+                paths = listOf("/tmp/a"),
+                openFlags = 0L,
+                openFlagsEvidence = OpenFlagsEvidence.Complete(0L),
+            )
+        val copiedObs = obs.copy(openFlagsEvidence = OpenFlagsEvidence.Complete(64L))
+        assertEquals(64L, copiedObs.openFlags)
+        assertEquals(OpenFlagsEvidence.Complete(64L), copiedObs.openFlagsEvidence)
+    }
+
+    @Test
     fun `behavior and result snapshot stack-frame arrays`() {
         val event = TraceEvent(1, "OPEN", longArrayOf(1), listOf("/tmp"))
         val source = arrayOf(StackTraceElement("Original", "read", "File.kt", 1))

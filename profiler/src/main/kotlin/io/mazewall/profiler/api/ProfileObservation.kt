@@ -133,7 +133,13 @@ public sealed interface ProfileObservation {
             contextId: Long? = this.contextId,
             openFlagsEvidence: OpenFlagsEvidence? = if (openFlags == this.openFlags) this.openFlagsEvidence else openFlags?.let(OpenFlagsEvidence::Complete),
         ): Syscall {
-            val copied = Syscall(correlation, source, name, args, paths, openFlags, contextId, openFlagsEvidence)
+            val effectiveOpenFlags =
+                if (openFlags == this.openFlags && openFlagsEvidence != this.openFlagsEvidence) {
+                    (openFlagsEvidence as? OpenFlagsEvidence.Complete)?.value
+                } else {
+                    openFlags
+                }
+            val copied = Syscall(correlation, source, name, args, paths, effectiveOpenFlags, contextId, openFlagsEvidence)
             return if (name == this.name && paths === this.paths) {
                 copied.withPathResolution(pathResolution).withProcessContext(execArgvResolution, openerExecutable)
             } else {

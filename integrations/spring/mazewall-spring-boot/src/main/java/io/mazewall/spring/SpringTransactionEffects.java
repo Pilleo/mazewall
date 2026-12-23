@@ -25,8 +25,9 @@ public final class SpringTransactionEffects {
     public Completion lastCompletion() { return last.get(); }
 
     Object execute(InvocationDispatcher.Body body) throws Throwable {
-        if (CURRENT.get() != null) return body.proceed();
-        Scope scope = new Scope(nextInvocation.incrementAndGet(), Thread.currentThread());
+        Scope previous = CURRENT.get();
+        if (previous != null && previous.owner == this) return body.proceed();
+        Scope scope = new Scope(this, nextInvocation.incrementAndGet(), Thread.currentThread());
         CURRENT.set(scope);
         Throwable failure = null;
         try {
@@ -37,7 +38,8 @@ public final class SpringTransactionEffects {
         } finally {
             last.set(new Completion(scope.id, scope.worker.threadId(),
                     scope.transactions.stream().map(Effect::snapshot).toList(), failure, scope.diagnostic));
-            CURRENT.remove();
+            if (previous == null) CURRENT.remove();
+            else CURRENT.set(previous);
         }
     }
 
@@ -52,13 +54,18 @@ public final class SpringTransactionEffects {
     static Scope currentIfPresent() { return CURRENT.get(); }
 
     static final class Scope {
+        final SpringTransactionEffects owner;
         final long id;
         final Thread worker;
         final List<Effect> transactions = new ArrayList<>();
         Throwable recordedFailure;
         ContainmentDiagnostic diagnostic;
         SavepointRollback savepointRollback;
-        Scope(long id, Thread worker) { this.id = id; this.worker = worker; }
+        Scope(SpringTransactionEffects owner, long id, Thread worker) {
+            this.owner = owner;
+            this.id = id;
+            this.worker = worker;
+        }
         Effect add(Kind kind) {
             Effect effect = new Effect(transactions.size() + 1L, kind, worker.threadId());
             transactions.add(effect);

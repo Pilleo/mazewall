@@ -126,7 +126,9 @@ final class OwnerBoundDomainDelegate {
         boolean dispatch = false;
         synchronized (owner) {
             retirementRequested = true;
-            if (owner.phase() != DomainLifecycle.Phase.CLOSED) owner.setPhase(DomainLifecycle.Phase.DRAINING);
+            if (owner.phase() != DomainLifecycle.Phase.CLOSED && owner.phase() != DomainLifecycle.Phase.FAILED) {
+                owner.setPhase(DomainLifecycle.Phase.DRAINING);
+            }
             if (effectInFlight) {
                 automaticRetirementReserved = true;
                 return;
@@ -160,6 +162,7 @@ final class OwnerBoundDomainDelegate {
                 : result instanceof ManagedRuntimeAcquisitionStatus.Unknown unknown ? unknown.getHistory()
                 : result instanceof ManagedRuntimeAcquisitionStatus.Complete complete ? complete.getHistory() : null;
         Error fatalToDeliver = null;
+        Throwable retirementFailure;
         synchronized (owner) {
             failures.recordOwnerHistory(history);
             if (result instanceof ManagedRuntimeAcquisitionStatus.Pending
@@ -177,10 +180,10 @@ final class OwnerBoundDomainDelegate {
                     && failures.claimUnknownFatal(fatal)) {
                 fatalToDeliver = fatal;
             }
+            retirementFailure = failures.retirementFailure();
             retirementInFlight = false;
         }
         if (fatalToDeliver != null) throw fatalToDeliver;
-        Throwable retirementFailure = failures.retirementFailure();
         if (retirementFailure != null) {
             throw new IllegalStateException("Retirement outcome is opaque", retirementFailure);
         }
@@ -252,6 +255,6 @@ final class OwnerBoundDomainDelegate {
                 owned.getLiveWorkers(), owned.getUnfinishedInvocations(), retired);
     }
 
-    boolean isRetirementInFlight() { return retirementInFlight; }
-    Throwable startupFailure() { return failures.startupFailure(); }
+    boolean isRetirementInFlight() { synchronized (owner) { return retirementInFlight; } }
+    Throwable startupFailure() { synchronized (owner) { return failures.startupFailure(); } }
 }

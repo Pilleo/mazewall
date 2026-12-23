@@ -435,8 +435,7 @@ internal class SocketHelperPool private constructor(
             return checkNotNull(job.reapingForTest()) { "Expected active reap latch" }
         }
 
-        @Synchronized
-        internal fun isClosed(): Boolean = retired || closed
+        internal fun isClosed(): Boolean = synchronized(gate) { retired || closed }
     }
 
     internal inner class Job(
@@ -534,7 +533,8 @@ internal class SocketHelperPool private constructor(
             }
             // A worker may win retirement before its queued reaper runs. Drain that
             // task before reusing this slot, so stale cleanup cannot fill the queue.
-            reaping?.let { retired ->
+            val pendingReap = synchronized(gate) { reaping }
+            pendingReap?.let { retired ->
                 outcome.cleanup.attempt { SocketCleanup.await(TimeUnit.SECONDS.toNanos(CLEANUP_SECONDS)) { retired.await(it, TimeUnit.NANOSECONDS) } }
             }
         }
@@ -678,7 +678,8 @@ internal class SocketHelperPool private constructor(
         val cleanup = SocketCleanup()
         owners.forEach { cleanup.attempt(it::close) }
         cleanup.attempt { SocketCleanup.await(deadline - System.nanoTime()) { executor.awaitTermination(it, TimeUnit.NANOSECONDS) } }
-        if (!spent) {
+        val wasSpent = synchronized(gate) { spent }
+        if (!wasSpent) {
             helpers.entries.forEach { (thread, helper) ->
                 cleanup.attempt {
             helper.close()

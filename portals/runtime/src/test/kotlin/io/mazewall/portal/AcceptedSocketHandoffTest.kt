@@ -99,4 +99,51 @@ class AcceptedSocketHandoffTest {
             }
         }
     }
+
+    @Test
+    fun `acceptWithin returns in bounded time when accept ignores interruption`() {
+        withSocketPair { listener, peer ->
+            val blockAccept = java.util.concurrent.CountDownLatch(1)
+            val blockingSockets =
+                object : io.mazewall.platform.socket.SocketManager by RealSocketManager {
+                    override fun accept(
+                        serverFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+                    ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
+                        try {
+                            blockAccept.await(5, TimeUnit.SECONDS)
+                        } catch (_: InterruptedException) {
+                            // Intentionally ignore interrupt to simulate uninterruptible accept().
+                            java.util.concurrent.locks.LockSupport
+                                .parkNanos(TimeUnit.SECONDS.toNanos(5))
+                        }
+                        throw java.io.IOException("accept aborted")
+                    }
+                }
+            val startNanos = System.nanoTime()
+            try {
+                org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException::class.java) {
+                    AcceptedSocketHandoff.acceptWithin(
+                        listener = listener,
+                        socketPath = "/nonexistent/mazewall-bounded-accept.sock",
+                        deadline =
+                            io.mazewall.platform.lifecycle.Deadline
+                                .afterMillis(100),
+                        sockets = blockingSockets,
+                        label = "bounded-test",
+                        pollSliceMs = 50,
+                        isAlive = { true },
+                        terminate = {},
+                    )
+                }
+                val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
+                org.junit.jupiter.api.Assertions.assertTrue(
+                    elapsedMs < 3_500L,
+                    "acceptWithin must not wait indefinitely on uninterruptible accept (took ${elapsedMs}ms)",
+                )
+            } finally {
+                blockAccept.countDown()
+                if (peer.isLiveForIo()) RealSocketManager.close(peer)
+            }
+        }
+    }
 }

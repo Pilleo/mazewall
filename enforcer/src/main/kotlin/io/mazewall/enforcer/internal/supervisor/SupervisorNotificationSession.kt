@@ -40,6 +40,7 @@ internal class SupervisorNotificationSession(
             }
         }
         var acquired: SupervisorRouteDispatcher? = null
+        var createdDelegate: NotificationWork? = null
         return io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
             action = {
                 val delegate = if (authority != null) {
@@ -47,11 +48,15 @@ internal class SupervisorNotificationSession(
                 } else {
                     val dispatcher = SupervisorRouteDispatcher(engine, descriptors, helpers).also { acquired = it }
                     SupervisorNotificationWork(notification, response, deadline, preparation, exchange, dispatcher, replies, reportUncaught)
-                }
+                }.also { createdDelegate = it }
                 // SUPPRESSION-RATIONALE: [ownership-transfer] Returned NotificationWork is owned and closed by the session handler.
                 @Suppress("MissingUseCall")
                 object : NotificationWork {
                     private var retired = false
+
+                    override fun bindCompletionWakeup(wakeup: io.mazewall.platform.seccomp.daemon.NotificationCompletionWakeup) {
+                        delegate.bindCompletionWakeup(wakeup)
+                    }
 
                     context(arena: NativeArena)
                     override fun poll(): NotificationProgress = delegate.poll()
@@ -70,6 +75,7 @@ internal class SupervisorNotificationSession(
             },
             rollback = {
                 val cleanup = SocketCleanup()
+                cleanup.attempt { createdDelegate?.close() }
                 cleanup.attempt { acquired?.cancel() }
                 cleanup.attempt { capacity.close() }
                 cleanup.rethrow()
