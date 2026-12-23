@@ -120,11 +120,13 @@ public object SbobKernelLockdown {
                         "(detected supported=${caps.landlockSupported}, abi=${caps.landlockAbiVersion})",
                 )
             }
+            // Seccomp already denies BIND/LISTEN on all kernels; Landlock NET_BIND_TCP is defense-in-depth on ABI v4+.
+            val landlockDenyTcpBind = denyTcpBind && caps.landlockAbiVersion >= 4
             backend.applyProcessLandlockWriteAllowlist(
                 writablePaths = writePaths,
                 tsync = false,
                 denyExecute = denyExecute,
-                denyTcpBind = denyTcpBind,
+                denyTcpBind = landlockDenyTcpBind,
             )
         }
         if (plan.requiresIoUringPerTaskRestriction) {

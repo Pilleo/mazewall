@@ -53,10 +53,10 @@ public class PortalGrantRoots private constructor(
         issuer: PortalGrantIssuer,
         root: PortalGrantRootId,
         service: PortalServiceId,
-    ): PortalGrantProvenance? {
-        val allowed = recipients ?: return null
+    ): PortalGrantProvenance {
+        val allowed = recipients ?: return PortalGrantProvenance(issuer, root, recipient = null)
         require(PortalGrantRecipient(root, service) in allowed) { "Portal grant root ${root.value} is not authorized for ${service.value}" }
-        return PortalGrantProvenance(issuer, root, service)
+        return PortalGrantProvenance(issuer, root, recipient = service)
     }
 
     public companion object {

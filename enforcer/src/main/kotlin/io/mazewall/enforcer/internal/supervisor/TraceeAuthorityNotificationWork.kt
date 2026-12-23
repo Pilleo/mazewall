@@ -77,7 +77,7 @@ internal class TraceeAuthorityNotificationWork(
         }
         val notification = job.notification
         val header = NotifHeader(notification.nr, Tid(notification.pid), Arch.fromAudit(notification.arch), notification.arch, snapshot.ppid, notification.args)
-        val captured = JvmVerdictRequest(notification.id, header, snapshot.path, snapshot.address)
+        val captured = JvmVerdictRequest(notification.id, header, snapshot.resolvedPath ?: snapshot.path, snapshot.address)
         if (snapshot.route == SupervisorRoute.AskJvm) {
             phase = Phase.AwaitingVerdict(captured, exchange.begin(captured, deadline), current.pending)
         } else {

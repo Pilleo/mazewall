@@ -240,8 +240,8 @@ public object SubprocessLandlockComposer {
     private fun collectHelperCeilingPathGrants(
         config: SealedHelperLandlockConfig,
         abi: Int,
-    ): Map<Path, Long> {
-        val grants = LinkedHashMap<Path, Long>()
+    ): Map<Path, PathGrantMasks> {
+        val grants = LinkedHashMap<Path, PathGrantMasks>()
         addExecutableUnionGrants(config, grants)
         addSystemLibraryGrants(grants)
         addCharDeviceGrants(abi, grants)
@@ -256,7 +256,7 @@ public object SubprocessLandlockComposer {
 
     private fun addExecutableUnionGrants(
         config: SealedHelperLandlockConfig,
-        grants: MutableMap<Path, Long>,
+        grants: MutableMap<Path, PathGrantMasks>,
     ) {
         val execAccess = Landlock.LANDLOCK_ACCESS_FS_READ_FILE or Landlock.LANDLOCK_ACCESS_FS_EXECUTE
         config.executableLinkages.forEach { (resolvedExec, linkage) ->
@@ -331,8 +331,8 @@ public object SubprocessLandlockComposer {
         spec: ProcessSandboxSpec,
         executableLinkages: Map<Path, ElfLinkage>,
         abi: Int,
-    ): Map<Path, Long> {
-        val grants = LinkedHashMap<Path, Long>()
+    ): Map<Path, PathGrantMasks> {
+        val grants = LinkedHashMap<Path, PathGrantMasks>()
         addExecutableGrants(spec, executableLinkages, grants)
         if (spec.includeSystemLibraries) {
             addSystemLibraryGrants(grants)
@@ -347,7 +347,7 @@ public object SubprocessLandlockComposer {
     private fun addExecutableGrants(
         spec: ProcessSandboxSpec,
         executableLinkages: Map<Path, ElfLinkage>,
-        grants: MutableMap<Path, Long>,
+        grants: MutableMap<Path, PathGrantMasks>,
     ) {
         val execAccess = Landlock.LANDLOCK_ACCESS_FS_READ_FILE or Landlock.LANDLOCK_ACCESS_FS_EXECUTE
         executableLinkages.forEach { (resolvedExec, linkage) ->
@@ -358,7 +358,7 @@ public object SubprocessLandlockComposer {
         }
     }
 
-    private fun addSystemLibraryGrants(grants: MutableMap<Path, Long>) {
+    private fun addSystemLibraryGrants(grants: MutableMap<Path, PathGrantMasks>) {
         val libDirAccess = Landlock.LANDLOCK_ACCESS_FS_READ_FILE or Landlock.LANDLOCK_ACCESS_FS_READ_DIR
         SYSTEM_LIB_DIRS.forEach { dir ->
             if (Files.exists(dir)) {
@@ -372,7 +372,7 @@ public object SubprocessLandlockComposer {
 
     private fun addCharDeviceGrants(
         abi: Int,
-        grants: MutableMap<Path, Long>,
+        grants: MutableMap<Path, PathGrantMasks>,
     ) {
         val rwAccess =
             Landlock.LANDLOCK_ACCESS_FS_READ_FILE or
@@ -392,7 +392,7 @@ public object SubprocessLandlockComposer {
 
     private fun addProcGrants(
         procAccess: ProcAccess,
-        grants: MutableMap<Path, Long>,
+        grants: MutableMap<Path, PathGrantMasks>,
     ) {
         when (procAccess) {
             ProcAccess.NONE -> Unit
@@ -405,22 +405,29 @@ public object SubprocessLandlockComposer {
         }
     }
 
+    private data class PathGrantMasks(
+        val fileAccess: Long,
+        val dirAccess: Long,
+    ) {
+        fun resolve(isDir: Boolean): Long = if (isDir) dirAccess else fileAccess
+    }
+
     private fun addReadOnlyGrants(
         paths: Set<Path>,
-        grants: MutableMap<Path, Long>,
+        grants: MutableMap<Path, PathGrantMasks>,
     ) {
+        val fileAccess = Landlock.LANDLOCK_ACCESS_FS_READ_FILE
         val dirAccess = Landlock.LANDLOCK_ACCESS_FS_READ_FILE or Landlock.LANDLOCK_ACCESS_FS_READ_DIR
         paths.forEach { raw ->
             val resolved = raw.toRealPath()
-            val access = if (Files.isDirectory(resolved, LinkOption.NOFOLLOW_LINKS)) dirAccess else Landlock.LANDLOCK_ACCESS_FS_READ_FILE
-            mergeGrant(grants, resolved, access)
+            mergeGrant(grants, resolved, fileAccess = fileAccess, dirAccess = dirAccess)
         }
     }
 
     private fun addReadWriteGrants(
         paths: Set<Path>,
         abi: Int,
-        grants: MutableMap<Path, Long>,
+        grants: MutableMap<Path, PathGrantMasks>,
     ) {
         val fileRw =
             Landlock.LANDLOCK_ACCESS_FS_READ_FILE or
@@ -440,34 +447,51 @@ public object SubprocessLandlockComposer {
         paths.forEach { raw ->
             if (Files.exists(raw)) {
                 val resolved = raw.toRealPath()
-                val access = if (Files.isDirectory(resolved, LinkOption.NOFOLLOW_LINKS)) dirRw else fileRw
-                mergeGrant(grants, resolved, access)
+                mergeGrant(grants, resolved, fileAccess = fileRw, dirAccess = dirRw)
             } else {
                 val parent = raw.parent?.takeIf { Files.exists(it) }?.toRealPath()
                     ?: error("Read-write path and parent directory do not exist: $raw")
-                mergeGrant(grants, parent, dirRw)
+                require(parent != parent.root) {
+                    "Refusing to grant write access to filesystem root '/' for non-existent path: $raw"
+                }
+                mergeGrant(grants, parent, fileAccess = dirRw, dirAccess = dirRw)
             }
         }
     }
 
     private fun mergeGrant(
-        grants: MutableMap<Path, Long>,
+        grants: MutableMap<Path, PathGrantMasks>,
         path: Path,
         access: Long,
+    ) = mergeGrant(grants, path, fileAccess = access, dirAccess = access)
+
+    private fun mergeGrant(
+        grants: MutableMap<Path, PathGrantMasks>,
+        path: Path,
+        fileAccess: Long,
+        dirAccess: Long,
     ) {
-        grants[path] = (grants[path] ?: 0L) or access
+        val existing = grants[path]
+        grants[path] =
+            if (existing == null) {
+                PathGrantMasks(fileAccess, dirAccess)
+            } else {
+                PathGrantMasks(existing.fileAccess or fileAccess, existing.dirAccess or dirAccess)
+            }
     }
 
     context(arena: NativeArena)
     private fun addPathGrants(
         ruleset: LandlockRuleset<RulesetState.Building>,
-        grants: Map<Path, Long>,
+        grants: Map<Path, PathGrantMasks>,
     ) {
         val openFlags = OpenFlags(NativeConstants.O_PATH or NativeConstants.O_CLOEXEC or NativeConstants.O_NOFOLLOW)
-        grants.forEach { (path, access) ->
+        grants.forEach { (path, grantMasks) ->
             val opened = openPath(path.toString(), openFlags, ruleset.native)
             val pathFd = opened.getFdOrThrow("open Landlock path $path", FileDescriptorRole.OPath)
             pathFd.use(ruleset.native.fileSystem) { fd ->
+                val isDir = Landlock.classifyOpenedPathOrThrow(fd, path.toString(), ruleset.native)
+                val access = grantMasks.resolve(isDir)
                 when (val added = Landlock.addRuleToRuleset(ruleset, fd, access)) {
                     is Landlock.AddRuleResult.Success -> Unit
                     is Landlock.AddRuleResult.Error ->

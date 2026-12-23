@@ -66,6 +66,7 @@ public class SubprocessReaper private constructor(
     private val childPid: Int,
     private val pidfd: FileDescriptor<FileDescriptorRole.Pid, FdState.Open, FdOwnership.Owned>,
     public val processHandle: ProcessHandle?,
+    private val useKillForDirectSignal: Boolean = false,
 ) {
     private val reaperLock = ReentrantLock()
     private val pidfdToken: Long = poller.allocateToken()
@@ -162,10 +163,7 @@ public class SubprocessReaper private constructor(
     ) {
         withReaperLock {
             if (state is ReapState.Reaped) return@withReaperLock
-            val sigRes = engine.subprocess.pidfdSendSignal(pidfd, signal)
-            if (sigRes is LinuxNative.SyscallResult.Error && sigRes.errno != NativeConstants.ESRCH) {
-                sigRes.throwErrno("pidfd_send_signal($signal)")
-            }
+            deliverDirectSignal(signal)
             if (killGroupAndDescendants) {
                 val pgrpRes = engine.process.kill(-childPid, signal)
                 if (pgrpRes is LinuxNative.SyscallResult.Error && pgrpRes.errno != NativeConstants.ESRCH) {
@@ -175,6 +173,18 @@ public class SubprocessReaper private constructor(
                     descendant.destroyForcibly()
                 }
             }
+        }
+    }
+
+    private fun deliverDirectSignal(signal: Int) {
+        val sigRes =
+            if (useKillForDirectSignal) {
+                engine.process.kill(childPid, signal)
+            } else {
+                engine.subprocess.pidfdSendSignal(pidfd, signal)
+            }
+        if (sigRes is LinuxNative.SyscallResult.Error && sigRes.errno != NativeConstants.ESRCH) {
+            sigRes.throwErrno(if (useKillForDirectSignal) "kill($childPid, $signal)" else "pidfd_send_signal($signal)")
         }
     }
 
@@ -231,6 +241,7 @@ public class SubprocessReaper private constructor(
             engine: NativeEngine,
             poller: SubprocessEpollPoller,
             childPid: Int,
+            useKillForDirectSignal: Boolean = false,
             handleLookup: (Long) -> Optional<ProcessHandle> = ProcessHandle::of,
         ): SubprocessReaper {
             val pidfd = openPidfd(engine, childPid)
@@ -243,7 +254,7 @@ public class SubprocessReaper private constructor(
                         }
                     },
                 )
-            val reaper = SubprocessReaper(engine, poller, childPid, pidfd, handle)
+            val reaper = SubprocessReaper(engine, poller, childPid, pidfd, handle, useKillForDirectSignal)
             return ResourceRetirement.runWithRollback(
                 action = {
                     reaper.registerPidfd()

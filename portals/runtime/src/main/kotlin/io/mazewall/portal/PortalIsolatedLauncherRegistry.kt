@@ -19,7 +19,12 @@ internal data class PortalIsolatedLauncherEntry(
 private data class PortalIsolatedBrokerIdentity(
     val uid: Long,
     val gid: Long,
-)
+) {
+    init {
+        require(uid in 0L..Int.MAX_VALUE.toLong()) { "isolated launcher brokerUid overflows Linux identity" }
+        require(gid in 0L..Int.MAX_VALUE.toLong()) { "isolated launcher brokerGid overflows Linux identity" }
+    }
+}
 
 private data class PortalIsolatedWorkerCredentialRange(
     val uidStart: Long,
@@ -165,6 +170,10 @@ internal class PortalIsolatedLauncherRegistry private constructor(
                     entries = entries,
                 )
             require(registry.encode().contentEquals(bytes)) { "noncanonical isolated launcher registry" }
+            require(
+                registry.brokerUid in 0L..Int.MAX_VALUE.toLong() &&
+                    registry.brokerGid in 0L..Int.MAX_VALUE.toLong(),
+            ) { "isolated launcher broker credential overflows Linux identity" }
             require(
                 registry.workerUidEndInclusive <= Int.MAX_VALUE &&
                     registry.workerGidEndInclusive <= Int.MAX_VALUE,

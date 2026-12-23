@@ -114,12 +114,16 @@ internal object LandlockWriteAllowlist {
     internal fun handledNetMask(
         abi: Int,
         denyTcpBind: Boolean,
-    ): Long =
-        if (denyTcpBind && abi >= LandlockRules.ABI_NET) {
-            Landlock.LANDLOCK_ACCESS_NET_BIND_TCP
-        } else {
-            0L
+    ): Long {
+        if (!denyTcpBind) return 0L
+        if (abi < LandlockRules.ABI_NET) {
+            throw UnsupportedKernelFeatureException(
+                "Landlock TCP bind restriction requires Landlock ABI v${LandlockRules.ABI_NET} (Linux 6.7+); " +
+                    "kernel supports ABI v$abi.",
+            )
         }
+        return Landlock.LANDLOCK_ACCESS_NET_BIND_TCP
+    }
 
     private fun requireLandlockAbi(
         capability: KernelCapability<Int>,
@@ -151,20 +155,40 @@ internal object LandlockWriteAllowlist {
         return abi
     }
 
+    private data class PathRuleMasks(
+        val fileMask: Long,
+        val dirMask: Long,
+    ) {
+        fun resolve(isDir: Boolean): Long = if (isDir) dirMask else fileMask
+    }
+
     private fun resolveRules(
         spec: ProcessLockdown.WriteAllowlistSpec,
         abi: Int,
-    ): Map<Path, Long> {
-        val rules = LinkedHashMap<Path, Long>()
+    ): Map<Path, PathRuleMasks> {
+        val rules = LinkedHashMap<Path, PathRuleMasks>()
+        val fileWrite = fileWriteMask(abi)
+        val dirWrite = dirWriteMask(abi)
         for (rawPath in spec.writablePaths) {
             val resolved = resolvePathOrNullIfStdio(rawPath) ?: continue
-            val isDir = Files.isDirectory(resolved, LinkOption.NOFOLLOW_LINKS)
-            val mask = if (isDir) dirWriteMask(abi) else fileWriteMask(abi)
-            rules[resolved] = (rules[resolved] ?: 0L) or mask
+            val existing = rules[resolved]
+            rules[resolved] =
+                if (existing == null) {
+                    PathRuleMasks(fileWrite, dirWrite)
+                } else {
+                    PathRuleMasks(existing.fileMask or fileWrite, existing.dirMask or dirWrite)
+                }
         }
         for (rawPath in spec.allowedExecutePaths) {
             val resolved = resolvePathOrNullIfStdio(rawPath) ?: continue
-            rules[resolved] = (rules[resolved] ?: 0L) or Landlock.LANDLOCK_ACCESS_FS_EXECUTE
+            val existing = rules[resolved]
+            val exec = Landlock.LANDLOCK_ACCESS_FS_EXECUTE
+            rules[resolved] =
+                if (existing == null) {
+                    PathRuleMasks(exec, exec)
+                } else {
+                    PathRuleMasks(existing.fileMask or exec, existing.dirMask or exec)
+                }
         }
         return rules
     }
@@ -195,7 +219,7 @@ internal object LandlockWriteAllowlist {
         tsync: Boolean,
         handledFs: Long,
         handledNet: Long,
-        resolvedRules: Map<Path, Long>,
+        resolvedRules: Map<Path, PathRuleMasks>,
     ): WriteAllowlistReceipt =
         NativeArena.ofConfined().use { arena ->
             with(arena) {
@@ -242,15 +266,17 @@ internal object LandlockWriteAllowlist {
     context(arena: NativeArena)
     private fun addPathRules(
         ruleset: LandlockRuleset<RulesetState.Building>,
-        resolvedRules: Map<Path, Long>,
+        resolvedRules: Map<Path, PathRuleMasks>,
         native: NativeEngine,
     ): Int {
         val openFlags = OpenFlags(NativeConstants.O_PATH or NativeConstants.O_CLOEXEC or NativeConstants.O_NOFOLLOW)
         var applied = 0
-        for ((resolved, mask) in resolvedRules) {
+        for ((resolved, ruleMasks) in resolvedRules) {
             val openResult = openPath(resolved.toString(), openFlags, native)
             val pathFd = openResult.getFdOrThrow("open write-allowlist path '$resolved'", FileDescriptorRole.OPath)
             val _ = pathFd.use(native.fileSystem) { fd ->
+                val isDir = Landlock.classifyOpenedPathOrThrow(fd, resolved.toString(), native)
+                val mask = ruleMasks.resolve(isDir)
                 when (val added = Landlock.addRuleToRuleset(ruleset, fd, mask)) {
                     Landlock.AddRuleResult.Success -> {
                         applied++

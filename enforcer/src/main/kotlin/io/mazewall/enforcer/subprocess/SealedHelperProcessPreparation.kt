@@ -134,7 +134,7 @@ internal object SealedHelperProcessPreparation {
                 val childPid = SubprocessLauncher.launchRawSpawn(inputs)
                 val reaper =
                     ResourceRetirement.runWithFailureRollback(
-                        action = { SubprocessReaper.attach(engine, poller, childPid) { Optional.empty() } },
+                        action = { SubprocessReaper.attach(engine, poller, childPid, useKillForDirectSignal = true) { Optional.empty() } },
                         rollback = {
                             attempt { val _ = engine.process.kill(childPid, NativeConstants.SIGKILL) }
                             attempt { ProcessHandle.of(childPid.toLong()).ifPresent { it.destroyForcibly() } }

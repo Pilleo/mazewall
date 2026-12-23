@@ -392,4 +392,21 @@ internal class SubprocessLandlockComposerTest {
 
         assertEquals(listOf(Landlock.LANDLOCK_RESTRICT_SELF_LOG_NEW_EXEC_ON, 0L, 0L), restrictFlags)
     }
+
+    @Test
+    fun `refuses granting write access to filesystem root for nonexistent root child`(
+        @TempDir tempDir: Path,
+    ) {
+        val fakeExec = tempDir.resolve("tool")
+        Files.write(fakeExec, byteArrayOf(0x7F, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte()))
+        val spec =
+            MazewallProcess
+                .builder(fakeExec)
+                .allowReadWrite(Path.of("/nonexistent-mazewall-root-child.log"))
+                .withoutSystemLibraries()
+                .buildSpec()
+        assertThrows<IllegalArgumentException> {
+            SubprocessLandlockComposer.prepare(spec, emptyMap(), abi = 5, native = MockNativeEngine())
+        }
+    }
 }

@@ -164,7 +164,16 @@ class BpfVerificationBoundaryTest {
             for (option in listOf(15L, 16L, 21L, 22L, 38L, 39L)) {
                 assertEquals(0x7fff0000, BpfSimulator.simulate(program.instructions, arch.prctl, arch.audit, longArrayOf(option)))
             }
-            assertEquals(0x00050001, BpfSimulator.simulate(program.instructions, arch.prctl, arch.audit, longArrayOf(35)))
+            assertEquals(SeccompAction.ACT_ERRNO(13).toKernelReturnCode(), BpfSimulator.simulate(program.instructions, arch.prctl, arch.audit, longArrayOf(35)))
+
+            val killProgram = BpfFilter.buildFromActions(
+                arch,
+                mapOf(arch.prctl to SeccompAction.ACT_KILL_PROCESS),
+                SeccompAction.ACT_ALLOW,
+                BpfFilter.getSyscallInspectionPipeline(),
+            )
+            assertEquals(0x7fff0000, BpfSimulator.simulate(killProgram.instructions, arch.prctl, arch.audit, longArrayOf(15L)))
+            assertEquals(SeccompAction.ACT_KILL_PROCESS.toKernelReturnCode(), BpfSimulator.simulate(killProgram.instructions, arch.prctl, arch.audit, longArrayOf(35)))
         }
     }
 

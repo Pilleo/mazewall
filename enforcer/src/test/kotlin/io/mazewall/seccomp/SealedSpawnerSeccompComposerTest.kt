@@ -138,4 +138,31 @@ internal class SealedSpawnerSeccompComposerTest {
         assertThrows<IllegalArgumentException> { ProtectedProcessTarget(0, 1) }
         assertThrows<IllegalArgumentException> { ProtectedProcessTarget(1, -1) }
     }
+
+    @ParameterizedTest
+    @MethodSource("arches")
+    fun `blocks pidfd_send_signal unconditionally and filters pidfd_open against host and helper`(arch: Arch) {
+        val helperTarget = ProtectedProcessTarget(4321, 4321)
+        val insns =
+            SealedSpawnerSeccompComposer
+                .compile(
+                    arch = arch,
+                    hostTarget = hostTarget,
+                    allowTcpConnect = false,
+                    allowDynamicSharedLibs = false,
+                    allowChildFork = false,
+                    helperTarget = helperTarget,
+                ).instructions
+
+        // PIDFD_SEND_SIGNAL is unconditionally EPERM (even on dup'd hostPidfd)
+        assertEquals(eperm(), simulate(insns, arch, Syscall.PIDFD_SEND_SIGNAL, 3L, 9L, 0L, 0L))
+        // PIDFD_OPEN denies host, helper, 0, negative, and nonzero high 32-bit PIDs
+        assertEquals(eperm(), simulate(insns, arch, Syscall.PIDFD_OPEN, hostTarget.tgid.toLong(), 0L))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.PIDFD_OPEN, helperTarget.tgid.toLong(), 0L))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.PIDFD_OPEN, 0L, 0L))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.PIDFD_OPEN, -1L, 0L))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.PIDFD_OPEN, (1L shl 32) or 99999L, 0L))
+        // Legitimate child PID remains allowed
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.PIDFD_OPEN, 99999L, 0L))
+    }
 }

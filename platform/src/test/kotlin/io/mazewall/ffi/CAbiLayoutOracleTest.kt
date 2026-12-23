@@ -34,6 +34,100 @@ class CAbiLayoutOracleTest {
         assertSubprocessOracleContracts(actual)
         assertStage5ProfilerOracleConstants(actual)
         assertScopedTcpInfoAndStatPrefix(actual)
+        assertOpenFlagsAndHostSyscalls(actual)
+    }
+
+    @Test
+    fun `arch open flags match Linux x86_64 and aarch64 UAPI bitmasks`() {
+        val amd64 = NativeConstants.openFlagsFor(Arch.AMD64)
+        assertEquals(0x00004000, amd64.direct)
+        assertEquals(0x00008000, amd64.largefile)
+        assertEquals(0x00010000, amd64.directory)
+        assertEquals(0x00020000, amd64.nofollow)
+        assertEquals(0x00410000, amd64.tmpfile)
+
+        val aarch64 = NativeConstants.openFlagsFor(Arch.AARCH64)
+        assertEquals(0x00004000, aarch64.directory)
+        assertEquals(0x00008000, aarch64.nofollow)
+        assertEquals(0x00010000, aarch64.direct)
+        assertEquals(0x00020000, aarch64.largefile)
+        assertEquals(0x00404000, aarch64.tmpfile)
+    }
+
+    private fun assertOpenFlagsAndHostSyscalls(actual: Map<String, Long>) {
+        val arch = Arch.current()
+        val flags = NativeConstants.openFlagsFor(arch)
+        assertEquals(NativeConstants.O_NOFOLLOW.toLong(), actual.getValue("flag.O_NOFOLLOW"))
+        assertEquals(flags.nofollow.toLong(), actual.getValue("flag.O_NOFOLLOW"))
+        assertEquals(NativeConstants.O_DIRECTORY.toLong(), actual.getValue("flag.O_DIRECTORY"))
+        assertEquals(flags.directory.toLong(), actual.getValue("flag.O_DIRECTORY"))
+        assertEquals(NativeConstants.O_CLOEXEC.toLong(), actual.getValue("flag.O_CLOEXEC"))
+        assertEquals(NativeConstants.O_NONBLOCK, actual.getValue("flag.O_NONBLOCK"))
+        assertEquals(NativeConstants.O_CREAT.toLong(), actual.getValue("flag.O_CREAT"))
+        assertEquals(NativeConstants.O_TRUNC.toLong(), actual.getValue("flag.O_TRUNC"))
+        assertEquals(NativeConstants.O_APPEND.toLong(), actual.getValue("flag.O_APPEND"))
+        assertEquals(NativeConstants.O_RDONLY.toLong(), actual.getValue("flag.O_RDONLY"))
+        assertEquals(NativeConstants.O_WRONLY.toLong(), actual.getValue("flag.O_WRONLY"))
+        assertEquals(NativeConstants.O_RDWR.toLong(), actual.getValue("flag.O_RDWR"))
+        assertEquals(NativeConstants.O_ACCMODE.toLong(), actual.getValue("flag.O_ACCMODE"))
+        assertEquals(flags.direct.toLong(), actual.getValue("flag.O_DIRECT"))
+        // glibc on 64-bit Linux defines userspace O_LARGEFILE as 0, while the kernel ABI passes 0x8000 (x86_64) / 0x20000 (aarch64).
+        val hostLargefile = actual.getValue("flag.O_LARGEFILE")
+        assertTrue(hostLargefile == 0L || hostLargefile == flags.largefile.toLong(), "Unexpected O_LARGEFILE=$hostLargefile (expected 0 or ${flags.largefile})")
+        actual["flag.O_TMPFILE"]?.let { assertEquals(flags.tmpfile.toLong(), it) }
+        assertEquals(NativeConstants.RESOLVE_BENEATH, actual.getValue("const.RESOLVE_BENEATH"))
+        assertEquals(NativeConstants.RESOLVE_IN_ROOT, actual.getValue("const.RESOLVE_IN_ROOT"))
+        assertEquals(NativeConstants.S_IFREG.toLong(), actual.getValue("const.S_IFREG"))
+        assertEquals(NativeConstants.S_IFDIR.toLong(), actual.getValue("const.S_IFDIR"))
+        assertEquals(NativeConstants.S_IFLNK.toLong(), actual.getValue("const.S_IFLNK"))
+
+        val expectedNrs =
+            mapOf(
+                "__NR_open" to arch.open,
+                "__NR_openat" to arch.openat,
+                "__NR_openat2" to arch.openat2,
+                "__NR_fork" to arch.fork,
+                "__NR_vfork" to arch.vfork,
+                "__NR_clone" to arch.clone,
+                "__NR_clone3" to arch.clone3,
+                "__NR_execve" to arch.execve,
+                "__NR_execveat" to arch.execveat,
+                "__NR_socket" to arch.socket,
+                "__NR_connect" to arch.connect,
+                "__NR_bind" to arch.bind,
+                "__NR_listen" to arch.listen,
+                "__NR_accept" to arch.accept,
+                "__NR_accept4" to arch.accept4,
+                "__NR_sendto" to arch.sendto,
+                "__NR_sendmsg" to arch.sendmsg,
+                "__NR_sendmmsg" to arch.sendmmsg,
+                "__NR_recvmmsg" to arch.recvmmsg,
+                "__NR_seccomp" to arch.seccompSyscallNumber,
+                "__NR_prctl" to arch.prctl,
+                "__NR_pidfd_open" to arch.pidfdOpen,
+                "__NR_pidfd_getfd" to arch.pidfdGetFd,
+                "__NR_pidfd_send_signal" to Syscall.PIDFD_SEND_SIGNAL.numberFor(arch),
+                "__NR_kill" to arch.kill,
+                "__NR_tgkill" to arch.tgkill,
+                "__NR_tkill" to arch.tkill,
+                "__NR_fstat" to arch.fstat,
+                "__NR_io_uring_setup" to arch.ioUringSetup,
+                "__NR_io_uring_enter" to arch.ioUringEnter,
+                "__NR_io_uring_register" to Syscall.IO_URING_REGISTER.numberFor(arch),
+                "__NR_landlock_create_ruleset" to NativeConstants.LANDLOCK_CREATE_RULESET_NR.toInt(),
+                "__NR_landlock_add_rule" to NativeConstants.LANDLOCK_ADD_RULE_NR.toInt(),
+                "__NR_landlock_restrict_self" to NativeConstants.LANDLOCK_RESTRICT_SELF_NR.toInt(),
+                "__NR_ptrace" to arch.ptrace,
+                "__NR_process_vm_readv" to arch.processVmReadv,
+                "__NR_process_vm_writev" to arch.processVmWritev,
+                "__NR_memfd_create" to arch.memfdCreate,
+                "__NR_bpf" to arch.bpf,
+            )
+        expectedNrs.forEach { (macro, expected) ->
+            actual["const.$macro"]?.let { hostVal ->
+                assertEquals(expected.toLong(), hostVal, "Linux UAPI syscall mismatch for $macro on ${arch.name}")
+            }
+        }
     }
 
     private fun assertScopedTcpInfoAndStatPrefix(actual: Map<String, Long>) {

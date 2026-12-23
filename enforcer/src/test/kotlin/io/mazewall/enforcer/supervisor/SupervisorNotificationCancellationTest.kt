@@ -69,4 +69,32 @@ class SupervisorNotificationCancellationTest {
             }
         }
     }
+
+    @Test
+    fun `invalid notification id aborts immediately with ENOENT and TERMINATE`() {
+        val fixture = SupervisorBoundaryFixture()
+        fixture.engine.onIoctl = { _, command, _ ->
+            if (command == io.mazewall.ffi.NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID) {
+                LinuxNative.SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOENT, -1L)
+            } else {
+                LinuxNative.SyscallResult.Success(0L)
+            }
+        }
+        fixture.handler().use { handler ->
+            NativeArena.ofConfined().use { arena ->
+                with(arena) {
+                    val work = handler.beginNotification(
+                        fixture.notification(arena, Arch.AMD64.connect),
+                        arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
+                        fixture.listener,
+                        fixture.socket,
+                        Deadline.afterMillis(30000),
+                    )
+                    val progress = assertInstanceOf(NotificationProgress.Ready::class.java, work.poll())
+                    assertEquals(io.mazewall.platform.seccomp.daemon.NotifResult.TERMINATE, progress.result)
+                    work.close()
+                }
+            }
+        }
+    }
 }

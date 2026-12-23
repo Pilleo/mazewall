@@ -38,9 +38,10 @@ internal class SupervisorRoutePreparation(
         val kind = SupervisorNotificationMachine.classify(SyscallNumber(header.nr), arch)
         val resolved = SupervisorFastPathResolution.resolve(notification.pid, kind, args)
         val request = JvmVerdictRequest(notification.id, header, args.pathStr, args.sockaddrBytes)
+        val openFlags = SupervisorNotificationMachine.extractOpenFlags(header.nr, header.args, args.openHow, arch)
         return PreparedSupervisorRoute(
             SupervisorRouteContext(request, args, response),
-            SupervisorNotificationMachine.evaluateFastPath(kind, resolved.path, args.pathStr),
+            SupervisorNotificationMachine.evaluateFastPath(kind, resolved.path, args.pathStr, openFlags, arch),
         )
     }
 

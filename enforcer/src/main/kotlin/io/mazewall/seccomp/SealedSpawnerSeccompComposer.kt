@@ -54,6 +54,7 @@ internal object SealedSpawnerSeccompComposer {
             Syscall.PROCESS_VM_READV,
             Syscall.PROCESS_VM_WRITEV,
             Syscall.PIDFD_GETFD,
+            Syscall.PIDFD_SEND_SIGNAL,
             Syscall.KCMP,
             Syscall.PROCESS_MADVISE,
             Syscall.PROCESS_MRELEASE,
@@ -98,6 +99,7 @@ internal object SealedSpawnerSeccompComposer {
         allowTcpConnect: Boolean,
         allowDynamicSharedLibs: Boolean,
         allowChildFork: Boolean,
+        helperTarget: ProtectedProcessTarget? = null,
     ): BpfProgram<BpfStatus.Verified> {
         val builder =
             BpfProgram
@@ -107,6 +109,7 @@ internal object SealedSpawnerSeccompComposer {
 
         emitCloneAndExecRules(builder, arch, allowChildFork)
         emitPrctlAndMemoryWxRules(builder, arch, allowDynamicSharedLibs)
+        emitPidfdOpenRule(builder, arch, hostTarget, helperTarget)
         SeccompComposerPrimitives.emitProtectedTargetSignalRules(
             builder = builder,
             arch = arch,
@@ -156,6 +159,29 @@ internal object SealedSpawnerSeccompComposer {
             deny(NativeConstants.EPERM)
         }
         SeccompComposerPrimitives.emitExecveatNoEmptyPathRule(builder, arch, labelPrefix = "helper")
+    }
+
+    private fun emitPidfdOpenRule(
+        builder: BpfBuilder.Active,
+        arch: Arch,
+        hostTarget: ProtectedProcessTarget,
+        helperTarget: ProtectedProcessTarget?,
+    ) {
+        builder.expect(Syscall.PIDFD_OPEN, arch) {
+            val denyLabel = nextLabel("helper_pidfd_open_deny")
+            loadAbsolute(argHi(0))
+            jumpIfEqual(0, jf = denyLabel)
+            loadAbsolute(argLo(0))
+            jumpIfEqual(0, jt = denyLabel)
+            jumpIfSet(Int.MIN_VALUE, jt = denyLabel)
+            jumpIfEqual(hostTarget.tgid, jt = denyLabel)
+            if (helperTarget != null && helperTarget.tgid != hostTarget.tgid) {
+                jumpIfEqual(helperTarget.tgid, jt = denyLabel)
+            }
+            allow()
+            mark(denyLabel)
+            deny(NativeConstants.EPERM)
+        }
     }
 
     private fun emitPrctlAndMemoryWxRules(

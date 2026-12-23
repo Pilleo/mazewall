@@ -139,13 +139,25 @@ internal class LandlockWriteAllowlistTest {
         val (engine, recorded) = recordingEngine()
         LinuxNative.setEngine(engine)
 
-        val installation =
+        org.junit.jupiter.api.assertThrows<UnsupportedKernelFeatureException> {
             ProcessLockdown.installWriteAllowlist(
                 ProcessLockdown.WriteAllowlistSpec(
                     writablePaths = emptySet(),
                     denyExecute = true,
                     allowedExecutePaths = emptySet(),
                     denyTcpBind = true,
+                    tsync = false,
+                ),
+            )
+        }
+
+        val installation =
+            ProcessLockdown.installWriteAllowlist(
+                ProcessLockdown.WriteAllowlistSpec(
+                    writablePaths = emptySet(),
+                    denyExecute = true,
+                    allowedExecutePaths = emptySet(),
+                    denyTcpBind = false,
                     tsync = false,
                 ),
             )
@@ -164,7 +176,7 @@ internal class LandlockWriteAllowlistTest {
                     writablePaths = emptySet(),
                     denyExecute = true,
                     allowedExecutePaths = emptySet(),
-                    denyTcpBind = true,
+                    denyTcpBind = false,
                     tsync = false,
                 ),
             )
