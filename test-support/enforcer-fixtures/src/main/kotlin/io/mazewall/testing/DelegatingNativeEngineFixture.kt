@@ -8,9 +8,13 @@ import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.NativeFileSystem
 import io.mazewall.platform.engine.NativeProcess
 import io.mazewall.platform.engine.RawSyscallOperations
+import io.mazewall.platform.fd.FdEpoch
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.lifecycle.MazewallInternal
+import io.mazewall.platform.lifecycle.TestFileDescriptors
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.PrctlCommand
@@ -20,7 +24,12 @@ import io.mazewall.platform.syscall.PrctlCommand
  * targeted hooks over the real native engine snapshot.
  */
 object DelegatingNativeEngineFixture {
+    private var installedReal: NativeEngine? = null
+    private var baselineFdGenerations: Set<Long> = emptySet()
+
     @JvmStatic
+    @Synchronized
+    @OptIn(MazewallInternal::class)
     fun install(
         onBeforeClose: Runnable,
         onAfterClose: Runnable,
@@ -28,6 +37,8 @@ object DelegatingNativeEngineFixture {
     ) {
         LinuxNative.resetToDefault()
         val real = LinuxNative.snapshot()
+        installedReal = real
+        baselineFdGenerations = FdEpoch.snapshotRealOwned().mapTo(HashSet()) { it.generation }
         val fileSystem =
             object : NativeFileSystem by real.fileSystem {
                 override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
@@ -92,8 +103,30 @@ object DelegatingNativeEngineFixture {
         Platform.setProvider(provider)
     }
 
+    /**
+     * Reclaims real OS descriptors intentionally left open by tests that inject a fatal
+     * `Error` during `close()` to verify fail-closed `Unknown` retirement (ADR-004).
+     * Must only be called after the test's assertions and normal teardown have completed.
+     */
     @JvmStatic
+    @Synchronized
+    @OptIn(MazewallInternal::class)
+    fun cleanupFaultInjectedDescriptors() {
+        val real = installedReal ?: return
+        val leaked = FdEpoch.snapshotRealOwned().filter { it.generation !in baselineFdGenerations }
+        for (entry in leaked) {
+            if (!FdEpoch.retire(entry.fd, entry.generation)) continue
+            val reclaimed = TestFileDescriptors.adopt(entry.fd, FileDescriptorRole.Generic)
+            val _ = real.fileSystem.close(reclaimed)
+            reclaimed.markClosed()
+        }
+    }
+
+    @JvmStatic
+    @Synchronized
     fun resetAll() {
+        installedReal = null
+        baselineFdGenerations = emptySet()
         Platform.resetToDefault()
         LinuxNative.resetToDefault()
     }
