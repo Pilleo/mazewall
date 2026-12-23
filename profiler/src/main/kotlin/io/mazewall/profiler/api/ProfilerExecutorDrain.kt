@@ -23,7 +23,7 @@ internal class ProfilerExecutorDrain(
     fun beginRetirement(): CompletableFuture<SeccompCleanupOutcome> =
         synchronized(retirementLock) {
             val current = retirement
-            if (current != null && (!current.isDone || (!current.isCompletedExceptionally && current.join() == SeccompCleanupOutcome.Complete))) {
+            if (current != null && (!current.isDone || (!current.isCompletedExceptionally && current.getNow(null) == SeccompCleanupOutcome.Complete))) {
                 return@synchronized current
             }
             val completion = CompletableFuture<SeccompCleanupOutcome>()

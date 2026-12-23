@@ -544,6 +544,102 @@ class MazewallDetektRulesTest {
         assertTrue(issues.single().message.contains("DisguisedCoordinator"))
     }
 
+    @Test
+    fun `NoSideEffectInAtomicUpdate flags close synchronized executor and await inside atomic update`() {
+        val issues = analyzeSource(
+            """
+            import java.io.Closeable
+            import java.util.concurrent.ConcurrentHashMap
+            import java.util.concurrent.CountDownLatch
+            import java.util.concurrent.ExecutorService
+            import java.util.concurrent.atomic.AtomicReference
+
+            class Resource : Closeable {
+                override fun close() = Unit
+            }
+
+            class Sample(
+                private val ref: AtomicReference<Int>,
+                private val map: ConcurrentHashMap<String, Runnable>,
+                private val res: Resource,
+                private val lock: Any,
+                private val exec: ExecutorService,
+                private val latch: CountDownLatch,
+            ) {
+                fun badAtomic() {
+                    ref.updateAndGet {
+                        res.close()
+                        synchronized(lock) {}
+                        exec.execute {}
+                        latch.await()
+                        it + 1
+                    }
+                }
+
+                fun badMap() {
+                    map.computeIfAbsent("k") {
+                        res.close()
+                        Runnable {}
+                    }
+                }
+
+                fun good() {
+                    ref.updateAndGet { it + 1 }
+                    map.computeIfAbsent("ok") { Runnable { res.close() } }
+                }
+            }
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "NoSideEffectInAtomicUpdate" }
+
+        assertEquals(5, issues.size, "Unexpected issues: ${issues.map { it.message }}")
+    }
+
+    @Test
+    fun `NoBlockingOrNestedSynchronized flags nested monitors and blocking waits but allows getNow`() {
+        val issues = analyzeSource(
+            """
+            import java.util.concurrent.CompletableFuture
+            import java.util.concurrent.CountDownLatch
+            import java.util.concurrent.ExecutorService
+
+            class MonitorSample(
+                private val lockA: Any,
+                private val lockB: Any,
+                private val latch: CountDownLatch,
+                private val future: CompletableFuture<String>,
+                private val exec: ExecutorService,
+                private val worker: Thread,
+            ) {
+                fun badBlock() {
+                    synchronized(lockA) {
+                        synchronized(lockB) {}
+                        latch.await()
+                        future.get()
+                        future.join()
+                        worker.join()
+                        exec.awaitTermination(1, java.util.concurrent.TimeUnit.SECONDS)
+                        Thread.sleep(1)
+                    }
+                }
+
+                @Synchronized
+                fun badAnnotated() {
+                    synchronized(lockB) {}
+                }
+
+                fun good(): String? =
+                    synchronized(lockA) {
+                        val deferred = Runnable { latch.await() }
+                        deferred.hashCode()
+                        future.getNow(null)
+                    }
+            }
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "NoBlockingOrNestedSynchronized" }
+
+        assertEquals(8, issues.size, "Unexpected issues: ${issues.map { it.message }}")
+    }
+
     private fun analyzeSource(
         source: String,
         maxFileLength: Int = 800,
@@ -578,6 +674,10 @@ class MazewallDetektRulesTest {
                     active: true
                     maxMutableFields: 6
                     maxNullableOrBooleanVars: 3
+                NoSideEffectInAtomicUpdate:
+                    active: true
+                NoBlockingOrNestedSynchronized:
+                    active: true
             """.trimIndent(),
         )
 

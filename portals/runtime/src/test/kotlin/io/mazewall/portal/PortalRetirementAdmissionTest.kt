@@ -337,6 +337,50 @@ class PortalRetirementAdmissionTest {
         }
     }
 
+    @Test
+    fun `operation owner retire runs outside locks and preserves concurrent retry after incomplete retirement`() {
+        val identity = Any()
+        val owner = PortalOperationOwner(identity, PortalRuntimeLimits(workers = 1, maxAdmissions = 1))
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val attempts = java.util.concurrent.atomic
+            .AtomicInteger()
+        val handle = owner.submitSnapshot(
+            reserve = { Any() },
+            retire = {
+                val attempt = attempts.incrementAndGet()
+                if (attempt == 1) {
+                    entered.countDown()
+                    assertTrue(release.await(5, TimeUnit.SECONDS))
+                    PortalAdmissionRetirement(complete = false)
+                } else {
+                    PortalAdmissionRetirement(complete = true)
+                }
+            },
+            encode = {
+                Callable {
+                    PortalInvocationRetirement.dispatched(identity)
+                    "ok"
+                }
+            },
+        )
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        // Must not deadlock on owner.lock while entry.retire() is paused.
+        assertEquals(1, owner.unfinishedInvocations())
+        owner.stop()
+        val awaitFuture = CompletableFuture.supplyAsync { owner.await(Deadline.afterMillis(5_000)) }
+        // Give await() a moment to hit retire() and register a concurrent retry request while attempt 1 is still running.
+        val retryDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(150)
+        while (!awaitFuture.isDone && System.nanoTime() < retryDeadline) {
+            Thread.onSpinWait()
+        }
+        release.countDown()
+        assertTrue(awaitFuture.get(5, TimeUnit.SECONDS))
+        assertEquals(2, attempts.get())
+        assertEquals(0, owner.unfinishedInvocations())
+        assertEquals("ok", handle.result().toCompletableFuture().get(2, TimeUnit.SECONDS))
+    }
+
     private fun isLive(fd: Int): Boolean = Files.exists(Path.of("/proc/self/fd", fd.toString()), java.nio.file.LinkOption.NOFOLLOW_LINKS)
 
     private fun write(
