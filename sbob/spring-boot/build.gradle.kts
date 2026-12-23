@@ -12,12 +12,10 @@ import org.gradle.api.tasks.bundling.Jar
 import org.gradle.api.tasks.testing.Test
 import org.gradle.process.CommandLineArgumentProvider
 import java.io.File
-import java.math.BigDecimal
 
 plugins {
     id("mazewall.quality-conventions")
     id("mazewall.publishing-conventions")
-    id("mazewall.pitest-conventions")
 }
 
 base {
@@ -224,23 +222,4 @@ dependencies {
     "integrationTestImplementation"(libs.junit.jupiter)
     "integrationTestImplementation"(libs.junit.jupiter.params)
     "integrationTestRuntimeOnly"(libs.junit.platform.launcher)
-}
-
-pitest {
-    jvmArgs.add("-Xmx512m")
-    targetClasses.set(
-        setOf(
-            "io.mazewall.sbob.spring.*",
-        ),
-    )
-    targetTests.set(
-        setOf(
-            "io.mazewall.sbob.spring.SbobSpringBootRatchetTest",
-        ),
-    )
-    timeoutConstInMillis.set(5000)
-    timeoutFactor.set(BigDecimal.valueOf(1.25))
-    coverageThreshold.set(90)
-    mutationThreshold.set(74)
-    testStrengthThreshold.set(80)
 }

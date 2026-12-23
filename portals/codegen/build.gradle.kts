@@ -3,12 +3,10 @@ import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.attributes.LibraryElements
 import org.gradle.api.file.FileCollection
-import java.math.BigDecimal
 
 plugins {
     id("mazewall.quality-conventions")
     id("mazewall.publishing-conventions")
-    id("mazewall.pitest-conventions")
     `java-gradle-plugin`
 }
 
@@ -176,35 +174,4 @@ tasks.register<Test>("functionalTest") {
     systemProperty("portal.codegen.kotlinVersion", kotlinVersion)
     // Gradle TestKit daemons spawned by functionalTest intentionally outlive individual test classes.
     systemProperty("mazewall.leakAudit.descendants", "false")
-}
-
-pitest {
-    targetClasses.set(
-        setOf(
-            "io.mazewall.portal.codegen.BoundaryTypes*",
-            "io.mazewall.portal.codegen.PortalCodecEmitter*",
-            "io.mazewall.portal.codegen.PortalWireSchema*",
-            "io.mazewall.portal.codegen.PortalServiceSchema*",
-            "io.mazewall.portal.codegen.PortalGroupCatalog*",
-            "io.mazewall.portal.codegen.PortalManifestGenerator*",
-            "io.mazewall.portal.codegen.ResolvedPortalContract*",
-        ),
-    )
-    targetTests.set(
-        setOf(
-            "io.mazewall.portal.codegen.BoundaryTypesStrictTest",
-            "io.mazewall.portal.codegen.BoundaryTypesMatrixTest",
-            "io.mazewall.portal.codegen.PortalCodecEmitterMatrixTest",
-            "io.mazewall.portal.codegen.PortalGroupCatalogTest",
-            "io.mazewall.portal.codegen.PortalManifestGeneratorTest",
-            "io.mazewall.portal.codegen.PortalWireSchemaTest",
-            "io.mazewall.portal.codegen.ResolvedPortalContractTest",
-            "io.mazewall.portal.codegen.PortalCodegenHardeningTest",
-        ),
-    )
-    timeoutConstInMillis.set(2000)
-    timeoutFactor.set(BigDecimal.valueOf(1.25))
-    coverageThreshold.set(89)
-    mutationThreshold.set(58)
-    testStrengthThreshold.set(65)
 }

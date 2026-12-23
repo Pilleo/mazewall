@@ -351,8 +351,8 @@ pitest {
     // These are host-unit floors for the deterministic security-policy slice above.
     // They are intentionally not a substitute for kernelCheck's native contracts.
     coverageThreshold.set(89)
-    mutationThreshold.set(61)
-    testStrengthThreshold.set(76)
+    mutationThreshold.set(68)
+    testStrengthThreshold.set(79)
 }
 
 // Narrow, test-owned final-JAR component fixture; no test classes or helper copies enter production archives.
