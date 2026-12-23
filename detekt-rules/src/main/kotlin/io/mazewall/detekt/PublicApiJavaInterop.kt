@@ -15,14 +15,10 @@ import org.jetbrains.kotlin.analysis.api.types.KaType
 import org.jetbrains.kotlin.analysis.api.types.KaTypeArgumentWithVariance
 import org.jetbrains.kotlin.analysis.api.types.symbol
 import org.jetbrains.kotlin.lexer.KtTokens
-import org.jetbrains.kotlin.psi.KtAnnotated
-import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
-import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtFunction
 import org.jetbrains.kotlin.psi.KtNamedFunction
-import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtPrimaryConstructor
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtSecondaryConstructor
@@ -51,7 +47,7 @@ class PublicApiJavaInterop(
 
     override fun visitNamedFunction(function: KtNamedFunction) {
         super.visitNamedFunction(function)
-        if (!isPublicApi(function)) return
+        if (!PublicApiVisibility.isPublicApi(function)) return
         checkDefaultParameters(function, isConstructor = false)
         checkSignatureTypes(function)
     }
@@ -59,7 +55,7 @@ class PublicApiJavaInterop(
     override fun visitPrimaryConstructor(constructor: KtPrimaryConstructor) {
         super.visitPrimaryConstructor(constructor)
         val owner = constructor.getContainingClassOrObject()
-        if (!isPublicApi(constructor) || isNonOverloadableClass(owner)) return
+        if (!PublicApiVisibility.isPublicApi(constructor) || isNonOverloadableClass(owner)) return
         checkDefaultParameters(constructor, isConstructor = true)
         checkParameterTypes(constructor)
     }
@@ -67,14 +63,14 @@ class PublicApiJavaInterop(
     override fun visitSecondaryConstructor(constructor: KtSecondaryConstructor) {
         super.visitSecondaryConstructor(constructor)
         val owner = constructor.getContainingClassOrObject()
-        if (!isPublicApi(constructor) || isNonOverloadableClass(owner)) return
+        if (!PublicApiVisibility.isPublicApi(constructor) || isNonOverloadableClass(owner)) return
         checkDefaultParameters(constructor, isConstructor = true)
         checkParameterTypes(constructor)
     }
 
     override fun visitProperty(property: KtProperty) {
         super.visitProperty(property)
-        if ((!checkUnsignedTypes && !checkValueClasses) || property.isLocal || !isPublicApi(property)) return
+        if ((!checkUnsignedTypes && !checkValueClasses) || property.isLocal || !PublicApiVisibility.isPublicApi(property)) return
         val offender = analyze(property) {
             findKotlinOnlyType(property.returnType) { it.symbol }
         }
@@ -126,7 +122,7 @@ class PublicApiJavaInterop(
     ) {
         if (!checkMissingJvmOverloads) return
         if (function.valueParameters.none { it.hasDefaultValue() }) return
-        if (hasAnnotation(function, "JvmOverloads")) return
+        if (PublicApiVisibility.hasAnnotation(function, "JvmOverloads")) return
         if (function.hasModifier(KtTokens.EXPECT_KEYWORD) || function.hasModifier(KtTokens.ACTUAL_KEYWORD)) return
         if (!isConstructor) {
             if (function.hasModifier(KtTokens.OVERRIDE_KEYWORD) ||
@@ -153,55 +149,11 @@ class PublicApiJavaInterop(
         )
     }
 
-    private fun isPublicApi(declaration: KtDeclaration): Boolean {
-        val packageName = declaration.containingKtFile.packageFqName.asString()
-        if (packageName == "internal" || packageName.endsWith(".internal") || packageName.contains(".internal.")) {
-            return false
-        }
-        if (declaration.containingKtFile.annotationEntries.any { it.shortName?.asString() == "MazewallInternal" }) {
-            return false
-        }
-        if (isLocalDeclaration(declaration)) return false
-        if (isHidden(declaration)) return false
-
-        var enclosing: KtClassOrObject? = declaration.containingClassOrObject
-        while (enclosing != null) {
-            if (enclosing is KtObjectDeclaration && enclosing.isObjectLiteral()) return false
-            if (isHidden(enclosing)) return false
-            enclosing = enclosing.containingClassOrObject
-        }
-        return true
-    }
-
-    private fun isLocalDeclaration(declaration: KtDeclaration): Boolean {
-        var parent = declaration.parent
-        while (parent != null) {
-            if (parent is KtBlockExpression) return true
-            parent = parent.parent
-        }
-        return false
-    }
-
-    private fun isHidden(declaration: KtDeclaration): Boolean {
-        if (declaration.hasModifier(KtTokens.PRIVATE_KEYWORD) || declaration.hasModifier(KtTokens.INTERNAL_KEYWORD)) {
-            return true
-        }
-        return hasAnnotation(declaration, "MazewallInternal")
-    }
-
     private fun isNonOverloadableClass(owner: KtClassOrObject): Boolean {
         if (owner.hasModifier(KtTokens.EXPECT_KEYWORD) || owner.hasModifier(KtTokens.ACTUAL_KEYWORD)) return true
         val klass = owner as? KtClass ?: return true
         return klass.isInterface() || klass.isEnum() || klass.isSealed() || klass.isAnnotation()
     }
-
-    private fun hasAnnotation(
-        annotated: KtAnnotated,
-        simpleName: String,
-    ): Boolean =
-        annotated.annotationEntries.any { entry ->
-            entry.shortName?.asString() == simpleName
-        }
 
     private fun findKotlinOnlyType(
         type: KaType,

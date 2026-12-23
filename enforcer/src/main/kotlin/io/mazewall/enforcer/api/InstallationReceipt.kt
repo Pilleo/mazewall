@@ -86,12 +86,15 @@ public class InstallationReceipt private constructor(
                 is Outcome.Bypassed -> outcome.reason
             }
 
+    private val leaseLock = Any()
+
     /** Retires only the supervisor registration; installed containment remains irreversible. */
-    @Synchronized
     override fun close() {
-        val registration = supervisorRegistration ?: return
-        supervisorRegistration = null
-        registration.close()
+        synchronized(leaseLock) {
+            val registration = supervisorRegistration ?: return
+            supervisorRegistration = null
+            registration.close()
+        }
     }
 
     /**
@@ -138,7 +141,7 @@ public class InstallationReceipt private constructor(
     }
 
     internal val ownsSupervisorLease: Boolean
-        @Synchronized get() = supervisorRegistration != null
+        get() = synchronized(leaseLock) { supervisorRegistration != null }
 
     /**
      * For fire-and-forget install APIs that cannot keep a receipt.

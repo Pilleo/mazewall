@@ -351,6 +351,199 @@ class MazewallDetektRulesTest {
         assertTrue(issues.single().message.contains("kotlin.UInt"))
     }
 
+    @Test
+    fun `PublicSynchronizedThis flags Synchronized and synchronized(this) on public API types`() {
+        val issues = analyzeSource(
+            """
+            object GlobalRegistry {
+                @Synchronized
+                fun register() = Unit
+
+                private var value: Int = 0
+                val current: Int
+                    @Synchronized get() = value
+
+                @Synchronized
+                private fun internalHelper() = Unit
+            }
+
+            class PublicBox {
+                fun lockSelf() {
+                    synchronized(this) {}
+                }
+
+                private inner class Inner {
+                    fun lockOuter() {
+                        synchronized(this@PublicBox) {}
+                    }
+                }
+            }
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "PublicSynchronizedThis" }
+
+        assertEquals(5, issues.size, "Unexpected issues: ${issues.map { it.message }}")
+    }
+
+    @Test
+    fun `PublicSynchronizedThis allows private locks internal types and with(lock)`() {
+        val issues = analyzeSource(
+            """
+            class SafePublic {
+                private val lock = Any()
+                private var value: Int = 0
+
+                fun update(next: Int) {
+                    synchronized(lock) { value = next }
+                }
+
+                fun updateWith() {
+                    with(lock) {
+                        synchronized(this) { value++ }
+                    }
+                }
+
+                internal companion object {
+                    @Synchronized
+                    fun companionOnly() = Unit
+                }
+            }
+
+            internal class InternalBox {
+                @Synchronized
+                fun ok() = Unit
+            }
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "PublicSynchronizedThis" }
+
+        assertEquals(emptyList<Issue>(), issues, "Unexpected issues: ${issues.map { it.message }}")
+    }
+
+    @Test
+    fun `PublicSynchronizedThis skips internal packages`() {
+        val issues = analyzeSource(
+            """
+            package io.mazewall.example.internal
+
+            class InternalPackageBox {
+                @Synchronized
+                fun ok() = Unit
+            }
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "PublicSynchronizedThis" }
+
+        assertEquals(emptyList<Issue>(), issues)
+    }
+
+    @Test
+    fun `ConcurrentMutableStateBudget ignores non-concurrent builder and sealed AtomicReference`() {
+        val issues = analyzeSource(
+            """
+            import java.util.concurrent.atomic.AtomicReference
+
+            class SequentialBuilder {
+                var f1: Int = 0
+                var f2: Int = 0
+                var f3: Int = 0
+                var f4: Int = 0
+                var f5: Int = 0
+                var f6: Int = 0
+                var f7: Int = 0
+                var f8: Int = 0
+                var f9: Boolean = false
+                var f10: Boolean = false
+                var f11: String? = null
+                var f12: String? = null
+            }
+
+            sealed interface Phase {
+                data object Idle : Phase
+                data class Active(val id: Long) : Phase
+            }
+
+            class CleanCoordinator {
+                private val phase = AtomicReference<Phase>(Phase.Idle)
+                fun current(): Phase = phase.get()
+            }
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "ConcurrentMutableStateBudget" }
+
+        assertEquals(emptyList<Issue>(), issues, "Unexpected issues: ${issues.map { it.message }}")
+    }
+
+    @Test
+    fun `ConcurrentMutableStateBudget flags concurrent class over mutable field or flag budget`() {
+        val issues = analyzeSource(
+            """
+            class TooManySlots {
+                private val lock = Any()
+                private var a: Int = 0
+                private var b: Int = 0
+                private var c: Int = 0
+                private var d: Int = 0
+                private var e: Int = 0
+                private var f: Int = 0
+                private var g: Int = 0
+                fun bump() = synchronized(lock) { a++ }
+            }
+
+            class TooManyFlags {
+                @Volatile
+                private var started: Boolean = false
+                private var stopped: Boolean = false
+                private var failed: Boolean = false
+                private var cause: Throwable? = null
+            }
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "ConcurrentMutableStateBudget" }
+
+        assertEquals(2, issues.size, "Unexpected issues: ${issues.map { it.message }}")
+        assertTrue(issues.any { it.message.contains("TooManySlots") && it.message.contains("7 mutable state slots") })
+        assertTrue(issues.any { it.message.contains("TooManyFlags") && it.message.contains("4 nullable/Boolean vars") })
+    }
+
+    @Test
+    fun `ConcurrentMutableStateBudget counts passive mutable holder bag but skips independent concurrent child`() {
+        val issues = analyzeSource(
+            """
+            class Bag {
+                var a: Int = 0
+                var b: Int = 0
+                var c: Int = 0
+                var d: Int = 0
+                var e: Int = 0
+                var f: Int = 0
+                var g: Int = 0
+            }
+
+            class DisguisedCoordinator {
+                private val lock = Any()
+                private val bag = Bag()
+                fun touch() = synchronized(lock) { bag.a++ }
+            }
+
+            class SeparateConcurrentChild {
+                @Volatile
+                private var a: Int = 0
+                private var b: Int = 0
+                private var c: Int = 0
+                private var d: Int = 0
+                private var e: Int = 0
+                private var f: Int = 0
+            }
+
+            class ParentCoordinator {
+                private val lock = Any()
+                private val child = SeparateConcurrentChild()
+                private var count: Int = 0
+                fun touch() = synchronized(lock) { count++ }
+            }
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "ConcurrentMutableStateBudget" }
+
+        assertEquals(1, issues.size, "Unexpected issues: ${issues.map { it.message }}")
+        assertTrue(issues.single().message.contains("DisguisedCoordinator"))
+    }
+
     private fun analyzeSource(
         source: String,
         maxFileLength: Int = 800,
@@ -379,6 +572,12 @@ class MazewallDetektRulesTest {
                     checkUnsignedTypes: true
                     checkValueClasses: $checkValueClasses
                     checkMissingJvmOverloads: $checkMissingJvmOverloads
+                PublicSynchronizedThis:
+                    active: true
+                ConcurrentMutableStateBudget:
+                    active: true
+                    maxMutableFields: 6
+                    maxNullableOrBooleanVars: 3
             """.trimIndent(),
         )
 

@@ -28,7 +28,6 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.time.Duration
 import java.util.concurrent.Callable
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
@@ -135,7 +134,7 @@ class PreparedOperationNativeTest : BaseIntegrationTest() {
                     val actionEntered = AtomicBoolean()
                     // Deterministic stand-in for non-interruptible I/O while the real validation
                     // monitor is owned. Actual validation and real acquisitions precede the stall.
-                    val monitor = if (mode == "owner") resources else resources.resources
+                    val monitor = if (mode == "owner") resources.validationMonitorForTest() else resources.resources
                     val validator = Thread.ofPlatform().name("review-validation-stall").start {
                         synchronized(monitor) {
                             if (mode == "owner") resources.validate() else resources.resources.validate()
@@ -291,18 +290,18 @@ class PreparedOperationNativeTest : BaseIntegrationTest() {
     }
 
     private class LateDrainMetricThreads(
-        actual: CopyOnWriteArrayList<Thread>,
+        private val actual: List<Thread>,
         private val atMetric: () -> Unit,
-    ) : CopyOnWriteArrayList<Thread>(actual) {
+    ) : List<Thread> by actual {
         private val armed = AtomicBoolean(true)
 
-        override fun iterator(): MutableIterator<Thread> {
+        override fun iterator(): Iterator<Thread> {
             if (Thread.currentThread().stackTrace.any { it.className == "io.mazewall.enforcer.internal.execution.OwnedDomain" && it.methodName == "liveWorkers" } &&
                 armed.compareAndSet(true, false)
             ) {
-                    atMetric()
-                }
-            return super.iterator()
+                atMetric()
+            }
+            return actual.iterator()
         }
     }
 

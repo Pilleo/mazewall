@@ -7,5 +7,16 @@ import dev.detekt.api.RuleSetProvider
 class MazewallRuleSetProvider : RuleSetProvider {
     override val ruleSetId = RuleSetId("mazewall")
 
-    override fun instance(): RuleSet = RuleSet(ruleSetId, listOf(::LongIfElseChain, ::EnumStateWithNullablePayload, ::MaxFileLength, ::PublicApiJavaInterop))
+    override fun instance(): RuleSet =
+        RuleSet(
+            ruleSetId,
+            listOf(
+                ::LongIfElseChain,
+                ::EnumStateWithNullablePayload,
+                ::MaxFileLength,
+                ::PublicApiJavaInterop,
+                ::PublicSynchronizedThis,
+                ::ConcurrentMutableStateBudget,
+            ),
+        )
 }

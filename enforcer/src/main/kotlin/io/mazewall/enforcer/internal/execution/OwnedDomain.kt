@@ -27,7 +27,6 @@ import java.util.HexFormat
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.Semaphore
@@ -91,7 +90,7 @@ internal class OwnedDomain(
     private val startup = CountDownLatch(limits.workers)
 
     @Volatile
-    internal var threads: CopyOnWriteArrayList<Thread> = CopyOnWriteArrayList()
+    internal var threads: List<Thread> = emptyList()
     internal val liveWorkers = LiveWorkers(this, lock, limits.workers, environment.native)
     private var nextWorkerSlot = 0
     private val pending = ConcurrentHashMap.newKeySet<OwnedInvocation<*>>()
@@ -124,7 +123,7 @@ internal class OwnedDomain(
             val slot = liveWorkers.slot(nextWorkerSlot++)
             threadBuilder.unstarted(WorkerRunnable(this, runnable, slot)).also {
                 slot.thread = it
-                threads.add(it)
+                synchronized(lock) { threads = threads + it }
             }
         },
         ThreadPoolExecutor.AbortPolicy(),
