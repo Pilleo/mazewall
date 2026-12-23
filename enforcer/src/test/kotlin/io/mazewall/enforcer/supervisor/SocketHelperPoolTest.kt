@@ -268,4 +268,48 @@ class SocketHelperPoolTest {
         assertThrows(IllegalArgumentException::class.java) { SocketHelperPool(0, 64) { error("must not spawn") } }
         assertThrows(IllegalArgumentException::class.java) { SocketHelperPool(4, -1) { error("must not spawn") } }
     }
+
+    @Test
+    fun `close does not lock on pool monitor and serializes concurrent close calls`() {
+        val fixture = SupervisorBoundaryFixture()
+        val helperCloseEntered = CountDownLatch(1)
+        val releaseHelperClose = CountDownLatch(1)
+        val pool = SocketHelperPool(1, 1) {
+            object : SocketHelper {
+                override fun execute(
+                    operation: SocketOperation,
+                    socket: SupervisorOwnedFd,
+                ): SocketHelperResult = SocketHelperResult.Connected
+
+                override fun close() {
+                    helperCloseEntered.countDown()
+                    assertTrue(releaseHelperClose.await(5, TimeUnit.SECONDS))
+                }
+            }
+        }
+        pool.session().use { session ->
+            val fd = SupervisorOwnedFd(
+                TestFileDescriptors.replace<FileDescriptorRole.Generic>(52600),
+                fixture.engine.fileSystem,
+            )
+            assertEquals(SocketHelperResult.Connected, session.submit(SocketOperation.Connect(byteArrayOf(2, 0)), fd).get(5, TimeUnit.SECONDS))
+        }
+        val firstCloseDone = CountDownLatch(1)
+        val secondCloseDone = CountDownLatch(1)
+        // Holding pool's intrinsic monitor must not block close().
+        synchronized(pool) {
+            Thread.ofPlatform().start {
+                pool.close()
+                firstCloseDone.countDown()
+            }
+            assertTrue(helperCloseEntered.await(5, TimeUnit.SECONDS))
+            Thread.ofPlatform().start {
+                pool.close()
+                secondCloseDone.countDown()
+            }
+            releaseHelperClose.countDown()
+            assertTrue(firstCloseDone.await(5, TimeUnit.SECONDS))
+            assertTrue(secondCloseDone.await(5, TimeUnit.SECONDS))
+        }
+    }
 }

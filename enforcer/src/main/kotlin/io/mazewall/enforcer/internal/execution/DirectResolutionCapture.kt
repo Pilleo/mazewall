@@ -334,7 +334,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
     ) {
         check(runtime.beginDirectValidation(permit, result, binding, policy, engine, abi))
         try {
-            val data = DirectClaimValidation.requireActiveData(gate, phase, permit)
+            val data = synchronized(gate) { DirectClaimValidation.requireActiveData(phase, permit) }
             result.validateDirectClaim(binding, policy, abi)
             afterValidationPermit()
             check(runtime.matchesDirectClaim(permit, result, binding, policy, engine, abi))
@@ -367,16 +367,14 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
 
     private object DirectClaimValidation {
         fun requireActiveData(
-            gate: Any,
             phase: Phase,
             permit: DirectClaimPermit,
-        ): Captured =
-            synchronized(gate) {
-                val current = phase as? Phase.Retained
-                val active = (current?.claimValidation as? Phase.ClaimValidation.InProgress)?.actor
-                check(current != null && active != null && active.thread === Thread.currentThread() && active.permit === permit)
-                current.captured
-            }
+        ): Captured {
+            val current = phase as? Phase.Retained
+            val active = (current?.claimValidation as? Phase.ClaimValidation.InProgress)?.actor
+            check(current != null && active != null && active.thread === Thread.currentThread() && active.permit === permit)
+            return current.captured
+        }
 
         fun release(
             phase: Phase,

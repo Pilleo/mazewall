@@ -83,6 +83,7 @@ internal class SocketHelperPool private constructor(
 
     private var prewarmed = false
     private var spent = false
+    private var closingAttempt: CountDownLatch? = null
 
     internal fun singleConfinedReapLatchForTest(): CountDownLatch =
         synchronized(gate) {
@@ -366,20 +367,30 @@ internal class SocketHelperPool private constructor(
                 error("Confined session cannot admit legacy requests")
             }
             val job = Job(this, Work.Legacy(request))
-            synchronized(gate) {
+            val rejectedDuringEnqueue = synchronized(gate) {
                 if (retired || closed) {
+                    true
+                } else {
+                    jobs += job
+                    try {
+                        executor.execute(job)
+                        false
+                    } catch (_: RejectedExecutionException) {
+                        jobs -= job
+                        null
+                    }
+                }
+            }
+            when (rejectedDuringEnqueue) {
+                true -> {
                     request.close()
                     job.result.cancel(false)
-                    return job
                 }
-                jobs += job
-                try {
-                    executor.execute(job)
-                } catch (_: RejectedExecutionException) {
-                    jobs -= job
+                null -> {
                     request.close()
                     job.result.complete(SocketHelperResult.Failed(EAGAIN))
                 }
+                false -> Unit
             }
             return job
         }
@@ -634,13 +645,41 @@ internal class SocketHelperPool private constructor(
         }
     }
 
-    @Synchronized
     override fun close() {
-        if (provisioning == PoolProvisioning.PrestartedConfined) {
-            closeConfined()
-            return
-        }
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(CLEANUP_SECONDS)
+        val attempt = acquireCloseSlot(deadline)
+        try {
+            if (provisioning == PoolProvisioning.PrestartedConfined) {
+                closeConfined(deadline)
+            } else {
+                closeStandard(deadline)
+            }
+        } finally {
+            synchronized(gate) {
+                if (closingAttempt === attempt) closingAttempt = null
+            }
+            attempt.countDown()
+        }
+    }
+
+    private fun acquireCloseSlot(deadline: Long): CountDownLatch {
+        while (true) {
+            val existing = synchronized(gate) {
+                val active = closingAttempt
+                if (active == null) {
+                    val next = CountDownLatch(1)
+                    closingAttempt = next
+                    return next
+                }
+                active
+            }
+            SocketCleanup.await(deadline - System.nanoTime(), "Concurrent socket helper close timed out") {
+                existing.await(it, TimeUnit.NANOSECONDS)
+            }
+        }
+    }
+
+    private fun closeStandard(deadline: Long) {
         val owners = synchronized(gate) {
             closed = true
             sessions.toList()
@@ -668,8 +707,7 @@ internal class SocketHelperPool private constructor(
         cleanup.rethrow()
     }
 
-    private fun closeConfined() {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(CLEANUP_SECONDS)
+    private fun closeConfined(deadline: Long) {
         val owners = synchronized(gate) {
             closed = true
             sessions.toList()

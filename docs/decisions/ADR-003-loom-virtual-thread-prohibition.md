@@ -10,7 +10,7 @@ Seccomp-BPF, Landlock (thread-scoped `landlock_restrict_self`), and Tier E eBPF 
 
 ## Decision
 
-Fail closed (`Thread.isVirtual()`) on every containment entry point (`ContainedExecutors`, `ManagedRuntime`) and Tier E `MazewallContext.withContext` scope entry. Blocking `Lock.lock()` calls in core modules are likewise forbidden by Detekt (`ForbiddenMethodCall`) to avoid carrier pinning and deadlocks.
+Fail closed (`Thread.isVirtual()`) on every containment entry point (`ContainedExecutors`, `ManagedRuntime`) and Tier E `MazewallContext.withContext` scope entry. Unbounded `Lock.lock()` calls in core modules are likewise forbidden by Detekt (`ForbiddenMethodCall`) to avoid uninterruptible deadlocks (use `tryLock(timeout, unit)`, short non-blocking private monitors, or lock-free coordination).
 
 ## Rationale
 

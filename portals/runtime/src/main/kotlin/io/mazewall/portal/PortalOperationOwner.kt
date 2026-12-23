@@ -25,12 +25,28 @@ internal class PortalOperationOwner(
     private val admission: PortalCallAdmission = PortalCallAdmission(limits),
     private val checkAdmission: () -> Unit = {},
 ) {
+    private sealed interface AdmissionPhase {
+        data object Active : AdmissionPhase
+
+        data class PendingRetirement(
+            val completion: (Throwable?) -> Unit,
+            val failure: Throwable? = null,
+        ) : AdmissionPhase
+
+        data class Retiring(
+            val completion: (Throwable?) -> Unit,
+            val failure: Throwable? = null,
+            val retryRequested: Boolean = false,
+        ) : AdmissionPhase
+
+        data object Retired : AdmissionPhase
+    }
+
     private class Admission(
         val retire: () -> PortalAdmissionRetirement,
         var snapshotting: Boolean = false,
     ) {
-        var completion: ((Throwable?) -> Unit)? = null
-        var failure: Throwable? = null
+        var phase: AdmissionPhase = AdmissionPhase.Active
     }
 
     private val lock = Any()
@@ -167,25 +183,104 @@ internal class PortalOperationOwner(
             completion(null)
             return
         }
-        synchronized(entry) { entry.completion = completion }
+        synchronized(entry) {
+            if (entry.phase is AdmissionPhase.Active) {
+                entry.phase = AdmissionPhase.PendingRetirement(completion)
+            }
+        }
         retire(invocation)
+    }
+
+    private sealed interface RetireStep {
+        data object Stop : RetireStep
+
+        data object Retry : RetireStep
+
+        data class Completed(
+            val completion: (Throwable?) -> Unit,
+            val failure: Throwable?,
+        ) : RetireStep
     }
 
     private fun retire(invocation: OwnedPortalInvocation<*>) {
         val entry = synchronized(lock) { live[invocation] } ?: return
-        val (complete, failure) = synchronized(entry) {
-            val callback = entry.completion ?: return
-            val retirement = entry.retire()
-            retirement.failure?.let { next ->
-                entry.failure = entry.failure?.let { CleanupFailures.merge(it, next) } ?: next
+        while (tryClaimRetirement(entry)) {
+            val outcome = runRetirementAttempt(entry)
+            when (val step = finishRetirementAttempt(entry, outcome)) {
+                is RetireStep.Completed -> {
+                    synchronized(lock) { live.remove(invocation) }
+                    step.completion(step.failure)
+                    return
+                }
+                RetireStep.Retry -> continue
+                RetireStep.Stop -> return
             }
-            if (!retirement.complete) return
-            entry.completion = null
-            synchronized(lock) { live.remove(invocation) }
-            callback to entry.failure
         }
-        complete(failure)
     }
+
+    private fun tryClaimRetirement(entry: Admission): Boolean =
+        synchronized(entry) {
+            when (val current = entry.phase) {
+                is AdmissionPhase.PendingRetirement -> {
+                    entry.phase = AdmissionPhase.Retiring(current.completion, current.failure, retryRequested = false)
+                    true
+                }
+                is AdmissionPhase.Retiring -> {
+                    entry.phase = current.copy(retryRequested = true)
+                    false
+                }
+                AdmissionPhase.Active, AdmissionPhase.Retired -> false
+            }
+        }
+
+    private fun runRetirementAttempt(entry: Admission): PortalAdmissionRetirement {
+        var outcome: PortalAdmissionRetirement? = null
+        try {
+            return entry.retire().also { outcome = it }
+        } finally {
+            if (outcome == null) {
+                synchronized(entry) {
+                    val current = entry.phase
+                    if (current is AdmissionPhase.Retiring) {
+                        entry.phase = AdmissionPhase.PendingRetirement(current.completion, current.failure)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun finishRetirementAttempt(
+        entry: Admission,
+        outcome: PortalAdmissionRetirement,
+    ): RetireStep =
+        synchronized(entry) {
+            val current = entry.phase as? AdmissionPhase.Retiring ?: return@synchronized RetireStep.Stop
+            val mergedFailure = mergeFailure(current.failure, outcome.failure)
+            when {
+                outcome.complete -> {
+                    entry.phase = AdmissionPhase.Retired
+                    RetireStep.Completed(current.completion, mergedFailure)
+                }
+                current.retryRequested -> {
+                    entry.phase = AdmissionPhase.Retiring(current.completion, mergedFailure, retryRequested = false)
+                    RetireStep.Retry
+                }
+                else -> {
+                    entry.phase = AdmissionPhase.PendingRetirement(current.completion, mergedFailure)
+                    RetireStep.Stop
+                }
+            }
+        }
+
+    private fun mergeFailure(
+        previous: Throwable?,
+        next: Throwable?,
+    ): Throwable? =
+        when {
+            next == null -> previous
+            previous == null -> next
+            else -> CleanupFailures.merge(previous, next)
+        }
 
     fun diagnostics(): InvocationDiagnostics = InvocationDiagnostics(admitted.get(), rejected.get(), cancellationRequests.get(), delivered.get(), ended.get())
 

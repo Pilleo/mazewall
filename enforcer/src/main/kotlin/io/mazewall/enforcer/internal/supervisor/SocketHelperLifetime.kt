@@ -37,33 +37,56 @@ internal class SocketHelperLifetime(
     private var reaped = false
     private var channelClosed = false
     private var endpointClosed = false
+    private var closingAttempt: CountDownLatch? = null
 
-    @Synchronized
     override fun close() {
-        val active = synchronized(ioGate) {
-            accepting = false
-            confinedIo == ConfinedIo.Active
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(IO_QUIESCENCE_TIMEOUT_SECONDS)
+        val (attempt, active) = acquireCloseSlot(deadline)
+        try {
+            if (active) SocketCleanup.await(deadline - System.nanoTime()) { ioQuiesced.await(it, TimeUnit.NANOSECONDS) }
+            val cleanup = SocketCleanup()
+            if (!reaped) {
+                cleanup.attempt {
+                    reap()
+                    reaped = true
+                }
+            }
+            if (!channelClosed) {
+                cleanup.attempt {
+                    closeChannel()
+                    channelClosed = true
+                }
+            }
+            if (!endpointClosed) {
+                cleanup.attempt {
+                    closeEndpoint()
+                    endpointClosed = true
+                }
+            }
+            cleanup.rethrow()
+        } finally {
+            synchronized(ioGate) {
+                if (closingAttempt === attempt) closingAttempt = null
+            }
+            attempt.countDown()
         }
-        if (active) SocketCleanup.await(TimeUnit.SECONDS.toNanos(IO_QUIESCENCE_TIMEOUT_SECONDS)) { ioQuiesced.await(it, TimeUnit.NANOSECONDS) }
-        val cleanup = SocketCleanup()
-        if (!reaped) {
-            cleanup.attempt {
-            reap()
-            reaped = true
+    }
+
+    private fun acquireCloseSlot(deadline: Long): Pair<CountDownLatch, Boolean> {
+        while (true) {
+            val existing = synchronized(ioGate) {
+                accepting = false
+                val activeClose = closingAttempt
+                if (activeClose == null) {
+                    val next = CountDownLatch(1)
+                    closingAttempt = next
+                    return next to (confinedIo == ConfinedIo.Active)
+                }
+                activeClose
+            }
+            SocketCleanup.await(deadline - System.nanoTime(), "Concurrent socket helper lifetime close timed out") {
+                existing.await(it, TimeUnit.NANOSECONDS)
+            }
         }
-        }
-        if (!channelClosed) {
-            cleanup.attempt {
-            closeChannel()
-            channelClosed = true
-        }
-        }
-        if (!endpointClosed) {
-            cleanup.attempt {
-            closeEndpoint()
-            endpointClosed = true
-        }
-        }
-        cleanup.rethrow()
     }
 }

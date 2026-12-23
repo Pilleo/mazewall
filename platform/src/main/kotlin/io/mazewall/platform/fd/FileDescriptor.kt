@@ -180,6 +180,7 @@ public object FdEpoch {
     }
 
     /** Pins both tracked generations against retirement for one native operation. */
+    @Suppress("NoBlockingOrNestedSynchronized") // SUPPRESSION-RATIONALE: [concurrency-invariant] Total-order generation lock (earlier <= later) pins two live FDs deadlock-free.
     public fun <T : Any> withLivePair(
         first: FileDescriptor<*, FdState.Open, FdOwnership>,
         second: FileDescriptor<*, FdState.Open, FdOwnership>,

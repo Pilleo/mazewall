@@ -17,6 +17,8 @@ class MazewallRuleSetProvider : RuleSetProvider {
                 ::PublicApiJavaInterop,
                 ::PublicSynchronizedThis,
                 ::ConcurrentMutableStateBudget,
+                ::NoSideEffectInAtomicUpdate,
+                ::NoBlockingOrNestedSynchronized,
             ),
         )
 }

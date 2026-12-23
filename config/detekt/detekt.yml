@@ -20,6 +20,10 @@ mazewall:
             - "**/ContextId.kt"
     PublicSynchronizedThis:
         active: true
+    NoSideEffectInAtomicUpdate:
+        active: true
+    NoBlockingOrNestedSynchronized:
+        active: true
     ConcurrentMutableStateBudget:
         active: true
         maxMutableFields: 6
@@ -906,13 +910,13 @@ style:
               value: "kotlin.system.measureTimeMillis"
             - reason: "Raw throwable stack traces bypass the project's diagnostic policy."
               value: "java.lang.Throwable.printStackTrace"
-            - reason: "Blocking Lock.lock() on carrier/sandboxed threads risks deadlocks and Loom pinning; use tryLock(timeout, unit) with bounded deadlines or explicit lock-free coordination."
+            - reason: "Unbounded Lock.lock() on sandboxed/coordinator threads risks uninterruptible deadlocks; use tryLock(timeout, unit) with bounded deadlines, short non-blocking private monitors, or explicit lock-free coordination."
               value: "java.util.concurrent.locks.Lock.lock"
-            - reason: "Blocking Lock.lock() on carrier/sandboxed threads risks deadlocks and Loom pinning; use tryLock(timeout, unit) with bounded deadlines or explicit lock-free coordination."
+            - reason: "Unbounded Lock.lock() on sandboxed/coordinator threads risks uninterruptible deadlocks; use tryLock(timeout, unit) with bounded deadlines, short non-blocking private monitors, or explicit lock-free coordination."
               value: "java.util.concurrent.locks.ReentrantLock.lock"
-            - reason: "Blocking Lock.lock() on carrier/sandboxed threads risks deadlocks and Loom pinning; use tryLock(timeout, unit) with bounded deadlines or explicit lock-free coordination."
+            - reason: "Unbounded Lock.lock() on sandboxed/coordinator threads risks uninterruptible deadlocks; use tryLock(timeout, unit) with bounded deadlines, short non-blocking private monitors, or explicit lock-free coordination."
               value: "java.util.concurrent.locks.ReentrantReadWriteLock.ReadLock.lock"
-            - reason: "Blocking Lock.lock() on carrier/sandboxed threads risks deadlocks and Loom pinning; use tryLock(timeout, unit) with bounded deadlines or explicit lock-free coordination."
+            - reason: "Unbounded Lock.lock() on sandboxed/coordinator threads risks uninterruptible deadlocks; use tryLock(timeout, unit) with bounded deadlines, short non-blocking private monitors, or explicit lock-free coordination."
               value: "java.util.concurrent.locks.ReentrantReadWriteLock.WriteLock.lock"
     ForbiddenNamedParam:
         active: false
