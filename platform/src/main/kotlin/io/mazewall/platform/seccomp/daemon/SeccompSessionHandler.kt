@@ -85,11 +85,17 @@ public class SeccompSessionHandler(
         data object Terminated : SessionPhase
     }
 
+    private sealed interface CloseState {
+        data object Idle : CloseState
+
+        data object InFlight : CloseState
+    }
+
     private val completionSignal: NotificationCompletionWakeup = WakeupSignal(completionWakeup)
     private val retirementGate = Any()
     private var retirementState: RetirementState = RetirementState.NotStarted
     private val closeGate = Any()
-    private var closeInFlight = false
+    private var closeState: CloseState = CloseState.Idle
 
     public fun completionRetirementSnapshot(): SessionRetirement? =
         synchronized(retirementGate) {
@@ -199,8 +205,8 @@ public class SeccompSessionHandler(
     @IgnorableReturnValue
     public fun closeWithResult(recordOutcome: (SeccompCleanupOutcome) -> Unit): SeccompCleanupOutcome {
         synchronized(closeGate) {
-            if (closeInFlight) return SeccompCleanupOutcome.Incomplete(emptyList(), emptyList())
-            closeInFlight = true
+            if (closeState is CloseState.InFlight) return SeccompCleanupOutcome.Incomplete(emptyList(), emptyList())
+            closeState = CloseState.InFlight
         }
         try {
         var pendingRetirement = false
@@ -227,7 +233,7 @@ public class SeccompSessionHandler(
         )
         return withPending(outcome)
         } finally {
-            synchronized(closeGate) { closeInFlight = false }
+            synchronized(closeGate) { closeState = CloseState.Idle }
         }
     }
 

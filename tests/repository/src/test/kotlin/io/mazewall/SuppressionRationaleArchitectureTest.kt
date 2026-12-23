@@ -279,7 +279,7 @@ class SuppressionRationaleArchitectureTest {
         const val MAX_MISSING_USE_IGNORE_ENTRIES = 28
 
         // Ratchet cap for pre-existing legacy concurrent coordinators pending sealed state machine refactoring.
-        const val MAX_CONCURRENT_STATE_BUDGET_EXCLUDES = 27
+        const val MAX_CONCURRENT_STATE_BUDGET_EXCLUDES = 23
     }
 
     private fun findRepoRoot(): Path {

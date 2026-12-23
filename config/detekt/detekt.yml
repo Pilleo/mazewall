@@ -31,10 +31,6 @@ mazewall:
         # Ratcheted legacy exclusions tracked by issue-20261223-151646-263-shrink-concurrentmutablestatebudget-exclusions-by-refact.md.
         # Decrement MAX_CONCURRENT_STATE_BUDGET_EXCLUDES in SuppressionRationaleArchitectureTest whenever removing an entry.
         excludes:
-            # :platform legacy concurrent coordinators (3 files, 4 classes)
-            - "**/io/mazewall/platform/process/ChildStartupTransaction.kt"
-            - "**/io/mazewall/platform/seccomp/daemon/SeccompDaemonEngine.kt"
-            - "**/io/mazewall/platform/seccomp/daemon/SeccompSessionHandler.kt"
             # :enforcer legacy concurrent coordinators (16 files, 17 classes)
             - "**/io/mazewall/enforcer/api/execution/ManagedRuntime.kt"
             - "**/io/mazewall/enforcer/internal/execution/CanonicalAcquisition.kt"
@@ -61,8 +57,6 @@ mazewall:
             - "**/io/mazewall/profiler/internal/ProfilerTraceListener.kt"
             - "**/io/mazewall/profiler/internal/engine/SubprocessUserNotifCollector.kt"
             - "**/io/mazewall/profiler/internal/hotspot/HotSpotSessionInterpreter.kt"
-            # :demos:vulnerable-web-app demo executor owner (1 file, 1 class)
-            - "**/demo/vulnapp/config/ServiceExecutorOwner.kt"
 
 config:
     validation: true

@@ -74,15 +74,15 @@ public class SeccompDaemonEngine(
     }
 
     private val admissionGate = Any()
-    private val admissions = mutableListOf<SeccompAdmissionRecord>()
-    public val admissionsSnapshot: List<SeccompAdmissionRecord> get() = synchronized(admissionGate) { admissions.toList() }
-    private var admissionClosed = false
+    private var admissionState: DaemonAdmissionState = DaemonAdmissionState.Open()
+    private val admissions: List<SeccompAdmissionRecord> get() = admissionState.records
+    public val admissionsSnapshot: List<SeccompAdmissionRecord> get() = synchronized(admissionGate) { admissionState.records }
     private val fatalPollFailure = AtomicReference<IllegalStateException?>(null)
 
     private fun reserveAdmission(): SeccompAdmissionRecord? =
         synchronized(admissionGate) {
-            if (admissionClosed || admissions.size >= maxConnections) return null
-            SeccompAdmissionRecord().also { admissions.add(it) }
+            if (admissionState.isClosed || admissionState.records.size >= maxConnections) return null
+            SeccompAdmissionRecord().also { admissionState = admissionState.withAdded(it) }
         }
 
     private fun bindAdmission(
@@ -91,9 +91,9 @@ public class SeccompDaemonEngine(
         accepted: Boolean,
     ): Boolean =
         synchronized(admissionGate) {
-            check(admissions.any { it === record } && record.state === SeccompAdmissionState.Reserved)
-            if (!accepted && admissionClosed) return false
-            if (!accepted && admissions.any { it !== record && it.socketOrNull?.value == socket.value }) return false
+            check(admissionState.records.any { it === record } && record.state === SeccompAdmissionState.Reserved)
+            if (!accepted && admissionState.isClosed) return false
+            if (!accepted && admissionState.records.any { it !== record && it.socketOrNull?.value == socket.value }) return false
             record.state = SeccompAdmissionState.Bound(socket)
             true
         }
@@ -101,9 +101,7 @@ public class SeccompDaemonEngine(
     public val clientSockets: CopyOnWriteArrayList<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>> =
         hooks.clientSockets
     private val activeListeners = CopyOnWriteArrayList<FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>>()
-    private val incompleteConnections = CopyOnWriteArrayList<SeccompConnection>()
-    private val failedServerCloses = CopyOnWriteArrayList<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>>()
-    private val cleanupFailures = CopyOnWriteArrayList<Exception>()
+    private val cleanupRef = AtomicReference(DaemonCleanupSnapshot())
     private val handshakeDeadlines = HandshakeDeadlineRegistry()
     private val connectionStepper = SeccompConnectionStepper(
         raw = raw,
@@ -119,13 +117,16 @@ public class SeccompDaemonEngine(
     /** Historical failures stay visible even if a later shutdown retry releases all descriptors. */
     @io.mazewall.platform.lifecycle.MazewallInternal
     public val cleanupOutcome: SeccompCleanupOutcome
-        get() = if (cleanupFailures.isEmpty() && incompleteConnections.isEmpty() && failedServerCloses.isEmpty() && synchronized(admissionGate) { !admissionClosed || admissions.isEmpty() }) {
-            SeccompCleanupOutcome.Complete
-        } else {
-            SeccompCleanupOutcome.Incomplete(
-                cleanupFailures.toList(),
-                (incompleteConnections.flatMap { it.retryableOwnership() } + failedServerCloses).distinct(),
-            )
+        get() {
+            val snap = cleanupRef.get()
+            return if (snap.isEmpty() && synchronized(admissionGate) { !admissionState.isClosed || admissionState.records.isEmpty() }) {
+                SeccompCleanupOutcome.Complete
+            } else {
+                SeccompCleanupOutcome.Incomplete(
+                    snap.cleanupFailures,
+                    (snap.incompleteConnections.flatMap { it.retryableOwnership() } + snap.failedServerCloses).distinct(),
+                )
+            }
         }
     private val stateRef = AtomicReference<UnixListenDaemonState>(UnixListenDaemonState.Uninitialized)
     public var state: UnixListenDaemonState
@@ -154,7 +155,7 @@ public class SeccompDaemonEngine(
                 pollFd.setEvents(NativeConstants.POLLIN)
 
                 while (!isGlobalShutdown()) {
-                    pollFd.setFd(if (synchronized(admissionGate) { admissionClosed || admissions.size >= maxConnections }) -1 else serverFd.value)
+                    pollFd.setFd(if (synchronized(admissionGate) { admissionState.isClosed || admissionState.records.size >= maxConnections }) -1 else serverFd.value)
                     val pollRes = raw.poll(pollFd.managed, 1L, POLL_TIMEOUT_MS)
                     val count = pollRes.recover { errno, _ ->
                         if (errno != NativeConstants.EINTR) failPoll("accept", errno)
@@ -173,7 +174,7 @@ public class SeccompDaemonEngine(
     }
 
     public fun triggerGlobalShutdown(source: String = "unknown") {
-        synchronized(admissionGate) { admissionClosed = true }
+        synchronized(admissionGate) { admissionState = admissionState.close() }
         applyEvent(UnixListenDaemonEvent.ShutdownRequested(source))
     }
 
@@ -198,7 +199,7 @@ public class SeccompDaemonEngine(
     @IgnorableReturnValue
     public fun applyEvent(event: UnixListenDaemonEvent): UnixListenDaemonTransition {
         if (event is UnixListenDaemonEvent.ShutdownRequested || event is UnixListenDaemonEvent.AcceptLoopFinished) {
-            synchronized(admissionGate) { admissionClosed = true }
+            synchronized(admissionGate) { admissionState = admissionState.close() }
         }
         return UnixListenDaemonMachine.apply(stateRef, event, ::executeEffects).also { transition ->
             when (val outcome = transition.outcome) {
@@ -231,7 +232,7 @@ public class SeccompDaemonEngine(
                 is UnixListenDaemonEffect.LogShutdown ->
                     diagnostics.emit(DiagnosticLevel.INFO, DIAGNOSTIC_TAG, "Initiating graceful shutdown. Source: ${effect.source}.")
                 is UnixListenDaemonEffect.CloseServer -> {
-                    failedServerCloses.addIfAbsent(effect.serverFd)
+                    cleanupRef.updateAndGet { it.addFailedServer(effect.serverFd) }
                     SeccompCleanupInterpreter.closeResources(listOf({ closeServer(effect.serverFd) }), ::recordCleanup)
                 }
                 is UnixListenDaemonEffect.StopConnectionWorkers -> {
@@ -241,12 +242,12 @@ public class SeccompDaemonEngine(
                 UnixListenDaemonEffect.AwaitConnectionWorkers -> {
                     try {
                         if (!connectionExecutor.awaitTermination(CONNECTION_WORKER_DRAIN_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
-                            cleanupFailures += IllegalStateException("Connection workers did not terminate before descriptor cleanup")
+                            cleanupRef.updateAndGet { it.addFailure(IllegalStateException("Connection workers did not terminate before descriptor cleanup")) }
                             diagnostics.emit(DiagnosticLevel.ERROR, DIAGNOSTIC_TAG, "Connection workers did not terminate before owned descriptor cleanup")
                         }
                     } catch (_: InterruptedException) {
                         Thread.currentThread().interrupt()
-                        cleanupFailures += InterruptedException("Interrupted while waiting for connection workers")
+                        cleanupRef.updateAndGet { it.addFailure(InterruptedException("Interrupted while waiting for connection workers")) }
                         diagnostics.emit(DiagnosticLevel.ERROR, DIAGNOSTIC_TAG, "Interrupted while waiting for connection workers to terminate")
                     }
                 }
@@ -277,7 +278,7 @@ public class SeccompDaemonEngine(
             if (clientFd != null && !authenticateAcceptedPeer(hooks.peerAuthenticator, clientFd, diagnostics, DIAGNOSTIC_TAG) { cleanupFailedConnection(clientFd) }) return
             if (clientFd != null && bindAdmission(record, clientFd, true)) {
                 bound = true
-                if (synchronized(admissionGate) { admissionClosed }) {
+                if (synchronized(admissionGate) { admissionState.isClosed }) {
                     cleanupFailedConnection(clientFd)
                 } else {
                     clientSockets.add(clientFd)
@@ -292,7 +293,7 @@ public class SeccompDaemonEngine(
             if (bound) cleanupFailedConnection(clientFd)
             throw expectedAcceptError
         } finally {
-            if (!submitted && !bound) synchronized(admissionGate) { admissions.removeAll { it === record } }
+            if (!submitted && !bound) synchronized(admissionGate) { admissionState = admissionState.without { it === record } }
         }
     }
 
@@ -351,7 +352,7 @@ public class SeccompDaemonEngine(
 
     private fun cleanupFailedConnection(clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?) {
         clientFd ?: return
-        val connection = incompleteConnections.firstOrNull { it.socketFd === clientFd }
+        val connection = cleanupRef.get().incompleteConnections.firstOrNull { it.socketFd === clientFd }
             ?: SeccompConnection.Accepted(clientFd).apply { socketManager = this@SeccompDaemonEngine.socketManager }
         synchronized(admissionGate) {
             admissions.firstOrNull { it.socketOrNull === clientFd }?.let { rec ->
@@ -370,10 +371,10 @@ public class SeccompDaemonEngine(
         try {
             socketManager.close(server)
         } catch (failure: NativeCloseFailure) {
-            failedServerCloses.remove(server)
+            cleanupRef.updateAndGet { it.removeFailedServer(server) }
             throw failure
         }
-        failedServerCloses.remove(server)
+        cleanupRef.updateAndGet { it.removeFailedServer(server) }
     }
 
     private fun recordCleanup(outcome: SeccompCleanupOutcome) {
@@ -381,7 +382,7 @@ public class SeccompDaemonEngine(
             SeccompCleanupOutcome.Complete -> Unit
             is SeccompCleanupOutcome.Incomplete -> {
                 outcome.failures.forEach { failure ->
-                    if (cleanupFailures.none { it === failure }) cleanupFailures.add(failure)
+                    cleanupRef.updateAndGet { it.addFailure(failure) }
                     diagnostics.emit(DiagnosticLevel.ERROR, DIAGNOSTIC_TAG, "Incomplete cleanup: $failure")
                 }
             }
@@ -405,7 +406,7 @@ public class SeccompDaemonEngine(
             check(admissions.any { it === pair.first } && running != null && running.session === pair.second && running.retirement is SessionRetirement.Pending)
             pair.first.state = running.copy(retirement = outcome, advancing = false)
             if (outcome is SessionRetirement.Unknown) {
-                admissionClosed = true
+                admissionState = admissionState.close()
             }
         }
         if (outcome is SessionRetirement.Unknown) {
@@ -419,7 +420,7 @@ public class SeccompDaemonEngine(
     @Suppress("TooGenericExceptionCaught")
     private fun cleanupConnection(connection: SeccompConnection) {
         synchronized(connection) {
-            incompleteConnections.addIfAbsent(connection)
+            cleanupRef.updateAndGet { it.addConnection(connection) }
             var published = false
             var publishedOutcome: SeccompCleanupOutcome? = null
 
@@ -448,8 +449,8 @@ public class SeccompDaemonEngine(
         val remaining = connection.retryableOwnership()
         val releasable = canReleaseConnection(connection, publishedOutcome)
         if (remaining.isEmpty() && releasable) {
-            incompleteConnections.remove(connection)
-            synchronized(admissionGate) { admissions.removeAll { it.socketOrNull === connection.socketFd } }
+            cleanupRef.updateAndGet { it.removeConnection(connection) }
+            synchronized(admissionGate) { admissionState = admissionState.without { it.socketOrNull === connection.socketFd } }
         }
         if (connection.socketFd !in remaining) clientSockets.remove(connection.socketFd)
         connection.listenerFd?.takeIf { it !in remaining }?.let { activeListeners.remove(it) }
@@ -469,7 +470,7 @@ public class SeccompDaemonEngine(
 
     /** Control reconnect retries its original completed conversation, never another active owner. */
     public fun retryConnectionCleanup(socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
-        incompleteConnections.firstOrNull { it.socketFd === socket }?.let { connection ->
+        cleanupRef.get().incompleteConnections.firstOrNull { it.socketFd === socket }?.let { connection ->
             SeccompCleanupInterpreter.closeResources(listOf({ advancePendingSession(connection) }, { cleanupConnection(connection) }), ::recordCleanup)
         }
     }
@@ -478,9 +479,10 @@ public class SeccompDaemonEngine(
     @io.mazewall.platform.lifecycle.MazewallInternal
     @IgnorableReturnValue
     public fun retryCleanup(): SeccompCleanupOutcome {
-        val connections = incompleteConnections.toMutableList()
+        val snap = cleanupRef.get()
+        val connections = snap.incompleteConnections
         val releases = connections.flatMap { connection -> listOf({ advancePendingSession(connection) }, { cleanupConnection(connection) }) } +
-            failedServerCloses.map { server ->
+            snap.failedServerCloses.map { server ->
                 {
                     closeServer(server)
                 }
@@ -492,7 +494,7 @@ public class SeccompDaemonEngine(
     public fun handleConnection(socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
         val record = reserveAdmission() ?: return
         if (!bindAdmission(record, socketFd, false)) {
-            synchronized(admissionGate) { admissions.removeAll { it === record } }
+            synchronized(admissionGate) { admissionState = admissionState.without { it === record } }
             return
         }
         synchronized(admissionGate) {
@@ -566,7 +568,7 @@ public class SeccompDaemonEngine(
         socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         initial: SeccompConnection,
     ) {
-            if (synchronized(admissionGate) { admissionClosed } || isGlobalShutdown()) return
+            if (synchronized(admissionGate) { admissionState.isClosed } || isGlobalShutdown()) return
             val prelude = hooks.beforeListener?.invoke(socketFd, Deadline.afterMillis(PRELUDE_TIMEOUT_MS))
             val live = (prelude as? PreludeOutcome.LiveListener)?.admission
             try {
@@ -761,7 +763,7 @@ public class SeccompDaemonEngine(
             check(admissions.any { it === record } && running != null && running.current === connection && running.session === session && running.reactor === Thread.currentThread())
             record.state = running.copy(retirement = retirement)
             if (retirement is SessionRetirement.Unknown) {
-                admissionClosed = true
+                admissionState = admissionState.close()
                 true
             } else {
                 false
