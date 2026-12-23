@@ -608,4 +608,25 @@ class JdbcTransactionTest {
             return null;
         });
     }
+
+    @Test void nestedDistinctSpringTransactionEffectsTrackIndependentScopesAndRestoreOuter() throws Throwable {
+        var outer = new SpringTransactionEffects();
+        var inner = new SpringTransactionEffects();
+        var outerFailure = new IllegalStateException("outer failure");
+        var innerFailure = new IllegalStateException("inner failure");
+
+        assertThrows(IllegalStateException.class, () -> outer.execute(() -> {
+            assertSame(outer, SpringTransactionEffects.current().owner);
+            assertThrows(IllegalStateException.class, () -> inner.execute(() -> {
+                assertSame(inner, SpringTransactionEffects.current().owner);
+                throw innerFailure;
+            }));
+            assertSame(outer, SpringTransactionEffects.current().owner);
+            assertSame(innerFailure, inner.lastCompletion().executionFailure());
+            throw outerFailure;
+        }));
+        assertSame(outerFailure, outer.lastCompletion().executionFailure());
+        assertSame(innerFailure, inner.lastCompletion().executionFailure());
+        assertNull(SpringTransactionEffects.currentIfPresent());
+    }
 }

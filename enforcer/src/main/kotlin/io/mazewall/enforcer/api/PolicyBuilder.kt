@@ -149,6 +149,7 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor() {
             snapshot.tcpBindPolicy = tcpBindPolicy
             snapshot.customViolationPhrases.addAll(customViolationPhrases)
             snapshot.customViolationRegexes.addAll(customViolationRegexes)
+            snapshot.allowIoUringWithKernelRestriction = allowIoUringWithKernelRestriction
             snapshot.filesystemRestricted = filesystemRestricted
         }
 

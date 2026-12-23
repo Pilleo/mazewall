@@ -265,4 +265,22 @@ class PolicyBuilderContractTest {
             (definition.customViolationRegexes as MutableList<*>).clear()
         }
     }
+
+    @Test
+    fun `snapshotAsThreadLocal preserves allowIoUringWithKernelRestriction and regex equality is structural`() {
+        val builder = PolicyBuilder<PolicyScope.ProcessWideSafe>()
+        builder.allowIoUringWithKernelRestriction = true
+        val snapshot = builder.snapshotAsThreadLocal()
+        assertEquals(true, snapshot.allowIoUringWithKernelRestriction)
+
+        val base = PolicyBuilder<PolicyScope.ProcessWideSafe>().build()
+        val left = base.copyExtended(customViolationRegexes = listOf(Regex("deny-\\d+", RegexOption.IGNORE_CASE)))
+        val right = base.copyExtended(customViolationRegexes = listOf(Regex("deny-\\d+", RegexOption.IGNORE_CASE)))
+        val diffOpts = base.copyExtended(customViolationRegexes = listOf(Regex("deny-\\d+")))
+
+        assertEquals(left, right)
+        assertEquals(left.hashCode(), right.hashCode())
+        assertEquals(1, PolicyDefinition.combine(left, right).customViolationRegexes.size)
+        assertEquals(false, left == diffOpts)
+    }
 }

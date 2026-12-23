@@ -97,4 +97,28 @@ class SupervisorNotificationCancellationTest {
             }
         }
     }
+
+    @Test
+    fun `session wrapper forwards bindCompletionWakeup to delegate work`() {
+        val fixture = SupervisorBoundaryFixture()
+        var signalled = false
+        fixture.handler().use { handler ->
+            NativeArena.ofConfined().use { arena ->
+                with(arena) {
+                    val work =
+                        handler.beginNotification(
+                            fixture.notification(arena, Arch.AMD64.connect),
+                            arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
+                            fixture.listener,
+                            fixture.socket,
+                            Deadline.afterMillis(5_000),
+                        )
+                    work.bindCompletionWakeup { signalled = true }
+                    val _ = work.poll()
+                    work.close()
+                }
+            }
+        }
+        assertEquals(false, signalled)
+    }
 }
