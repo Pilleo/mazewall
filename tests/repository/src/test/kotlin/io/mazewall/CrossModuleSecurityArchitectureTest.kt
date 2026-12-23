@@ -8,6 +8,7 @@ import com.tngtech.archunit.core.domain.JavaModifier
 import com.tngtech.archunit.core.importer.ImportOption
 import com.tngtech.archunit.junit.AnalyzeClasses
 import com.tngtech.archunit.junit.ArchTest
+import com.tngtech.archunit.junit.CacheMode
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses
 import java.lang.foreign.Arena
 import java.util.concurrent.Executors
@@ -15,6 +16,7 @@ import java.util.concurrent.Executors
 @AnalyzeClasses(
     locations = [AllProductionModuleLocations::class],
     importOptions = [ImportOption.DoNotIncludeTests::class, RepositoryCompiledTestOutputs::class],
+    cacheMode = CacheMode.FOREVER,
 )
 class CrossModuleSecurityArchitectureTest {
     @ArchTest
@@ -45,6 +47,7 @@ class CrossModuleSecurityArchitectureTest {
                 "io.mazewall.seccomp..",
                 "io.mazewall.profiler..",
                 "io.mazewall.portal.worker..",
+                "io.mazewall.sbob",
                 "io.mazewall.sbob.runtime..",
                 "io.mazewall.sbob.agent..",
                 "io.mazewall.sbob.spring..",

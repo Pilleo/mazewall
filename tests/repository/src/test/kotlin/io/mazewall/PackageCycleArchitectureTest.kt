@@ -4,12 +4,14 @@ import com.tngtech.archunit.core.domain.JavaClasses
 import com.tngtech.archunit.core.importer.ImportOption
 import com.tngtech.archunit.junit.AnalyzeClasses
 import com.tngtech.archunit.junit.ArchTest
+import com.tngtech.archunit.junit.CacheMode
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses
 import com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices
 
 @AnalyzeClasses(
     locations = [AllProductionModuleLocations::class],
     importOptions = [ImportOption.DoNotIncludeTests::class, RepositoryCompiledTestOutputs::class],
+    cacheMode = CacheMode.FOREVER,
 )
 class PackageCycleArchitectureTest {
     @ArchTest

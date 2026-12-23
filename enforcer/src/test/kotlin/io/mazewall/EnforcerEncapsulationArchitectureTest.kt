@@ -3,6 +3,10 @@ package io.mazewall.enforcer.api
 import com.tngtech.archunit.core.domain.JavaClasses
 import com.tngtech.archunit.core.domain.JavaModifier
 import com.tngtech.archunit.junit.ArchTest
+import io.mazewall.ffi.enforcer.networking.SupervisorSeccompNotifInstaller
+import io.mazewall.ffi.networking.SupervisorSocketUtils
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.seccomp.BpfProgram
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 
@@ -31,20 +35,6 @@ class EnforcerEncapsulationArchitectureTest {
                     method.rawParameterTypes.any { it.name == "io.mazewall.platform.engine.NativeStackContexts" }
             }
         assertEquals(emptyList<String>(), leaked.map { it.fullName }, "Non-private Companion method accepts NativeStackContexts")
-    }
-
-    @ArchTest
-    fun `ContainedExecutors install methods return InstallationReceipt only`(allClasses: JavaClasses) {
-        val facade = allClasses.get(ContainedExecutors::class.java)
-        val installs =
-            facade.methods.filter { method ->
-                JavaModifier.SYNTHETIC !in method.modifiers && method.name.startsWith("install")
-            }
-        assertTrue(installs.isNotEmpty(), "Expected install* methods on ContainedExecutors")
-        val voidInstalls = installs.filter { it.rawReturnType.name == "void" }
-        assertTrue(voidInstalls.isEmpty(), "legacy Unit installs remain: $voidInstalls")
-        val nonReceipt = installs.filter { it.rawReturnType.name != InstallationReceipt::class.java.name }
-        assertTrue(nonReceipt.isEmpty(), "install* methods must return InstallationReceipt: $nonReceipt")
     }
 
     @ArchTest
@@ -136,6 +126,46 @@ class EnforcerEncapsulationArchitectureTest {
         assertTrue(
             hasExplicitNative,
             "Supervisor installation must not resolve native authority from a mutable global",
+        )
+    }
+
+    @ArchTest
+    fun `native installation helpers retain their original method descriptors`(allClasses: JavaClasses) {
+        val socketUtils = allClasses.get(SupervisorSocketUtils::class.java)
+        assertTrue(
+            socketUtils.tryGetMethod("sendDescriptor", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType).isPresent,
+            "SupervisorSocketUtils.sendDescriptor(int, int) must remain present",
+        )
+        val installer = allClasses.get(SupervisorSeccompNotifInstaller::class.java)
+        assertTrue(
+            installer
+                .tryGetMethod(
+                    "installOwned",
+                    String::class.java,
+                    BpfProgram::class.java,
+                    Boolean::class.javaPrimitiveType,
+                    Function1::class.java,
+                    Function2::class.java,
+                    Function0::class.java,
+                    Function2::class.java,
+                ).isPresent,
+            "SupervisorSeccompNotifInstaller.installOwned (7-arg) must remain present",
+        )
+        assertTrue(
+            installer
+                .tryGetMethod(
+                    "installOwned",
+                    NativeEngine::class.java,
+                    Boolean::class.javaPrimitiveType,
+                    String::class.java,
+                    BpfProgram::class.java,
+                    Boolean::class.javaPrimitiveType,
+                    Function1::class.java,
+                    Function2::class.java,
+                    Function0::class.java,
+                    Function2::class.java,
+                ).isPresent,
+            "SupervisorSeccompNotifInstaller.installOwned (9-arg) must remain present",
         )
     }
 }

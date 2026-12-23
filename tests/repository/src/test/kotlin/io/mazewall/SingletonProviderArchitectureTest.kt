@@ -6,6 +6,7 @@ import com.tngtech.archunit.core.importer.ImportOption
 import com.tngtech.archunit.core.importer.Location
 import com.tngtech.archunit.junit.AnalyzeClasses
 import com.tngtech.archunit.junit.ArchTest
+import com.tngtech.archunit.junit.CacheMode
 import com.tngtech.archunit.junit.LocationProvider
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -49,6 +50,7 @@ class AllProductionModuleLocations : LocationProvider {
 @AnalyzeClasses(
     locations = [AllProductionModuleLocations::class],
     importOptions = [ImportOption.DoNotIncludeTests::class, RepositoryCompiledTestOutputs::class],
+    cacheMode = CacheMode.FOREVER,
 )
 class SingletonProviderArchitectureTest {
     @ArchTest
