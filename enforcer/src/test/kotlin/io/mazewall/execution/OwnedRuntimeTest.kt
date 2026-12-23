@@ -144,7 +144,7 @@ class OwnedRuntimeTest : OwnedRuntimeTestBase() {
                             runtime.drain(timeout)
                         }
                     } finally {
-                        val _ = runCatching { operation.close() }
+                        runCatching { operation.close() }
                     }
                 } finally {
                     owner.close()

@@ -200,7 +200,7 @@ public final class io/mazewall/profiler/api/FsEffect$Write : io/mazewall/profile
 }
 
 public final class io/mazewall/profiler/api/HotSpotObservationTarget {
-	public synthetic fun <init> (IJJJLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (IJJJLkotlin/jvm/internal/BoxingConstructorMarker;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun <init> (Lio/mazewall/platform/lifecycle/Pid;JJJ)V
 	public final fun component1 ()Lio/mazewall/platform/lifecycle/Pid;
 	public final fun component1-ctsCsiY ()I
@@ -388,8 +388,8 @@ public final class io/mazewall/profiler/api/NetworkEndpoint {
 }
 
 public final class io/mazewall/profiler/api/ObservationCorrelation {
-	public synthetic fun <init> (IILjava/lang/Long;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (IILjava/lang/Long;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (IILjava/lang/Long;Lkotlin/jvm/internal/BoxingConstructorMarker;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (IILjava/lang/Long;Lkotlin/jvm/internal/BoxingConstructorMarker;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun <init> (ILio/mazewall/platform/lifecycle/Tid;Ljava/lang/Long;)V
 	public final fun component1 ()I
 	public final fun component2 ()Lio/mazewall/platform/lifecycle/Tid;
@@ -1186,8 +1186,8 @@ public final class io/mazewall/profiler/api/SubprocessProfileOptions$Companion {
 
 public final class io/mazewall/profiler/api/SyscallEvent {
 	public static final field Companion Lio/mazewall/profiler/api/SyscallEvent$Companion;
-	public synthetic fun <init> (ILjava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (ILjava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (ILjava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/internal/BoxingConstructorMarker;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (ILjava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/internal/BoxingConstructorMarker;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun <init> (Lio/mazewall/platform/lifecycle/Tid;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/List;)V
 	public fun equals (Ljava/lang/Object;)Z
 	public static final fun fromResolution (Lio/mazewall/platform/lifecycle/Tid;Ljava/lang/String;Ljava/util/List;Lio/mazewall/profiler/api/PathResolution;)Lio/mazewall/profiler/api/SyscallEvent;
@@ -1246,9 +1246,9 @@ public final class io/mazewall/profiler/api/TraceEvent$Companion {
 }
 
 public final class io/mazewall/profiler/api/TraceEvent$Exec : io/mazewall/profiler/api/TraceEvent {
-	public synthetic fun <init> (ILjava/lang/String;Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (ILjava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (ILjava/lang/String;Ljava/lang/String;Ljava/util/List;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (ILjava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/internal/BoxingConstructorMarker;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (ILjava/lang/String;Ljava/lang/String;Ljava/util/List;Lkotlin/jvm/internal/BoxingConstructorMarker;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (ILjava/lang/String;Ljava/lang/String;Ljava/util/List;Lkotlin/jvm/internal/BoxingConstructorMarker;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun <init> (Lio/mazewall/platform/lifecycle/Tid;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V
 	public fun <init> (Lio/mazewall/platform/lifecycle/Tid;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;)V
 	public final fun component1 ()Lio/mazewall/platform/lifecycle/Tid;
@@ -1271,8 +1271,8 @@ public final class io/mazewall/profiler/api/TraceEvent$Exec : io/mazewall/profil
 }
 
 public final class io/mazewall/profiler/api/TraceEvent$FsMutation : io/mazewall/profiler/api/TraceEvent {
-	public synthetic fun <init> (ILjava/lang/String;Ljava/util/List;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (ILjava/lang/String;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (ILjava/lang/String;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/internal/BoxingConstructorMarker;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (ILjava/lang/String;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/internal/BoxingConstructorMarker;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun <init> (Lio/mazewall/platform/lifecycle/Tid;Ljava/lang/String;Ljava/util/List;Ljava/util/List;)V
 	public final fun component1 ()Lio/mazewall/platform/lifecycle/Tid;
 	public final fun component1-svFTz9k ()I
@@ -1292,8 +1292,8 @@ public final class io/mazewall/profiler/api/TraceEvent$FsMutation : io/mazewall/
 }
 
 public final class io/mazewall/profiler/api/TraceEvent$Generic : io/mazewall/profiler/api/TraceEvent {
-	public synthetic fun <init> (ILjava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (ILjava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (ILjava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/internal/BoxingConstructorMarker;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (ILjava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/internal/BoxingConstructorMarker;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun <init> (Lio/mazewall/platform/lifecycle/Tid;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/List;)V
 	public final fun component1 ()Lio/mazewall/platform/lifecycle/Tid;
 	public final fun component1-svFTz9k ()I
@@ -1315,8 +1315,8 @@ public final class io/mazewall/profiler/api/TraceEvent$Generic : io/mazewall/pro
 }
 
 public final class io/mazewall/profiler/api/TraceEvent$Mmap : io/mazewall/profiler/api/TraceEvent {
-	public synthetic fun <init> (IJJIIIJLjava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (IJJIIIJLjava/util/List;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (IJJIIIJLjava/util/List;Lkotlin/jvm/internal/BoxingConstructorMarker;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (IJJIIIJLjava/util/List;Lkotlin/jvm/internal/BoxingConstructorMarker;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun <init> (Lio/mazewall/platform/lifecycle/Tid;JJLio/mazewall/profiler/api/MmapProtection;Lio/mazewall/profiler/api/MmapFlags;Lio/mazewall/profiler/api/MmapFileDescriptor;JLjava/util/List;)V
 	public final fun component1 ()Lio/mazewall/platform/lifecycle/Tid;
 	public final fun component1-svFTz9k ()I
@@ -1352,8 +1352,8 @@ public final class io/mazewall/profiler/api/TraceEvent$Mmap : io/mazewall/profil
 }
 
 public final class io/mazewall/profiler/api/TraceEvent$Open : io/mazewall/profiler/api/TraceEvent {
-	public synthetic fun <init> (ILjava/lang/String;Ljava/lang/String;JILjava/util/List;Lio/mazewall/profiler/api/OpenFlagsEvidence;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (ILjava/lang/String;Ljava/lang/String;JILjava/util/List;Lio/mazewall/profiler/api/OpenFlagsEvidence;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (ILjava/lang/String;Ljava/lang/String;JILjava/util/List;Lio/mazewall/profiler/api/OpenFlagsEvidence;Lkotlin/jvm/internal/BoxingConstructorMarker;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (ILjava/lang/String;Ljava/lang/String;JILjava/util/List;Lio/mazewall/profiler/api/OpenFlagsEvidence;Lkotlin/jvm/internal/BoxingConstructorMarker;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun <init> (Lio/mazewall/platform/lifecycle/Tid;Ljava/lang/String;Ljava/lang/String;JILjava/util/List;Lio/mazewall/profiler/api/OpenFlagsEvidence;)V
 	public final fun component1 ()Lio/mazewall/platform/lifecycle/Tid;
 	public final fun component1-svFTz9k ()I
@@ -1380,8 +1380,8 @@ public final class io/mazewall/profiler/api/TraceEvent$Open : io/mazewall/profil
 }
 
 public final class io/mazewall/profiler/api/TraceEvent$Socket : io/mazewall/profiler/api/TraceEvent {
-	public synthetic fun <init> (IIIILjava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (IIIILjava/util/List;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (IIIILjava/util/List;Lkotlin/jvm/internal/BoxingConstructorMarker;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (IIIILjava/util/List;Lkotlin/jvm/internal/BoxingConstructorMarker;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun <init> (Lio/mazewall/platform/lifecycle/Tid;IIILjava/util/List;)V
 	public final fun component1 ()Lio/mazewall/platform/lifecycle/Tid;
 	public final fun component1-svFTz9k ()I

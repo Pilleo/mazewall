@@ -114,7 +114,7 @@ class SupervisorNotificationCancellationTest {
                             Deadline.afterMillis(5_000),
                         )
                     work.bindCompletionWakeup { signalled = true }
-                    val _ = work.poll()
+                    work.poll()
                     work.close()
                 }
             }

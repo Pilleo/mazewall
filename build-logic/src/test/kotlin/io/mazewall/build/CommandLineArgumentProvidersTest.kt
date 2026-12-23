@@ -34,7 +34,7 @@ class CommandLineArgumentProvidersTest {
         val enforcerJar = touch(tempDir.resolve("enforcer.jar"))
         val childEffectsJar = touch(tempDir.resolve("child-effects.jar"))
         val operationJar = touch(tempDir.resolve("operation.jar"))
-        val stdlib = touch(cpDir.resolve("kotlin-stdlib-2.5.0.jar"))
+        val stdlib = touch(cpDir.resolve("kotlin-stdlib-2.4.21.jar"))
         val serCore = touch(cpDir.resolve("kotlinx-serialization-core-jvm-1.13.0.jar"))
         val serJson = touch(cpDir.resolve("kotlinx-serialization-json-jvm-1.13.0.jar"))
         val coroutines = touch(cpDir.resolve("kotlinx-coroutines-core-jvm-1.11.0.jar"))
@@ -93,7 +93,7 @@ class CommandLineArgumentProvidersTest {
         val platformJar = touch(tempDir.resolve("platform.jar"))
         val enforcerJar = touch(tempDir.resolve("enforcer.jar"))
         val fixtureJar = touch(tempDir.resolve("fixture.jar"))
-        val stdlib = touch(cpDir.resolve("kotlin-stdlib-2.5.0.jar"))
+        val stdlib = touch(cpDir.resolve("kotlin-stdlib-2.4.21.jar"))
         val serCore = touch(cpDir.resolve("kotlinx-serialization-core-jvm-1.13.0.jar"))
         val serJson = touch(cpDir.resolve("kotlinx-serialization-json-jvm-1.13.0.jar"))
         val annotations = touch(cpDir.resolve("annotations-23.0.0.jar"))
@@ -156,7 +156,7 @@ class CommandLineArgumentProvidersTest {
                 consumerOfflineRepo.set(offlineRepo.toFile())
                 offlineMavenManifest.set(manifest.toFile())
                 consumerVersion.set("0.1.0-ci")
-                consumerKotlinVersion.set("2.5.0")
+                consumerKotlinVersion.set("2.4.21")
                 consumerSpringBootVersion.set("4.2.0")
                 consumerJdk.set("25")
                 consumerWriteLocks.set("true")
@@ -169,7 +169,7 @@ class CommandLineArgumentProvidersTest {
                 "-DconsumerRepository=/tmp/repo",
                 "-DconsumerOfflineRepo=${offlineRepo.toAbsolutePath()}",
                 "-DconsumerVersion=0.1.0-ci",
-                "-DconsumerKotlinVersion=2.5.0",
+                "-DconsumerKotlinVersion=2.4.21",
                 "-DconsumerSpringBootVersion=4.2.0",
                 "-DconsumerJdk=25",
                 "-DconsumerWriteLocks=true",
@@ -188,7 +188,7 @@ class CommandLineArgumentProvidersTest {
         val t4FixtureJar = touch(tempDir.resolve("t4-fixture.jar"))
         val t4EnforcerJar = touch(tempDir.resolve("t4-enforcer.jar"))
         val t4LayoutJar = touch(tempDir.resolve("t4-layout.jar"))
-        val t4Stdlib = touch(t4Dir.resolve("kotlin-stdlib-2.5.0.jar"))
+        val t4Stdlib = touch(t4Dir.resolve("kotlin-stdlib-2.4.21.jar"))
         val t4SerCore = touch(t4Dir.resolve("kotlinx-serialization-core-jvm-1.13.0.jar"))
         val t4SerJson = touch(t4Dir.resolve("kotlinx-serialization-json-jvm-1.13.0.jar"))
         val t4Annotations = touch(t4Dir.resolve("annotations-23.0.0.jar"))

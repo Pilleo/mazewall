@@ -18,7 +18,7 @@ class PackagedConsumerMatrixTest {
         val root = Path.of(required("consumerWorkspace"))
         val repository = Path.of(required("consumerRepository"))
         val version = required("consumerVersion")
-        val compiler = System.getProperty("consumerKotlinVersion", "2.5.0")
+        val compiler = System.getProperty("consumerKotlinVersion", "2.4.21")
         val springBootVersion = System.getProperty("consumerSpringBootVersion")?.takeIf(String::isNotBlank)
         val consumerJdk = System.getProperty("consumerJdk", "25")
         val includeProfilerApi = System.getProperty("includeProfilerApi", "true") != "false"

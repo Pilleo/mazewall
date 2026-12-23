@@ -207,8 +207,8 @@ class ResourceRetirementTest {
         val failure = IllegalStateException("rollback trigger")
         val thrown = assertFailsWith<IllegalStateException> {
             ResourceRetirement.transaction {
-                val _ = bindFd(liveFd, fakeFs)
-                val _ = bindFd(alreadyClosed, fakeFs)
+                bindFd(liveFd, fakeFs)
+                bindFd(alreadyClosed, fakeFs)
                 throw failure
             }
         }
@@ -219,7 +219,7 @@ class ResourceRetirementTest {
         val failingFd = FileDescriptor.acquiredSynthetic(999_203, FileDescriptorRole.Generic)
         val errFs = FakeCloseFileSystem(closedFds, errno = 9)
         val scope = RollbackScope()
-        val _ = scope.bindFd(failingFd, errFs)
+        scope.bindFd(failingFd, errFs)
         assertFailsWith<NativeSyscallException> { scope.closeAll() }
     }
 
@@ -282,7 +282,7 @@ class ResourceRetirementTest {
 
         override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
             closedFds += fd.value
-            val _ = FdEpoch.retire(fd.value, fd.generation)
+            FdEpoch.retire(fd.value, fd.generation)
             return if (errno == 0) {
                 LinuxNative.SyscallResult.Success(0L)
             } else {
