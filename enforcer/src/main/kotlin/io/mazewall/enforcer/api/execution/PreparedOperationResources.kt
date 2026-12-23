@@ -42,6 +42,7 @@ public class PreparedOperationResources private constructor(
             val resources: PreparedResourceSet,
             val artifact: ImplementationArtifact,
         ) : Storage {
+            val lock: Any = Any()
             var phase: LegacyPhase = LegacyPhase.AVAILABLE
             var retirementStarted: Boolean = false
         }
@@ -89,6 +90,12 @@ public class PreparedOperationResources private constructor(
         when (storage) {
             is Storage.Legacy -> storage.phase.name
             is Storage.Direct -> error("Direct result has no legacy phase")
+        }
+
+    internal fun validationMonitorForTest(): Any =
+        when (storage) {
+            is Storage.Legacy -> storage.lock
+            is Storage.Direct -> error("Direct result has no legacy validation monitor")
         }
 
     private fun directOwnerOrNull(): DirectResolutionCapture? = (storage as? Storage.Direct)?.owner
@@ -164,7 +171,7 @@ public class PreparedOperationResources private constructor(
     public fun validate() {
         when (storage) {
             is Storage.Direct -> storage.owner.validate(this)
-            is Storage.Legacy -> synchronized(this) {
+            is Storage.Legacy -> synchronized(storage.lock) {
                 check(!storage.retirementStarted) { "Prepared operation resource owner is closed" }
                 storage.resources.validate()
                 storage.artifact.validate()
@@ -172,7 +179,6 @@ public class PreparedOperationResources private constructor(
         }
     }
 
-    @Synchronized
     internal fun claim(
         binding: OperationBinding,
         policy: CanonicalPolicyArtifact.Worker,
@@ -183,12 +189,14 @@ public class PreparedOperationResources private constructor(
             is Storage.Direct -> error("Direct result runtime claim is not available")
             is Storage.Legacy -> storage
         }
-        check(legacy.phase == LegacyPhase.AVAILABLE && !legacy.retirementStarted) { "Prepared operation resources have already been consumed or closed" }
-        check(legacy.native.engineIdentity === engine.engineIdentity) { "Prepared resources belong to a different native engine" }
-        validateDirectClaim(binding, policy, abi)
-        validateMember(binding, legacy.artifact)
-        validate()
-        legacy.phase = LegacyPhase.TRANSFERRED
+        synchronized(legacy.lock) {
+            check(legacy.phase == LegacyPhase.AVAILABLE && !legacy.retirementStarted) { "Prepared operation resources have already been consumed or closed" }
+            check(legacy.native.engineIdentity === engine.engineIdentity) { "Prepared resources belong to a different native engine" }
+            validateDirectClaim(binding, policy, abi)
+            validateMember(binding, legacy.artifact)
+            validate()
+            legacy.phase = LegacyPhase.TRANSFERRED
+        }
     }
 
     internal fun claimDirect(
@@ -231,14 +239,14 @@ public class PreparedOperationResources private constructor(
     override fun close() {
         when (storage) {
             is Storage.Direct -> storage.owner.close()
-            is Storage.Legacy -> synchronized(this) { if (storage.phase == LegacyPhase.AVAILABLE) retireLegacy(storage) }
+            is Storage.Legacy -> synchronized(storage.lock) { if (storage.phase == LegacyPhase.AVAILABLE) retireLegacy(storage) }
         }
     }
 
     internal fun retire() {
         when (storage) {
             is Storage.Direct -> close()
-            is Storage.Legacy -> synchronized(this) { retireLegacy(storage) }
+            is Storage.Legacy -> synchronized(storage.lock) { retireLegacy(storage) }
         }
     }
 

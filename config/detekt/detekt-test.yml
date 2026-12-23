@@ -10,6 +10,10 @@ mazewall:
         active: false
     PublicApiJavaInterop:
         active: false
+    PublicSynchronizedThis:
+        active: false
+    ConcurrentMutableStateBudget:
+        active: false
 
 config:
     validation: true

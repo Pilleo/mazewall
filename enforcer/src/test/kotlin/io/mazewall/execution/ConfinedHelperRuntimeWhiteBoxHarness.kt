@@ -95,7 +95,12 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
 
     protected fun domainLiveWorkers(domain: OwnedDomain): LiveWorkers = domain.liveWorkers
 
-    protected fun domainThreads(domain: OwnedDomain): MutableList<Thread> = domain.threads
+    protected fun registerDomainThread(
+        domain: OwnedDomain,
+        worker: Thread,
+    ) {
+        domain.threads = domain.threads + worker
+    }
 
     protected fun domainPhase(domain: OwnedDomain): Any = checkNotNull(ManagedRuntimeWhiteBox.readAnyField(OwnedDomain::class.java, domain, "phase"))
 

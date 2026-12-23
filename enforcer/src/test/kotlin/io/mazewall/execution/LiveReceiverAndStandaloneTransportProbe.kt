@@ -105,7 +105,7 @@ internal class LiveReceiverAndStandaloneTransportProbe : ConfinedHelperRuntimeWh
         val slots = domainLiveWorkers(domain)
         val slot = slots.slot(0)
         val worker = startLiveValidationWorkerThread(domain, frozen, slots, slot, state)
-        domainThreads(domain).add(worker)
+        registerDomainThread(domain, worker)
         slot.thread = worker
         worker.start()
         state.domainReady.complete(domain)
@@ -341,7 +341,7 @@ internal class LiveReceiverAndStandaloneTransportProbe : ConfinedHelperRuntimeWh
                 receipt.completeExceptionally(failure)
             }
         }
-        domainThreads(domain).add(worker)
+        registerDomainThread(domain, worker)
         slot.thread = worker
         worker.start()
         return worker

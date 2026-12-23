@@ -31,11 +31,12 @@ import kotlin.contracts.contract
  */
 public object Platform {
     private val logger = Logger.getLogger(Platform::class.java.name)
+    private val lock = Any()
 
     @Volatile
     private var provider: PlatformProvider = RealPlatformProvider
 
-    internal fun currentProvider(): PlatformProvider = synchronized(this) { provider }
+    internal fun currentProvider(): PlatformProvider = synchronized(lock) { provider }
 
     @Volatile
     private var cachedSnapshot: KernelFeatureSnapshot? = null
@@ -56,7 +57,7 @@ public object Platform {
         get() {
             val current = cachedSnapshot
             if (current != null) return current
-            synchronized(this) {
+            synchronized(lock) {
                 val secondCheck = cachedSnapshot
                 if (secondCheck != null) return secondCheck
                 val capturedProvider = provider
@@ -76,7 +77,7 @@ public object Platform {
 
     /** Selects one provider and binds production probes to the installing native owner. */
     internal fun capture(native: NativeEngine): CapturedPlatform {
-        val selected = synchronized(this) { provider }
+        val selected = synchronized(lock) { provider }
         return CapturedPlatform(if (selected === RealPlatformProvider) RealPlatformProvider.capture(native) else selected)
     }
 
@@ -84,7 +85,7 @@ public object Platform {
     @JvmStatic
     @MazewallInternal
     public fun setProvider(newProvider: PlatformProvider) {
-        synchronized(this) {
+        synchronized(lock) {
             provider = newProvider
             providerGeneration++
             cachedSnapshot = null
@@ -97,7 +98,7 @@ public object Platform {
      */
     @JvmStatic
     public fun resetToDefault() {
-        synchronized(this) {
+        synchronized(lock) {
             provider = RealPlatformProvider
             providerGeneration++
             cachedSnapshot = null

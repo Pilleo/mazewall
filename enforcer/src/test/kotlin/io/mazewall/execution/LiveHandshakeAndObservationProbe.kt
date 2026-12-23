@@ -274,7 +274,7 @@ internal class LiveHandshakeAndObservationProbe : ConfinedHelperRuntimeWhiteBoxH
                 receipt.completeExceptionally(failure)
             }
         }
-        domainThreads(domain).add(worker)
+        registerDomainThread(domain, worker)
         slot.thread = worker
         worker.start()
         return worker

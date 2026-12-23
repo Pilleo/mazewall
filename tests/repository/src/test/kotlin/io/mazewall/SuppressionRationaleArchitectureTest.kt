@@ -20,29 +20,9 @@ class SuppressionRationaleArchitectureTest {
     @Test
     fun `every @Suppress in active src main has an adjacent SUPPRESSION-RATIONALE comment`() {
         val repoRoot = findRepoRoot()
-        val activeMainRoots =
-            listOf(
-                "platform/src/main",
-                "enforcer/src/main",
-                "profiler/src/main",
-                "portals/runtime/src/main",
-                "portals/worker/src/main",
-                "portals/codegen/src/main",
-                "sbob/annotations/src/main",
-                "sbob/schema/src/main",
-                "sbob/core/src/main",
-                "sbob/runtime/src/main",
-                "sbob/agent/src/main",
-                "sbob/cli/src/main",
-                "sbob/graalvm-feature/src/main",
-                "sbob/gradle-plugin/src/main",
-                "sbob/spring-boot/src/main",
-                "demos/vulnerable-web-app/src/main",
-                "test-support/shared/src/main",
-            )
         val suppressPattern = Regex("""@(?:file:)?Suppress\(""")
         val violations = mutableListOf<String>()
-        for (relativeRoot in activeMainRoots) {
+        for (relativeRoot in ACTIVE_MAIN_ROOTS) {
             val root = repoRoot.resolve(relativeRoot)
             if (!root.exists()) continue
             root
@@ -84,6 +64,72 @@ class SuppressionRationaleArchitectureTest {
             "MissingUseCall.ignoreClass ratchet exceeded ($MAX_MISSING_USE_IGNORE_ENTRIES max, found ${entries.size}). " +
                 "Remove dead entries or document why a new domain ownership-transfer class cannot be closed with .use {}.",
         )
+    }
+
+    @Test
+    fun `ConcurrentMutableStateBudget excludes in detekt yml stay ratcheted and documented`() {
+        val repoRoot = findRepoRoot()
+        val lines = repoRoot.resolve("config/detekt/detekt.yml").readLines()
+        val start = lines.indexOfFirst { it.trim() == "ConcurrentMutableStateBudget:" }
+        assertTrue(start >= 0, "ConcurrentMutableStateBudget section not found in config/detekt/detekt.yml")
+        val (entries, violations) = parseAndValidateConcurrentStateExcludes(repoRoot, lines, start)
+        assertTrue(
+            violations.isEmpty(),
+            "ConcurrentMutableStateBudget.excludes policy violations:\n  " + violations.joinToString("\n  "),
+        )
+        assertTrue(
+            entries.size <= MAX_CONCURRENT_STATE_BUDGET_EXCLUDES,
+            "ConcurrentMutableStateBudget.excludes ratchet exceeded ($MAX_CONCURRENT_STATE_BUDGET_EXCLUDES max, found ${entries.size}). " +
+                "Refactor new concurrent coordinators into immutable sealed state machines instead of expanding excludes.",
+        )
+    }
+
+    private fun parseAndValidateConcurrentStateExcludes(
+        repoRoot: Path,
+        lines: List<String>,
+        ruleStart: Int,
+    ): Pair<List<String>, List<String>> {
+        val allActiveKotlinFiles =
+            ACTIVE_MAIN_ROOTS
+                .map(repoRoot::resolve)
+                .filter(Path::exists)
+                .flatMap { root -> root.walk().filter { it.toString().endsWith(".kt") }.toList() }
+                .map { it.toString().replace('\\', '/') }
+        val entries = mutableListOf<String>()
+        val seen = mutableSetOf<String>()
+        val violations = mutableListOf<String>()
+        var inExcludes = false
+        var currentGroupHasComment = false
+        for (i in (ruleStart + 1) until lines.size) {
+            val trimmed = lines[i].trim()
+            if (trimmed == "excludes:") {
+                inExcludes = true
+                continue
+            }
+            if (!inExcludes || trimmed.isEmpty()) continue
+            if (trimmed.startsWith("#")) {
+                currentGroupHasComment = true
+                continue
+            }
+            if (!trimmed.startsWith("- ")) break
+            val pattern = trimmed.removePrefix("- ").trim().removeSurrounding("\"")
+            entries += pattern
+            if (!currentGroupHasComment) {
+                violations += "missing group rationale comment before: $pattern"
+            }
+            if (!seen.add(pattern)) {
+                violations += "duplicate exclude entry: $pattern"
+            }
+            if (!pattern.startsWith("**/")) {
+                violations += "exclude entry must start with '**/' for base-path independence: $pattern"
+            } else {
+                val suffix = pattern.removePrefix("**/")
+                if (allActiveKotlinFiles.none { it.endsWith("/$suffix") }) {
+                    violations += "stale exclude entry does not match any active src/main Kotlin file: $pattern"
+                }
+            }
+        }
+        return entries to violations
     }
 
     private fun parseAndValidateIgnoreClass(
@@ -168,9 +214,33 @@ class SuppressionRationaleArchitectureTest {
     }
 
     private companion object {
+        val ACTIVE_MAIN_ROOTS =
+            listOf(
+                "platform/src/main",
+                "enforcer/src/main",
+                "profiler/src/main",
+                "portals/runtime/src/main",
+                "portals/worker/src/main",
+                "portals/codegen/src/main",
+                "sbob/annotations/src/main",
+                "sbob/schema/src/main",
+                "sbob/core/src/main",
+                "sbob/runtime/src/main",
+                "sbob/agent/src/main",
+                "sbob/cli/src/main",
+                "sbob/graalvm-feature/src/main",
+                "sbob/gradle-plugin/src/main",
+                "sbob/spring-boot/src/main",
+                "demos/vulnerable-web-app/src/main",
+                "test-support/shared/src/main",
+            )
+
         // Ratchet cap: 6 pure in-memory JDK streams + 105 audited Mazewall domain classes whose
         // ownership transfers out of factories or across ResourceRetirement / field lifetimes.
         const val MAX_MISSING_USE_IGNORE_ENTRIES = 109
+
+        // Ratchet cap for pre-existing legacy concurrent coordinators pending sealed state machine refactoring.
+        const val MAX_CONCURRENT_STATE_BUDGET_EXCLUDES = 27
     }
 
     private fun findRepoRoot(): Path {
