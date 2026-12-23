@@ -123,7 +123,8 @@ class RequiredWorkerGenerationTest {
                 public static void main(String[] args) throws Exception {
                     String session = args[java.util.Arrays.asList(args).indexOf("--parent-session") + 1];
                     var sockets = RealSocketManager.INSTANCE;
-                    try (var channel = new PortalChannel(sockets.connect(args[0]), sockets, 512, 512, 0)) {
+                    var channel = new PortalChannel(sockets.connect(args[0]), sockets, 512, 512, 0);
+                    try {
                         long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
                         var receive = java.util.Arrays.stream(PortalChannel.class.getMethods()).filter(m -> m.getName().startsWith("receiveControl-")).findFirst().orElseThrow();
                         var send = java.util.Arrays.stream(PortalChannel.class.getMethods()).filter(m -> m.getName().startsWith("sendControl-")).findFirst().orElseThrow();
@@ -132,6 +133,8 @@ class RequiredWorkerGenerationTest {
                         System.out.println("MAZEWALL_PORTAL_WORKER_READY");
                         System.out.flush();
                         Thread.sleep(10000);
+                    } finally {
+                        channel.retire();
                     }
                 }
             }
