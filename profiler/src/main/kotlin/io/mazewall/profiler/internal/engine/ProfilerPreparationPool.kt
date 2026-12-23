@@ -48,6 +48,14 @@ internal class ProfilerPreparationPool(
     private val cleanupFailures = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
     private val poolFailure = java.util.concurrent.atomic
         .AtomicReference<Throwable?>()
+    private val sealedNoReplenish =
+        java.util.concurrent.atomic
+            .AtomicBoolean(false)
+
+    /** Marks the prewarmed pool closed to new child spawns (Option A daemon self-confinement). */
+    fun sealNoReplenish() {
+        sealedNoReplenish.set(true)
+    }
 
     fun prewarm() {
         val barrier = CountDownLatch(parallelism)
@@ -203,6 +211,11 @@ internal class ProfilerPreparationPool(
             try {
                 val existingChild = localChild.get()
                 child = existingChild ?: run {
+                    if (sealedNoReplenish.get()) {
+                        val exhausted = IOException("Profiler preparation pool exhausted after daemon seal; restart daemon")
+                        failPool(exhausted)
+                        throw exhausted
+                    }
                     val launched = launch().also(children::add)
                     io.mazewall.platform.fd.ResourceRetirement
                         .runWithRollback(
@@ -304,7 +317,7 @@ private fun launchPreparationChild(): Process {
             JvmChildSpec(
                 ProfilerPreparationMain::class.java.name,
                 javaAgents = JavaAgentSelection.None,
-                extraJvmArgs = JvmChildProcess.HARDENED_DAEMON_JVM_ARGS,
+                extraJvmArgs = JvmChildProcess.HARDENED_DAEMON_JVM_ARGS + "-Xint",
             ),
         )
     return ProcessBuilder(command)

@@ -391,7 +391,19 @@ internal class ConfinedHelperSession(
             observations.requirePeer(SupervisorHelperCredentials.observe(native, acquired), bootstrap.child)
             val daemon = observations.observeAncestry(bootstrap.child.identity.pid, Tid(bootstrap.child.identity.pid.value), HelperSecurityObservation.Lineage.Bootstrap)
             check(daemon.identity == bootstrap.child.identity) { "Confined daemon incarnation changed" }
-            daemon.requireLineage(bootstrap.child, HelperSecurityObservation.Lineage.Bootstrap)
+            if (daemon.ancestry.canonical == bootstrap.child.ancestry.canonical) {
+                daemon.requireLineage(bootstrap.child, HelperSecurityObservation.Lineage.Bootstrap)
+            } else {
+                check(state !is State.Unprepared && state !is State.Preparing) {
+                    "Confined daemon lineage changed before setup completed"
+                }
+                val sealedAncestry =
+                    io.mazewall.enforcer.internal.supervisor.HelperAncestry.parse(
+                        daemon.ancestry.canonical.removeSuffix("lineage=bootstrap-v1\n") +
+                            "lineage=${HelperSecurityObservation.Lineage.DaemonSealed.wire}\n",
+                    )
+                daemon.copy(ancestry = sealedAncestry).requireLineage(bootstrap.child, HelperSecurityObservation.Lineage.DaemonSealed)
+            }
             val lineage = HelperSecurityObservation.Lineage.entries.single { entry ->
                 plan.manifest.ancestry.canonical
                     .endsWith("lineage=${entry.wire}\n")

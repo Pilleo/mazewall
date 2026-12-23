@@ -242,6 +242,7 @@ internal class SocketHelperProcess internal constructor(
                 }
                 RealSocketManager.close(server)
                 server = null
+                endpoint.close()
                 return SocketHelperProcess(process, channel, endpoint, native, confined, observations)
             } catch (failure: Throwable) {
                 rollbackStartup(failure, process, channel, server, endpoint, native)

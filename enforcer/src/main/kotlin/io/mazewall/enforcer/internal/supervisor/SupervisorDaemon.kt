@@ -71,13 +71,36 @@ internal object SupervisorDaemon {
             when (mode) {
                 PoolProvisioning.Legacy -> SupervisorDaemonEngine(socketPath, engine = native, peerAuthenticator = peerAuth).use(::runEngine)
                 PoolProvisioning.PrestartedConfined -> {
-                    val startup = observeConfinedBootstrap(Pid(Math.toIntExact(parentPid)), native)
+                    val parentPidInt = Math.toIntExact(parentPid)
+                    val parentPgid =
+                        native.process
+                            .getpgid(parentPidInt)
+                            .getOrThrow("getpgid(parent=$parentPidInt)")
+                            .toInt()
+                    val startup = observeConfinedBootstrap(Pid(parentPidInt), native)
                     SupervisorDaemonEngine(
                         socketPath,
                         engine = native,
                         socketHelpers = SocketHelperPool(mode) { SocketHelperProcess.startConfined() },
                         confinedBootstrap = startup,
                         peerAuthenticator = peerAuth,
+                        onConfinedSealed = {
+                            // Linux Landlock's hook_ptrace_access_check denies reading /proc/<parentPid>/task/<parentPid>/ns/*
+                            // from a Landlocked task when the parent JVM is not in a sub-domain. Enforce read-only filesystem
+                            // access via BPF (open/openat write-flag denial + openat2 and FS-mutation EPERM) instead.
+                            io.mazewall.seccomp.DaemonSecurityAttestation.lockAndInstall(
+                                engine = native,
+                                arch =
+                                    io.mazewall.platform.syscall.Arch
+                                        .current(),
+                                role = io.mazewall.seccomp.UserNotifDaemonRole.SupervisorDaemonConfined,
+                                hostTargetPid = parentPidInt,
+                                hostTargetPgid = parentPgid,
+                                installReadOnlyLandlock = false,
+                                lockNonDumpable = false,
+                                verifyProcTaskStatus = true,
+                            )
+                        },
                     ).use(::runEngine)
                 }
             }

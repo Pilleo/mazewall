@@ -99,7 +99,13 @@ internal object SocketHelperMain {
                  check(current.identity == startup.child.identity && observedParent.identity == startup.parent.identity && current.ancestry.canonical == startup.child.ancestry.canonical)
                  observations.requireSetupOwner(manifest, current)
         }
-        ConfinedHelperConfinement(native, observations, channel.value).use { confinement ->
+        val parentPgid =
+            native.process
+                .getpgid(parentPid.value)
+                .getOrThrow("getpgid(parent=${parentPid.value})")
+                .toInt()
+        val hostTarget = io.mazewall.seccomp.ProtectedProcessTarget(parentPid.value, parentPgid)
+        ConfinedHelperConfinement(native, observations, channel.value, hostTarget).use { confinement ->
             serveConfined(transport, confinement, observations, native, ::validate)
         }
     }

@@ -280,6 +280,17 @@ class ConfinedHelperConfinementTest {
         assertFails { tier1.copy(time = tier1.time.copy(monotonicOffsetNanos = 1)).requireLineage(bootstrap, HelperSecurityObservation.Lineage.Tier1) }
         assertFails { tier1.requireLineage(tier1, HelperSecurityObservation.Lineage.Tier1) }
         assertFails { tier1.requireLineage(bootstrap, HelperSecurityObservation.Lineage.Bootstrap) }
+        val daemonSealed =
+            tier1.copy(
+                ancestry =
+                    HelperAncestry.parse(
+                        tier1.ancestry.canonical.removeSuffix("lineage=tier1-v1\n") +
+                            "lineage=${HelperSecurityObservation.Lineage.DaemonSealed.wire}\n",
+                    ),
+            )
+        daemonSealed.requireLineage(bootstrap, HelperSecurityObservation.Lineage.DaemonSealed)
+        assertFails { daemonSealed.requireLineage(bootstrap, HelperSecurityObservation.Lineage.Tier1) }
+        assertFails { daemonSealed.requireLineage(bootstrap, HelperSecurityObservation.Lineage.Bootstrap) }
     }
 
     @Test

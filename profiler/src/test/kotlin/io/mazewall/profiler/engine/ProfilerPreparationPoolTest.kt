@@ -177,6 +177,36 @@ class ProfilerPreparationPoolTest {
             assertEquals(1, launches.get())
         }
     }
+
+    @Test
+    @Timeout(10)
+    fun `sealed pool fails closed instead of spawning replacement children`() {
+        val launches =
+            java.util.concurrent.atomic
+                .AtomicInteger()
+        val pool =
+            ProfilerPreparationPool(parallelism = 1, capacity = 1, launch = {
+                launches.incrementAndGet()
+                error("Should never launch after sealNoReplenish")
+            })
+        try {
+            pool.sealNoReplenish()
+            val job = pool.submit(SeccompNotification(1, 7, 0, 39, LongArray(6)), "GETPID")
+            val failure = assertThrows(java.util.concurrent.ExecutionException::class.java) { job.result.get(3, TimeUnit.SECONDS) }
+            val rejected = failure.cause
+            assertTrue(rejected is java.util.concurrent.RejectedExecutionException)
+            assertTrue(
+                rejected
+                    ?.cause
+                    ?.message
+                    .orEmpty()
+                    .contains("exhausted after daemon seal"),
+            )
+            assertEquals(0, launches.get())
+        } finally {
+            assertThrows(java.io.IOException::class.java) { pool.close() }
+        }
+    }
 }
 
 private object NeverTerminates : ProcessHandle {

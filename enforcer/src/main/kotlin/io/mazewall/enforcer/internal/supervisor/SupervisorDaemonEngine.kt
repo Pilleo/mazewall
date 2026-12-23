@@ -22,6 +22,7 @@ internal class SupervisorDaemonEngine(
     private val confinedBootstrap: SocketHelperProcess.ConfinedStartup? = null,
     connectionExecutor: java.util.concurrent.ExecutorService? = null,
     peerAuthenticator: ((FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) -> Unit)? = null,
+    private val onConfinedSealed: (() -> Unit)? = null,
 ) : AutoCloseable {
     private val admission = SupervisorAdmission()
     private var confinedControl: ConfinedHelperControl? = null
@@ -85,7 +86,15 @@ internal class SupervisorDaemonEngine(
             socketHelpers.prewarm()
             confinedBootstrap?.let { startup ->
                 startup.requireCommon()
-                confinedControl = ConfinedHelperControl(socketHelpers, startup, engine, stopping = { delegate.isGlobalShutdown() }, retryConnection = delegate::retryConnectionCleanup)
+                confinedControl =
+                    ConfinedHelperControl(
+                        socketHelpers,
+                        startup,
+                        engine,
+                        stopping = { delegate.isGlobalShutdown() },
+                        retryConnection = delegate::retryConnectionCleanup,
+                        onSealed = onConfinedSealed,
+                    )
             }
             delegate.run()
         }

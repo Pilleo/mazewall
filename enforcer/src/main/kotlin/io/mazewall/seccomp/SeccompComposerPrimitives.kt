@@ -49,6 +49,64 @@ internal object SeccompComposerPrimitives {
             NativeConstants.FIOASYNC,
         )
 
+    val CROSS_PROCESS_AND_KERNEL_SURFACE_SYSCALLS: List<Syscall> =
+        listOf(
+            Syscall.KCMP,
+            Syscall.PROCESS_MADVISE,
+            Syscall.PROCESS_MRELEASE,
+            Syscall.MOVE_PAGES,
+            Syscall.MIGRATE_PAGES,
+            Syscall.GET_MEMPOLICY,
+            Syscall.SHMGET,
+            Syscall.SHMAT,
+            Syscall.SHMCTL,
+            Syscall.UNSHARE,
+            Syscall.SETNS,
+            Syscall.MOUNT,
+            Syscall.UMOUNT2,
+            Syscall.MOVE_MOUNT,
+            Syscall.FSOPEN,
+            Syscall.OPEN_TREE,
+            Syscall.PIVOT_ROOT,
+            Syscall.CHROOT,
+            Syscall.IOPRIO_SET,
+            Syscall.BPF,
+            Syscall.PERF_EVENT_OPEN,
+            Syscall.USERFAULTFD,
+            Syscall.KEYCTL,
+            Syscall.ADD_KEY,
+            Syscall.REQUEST_KEY,
+        )
+
+    val READ_ONLY_FS_MUTATION_SYSCALLS: List<Syscall> =
+        listOf(
+            Syscall.TRUNCATE,
+            Syscall.FTRUNCATE,
+            Syscall.RENAME,
+            Syscall.RENAMEAT,
+            Syscall.RENAMEAT2,
+            Syscall.LINK,
+            Syscall.LINKAT,
+            Syscall.UNLINK,
+            Syscall.UNLINKAT,
+            Syscall.MKDIR,
+            Syscall.MKDIRAT,
+            Syscall.RMDIR,
+            Syscall.SYMLINK,
+            Syscall.SYMLINKAT,
+            Syscall.CREAT,
+            Syscall.CHMOD,
+            Syscall.FCHMOD,
+            Syscall.FCHMODAT,
+            Syscall.CHOWN,
+            Syscall.LCHOWN,
+            Syscall.FCHOWN,
+            Syscall.FCHOWNAT,
+            Syscall.UTIME,
+            Syscall.UTIMES,
+            Syscall.UTIMENSAT,
+        )
+
     fun argLo(argIndex: Int): Int = SECCOMP_DATA_ARGS_OFFSET + argIndex * ARG_STRIDE_BYTES
 
     fun argHi(argIndex: Int): Int = argLo(argIndex) + ARG_HI_OFFSET_BYTES

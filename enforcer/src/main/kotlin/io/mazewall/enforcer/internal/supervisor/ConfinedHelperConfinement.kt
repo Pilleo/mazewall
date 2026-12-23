@@ -1,10 +1,8 @@
 package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.enforcer.api.ContainedExecutors
-import io.mazewall.enforcer.api.DefaultStacktraceScopingPolicy
 import io.mazewall.enforcer.api.InstallationEnvironment
 import io.mazewall.enforcer.api.Platform
-import io.mazewall.enforcer.api.Policy
 import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
 import io.mazewall.ffi.enforcer.internal.OwnedProcFdReopen
 import io.mazewall.ffi.enforcer.internal.PreparedPath
@@ -21,6 +19,10 @@ import io.mazewall.platform.engine.RuntimeSnapshot
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.syscall.Arch
+import io.mazewall.seccomp.DaemonSecurityAttestation
+import io.mazewall.seccomp.ProtectedProcessTarget
+import io.mazewall.seccomp.UserNotifDaemonRole
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
@@ -30,6 +32,7 @@ internal class ConfinedHelperConfinement(
     private val native: NativeEngine,
     private val observations: HelperSecurityObservation,
     private val channelFd: Int,
+    private val hostTarget: ProtectedProcessTarget? = null,
 ) : AutoCloseable {
     private val roots = mutableListOf<SupervisorOwnedFd>()
     private val reopen = OwnedProcFdReopen(native) { Files.readAttributes(it, BasicFileAttributes::class.java) }
@@ -79,11 +82,25 @@ internal class ConfinedHelperConfinement(
                     observations.requireRuntimeInventory(manifest, roots.map { owner -> owner.handle.value }.toSet() + setOf(proc.descriptor.value, channelFd, ruleset.value), native)
                     recheckAncestry()
                     deadline.remainingNanos(ConfinedDeadline.now(native))
+                    // Keep Landlock thread-local on the operation thread: LANDLOCK_RESTRICT_SELF_TSYNC
+                    // denies /proc/<ppid>/stat on OpenJDK's process reaper thread (SocketHelperOwner),
+                    // causing halt(125) until Phase 5 migrates owner watching to pidfd_open + epoll.
                     when (val installed = Landlock.tryEnforceRuleset(rules, processWide = false)) {
                         is LandlockRestrictOutcome.Ok -> Unit
                         is LandlockRestrictOutcome.Err -> throw ConfinedHelperRejection(ConfinedRejectReason.Permission, installed.errno)
                     }
-                    ContainedExecutors.installOnCurrentThread(Policy.NO_EXEC.definition.copy(enforceLandlock = false), DefaultStacktraceScopingPolicy, environment).requireInstalled()
+                    // Lock PR_SET_DUMPABLE=0 strictly after recheckAncestry() so mutual /proc/<pid>/task/<tid>/ns/*
+                    // observation never hits EACCES, then seal all sibling threads via TSYNC Seccomp + attestation.
+                    DaemonSecurityAttestation.lockAndInstall(
+                        engine = native,
+                        arch = Arch.current(),
+                        role = UserNotifDaemonRole.SocketHelperConfined,
+                        hostTargetPid = hostTarget?.tgid,
+                        hostTargetPgid = hostTarget?.pgid,
+                        installReadOnlyLandlock = false,
+                        lockNonDumpable = true,
+                        verifyProcTaskStatus = false,
+                    )
                 }
             }
         }
