@@ -20,18 +20,6 @@ import java.lang.invoke.MethodHandle
 
 /** Static encapsulation contracts enforced via ArchUnit instead of per-test reflection. */
 class PlatformEncapsulationArchitectureTest {
-    private val productionClasses: JavaClasses =
-        ClassFileImporter()
-            .withImportOption(ImportOption.DoNotIncludeTests())
-            .importPackages(
-                "io.mazewall.ffi.internal",
-                "io.mazewall.ffi.memory",
-                "io.mazewall.ffi.networking",
-                "io.mazewall.platform.engine",
-                "io.mazewall.platform.fd",
-                "io.mazewall.platform.syscall",
-            )
-
     @Test
     fun `FileDescriptor exposes no public integer constructor`() {
         val fdClass = productionClasses.get(FileDescriptor::class.java)
@@ -94,5 +82,19 @@ class PlatformEncapsulationArchitectureTest {
         val expectedParams = listOf(FileDescriptor::class.java.name, NativeArena::class.java.name, String::class.java.name)
         val matching = streamClass.constructors.any { ctor -> ctor.rawParameterTypes.map { it.name } == expectedParams }
         assertTrue(matching, "NativeDescriptorInputStream must retain (FileDescriptor, NativeArena, String) constructor")
+    }
+
+    companion object {
+        private val productionClasses: JavaClasses =
+            ClassFileImporter()
+                .withImportOption(ImportOption.DoNotIncludeTests())
+                .importPackages(
+                    "io.mazewall.ffi.internal",
+                    "io.mazewall.ffi.memory",
+                    "io.mazewall.ffi.networking",
+                    "io.mazewall.platform.engine",
+                    "io.mazewall.platform.fd",
+                    "io.mazewall.platform.syscall",
+                )
     }
 }

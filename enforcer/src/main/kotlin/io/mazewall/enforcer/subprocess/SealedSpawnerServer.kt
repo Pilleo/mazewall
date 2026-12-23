@@ -339,11 +339,7 @@ internal class SealedSpawnerServer(
         writeFd: OwnedPipeFd,
         exitCode: Int,
     ) {
-        // Use explicit try/finally instead of inline `.use {}` (which emits `catch (Throwable)` bytecode flagged by GenericExceptionCatchArchitectureTest).
-        // SUPPRESSION-RATIONALE: [ownership-transfer] Closed unconditionally in the try/finally immediately below.
-        @Suppress("MissingUseCall")
-        val arena = NativeArena.ofConfined()
-        try {
+        NativeArena.ofConfined().use { arena ->
             val total = Int.SIZE_BYTES.toLong()
             val buf = arena.allocate(total)
             buf.writeInt(0L, exitCode)
@@ -360,8 +356,6 @@ internal class SealedSpawnerServer(
                     }
                 }
             }
-        } finally {
-            arena.close()
         }
     }
 

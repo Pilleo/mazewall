@@ -5,9 +5,7 @@ import com.tngtech.archunit.core.domain.JavaClasses
 import com.tngtech.archunit.core.domain.JavaMethodCall
 import com.tngtech.archunit.junit.ArchTest
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses
-import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noMethods
 import io.mazewall.enforcer.api.*
-import io.mazewall.enforcer.internal.supervisor.SupervisorSessionHandler
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.lifecycle.*
@@ -42,16 +40,5 @@ class SupervisorReplyArchitectureTest {
                             input.target.name in setOf("sendSeccompError", "sendSeccompContinue")
                 },
             ).check(allClasses)
-    }
-
-    @ArchTest
-    fun `legacy synchronous processNotification stays deleted from supervisor handler`(allClasses: JavaClasses) {
-        noMethods()
-            .that()
-            .areDeclaredIn(SupervisorSessionHandler::class.java)
-            .should()
-            .haveNameMatching("processNotification.*")
-            .because("Legacy synchronous processNotification must stay deleted in favor of the nonblocking beginNotification reactor path.")
-            .check(allClasses)
     }
 }

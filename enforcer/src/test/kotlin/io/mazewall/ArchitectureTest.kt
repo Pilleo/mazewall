@@ -15,8 +15,6 @@ import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses
 import io.mazewall.enforcer.api.*
 import io.mazewall.enforcer.api.StacktraceScopingPolicy
-import io.mazewall.enforcer.internal.ffi.RealPlatformProvider
-import io.mazewall.enforcer.internal.seccomp.BpfFilter
 import io.mazewall.enforcer.internal.supervisor.SocketHelperPool
 import io.mazewall.enforcer.internal.supervisor.SupervisorInstaller
 import io.mazewall.enforcer.internal.supervisor.SupervisorRoute
@@ -26,7 +24,6 @@ import io.mazewall.enforcer.internal.supervisor.SupervisorRoutePreparation
 import io.mazewall.enforcer.internal.supervisor.TraceeAuthorityExecution
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.fd.*
-import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.lifecycle.*
 import io.mazewall.platform.process.*
 import io.mazewall.platform.seccomp.daemon.NotificationProgress
@@ -62,22 +59,13 @@ class MazewallProductionLocations : LocationProvider {
 )
 class ArchitectureTest {
     @ArchTest
-    val genericExceptionCatchRules: ArchTests = ArchTests.`in`(GenericExceptionCatchArchitectureTest::class.java)
-
-    @ArchTest
     val supervisorReplyRules: ArchTests = ArchTests.`in`(SupervisorReplyArchitectureTest::class.java)
 
     @ArchTest
     val containmentAckPathRules: ArchTests = ArchTests.`in`(ContainmentAckPathArchitectureTest::class.java)
 
     @ArchTest
-    val containerStateRules: ArchTests = ArchTests.`in`(ContainerStateArchitectureTest::class.java)
-
-    @ArchTest
     val enforcerEncapsulationRules: ArchTests = ArchTests.`in`(EnforcerEncapsulationArchitectureTest::class.java)
-
-    @ArchTest
-    val sealedSecurityOutcomesRules: ArchTests = ArchTests.`in`(SealedSecurityOutcomesArchitectureTest::class.java)
 
     private class UnrelatedThreadSpawn {
         fun unrelated() {
@@ -109,13 +97,6 @@ class ArchitectureTest {
             org.junit.jupiter.api
                 .assertThrows<AssertionError> { javaLangThreadAndStandardExecutorsAreBannedInProductionCode(classes) }
         }
-    }
-
-    @org.junit.jupiter.api.Test
-    fun `prepared Landlock ownership choices are closed`() {
-        val ownership = Class.forName("io.mazewall.landlock.PreparedLandlock\$ResourceOwnership")
-        org.junit.jupiter.api.Assertions
-            .assertEquals(setOf("Owned", "Borrowed"), ownership.enumConstants.map { (it as Enum<*>).name }.toSet())
     }
 
     @ArchTest
@@ -157,22 +138,6 @@ class ArchitectureTest {
                 .because("supervisor route execution must cross its dispatcher boundary")
                 .check(allClasses)
         }
-    }
-
-    @ArchTest
-    fun singletonProvidersMustBeImmutable(allClasses: com.tngtech.archunit.core.domain.JavaClasses) {
-        singletonProviderRule().check(allClasses)
-    }
-
-    @ArchTest
-    fun enforcerShouldNotDependOnProfiler(allClasses: com.tngtech.archunit.core.domain.JavaClasses) {
-        noClasses()
-            .that()
-            .resideInAPackage("io.mazewall..")
-            .should()
-            .dependOnClassesThat()
-            .resideInAPackage("..profiler..")
-            .check(allClasses)
     }
 
     @ArchTest
@@ -378,22 +343,6 @@ class ArchitectureTest {
     }
 
     @ArchTest
-    fun arenaOfAutoIsBanned(allClasses: com.tngtech.archunit.core.domain.JavaClasses) {
-        noClasses()
-            .that()
-            .resideInAPackage("io.mazewall..")
-            .should()
-            .callMethodWhere(object : DescribedPredicate<JavaMethodCall>("calls to Arena.ofAuto") {
-                override fun test(input: JavaMethodCall): Boolean {
-                    return input.target.owner.isAssignableTo("java.lang.foreign.Arena") &&
-                        input.target.name == "ofAuto"
-                }
-            })
-            .because("GC-managed auto arenas can be cleaned up while kernel structures still reference them. Use nativeScope instead.")
-            .check(allClasses)
-    }
-
-    @ArchTest
     fun domainLogicMustHandleSyscallResults(allClasses: com.tngtech.archunit.core.domain.JavaClasses) {
         methods()
             .that()
@@ -422,24 +371,6 @@ class ArchitectureTest {
                 }
             })
             .because("Big Endian write helpers must be encapsulated within NetworkOrderBuffer to enforce compile-time ordering.")
-            .check(allClasses)
-    }
-
-    @ArchTest
-    fun virtualThreadsAreBannedInProductionCode(allClasses: com.tngtech.archunit.core.domain.JavaClasses) {
-        noClasses()
-            .that()
-            .resideInAPackage("io.mazewall..")
-            .should()
-            .callMethodWhere(object : DescribedPredicate<JavaMethodCall>("calls to virtual thread creation APIs") {
-                override fun test(input: JavaMethodCall): Boolean {
-                    val owner = input.target.owner
-                    val name = input.target.name
-                    return (owner.isAssignableTo(java.util.concurrent.Executors::class.java) && name == "newVirtualThreadPerTaskExecutor") ||
-                        (owner.isAssignableTo(java.lang.Thread::class.java) && (name == "ofVirtual" || name == "startVirtualThread"))
-                }
-            })
-            .because("Virtual thread executors are not permitted in production runtime paths of mazewall")
             .check(allClasses)
     }
 

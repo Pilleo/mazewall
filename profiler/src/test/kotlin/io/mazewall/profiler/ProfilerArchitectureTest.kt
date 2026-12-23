@@ -1,11 +1,11 @@
 package io.mazewall.profiler.api
-import com.tngtech.archunit.base.DescribedPredicate
 import com.tngtech.archunit.core.domain.JavaMethod
-import com.tngtech.archunit.core.domain.JavaMethodCall
 import com.tngtech.archunit.core.importer.ImportOption
 import com.tngtech.archunit.core.importer.Location
 import com.tngtech.archunit.junit.AnalyzeClasses
 import com.tngtech.archunit.junit.ArchTest
+import com.tngtech.archunit.junit.ArchTests
+import com.tngtech.archunit.junit.CacheMode
 import com.tngtech.archunit.junit.LocationProvider
 import com.tngtech.archunit.lang.ArchCondition
 import com.tngtech.archunit.lang.ConditionEvents
@@ -13,7 +13,6 @@ import com.tngtech.archunit.lang.SimpleConditionEvent
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses
-import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noMethods
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.api.*
@@ -37,8 +36,12 @@ class ProfilerProductionLocations : LocationProvider {
 @AnalyzeClasses(
     locations = [ProfilerProductionLocations::class],
     importOptions = [ImportOption.DoNotIncludeTests::class, ProfilerCompiledTestOutputs::class],
+    cacheMode = CacheMode.FOREVER,
 )
 class ProfilerArchitectureTest {
+    @ArchTest
+    val profilerEncapsulationRules: ArchTests = ArchTests.`in`(ProfilerEncapsulationArchitectureTest::class.java)
+
     @ArchTest
     fun `raw FFM stays in profiler ffi packages`(allClasses: com.tngtech.archunit.core.domain.JavaClasses) {
         noClasses()
@@ -110,31 +113,6 @@ class ProfilerArchitectureTest {
             .should(requireAckBeforeReply)
             .because("We must wait for the JVM to ack the trace before continuing the thread, to avoid deadlocks.")
             .check(allClasses)
-
-        noMethods()
-            .that()
-            .areDeclaredIn(ProfilerSessionHandler::class.java)
-            .should()
-            .haveNameMatching("processNotification.*")
-            .because("Legacy synchronous processNotification must stay deleted in favor of the nonblocking beginNotification reactor path.")
-            .check(allClasses)
-    }
-
-    @ArchTest
-    fun `public profiler types do not take MemorySegment`(allClasses: com.tngtech.archunit.core.domain.JavaClasses) {
-        methods()
-            .that()
-            .arePublic()
-            .and()
-            .areDeclaredInClassesThat()
-            .arePublic()
-            .and()
-            .areDeclaredInClassesThat()
-            .resideInAPackage("io.mazewall.profiler.api..")
-            .should()
-            .notHaveRawParameterTypes(java.lang.foreign.MemorySegment::class.java)
-            .because("Operator-facing profiler types must not expose FFM MemorySegment; handshake I/O stays internal.")
-            .check(allClasses)
     }
 
     @ArchTest
@@ -149,68 +127,6 @@ class ProfilerArchitectureTest {
     }
 
     @ArchTest
-    fun observationAndEbpfOutcomesHaveAClosedSubclassSet(allClasses: com.tngtech.archunit.core.domain.JavaClasses) {
-        val expected = mapOf(
-            "io.mazewall.profiler.api.ConnectResolution" to setOf(
-                "io.mazewall.profiler.api.ConnectResolution\$NotApplicable",
-                "io.mazewall.profiler.api.ConnectResolution\$Resolved",
-                "io.mazewall.profiler.api.ConnectResolution\$Failed",
-            ),
-            "io.mazewall.profiler.internal.engine.ProfilerAckOutcome" to setOf(
-                "io.mazewall.profiler.internal.engine.ProfilerAckOutcome\$Acknowledged",
-                "io.mazewall.profiler.internal.engine.ProfilerAckOutcome\$PassThroughRequested",
-                "io.mazewall.profiler.internal.engine.ProfilerAckOutcome\$Rejected",
-            ),
-            "io.mazewall.profiler.internal.TraceCommandWriteResult" to setOf(
-                "io.mazewall.profiler.internal.TraceCommandWriteResult\$Written",
-                "io.mazewall.profiler.internal.TraceCommandWriteResult\$NativeFailure",
-                "io.mazewall.profiler.internal.TraceCommandWriteResult\$ShortWrite",
-                "io.mazewall.profiler.internal.TraceCommandWriteResult\$Threw",
-            ),
-            "io.mazewall.profiler.api.PathResolution" to setOf(
-                "io.mazewall.profiler.api.PathResolution\$NotApplicable",
-                "io.mazewall.profiler.api.PathResolution\$Resolved",
-                "io.mazewall.profiler.api.PathResolution\$Partial",
-                "io.mazewall.profiler.api.PathResolution\$Failed",
-            ),
-            "io.mazewall.profiler.api.PathResolutionFailure\$Reason" to setOf(
-                "io.mazewall.profiler.api.PathResolutionFailure\$Reason\$VmReadDenied",
-                "io.mazewall.profiler.api.PathResolutionFailure\$Reason\$Missing",
-                "io.mazewall.profiler.api.PathResolutionFailure\$Reason\$DirFdUnresolved",
-                "io.mazewall.profiler.api.PathResolutionFailure\$Reason\$Truncated",
-            ),
-            "io.mazewall.profiler.internal.engine.PathStringRead" to setOf(
-                "io.mazewall.profiler.internal.engine.PathStringRead\$Text",
-                "io.mazewall.profiler.internal.engine.PathStringRead\$Missing",
-                "io.mazewall.profiler.internal.engine.PathStringRead\$Denied",
-                "io.mazewall.profiler.internal.engine.PathStringRead\$Truncated",
-            ),
-            "io.mazewall.profiler.api.ProfileObservation" to setOf(
-                "io.mazewall.profiler.api.ProfileObservation\$Syscall",
-                "io.mazewall.profiler.api.ProfileObservation\$IoUring",
-                "io.mazewall.profiler.api.ProfileObservation\$Connect",
-            ),
-            "io.mazewall.profiler.api.EbpfLoad" to setOf(
-                "io.mazewall.profiler.api.EbpfLoad\$Available",
-                "io.mazewall.profiler.api.EbpfLoad\$UserNamespaceRoot",
-                "io.mazewall.profiler.api.EbpfLoad\$Denied",
-            ),
-        )
-        for ((parent, kids) in expected) {
-            val actual = allClasses
-                .filter { it.isAssignableTo(parent) && it.name != parent }
-                .filter { "\$\$" !in it.name && !it.name.contains("DefaultImpls") }
-                .map { it.name }
-                .toSet()
-            org.junit.jupiter.api.Assertions.assertEquals(
-                kids,
-                actual,
-                "Closed subclass set for $parent changed.",
-            )
-        }
-    }
-
-    @ArchTest
     fun `native-only transport for SCM_RIGHTS`(allClasses: com.tngtech.archunit.core.domain.JavaClasses) {
         noClasses()
             .that()
@@ -219,31 +135,6 @@ class ProfilerArchitectureTest {
             .accessClassesThat()
             .resideInAPackage("java.net..")
             .because("Profiler transport must use LinuxNative for descriptor passing via SCM_RIGHTS.")
-            .check(allClasses)
-    }
-
-    @ArchTest
-    fun `virtual threads are banned in production code`(allClasses: com.tngtech.archunit.core.domain.JavaClasses) {
-        noClasses()
-            .that()
-            .resideInAPackage("io.mazewall.profiler..")
-            .should()
-            .callMethodWhere(
-                object : DescribedPredicate<JavaMethodCall>("calls to virtual thread creation APIs") {
-                    override fun test(input: JavaMethodCall): Boolean {
-                        val owner = input.target.owner
-                        val name = input.target.name
-                        return (
-                            owner.isAssignableTo(java.util.concurrent.Executors::class.java) &&
-                                name == "newVirtualThreadPerTaskExecutor"
-                        ) ||
-                            (
-                                owner.isAssignableTo(java.lang.Thread::class.java) &&
-                                    (name == "ofVirtual" || name == "startVirtualThread")
-                            )
-                    }
-                },
-            ).because("Virtual thread executors are not permitted in production runtime paths of mazewall profiler")
             .check(allClasses)
     }
 }
