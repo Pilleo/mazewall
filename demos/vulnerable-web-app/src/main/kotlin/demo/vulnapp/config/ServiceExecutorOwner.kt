@@ -302,67 +302,125 @@ internal class ServiceExecutorOwner(
     internal val drainTimeout: Duration,
     private val openRuntime: () -> ManagedRuntime = { ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, Duration.ofSeconds(SERVICE_PREPARATION_SECONDS), drainTimeout) },
 ) {
-    private data class OwnerState(
-        val runtime: ManagedRuntime? = null,
-        val closed: Boolean = false,
-        val opening: Boolean = false,
-        val acquisitions: Int = 0,
-        val revision: Long = 0L,
-        val result: ExecutorDrain? = null,
-    )
+    private sealed interface RuntimeLifecycle {
+        data object Idle : RuntimeLifecycle
+
+        data object Opening : RuntimeLifecycle
+
+        data class Ready(
+            val runtime: ManagedRuntime,
+        ) : RuntimeLifecycle
+    }
+
+    private sealed interface OwnerLifecycle {
+        val runtimeOrNull: ManagedRuntime?
+        val acquisitions: Int
+        val revision: Long
+        val lastIncomplete: ExecutorDrain.Incomplete?
+
+        data class Open(
+            val runtime: RuntimeLifecycle = RuntimeLifecycle.Idle,
+            override val acquisitions: Int = 0,
+            override val revision: Long = 0L,
+        ) : OwnerLifecycle {
+            override val runtimeOrNull: ManagedRuntime?
+                get() = (runtime as? RuntimeLifecycle.Ready)?.runtime
+            override val lastIncomplete: ExecutorDrain.Incomplete?
+                get() = null
+        }
+
+        data class Closing(
+            override val runtimeOrNull: ManagedRuntime?,
+            override val acquisitions: Int,
+            override val revision: Long,
+            override val lastIncomplete: ExecutorDrain.Incomplete? = null,
+        ) : OwnerLifecycle
+
+        data object Drained : OwnerLifecycle {
+            override val runtimeOrNull: ManagedRuntime? = null
+            override val acquisitions: Int = 0
+            override val revision: Long = 0L
+            override val lastIncomplete: ExecutorDrain.Incomplete? = null
+        }
+    }
 
     private val stateLock = Any()
     private val cleanupLock = ReentrantLock()
     private val executors = ArrayList<ProfiledServiceExecutor>()
     private val admitting = AtomicBoolean(true)
 
-    @Volatile private var state: OwnerState = OwnerState()
+    @Volatile private var lifecycle: OwnerLifecycle = OwnerLifecycle.Open()
 
     fun ownProfiling(
         raw: ExecutorService,
         initialize: (ProfiledServiceExecutor) -> Unit = {},
     ): ProfiledServiceExecutor {
         val acquired = synchronized(stateLock) {
-            check(!state.closed) { "service executor owner is closed" }
+            val current = lifecycle
+            check(current is OwnerLifecycle.Open) { "service executor owner is closed" }
             retained.add(this)
-            state = state.copy(acquisitions = state.acquisitions + 1, revision = state.revision + 1)
+            lifecycle = current.copy(acquisitions = current.acquisitions + 1, revision = current.revision + 1)
             ProfiledServiceExecutor(raw).also { executors += it }
         }
         try {
             initialize(acquired)
-            synchronized(stateLock) { if (state.closed) throw RejectedExecutionException("profiling owner closed during acquisition") }
+            synchronized(stateLock) {
+                if (lifecycle !is OwnerLifecycle.Open) throw RejectedExecutionException("profiling owner closed during acquisition")
+            }
             return acquired
         } finally {
             synchronized(stateLock) {
-                state = state.copy(acquisitions = state.acquisitions - 1, revision = state.revision + 1)
+                lifecycle =
+                    when (val current = lifecycle) {
+                        is OwnerLifecycle.Open -> current.copy(acquisitions = current.acquisitions - 1, revision = current.revision + 1)
+                        is OwnerLifecycle.Closing -> current.copy(acquisitions = current.acquisitions - 1, revision = current.revision + 1)
+                        OwnerLifecycle.Drained -> current
+                    }
             }
         }
     }
 
     fun prepare(policy: Policy<*, Uncompiled>): OwnedServiceOperation {
         val existing = synchronized(stateLock) {
-            if (state.closed || state.opening) throw RejectedExecutionException("service owner closed or bootstrap already in progress")
+            val current = lifecycle
+            if (current !is OwnerLifecycle.Open || current.runtime is RuntimeLifecycle.Opening) {
+                throw RejectedExecutionException("service owner closed or bootstrap already in progress")
+            }
             retained.add(this)
-            state = state.copy(
-                opening = if (state.runtime == null) true else state.opening,
-                acquisitions = state.acquisitions + 1,
-                revision = state.revision + 1,
-            )
-            state.runtime
+            val nextRuntime = if (current.runtime is RuntimeLifecycle.Idle) RuntimeLifecycle.Opening else current.runtime
+            lifecycle = current.copy(runtime = nextRuntime, acquisitions = current.acquisitions + 1, revision = current.revision + 1)
+            current.runtimeOrNull
         }
         try {
             val owned = existing ?: openRuntime().also { acquired ->
                 synchronized(stateLock) {
-                    state = state.copy(runtime = acquired, opening = false, revision = state.revision + 1)
+                    lifecycle =
+                        when (val current = lifecycle) {
+                            is OwnerLifecycle.Open -> current.copy(runtime = RuntimeLifecycle.Ready(acquired), revision = current.revision + 1)
+                            is OwnerLifecycle.Closing -> current.copy(runtimeOrNull = acquired, revision = current.revision + 1)
+                            OwnerLifecycle.Drained -> current
+                        }
                 }
             }
-            synchronized(stateLock) { if (state.closed) throw RejectedExecutionException("runtime acquired after close; retained for retirement") }
+            synchronized(stateLock) {
+                if (lifecycle !is OwnerLifecycle.Open) throw RejectedExecutionException("runtime acquired after close; retained for retirement")
+            }
             val domain = owned.prepare(policy, DomainLimits(SERVICE_WORKERS, SERVICE_ADMISSIONS))
-            synchronized(stateLock) { if (state.closed) throw RejectedExecutionException("domain prepared after close; retained for retirement") }
+            synchronized(stateLock) {
+                if (lifecycle !is OwnerLifecycle.Open) throw RejectedExecutionException("domain prepared after close; retained for retirement")
+            }
             return OwnedServiceOperation(owned, domain, admitting)
         } finally {
             synchronized(stateLock) {
-                state = state.copy(acquisitions = state.acquisitions - 1, opening = false, revision = state.revision + 1)
+                lifecycle =
+                    when (val current = lifecycle) {
+                        is OwnerLifecycle.Open -> {
+                            val settledRuntime = if (current.runtime is RuntimeLifecycle.Opening) RuntimeLifecycle.Idle else current.runtime
+                            current.copy(runtime = settledRuntime, acquisitions = current.acquisitions - 1, revision = current.revision + 1)
+                        }
+                        is OwnerLifecycle.Closing -> current.copy(acquisitions = current.acquisitions - 1, revision = current.revision + 1)
+                        OwnerLifecycle.Drained -> current
+                    }
             }
         }
     }
@@ -372,12 +430,12 @@ internal class ServiceExecutorOwner(
     internal fun stopAdmissionAndDrain(budget: DrainBudget): ExecutorDrain {
         if (markClosingAndRejectAdmission()) return ExecutorDrain.Complete
         if (!budget.acquire(cleanupLock)) {
-            val previous = state.result as? ExecutorDrain.Incomplete
+            val previous = lifecycle.lastIncomplete
             val pending = ExecutorDrain.Incomplete.InProgress("cleanup already running or caller interrupted")
             return if (previous == null) pending else ExecutorDrain.combine(previous, pending)
         }
         try {
-            val snapshot = synchronized(stateLock) { Triple(state.runtime, executors.toList(), state.revision) }
+            val snapshot = synchronized(stateLock) { Triple(lifecycle.runtimeOrNull, executors.toList(), lifecycle.revision) }
             val outcome = executeDrainSteps(snapshot.first, snapshot.second, snapshot.third, budget)
             rethrowFatalDrainError(outcome)
             return outcome
@@ -388,9 +446,12 @@ internal class ServiceExecutorOwner(
 
     private fun markClosingAndRejectAdmission(): Boolean =
         synchronized(stateLock) {
-            if (state.result == ExecutorDrain.Complete) return true
+            val current = lifecycle
+            if (current is OwnerLifecycle.Drained) return true
             retained.add(this) // Root before shutdown/native/collector effects, including exceptional exits.
-            state = state.copy(closed = true)
+            if (current is OwnerLifecycle.Open) {
+                lifecycle = OwnerLifecycle.Closing(current.runtimeOrNull, current.acquisitions, current.revision)
+            }
             admitting.set(false)
             executors.forEach(ProfiledServiceExecutor::rejectAdmission)
             false
@@ -431,9 +492,19 @@ internal class ServiceExecutorOwner(
         snapshotExecutors.forEach { executor -> attempt { executor.awaitDrain(budget) } }
         if (Thread.currentThread().isInterrupted && outcome == ExecutorDrain.Complete) outcome = ExecutorDrain.Incomplete.Interrupted
         synchronized(stateLock) {
-            if (state.acquisitions != 0 || state.revision != snapshotRevision) outcome = ExecutorDrain.combine(outcome, ExecutorDrain.Incomplete.InProgress("acquisition/publication still requires retirement"))
-            state = state.copy(result = outcome)
-            if (outcome == ExecutorDrain.Complete) retained.remove(this)
+            val current = lifecycle
+            if (current.acquisitions != 0 || current.revision != snapshotRevision) {
+                outcome = ExecutorDrain.combine(outcome, ExecutorDrain.Incomplete.InProgress("acquisition/publication still requires retirement"))
+            }
+            lifecycle =
+                when (val finalOutcome = outcome) {
+                    ExecutorDrain.Complete -> {
+                        retained.remove(this)
+                        OwnerLifecycle.Drained
+                    }
+                    is ExecutorDrain.Incomplete ->
+                        OwnerLifecycle.Closing(current.runtimeOrNull, current.acquisitions, current.revision, finalOutcome)
+                }
         }
         return outcome
     }

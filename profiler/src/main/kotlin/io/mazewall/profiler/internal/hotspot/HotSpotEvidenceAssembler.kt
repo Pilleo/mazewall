@@ -68,30 +68,127 @@ internal class HotSpotEvidenceAssembler(
         val retainedBytes: Int get() = (retention as? RetentionBuffer.Retained)?.bytes ?: 0
     }
 
+    private data class AssemblerState(
+        val session: String? = null,
+        val target: Pair<Int, ULong>? = null,
+        val recoveryCount: Int = 0,
+        val recoveryInvalidations: ULong = 0uL,
+        val recoveryErrors: ULong = 0uL,
+        val discardedRecoveries: ULong = 0uL,
+        val summary: HotSpotReplaySummary? = null,
+        val retainedCount: Int = 0,
+        val bytes: Int = 0,
+        val admittedPayloadBytes: Long = 0L,
+        val discardedPayloadBytes: Long = 0L,
+        val payloadFailure: String? = null,
+        val resolved: ULong = 0uL,
+        val unavailable: ULong = 0uL,
+        val skipped: ULong = 0uL,
+    )
+
     internal inner class Accumulator(
         initialAdmittedPayloadBytes: Long = 0L,
         initialDiscardedPayloadBytes: Long = 0L,
     ) {
-        private var session: String? = null
-        private var target: Pair<Int, ULong>? = null
+        private var meta =
+            AssemblerState(
+                admittedPayloadBytes = initialAdmittedPayloadBytes,
+                discardedPayloadBytes = initialDiscardedPayloadBytes,
+            )
+
+        private var session: String?
+            get() = meta.session
+            set(value) {
+                meta = meta.copy(session = value)
+            }
+
+        private var target: Pair<Int, ULong>?
+            get() = meta.target
+            set(value) {
+                meta = meta.copy(target = value)
+            }
+
         private val tracked = linkedMapOf<String, Tracked>()
         private val eventOrder = mutableListOf<String>()
         private val recoveries = mutableListOf<String>()
-        private var recoveryCount = 0
-        private var recoveryInvalidations = 0uL
-        private var recoveryErrors = 0uL
-        private var discardedRecoveries = 0uL
-        private var summary: HotSpotReplaySummary? = null
-        private var retainedCount = 0
-        private var bytes = 0
-        internal var admittedPayloadBytes = initialAdmittedPayloadBytes
-            private set
-        internal var discardedPayloadBytes = initialDiscardedPayloadBytes
-            private set
-        private var payloadFailure: String? = null
-        private var resolved = 0uL
-        private var unavailable = 0uL
-        private var skipped = 0uL
+
+        private var recoveryCount: Int
+            get() = meta.recoveryCount
+            set(value) {
+                meta = meta.copy(recoveryCount = value)
+            }
+
+        private var recoveryInvalidations: ULong
+            get() = meta.recoveryInvalidations
+            set(value) {
+                meta = meta.copy(recoveryInvalidations = value)
+            }
+
+        private var recoveryErrors: ULong
+            get() = meta.recoveryErrors
+            set(value) {
+                meta = meta.copy(recoveryErrors = value)
+            }
+
+        private var discardedRecoveries: ULong
+            get() = meta.discardedRecoveries
+            set(value) {
+                meta = meta.copy(discardedRecoveries = value)
+            }
+
+        private var summary: HotSpotReplaySummary?
+            get() = meta.summary
+            set(value) {
+                meta = meta.copy(summary = value)
+            }
+
+        private var retainedCount: Int
+            get() = meta.retainedCount
+            set(value) {
+                meta = meta.copy(retainedCount = value)
+            }
+
+        private var bytes: Int
+            get() = meta.bytes
+            set(value) {
+                meta = meta.copy(bytes = value)
+            }
+
+        internal var admittedPayloadBytes: Long
+            get() = meta.admittedPayloadBytes
+            private set(value) {
+                meta = meta.copy(admittedPayloadBytes = value)
+            }
+
+        internal var discardedPayloadBytes: Long
+            get() = meta.discardedPayloadBytes
+            private set(value) {
+                meta = meta.copy(discardedPayloadBytes = value)
+            }
+
+        private var payloadFailure: String?
+            get() = meta.payloadFailure
+            set(value) {
+                meta = meta.copy(payloadFailure = value)
+            }
+
+        private var resolved: ULong
+            get() = meta.resolved
+            set(value) {
+                meta = meta.copy(resolved = value)
+            }
+
+        private var unavailable: ULong
+            get() = meta.unavailable
+            set(value) {
+                meta = meta.copy(unavailable = value)
+            }
+
+        private var skipped: ULong
+            get() = meta.skipped
+            set(value) {
+                meta = meta.copy(skipped = value)
+            }
         private val mapper = HotSpotWireMapper(limits)
         val hasSession: Boolean get() = session != null
 

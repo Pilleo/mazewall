@@ -634,16 +634,49 @@ internal sealed interface AttemptPhase {
 internal class StartupAttempt(
     val endpoint: PrivateUnixEndpoint?,
 ) {
+    private data class AttemptResources(
+        val audit: PortalAuditSession? = null,
+        val auditCanary: Path? = null,
+        val landlockCanary: Path? = null,
+        val processOutput: java.io.InputStream? = null,
+        val diagnosticsPump: PortalWorkerOutput? = null,
+    )
+
     val retirementLock = ReentrantLock()
     val retirement = WorkerRetirementTracker()
     var phase: AttemptPhase = AttemptPhase.Acquiring()
         private set
-    var audit: PortalAuditSession? = null
-    var auditCanary: Path? = null
-    var landlockCanary: Path? = null
-    var processOutput: java.io.InputStream? = null
-        private set
-    private var diagnosticsPump: PortalWorkerOutput? = null
+    private var resources = AttemptResources()
+
+    var audit: PortalAuditSession?
+        get() = resources.audit
+        set(value) {
+            resources = resources.copy(audit = value)
+        }
+
+    var auditCanary: Path?
+        get() = resources.auditCanary
+        set(value) {
+            resources = resources.copy(auditCanary = value)
+        }
+
+    var landlockCanary: Path?
+        get() = resources.landlockCanary
+        set(value) {
+            resources = resources.copy(landlockCanary = value)
+        }
+
+    var processOutput: java.io.InputStream?
+        get() = resources.processOutput
+        private set(value) {
+            resources = resources.copy(processOutput = value)
+        }
+
+    private var diagnosticsPump: PortalWorkerOutput?
+        get() = resources.diagnosticsPump
+        set(value) {
+            resources = resources.copy(diagnosticsPump = value)
+        }
 
     val endpointRetired: Boolean
         get() = retirement.endpointRetired

@@ -11,7 +11,7 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
-import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 internal data class PortalAdmissionRetirement(
     val complete: Boolean,
@@ -49,15 +49,25 @@ internal class PortalOperationOwner(
         var phase: AdmissionPhase = AdmissionPhase.Active
     }
 
+    private sealed interface AdmissionGate {
+        data object Open : AdmissionGate
+
+        data object Closed : AdmissionGate
+    }
+
+    private data class OperationMetrics(
+        val admitted: Long = 0L,
+        val rejected: Long = 0L,
+        val cancellationRequests: Long = 0L,
+        val delivered: Long = 0L,
+        val ended: Long = 0L,
+    )
+
     private val lock = Any()
-    private var accepting = true
+    private var gate: AdmissionGate = AdmissionGate.Open
     private val live = LinkedHashMap<OwnedPortalInvocation<*>, Admission>()
     private val encoding = ThreadLocal<Boolean>()
-    private val admitted = AtomicLong()
-    private val rejected = AtomicLong()
-    private val cancellationRequests = AtomicLong()
-    private val delivered = AtomicLong()
-    private val ended = AtomicLong()
+    private val metrics = AtomicReference(OperationMetrics())
     private val dispatch = ThreadPoolExecutor(
         limits.workers,
         limits.workers,
@@ -79,23 +89,23 @@ internal class PortalOperationOwner(
         val invocation = OwnedPortalInvocation(this, PortalInvocationRetirement(identity, deadline(timeout)), action)
         try {
             synchronized(lock) {
-                if (!accepting) throw PortalCallException("Portal operation admission is closed", PortalInvocationEvidence.NOT_STARTED)
+                if (gate !is AdmissionGate.Open) throw PortalCallException("Portal operation admission is closed", PortalInvocationEvidence.NOT_STARTED)
                 checkAdmission()
                 val count = admission.enter(0, 0)
                 live[invocation] = Admission({
                     count.close()
                     PortalAdmissionRetirement(true)
                 })
-                admitted.incrementAndGet()
+                metrics.updateAndGet { it.copy(admitted = it.admitted + 1L) }
             }
             try {
                 dispatch.execute(invocation)
             } catch (rejected: RejectedExecutionException) {
-                this.rejected.incrementAndGet()
+                metrics.updateAndGet { it.copy(rejected = it.rejected + 1L) }
                 invocation.reject(PortalCallException("Portal dispatch stopped before execution", PortalInvocationEvidence.NOT_STARTED, rejected))
             }
         } catch (notAdmitted: PortalCallException) {
-            rejected.incrementAndGet()
+            metrics.updateAndGet { it.copy(rejected = it.rejected + 1L) }
             invocation.reject(notAdmitted)
         }
         return invocation
@@ -124,7 +134,7 @@ internal class PortalOperationOwner(
                 live[invocation] = Admission({
                     retire(lease).also { if (it.complete) count.close() }
                 }, snapshotting = true)
-                admitted.incrementAndGet()
+                metrics.updateAndGet { it.copy(admitted = it.admitted + 1L) }
                 lease
             }
             val previous = encoding.get()
@@ -141,11 +151,11 @@ internal class PortalOperationOwner(
                 live.getValue(invocation).snapshotting = false
             }
         } catch (fatal: Error) {
-            rejected.incrementAndGet()
+            metrics.updateAndGet { it.copy(rejected = it.rejected + 1L) }
             invocation.reject(fatal)
             throw fatal
         } catch (failure: Throwable) {
-            rejected.incrementAndGet()
+            metrics.updateAndGet { it.copy(rejected = it.rejected + 1L) }
             invocation.reject(failure)
         }
         return invocation
@@ -168,7 +178,7 @@ internal class PortalOperationOwner(
     }
 
     private fun checkOpenForSnapshot(deadline: Deadline) {
-        if (!accepting || deadline.isExpired()) {
+        if (gate !is AdmissionGate.Open || deadline.isExpired()) {
             throw PortalCallException("Portal operation admission closed or expired during snapshot", PortalInvocationEvidence.NOT_STARTED)
         }
     }
@@ -282,20 +292,20 @@ internal class PortalOperationOwner(
             else -> CleanupFailures.merge(previous, next)
         }
 
-    fun diagnostics(): InvocationDiagnostics = InvocationDiagnostics(admitted.get(), rejected.get(), cancellationRequests.get(), delivered.get(), ended.get())
+    fun diagnostics(): InvocationDiagnostics = metrics.get().let { InvocationDiagnostics(it.admitted, it.rejected, it.cancellationRequests, it.delivered, it.ended) }
 
     fun unfinishedInvocations(): Int = synchronized(lock) { live.size }
 
     fun recordCancellation() {
-        cancellationRequests.incrementAndGet()
+        metrics.updateAndGet { it.copy(cancellationRequests = it.cancellationRequests + 1L) }
     }
 
     fun recordDelivery() {
-        delivered.incrementAndGet()
+        metrics.updateAndGet { it.copy(delivered = it.delivered + 1L) }
     }
 
     fun recordEnd() {
-        ended.incrementAndGet()
+        metrics.updateAndGet { it.copy(ended = it.ended + 1L) }
     }
 
     fun assertExternalClose() {
@@ -306,7 +316,7 @@ internal class PortalOperationOwner(
     fun stop() {
         assertExternalClose()
         val retained = synchronized(lock) {
-            accepting = false
+            gate = AdmissionGate.Closed
             live.filterValues { !it.snapshotting }.keys.toList()
         }
         retained.forEach { val _ = it.requestCancellation() }

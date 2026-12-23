@@ -71,13 +71,60 @@ internal sealed interface ChannelTarget {
 }
 
 internal class WorkerRetirementTracker(
-    var channel: ResourceSlot<ChannelTarget> = ResourceSlot.Pending,
-    var server: ResourceSlot<UnixSocketFd> = ResourceSlot.Pending,
-    var process: ProcessLifecycle = ProcessLifecycle.Pending,
-    var cgroup: ResourceSlot<PortalCgroupHandle> = ResourceSlot.Pending,
-    var pump: ResourceSlot<PortalWorkerOutput> = ResourceSlot.Pending,
-    var endpointRetired: Boolean = false,
+    channel: ResourceSlot<ChannelTarget> = ResourceSlot.Pending,
+    server: ResourceSlot<UnixSocketFd> = ResourceSlot.Pending,
+    process: ProcessLifecycle = ProcessLifecycle.Pending,
+    cgroup: ResourceSlot<PortalCgroupHandle> = ResourceSlot.Pending,
+    pump: ResourceSlot<PortalWorkerOutput> = ResourceSlot.Pending,
+    endpointRetired: Boolean = false,
 ) {
+    private data class TrackerState(
+        val channel: ResourceSlot<ChannelTarget>,
+        val server: ResourceSlot<UnixSocketFd>,
+        val process: ProcessLifecycle,
+        val cgroup: ResourceSlot<PortalCgroupHandle>,
+        val pump: ResourceSlot<PortalWorkerOutput>,
+        val endpointRetired: Boolean,
+    )
+
+    private var state = TrackerState(channel, server, process, cgroup, pump, endpointRetired)
+
+    var channel: ResourceSlot<ChannelTarget>
+        get() = state.channel
+        set(value) {
+            state = state.copy(channel = value)
+        }
+
+    var server: ResourceSlot<UnixSocketFd>
+        get() = state.server
+        set(value) {
+            state = state.copy(server = value)
+        }
+
+    var process: ProcessLifecycle
+        get() = state.process
+        set(value) {
+            state = state.copy(process = value)
+        }
+
+    var cgroup: ResourceSlot<PortalCgroupHandle>
+        get() = state.cgroup
+        set(value) {
+            state = state.copy(cgroup = value)
+        }
+
+    var pump: ResourceSlot<PortalWorkerOutput>
+        get() = state.pump
+        set(value) {
+            state = state.copy(pump = value)
+        }
+
+    var endpointRetired: Boolean
+        get() = state.endpointRetired
+        set(value) {
+            state = state.copy(endpointRetired = value)
+        }
+
     val allRetired: Boolean
         get() = channel.isRetired && server.isRetired && process.isReaped && cgroup.isRetired && pump.isRetired && endpointRetired
 

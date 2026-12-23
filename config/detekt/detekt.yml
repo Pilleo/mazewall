@@ -48,15 +48,6 @@ mazewall:
             - "**/io/mazewall/enforcer/internal/supervisor/SocketHelperPool.kt"
             - "**/io/mazewall/enforcer/internal/supervisor/SupervisorDaemonManager.kt"
             - "**/io/mazewall/enforcer/internal/supervisor/SupervisorInstallationLifetime.kt"
-            # :portals:runtime legacy concurrent coordinators (3 files, 4 classes)
-            - "**/io/mazewall/portal/PortalOperationOwner.kt"
-            - "**/io/mazewall/portal/ProcessBroker.kt"
-            - "**/io/mazewall/portal/ProcessBrokerLaunch.kt"
-            # :profiler legacy concurrent coordinators (4 files, 4 classes)
-            - "**/io/mazewall/profiler/api/ProfilerSession.kt"
-            - "**/io/mazewall/profiler/internal/ProfilerTraceListener.kt"
-            - "**/io/mazewall/profiler/internal/engine/SubprocessUserNotifCollector.kt"
-            - "**/io/mazewall/profiler/internal/hotspot/HotSpotSessionInterpreter.kt"
 
 config:
     validation: true

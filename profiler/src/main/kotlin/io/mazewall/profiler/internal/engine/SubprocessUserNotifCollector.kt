@@ -41,7 +41,7 @@ import io.mazewall.profiler.compiler.ClassifiedEndpoint
 import io.mazewall.profiler.compiler.EndpointClassifier
 import io.mazewall.profiler.internal.ProfilerSyscallCatalog
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 internal sealed interface SessionGateState {
     data object Uninitialized : SessionGateState
@@ -90,19 +90,41 @@ internal class SubprocessUserNotifCollector(
     private val memoryReader: ProfilerMemoryReader = EngineBackedMemoryReader(TraceeMemoryReader.captured(engine)),
     private val socketKindOverride: ((Tid, Int, Long, FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>) -> SocketKind)? = null,
 ) : Retireable {
-    private val stopRequested = AtomicBoolean(false)
-    private val readySignaled = AtomicBoolean(false)
+    private sealed interface StopState {
+        val readySignaled: Boolean
+
+        data class Open(
+            override val readySignaled: Boolean = false,
+        ) : StopState
+
+        data class StopRequested(
+            override val readySignaled: Boolean = false,
+        ) : StopState
+
+        data class Closed(
+            override val readySignaled: Boolean = false,
+        ) : StopState
+    }
+
+    private val stopStateRef = AtomicReference<StopState>(StopState.Open())
     private val stopFdLock = Any()
-    private var stopFdClosed = false
+
+    private val stopRequested: Boolean
+        get() = stopStateRef.get() !is StopState.Open
     private val syscallByNumber: Map<Int, Syscall> = buildSyscallNumberMap(arch)
     private val observations = ArrayList<ProfileObservation>()
     private val warnings = LinkedHashSet<String>()
     private val tidSocketCache = HashMap<Tid, SocketCacheEntry>()
+
+    private data class CollectionCounters(
+        val droppedEvents: Int = 0,
+        val deniedIoUringAttempts: Int = 0,
+        val truncatedByLimit: Boolean = false,
+        val hadUninspectableOpenFlags: Boolean = false,
+    )
+
     private var gateState: SessionGateState = SessionGateState.Uninitialized
-    private var droppedEvents = 0
-    private var deniedIoUringAttempts = 0
-    private var truncatedByLimit = false
-    private var hadUninspectableOpenFlags = false
+    private var counters: CollectionCounters = CollectionCounters()
     private val resolver = SyscallPathResolver(memoryReader)
     private val connectResolver = ConnectAddressResolver(memoryReader)
     private val stopEventFd: FileDescriptor<FileDescriptorRole.Generic, FdState.Open, FdOwnership.Owned> =
@@ -110,10 +132,25 @@ internal class SubprocessUserNotifCollector(
             .eventfd(0, NativeConstants.EFD_CLOEXEC or NativeConstants.EFD_NONBLOCK)
             .getFdOrThrow("eventfd(profiler-stop)", FileDescriptorRole.Generic)
 
-    fun requestStop() {
-        stopRequested.set(true)
+    private fun claimReady(): Boolean =
         synchronized(stopFdLock) {
-            if (stopFdClosed || !stopEventFd.isLiveForIo()) return
+            val current = stopStateRef.get()
+            if (current.readySignaled) return false
+            val next =
+                when (current) {
+                    is StopState.Open -> current.copy(readySignaled = true)
+                    is StopState.StopRequested -> current.copy(readySignaled = true)
+                    is StopState.Closed -> current.copy(readySignaled = true)
+                }
+            stopStateRef.set(next)
+            true
+        }
+
+    fun requestStop() {
+        synchronized(stopFdLock) {
+            val current = stopStateRef.get()
+            if (current is StopState.Closed || !stopEventFd.isLiveForIo()) return
+            stopStateRef.set(StopState.StopRequested(current.readySignaled))
             NativeArena.ofConfined().use { arena ->
                 val buf = arena.allocate(WAKEUP_COUNTER_BYTES, WAKEUP_COUNTER_BYTES)
                 buf.writeLong(0L, 1L)
@@ -129,8 +166,9 @@ internal class SubprocessUserNotifCollector(
 
     override fun retire() {
         synchronized(stopFdLock) {
-            if (stopFdClosed) return
-            stopFdClosed = true
+            val current = stopStateRef.get()
+            if (current is StopState.Closed) return
+            stopStateRef.set(StopState.Closed(current.readySignaled))
             if (stopEventFd.isLiveForIo()) {
                 stopEventFd.close(engine.fileSystem)
             }
@@ -149,7 +187,7 @@ internal class SubprocessUserNotifCollector(
             NativeArena.ofConfined().use { arena ->
                 with(arena) {
                     startedLatch.countDown()
-                    if (readySignaled.compareAndSet(false, true)) onReady()
+                    if (claimReady()) onReady()
                     drainComplete = runPollLoop(notifFd)
                 }
             }
@@ -157,20 +195,20 @@ internal class SubprocessUserNotifCollector(
             val cleanup = io.mazewall.platform.fd
                 .ResourceRetirement()
             cleanup.attempt { startedLatch.countDown() }
-            if (readySignaled.compareAndSet(false, true)) cleanup.attempt(onReady)
+            if (claimReady()) cleanup.attempt(onReady)
             if (notifFd.isLiveForIo()) {
                 cleanup.attempt { notifFd.close(engine.fileSystem) }
             }
             cleanup.attempt(::retire)
             cleanup.finish()
         }
-        val cleanDrain = drainComplete && !hadUninspectableOpenFlags
+        val cleanDrain = drainComplete && !counters.hadUninspectableOpenFlags
         return SubprocessCollectionResult(
             observations = observations.toList(),
-            droppedEvents = droppedEvents,
+            droppedEvents = counters.droppedEvents,
             drainComplete = cleanDrain,
-            deniedIoUringAttempts = deniedIoUringAttempts,
-            truncatedByLimit = truncatedByLimit,
+            deniedIoUringAttempts = counters.deniedIoUringAttempts,
+            truncatedByLimit = counters.truncatedByLimit,
             warnings = warnings.toList(),
         )
     }
@@ -197,7 +235,7 @@ internal class SubprocessUserNotifCollector(
                     is LinuxNative.SyscallResult.Error -> handlePollError(pollRes.errno)
                     is LinuxNative.SyscallResult.Success ->
                         if (pollRes.value == 0L) {
-                            if (stopRequested.get()) PollStepOutcome.Exit(drainComplete = false) else PollStepOutcome.Continue
+                            if (stopRequested) PollStepOutcome.Exit(drainComplete = false) else PollStepOutcome.Continue
                         } else {
                             stepReadyPoll(notifFd, pfdNotif.getRevents(), pfdStop.getRevents(), notifSeg, respSeg)
                         }
@@ -208,7 +246,7 @@ internal class SubprocessUserNotifCollector(
 
     private fun handlePollError(errno: Int): PollStepOutcome =
         if (errno == NativeConstants.EINTR) {
-            if (stopRequested.get()) PollStepOutcome.Exit(drainComplete = false) else PollStepOutcome.Continue
+            if (stopRequested) PollStepOutcome.Exit(drainComplete = false) else PollStepOutcome.Continue
         } else {
             warnings.add("USER_NOTIF poll failed with errno=$errno")
             PollStepOutcome.Exit(drainComplete = false)
@@ -227,14 +265,14 @@ internal class SubprocessUserNotifCollector(
         val hasPollhup = (reventsInt and NativeConstants.POLLHUP.toInt()) != 0
         val hasPollerr = (reventsInt and NativeConstants.POLLERR.toInt()) != 0
         val hasPollnval = (reventsInt and NativeConstants.POLLNVAL.toInt()) != 0
-        val stopSignaled = ((stopRevents.toInt() and NativeConstants.POLLIN.toInt()) != 0) || stopRequested.get()
+        val stopSignaled = ((stopRevents.toInt() and NativeConstants.POLLIN.toInt()) != 0) || stopRequested
 
         if (hasPollin) {
             return receiveAndHandleOnce(notifFd, notifSeg, respSeg)
         }
         return when {
             hasPollhup || hasPollnval ->
-                PollStepOutcome.Exit(drainComplete = !hasPollnval && !stopRequested.get())
+                PollStepOutcome.Exit(drainComplete = !hasPollnval && !stopRequested)
             hasPollerr -> {
                 warnings.add("USER_NOTIF poll reported POLLERR")
                 PollStepOutcome.Exit(drainComplete = false)
@@ -257,7 +295,7 @@ internal class SubprocessUserNotifCollector(
                 PollStepOutcome.Continue
             }
             ReceiveOutcome.RetryAfterPoll, ReceiveOutcome.NotReady ->
-                if (stopRequested.get()) PollStepOutcome.Exit(drainComplete = false) else PollStepOutcome.Continue
+                if (stopRequested) PollStepOutcome.Exit(drainComplete = false) else PollStepOutcome.Continue
             ReceiveOutcome.Closed -> {
                 warnings.add("USER_NOTIF listener closed unexpectedly (EBADF)")
                 PollStepOutcome.Exit(drainComplete = false)
@@ -306,8 +344,7 @@ internal class SubprocessUserNotifCollector(
         respSeg: ManagedSegment,
     ) {
         if (observations.size >= maxObservations) {
-            truncatedByLimit = true
-            droppedEvents++
+            counters = counters.copy(truncatedByLimit = true, droppedEvents = counters.droppedEvents + 1)
             warnings.add("USER_NOTIF observation limit reached ($maxObservations)")
         } else if (UserNotifValidation.isNotificationValid(engine.raw, notifFd, notif.id, arena)) {
             val observation = extractObservation(notifFd, notif, syscall)
@@ -326,7 +363,7 @@ internal class SubprocessUserNotifCollector(
     ): Boolean =
         when (decideIoUring(ioUringMode)) {
             IoUringDecision.DENY_WITH_EPERM -> {
-                deniedIoUringAttempts++
+                counters = counters.copy(deniedIoUringAttempts = counters.deniedIoUringAttempts + 1)
                 sendError(notifFd, notif.id, NativeConstants.EPERM, respSeg)
                 true
             }
@@ -336,8 +373,7 @@ internal class SubprocessUserNotifCollector(
                     val corr = ObservationCorrelation(tid.value, tid)
                     observations.add(ProfileObservation.Syscall(corr, ObservationSource.USER_NOTIF, syscall.name))
                 } else {
-                    truncatedByLimit = true
-                    droppedEvents++
+                    counters = counters.copy(truncatedByLimit = true, droppedEvents = counters.droppedEvents + 1)
                     warnings.add("USER_NOTIF observation limit reached ($maxObservations)")
                 }
                 sendContinue(notifFd, notif.id, respSeg)
@@ -466,7 +502,7 @@ internal class SubprocessUserNotifCollector(
         val pathResolution = resolver.resolveEvidence(tid, syscall.name, args)
         val flags = resolveOpenFlags(tid, syscall, args)
         if (flags == null) {
-            hadUninspectableOpenFlags = true
+            counters = counters.copy(hadUninspectableOpenFlags = true)
             warnings.add("${syscall.name} open flags could not be verified completely")
             return null
         }

@@ -163,26 +163,49 @@ public class ChildStartupTransaction private constructor(
     }
 
     private class ConfinedHookState {
-        private data class HookSnapshot(
-            val hookClosing: Boolean = false,
-            val commitClaimed: Boolean = false,
+        private sealed interface CommitPhase {
+            data object Pending : CommitPhase
+
+            data object Committed : CommitPhase
+
+            data object HookClosing : CommitPhase
+        }
+
+        private sealed interface FoldPhase {
+            data object NotDispatched : FoldPhase
+
+            data object InFlight : FoldPhase
+
+            data class Completed(
+                val folded: Throwable?,
+                val metadataFailure: Throwable?,
+            ) : FoldPhase
+        }
+
+        private sealed interface RemovalPhase {
+            data object NotDispatched : RemovalPhase
+
+            data object InFlight : RemovalPhase
+
+            data class Completed(
+                val failure: Throwable?,
+                val fold: FoldPhase = FoldPhase.NotDispatched,
+            ) : RemovalPhase
+        }
+
+        private data class HookState(
             val dispatchedHook: Thread? = null,
             val registrationFailure: Throwable? = null,
-            val removalDispatched: Boolean = false,
-            val removalCompleted: Boolean = false,
-            val foldDispatched: Boolean = false,
-            val foldCompleted: Boolean = false,
-            val removalFailure: Throwable? = null,
             val firstCleanupFailure: Throwable? = null,
             val firstFatal: Error? = null,
-            val metadataFailure: Throwable? = null,
-            val foldedFailure: Throwable? = null,
+            val removal: RemovalPhase = RemovalPhase.NotDispatched,
         ) {
-            fun withFatal(failure: Throwable): HookSnapshot = if (failure is Error && firstFatal == null) copy(firstFatal = failure) else this
+            fun withFatal(failure: Throwable): HookState = if (failure is Error && firstFatal == null) copy(firstFatal = failure) else this
         }
 
         private val lock = Any()
-        private var state = HookSnapshot()
+        private var commit: CommitPhase = CommitPhase.Pending
+        private var state = HookState()
 
         var dispatchedHook: Thread?
             get() = synchronized(lock) { state.dispatchedHook }
@@ -191,13 +214,17 @@ public class ChildStartupTransaction private constructor(
         val registrationFailure: Throwable?
             get() = synchronized(lock) { state.registrationFailure }
 
-        fun beginHookClose() = synchronized(lock) { state = state.copy(hookClosing = true) }
+        fun beginHookClose() = synchronized(lock) { commit = CommitPhase.HookClosing }
 
         fun claimCommit(): Boolean =
             synchronized(lock) {
-                if (state.hookClosing || state.commitClaimed) return false
-                state = state.copy(commitClaimed = true)
-                true
+                when (commit) {
+                    CommitPhase.Pending -> {
+                        commit = CommitPhase.Committed
+                        true
+                    }
+                    CommitPhase.Committed, CommitPhase.HookClosing -> false
+                }
             }
 
         fun recordRegistration(failure: Throwable) =
@@ -217,11 +244,12 @@ public class ChildStartupTransaction private constructor(
             if (Thread.currentThread() === hook) return false
             val claimed =
                 synchronized(lock) {
-                    if (state.removalDispatched) {
-                        false
-                    } else {
-                        state = state.copy(removalDispatched = true)
-                        true
+                    when (state.removal) {
+                        RemovalPhase.NotDispatched -> {
+                            state = state.copy(removal = RemovalPhase.InFlight)
+                            true
+                        }
+                        RemovalPhase.InFlight, is RemovalPhase.Completed -> false
                     }
                 }
             if (!claimed) return false
@@ -237,8 +265,8 @@ public class ChildStartupTransaction private constructor(
                 failureObserved = failure
             } finally {
                 synchronized(lock) {
-                    val withErr = if (failureObserved != null) state.withFatal(failureObserved).copy(removalFailure = failureObserved) else state
-                    state = withErr.copy(removalCompleted = true)
+                    val withErr = if (failureObserved != null) state.withFatal(failureObserved) else state
+                    state = withErr.copy(removal = RemovalPhase.Completed(failureObserved))
                 }
             }
             return interrupted
@@ -246,15 +274,18 @@ public class ChildStartupTransaction private constructor(
 
         fun failure(): Throwable? {
             val snap = synchronized(lock) { state }
-            if (!snap.removalCompleted) return snap.firstFatal ?: checkNotNull(snap.registrationFailure)
+            val completedRemoval = snap.removal as? RemovalPhase.Completed
+                ?: return snap.firstFatal ?: checkNotNull(snap.registrationFailure)
             val cleanup = snap.firstCleanupFailure
-            val removal = snap.removalFailure
+            val removal = completedRemoval.failure
             if (cleanup != null && removal != null) fold(cleanup, removal)
             val after = synchronized(lock) { state }
-            if (cleanup != null && removal != null && !after.foldCompleted) {
+            val afterRemoval = after.removal as? RemovalPhase.Completed
+            val completedFold = afterRemoval?.fold as? FoldPhase.Completed
+            if (cleanup != null && removal != null && completedFold == null) {
                 return after.firstFatal ?: checkNotNull(after.registrationFailure)
             }
-            return after.firstFatal ?: after.foldedFailure ?: cleanup ?: removal ?: after.metadataFailure
+            return after.firstFatal ?: completedFold?.folded ?: cleanup ?: removal ?: completedFold?.metadataFailure
         }
 
         // SUPPRESSION-RATIONALE: [cleanup-boundary] Preserve raw metadata failure without retrying a broken fold.
@@ -265,11 +296,13 @@ public class ChildStartupTransaction private constructor(
         ) {
             val claimed =
                 synchronized(lock) {
-                    if (state.foldDispatched) {
-                        false
-                    } else {
-                        state = state.copy(foldDispatched = true)
-                        true
+                    val completedRemoval = state.removal as? RemovalPhase.Completed ?: return@synchronized false
+                    when (completedRemoval.fold) {
+                        FoldPhase.NotDispatched -> {
+                            state = state.copy(removal = completedRemoval.copy(fold = FoldPhase.InFlight))
+                            true
+                        }
+                        FoldPhase.InFlight, is FoldPhase.Completed -> false
                     }
                 }
             if (!claimed) return
@@ -281,14 +314,13 @@ public class ChildStartupTransaction private constructor(
                 metadataErr = failure
             } finally {
                 synchronized(lock) {
-                    var next = state.copy(foldCompleted = true)
-                    if (merged != null && next.foldedFailure == null) {
-                        next = next.withFatal(merged).copy(foldedFailure = merged)
+                    val completedRemoval = state.removal as? RemovalPhase.Completed
+                    if (completedRemoval != null) {
+                        var next = state
+                        merged?.let { next = next.withFatal(it) }
+                        metadataErr?.let { next = next.withFatal(it) }
+                        state = next.copy(removal = completedRemoval.copy(fold = FoldPhase.Completed(merged, metadataErr)))
                     }
-                    if (metadataErr != null && next.metadataFailure == null) {
-                        next = next.withFatal(metadataErr).copy(metadataFailure = metadataErr)
-                    }
-                    state = next
                 }
             }
         }
@@ -310,56 +342,117 @@ public class ChildProcessResources internal constructor(
         const val PUMP_JOIN_TIMEOUT_MS = 1_000L
     }
 
-    private data class ResourcesSnapshot(
-        val child: Process? = null,
-        val pump: ChildStdoutPump? = null,
-        val hook: Thread? = null,
-        val closed: Boolean = false,
-        val retired: Boolean = false,
-        val reaped: Boolean = false,
-        val inputClosed: Boolean = false,
-        val errorClosed: Boolean = false,
-        val outputClosed: Boolean = false,
-        val endpointClosed: Boolean = false,
-    )
+    private enum class ResourcePart {
+        REAPED,
+        INPUT,
+        ERROR,
+        OUTPUT,
+        ENDPOINT,
+    }
 
-    private val state = AtomicReference(ResourcesSnapshot())
+    private sealed interface Lifecycle {
+        val childOrNull: Process?
+        val pumpOrNull: ChildStdoutPump?
+        val hookOrNull: Thread?
+
+        data class Active(
+            override val childOrNull: Process? = null,
+            override val pumpOrNull: ChildStdoutPump? = null,
+            override val hookOrNull: Thread? = null,
+        ) : Lifecycle
+
+        data class Retiring(
+            override val childOrNull: Process?,
+            override val pumpOrNull: ChildStdoutPump?,
+            override val hookOrNull: Thread?,
+            val retiredParts: Set<ResourcePart> = emptySet(),
+        ) : Lifecycle
+
+        data class Retired(
+            override val childOrNull: Process?,
+        ) : Lifecycle {
+            override val pumpOrNull: ChildStdoutPump? = null
+            override val hookOrNull: Thread? = null
+        }
+    }
+
+    private val state = AtomicReference<Lifecycle>(Lifecycle.Active())
+
+    private fun partRetired(part: ResourcePart): Boolean =
+        when (val current = state.get()) {
+            is Lifecycle.Active -> false
+            is Lifecycle.Retiring -> part in current.retiredParts
+            is Lifecycle.Retired -> true
+        }
+
+    private fun markPartRetired(part: ResourcePart) {
+        state.updateAndGet { current ->
+            when (current) {
+                is Lifecycle.Active -> Lifecycle.Retiring(current.childOrNull, current.pumpOrNull, current.hookOrNull, setOf(part))
+                is Lifecycle.Retiring -> current.copy(retiredParts = current.retiredParts + part)
+                is Lifecycle.Retired -> current
+            }
+        }
+    }
 
     @MazewallInternal
     public var child: Process?
-        get() = state.get().child
+        get() = state.get().childOrNull
         internal set(value) {
-            state.updateAndGet { it.copy(child = value) }
+            state.updateAndGet { current ->
+                when (current) {
+                    is Lifecycle.Active -> current.copy(childOrNull = value)
+                    is Lifecycle.Retiring -> current.copy(childOrNull = value)
+                    is Lifecycle.Retired -> current
+                }
+            }
         }
 
     @MazewallInternal
     public var pump: ChildStdoutPump?
-        get() = state.get().pump
+        get() = state.get().pumpOrNull
         internal set(value) {
-            state.updateAndGet { it.copy(pump = value) }
+            state.updateAndGet { current ->
+                when (current) {
+                    is Lifecycle.Active -> current.copy(pumpOrNull = value)
+                    is Lifecycle.Retiring -> current.copy(pumpOrNull = value)
+                    is Lifecycle.Retired -> current
+                }
+            }
         }
 
     @MazewallInternal
     public var hook: Thread?
-        get() = state.get().hook
+        get() = state.get().hookOrNull
         internal set(value) {
-            state.updateAndGet { it.copy(hook = value) }
+            state.updateAndGet { current ->
+                when (current) {
+                    is Lifecycle.Active -> current.copy(hookOrNull = value)
+                    is Lifecycle.Retiring -> current.copy(hookOrNull = value)
+                    is Lifecycle.Retired -> current
+                }
+            }
         }
 
-    public val isClosed: Boolean get() = state.get().closed
+    public val isClosed: Boolean get() = state.get() !is Lifecycle.Active
     public val process: Process get() = checkNotNull(child) { "Child not acquired" }
     public val shutdownHook: Thread get() = checkNotNull(hook) { "Shutdown hook not acquired" }
 
     @Synchronized override fun retire() {
-        if (state.get().retired) return
-        state.updateAndGet { it.copy(closed = true) }
+        if (state.get() is Lifecycle.Retired) return
+        state.updateAndGet { current ->
+            when (current) {
+                is Lifecycle.Active -> Lifecycle.Retiring(current.childOrNull, current.pumpOrNull, current.hookOrNull)
+                is Lifecycle.Retiring, is Lifecycle.Retired -> current
+            }
+        }
         val cleanup = ResourceRetirement()
         retireHook(cleanup)
         retireChildProcess(cleanup)
         retirePump(cleanup)
         retireEndpoint(cleanup)
         cleanup.finish()
-        state.updateAndGet { it.copy(retired = true) }
+        state.set(Lifecycle.Retired(state.get().childOrNull))
     }
 
     private fun retireHook(cleanup: ResourceRetirement) {
@@ -378,29 +471,29 @@ public class ChildProcessResources internal constructor(
 
     private fun retireChildProcess(cleanup: ResourceRetirement) {
         val process = child ?: return
-        if (!state.get().reaped) {
+        if (!partRetired(ResourcePart.REAPED)) {
             cleanup.attempt { process.destroyForcibly() }
             cleanup.attempt {
                 check(process.waitFor(2, TimeUnit.SECONDS)) { "Child did not exit after forced termination" }
-                state.updateAndGet { it.copy(reaped = true) }
+                markPartRetired(ResourcePart.REAPED)
             }
         }
-        if (!state.get().inputClosed) {
+        if (!partRetired(ResourcePart.INPUT)) {
             cleanup.attempt {
                 process.inputStream.close()
-                state.updateAndGet { it.copy(inputClosed = true) }
+                markPartRetired(ResourcePart.INPUT)
             }
         }
-        if (!state.get().errorClosed) {
+        if (!partRetired(ResourcePart.ERROR)) {
             cleanup.attempt {
                 process.errorStream.close()
-                state.updateAndGet { it.copy(errorClosed = true) }
+                markPartRetired(ResourcePart.ERROR)
             }
         }
-        if (!state.get().outputClosed) {
+        if (!partRetired(ResourcePart.OUTPUT)) {
             cleanup.attempt {
                 process.outputStream.close()
-                state.updateAndGet { it.copy(outputClosed = true) }
+                markPartRetired(ResourcePart.OUTPUT)
             }
         }
     }
@@ -418,10 +511,10 @@ public class ChildProcessResources internal constructor(
     }
 
     private fun retireEndpoint(cleanup: ResourceRetirement) {
-        if (state.get().endpointClosed) return
+        if (partRetired(ResourcePart.ENDPOINT)) return
         cleanup.attempt {
             endpoint.retire()
-            state.updateAndGet { it.copy(endpointClosed = true) }
+            markPartRetired(ResourcePart.ENDPOINT)
         }
     }
 }
