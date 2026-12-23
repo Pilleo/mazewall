@@ -1,5 +1,5 @@
 [versions]
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 jetbrainsAnnotations = "26.1.0"
 kotlinxSerializationJSON = "1.13.0"
 kotlinxCoroutines = "1.11.0"
