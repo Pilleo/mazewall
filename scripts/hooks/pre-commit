@@ -20,7 +20,7 @@ STAGED_COUNT=""
 LOCK_WAIT_S=0
 AUDIT_S=0
 GRADLE_S=0
-CONFINED_MODE="inline"
+CONFINED_MODE="pre-push"
 CONFINED_S=0
 BUILD_LOGIC_S=0
 TOOLS_CI_S=0
@@ -192,14 +192,22 @@ fi
 AUDIT_S=$(( $(date +%s) - PRECOMMIT_START_S ))
 echo '==> Staged security audit passed.'
 
-# 3. Run the full build, including formatting, static analysis, tests and coverage.
+# 3. Run fast host-safe verification on commit (privileged kernelCheck + Docker CONFINED live in pre-push).
 # Full log kept at /tmp/mazewall-precommit-test.log: intermittent failures have occurred that
 # leave no trace in result XMLs (issue-20260823-172001 watch item) — always capture the run.
+# Set MAZEWALL_PRECOMMIT_FULL=1 to run the legacy full build + CONFINED gate on commit.
 
 # Portal tests are part of the commit gate when :portals:runtime participates in the build.
 # Inclusion is read directly from settings.gradle.kts: probing via './gradlew projects'
 # would cost two full Gradle configuration passes per commit for statically known facts.
-BUILD_TASKS=("build")
+PRECOMMIT_FULL_LC="${MAZEWALL_PRECOMMIT_FULL:-0}"
+PRECOMMIT_FULL_LC="${PRECOMMIT_FULL_LC,,}"
+if [[ "$PRECOMMIT_FULL_LC" == "1" || "$PRECOMMIT_FULL_LC" == "true" ]]; then
+  BUILD_TASKS=("build")
+  CONFINED_MODE="inline"
+else
+  BUILD_TASKS=("unitCheck")
+fi
 if ! grep -Eq '^[[:space:]]*include\(":portals:runtime"\)' "$ROOT_DIR/settings.gradle.kts"; then
   # Report an explicit exclusion of the portal integration tests.
   echo "!!! GATE DEGRADED: ':portals:runtime' is not included in settings.gradle.kts."
@@ -210,15 +218,18 @@ source "$ROOT_DIR/scripts/confined_build_lane.sh"
 
 GRADLE_ARGS=("${BUILD_TASKS[@]}")
 SPLIT_CONFINED_LANE=false
-if grep -Eq '^[[:space:]]*include\(":enforcer"\)' "$ROOT_DIR/settings.gradle.kts" && ! has_cap_checkpoint_restore; then
+if [[ "$CONFINED_MODE" == "inline" ]] && grep -Eq '^[[:space:]]*include\(":enforcer"\)' "$ROOT_DIR/settings.gradle.kts" && ! has_cap_checkpoint_restore; then
   # Confined-helper kernel tests open /proc/self/map_files and require CAP_CHECKPOINT_RESTORE.
   # Run BASELINE on the unprivileged host, then run CONFINED in rootful Docker when available.
   GRADLE_ARGS+=("-PmazewallKernelLane=BASELINE" ":enforcer:confinedLaneFingerprint")
   SPLIT_CONFINED_LANE=true
 fi
-GRADLE_ARGS+=(--max-workers=3 --build-cache --configuration-cache)
+if [[ -n "${MAZEWALL_PRECOMMIT_MAX_WORKERS:-}" ]]; then
+  GRADLE_ARGS+=("--max-workers=${MAZEWALL_PRECOMMIT_MAX_WORKERS}")
+fi
+GRADLE_ARGS+=(--build-cache --configuration-cache)
 
-echo "==> Running the full Gradle build and portal integration tests..."
+echo "==> Running fast Gradle unitCheck (privileged kernel/CONFINED checks run on pre-push)..."
 echo "==> Build tasks to run: ${GRADLE_ARGS[*]}"
 # Gradle test workers write module-local binary result files.  Concurrent commit hooks
 # in this checkout can otherwise race on those files and surface as EOF/missing-result
@@ -271,7 +282,11 @@ if (( gradle_rc != 0 )); then
   echo "--- Failing tests ---"
   grep -E "FAILED$|FAILED |e: " /tmp/mazewall-precommit-test.log | head -20 || true
   echo "-------------------"
-  echo "ERROR: Full Gradle build failed. Commit aborted. Full log: /tmp/mazewall-precommit-test.log"
+  if [[ "$CONFINED_MODE" == "inline" ]]; then
+    echo "ERROR: Full Gradle build failed. Commit aborted. Full log: /tmp/mazewall-precommit-test.log"
+  else
+    echo "ERROR: Fast Gradle unitCheck failed. Commit aborted. Full log: /tmp/mazewall-precommit-test.log"
+  fi
   exit 1
 fi
 
@@ -346,5 +361,5 @@ if [[ -d "$ROOT_DIR/tools/ci" ]] && grep -Eq '^(tools/ci/|\.github/|scripts/)' <
 fi
 
 CURRENT_STAGE="done"
-echo "==> Security audit and full Gradle build passed successfully."
+echo "==> Security audit and fast Gradle unitCheck passed successfully."
 exit 0

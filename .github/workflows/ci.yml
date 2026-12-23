@@ -823,6 +823,7 @@ jobs:
                       scripts/setup_ci_podman.sh \
                       scripts/sync_dependency_locks.sh \
                       scripts/hooks/pre-commit \
+                      scripts/hooks/pre-push \
                       scripts/tests/*.sh
             - name: Run Script and Hook Regression Tests
               run: |
