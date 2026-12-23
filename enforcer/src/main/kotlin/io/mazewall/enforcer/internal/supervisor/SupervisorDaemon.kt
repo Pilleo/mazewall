@@ -6,6 +6,7 @@ import io.mazewall.enforcer.diagnostics.*
 import io.mazewall.enforcer.engine.*
 import io.mazewall.enforcer.state.*
 import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
+import io.mazewall.ffi.networking.UnixPeerCredentials
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.lifecycle.Pid
@@ -56,18 +57,27 @@ internal object SupervisorDaemon {
 
         val mode = provisioning(args)
         val socketPath = args[0]
+        val native = LinuxNative.snapshot()
+        val parent = ProcessHandle.current().parent().orElseThrow()
+        val parentPid = parent.pid()
+        val peerAuth: (
+            io.mazewall.platform.fd.FileDescriptor<
+                io.mazewall.platform.fd.FileDescriptorRole.UnixSocket,
+                io.mazewall.platform.fd.FdState.Open,
+                io.mazewall.platform.fd.FdOwnership.Owned,
+            >,
+        ) -> Unit = { socket -> UnixPeerCredentials.verifyPeer(native, socket, parentPid) }
         val exitCode =
             when (mode) {
-                PoolProvisioning.Legacy -> SupervisorDaemonEngine(socketPath).use(::runEngine)
+                PoolProvisioning.Legacy -> SupervisorDaemonEngine(socketPath, engine = native, peerAuthenticator = peerAuth).use(::runEngine)
                 PoolProvisioning.PrestartedConfined -> {
-                    val native = LinuxNative.snapshot()
-                    val parent = ProcessHandle.current().parent().orElseThrow()
-                    val startup = observeConfinedBootstrap(Pid(Math.toIntExact(parent.pid())), native)
+                    val startup = observeConfinedBootstrap(Pid(Math.toIntExact(parentPid)), native)
                     SupervisorDaemonEngine(
                         socketPath,
                         engine = native,
                         socketHelpers = SocketHelperPool(mode) { SocketHelperProcess.startConfined() },
                         confinedBootstrap = startup,
+                        peerAuthenticator = peerAuth,
                     ).use(::runEngine)
                 }
             }

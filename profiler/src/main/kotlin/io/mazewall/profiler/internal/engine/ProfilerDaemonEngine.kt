@@ -37,6 +37,7 @@ internal class ProfilerDaemonEngine internal constructor(
     socketManager: SocketManager = transport,
     private val prewarmPreparation: Boolean = false,
     connectionExecutor: java.util.concurrent.ExecutorService? = null,
+    peerAuthenticator: ((FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) -> Unit)? = null,
 ) {
     constructor(socketPath: String) : this(socketPath, RealProfilerTransport)
 
@@ -74,6 +75,7 @@ internal class ProfilerDaemonEngine internal constructor(
         hooks = io.mazewall.platform.seccomp.daemon
             .SeccompConnectionHooks(
                 connectionAcceptor = transport::accept,
+                peerAuthenticator = peerAuthenticator,
                 connectionExecutor = connectionExecutor,
             ),
     )

@@ -7,6 +7,7 @@ import io.mazewall.ffi.memory.PollFdSegment
 import io.mazewall.ffi.memory.writeByte
 import io.mazewall.ffi.networking.SeccompConnection
 import io.mazewall.ffi.networking.SeccompConnectionEvent
+import io.mazewall.platform.daemon.DiagnosticLevel
 import io.mazewall.platform.daemon.DiagnosticSink
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.RawSyscallOperations
@@ -43,6 +44,7 @@ public class SeccompConnectionHooks(
     public val connectionAcceptor: (
         (FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) -> FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>
     )? = null,
+    public val peerAuthenticator: ((FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) -> Unit)? = null,
     public val beforeListener: ((FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>, Deadline) -> PreludeOutcome)? = null,
     public val liveListenerFactory: (
         (
@@ -246,5 +248,32 @@ public class SeccompConnectionStepper(
                 SeccompConnectionStep.Emit(SeccompConnectionEvent.AckFailed)
             }
         }
+    }
+}
+
+// SUPPRESSION-RATIONALE: [cleanup-boundary] Runs peer auth hook before admission and retires rejected socket without killing the daemon.
+@Suppress("TooGenericExceptionCaught")
+internal fun authenticateAcceptedPeer(
+    authenticator: ((FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) -> Unit)?,
+    clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+    diagnostics: DiagnosticSink,
+    diagnosticTag: String,
+    onRejected: () -> Unit,
+): Boolean {
+    authenticator ?: return true
+    return try {
+        authenticator(clientFd)
+        true
+    } catch (rejected: Exception) {
+        diagnostics.emit(
+            DiagnosticLevel.ERROR,
+            diagnosticTag,
+            "Rejected unauthorized peer connection: ${rejected.message ?: rejected.javaClass.simpleName}",
+        )
+        onRejected()
+        false
+    } catch (fatal: Error) {
+        onRejected()
+        throw fatal
     }
 }

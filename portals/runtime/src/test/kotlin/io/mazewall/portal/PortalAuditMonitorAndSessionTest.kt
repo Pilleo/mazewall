@@ -31,8 +31,8 @@ class PortalAuditMonitorAndSessionTest {
         assertFailsWith<PortalCallException> { monitor.requireCoverage(workerId) }
 
         val cursor = reader.cursor()
-        // watch() starts a background virtual thread; close it immediately so we test pure monitor transitions.
-        monitor.watch(workerId, pid = 1L, group = "grp", canary = Path.of("/tmp/canary")).use {
+        // Disable background collector thread so we deterministically test pure monitor transitions.
+        monitor.watch(workerId, pid = 1L, group = "grp", canary = Path.of("/tmp/canary"), startCollector = false).use {
             assertIs<PortalDenialCoverage.Unavailable>(reader.coverage)
             assertFailsWith<PortalCallException> { monitor.requireCoverage(workerId) }
 

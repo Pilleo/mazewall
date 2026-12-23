@@ -31,11 +31,12 @@ internal class PortalAuditMonitor(
         pid: Long,
         group: String,
         canary: Path,
+        startCollector: Boolean = true,
     ): PortalAuditSession {
         check(!closed)
         provisional.add(id)
         refresh(PortalDenialCoverageFailure.UNVERIFIED)
-        return PortalAuditSession(config, id, pid, canary, this, group)
+        return PortalAuditSession(config, id, pid, canary, this, group, startCollector)
     }
 
     @Synchronized
@@ -107,6 +108,7 @@ internal class PortalAuditSession(
     private val canary: Path,
     private val monitor: PortalAuditMonitor,
     private val group: String,
+    startCollector: Boolean = true,
 ) : AutoCloseable {
     private val watching = CountDownLatch(1)
     private val identified = CountDownLatch(1)
@@ -117,11 +119,16 @@ internal class PortalAuditSession(
     @Volatile private var bound = false
 
     @Volatile private var channel: SocketChannel? = null
-    private val thread = Thread
-        .ofVirtual()
-        .name("portal-audit-$id")
-        .inheritInheritableThreadLocals(false)
-        .start(::collect)
+    private val thread: Thread? =
+        if (startCollector) {
+            Thread
+                .ofVirtual()
+                .name("portal-audit-$id")
+                .inheritInheritableThreadLocals(false)
+                .start(::collect)
+        } else {
+            null
+        }
 
     val workerInstanceId: UUID
         get() = id
@@ -149,15 +156,17 @@ internal class PortalAuditSession(
         try {
             channel?.close()
         } finally {
-            thread.interrupt()
-            val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(2L)
-            while (thread.isAlive && Thread.currentThread() !== thread) {
-                val remainingMs = ((deadlineNanos - System.nanoTime()) / 1_000_000L).coerceAtLeast(0L)
-                if (remainingMs <= 0L) break
-                try {
-                    thread.join(remainingMs)
-                } catch (_: InterruptedException) {
-                    interrupted = true
+            thread?.let { worker ->
+                worker.interrupt()
+                val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(2L)
+                while (worker.isAlive && Thread.currentThread() !== worker) {
+                    val remainingMs = ((deadlineNanos - System.nanoTime()) / 1_000_000L).coerceAtLeast(0L)
+                    if (remainingMs <= 0L) break
+                    try {
+                        worker.join(remainingMs)
+                    } catch (_: InterruptedException) {
+                        interrupted = true
+                    }
                 }
             }
             if (interrupted) {

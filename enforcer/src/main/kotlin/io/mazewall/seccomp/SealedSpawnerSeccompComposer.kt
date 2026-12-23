@@ -2,6 +2,7 @@ package io.mazewall.seccomp
 
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.ExtraHardeningSyscallGroups
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.seccomp.SeccompComposerPrimitives.CLONE_THREAD_FLAG
@@ -125,6 +126,7 @@ internal object SealedSpawnerSeccompComposer {
             builder = builder,
             arch = arch,
             syscalls = UNCONDITIONAL_EPERM_SYSCALLS + forkDenials,
+            extraNrs = ExtraHardeningSyscallGroups.numbersFor(arch, ExtraHardeningSyscallGroups.ALL),
             labelPrefix = "helper",
             criticalOverlapMessagePrefix = "Sealed spawner Layer 1 Seccomp denylist overlapped JVM critical syscalls",
         )

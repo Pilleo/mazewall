@@ -273,6 +273,7 @@ public class SeccompDaemonEngine(
         var clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
         try {
             clientFd = acceptCandidate(serverFd)
+            if (clientFd != null && !authenticateAcceptedPeer(hooks.peerAuthenticator, clientFd, diagnostics, DIAGNOSTIC_TAG) { cleanupFailedConnection(clientFd) }) return
             if (clientFd != null && bindAdmission(record, clientFd, true)) {
                 bound = true
                 if (synchronized(admissionGate) { admissionClosed }) {

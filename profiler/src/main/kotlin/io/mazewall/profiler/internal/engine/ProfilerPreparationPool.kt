@@ -299,7 +299,14 @@ internal class ProfilerPreparationPool(
 }
 
 private fun launchPreparationChild(): Process {
-    val command = JvmChildProcess.commandLine(JvmChildSpec(ProfilerPreparationMain::class.java.name, javaAgents = JavaAgentSelection.None))
+    val command =
+        JvmChildProcess.commandLine(
+            JvmChildSpec(
+                ProfilerPreparationMain::class.java.name,
+                javaAgents = JavaAgentSelection.None,
+                extraJvmArgs = JvmChildProcess.HARDENED_DAEMON_JVM_ARGS,
+            ),
+        )
     return ProcessBuilder(command)
         .apply {
         JvmChildProcess.stripInheritedJvmOptions(environment())

@@ -1,5 +1,7 @@
 package io.mazewall.profiler.internal.engine
 
+import io.mazewall.ffi.networking.UnixPeerCredentials
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
 import java.io.IOException
 
@@ -13,9 +15,17 @@ internal class RealDaemonRunner(
     @Suppress("MissingUseCall")
     private val stdinReader: java.io.Reader = System.`in`.reader(),
     private val engineFactory: (String) -> ProfilerDaemonEngine = {
+        val parentPid =
+            ProcessHandle
+                .current()
+                .parent()
+                .orElseThrow()
+                .pid()
+        val native = LinuxNative.snapshot()
         ProfilerDaemonEngine(
             socketPath = it,
             prewarmPreparation = true,
+            peerAuthenticator = { socket -> UnixPeerCredentials.verifyPeer(native, socket, parentPid) },
         )
     },
     private val registerShutdownHook: (Thread) -> Unit = Runtime.getRuntime()::addShutdownHook,

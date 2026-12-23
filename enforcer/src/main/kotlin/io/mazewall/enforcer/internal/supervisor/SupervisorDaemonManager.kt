@@ -340,8 +340,8 @@ internal class SupervisorDaemonManager
                     PoolProvisioning.PrestartedConfined -> listOf(socketPath, "--confined-read-v1")
                 },
                 maxHeap = "64m",
-                javaAgents = JavaAgentSelection.All,
-                extraJvmArgs = SupervisorPrewarmBudget.childArguments(System.getProperty(SupervisorPrewarmBudget.PROPERTY)),
+                javaAgents = JavaAgentSelection.JacocoOnly,
+                extraJvmArgs = JvmChildProcess.HARDENED_DAEMON_JVM_ARGS + SupervisorPrewarmBudget.childArguments(System.getProperty(SupervisorPrewarmBudget.PROPERTY)),
             )
         val pbArgs = JvmChildProcess.commandLine(spec)
         logger.info("Spawning SupervisorDaemon: ${pbArgs.joinToString(" ")}")

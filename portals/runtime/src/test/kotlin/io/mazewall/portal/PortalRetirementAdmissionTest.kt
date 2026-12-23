@@ -18,6 +18,7 @@ import io.mazewall.platform.syscall.*
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.api.parallel.Isolated
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -28,6 +29,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 
+@Isolated
 class PortalRetirementAdmissionTest {
     @Test
     fun `retirement lock expires while held and preserves interruption`() {
@@ -199,7 +201,7 @@ class PortalRetirementAdmissionTest {
                     failCloses = false
                     LinuxNative.resetToDefault()
                     channel.close()
-                    received.values.filter { isLive(it.value) }.forEach { RealSocketManager.close(it) }
+                    received.values.filter { it.isLiveForIo() }.forEach { RealSocketManager.close(it) }
                 }
             }
         }
@@ -331,8 +333,8 @@ class PortalRetirementAdmissionTest {
                 action(channel, socket, peer)
             } finally {
                 channel.close()
-                if (isLive(socket.value)) RealSocketManager.close(socket)
-                RealSocketManager.close(peer)
+                if (socket.isLiveForIo()) RealSocketManager.close(socket)
+                if (peer.isLiveForIo()) RealSocketManager.close(peer)
             }
         }
     }

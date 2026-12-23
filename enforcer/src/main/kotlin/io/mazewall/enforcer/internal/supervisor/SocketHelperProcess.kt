@@ -210,7 +210,7 @@ internal class SocketHelperProcess internal constructor(
                         listOf(endpoint.path, ProcessHandle.current().pid().toString()) + if (confinedClasspath == null) emptyList() else listOf("--confined-read-v1"),
                         javaAgents = JavaAgentSelection.None,
                         classpath = confinedClasspath,
-                        extraJvmArgs = if (confinedClasspath == null) emptyList() else listOf("-XX:-UsePerfData"),
+                        extraJvmArgs = JvmChildProcess.HARDENED_DAEMON_JVM_ARGS,
                 ),
                 )
                 val builder = ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.INHERIT)

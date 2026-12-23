@@ -128,6 +128,24 @@ class CAbiLayoutOracleTest {
                 assertEquals(expected.toLong(), hostVal, "Linux UAPI syscall mismatch for $macro on ${arch.name}")
             }
         }
+        var verifiedExtraSyscalls = 0
+        for (entry in ExtraHardeningSyscall.entries) {
+            val expected = entry.numberFor(arch)
+            if (expected < 0) continue
+            actual["const.__NR_${entry.kernelName}"]?.let { hostVal ->
+                assertEquals(
+                    expected.toLong(),
+                    hostVal,
+                    "Linux UAPI syscall mismatch for __NR_${entry.kernelName} on ${arch.name}",
+                )
+                verifiedExtraSyscalls++
+            }
+        }
+        val minExpectedExtra = if (arch == Arch.AMD64) 17 else 16
+        assertTrue(
+            verifiedExtraSyscalls >= minExpectedExtra,
+            "Expected at least $minExpectedExtra ExtraHardeningSyscall entries verified on ${arch.name}, got $verifiedExtraSyscalls",
+        )
     }
 
     private fun assertScopedTcpInfoAndStatPrefix(actual: Map<String, Long>) {
