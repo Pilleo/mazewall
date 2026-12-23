@@ -59,7 +59,7 @@ class SbobKernelLockdownTest {
         assertTrue(k0.landlockApplied)
         assertFalse(k0.ioUringRestricted)
         assertTrue(k0.seccompApplied)
-        assertEquals(listOf("LANDLOCK:tsync=false", "SECCOMP"), backend.events)
+        assertEquals(listOf("LANDLOCK:tsync=true", "SECCOMP"), backend.events)
         assertTrue(k0.plan.seccompPolicy.allowMmapExec)
         assertFalse(k0.plan.seccompPolicy.isSyscallAllowed(Syscall.EXECVE))
         assertTrue(k0.plan.seccompPolicy.isSyscallAllowed(Syscall.SOCKETPAIR))
@@ -158,7 +158,7 @@ class SbobKernelLockdownTest {
         assertEquals(RuntimeProfile.NATIVE_IMAGE, k0.plan.runtimeProfile)
         assertFalse(k0.plan.seccompPolicy.allowMmapExec)
         assertTrue(k0.ioUringRestricted)
-        assertEquals(listOf("LANDLOCK:tsync=false", "IO_URING_RESTRICT:connect=true", "SECCOMP"), v8Backend.events)
+        assertEquals(listOf("LANDLOCK:tsync=true", "IO_URING_RESTRICT:connect=true", "SECCOMP"), v8Backend.events)
 
         val fdInfoDir = tmp.resolve("fdinfo")
         Files.createDirectories(fdInfoDir)
@@ -196,6 +196,15 @@ class SbobKernelLockdownTest {
         assertFalse(k1W1.landlockTsyncApplied)
         assertTrue(k1W1.seccompTsyncApplied)
         assertFalse(k1W1.plan.seccompPolicy.isSyscallAllowed(Syscall.UNLINKAT))
+
+        val pathScopedW1Fail =
+            assertThrows<SbobFailureException> {
+                SbobKernelLockdown.engageStageK1(
+                    StageK1Request(profile = w1Profile, writableOverridePaths = setOf(Path.of("/var/work"))),
+                    abi5,
+                )
+            }
+        assertEquals(ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE, pathScopedW1Fail.exitCode)
 
         val w2Profile =
             sampleProfile(
@@ -314,7 +323,7 @@ class SbobKernelLockdownTest {
         )
         assertEquals(1, backend.landlockCalls.size)
         val k0Call = backend.landlockCalls[0]
-        assertEquals(false, k0Call.tsync)
+        assertEquals(true, k0Call.tsync)
         assertEquals(true, k0Call.denyExecute)
         assertEquals(false, k0Call.denyTcpBind)
 
@@ -497,6 +506,72 @@ class SbobKernelLockdownTest {
         val noNetPolicy = SbobPolicyCompiler.compileScopedEntrypointPolicy(profile, allSocketsDenied)
         assertFalse(noNetPolicy.isSyscallAllowed(Syscall.SOCKET))
         assertFalse(noNetPolicy.isSyscallAllowed(Syscall.CONNECT))
+        assertFalse(noNetPolicy.isSyscallAllowed(Syscall.SENDMSG))
+        assertFalse(noNetPolicy.isSyscallAllowed(Syscall.SENDMMSG))
+
+        val zeroNetProfile =
+            sampleProfile(
+                required = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                absent =
+                    listOf(
+                        JvmEffect.JVM_EFFECT_PROCESS_EXEC,
+                        JvmEffect.JVM_EFFECT_IO_URING,
+                        JvmEffect.JVM_EFFECT_NET_CONNECT_TCP,
+                        JvmEffect.JVM_EFFECT_NET_DATAGRAM,
+                        JvmEffect.JVM_EFFECT_NET_BIND_LISTEN,
+                        JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET,
+                    ),
+            )
+        val zeroNetK0 = SbobPolicyCompiler.compileStageK0(zeroNetProfile)
+        assertEquals(emptySet<Int>(), zeroNetK0.allowedSocketDomains)
+        assertFalse(zeroNetK0.seccompPolicy.isSyscallAllowed(Syscall.SOCKET))
+        assertFalse(zeroNetK0.seccompPolicy.isSyscallAllowed(Syscall.CONNECT))
+        assertFalse(zeroNetK0.seccompPolicy.isSyscallAllowed(Syscall.SENDMSG))
+        assertFalse(zeroNetK0.seccompPolicy.isSyscallAllowed(Syscall.SENDMMSG))
+        assertTrue(zeroNetK0.seccompPolicy.isSyscallAllowed(Syscall.SOCKETPAIR))
+
+        val abi5Backend =
+            RecordingBackend(
+                KernelCapabilities(
+                    isLinux = true,
+                    seccompSupported = true,
+                    seccompTsyncSupported = true,
+                    landlockSupported = true,
+                    landlockAbiVersion = 5,
+                    landlockTsyncSupported = false,
+                ),
+            )
+        val zeroNetNoWriteProfile =
+            zeroNetProfile.copy(
+                processEffects =
+                    zeroNetProfile.processEffects.copy(
+                        absentAndDenied = zeroNetProfile.processEffects.absentAndDenied + JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE,
+                    ),
+            )
+        SbobKernelLockdown.engageStageK0(
+            StageK0Request(
+                profile = zeroNetNoWriteProfile,
+                flagInput = StartupFlagCheckInput(emptyList(), springPropertiesContent = "spring.aot.enabled=true\n"),
+            ),
+            abi5Backend,
+        )
+        assertEquals(false, abi5Backend.landlockCalls.single().tsync)
+
+        val dropLastSocketProfile =
+            sampleProfile(
+                required = listOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_NET_BIND_LISTEN),
+                absent =
+                    listOf(
+                        JvmEffect.JVM_EFFECT_PROCESS_EXEC,
+                        JvmEffect.JVM_EFFECT_IO_URING,
+                        JvmEffect.JVM_EFFECT_NET_CONNECT_TCP,
+                        JvmEffect.JVM_EFFECT_NET_DATAGRAM,
+                        JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET,
+                    ),
+                drops = listOf(JvmEffect.JVM_EFFECT_NET_BIND_LISTEN),
+            )
+        val k1LastSocket = SbobPolicyCompiler.compileStageK1(dropLastSocketProfile)
+        assertFalse(k1LastSocket.seccompPolicy.isSyscallAllowed(Syscall.SOCKET))
 
         val order = mutableListOf<String>()
         val executor =

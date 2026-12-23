@@ -143,8 +143,8 @@ class SbobAgentUnitTest {
         val proxyBytes =
             ClassFile.of().build(ClassDesc.ofInternalName("jdk/proxy1/\$Proxy99")) { cb ->
                 cb.withVersion(69, 0)
-                cb.withFlags(ClassFile.ACC_PUBLIC)
-                cb.withSuperclass(ConstantDescs.CD_Object)
+                cb.withFlags(ClassFile.ACC_PUBLIC or ClassFile.ACC_FINAL)
+                cb.withSuperclass(ClassDesc.ofInternalName("java/lang/reflect/Proxy"))
                 cb.withInterfaceSymbols(ClassDesc.ofInternalName("java/lang/Runnable"))
             }
         assertNull(transformer.transform(null, launchedLoader, "jdk/proxy1/\$Proxy99", null, null, proxyBytes))
@@ -188,7 +188,7 @@ class SbobAgentUnitTest {
                 backend = backend,
             )
         assertEquals(state, SbobAgent.activeState())
-        assertEquals(listOf("LANDLOCK:tsync=false", "SECCOMP"), backend.events)
+        assertEquals(listOf("LANDLOCK:tsync=true", "SECCOMP"), backend.events)
         assertEquals(1, inst.transformers.size)
 
         val transformer = inst.transformers.single()
@@ -245,8 +245,8 @@ class SbobAgentUnitTest {
         val proxyBytes =
             cf.build(ClassDesc.ofInternalName("jdk/proxy9/\$Proxy1")) { cb ->
                 cb.withVersion(65, 0)
-                cb.withFlags(ClassFile.ACC_PUBLIC)
-                cb.withSuperclass(ConstantDescs.CD_Object)
+                cb.withFlags(ClassFile.ACC_PUBLIC or ClassFile.ACC_FINAL)
+                cb.withSuperclass(ClassDesc.ofInternalName("java/lang/reflect/Proxy"))
                 cb.withInterfaceSymbols(ClassDesc.ofInternalName("com/acme/orders/OrderPort"))
             }
         val customBundle =
@@ -273,11 +273,20 @@ class SbobAgentUnitTest {
         val badProxyBytes =
             cf.build(ClassDesc.ofInternalName("jdk/proxy9/\$Proxy2")) { cb ->
                 cb.withVersion(65, 0)
-                cb.withFlags(ClassFile.ACC_PUBLIC)
-                cb.withSuperclass(ConstantDescs.CD_Object)
+                cb.withFlags(ClassFile.ACC_PUBLIC or ClassFile.ACC_FINAL)
+                cb.withSuperclass(ClassDesc.ofInternalName("java/lang/reflect/Proxy"))
                 cb.withInterfaceSymbols(ClassDesc.ofInternalName("java/io/Serializable"))
             }
         assertNotNull(tx.transform(null, launchedLoader, "jdk/proxy9/\$Proxy2", null, null, badProxyBytes))
+
+        val nonFinalProxyBytes =
+            cf.build(ClassDesc.ofInternalName("jdk/proxy9/\$ProxyNonFinal")) { cb ->
+                cb.withVersion(65, 0)
+                cb.withFlags(ClassFile.ACC_PUBLIC)
+                cb.withSuperclass(ClassDesc.ofInternalName("java/lang/reflect/Proxy"))
+                cb.withInterfaceSymbols(ClassDesc.ofInternalName("com/acme/orders/OrderPort"))
+            }
+        assertNotNull(tx.transform(null, launchedLoader, "jdk/proxy9/\$ProxyNonFinal", null, null, nonFinalProxyBytes))
 
         val hiddenBytes =
             cf.build(ClassDesc.ofInternalName("com/acme/orders/OrderApplication\$\$Lambda")) { cb ->
@@ -287,6 +296,47 @@ class SbobAgentUnitTest {
                 cb.with(NestHostAttribute.of(ClassDesc.ofInternalName("com/acme/orders/OrderApplication")))
             }
         assertNull(tx.transform(null, launchedLoader, null, null, null, hiddenBytes))
+
+        val forgedProxyBytes =
+            cf.build(ClassDesc.ofInternalName("jdk/proxy9/\$ProxyBad")) { cb ->
+                cb.withVersion(65, 0)
+                cb.withFlags(ClassFile.ACC_PUBLIC)
+                cb.withSuperclass(ConstantDescs.CD_Object)
+                cb.withInterfaceSymbols(ClassDesc.ofInternalName("com/acme/orders/OrderPort"))
+            }
+        assertNotNull(tx.transform(null, launchedLoader, "jdk/proxy9/\$ProxyBad", null, null, forgedProxyBytes))
+
+        val sameLoaderTx =
+            SbobClassFileTransformer(
+                guardEngine = BytecodeGuardEngine(customBundle),
+                agentClassLoader = ClassLoader.getSystemClassLoader(),
+                systemClassLoader = ClassLoader.getSystemClassLoader(),
+            )
+        val otherCodeSource =
+            java.security.ProtectionDomain(
+                java.security.CodeSource(tmp.resolve("untrusted-cp.jar").toUri().toURL(), emptyArray<java.security.cert.Certificate>()),
+                null,
+            )
+        assertNotNull(
+            sameLoaderTx.transform(
+                null,
+                ClassLoader.getSystemClassLoader(),
+                "com/evil/ClasspathBypass",
+                null,
+                otherCodeSource,
+                emptyClass(cf, "com/evil/ClasspathBypass"),
+            ),
+        )
+        assertNotNull(
+            sameLoaderTx.transform(
+                null,
+                ClassLoader.getSystemClassLoader(),
+                "com/evil/NullPdBypass",
+                null,
+                null,
+                emptyClass(cf, "com/evil/NullPdBypass"),
+            ),
+        )
 
         val badCallerTx =
             SbobClassFileTransformer(
@@ -538,7 +588,19 @@ class SbobAgentUnitTest {
             )
         assertNull(rewritingTx.transform(null, launchedLoader, "com/acme/orders/OrderApplication", null, null, emptyClass(cf, "com/acme/orders/OrderApplication")))
         assertNotNull(rewritingTx.transform(null, launchedLoader, "com/acme/orders/OrderApplication", null, null, callerBytes))
-        assertNull(rewritingTx.transform(null, ClassLoader.getSystemClassLoader(), "com/acme/orders/OrderApplication", null, null, callerBytes))
+        // AppClassLoader classes outside the pinned agent code source must be rejected instead of treated as AGENT.
+        assertNotNull(rewritingTx.transform(null, ClassLoader.getSystemClassLoader(), "com/acme/orders/OrderApplication", null, null, callerBytes))
+        // Classes matching the transformer's own ProtectionDomain on AppClassLoader are classified as AGENT and not rewritten.
+        assertNull(
+            rewritingTx.transform(
+                null,
+                ClassLoader.getSystemClassLoader(),
+                "com/acme/orders/OrderApplication",
+                null,
+                SbobClassFileTransformer::class.java.protectionDomain,
+                callerBytes,
+            ),
+        )
 
         val disabledTx =
             SbobClassFileTransformer(

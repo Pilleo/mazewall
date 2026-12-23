@@ -377,7 +377,7 @@ class SbobSpringBootRatchetTest {
                 backend = backend,
             )
         assertNotNull(nativeCtx.stageK0Receipt)
-        assertEquals(listOf("LANDLOCK:tsync=false", "SECCOMP"), backend.events)
+        assertEquals(listOf("LANDLOCK:tsync=true", "SECCOMP"), backend.events)
 
         val heapDumpReject =
             assertThrows<SbobFailureException> {
@@ -422,7 +422,7 @@ class SbobSpringBootRatchetTest {
         assertNotNull(embeddedCtx.bundle)
         assertNotNull(embeddedCtx.stageK0Receipt)
         assertEquals(RuntimeKind.GRAALVM_NATIVE, embeddedCtx.profile.runtimeKind)
-        assertEquals(listOf("LANDLOCK:tsync=false", "SECCOMP"), embeddedBackend.events)
+        assertEquals(listOf("LANDLOCK:tsync=true", "SECCOMP"), embeddedBackend.events)
 
         val detachedSidecar = NativeBinarySealer.defaultDetachedSealPath(rawBin)
         NativeBinarySealer.sealFromGeneratorResult(rawBin, genResult, detachedSidecar, mode = NativeSealMode.DETACHED_SIDECAR)
@@ -449,7 +449,7 @@ class SbobSpringBootRatchetTest {
         val initializedRuntime = springCtx.getBean(SbobRuntimeContext::class.java)
         assertNotNull(initializedRuntime.bundle)
         assertNotNull(initializedRuntime.stageK1Receipt())
-        assertEquals(listOf("LANDLOCK:tsync=false", "SECCOMP", "SECCOMP"), detachedBackend.events)
+        assertEquals(listOf("LANDLOCK:tsync=true", "SECCOMP", "SECCOMP"), detachedBackend.events)
         springCtx.close()
 
         val tamperedBin = tmp.resolve("order-native-tampered")

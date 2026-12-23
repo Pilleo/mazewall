@@ -18,6 +18,20 @@ public final class OrderApplication {
             }
             return;
         }
+        if (args.length == 2 && "--load-system-class".equals(args[0])) {
+            try {
+                Class<?> cls = ClassLoader.getSystemClassLoader().loadClass(args[1]);
+                MethodHandles.lookup().ensureInitialized(cls);
+                System.out.println("UNEXPECTED_SYSTEM_CLASS_LOADED");
+            } catch (ExceptionInInitializerError err) {
+                if (err.getCause() instanceof SecurityException) {
+                    System.out.println("POISON_BLOCKED");
+                    return;
+                }
+                throw err;
+            }
+            return;
+        }
         System.out.println("APP_OK");
     }
 }

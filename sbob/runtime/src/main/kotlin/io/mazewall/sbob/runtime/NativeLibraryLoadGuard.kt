@@ -155,21 +155,27 @@ public class NativeLibraryGuardEvaluator(
         libName: String,
         candidates: Set<String>,
     ): String {
-        val shadow = findFirstExistingCandidate(candidates)
-        if (shadow != null) {
-            return verifyAndStageShadowCandidate(shadow)
+        val realJdkLib = resolveRealDirectoryOrNull(javaHome)?.let { resolveRealDirectoryOrNull(it.resolve("lib")) }
+        for (entry in libraryPathEntries) {
+            val entryIsJdkLib = realJdkLib != null && resolveRealDirectoryOrNull(entry) == realJdkLib
+            for (name in candidates) {
+                val candidate = entry.resolve(name)
+                if (!Files.exists(candidate, LinkOption.NOFOLLOW_LINKS)) {
+                    continue
+                }
+                return if (entryIsJdkLib && isVerifiedJdkLibraryFile(candidate, realJdkLib)) {
+                    candidate.toRealPath().toString()
+                } else {
+                    verifyAndStageShadowCandidate(candidate)
+                }
+            }
         }
-        if (existsInRealJavaHomeLib(candidates)) {
-            return libName
+        val jdkPath = findVerifiedJdkLibraryPath(candidates, realJdkLib)
+        if (jdkPath != null) {
+            return jdkPath.toRealPath().toString()
         }
         throw SecurityException("Native library '$libName' is not allowlisted by SBoB policy or JDK lib directory")
     }
-
-    private fun findFirstExistingCandidate(candidates: Set<String>): Path? =
-        libraryPathEntries
-            .asSequence()
-            .flatMap { entry -> candidates.asSequence().map { name -> entry.resolve(name) } }
-            .firstOrNull { candidate -> Files.exists(candidate, LinkOption.NOFOLLOW_LINKS) }
 
     private fun verifyAndStageShadowCandidate(candidate: Path): String {
         val bytes = readAndVerifyRegularFile(candidate, candidate.toString())
@@ -183,21 +189,26 @@ public class NativeLibraryGuardEvaluator(
         return staged.toAbsolutePath().toString()
     }
 
-    private fun existsInRealJavaHomeLib(candidates: Set<String>): Boolean {
-        val realJavaHome = resolveRealDirectoryOrNull(javaHome)
-        val realJdkLib = realJavaHome?.let { resolveRealDirectoryOrNull(it.resolve("lib")) }
-        return realJavaHome != null &&
-            realJdkLib != null &&
-            candidates.any { candidateName -> isVerifiedJdkLibraryFile(realJdkLib.resolve(candidateName), realJavaHome) }
+    private fun findVerifiedJdkLibraryPath(
+        candidates: Set<String>,
+        realJdkLib: Path?,
+    ): Path? {
+        if (realJdkLib == null) {
+            return null
+        }
+        return candidates
+            .asSequence()
+            .map { candidateName -> realJdkLib.resolve(candidateName) }
+            .firstOrNull { candidate -> isVerifiedJdkLibraryFile(candidate, realJdkLib) }
     }
 
     private fun isVerifiedJdkLibraryFile(
         candidate: Path,
-        realJavaHome: Path,
+        realJdkLib: Path,
     ): Boolean =
         try {
             val attrs = Files.readAttributes(candidate, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-            !attrs.isSymbolicLink && attrs.isRegularFile && candidate.toRealPath().startsWith(realJavaHome)
+            !attrs.isSymbolicLink && attrs.isRegularFile && candidate.toRealPath().startsWith(realJdkLib)
         } catch (_: IOException) {
             false
         }

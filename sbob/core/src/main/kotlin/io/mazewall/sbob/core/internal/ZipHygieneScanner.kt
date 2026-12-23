@@ -8,6 +8,10 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Locale
+import java.util.TreeMap
+import java.util.zip.CRC32
+import java.util.zip.DataFormatException
+import java.util.zip.Inflater
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
@@ -28,17 +32,41 @@ internal object ZipHygieneScanner {
     private const val EOCD_OFFSET_COMMENT_LEN = 20
     private const val CD_FIXED_HEADER_BYTES = 46
     private const val CD_OFFSET_FLAGS = 8
+    private const val CD_OFFSET_METHOD = 10
+    private const val CD_OFFSET_CRC32 = 16
+    private const val CD_OFFSET_COMPRESSED_SIZE = 20
+    private const val CD_OFFSET_UNCOMPRESSED_SIZE = 24
     private const val CD_OFFSET_NAME_LEN = 28
     private const val CD_OFFSET_EXTRA_LEN = 30
     private const val CD_OFFSET_COMMENT_LEN = 32
     private const val CD_OFFSET_LOCAL_HEADER = 42
     private const val LFH_SIG = 0x04034b50
+    private const val DATA_DESCRIPTOR_SIG = 0x08074b50
+    private const val DATA_DESCRIPTOR_SIG_BYTES = 16L
+    private const val DATA_DESCRIPTOR_RAW_BYTES = 12L
+    private const val DATA_DESC_OFFSET_CRC = 4
+    private const val DATA_DESC_OFFSET_CSIZE = 8
+    private const val DATA_DESC_OFFSET_USIZE = 12
     private const val MAX_ASCII_CODE_POINT = 0x7F
     private const val LFH_FIXED_HEADER_BYTES = 30
+    private const val LFH_OFFSET_FLAGS = 6
+    private const val LFH_OFFSET_METHOD = 8
+    private const val LFH_OFFSET_CRC32 = 14
+    private const val LFH_OFFSET_COMPRESSED_SIZE = 18
+    private const val LFH_OFFSET_UNCOMPRESSED_SIZE = 22
     private const val LFH_OFFSET_NAME_LEN = 26
+    private const val LFH_OFFSET_EXTRA_LEN = 28
+    private const val METHOD_STORED = 0
+    private const val METHOD_DEFLATED = 8
+    private const val FLAG_ENCRYPTED = 0x0001
+    private const val FLAG_DATA_DESCRIPTOR = 0x0008
+    private const val INFLATE_CHUNK_BYTES = 8192
+    private const val MAX_UNCOMPRESSED_ENTRY_BYTES: Long = 512L * 1024L * 1024L
     private const val EXTRA_HEADER_BYTES = 4
     private const val EXTRA_LENGTH_OFFSET = 2
     private const val ZIP64_EXTRA_TAG = 0x0001
+    private const val ZIP64_LFH_SIZES_BYTES = 16
+    private const val ZIP64_LFH_CSIZE_OFFSET = 8
     private const val UNICODE_PATH_EXTRA_TAG = 0x7075
     private const val UTF8_EFS_FLAG = 0x0800
     private const val UINT16_MASK = 0xFFFF
@@ -52,10 +80,59 @@ internal object ZipHygieneScanner {
     private const val EOCD_SIG_B3 = 0x06.toByte()
     private const val EOCD_SIG_OFFSET_3 = 3
 
+    data class CentralDirectoryEntry(
+        val name: String,
+        val flags: Int,
+        val compressionMethod: Int,
+        val crc32: Long,
+        val compressedSize: Long,
+        val uncompressedSize: Long,
+        val localHeaderOffset: Long,
+        val nameLenBytes: Int,
+    )
+
     data class CentralDirectoryScan(
         val entryNames: List<String>,
         val hasOuterSignature: Boolean,
+        val entries: List<CentralDirectoryEntry> = emptyList(),
+        val cdOffset: Long = 0L,
     )
+
+    /**
+     * Validates ZIP Central Directory hygiene and extracts all non-directory entries strictly
+     * from their verified Central Directory offsets while enforcing contiguous `[0..cdOffset)` coverage.
+     */
+    fun readVerifiedEntries(
+        bytes: ByteArray,
+        sourceLabel: String,
+        allowDuplicateDirectories: Boolean = false,
+    ): Pair<CentralDirectoryScan, TreeMap<String, ByteArray>> {
+        val scan = scanBytes(bytes, sourceLabel, allowDuplicateDirectories)
+        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val extracted = TreeMap<String, ByteArray>()
+        val sortedByOffset = scan.entries.sortedBy { it.localHeaderOffset }
+        var expectedOffset = 0L
+        for (entry in sortedByOffset) {
+            if (entry.localHeaderOffset != expectedOffset) {
+                failIntegrity(
+                    "Non-contiguous ZIP layout in $sourceLabel at '${entry.name}': " +
+                        "expected offset $expectedOffset, found ${entry.localHeaderOffset}",
+                )
+            }
+            val (content, nextOffset) = extractAndVerifyEntry(bytes, buf, entry, scan.cdOffset, sourceLabel)
+            if (!entry.name.endsWith("/") && extracted.putIfAbsent(entry.name, content) != null) {
+                failIntegrity("Duplicate ZIP entry extracted from $sourceLabel: '${entry.name}'")
+            }
+            expectedOffset = nextOffset
+        }
+        if (expectedOffset != scan.cdOffset) {
+            failIntegrity(
+                "Unreferenced trailing bytes before ZIP Central Directory in $sourceLabel: " +
+                    "entries ended at $expectedOffset, CD starts at ${scan.cdOffset}",
+            )
+        }
+        return scan to extracted
+    }
 
     fun scanJar(jarPath: Path): CentralDirectoryScan {
         if (!Files.isRegularFile(jarPath)) {
@@ -81,15 +158,17 @@ internal object ZipHygieneScanner {
         validateBounds(cdOffset, cdSize, bytes.size, eocdOffset)
 
         val names = ArrayList<String>(totalEntries)
+        val entries = ArrayList<CentralDirectoryEntry>(totalEntries)
         val seen = HashSet<String>(totalEntries)
         var cursor = cdOffset.toInt()
         val cdEnd = (cdOffset + cdSize).toInt()
         var hasSignature = false
 
         for (index in 0 until totalEntries) {
-            val (name, nextCursor) = readNextCdEntry(bytes, buf, cursor, cdOffset.toInt(), cdEnd, index, sourceLabel, seen, allowDuplicateDirectories)
-            names.add(name)
-            if (isSignatureEntry(name)) {
+            val (entry, nextCursor) = readNextCdEntry(bytes, buf, cursor, cdOffset.toInt(), cdEnd, index, sourceLabel, seen, allowDuplicateDirectories)
+            names.add(entry.name)
+            entries.add(entry)
+            if (isSignatureEntry(entry.name)) {
                 hasSignature = true
             }
             cursor = nextCursor
@@ -100,7 +179,12 @@ internal object ZipHygieneScanner {
                 "ZIP Central Directory size mismatch in $sourceLabel: consumed ${cursor - cdOffset.toInt()} bytes, expected $cdSize",
             )
         }
-        return CentralDirectoryScan(entryNames = names, hasOuterSignature = hasSignature)
+        return CentralDirectoryScan(
+            entryNames = names,
+            hasOuterSignature = hasSignature,
+            entries = entries,
+            cdOffset = cdOffset,
+        )
     }
 
     fun isSignatureEntry(name: String): Boolean {
@@ -155,7 +239,7 @@ internal object ZipHygieneScanner {
         sourceLabel: String,
         seen: MutableSet<String>,
         allowDuplicateDirectories: Boolean,
-    ): Pair<String, Int> {
+    ): Pair<CentralDirectoryEntry, Int> {
         if (cursor + CD_FIXED_HEADER_BYTES > cdEnd || buf.getInt(cursor) != CD_FILE_HEADER_SIG) {
             throw SbobFailureException(
                 ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
@@ -163,10 +247,20 @@ internal object ZipHygieneScanner {
             )
         }
         val flags = buf.getShort(cursor + CD_OFFSET_FLAGS).toInt() and UINT16_MASK
+        if ((flags and FLAG_ENCRYPTED) != 0) {
+            failIntegrity("Encrypted ZIP entry is prohibited at entry #$index in $sourceLabel")
+        }
+        val method = buf.getShort(cursor + CD_OFFSET_METHOD).toInt() and UINT16_MASK
+        val crc32 = buf.getInt(cursor + CD_OFFSET_CRC32).toLong() and UINT32_MASK
+        val compressedSize = buf.getInt(cursor + CD_OFFSET_COMPRESSED_SIZE).toLong() and UINT32_MASK
+        val uncompressedSize = buf.getInt(cursor + CD_OFFSET_UNCOMPRESSED_SIZE).toLong() and UINT32_MASK
         val nameLen = buf.getShort(cursor + CD_OFFSET_NAME_LEN).toInt() and UINT16_MASK
         val extraLen = buf.getShort(cursor + CD_OFFSET_EXTRA_LEN).toInt() and UINT16_MASK
         val commentLen = buf.getShort(cursor + CD_OFFSET_COMMENT_LEN).toInt() and UINT16_MASK
         val localHeaderOffset = buf.getInt(cursor + CD_OFFSET_LOCAL_HEADER).toLong() and UINT32_MASK
+        if (compressedSize == UINT32_MASK || uncompressedSize == UINT32_MASK || localHeaderOffset == UINT32_MASK) {
+            failIntegrity("Unsupported ZIP64 sentinel in Central Directory entry #$index in $sourceLabel")
+        }
         val nameStart = cursor + CD_FIXED_HEADER_BYTES
         val extraStart = nameStart + nameLen
         val nextCursor = nameStart.toLong() + nameLen + extraLen + commentLen
@@ -193,7 +287,173 @@ internal object ZipHygieneScanner {
         }
         validateEntryName(name, seen, allowDuplicateDirectories)
         validateLocalHeaderName(bytes, buf, localHeaderOffset, nameStart, nameLen, cdOffset, index, sourceLabel)
-        return name to nextCursor.toInt()
+        val entry =
+            CentralDirectoryEntry(
+                name = name,
+                flags = flags,
+                compressionMethod = method,
+                crc32 = crc32,
+                compressedSize = compressedSize,
+                uncompressedSize = uncompressedSize,
+                localHeaderOffset = localHeaderOffset,
+                nameLenBytes = nameLen,
+            )
+        return entry to nextCursor.toInt()
+    }
+
+    private fun extractAndVerifyEntry(
+        bytes: ByteArray,
+        buf: ByteBuffer,
+        entry: CentralDirectoryEntry,
+        cdOffset: Long,
+        sourceLabel: String,
+    ): Pair<ByteArray, Long> {
+        val lfh = entry.localHeaderOffset.toInt()
+        val lfhFlags = buf.getShort(lfh + LFH_OFFSET_FLAGS).toInt() and UINT16_MASK
+        val lfhMethod = buf.getShort(lfh + LFH_OFFSET_METHOD).toInt() and UINT16_MASK
+        val lfhExtraLen = buf.getShort(lfh + LFH_OFFSET_EXTRA_LEN).toInt() and UINT16_MASK
+        if (lfhFlags != entry.flags || lfhMethod != entry.compressionMethod) {
+            failIntegrity("ZIP local/central header flags or method mismatch for '${entry.name}' in $sourceLabel")
+        }
+        val extraStart = lfh.toLong() + LFH_FIXED_HEADER_BYTES + entry.nameLenBytes
+        val dataStart = extraStart + lfhExtraLen
+        val dataEnd = dataStart + entry.compressedSize
+        if (dataStart > cdOffset || dataEnd > cdOffset) {
+            failIntegrity("ZIP entry payload out of bounds for '${entry.name}' in $sourceLabel")
+        }
+        validateLocalExtraField(buf, extraStart.toInt(), lfhExtraLen, entry, sourceLabel)
+        val nextOffset = verifySizesAndDataDescriptor(buf, entry, lfh, dataEnd, cdOffset, sourceLabel)
+        val content = decompressEntry(bytes, dataStart.toInt(), entry, sourceLabel)
+        verifyCrc32(content, entry, sourceLabel)
+        return content to nextOffset
+    }
+
+    private fun verifySizesAndDataDescriptor(
+        buf: ByteBuffer,
+        entry: CentralDirectoryEntry,
+        lfh: Int,
+        dataEnd: Long,
+        cdOffset: Long,
+        sourceLabel: String,
+    ): Long {
+        if ((entry.flags and FLAG_DATA_DESCRIPTOR) == 0) {
+            val lfhCrc = buf.getInt(lfh + LFH_OFFSET_CRC32).toLong() and UINT32_MASK
+            val lfhCsize = buf.getInt(lfh + LFH_OFFSET_COMPRESSED_SIZE).toLong() and UINT32_MASK
+            val lfhUsize = buf.getInt(lfh + LFH_OFFSET_UNCOMPRESSED_SIZE).toLong() and UINT32_MASK
+            if (lfhCrc != entry.crc32 || lfhCsize != entry.compressedSize || lfhUsize != entry.uncompressedSize) {
+                failIntegrity("ZIP local/central header metadata mismatch for '${entry.name}' in $sourceLabel")
+            }
+            return dataEnd
+        }
+        val descStart = dataEnd.toInt()
+        if (dataEnd + DATA_DESCRIPTOR_SIG_BYTES <= cdOffset &&
+            buf.getInt(descStart) == DATA_DESCRIPTOR_SIG &&
+            dataDescriptorMatches(buf, descStart + DATA_DESC_OFFSET_CRC, entry)
+        ) {
+            return dataEnd + DATA_DESCRIPTOR_SIG_BYTES
+        }
+        if (dataEnd + DATA_DESCRIPTOR_RAW_BYTES <= cdOffset && dataDescriptorMatches(buf, descStart, entry)) {
+            return dataEnd + DATA_DESCRIPTOR_RAW_BYTES
+        }
+        failIntegrity("Missing or mismatched ZIP data descriptor for '${entry.name}' in $sourceLabel")
+    }
+
+    private fun dataDescriptorMatches(
+        buf: ByteBuffer,
+        base: Int,
+        entry: CentralDirectoryEntry,
+    ): Boolean {
+        val descCrc = buf.getInt(base).toLong() and UINT32_MASK
+        val descCsize = buf.getInt(base + DATA_DESC_OFFSET_CSIZE - DATA_DESC_OFFSET_CRC).toLong() and UINT32_MASK
+        val descUsize = buf.getInt(base + DATA_DESC_OFFSET_USIZE - DATA_DESC_OFFSET_CRC).toLong() and UINT32_MASK
+        return descCrc == entry.crc32 && descCsize == entry.compressedSize && descUsize == entry.uncompressedSize
+    }
+
+    private fun decompressEntry(
+        bytes: ByteArray,
+        dataStart: Int,
+        entry: CentralDirectoryEntry,
+        sourceLabel: String,
+    ): ByteArray {
+        if (entry.uncompressedSize > MAX_UNCOMPRESSED_ENTRY_BYTES) {
+            failIntegrity("ZIP entry '${entry.name}' exceeds max uncompressed size in $sourceLabel")
+        }
+        val expectedSize = entry.uncompressedSize.toInt()
+        return when (entry.compressionMethod) {
+            METHOD_STORED -> {
+                if (entry.compressedSize != entry.uncompressedSize) {
+                    failIntegrity("STORED ZIP entry size mismatch for '${entry.name}' in $sourceLabel")
+                }
+                bytes.copyOfRange(dataStart, dataStart + expectedSize)
+            }
+            METHOD_DEFLATED -> inflateBounded(bytes, dataStart, entry.compressedSize.toInt(), expectedSize, entry.name, sourceLabel)
+            else -> failIntegrity("Unsupported ZIP compression method ${entry.compressionMethod} for '${entry.name}' in $sourceLabel")
+        }
+    }
+
+    private fun inflateBounded(
+        bytes: ByteArray,
+        dataStart: Int,
+        compressedSize: Int,
+        expectedSize: Int,
+        entryName: String,
+        sourceLabel: String,
+    ): ByteArray =
+        Inflater(true).use { inflater ->
+            try {
+                inflater.setInput(bytes, dataStart, compressedSize)
+                val out = ByteArray(expectedSize)
+                val total = drainInflater(inflater, out, expectedSize, entryName, sourceLabel)
+                if (!inflater.finished() || inflater.remaining != 0 || total != expectedSize) {
+                    failIntegrity("DEFLATED ZIP entry '$entryName' size/stream mismatch in $sourceLabel")
+                }
+                out
+            } catch (ex: DataFormatException) {
+                throw SbobFailureException(
+                    ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
+                    "Corrupt DEFLATE stream for '$entryName' in $sourceLabel: ${ex.message.orEmpty()}",
+                    cause = ex,
+                )
+            }
+        }
+
+    private fun drainInflater(
+        inflater: Inflater,
+        out: ByteArray,
+        expectedSize: Int,
+        entryName: String,
+        sourceLabel: String,
+    ): Int {
+        var total = 0
+        val scratch = ByteArray(INFLATE_CHUNK_BYTES)
+        while (!inflater.finished()) {
+            val count =
+                if (total < expectedSize) {
+                    inflater.inflate(out, total, expectedSize - total)
+                } else {
+                    inflater.inflate(scratch)
+                }
+            if (count > 0 && total >= expectedSize) {
+                failIntegrity("DEFLATED ZIP entry '$entryName' exceeded declared uncompressed size in $sourceLabel")
+            }
+            total += count
+            if (count == 0 && (inflater.needsInput() || inflater.needsDictionary())) {
+                break
+            }
+        }
+        return total
+    }
+
+    private fun verifyCrc32(
+        content: ByteArray,
+        entry: CentralDirectoryEntry,
+        sourceLabel: String,
+    ) {
+        val crc = CRC32()
+        crc.update(content)
+        if (crc.value != entry.crc32) {
+            failIntegrity("ZIP CRC-32 mismatch for '${entry.name}' in $sourceLabel")
+        }
     }
 
     private fun validateEocdFields(
@@ -243,6 +503,61 @@ internal object ZipHygieneScanner {
                 failIntegrity("Truncated ZIP extra field payload in $sourceLabel")
             }
             pos = next.toInt()
+        }
+    }
+
+    /**
+     * Validates a Local File Header extra field. Apache Ant/Tomcat streaming JARs emit a 16-byte
+     * `0x0001` ZIP64 block in the LFH containing `(uncompressedSize, compressedSize)` even when
+     * both values fit in 32 bits; allow it strictly when its 64-bit values match the verified CD entry.
+     */
+    private fun validateLocalExtraField(
+        buf: ByteBuffer,
+        start: Int,
+        length: Int,
+        entry: CentralDirectoryEntry,
+        sourceLabel: String,
+    ) {
+        val end = start + length
+        var pos = start
+        while (pos < end) {
+            if (pos + EXTRA_HEADER_BYTES > end) {
+                failIntegrity("Truncated ZIP LFH extra field header in $sourceLabel")
+            }
+            val id = buf.getShort(pos).toInt() and UINT16_MASK
+            val dataLen = buf.getShort(pos + EXTRA_LENGTH_OFFSET).toInt() and UINT16_MASK
+            val next = pos.toLong() + EXTRA_HEADER_BYTES + dataLen
+            if (next > end.toLong()) {
+                failIntegrity("Truncated ZIP LFH extra field payload in $sourceLabel")
+            }
+            val payloadStart = pos + EXTRA_HEADER_BYTES
+            when (id) {
+                UNICODE_PATH_EXTRA_TAG ->
+                    failIntegrity("Unsupported Info-ZIP Unicode Path extra field (0x${id.toString(HEX_RADIX)}) in $sourceLabel")
+                ZIP64_EXTRA_TAG ->
+                    verifyMatchingZip64LfhBlock(buf, payloadStart, dataLen, entry, sourceLabel)
+            }
+            pos = next.toInt()
+        }
+    }
+
+    private fun verifyMatchingZip64LfhBlock(
+        buf: ByteBuffer,
+        payloadStart: Int,
+        dataLen: Int,
+        entry: CentralDirectoryEntry,
+        sourceLabel: String,
+    ) {
+        if (dataLen == 0) {
+            return
+        }
+        if (dataLen != ZIP64_LFH_SIZES_BYTES) {
+            failIntegrity("Unsupported ZIP64 LFH extra field length $dataLen for '${entry.name}' in $sourceLabel")
+        }
+        val usize64 = buf.getLong(payloadStart)
+        val csize64 = buf.getLong(payloadStart + ZIP64_LFH_CSIZE_OFFSET)
+        if (usize64 != entry.uncompressedSize || csize64 != entry.compressedSize) {
+            failIntegrity("ZIP64 LFH extra field disagrees with Central Directory for '${entry.name}' in $sourceLabel")
         }
     }
 

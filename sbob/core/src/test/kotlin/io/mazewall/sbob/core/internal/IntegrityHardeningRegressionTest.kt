@@ -14,6 +14,7 @@ import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Locale
+import java.util.jar.JarFile
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -99,6 +100,99 @@ class IntegrityHardeningRegressionTest {
         val err =
             assertThrows(SbobFailureException::class.java) {
                 Elf64Support.inspect(file, null)
+            }
+        assertEquals(ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED, err.exitCode)
+    }
+
+    @Test
+    fun `ZipHygieneScanner readVerifiedEntries matches JarFile and rejects unreferenced pre-CD gaps`(
+        @TempDir tempDir: Path,
+    ) {
+        val baos = ByteArrayOutputStream()
+        ZipOutputStream(baos).use { zos ->
+            val stored = "hello stored".toByteArray()
+            val storedEntry = ZipEntry("stored.txt").apply {
+                method = ZipEntry.STORED
+                size = stored.size.toLong()
+                compressedSize = stored.size.toLong()
+                crc =
+                    java.util.zip
+                        .CRC32()
+                        .apply { update(stored) }
+                        .value
+            }
+            zos.putNextEntry(storedEntry)
+            zos.write(stored)
+            zos.closeEntry()
+
+            val deflated = "hello deflated ".repeat(20).toByteArray()
+            zos.putNextEntry(ZipEntry("deflated.txt"))
+            zos.write(deflated)
+            zos.closeEntry()
+        }
+        val zipBytes = baos.toByteArray()
+        val jarPath = tempDir.resolve("diff.jar")
+        Files.write(jarPath, zipBytes)
+
+        val (_, extracted) = ZipHygieneScanner.readVerifiedEntries(zipBytes, jarPath.toString())
+        JarFile(jarPath.toFile()).use { jf ->
+            val jarEntries = linkedMapOf<String, ByteArray>()
+            val entries = jf.entries()
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                if (!entry.isDirectory) {
+                    jarEntries[entry.name] = jf.getInputStream(entry).use { it.readAllBytes() }
+                }
+            }
+            assertEquals(jarEntries.keys, extracted.keys)
+            for ((name, bytes) in jarEntries) {
+                assertTrue(bytes.contentEquals(extracted.getValue(name)), "Content mismatch for $name")
+            }
+        }
+
+        // Inject 16 bytes of junk before offset 0 and shift CD/EOCD offsets by +16 to simulate a polyglot gap.
+        val gap = ByteArray(16) { 0x41 }
+        val shifted = gap + zipBytes
+        val buf = ByteBuffer.wrap(shifted).order(ByteOrder.LITTLE_ENDIAN)
+        val eocd = shifted.size - 22
+        val origCdOffset = buf.getInt(eocd + 16)
+        buf.putInt(eocd + 16, origCdOffset + gap.size)
+        var cdCursor = origCdOffset + gap.size
+        val totalEntries = buf.getShort(eocd + 10).toInt() and 0xFFFF
+        for (i in 0 until totalEntries) {
+            buf.putInt(cdCursor + 42, buf.getInt(cdCursor + 42) + gap.size)
+            val nLen = buf.getShort(cdCursor + 28).toInt() and 0xFFFF
+            val eLen = buf.getShort(cdCursor + 30).toInt() and 0xFFFF
+            val cLen = buf.getShort(cdCursor + 32).toInt() and 0xFFFF
+            cdCursor += 46 + nLen + eLen + cLen
+        }
+        val gapErr =
+            assertThrows(SbobFailureException::class.java) {
+                ZipHygieneScanner.readVerifiedEntries(shifted, "polyglot-gap.jar")
+            }
+        assertEquals(ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED, gapErr.exitCode)
+    }
+
+    @Test
+    fun `ZipHygieneScanner rejects forged prepended LFH polyglot where ZipInputStream and JarFile diverge`() {
+        val realZip = minimalZipBytes("hello.txt", "real".toByteArray())
+        val evilZip = minimalZipBytes("hello.txt", "evil".toByteArray())
+        val evilEocd = evilZip.size - 22
+        val evilCdOffset = ByteBuffer.wrap(evilZip).order(ByteOrder.LITTLE_ENDIAN).getInt(evilEocd + 16)
+        // Take only the forged LFH + payload for "hello.txt" from evilZip and prepend it before realZip.
+        val forgedPrefix = evilZip.copyOfRange(0, evilCdOffset)
+        val polyglot = forgedPrefix + realZip
+        val buf = ByteBuffer.wrap(polyglot).order(ByteOrder.LITTLE_ENDIAN)
+        val eocd = polyglot.size - 22
+        val realCdOffset = buf.getInt(eocd + 16)
+        val shiftedCdOffset = realCdOffset + forgedPrefix.size
+        buf.putInt(eocd + 16, shiftedCdOffset)
+        // Point CD entry to the real LFH (after forgedPrefix), while ZipInputStream reads offset 0 ("evil").
+        buf.putInt(shiftedCdOffset + 42, buf.getInt(shiftedCdOffset + 42) + forgedPrefix.size)
+
+        val err =
+            assertThrows(SbobFailureException::class.java) {
+                ZipHygieneScanner.readVerifiedEntries(polyglot, "forged-lfh.jar")
             }
         assertEquals(ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED, err.exitCode)
     }

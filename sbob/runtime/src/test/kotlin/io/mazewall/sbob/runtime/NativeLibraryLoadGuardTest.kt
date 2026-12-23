@@ -170,7 +170,18 @@ class NativeLibraryLoadGuardTest {
         assertTrue(stagedGood.startsWith(tempDir.resolve("stage")))
         assertEquals("r-x------", PosixFilePermissions.toString(Files.getPosixFilePermissions(stagedGood)))
         assertEquals(goodBytes.toList(), Files.readAllBytes(stagedGood).toList())
-        assertEquals("jdkonly", evaluator.verifyLibraryName("jdkonly"))
+        val expectedJdkOnly = fakeJdkLib.toRealPath().resolve(System.mapLibraryName("jdkonly")).toString()
+        assertEquals(expectedJdkOnly, evaluator.verifyLibraryName("jdkonly"))
+        // Including $JAVA_HOME/lib explicitly in java.library.path still allows JDK libs while keeping shadowDir rejected.
+        val jdkInPathEval =
+            NativeLibraryGuardEvaluator(
+                policy = NativeLibraryGuardPolicy(setOf(goodSha), denyAtStartup = false, denyAfterStageK1 = true),
+                javaHome = fakeJavaHome,
+                libraryPathEntries = listOf(shadowDir, fakeJdkLib, libDir),
+                stagingRootParent = tempDir.resolve("stage-jdk-in-path"),
+            )
+        assertEquals(expectedJdkOnly, jdkInPathEval.verifyLibraryName("jdkonly"))
+        assertThrows<SecurityException> { jdkInPathEval.verifyLibraryName("net") }
         // Shadowed JDK lib in java.library.path must be rejected even though fakeJdkLib contains libnet.so.
         assertThrows<SecurityException> { evaluator.verifyLibraryName("net") }
         // Symlink inside $java.home/lib pointing outside JDK root must be rejected.

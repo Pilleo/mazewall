@@ -122,9 +122,10 @@ public object SbobKernelLockdown {
             }
             // Seccomp already denies BIND/LISTEN on all kernels; Landlock NET_BIND_TCP is defense-in-depth on ABI v4+.
             val landlockDenyTcpBind = denyTcpBind && caps.landlockAbiVersion >= 4
+            // Stage K0 runs with TSYNC on Landlock ABI v8+ (Linux 7.0+) so existing HotSpot threads are confined.
             backend.applyProcessLandlockWriteAllowlist(
                 writablePaths = writePaths,
-                tsync = false,
+                tsync = caps.landlockTsyncSupported,
                 denyExecute = denyExecute,
                 denyTcpBind = landlockDenyTcpBind,
             )
