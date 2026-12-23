@@ -232,7 +232,7 @@ class ProfilerTraceListenerLifecycleAndRetentionTest {
             )
 
             val eventCollectedLatch = CountDownLatch(1)
-            listener.onEventCollected = { eventCollectedLatch.countDown() }
+            listener.registerEventCallbackForTest { eventCollectedLatch.countDown() }
 
             val readyLatch = CountDownLatch(1)
             listener.start { readyLatch.countDown() }

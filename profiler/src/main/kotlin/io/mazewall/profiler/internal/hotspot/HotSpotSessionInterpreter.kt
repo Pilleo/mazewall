@@ -26,6 +26,7 @@ internal class HotSpotSessionInterpreter(
 
         data class Active(
             override val sessionIdOrNull: String,
+            val accumulator: HotSpotEvidenceAssembler.Accumulator,
             override val discarded: Long = 0L,
         ) : SessionBinding
 
@@ -46,7 +47,7 @@ internal class HotSpotSessionInterpreter(
     private val machine = HotSpotSessionMachine(timing.startupNanos, timing.sessionNanos, timing.stopNanos)
     private val current = AtomicReference<HotSpotSessionState>(HotSpotSessionState.Created)
     private val protocol = HotSpotProtocol(expectedPid, expectedStartTicks, expectation)
-    private val accumulator = HotSpotEvidenceAssembler(limits, expectation, expectedPid to expectedStartTicks).begin()
+    private val assembler = HotSpotEvidenceAssembler(limits, expectation, expectedPid to expectedStartTicks)
     private val stderr = ByteArrayOutputStream()
     private var binding: SessionBinding = SessionBinding.Unbound()
     val state: HotSpotSessionState get() = current.get()
@@ -65,22 +66,28 @@ internal class HotSpotSessionInterpreter(
         val control = protocol.controlEvent(row)
         return if (control != null) {
             if (control is HotSpotSessionEvent.Started) {
-                binding = SessionBinding.Active(row.sessionId, binding.discarded)
-                accumulator.attachSession(row.sessionId)
+                val acc = assembler.begin().apply { attachSession(row.sessionId) }
+                binding = SessionBinding.Active(row.sessionId, acc, binding.discarded)
             }
             val effects = event(control)
             if (control is HotSpotSessionEvent.Ready && state is HotSpotSessionState.Ready) effects + event(HotSpotSessionEvent.BeginWork) else effects
         } else {
-            checkHotSpotProtocol(activeSession != null, "payload preceded session start")
-            accumulator.accept(row)
+            val active = binding as? SessionBinding.Active
+            if (active == null) {
+                checkHotSpotProtocol(false, "payload preceded session start")
+            } else {
+                active.accumulator.accept(row)
+            }
             emptyList()
         }
     }
 
     @Synchronized
     fun wireReceipt(receipt: HotSpotWireReceipt): List<HotSpotSessionEffect> {
+        val currentBinding = binding
+        val accumulator = (currentBinding as? SessionBinding.Active)?.accumulator ?: assembler.begin()
         val proof = accumulator.finish(receipt)
-        binding = SessionBinding.Finalized(checkNotNull(binding.sessionIdOrNull), proof, binding.discarded)
+        binding = SessionBinding.Finalized(checkNotNull(currentBinding.sessionIdOrNull), proof, currentBinding.discarded)
         return event(protocol.summaryEvent(proof))
     }
 
@@ -98,12 +105,10 @@ internal class HotSpotSessionInterpreter(
     fun snapshot(pendingOwnership: Boolean): HotSpotCollectorSnapshot =
         HotSpotCollectorSnapshot(
         state,
-        if (state is HotSpotSessionState.Completed) {
-            (binding as? SessionBinding.Finalized)?.evidence
-        } else if (accumulator.hasSession) {
-            accumulator.snapshot()
-        } else {
-            null
+        when (val currentBinding = binding) {
+            is SessionBinding.Finalized -> if (state is HotSpotSessionState.Completed) currentBinding.evidence else null
+            is SessionBinding.Active -> currentBinding.accumulator.snapshot()
+            is SessionBinding.Unbound -> null
         },
         stderr.toString(Charsets.UTF_8),
         binding.discarded,

@@ -89,41 +89,32 @@ internal class WorkerRetirementTracker(
 
     private var state = TrackerState(channel, server, process, cgroup, pump, endpointRetired)
 
-    var channel: ResourceSlot<ChannelTarget>
-        get() = state.channel
-        set(value) {
-            state = state.copy(channel = value)
-        }
+    val channel: ResourceSlot<ChannelTarget> get() = state.channel
+    val server: ResourceSlot<UnixSocketFd> get() = state.server
+    val process: ProcessLifecycle get() = state.process
+    val cgroup: ResourceSlot<PortalCgroupHandle> get() = state.cgroup
+    val pump: ResourceSlot<PortalWorkerOutput> get() = state.pump
+    val endpointRetired: Boolean get() = state.endpointRetired
 
-    var server: ResourceSlot<UnixSocketFd>
-        get() = state.server
-        set(value) {
-            state = state.copy(server = value)
-        }
+    fun attachChannel(slot: ResourceSlot<ChannelTarget>) {
+        state = state.copy(channel = slot)
+    }
 
-    var process: ProcessLifecycle
-        get() = state.process
-        set(value) {
-            state = state.copy(process = value)
-        }
+    fun attachServer(slot: ResourceSlot<UnixSocketFd>) {
+        state = state.copy(server = slot)
+    }
 
-    var cgroup: ResourceSlot<PortalCgroupHandle>
-        get() = state.cgroup
-        set(value) {
-            state = state.copy(cgroup = value)
-        }
+    fun attachProcess(lifecycle: ProcessLifecycle) {
+        state = state.copy(process = lifecycle)
+    }
 
-    var pump: ResourceSlot<PortalWorkerOutput>
-        get() = state.pump
-        set(value) {
-            state = state.copy(pump = value)
-        }
+    fun attachCgroup(slot: ResourceSlot<PortalCgroupHandle>) {
+        state = state.copy(cgroup = slot)
+    }
 
-    var endpointRetired: Boolean
-        get() = state.endpointRetired
-        set(value) {
-            state = state.copy(endpointRetired = value)
-        }
+    fun attachPump(slot: ResourceSlot<PortalWorkerOutput>) {
+        state = state.copy(pump = slot)
+    }
 
     val allRetired: Boolean
         get() = channel.isRetired && server.isRetired && process.isReaped && cgroup.isRetired && pump.isRetired && endpointRetired
@@ -137,14 +128,14 @@ internal class WorkerRetirementTracker(
     ) {
         when (val current = channel) {
             ResourceSlot.Retired -> Unit
-            ResourceSlot.Pending -> if (finalizeAbsent) channel = ResourceSlot.Retired
+            ResourceSlot.Pending -> if (finalizeAbsent) state = state.copy(channel = ResourceSlot.Retired)
             is ResourceSlot.Live -> {
                 val action: () -> Unit = when (val target = current.value) {
                     is ChannelTarget.Bound -> ({ target.channel.retire(deadline) })
                     is ChannelTarget.Peer -> ({ sockets.close(target.socket) })
                 }
                 WorkerResourceRetirement.retireChannel(cleanup, resource, action) {
-                    channel = ResourceSlot.Retired
+                    state = state.copy(channel = ResourceSlot.Retired)
                 }
             }
         }
@@ -158,10 +149,10 @@ internal class WorkerRetirementTracker(
     ) {
         when (val current = server) {
             ResourceSlot.Retired -> Unit
-            ResourceSlot.Pending -> if (finalizeAbsent) server = ResourceSlot.Retired
+            ResourceSlot.Pending -> if (finalizeAbsent) state = state.copy(server = ResourceSlot.Retired)
             is ResourceSlot.Live ->
                 WorkerResourceRetirement.retireServer(cleanup, resource, sockets, current.value) {
-                    server = ResourceSlot.Retired
+                    state = state.copy(server = ResourceSlot.Retired)
                 }
         }
     }
@@ -176,13 +167,13 @@ internal class WorkerRetirementTracker(
         when (val current = process) {
             ProcessLifecycle.Reaped -> return
             ProcessLifecycle.Pending -> {
-                if (finalizeAbsent) process = ProcessLifecycle.Reaped
+                if (finalizeAbsent) state = state.copy(process = ProcessLifecycle.Reaped)
                 return
             }
             is ProcessLifecycle.Running ->
                 attemptInterruptibleRetirement(cleanup, label) {
                     current.handle.terminate(deadline)
-                    process = ProcessLifecycle.Destroyed(current.handle)
+                    state = state.copy(process = ProcessLifecycle.Destroyed(current.handle))
                 }
             is ProcessLifecycle.Destroyed -> Unit
         }
@@ -191,7 +182,7 @@ internal class WorkerRetirementTracker(
             val exited = destroyed.handle.awaitExit(deadline.retirementWaitMillis(WORKER_REAP_TIMEOUT_MS), TimeUnit.MILLISECONDS)
             if (checkRetiredOrInterrupted(exited, unreapedMessage)) {
                 cleanup.attempt("$label launch streams") { destroyed.handle.closeStreams() }
-                process = ProcessLifecycle.Reaped
+                state = state.copy(process = ProcessLifecycle.Reaped)
             }
         }
     }
@@ -204,10 +195,10 @@ internal class WorkerRetirementTracker(
     ) {
         when (val current = cgroup) {
             ResourceSlot.Retired -> Unit
-            ResourceSlot.Pending -> if (finalizeAbsent) cgroup = ResourceSlot.Retired
+            ResourceSlot.Pending -> if (finalizeAbsent) state = state.copy(cgroup = ResourceSlot.Retired)
             is ResourceSlot.Live ->
                 WorkerResourceRetirement.retireCgroup(cleanup, resource, controller, current.value) {
-                    cgroup = ResourceSlot.Retired
+                    state = state.copy(cgroup = ResourceSlot.Retired)
                 }
         }
     }
@@ -222,7 +213,7 @@ internal class WorkerRetirementTracker(
     ) {
         when (val current = pump) {
             ResourceSlot.Retired -> Unit
-            ResourceSlot.Pending -> if (finalizeAbsent) pump = ResourceSlot.Retired
+            ResourceSlot.Pending -> if (finalizeAbsent) state = state.copy(pump = ResourceSlot.Retired)
             is ResourceSlot.Live ->
                 WorkerResourceRetirement.retirePump(
                     cleanup = cleanup,
@@ -232,7 +223,7 @@ internal class WorkerRetirementTracker(
                     deadline = deadline,
                     unstoppedMessage = unstoppedMessage,
                 ) { stopped ->
-                    if (stopped) pump = ResourceSlot.Retired
+                    if (stopped) state = state.copy(pump = ResourceSlot.Retired)
                 }
         }
     }
@@ -261,7 +252,7 @@ internal class WorkerRetirementTracker(
                 endpoint = endpoint,
             )
         ) {
-            endpointRetired = true
+            state = state.copy(endpointRetired = true)
         }
     }
 }
