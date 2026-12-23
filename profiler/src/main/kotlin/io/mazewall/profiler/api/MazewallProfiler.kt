@@ -1,6 +1,7 @@
 package io.mazewall.profiler.api
 
 import io.mazewall.enforcer.internal.seccomp.BpfFilter
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Arch
@@ -140,7 +141,7 @@ public class MazewallProfiler private constructor(
             liveAttach = options.ebpfEventLog == null,
         )
         collector.start()
-        val (value, drain) = collector.use { c ->
+        val (value, drain) = collector.retireAfter { c ->
             val v = block()
             v to c.drain()
         }
@@ -167,7 +168,7 @@ public class MazewallProfiler private constructor(
             liveAttach = liveIfMissing && options.ebpfEventLog == null,
         )
         collector.start()
-        return collector.use { it.drain() }
+        return collector.retireAfter { it.drain() }
     }
 
     private fun <T> attachCoverage(raw: ProfilingResult<T>): ProfilingResult<T> {

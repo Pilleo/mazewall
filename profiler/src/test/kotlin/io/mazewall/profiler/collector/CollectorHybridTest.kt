@@ -1,5 +1,7 @@
 package io.mazewall.profiler.collector
+
 import io.mazewall.platform.engine.*
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.*
 import io.mazewall.platform.syscall.Arch
@@ -233,7 +235,7 @@ class CollectorHybridTest {
         )
         val collector = StraceCollector(recordedLog = log)
         collector.start()
-        val drain = collector.use { it.drain() }
+        val drain = collector.retireAfter { it.drain() }
         assertTrue(drain.observations.any { it.paths.contains("/etc/hostname") })
         assertEquals(IoUringVisibility.BLIND, drain.ioUring)
     }

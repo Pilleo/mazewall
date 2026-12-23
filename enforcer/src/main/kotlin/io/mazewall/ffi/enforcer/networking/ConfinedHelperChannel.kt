@@ -206,7 +206,7 @@ internal class ConfinedHelperChannel(
                         if (data.get(ValueLayout.JAVA_BYTE, 0) != 0.toByte()) throw IOException("Invalid helper descriptor byte")
                         guard(deadline)
                         owner
-                    }, owner::close)
+                    }, owner::retire)
                 } else {
                     guard(deadline)
                 }

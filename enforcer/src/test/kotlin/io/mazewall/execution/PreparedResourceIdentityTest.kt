@@ -8,6 +8,7 @@ import io.mazewall.platform.engine.NativeFileSystem
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.OpenFlags
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -33,11 +34,11 @@ class PreparedResourceIdentityTest {
             assertEquals("original", Files.readString(descriptorPath))
             assertFailsWith<IllegalStateException> { pinned.validate() }
         } finally {
-            pinned.close()
+            pinned.retire()
         }
         assertFalse(pinned.descriptor.isLiveForIo())
         assertFalse(Files.exists(descriptorPath))
-        pinned.close()
+        pinned.retire()
     }
 
     @Test
@@ -45,7 +46,7 @@ class PreparedResourceIdentityTest {
         val first = Files.writeString(directory.resolve("first.txt"), "identical")
         val second = Files.writeString(directory.resolve("second.txt"), "identical")
         val link = Files.createSymbolicLink(directory.resolve("selected.txt"), first)
-        PreparedPath.open(link, LinuxNative.snapshot()).use { pinned ->
+        PreparedPath.open(link, LinuxNative.snapshot()).retireAfter { pinned ->
             Files.delete(link)
             Files.createSymbolicLink(link, second)
             assertFailsWith<IllegalStateException> { pinned.validate() }
@@ -80,7 +81,7 @@ class PreparedResourceIdentityTest {
     @Test
     fun `directory identity allows future output but rejects directory replacement`() {
         val output = Files.createDirectory(directory.resolve("output"))
-        PreparedPath.open(output, LinuxNative.snapshot()).use { pinned ->
+        PreparedPath.open(output, LinuxNative.snapshot()).retireAfter { pinned ->
             Files.writeString(output.resolve("new-report.txt"), "report")
             pinned.validate()
             Files.move(output, directory.resolve("old-output"))

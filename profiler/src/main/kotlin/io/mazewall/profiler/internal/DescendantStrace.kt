@@ -1,5 +1,6 @@
 package io.mazewall.profiler.internal
 
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.profiler.api.BillOfBehavior
 import io.mazewall.profiler.api.EbpfCapability
 import io.mazewall.profiler.api.ProfileEnvironment
@@ -19,7 +20,7 @@ internal object DescendantStrace {
     fun profile(workloadClass: Class<out TraceableWorkload>): ProfilingResult<Unit> {
         val collector = StraceCollector(workloadClass = workloadClass)
         collector.start()
-        val drain = collector.use { it.drain() }
+        val drain = collector.retireAfter { it.drain() }
         val bob = BobCompiler.compileObservations(drain.observations, allowIncompleteOpenFlags = true)
         val coverage = ProfilingCoverage.infer(
             strategy = ProfileStrategy.STRACE,

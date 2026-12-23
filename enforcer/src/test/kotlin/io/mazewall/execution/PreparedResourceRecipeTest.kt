@@ -4,6 +4,7 @@ import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.internal.execution.PreparedResourceSet
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.fd.retireAfter
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -45,13 +46,13 @@ class PreparedResourceRecipeTest {
             .allowFsRead(template)
             .allowFsWrite(directory)
             .build()
-        PreparedResourceSet.capture(writable.definition, LinuxNative.snapshot()).use { it.validate() }
+        PreparedResourceSet.capture(writable.definition, LinuxNative.snapshot()).retireAfter { it.validate() }
         val read = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(template).build()
-        PreparedResourceSet.capture(read.definition, LinuxNative.snapshot(), setOf(template)).use { strict ->
+        PreparedResourceSet.capture(read.definition, LinuxNative.snapshot(), setOf(template)).retireAfter { strict ->
             val generation = strict.generation
             Files.writeString(template, "mutated!")
             assertFailsWith<IllegalStateException> { strict.validate() }
-            PreparedResourceSet.capture(read.definition, LinuxNative.snapshot(), setOf(template)).use { changed -> assertNotEquals(generation, changed.generation) }
+            PreparedResourceSet.capture(read.definition, LinuxNative.snapshot(), setOf(template)).retireAfter { changed -> assertNotEquals(generation, changed.generation) }
         }
     }
 

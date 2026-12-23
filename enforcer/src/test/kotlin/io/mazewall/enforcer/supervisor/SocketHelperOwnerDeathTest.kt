@@ -137,9 +137,9 @@ internal fun procExited(path: Path): Boolean =
 object SocketHelperOwnerFixture {
     @JvmStatic
     fun main(args: Array<String>) {
-        SocketHelperProcess.start().use { helper ->
+        SocketHelperProcess.start().retireAfter { helper ->
             val listener = (SupervisorDescriptorResult.from(LinuxNative.networking.socket(2, 1 or 524288, 0), LinuxNative) as SupervisorDescriptorResult.Opened).descriptor
-            listener.use {
+            listener.retireAfter {
                 NativeArena.ofConfined().use { arena ->
                     val address = arena.allocate(16)
                     ManagedSegment.copy(byteArrayOf(2, 0, 0, 0, 127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0), 0, address, 0, 16)

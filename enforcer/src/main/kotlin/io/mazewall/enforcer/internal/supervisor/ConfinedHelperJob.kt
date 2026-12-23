@@ -234,7 +234,7 @@ internal class ConfinedHelperJob(
         }
         if (rejected != null) {
             val cleanup = SocketCleanup(rejected)
-            if (command is Command.OfferRoot) cleanup.attempt(command.owner::close)
+            if (command is Command.OfferRoot) cleanup.attempt(command.owner::retire)
             ticket.reply.complete(ConfinedStage.Failed(requireNotNull(cleanup.failure)))
         }
         return ticket.reply
@@ -406,7 +406,7 @@ internal class ConfinedHelperJob(
             }
             read.stage.complete(ConfinedStage.Quarantined(manifest.binding, read.request.id))
         } finally {
-            if (!adopted) owner.close()
+            if (!adopted) owner.retire()
         }
     }
 
@@ -439,7 +439,7 @@ internal class ConfinedHelperJob(
         when (read.delivery) {
             ConfinedDelivery.Direct -> {
                 val descriptor = requireNotNull(owner)
-                if (!read.result.complete(SupervisorDescriptorResult.Opened(descriptor))) descriptor.close()
+                if (!read.result.complete(SupervisorDescriptorResult.Opened(descriptor))) descriptor.retire()
             }
             ConfinedDelivery.Relay -> check(owner == null)
         }
@@ -489,8 +489,8 @@ internal class ConfinedHelperJob(
         val cause = disposition.cause
         val cleanup = SocketCleanup(cause)
         try {
-            tickets.forEach { ticket -> (ticket.command as? Command.OfferRoot)?.owner?.let { cleanup.attempt(it::close) } }
-            owner?.let { cleanup.attempt(it::close) }
+            tickets.forEach { ticket -> (ticket.command as? Command.OfferRoot)?.owner?.let { cleanup.attempt(it::retire) } }
+            owner?.let { cleanup.attempt(it::retire) }
             val failure = requireNotNull(cleanup.failure)
             tickets.forEach { ticket ->
                 ticket.reply.complete(ConfinedStage.Failed(failure))

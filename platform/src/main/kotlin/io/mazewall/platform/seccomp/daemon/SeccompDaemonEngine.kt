@@ -594,7 +594,7 @@ public class SeccompDaemonEngine(
                 }
                 }
             } finally {
-                live?.close()
+                live?.retire()
             }
     }
 

@@ -47,7 +47,7 @@ class SupervisorReplyAllocationTest {
                                     fixture.listener,
                                     fixture.socket,
                                     Deadline.afterMillis(30_000),
-                                ).use { work ->
+                                ).retireAfter { work ->
                                     assertEquals(NotificationProgress.Await, work.poll())
                                     work.poll()
                                 }
@@ -55,7 +55,7 @@ class SupervisorReplyAllocationTest {
                         } catch (error: Throwable) {
                             error
                         }
-                        handler.close()
+                        handler.retire()
                         fixture.responseId = 43
                         val next = fixture.notification(arena, Arch.AMD64.clone).also { it.writeLong(0, 43) }
                         assertThrows(IllegalStateException::class.java) {
@@ -104,9 +104,9 @@ class SupervisorReplyAllocationTest {
                     )
                 }
 
-                override fun close() = Unit
+                override fun retire() = Unit
             }
-        }.use { pool ->
+        }.retireAfter { pool ->
             NativeArena.ofConfined().use { arena ->
                 with(arena) {
                     val handler = fixture.handler(socketHelpers = pool)
@@ -123,7 +123,7 @@ class SupervisorReplyAllocationTest {
                         Thread.onSpinWait()
                     }
                     entered.awaitOrFail("accept worker entered")
-                    handler.close()
+                    handler.retire()
                     release.countDown()
                     closedAccepted.awaitOrFail("late accepted descriptor disposed")
                     assertAll(

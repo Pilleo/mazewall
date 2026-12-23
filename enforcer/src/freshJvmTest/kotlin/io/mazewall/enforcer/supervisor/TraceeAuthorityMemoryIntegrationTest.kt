@@ -28,7 +28,7 @@ class TraceeAuthorityMemoryIntegrationTest {
         try {
             NativeArena.ofConfined().use { arena ->
                 with(arena) {
-                TraceeProcAuthority.capture(LinuxNative.process.gettid().value, LinuxNative).use { authority ->
+                TraceeProcAuthority.capture(LinuxNative.process.gettid().value, LinuxNative).retireAfter { authority ->
                     for (pointer in listOf(address, 1L)) {
                         assertEquals(14, assertThrows(TraceeAuthorityFailure::class.java) { authority.readPath(pointer) }.errno)
                     }
@@ -50,7 +50,7 @@ class TraceeAuthorityMemoryIntegrationTest {
             LinuxNative.raw.syscall(Arch.current().mprotect.toLong(), NativeArg.LongArg(address + 4096), NativeArg.LongArg(4096), NativeArg.IntArg(0)).getOrThrow("mprotect")
             NativeArena.ofConfined().use { arena ->
                 with(arena) {
-                TraceeProcAuthority.capture(LinuxNative.process.gettid().value, LinuxNative).use { authority ->
+                TraceeProcAuthority.capture(LinuxNative.process.gettid().value, LinuxNative).retireAfter { authority ->
                     assertEquals("x", authority.readPath(address + 4094))
                 }
             }

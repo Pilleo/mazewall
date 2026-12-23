@@ -37,7 +37,7 @@ class SocketHelperLifetimeTest {
         try {
             assertTrue(entered.await(2, TimeUnit.SECONDS))
             assertNull(failure.get())
-            assertThrows(IllegalStateException::class.java) { lifetime.close() }
+            assertThrows(IllegalStateException::class.java) { lifetime.retire() }
             assertFalse(lifetime.accepting)
             assertTrue(effects.isEmpty(), "No close/reap may race active native I/O")
             assertThrows(IllegalStateException::class.java) { lifetime.runConfinedIo { fail("Second I/O owner admitted") } }
@@ -45,11 +45,11 @@ class SocketHelperLifetimeTest {
             release.countDown()
             worker.join(2000)
             assertFalse(worker.isAlive)
-            lifetime.close()
+            lifetime.retire()
         }
         assertNull(failure.get())
         assertEquals(listOf("reap", "channel", "endpoint"), effects)
-        lifetime.close()
+        lifetime.retire()
         assertEquals(3, effects.size)
     }
 
@@ -60,7 +60,7 @@ class SocketHelperLifetimeTest {
         val lifetime = SocketHelperLifetime({ effects += "reap" }, { effects += "channel" }, { effects += "endpoint" })
         assertSame(failure, assertThrows(IOException::class.java) { lifetime.runConfinedIo { throw failure } })
         assertThrows(IllegalStateException::class.java) { lifetime.runConfinedIo { fail("Retired I/O loop reused") } }
-        lifetime.close()
+        lifetime.retire()
         assertEquals(listOf("reap", "channel", "endpoint"), effects)
         assertThrows(IllegalStateException::class.java) { lifetime.runConfinedIo { fail("Closed I/O loop reused") } }
     }
@@ -78,12 +78,12 @@ class SocketHelperLifetimeTest {
             closeEndpoint = { if (++endpoints == 1) throw transientEndpoint },
         )
         assertTrue(lifetime.accepting)
-        assertSame(delayedReap, assertThrows(IOException::class.java) { lifetime.close() })
+        assertSame(delayedReap, assertThrows(IOException::class.java) { lifetime.retire() })
         assertFalse(lifetime.accepting, "failed close still stops admission")
         assertEquals(listOf(transientEndpoint), delayedReap.suppressed.toList())
         assertEquals(listOf(1, 1, 1), listOf(reaps, channels, endpoints))
-        lifetime.close()
-        lifetime.close()
+        lifetime.retire()
+        lifetime.retire()
         assertEquals(listOf(2, 1, 2), listOf(reaps, channels, endpoints))
     }
 
@@ -97,8 +97,8 @@ class SocketHelperLifetimeTest {
             closeChannel = { if (++channels == 1) throw IOException("transient close failure") },
             closeEndpoint = { endpoints++ },
         )
-        assertThrows(IOException::class.java) { lifetime.close() }
-        lifetime.close()
+        assertThrows(IOException::class.java) { lifetime.retire() }
+        lifetime.retire()
         assertEquals(listOf(1, 2, 1), listOf(reaps, channels, endpoints))
     }
 }

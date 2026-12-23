@@ -729,7 +729,7 @@ public class ManagedRuntime private constructor(
                 if (canReleaseScopingLandlock(retiring)) {
                     FailureBoundary
                         .captureThrowable {
-                        retiring.landlock?.close()
+                        retiring.landlock?.retire()
                         retiring = retiring.copy(progress = retiring.progress.copy(landlockStep = ScopingPreparation.ReleaseStep.Complete))
                     }?.let { failure ->
                         retiring = markScopingLandlockUnknown(retiring, failure)

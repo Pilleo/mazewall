@@ -27,7 +27,7 @@ class SocketHelperCancellationTest {
                 helpers += it.processHandle
                 started.countDown()
             }
-        }.use { pool ->
+        }.retireAfter { pool ->
             val session = pool.session()
             val listening = (SupervisorDescriptorResult.from(LinuxNative.networking.socket(2, 1 or 524288, 0), LinuxNative) as SupervisorDescriptorResult.Opened).descriptor
             NativeArena.ofConfined().use { arena ->
@@ -40,10 +40,10 @@ class SocketHelperCancellationTest {
             val result = session.submit(SocketOperation.Accept(0), listening)
             assertTrue(started.await(10, TimeUnit.SECONDS))
             assertFalse(result.isDone)
-            session.close()
+            session.retire()
             assertTrue(result.isCompletedExceptionally)
             assertFalse(listening.handle.isLiveForIo())
-            pool.session().use { replacement ->
+            pool.session().retireAfter { replacement ->
                 val udp = (SupervisorDescriptorResult.from(LinuxNative.networking.socket(2, 2 or 524288, 0), LinuxNative) as SupervisorDescriptorResult.Opened).descriptor
                 val target = byteArrayOf(2, 0, 0, 9, 127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0)
                 assertEquals(SocketHelperResult.Connected, replacement.submit(SocketOperation.Connect(target), udp).get(10, TimeUnit.SECONDS))
@@ -79,15 +79,15 @@ class SocketHelperCancellationTest {
                     return SocketHelperResult.Accepted(accepted, byteArrayOf(), 0)
                 }
 
-                override fun close() {
+                override fun retire() {
                     release.countDown()
                 }
             }
-        }.use { pool ->
+        }.retireAfter { pool ->
             val session = pool.session()
             val result = session.submit(SocketOperation.Accept(0), source)
             assertTrue(started.await(5, TimeUnit.SECONDS))
-            session.close()
+            session.retire()
             assertTrue(result.isCompletedExceptionally)
         }
         assertEquals(listOf(52200, 52201), fixture.closed)

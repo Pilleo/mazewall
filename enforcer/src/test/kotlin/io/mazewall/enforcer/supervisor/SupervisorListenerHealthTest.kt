@@ -102,7 +102,7 @@ class SupervisorListenerHealthTest {
             assertTrue(reported.await(1, TimeUnit.SECONDS), "listener failure must be published despite cleanup failure")
             assertFailsWith<IllegalStateException> { lifetime.requireReusable() }
         } finally {
-            lifetime.close()
+            lifetime.retire()
             LinuxNative.resetToDefault()
         }
     }

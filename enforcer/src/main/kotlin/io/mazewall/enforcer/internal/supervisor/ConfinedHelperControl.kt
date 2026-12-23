@@ -192,7 +192,7 @@ internal class ConfinedHelperControl(
             }
         }
 
-        override fun close() {
+        override fun retire() {
             synchronized(gate) { state = AdmissionState.Revoked }
         }
     }
@@ -200,7 +200,7 @@ internal class ConfinedHelperControl(
     private fun revokeLiveAdmissions() {
         setupReady = false
         activeSession = null
-        liveAdmissions.forEach { it.close() }
+        liveAdmissions.forEach { it.retire() }
     }
 
     fun connectionClosed(
@@ -385,7 +385,7 @@ internal class ConfinedHelperControl(
         try {
             channel.checkDeadline(received.localDeadline)
             old?.let { awaitConversation(it, current, channel, received.localDeadline) }
-            pool.close()
+            pool.retire()
         } finally {
             retirement.unlock()
         }

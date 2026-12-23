@@ -29,7 +29,7 @@ class SupervisorHelperCancellationIntegrationTest {
             .toSet()
         SocketHelperPool(1, 1) {
             SocketHelperProcess.start().also { started.countDown() }
-        }.use { pool ->
+        }.retireAfter { pool ->
             val active = pool.session()
             val listening = listeningSocket()
             val pending = active.submit(SocketOperation.Accept(0), listening)
@@ -38,7 +38,7 @@ class SupervisorHelperCancellationIntegrationTest {
             val queued = pool.session()
             val queuedSocket = socket(2)
             val queuedResult = queued.submit(SocketOperation.Connect(addressBytes(9)), queuedSocket)
-            pool.session().use { overload ->
+            pool.session().retireAfter { overload ->
                 val rejected = socket(2)
                 assertEquals(SocketHelperResult.Failed(11), overload.submit(SocketOperation.Connect(addressBytes(9)), rejected).get(5, TimeUnit.SECONDS))
                 assertFalse(rejected.handle.isLiveForIo())
@@ -47,10 +47,10 @@ class SupervisorHelperCancellationIntegrationTest {
             assertTrue(queuedResult.isCancelled)
             assertFalse(queuedSocket.handle.isLiveForIo())
             active.cancel()
-            active.close()
+            active.retire()
             assertTrue(pending.isCancelled)
             assertFalse(listening.handle.isLiveForIo())
-            pool.session().use { replacement ->
+            pool.session().retireAfter { replacement ->
                 assertEquals(SocketHelperResult.Connected, replacement.submit(SocketOperation.Connect(addressBytes(9)), socket(2)).get(10, TimeUnit.SECONDS))
             }
             // Pool shutdown also cancels and reaps native work still pending at teardown.
@@ -58,7 +58,7 @@ class SupervisorHelperCancellationIntegrationTest {
             val lastSocket = listeningSocket()
             val blockedAccept = last.submit(SocketOperation.Accept(0), lastSocket)
             assertFalse(blockedAccept.isDone)
-            pool.close()
+            pool.retire()
             assertTrue(blockedAccept.isCancelled)
             assertFalse(lastSocket.handle.isLiveForIo())
         }

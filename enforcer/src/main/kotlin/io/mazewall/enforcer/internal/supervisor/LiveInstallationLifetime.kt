@@ -13,6 +13,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.Retireable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -22,7 +23,7 @@ internal class LiveInstallationLifetime(
     private val owner: Thread,
     private val native: NativeEngine,
     private val receipt: LiveValidationTransport?,
-) : AutoCloseable {
+) : Retireable {
     constructor(owner: Thread, native: NativeEngine) : this(owner, native, null)
 
     private companion object {
@@ -68,7 +69,7 @@ internal class LiveInstallationLifetime(
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             } finally {
-                close()
+                retire()
             }
         }, "live-supervisor-owner-${owner.threadId()}").apply {
             isDaemon = true
@@ -222,13 +223,13 @@ internal class LiveInstallationLifetime(
     }
 
     fun closeAndAwait() {
-        close()
+        retire()
         check(Thread.currentThread() !== reactor) { "Live listener cannot await its own retirement" }
         SocketCleanup.await(TimeUnit.SECONDS.toNanos(RETIRE_TIMEOUT_SECONDS)) { completed.await(it, TimeUnit.NANOSECONDS) }
         synchronized(this) { failure }?.let { throw it }
     }
 
-    override fun close() {
+    override fun retire() {
         stopped.set(true)
         try {
             endpoint?.revoke()

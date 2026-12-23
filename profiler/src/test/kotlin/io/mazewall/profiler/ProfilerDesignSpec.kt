@@ -244,8 +244,8 @@ class ProfilerDesignSpec {
                     assertEquals(Tid(456), preparation.events[0].tid)
                     assertEquals(listOf("/tmp/test.txt"), preparation.events[0].paths)
                 } finally {
-                    notifLease.close()
-                    respLease.close()
+                    notifLease.retire()
+                    respLease.retire()
                 }
             }
         }
@@ -288,8 +288,8 @@ class ProfilerDesignSpec {
                     assertEquals(1, preparation.events.size)
                     assertEquals(listOf("/home/user/relative.txt"), preparation.events[0].paths)
                 } finally {
-                    notifLease.close()
-                    respLease.close()
+                    notifLease.retire()
+                    respLease.retire()
                 }
             }
         }

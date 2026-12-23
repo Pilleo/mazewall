@@ -31,12 +31,12 @@ class SupervisorOpenHelperIntegrationTest {
     fun `open uses transferred directory after rename and returns owned readable descriptor`() {
         val original = Files.createDirectory(directory.resolve("original"))
         Files.writeString(original.resolve("target"), "capability contents")
-        directoryFd(original).use { dirfd ->
+        directoryFd(original).retireAfter { dirfd ->
             Files.move(original, directory.resolve("renamed"))
-            SocketHelperProcess.start().use { helper ->
+            SocketHelperProcess.start().retireAfter { helper ->
                 val result = helper.execute(SocketOperation.OpenAt2("target", 524288, 0, 8), dirfd)
                 val opened = assertInstanceOf(SocketHelperResult.Opened::class.java, result)
-                opened.descriptor.use {
+                opened.descriptor.retireAfter {
                     assertEquals("capability contents", Files.readString(Path.of("/proc/self/fd/${it.handle.value}")))
                     val flags = Files
                         .readAllLines(Path.of("/proc/self/fdinfo/${it.handle.value}"))
@@ -78,9 +78,9 @@ class SupervisorOpenHelperIntegrationTest {
                     pid.set(handle.pid())
                     started.countDown()
                 },
-                rollback = listOf({ helper -> helper.close() }),
+                rollback = listOf({ helper -> helper.retire() }),
             )
-        }.use { pool ->
+        }.retireAfter { pool ->
             val active = pool.session()
             val source = directoryFd(directory)
             val pending = active.submit(SocketOperation.OpenAt2("fifo", 0, 0, 0), source)
@@ -94,11 +94,11 @@ class SupervisorOpenHelperIntegrationTest {
             assertTrue(cancelled.isCancelled)
             assertFalse(queuedFd.handle.isLiveForIo())
             active.cancel()
-            active.close()
+            active.retire()
             assertTrue(pending.isCancelled)
             assertFalse(source.handle.isLiveForIo())
             assertFalse(requireNotNull(ownedHelper.get()).isAlive)
-            pool.session().use { next ->
+            pool.session().retireAfter { next ->
                 val result = next.submit(SocketOperation.OpenAt2("ready", 0, 0, 0), directoryFd(directory)).get(10, TimeUnit.SECONDS)
                 assertInstanceOf(SocketHelperResult.Opened::class.java, result).dispose()
             }
@@ -106,7 +106,7 @@ class SupervisorOpenHelperIntegrationTest {
             val teardown = pool.session()
             val ending = teardown.submit(SocketOperation.OpenAt2("fifo", 0, 0, 0), directoryFd(directory))
             awaitBlockedFifo(pid.get())
-            pool.close()
+            pool.retire()
             assertTrue(ending.isCancelled)
         }
     }
@@ -238,13 +238,13 @@ class SupervisorOpenHelperIntegrationTest {
                         assertEquals(ownedHandle, it.processHandle)
                         throw discovery
                     },
-                    rollback = listOf<(SocketHelperProcess) -> Unit>({ it.close() }),
+                    rollback = listOf<(SocketHelperProcess) -> Unit>({ it.retire() }),
                 )
             }
             assertSame(discovery, observed)
             escapedAlive = ownedHandle.isAlive
         } finally {
-            helper.close()
+            helper.retire()
         }
         assertFalse(ownedHandle.isAlive, "Fixture helper must physically end")
         assertFalse(escapedAlive, "Factory discovery failure escaped its acquired helper")

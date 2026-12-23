@@ -85,7 +85,7 @@ class ProfilerPassThroughIntegrationTest : BaseIntegrationTest() {
                 }
                 val reader = listener.get(10, TimeUnit.SECONDS)
                 assertTrue(captureStarted.await(10, TimeUnit.SECONDS), "The fixture must reach stack capture with an event in flight")
-                val closing = executor.submit { reader.close() }
+                val closing = executor.submit { reader.retire() }
                 assertTrue(passThroughWritten.await(2, TimeUnit.SECONDS), "The listener must send pass-through while capture is blocked")
                 assertFalse(firstConnect.await(500, TimeUnit.MILLISECONDS), "CONNECT resumed while its event still awaited ACK")
                 allowCapture.countDown()
@@ -99,7 +99,7 @@ class ProfilerPassThroughIntegrationTest : BaseIntegrationTest() {
             allowCapture.countDown()
             allowSecondConnect.countDown()
             try {
-                listener.getNow(null)?.close()
+                listener.getNow(null)?.retire()
             } finally {
                 executor.shutdownNow()
                 manager.stop()

@@ -18,6 +18,7 @@ import io.mazewall.ffi.memory.LandlockRulesetAttrSegment
 import io.mazewall.ffi.memory.readString
 import io.mazewall.ffi.memory.unwrap
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.testAcquisition
 import io.mazewall.platform.subprocess.ElfLinkage
 import io.mazewall.platform.syscall.NativeArg
@@ -126,7 +127,7 @@ internal class SubprocessLandlockComposerTest {
                 native = engine,
             )
         assertEquals(SubprocessLandlockRuleset.Skipped, skipped)
-        skipped.close()
+        skipped.retire()
 
         val netStrict =
             MazewallProcess
@@ -153,7 +154,7 @@ internal class SubprocessLandlockComposerTest {
             mapOf(fakeExec to ElfLinkage.Static),
             abi = 3,
             native = engine,
-        ).use { ruleset ->
+        ).retireAfter { ruleset ->
             val prepared = ruleset as SubprocessLandlockRuleset.Prepared
             assertFalse(prepared.netRestricted)
             assertFalse(prepared.ipcScoped)
@@ -191,7 +192,7 @@ internal class SubprocessLandlockComposerTest {
             executableLinkages = mapOf(fakeExec to ElfLinkage.Dynamic("/lib/ld.so", interp)),
             abi = 6,
             native = engine,
-        ).use { ruleset ->
+        ).retireAfter { ruleset ->
             val prepared = ruleset as SubprocessLandlockRuleset.Prepared
             assertTrue(prepared.netRestricted)
             assertTrue(prepared.ipcScoped)
@@ -217,7 +218,7 @@ internal class SubprocessLandlockComposerTest {
 
         // Verify restrict failure returns Rejected
         val (restrictFailEngine, _) = rulesetEngine(failRestrict = true)
-        SubprocessLandlockComposer.prepare(spec, mapOf(fakeExec to ElfLinkage.Static), abi = 6, native = restrictFailEngine).use { ruleset ->
+        SubprocessLandlockComposer.prepare(spec, mapOf(fakeExec to ElfLinkage.Static), abi = 6, native = restrictFailEngine).retireAfter { ruleset ->
             val outcome = (ruleset as SubprocessLandlockRuleset.Prepared).enforce()
             assertTrue(outcome is LandlockApplyResult.Rejected)
         }
@@ -235,7 +236,7 @@ internal class SubprocessLandlockComposerTest {
                 .withoutSystemLibraries()
                 .allowReadOnly(devNull)
                 .buildSpec()
-        SubprocessLandlockComposer.prepare(policy, emptyMap(), abi = 5, native = engine).use { _ ->
+        SubprocessLandlockComposer.prepare(policy, emptyMap(), abi = 5, native = engine).retireAfter { _ ->
             val ruleMasks = added.filter { it.first == NativeConstants.LANDLOCK_RULE_PATH_BENEATH }.map { it.second }
             assertTrue(ruleMasks.isNotEmpty())
             assertTrue(ruleMasks.all { (it and Landlock.LANDLOCK_ACCESS_FS_READ_DIR) == 0L })
@@ -312,7 +313,7 @@ internal class SubprocessLandlockComposerTest {
                 .builder(fakeExec)
                 .withoutSystemLibraries()
                 .buildSpec()
-        SubprocessLandlockComposer.prepare(spec, mapOf(fakeExec to ElfLinkage.Static), abi = 5, native = engine).use { _ ->
+        SubprocessLandlockComposer.prepare(spec, mapOf(fakeExec to ElfLinkage.Static), abi = 5, native = engine).retireAfter { _ ->
             val devNullMask = pathToMask[Path.of("/dev/null").toRealPath().toString()]
             val devZeroMask = pathToMask[Path.of("/dev/zero").toRealPath().toString()]
             val urandomMask = pathToMask[Path.of("/dev/urandom").toRealPath().toString()]
@@ -380,13 +381,13 @@ internal class SubprocessLandlockComposerTest {
         engine.fileSystem.onOpen = { _, _, _ -> LinuxNative.SyscallResult.Success(91L) }
 
         val spec = MazewallProcess.builder(fakeExec).withoutSystemLibraries().buildSpec()
-        SubprocessLandlockComposer.prepare(spec, emptyMap(), abi = 7, native = engine).use { ruleset ->
+        SubprocessLandlockComposer.prepare(spec, emptyMap(), abi = 7, native = engine).retireAfter { ruleset ->
             assertEquals(LandlockApplyResult.Applied, (ruleset as SubprocessLandlockRuleset.Prepared).enforce(logNewExec = true))
         }
-        SubprocessLandlockComposer.prepare(spec, emptyMap(), abi = 6, native = engine).use { ruleset ->
+        SubprocessLandlockComposer.prepare(spec, emptyMap(), abi = 6, native = engine).retireAfter { ruleset ->
             assertEquals(LandlockApplyResult.Applied, (ruleset as SubprocessLandlockRuleset.Prepared).enforce(logNewExec = true))
         }
-        SubprocessLandlockComposer.prepare(spec, emptyMap(), abi = 7, native = engine).use { ruleset ->
+        SubprocessLandlockComposer.prepare(spec, emptyMap(), abi = 7, native = engine).retireAfter { ruleset ->
             assertEquals(LandlockApplyResult.Applied, (ruleset as SubprocessLandlockRuleset.Prepared).enforce(logNewExec = false))
         }
 

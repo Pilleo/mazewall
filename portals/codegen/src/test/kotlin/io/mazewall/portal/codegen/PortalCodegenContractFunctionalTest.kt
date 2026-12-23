@@ -237,7 +237,7 @@ class PortalCodegenContractFunctionalTest : PortalCodegenFunctionalTestBase() {
                 assertTrue(residentBytes > 0)
                 println("PORTAL_MEASUREMENTS cold_start_ms=$coldStartMillis warm_call_us=$warmCallMicros payload_bytes=${payload.size} worker_rss_bytes=$residentBytes")
             } finally {
-                channel.close()
+                channel.retire()
             }
             assertTrue(process.waitFor(10, TimeUnit.SECONDS))
         } finally {

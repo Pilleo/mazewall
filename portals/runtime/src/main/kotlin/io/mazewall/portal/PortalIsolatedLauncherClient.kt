@@ -6,6 +6,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.socket.RealSocketManager
 import java.nio.file.Files
@@ -76,7 +77,7 @@ internal object PortalIsolatedLauncherClient {
             rollback = {
                 worker?.let { fd -> attempt { RealSocketManager.close(fd) } }
                 if (channel != null) {
-                    attempt { channel.close() }
+                    attempt { channel.retire() }
                 } else {
                     attempt { RealSocketManager.close(socket) }
                 }
@@ -92,7 +93,7 @@ internal class PortalIsolatedLaunchAcquisition(
     val receipt: PortalIsolatedLaunchReceipt,
     service: PortalChannel,
     worker: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
-) : AutoCloseable {
+) : Retireable {
     private sealed interface AcquisitionState {
         data class Open(
             val service: PortalChannel,
@@ -144,17 +145,17 @@ internal class PortalIsolatedLaunchAcquisition(
         }
     }
 
-    override fun close() {
+    override fun retire() {
         val previous = checkNotNull(state.getAndSet(AcquisitionState.Closed))
         if (previous === AcquisitionState.Closed) return
         val cleanup = CleanupCollector()
         when (previous) {
             is AcquisitionState.Open -> {
                 cleanup.attempt("isolated worker socket") { RealSocketManager.close(previous.worker) }
-                cleanup.attempt("isolated launcher service channel") { previous.service.close() }
+                cleanup.attempt("isolated launcher service channel") { previous.service.retire() }
             }
             is AcquisitionState.ServiceOnly -> {
-                cleanup.attempt("isolated launcher service channel") { previous.service.close() }
+                cleanup.attempt("isolated launcher service channel") { previous.service.retire() }
             }
             AcquisitionState.Claimed,
             AcquisitionState.Closed,

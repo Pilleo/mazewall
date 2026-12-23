@@ -111,7 +111,7 @@ class CrossModuleSecurityArchitectureTest {
             if (javaClass.packageName.startsWith("io.mazewall.detekt")) continue
             if (javaClass.isInterface || javaClass.isEnum || javaClass.isAnonymousClass || (javaClass.isMemberClass && javaClass.simpleName == "Companion")) continue
             if (javaClass.name in borrowedViewAllowlist) continue
-            if (javaClass.isAssignableTo(AutoCloseable::class.java)) continue
+            if (javaClass.isAssignableTo(AutoCloseable::class.java) || javaClass.isAssignableTo("io.mazewall.platform.fd.Retireable")) continue
             for (field in javaClass.fields) {
                 if (field.modifiers.contains(JavaModifier.STATIC)) continue
                 val fieldType: JavaClass = field.rawType
@@ -121,7 +121,7 @@ class CrossModuleSecurityArchitectureTest {
             }
         }
         check(violations.isEmpty()) {
-            "Production classes holding high-risk OS/native resource fields must implement AutoCloseable " +
+            "Production classes holding high-risk OS/native resource fields must implement AutoCloseable or Retireable " +
                 "(or be explicitly justified in borrowedViewAllowlist):\n  " +
                 violations.sorted().joinToString("\n  ")
         }

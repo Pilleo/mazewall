@@ -6,6 +6,7 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.PollFdSegment
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.fd.retireAfter
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import kotlin.test.Test
@@ -49,7 +50,7 @@ class EventFdCompletionWakeupTest {
 
     @Test
     fun `signal makes the owned eventfd readable until the reactor drains it`() {
-        EventFdCompletionWakeup.create(LinuxNative).use { wakeup ->
+        EventFdCompletionWakeup.create(LinuxNative).retireAfter { wakeup ->
             NativeArena.ofConfined().use { arena ->
                 val pollFd = PollFdSegment.of(arena.allocate(Layouts.POLLFD))
                 pollFd.setFd(wakeup.pollFd)
@@ -86,15 +87,15 @@ class EventFdCompletionWakeupTest {
         val number = wakeup.pollFd
         val replacements = mutableListOf<EventFdCompletionWakeup>()
         try {
-            kotlin.test.assertSame(failure, kotlin.test.assertFailsWith<IllegalStateException> { wakeup.close() })
+            kotlin.test.assertSame(failure, kotlin.test.assertFailsWith<IllegalStateException> { wakeup.retire() })
             repeat(64) { if (replacements.none { it.pollFd == number }) replacements.add(EventFdCompletionWakeup.create(original)) }
             val replacement = checkNotNull(replacements.firstOrNull { it.pollFd == number })
-            kotlin.test.assertSame(failure, kotlin.test.assertFailsWith<IllegalStateException> { wakeup.close() })
+            kotlin.test.assertSame(failure, kotlin.test.assertFailsWith<IllegalStateException> { wakeup.retire() })
             assertEquals(1, closes)
             replacement.signal()
             replacement.drain()
         } finally {
-            replacements.forEach { it.close() }
+            replacements.forEach { it.retire() }
         }
     }
 
@@ -137,7 +138,7 @@ class EventFdCompletionWakeupTest {
         }
         try {
             check(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
-            kotlin.test.assertFailsWith<IllegalStateException> { wakeup.close() }
+            kotlin.test.assertFailsWith<IllegalStateException> { wakeup.retire() }
             assertEquals(0, closes)
         } finally {
             release.countDown()
@@ -145,7 +146,7 @@ class EventFdCompletionWakeupTest {
         }
         check(!worker.isAlive)
         kotlin.test.assertNull(error.get())
-        wakeup.close()
+        wakeup.retire()
         assertEquals(1, closes)
     }
 
@@ -194,7 +195,7 @@ class EventFdCompletionWakeupTest {
                 java.util.concurrent.atomic
                 .AtomicReference<Throwable?>()
             }
-            val callers = outcomes.map { outcome -> Thread.ofPlatform().start { outcome.set(runCatching { wakeup.close() }.exceptionOrNull()) } }
+            val callers = outcomes.map { outcome -> Thread.ofPlatform().start { outcome.set(runCatching { wakeup.retire() }.exceptionOrNull()) } }
             callers.forEach {
                 it.join(5000)
                 check(!it.isAlive)
@@ -207,8 +208,8 @@ class EventFdCompletionWakeupTest {
         }
         check(!worker.isAlive)
         kotlin.test.assertNull(error.get())
-        wakeup.close()
-        wakeup.close()
+        wakeup.retire()
+        wakeup.retire()
         assertEquals(1, closes.get())
     }
 
@@ -229,8 +230,8 @@ class EventFdCompletionWakeupTest {
             }
         }
         val wakeup = EventFdCompletionWakeup.create(engine)
-        kotlin.test.assertSame(fatal, kotlin.test.assertFailsWith<AssertionError> { wakeup.close() })
-        kotlin.test.assertSame(fatal, kotlin.test.assertFailsWith<AssertionError> { wakeup.close() })
+        kotlin.test.assertSame(fatal, kotlin.test.assertFailsWith<AssertionError> { wakeup.retire() })
+        kotlin.test.assertSame(fatal, kotlin.test.assertFailsWith<AssertionError> { wakeup.retire() })
         assertEquals(1, closes)
     }
 
@@ -251,9 +252,9 @@ class EventFdCompletionWakeupTest {
             }
         }
         val wakeup = EventFdCompletionWakeup.create(engine)
-        val first = kotlin.test.assertIs<SessionRetirement.Unknown>(wakeup.retire())
+        val first = kotlin.test.assertIs<SessionRetirement.Unknown>(wakeup.retireWithStatus())
         kotlin.test.assertSame(failure, first.failure)
-        val second = kotlin.test.assertIs<SessionRetirement.Unknown>(wakeup.retire())
+        val second = kotlin.test.assertIs<SessionRetirement.Unknown>(wakeup.retireWithStatus())
         kotlin.test.assertSame(failure, second.failure)
         assertEquals(1, attempts)
     }
@@ -288,14 +289,14 @@ class EventFdCompletionWakeupTest {
         }
         try {
             check(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
-            kotlin.test.assertSame(SessionRetirement.Pending, wakeup.retire())
+            kotlin.test.assertSame(SessionRetirement.Pending, wakeup.retireWithStatus())
         } finally {
             release.countDown()
             worker.join(5000)
         }
         check(!worker.isAlive)
         kotlin.test.assertNull(problem.get())
-        kotlin.test.assertSame(SessionRetirement.Complete, wakeup.retire())
+        kotlin.test.assertSame(SessionRetirement.Complete, wakeup.retireWithStatus())
     }
 
     @Test
@@ -314,8 +315,8 @@ class EventFdCompletionWakeupTest {
             }
         }
         val wakeup = EventFdCompletionWakeup.create(engine)
-        val first = kotlin.test.assertIs<SessionRetirement.Unknown>(wakeup.retire())
-        val second = kotlin.test.assertIs<SessionRetirement.Unknown>(wakeup.retire())
+        val first = kotlin.test.assertIs<SessionRetirement.Unknown>(wakeup.retireWithStatus())
+        val second = kotlin.test.assertIs<SessionRetirement.Unknown>(wakeup.retireWithStatus())
         kotlin.test.assertSame(first.failure, second.failure)
         assertEquals(1, attempts)
     }

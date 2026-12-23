@@ -1,5 +1,6 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.Deadline
 import jdk.net.ExtendedSocketOptions
 import java.io.EOFException
@@ -109,7 +110,7 @@ internal class PortalAuditSession(
     private val monitor: PortalAuditMonitor,
     private val group: String,
     startCollector: Boolean = true,
-) : AutoCloseable {
+) : Retireable {
     private val watching = CountDownLatch(1)
     private val identified = CountDownLatch(1)
     private var lastEvent = -1L
@@ -149,7 +150,7 @@ internal class PortalAuditSession(
         }
     }
 
-    override fun close() {
+    override fun retire() {
         enabled = false
         monitor.retired(id)
         var interrupted = Thread.interrupted()

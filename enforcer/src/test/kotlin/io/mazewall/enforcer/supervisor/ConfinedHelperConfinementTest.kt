@@ -14,6 +14,7 @@ import io.mazewall.platform.engine.NativeFileSystem
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
@@ -61,8 +62,8 @@ class ConfinedHelperConfinementTest {
             LinuxNative.setEngine(engine)
             val native = LinuxNative.snapshot()
             val observer = HelperSecurityObservation()
-            PreparedPath.open(application, native).use { root ->
-                PreparedPath.open(support, native).use { runtime ->
+            PreparedPath.open(application, native).retireAfter { root ->
+                PreparedPath.open(support, native).retireAfter { runtime ->
                     val base = ConfinedHelperTestData.manifest()
                     val capabilities = listOf(
                         base.capabilities[0].copy(identity = observer.observeRoot(root.descriptor)),
@@ -78,7 +79,7 @@ class ConfinedHelperConfinementTest {
                         ),
                     )
                     val manifest = ConfinedManifest.create(base.binding.owner, base.ancestry, capabilities)
-                    ConfinedHelperConfinement(native, observer, -1).use { confinement ->
+                    ConfinedHelperConfinement(native, observer, -1).retireAfter { confinement ->
                         confinement.adopt(
                             capabilities[0],
                             io.mazewall.ffi.enforcer.internal
@@ -309,7 +310,7 @@ class ConfinedHelperConfinementTest {
     fun `genuine O_PATH identity uses fd metadata and rejects missing or invalid mount info`() {
         val native = LinuxNative.snapshot()
         val file = Files.writeString(directory.resolve("support.jar"), "bytes")
-        PreparedPath.open(file, native).use { pin ->
+        PreparedPath.open(file, native).retireAfter { pin ->
             val observation = HelperSecurityObservation().observeRoot(pin.descriptor)
             assertEquals(HelperObjectKind.Regular, observation.kind)
             assertEquals(Files.readAttributes(pin.descriptorPath(), java.nio.file.attribute.BasicFileAttributes::class.java).fileKey().toString(), observation.key)
@@ -321,7 +322,7 @@ class ConfinedHelperConfinementTest {
             Files.move(file, directory.resolve("moved.jar"))
             assertEquals(observation, HelperSecurityObservation().observeRoot(pin.descriptor))
         }
-        PreparedPath.open(directory, native).use { pin -> assertEquals(HelperObjectKind.Directory, HelperSecurityObservation().observeRoot(pin.descriptor).kind) }
+        PreparedPath.open(directory, native).retireAfter { pin -> assertEquals(HelperObjectKind.Directory, HelperSecurityObservation().observeRoot(pin.descriptor).kind) }
     }
 
     @Test
@@ -329,12 +330,12 @@ class ConfinedHelperConfinementTest {
         val native = LinuxNative.snapshot()
         val file = Files.writeString(directory.resolve("result"), "allowed")
         val observations = HelperSecurityObservation()
-        PreparedPath.open(file, native).use { pin ->
-            PreparedPath.open(Path.of("/proc/self/fd"), native).use { proc ->
+        PreparedPath.open(file, native).retireAfter { pin ->
+            PreparedPath.open(Path.of("/proc/self/fd"), native).retireAfter { proc ->
                 val reopen = io.mazewall.ffi.enforcer.internal
                     .OwnedProcFdReopen(native) { Files.readAttributes(it, java.nio.file.attribute.BasicFileAttributes::class.java) }
                 val result = reopen.reopenRegular(SupervisorOwnedFd(pin.descriptor, native.fileSystem), SupervisorOwnedFd(proc.descriptor, native.fileSystem)) as SupervisorDescriptorResult.Opened
-                result.descriptor.use {
+                result.descriptor.retireAfter {
                     assertEquals(observations.observeRoot(pin.descriptor).key, observations.observeReadable(it.handle, native))
                 }
                 assertFails { observations.observeReadable(pin.descriptor, native) }
@@ -361,7 +362,7 @@ class ConfinedHelperConfinementTest {
                     native.fileSystem.open(arena.allocateFrom(path.toString()), OpenFlags(flags or NativeConstants.O_CLOEXEC)),
                     native,
                 ) as SupervisorDescriptorResult.Opened
-                opened.descriptor.use { owner ->
+                opened.descriptor.retireAfter { owner ->
                     val status = native.raw.fcntl(owner.handle, NativeConstants.F_GETFL, 0).getOrThrow("entropy flags")
                     assertEquals(allowed, observer.isRuntimeEntropy(Path.of("/proc/self/fd/${owner.handle.value}"), status), "$path flags=$flags")
                 }
@@ -435,7 +436,7 @@ class ConfinedHelperConfinementTest {
         )) {
             ConfinedHelperChannelTest.Fixture(81108).use { wire ->
             val observer = HelperSecurityObservation()
-            ConfinedHelperConfinement(LinuxNative.snapshot(), observer, wire.socket.value).use { confinement ->
+            ConfinedHelperConfinement(LinuxNative.snapshot(), observer, wire.socket.value).retireAfter { confinement ->
                 val manifest = ConfinedHelperTestData.manifest()
                 val cap = ConfinedDeadline(5_000_000_000)
                 wire.input(ConfinedHelperProtocol.encode(ConfinedHelperProtocol.Frame.Setup(manifest, cap)))
@@ -451,7 +452,7 @@ class ConfinedHelperConfinementTest {
     fun `Main rejection send failure cannot mask the setup failure`() =
         ConfinedHelperChannelTest.Fixture(81109).use { wire ->
         val observer = HelperSecurityObservation()
-        ConfinedHelperConfinement(LinuxNative.snapshot(), observer, wire.socket.value).use { confinement ->
+        ConfinedHelperConfinement(LinuxNative.snapshot(), observer, wire.socket.value).retireAfter { confinement ->
             val manifest = ConfinedHelperTestData.manifest()
             val failure = ConfinedHelperRejection(ConfinedRejectReason.Permission, 13)
             wire.input(ConfinedHelperProtocol.encode(ConfinedHelperProtocol.Frame.Setup(manifest, ConfinedDeadline(5_000_000_000))))
@@ -490,14 +491,14 @@ class ConfinedHelperConfinementTest {
                 LinuxNative.SyscallResult.Error(errno, -1L)
             }
             val observer = HelperSecurityObservation()
-            ConfinedHelperConfinement(LinuxNative.snapshot(), observer, wire.socket.value).use { confinement ->
+            ConfinedHelperConfinement(LinuxNative.snapshot(), observer, wire.socket.value).retireAfter { confinement ->
                 val manifest = ConfinedHelperTestData.manifest()
                 val cap = ConfinedDeadline(5_000_000_000)
                 wire.input(ConfinedHelperProtocol.encode(ConfinedHelperProtocol.Frame.Setup(manifest, cap)))
-                val failure = assertFails { SocketHelperMain.serveConfined(wire.channel, confinement, observer, wire.native) { owner.close() } }
+                val failure = assertFails { SocketHelperMain.serveConfined(wire.channel, confinement, observer, wire.native) { owner.retire() } }
                 assertIs<IllegalStateException>(failure, "Existing close exception compatibility")
                 assertFalse(owner.handle.isLiveForIo())
-                owner.close()
+                owner.retire()
                 assertEquals(1, closes)
                 val reason = if (errno == 5) ConfinedRejectReason.RuntimeClosure else ConfinedRejectReason.Permission
                 assertContentEquals(ConfinedHelperProtocol.encode(ConfinedHelperProtocol.Frame.Rejected(manifest.binding, reason, errno, cap)), wire.outgoing.toByteArray())
@@ -545,6 +546,6 @@ class ConfinedHelperConfinementTest {
             "$text\n".toByteArray()
         }).requireRuntimeMappings(manifest, native)
 
-        override fun close() = pin.close()
+        override fun close() = pin.retire()
     }
 }

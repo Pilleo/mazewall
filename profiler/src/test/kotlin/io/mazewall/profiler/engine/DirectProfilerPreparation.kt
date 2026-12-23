@@ -31,7 +31,7 @@ internal fun directProfilerPreparation(reader: ProfilerMemoryReader): ProfilerPr
     object : ProfilerPreparationJob {
         override val result = future
 
-        override fun close() {
+        override fun retire() {
             result.cancel(false)
         }
     }

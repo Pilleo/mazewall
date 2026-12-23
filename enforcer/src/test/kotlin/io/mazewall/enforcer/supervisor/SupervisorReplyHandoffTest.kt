@@ -24,8 +24,8 @@ class SupervisorReplyHandoffTest {
     fun `abandoned descriptor-bearing effect closes once and cannot be transferred`(secureExec: Boolean) {
         val fixture = SupervisorBoundaryFixture()
         val handoff = SupervisorReplyHandoff(effect(fixture, secureExec))
-        handoff.close()
-        handoff.close()
+        handoff.retire()
+        handoff.retire()
         NativeArena.ofConfined().use { arena ->
             with(arena) {
                 assertThrows(IllegalStateException::class.java) { handoff.transferTo(interpreter(fixture), SupervisorReplyContext(42, fixture.context(arena).response)) }
@@ -46,8 +46,8 @@ class SupervisorReplyHandoffTest {
             throw cleanup
         }
         val handoff = SupervisorReplyHandoff(effect(fixture, secureExec = true))
-        val escaped = assertThrows(primary.javaClass) { handoff.use { throw primary } }
-        handoff.close()
+        val escaped = assertThrows(primary.javaClass) { handoff.retireAfter { throw primary } }
+        handoff.retire()
         assertSame(primary, escaped)
         assertEquals(listOf(cleanup), escaped.suppressed.toList())
         assertEquals(listOf(51002), fixture.closed)
@@ -66,11 +66,11 @@ class SupervisorReplyHandoffTest {
         NativeArena.ofConfined().use { arena ->
             with(arena) {
                 val context = SupervisorReplyContext(42, fixture.context(arena).response)
-                assertSame(fatal, assertThrows(OutOfMemoryError::class.java) { handoff.use { it.transferTo(interpreter(fixture), context) } })
+                assertSame(fatal, assertThrows(OutOfMemoryError::class.java) { handoff.retireAfter { it.transferTo(interpreter(fixture), context) } })
                 assertThrows(IllegalStateException::class.java) { handoff.transferTo(interpreter(fixture), context) }
             }
         }
-        handoff.close()
+        handoff.retire()
         assertEquals(listOf(51002), fixture.closed)
         assertEquals(listOf(KernelReply(42, 0, 0, true)), fixture.replies)
     }
@@ -89,8 +89,8 @@ class SupervisorReplyHandoffTest {
                 val context = SupervisorReplyContext(42, fixture.context(arena).response)
                 effects.forEach { effect ->
                     val handoff = SupervisorReplyHandoff(effect)
-                    handoff.close()
-                    handoff.close()
+                    handoff.retire()
+                    handoff.retire()
                     assertThrows(IllegalStateException::class.java) { handoff.transferTo(interpreter(fixture), context) }
                 }
             }

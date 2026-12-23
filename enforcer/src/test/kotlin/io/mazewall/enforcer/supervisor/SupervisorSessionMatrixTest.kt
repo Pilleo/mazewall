@@ -65,7 +65,7 @@ class SupervisorSessionMatrixTest {
                 case.configure(fixture)
                 NativeArena.ofConfined().use { arena ->
                     with(arena) {
-                        fixture.handler().use { handler ->
+                        fixture.handler().retireAfter { handler ->
                             handler
                                 .beginNotification(
                                     fixture.notification(arena, case.nr),
@@ -73,7 +73,7 @@ class SupervisorSessionMatrixTest {
                                     fixture.listener,
                                     fixture.socket,
                                     Deadline.afterMillis(case.deadlineMillis),
-                                ).use { work ->
+                                ).retireAfter { work ->
                                     if (case.expectedFailureErrno != null) {
                                         val failure = assertThrows(ControlSocketFailure::class.java) {
                                             pollUntilDone(work)

@@ -231,7 +231,7 @@ public object SupervisorSeccompNotifInstaller {
     }
 
     /** Pre-armed pre-Landlock daemon thread so coordinator and listener threads keep Tier-1-only credentials. */
-    internal class UncontainedCoordinator private constructor() : AutoCloseable {
+    internal class UncontainedCoordinator private constructor() : Retireable {
         private val started = CountDownLatch(1)
         private val armed = CountDownLatch(1)
         private val claimed = AtomicBoolean(false)
@@ -260,7 +260,7 @@ public object SupervisorSeccompNotifInstaller {
             return thread
         }
 
-        override fun close() {
+        override fun retire() {
             if (claimed.compareAndSet(false, true)) {
                 armed.countDown()
                 joinUninterruptibly(thread)
@@ -276,7 +276,7 @@ public object SupervisorSeccompNotifInstaller {
                 val coordinator = start()
                 return io.mazewall.platform.fd.ResourceRetirement.runWithCleanup(
                     action = { block(coordinator) },
-                    cleanup = { attempt(coordinator::close) },
+                    cleanup = { attempt(coordinator::retire) },
                 )
             }
 

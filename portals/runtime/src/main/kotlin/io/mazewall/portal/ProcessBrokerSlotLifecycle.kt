@@ -7,6 +7,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.NativeCloseFailure
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.SocketManager
@@ -192,7 +193,7 @@ internal class WorkerRetirementTracker(
     fun retireEndpoint(
         cleanup: CleanupCollector,
         label: String,
-        audit: AutoCloseable?,
+        audit: Retireable?,
         auditCanary: Path?,
         landlockCanary: Path?,
         endpoint: PrivateUnixEndpoint?,
@@ -200,7 +201,7 @@ internal class WorkerRetirementTracker(
     ) {
         if (endpointRetired) return
         if (!finalizeAbsent) {
-            audit?.let { session -> cleanup.attempt("$label audit session") { session.close() } }
+            audit?.let { session -> cleanup.attempt("$label audit session") { session.retire() } }
             return
         }
         if (
@@ -602,7 +603,7 @@ internal object WorkerResourceRetirement {
     fun retireEndpointResources(
         cleanup: CleanupCollector,
         label: String,
-        audit: AutoCloseable?,
+        audit: Retireable?,
         auditCanary: Path?,
         landlockCanary: Path?,
         endpoint: PrivateUnixEndpoint?,
@@ -619,10 +620,10 @@ internal object WorkerResourceRetirement {
             return done
         }
 
-        val auditRetired = audit?.let { session -> retireStep("$label audit session") { session.close() } } ?: true
+        val auditRetired = audit?.let { session -> retireStep("$label audit session") { session.retire() } } ?: true
         val auditCanaryRetired = auditCanary?.let { canary -> retireStep("$label audit canary") { val _ = Files.deleteIfExists(canary) } } ?: true
         val landlockCanaryRetired = landlockCanary?.let { canary -> retireStep("$label landlock canary") { val _ = Files.deleteIfExists(canary) } } ?: true
-        val endpointRetired = endpoint?.let { owned -> retireStep("$label endpoint") { owned.close() } } ?: true
+        val endpointRetired = endpoint?.let { owned -> retireStep("$label endpoint") { owned.retire() } } ?: true
         return auditRetired && auditCanaryRetired && landlockCanaryRetired && endpointRetired
     }
 }

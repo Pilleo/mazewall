@@ -268,7 +268,7 @@ internal class SupervisorDaemonManager
                 if (process.isAlive) triggerDaemonShutdown(context.socketPath, process)
             }
             cleanup.attempt {
-                resources.close()
+                resources.retire()
                 ownedResources = null
             }
         }
@@ -276,9 +276,9 @@ internal class SupervisorDaemonManager
     }
 
     private fun retirePendingResources() {
-        pendingStartup?.close()
+        pendingStartup?.retire()
         if (provisioning != PoolProvisioning.PrestartedConfined) pendingStartup = null
-        ownedResources?.close()
+        ownedResources?.retire()
         ownedResources = null
     }
 

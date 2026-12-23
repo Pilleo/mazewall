@@ -34,7 +34,7 @@ class SupervisorReplyInterpreterMatrixTest {
             with(arena) {
                 interpreter(fixture)
                     .prepareSecureExec(effect, SupervisorReplyContext(42, fixture.context(arena).response), Deadline.afterMillis(1_000))
-                    .use { work ->
+                    .retireAfter { work ->
                         work.poll()
                         val ready = work.poll() as io.mazewall.platform.seccomp.daemon.NotificationProgress.Ready
                         ready.reply()

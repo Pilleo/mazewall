@@ -25,6 +25,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.close
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.TestFileDescriptors
 import io.mazewall.platform.lifecycle.testAcquisition
 import io.mazewall.platform.subprocess.ChildCloseStrategy
@@ -180,7 +181,7 @@ internal class SealedHelperPreparationAndCeilingTest {
                 SubprocessLandlockComposer.prepareSealedHelperCeiling(config, abi = 3, native = engine)
             }
 
-            SubprocessLandlockComposer.prepareSealedHelperCeiling(config, abi = 8, native = engine).use { ruleset ->
+            SubprocessLandlockComposer.prepareSealedHelperCeiling(config, abi = 8, native = engine).retireAfter { ruleset ->
                 assertTrue(ruleset.netRestricted)
                 assertTrue(ruleset.ipcScoped)
                 assertEquals(8, ruleset.abi)
@@ -189,7 +190,7 @@ internal class SealedHelperPreparationAndCeilingTest {
             val denySpec =
                 tcpSpec.withCompiledRules(setOf(ro), setOf(rw), emptySet(), ProcAccess.NONE, ProcessNetworkPolicy.DenyAll)
             val denyConfig = SealedHelperLandlockConfig(tempDir, listOf(jarFile), listOf(denySpec), linkages)
-            SubprocessLandlockComposer.prepareSealedHelperCeiling(denyConfig, abi = 1, native = engine).use { ruleset ->
+            SubprocessLandlockComposer.prepareSealedHelperCeiling(denyConfig, abi = 1, native = engine).retireAfter { ruleset ->
                 assertFalse(ruleset.netRestricted)
                 assertFalse(ruleset.ipcScoped)
             }
@@ -259,7 +260,7 @@ internal class SealedHelperPreparationAndCeilingTest {
                     arch = Arch.AMD64,
                 )
             assertNotNull(started.reaper)
-            started.stderrDrain.close()
+            started.stderrDrain.retire()
             if (started.controlSocket.isLiveForIo()) {
                 started.controlSocket.close(engine.fileSystem)
             }
@@ -296,7 +297,7 @@ internal class SealedHelperPreparationAndCeilingTest {
             )
         } finally {
             shutdownFlag.set(true)
-            poller.close()
+            poller.retire()
         }
     }
 
@@ -322,7 +323,7 @@ internal class SealedHelperPreparationAndCeilingTest {
                     rejectAnyAncillary: Boolean,
                 ): SeqpacketMessage? = replies.poll()
 
-                override fun close() = Unit
+                override fun retire() = Unit
             }
         var nextGen = 700
 
@@ -373,7 +374,7 @@ internal class SealedHelperPreparationAndCeilingTest {
 
             // Shutdown ack on close
             replies.put(SeqpacketMessage(SealedSpawnerProtocol.encodeResponse(SealedSpawnerResponse.Ack), emptyList()))
-            client.close()
+            client.retire()
 
             // Malformed FD count closes FDs, sends forced kill, throws IOException, and poisons fail-closed
             replies.clear()
@@ -386,7 +387,7 @@ internal class SealedHelperPreparationAndCeilingTest {
             assertFalse(malformedClient.isOpen)
         } finally {
             shutdownFlag.set(true)
-            poller.close()
+            poller.retire()
         }
     }
 
@@ -427,9 +428,9 @@ internal class SealedHelperPreparationAndCeilingTest {
             assertTrue(closedBarrier.await(5, TimeUnit.SECONDS), "Expected stderr drain to finish on pipe EOF")
             val snapped = drain.snapshot()
             assertTrue(snapped.endsWith("...[truncated]"), "Expected truncated stderr snapshot but got length=${snapped.length}")
-            drain.close()
+            drain.retire()
         } finally {
-            poller.close()
+            poller.retire()
         }
     }
 }

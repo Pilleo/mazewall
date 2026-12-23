@@ -1,4 +1,6 @@
 package io.mazewall.profiler.internal.engine
+
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.process.JavaAgentSelection
 import io.mazewall.platform.process.JvmChildProcess
 import io.mazewall.platform.process.JvmChildSpec
@@ -33,7 +35,7 @@ internal class ProfilerPreparationPool(
     capacity: Int = 64,
     private val launch: () -> Process = ::launchPreparationChild,
 ) : ProfilerPreparation,
-    AutoCloseable {
+    Retireable {
     private val workers = ThreadPoolExecutor(
         parallelism,
         parallelism,
@@ -134,11 +136,11 @@ internal class ProfilerPreparationPool(
         return job
     }
 
-    override fun close() {
+    override fun retire() {
         val retirement = io.mazewall.platform.fd
             .ResourceRetirement()
         retirement.attempt { workers.shutdown() }
-        retirement.attempt { jobs.forEach(Job::close) }
+        retirement.attempt { jobs.forEach(Job::retire) }
         retirement.attempt { children.forEach { it.toHandle().destroyForcibly() } }
         try {
             if (!workers.awaitTermination(CLOSE_SECONDS, TimeUnit.SECONDS)) {
@@ -187,7 +189,7 @@ internal class ProfilerPreparationPool(
             jobs.remove(this)
         }
 
-        override fun close() {
+        override fun retire() {
             synchronized(this) {
                 result.completeExceptionally(cancellation)
                 // Process.destroyForcibly also closes pipe streams and can wait for a concurrent read.

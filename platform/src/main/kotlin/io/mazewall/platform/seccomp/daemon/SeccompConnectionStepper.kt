@@ -16,6 +16,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.socket.SocketManager
@@ -37,7 +38,7 @@ public sealed interface PreludeOutcome {
 
 /** Connection-owned one-shot admission; its producer retains the original setup. */
 @MazewallInternal
-public interface LiveListenerAdmission : AutoCloseable
+public interface LiveListenerAdmission : Retireable
 
 @MazewallInternal
 public class SeccompConnectionHooks(

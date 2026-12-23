@@ -18,10 +18,11 @@ class PlatformFaultMatrixTest {
                         syscallResult = LinuxNative.SyscallResult.Success((nextFd++).toLong())
                     }
                 control.checkpoint("eventfd")
-                EventFdCompletionWakeup.create(engine) { arena ->
+                EventFdCompletionWakeup
+                    .create(engine) { arena ->
                     control.checkpoint("alloc-buffer")
                     arena.allocate(8L)
-                }
+                }.let { wakeup -> AutoCloseable(wakeup::retire) }
             }
         assertEquals(listOf("eventfd", "alloc-buffer", "alloc-buffer"), report.discoveredCheckpoints)
         assertTrue(report.executedFaultRuns >= 6)

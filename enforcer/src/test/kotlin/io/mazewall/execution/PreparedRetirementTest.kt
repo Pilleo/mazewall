@@ -76,7 +76,7 @@ class PreparedRetirementTest {
         }
         val failure = AtomicReference<Throwable?>()
         val name = "prepared-retirement-real-fd-${pin.descriptor.value}"
-        val retirement = PreparedRetirement(name, { worker.join() }, { synchronized(monitor) { pin.close() } }, { failure.set(it) })
+        val retirement = PreparedRetirement(name, { worker.join() }, { synchronized(monitor) { pin.retire() } }, { failure.set(it) })
         retirement.start()
         try {
             assertTrue(validationEntered.await(2, TimeUnit.SECONDS))
@@ -118,11 +118,11 @@ class PreparedRetirementTest {
         val retirement = PreparedRetirement(name, {}, {
             val fold = ResourceRetirement()
             fold.attempt {
-                first.close()
+                first.retire()
                 throw ordinary
             }
             fold.attempt {
-                second.close()
+                second.retire()
                 throw fatal
             }
             fold.finish()
@@ -151,7 +151,7 @@ class PreparedRetirementTest {
         val pin = PreparedPath.open(Files.writeString(directory.resolve("unreleased"), "data"), LinuxNative.snapshot())
         val failure = IllegalStateException("physical worker wait aborted")
         val recorded = AtomicReference<Throwable?>()
-        val retirement = PreparedRetirement("prepared-retirement-abort-${pin.descriptor.value}", { throw failure }, { pin.close() }, { recorded.set(it) })
+        val retirement = PreparedRetirement("prepared-retirement-abort-${pin.descriptor.value}", { throw failure }, { pin.retire() }, { recorded.set(it) })
         retirement.start()
         try {
             retirement.request()
@@ -163,7 +163,7 @@ class PreparedRetirementTest {
             assertTrue(recorded.get() === failure)
             assertTrue(pin.descriptor.isLiveForIo(), "An aborted wait cannot discard a genuine unreleased owner")
         } finally {
-            pin.close()
+            pin.retire()
         }
     }
 }

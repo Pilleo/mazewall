@@ -66,7 +66,7 @@ class DirectResolutionCaptureTest {
                         result.close()
                     }
                 } finally {
-                    assertEquals(DirectResolutionCapture.Retirement.Complete(null), owner.retire())
+                    assertEquals(DirectResolutionCapture.Retirement.Complete(null), owner.retireWithResult())
                 }
             }
         }
@@ -102,7 +102,7 @@ class DirectResolutionCaptureTest {
                 assertEquals(PreparedResolutionRetirement.Pending(null), publicOwner.retirement())
                 kotlin.test.assertFailsWith<PreparedResolutionPendingException> { publicOwner.close() }
                 kotlin.test.assertFailsWith<PreparedResolutionPendingException> { result.close() }
-                assertEquals(DirectResolutionCapture.Retirement.Pending(null), owner.retire())
+                assertEquals(DirectResolutionCapture.Retirement.Pending(null), owner.retireWithResult())
             } finally {
                 release.countDown()
                 worker.join(5000)
@@ -111,7 +111,7 @@ class DirectResolutionCaptureTest {
             check(!worker.isAlive)
             kotlin.test.assertNull(failure.get())
             result.close()
-            assertEquals(DirectResolutionCapture.Retirement.Complete(null), owner.retire())
+            assertEquals(DirectResolutionCapture.Retirement.Complete(null), owner.retireWithResult())
         }
     }
 
@@ -154,7 +154,7 @@ class DirectResolutionCaptureTest {
                 kotlin.test.assertNotSame(first, second)
                 assertSame(failure, first.cause)
                 assertSame(failure, second.cause)
-                assertSame(failure, (owner.retire() as DirectResolutionCapture.Retirement.Unknown).history)
+                assertSame(failure, (owner.retireWithResult() as DirectResolutionCapture.Retirement.Unknown).history)
                 assertTrue(totalAfterFirst >= 2, "sibling slots must still be closed when one slot is unknown")
                 assertEquals(totalAfterFirst, attempts.get(), "subsequent close/retire must not replay any slot")
                 assertTrue(attemptsPerFd.values.all { it == 1 }, "no slot may be attempted more than once")
@@ -192,7 +192,7 @@ class DirectResolutionCaptureTest {
                 val count = attempts.size
                 assertTrue(attempts.values.all { it == 1 })
                 result.close()
-                assertEquals(DirectResolutionCapture.Retirement.Complete(null), owner.retire())
+                assertEquals(DirectResolutionCapture.Retirement.Complete(null), owner.retireWithResult())
                 assertEquals(count, attempts.size)
                 assertTrue(attempts.values.all { it == 1 })
             }
@@ -210,8 +210,8 @@ class DirectResolutionCaptureTest {
         object : URLClassLoader(arrayOf(root.toUri().toURL()), ClassLoader.getPlatformClassLoader()) {}.use { loader ->
             val owner = DirectResolutionCapture.create()
             val failure = kotlin.test.assertFailsWith<IllegalArgumentException> { owner.prepare(RuntimeProfile.HOTSPOT_JIT, policy, loader.loadClass("sample.Selected"), emptySet()) }
-            assertSame(failure, (owner.retire() as DirectResolutionCapture.Retirement.Complete).history)
-            assertSame(failure, (owner.retire() as DirectResolutionCapture.Retirement.Complete).history)
+            assertSame(failure, (owner.retireWithResult() as DirectResolutionCapture.Retirement.Complete).history)
+            assertSame(failure, (owner.retireWithResult() as DirectResolutionCapture.Retirement.Complete).history)
         }
     }
 
@@ -230,7 +230,7 @@ class DirectResolutionCaptureTest {
             } finally {
                 result.close()
             }
-            assertEquals(DirectResolutionCapture.Retirement.Complete(null), owner.retire())
+            assertEquals(DirectResolutionCapture.Retirement.Complete(null), owner.retireWithResult())
         }
     }
 
@@ -241,7 +241,7 @@ class DirectResolutionCaptureTest {
         val owner = DirectResolutionCapture.create()
         val fake = DirectResolutionCapture.Metadata(RuntimeProfile.HOTSPOT_JIT, policy.definition, false, "{}", String::class.java, "fake", "fake")
         kotlin.test.assertFailsWith<IllegalStateException> { PreparedOperationResources.direct(owner, fake) }
-        assertEquals(DirectResolutionCapture.Retirement.Complete(null), owner.retire())
+        assertEquals(DirectResolutionCapture.Retirement.Complete(null), owner.retireWithResult())
     }
 
     @Test
@@ -285,7 +285,7 @@ class DirectResolutionCaptureTest {
                 val totalAfterClose = attempts.get()
                 assertSame(primary, observed)
                 assertTrue(primary.suppressed.any { it === fatal })
-                assertSame(fatal, (owner.retire() as DirectResolutionCapture.Retirement.Unknown).history)
+                assertSame(fatal, (owner.retireWithResult() as DirectResolutionCapture.Retirement.Unknown).history)
                 assertEquals(totalAfterClose, attempts.get())
                 assertTrue(attemptsPerFd.values.all { it == 1 })
             }
@@ -483,7 +483,7 @@ class DirectResolutionCaptureTest {
                         assertTrue(Files.isSameFile(Path.of("/proc/self/fd/$fd"), target), "the actual artifact pin must remain open")
                     }
                 } finally {
-                    assertEquals(DirectResolutionCapture.Retirement.Complete(null), owner.retire())
+                    assertEquals(DirectResolutionCapture.Retirement.Complete(null), owner.retireWithResult())
                 }
             }
         } finally {
@@ -552,13 +552,13 @@ class DirectResolutionCaptureTest {
                 val owner = DirectResolutionCapture.create()
                 owner.capture(policy.definition, emptySet(), loader.loadClass("sample.Selected"))
                 if (fatal) {
-                    assertSame(fault, kotlin.test.assertFailsWith<AssertionError> { owner.retire() })
+                    assertSame(fault, kotlin.test.assertFailsWith<AssertionError> { owner.retireWithResult() })
                 } else {
-                    assertSame(fault, (owner.retire() as DirectResolutionCapture.Retirement.Unknown).history)
+                    assertSame(fault, (owner.retireWithResult() as DirectResolutionCapture.Retirement.Unknown).history)
                 }
                 val count = closes.get()
                 kotlin.test.assertFalse(Files.exists(Path.of("/proc/self/fd/${rootFd.get()}")), "independent sibling root FD must close instead of leaking")
-                assertSame(fault, (owner.retire() as DirectResolutionCapture.Retirement.Unknown).history)
+                assertSame(fault, (owner.retireWithResult() as DirectResolutionCapture.Retirement.Unknown).history)
                 assertEquals(count, closes.get())
                 assertTrue(checkNotNull(replacement.get()).isLiveForIo())
             }
@@ -600,7 +600,7 @@ class DirectResolutionCaptureTest {
                 val owner = DirectResolutionCapture.create()
                 val failure = kotlin.test.assertFailsWith<IllegalArgumentException> { owner.capture(policy.definition, emptySet(), loader.loadClass("sample.Selected")) }
                 assertEquals(2, roots.get(), "grant and artifact root must have been acquired")
-                assertSame(failure, (owner.retire() as DirectResolutionCapture.Retirement.Complete).history)
+                assertSame(failure, (owner.retireWithResult() as DirectResolutionCapture.Retirement.Complete).history)
             }
         } finally {
             LinuxNative.setEngine(previous)
@@ -629,7 +629,7 @@ class DirectResolutionCaptureTest {
                     result.validate()
                 }
             }
-            assertEquals(DirectResolutionCapture.Retirement.Complete(null), owner.retire())
+            assertEquals(DirectResolutionCapture.Retirement.Complete(null), owner.retireWithResult())
         }
     }
 
@@ -694,14 +694,14 @@ class DirectResolutionCaptureTest {
                 }
                 try {
                     check(entered.await(5, TimeUnit.SECONDS))
-                    assertEquals(DirectResolutionCapture.Retirement.Pending(null), owner.retire())
+                    assertEquals(DirectResolutionCapture.Retirement.Pending(null), owner.retireWithResult())
                 } finally {
                     release.countDown()
                     worker.join(5000)
                 }
                 check(!worker.isAlive)
                 kotlin.test.assertNull(error.get())
-                assertEquals(DirectResolutionCapture.Retirement.Complete(null), owner.retire())
+                assertEquals(DirectResolutionCapture.Retirement.Complete(null), owner.retireWithResult())
             }
         } finally {
             release.countDown()
@@ -754,7 +754,7 @@ class DirectResolutionCaptureTest {
                 val failure = kotlin.test.assertFailsWith<IllegalArgumentException> { owner.capture(policy.definition, emptySet(), loader.loadClass("sample.Selected")) }
                 assertTrue(Files.isSameFile(Path.of("/proc/self/fd/${rootFd.get()}"), root))
                 assertTrue(Files.isSameFile(Path.of("/proc/self/fd/${childFd.get()}"), child))
-                assertSame(failure, (owner.retire() as DirectResolutionCapture.Retirement.Complete).history)
+                assertSame(failure, (owner.retireWithResult() as DirectResolutionCapture.Retirement.Complete).history)
                 kotlin.test.assertFalse(Files.exists(Path.of("/proc/self/fd/${rootFd.get()}")))
                 kotlin.test.assertFalse(Files.exists(Path.of("/proc/self/fd/${childFd.get()}")))
             }
@@ -819,15 +819,15 @@ class DirectResolutionCaptureTest {
             val descriptorPath = Path.of("/proc/self/fd/${descriptor.get()}")
             assertTrue(Files.isSameFile(descriptorPath, backup))
             retirementStarted = true
-            val retired = actualOwner.retire() as DirectResolutionCapture.Retirement.Complete
+            val retired = actualOwner.retireWithResult() as DirectResolutionCapture.Retirement.Complete
             assertSame(failure, retired.history)
             assertEquals(1, closeCalls.get())
             assertTrue(!Files.exists(descriptorPath))
-            assertSame(failure, (actualOwner.retire() as DirectResolutionCapture.Retirement.Complete).history)
+            assertSame(failure, (actualOwner.retireWithResult() as DirectResolutionCapture.Retirement.Complete).history)
             assertEquals(1, closeCalls.get())
         } finally {
             try {
-                if (!retirementStarted) owner?.retire()
+                if (!retirementStarted) owner?.retireWithResult()
             } finally {
                 LinuxNative.setEngine(previous)
             }
@@ -841,10 +841,10 @@ class DirectResolutionCaptureTest {
             override fun toString(): String = directory.resolve("nonexistent-display-only").toString()
         }
         val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(actual).build()
-        PreparedResourceSet.capture(policy.definition, LinuxNative.snapshot(), setOf(path)).use { it.validate() }
+        PreparedResourceSet.capture(policy.definition, LinuxNative.snapshot(), setOf(path)).retireAfter { it.validate() }
         val owner = DirectResolutionCapture.create()
         owner.capture(policy.definition, setOf(path))
-        assertEquals(DirectResolutionCapture.Retirement.Complete(null), owner.retire())
+        assertEquals(DirectResolutionCapture.Retirement.Complete(null), owner.retireWithResult())
     }
 
     @Test
@@ -854,7 +854,7 @@ class DirectResolutionCaptureTest {
         val forged = PreparedPath.DirectSlot(owner, source, directory.resolve("never-created"))
         kotlin.test.assertFailsWith<IllegalStateException> { forged.open() }
         kotlin.test.assertFailsWith<IllegalStateException> { forged.closeOwned() }
-        assertEquals(DirectResolutionCapture.Retirement.Complete(null), owner.retire())
+        assertEquals(DirectResolutionCapture.Retirement.Complete(null), owner.retireWithResult())
     }
 }
 
@@ -875,13 +875,13 @@ object DirectCaptureBootProbe {
                     result.validate()
                 }
             }
-            assertEquals(DirectResolutionCapture.Retirement.Complete(null), owner.retire())
+            assertEquals(DirectResolutionCapture.Retirement.Complete(null), owner.retireWithResult())
             println("DIRECT_BOOT_ASSOCIATED")
             return
         }
         val failure = kotlin.test.assertFailsWith<IllegalArgumentException> { owner.capture(policy.definition, emptySet(), selected) }
         assertTrue(checkNotNull(failure.message).contains("Unsupported Boot loader implementation bytes"))
-        assertSame(failure, (owner.retire() as DirectResolutionCapture.Retirement.Complete).history)
+        assertSame(failure, (owner.retireWithResult() as DirectResolutionCapture.Retirement.Complete).history)
         println("DIRECT_REJECTED_LOADER")
     }
 }

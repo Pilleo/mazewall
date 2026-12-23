@@ -282,7 +282,7 @@ class SealedProcessSpawnerFreshJvmTest : BaseIntegrationTest() {
                 assertTrue(started.reaper.waitFor(5, TimeUnit.SECONDS), "Helper should self-terminate after duplicate SEAL_CATALOG")
             } finally {
                 started.controlSocket.let { if (it.isLiveForIo()) it.run { SubprocessLauncher.closeDescriptorsQuietly(engine, listOf(it)) } }
-                started.stderrDrain.close()
+                started.stderrDrain.retire()
                 started.reaper.destroyForcibly()
             }
         }

@@ -53,7 +53,7 @@ class ProfilerExecutorSnapshotTest {
                 assertFalse(wrapper.snapshot().coverage.complete, name)
             } finally {
                 delegate.shutdownNow()
-                session.close()
+                session.retire()
             }
         }
     }
@@ -82,7 +82,7 @@ class ProfilerExecutorSnapshotTest {
         } finally {
             release.countDown()
             delegate.shutdownNow()
-            session.close()
+            session.retire()
         }
     }
 
@@ -112,7 +112,7 @@ class ProfilerExecutorSnapshotTest {
             assertFalse(wrapper.awaitTermination(1, TimeUnit.MILLISECONDS))
             assertFalse(wrapper.snapshot().coverage.complete)
             // The service closes sessions directly when asked to stop collection early.
-            session.close()
+            session.retire()
             release.countDown()
             assertTrue(wrapper.awaitTermination(5, TimeUnit.SECONDS))
             val coverage = wrapper.snapshot().coverage
@@ -121,7 +121,7 @@ class ProfilerExecutorSnapshotTest {
         } finally {
             release.countDown()
             delegate.shutdownNow()
-            session.close()
+            session.retire()
         }
     }
 
@@ -129,7 +129,7 @@ class ProfilerExecutorSnapshotTest {
     fun `failed collector installation is never mistaken for an unused wrapper`() {
         val session = session()
         assertFailsWith<io.mazewall.enforcer.api.UnsupportedKernelFeatureException> { session.installOnCurrentThread() }
-        session.close()
+        session.retire()
         assertFalse(session.result(Unit).coverage.complete)
     }
 
@@ -141,7 +141,7 @@ class ProfilerExecutorSnapshotTest {
         val delegate = Executors.newSingleThreadExecutor()
         try {
             val wrapper = Profiler.ProfilerExecutorWrapper(delegate, session)
-            session.close()
+            session.retire()
             val result = wrapper.snapshot()
             assertFalse(result.coverage.complete)
             assertEquals(listOf(failure), result.coverage.pathFailures)
@@ -150,7 +150,7 @@ class ProfilerExecutorSnapshotTest {
             assertEquals(listOf(failure), result.coverage.pathFailures)
         } finally {
             delegate.shutdownNow()
-            session.close()
+            session.retire()
         }
     }
 
@@ -158,7 +158,7 @@ class ProfilerExecutorSnapshotTest {
     fun `unused closed collector has no lost work but active collector is not drained`() {
         val session = session()
         assertFalse(session.result(Unit).coverage.complete)
-        session.close()
+        session.retire()
         assertTrue(session.result(Unit).coverage.complete)
     }
 
@@ -178,7 +178,7 @@ class ProfilerExecutorSnapshotTest {
             wrapper.recentLogs.add(openEvent("/tmp/compat-mutation.conf"))
             wrapper.shutdown()
             assertTrue(wrapper.awaitTermination(5, TimeUnit.SECONDS))
-            session.close()
+            session.retire()
 
             val result = wrapper.snapshot()
 
@@ -191,7 +191,7 @@ class ProfilerExecutorSnapshotTest {
             assertFalse(result.toDsl().contains("/tmp/after-snapshot.conf"))
         } finally {
             delegate.shutdownNow()
-            session.close()
+            session.retire()
         }
     }
 

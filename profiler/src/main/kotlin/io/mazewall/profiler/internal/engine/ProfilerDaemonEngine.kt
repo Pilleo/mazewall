@@ -103,7 +103,7 @@ internal class ProfilerDaemonEngine internal constructor(
 
     fun run(block: (() -> Unit)? = null) {
         block?.invoke()
-        preparation.use {
+        preparation.retireAfter {
             if (prewarmPreparation) preparation.prewarm()
             delegate.run()
         }

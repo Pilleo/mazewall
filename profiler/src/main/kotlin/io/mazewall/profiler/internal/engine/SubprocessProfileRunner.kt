@@ -172,7 +172,7 @@ internal object SubprocessProfileRunner {
         stdoutThread?.takeIf(Thread::isAlive)?.let { t -> cleanup.attempt { joinUninterruptibly(t, IO_JOIN_MS) } }
         stderrThread?.takeIf(Thread::isAlive)?.let { t -> cleanup.attempt { joinUninterruptibly(t, IO_JOIN_MS) } }
         if (collectorThread == null || !collectorThread.isAlive) {
-            cleanup.attempt { collector.close() }
+            cleanup.attempt { collector.retire() }
         }
         cleanup.finish()
     }

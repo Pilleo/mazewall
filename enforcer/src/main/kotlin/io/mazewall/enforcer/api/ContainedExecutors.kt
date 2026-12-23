@@ -10,6 +10,7 @@ import io.mazewall.landlock.toFailure
 import io.mazewall.platform.MazewallException
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.SandboxedPath
 import io.mazewall.platform.lifecycle.isUnderAny
 import io.mazewall.platform.lifecycle.resolveReal
@@ -546,7 +547,7 @@ public object ContainedExecutors {
                     )
             }
         }
-        return if (preArmed != null) preArmed.use(run) else run(null)
+        return if (preArmed != null) preArmed.retireAfter(run) else run(null)
     }
 
     private fun installSeccompFilter(

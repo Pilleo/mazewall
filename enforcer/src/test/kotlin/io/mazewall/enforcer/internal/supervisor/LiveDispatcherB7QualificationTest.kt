@@ -56,6 +56,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.seccomp.daemon.PreludeOutcome
 import io.mazewall.platform.seccomp.daemon.SeccompSessionHandler
 import io.mazewall.platform.socket.RealSocketManager
@@ -820,7 +821,7 @@ internal class LiveDispatcherB7QualificationTest {
             }
             val replies = SupervisorReplyInterpreter(mockNative, listener.listener, SupervisorExecRewriteExchange(mockNative, listener.socket))
             val handler = LiveListenerHandler(listener.listener, replies, mockNative, listener.admission, authorizeEffects = true)
-            SeccompSessionHandler(listener.socket, listener.listener, handler, engine = mockNative).use { reactor ->
+            SeccompSessionHandler(listener.socket, listener.listener, handler, engine = mockNative).retireAfter { reactor ->
                 val poll = arena.allocate(Layouts.POLLFD, 2)
                 PollFdSegment.of(poll).setRevents(NativeConstants.POLLIN)
                 val waitEnd = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)

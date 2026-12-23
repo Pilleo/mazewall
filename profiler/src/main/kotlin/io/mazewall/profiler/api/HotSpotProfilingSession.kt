@@ -31,7 +31,7 @@ public class HotSpotProfilingSession internal constructor(
 
     override fun close() {
         try {
-            owner.close()
+            owner.retire()
         } catch (failure: HotSpotSessionFailure) {
             throw HotSpotProfilingException.from(failure)
         }
@@ -65,7 +65,7 @@ public class HotSpotProfilingException internal constructor(
     /** Explicit retry of resource retirement; the original failed collection never becomes policy-complete. */
     public fun retryCleanup() {
         try {
-            owner?.close()
+            owner?.retire()
         } catch (failure: HotSpotSessionFailure) {
             if (failure.owner.snapshot().pendingOwnership) throw from(failure)
         }

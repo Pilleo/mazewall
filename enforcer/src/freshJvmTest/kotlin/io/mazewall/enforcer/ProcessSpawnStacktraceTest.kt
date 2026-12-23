@@ -57,7 +57,7 @@ class ProcessSpawnStacktraceTest {
             .build()
 
         var spawnFailure: java.io.IOException? = null
-        SupervisorInstaller.installSupervisedFilterForThread(policy.definition, scopingPolicy).use {
+        SupervisorInstaller.installSupervisedFilterForThread(policy.definition, scopingPolicy).retireAfter {
             // Initiate a process spawn. The BPF filter should trigger ACT_NOTIFY on vfork/fork/clone
             // because EXECVE is supervised. posix_spawn's child is often unreadable under Yama;
             // fd-based execveat then fail-closes with EPERM instead of CONTINUE on a TOCTOU path.

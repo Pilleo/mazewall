@@ -21,17 +21,17 @@ import kotlin.test.assertTrue
 class SegmentPoolTest {
     @Test
     fun `rentals are zeroed including retained overflow allocations`() {
-        SegmentPool.owned(32L, poolSize = 1).use { pool ->
+        SegmentPool.owned(32L, poolSize = 1).retireAfter { pool ->
             val first = pool.rent()
             val overflow = pool.rent()
             val firstSegment = first.segment
             val overflowSegment = overflow.segment
             first.segment.writeInt(0L, 42)
             overflow.segment.writeInt(0L, 84)
-            first.close()
-            overflow.close()
-            pool.rent().use { next ->
-                pool.rent().use { nextOverflow ->
+            first.retire()
+            overflow.retire()
+            pool.rent().retireAfter { next ->
+                pool.rent().retireAfter { nextOverflow ->
                     assertSame(firstSegment, next.segment)
                     assertSame(overflowSegment, nextOverflow.segment)
                     assertEquals(0, next.segment.readInt(0L))
@@ -44,20 +44,20 @@ class SegmentPoolTest {
 
     @Test
     fun `layout rentals preserve alignment and size`() {
-        SegmentPool.owned(ValueLayout.JAVA_LONG, poolSize = 1).use { pool ->
-            pool.rent().use { lease ->
+        SegmentPool.owned(ValueLayout.JAVA_LONG, poolSize = 1).retireAfter { pool ->
+            pool.rent().retireAfter { lease ->
                 assertEquals(8L, lease.segment.byteSize())
                 assertEquals(0L, lease.segment.address() % ValueLayout.JAVA_LONG.byteAlignment())
                 lease.segment.writeLong(0L, 123L)
             }
-            pool.rent().use { assertEquals(0L, it.segment.readLong(0L)) }
+            pool.rent().retireAfter { assertEquals(0L, it.segment.readLong(0L)) }
         }
     }
 
     @Test
     fun `global pools rent separate correctly sized leases`() {
-        SegmentPool.SECCOMP_NOTIF_POOL.rent().use { notif ->
-            SegmentPool.SECCOMP_NOTIF_RESP_POOL.rent().use { resp ->
+        SegmentPool.SECCOMP_NOTIF_POOL.rent().retireAfter { notif ->
+            SegmentPool.SECCOMP_NOTIF_RESP_POOL.rent().retireAfter { resp ->
                 assertEquals(Layouts.SECCOMP_NOTIF_SIZE, notif.segment.byteSize())
                 assertEquals(Layouts.SECCOMP_NOTIF_RESP_SIZE, resp.segment.byteSize())
             }
@@ -66,13 +66,13 @@ class SegmentPoolTest {
 
     @Test
     fun `concurrent rental never shares an active native address`() {
-        SegmentPool.owned(64L, poolSize = 2).use { pool ->
+        SegmentPool.owned(64L, poolSize = 2).retireAfter { pool ->
             Executors.newFixedThreadPool(8).use { executor ->
                 val active = ConcurrentHashMap.newKeySet<Long>()
                 val futures = (1..8).map {
                     executor.submit {
                         repeat(500) {
-                            pool.rent().use { lease ->
+                            pool.rent().retireAfter { lease ->
                                 val address = lease.segment.address()
                                 assertTrue(active.add(address), "Address already has an active lease")
                                 try {

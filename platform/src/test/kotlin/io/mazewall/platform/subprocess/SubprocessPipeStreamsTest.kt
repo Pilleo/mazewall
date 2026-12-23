@@ -10,6 +10,7 @@ import io.mazewall.ffi.memory.readByte
 import io.mazewall.ffi.memory.writeInt
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.TestFileDescriptors
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -93,7 +94,7 @@ class SubprocessPipeStreamsTest {
             }
         }
 
-        harness.createPoller().use { poller ->
+        harness.createPoller().retireAfter { poller ->
             val readFd = TestFileDescriptors.adopt(50, FileDescriptorRole.Pipe)
             val stream = SubprocessPipeInputStream(harness.engine, poller, readFd)
 
@@ -124,7 +125,7 @@ class SubprocessPipeStreamsTest {
     @Test
     fun `unread pipe never registers with epoll and interruption throws InterruptedIOException`() {
         val harness = PollerHarness()
-        harness.createPoller().use { poller ->
+        harness.createPoller().retireAfter { poller ->
             val pipeFd = TestFileDescriptors.adopt(51, FileDescriptorRole.Pipe)
             val stream = SubprocessPipeInputStream(harness.engine, poller, pipeFd)
             assertTrue(harness.ctlOps.none { (_, fd, _) -> fd == 51 })
@@ -151,7 +152,7 @@ class SubprocessPipeStreamsTest {
             }
         }
 
-        harness.createPoller().use { poller ->
+        harness.createPoller().retireAfter { poller ->
             val inFd = TestFileDescriptors.adopt(52, FileDescriptorRole.Pipe)
             val input = SubprocessPipeInputStream(harness.engine, poller, inFd)
             val parkedReader = CompletableFuture<Throwable?>()
@@ -244,7 +245,7 @@ class SubprocessPipeStreamsTest {
             }
         }
 
-        harness.createPoller(completionExecutor).use { poller ->
+        harness.createPoller(completionExecutor).retireAfter { poller ->
             val reaper = SubprocessReaper.attach(harness.engine, poller, 9001) { Optional.empty() }
             assertEquals(9001L, reaper.pid)
             assertTrue(reaper.isAlive())

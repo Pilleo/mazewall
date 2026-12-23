@@ -238,7 +238,7 @@ public class PreparedOperationResources private constructor(
 
     override fun close() {
         when (storage) {
-            is Storage.Direct -> storage.owner.close()
+            is Storage.Direct -> storage.owner.retire()
             is Storage.Legacy -> synchronized(storage.lock) { if (storage.phase == LegacyPhase.AVAILABLE) retireLegacy(storage) }
         }
     }
@@ -254,8 +254,8 @@ public class PreparedOperationResources private constructor(
         if (legacy.phase == LegacyPhase.CLOSED) return
         legacy.retirementStarted = true
         val cleanup = ResourceRetirement()
-        cleanup.attempt(legacy.resources::close)
-        cleanup.attempt(legacy.artifact::close)
+        cleanup.attempt(legacy.resources::retire)
+        cleanup.attempt(legacy.artifact::retire)
         cleanup.finish()
         legacy.phase = LegacyPhase.CLOSED
     }
@@ -301,10 +301,10 @@ public class PreparedOperationResources private constructor(
                             require(resources.allowsRead(selected.path.resolved)) { "Selected implementation artifact lacks an exact or explicitly reviewed directory read grant" }
                             PreparedOperationResources(runtime, definition, native, resources, selected, strictPaths.isNotEmpty(), CanonicalPolicyArtifact.worker(runtime, policy).toJson())
                         },
-                        rollback = selected::close,
+                        rollback = selected::retire,
                     )
                 },
-                rollback = resources::close,
+                rollback = resources::retire,
             )
         }
     }

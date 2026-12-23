@@ -1,5 +1,7 @@
 package io.mazewall.enforcer.internal.supervisor
 
+import io.mazewall.platform.fd.Retireable
+
 /** No tracee pointers or confined segments cross the worker boundary. */
 internal sealed interface SocketOperation {
     class Connect(
@@ -53,7 +55,7 @@ internal sealed interface SocketHelperResult {
 }
 
 /** Close must terminate/reap the independent process, including a blocked execute. */
-internal interface SocketHelper : AutoCloseable {
+internal interface SocketHelper : Retireable {
     val confinedIdentity: ProcessIdentity? get() = null
 
     fun runConfined(exchange: ConfinedHelperJob) {
@@ -70,9 +72,9 @@ internal interface SocketHelper : AutoCloseable {
 
 internal fun SocketHelperResult.dispose() {
     when (this) {
-        is SocketHelperResult.Accepted -> descriptor.close()
-        is SocketHelperResult.Opened -> descriptor.close()
-        is SocketHelperResult.Authority -> SupervisorReplyHandoff(effect).close()
+        is SocketHelperResult.Accepted -> descriptor.retire()
+        is SocketHelperResult.Opened -> descriptor.retire()
+        is SocketHelperResult.Authority -> SupervisorReplyHandoff(effect).retire()
         SocketHelperResult.Connected, is SocketHelperResult.Failed -> Unit
     }
 }

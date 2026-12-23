@@ -58,7 +58,7 @@ class TraceeAuthorityExecutionTest {
                     Arch.current().execve,
                     longArrayOf(arena.allocateFrom("/bin/true").address(), 0, 0, 0, 0, 0),
                 )
-                TraceeProcAuthority.capture(notification.pid, engine).use { authority ->
+                TraceeProcAuthority.capture(notification.pid, engine).retireAfter { authority ->
                     val execution = TraceeAuthorityExecution(engine, authority, notification, emptyList())
                     val snapshot = execution.prepare()
                     assertEquals(SupervisorRoute.AskJvm, snapshot.route)
@@ -97,22 +97,22 @@ class TraceeAuthorityExecutionTest {
                 val pathAddr = arena.allocateFrom(releaseFile.toString()).address()
                 // 1. Read-only open under directory bypass root -> InjectFd via pinned root openat2
                 val roNotif = SeccompNotification(43, tid, arch.audit, arch.openat, longArrayOf(NativeConstants.AT_FDCWD.toLong(), pathAddr, NativeConstants.O_RDONLY.toLong(), 0, 0, 0))
-                TraceeProcAuthority.capture(tid, LinuxNative).use { authority ->
+                TraceeProcAuthority.capture(tid, LinuxNative).retireAfter { authority ->
                     val exec = TraceeAuthorityExecution(LinuxNative, authority, roNotif, listOf(javaHome.toString()))
                     assertEquals(SupervisorRoute.InjectFd, exec.prepare().route)
                     val effect = assertInstanceOf(SupervisorReplyEffect.AddFdAndReply::class.java, exec.execute(TraceeAuthorityDecision(SupervisorRoute.InjectFd, null)))
-                    effect.descriptor.close()
+                    effect.descriptor.retire()
                 }
                 // 2. Read-only open against exact-file bypass root -> InjectFd via pinned parent dir
-                TraceeProcAuthority.capture(tid, LinuxNative).use { authority ->
+                TraceeProcAuthority.capture(tid, LinuxNative).retireAfter { authority ->
                     val exec = TraceeAuthorityExecution(LinuxNative, authority, roNotif, listOf(releaseFile.toString()))
                     assertEquals(SupervisorRoute.InjectFd, exec.prepare().route)
                     val effect = assertInstanceOf(SupervisorReplyEffect.AddFdAndReply::class.java, exec.execute(TraceeAuthorityDecision(SupervisorRoute.InjectFd, null)))
-                    effect.descriptor.close()
+                    effect.descriptor.retire()
                 }
                 // 3. Mutating O_RDWR open under bypass root -> AskJvm (never fast-path InjectFd)
                 val rwNotif = SeccompNotification(44, tid, arch.audit, arch.openat, longArrayOf(NativeConstants.AT_FDCWD.toLong(), pathAddr, NativeConstants.O_RDWR.toLong(), 0, 0, 0))
-                TraceeProcAuthority.capture(tid, LinuxNative).use { authority ->
+                TraceeProcAuthority.capture(tid, LinuxNative).retireAfter { authority ->
                     val exec = TraceeAuthorityExecution(LinuxNative, authority, rwNotif, listOf(javaHome.toString()))
                     assertEquals(SupervisorRoute.AskJvm, exec.prepare().route)
                 }

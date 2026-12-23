@@ -69,7 +69,7 @@ internal class ProfilerTraceListener(
     private val startupHooks: ListenerStartupHooks = ListenerStartupHooks(),
     private val evidence: BoundedSessionEvidence? = null,
     private val maxDedupEntries: Int = ProfilerRetentionLimits.DEFAULT.maxDedupEntries,
-) : AutoCloseable {
+) : Retireable {
     private sealed interface SocketCloseState {
         data object Open : SocketCloseState
 
@@ -464,7 +464,7 @@ internal class ProfilerTraceListener(
      * This prevents the race condition where the JVM closes the socket FD while the daemon is
      * still writing the last event (sendTraceEvent → write → EPIPE → event lost).
      */
-    override fun close() {
+    override fun retire() {
         closeWithResult().throwIfIncomplete("Profiler trace listener cleanup failed")
     }
 
@@ -528,7 +528,7 @@ internal class ProfilerTraceListener(
      * for all notifications until the tracee process fully exits.
      * The daemon will close its end of the socket, which sends EOF to our listener thread.
      */
-    fun passThrough() = close()
+    fun passThrough() = retire()
 
     private fun joinThreadForDrain(
         thread: Thread,

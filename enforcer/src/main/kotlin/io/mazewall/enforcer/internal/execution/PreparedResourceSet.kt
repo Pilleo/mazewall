@@ -5,6 +5,7 @@ import io.mazewall.enforcer.api.frozenCopy
 import io.mazewall.ffi.enforcer.internal.PreparedPath
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.Retireable
 import java.io.File
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -17,7 +18,7 @@ internal class PreparedResourceSet private constructor(
     private val digests: Map<PreparedPath, String>,
     private val definition: PolicyDefinition<*>,
     private val native: NativeEngine,
-) : AutoCloseable {
+) : Retireable {
     enum class GrantPurpose { Explicit, AutomaticRuntime }
 
     internal class PlannedPaths(
@@ -86,9 +87,9 @@ internal class PreparedResourceSet private constructor(
     }
 
     @Synchronized
-    override fun close() {
+    override fun retire() {
         val cleanup = ResourceRetirement()
-        (grants.map { it.path } + strict).asReversed().forEach { path -> cleanup.attempt(path::close) }
+        (grants.map { it.path } + strict).asReversed().forEach { path -> cleanup.attempt(path::retire) }
         cleanup.finish()
     }
 
@@ -230,7 +231,7 @@ internal class PreparedResourceSet private constructor(
                 },
                 cleanup = {
                     if (!committed) {
-                        owned.asReversed().forEach { path -> attempt(path::close) }
+                        owned.asReversed().forEach { path -> attempt(path::retire) }
                     }
                 },
             )

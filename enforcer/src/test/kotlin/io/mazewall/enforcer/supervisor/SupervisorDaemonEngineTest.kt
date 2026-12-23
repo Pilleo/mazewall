@@ -74,7 +74,7 @@ class SupervisorDaemonEngineTest {
                     socket: SupervisorOwnedFd,
                 ): SocketHelperResult = error("Startup must not execute helper requests")
 
-                override fun close() {
+                override fun retire() {
                     if (retirements.incrementAndGet() == 1) throw shutdown
                 }
             }
@@ -82,14 +82,14 @@ class SupervisorDaemonEngineTest {
         val sockets = object : SocketManager by RealSocketManager {
             override fun createUnixServer(socketPath: String): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> = throw startup
         }
-        SupervisorDaemonEngine("/unused/startup-failure.sock", socketManager = sockets, socketHelpers = helpers).use { daemon ->
+        SupervisorDaemonEngine("/unused/startup-failure.sock", socketManager = sockets, socketHelpers = helpers).retireAfter { daemon ->
             try {
                 val reported = assertThrows(Throwable::class.java) { daemon.run() }
                 assertSame(primary, reported)
                 assertEquals(listOf(suppressed), reported.suppressed.toList())
                 assertEquals(1, retirements.get())
             } finally {
-                helpers.close()
+                helpers.retire()
             }
         }
         assertEquals(2, retirements.get(), "A failed helper close remains retryable")
@@ -152,7 +152,7 @@ class SupervisorDaemonEngineTest {
                 assertTrue(newer.isLiveForIo())
             }
         } finally {
-            daemon.close()
+            daemon.retire()
             replacement.get()?.let { if (it.isLiveForIo()) it.close(real.fileSystem) }
             if (socket.isLiveForIo()) socket.close(real.fileSystem)
             if (listener.isLiveForIo()) listener.close(real.fileSystem)
@@ -180,7 +180,7 @@ class SupervisorDaemonEngineTest {
                     socket: SupervisorOwnedFd,
                 ): SocketHelperResult = error("Legacy work")
 
-                override fun close() {
+                override fun retire() {
                     reaps.incrementAndGet()
                 }
             }
@@ -220,7 +220,7 @@ class SupervisorDaemonEngineTest {
             val binding = ConfinedHelperTestData.manifest().binding.let { it.copy(owner = it.owner.copy(ownerPid = pid, ownerStartTicks = observed.identity.startTimeTicks)) }
             repeat(2) {
                 val socket = RealSocketManager.connect(path)
-                SupervisorOwnedFd(socket, native.fileSystem).use {
+                SupervisorOwnedFd(socket, native.fileSystem).retireAfter {
                     val channel = ConfinedHelperChannel(native, socket, { false }, { true })
                     val deadline = ConfinedDeadline.mint(native) { 5_000_000_000 }
                     channel.send(byteArrayOf(0xe4.toByte()), deadline)
@@ -238,7 +238,7 @@ class SupervisorDaemonEngineTest {
                 kotlin.test.assertFalse(thread.isAlive)
                 finished.get(1, TimeUnit.SECONDS)
             } finally {
-                daemon.close()
+                daemon.retire()
             }
         }
     }
@@ -273,7 +273,7 @@ class SupervisorDaemonEngineTest {
             assertEquals("/dev/null", Files.readSymbolicLink(Path.of("/proc/self/fd/${socketFd.value}")).toString())
             assertEquals("/dev/null", Files.readSymbolicLink(Path.of("/proc/self/fd/${listenerFd.value}")).toString())
             val socketManager = TestSocketManager()
-            SupervisorDaemonEngine("/tmp/test.sock", engine = mockEngine, socketManager = socketManager).use { engine ->
+            SupervisorDaemonEngine("/tmp/test.sock", engine = mockEngine, socketManager = socketManager).retireAfter { engine ->
                 val connection = io.mazewall.ffi.networking.SeccompConnection
                     .FdAttached(socketFd, listenerFd)
                     .also { it.socketManager = socketManager }
@@ -319,7 +319,7 @@ class SupervisorDaemonEngineTest {
                 return super.accept(serverFd)
             }
         }
-        SupervisorDaemonEngine("/tmp/test.sock", engine = mockEngine, socketManager = socketManager).use { engine ->
+        SupervisorDaemonEngine("/tmp/test.sock", engine = mockEngine, socketManager = socketManager).retireAfter { engine ->
             val serverFd = TestFileDescriptors
                 .replace<FileDescriptorRole.UnixSocket>(5)
 
@@ -347,7 +347,7 @@ class SupervisorDaemonEngineTest {
             LinuxNative.SyscallResult.Error(NativeConstants.EPERM, -1L)
         }
 
-        SupervisorDaemonEngine("/tmp/test.sock", engine = mockEngine, socketManager = TestSocketManager()).use { engine ->
+        SupervisorDaemonEngine("/tmp/test.sock", engine = mockEngine, socketManager = TestSocketManager()).retireAfter { engine ->
             val serverFd = TestFileDescriptors
                 .replace<FileDescriptorRole.UnixSocket>(5)
 
@@ -376,7 +376,7 @@ class SupervisorDaemonEngineTest {
                     .replace(11)
             }
         }
-        SupervisorDaemonEngine("/tmp/test.sock", engine = mockEngine, socketManager = mockSocket).use { engine ->
+        SupervisorDaemonEngine("/tmp/test.sock", engine = mockEngine, socketManager = mockSocket).retireAfter { engine ->
             val serverFd = TestFileDescriptors
                 .replace<FileDescriptorRole.UnixSocket>(5)
 
@@ -450,7 +450,7 @@ class SupervisorDaemonEngineTest {
                     unit: java.util.concurrent.TimeUnit,
                 ): T = throw UnsupportedOperationException()
             }
-        SupervisorDaemonEngine("/tmp/test.sock", engine = mockEngine, socketManager = mockSocket, connectionExecutor = throwingExecutor).use { engine ->
+        SupervisorDaemonEngine("/tmp/test.sock", engine = mockEngine, socketManager = mockSocket, connectionExecutor = throwingExecutor).retireAfter { engine ->
             val serverFd = TestFileDescriptors
                 .replace<FileDescriptorRole.UnixSocket>(5)
 
@@ -539,7 +539,7 @@ class SupervisorDaemonEngineTest {
             }
         }
 
-        SupervisorDaemonEngine("/tmp/test.sock", engine = mockEngine, socketManager = mockSocket).use { engine ->
+        SupervisorDaemonEngine("/tmp/test.sock", engine = mockEngine, socketManager = mockSocket).retireAfter { engine ->
             try {
                 engine.run()
             } catch (e: RuntimeException) {
@@ -676,7 +676,7 @@ class SupervisorDaemonEngineTest {
             engine.triggerGlobalShutdown("test teardown")
             shutdownAllowed.countDown()
             awaitCondition(description = "supervisor reactor terminated after shutdown") { !engineThread.isAlive }
-            engine.close()
+            engine.retire()
         }
         failure.get()?.let { throw it }
 
@@ -804,7 +804,7 @@ class SupervisorDaemonEngineTest {
             }
         } finally {
             releasePoll.countDown()
-            engine.close()
+            engine.retire()
             stdinOut.close()
             if (failServerClose && serverSocket.isLiveForIo()) {
                 RealSocketManager.close(serverSocket)

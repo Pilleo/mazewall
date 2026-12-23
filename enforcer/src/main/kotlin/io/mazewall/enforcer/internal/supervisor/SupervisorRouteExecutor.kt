@@ -2,6 +2,7 @@ package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.fd.Retireable
 import java.util.concurrent.CompletableFuture
 
 /** Routes create terminal effects; async completion carries no confined memory across threads. */
@@ -9,7 +10,7 @@ internal class SupervisorRouteExecutor(
     engine: NativeEngine,
     descriptors: TraceeDescriptorImporter,
     helpers: SocketHelperPool = SupervisorSocketHelpers.pool,
-) : AutoCloseable {
+) : Retireable {
     private val open = OpenRouteExecutor(engine, descriptors)
     private val session = helpers.session()
     private val sockets = PoolSocketRouteExecutor(descriptors, session)
@@ -42,7 +43,7 @@ internal class SupervisorRouteExecutor(
         path: String?,
     ): SupervisorReplyEffect = exec.execute(context, path)
 
-    override fun close() = sockets.close()
+    override fun retire() = sockets.retire()
 
     fun cancel() = sockets.cancel()
 

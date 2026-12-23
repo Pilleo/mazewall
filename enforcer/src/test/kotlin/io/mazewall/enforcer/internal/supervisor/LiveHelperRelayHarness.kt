@@ -25,6 +25,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.syscall.Arch
@@ -324,11 +325,11 @@ internal class LiveHelperRelayHarness(
                     }
                 }
 
-                override fun close() {
+                override fun retire() {
                     helperLoopThread.get()?.interrupt()
                     helperLoopThread.get()?.join(3000)
-                    SupervisorOwnedFd(parentSide, real.fileSystem).close()
-                    SupervisorOwnedFd(helperSide, real.fileSystem).close()
+                    SupervisorOwnedFd(parentSide, real.fileSystem).retire()
+                    SupervisorOwnedFd(helperSide, real.fileSystem).retire()
                 }
             }
         }
@@ -398,7 +399,7 @@ internal class LiveHelperRelayHarness(
         } catch (_: java.util.concurrent.CancellationException) {
             // Helper loop cancelled during teardown
         } finally {
-            roots.asReversed().forEach { it.close() }
+            roots.asReversed().forEach { it.retire() }
         }
     }
 
@@ -484,7 +485,7 @@ internal class LiveHelperRelayHarness(
                 val t2 = ConfinedHelperMachine.evaluate(state, ConfinedHelperEvent.ParentFrame(expected))
                 state = t2.state
                 check(t2.effects.single() is ConfinedHelperEffect.SendResult)
-                result.descriptor.use { channel.sendDescriptor(it, cap) }
+                result.descriptor.retireAfter { channel.sendDescriptor(it, cap) }
                 val sentEvent = ConfinedHelperEvent.ResultSent(effect.request.binding, effect.request.id, effect.deadline)
                 val t3 = ConfinedHelperMachine.evaluate(state, sentEvent)
                 t3.state to t3.effects
@@ -510,11 +511,11 @@ internal class LiveHelperRelayHarness(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        acceptedDaemonSockets.forEach { if (it.isLiveForIo()) SupervisorOwnedFd(it, real.fileSystem).close() }
+        acceptedDaemonSockets.forEach { if (it.isLiveForIo()) SupervisorOwnedFd(it, real.fileSystem).retire() }
         acceptThread.get()?.interrupt()
         acceptThread.get()?.join(3000)
-        pool.close()
-        if (serverSocket.isLiveForIo()) SupervisorOwnedFd(serverSocket, real.fileSystem).close()
-        procFd.close()
+        pool.retire()
+        if (serverSocket.isLiveForIo()) SupervisorOwnedFd(serverSocket, real.fileSystem).retire()
+        procFd.retire()
     }
 }

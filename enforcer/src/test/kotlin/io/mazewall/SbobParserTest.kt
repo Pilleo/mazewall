@@ -132,7 +132,7 @@ class SbobParserTest {
         val learned = SbobParser.parseToPolicy(yaml, base)
         io.mazewall.enforcer.internal.execution.PreparedResourceSet
             .capture(learned.definition, LinuxNative.snapshot())
-            .use { }
+            .retireAfter { }
         assertFalse(Files.exists(child), "Policy preparation must not create the learned file")
         assertEquals(setOf(root.toRealPath().toString()), learned.allowedFsReadPaths.map { it.value }.toSet())
         assertEquals(setOf(root.toRealPath().toString()), learned.allowedFsWritePaths.map { it.value }.toSet())

@@ -177,7 +177,7 @@ class LiveSingleUsePublicationTest {
             assertEquals(NotifResult.TERMINATE, concurrent.notifResult)
 
             // Closing the abandoned work closes its pending descriptor and clears inFlight without advancing consumption.
-            pending.work.close()
+            pending.work.retire()
             assertEquals(1, pending.closeCalls.get())
             harness.close()
         }
@@ -238,7 +238,7 @@ class LiveSingleUsePublicationTest {
                 ready.onReply(outcome)
                 val sendError = response.readInt(Layouts.SECCOMP_NOTIF_RESP_ERROR_OFFSET)
                 val sendFlags = response.readInt(Layouts.SECCOMP_NOTIF_RESP_FLAGS_OFFSET)
-                work.close()
+                work.retire()
                 return RunOutcome(
                     helperOpens = state.helperOpens.get(),
                     addFdCalls = state.addFdCalls.get(),

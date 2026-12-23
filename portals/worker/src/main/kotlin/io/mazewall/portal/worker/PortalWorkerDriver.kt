@@ -2,6 +2,7 @@ package io.mazewall.portal.worker
 
 import io.mazewall.platform.fd.FailureBoundary
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalFrame
 import io.mazewall.portal.PortalMalformedPayloadException
@@ -25,7 +26,7 @@ internal sealed interface PortalWorkerReceive {
     ) : PortalWorkerReceive
 }
 
-internal interface PortalWorkerTransport : AutoCloseable {
+internal interface PortalWorkerTransport : Retireable {
     fun receive(): PortalWorkerReceive
 
     fun send(frame: PortalFrame)
@@ -50,7 +51,7 @@ internal class PortalWorkerDriver(
     fun run() {
         ResourceRetirement.runWithCleanup(
             action = ::serve,
-            cleanup = { attempt(transport::close) },
+            cleanup = { attempt(transport::retire) },
         )
     }
 

@@ -1,5 +1,6 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.fd.retireAfter
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -23,18 +24,18 @@ class PortalIsolatedCredentialPoolTest {
         assertFailsWith<PortalIsolatedLauncherCapacityException> { pool.acquire() }
 
         occupied += first.credentials.uid to first.credentials.gid
-        first.close()
+        first.retire()
         assertFailsWith<PortalIsolatedLauncherCapacityException> { pool.acquire() }
         occupied -= first.credentials.uid to first.credentials.gid
-        assertEquals(first.credentials, pool.acquire().use { it.credentials })
-        second.close()
+        assertEquals(first.credentials, pool.acquire().retireAfter { it.credentials })
+        second.retire()
     }
 
     @Test
     fun `lease cannot be released twice`() {
         val pool = PortalIsolatedCredentialPool(61_297, 71_297, 1) { _, _ -> true }
         val lease = pool.acquire()
-        lease.close()
-        assertFailsWith<IllegalStateException> { lease.close() }
+        lease.retire()
+        assertFailsWith<IllegalStateException> { lease.retire() }
     }
 }

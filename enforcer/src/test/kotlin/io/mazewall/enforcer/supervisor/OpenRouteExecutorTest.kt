@@ -60,7 +60,7 @@ class OpenRouteExecutorTest {
                 assertEquals(524288, add.flags.value)
                 assertEquals(0, fixture.replies.size)
                 assertEquals(emptyList<Int>(), fixture.closed)
-                add.descriptor.close()
+                add.descriptor.retire()
                 assertEquals(listOf(51002), fixture.closed)
             }
         }
@@ -87,7 +87,7 @@ class OpenRouteExecutorTest {
             val request = SupervisedOpen.OpenAt(TraceeDirFd(5), "relative", OpenFlags(0))
             val effect = with(arena) { executor(fixture).execute(request, Tid(77)) } as SupervisorReplyEffect.AddFdAndReply
             assertEquals(listOf(51005, 51006), fixture.closed)
-            effect.descriptor.close()
+            effect.descriptor.retire()
             assertEquals(listOf(51005, 51006, 51002), fixture.closed)
         }
     }
@@ -121,7 +121,7 @@ class OpenRouteExecutorTest {
         val importer = TraceeDescriptorImporter(fixture.engine) { 42 }
 
         val imported = assertInstanceOf(SupervisorDescriptorResult.Opened::class.java, importer.import(Tid(77), 5))
-        imported.descriptor.close()
+        imported.descriptor.retire()
 
         assertEquals(listOf(51005, 51006), fixture.closed)
     }

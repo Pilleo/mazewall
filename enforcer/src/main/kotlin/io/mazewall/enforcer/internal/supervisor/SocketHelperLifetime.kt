@@ -1,5 +1,6 @@
 package io.mazewall.enforcer.internal.supervisor
 
+import io.mazewall.platform.fd.Retireable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -10,7 +11,7 @@ internal class SocketHelperLifetime(
     private val reap: () -> Unit,
     private val closeChannel: () -> Unit,
     private val closeEndpoint: () -> Unit,
-) : AutoCloseable {
+) : Retireable {
     private enum class ConfinedIo { NotStarted, Active, Quiesced }
 
     private val ioGate = Any()
@@ -39,7 +40,7 @@ internal class SocketHelperLifetime(
     private var endpointClosed = false
     private var closingAttempt: CountDownLatch? = null
 
-    override fun close() {
+    override fun retire() {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(IO_QUIESCENCE_TIMEOUT_SECONDS)
         val (attempt, active) = acquireCloseSlot(deadline)
         try {

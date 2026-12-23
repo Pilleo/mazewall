@@ -6,6 +6,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
@@ -65,7 +66,7 @@ internal class PortalIsolatedLauncherSession(
                     sendPayloadLimit = MAX_RECEIPT_BYTES,
                     receivePayloadLimit = MAX_REQUEST_BYTES,
                     capabilityLimit = 0,
-                ).use { control -> conduct(controlSocket, control, runtime) }
+                ).retireAfter { control -> conduct(controlSocket, control, runtime) }
             },
             cleanup = { retire(runtime, this) },
         )
@@ -205,7 +206,7 @@ internal class PortalIsolatedLauncherSession(
             SessionResources.Released,
             -> runtime.resources = SessionResources.Released
             is SessionResources.WorkerRetired -> {
-                retirement.attempt { current.lease.close() }
+                retirement.attempt { current.lease.retire() }
                 runtime.resources = SessionResources.Released
             }
             is SessionResources.LeaseHeld,

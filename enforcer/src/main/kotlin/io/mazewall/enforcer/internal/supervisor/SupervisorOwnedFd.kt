@@ -10,22 +10,23 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.retireAfter
 
 /** Ownership originates only in a successful native descriptor-producing call. */
 internal class SupervisorOwnedFd(
     val handle: FileDescriptor<*, FdState.Open, FdOwnership.Owned>,
     private val fileSystem: NativeFileSystem,
-) : AutoCloseable {
+) : Retireable {
     /** A successful native acquisition must not leak if releasing its prerequisite fails. */
     fun produce(acquire: () -> SupervisorDescriptorResult): SupervisorDescriptorResult {
         var produced: SupervisorDescriptorResult? = null
         return io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
-            action = { use { acquire().also { result -> produced = result } } },
-            rollback = { (produced as? SupervisorDescriptorResult.Opened)?.descriptor?.close() },
+            action = { retireAfter { acquire().also { result -> produced = result } } },
+            rollback = { (produced as? SupervisorDescriptorResult.Opened)?.descriptor?.retire() },
         )
     }
 
-    override fun close() {
+    override fun retire() {
         if (!handle.isLiveForIo()) return
         when (val result = fileSystem.close(handle)) {
             is LinuxNative.SyscallResult.Success -> Unit

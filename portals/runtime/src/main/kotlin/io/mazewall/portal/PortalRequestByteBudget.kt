@@ -1,5 +1,7 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.fd.Retireable
+
 /** Acquires both byte ceilings together. A live lease can only decrease. */
 internal class PortalRequestByteBudget(
     private val limits: PortalSubmissionLimits = PortalSubmissionLimits(),
@@ -9,7 +11,7 @@ internal class PortalRequestByteBudget(
 
     fun group(): Group = Group()
 
-    internal interface Reservation : AutoCloseable {
+    internal interface Reservation : Retireable {
         fun shrinkTo(bytes: Long)
     }
 
@@ -41,7 +43,7 @@ internal class PortalRequestByteBudget(
                 }
             }
 
-            override fun close() {
+            override fun retire() {
                 shrinkTo(0)
             }
         }

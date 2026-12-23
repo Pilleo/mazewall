@@ -63,6 +63,7 @@ import io.mazewall.platform.engine.WorkerOwner
 import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
@@ -549,7 +550,7 @@ class LiveAuthorizationFlowTest {
                         SupervisorExecRewriteExchange(mockNative, daemonSocket),
                     )
                     val handler = LiveListenerHandler(listener, replies, mockNative, admission, authorizeEffects = true)
-                    SeccompSessionHandler(daemonSocket, listener, handler, engine = mockNative).use { reactor ->
+                    SeccompSessionHandler(daemonSocket, listener, handler, engine = mockNative).retireAfter { reactor ->
                         val poll = arena.allocate(Layouts.POLLFD, 2)
                         PollFdSegment.of(poll).setRevents(NativeConstants.POLLIN)
                         val waitEnd = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
@@ -599,7 +600,7 @@ class LiveAuthorizationFlowTest {
             domainInstance.beginDrain()
             domainInstance.awaitRetirement(Deadline.afterDuration(Duration.ofSeconds(5)))
             unregisterDomainFromRuntime()
-            plan.close()
+            plan.retire()
             resources.close()
             runtime.drain(Duration.ofSeconds(5))
             loader.close()

@@ -111,7 +111,7 @@ internal fun streamFramesIntoListener(
         native = native,
         evidence = evidence,
         maxDedupEntries = maxDedupEntries,
-    ).use { listener ->
+    ).retireAfter { listener ->
         listener.start {}
         assertTrue(eof.await(5, TimeUnit.SECONDS))
     }

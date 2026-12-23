@@ -7,6 +7,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.process.JavaAgentSelection
 import io.mazewall.platform.process.JvmChildProcess
@@ -361,7 +362,7 @@ internal class WorkerLaunchPreparer(
             generation = generation,
         )
         PortalMeasurementBudget(deadline, active).check()
-        return PortalIsolatedLauncherClient.acquire(endpoint, request, deadline).use { it.claimLaunch() }
+        return PortalIsolatedLauncherClient.acquire(endpoint, request, deadline).retireAfter { it.claimLaunch() }
     }
 
     private fun startDirectWorker(

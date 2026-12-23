@@ -25,6 +25,7 @@ import io.mazewall.platform.engine.RawSyscallOperations
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.syscall.SeccompAction
@@ -111,7 +112,7 @@ class PreparedHelperReadPlanTest {
             lifetime: HelperSupportLifetime = HelperSupportLifetime.NoWriters,
         ): PreparedHelperReadPlan = PreparedHelperReadPlan.capture(policy, resources, binding, support, lifetime, native, observation.ancestry)
 
-        override fun close() = resources.close()
+        override fun close() = resources.retire()
     }
 
     @Test
@@ -172,7 +173,7 @@ class PreparedHelperReadPlanTest {
                 .allowFsRead(alias)
                 .build(),
         )
-        PreparedResourceSet.capture(policy.definition, f.native).use { resources ->
+        PreparedResourceSet.capture(policy.definition, f.native).retireAfter { resources ->
             val binding = f.binding.copy(resourceGeneration = resources.generation, policyDigest = sha(policy.toJson().toByteArray()))
             val before = f.closed.size
             val failure = assertFails {
@@ -208,7 +209,7 @@ class PreparedHelperReadPlanTest {
                 .allowFsWrite(f.support)
                 .build(),
         )
-        PreparedResourceSet.capture(policy.definition, f.native).use { resources ->
+        PreparedResourceSet.capture(policy.definition, f.native).retireAfter { resources ->
             val binding = f.binding.copy(resourceGeneration = resources.generation, policyDigest = sha(policy.toJson().toByteArray()))
             val failure = assertFails { PreparedHelperReadPlan.capture(policy, resources, binding, f.reviewed, HelperSupportLifetime.NoWriters, f.native, f.observation.ancestry) }
             assertTrue(failure.message.orEmpty().contains("Writable source grant"))
@@ -226,7 +227,7 @@ class PreparedHelperReadPlanTest {
             java.nio.file.attribute.PosixFilePermissions
                 .fromString("rw-rw-r--"),
         )
-        f.capture().use { it.validate() }
+        f.capture().retireAfter { it.validate() }
         }
 
     @Test
@@ -236,14 +237,14 @@ class PreparedHelperReadPlanTest {
             .map { it.path.descriptor.value }
             .toSet()
         val before = f.closed.size
-        f.capture().use { plan ->
+        f.capture().retireAfter { plan ->
             plan.validate()
             val transfers = plan.duplicateForTransfer(f.native)
             assertEquals(2, transfers.size)
             assertEquals(2, transfers.map { it.handle.value }.distinct().size)
             transfers.forEach {
                 assertTrue(it.handle.value !in borrowed)
-                it.close()
+                it.retire()
             }
             plan.validate()
         }
@@ -270,7 +271,7 @@ class PreparedHelperReadPlanTest {
                     check(release.await(2, java.util.concurrent.TimeUnit.SECONDS))
                 }
 
-                override fun close() {
+                override fun retire() {
                     if (closed.incrementAndGet() == 1) error("controlled reap failure")
                 }
             }
@@ -284,16 +285,16 @@ class PreparedHelperReadPlanTest {
             val session = pool.reserveConfined(plan, deadline)
             session.cancel()
             release.countDown()
-            assertFails { session.close() }
+            assertFails { session.retire() }
             plan.validate()
             f.resources.validate()
-            session.close()
+            session.retire()
             assertFails { plan.validate() }
             f.resources.validate()
         } finally {
             release.countDown()
-            pool.close()
-            plan.close()
+            pool.retire()
+            plan.retire()
         }
     }
 
@@ -335,7 +336,7 @@ class PreparedHelperReadPlanTest {
                         }
                     }
 
-                    override fun close() = Unit
+                    override fun retire() = Unit
                 }
             }
 
@@ -374,18 +375,18 @@ class PreparedHelperReadPlanTest {
                 assertTrue(wire.closed.isEmpty())
                 release.countDown()
                 readTurn.get(2, TimeUnit.SECONDS)
-                assertIs<SupervisorDescriptorResult.Opened>(result.get(2, TimeUnit.SECONDS)).descriptor.close()
+                assertIs<SupervisorDescriptorResult.Opened>(result.get(2, TimeUnit.SECONDS)).descriptor.retire()
                 assertEquals(listOf(812), wire.closed)
                 Files.move(f.support, directory.resolve("old-runtime"))
                 Files.writeString(f.support, "reviewed-runtime")
                 assertFails { session.readConfined(request.copy(id = 2), cap) }
-                session.close()
+                session.retire()
                 assertTrue(session.confinedRetired)
                 assertTrue(f.resources.grants.all { it.path.descriptor.isLiveForIo() })
             } finally {
                 release.countDown()
-                pool.close()
-                plan.close()
+                pool.retire()
+                plan.retire()
             }
         }
     }
@@ -394,9 +395,9 @@ class PreparedHelperReadPlanTest {
     fun `binding mismatch and missing lifetime premise reject before duplication`() =
         Fixture().use { f ->
         for (binding in listOf(f.binding.copy(resourceGeneration = "0".repeat(64)), f.binding.copy(policyDigest = "0".repeat(64)), f.binding.copy(domainGeneration = 0))) {
-            assertFails { f.capture(binding).close() }
+            assertFails { f.capture(binding).retire() }
         }
-        assertFails { f.capture(lifetime = HelperSupportLifetime.Uncontrolled).close() }
+        assertFails { f.capture(lifetime = HelperSupportLifetime.Uncontrolled).retire() }
         assertEquals(0, f.duplicates)
         f.resources.validate()
     }
@@ -445,7 +446,7 @@ class PreparedHelperReadPlanTest {
                             io.execute(requireNotNull(exchange.poll(wire.now)))
                         }
 
-                        override fun close() {
+                        override fun retire() {
                             observed.join().awaitQuiescence { 0 }
                             if (reaps.incrementAndGet() == 1) throw reapFailure
                         }
@@ -467,13 +468,13 @@ class PreparedHelperReadPlanTest {
                     assertSame(fatal, result.cause)
                     assertSame(fatal, uncaught.get(2, TimeUnit.SECONDS))
                     if (case == FatalCase.CancelThenExecution) assertTrue(fatal.suppressed.any { it is java.util.concurrent.CancellationException })
-                    assertSame(reapFailure, assertFails { session.close() })
+                    assertSame(reapFailure, assertFails { session.retire() })
                     assertFalse(session.confinedRetired)
                     plan.validate()
                     f.resources.validate()
                     assertEquals(if (case == FatalCase.DirectCallback) 1 else 0, f.duplicates)
                     assertFails { pool.reserveConfined(plan, cap) }
-                    session.close()
+                    session.retire()
                     assertTrue(session.confinedRetired)
                     assertFails { plan.validate() }
                     f.resources.validate()
@@ -483,12 +484,12 @@ class PreparedHelperReadPlanTest {
                     execute.countDown()
                     release.countDown()
                     try {
-                        pool.close()
+                        pool.retire()
                     } catch (expectedReapFailure: IllegalStateException) {
                         assertSame(reapFailure, expectedReapFailure)
-                        pool.close()
+                        pool.retire()
                     }
-                    plan.close()
+                    plan.retire()
                 }
             }
         }
@@ -497,17 +498,17 @@ class PreparedHelperReadPlanTest {
     fun `wrong reviewed bytes duplicate identities and directory support roll back only new pins`() =
         Fixture().use { f ->
         val before = f.closed.size
-        assertFails { f.capture(support = listOf(ReviewedHelperSupport(f.support, "0".repeat(64)))).close() }
+        assertFails { f.capture(support = listOf(ReviewedHelperSupport(f.support, "0".repeat(64)))).retire() }
         assertEquals(before + 1, f.closed.size)
-        assertFails { f.capture(support = f.reviewed + f.reviewed).close() }
-        assertFails { f.capture(support = listOf(ReviewedHelperSupport(f.application, "0".repeat(64)))).close() }
+        assertFails { f.capture(support = f.reviewed + f.reviewed).retire() }
+        assertFails { f.capture(support = listOf(ReviewedHelperSupport(f.application, "0".repeat(64)))).retire() }
         f.resources.validate()
     }
 
     @Test
     fun `partial duplication failure preserves permission cause and closes acquired duplicates`() =
         Fixture().use { f ->
-        f.capture().use { plan ->
+        f.capture().retireAfter { plan ->
             f.failDuplicate = 2
             val before = f.closed.size
             val failure = assertFails { plan.duplicateForTransfer(f.native) }
@@ -522,7 +523,7 @@ class PreparedHelperReadPlanTest {
     fun `caller input mutation cannot drop support validation and original name replacement invalidates`() =
         Fixture().use { f ->
         val input = f.reviewed.toMutableList()
-        f.capture(support = input).use { plan ->
+        f.capture(support = input).retireAfter { plan ->
             input.clear()
             Files.move(f.support, directory.resolve("old-runtime"))
             Files.writeString(f.support, "reviewed-runtime")
@@ -562,7 +563,7 @@ class PreparedHelperReadPlanTest {
                             while (!exchange.cancelled) io.execute(requireNotNull(exchange.poll(wire.now)))
                         }
 
-                        override fun close() {
+                        override fun retire() {
                             if (reaps.incrementAndGet() == 1) throw reapFailure
                         }
                     }
@@ -583,12 +584,12 @@ class PreparedHelperReadPlanTest {
                     val root = roots.single()
                     assertFalse(root.handle.isLiveForIo())
                     assertEquals(1, f.closed.count { it == root.handle.value })
-                    assertSame(reapFailure, assertFails { session.close() })
+                    assertSame(reapFailure, assertFails { session.retire() })
                     assertFalse(session.confinedRetired)
                     plan.validate()
                     f.resources.validate()
                     assertFails { pool.reserveConfined(plan, cap) }
-                    session.close()
+                    session.retire()
                     assertTrue(session.confinedRetired)
                     assertFails { plan.validate() }
                     f.resources.validate()
@@ -596,12 +597,12 @@ class PreparedHelperReadPlanTest {
                 } finally {
                     execute.countDown()
                     try {
-                        pool.close()
+                        pool.retire()
                     } catch (expectedReapFailure: IllegalStateException) {
                         assertSame(reapFailure, expectedReapFailure)
-                        pool.close()
+                        pool.retire()
                     }
-                    plan.close()
+                    plan.retire()
                 }
             }
         }
@@ -615,8 +616,8 @@ class PreparedHelperReadPlanTest {
             assertFails { plan.validate() }
         } finally {
             val before = f.closed.size
-            plan.close()
-            plan.close()
+            plan.retire()
+            plan.retire()
             assertEquals(before + 1, f.closed.size)
         }
         assertFails { plan.validate() }
@@ -641,7 +642,7 @@ class PreparedHelperReadPlanTest {
                 }
             }
         }
-        PreparedResourceSet.capture(supplied, engine).use { it.requireSource(expected, engine) }
+        PreparedResourceSet.capture(supplied, engine).retireAfter { it.requireSource(expected, engine) }
         assertTrue(paths.isEmpty())
     }
 
@@ -650,7 +651,7 @@ class PreparedHelperReadPlanTest {
         Fixture().use { f ->
         for (route in listOf(Syscall.OPEN, Syscall.OPENAT)) {
             val denied = CanonicalPolicyArtifact.Worker(f.policy.runtime, f.policy.definition.copy(syscallActions = f.policy.definition.syscallActions + (route to SeccompAction.ACT_ERRNO(13))))
-            PreparedResourceSet.capture(denied.definition, f.native).use { resources ->
+            PreparedResourceSet.capture(denied.definition, f.native).retireAfter { resources ->
                 val before = f.closed.size
                 val binding = f.binding.copy(resourceGeneration = resources.generation, policyDigest = sha(denied.toJson().toByteArray()))
                 val failure = assertFails { PreparedHelperReadPlan.capture(denied, resources, binding, f.reviewed, HelperSupportLifetime.NoWriters, f.native, f.observation.ancestry) }
@@ -665,22 +666,22 @@ class PreparedHelperReadPlanTest {
     fun `automatic runtime directories and outside support do not grant application authority`() =
         Fixture().use { f ->
         val onlySupport = CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(f.support).build())
-        PreparedResourceSet.capture(onlySupport.definition, f.native).use { resources ->
+        PreparedResourceSet.capture(onlySupport.definition, f.native).retireAfter { resources ->
             val binding = f.binding.copy(resourceGeneration = resources.generation, policyDigest = sha(onlySupport.toJson().toByteArray()))
             val failure = assertFails { PreparedHelperReadPlan.capture(onlySupport, resources, binding, f.reviewed, HelperSupportLifetime.NoWriters, f.native, f.observation.ancestry) }
             assertTrue(failure.message.orEmpty().contains("explicit application"), failure.toString())
         }
         val outside = Files.writeString(directory.resolve("outside.jar"), "reviewed-runtime")
-        assertFails { f.capture(support = listOf(f.reviewed.single().copy(path = outside))).close() }
+        assertFails { f.capture(support = listOf(f.reviewed.single().copy(path = outside))).retire() }
         val inside = Files.writeString(f.application.resolve("runtime.jar"), "reviewed-runtime")
-        assertFails { f.capture(support = listOf(f.reviewed.single().copy(path = inside))).close() }
+        assertFails { f.capture(support = listOf(f.reviewed.single().copy(path = inside))).retire() }
         f.resources.validate()
     }
 
     @Test
     fun `manifest binds observed held descriptors ancestry and reviewed bytes in transfer order`() =
         Fixture().use { f ->
-        f.capture().use { plan ->
+        f.capture().retireAfter { plan ->
             val manifest = plan.manifest
             assertEquals(f.binding, manifest.binding.owner)
             assertEquals(f.observation.ancestry.canonical, manifest.ancestry.canonical)
@@ -696,7 +697,7 @@ class PreparedHelperReadPlanTest {
                 )
                 assertEquals(manifest.binding, ConfinedHelperProtocol.decode(ConfinedHelperProtocol.encode(frame)).binding)
             } finally {
-                duplicates.asReversed().forEach { it.close() }
+                duplicates.asReversed().forEach { it.retire() }
             }
             f.resources.validate()
         }

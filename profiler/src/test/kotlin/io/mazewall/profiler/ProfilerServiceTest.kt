@@ -67,14 +67,14 @@ class ProfilerServiceTest {
                     )
                     session.recordLog(TraceEvent.fromSyscallEvent(event))
                 }
-                session.close()
+                session.retire()
                 val result = session.result(Unit)
                 kotlin.test.assertFalse(result.coverage.complete)
                 assertTrue(result.coverage.warnings.any { it.contains("errno=1") })
                 assertTrue(result.coverage.warnings.any { it.contains("errno=13") })
                 assertFailsWith<IncompleteProfileException> { result.toPolicy() }
             } finally {
-                session.close()
+                session.retire()
             }
         }
     }
@@ -203,7 +203,7 @@ class ProfilerServiceTest {
                 release.countDown()
                 callers.shutdown()
                 assertTrue(callers.awaitTermination(5, TimeUnit.SECONDS))
-                session.close()
+                session.retire()
             }
         }
     }
@@ -220,15 +220,15 @@ class ProfilerServiceTest {
                     second.installOnCurrentThread()
                     assertSame(Thread.currentThread(), first.state.threadFor(Tid(73)))
                     assertSame(Thread.currentThread(), second.state.threadFor(Tid(73)))
-                    first.close()
+                    first.retire()
                     assertNull(first.state.threadFor(Tid(73)))
                     assertSame(Thread.currentThread(), second.state.threadFor(Tid(73)))
                     secondStream.emit("/tmp/surviving-session")
-                    second.close()
+                    second.retire()
                     assertEquals(listOf("/tmp/surviving-session"), second.logs.flatMap { it.paths })
                 } finally {
-                    first.close()
-                    second.close()
+                    first.retire()
+                    second.retire()
                 }
             }
         }
@@ -259,7 +259,7 @@ class ProfilerServiceTest {
             )
             assertTrue(outcome.retryableOwnership.isEmpty())
             assertEquals(outcome, session.cleanupOutcome)
-            assertFailsWith<IllegalStateException> { session.close() }
+            assertFailsWith<IllegalStateException> { session.retire() }
             assertEquals(1, closes.get())
         }
     }
@@ -282,14 +282,14 @@ class ProfilerServiceTest {
             val session = service.openSession()
             session.installOnCurrentThread()
             try {
-                assertSame(cancellation, assertFailsWith<CancellationException> { session.close() })
+                assertSame(cancellation, assertFailsWith<CancellationException> { session.retire() })
                 val outcome = assertIs<SeccompCleanupOutcome.Incomplete>(session.cleanupOutcome)
                 assertEquals(listOf(cancellation), outcome.failures)
                 assertEquals(1, outcome.retryableOwnership.size)
                 assertNull(session.state.threadFor(Tid(73)))
             } finally {
                 reject = false
-                session.close()
+                session.retire()
                 service.shutdown()
             }
         }
@@ -543,7 +543,7 @@ class ProfilerServiceTest {
                 val wrapper = Profiler.ProfilerExecutorWrapper(delegate, session)
                 session.installOnCurrentThread()
                 repeat(4) { idx -> stream.emit("/tmp/session-bounded-$idx") }
-                session.close()
+                session.retire()
 
                 val snapshot = wrapper.recentLogs
                 assertEquals(2, snapshot.size)
@@ -556,7 +556,7 @@ class ProfilerServiceTest {
                 assertFalse(result.coverage.complete, "Dropped retained observations must prevent complete coverage")
             } finally {
                 delegate.shutdownNow()
-                session.close()
+                session.retire()
             }
         }
     }
@@ -581,7 +581,7 @@ class ProfilerServiceTest {
             try {
                 repeat(200) {
                     val session = service.openSession()
-                    session.close()
+                    session.retire()
                 }
             } finally {
                 stop.set(true)

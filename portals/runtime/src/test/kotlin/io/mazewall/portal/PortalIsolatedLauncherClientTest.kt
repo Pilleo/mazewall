@@ -6,6 +6,7 @@ import io.mazewall.ffi.memory.readInt
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.socket.RealSocketManager
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -41,7 +42,7 @@ class PortalIsolatedLauncherClientTest {
         val service =
             Thread.ofPlatform().start {
                 val controlSocket = RealSocketManager.accept(server)
-                PortalChannel(controlSocket).use { control ->
+                PortalChannel(controlSocket).retireAfter { control ->
                     val frame = control.receive(5_000).first
                     assertEquals(PortalIsolatedLaunchRequest.METHOD, frame.method)
                     assertEquals(request, PortalIsolatedLaunchRequest.decode(frame.payload.copyToByteArray()))
@@ -84,13 +85,13 @@ class PortalIsolatedLauncherClientTest {
         val gid = (Files.getAttribute(Path.of("/proc/self"), "unix:gid") as Number).toLong()
         PortalIsolatedLauncherClient
             .acquire(PortalIsolatedLauncherEndpoint(Path.of(socketPath), uid, gid), request)
-            .use { acquired ->
+            .retireAfter { acquired ->
                 assertEquals(1, acquired.receipt.workerPid)
-                acquired.workerChannel().use { worker ->
+                acquired.workerChannel().retireAfter { worker ->
                     val frame = PortalFrame(PortalKind.Request, 7, PortalMethod.Echo, byteArrayOf(1, 2, 3), 0)
                     worker.send(frame)
                     val servicePeer = peer.get(5, TimeUnit.SECONDS)
-                    servicePeer.use {
+                    servicePeer.retireAfter {
                         assertEquals(frame, it.receive(5_000).first)
                     }
                 }
@@ -117,7 +118,7 @@ class PortalIsolatedLauncherClientTest {
             )
         val release = CountDownLatch(1)
         val service = Thread.ofPlatform().start {
-            PortalChannel(RealSocketManager.accept(server)).use { control ->
+            PortalChannel(RealSocketManager.accept(server)).retireAfter { control ->
                 control.receive(5_000)
                 release.await(5, TimeUnit.SECONDS)
             }

@@ -1,5 +1,6 @@
 package io.mazewall.profiler.internal.scoped
 
+import io.mazewall.platform.fd.Retireable
 import java.time.Instant
 
 internal data class JfrSocketWriteEvent(
@@ -18,7 +19,7 @@ internal data class JfrWindowDump(
 )
 
 /** Clean seam isolating `jdk.jfr` bytecode from [JfrSocketWriteRecorder]. */
-internal interface JfrBackend : AutoCloseable {
+internal interface JfrBackend : Retireable {
     fun enterScope(scopeSeq: Long)
 
     fun markScopeEnd(scopeSeq: Long)
@@ -27,7 +28,7 @@ internal interface JfrBackend : AutoCloseable {
 
     fun releaseScope()
 
-    override fun close() {}
+    override fun retire() {}
 }
 
 /**

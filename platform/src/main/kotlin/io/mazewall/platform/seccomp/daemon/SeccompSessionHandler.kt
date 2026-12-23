@@ -18,6 +18,7 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.NativeCloseFailure
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.seccomp.UserNotifReply
@@ -44,7 +45,7 @@ public class SeccompSessionHandler(
     private val nanoTime: () -> Long = System::nanoTime,
     providedCompletionWakeup: SessionCompletionWakeup? = null,
     acquireBuffers: () -> SeccompSessionBuffers = { SeccompSessionBuffers.acquire() },
-) : AutoCloseable {
+) : Retireable {
     private val buffers: SeccompSessionBuffers
     private val completionWakeup: SessionCompletionWakeup = providedCompletionWakeup ?: EventFdCompletionWakeup.create(engine)
 
@@ -112,7 +113,7 @@ public class SeccompSessionHandler(
             }
         }
         val outcome = try {
-            completionWakeup.retire()
+            completionWakeup.retireWithStatus()
         } catch (failure: Throwable) {
             SessionRetirement.Unknown(failure)
         }
@@ -131,7 +132,7 @@ public class SeccompSessionHandler(
                 configureListenerNonblocking()
                 acquireBuffers()
             },
-            rollback = completionWakeup::close,
+            rollback = completionWakeup::retire,
         )
     }
 
@@ -180,7 +181,7 @@ public class SeccompSessionHandler(
     public val isTerminated: Boolean
         get() = phase is SessionPhase.Terminated
 
-    override fun close() {
+    override fun retire() {
         when (val outcome = closeWithResult()) {
             SeccompCleanupOutcome.Complete -> Unit
             is SeccompCleanupOutcome.Incomplete -> {
@@ -220,7 +221,7 @@ public class SeccompSessionHandler(
                         is SessionRetirement.Unknown -> throw retirement.failure
                     }
                 },
-                { buffers.close() },
+                { buffers.retire() },
             ),
             { recordOutcome(withPending(it)) },
         )
@@ -393,7 +394,7 @@ public class SeccompSessionHandler(
                 }
                 PollFdSegment.of(pollFds.asSlice(0L, Layouts.POLLFD_SIZE)).setFd(listenerFd.value)
                 finish(current)
-                attempt { current.work?.close() }
+                attempt { current.work?.retire() }
             },
         )
         return if (isTerminated) LoopAction.Break else handleControlSocket(pollFds)
@@ -435,7 +436,7 @@ public class SeccompSessionHandler(
             },
             cleanup = {
                 finish(current)
-                attempt { current.work?.close() }
+                attempt { current.work?.retire() }
             },
         )
     }

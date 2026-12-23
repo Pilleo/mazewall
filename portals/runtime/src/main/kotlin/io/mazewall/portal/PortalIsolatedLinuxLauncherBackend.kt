@@ -6,6 +6,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.process.destroyForciblyWithDescendants
 import io.mazewall.platform.socket.PrivateUnixEndpoint
@@ -124,7 +125,7 @@ internal class PortalIsolatedLinuxLauncherBackend(
                 retirement.record(IllegalStateException("isolated worker startup diagnostics: ${output.snapshot()}"))
             }
             cgroup?.let { handle -> retirement.attempt { releaseCgroup(handle) } }
-            endpoint?.let { owner -> retirement.attempt { owner.close() } }
+            endpoint?.let { owner -> retirement.attempt { owner.retire() } }
         }
     }
 
@@ -172,7 +173,7 @@ internal class PortalIsolatedLinuxLauncherBackend(
                 check(!output.thread.isAlive) { "isolated worker output pump did not exit" }
             }
             cleanup.attempt("isolated worker cgroup") { releaseCgroup(cgroup) }
-            cleanup.attempt("isolated worker endpoint") { endpoint.close() }
+            cleanup.attempt("isolated worker endpoint") { endpoint.retire() }
             // Never inspect untrusted guest stdout/stderr to decide retirement success:
             // throwing here after OS cleanup succeeded prevents WorkerRetired from releasing
             // the UID/GID credential lease (permanent credential-pool exhaustion DoS).
@@ -184,7 +185,7 @@ internal class PortalIsolatedLinuxLauncherBackend(
         val directory: Path,
         val socketPath: Path,
         val listener: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
-    ) : AutoCloseable {
+    ) : Retireable {
         private var listenerClosed = false
 
         fun closeListener() {
@@ -199,7 +200,7 @@ internal class PortalIsolatedLinuxLauncherBackend(
             }
         }
 
-        override fun close() {
+        override fun retire() {
             val cleanup = CleanupCollector()
             cleanup.attempt("isolated worker listener") { closeListener() }
             cleanup.attempt("isolated worker socket path") { Files.deleteIfExists(socketPath) }

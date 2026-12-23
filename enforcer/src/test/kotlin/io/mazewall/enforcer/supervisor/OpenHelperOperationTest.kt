@@ -26,7 +26,7 @@ class OpenHelperOperationTest {
             assertEquals(9L, how.readLong(16))
             SupervisorBoundaryFixture.success(51002)
         }
-        SupervisorOwnedFd(TestFileDescriptors.replace<FileDescriptorRole.Generic>(52702), fixture.engine.fileSystem).use { directory ->
+        SupervisorOwnedFd(TestFileDescriptors.replace<FileDescriptorRole.Generic>(52702), fixture.engine.fileSystem).retireAfter { directory ->
             NativeArena.ofConfined().use { arena ->
                 val result = with(arena) { SocketOperationExecutor(fixture.engine).execute(SocketOperation.OpenAt2("target", 524353, 416, 9), directory) }
                 assertInstanceOf(SocketHelperResult.Opened::class.java, result).dispose()

@@ -6,6 +6,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.NativeCloseFailure
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
@@ -19,7 +20,7 @@ import java.util.concurrent.CancellationException
 public sealed class SeccompConnection(
     protected val socketClosedFlag: java.util.concurrent.atomic.AtomicBoolean,
     protected val listenerClosedFlag: java.util.concurrent.atomic.AtomicBoolean,
-) : AutoCloseable {
+) : Retireable {
     /** Failed pre-dispatch closes remain owned; native close results are terminal even on error. */
     public sealed interface CloseResult {
         public data object Closed : CloseResult
@@ -99,8 +100,8 @@ public sealed class SeccompConnection(
         listenerFd?.takeIf { !listenerClosedFlag.get() }?.let(::add)
     }
 
-    override fun close() {
-        // Keep AutoCloseable source compatibility; callers needing recovery use closeWithResult().
+    override fun retire() {
+        // Callers needing recovery use closeWithResult().
         closeWithResult()
     }
 

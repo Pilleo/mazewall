@@ -69,7 +69,7 @@ internal class JVMValidationListener(
             },
             rollback = {
                 val channel = ownedChannel
-                if (channel == null) native.fileSystem.close(socketFd).getOrThrow("close failed validation startup") else channel.close()
+                if (channel == null) native.fileSystem.close(socketFd).getOrThrow("close failed validation startup") else channel.retire()
             },
         )
     }
@@ -104,9 +104,9 @@ internal class JVMValidationListener(
         } finally {
             try {
                 try {
-                    runtime.close()
+                    runtime.retire()
                 } finally {
-                    channel.close()
+                    channel.retire()
                 }
             } finally {
                 try {

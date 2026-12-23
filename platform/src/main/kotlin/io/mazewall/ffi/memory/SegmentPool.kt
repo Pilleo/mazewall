@@ -1,6 +1,7 @@
 package io.mazewall.ffi.memory
 
 import io.mazewall.ffi.Layouts
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.MazewallInternal
 import java.lang.foreign.MemoryLayout
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -19,7 +20,7 @@ public class SegmentPool private constructor(
     private val poolSize: Int,
     private val allocator: NativeAllocator,
     private val arenaForOwnership: NativeArena?,
-) : AutoCloseable {
+) : Retireable {
     private val queue = ConcurrentLinkedQueue<ManagedSegment>()
     private val checkedOut = mutableMapOf<Long, SegmentLease>()
     private var generation = 0L
@@ -64,7 +65,7 @@ public class SegmentPool private constructor(
 
     /** Rejects outstanding leases atomically; callers may close them and retry. */
     @Synchronized
-    override fun close() {
+    override fun retire() {
         if (closed) return
         check(checkedOut.isEmpty()) { "Cannot close SegmentPool with ${checkedOut.size} outstanding lease(s)" }
         arenaForOwnership?.close()

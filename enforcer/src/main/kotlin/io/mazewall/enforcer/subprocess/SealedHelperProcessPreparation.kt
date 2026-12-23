@@ -78,7 +78,7 @@ internal object SealedHelperProcessPreparation {
             )
         return ResourceRetirement.runWithRollback(
             action = { spawnAndWrapSealedHelper(request, engine, poller, arch, landlock) },
-            rollback = { landlock.close() },
+            rollback = { landlock.retire() },
         )
     }
 
@@ -150,7 +150,7 @@ internal object SealedHelperProcessPreparation {
                     parentProxyFd = stdio.parentProxyFd,
                 )
             },
-            rollback = { landlock.close() },
+            rollback = { landlock.retire() },
         )
     }
 

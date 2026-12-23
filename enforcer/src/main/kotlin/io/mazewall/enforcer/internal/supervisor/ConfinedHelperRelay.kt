@@ -126,7 +126,7 @@ internal class ConfinedHelperRelay(
             }
             is ConfinedStage.UpstreamAccepted -> {
                 val read = requireRead(stage.binding, stage.id)
-                requireNotNull(intermediate).close()
+                requireNotNull(intermediate).retire()
                 pendingStage = session.intermediateClosed(stage.id, read.deadline)
             }
             is ConfinedStage.IntermediateCommitted -> pendingStage = requireRead(stage.binding, stage.id).completed
@@ -174,7 +174,7 @@ internal class ConfinedHelperRelay(
                     channel.checkDeadline(cap)
                     transferred = true
                     pendingStage = session.offerRoot(effect.capability.index, owner, effect.deadline)
-                }, { if (!transferred) owner.close() })
+                }, { if (!transferred) owner.retire() })
             }
             is ConfinedHelperEffect.Seal -> pendingSetup = session.finishSetup(effect.manifest.capabilities.size, effect.deadline)
             is ConfinedHelperEffect.Open -> {
@@ -200,7 +200,7 @@ internal class ConfinedHelperRelay(
     private fun terminate(cause: Throwable) {
         state = ConfinedHelperMachine.evaluate(state, ConfinedHelperEvent.Cancel(cause)).state
         val cleanup = SocketCleanup()
-        intermediate?.let { cleanup.attempt(it::close) }
+        intermediate?.let { cleanup.attempt(it::retire) }
         claimId?.let { id -> cleanup.attempt { session.releaseClaim(id, cleanup.failure ?: cause) } }
         cleanup.attempt(session::cancel)
         pendingStage = null

@@ -14,6 +14,7 @@ import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.socket.RealSocketManager
@@ -105,7 +106,7 @@ internal object SocketHelperMain {
                 .getOrThrow("getpgid(parent=${parentPid.value})")
                 .toInt()
         val hostTarget = io.mazewall.seccomp.ProtectedProcessTarget(parentPid.value, parentPgid)
-        ConfinedHelperConfinement(native, observations, channel.value, hostTarget).use { confinement ->
+        ConfinedHelperConfinement(native, observations, channel.value, hostTarget).retireAfter { confinement ->
             serveConfined(transport, confinement, observations, native, ::validate)
         }
     }
@@ -165,13 +166,13 @@ internal object SocketHelperMain {
                         transition(ConfinedHelperEvent.ResultSent((state as ConfinedHelperState.Ready).manifest.binding, effect.id, effect.deadline))
                     }
                     is ConfinedHelperEffect.CommitResult -> {
-                        requireNotNull(result).close()
+                        requireNotNull(result).retire()
                         result = null
                         transition(ConfinedHelperEvent.ReadCompleted((state as ConfinedHelperState.Ready).manifest.binding, effect.id, effect.deadline))
                         localDeadline = null
                     }
                     is ConfinedHelperEffect.Stop -> {
-                        confinement.close()
+                        confinement.retire()
                         transition(ConfinedHelperEvent.Stopped((state as ConfinedHelperState.Stopping).binding, effect.deadline))
                     }
                     is ConfinedHelperEffect.Abort -> throw effect.cause
@@ -218,7 +219,7 @@ internal object SocketHelperMain {
                     transport.sendFrame(ConfinedHelperProtocol.Frame.Rejected(currentBinding, rejection.reason, rejection.errno, currentWireDeadline), requireNotNull(localDeadline))
                 }
             }
-            cleanup.attempt { result?.close() }
+            cleanup.attempt { result?.retire() }
             cleanup.rethrow()
         }
     }
@@ -228,7 +229,7 @@ internal object SocketHelperMain {
         operation: SocketOperation,
     ): SocketHelperResult {
                 val descriptor = RealSocketManager.recvDescriptor(channel, FileDescriptorRole.Generic) ?: throw IOException("Missing operation descriptor")
-        return SupervisorOwnedFd(descriptor, LinuxNative.fileSystem).use { socket ->
+        return SupervisorOwnedFd(descriptor, LinuxNative.fileSystem).retireAfter { socket ->
                     NativeArena.ofConfined().use { arena -> with(arena) { SocketOperationExecutor(LinuxNative).execute(operation, socket) } }
                 }
     }
@@ -311,7 +312,7 @@ internal class SocketOperationExecutor(
                             ManagedSegment.copy(address, 0, bytes, 0, size)
                             SocketHelperResult.Accepted(accepted.descriptor, bytes, size)
                         },
-                        rollback = accepted.descriptor::close,
+                        rollback = accepted.descriptor::retire,
                     )
             }
         }

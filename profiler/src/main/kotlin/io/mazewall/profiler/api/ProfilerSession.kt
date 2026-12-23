@@ -32,7 +32,7 @@ internal class ProfilerSession(
     private val processWide: Boolean,
     private val captureStackTraces: Boolean,
     private val onClosed: (ProfilerSession) -> Unit,
-) : AutoCloseable {
+) : Retireable {
     internal val evidence = BoundedSessionEvidence(runtime.retentionLimits, captureStackTraces)
     val logs: List<TraceEvent>
         get() = evidence.snapshotLogs()
@@ -220,7 +220,7 @@ internal class ProfilerSession(
 
     private fun currentCleanupOutcome(failure: Throwable? = null): SeccompCleanupOutcome = profilerCleanupOutcome(listeners.map { it.cleanupOutcome }, retryableOwnership(), failure)
 
-    override fun close() {
+    override fun retire() {
         closeWithResult().throwIfIncomplete("Profiler session cleanup failed")
     }
 

@@ -74,11 +74,11 @@ class SpawnAuthorizationStoreTest {
         val second = SupervisorRuntimeContext(processIdentityResolver = { identity })
         first.registerSpawn(identity.pid, listOf(frame), 100L)
         second.registerSpawn(identity.pid, listOf(frame), 100L)
-        first.close()
+        first.retire()
         assertEquals(SpawnAuthorizationResult.Rejected(SpawnRejection.CLOSED), first.consumeSpawn(identity.pid, 101L))
         assertEquals(SpawnRegistrationResult.CLOSED, first.registerSpawn(identity.pid, listOf(frame), 101L))
         assertIs<SpawnAuthorizationResult.Authorized>(second.consumeSpawn(identity.pid, 101L))
-        second.close()
+        second.retire()
     }
 
     @Test
@@ -87,11 +87,11 @@ class SpawnAuthorizationStoreTest {
         val tid = Tid(identity.pid.value)
         runtime.register(tid)
         runtime.registerSpawn(identity.pid, listOf(frame), 100L)
-        SupervisorSession(tid, runtime).close()
+        SupervisorSession(tid, runtime).retire()
         runtime.register(tid)
         assertEquals(SpawnAuthorizationResult.Rejected(SpawnRejection.MISSING), runtime.consumeSpawn(identity.pid, 101L))
         assertEquals(SpawnRegistrationResult.REGISTERED, runtime.registerSpawn(identity.pid, listOf(frame), 102L))
-        runtime.close()
+        runtime.retire()
     }
 
     @Test

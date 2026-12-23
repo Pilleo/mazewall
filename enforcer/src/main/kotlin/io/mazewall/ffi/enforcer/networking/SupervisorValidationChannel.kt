@@ -36,7 +36,7 @@ internal class SupervisorValidationChannel(
     private val socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
     private val native: NativeEngine,
     private val timeoutMillis: Long = SupervisorInstallTimeout.configuredMillis(),
-) : AutoCloseable {
+) : Retireable {
     private val arena: NativeArena
     private val stopping = java.util.concurrent.atomic
         .AtomicBoolean(false)
@@ -305,7 +305,7 @@ internal class SupervisorValidationChannel(
         writeFully(execRewriteAckBuf, 1)
     }
 
-    override fun close() {
+    override fun retire() {
         try {
             native.fileSystem.close(socketFd).getOrThrow("close validation socket")
         } finally {

@@ -17,6 +17,7 @@ import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.fd.use
 import io.mazewall.platform.lifecycle.OpenFlags
@@ -34,9 +35,9 @@ internal data class SealedHelperLandlockConfig(
     val executableLinkages: Map<Path, ElfLinkage>,
 )
 
-internal sealed interface SubprocessLandlockRuleset : AutoCloseable {
+internal sealed interface SubprocessLandlockRuleset : Retireable {
     data object Skipped : SubprocessLandlockRuleset {
-        override fun close() = Unit
+        override fun retire() = Unit
     }
 
     class Prepared internal constructor(
@@ -58,7 +59,7 @@ internal sealed interface SubprocessLandlockRuleset : AutoCloseable {
             }
         }
 
-        override fun close() {
+        override fun retire() {
             if (ruleset.fd.isLiveForIo()) {
                 ruleset.fd.close(ruleset.native.fileSystem)
             }

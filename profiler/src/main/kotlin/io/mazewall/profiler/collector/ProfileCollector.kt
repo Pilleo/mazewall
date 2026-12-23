@@ -1,5 +1,6 @@
 package io.mazewall.profiler.collector
 
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.profiler.api.IoUringVisibility
 import io.mazewall.profiler.api.ObservationCorrelation
 import io.mazewall.profiler.api.ObservationSource
@@ -35,14 +36,14 @@ internal class CollectorDrain(
 /**
  * Strategy-neutral collector. Implementations must not compile policies themselves.
  */
-internal interface ProfileCollector : AutoCloseable {
+internal interface ProfileCollector : Retireable {
     val source: ObservationSource
 
     fun start()
 
     fun drain(): CollectorDrain
 
-    override fun close()
+    override fun retire()
 }
 
 /** Merge collector drains. Later sources win on identical correlation+payload; dropped counts add. */

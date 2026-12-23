@@ -49,7 +49,7 @@ internal object TraceeAuthorityHelper {
                 TraceeAuthorityProtocol.writeEffect(output, effect, send)
             }
         } finally {
-            authority?.close()
+            authority?.retire()
         }
     }
 

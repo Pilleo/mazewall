@@ -17,6 +17,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.seccomp.SeccompNotification
@@ -88,7 +89,7 @@ internal class SubprocessUserNotifCollector(
     private val ioUringMode: SubprocessIoUringMode,
     private val memoryReader: ProfilerMemoryReader = EngineBackedMemoryReader(TraceeMemoryReader.captured(engine)),
     private val socketKindOverride: ((Tid, Int, Long, FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>) -> SocketKind)? = null,
-) : AutoCloseable {
+) : Retireable {
     private val stopRequested = AtomicBoolean(false)
     private val readySignaled = AtomicBoolean(false)
     private val stopFdLock = Any()
@@ -126,7 +127,7 @@ internal class SubprocessUserNotifCollector(
         }
     }
 
-    override fun close() {
+    override fun retire() {
         synchronized(stopFdLock) {
             if (stopFdClosed) return
             stopFdClosed = true
@@ -160,7 +161,7 @@ internal class SubprocessUserNotifCollector(
             if (notifFd.isLiveForIo()) {
                 cleanup.attempt { notifFd.close(engine.fileSystem) }
             }
-            cleanup.attempt(::close)
+            cleanup.attempt(::retire)
             cleanup.finish()
         }
         val cleanDrain = drainComplete && !hadUninspectableOpenFlags

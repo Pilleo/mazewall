@@ -92,7 +92,7 @@ class SubprocessEpollPollerLincheckTest {
                 pool.execute {
                     start.await()
                     try {
-                        poller.close()
+                        poller.retire()
                     } finally {
                         done.countDown()
                     }

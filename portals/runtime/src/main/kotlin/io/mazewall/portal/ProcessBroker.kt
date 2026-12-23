@@ -5,6 +5,7 @@ import io.mazewall.enforcer.api.execution.ExecutionDiagnostics
 import io.mazewall.enforcer.api.execution.ExecutionGeneration
 import io.mazewall.platform.MazewallException
 import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.process.ProcessLauncher
@@ -454,7 +455,7 @@ public class ProcessBroker internal constructor(
             finish: (D) -> T,
         ): T =
             admission.withAdmission(0, granted.size, PortalInvocationRetirement.deadline(this@ProcessBroker)) { deadline ->
-                policy.requestBytes.reserve(OWNED_WIRE_COPIES * limits.maxRequestBytes).use { reservation ->
+                policy.requestBytes.reserve(OWNED_WIRE_COPIES * limits.maxRequestBytes).retireAfter { reservation ->
                     val writer = newRequestWriter()
                     encode(writer)
                     if (deadline.isExpired() || lifecycle != ProcessBrokerLifecycle.Running) {
@@ -509,7 +510,7 @@ public class ProcessBroker internal constructor(
             finish: (D) -> T,
         ): T =
             admission.withAdmission(payload.size, fds.size, PortalInvocationRetirement.deadline(this@ProcessBroker)) { deadline ->
-                policy.requestBytes.reserve((OWNED_WIRE_COPIES - 1) * payload.size).use {
+                policy.requestBytes.reserve((OWNED_WIRE_COPIES - 1) * payload.size).retireAfter {
                     admission.withReplyReservation {
                         finish(callAdmitted(method, payload, fds, decodeReply, deadline))
                     }
@@ -523,7 +524,7 @@ public class ProcessBroker internal constructor(
         ): ByteArray {
             rejectDuplicateGrants(grants)
             return admission.withAdmission(exactWireBytes, grants.size, PortalInvocationRetirement.deadline(this@ProcessBroker)) { deadline ->
-                policy.requestBytes.reserve(OWNED_WIRE_COPIES * exactWireBytes.toLong()).use { reservation ->
+                policy.requestBytes.reserve(OWNED_WIRE_COPIES * exactWireBytes.toLong()).retireAfter { reservation ->
                     val resources = PortalSnapshotResources(reservation, deadline)
                     executeWithSnapshotResources(resources, grants) {
                         admission.withReplyReservation {

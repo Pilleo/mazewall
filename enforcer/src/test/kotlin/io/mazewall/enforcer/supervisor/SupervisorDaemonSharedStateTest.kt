@@ -64,7 +64,7 @@ class SupervisorDaemonSharedStateTest {
 
     @Test
     fun `supervisor engine state is the shared delegate state`() {
-        SupervisorDaemonEngine(socketPath = "/tmp/supervisor-shared-state.sock").use { engine ->
+        SupervisorDaemonEngine(socketPath = "/tmp/supervisor-shared-state.sock").retireAfter { engine ->
             assertSame(UnixListenDaemonState.Uninitialized, engine.state)
             engine.triggerGlobalShutdown("unit")
             assertTrue(engine.state is UnixListenDaemonState.ShuttingDown)

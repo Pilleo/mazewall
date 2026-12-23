@@ -13,6 +13,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.lifecycle.MazewallInternal
 import java.util.concurrent.ConcurrentHashMap
@@ -49,7 +50,7 @@ public class SubprocessEpollPoller public constructor(
     private val engine: NativeEngine,
     private val completionExecutor: Executor = ForkJoinPool.commonPool(),
     threadName: String = "mazewall-subprocess-epoll",
-) : AutoCloseable {
+) : Retireable {
     private val registrations = ConcurrentHashMap<Long, PollerRegistration>()
     private val pendingUnrestrictedTasks = ConcurrentLinkedQueue<Runnable>()
     private val nextToken = AtomicLong(FIRST_USER_TOKEN)
@@ -252,7 +253,7 @@ public class SubprocessEpollPoller public constructor(
         }
     }
 
-    override fun close() {
+    override fun retire() {
         val firstStop = stopped.compareAndSet(false, true)
         if (firstStop) {
             signalWakeup()
@@ -323,7 +324,7 @@ public class SubprocessEpollPoller public constructor(
                 if (sharedRef.compareAndSet(null, created)) {
                     return created
                 }
-                created.close()
+                created.retire()
             }
         }
 
@@ -335,7 +336,7 @@ public class SubprocessEpollPoller public constructor(
         public fun closeSharedIfInitialized() {
             val instance = sharedRef.getAndSet(null) ?: return
             val dangling = instance.registrations.size
-            instance.close()
+            instance.retire()
             check(dangling == 0) { "SubprocessEpollPoller.shared() closed with $dangling dangling registration(s)" }
         }
 

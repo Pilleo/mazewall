@@ -1,5 +1,6 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.fd.retireAfter
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
@@ -66,13 +67,13 @@ class PortalIsolatedLauncherAndCgroupUnitTest {
         val uid = PosixPathTrust.currentUid()
         val socketPath = tempDir.resolve("launcher.sock")
 
-        PortalIsolatedLauncherLock.acquire(socketPath, uid).use {
+        PortalIsolatedLauncherLock.acquire(socketPath, uid).retireAfter {
             assertFailsWith<IllegalStateException> {
                 PortalIsolatedLauncherLock.acquire(socketPath, uid)
             }
         }
         // After close, lock can be re-acquired.
-        PortalIsolatedLauncherLock.acquire(socketPath, uid).close()
+        PortalIsolatedLauncherLock.acquire(socketPath, uid).retire()
 
         assertFailsWith<IllegalArgumentException> {
             PortalIsolatedLauncherLock.acquire(socketPath, uid + 1)

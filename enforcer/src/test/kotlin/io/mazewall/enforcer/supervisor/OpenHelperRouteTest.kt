@@ -26,8 +26,8 @@ class OpenHelperRouteTest {
         val fixture = SupervisorBoundaryFixture()
         fixture.engine.process.onPidfdGetFd = { _, _, _ -> SupervisorBoundaryFixture.failure(errno) }
         fixture.engine.fileSystem.onOpenat2 = { _, _, _, _ -> error("must not open fallback") }
-        SocketHelperPool(1, 1) { error("must not start helper") }.use { pool ->
-            SupervisorRouteExecutor(fixture.engine, TraceeDescriptorImporter(fixture.engine) { it }, pool).use { executor ->
+        SocketHelperPool(1, 1) { error("must not start helper") }.retireAfter { pool ->
+            SupervisorRouteExecutor(fixture.engine, TraceeDescriptorImporter(fixture.engine) { it }, pool).retireAfter { executor ->
                 NativeArena.ofConfined().use { arena ->
                     val result = with(arena) { executor.inject(context(fixture, arena)) }.get(5, TimeUnit.SECONDS)
                     assertEquals(SupervisorReplyEffect.Error(errno), result)
@@ -49,16 +49,16 @@ class OpenHelperRouteTest {
                     socket: SupervisorOwnedFd,
                 ) = SocketHelperResult.Opened(opened)
 
-                override fun close() = Unit
+                override fun retire() = Unit
             }
-        }.use { pool ->
-            SupervisorRouteExecutor(fixture.engine, TraceeDescriptorImporter(fixture.engine) { it }, pool).use { executor ->
+        }.retireAfter { pool ->
+            SupervisorRouteExecutor(fixture.engine, TraceeDescriptorImporter(fixture.engine) { it }, pool).retireAfter { executor ->
                 NativeArena.ofConfined().use { arena ->
                     val result = with(arena) { executor.inject(context(fixture, arena)) }.get(5, TimeUnit.SECONDS)
                     val effect = assertInstanceOf(SupervisorReplyEffect.AddFdAndReply::class.java, result)
                     assertEquals(524288, effect.flags.value)
                     assertEquals(listOf(51005, 51006), fixture.closed)
-                    SupervisorReplyHandoff(effect).use { }
+                    SupervisorReplyHandoff(effect).retireAfter { }
                 }
             }
         }
@@ -90,12 +90,12 @@ class OpenHelperRouteTest {
                     return SocketHelperResult.Opened(opened)
                 }
 
-                override fun close() {
+                override fun retire() {
                     release.countDown()
                 }
             }
-        }.use { pool ->
-            SupervisorRouteExecutor(fixture.engine, TraceeDescriptorImporter(fixture.engine) { it }, pool).use { executor ->
+        }.retireAfter { pool ->
+            SupervisorRouteExecutor(fixture.engine, TraceeDescriptorImporter(fixture.engine) { it }, pool).retireAfter { executor ->
                 NativeArena.ofConfined().use { arena ->
                     val future = assertDoesNotThrow<java.util.concurrent.CompletableFuture<SupervisorReplyEffect>> {
                         with(arena) { executor.inject(context(fixture, arena)) }
@@ -103,7 +103,7 @@ class OpenHelperRouteTest {
                     assertTrue(entered.await(5, TimeUnit.SECONDS))
                     assertFalse(future.isDone)
                     executor.cancel()
-                    executor.close()
+                    executor.retire()
                     assertTrue(future.isCompletedExceptionally)
                 }
             }

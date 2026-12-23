@@ -109,7 +109,7 @@ class TraceeAuthorityProtocolTest {
             SupervisorReplyEffect.SecureExecAndReply(exec, SupervisorDescriptorResult.Denied(1), 0),
             SupervisorReplyEffect.UnsupportedAuthority(UnsupportedTraceeAuthority.AcceptPeerMemory),
         )
-        descriptor.use {
+        descriptor.retireAfter {
             for (effect in effects) {
                 val output = ByteArrayOutputStream()
                 var sent = 0

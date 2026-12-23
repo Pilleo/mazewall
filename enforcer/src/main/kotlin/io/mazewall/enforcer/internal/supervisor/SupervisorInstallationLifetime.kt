@@ -2,6 +2,7 @@ package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.enforcer.api.DefaultStacktraceScopingPolicy
 import io.mazewall.enforcer.api.StacktraceScopingPolicy
+import io.mazewall.platform.fd.Retireable
 
 internal class CapturedScopingPolicy private constructor(
     val original: StacktraceScopingPolicy,
@@ -26,7 +27,7 @@ internal class SupervisorInstallationLifetime(
     private val owner: Thread,
     val runtime: SupervisorRuntimeContext,
     val capturedScoping: CapturedScopingPolicy = CapturedScopingPolicy.capture(DefaultStacktraceScopingPolicy),
-) : AutoCloseable {
+) : Retireable {
     private var retired = false
     private var installationFailure: Throwable? = null
     private val retirement = java.util.concurrent.CountDownLatch(1)
@@ -50,7 +51,7 @@ internal class SupervisorInstallationLifetime(
         if (installationFailure == null) installationFailure = cause
         val cleanup = io.mazewall.platform.fd
             .ResourceRetirement()
-        cleanup.attempt { runtime.close() }
+        cleanup.attempt { runtime.retire() }
         val owned = listener
         listener = null
         if (owned != null) cleanup.attempt { owned.close() }
@@ -72,7 +73,7 @@ internal class SupervisorInstallationLifetime(
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             } finally {
-                close()
+                retire()
             }
         }, "supervisor-owner-${owner.threadId()}").apply {
             isDaemon = true
@@ -84,13 +85,13 @@ internal class SupervisorInstallationLifetime(
     fun retirementComplete(): Boolean = retired && retirement.count == 0L && watcher?.isAlive != true
 
     @Synchronized
-    override fun close() {
+    override fun retire() {
         if (retired) return
         retired = true
         val cleanup = io.mazewall.platform.fd
             .ResourceRetirement()
         try {
-            cleanup.attempt { runtime.close() }
+            cleanup.attempt { runtime.retire() }
             val owned = listener
             listener = null
             if (owned != null) cleanup.attempt { owned.close() }

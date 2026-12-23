@@ -11,6 +11,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.TestFileDescriptors
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.seccomp.SeccompNotification
@@ -327,7 +328,7 @@ class ExecArgvResolverAndWireTest {
             native = native,
             evidence = evidence,
             maxDedupEntries = 32,
-        ).use { listener ->
+        ).retireAfter { listener ->
             listener.start {}
             assertTrue(eof.await(5, TimeUnit.SECONDS))
         }

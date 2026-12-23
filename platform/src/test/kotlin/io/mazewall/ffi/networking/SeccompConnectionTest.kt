@@ -162,7 +162,7 @@ class SeccompConnectionTest {
             .handshakeComplete()
 
         connection.markSocketClosed()
-        connection.close()
+        connection.retire()
 
         assertEquals(listOf(listener.value), closedDescriptors)
     }

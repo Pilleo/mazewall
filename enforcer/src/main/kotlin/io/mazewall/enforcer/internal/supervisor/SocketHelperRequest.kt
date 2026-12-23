@@ -1,7 +1,9 @@
 package io.mazewall.enforcer.internal.supervisor
 
+import io.mazewall.platform.fd.Retireable
+
 /** A counted helper job owns either one imported descriptor or a two-phase authority lease. */
-internal sealed interface SocketHelperRequest : AutoCloseable {
+internal sealed interface SocketHelperRequest : Retireable {
     fun execute(helper: SocketHelper): SocketHelperResult
 
     fun cancel()
@@ -11,7 +13,7 @@ internal sealed interface SocketHelperRequest : AutoCloseable {
 
         override fun cancel() = Unit
 
-        override fun close() = Unit
+        override fun retire() = Unit
     }
 
     class Operation(
@@ -22,7 +24,7 @@ internal sealed interface SocketHelperRequest : AutoCloseable {
 
         override fun cancel() = Unit
 
-        override fun close() = descriptor.close()
+        override fun retire() = descriptor.retire()
     }
 
     class Authority(
@@ -30,8 +32,8 @@ internal sealed interface SocketHelperRequest : AutoCloseable {
     ) : SocketHelperRequest {
         override fun execute(helper: SocketHelper): SocketHelperResult = SocketHelperResult.Authority(helper.executeAuthority(job))
 
-        override fun cancel() = job.close()
+        override fun cancel() = job.retire()
 
-        override fun close() = job.close()
+        override fun retire() = job.retire()
     }
 }

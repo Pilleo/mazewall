@@ -80,7 +80,7 @@ class PermanentSupervisorRegistrationIntegrationTest : BaseIntegrationTest() {
                         .submit {
                             io.mazewall.enforcer.internal.supervisor.SupervisorInstaller
                                 .acquireTaskSession(scoping)
-                                .close()
+                                .retire()
                         }.get(10, TimeUnit.SECONDS)
                 }
                 assertTrue(
@@ -95,7 +95,7 @@ class PermanentSupervisorRegistrationIntegrationTest : BaseIntegrationTest() {
                         .submit {
                             io.mazewall.enforcer.internal.supervisor.SupervisorInstaller
                                 .acquireTaskSession(scoping)
-                                .close()
+                                .retire()
                         }.get(10, TimeUnit.SECONDS)
                 }
                 assertTrue(
@@ -110,7 +110,7 @@ class PermanentSupervisorRegistrationIntegrationTest : BaseIntegrationTest() {
                     .submit {
                         io.mazewall.enforcer.internal.supervisor.SupervisorInstaller
                             .acquireTaskSession(scoping)
-                            .close()
+                            .retire()
                     }.get(10, TimeUnit.SECONDS)
                 val callsBefore = calls.get()
                 assertEquals("registered", raw.submit<String> { file.readText() }.get(10, TimeUnit.SECONDS))

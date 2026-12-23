@@ -5,6 +5,7 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.PollFdSegment
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.seccomp.daemon.EventFdCompletionWakeup
 import io.mazewall.profiler.ffi.RealProfilerTransport
 import io.mazewall.profiler.ffi.TransportNativeEngine
@@ -15,7 +16,7 @@ class TransportNativeEngineEventFdTest {
     @Test
     fun `profiler transport bridge preserves eventfd signal and drain`() {
         val bridge = TransportNativeEngine(RealProfilerTransport, LinuxNative)
-        EventFdCompletionWakeup.create(bridge).use { wakeup ->
+        EventFdCompletionWakeup.create(bridge).retireAfter { wakeup ->
             NativeArena.ofConfined().use { arena ->
                 val pollFd = PollFdSegment.of(arena.allocate(Layouts.POLLFD))
                 pollFd.setFd(wakeup.pollFd)

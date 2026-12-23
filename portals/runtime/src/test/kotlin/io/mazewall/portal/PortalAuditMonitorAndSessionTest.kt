@@ -1,5 +1,6 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Deadline
 import org.junit.jupiter.api.Test
 import java.net.StandardProtocolFamily
@@ -32,7 +33,7 @@ class PortalAuditMonitorAndSessionTest {
 
         val cursor = reader.cursor()
         // Disable background collector thread so we deterministically test pure monitor transitions.
-        monitor.watch(workerId, pid = 1L, group = "grp", canary = Path.of("/tmp/canary"), startCollector = false).use {
+        monitor.watch(workerId, pid = 1L, group = "grp", canary = Path.of("/tmp/canary"), startCollector = false).retireAfter {
             assertIs<PortalDenialCoverage.Unavailable>(reader.coverage)
             assertFailsWith<PortalCallException> { monitor.requireCoverage(workerId) }
 
@@ -122,7 +123,7 @@ class PortalAuditMonitorAndSessionTest {
             val workerId = UUID.randomUUID()
             val cursor = reader.cursor()
             val session = monitor.watch(workerId, pid = ProcessHandle.current().pid(), group = "test-grp", canary = dir.resolve("canary"))
-            session.use {
+            session.retireAfter {
                 assertEquals(workerId, session.workerInstanceId)
                 session.awaitWatch(Deadline.afterMillis(5_000))
                 session.awaitIdentification(Deadline.afterMillis(5_000))

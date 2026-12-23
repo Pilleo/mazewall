@@ -475,7 +475,7 @@ internal class LegacyAcquisition(
             when (ownership) {
                 is AcquisitionOwnership.LocalCapture -> {
                     val resources = ownership.resources
-                    if (resources != null) resources.close() else ownership.capture?.closeOwned()
+                    if (resources != null) resources.retire() else ownership.capture?.closeOwned()
                 }
                 is AcquisitionOwnership.DirectOperation ->
                     if (ownership.claimed) ownership.operation.retireDirect(DirectClaimAction.ROLLBACK_RULESET)

@@ -1,6 +1,7 @@
 package io.mazewall.ffi.memory
 
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.MazewallInternal
 
 /** Acquires the two daemon rentals and ACK storage together, rolling back partial acquisition. */
@@ -10,7 +11,7 @@ public class SeccompSessionBuffers private constructor(
     public val ack: ManagedSegment,
     private val notifLease: SegmentLease,
     private val respLease: SegmentLease,
-) : AutoCloseable {
+) : Retireable {
     private var notifReleased = false
     private var respReleased = false
     private var arenaClosed = false
@@ -20,17 +21,17 @@ public class SeccompSessionBuffers private constructor(
     public val isClosed: Boolean get() = arenaClosed
 
     /** Drains every owned resource; failed releases remain owned for a later retry. */
-    override fun close() {
+    override fun retire() {
         val cleanup = ResourceRetirement()
         if (!notifReleased) {
             cleanup.attempt {
-                notifLease.close()
+                notifLease.retire()
                 notifReleased = true
             }
         }
         if (!respReleased) {
             cleanup.attempt {
-                respLease.close()
+                respLease.retire()
                 respReleased = true
             }
         }
@@ -62,8 +63,8 @@ public class SeccompSessionBuffers private constructor(
                 },
                 rollback = {
                     val cleanup = ResourceRetirement()
-                    cleanup.attempt { resp?.close() }
-                    cleanup.attempt { notif?.close() }
+                    cleanup.attempt { resp?.retire() }
+                    cleanup.attempt { notif?.retire() }
                     cleanup.attempt(arena::close)
                     cleanup.finish()
                 },

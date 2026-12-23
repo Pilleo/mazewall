@@ -14,7 +14,7 @@ public class ChildStartupTransaction private constructor(
     directoryPrefix: String,
     socketName: String,
     confined: Boolean,
-) : AutoCloseable {
+) : Retireable {
     @MazewallInternal
     public constructor(
         launcher: ProcessLauncher,
@@ -47,7 +47,7 @@ public class ChildStartupTransaction private constructor(
     public fun <T> runStartup(action: (ChildStartupTransaction) -> T): T =
         ResourceRetirement.runWithRollback(
             { action(this).also { check(committed) { "Startup returned without committing its resource owner" } } },
-            ::close,
+            ::retire,
         )
 
     public fun start(spec: JvmChildSpec): Process {
@@ -99,7 +99,7 @@ public class ChildStartupTransaction private constructor(
             confinedState?.beginHookClose()
             val cleanup = ResourceRetirement()
             cleanup.attempt(beforeClose)
-            cleanup.attempt(resources::close)
+            cleanup.attempt(resources::retire)
             cleanup.finish()
         }, "mazewall-child-shutdown")
         val state = confinedState
@@ -136,13 +136,13 @@ public class ChildStartupTransaction private constructor(
         return resources
     }
 
-    override fun close() {
+    override fun retire() {
         if (!committed) {
             val state = confinedState
             if (state != null && state.registrationFailure != null) {
                 closeAfterFailedRegistration(state)
             } else {
-                resources.close()
+                resources.retire()
             }
         }
     }
@@ -151,7 +151,7 @@ public class ChildStartupTransaction private constructor(
     @Suppress("TooGenericExceptionCaught")
     private fun closeAfterFailedRegistration(state: ConfinedHookState) {
         try {
-            resources.close()
+            resources.retire()
         } catch (failure: Throwable) {
             state.recordCleanup(failure)
         }
@@ -269,7 +269,7 @@ public class ChildProcessResources internal constructor(
 @MazewallInternal
     public val launcher: ProcessLauncher,
     public val endpoint: PrivateUnixEndpoint,
-) : AutoCloseable {
+) : Retireable {
     private companion object {
         const val PUMP_JOIN_TIMEOUT_MS = 1_000L
     }
@@ -298,7 +298,7 @@ public class ChildProcessResources internal constructor(
     public val process: Process get() = checkNotNull(child) { "Child not acquired" }
     public val shutdownHook: Thread get() = checkNotNull(hook) { "Shutdown hook not acquired" }
 
-    @Synchronized override fun close() {
+    @Synchronized override fun retire() {
         if (retired) return
         closed.set(true)
         val cleanup = ResourceRetirement()
@@ -368,7 +368,7 @@ public class ChildProcessResources internal constructor(
     private fun retireEndpoint(cleanup: ResourceRetirement) {
         if (endpointClosed) return
         cleanup.attempt {
-            endpoint.close()
+            endpoint.retire()
             endpointClosed = true
         }
     }

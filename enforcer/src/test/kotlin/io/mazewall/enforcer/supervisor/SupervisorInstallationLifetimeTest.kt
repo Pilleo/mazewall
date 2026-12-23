@@ -20,7 +20,7 @@ class SupervisorInstallationLifetimeTest {
         lifetime.attach(AutoCloseable { closes.incrementAndGet() })
         lifetime.fail(IllegalStateException("listener failed"))
         lifetime.fail(IllegalStateException("second failure"))
-        lifetime.close()
+        lifetime.retire()
         assertEquals(1, closes.get())
         assertTrue(lifetime.retirementComplete())
     }
@@ -36,7 +36,7 @@ class SupervisorInstallationLifetimeTest {
             val refusal = assertFailsWith<IllegalStateException> { lifetime.requireReusable() }
             assertSame(original, refusal.cause)
         } finally {
-            lifetime.close()
+            lifetime.retire()
         }
         assertEquals(1, closes.get())
     }
@@ -53,7 +53,7 @@ class SupervisorInstallationLifetimeTest {
             assertFailsWith<IllegalStateException> { runtime.register(Tid(51), owner) }
         } finally {
             release.countDown()
-            lifetime.close()
+            lifetime.retire()
             owner.join(5_000)
         }
     }
@@ -74,18 +74,18 @@ class SupervisorInstallationLifetimeTest {
         lifetime.start()
         try {
             runtime.register(Tid(50), owner)
-            SupervisorSession(Tid(50), runtime).close()
+            SupervisorSession(Tid(50), runtime).retire()
             assertEquals(0, closes.get())
             runtime.register(Tid(50), owner)
             release.countDown()
             owner.join(5000)
             assertTrue(stopped.await(5, TimeUnit.SECONDS))
             assertFailsWith<IllegalStateException> { runtime.register(Tid(50), owner) }
-            lifetime.close()
+            lifetime.retire()
             assertEquals(1, closes.get())
         } finally {
             release.countDown()
-            lifetime.close()
+            lifetime.retire()
             owner.join(5000)
         }
     }

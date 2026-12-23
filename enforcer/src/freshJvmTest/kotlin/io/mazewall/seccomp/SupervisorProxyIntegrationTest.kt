@@ -359,7 +359,7 @@ class SupervisorProxyIntegrationTest : BaseIntegrationTest() {
                     if (firstWorker.get() == null) firstWorker.set(current) else assertSame(firstWorker.get(), current)
                     io.mazewall.enforcer.internal.supervisor.SupervisorInstaller
                         .acquireTaskSession(frozen.policy, environment.native)
-                        .close()
+                        .retire()
                 },
                 )
                 handle.result().toCompletableFuture().get(15, TimeUnit.SECONDS)

@@ -83,7 +83,7 @@ class SeccompSessionHandlerTest {
 
         override fun drain() = error("unused")
 
-        override fun close() {
+        override fun retire() {
             closes++
             throw cleanup
         }
@@ -124,7 +124,7 @@ class SeccompSessionHandlerTest {
 
             override fun drain() = Unit
 
-            override fun close() {
+            override fun retire() {
                 closes++
                 throw failure
             }
@@ -179,7 +179,7 @@ class SeccompSessionHandlerTest {
                 engine = MockNativeEngine(),
                 socketManager = recordingSocketManager {},
             )
-            handler.use {
+            handler.retireAfter {
                 NativeArena.ofConfined().use { arena ->
                     val fds = arena.allocate(Layouts.POLLFD_SIZE * 2)
                     PollFdSegment.of(fds).setRevents(revents.toShort())
@@ -205,7 +205,7 @@ class SeccompSessionHandlerTest {
                 drainCount += 1
             }
 
-            override fun close() = Unit
+            override fun retire() = Unit
         }
         val engine = MockNativeEngine().apply {
             onIoctl = { _, command, buffer ->
@@ -338,7 +338,7 @@ class SeccompSessionHandlerTest {
             engine = engine,
             socketManager = recordingSocketManager { closedSockets++ },
         )
-        handler.use {
+        handler.retireAfter {
             NativeArena.ofConfined().use { arena ->
                 val pollFds = arena.allocate(Layouts.POLLFD_SIZE * 2)
                 val listener = PollFdSegment.of(pollFds.asSlice(0L, Layouts.POLLFD_SIZE))
@@ -470,7 +470,7 @@ class SeccompSessionHandlerTest {
                         context(arena: NativeArena)
                         override fun poll(): NotificationProgress = NotificationProgress.Ready({ throw replyFailure }, NotifResult.HANDLED)
 
-                        override fun close() {
+                        override fun retire() {
                             throw fatalCloseError
                         }
                     }

@@ -67,7 +67,7 @@ class SeccompSessionHandlerTest {
             engine = engine,
         )
 
-        handler.use {
+        handler.retireAfter {
             NativeArena.ofConfined().use { arena ->
                 val pollFds = arena.allocate(Layouts.POLLFD, 2)
                 val socketPollFd = PollFdSegment.of(pollFds.asSlice(Layouts.POLLFD_SIZE, Layouts.POLLFD_SIZE))

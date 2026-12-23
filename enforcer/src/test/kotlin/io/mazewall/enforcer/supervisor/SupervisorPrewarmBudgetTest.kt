@@ -175,7 +175,7 @@ class SupervisorPrewarmBudgetTest {
                         socket: SupervisorOwnedFd,
                     ): SocketHelperResult = error("prewarm must not execute an operation")
 
-                    override fun close() = Unit
+                    override fun retire() = Unit
                 }
             }
             val worker = Thread {
@@ -197,7 +197,7 @@ class SupervisorPrewarmBudgetTest {
                 release.countDown()
                 worker.join(3000)
                 try {
-                    pool.close()
+                    pool.retire()
                 } finally {
                     assertFalse(worker.isAlive, "prewarm worker must terminate after release")
                 }
@@ -222,7 +222,7 @@ internal object InvalidPrewarmDaemonChild {
             try {
                 SupervisorDaemonEngine("/unused/invalid-budget.sock", MockNativeEngine(), MockSocketManager(), pool).run()
             } finally {
-                pool.close()
+                pool.retire()
             }
             error("invalid policy was accepted")
         } catch (_: IllegalArgumentException) {

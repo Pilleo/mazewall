@@ -1,5 +1,6 @@
 package io.mazewall.enforcer.internal.supervisor
 
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.Pid
 import java.io.File
 import java.io.IOException
@@ -62,7 +63,7 @@ internal sealed interface SpawnAuthorizationResult {
 }
 
 /** One outstanding spawn per process identity, owned exclusively by its supervisor session. */
-internal class SpawnAuthorizationStore : AutoCloseable {
+internal class SpawnAuthorizationStore : Retireable {
     private class Entry(
         val stack: List<StackTraceElement>,
         val registeredAtNanos: Long,
@@ -105,7 +106,7 @@ internal class SpawnAuthorizationStore : AutoCloseable {
     }
 
     @Synchronized
-    override fun close() {
+    override fun retire() {
         closed = true
         entries.clear()
     }

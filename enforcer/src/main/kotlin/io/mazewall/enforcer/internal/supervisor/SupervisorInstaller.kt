@@ -187,7 +187,7 @@ internal object SupervisorInstaller {
                     liveInstallations.get().add(lifetime)
                     lifetime.fail(cause)
                 } else {
-                    lifetime.close()
+                    lifetime.retire()
                 }
             },
         )
@@ -221,7 +221,7 @@ internal object SupervisorInstaller {
         var previousLease: SupervisorSession? = null
         val session = SupervisorSession {
             runtime.unregister(tid)
-            previousLease?.close()
+            previousLease?.retire()
         }
         var applied = false
         return ResourceRetirement.runWithFailureRollback(
@@ -261,10 +261,10 @@ internal object SupervisorInstaller {
                         ownedInstallations.add(lifetime)
                         lifetime.fail(cause)
                     } else {
-                        lifetime.close()
+                        lifetime.retire()
                     }
                 }
-                attempt(session::close)
+                attempt(session::retire)
             },
         )
     }

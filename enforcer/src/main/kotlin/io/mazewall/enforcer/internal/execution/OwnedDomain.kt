@@ -407,7 +407,7 @@ internal class OwnedDomain(
         // Claim the public owner's validation monitor before releasing its shared resource set.
         // A pending external validation must retain the complete descriptor/ruleset hierarchy.
         cleanup.attempt { preparedOperation?.retire() }
-        cleanup.attempt { preparedLandlock?.close() }
+        cleanup.attempt { preparedLandlock?.retire() }
         cleanup.finish()
     }
 
@@ -580,7 +580,7 @@ internal class OwnedDomain(
             }
             session?.retire(deadline)
             if (!pinsClosed) {
-                if (plan == null) capture?.close() else plan.close()
+                if (plan == null) capture?.close() else plan.retire()
                 synchronized(lock) {
                     helperPinsClosed = true
                 }
@@ -630,7 +630,7 @@ internal class OwnedDomain(
                 operationClosed = true
             }
             if (!landlockClosed) {
-                preparedLandlock?.close()
+                preparedLandlock?.retire()
                 landlockClosed = true
             }
             released = true

@@ -6,6 +6,7 @@ import io.mazewall.ffi.memory.readByte
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.subprocess.PollerRegistration
 import io.mazewall.platform.subprocess.SubprocessEpollPoller
@@ -23,7 +24,7 @@ internal class BoundedHelperStderrDrain(
     private val poller: SubprocessEpollPoller,
     private val stderrReadFd: OwnedPipeFd,
     private val onClosed: () -> Unit = {},
-) : AutoCloseable {
+) : Retireable {
     private val lock = ReentrantLock()
     private val token: Long = poller.allocateToken()
     private val buffer = ByteArray(MAX_RETAINED_BYTES)
@@ -51,7 +52,7 @@ internal class BoundedHelperStderrDrain(
         }
     }
 
-    override fun close() {
+    override fun retire() {
         if (!closed.compareAndSet(false, true)) return
         val retirement = ResourceRetirement()
         retirement.attempt { poller.unregister(token, stderrReadFd) }
@@ -77,7 +78,7 @@ internal class BoundedHelperStderrDrain(
             when (val res = engine.memory.read(stderrReadFd, chunk, READ_CHUNK_BYTES.toLong())) {
                 is LinuxNative.SyscallResult.Success -> {
                     if (res.value <= 0L) {
-                        close()
+                        retire()
                         return
                     }
                     appendBytes(chunk, res.value.toInt())
@@ -85,7 +86,7 @@ internal class BoundedHelperStderrDrain(
                 is LinuxNative.SyscallResult.Error -> {
                     if (res.errno == NativeConstants.EINTR) continue
                     if (res.errno != NativeConstants.EAGAIN) {
-                        close()
+                        retire()
                     }
                     return
                 }

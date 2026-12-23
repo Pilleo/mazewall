@@ -4,6 +4,7 @@ import io.mazewall.platform.MazewallException
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.getFdOrThrow
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.process.ChildProcessResources
 import io.mazewall.platform.process.ChildStartupTransaction
 import io.mazewall.platform.process.DaemonPtracer
@@ -93,7 +94,7 @@ internal class ProfilerDaemonManager(
             DaemonPtracer.retire(engine, context.daemonProcess)
             val resources = ownedResources ?: return
             require(resources.process === context.daemonProcess) { "Cannot retire a daemon not owned by this manager" }
-            resources.use {
+            resources.retireAfter {
                 if (context.daemonProcess.isAlive) triggerDaemonShutdown(context.socketPath, context.daemonProcess, resources.endpoint)
             }
             sharedDaemonContext = null
@@ -102,7 +103,7 @@ internal class ProfilerDaemonManager(
     }
 
     private fun retirePendingStartup() {
-        pendingStartup?.close()
+        pendingStartup?.retire()
         pendingStartup = null
     }
 
@@ -147,7 +148,7 @@ internal class ProfilerDaemonManager(
         val lifetime = ProfilerDaemonLifetime()
         startup.registerShutdownHook {
             check(lifetime.awaitSessions(Duration.ofSeconds(SESSION_SHUTDOWN_GRACE_SECONDS))) { "Profiler sessions did not retire before daemon shutdown deadline" }
-            startup.endpoint.close()
+            startup.endpoint.retire()
         }
         startup.awaitReady(LATCH_TIMEOUT_SECONDS)
         val context = DaemonContext(socketPath, socketDir, daemonProcess, startup.shutdownHook, lifetime)
@@ -165,7 +166,7 @@ internal class ProfilerDaemonManager(
             val fd = socketManager.connect(socketPath)
             try {
                 try {
-                    endpoint.close()
+                    endpoint.retire()
                 } finally {
                     val _ = ProfilerNativeCommandWriter.writeByte(engine.memory, fd, SHUTDOWN_COMMAND_BYTE)
                 }

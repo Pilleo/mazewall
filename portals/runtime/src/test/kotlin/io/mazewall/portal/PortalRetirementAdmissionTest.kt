@@ -114,11 +114,11 @@ class PortalRetirementAdmissionTest {
             }
         }
         withPair(sockets) { channel, socket, _ ->
-            assertSame(failure, assertThrows(IOException::class.java) { channel.close() })
+            assertSame(failure, assertThrows(IOException::class.java) { channel.retire() })
             assertTrue(isLive(socket.value))
             assertThrows(IllegalStateException::class.java) { channel.receive(10) }
-            channel.close()
-            channel.close()
+            channel.retire()
+            channel.retire()
             assertEquals(2, attempts)
             assertFalse(isLive(socket.value))
         }
@@ -140,8 +140,8 @@ class PortalRetirementAdmissionTest {
                 }
             })
             try {
-                assertThrows(IllegalStateException::class.java) { channel.close() }
-                channel.close()
+                assertThrows(IllegalStateException::class.java) { channel.retire() }
+                channel.retire()
                 assertEquals(1, attempts)
             } finally {
                 LinuxNative.resetToDefault()
@@ -193,14 +193,14 @@ class PortalRetirementAdmissionTest {
                     assertFalse(isLive(ids[2]))
                     assertFalse(isLive(socket.value), "fatal grant cleanup must not skip socket retirement")
                     failCloses = false
-                    channel.close()
-                    channel.close()
+                    channel.retire()
+                    channel.retire()
                     assertEquals(listOf(ids[0], ids[1], ids[2], ids[0], ids[1]), attempts)
                     ids.forEach { assertFalse(isLive(it)) }
                 } finally {
                     failCloses = false
                     LinuxNative.resetToDefault()
-                    channel.close()
+                    channel.retire()
                     received.values.filter { it.isLiveForIo() }.forEach { RealSocketManager.close(it) }
                 }
             }
@@ -231,10 +231,10 @@ class PortalRetirementAdmissionTest {
                 val contended = executor.submit { assertThrows(IOException::class.java) { channel.receive(Deadline.afterMillis(75)) } }
                 contended.get(1, TimeUnit.SECONDS)
                 assertFalse(active.isDone, "failed admission must not terminate another caller's active frame")
-                channel.close()
+                channel.retire()
                 active.get(1, TimeUnit.SECONDS)
             } finally {
-                channel.close()
+                channel.retire()
                 executor.shutdownNow()
                 executor.awaitTermination(2, TimeUnit.SECONDS)
                 LinuxNative.resetToDefault()
@@ -266,7 +266,7 @@ class PortalRetirementAdmissionTest {
                         }
                     }
                     readHeader(peer) // Proves sender entered the channel and reached the held capability.
-                    val closed = executor.submit { channel.close() }
+                    val closed = executor.submit { channel.retire() }
                     closed.get(1, TimeUnit.SECONDS)
                     sender.get(1, TimeUnit.SECONDS)
                     assertFalse(borrower.isDone)
@@ -274,7 +274,7 @@ class PortalRetirementAdmissionTest {
                     borrower.get(1, TimeUnit.SECONDS)
                 } finally {
                     releaseBorrow.countDown()
-                    channel.close()
+                    channel.retire()
                     executor.shutdownNow()
                     executor.awaitTermination(2, TimeUnit.SECONDS)
                 }
@@ -332,7 +332,7 @@ class PortalRetirementAdmissionTest {
             try {
                 action(channel, socket, peer)
             } finally {
-                channel.close()
+                channel.retire()
                 if (socket.isLiveForIo()) RealSocketManager.close(socket)
                 if (peer.isLiveForIo()) RealSocketManager.close(peer)
             }

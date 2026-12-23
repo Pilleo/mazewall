@@ -7,6 +7,7 @@ import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.readByte
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.TestFileDescriptors
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -117,7 +118,7 @@ class SubprocessSocketStreamsTest {
             }
         }
 
-        harness.createPoller().use { poller ->
+        harness.createPoller().retireAfter { poller ->
             val sockFd = TestFileDescriptors.adopt(60, FileDescriptorRole.UnixSocket)
             val channel = SubprocessSocketChannel(harness.engine, poller, sockFd)
 
@@ -201,7 +202,7 @@ class SubprocessSocketStreamsTest {
             LinuxNative.SyscallResult.Error(NativeConstants.ENOTCONN, -1L)
         }
 
-        harness.createPoller().use { poller ->
+        harness.createPoller().retireAfter { poller ->
             val sockFd = TestFileDescriptors.adopt(61, FileDescriptorRole.UnixSocket)
             val channel = SubprocessSocketChannel(harness.engine, poller, sockFd)
 
@@ -224,7 +225,7 @@ class SubprocessSocketStreamsTest {
             channel.shutdownOutput()
             assertEquals(listOf(61 to NativeConstants.SHUT_WR), harness.shutdownCalls)
             assertThrows(IOException::class.java) { channel.outputStream.write(1) }
-            channel.close()
+            channel.retire()
             assertEquals(listOf(61), harness.closedFds)
         }
     }
@@ -253,7 +254,7 @@ class SubprocessSocketStreamsTest {
             }
         }
 
-        harness.createPoller().use { poller ->
+        harness.createPoller().retireAfter { poller ->
             val fd62 = TestFileDescriptors.adopt(62, FileDescriptorRole.UnixSocket)
             val ch = SubprocessSocketChannel(harness.engine, poller, fd62)
 
@@ -283,7 +284,7 @@ class SubprocessSocketStreamsTest {
                     }
                 }
             harness.awaitToken(62)
-            ch.close()
+            ch.retire()
             readerThread.join(2000)
             assertTrue(parkedFailure.get(2, TimeUnit.SECONDS) is IOException)
             assertEquals(listOf(62), harness.closedFds)
@@ -293,12 +294,12 @@ class SubprocessSocketStreamsTest {
     @Test
     fun `closing socket channel on an interrupted thread closes FD and preserves interrupt status`() {
         val harness = SocketPollerHarness()
-        harness.createPoller().use { poller ->
+        harness.createPoller().retireAfter { poller ->
             val fd63 = TestFileDescriptors.adopt(63, FileDescriptorRole.UnixSocket)
             val ch = SubprocessSocketChannel(harness.engine, poller, fd63)
             Thread.currentThread().interrupt()
             try {
-                ch.close()
+                ch.retire()
                 assertTrue(Thread.currentThread().isInterrupted, "close() must preserve caller interrupt flag")
             } finally {
                 Thread.interrupted()

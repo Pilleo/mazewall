@@ -23,6 +23,7 @@ import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.Retireable
 import java.lang.invoke.MethodType
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -30,7 +31,7 @@ import java.util.HexFormat
 import java.util.concurrent.CountDownLatch
 
 /** Internal caller-owned grant capture; artifact and result publication are not implemented. */
-internal class DirectResolutionCapture private constructor() : AutoCloseable {
+internal class DirectResolutionCapture private constructor() : Retireable {
     internal sealed interface Retirement {
         data class Complete(
             val history: Throwable?,
@@ -597,7 +598,7 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
     }
 
     @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record Unknown state on failure-merge errors before rethrowing fatal/bookkeeping failure.
-    fun retire(): Retirement {
+    fun retireWithResult(): Retirement {
         val immediate = reserveRetirement()
         if (immediate != null) return immediate
         var cleanupFailure: Throwable? = null
@@ -680,8 +681,8 @@ internal class DirectResolutionCapture private constructor() : AutoCloseable {
         return deliverFatal
     }
 
-    override fun close() {
-        when (val result = retire()) {
+    override fun retire() {
+        when (val result = retireWithResult()) {
             is Retirement.Complete -> Unit
             is Retirement.Pending -> throw DirectPendingException()
             is Retirement.Unknown -> throw DirectUnknownException(result.history)

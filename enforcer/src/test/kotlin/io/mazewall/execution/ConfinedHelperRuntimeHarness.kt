@@ -35,6 +35,7 @@ import io.mazewall.platform.engine.RawSyscallOperations
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
@@ -475,7 +476,7 @@ internal abstract class ConfinedHelperRuntimeHarness {
             setup.manifest.capabilities.forEachIndexed { index, capability ->
                 assertEquals(Frame.Root(ConfinedHelperProtocol.RootTag.Offer, setup.binding, index, setup.deadline), relay.helper.receiveFrame(cap).frame)
                 relay.helper.sendFrame(Frame.Root(ConfinedHelperProtocol.RootTag.Expected, setup.binding, index, setup.deadline))
-                relay.helper.receiveDescriptor(cap).use { assertEquals(capability.identity, relay.observations.observeRoot(it.handle)) }
+                relay.helper.receiveDescriptor(cap).retireAfter { assertEquals(capability.identity, relay.observations.observeRoot(it.handle)) }
                 relay.helper.sendFrame(Frame.Root(ConfinedHelperProtocol.RootTag.Received, setup.binding, index, setup.deadline))
             }
             assertEquals(Frame.Root(ConfinedHelperProtocol.RootTag.Complete, setup.binding, 2, setup.deadline), relay.helper.receiveFrame(cap).frame)
@@ -493,7 +494,7 @@ internal abstract class ConfinedHelperRuntimeHarness {
         setup.manifest.capabilities.forEachIndexed { index, capability ->
             assertEquals(Frame.Root(ConfinedHelperProtocol.RootTag.Offer, setup.binding, index, setup.deadline), helper.receiveFrame(deadline).frame)
             helper.sendFrame(Frame.Root(ConfinedHelperProtocol.RootTag.Expected, setup.binding, index, setup.deadline))
-            helper.receiveDescriptor(deadline).use { assertEquals(capability.identity, fixture.relay.observations.observeRoot(it.handle)) }
+            helper.receiveDescriptor(deadline).retireAfter { assertEquals(capability.identity, fixture.relay.observations.observeRoot(it.handle)) }
             helper.sendFrame(Frame.Root(ConfinedHelperProtocol.RootTag.Received, setup.binding, index, setup.deadline))
         }
         assertEquals(Frame.Root(ConfinedHelperProtocol.RootTag.Complete, setup.binding, 2, setup.deadline), helper.receiveFrame(deadline).frame)

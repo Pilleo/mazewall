@@ -20,16 +20,16 @@ import kotlin.test.assertTrue
 class SegmentLeaseTest {
     @Test
     fun `stale lease cannot release a later rental of the same buffer`() {
-        SegmentPool.owned(16L, poolSize = 1).use { pool ->
+        SegmentPool.owned(16L, poolSize = 1).retireAfter { pool ->
             val stale = pool.rent()
             val first = stale.segment
-            stale.close()
-            pool.rent().use { current ->
+            stale.retire()
+            pool.rent().retireAfter { current ->
                 assertSame(first, current.segment)
                 assertNotEquals(stale.generation, current.generation)
-                stale.close()
+                stale.retire()
                 assertFailsWith<IllegalStateException> { stale.segment }
-                pool.rent().use { concurrent ->
+                pool.rent().retireAfter { concurrent ->
                     assertNotEquals(current.segment.address(), concurrent.segment.address())
                 }
             }
@@ -42,16 +42,16 @@ class SegmentLeaseTest {
         val lease = pool.rent()
         val segment = lease.segment
         try {
-            assertFailsWith<IllegalStateException> { pool.close() }
+            assertFailsWith<IllegalStateException> { pool.retire() }
             segment.writeInt(0, 7)
-            pool.rent().use { assertEquals(0, it.segment.readInt(0)) }
+            pool.rent().retireAfter { assertEquals(0, it.segment.readInt(0)) }
             assertEquals(7, lease.segment.readInt(0))
         } finally {
-            lease.close()
-            pool.close()
+            lease.retire()
+            pool.retire()
         }
-        pool.close()
-        lease.close()
+        pool.retire()
+        lease.retire()
         assertFailsWith<IllegalStateException> { segment.readInt(0) }
         assertFailsWith<IllegalStateException> { pool.rent() }
         assertFailsWith<IllegalStateException> { lease.segment }
@@ -62,16 +62,16 @@ class SegmentLeaseTest {
         NativeArena.ofConfined().use { arena ->
             val pool = SegmentPool.borrowed(16L, arena, poolSize = 1)
             val lease = pool.rent()
-            assertFailsWith<IllegalStateException> { pool.close() }
-            lease.close()
-            pool.close()
+            assertFailsWith<IllegalStateException> { pool.retire() }
+            lease.retire()
+            pool.retire()
             assertTrue(arena.isAlive)
             arena.allocate(8).writeLong(0, 42)
             assertFailsWith<IllegalStateException> { pool.rent() }
         }
         NativeArena.ofShared().use { arena ->
-            SegmentPool.borrowed(ValueLayout.JAVA_LONG, arena).use { pool ->
-                pool.rent().use { assertEquals(8L, it.segment.byteSize()) }
+            SegmentPool.borrowed(ValueLayout.JAVA_LONG, arena).retireAfter { pool ->
+                pool.rent().retireAfter { assertEquals(8L, it.segment.byteSize()) }
             }
             assertTrue(arena.isAlive)
         }
@@ -79,10 +79,10 @@ class SegmentLeaseTest {
 
     @Test
     fun `foreign and wrong sized leases cannot be returned to another pool`() {
-        SegmentPool.owned(16L).use { owner ->
-            SegmentPool.owned(16L).use { other ->
-                SegmentPool.owned(8L).use { wrongSize ->
-                    owner.rent().use { lease ->
+        SegmentPool.owned(16L).retireAfter { owner ->
+            SegmentPool.owned(16L).retireAfter { other ->
+                SegmentPool.owned(8L).retireAfter { wrongSize ->
+                    owner.rent().retireAfter { lease ->
                         assertFailsWith<IllegalArgumentException> { other.returnLease(lease) }
                         assertFailsWith<IllegalArgumentException> { wrongSize.returnLease(lease) }
                         lease.segment.writeInt(0, 19)
@@ -113,7 +113,7 @@ class SegmentLeaseTest {
         val pool = SegmentPool.borrowed(8L, arena)
         arena.close()
         assertFailsWith<IllegalStateException> { pool.rent() }
-        pool.close()
+        pool.retire()
     }
 
     @Test

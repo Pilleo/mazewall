@@ -10,6 +10,7 @@ import io.mazewall.ffi.enforcer.internal.duplicateHelperResource
 import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 import io.mazewall.ffi.networking.ConfinedHelperChannelTest
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.fd.retireAfter
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
@@ -33,7 +34,7 @@ class ConfinedHelperJobIoTest {
     private val deadline = ConfinedDeadline(100)
     private val native = LinuxNative.snapshot()
 
-    private fun owner(): SupervisorOwnedFd = PreparedPath.open(directory, native).use { duplicateHelperResource(it.descriptor, native) }
+    private fun owner(): SupervisorOwnedFd = PreparedPath.open(directory, native).retireAfter { duplicateHelperResource(it.descriptor, native) }
 
     private fun request(id: Long) = ConfinedReadRequest(binding, id, HelperPurpose.Application, 0, "file")
 
@@ -45,7 +46,7 @@ class ConfinedHelperJobIoTest {
             val fd = owner()
             job.submit(Command.OfferRoot(index, fd, deadline))
             val ticket = requireNotNull(job.poll(1))
-            fd.close()
+            fd.retire()
             job.acknowledge(ticket, ConfinedStage.RootAdopted(binding, index))
         }
         job.submit(Command.FinishSetup(2, deadline))
@@ -97,7 +98,7 @@ class ConfinedHelperJobIoTest {
             assertFails { job.commitResult(1, deadline) }
             assertTrue(fd.handle.isLiveForIo())
         }
-        fd.close()
+        fd.retire()
         job.submit(Command.IntermediateClosed(1, deadline))
         job.acknowledge(requireNotNull(job.poll(1)), ConfinedStage.IntermediateCommitted(binding, 1))
         job.commitResult(1, deadline)
@@ -128,7 +129,7 @@ class ConfinedHelperJobIoTest {
                 assertFalse(fd.handle.isLiveForIo())
             } else {
                 assertSame(fd, assertIs<SupervisorDescriptorResult.Opened>(exchange.result.join()).descriptor)
-                fd.close()
+                fd.retire()
             }
             job.cancel(IOException("retire"))
             job.quiesce()
@@ -169,7 +170,7 @@ class ConfinedHelperJobIoTest {
             assertEquals(claim, fd.handle.isLiveForIo())
             if (claim) {
                 assertFails { job.awaitQuiescence { 0 } }
-                fd.close()
+                fd.retire()
                 job.releaseClaim(1)
             }
             job.awaitQuiescence { TimeUnit.SECONDS.toNanos(1) }
@@ -225,7 +226,7 @@ class ConfinedHelperJobIoTest {
             } finally {
                 job.cancel(IOException("finish fixture"))
                 job.quiesce()
-                root.close()
+                root.retire()
             }
         }
 
@@ -257,7 +258,7 @@ class ConfinedHelperJobIoTest {
                     assertTrue(intermediate.handle.isLiveForIo())
                     assertFalse(exchange.completed.isDone)
                 }
-                intermediate.close()
+                intermediate.retire()
                 wire.input(ConfinedHelperProtocol.encode(Frame.Result(ResultTag.Done, binding, 1, cap)))
                 val committed = job.submit(Command.IntermediateClosed(1, cap))
                 io.execute(requireNotNull(job.poll(wire.now)))
@@ -269,7 +270,7 @@ class ConfinedHelperJobIoTest {
                 )
                 assertEquals(listOf(812), wire.closed)
             } finally {
-                intermediate.close()
+                intermediate.retire()
                 job.releaseClaim(1)
                 job.cancel(IOException("finish fixture"))
                 job.quiesce()
@@ -300,7 +301,7 @@ class ConfinedHelperJobIoTest {
                         }
                     }
 
-                    override fun close() = Unit
+                    override fun retire() = Unit
                 }
             }
 
@@ -326,12 +327,12 @@ class ConfinedHelperJobIoTest {
                 assertEquals(reason, rejected.reason)
                 assertEquals(errno, rejected.errno)
                 assertEquals(errno, assertIs<ConfinedHelperRejection>(rejected.cause).errno)
-                session.close()
+                session.retire()
                 assertTrue(session.confinedRetired)
                 assertEquals(1, creates)
             } finally {
                 permits.release()
-                pool.close()
+                pool.retire()
             }
         }
     }

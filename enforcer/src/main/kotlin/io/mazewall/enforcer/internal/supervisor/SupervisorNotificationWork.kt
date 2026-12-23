@@ -96,7 +96,7 @@ internal class SupervisorNotificationWork(
             val effect = current.future.join()
             when {
                 !replies.isNotificationValid(notification.id) -> {
-                    SupervisorReplyHandoff(effect).close()
+                    SupervisorReplyHandoff(effect).retire()
                     terminal(SupervisorReplyEffect.Error(io.mazewall.ffi.NativeConstants.ENOENT), NotifResult.TERMINATE)
                 }
                 effect is SupervisorReplyEffect.SecureExecAndReply -> {
@@ -127,16 +127,16 @@ internal class SupervisorNotificationWork(
         )
     }
 
-    override fun close() {
+    override fun retire() {
         val current = phase
         if (current is Phase.Closed) return
         phase = Phase.Closed
         val cleanup = SocketCleanup()
         when (current) {
-            is Phase.Ready -> cleanup.attempt { current.handoff.close() }
-            is Phase.AwaitSecureExec -> cleanup.attempt { current.execWork.close() }
+            is Phase.Ready -> cleanup.attempt { current.handoff.retire() }
+            is Phase.AwaitSecureExec -> cleanup.attempt { current.execWork.retire() }
             // Helpers own native execution. A late result has disposal authority only.
-            is Phase.AwaitRoute -> current.future.disposeWhenComplete(reportUncaught) { effect -> SupervisorReplyHandoff(effect).close() }
+            is Phase.AwaitRoute -> current.future.disposeWhenComplete(reportUncaught) { effect -> SupervisorReplyHandoff(effect).retire() }
             Phase.Unstarted,
             is Phase.AwaitVerdict,
             Phase.Closed,

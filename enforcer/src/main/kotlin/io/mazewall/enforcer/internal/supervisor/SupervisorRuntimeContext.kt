@@ -1,5 +1,6 @@
 package io.mazewall.enforcer.internal.supervisor
 
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
 import java.util.concurrent.ConcurrentHashMap
@@ -7,7 +8,7 @@ import java.util.concurrent.ConcurrentHashMap
 /** Installation-scoped JVM state used while a supervisor listener resolves tracee threads. */
 internal class SupervisorRuntimeContext(
     private val processIdentityResolver: ProcessIdentityResolver = ProcProcessIdentityResolver(),
-) : AutoCloseable {
+) : Retireable {
     private data class Registration(
         val thread: Thread,
         val leases: Int,
@@ -65,9 +66,9 @@ internal class SupervisorRuntimeContext(
     }
 
     @Synchronized
-    override fun close() {
+    override fun retire() {
         closed = true
-        spawnAuthorizations.close()
+        spawnAuthorizations.retire()
         threads.clear()
     }
 }

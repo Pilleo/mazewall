@@ -20,6 +20,7 @@ import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
@@ -354,7 +355,7 @@ internal class HelperSecurityObservation(
                         java.io.IOException("open $mappedPath failed: $acquired"),
                     )
                 }
-                SupervisorOwnedFd(descriptor, native.fileSystem).use {
+                SupervisorOwnedFd(descriptor, native.fileSystem).retireAfter {
                     // Btrfs maps devices identify the superblock; stat identifies the subvolume.
                     val attributes = Files.readAttributes(Path.of("/proc/self/fd/${descriptor.value}"), "unix:mode,ino,fileKey")
                     val key = attributes.getValue("fileKey")

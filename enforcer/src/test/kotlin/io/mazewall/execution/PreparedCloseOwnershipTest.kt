@@ -742,7 +742,7 @@ internal object PreparedCloseOwnershipProbe {
         val prepareFailure = runCatching { runtime.prepare(reviewed, DomainLimits(1, 1), operation) }.exceptionOrNull()
         if (mode.direct && prepareFailure !== original) {
             runtime.drain(fiveSeconds)
-            directOwner?.close()
+            directOwner?.retire()
             error("direct manager failed before retained ruleset: $prepareFailure")
         }
         check(prepareFailure === original)
@@ -906,7 +906,7 @@ internal object PreparedCloseOwnershipProbe {
                     { slot.retirementSnapshot().retired },
                 )
             } finally {
-                reused.forEach { it.close() }
+                reused.forEach { it.retire() }
             }
         } finally {
             releaseSweep.countDown()

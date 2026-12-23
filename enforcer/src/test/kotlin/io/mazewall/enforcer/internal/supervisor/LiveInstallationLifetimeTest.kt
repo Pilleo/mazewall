@@ -268,7 +268,7 @@ class LiveInstallationLifetimeTest {
         owner.attach(socket(), ready)
         assertTrue(entered.await(5, TimeUnit.SECONDS))
         try {
-            owner.close()
+            owner.retire()
         } finally {
             release.countDown()
         }

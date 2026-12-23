@@ -1,6 +1,7 @@
 package io.mazewall.portal
 
 import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.fd.Retireable
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
@@ -9,7 +10,7 @@ import java.util.concurrent.TimeUnit
 /** Application-level acquisition ownership; the broker still owns its process/native lifecycle. */
 internal class PortalBrokerOwnership<T : AutoCloseable>(
     private val closeTimeoutMs: Long,
-) : AutoCloseable {
+) : Retireable {
     private class Entry<T : AutoCloseable> {
         val ready = CompletableFuture<T>()
         val acquired = CountDownLatch(1)
@@ -127,7 +128,7 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
 
     // SUPPRESSION-RATIONALE: [cleanup-boundary] Capture any Throwable during close so cycle.failure publishes before releasing joiners.
     @Suppress("TooGenericExceptionCaught")
-    override fun close() {
+    override fun retire() {
         var closer = false
         val cycle = synchronized(lock) {
             when (val current = ownershipState) {

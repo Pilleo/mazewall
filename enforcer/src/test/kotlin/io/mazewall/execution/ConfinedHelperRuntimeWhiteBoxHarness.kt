@@ -34,6 +34,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.seccomp.daemon.NotificationWork
@@ -242,7 +243,7 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
                     fixture.relay.native.fileSystem
                         .open(arena.allocateFrom("/dev/null"), OpenFlags.RDONLY)
                         .getFdOrThrow("synthetic owned listener", FileDescriptorRole.SeccompNotif)
-                SupervisorOwnedFd(listener, fixture.relay.native.fileSystem).use {
+                SupervisorOwnedFd(listener, fixture.relay.native.fileSystem).retireAfter {
                     assertTrue(
                         SupervisorSeccompNotifInstaller.transferLiveListener(
                             fixture.relay.native,
@@ -254,7 +255,7 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
                     )
                     val accepted = assertIs<PreludeOutcome.LiveListener>(live.loopEnded.get(5, TimeUnit.SECONDS))
                     val received = checkNotNull(RealSocketManager.capture(fixture.relay.native).recvDescriptor(live.accepted))
-                    SupervisorOwnedFd(received, fixture.relay.native.fileSystem).use {
+                    SupervisorOwnedFd(received, fixture.relay.native.fileSystem).retireAfter {
                         val admission = assertIs<ConfinedHelperControl.LiveAdmission>(accepted.admission)
                         admission.attach(live.accepted)
                         body(live, received, admission)

@@ -62,7 +62,7 @@ class HotSpotSessionLifecycleTest {
         }
         assertTrue(failure.snapshot.pendingOwnership)
         org.junit.jupiter.api.Assertions
-            .assertThrows(HotSpotSessionFailure::class.java) { failure.owner.close() }
+            .assertThrows(HotSpotSessionFailure::class.java) { failure.owner.retire() }
         assertFalse(failure.owner.snapshot().pendingOwnership)
         assertFalse(requireNotNull(child.get()).isAlive)
     }
@@ -114,13 +114,13 @@ class HotSpotSessionLifecycleTest {
                 .assertThrows(HotSpotSessionFailure::class.java) { owner.finish() }
             assertTrue(failure.snapshot.pendingOwnership)
             org.junit.jupiter.api.Assertions
-                .assertThrows(HotSpotSessionFailure::class.java) { owner.close() }
+                .assertThrows(HotSpotSessionFailure::class.java) { owner.retire() }
             assertTrue(owner.snapshot().pendingOwnership)
         } finally {
             release.countDown()
         }
         org.junit.jupiter.api.Assertions
-            .assertThrows(HotSpotSessionFailure::class.java) { owner.close() }
+            .assertThrows(HotSpotSessionFailure::class.java) { owner.retire() }
         assertFalse(owner.snapshot().pendingOwnership)
     }
 
@@ -191,7 +191,7 @@ class HotSpotSessionLifecycleTest {
         assertTrue(failure.snapshot.pendingOwnership)
         denied.set(false)
         org.junit.jupiter.api.Assertions
-            .assertThrows(HotSpotSessionFailure::class.java) { owner.close() }
+            .assertThrows(HotSpotSessionFailure::class.java) { owner.retire() }
         assertFalse(owner.snapshot().pendingOwnership)
     }
 
@@ -313,7 +313,7 @@ class HotSpotSessionLifecycleTest {
 
             // Repeated close while held preserves pending ownership
             val closeFailure = org.junit.jupiter.api.Assertions.assertThrows(HotSpotSessionFailure::class.java) {
-                owner.close()
+                owner.retire()
             }
             assertTrue(closeFailure.snapshot.pendingOwnership)
             assertTrue(owner.snapshot().pendingOwnership)
@@ -440,7 +440,7 @@ class HotSpotSessionLifecycleTest {
         // 3. Drive owner.close/retirement, tolerating expected sticky HotSpotSessionFailure, asserting pendingOwnership false
         safeRun {
             try {
-                owner.close()
+                owner.retire()
             } catch (expected: HotSpotSessionFailure) {
                 // Expected sticky failure on failed/interrupted sessions
             }

@@ -12,6 +12,7 @@ import io.mazewall.ffi.enforcer.internal.PreparedPath
 import io.mazewall.ffi.enforcer.internal.duplicateHelperResource
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
@@ -82,7 +83,7 @@ internal class PreparedHelperReadPlan private constructor(
     private val support: List<Pair<PreparedPath, String>>,
     private val native: NativeEngine,
     internal val supportOwner: HelperSupportCapture? = null,
-) : AutoCloseable {
+) : Retireable {
     val binding: HelperBinding get() = manifest.binding.owner
     private val rwLock = ReentrantReadWriteLock()
     private var closed = false
@@ -176,7 +177,7 @@ internal class PreparedHelperReadPlan private constructor(
         }
     }
 
-    override fun close() =
+    override fun retire() =
         rwLock.write {
             supportOwner?.requireCleanupActor()
             closed = true
@@ -280,9 +281,9 @@ internal class PreparedHelperReadPlan private constructor(
             }
         }
 
-        private fun retire(owners: List<AutoCloseable>) {
+        private fun retire(owners: List<Retireable>) {
             val cleanup = ResourceRetirement()
-            owners.asReversed().forEach { owner -> cleanup.attempt(owner::close) }
+            owners.asReversed().forEach { owner -> cleanup.attempt(owner::retire) }
             cleanup.finish()
         }
     }

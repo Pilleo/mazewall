@@ -105,7 +105,7 @@ internal class LiveListenerHandler(
                     if (actualAdmission == null) NotifResult.HANDLED else NotifResult.TERMINATE,
                 )
 
-            override fun close() = Unit
+            override fun retire() = Unit
         }
     }
 }
@@ -319,7 +319,7 @@ private class LiveNotificationWork(
         val valid = replies.isNotificationValid(notification.id) && admission.admitPublication(serial, invocationId, publicationId)
         return if (!valid) {
             pendingDescriptor = null
-            descriptor.close()
+            descriptor.retire()
             val accepted = admission.finish(serial, true)
             observation = LiveObservation.ObservationDenied
             finished = true
@@ -408,11 +408,11 @@ private class LiveNotificationWork(
         }
     }
 
-    override fun close() {
+    override fun retire() {
         val cleanup = SocketCleanup(failure)
         pendingDescriptor?.let { descriptor ->
             pendingDescriptor = null
-            cleanup.attempt(descriptor::close)
+            cleanup.attempt(descriptor::retire)
         }
         (authorizationState as? AuthorizationState.AwaitHelperRead)?.exchange?.let { read ->
             if (descriptorHandedOff.compareAndSet(false, true)) {
@@ -420,7 +420,7 @@ private class LiveNotificationWork(
                 if (!cancelled && !read.result.isCancelled && !read.result.isCompletedExceptionally) {
                     val outcome = read.result.getNow(null)
                     if (outcome is SupervisorDescriptorResult.Opened) {
-                        cleanup.attempt(outcome.descriptor::close)
+                        cleanup.attempt(outcome.descriptor::retire)
                     }
                 }
             }

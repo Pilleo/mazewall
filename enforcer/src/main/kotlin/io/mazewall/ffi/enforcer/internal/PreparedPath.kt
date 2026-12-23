@@ -12,6 +12,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.fd.closeResource
 import io.mazewall.platform.lifecycle.OpenFlags
 import java.nio.file.Files
@@ -26,7 +27,7 @@ internal class PreparedPath private constructor(
     val directory: Boolean,
     private val key: Any,
     private val native: NativeEngine,
-) : AutoCloseable {
+) : Retireable {
     private var terminalCloseFailure: Throwable? = null
 
     val identity: String get() = "$requested\u0000$resolved\u0000$key\u0000$directory"
@@ -60,7 +61,7 @@ internal class PreparedPath private constructor(
     fun descriptorPath(): Path = Path.of("/proc/self/fd/${descriptor.value}")
 
     @Synchronized
-    override fun close() {
+    override fun retire() {
         terminalCloseFailure?.let { throw it }
         descriptor.closeResource(native.fileSystem) { failure ->
             terminalCloseFailure = failure
@@ -242,7 +243,7 @@ internal class PreparedPath private constructor(
             return ResourceRetirement.runWithRollback({
                 result.validate()
                 result
-            }, { result.close() })
+            }, { result.retire() })
         }
     }
 }

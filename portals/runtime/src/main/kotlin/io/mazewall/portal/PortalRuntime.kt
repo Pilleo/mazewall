@@ -284,7 +284,7 @@ public class PortalRuntime private constructor(
         val retirement = io.mazewall.platform.fd
             .ResourceRetirement()
         retirement.attempt { audit?.closed() }
-        retirement.attempt { brokers.close() }
+        retirement.attempt { brokers.retire() }
         retirement.attempt { proxies.clear() }
         retirement.finish()
     }

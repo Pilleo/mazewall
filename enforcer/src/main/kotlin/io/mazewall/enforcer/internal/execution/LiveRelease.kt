@@ -112,7 +112,7 @@ private fun closeLiveLandlockStep(
 ) {
     if (holder.state.landlock != ScopingPreparation.ReleaseStep.NotAttempted) return
     holder.state = holder.state.copy(landlock = ScopingPreparation.ReleaseStep.Unknown)
-    preparedLandlock?.close()
+    preparedLandlock?.retire()
     holder.state = holder.state.copy(landlock = ScopingPreparation.ReleaseStep.Complete)
 }
 

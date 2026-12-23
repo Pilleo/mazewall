@@ -90,7 +90,7 @@ class LiveDaemonHandoffTest {
                 assertEquals(77L, response.readLong(Layouts.SECCOMP_NOTIF_RESP_ID_OFFSET))
                 assertEquals(-NativeConstants.EPERM, response.readInt(Layouts.SECCOMP_NOTIF_RESP_ERROR_OFFSET))
                 assertEquals(0, response.readInt(Layouts.SECCOMP_NOTIF_RESP_FLAGS_OFFSET))
-                work.close()
+                work.retire()
             }
             assertEquals(1, sends)
         } finally {
@@ -111,7 +111,7 @@ class LiveDaemonHandoffTest {
         val sent = mutableListOf<Long>()
         val admissionCloses = AtomicInteger()
         val admission = object : LiveListenerAdmission {
-            override fun close() {
+            override fun retire() {
                 admissionCloses.incrementAndGet()
             }
         }
@@ -192,7 +192,7 @@ class LiveDaemonHandoffTest {
                         assertEquals(-1L, response.readLong(Layouts.SECCOMP_NOTIF_RESP_VAL_OFFSET))
                         assertEquals(-NativeConstants.EPERM, response.readInt(Layouts.SECCOMP_NOTIF_RESP_ERROR_OFFSET))
                         assertEquals(0, response.readInt(Layouts.SECCOMP_NOTIF_RESP_FLAGS_OFFSET))
-                        work.close()
+                        work.retire()
                     }
                     daemon.triggerGlobalShutdown("synthetic Live test")
                     handler
@@ -396,11 +396,11 @@ class LiveDaemonHandoffTest {
                     break
                 }
             }
-            val failure = assertThrows(SupervisorCloseFailure::class.java) { work.close() }
+            val failure = assertThrows(SupervisorCloseFailure::class.java) { work.retire() }
             assertEquals(NativeConstants.EIO, failure.errno)
             assertEquals(1, closeCalls.get())
             assertEquals(1, finishCalls.get())
-            work.close()
+            work.retire()
             assertEquals(1, closeCalls.get())
         }
     }

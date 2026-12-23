@@ -15,24 +15,24 @@ import kotlin.test.assertFalse
 class SeccompSessionBuffersTest {
     @Test
     fun `failed response rental returns notification lease`() {
-        SegmentPool.owned(80L, poolSize = 1).use { notif ->
+        SegmentPool.owned(80L, poolSize = 1).retireAfter { notif ->
             val resp = SegmentPool.owned(24L, poolSize = 1)
-            resp.close()
+            resp.retire()
             assertFailsWith<IllegalStateException> { SeccompSessionBuffers.acquire(notif, resp) }
             // Closing succeeds only if the partially acquired notification lease was returned.
-            notif.close()
+            notif.retire()
         }
     }
 
     @Test
     fun `session releases both rentals and its confined arena`() {
-        SegmentPool.owned(80L).use { notif ->
-            SegmentPool.owned(24L).use { resp ->
-                SeccompSessionBuffers.acquire(notif, resp).use { buffers ->
+        SegmentPool.owned(80L).retireAfter { notif ->
+            SegmentPool.owned(24L).retireAfter { resp ->
+                SeccompSessionBuffers.acquire(notif, resp).retireAfter { buffers ->
                     assertFalse(buffers.isClosed)
                 }
-                notif.close()
-                resp.close()
+                notif.retire()
+                resp.retire()
             }
         }
     }

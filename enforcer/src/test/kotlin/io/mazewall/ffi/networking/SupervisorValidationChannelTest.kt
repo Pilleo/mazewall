@@ -60,7 +60,7 @@ class SupervisorValidationChannelTest {
                 return LinuxNative.SyscallResult.Success(0L)
             }
         }
-        channel(engine).close()
+        channel(engine).retire()
 
         assertTrue((configuredFlags and NativeConstants.O_NONBLOCK) != 0L)
     }
@@ -91,7 +91,7 @@ class SupervisorValidationChannelTest {
                     LinuxNative.SyscallResult.Success(1L)
                 }
             }
-        channel(mockEngine).use { ch ->
+        channel(mockEngine).retireAfter { ch ->
             ch.sendExecRewriteAck(true)
             ch.sendExecRewriteAck(false)
         }
@@ -133,7 +133,7 @@ class SupervisorValidationChannelTest {
         assertTrue(failure.message.orEmpty().contains("timed out"))
         assertEquals(1, pollTimeouts.size)
         assertTrue(pollTimeouts.single() in 1..7)
-        channel.close()
+        channel.retire()
     }
 
     @Test
@@ -163,7 +163,7 @@ class SupervisorValidationChannelTest {
 
         assertTrue(failure.message.orEmpty().contains("timed out"))
         assertTrue(reads > 1)
-        channel.close()
+        channel.retire()
     }
 
     @Test
@@ -181,7 +181,7 @@ class SupervisorValidationChannelTest {
                 LinuxNative.SyscallResult.Success(count)
             }
         }
-        channel(engine, timeoutMillis = 50L).use { channel ->
+        channel(engine, timeoutMillis = 50L).retireAfter { channel ->
             val input = DataInputStream(BufferedInputStream(channel.inputStream))
             assertEquals(0xAC, input.readUnsignedByte())
             assertEquals(41L, channel.readRequest(input, DataInputStream::readLong))
@@ -204,7 +204,7 @@ class SupervisorValidationChannelTest {
                 LinuxNative.SyscallResult.Success(count)
             }
         }
-        channel(engine, timeoutMillis = 50L).use { channel ->
+        channel(engine, timeoutMillis = 50L).retireAfter { channel ->
             val input = DataInputStream(BufferedInputStream(channel.inputStream))
             val incomplete = assertThrows<IOException> { channel.readRequest(input, DataInputStream::readLong) }
             assertTrue(incomplete.message.orEmpty().contains("timed out"))
@@ -284,7 +284,7 @@ class SupervisorValidationChannelTest {
         assertEquals(13, capturedErrorNr)
 
         // Clean up
-        channel.close()
+        channel.retire()
     }
 
     @Test
@@ -314,7 +314,7 @@ class SupervisorValidationChannelTest {
         channel.sendExecRewriteAck(true)
         assertEquals(1L, writtenCount)
         assertEquals(1.toByte(), ack)
-        channel.close()
+        channel.retire()
     }
 
     @Test
@@ -344,7 +344,7 @@ class SupervisorValidationChannelTest {
         channel.sendExecRewriteAck(false)
         assertEquals(1L, writtenCount)
         assertEquals(0.toByte(), ack)
-        channel.close()
+        channel.retire()
     }
 
     @ParameterizedTest(name = "computePollTimeout({0}) == {1}")

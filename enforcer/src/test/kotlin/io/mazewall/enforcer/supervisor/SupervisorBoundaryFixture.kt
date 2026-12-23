@@ -59,7 +59,7 @@ internal class SupervisorBoundaryFixture {
                     socket: SupervisorOwnedFd,
                 ): SocketHelperResult = NativeArena.ofConfined().use { arena -> with(arena) { SocketOperationExecutor(engine).execute(operation, socket) } }
 
-                override fun close() = Unit
+                override fun retire() = Unit
             }
         }
     }
