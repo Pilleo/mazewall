@@ -51,7 +51,12 @@ internal object ProfilerPreparationMain {
         @Suppress("MissingUseCall")
         val output = DataOutputStream(System.out)
         while (true) {
-            val request = ProfilerPreparationProtocol.readRequest(input)
+            val request =
+                try {
+                    ProfilerPreparationProtocol.readRequest(input)
+                } catch (_: java.io.EOFException) {
+                    return
+                }
             val event = NativeArena.ofConfined().use { arena ->
                 with(arena) {
                     val notification = request.notification
