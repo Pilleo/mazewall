@@ -209,16 +209,16 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeWhiteBoxHar
             val tasks = manager.taskCount
             try {
                 synchronized(lock) {
-                    state.scoping.checkedUnknown = true
-                    state.scoping.checkedRawFailure = failure
+                    state.scoping.setCheckedUnknown(true)
+                    state.scoping.recordCheckedRawFailure(failure)
                 }
                 assertSame(failure, assertIs<DrainReport.Incomplete>(runtime.drain(timeout)).cleanupFailure)
                 assertEquals(before, recording.retireCalls.get())
                 assertEquals(tasks, manager.taskCount)
             } finally {
                 synchronized(lock) {
-                    state.scoping.checkedUnknown = false
-                    state.scoping.checkedRawFailure = null
+                    state.scoping.setCheckedUnknown(false)
+                    state.scoping.clearCheckedRawFailureForTest()
                 }
             }
         }

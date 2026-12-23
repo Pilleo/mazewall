@@ -331,8 +331,8 @@ public class ManagedRuntime private constructor(
                     .captureThrowable {
                     attachCheckedScopingOwnerStep(shared, preparation, owner)
                 }?.let { failure ->
-                    if (shared.scoping.checkedAttachmentFailure == null) shared.scoping.checkedAttachmentFailure = failure
-                    shared.scoping.checkedUnknown = true
+                    shared.scoping.recordCheckedAttachmentFailure(failure)
+                    shared.scoping.setCheckedUnknown(true)
                     throw failure
                 }
             }

@@ -61,7 +61,7 @@ public class ManagedRuntimeAcquisitionOwner private constructor(
      */
     public fun ownsRuntime(candidate: ManagedRuntime?): Boolean = candidate != null && protocol.matchesRuntime(candidate)
 
-    internal fun isPhysicalCompleteForTest(): Boolean = synchronized(protocol.gate) { protocol.physicalComplete }
+    internal fun isPhysicalCompleteForTest(): Boolean = synchronized(protocol.gate) { protocol.lifecycle.physicalComplete }
 
     internal fun checkedHelperSupportForTest(): io.mazewall.ffi.enforcer.internal.TrustedHelperSupport? = protocol.checkedRequest?.helperSupport
 

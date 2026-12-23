@@ -72,7 +72,7 @@ class OwnedRuntimeTest : OwnedRuntimeTestBase() {
         }
         val daemon = SupervisorDaemonManager(engine, MockSocketManager(), launcher)
         val owner = ManagedRuntime.newCanonicalAcquisition()
-        owner.state = CanonicalAcquisitionState.Starting(Thread.currentThread())
+        owner.lifecycle = owner.lifecycle.copy(state = CanonicalAcquisitionState.Starting(Thread.currentThread()))
         try {
             System.setProperty(property, "15001")
             assertFailsWith<IllegalArgumentException> { owner.startHelperForBootstrap(daemon) }

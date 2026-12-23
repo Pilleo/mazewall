@@ -78,8 +78,8 @@ internal class OwnedInvocation<T>(
             }
     internal val taskEnd: io.mazewall.platform.engine.LiveCompletion?
         get() = (liveTaskLease as? LiveTaskLease.Ended)?.outcome
-    private val liveRunState = if (owner.scoping is FrozenStackScoping.Live) LiveRunState() else null
-    private val liveCancellationFailure = if (liveRunState != null) CancellationException("Owned invocation cancellation requested") else null
+    private val isLive = owner.scoping is FrozenStackScoping.Live
+    private val liveCancellationFailure = if (isLive) CancellationException("Owned invocation cancellation requested") else null
 
     fun recordObservedFailure(failure: Throwable) {
         observedFailure.compareAndSet(null, failure)
@@ -154,7 +154,7 @@ internal class OwnedInvocation<T>(
     }
 
     override fun requestCancellation(): CancellationDisposition {
-        if (liveRunState != null) return requestLiveCancellation()
+        if (isLive) return requestLiveCancellation()
         val neverStarted = synchronized(lock) {
             when (val current = phase) {
                 Phase.Ended -> return CancellationDisposition.ALREADY_ENDED
@@ -246,14 +246,13 @@ internal class OwnedInvocation<T>(
 
     @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [host-boundary] Classify body Throwables, quarantine/rethrow only Errors, and always complete executionEnd.
     override fun run() {
-        val liveState = liveRunState
         synchronized(lock) {
             if (phase == Phase.Ended) return
             check(phase == Phase.Queued)
             phase = Phase.Running(Thread.currentThread())
         }
-        if (liveState != null) {
-            runLive(liveState)
+        if (isLive) {
+            runLive(LiveRunState())
             return
         }
         var failure: Throwable? = null

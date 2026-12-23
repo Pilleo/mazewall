@@ -33,6 +33,8 @@ import io.mazewall.enforcer.internal.execution.ReviewedHelperSupport
 import io.mazewall.enforcer.internal.execution.RuntimeWorkerContext
 import io.mazewall.enforcer.internal.execution.ScopingPreparation
 import io.mazewall.enforcer.internal.execution.requireSupportedScopingStart
+import io.mazewall.enforcer.internal.execution.setHelperPlanForTest
+import io.mazewall.enforcer.internal.execution.setHelperSessionForTest
 import io.mazewall.enforcer.internal.ffi.RealPlatformProvider
 import io.mazewall.enforcer.state.ContainerState
 import io.mazewall.enforcer.state.ContainmentStateRegistry
@@ -407,14 +409,14 @@ class LiveAuthorizationFlowTest {
         private var workerFailureRef: AtomicReference<Throwable?>? = null
 
         fun publishSession() {
-            domainInstance.helperPlan = plan
+            domainInstance.setHelperPlanForTest(plan)
             domainInstance.retirement?.start()
             domainInstance.helperPreparationEndedForTest.countDown()
         }
 
         fun attachSessionAndStartWorker() {
             val session = checkNotNull(sessionFuture.get())
-            domainInstance.helperSession = session
+            domainInstance.setHelperSessionForTest(session)
 
             val registeredLatch = CountDownLatch(1)
             val publishTaskSignal = CountDownLatch(1)

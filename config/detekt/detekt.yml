@@ -28,26 +28,6 @@ mazewall:
         active: true
         maxMutableFields: 6
         maxNullableOrBooleanVars: 3
-        # Ratcheted legacy exclusions tracked by issue-20261223-151646-263-shrink-concurrentmutablestatebudget-exclusions-by-refact.md.
-        # Decrement MAX_CONCURRENT_STATE_BUDGET_EXCLUDES in SuppressionRationaleArchitectureTest whenever removing an entry.
-        excludes:
-            # :enforcer legacy concurrent coordinators (16 files, 17 classes)
-            - "**/io/mazewall/enforcer/api/execution/ManagedRuntime.kt"
-            - "**/io/mazewall/enforcer/internal/execution/CanonicalAcquisition.kt"
-            - "**/io/mazewall/enforcer/internal/execution/CheckedOperations.kt"
-            - "**/io/mazewall/enforcer/internal/execution/DirectResolutionCapture.kt"
-            - "**/io/mazewall/enforcer/internal/execution/LegacyAcquisition.kt"
-            - "**/io/mazewall/enforcer/internal/execution/ManagedRuntimeOperationsSupport.kt"
-            - "**/io/mazewall/enforcer/internal/execution/OwnedDomain.kt"
-            - "**/io/mazewall/enforcer/internal/execution/OwnedInvocation.kt"
-            - "**/io/mazewall/enforcer/internal/supervisor/ConfinedHelperControl.kt"
-            - "**/io/mazewall/enforcer/internal/supervisor/ConfinedHelperJob.kt"
-            - "**/io/mazewall/enforcer/internal/supervisor/LiveInstallationLifetime.kt"
-            - "**/io/mazewall/enforcer/internal/supervisor/LiveListenerHandler.kt"
-            - "**/io/mazewall/enforcer/internal/supervisor/SocketHelperLifetime.kt"
-            - "**/io/mazewall/enforcer/internal/supervisor/SocketHelperPool.kt"
-            - "**/io/mazewall/enforcer/internal/supervisor/SupervisorDaemonManager.kt"
-            - "**/io/mazewall/enforcer/internal/supervisor/SupervisorInstallationLifetime.kt"
 
 config:
     validation: true

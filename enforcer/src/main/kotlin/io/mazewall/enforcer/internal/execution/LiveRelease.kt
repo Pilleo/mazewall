@@ -12,9 +12,21 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 internal class DomainInvocationMetrics {
+    private val admitted = AtomicLong()
+    private val rejected = AtomicLong()
     private val cancellationRequests = AtomicLong()
     private val delivered = AtomicLong()
     private val ended = AtomicLong()
+
+    val admittedCount: Long get() = admitted.get()
+
+    fun recordAdmission() {
+        admitted.incrementAndGet()
+    }
+
+    fun recordRejection() {
+        rejected.incrementAndGet()
+    }
 
     fun recordCancellation() {
         cancellationRequests.incrementAndGet()
@@ -28,12 +40,9 @@ internal class DomainInvocationMetrics {
         ended.incrementAndGet()
     }
 
-    fun snapshot(
-        admitted: Long,
-        rejected: Long,
-    ): io.mazewall.enforcer.api.execution.InvocationDiagnostics =
+    fun snapshot(): io.mazewall.enforcer.api.execution.InvocationDiagnostics =
         io.mazewall.enforcer.api.execution
-        .InvocationDiagnostics(admitted, rejected, cancellationRequests.get(), delivered.get(), ended.get())
+            .InvocationDiagnostics(admitted.get(), rejected.get(), cancellationRequests.get(), delivered.get(), ended.get())
 }
 
 internal data class LiveRelease(

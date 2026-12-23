@@ -103,14 +103,8 @@ internal class DirectResolutionCapture private constructor() : Retireable {
     private val gate = Any()
     private val slots = mutableListOf<PreparedPath.DirectSlot>()
     private var phase: Phase = Phase.New
-    private var history: Throwable? = null
-
-    private var deliveredResolveError: Error? = null
-    private var deliveredCleanupError: Error? = null
-    private var retainedCleanupFailure: Throwable? = null
-    private var retainedPreviousHistory: Throwable? = null
-    private var validators = 0
-    private var validatorsQuiescent = CountDownLatch(0)
+    private var validation: ValidationBarrier = ValidationBarrier.Idle
+    private var ledger = DirectCaptureLedger()
 
     @Volatile
     internal var afterValidationPermit: () -> Unit = {}
@@ -119,10 +113,10 @@ internal class DirectResolutionCapture private constructor() : Retireable {
         get() = native
 
     internal val retainedPreviousHistoryForTest: Throwable?
-        get() = synchronized(gate) { retainedPreviousHistory }
+        get() = synchronized(gate) { ledger.retainedPreviousHistory }
 
     internal val retainedCleanupFailureForTest: Throwable?
-        get() = synchronized(gate) { retainedCleanupFailure }
+        get() = synchronized(gate) { ledger.retainedCleanupFailure }
 
     internal class Metadata(
         val runtime: RuntimeProfile,
@@ -203,8 +197,7 @@ internal class DirectResolutionCapture private constructor() : Retireable {
             cleanup = {
                 synchronized(gate) {
                     failure?.let {
-                        history = it
-                        deliveredResolveError = it as? Error
+                        ledger = ledger.copy(history = it, deliveredResolveError = it as? Error)
                     }
                     if (phase is Phase.Resolving) {
                         phase = Phase.RetainedSlots
@@ -257,7 +250,7 @@ internal class DirectResolutionCapture private constructor() : Retireable {
             ) {
                 false
             } else {
-                if (validators++ == 0) validatorsQuiescent = CountDownLatch(1)
+                validation = validation.enter()
                 current.claimValidation = Phase.ClaimValidation.InProgress(ClaimActor(Thread.currentThread(), permit))
                 true
             }
@@ -307,7 +300,7 @@ internal class DirectResolutionCapture private constructor() : Retireable {
     fun validate(result: PreparedOperationResources) {
         val data = synchronized(gate) {
             val resolved = checkNotNull(validationCaptureFor(phase, result))
-            if (validators++ == 0) validatorsQuiescent = CountDownLatch(1)
+            validation = validation.enter()
             resolved
         }
         try {
@@ -319,7 +312,7 @@ internal class DirectResolutionCapture private constructor() : Retireable {
             check(resourceGeneration(data.resources.generation, current.second, data.implementation, current.first) == result.resourceGeneration)
         } finally {
             synchronized(gate) {
-                if (--validators == 0) validatorsQuiescent.countDown()
+                validation = validation.exit()
             }
         }
     }
@@ -361,7 +354,7 @@ internal class DirectResolutionCapture private constructor() : Retireable {
         } finally {
             synchronized(gate) {
                 DirectClaimValidation.release(phase, permit)
-                if (--validators == 0) validatorsQuiescent.countDown()
+                validation = validation.exit()
             }
         }
     }
@@ -409,7 +402,7 @@ internal class DirectResolutionCapture private constructor() : Retireable {
             val latch = synchronized(gate) {
                 check(phase === claim)
                 claim.retirementReserved = true
-                if (validators == 0) null else validatorsQuiescent
+                validation.latchOrNull()
             } ?: break
             try {
                 latch.await()
@@ -432,7 +425,7 @@ internal class DirectResolutionCapture private constructor() : Retireable {
         }
         check(claim.runtime.matchesDirectCarrierRetirement(claim.permit, result, action))
         synchronized(gate) {
-            check(phase === claim && validators == 0)
+            check(phase === claim && validation.count == 0)
             phase = Phase.Retiring(Thread.currentThread(), claim)
         }
         var cleanupFailure: Throwable? = null
@@ -466,10 +459,10 @@ internal class DirectResolutionCapture private constructor() : Retireable {
     }
 
     private fun recordDirectRetireFailure(failure: Throwable) {
-        val previous = synchronized(gate) { history }
+        val previous = synchronized(gate) { ledger.history }
         val merged = CleanupFailures.merge(previous, failure)
         synchronized(gate) {
-            history = merged
+            ledger = ledger.copy(history = merged)
             phase = Phase.Unknown(transferred = true)
         }
     }
@@ -485,7 +478,7 @@ internal class DirectResolutionCapture private constructor() : Retireable {
             current
         }
         check(claim.runtime.matchesDirectCarrierRetirement(claim.permit, result, action))
-        synchronized(gate) { check(phase === claim && validators == 0) }
+        synchronized(gate) { check(phase === claim && validation.count == 0) }
     }
 
     fun directRetirementPending(result: PreparedOperationResources): Boolean =
@@ -513,8 +506,7 @@ internal class DirectResolutionCapture private constructor() : Retireable {
             cleanup = {
                 synchronized(gate) {
                     failure?.let {
-                        history = it
-                        deliveredResolveError = it as? Error
+                        ledger = ledger.copy(history = it, deliveredResolveError = it as? Error)
                     }
                     phase = Phase.RetainedSlots
                 }
@@ -592,7 +584,7 @@ internal class DirectResolutionCapture private constructor() : Retireable {
         var observedHistory: Throwable?
         synchronized(gate) {
             observedPhase = phase
-            observedHistory = history
+            observedHistory = ledger.history
         }
         return retirementSnapshotFrom(observedPhase, observedHistory)
     }
@@ -615,7 +607,7 @@ internal class DirectResolutionCapture private constructor() : Retireable {
         }
         return synchronized(gate) {
             phase = Phase.Complete(transferred = false)
-            Retirement.Complete(history)
+            Retirement.Complete(ledger.history)
         }
     }
 
@@ -623,14 +615,14 @@ internal class DirectResolutionCapture private constructor() : Retireable {
         observedCause: Throwable,
         bookkeepingFailure: Throwable,
     ): Nothing {
-        val previous = synchronized(gate) { history }
+        val previous = synchronized(gate) { ledger.history }
         val fatal = recordRetireFailure(previous, observedCause)
         throw fatal ?: bookkeepingFailure
     }
 
     @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Preserves undelivered fatal Error over failure-merge bookkeeping throws after Unknown state is recorded.
     private fun finalizeRetireFailure(cleanupFailure: Throwable): Retirement.Unknown {
-        val previous = synchronized(gate) { history }
+        val previous = synchronized(gate) { ledger.history }
         val fatal = recordRetireFailure(previous, cleanupFailure)
         val saved = try {
             CleanupFailures.merge(previous, cleanupFailure)
@@ -643,21 +635,22 @@ internal class DirectResolutionCapture private constructor() : Retireable {
 
     private fun reserveRetirement(): Retirement? =
         synchronized(gate) {
+            val savedHistory = ledger.history
             when (val current = phase) {
                 Phase.New -> {
                     phase = Phase.Complete(transferred = false)
-                    Retirement.Complete(history)
+                    Retirement.Complete(savedHistory)
                 }
-                is Phase.Resolving -> Retirement.Pending(history)
-                is Phase.Retiring -> if (current.claim != null) Retirement.Transferred else Retirement.Pending(history)
+                is Phase.Resolving -> Retirement.Pending(savedHistory)
+                is Phase.Retiring -> if (current.claim != null) Retirement.Transferred else Retirement.Pending(savedHistory)
                 is Phase.Claimed -> Retirement.Transferred
-                is Phase.Complete -> if (current.transferred) Retirement.Transferred else Retirement.Complete(history)
-                is Phase.Unknown -> if (current.transferred) Retirement.Transferred else Retirement.Unknown(checkNotNull(history))
+                is Phase.Complete -> if (current.transferred) Retirement.Transferred else Retirement.Complete(savedHistory)
+                is Phase.Unknown -> if (current.transferred) Retirement.Transferred else Retirement.Unknown(checkNotNull(savedHistory))
                 Phase.RetainedSlots -> {
                     phase = Phase.Retiring(Thread.currentThread())
                     null
                 }
-                is Phase.Retained -> reserveRetainedRetirement(current, validators, history) { phase = Phase.Retiring(Thread.currentThread()) }
+                is Phase.Retained -> reserveRetainedRetirement(current, validation.count, savedHistory) { phase = Phase.Retiring(Thread.currentThread()) }
             }
         }
 
@@ -669,13 +662,15 @@ internal class DirectResolutionCapture private constructor() : Retireable {
         val primary = if (previous == null || (fatal != null && previous !is Error)) failure else previous
         var deliverFatal: Error? = null
         synchronized(gate) {
-            history = primary
-            retainedPreviousHistory = previous
-            retainedCleanupFailure = failure
-            if (fatal != null && fatal !== deliveredResolveError && fatal !== deliveredCleanupError) {
-                deliveredCleanupError = fatal
-                deliverFatal = fatal
-            }
+            val currentLedger = ledger
+            val deliver = fatal != null && fatal !== currentLedger.deliveredResolveError && fatal !== currentLedger.deliveredCleanupError
+            ledger = currentLedger.copy(
+                history = primary,
+                retainedPreviousHistory = previous,
+                retainedCleanupFailure = failure,
+                deliveredCleanupError = if (deliver) fatal else currentLedger.deliveredCleanupError,
+            )
+            if (deliver) deliverFatal = fatal
             phase = Phase.Unknown(transferred = false)
         }
         return deliverFatal
@@ -728,59 +723,3 @@ internal class DirectResolutionCapture private constructor() : Retireable {
         }
     }
 }
-
-internal class ClaimActor(
-    val thread: Thread,
-    val permit: DirectClaimPermit,
-)
-
-private fun matchesValidatedClaim(
-    validated: ClaimActor,
-    permit: DirectClaimPermit,
-): Boolean = validated.thread === Thread.currentThread() && validated.permit === permit
-
-private fun retirementSnapshotFrom(
-    observedPhase: DirectResolutionCapture.Phase,
-    saved: Throwable?,
-): PreparedResolutionRetirement =
-    when (observedPhase) {
-        is DirectResolutionCapture.Phase.Claimed -> PreparedResolutionRetirement.Transferred(saved)
-        is DirectResolutionCapture.Phase.Retiring -> if (observedPhase.claim != null) PreparedResolutionRetirement.Transferred(saved) else PreparedResolutionRetirement.Pending(saved)
-        is DirectResolutionCapture.Phase.Complete -> if (observedPhase.transferred) PreparedResolutionRetirement.Transferred(saved) else PreparedResolutionRetirement.Complete(saved)
-        is DirectResolutionCapture.Phase.Unknown -> if (observedPhase.transferred) PreparedResolutionRetirement.Transferred(saved) else PreparedResolutionRetirement.Unknown(checkNotNull(saved))
-        DirectResolutionCapture.Phase.New,
-        is DirectResolutionCapture.Phase.Resolving,
-        DirectResolutionCapture.Phase.RetainedSlots,
-        is DirectResolutionCapture.Phase.Retained,
-        -> PreparedResolutionRetirement.Pending(saved)
-    }
-
-private fun validationCaptureFor(
-    current: DirectResolutionCapture.Phase,
-    result: PreparedOperationResources,
-): DirectResolutionCapture.Captured? =
-    when (current) {
-        is DirectResolutionCapture.Phase.Retained -> if (!current.retirementRequested && current.associated === result) current.captured else null
-        is DirectResolutionCapture.Phase.Claimed -> if (!current.retirementReserved && current.associated === result) current.captured else null
-        DirectResolutionCapture.Phase.New,
-        is DirectResolutionCapture.Phase.Resolving,
-        DirectResolutionCapture.Phase.RetainedSlots,
-        is DirectResolutionCapture.Phase.Retiring,
-        is DirectResolutionCapture.Phase.Complete,
-        is DirectResolutionCapture.Phase.Unknown,
-        -> null
-    }
-
-private fun reserveRetainedRetirement(
-    current: DirectResolutionCapture.Phase.Retained,
-    validators: Int,
-    history: Throwable?,
-    enterRetiring: () -> Unit,
-): DirectResolutionCapture.Retirement.Pending? =
-    if (validators != 0) {
-        current.retirementRequested = true
-        DirectResolutionCapture.Retirement.Pending(history)
-    } else {
-        enterRetiring()
-        null
-    }

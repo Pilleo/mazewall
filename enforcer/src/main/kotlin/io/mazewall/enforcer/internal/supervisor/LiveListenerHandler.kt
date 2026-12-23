@@ -20,6 +20,7 @@ import io.mazewall.platform.seccomp.daemon.NotificationProgress
 import io.mazewall.platform.seccomp.daemon.NotificationWork
 import io.mazewall.platform.seccomp.daemon.SeccompNotifHandler
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 private const val MAX_LINUX_ERRNO = 4095
 
@@ -125,60 +126,58 @@ private class LiveNotificationWork(
     private val replies: SupervisorReplyInterpreter,
     private val authorizeEffects: Boolean,
 ) : NotificationWork {
-    private sealed interface AuthorizationState {
-        data object Unstarted : AuthorizationState
+    private sealed interface WorkPhase {
+        data object Unstarted : WorkPhase
+
+        class Observing(
+            val request: ByteArray,
+            val exchange: ControlSocketExchange,
+        ) : WorkPhase
 
         class AwaitHeader(
             val expectedFlags: Int,
             val request: ByteArray,
             val exchange: ControlSocketExchange,
-        ) : AuthorizationState
+        ) : WorkPhase
 
         class AwaitSuffix(
             val header: LiveAuthorizationHeader.Authorized,
             val exchange: ControlSocketExchange,
-        ) : AuthorizationState
+        ) : WorkPhase
 
         class AwaitHelperRead(
             val authorizedFlags: Int,
             val invocationId: Long,
             val publicationId: Long,
             val exchange: ConfinedReadExchange,
-        ) : AuthorizationState
+            val handedOff: AtomicBoolean = AtomicBoolean(false),
+        ) : WorkPhase
+
+        class ReadyAddFd(
+            val descriptor: AtomicReference<SupervisorOwnedFd?>,
+        ) : WorkPhase
+
+        class Finished(
+            val failure: Throwable? = null,
+        ) : WorkPhase
     }
 
-    private sealed interface ObserveState {
-        data object Unstarted : ObserveState
-
-        class Pending(
-            val request: ByteArray,
-            val exchange: ControlSocketExchange,
-        ) : ObserveState
-    }
-
-    private var observeState: ObserveState = ObserveState.Unstarted
-    private var authorizationState: AuthorizationState = AuthorizationState.Unstarted
-    private var pendingDescriptor: SupervisorOwnedFd? = null
-    private val descriptorHandedOff = AtomicBoolean(false)
-    private var finished = false
-    private var readyReturned = false
-    private var failure: Throwable? = null
+    private var phase: WorkPhase = WorkPhase.Unstarted
     private var observation: LiveObservation? = null
     internal val observationForTest: LiveObservation?
         get() = observation
 
     context(arena: NativeArena)
     override fun poll(): NotificationProgress {
-        check(!finished && !readyReturned)
+        check(phase !is WorkPhase.Finished && phase !is WorkPhase.ReadyAddFd)
         val cleanup = SocketCleanup()
         var progress: NotificationProgress? = null
         cleanup.attempt { progress = if (authorizeEffects) advanceAuthorize() else advanceObserve() }
         val problem = cleanup.failure
         if (problem != null) {
             admission.finish(serial, false)
-            finished = true
+            phase = WorkPhase.Finished(problem)
             if (problem is Error) throw problem
-            failure = problem
             return terminalError(NativeConstants.EPERM, NotifResult.TERMINATE)
         }
         return checkNotNull(progress)
@@ -186,38 +185,48 @@ private class LiveNotificationWork(
 
     context(arena: NativeArena)
     private fun advanceObserve(): NotificationProgress =
-        when (val current = observeState) {
-            ObserveState.Unstarted -> {
+        when (val current = phase) {
+            WorkPhase.Unstarted -> {
                 val bytes = LiveObservationProtocol.request(notification, serial, ConfinedDeadline.mint(native) { deadline.remainingNanos(System.nanoTime()) })
-                observeState =
-                    ObserveState.Pending(
+                phase =
+                    WorkPhase.Observing(
                         request = bytes,
                         exchange = ControlSocketExchange(native.raw, native.memory, socket, bytes, LiveObservationProtocol.RESPONSE_BYTES, deadline),
                     )
                 NotificationProgress.Await
             }
-            is ObserveState.Pending -> {
+            is WorkPhase.Observing -> {
                 val bytes = current.exchange.poll() ?: return NotificationProgress.Await
                 val matched = LiveObservationProtocol.matched(current.request, bytes)
                 if (!admission.finish(serial, true)) {
-                    finished = true
+                    phase = WorkPhase.Finished()
                     observation = LiveObservation.ObservationDenied
                     terminalError(NativeConstants.EPERM, NotifResult.TERMINATE)
                 } else {
                     observation = if (matched) LiveObservation.ObservationMatched else LiveObservation.ObservationDenied
-                    finished = true
+                    phase = WorkPhase.Finished()
                     terminalError(NativeConstants.EPERM, NotifResult.HANDLED)
                 }
             }
+            is WorkPhase.AwaitHeader,
+            is WorkPhase.AwaitSuffix,
+            is WorkPhase.AwaitHelperRead,
+            is WorkPhase.ReadyAddFd,
+            is WorkPhase.Finished,
+            -> error("Unexpected observe phase: $current")
         }
 
     context(arena: NativeArena)
     private fun advanceAuthorize(): NotificationProgress =
-        when (val state = authorizationState) {
-            AuthorizationState.Unstarted -> startAuthorize()
-            is AuthorizationState.AwaitHeader -> pollHeader(state)
-            is AuthorizationState.AwaitSuffix -> pollSuffix(state)
-            is AuthorizationState.AwaitHelperRead -> pollHelperRead(state)
+        when (val state = phase) {
+            WorkPhase.Unstarted -> startAuthorize()
+            is WorkPhase.AwaitHeader -> pollHeader(state)
+            is WorkPhase.AwaitSuffix -> pollSuffix(state)
+            is WorkPhase.AwaitHelperRead -> pollHelperRead(state)
+            is WorkPhase.Observing,
+            is WorkPhase.ReadyAddFd,
+            is WorkPhase.Finished,
+            -> error("Unexpected authorize phase: $state")
         }
 
     context(arena: NativeArena)
@@ -226,7 +235,7 @@ private class LiveNotificationWork(
         if (flags == null) {
             val accepted = admission.finish(serial, true)
             observation = LiveObservation.ObservationDenied
-            finished = true
+            phase = WorkPhase.Finished()
             return terminalError(NativeConstants.EPERM, if (accepted) NotifResult.HANDLED else NotifResult.TERMINATE)
         }
         val bytes = LiveObservationProtocol.authorizationRequest(
@@ -235,38 +244,38 @@ private class LiveNotificationWork(
             ConfinedDeadline.mint(native) { deadline.remainingNanos(System.nanoTime()) },
         )
         val headerExchange = ControlSocketExchange(native.raw, native.memory, socket, bytes, LiveObservationProtocol.AUTHORIZATION_HEADER_BYTES, deadline)
-        val next = AuthorizationState.AwaitHeader(flags, bytes, headerExchange)
-        authorizationState = next
+        val next = WorkPhase.AwaitHeader(flags, bytes, headerExchange)
+        phase = next
         return pollHeader(next)
     }
 
     context(arena: NativeArena)
-    private fun pollHeader(state: AuthorizationState.AwaitHeader): NotificationProgress {
+    private fun pollHeader(state: WorkPhase.AwaitHeader): NotificationProgress {
         val headerBytes = state.exchange.poll() ?: return NotificationProgress.Await
         val parsed = LiveObservationProtocol.parseAuthorizationHeader(state.request, headerBytes, state.expectedFlags)
         val authorized = when (parsed) {
             LiveAuthorizationHeader.Denied -> {
                 val accepted = admission.finish(serial, true)
                 observation = LiveObservation.ObservationDenied
-                finished = true
+                phase = WorkPhase.Finished()
                 return terminalError(NativeConstants.EPERM, if (accepted) NotifResult.HANDLED else NotifResult.TERMINATE)
             }
             is LiveAuthorizationHeader.Authorized -> parsed
         }
         val suffixExchange = ControlSocketExchange(native.raw, native.memory, socket, ByteArray(0), authorized.suffixLength, deadline)
-        val next = AuthorizationState.AwaitSuffix(authorized, suffixExchange)
-        authorizationState = next
+        val next = WorkPhase.AwaitSuffix(authorized, suffixExchange)
+        phase = next
         return pollSuffix(next)
     }
 
     context(arena: NativeArena)
-    private fun pollSuffix(state: AuthorizationState.AwaitSuffix): NotificationProgress {
+    private fun pollSuffix(state: WorkPhase.AwaitSuffix): NotificationProgress {
         val suffixBytes = state.exchange.poll() ?: return NotificationProgress.Await
         val verdict = LiveObservationProtocol.parseAuthorizationVerdict(state.header, suffixBytes)
         if (!replies.isNotificationValid(notification.id) || !admission.admitPublication(serial, verdict.invocationId, verdict.publicationId)) {
             val accepted = admission.finish(serial, true)
             observation = LiveObservation.ObservationDenied
-            finished = true
+            phase = WorkPhase.Finished()
             return terminalError(NativeConstants.EPERM, if (accepted) NotifResult.HANDLED else NotifResult.TERMINATE)
         }
         val helperDeadline = ConfinedDeadline.mint(native) { deadline.remainingNanos(System.nanoTime()) }
@@ -274,17 +283,17 @@ private class LiveNotificationWork(
         return if (read == null) {
             admission.finish(serial, false)
             observation = LiveObservation.ObservationDenied
-            finished = true
+            phase = WorkPhase.Finished()
             terminalError(NativeConstants.EPERM, NotifResult.TERMINATE)
         } else {
-            val next = AuthorizationState.AwaitHelperRead(verdict.openFlags, verdict.invocationId, verdict.publicationId, read)
-            authorizationState = next
+            val next = WorkPhase.AwaitHelperRead(verdict.openFlags, verdict.invocationId, verdict.publicationId, read)
+            phase = next
             pollHelperRead(next)
         }
     }
 
     context(arena: NativeArena)
-    private fun pollHelperRead(state: AuthorizationState.AwaitHelperRead): NotificationProgress {
+    private fun pollHelperRead(state: WorkPhase.AwaitHelperRead): NotificationProgress {
         val read = state.exchange
         if (!read.result.isDone) {
             return if (deadline.isExpired()) {
@@ -300,34 +309,34 @@ private class LiveNotificationWork(
                 val errno = if (outcome.errno in 1..MAX_LINUX_ERRNO) outcome.errno else NativeConstants.EPERM
                 val accepted = admission.finish(serial, true)
                 observation = LiveObservation.ObservationDenied
-                finished = true
+                phase = WorkPhase.Finished()
                 terminalError(errno, if (accepted) NotifResult.HANDLED else NotifResult.TERMINATE)
             }
-            is SupervisorDescriptorResult.Opened -> handleOpenedDescriptor(outcome.descriptor, state.authorizedFlags, state.invocationId, state.publicationId)
+            is SupervisorDescriptorResult.Opened -> handleOpenedDescriptor(state, outcome.descriptor, state.authorizedFlags, state.invocationId, state.publicationId)
         }
     }
 
     context(arena: NativeArena)
     private fun handleOpenedDescriptor(
+        state: WorkPhase.AwaitHelperRead,
         descriptor: SupervisorOwnedFd,
         authorizedFlags: Int,
         invocationId: Long,
         publicationId: Long,
     ): NotificationProgress {
-        descriptorHandedOff.compareAndSet(false, true)
-        pendingDescriptor = descriptor
+        state.handedOff.compareAndSet(false, true)
         val valid = replies.isNotificationValid(notification.id) && admission.admitPublication(serial, invocationId, publicationId)
         return if (!valid) {
-            pendingDescriptor = null
             descriptor.retire()
             val accepted = admission.finish(serial, true)
             observation = LiveObservation.ObservationDenied
-            finished = true
+            phase = WorkPhase.Finished()
             terminalError(NativeConstants.EPERM, if (accepted) NotifResult.HANDLED else NotifResult.TERMINATE)
         } else {
             observation = LiveObservation.ObservationMatched
-            readyReturned = true
-            terminalAddFd(descriptor, authorizedFlags, invocationId, publicationId)
+            val descriptorRef = AtomicReference<SupervisorOwnedFd?>(descriptor)
+            phase = WorkPhase.ReadyAddFd(descriptorRef)
+            terminalAddFd(descriptorRef, descriptor, authorizedFlags, invocationId, publicationId)
         }
     }
 
@@ -335,7 +344,7 @@ private class LiveNotificationWork(
     private fun failHelperRead(): NotificationProgress {
         admission.finish(serial, false)
         observation = LiveObservation.ObservationDenied
-        finished = true
+        phase = WorkPhase.Finished()
         return terminalError(NativeConstants.EPERM, NotifResult.TERMINATE)
     }
 
@@ -356,6 +365,7 @@ private class LiveNotificationWork(
 
     context(arena: NativeArena)
     private fun terminalAddFd(
+        descriptorRef: AtomicReference<SupervisorOwnedFd?>,
         descriptor: SupervisorOwnedFd,
         openFlags: Int,
         invocationId: Long,
@@ -364,12 +374,7 @@ private class LiveNotificationWork(
         var addFdSent = false
         return NotificationProgress.Ready(
             reply = {
-                val owned = if (pendingDescriptor === descriptor) {
-                    pendingDescriptor = null
-                    descriptor
-                } else {
-                    null
-                }
+                val owned = if (descriptorRef.compareAndSet(descriptor, null)) descriptor else null
                 val effect = if (owned != null) {
                     SupervisorReplyEffect.AddFdAndReply(owned, NewFdFlags.forOpen(OpenFlags(openFlags)))
                 } else {
@@ -394,8 +399,8 @@ private class LiveNotificationWork(
         invocationId: Long,
         publicationId: Long,
     ) {
-        if (finished) return
-        finished = true
+        if (phase is WorkPhase.Finished) return
+        phase = WorkPhase.Finished()
         when (outcome) {
             UserNotifReplyResult.Sent ->
                 if (addFdSent) {
@@ -409,25 +414,25 @@ private class LiveNotificationWork(
     }
 
     override fun retire() {
+        val current = phase
+        val failure = (current as? WorkPhase.Finished)?.failure
         val cleanup = SocketCleanup(failure)
-        pendingDescriptor?.let { descriptor ->
-            pendingDescriptor = null
-            cleanup.attempt(descriptor::retire)
+        if (current is WorkPhase.ReadyAddFd) {
+            current.descriptor.getAndSet(null)?.let { cleanup.attempt(it::retire) }
         }
-        (authorizationState as? AuthorizationState.AwaitHelperRead)?.exchange?.let { read ->
-            if (descriptorHandedOff.compareAndSet(false, true)) {
-                val cancelled = read.result.cancel(false)
-                if (!cancelled && !read.result.isCancelled && !read.result.isCompletedExceptionally) {
-                    val outcome = read.result.getNow(null)
-                    if (outcome is SupervisorDescriptorResult.Opened) {
-                        cleanup.attempt(outcome.descriptor::retire)
-                    }
+        if (current is WorkPhase.AwaitHelperRead && current.handedOff.compareAndSet(false, true)) {
+            val read = current.exchange
+            val cancelled = read.result.cancel(false)
+            if (!cancelled && !read.result.isCancelled && !read.result.isCompletedExceptionally) {
+                val outcome = read.result.getNow(null)
+                if (outcome is SupervisorDescriptorResult.Opened) {
+                    cleanup.attempt(outcome.descriptor::retire)
                 }
             }
         }
-        if (!finished) {
+        if (current !is WorkPhase.Finished) {
             cleanup.attempt { admission.finish(serial, false) }
-            finished = true
+            phase = WorkPhase.Finished()
         }
         cleanup.rethrow()
     }

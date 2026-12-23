@@ -749,7 +749,7 @@ internal object PreparedCloseOwnershipProbe {
         val owned = grants + artifactFd
         when {
             mode.pendingSlot -> verifyClaimedManagerPendingSlotOutcome(jar, originalNative, runtime, operation, directOwner, grants, artifactFd, original, state.observed) {
-                check(readActiveLegacy(runtime).resourcesStep == LegacyAcquisition.Step.UNKNOWN)
+                check(readActiveLegacy(runtime).resourcesStep == io.mazewall.enforcer.internal.execution.LegacyStep.Unknown)
                 val manager = readFieldFrom(ManagedRuntime::class.java, runtime, "managerThread") as AtomicReference<*>
                 check((manager.get() as Thread).isAlive.not())
             }

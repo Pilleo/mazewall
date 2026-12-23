@@ -18,6 +18,8 @@ import io.mazewall.enforcer.internal.execution.RuntimeLegacyControl
 import io.mazewall.enforcer.internal.execution.RuntimeOperationsPermit
 import io.mazewall.enforcer.internal.execution.ScopingPreparation
 import io.mazewall.enforcer.internal.execution.ScopingTestEffects
+import io.mazewall.enforcer.internal.execution.setHelperPlanForTest
+import io.mazewall.enforcer.internal.execution.setHelperSessionForTest
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperControl
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperSession
 import io.mazewall.enforcer.internal.supervisor.SupervisorDaemonManager
@@ -72,7 +74,7 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
         domain: OwnedDomain,
         plan: PreparedHelperReadPlan?,
     ) {
-        domain.helperPlan = plan
+        domain.setHelperPlanForTest(plan)
     }
 
     protected fun domainHelperCapture(domain: OwnedDomain): HelperSupportCapture = checkNotNull(domain.helperCapture)
@@ -89,7 +91,7 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
         domain: OwnedDomain,
         session: ConfinedHelperSession?,
     ) {
-        domain.helperSession = session
+        domain.setHelperSessionForTest(session)
     }
 
     protected fun domainHelperSession(domain: OwnedDomain): ConfinedHelperSession? = domain.helperSession

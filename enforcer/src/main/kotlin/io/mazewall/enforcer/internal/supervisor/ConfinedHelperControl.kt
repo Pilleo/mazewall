@@ -35,13 +35,36 @@ internal class ConfinedHelperControl(
     private val retryConnection: (FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) -> Unit = {},
     private val onSealed: (() -> Unit)? = null,
 ) {
+    private sealed interface ControlSession {
+        val bindingOrNull: ConfinedBinding? get() = null
+        val conversationOrNull: Conversation? get() = null
+        val isSetupReady: Boolean get() = false
+
+        data object Unbound : ControlSession
+
+        data class SettingUp(
+            override val bindingOrNull: ConfinedBinding,
+            override val conversationOrNull: Conversation? = null,
+        ) : ControlSession
+
+        data class Ready(
+            override val bindingOrNull: ConfinedBinding,
+            override val conversationOrNull: Conversation,
+            val session: SocketHelperPool.Session,
+        ) : ControlSession {
+            override val isSetupReady: Boolean = true
+        }
+
+        data class Retired(
+            override val bindingOrNull: ConfinedBinding,
+            override val conversationOrNull: Conversation? = null,
+        ) : ControlSession
+    }
+
     private val helperIdentity = pool.confinedProcessIdentity()
     private val gate = Any()
-    private var binding: ConfinedBinding? = null
-    private var conversation: Conversation? = null
-    private var setupReady = false
+    private var controlSession: ControlSession = ControlSession.Unbound
     private val daemonSealed = AtomicBoolean(false)
-    private var activeSession: SocketHelperPool.Session? = null
     private val liveAttempts = LongArray(LIVE_ATTEMPT_LIMIT)
     private var liveAttemptCount = 0
     private val liveAdmissions = ArrayList<LiveAdmission>(LIVE_ATTEMPT_LIMIT)
@@ -96,7 +119,7 @@ internal class ConfinedHelperControl(
 
         fun attach(candidate: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
             synchronized(gate) {
-                check(state is AdmissionState.PendingAttach && setupReady && reason.get() == null && socket === candidate) {
+                check(state is AdmissionState.PendingAttach && controlSession.isSetupReady && reason.get() == null && socket === candidate) {
                     "Live listener admission is no longer current"
                 }
                 state = AdmissionState.Idle(0L)
@@ -106,7 +129,7 @@ internal class ConfinedHelperControl(
         override fun begin(candidate: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>): Long? =
             synchronized(gate) {
                 val current = state as? AdmissionState.Idle
-                val sessionCurrent = current != null && setupReady && reason.get() == null
+                val sessionCurrent = current != null && controlSession.isSetupReady && reason.get() == null
                 if (!sessionCurrent || socket !== candidate || current.sequence == Long.MAX_VALUE) {
                     state = AdmissionState.Revoked
                     return@synchronized null
@@ -126,7 +149,7 @@ internal class ConfinedHelperControl(
                     state = AdmissionState.Revoked
                     return@synchronized false
                 }
-                val accepted = success && setupReady && reason.get() == null
+                val accepted = success && controlSession.isSetupReady && reason.get() == null
                 state = if (accepted) AdmissionState.Idle(serial) else AdmissionState.Revoked
                 accepted
             }
@@ -138,7 +161,7 @@ internal class ConfinedHelperControl(
         ): Boolean =
             synchronized(gate) {
                 val current = state as? AdmissionState.InFlight
-                val sessionValid = current != null && setupReady && reason.get() == null && current.serial == serial
+                val sessionValid = current != null && controlSession.isSetupReady && reason.get() == null && current.serial == serial
                 if (!sessionValid) {
                     state = AdmissionState.Revoked
                     return@synchronized false
@@ -157,7 +180,7 @@ internal class ConfinedHelperControl(
                     state = AdmissionState.Revoked
                     return@synchronized false
                 }
-                val accepted = setupReady && reason.get() == null && isFreshPublication(invocationId, publicationId)
+                val accepted = controlSession.isSetupReady && reason.get() == null && isFreshPublication(invocationId, publicationId)
                 if (accepted) {
                     lastConsumedInvocation = invocationId
                     lastConsumedPublication = publicationId
@@ -177,11 +200,10 @@ internal class ConfinedHelperControl(
         ): ConfinedReadExchange? {
             val captured = synchronized(gate) {
                 val current = state as? AdmissionState.InFlight
-                val valid = current != null && setupReady && reason.get() == null && current.serial == serial
-                val currentBinding = binding
-                val session = activeSession
-                if (valid && currentBinding != null && session != null) {
-                    currentBinding to session
+                val ready = controlSession as? ControlSession.Ready
+                val valid = current != null && ready != null && reason.get() == null && current.serial == serial
+                if (valid) {
+                    ready.bindingOrNull to ready.session
                 } else {
                     state = AdmissionState.Revoked
                     null
@@ -198,8 +220,11 @@ internal class ConfinedHelperControl(
     }
 
     private fun revokeLiveAdmissions() {
-        setupReady = false
-        activeSession = null
+        val current = controlSession
+        val binding = current.bindingOrNull
+        if (binding != null) {
+            controlSession = ControlSession.Retired(binding, current.conversationOrNull)
+        }
         liveAdmissions.forEach { it.retire() }
     }
 
@@ -207,7 +232,7 @@ internal class ConfinedHelperControl(
         socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         outcome: SeccompCleanupOutcome,
     ) {
-        val owner = synchronized(gate) { conversation?.takeIf { it.socket === socket } } ?: return
+        val owner = synchronized(gate) { controlSession.conversationOrNull?.takeIf { it.socket === socket } } ?: return
         when (outcome) {
             SeccompCleanupOutcome.Complete -> owner.closed.countDown()
             is SeccompCleanupOutcome.Incomplete -> {
@@ -243,9 +268,8 @@ internal class ConfinedHelperControl(
         }
         if (frame is ConfinedHelperProtocol.Frame.Setup) {
             val accepted = synchronized(gate) {
-                check(binding == null) { "Confined setup is already spent" }
-                binding = frame.binding
-                Conversation(socket).also { conversation = it }
+                check(controlSession === ControlSession.Unbound) { "Confined setup is already spent" }
+                Conversation(socket).also { controlSession = ControlSession.SettingUp(frame.binding, it) }
             }
             owner = accepted
             converse(channel, received, frame, accepted)
@@ -267,7 +291,8 @@ internal class ConfinedHelperControl(
         val admission = LiveAdmission(socket)
         val result = PreludeOutcome.LiveListener(admission)
         return synchronized(gate) {
-            check(setupReady && conversation != null && binding == requested && reason.get() == null) { "Live setup is not active" }
+            val ready = controlSession as? ControlSession.Ready
+            check(ready != null && ready.bindingOrNull == requested && reason.get() == null) { "Live setup is not active" }
             check(liveAttemptCount < LIVE_ATTEMPT_LIMIT) { "Live listener attempts exhausted" }
             for (index in 0 until liveAttemptCount) check(liveAttempts[index] != serial) { "Live listener attempt is spent" }
             liveAttempts[liveAttemptCount++] = serial
@@ -295,10 +320,10 @@ internal class ConfinedHelperControl(
                 }, { capability, descriptor -> check(observations.observeRoot(descriptor.handle) == capability.identity) { "Confined root identity differs" } }, {
                     val firstSeal =
                         synchronized(gate) {
-                            check(conversation === owner && !owner.cancelled.get() && reason.get() == null) { "Confined setup was retired" }
-                            val first = !setupReady
-                            setupReady = true
-                            activeSession = session
+                            val current = controlSession
+                            check(current.conversationOrNull === owner && !owner.cancelled.get() && reason.get() == null) { "Confined setup was retired" }
+                            val first = !current.isSetupReady
+                            controlSession = ControlSession.Ready(checkNotNull(current.bindingOrNull), owner, session)
                             first
                         }
                     if (firstSeal && onSealed != null) {
@@ -325,7 +350,7 @@ internal class ConfinedHelperControl(
             }
             cleanup.attempt { relay?.accept(ConfinedRelayEvent.Cancel(cleanup.failure ?: CancellationException("Confined control ended"))) }
         } finally {
-            synchronized(gate) { if (conversation === owner) revokeLiveAdmissions() }
+            synchronized(gate) { if (controlSession.conversationOrNull === owner) revokeLiveAdmissions() }
             owner.ended.countDown()
         }
         cleanup.rethrow()
@@ -369,10 +394,12 @@ internal class ConfinedHelperControl(
         val frame = received.frame
         require(frame is ConfinedHelperProtocol.Frame.Control && frame.tag == ConfinedHelperProtocol.ControlTag.Retire) { "Expected setup or cleanup retirement frame" }
         val old = synchronized(gate) {
-            check(binding == null || binding == frame.binding) { "Retirement cannot replace the spent binding" }
-            revokeLiveAdmissions()
-            binding = frame.binding
-            conversation?.also {
+            val currentBinding = controlSession.bindingOrNull
+            check(currentBinding == null || currentBinding == frame.binding) { "Retirement cannot replace the spent binding" }
+            val currentConversation = controlSession.conversationOrNull
+            controlSession = ControlSession.Retired(frame.binding, currentConversation)
+            liveAdmissions.forEach { it.retire() }
+            currentConversation?.also {
                 if (it.ended.count != 0L && it !== current) {
                     reason.compareAndSet(null, StopReason.Cancel)
                     it.cancelled.set(true)

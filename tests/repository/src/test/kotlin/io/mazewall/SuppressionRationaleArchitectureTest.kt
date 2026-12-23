@@ -98,15 +98,21 @@ class SuppressionRationaleArchitectureTest {
         val entries = mutableListOf<String>()
         val seen = mutableSetOf<String>()
         val violations = mutableListOf<String>()
+        val ruleIndent = lines[ruleStart].indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
         var inExcludes = false
         var currentGroupHasComment = false
         for (i in (ruleStart + 1) until lines.size) {
-            val trimmed = lines[i].trim()
+            val rawLine = lines[i]
+            val trimmed = rawLine.trim()
+            if (trimmed.isEmpty()) continue
+            val indent = rawLine.indexOfFirst { !it.isWhitespace() }
+            if (!trimmed.startsWith("#") && indent <= ruleIndent) break
+            if (trimmed == "excludes: []") break
             if (trimmed == "excludes:") {
                 inExcludes = true
                 continue
             }
-            if (!inExcludes || trimmed.isEmpty()) continue
+            if (!inExcludes) continue
             if (trimmed.startsWith("#")) {
                 currentGroupHasComment = true
                 continue
@@ -114,22 +120,32 @@ class SuppressionRationaleArchitectureTest {
             if (!trimmed.startsWith("- ")) break
             val pattern = trimmed.removePrefix("- ").trim().removeSurrounding("\"")
             entries += pattern
-            if (!currentGroupHasComment) {
-                violations += "missing group rationale comment before: $pattern"
-            }
-            if (!seen.add(pattern)) {
-                violations += "duplicate exclude entry: $pattern"
-            }
-            if (!pattern.startsWith("**/")) {
-                violations += "exclude entry must start with '**/' for base-path independence: $pattern"
-            } else {
-                val suffix = pattern.removePrefix("**/")
-                if (allActiveKotlinFiles.none { it.endsWith("/$suffix") }) {
-                    violations += "stale exclude entry does not match any active src/main Kotlin file: $pattern"
-                }
-            }
+            validateConcurrentExcludeEntry(pattern, currentGroupHasComment, seen, allActiveKotlinFiles, violations)
         }
         return entries to violations
+    }
+
+    private fun validateConcurrentExcludeEntry(
+        pattern: String,
+        hasGroupComment: Boolean,
+        seen: MutableSet<String>,
+        allActiveKotlinFiles: List<String>,
+        violations: MutableList<String>,
+    ) {
+        if (!hasGroupComment) {
+            violations += "missing group rationale comment before: $pattern"
+        }
+        if (!seen.add(pattern)) {
+            violations += "duplicate exclude entry: $pattern"
+        }
+        if (!pattern.startsWith("**/")) {
+            violations += "exclude entry must start with '**/' for base-path independence: $pattern"
+            return
+        }
+        val suffix = pattern.removePrefix("**/")
+        if (allActiveKotlinFiles.none { it.endsWith("/$suffix") }) {
+            violations += "stale exclude entry does not match any active src/main Kotlin file: $pattern"
+        }
     }
 
     private fun parseAndValidateIgnoreClass(
@@ -278,8 +294,8 @@ class SuppressionRationaleArchitectureTest {
         // Zero pure internal Mazewall classes allowed.
         const val MAX_MISSING_USE_IGNORE_ENTRIES = 28
 
-        // Ratchet cap for pre-existing legacy concurrent coordinators pending sealed state machine refactoring.
-        const val MAX_CONCURRENT_STATE_BUDGET_EXCLUDES = 16
+        // Zero exclusions allowed: all legacy concurrent coordinators now use sealed state machines.
+        const val MAX_CONCURRENT_STATE_BUDGET_EXCLUDES = 0
     }
 
     private fun findRepoRoot(): Path {

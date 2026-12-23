@@ -52,11 +52,16 @@ internal class OwnedDomain(
     private val confined: ConfinedHelperConfiguration? = null,
     liveCarrier: ScopingPreparation.ClaimProgress? = null,
 ) {
-    private enum class HelperRelease { Retained, Releasing, Released }
+    // DomainHelperRelease lives in DomainHelperState.kt
 
     internal val registrationKey: Long = generation
     private val lock = Any()
-    private var liveRelease: LiveRelease? = if (scoping is FrozenStackScoping.Live) LiveRelease() else null
+    private var releaseMode: DomainReleaseMode =
+        when {
+            scoping is FrozenStackScoping.Live -> DomainReleaseMode.Live(LiveRelease())
+            preparedOperation?.isDirectResult() == true -> DomainReleaseMode.Direct()
+            else -> DomainReleaseMode.Standard
+        }
     private var phase: GenerationPhase = GenerationPhase.Preparing
     private val bootstrap = Thread.currentThread()
     private val liveHelperContext = (scoping as? FrozenStackScoping.Live)?.bootstrap?.helperContext
@@ -69,35 +74,41 @@ internal class OwnedDomain(
         get() = helperPreparationEnded
     internal val liveHelperContextForTest: io.mazewall.enforcer.internal.supervisor.SupervisorContext?
         get() = liveHelperContext
-    internal val admittedCountForTest: Long
-        get() = admitted.get()
+    internal val admittedCountForTest: Long get() = invocationMetrics.admittedCount
 
     internal val liveReleaseForTest: LiveRelease?
-        get() = synchronized(lock) { liveRelease }
+        get() = synchronized(lock) { (releaseMode as? DomainReleaseMode.Live)?.release }
 
-    internal var helperPlan: PreparedHelperReadPlan? = liveCarrier?.helperPlan
-    internal var helperCapture: HelperSupportCapture? = liveCarrier?.helperCapture
-        private set
-    private var helperCleanupActor: Thread? = null
-    internal var helperSession: ConfinedHelperSession? = null
-    private var helperRelease = if (confined == null && liveCarrier == null) HelperRelease.Released else HelperRelease.Retained
-    private var helperPinsClosed = false
-    private var operationClosed = false
-    private var landlockClosed = false
-    private var directRetiring = false
-    private var directReleased = false
-    private var directRulesetComplete = false
+    internal var helperState: DomainHelperState =
+        if (confined == null && liveCarrier == null) {
+            DomainHelperState.Released()
+        } else {
+            DomainHelperState.Retained(
+                captureOrNull = liveCarrier?.helperCapture,
+                planOrNull = liveCarrier?.helperPlan,
+            )
+        }
+
+    internal val helperPlan: PreparedHelperReadPlan?
+        get() = synchronized(lock) { helperState.planOrNull }
+    internal val helperCapture: HelperSupportCapture?
+        get() = synchronized(lock) { helperState.captureOrNull }
+    internal val helperSession: ConfinedHelperSession?
+        get() = synchronized(lock) { helperState.sessionOrNull }
+
+    private val directPhase: DirectRetirementPhase
+        get() = (releaseMode as? DomainReleaseMode.Direct)?.phase ?: DirectRetirementPhase.Idle
+
+    private val liveReleaseOrNull: LiveRelease?
+        get() = (releaseMode as? DomainReleaseMode.Live)?.release
     private val startup = CountDownLatch(limits.workers)
 
     @Volatile
     internal var threads: List<Thread> = emptyList()
     internal val liveWorkers = LiveWorkers(this, lock, limits.workers, environment.native)
-    private var nextWorkerSlot = 0
     private val pending = ConcurrentHashMap.newKeySet<OwnedInvocation<*>>()
     private val liveCancellationPermit = LiveCancellationPermit()
     internal val admission = Semaphore(limits.maxAdmissions)
-    private val admitted = AtomicLong()
-    private val rejected = AtomicLong()
     internal val invocationMetrics = DomainInvocationMetrics()
     val cleanupFailure = AtomicReference<Throwable?>()
     private val threadBuilder = Thread.ofPlatform().name(name, 0L).inheritInheritableThreadLocals(false)
@@ -120,10 +131,12 @@ internal class OwnedDomain(
         ArrayBlockingQueue(limits.maxAdmissions),
         ThreadFactory { runnable ->
             check(Thread.currentThread() === bootstrap) { "Worker replacement must originate from the trusted manager" }
-            val slot = liveWorkers.slot(nextWorkerSlot++)
-            threadBuilder.unstarted(WorkerRunnable(this, runnable, slot)).also {
-                slot.thread = it
-                synchronized(lock) { threads = threads + it }
+            synchronized(lock) {
+                val slot = liveWorkers.slot(threads.size)
+                threadBuilder.unstarted(WorkerRunnable(this, runnable, slot)).also {
+                    slot.thread = it
+                    threads = threads + it
+                }
             }
         },
         ThreadPoolExecutor.AbortPolicy(),
@@ -161,16 +174,16 @@ internal class OwnedDomain(
     }
 
     internal val allowsDirectValidation: Boolean
-        get() = synchronized(lock) { !directRetiring && (phase == GenerationPhase.Preparing || phase == GenerationPhase.Ready) }
+        get() = synchronized(lock) { !directPhase.isRetiring && (phase == GenerationPhase.Preparing || phase == GenerationPhase.Ready) }
 
     internal val hasDirectRulesetReceipt: Boolean
-        get() = synchronized(lock) { directRetiring && directRulesetComplete }
+        get() = synchronized(lock) { directPhase === DirectRetirementPhase.RulesetClosed }
 
     internal val isDirectWorkerActor: Boolean
         get() = synchronized(lock) { phase == GenerationPhase.Preparing && RuntimeWorkerContext.current === this && threads.any { it === Thread.currentThread() } }
 
     internal val isDirectRetirementActor: Boolean
-        get() = synchronized(lock) { directRetiring && retirement?.isCurrentReleaseActor() == true && physicalWorkersStopped(executor, threads) }
+        get() = synchronized(lock) { directPhase.isRetiring && retirement?.isCurrentReleaseActor() == true && physicalWorkersStopped(executor, threads) }
 
     internal fun prepare(
         deadline: Deadline,
@@ -278,7 +291,7 @@ internal class OwnedDomain(
             }
             task = liveTask ?: OwnedInvocation(this, action, liveCancellationPermit)
             pending.add(task)
-            admitted.incrementAndGet()
+            invocationMetrics.recordAdmission()
             var submitted = false
             try {
                 executor.execute(task)
@@ -381,17 +394,20 @@ internal class OwnedDomain(
     private fun releasePreparedResources() {
         if (preparedOperation?.isDirectResult() == true) {
             synchronized(lock) {
-                check(!directRetiring && retirement?.isCurrentReleaseActor() == true && physicalWorkersStopped(executor, threads))
-                directRetiring = true
+                check(!directPhase.isRetiring && retirement?.isCurrentReleaseActor() == true && physicalWorkersStopped(executor, threads))
+                releaseMode = DomainReleaseMode.Direct(DirectRetirementPhase.ClosingRuleset)
             }
+            var released = false
             try {
                 preparedOperation.awaitDirectValidators(DirectClaimAction.RETIRE_DOMAIN)
                 checkNotNull(preparedLandlock).closeDirect(DirectClaimAction.RETIRE_DOMAIN)
-                synchronized(lock) { directRulesetComplete = true }
+                synchronized(lock) { releaseMode = DomainReleaseMode.Direct(DirectRetirementPhase.RulesetClosed) }
                 preparedOperation.retireDirect(DirectClaimAction.RETIRE_DOMAIN)
-                synchronized(lock) { directReleased = true }
+                released = true
             } finally {
-                synchronized(lock) { directRetiring = false }
+                synchronized(lock) {
+                    releaseMode = DomainReleaseMode.Direct(if (released) DirectRetirementPhase.Released else DirectRetirementPhase.Idle)
+                }
             }
             return
         }
@@ -418,13 +434,14 @@ internal class OwnedDomain(
         cleanup: Boolean,
     ): Boolean =
         synchronized(lock) {
-            if (helperCapture !== capture || preparedOperation?.native !== native) return@synchronized false
+            val current = helperState
+            if (current.captureOrNull !== capture || preparedOperation?.native !== native) return@synchronized false
             if (!cleanup) {
                 return@synchronized confined != null && phase == GenerationPhase.Preparing && bootstrap === Thread.currentThread()
             }
             if (confined == null && scoping !is FrozenStackScoping.Live) return@synchronized false
-            helperRelease == HelperRelease.Releasing &&
-                helperCleanupActor === Thread.currentThread() &&
+            current is DomainHelperState.Releasing &&
+                current.actor === Thread.currentThread() &&
                 helperPreparationEnded.count == 0L &&
                 physicalWorkersStopped(executor, threads)
         }
@@ -460,8 +477,9 @@ internal class OwnedDomain(
             val capture = HelperSupportCapture(this, operation.native)
             synchronized(lock) {
                 check(phase == GenerationPhase.Preparing && Thread.currentThread() === this.bootstrap)
-                check(confined === configuration && preparedOperation === operation && helperCapture == null)
-                helperCapture = capture
+                val current = checkNotNull(helperState as? DomainHelperState.Retained)
+                check(confined === configuration && preparedOperation === operation && current.captureOrNull == null)
+                helperState = current.copy(captureOrNull = capture)
             }
             plan = PreparedHelperReadPlan.captureOwned(
                 configuration.policy,
@@ -474,7 +492,8 @@ internal class OwnedDomain(
                 capture,
             )
             synchronized(lock) {
-                helperPlan = plan
+                val current = checkNotNull(helperState as? DomainHelperState.Retained)
+                helperState = current.copy(planOrNull = plan)
                 check(phase == GenerationPhase.Preparing) { "Confined preparation was stopped before setup" }
             }
             context = configuration.context
@@ -487,8 +506,9 @@ internal class OwnedDomain(
             ConfinedDeadline.mint(environment.native, deadline::remainingNanos),
             retain = { session ->
                 synchronized(lock) {
-                    check(helperSession == null)
-                    helperSession = session
+                    val current = checkNotNull(helperState as? DomainHelperState.Retained)
+                    check(current.sessionOrNull == null)
+                    helperState = current.copy(sessionOrNull = session)
                     check(phase == GenerationPhase.Preparing) { "Confined preparation was stopped before connection acquisition" }
                 }
             },
@@ -549,43 +569,15 @@ internal class OwnedDomain(
             retirement?.releaseUnstarted()
         }
 
-        fun close() {
-            synchronized(lock) {
-                if (helperPinsClosed) return
+        fun close() =
+            closeHelperPins(lock, environment.native, HELPER_TIMEOUT_NANOS, { helperState }, { helperState = it }) {
                 check(helperPreparationEnded.count == 0L && physicalWorkersStopped(executor, threads))
-                check(helperRelease == HelperRelease.Retained)
-                helperRelease = HelperRelease.Releasing
-                helperCleanupActor = Thread.currentThread()
             }
-            try {
-                retireSessionAndPins(ConfinedDeadline.mint(environment.native) { HELPER_TIMEOUT_NANOS })
-            } finally {
-                synchronized(lock) {
-                    helperCleanupActor = null
-                    helperRelease = if (helperPinsClosed) HelperRelease.Released else HelperRelease.Retained
-                }
-            }
-        }
 
-        fun retireSessionAndPins(deadline: ConfinedDeadline) {
-            val session: ConfinedHelperSession?
-            val pinsClosed: Boolean
-            val plan: PreparedHelperReadPlan?
-            val capture: HelperSupportCapture?
-            synchronized(lock) {
-                session = helperSession
-                pinsClosed = helperPinsClosed
-                plan = helperPlan
-                capture = helperCapture
+        fun retireSessionAndPins(deadline: ConfinedDeadline) =
+            executeRetireSessionAndPins(deadline, lock, { helperState }) {
+                helperState = helperState.markClosed(ConfinedReleasePart.HELPER_PINS)
             }
-            session?.retire(deadline)
-            if (!pinsClosed) {
-                if (plan == null) capture?.close() else plan.retire()
-                synchronized(lock) {
-                    helperPinsClosed = true
-                }
-            }
-        }
     }
 
     @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Commit Unknown/Retained under lock without interrupting retry actor on historical IE.
@@ -593,9 +585,9 @@ internal class OwnedDomain(
         check(liveWorkerAdmission.receiversExited()) { "Live receiver still owns its resources" }
         val live = scoping as FrozenStackScoping.Live
         val initial = synchronized(lock) {
-            val current = checkNotNull(liveRelease)
+            val current = checkNotNull(liveReleaseOrNull)
             if (!current.mayRelease(allowPendingRetry)) return
-            current.copy(pass = ScopingPreparation.ReleasePass.Releasing).also { liveRelease = it }
+            current.copy(pass = ScopingPreparation.ReleasePass.Releasing).also { releaseMode = DomainReleaseMode.Live(it) }
         }
         val holder = LiveReleaseProgress(initial)
         try {
@@ -604,19 +596,18 @@ internal class OwnedDomain(
             holder.state = holder.state.copy(failure = CleanupFailures.merge(holder.state.failure, failure))
             throw failure
         } finally {
-            synchronized(lock) { liveRelease = holder.state.copy(pass = ScopingPreparation.ReleasePass.Retained) }
+            synchronized(lock) { releaseMode = DomainReleaseMode.Live(holder.state.copy(pass = ScopingPreparation.ReleasePass.Retained)) }
         }
     }
 
     @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record confined-retirement failure before resetting state without interrupting retry actor on IE.
     private fun releaseConfinedResources(deadline: ConfinedDeadline) {
         val claimed = synchronized(lock) {
-            when (helperRelease) {
-                HelperRelease.Released, HelperRelease.Releasing -> false
-                HelperRelease.Retained -> {
+            when (val current = helperState) {
+                is DomainHelperState.Released, is DomainHelperState.Releasing -> false
+                is DomainHelperState.Retained -> {
                     check(helperPreparationEnded.count == 0L && physicalWorkersStopped(executor, threads))
-                    helperRelease = HelperRelease.Releasing
-                    helperCleanupActor = Thread.currentThread()
+                    helperState = DomainHelperState.Releasing(Thread.currentThread(), current.captureOrNull, current.planOrNull, current.sessionOrNull, current.closedParts)
                     true
                 }
             }
@@ -625,23 +616,20 @@ internal class OwnedDomain(
         var released = false
         try {
             liveHelperRetirement.retireSessionAndPins(deadline)
-            if (!operationClosed) {
+            if (!synchronized(lock) { helperState.hasClosed(ConfinedReleasePart.OPERATION) }) {
                 preparedOperation?.retire()
-                operationClosed = true
+                synchronized(lock) { helperState = helperState.markClosed(ConfinedReleasePart.OPERATION) }
             }
-            if (!landlockClosed) {
+            if (!synchronized(lock) { helperState.hasClosed(ConfinedReleasePart.LANDLOCK) }) {
                 preparedLandlock?.retire()
-                landlockClosed = true
+                synchronized(lock) { helperState = helperState.markClosed(ConfinedReleasePart.LANDLOCK) }
             }
             released = true
         } catch (failure: Throwable) {
             recordCleanupFailure(cleanupFailure, failure)
             throw failure
         } finally {
-            synchronized(lock) {
-                helperCleanupActor = null
-                helperRelease = if (released) HelperRelease.Released else HelperRelease.Retained
-            }
+            synchronized(lock) { helperState = helperState.finishReleasing(released) }
         }
     }
 
@@ -675,7 +663,7 @@ internal class OwnedDomain(
     private fun invalidateLiveAdmission() {
         val live = scoping as? FrozenStackScoping.Live ?: return
         var progress = synchronized(lock) {
-            val current = checkNotNull(liveRelease)
+            val current = checkNotNull(liveReleaseOrNull)
             val eligible = current.pass != ScopingPreparation.ReleasePass.Releasing &&
                 current.invalidate == ScopingPreparation.ReleaseStep.NotAttempted &&
                 !current.earlyInvalidateAttempted &&
@@ -687,7 +675,7 @@ internal class OwnedDomain(
                     pass = ScopingPreparation.ReleasePass.Releasing,
                     invalidate = ScopingPreparation.ReleaseStep.Unknown,
                     earlyInvalidateAttempted = true,
-                ).also { liveRelease = it }
+                ).also { releaseMode = DomainReleaseMode.Live(it) }
         }
         try {
             val owner = live.bootstrap.staging
@@ -697,7 +685,7 @@ internal class OwnedDomain(
             restoreInterrupt(failure)
             throw failure
         } finally {
-            synchronized(lock) { liveRelease = progress.copy(pass = ScopingPreparation.ReleasePass.Retained) }
+            synchronized(lock) { releaseMode = DomainReleaseMode.Live(progress.copy(pass = ScopingPreparation.ReleasePass.Retained)) }
         }
     }
 
@@ -714,9 +702,9 @@ internal class OwnedDomain(
             liveWorkerAdmission.receiversExited() &&
             (retirement?.finished() != false) &&
             domainResourcesRetired(lock, preparedOperation?.isDirectResult() == true) { directResult ->
-                (!directResult || directReleased) &&
-                    liveReleaseComplete(liveRelease) &&
-                    helperRelease == HelperRelease.Released
+                (!directResult || directPhase === DirectRetirementPhase.Released) &&
+                    liveReleaseComplete(liveReleaseOrNull) &&
+                    helperState.isReleased
             }
 
     fun drainSnapshot(): DomainDrainSnapshot {
@@ -729,13 +717,13 @@ internal class OwnedDomain(
                 liveWorkerAdmission.receiversExited() &&
                 (retirement == null || outcome?.releaseAttempted == true) &&
                 domainResourcesRetired(lock, preparedOperation?.isDirectResult() == true) { directResult ->
-                    (!directResult || directReleased) &&
-                        liveReleaseComplete(liveRelease) &&
-                        helperRelease == HelperRelease.Released
+                    (!directResult || directPhase === DirectRetirementPhase.Released) &&
+                        liveReleaseComplete(liveReleaseOrNull) &&
+                        helperState.isReleased
                 }
         val live = liveWorkers()
         val retained = cleanupFailure.get()
-        val liveFailure = synchronized(lock) { liveRelease?.failure }
+        val liveFailure = synchronized(lock) { liveReleaseOrNull?.failure }
         val history = liveFailure?.let { CleanupFailures.merge(retained, it) } ?: retained
         val failure = outcome?.failure?.let { CleanupFailures.merge(history, it) } ?: history
         return DomainDrainSnapshot(retired, live, pending.size, failure)
@@ -751,7 +739,7 @@ internal class OwnedDomain(
     fun liveWorkers(): Int = threads.count { it.isAlive } + if (retirement?.live() == true) 1 else 0
 
     fun recordRejection() {
-        rejected.incrementAndGet()
+        invocationMetrics.recordRejection()
     }
 
     fun diagnostics(runtimeAccepting: Boolean): ExecutionDiagnostics =
@@ -767,7 +755,7 @@ internal class OwnedDomain(
             ExecutionDiagnostics(
                 if (phase.failure != null || cleanupFailed) ExecutionDiagnosticState.FAILED else sampled,
                 ExecutionGeneration.InProcess(generation),
-                invocationMetrics.snapshot(admitted.get(), rejected.get()),
+                invocationMetrics.snapshot(),
                 liveWorkers(),
                 pending.size,
                 phase is GenerationPhase.Closed && retired() && !cleanupFailed && pending.isEmpty(),

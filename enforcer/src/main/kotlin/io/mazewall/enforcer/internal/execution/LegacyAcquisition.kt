@@ -43,10 +43,6 @@ internal class LegacyAcquisition(
     internal val effects: LegacyAcquisitionEffects,
     internal val request: LegacyAcquisitionRequest,
 ) {
-    internal enum class Step { NOT_ATTEMPTED, IN_FLIGHT, COMPLETE, UNKNOWN }
-
-    private enum class Waiter { WAITING, DELIVERED, ABANDONED }
-
     private sealed interface CleanupStage {
         object Ruleset : CleanupStage
 
@@ -74,41 +70,11 @@ internal class LegacyAcquisition(
         }
     }
 
-    private class AcquisitionFailureLedger {
-        var failure: Throwable? = null
-        var rawCleanupFailure: Throwable? = null
-        var rawProofFailure: Throwable? = null
-        var rawMetadataFailure: Throwable? = null
-        var historyBlocked: Boolean = false
-        var cleanupFailed: Boolean = false
-
-        fun isReadyForCleanup(): Boolean = !historyBlocked && rawCleanupFailure == null && rawProofFailure == null && rawMetadataFailure == null
-
-        fun recordStageFailure(
-            problem: Throwable?,
-            metadata: Boolean,
-        ) {
-            if (problem != null) {
-                if (metadata) {
-                    rawMetadataFailure = problem
-                } else {
-                    rawCleanupFailure = problem
-                    cleanupFailed = true
-                }
-            }
-            if (metadata) historyBlocked = true
-        }
-
-        fun clearTransientIfUnblocked(): Boolean {
-            if (historyBlocked) return false
-            rawCleanupFailure = null
-            rawProofFailure = null
-            return true
-        }
-    }
-
     private val waiterThread = Thread.currentThread()
-    private var waiter = Waiter.WAITING
+    private var sweepState: LegacySweepState = LegacySweepState.Idle()
+    private var lifecycle = LegacyLifecycleState()
+    private var rulesetState = LegacyRulesetState()
+    private var failures = LegacyFailureState()
     private val ownership: AcquisitionOwnership =
         when (val operation = request.operation) {
             null -> AcquisitionOwnership.LocalCapture()
@@ -119,42 +85,23 @@ internal class LegacyAcquisition(
                     AcquisitionOwnership.LegacyOperation(operation)
                 }
         }
-    private val failures = AcquisitionFailureLedger()
 
-    internal var landlock: PreparedLandlock? = null
-    internal var hasRuleset = false
+    internal val landlock: PreparedLandlock? get() = rulesetState.landlock
+    internal val hasRuleset: Boolean get() = rulesetState.hasRuleset
     internal val claimed: Boolean
-        get() =
-            when (val state = ownership) {
-                is AcquisitionOwnership.LocalCapture -> false
-                is AcquisitionOwnership.LegacyOperation -> state.claimed
-                is AcquisitionOwnership.DirectOperation -> state.claimed
-            }
-    internal val localResources: PreparedResourceSet?
-        get() = (ownership as? AcquisitionOwnership.LocalCapture)?.resources
-    internal val managedCapture: PreparedResourceSet.ManagedCapture?
-        get() = (ownership as? AcquisitionOwnership.LocalCapture)?.capture
-    private var rulesetStep = Step.NOT_ATTEMPTED
-    internal var resourcesStep = Step.NOT_ATTEMPTED
-    internal var failure: Throwable?
-        get() = failures.failure
-        set(value) {
-            failures.failure = value
+        get() = when (val state = ownership) {
+            is AcquisitionOwnership.LocalCapture -> false
+            is AcquisitionOwnership.LegacyOperation -> state.claimed
+            is AcquisitionOwnership.DirectOperation -> state.claimed
         }
-    internal val rawCleanupFailure: Throwable?
-        get() = failures.rawCleanupFailure
-    internal var historyBlocked: Boolean
-        get() = failures.historyBlocked
-        set(value) {
-            failures.historyBlocked = value
-        }
-    internal var pendingDomain: OwnedDomain? = null
-    internal var reservedGeneration = 0L
-    private var sweep: FutureTask<Unit>? = null
-    private var sweepEpoch = 0L
-    private var initialCleanup = true
-    private var started = false
-    private var rollbackRequested = false
+    internal val localResources: PreparedResourceSet? get() = (ownership as? AcquisitionOwnership.LocalCapture)?.resources
+    internal val managedCapture: PreparedResourceSet.ManagedCapture? get() = (ownership as? AcquisitionOwnership.LocalCapture)?.capture
+    internal val resourcesStep: LegacyStep get() = rulesetState.resourcesStep
+    internal val failure: Throwable? get() = failures.failure
+    internal val rawCleanupFailure: Throwable? get() = failures.rawCleanupFailure
+    internal val historyBlocked: Boolean get() = failures.historyBlocked
+    internal val pendingDomain: OwnedDomain? get() = lifecycle.pendingDomain
+    internal val reservedGeneration: Long get() = lifecycle.reservedGeneration
 
     init {
         check(runtime.matchesLegacyControl(key, control) && control.contextMatches(key, gate, manager, environment, effects))
@@ -178,18 +125,21 @@ internal class LegacyAcquisition(
         state: AcquisitionOwnership.DirectOperation,
         action: DirectClaimAction,
     ): Boolean {
-        val preparing = started && waiter != Waiter.ABANDONED && !rollbackRequested
+        val preparing = lifecycle.started && lifecycle.waiter != LegacyWaiter.Abandoned && !lifecycle.rollbackRequested
         return when (action) {
             DirectClaimAction.CLAIM -> preparing
             DirectClaimAction.ALLOCATE_LANDLOCK, DirectClaimAction.PREPARE_LANDLOCK -> state.claimed && preparing
-            DirectClaimAction.ROLLBACK_RULESET -> state.claimed && rollbackRequested && (rulesetStep == Step.IN_FLIGHT || resourcesStep == Step.IN_FLIGHT)
+            DirectClaimAction.ROLLBACK_RULESET ->
+                state.claimed &&
+                    lifecycle.rollbackRequested &&
+                    (rulesetState.rulesetStep == LegacyStep.InFlight || rulesetState.resourcesStep == LegacyStep.InFlight)
             DirectClaimAction.APPLY_WORKER, DirectClaimAction.RETIRE_DOMAIN -> false
         }
     }
 
     fun matchesDirectShell(shell: PreparedLandlock): Boolean = Thread.holdsLock(gate) && landlock === shell
 
-    fun mayRetireDirectCarrier(): Boolean = Thread.holdsLock(gate) && rulesetStep == Step.COMPLETE && resourcesStep == Step.IN_FLIGHT
+    fun mayRetireDirectCarrier(): Boolean = Thread.holdsLock(gate) && rulesetState.rulesetStep == LegacyStep.Complete && rulesetState.resourcesStep == LegacyStep.InFlight
 
     val hasDirectRulesetReceipt: Boolean
         get() {
@@ -241,8 +191,8 @@ internal class LegacyAcquisition(
         requireLegacyManager(control, this, key)
         synchronized(gate) {
             val state = ownership as? AcquisitionOwnership.DirectOperation
-            check(landlock === shell && state != null && state.permit === permit && started && !hasRuleset)
-            hasRuleset = true
+            check(landlock === shell && state != null && state.permit === permit && lifecycle.started && !hasRuleset)
+            rulesetState = rulesetState.copy(hasRuleset = true)
         }
         effects.afterTypedStore()
     }
@@ -260,7 +210,11 @@ internal class LegacyAcquisition(
             control.isOnManager(this, key) &&
             state.capture === candidate &&
             native === environment.native &&
-            if (cleanup) rollbackRequested && resourcesStep == Step.IN_FLIGHT else started && !rollbackRequested && resourcesStep == Step.NOT_ATTEMPTED
+            if (cleanup) {
+                lifecycle.rollbackRequested && rulesetState.resourcesStep == LegacyStep.InFlight
+            } else {
+                lifecycle.started && !lifecycle.rollbackRequested && rulesetState.resourcesStep == LegacyStep.NotAttempted
+            }
     }
 
     fun isPendingDomain(
@@ -268,18 +222,28 @@ internal class LegacyAcquisition(
         ref: AtomicReference<OwnedDomain?>,
     ): Boolean = control.isOnManager(this, key) && pendingDomain === domain && request.resourceRef === ref && reservedGeneration == domain.generation
 
-    fun cleanForRelease(): Boolean = control.isOnManager(this, key) && waiter == Waiter.DELIVERED && !failures.cleanupFailed && rulesetStep == Step.COMPLETE && resourcesStep == Step.COMPLETE
+    fun cleanForRelease(): Boolean =
+        control.isOnManager(this, key) &&
+            lifecycle.waiter == LegacyWaiter.Delivered &&
+            !failures.cleanupFailed &&
+            rulesetState.rulesetStep == LegacyStep.Complete &&
+            rulesetState.resourcesStep == LegacyStep.Complete
 
     fun cleanForAcknowledgment(): Boolean =
-        Thread.holdsLock(gate) && Thread.currentThread() === waiterThread && waiter == Waiter.DELIVERED && !failures.cleanupFailed && rulesetStep == Step.COMPLETE && resourcesStep == Step.COMPLETE
+        Thread.holdsLock(gate) &&
+            Thread.currentThread() === waiterThread &&
+            lifecycle.waiter == LegacyWaiter.Delivered &&
+            !failures.cleanupFailed &&
+            rulesetState.rulesetStep == LegacyStep.Complete &&
+            rulesetState.resourcesStep == LegacyStep.Complete
 
-    fun canCommit(): Boolean = Thread.holdsLock(gate) && waiter != Waiter.ABANDONED
+    fun canCommit(): Boolean = Thread.holdsLock(gate) && lifecycle.waiter != LegacyWaiter.Abandoned
 
     fun markWaiter(delivered: Boolean) {
         check(Thread.currentThread() === waiterThread && runtime.matchesLegacyControl(key, control) && control.contextMatches(key, gate, manager, environment, effects))
         synchronized(gate) {
-            check(waiter == Waiter.WAITING)
-            waiter = if (delivered) Waiter.DELIVERED else Waiter.ABANDONED
+            check(lifecycle.waiter == LegacyWaiter.Waiting)
+            lifecycle = lifecycle.copy(waiter = if (delivered) LegacyWaiter.Delivered else LegacyWaiter.Abandoned)
             if (delivered) control.acknowledgeClean(this, key)
         }
     }
@@ -289,14 +253,14 @@ internal class LegacyAcquisition(
     fun retirementSnapshot(): DomainDrainSnapshot =
         synchronized(gate) {
             check(control.isCurrent(this, key))
-            DomainDrainSnapshot(rulesetStep == Step.COMPLETE && resourcesStep == Step.COMPLETE, 0, 0, failures.failure)
+            DomainDrainSnapshot(rulesetState.rulesetStep == LegacyStep.Complete && rulesetState.resourcesStep == LegacyStep.Complete, 0, 0, failures.failure)
         }
 
     fun acquireAndCommit(): OwnedDomain {
         requireLegacyManager(control, this, key)
         synchronized(gate) {
-            check(!started)
-            started = true
+            check(!lifecycle.started)
+            lifecycle = lifecycle.copy(started = true)
         }
         return FailureBoundary.runCatchingAll(
             action = {
@@ -311,8 +275,8 @@ internal class LegacyAcquisition(
             },
             onFailure = { problem ->
                 synchronized(gate) {
-                    failures.failure = problem
-                    rollbackRequested = true
+                    failures = failures.copy(failure = problem)
+                    lifecycle = lifecycle.copy(rollbackRequested = true)
                 }
                 cleanup()
                 if (cleanForRelease()) control.releaseClean(this, key)
@@ -328,7 +292,9 @@ internal class LegacyAcquisition(
         if (deadline.remainingNanos() == 0L || !control.boundaryQuiescent(this, key, permit)) return false
         val reservation = reserveSweep(control.drainEpoch(this, key, permit), permit) ?: return false
         val submitted = !reservation.second || submitLegacySweep(manager, checkNotNull(reservation.first)) { task ->
-            synchronized(gate) { if (sweep === task) sweep = null }
+            synchronized(gate) {
+                if (sweepState.taskOrNull === task) sweepState = LegacySweepState.Idle(sweepState.epoch)
+            }
         }
         return submitted && awaitLegacySweep(reservation.first, deadline) && settled()
     }
@@ -338,16 +304,15 @@ internal class LegacyAcquisition(
         permit: LegacyDrainPermit,
     ): Pair<FutureTask<Unit>?, Boolean>? =
         synchronized(gate) {
-            val existing = sweep
+            val existing = sweepState.taskOrNull
             when {
                 !control.canReserve(this, key, epoch, permit) -> null
                 existing != null && !existing.isDone -> existing to false
-                (rulesetStep == Step.NOT_ATTEMPTED || (rulesetStep == Step.COMPLETE && resourcesStep == Step.NOT_ATTEMPTED)) &&
+                (rulesetState.rulesetStep == LegacyStep.NotAttempted || (rulesetState.rulesetStep == LegacyStep.Complete && rulesetState.resourcesStep == LegacyStep.NotAttempted)) &&
                     !manager.isShutdown &&
-                    sweepEpoch != epoch -> {
+                    sweepState.epoch != epoch -> {
                     val task = FutureTask { cleanup() }
-                    sweep = task
-                    sweepEpoch = epoch
+                    sweepState = LegacySweepState.Scheduled(task, epoch)
                     task to true
                 }
                 else -> existing to false
@@ -357,26 +322,24 @@ internal class LegacyAcquisition(
     private fun settled(): Boolean =
         synchronized(gate) {
             control.isCurrent(this, key) &&
-                rulesetStep != Step.NOT_ATTEMPTED &&
-                rulesetStep != Step.IN_FLIGHT &&
-                (rulesetStep == Step.UNKNOWN || (resourcesStep != Step.NOT_ATTEMPTED && resourcesStep != Step.IN_FLIGHT))
+                rulesetState.rulesetStep != LegacyStep.NotAttempted &&
+                rulesetState.rulesetStep != LegacyStep.InFlight &&
+                (rulesetState.rulesetStep == LegacyStep.Unknown || (rulesetState.resourcesStep != LegacyStep.NotAttempted && rulesetState.resourcesStep != LegacyStep.InFlight))
         }
 
     private fun reserveCleanup(stage: CleanupStage): Boolean =
         synchronized(gate) {
-            check(rollbackRequested)
+            check(lifecycle.rollbackRequested)
+            val currentRules = rulesetState
             val allowed =
                 when (stage) {
-                    CleanupStage.Ruleset -> rulesetStep == Step.NOT_ATTEMPTED && (initialCleanup || sweep != null)
-                    CleanupStage.Resources -> rulesetStep == Step.COMPLETE && resourcesStep == Step.NOT_ATTEMPTED
+                    CleanupStage.Ruleset -> currentRules.rulesetStep == LegacyStep.NotAttempted && (currentRules.initialCleanup || sweepState is LegacySweepState.Scheduled)
+                    CleanupStage.Resources -> currentRules.rulesetStep == LegacyStep.Complete && currentRules.resourcesStep == LegacyStep.NotAttempted
                 }
             if (failures.isReadyForCleanup() && allowed) {
-                when (stage) {
-                    CleanupStage.Ruleset -> {
-                        rulesetStep = Step.IN_FLIGHT
-                        initialCleanup = false
-                    }
-                    CleanupStage.Resources -> resourcesStep = Step.IN_FLIGHT
+                rulesetState = when (stage) {
+                    CleanupStage.Ruleset -> currentRules.copy(rulesetStep = LegacyStep.InFlight, initialCleanup = false)
+                    CleanupStage.Resources -> currentRules.copy(resourcesStep = LegacyStep.InFlight)
                 }
                 true
             } else {
@@ -386,14 +349,14 @@ internal class LegacyAcquisition(
 
     private fun updateCleanup(
         stage: CleanupStage,
-        disposition: Step,
+        disposition: LegacyStep,
         problem: Throwable?,
         metadata: Boolean,
     ) = synchronized(gate) {
-        failures.recordStageFailure(problem, metadata)
-        when (stage) {
-            CleanupStage.Ruleset -> rulesetStep = disposition
-            CleanupStage.Resources -> resourcesStep = disposition
+        failures = failures.withStageFailure(problem, metadata)
+        rulesetState = when (stage) {
+            CleanupStage.Ruleset -> rulesetState.copy(rulesetStep = disposition)
+            CleanupStage.Resources -> rulesetState.copy(resourcesStep = disposition)
         }
     }
 
@@ -404,17 +367,21 @@ internal class LegacyAcquisition(
     ): Boolean {
         if (next == null) {
             synchronized(gate) {
-                if (failures.clearTransientIfUnblocked() && stage is CleanupStage.Resources && retryPending) {
-                    resourcesStep = Step.NOT_ATTEMPTED
+                val cleared = failures.clearTransientIfUnblocked()
+                if (cleared != null) {
+                    failures = cleared
+                    if (stage is CleanupStage.Resources && retryPending) {
+                        rulesetState = rulesetState.copy(resourcesStep = LegacyStep.NotAttempted)
+                    }
                 }
             }
             return true
         }
         val previous = synchronized(gate) { failures.failure }
-        synchronized(gate) { failures.failure = CleanupDecisions.selectPrimaryFailure(previous, next) }
+        synchronized(gate) { failures = failures.copy(failure = CleanupDecisions.selectPrimaryFailure(previous, next)) }
         val merged = CleanupFailures.merge(previous, next)
         val represented = CleanupDecisions.isFailureRepresented(previous, next, merged)
-        if (!represented) updateCleanup(stage, Step.UNKNOWN, null, true)
+        if (!represented) updateCleanup(stage, LegacyStep.Unknown, null, true)
         return represented
     }
 
@@ -505,7 +472,7 @@ internal class LegacyAcquisition(
                 (merged === previous && merged.suppressed.any { it === next }) ||
                 (merged === next && merged.suppressed.any { it === previous })
 
-        fun failedStep(dispatched: Boolean): Step = if (dispatched) Step.UNKNOWN else Step.NOT_ATTEMPTED
+        fun failedStep(dispatched: Boolean): LegacyStep = if (dispatched) LegacyStep.Unknown else LegacyStep.NotAttempted
 
         fun proofRequired(
             pending: Boolean,
@@ -542,7 +509,7 @@ internal class LegacyAcquisition(
                 CleanupDecisions.beforeDispatch(stage, ownership, hasRuleset, effects)
                 dispatched = true
                 CleanupDecisions.dispatch(stage, ownership, landlock)
-                updateCleanup(stage, Step.COMPLETE, null, false)
+                updateCleanup(stage, LegacyStep.Complete, null, false)
             } ?: return null
         val directPending = problem is DirectPendingException && stage is CleanupStage.Resources
         updateCleanup(stage, CleanupDecisions.failedStep(dispatched), problem, false)
@@ -554,7 +521,7 @@ internal class LegacyAcquisition(
                 }
             }
         if (proofFailure != null) {
-            synchronized(gate) { failures.rawProofFailure = proofFailure }
+            synchronized(gate) { failures = failures.copy(rawProofFailure = proofFailure) }
         }
         var fatal = CleanupDecisions.firstFatal(synchronized(gate) { failures.failure }, problem, proofFailure)
         val metadataFailure =
@@ -569,7 +536,7 @@ internal class LegacyAcquisition(
                 )
             }
         if (metadataFailure != null) {
-            updateCleanup(stage, Step.UNKNOWN, metadataFailure, true)
+            updateCleanup(stage, LegacyStep.Unknown, metadataFailure, true)
             fatal = fatal ?: metadataFailure as? Error
         }
         return fatal
@@ -632,24 +599,24 @@ internal class LegacyAcquisition(
         when (val state = ownership) {
             is AcquisitionOwnership.LocalCapture -> {
                 val prepared = PreparedLandlock.allocateOwnedAcquisition(checkNotNull(state.resources), environment)
-                landlock = prepared
-                prepareOwnedLegacyLandlock(request, environment, prepared, effects) { hasRuleset = true }
+                rulesetState = rulesetState.copy(landlock = prepared)
+                prepareOwnedLegacyLandlock(request, environment, prepared, effects) { rulesetState = rulesetState.copy(hasRuleset = true) }
             }
             is AcquisitionOwnership.DirectOperation -> {
                 val prepared = state.operation.allocateDirectLandlock(runtime, checkNotNull(state.permit), environment)
-                landlock = prepared
+                rulesetState = rulesetState.copy(landlock = prepared)
                 prepared.prepareDirect()
             }
             is AcquisitionOwnership.LegacyOperation -> {
                 val prepared = PreparedLandlock.allocateOwnedAcquisition(state.operation, environment)
-                landlock = prepared
-                prepareOwnedLegacyLandlock(request, environment, prepared, effects) { hasRuleset = true }
+                rulesetState = rulesetState.copy(landlock = prepared)
+                prepareOwnedLegacyLandlock(request, environment, prepared, effects) { rulesetState = rulesetState.copy(hasRuleset = true) }
             }
         }
     }
 
     private fun commitNewDomain(): OwnedDomain {
-        reservedGeneration = control.nextGeneration(this, key)
+        lifecycle = lifecycle.copy(reservedGeneration = control.nextGeneration(this, key))
         effects.afterGenerationReserved()
         val domain =
             OwnedDomain(
@@ -663,7 +630,7 @@ internal class LegacyAcquisition(
                 request.frozenScoping,
                 request.confined,
             )
-        pendingDomain = domain
+        lifecycle = lifecycle.copy(pendingDomain = domain)
         control.commitDomain(this, key, domain, request.resourceRef)
         return domain
     }

@@ -189,7 +189,37 @@ internal class ConfinedHelperJob(
         val reply = read?.stage ?: CompletableFuture<ConfinedStage>()
     }
 
-    private enum class RelayCommit { Unclaimed, Claimed, Forwarded, UpstreamAccepted, IntermediateCommitted }
+    private sealed interface ProtocolPhase {
+        val state: ConfinedHelperState
+        val setupDeadlineOrNull: ConfinedDeadline? get() = null
+
+        data class Pending(
+            override val state: ConfinedHelperState,
+            override val setupDeadlineOrNull: ConfinedDeadline?,
+        ) : ProtocolPhase
+
+        data class Ready(
+            override val state: ConfinedHelperState,
+        ) : ProtocolPhase
+    }
+
+    private sealed interface DispatchSlot {
+        val mailboxOrNull: Ticket? get() = null
+        val currentOrNull: Ticket? get() = null
+
+        data object Idle : DispatchSlot
+
+        data class Queued(
+            override val mailboxOrNull: Ticket,
+        ) : DispatchSlot
+
+        data class InFlight(
+            override val currentOrNull: Ticket,
+            override val mailboxOrNull: Ticket? = null,
+        ) : DispatchSlot
+    }
+
+    private enum class RelayStep { Claimed, Forwarded, UpstreamAccepted, IntermediateCommitted }
 
     private class Claim(
         val id: Long,
@@ -198,19 +228,55 @@ internal class ConfinedHelperJob(
         val quiesced = CountDownLatch(1)
     }
 
+    private sealed interface ActiveReadPhase {
+        val readOrNull: ConfinedReadExchange? get() = null
+        val claimOrNull: Claim? get() = null
+
+        data class Idle(
+            override val claimOrNull: Claim? = null,
+        ) : ActiveReadPhase
+
+        data class InFlight(
+            override val readOrNull: ConfinedReadExchange,
+            override val claimOrNull: Claim? = null,
+        ) : ActiveReadPhase
+
+        data class Quarantined(
+            override val readOrNull: ConfinedReadExchange,
+            val owner: SupervisorOwnedFd,
+        ) : ActiveReadPhase
+
+        data class RelayClaimed(
+            override val readOrNull: ConfinedReadExchange,
+            override val claimOrNull: Claim,
+            val step: RelayStep,
+        ) : ActiveReadPhase
+    }
+
+    private sealed interface IoLifecycle {
+        val terminalOrNull: Throwable? get() = null
+        val isEnded: Boolean get() = false
+
+        data object Running : IoLifecycle
+
+        data class Cancelled(
+            override val terminalOrNull: Throwable,
+        ) : IoLifecycle
+
+        data class Quiesced(
+            override val terminalOrNull: Throwable,
+        ) : IoLifecycle {
+            override val isEnded: Boolean = true
+        }
+    }
+
     private val gate = Any()
-    private var state: ConfinedHelperState = ConfinedHelperState.Unsealed
-    private var setupDeadline = initialDeadline
-    private var mailbox: Ticket? = null
-    private var current: Ticket? = null
+    private var protocol: ProtocolPhase = ProtocolPhase.Pending(ConfinedHelperState.Unsealed, initialDeadline)
+    private var dispatch: DispatchSlot = DispatchSlot.Idle
     private val reads = ArrayDeque<Ticket>(2)
-    private var active: ConfinedReadExchange? = null
+    private var readPhase: ActiveReadPhase = ActiveReadPhase.Idle()
     private var lastAdmitted = 0L
-    private var quarantine: SupervisorOwnedFd? = null
-    private var claim: Claim? = null
-    private var relayCommit = RelayCommit.Unclaimed
-    private var terminal: Throwable? = null
-    private var ioEnded = false
+    private var lifecycle: IoLifecycle = IoLifecycle.Running
     private val ioQuiesced = CountDownLatch(1)
 
     val setup = CompletableFuture<ConfinedSetupResult>()
@@ -223,21 +289,33 @@ internal class ConfinedHelperJob(
             return CompletableFuture.completedFuture(ConfinedStage.Failed(command.cause))
         }
         val ticket = Ticket(command)
-        val rejected = synchronized(gate) {
-            val activeMailbox = mailbox
-            terminal ?: if (activeMailbox != null || ioEnded) {
-                RejectedExecutionException("Confined stage mailbox unavailable")
-            } else {
-                mailbox = ticket
-                null
-            }
-        }
+        val rejected = synchronized(gate) { tryEnqueueMailbox(ticket) }
         if (rejected != null) {
             val cleanup = SocketCleanup(rejected)
             if (command is Command.OfferRoot) cleanup.attempt(command.owner::retire)
             ticket.reply.complete(ConfinedStage.Failed(requireNotNull(cleanup.failure)))
         }
         return ticket.reply
+    }
+
+    private fun tryEnqueueMailbox(ticket: Ticket): Throwable? {
+        lifecycle.terminalOrNull?.let { return it }
+        if (lifecycle.isEnded) return RejectedExecutionException("Confined stage mailbox unavailable")
+        return when (val currentDispatch = dispatch) {
+            DispatchSlot.Idle -> {
+                dispatch = DispatchSlot.Queued(ticket)
+                null
+            }
+            is DispatchSlot.InFlight -> {
+                if (currentDispatch.mailboxOrNull != null) {
+                    RejectedExecutionException("Confined stage mailbox unavailable")
+                } else {
+                    dispatch = currentDispatch.copy(mailboxOrNull = ticket)
+                    null
+                }
+            }
+            is DispatchSlot.Queued -> RejectedExecutionException("Confined stage mailbox unavailable")
+        }
     }
 
     fun beginRead(
@@ -255,10 +333,10 @@ internal class ConfinedHelperJob(
         var allocated: ConfinedReadExchange? = null
         val rejected = synchronized(gate) {
             when {
-                terminal != null -> terminal
-                state !is ConfinedHelperState.Ready || binding != manifest.binding ->
+                lifecycle.terminalOrNull != null -> lifecycle.terminalOrNull
+                protocol.state !is ConfinedHelperState.Ready || binding != manifest.binding ->
                     IllegalStateException("Confined read has no matching ready generation or fresh identity")
-                reads.size + (if (active == null) 0 else 1) >= 2 ->
+                reads.size + (if (readPhase.readOrNull == null) 0 else 1) >= 2 ->
                     RejectedExecutionException("Confined read queue is full")
                 lastAdmitted == Long.MAX_VALUE ->
                     IllegalStateException("Confined read request IDs exhausted")
@@ -289,10 +367,10 @@ internal class ConfinedHelperJob(
     ): ConfinedReadExchange {
         val exchange = ConfinedReadExchange(request, deadline, readDelivery)
         val rejected = synchronized(gate) {
-            terminal ?: when {
-                state !is ConfinedHelperState.Ready || request.binding != manifest.binding || request.id <= lastAdmitted ->
+            lifecycle.terminalOrNull ?: when {
+                protocol.state !is ConfinedHelperState.Ready || request.binding != manifest.binding || request.id <= lastAdmitted ->
                     IllegalStateException("Confined read has no matching ready generation or fresh identity")
-                reads.size + (if (active == null) 0 else 1) >= 2 -> RejectedExecutionException("Confined read queue is full")
+                reads.size + (if (readPhase.readOrNull == null) 0 else 1) >= 2 -> RejectedExecutionException("Confined read queue is full")
                 else -> {
                     lastAdmitted = request.id
                     reads.addLast(Ticket(Command.BeginRead(request, deadline), exchange))
@@ -308,10 +386,17 @@ internal class ConfinedHelperJob(
     fun poll(now: Long): Ticket? {
         tick(now)
         return synchronized(gate) {
-            if (terminal != null || ioEnded || current != null) return@synchronized null
-            val ticket = mailbox?.also { mailbox = null } ?: if (active == null && claim?.quiesced?.count != 1L) reads.removeFirstOrNull() else null
+            if (lifecycle.terminalOrNull != null || lifecycle.isEnded || dispatch.currentOrNull != null) return@synchronized null
+            val queued = dispatch.mailboxOrNull
+            val ticket = if (queued != null) {
+                queued
+            } else if (readPhase.readOrNull == null && readPhase.claimOrNull?.quiesced?.count != 1L) {
+                reads.removeFirstOrNull()
+            } else {
+                null
+            }
             if (ticket == null) return@synchronized null
-            current = ticket
+            dispatch = DispatchSlot.InFlight(ticket)
             if (requireNotNull(ticket.command.deadline()).nanos <= now) throw TimeoutException("Confined command expired")
             admit(ticket)
             ticket
@@ -325,10 +410,10 @@ internal class ConfinedHelperJob(
         }
         expired.forEach { fail(requireNotNull(it.read), TimeoutException("Queued confined read expired")) }
         synchronized(gate) {
-            if (terminal != null || ioEnded) return
-            val inFlight = current?.command?.deadline() ?: active?.deadline ?: setupDeadline
+            if (lifecycle.terminalOrNull != null || lifecycle.isEnded) return
+            val inFlight = dispatch.currentOrNull?.command?.deadline() ?: readPhase.readOrNull?.deadline ?: protocol.setupDeadlineOrNull
             if (inFlight != null && inFlight.nanos <= now) {
-                terminal = TimeoutException("Confined operation expired")
+                lifecycle = IoLifecycle.Cancelled(TimeoutException("Confined operation expired"))
             }
         }
     }
@@ -352,23 +437,26 @@ internal class ConfinedHelperJob(
                 }
                 is Command.ResultForwarded -> {
                     requireRead(command.id, command.deadline)
-                    check(stage == ConfinedStage.Forwarded(binding, command.id) && relayCommit == RelayCommit.Claimed)
-                    relayCommit = RelayCommit.Forwarded
+                    val claimed = readPhase as? ActiveReadPhase.RelayClaimed
+                    check(stage == ConfinedStage.Forwarded(binding, command.id) && claimed?.step == RelayStep.Claimed)
+                    readPhase = claimed.copy(step = RelayStep.Forwarded)
                 }
                 is Command.UpstreamReceived -> {
                     requireRead(command.id, command.deadline)
-                    check(stage == ConfinedStage.UpstreamAccepted(binding, command.id) && relayCommit == RelayCommit.Forwarded)
-                    relayCommit = RelayCommit.UpstreamAccepted
+                    val claimed = readPhase as? ActiveReadPhase.RelayClaimed
+                    check(stage == ConfinedStage.UpstreamAccepted(binding, command.id) && claimed?.step == RelayStep.Forwarded)
+                    readPhase = claimed.copy(step = RelayStep.UpstreamAccepted)
                 }
                 is Command.IntermediateClosed -> {
                     requireRead(command.id, command.deadline)
-                    check(stage == ConfinedStage.IntermediateCommitted(binding, command.id) && relayCommit == RelayCommit.UpstreamAccepted)
-                    check(claim?.handle?.isLiveForIo() == false) { "Relay intermediate still live" }
-                    relayCommit = RelayCommit.IntermediateCommitted
+                    val claimed = readPhase as? ActiveReadPhase.RelayClaimed
+                    check(stage == ConfinedStage.IntermediateCommitted(binding, command.id) && claimed?.step == RelayStep.UpstreamAccepted)
+                    check(!claimed.claimOrNull.handle.isLiveForIo()) { "Relay intermediate still live" }
+                    readPhase = claimed.copy(step = RelayStep.IntermediateCommitted)
                 }
                 is Command.BeginRead, is Command.FinishSetup, is Command.Cancel -> error("Wrong confined completion kind")
             }
-            current = null
+            clearCurrentDispatch()
         }
         ticket.reply.complete(stage)
     }
@@ -378,8 +466,8 @@ internal class ConfinedHelperJob(
             requireCurrent(ticket)
             val command = ticket.command as? Command.FinishSetup ?: error("Not completing confined setup")
             step(ConfinedHelperEvent.Sealed(manifest.binding, command.deadline))
-            setupDeadline = null
-            current = null
+            protocol = ProtocolPhase.Ready(protocol.state)
+            clearCurrentDispatch()
         }
         setup.complete(ConfinedSetupResult.Ready(manifest.binding))
     }
@@ -395,13 +483,13 @@ internal class ConfinedHelperJob(
                 requireCurrent(ticket)
                 val read = requireNotNull(ticket.read)
                 requireRead(read.request.id, read.deadline)
-                check(quarantine == null)
+                check(readPhase !is ActiveReadPhase.Quarantined)
                 step(ConfinedHelperEvent.Opened(manifest.binding, read.request.id, read.deadline))
                 step(ConfinedHelperEvent.ParentFrame(ConfinedHelperProtocol.Frame.Result(ConfinedHelperProtocol.ResultTag.Expected, manifest.binding, read.request.id, read.deadline)))
                 step(ConfinedHelperEvent.ResultSent(manifest.binding, read.request.id, read.deadline))
-                quarantine = owner
+                readPhase = ActiveReadPhase.Quarantined(read, owner)
                 adopted = true
-                current = null
+                clearCurrentDispatch()
                 read
             }
             read.stage.complete(ConfinedStage.Quarantined(manifest.binding, read.request.id))
@@ -416,10 +504,8 @@ internal class ConfinedHelperJob(
     ) = synchronized(gate) {
         val read = requireRead(id, deadline)
         when (read.delivery) {
-            ConfinedDelivery.Direct -> {
-                checkNotNull(quarantine) { "Check failed." }
-            }
-            ConfinedDelivery.Relay -> check(relayCommit == RelayCommit.IntermediateCommitted)
+            ConfinedDelivery.Direct -> check(readPhase is ActiveReadPhase.Quarantined) { "Check failed." }
+            ConfinedDelivery.Relay -> check((readPhase as? ActiveReadPhase.RelayClaimed)?.step == RelayStep.IntermediateCommitted)
         }
         step(ConfinedHelperEvent.ParentFrame(ConfinedHelperProtocol.Frame.Result(ConfinedHelperProtocol.ResultTag.Received, manifest.binding, id, deadline)))
     }
@@ -431,9 +517,8 @@ internal class ConfinedHelperJob(
         val (read, owner) = synchronized(gate) {
             val read = requireRead(id, deadline)
             step(ConfinedHelperEvent.ReadCompleted(manifest.binding, id, deadline))
-            val owner = quarantine
-            quarantine = null
-            active = null
+            val owner = (readPhase as? ActiveReadPhase.Quarantined)?.owner
+            readPhase = ActiveReadPhase.Idle(readPhase.claimOrNull)
             read to owner
         }
         when (read.delivery) {
@@ -454,8 +539,8 @@ internal class ConfinedHelperJob(
             requireCurrent(ticket)
             val read = requireNotNull(ticket.read)
             step(ConfinedHelperEvent.Denied(manifest.binding, read.request.id, errno, read.deadline))
-            active = null
-            current = null
+            readPhase = ActiveReadPhase.Idle(readPhase.claimOrNull)
+            clearCurrentDispatch()
             read
         }
         val denial = ConfinedStage.Denied(manifest.binding, read.request.id, errno)
@@ -466,23 +551,25 @@ internal class ConfinedHelperJob(
 
     fun cancel(cause: Throwable) =
         synchronized(gate) {
-        if (terminal == null || cause is Error) terminal = CleanupFailures.merge(terminal, cause)
-    }
+            val existing = lifecycle.terminalOrNull
+            if (existing == null || cause is Error) {
+                val merged = CleanupFailures.merge(existing, cause)
+                lifecycle = if (lifecycle.isEnded) IoLifecycle.Quiesced(merged) else IoLifecycle.Cancelled(merged)
+            }
+        }
 
     /** Called only after the actual helper I/O loop stops, never by a concurrent canceller. */
     fun quiesce() {
         val disposition = synchronized(gate) {
-            if (ioEnded) return
-            ioEnded = true
-            val cause = terminal ?: IllegalStateException("Confined I/O loop ended").also { terminal = it }
-            val tickets = listOfNotNull(current, mailbox) + reads
-            current = null
-            mailbox = null
+            if (lifecycle.isEnded) return
+            val cause = lifecycle.terminalOrNull ?: IllegalStateException("Confined I/O loop ended")
+            lifecycle = IoLifecycle.Quiesced(cause)
+            val tickets = listOfNotNull(dispatch.currentOrNull, dispatch.mailboxOrNull) + reads
+            dispatch = DispatchSlot.Idle
             reads.clear()
-            val read = active
-            active = null
-            val owner = quarantine
-            quarantine = null
+            val read = readPhase.readOrNull
+            val owner = (readPhase as? ActiveReadPhase.Quarantined)?.owner
+            readPhase = ActiveReadPhase.Idle(readPhase.claimOrNull)
             Disposition(tickets, read, owner, cause)
         }
         val (tickets, read, owner) = disposition
@@ -507,17 +594,15 @@ internal class ConfinedHelperJob(
 
     fun claimQuarantined(id: Long): SupervisorOwnedFd? =
         synchronized(gate) {
-        val currentRead = active
-        if (currentRead?.delivery != ConfinedDelivery.Relay || terminal != null || currentRead.request.id != id || relayCommit != RelayCommit.Unclaimed) {
-            return@synchronized null
+            val quarantined = readPhase as? ActiveReadPhase.Quarantined ?: return@synchronized null
+            val currentRead = quarantined.readOrNull
+            if (currentRead.delivery != ConfinedDelivery.Relay || lifecycle.terminalOrNull != null || currentRead.request.id != id) {
+                return@synchronized null
+            }
+            val owner = quarantined.owner
+            readPhase = ActiveReadPhase.RelayClaimed(currentRead, Claim(id, owner.handle), RelayStep.Claimed)
+            owner
         }
-        val owner = quarantine ?: return@synchronized null
-        check(claim?.quiesced?.count != 1L)
-        quarantine = null
-        claim = Claim(id, owner.handle)
-        relayCommit = RelayCommit.Claimed
-        owner
-    }
 
     /** The claimant calls this only after its native send loop and local disposition end. */
     fun releaseClaim(
@@ -525,9 +610,11 @@ internal class ConfinedHelperJob(
         failure: Throwable? = null,
     ) {
         val owner = synchronized(gate) {
-            val owner = requireNotNull(claim)
+            val owner = requireNotNull(readPhase.claimOrNull)
             check(owner.id == id && !owner.handle.isLiveForIo()) { "Claimed intermediate has not been disposed" }
-            if (failure != null && terminal == null) terminal = failure
+            if (failure != null && lifecycle.terminalOrNull == null) {
+                lifecycle = if (lifecycle.isEnded) IoLifecycle.Quiesced(failure) else IoLifecycle.Cancelled(failure)
+            }
             owner
         }
         owner.quiesced.countDown()
@@ -535,17 +622,23 @@ internal class ConfinedHelperJob(
 
     fun awaitQuiescence(remainingNanos: () -> Long) {
         if (ioQuiesced.count != 0L) SocketCleanup.await(remainingNanos()) { ioQuiesced.await(it, TimeUnit.NANOSECONDS) }
-        val owner = synchronized(gate) { claim }
+        val owner = synchronized(gate) { readPhase.claimOrNull }
         if (owner != null && owner.quiesced.count != 0L) SocketCleanup.await(remainingNanos()) { owner.quiesced.await(it, TimeUnit.NANOSECONDS) }
     }
 
-    val cancelled: Boolean get() = synchronized(gate) { terminal != null }
+    val cancelled: Boolean get() = synchronized(gate) { lifecycle.terminalOrNull != null }
 
-    val operationDeadline: ConfinedDeadline? get() = synchronized(gate) { current?.command?.deadline() ?: active?.deadline ?: setupDeadline }
+    val operationDeadline: ConfinedDeadline?
+        get() = synchronized(gate) { dispatch.currentOrNull?.command?.deadline() ?: readPhase.readOrNull?.deadline ?: protocol.setupDeadlineOrNull }
 
     fun checkActive(now: Long) {
         tick(now)
-        synchronized(gate) { terminal?.let { throw it } }
+        synchronized(gate) { lifecycle.terminalOrNull?.let { throw it } }
+    }
+
+    private fun clearCurrentDispatch() {
+        val queued = dispatch.mailboxOrNull
+        dispatch = if (queued != null) DispatchSlot.Queued(queued) else DispatchSlot.Idle
     }
 
     private data class Disposition(
@@ -560,42 +653,46 @@ internal class ConfinedHelperJob(
         when (val command = ticket.command) {
             is Command.BeginSetup -> {
                 check(command.manifest.binding == binding)
-                check(setupDeadline == null || setupDeadline == command.deadline) { "Confined setup deadline changed after reservation" }
+                val existing = protocol.setupDeadlineOrNull
+                check(existing == null || existing == command.deadline) { "Confined setup deadline changed after reservation" }
                 step(ConfinedHelperEvent.ParentFrame(ConfinedHelperProtocol.Frame.Setup(command.manifest, command.deadline)))
-                setupDeadline = command.deadline
+                protocol = ProtocolPhase.Pending(protocol.state, command.deadline)
             }
             is Command.OfferRoot -> step(ConfinedHelperEvent.ParentFrame(ConfinedHelperProtocol.Frame.Root(ConfinedHelperProtocol.RootTag.Offer, binding, command.index, command.deadline)))
             is Command.FinishSetup -> step(ConfinedHelperEvent.ParentFrame(ConfinedHelperProtocol.Frame.Root(ConfinedHelperProtocol.RootTag.Complete, binding, command.count, command.deadline)))
             is Command.BeginRead -> {
                 step(ConfinedHelperEvent.ParentFrame(ConfinedHelperProtocol.Frame.Read(command.request, command.deadline)))
-                active = requireNotNull(ticket.read)
-                relayCommit = RelayCommit.Unclaimed
+                readPhase = ActiveReadPhase.InFlight(requireNotNull(ticket.read), readPhase.claimOrNull)
             }
             is Command.ResultForwarded -> {
                 val activeRead = requireRead(command.id, command.deadline)
-                check(activeRead.delivery == ConfinedDelivery.Relay && relayCommit == RelayCommit.Claimed)
+                check(activeRead.delivery == ConfinedDelivery.Relay && (readPhase as? ActiveReadPhase.RelayClaimed)?.step == RelayStep.Claimed)
             }
             is Command.UpstreamReceived -> {
                 val activeRead = requireRead(command.id, command.deadline)
-                check(activeRead.delivery == ConfinedDelivery.Relay && relayCommit == RelayCommit.Forwarded)
+                check(activeRead.delivery == ConfinedDelivery.Relay && (readPhase as? ActiveReadPhase.RelayClaimed)?.step == RelayStep.Forwarded)
             }
             is Command.IntermediateClosed -> {
                 val activeRead = requireRead(command.id, command.deadline)
-                check(activeRead.delivery == ConfinedDelivery.Relay && relayCommit == RelayCommit.UpstreamAccepted && claim?.handle?.isLiveForIo() == false)
+                val claimed = readPhase as? ActiveReadPhase.RelayClaimed
+                check(activeRead.delivery == ConfinedDelivery.Relay && claimed?.step == RelayStep.UpstreamAccepted && !claimed.claimOrNull.handle.isLiveForIo())
             }
             is Command.Cancel -> error("Cancellation is terminal admission, not queued I/O")
         }
     }
 
     private fun step(event: ConfinedHelperEvent) {
-        val next = ConfinedHelperMachine.evaluate(state, event)
+        val next = ConfinedHelperMachine.evaluate(protocol.state, event)
         if (next.state is ConfinedHelperState.Terminal) throw requireNotNull(next.state.cause)
-        state = next.state
+        protocol = when (val current = protocol) {
+            is ProtocolPhase.Pending -> current.copy(state = next.state)
+            is ProtocolPhase.Ready -> current.copy(state = next.state)
+        }
     }
 
     private fun requireCurrent(ticket: Ticket) {
-        terminal?.let { throw it }
-        check(!ioEnded && current === ticket) { "Wrong confined stage owner" }
+        lifecycle.terminalOrNull?.let { throw it }
+        check(!lifecycle.isEnded && dispatch.currentOrNull === ticket) { "Wrong confined stage owner" }
     }
 
     @IgnorableReturnValue
@@ -603,8 +700,8 @@ internal class ConfinedHelperJob(
         id: Long,
         deadline: ConfinedDeadline,
     ): ConfinedReadExchange {
-        terminal?.let { throw it }
-        return requireNotNull(active).also { check(it.request.id == id && it.deadline == deadline) { "Confined read identity or deadline mismatch" } }
+        lifecycle.terminalOrNull?.let { throw it }
+        return requireNotNull(readPhase.readOrNull).also { check(it.request.id == id && it.deadline == deadline) { "Confined read identity or deadline mismatch" } }
     }
 
     private fun fail(
