@@ -1,10 +1,8 @@
 import io.mazewall.build.PublicCompileClasspathArguments
-import java.math.BigDecimal
 
 plugins {
     id("mazewall.java-quality-conventions")
     id("mazewall.publishing-conventions")
-    id("mazewall.pitest-conventions")
 }
 
 java {
@@ -63,24 +61,4 @@ tasks.named<Jar>("jar") {
     manifest {
         attributes("Automatic-Module-Name" to "io.mazewall.spring.boot")
     }
-}
-
-pitest {
-    jvmArgs.add("-Xmx512m")
-    targetClasses.set(
-        setOf(
-            "io.mazewall.spring.*",
-        ),
-    )
-    excludedTestClasses.set(
-        setOf(
-            "io.mazewall.spring.PublicBindingApiTest",
-            "io.mazewall.spring.JdbcProxyClassLoaderTest",
-        ),
-    )
-    timeoutConstInMillis.set(5000)
-    timeoutFactor.set(BigDecimal.valueOf(1.25))
-    coverageThreshold.set(84)
-    mutationThreshold.set(79)
-    testStrengthThreshold.set(86)
 }

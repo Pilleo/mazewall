@@ -136,6 +136,7 @@ internal object PerfReporter {
         "Confined Helper Kernel" to setOf("Run Fresh Confined Helper Kernel Tests"),
         "Mutation Validation" to setOf("Run PIT Mutation Coverage"),
         "Mutation Validation (core)" to setOf("Run PIT Mutation Coverage"),
+        "Mutation Validation (portals-sbob)" to setOf("Run PIT Mutation Coverage"),
         "Mutation Validation (portals)" to setOf("Run PIT Mutation Coverage"),
         "Mutation Validation (sbob-spring)" to setOf("Run PIT Mutation Coverage"),
         "Tier E Host Quality" to setOf("Run Tier E Host Quality Checks"),

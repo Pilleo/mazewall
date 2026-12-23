@@ -33,6 +33,17 @@ pitestExtension.apply {
     jvmArgs.set(
         listOf("-Xms128m", "-Xmx256m", "-XX:MaxMetaspaceSize=256m", "--enable-native-access=ALL-UNNAMED"),
     )
+    avoidCallsTo.addAll(
+        "kotlin.jvm.internal.Intrinsics",
+        "java.util.logging.Logger",
+    )
+    excludedMethods.addAll(
+        "copy\$default",
+        "component*",
+        "getEntries",
+        "hashCode",
+        "toString",
+    )
 }
 
 val inventoryGate =

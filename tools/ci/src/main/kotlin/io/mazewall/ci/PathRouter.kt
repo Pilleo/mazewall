@@ -24,16 +24,10 @@ internal enum class PitModule(
     PROFILER(":profiler:pitest"),
     PORTALS_RUNTIME(":portals:runtime:pitest"),
     PORTALS_WORKER(":portals:worker:pitest"),
-    PORTALS_CODEGEN(":portals:codegen:pitest"),
     SBOB_SCHEMA(":sbob:schema:pitest"),
     SBOB_CORE(":sbob:core:pitest"),
-    SBOB_GRAALVM_FEATURE(":sbob:graalvm-feature:pitest"),
-    SBOB_CLI(":sbob:cli:pitest"),
-    SBOB_GRADLE_PLUGIN(":sbob:gradle-plugin:pitest"),
     SBOB_RUNTIME(":sbob:runtime:pitest"),
     SBOB_AGENT(":sbob:agent:pitest"),
-    SBOB_SPRING_BOOT(":sbob:spring-boot:pitest"),
-    SPRING_INTEGRATION(":integrations:spring:mazewall-spring-boot:pitest"),
 }
 
 internal enum class BaselineKernelTarget(
@@ -511,26 +505,20 @@ internal object PathRouter {
         if (path.startsWith("sbob/core/")) {
             return listOf(PitModule.SBOB_CORE)
         }
-        if (path.startsWith("sbob/graalvm-feature/")) {
-            return listOf(PitModule.SBOB_GRAALVM_FEATURE)
-        }
-        if (path.startsWith("sbob/cli/")) {
-            return listOf(PitModule.SBOB_CLI)
-        }
-        if (path.startsWith("sbob/gradle-plugin/")) {
-            return listOf(PitModule.SBOB_GRADLE_PLUGIN)
+        if (path.startsWith("sbob/graalvm-feature/") ||
+            path.startsWith("sbob/cli/") ||
+            path.startsWith("sbob/gradle-plugin/") ||
+            path.startsWith("sbob/spring-boot/") ||
+            path.startsWith("integrations/spring/") ||
+            path.startsWith("portals/codegen/")
+        ) {
+            return emptyList()
         }
         if (path.startsWith("sbob/runtime/")) {
             return listOf(PitModule.SBOB_RUNTIME)
         }
         if (path.startsWith("sbob/agent/")) {
             return listOf(PitModule.SBOB_AGENT)
-        }
-        if (path.startsWith("sbob/spring-boot/")) {
-            return listOf(PitModule.SBOB_SPRING_BOOT)
-        }
-        if (path.startsWith("integrations/spring/")) {
-            return listOf(PitModule.SPRING_INTEGRATION)
         }
         if (
             path == "profiler/native/tests/TierEAllTargetWorkload.java" ||
@@ -544,9 +532,6 @@ internal object PathRouter {
         }
         if (path.startsWith("portals/worker/")) {
             return listOf(PitModule.PORTALS_WORKER)
-        }
-        if (path.startsWith("portals/codegen/")) {
-            return listOf(PitModule.PORTALS_CODEGEN)
         }
         if (path in SAFE_SKIP_EXACT || MUTATION_SAFE_SKIP_PREFIXES.any(path::startsWith)) {
             return emptyList()

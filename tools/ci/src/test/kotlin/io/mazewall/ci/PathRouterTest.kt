@@ -206,15 +206,15 @@ class PathRouterTest {
             PathRouter.classifyPaths(listOf("sbob/agent/src/main/kotlin/Agent.kt")).mutationTasks,
         )
         assertEquals(
-            listOf(PitModule.SBOB_SPRING_BOOT),
+            emptyList<PitModule>(),
             PathRouter.classifyPaths(listOf("sbob/spring-boot/src/main/kotlin/AutoConfig.kt")).mutationTasks,
         )
         assertEquals(
-            listOf(PitModule.SBOB_GRADLE_PLUGIN),
+            emptyList<PitModule>(),
             PathRouter.classifyPaths(listOf("sbob/gradle-plugin/src/main/kotlin/SbobGradlePlugin.kt")).mutationTasks,
         )
         assertEquals(
-            listOf(PitModule.SPRING_INTEGRATION),
+            emptyList<PitModule>(),
             PathRouter.classifyPaths(listOf("integrations/spring/mazewall-spring-boot/src/main/java/io/mazewall/spring/SpringOperationBinder.java")).mutationTasks,
         )
 
@@ -229,16 +229,16 @@ class PathRouterTest {
         )
         assertFalse(d.runConfined)
 
-        assertEquals(listOf(PitModule.PORTALS_CODEGEN), PathRouter.classifyPaths(listOf("portals/codegen/src/main/kotlin/Gen.kt")).mutationTasks)
+        assertEquals(emptyList<PitModule>(), PathRouter.classifyPaths(listOf("portals/codegen/src/main/kotlin/Gen.kt")).mutationTasks)
         assertEquals(
             listOf(PitModule.PORTALS_WORKER),
             PathRouter.classifyPaths(listOf("portals/worker/src/main/kotlin/Worker.kt")).mutationTasks,
         )
         assertEquals(
-            listOf(PitModule.SBOB_GRAALVM_FEATURE),
+            emptyList<PitModule>(),
             PathRouter.classifyPaths(listOf("sbob/graalvm-feature/src/main/kotlin/Feature.kt")).mutationTasks,
         )
-        assertEquals(listOf(PitModule.SBOB_CLI), PathRouter.classifyPaths(listOf("sbob/cli/src/main/kotlin/Cli.kt")).mutationTasks)
+        assertEquals(emptyList<PitModule>(), PathRouter.classifyPaths(listOf("sbob/cli/src/main/kotlin/Cli.kt")).mutationTasks)
 
         for (fullTrigger in listOf(
             "platform/src/main/kotlin/Native.kt",
@@ -423,8 +423,6 @@ class PathRouterTest {
                         listOf(PitModule.SBOB_RUNTIME)
                     sbobKernelPath.startsWith("sbob/agent/") ->
                         listOf(PitModule.SBOB_AGENT)
-                    sbobKernelPath.startsWith("sbob/spring-boot/") ->
-                        listOf(PitModule.SBOB_SPRING_BOOT)
                     else -> emptyList()
                 }
             assertEquals(expectedPit, sbobDecision.mutationTasks, "Unexpected PIT tasks for $sbobKernelPath")

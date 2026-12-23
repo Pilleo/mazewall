@@ -171,11 +171,9 @@ pitest {
     // observationally equivalent.
     // runWithCleanup's Unit-returning lambdas discard their return value, so
     // PIT's "replace return value with null" mutant is observationally equivalent.
-    excludedMethods.set(
-        setOf(
-            "apply\\${'$'}io_mazewall_platform",
-            "*runWithCleanup*lambda*",
-        ),
+    excludedMethods.addAll(
+        "apply\\${'$'}io_mazewall_platform",
+        "*runWithCleanup*lambda*",
     )
     targetTests.set(
         setOf(
@@ -197,6 +195,6 @@ pitest {
 
     // Host-unit floor for pure ABI values and protocol state machines.
     coverageThreshold.set(97)
-    mutationThreshold.set(61)
+    mutationThreshold.set(87)
     testStrengthThreshold.set(98)
 }

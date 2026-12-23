@@ -328,6 +328,6 @@ pitest {
 
     // Host-unit floor for profile-evidence and policy-compilation behavior.
     coverageThreshold.set(93)
-    mutationThreshold.set(65)
-    testStrengthThreshold.set(75)
+    mutationThreshold.set(80)
+    testStrengthThreshold.set(85)
 }

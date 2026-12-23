@@ -118,6 +118,6 @@ pitest {
     timeoutConstInMillis.set(2000)
     timeoutFactor.set(BigDecimal.valueOf(1.25))
     coverageThreshold.set(92)
-    mutationThreshold.set(72)
-    testStrengthThreshold.set(76)
+    mutationThreshold.set(81)
+    testStrengthThreshold.set(86)
 }
