@@ -19,6 +19,8 @@ internal interface PortalWorkerLaunchHandle {
     val isAlive: Boolean
     val output: InputStream
 
+    fun closeStreams() {}
+
     fun terminate(deadline: Deadline? = null)
 
     fun awaitExit(
@@ -36,8 +38,7 @@ internal class DirectPortalWorkerLaunch(
     override val isAlive: Boolean get() = child.isAlive
     override val output: InputStream get() = child.inputStream
 
-    override fun terminate(deadline: Deadline?) {
-        child.destroyForciblyWithDescendants()
+    override fun closeStreams() {
         try {
             child.outputStream.close()
         } catch (_: java.io.IOException) {
@@ -48,6 +49,11 @@ internal class DirectPortalWorkerLaunch(
         } catch (_: java.io.IOException) {
             // Best-effort cleanup; redirectErrorStream merges stderr into stdout when configured.
         }
+    }
+
+    override fun terminate(deadline: Deadline?) {
+        child.destroyForciblyWithDescendants()
+        closeStreams()
     }
 
     override fun awaitExit(

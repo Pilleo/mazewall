@@ -104,9 +104,8 @@ fun Test.configurePortalIntegrationSuite() {
         "-Xmx256m",
         "-Dfile.encoding=UTF-8",
     )
-    // Temporary scoped opt-out for pre-existing portal worker integration-test FD/GC-rescue leaks tracked in:
+    // Temporary scoped opt-out for pre-existing portal worker GC-rescue leak (fds=true is now hard-fail) tracked in:
     // docs/internals/backlog/issue-20261223-013821-430-close-pre-existing-test-fixture-leaks-in-enforcer-test.md
-    systemProperty("mazewall.leakAudit.fds", "false")
     systemProperty("mazewall.leakAudit.gcRescues", "false")
     val isCi =
         providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
@@ -161,9 +160,8 @@ tasks.register<Test>("isolatedLauncherQualification") {
         "-Xmx256m",
         "-Dfile.encoding=UTF-8",
     )
-    // Temporary scoped opt-out for pre-existing portal worker integration-test FD/GC-rescue leaks tracked in:
+    // Temporary scoped opt-out for pre-existing portal worker GC-rescue leak (fds=true is now hard-fail) tracked in:
     // docs/internals/backlog/issue-20261223-013821-430-close-pre-existing-test-fixture-leaks-in-enforcer-test.md
-    systemProperty("mazewall.leakAudit.fds", "false")
     systemProperty("mazewall.leakAudit.gcRescues", "false")
     jvmArgumentProviders.add(portalWorkerCpArgProvider)
     outputs.upToDateWhen { false }
@@ -207,6 +205,8 @@ pitest {
             "io.mazewall.portal.PortalBrokerCallMachine*",
             "io.mazewall.portal.PortalIsolatedLauncherSessionMachine*",
             "io.mazewall.portal.ProcessBrokerLifecycle*",
+            "io.mazewall.portal.PortalGrantTransfer*",
+            "io.mazewall.portal.PortalGrantRoots*",
         ),
     )
     targetTests.set(
@@ -216,6 +216,9 @@ pitest {
             "io.mazewall.portal.PortalBrokerCallMachineTest",
             "io.mazewall.portal.PortalIsolatedLauncherSessionMachineTest",
             "io.mazewall.portal.ProcessBrokerLifecycleMachineTest",
+            "io.mazewall.portal.RawPortalTest",
+            "io.mazewall.portal.PortalGrantRootsTest",
+            "io.mazewall.portal.PortalCapabilitySubmissionTest",
         ),
     )
     timeoutConstInMillis.set(2000)
