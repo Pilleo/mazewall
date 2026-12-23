@@ -112,7 +112,7 @@ jobs:
             - name: Run Host Unit and Reproducibility Gates
               run: >-
                   ./gradlew :unitCheck :verifyGradleReproducibility
-                  :portals:runtime:assemble :portals:codegen:assemble :portals:worker:assemble :profiler:assemble
+                  :portals:runtime:jar :portals:codegen:jar :portals:worker:jar :profiler:jar
                   --build-cache --configuration-cache --no-daemon --console=plain
             - name: Upload JUnit Results on Failure
               if: failure()
@@ -148,25 +148,6 @@ jobs:
             - name: Run Tools CI Checks
               if: needs.prepare-ci-tool.outputs.integrations_tools_ci == 'true'
               run: ./gradlew -p tools/ci check --build-cache --no-daemon --console=plain
-            - name: Run Tier E Host Quality Checks
-              if: needs.prepare-ci-tool.outputs.integrations_tier_e == 'true'
-              run: |
-                  set -euo pipefail
-                  if ! command -v clang >/dev/null 2>&1; then
-                      sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends clang
-                  fi
-                  ./gradlew -PincludeTierE=true \
-                      :profiler-tier-e:compileKotlin \
-                      :profiler-tier-e:compileToolingKotlin \
-                      :profiler-tier-e:compileTestKotlin \
-                      :profiler-tier-e:compileIntegrationTestKotlin \
-                      :profiler-tier-e:compileFreshJvmTestKotlin \
-                      :profiler-tier-e:compileRootfulContainerTestKotlin \
-                      :profiler-tier-e:unitCheck \
-                      :profiler-tier-e:ktlintCheck \
-                      :profiler-tier-e:detektMain \
-                      :profiler-tier-e:detektTooling \
-                      --build-cache --configuration-cache --console=plain
             - name: Run Spring Integration and Demo Checks
               if: needs.prepare-ci-tool.outputs.integrations_spring_demos == 'true'
               run: >-
@@ -174,9 +155,9 @@ jobs:
                   :portals:codegen:functionalTest
                   :sbob:gradle-plugin:functionalTest
                   :integrations:spring:mazewall-spring-boot:check
-                  :integrations:spring:mazewall-spring-boot:assemble
+                  :integrations:spring:mazewall-spring-boot:jar
                   :integrations:spring:mazewall-spring-boot-starter:check
-                  :integrations:spring:mazewall-spring-boot-starter:assemble
+                  :integrations:spring:mazewall-spring-boot-starter:jar
                   :demos:cli-demo:check :demos:cli-demo:assemble
                   :demos:agent-sandbox-demo:check :demos:agent-sandbox-demo:assemble
                   :demos:vulnerable-web-app:check :demos:vulnerable-web-app:assemble
@@ -198,6 +179,54 @@ jobs:
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: integrations-and-consumers-junit
+                  path: |
+                      **/build/test-results/**/*.xml
+                      **/hs_err_pid*.log
+                  if-no-files-found: ignore
+
+    tier-e-quality:
+        name: Tier E Host Quality
+        needs: [prepare-ci-tool]
+        runs-on: ubuntu-26.04
+        timeout-minutes: 30
+        permissions:
+            contents: read
+        steps:
+            - name: Checkout Code
+              if: needs.prepare-ci-tool.outputs.integrations_tier_e == 'true'
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - name: Setup JDK 25 & Gradle
+              if: needs.prepare-ci-tool.outputs.integrations_tier_e == 'true'
+              uses: ./.github/actions/setup-jdk-gradle
+              with:
+                  cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+                  cache-read-only: "true"
+            - name: Run Tier E Host Quality Checks
+              if: needs.prepare-ci-tool.outputs.integrations_tier_e == 'true'
+              run: |
+                  set -euo pipefail
+                  if ! command -v clang >/dev/null 2>&1; then
+                      sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends clang
+                  fi
+                  ./gradlew -PincludeTierE=true \
+                      :profiler-tier-e:compileKotlin \
+                      :profiler-tier-e:compileToolingKotlin \
+                      :profiler-tier-e:compileTestKotlin \
+                      :profiler-tier-e:compileIntegrationTestKotlin \
+                      :profiler-tier-e:compileFreshJvmTestKotlin \
+                      :profiler-tier-e:compileRootfulContainerTestKotlin \
+                      :profiler-tier-e:unitCheck \
+                      :profiler-tier-e:ktlintCheck \
+                      :profiler-tier-e:detektMain \
+                      :profiler-tier-e:detektTooling \
+                      --build-cache --configuration-cache --console=plain
+            - name: Upload JUnit Results on Failure
+              if: failure() && needs.prepare-ci-tool.outputs.integrations_tier_e == 'true'
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: tier-e-quality-junit
                   path: |
                       **/build/test-results/**/*.xml
                       **/hs_err_pid*.log
@@ -710,32 +739,73 @@ jobs:
                   if-no-files-found: warn
 
     mutation-tests:
-        name: Mutation Validation
+        name: Mutation Validation (${{ matrix.shard }})
         needs: [prepare-ci-tool]
         runs-on: ubuntu-26.04
-        timeout-minutes: 60
+        timeout-minutes: 45
         permissions:
             contents: read
+        strategy:
+            fail-fast: false
+            matrix:
+                shard: ['core', 'portals', 'sbob-spring']
         steps:
-            - name: Checkout Code
+            - name: Select Mutation Shard Tasks
+              id: shard_filter
               if: needs.prepare-ci-tool.outputs.mutation_run == 'true'
+              env:
+                  PIT_TASKS: ${{ needs.prepare-ci-tool.outputs.mutation_tasks }}
+                  SHARD: ${{ matrix.shard }}
+              run: |
+                  set -euo pipefail
+                  read -r -a all_tasks <<< "$PIT_TASKS"
+                  if [[ ${#all_tasks[@]} -eq 0 ]]; then
+                      echo "ERROR: PIT_TASKS resolved empty while mutation_run == 'true'" >&2
+                      exit 1
+                  fi
+                  matched=()
+                  for task in "${all_tasks[@]}"; do
+                      case "$task" in
+                          :platform:pitest|:enforcer:pitest|:profiler:pitest)
+                              [[ "$SHARD" == "core" ]] && matched+=("$task")
+                              ;;
+                          :portals:runtime:pitest|:portals:worker:pitest|:portals:codegen:pitest)
+                              [[ "$SHARD" == "portals" ]] && matched+=("$task")
+                              ;;
+                          :sbob:schema:pitest|:sbob:core:pitest|:sbob:graalvm-feature:pitest|:sbob:cli:pitest|:sbob:gradle-plugin:pitest|:sbob:runtime:pitest|:sbob:agent:pitest|:sbob:spring-boot:pitest|:integrations:spring:mazewall-spring-boot:pitest)
+                              [[ "$SHARD" == "sbob-spring" ]] && matched+=("$task")
+                              ;;
+                          *)
+                              echo "ERROR: Unexpected PIT task token: $task" >&2
+                              exit 1
+                              ;;
+                      esac
+                  done
+                  if [[ ${#matched[@]} -eq 0 ]]; then
+                      printf 'run=false\ntasks=\n' >> "$GITHUB_OUTPUT"
+                  else
+                      printf 'run=true\ntasks=%s\n' "${matched[*]}" >> "$GITHUB_OUTPUT"
+                  fi
+            - name: Checkout Code
+              if: steps.shard_filter.outputs.run == 'true'
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
             - name: Setup JDK 25 & Gradle
-              if: needs.prepare-ci-tool.outputs.mutation_run == 'true'
+              if: steps.shard_filter.outputs.run == 'true'
               uses: ./.github/actions/setup-jdk-gradle
               with:
                   cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+                  cache-read-only: "true"
             - name: Run PIT Mutation Coverage
-              if: needs.prepare-ci-tool.outputs.mutation_run == 'true'
+              if: steps.shard_filter.outputs.run == 'true'
               env:
-                  PIT_TASKS: ${{ needs.prepare-ci-tool.outputs.mutation_tasks }}
+                  PIT_TASKS: ${{ steps.shard_filter.outputs.tasks }}
               run: |
                   set -euo pipefail
                   read -r -a tasks <<< "$PIT_TASKS"
                   if [[ ${#tasks[@]} -eq 0 ]]; then
-                      echo "ERROR: PIT_TASKS resolved empty while run == 'true'" >&2
+                      echo "ERROR: PIT_TASKS resolved empty while shard_filter.outputs.run == 'true'" >&2
                       exit 1
                   fi
                   include_spring=false
@@ -757,10 +827,10 @@ jobs:
                       ./gradlew "${tasks[@]}" --max-workers=2 --build-cache --no-daemon --console=plain
                   fi
             - name: Upload PIT Reports on Failure
-              if: failure()
+              if: failure() && steps.shard_filter.outputs.run == 'true'
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
-                  name: mutation-reports
+                  name: mutation-reports-${{ matrix.shard }}
                   path: '**/build/reports/pitest/**'
                   if-no-files-found: ignore
 
@@ -836,7 +906,7 @@ jobs:
 
     build-test-publish:
         name: Build, Test, Security Scan & Publish
-        needs: [core-quality, integrations-and-consumers, native-and-agentless, baseline-kernel, confined-helper-kernel, mutation-tests, security-check]
+        needs: [core-quality, integrations-and-consumers, tier-e-quality, native-and-agentless, baseline-kernel, confined-helper-kernel, mutation-tests, security-check]
         if: always()
         runs-on: ubuntu-26.04
         permissions:
