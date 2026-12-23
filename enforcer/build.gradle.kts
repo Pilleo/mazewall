@@ -308,6 +308,9 @@ pitest {
             "io.mazewall.enforcer.state.ContainerState*",
             "io.mazewall.enforcer.api.PolicyBuilder*",
             "io.mazewall.seccomp.ProcessFilterInstaller*",
+            "io.mazewall.landlock.SubprocessLandlockComposer*",
+            "io.mazewall.landlock.LandlockWriteAllowlist*",
+            "io.mazewall.seccomp.SealedSpawnerSeccompComposer*",
         ),
     )
 

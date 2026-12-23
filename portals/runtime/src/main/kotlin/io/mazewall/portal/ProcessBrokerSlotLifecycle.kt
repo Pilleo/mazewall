@@ -142,6 +142,7 @@ internal class WorkerRetirementTracker(
         attemptInterruptibleRetirement(cleanup, "$label reap") {
             val exited = destroyed.handle.awaitExit(deadline.retirementWaitMillis(WORKER_REAP_TIMEOUT_MS), TimeUnit.MILLISECONDS)
             if (checkRetiredOrInterrupted(exited, unreapedMessage)) {
+                cleanup.attempt("$label launch streams") { destroyed.handle.closeStreams() }
                 process = ProcessLifecycle.Reaped
             }
         }
