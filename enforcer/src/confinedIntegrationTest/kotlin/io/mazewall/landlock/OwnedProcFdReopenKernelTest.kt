@@ -25,6 +25,7 @@ import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.OpenFlags
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -374,12 +375,12 @@ class OwnedProcFdReopenKernelTest {
         check(keys.distinct().size == keys.size)
         check(Files.readString(outside.resolve("target")) == "forbidden-distinct-object")
         check(apps.all { Files.readString(it.resolve("target")) == "original-owned-object" })
-        val roots = apps.map { PreparedPath.open(it, native).also(resources::add) }
-        val forbidden = PreparedPath.open(outside, native).also(resources::add)
-        val proc = PreparedPath.open(Path.of("/proc/self/fd"), native).also(resources::add)
+        val roots = apps.map { PreparedPath.open(it, native).also { p -> resources.add(AutoCloseable(p::retire)) } }
+        val forbidden = PreparedPath.open(outside, native).also { p -> resources.add(AutoCloseable(p::retire)) }
+        val proc = PreparedPath.open(Path.of("/proc/self/fd"), native).also { p -> resources.add(AutoCloseable(p::retire)) }
         val procOwner = SupervisorOwnedFd(proc.descriptor, native.fileSystem)
-        val dev = PreparedPath.open(Path.of("/dev"), native).also(resources::add)
-        val support = collectSupportPaths(receipts).map { PreparedPath.open(it, native).also(resources::add) }
+        val dev = PreparedPath.open(Path.of("/dev"), native).also { p -> resources.add(AutoCloseable(p::retire)) }
+        val support = collectSupportPaths(receipts).map { PreparedPath.open(it, native).also { p -> resources.add(AutoCloseable(p::retire)) } }
         support.forEach { receipts += "SUPPORT fd=${it.descriptor.value} identity=${it.identity} grant=READ_FILE" }
         (roots + listOf(forbidden, proc, dev)).forEach { receipts += "OPATH fd=${it.descriptor.value} identity=${it.identity}" }
         receipts += "proc-grant=NONE forbidden-grant=NONE dev-grant=NONE injection=not-exercised seccomp=not-installed"
@@ -432,7 +433,7 @@ class OwnedProcFdReopenKernelTest {
                     is LandlockFdOutcome.Ok -> created.fd
                     is LandlockFdOutcome.Err -> error("create ruleset errno=${created.errno}")
                 }
-                resources += SupervisorOwnedFd(fd, native.fileSystem)
+                resources += SupervisorOwnedFd(fd, native.fileSystem).let { owner -> AutoCloseable(owner::retire) }
                 val rules = LandlockRuleset<RulesetState.Building>(fd, native)
                 roots.forEach { addRule(rules, it, Landlock.LANDLOCK_ACCESS_FS_READ_FILE or Landlock.LANDLOCK_ACCESS_FS_READ_DIR) }
                 support.forEach { addRule(rules, it, Landlock.LANDLOCK_ACCESS_FS_READ_FILE) }
@@ -562,7 +563,7 @@ class OwnedProcFdReopenKernelTest {
             try {
                 when (val result = escapeProbe.acquire(fixture.roots[0].descriptor, suffix)) {
                     is SupervisorDescriptorResult.Denied -> check(result.errno == 40 || result.errno == 18) { "escape errno=${result.errno}" }
-                    is SupervisorDescriptorResult.Opened -> result.descriptor.use { error("Escape acquired: $suffix") }
+                    is SupervisorDescriptorResult.Opened -> result.descriptor.retireAfter { error("Escape acquired: $suffix") }
                 }
             } catch (rejected: IllegalArgumentException) {
                 check(suffix.startsWith('/') || ".." in suffix.split('/'))
@@ -572,7 +573,7 @@ class OwnedProcFdReopenKernelTest {
         }
         when (val magic = escapeProbe.acquire(fixture.proc.descriptor, "${fixture.forbidden.descriptor.value}/target")) {
             is SupervisorDescriptorResult.Denied -> check(magic.errno == 40 || magic.errno == 18) { "proc magic-link errno=${magic.errno}" }
-            is SupervisorDescriptorResult.Opened -> magic.descriptor.use { error("User proc magic link acquired") }
+            is SupervisorDescriptorResult.Opened -> magic.descriptor.retireAfter { error("User proc magic link acquired") }
         }
         check(trace.reopens == 0 && trace.readable == 0 && trace.reads == 0)
         trace.events += "UNQUALIFIED bind-mount/mount-race: no separately provisioned fixture; resolve=0x0f asserted by host tests"
@@ -750,7 +751,7 @@ class OwnedProcFdReopenKernelTest {
             is SupervisorDescriptorResult.Opened -> acquired.descriptor
             is SupervisorDescriptorResult.Denied -> error("O_PATH acquisition errno=${acquired.errno}")
         }
-        pin.use {
+        pin.retireAfter {
             val pinFlags = trace.engine.raw
                 .fcntl(pin.handle, NativeConstants.F_GETFL, 0L)
                 .getOrThrow("pin F_GETFL")
@@ -765,7 +766,7 @@ class OwnedProcFdReopenKernelTest {
                     check(trace.metadataCalls == 1 && trace.pinnedKey != null)
                     trace.events += "NATIVE_REFUSAL errno=${reopened.errno} readable-delta=0 reads-delta=0"
                 }
-                is SupervisorDescriptorResult.Opened -> reopened.descriptor.use { readable ->
+                is SupervisorDescriptorResult.Opened -> reopened.descriptor.retireAfter { readable ->
                     check(!forbidden) { "Forbidden readable FD acquired" }
                     check(pin.handle.isLiveForIo() && readable.handle.isLiveForIo())
                     check(trace.metadataCalls == 3 && trace.pinnedKey != null)
@@ -819,10 +820,10 @@ class OwnedProcFdReopenKernelTest {
             is SupervisorDescriptorResult.Opened -> acquired.descriptor
             is SupervisorDescriptorResult.Denied -> error("Nonregular acquisition errno=${acquired.errno}")
         }
-        pin.use {
+        pin.retireAfter {
             val observed = runCatching { probe.reopenRegular(pin, proc) }
             val returned = observed.getOrNull()
-            if (returned is SupervisorDescriptorResult.Opened) returned.descriptor.close()
+            if (returned is SupervisorDescriptorResult.Opened) returned.descriptor.retire()
             check(observed.exceptionOrNull() is IllegalArgumentException) { "Expected type rejection, got $observed" }
             check(trace.reopens == before)
             trace.events += "TYPE_REJECT suffix=$suffix readable-open-delta=0 cause=${observed.exceptionOrNull()}"
