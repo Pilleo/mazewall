@@ -172,8 +172,8 @@ internal object WorkflowValidator {
                 return emptyList()
             }
         val lanes = GATE_LANE_ENUM_RE.findAll(laneBlock).map { it.groupValues[1] }.toList()
-        if (lanes.size != 7) {
-            violations.add("Expected 7 lanes in scripts/ci_required_gate.py, found ${lanes.size}: $lanes")
+        if (lanes.size != 8) {
+            violations.add("Expected 8 lanes in scripts/ci_required_gate.py, found ${lanes.size}: $lanes")
         }
         return lanes
     }
@@ -246,7 +246,7 @@ internal object WorkflowValidator {
         } else if ("needs" in coreJob && asStringList(coreJob["needs"]).isNotEmpty()) {
             violations.add("ci.yml: 'core-quality' must start at t=0 without needs dependencies")
         }
-        for (consumerJob in listOf("integrations-and-consumers", "baseline-kernel", "native-and-agentless", "confined-helper-kernel", "mutation-tests", "security-check")) {
+        for (consumerJob in listOf("integrations-and-consumers", "tier-e-quality", "baseline-kernel", "native-and-agentless", "confined-helper-kernel", "mutation-tests", "security-check")) {
             val job = asStringMap(ciJobs[consumerJob])
             val needs = asStringList(job?.get("needs"))
             if ("prepare-ci-tool" !in needs) {

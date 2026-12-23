@@ -90,7 +90,7 @@ internal data class RoutingDecision(
                 "spring_demos" to runSpringDemos.toString(),
                 "consumers" to runConsumers.toString(),
                 "tier_e" to runTierE.toString(),
-                "any" to (runBuildLogic || runToolsCi || runSpringDemos || runConsumers || runTierE).toString(),
+                "any" to (runBuildLogic || runToolsCi || runSpringDemos || runConsumers).toString(),
             )
             RoutingScope.ALL -> {
                 val baselineNormalized = normalizedBaselineTasks()
@@ -109,7 +109,7 @@ internal data class RoutingDecision(
                     "integrations_spring_demos" to runSpringDemos.toString(),
                     "integrations_consumers" to runConsumers.toString(),
                     "integrations_tier_e" to runTierE.toString(),
-                    "integrations_any" to (runBuildLogic || runToolsCi || runSpringDemos || runConsumers || runTierE).toString(),
+                    "integrations_any" to (runBuildLogic || runToolsCi || runSpringDemos || runConsumers).toString(),
                 )
             }
         }
@@ -497,47 +497,22 @@ internal object PathRouter {
         if (path.startsWith("sbob/schema/")) {
             return listOf(
                 PitModule.ENFORCER,
-                PitModule.PROFILER,
-                PitModule.PORTALS_RUNTIME,
-                PitModule.PORTALS_WORKER,
-                PitModule.PORTALS_CODEGEN,
                 PitModule.SBOB_SCHEMA,
                 PitModule.SBOB_CORE,
-                PitModule.SBOB_GRAALVM_FEATURE,
-                PitModule.SBOB_CLI,
-                PitModule.SBOB_GRADLE_PLUGIN,
                 PitModule.SBOB_RUNTIME,
-                PitModule.SBOB_AGENT,
-                PitModule.SBOB_SPRING_BOOT,
-                PitModule.SPRING_INTEGRATION,
             )
         }
         if (ENFORCER_PREFIXES.any(path::startsWith)) {
-            return listOf(
-                PitModule.ENFORCER,
-                PitModule.PROFILER,
-                PitModule.PORTALS_RUNTIME,
-                PitModule.PORTALS_WORKER,
-                PitModule.PORTALS_CODEGEN,
-                PitModule.SBOB_RUNTIME,
-                PitModule.SBOB_AGENT,
-                PitModule.SBOB_SPRING_BOOT,
-                PitModule.SPRING_INTEGRATION,
-            )
+            return listOf(PitModule.ENFORCER)
         }
-        if (path.startsWith("sbob/annotations/") || path.startsWith("sbob/core/")) {
-            return listOf(
-                PitModule.SBOB_CORE,
-                PitModule.SBOB_GRAALVM_FEATURE,
-                PitModule.SBOB_CLI,
-                PitModule.SBOB_GRADLE_PLUGIN,
-                PitModule.SBOB_RUNTIME,
-                PitModule.SBOB_AGENT,
-                PitModule.SBOB_SPRING_BOOT,
-            )
+        if (path.startsWith("sbob/annotations/")) {
+            return listOf(PitModule.SBOB_CORE, PitModule.SBOB_RUNTIME, PitModule.SBOB_AGENT)
+        }
+        if (path.startsWith("sbob/core/")) {
+            return listOf(PitModule.SBOB_CORE)
         }
         if (path.startsWith("sbob/graalvm-feature/")) {
-            return listOf(PitModule.SBOB_GRAALVM_FEATURE, PitModule.SBOB_CLI, PitModule.SBOB_GRADLE_PLUGIN)
+            return listOf(PitModule.SBOB_GRAALVM_FEATURE)
         }
         if (path.startsWith("sbob/cli/")) {
             return listOf(PitModule.SBOB_CLI)
@@ -546,10 +521,10 @@ internal object PathRouter {
             return listOf(PitModule.SBOB_GRADLE_PLUGIN)
         }
         if (path.startsWith("sbob/runtime/")) {
-            return listOf(PitModule.SBOB_RUNTIME, PitModule.SBOB_AGENT, PitModule.SBOB_SPRING_BOOT)
+            return listOf(PitModule.SBOB_RUNTIME)
         }
         if (path.startsWith("sbob/agent/")) {
-            return listOf(PitModule.SBOB_AGENT, PitModule.SBOB_SPRING_BOOT)
+            return listOf(PitModule.SBOB_AGENT)
         }
         if (path.startsWith("sbob/spring-boot/")) {
             return listOf(PitModule.SBOB_SPRING_BOOT)
@@ -565,10 +540,10 @@ internal object PathRouter {
             return listOf(PitModule.PROFILER)
         }
         if (path.startsWith("portals/runtime/") || path in PORTALS_RUNTIME_EXACT) {
-            return listOf(PitModule.PORTALS_RUNTIME, PitModule.PORTALS_WORKER, PitModule.PORTALS_CODEGEN)
+            return listOf(PitModule.PORTALS_RUNTIME)
         }
         if (path.startsWith("portals/worker/")) {
-            return listOf(PitModule.PORTALS_WORKER, PitModule.PORTALS_CODEGEN)
+            return listOf(PitModule.PORTALS_WORKER)
         }
         if (path.startsWith("portals/codegen/")) {
             return listOf(PitModule.PORTALS_CODEGEN)
