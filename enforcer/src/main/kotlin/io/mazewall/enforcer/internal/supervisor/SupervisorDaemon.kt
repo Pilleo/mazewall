@@ -56,17 +56,21 @@ internal object SupervisorDaemon {
 
         val mode = provisioning(args)
         val socketPath = args[0]
-        val engine = when (mode) {
-            PoolProvisioning.Legacy -> SupervisorDaemonEngine(socketPath)
-            PoolProvisioning.PrestartedConfined -> {
-                val native = LinuxNative.snapshot()
-                val parent = ProcessHandle.current().parent().orElseThrow()
-                val startup = observeConfinedBootstrap(Pid(Math.toIntExact(parent.pid())), native)
-                SupervisorDaemonEngine(socketPath, engine = native, socketHelpers = SocketHelperPool(mode) { SocketHelperProcess.startConfined() }, confinedBootstrap = startup)
+        val exitCode =
+            when (mode) {
+                PoolProvisioning.Legacy -> SupervisorDaemonEngine(socketPath).use(::runEngine)
+                PoolProvisioning.PrestartedConfined -> {
+                    val native = LinuxNative.snapshot()
+                    val parent = ProcessHandle.current().parent().orElseThrow()
+                    val startup = observeConfinedBootstrap(Pid(Math.toIntExact(parent.pid())), native)
+                    SupervisorDaemonEngine(
+                        socketPath,
+                        engine = native,
+                        socketHelpers = SocketHelperPool(mode) { SocketHelperProcess.startConfined() },
+                        confinedBootstrap = startup,
+                    ).use(::runEngine)
+                }
             }
-        }
-
-        val exitCode = runEngine(engine)
         if (exitCode != 0) exitProcess(exitCode)
     }
 

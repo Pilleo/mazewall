@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
@@ -214,6 +215,7 @@ class PortalWorkerBundleCacheFunctionalTest {
         }
     }
 
+    @Tag("portal-testkit")
     @Test
     fun `renaming a JAR invalidates the bundle and preserves its bytes under the new name`() {
         val project = fixture("original")
@@ -229,6 +231,7 @@ class PortalWorkerBundleCacheFunctionalTest {
         assertBundledJar(project, renamed)
     }
 
+    @Tag("portal-testkit")
     @Test
     fun `repacking a JAR invalidates the bundle and relocation restores exact outputs from cache`() {
         val project = fixture("original")

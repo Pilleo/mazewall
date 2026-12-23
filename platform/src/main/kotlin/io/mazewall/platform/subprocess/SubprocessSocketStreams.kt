@@ -91,7 +91,13 @@ public class SocketReadinessCoordinator(
     private val writeLock = ReentrantLock()
     private val epollStateLock = ReentrantLock()
     private val descriptorClosed = AtomicBoolean(false)
+    private val explicitClose = AtomicBoolean(false)
     private val registration = PollerRegistration.Socket(::onEpollEvents)
+
+    internal fun markExplicitClose() {
+        explicitClose.set(true)
+    }
+
     private var state = SocketState()
 
     public fun enterIo(direction: SocketDirection) {
@@ -219,6 +225,9 @@ public class SocketReadinessCoordinator(
     }
 
     override fun run() {
+        if (!explicitClose.get() && fd.isLiveForIo()) {
+            SubprocessPipeCleaner.recordGcRescue()
+        }
         close()
     }
 
@@ -467,6 +476,7 @@ public class SubprocessSocketChannel(
 
     @Throws(IOException::class)
     override fun close() {
+        coordinator.markExplicitClose()
         cleanable.clean()
     }
 }

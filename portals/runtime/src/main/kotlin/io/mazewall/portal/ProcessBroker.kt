@@ -523,15 +523,16 @@ public class ProcessBroker internal constructor(
         ): ByteArray {
             rejectDuplicateGrants(grants)
             return admission.withAdmission(exactWireBytes, grants.size, PortalInvocationRetirement.deadline(this@ProcessBroker)) { deadline ->
-                val reservation = policy.requestBytes.reserve(OWNED_WIRE_COPIES * exactWireBytes.toLong())
-                val resources = PortalSnapshotResources(reservation, deadline)
-                executeWithSnapshotResources(resources, grants) {
-                    admission.withReplyReservation {
-                        val payload = encode()
-                        check(payload.size == exactWireBytes) {
-                            "raw portal encoded request size ${payload.size} did not match reserved $exactWireBytes bytes"
+                policy.requestBytes.reserve(OWNED_WIRE_COPIES * exactWireBytes.toLong()).use { reservation ->
+                    val resources = PortalSnapshotResources(reservation, deadline)
+                    executeWithSnapshotResources(resources, grants) {
+                        admission.withReplyReservation {
+                            val payload = encode()
+                            check(payload.size == exactWireBytes) {
+                                "raw portal encoded request size ${payload.size} did not match reserved $exactWireBytes bytes"
+                            }
+                            callAdmitted(PortalInternalMethods.RAW_INVOKE, payload, resources.grants, { it }, deadline)
                         }
-                        callAdmitted(PortalInternalMethods.RAW_INVOKE, payload, resources.grants, { it }, deadline)
                     }
                 }
             }

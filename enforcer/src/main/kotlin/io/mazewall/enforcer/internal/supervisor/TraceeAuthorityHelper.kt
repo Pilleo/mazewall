@@ -44,7 +44,7 @@ internal object TraceeAuthorityHelper {
             val decision = TraceeAuthorityProtocol.readDecision(input)
             val authorized = decision.copy(route = TraceeAuthorityDecisionMachine.evaluate(snapshot.route, decision.route))
             val effect = executeAuthorized(execution, authorized)
-            SupervisorReplyHandoff(effect).use {
+            SupervisorReplyHandoff.withHandoff(effect) {
                 output.writeLong(notification.id)
                 TraceeAuthorityProtocol.writeEffect(output, effect, send)
             }

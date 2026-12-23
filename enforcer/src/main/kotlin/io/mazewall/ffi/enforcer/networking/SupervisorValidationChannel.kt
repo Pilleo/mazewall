@@ -65,26 +65,36 @@ internal class SupervisorValidationChannel(
     private val responseSegment: SupervisorResponseSegment
 
     init {
-        configureSocketNonblocking()
-        // SUPPRESSION-RATIONALE: [ownership-transfer] Owned by SupervisorValidationChannel.arena and closed in close().
-        @Suppress("MissingUseCall")
-        arena = NativeArena.ofShared()
-        val buffers =
-            ResourceRetirement.runWithRollback(
+        val (allocatedArena, buffers) =
+            ResourceRetirement.runWithFailureRollback(
                 action = {
-                    val singleByte = arena.allocate(1)
-                    val bulk = arena.allocate(INPUT_BUFFER_SIZE.toLong())
-                    val ackBuf = arena.allocate(1)
-                    val poll =
-                        PollFdSegment.of(arena.allocate(Layouts.POLLFD)).apply {
-                            setFd(socketFd.value)
-                            setEvents(NativeConstants.POLLIN)
-                        }
-                    val response = with(arena) { SupervisorResponseSegment.allocate() }
-                    AllocatedBuffers(singleByte, bulk, ackBuf, poll, response)
+                    configureSocketNonblocking()
+                    // SUPPRESSION-RATIONALE: [ownership-transfer] Owned by SupervisorValidationChannel.arena and closed in close().
+                    @Suppress("MissingUseCall")
+                    val sharedArena = NativeArena.ofShared()
+                    val allocated =
+                        ResourceRetirement.runWithRollback(
+                            action = {
+                                val singleByte = sharedArena.allocate(1)
+                                val bulk = sharedArena.allocate(INPUT_BUFFER_SIZE.toLong())
+                                val ackBuf = sharedArena.allocate(1)
+                                val poll =
+                                    PollFdSegment.of(sharedArena.allocate(Layouts.POLLFD)).apply {
+                                        setFd(socketFd.value)
+                                        setEvents(NativeConstants.POLLIN)
+                                    }
+                                val response = with(sharedArena) { SupervisorResponseSegment.allocate() }
+                                AllocatedBuffers(singleByte, bulk, ackBuf, poll, response)
+                            },
+                            rollback = sharedArena::close,
+                        )
+                    sharedArena to allocated
                 },
-                rollback = arena::close,
+                rollback = {
+                    attempt { socketFd.close(native.fileSystem) }
+                },
             )
+        arena = allocatedArena
         singleByteInput = buffers.singleByteInput
         bulkInput = buffers.bulkInput
         execRewriteAckBuf = buffers.execRewriteAckBuf

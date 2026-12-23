@@ -21,7 +21,7 @@ internal class SupervisorDaemonEngine(
     private val socketHelpers: SocketHelperPool = SocketHelperPool(factory = SocketHelperProcess::start),
     private val confinedBootstrap: SocketHelperProcess.ConfinedStartup? = null,
     connectionExecutor: java.util.concurrent.ExecutorService? = null,
-) {
+) : AutoCloseable {
     private val admission = SupervisorAdmission()
     private var confinedControl: ConfinedHelperControl? = null
 
@@ -113,10 +113,16 @@ internal class SupervisorDaemonEngine(
         closeHelpersAfter { delegate.triggerGlobalShutdown(source) }
     }
 
+    override fun close() {
+        ResourceRetirement.closeAll(delegate, socketHelpers)
+    }
+
     private fun closeHelpersAfter(action: () -> Unit) {
         ResourceRetirement.runWithCleanup(
             action = action,
-            cleanup = { attempt(socketHelpers::close) },
+            cleanup = {
+                attempt(socketHelpers::close)
+            },
         )
     }
 }

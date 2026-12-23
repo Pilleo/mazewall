@@ -174,6 +174,8 @@ tasks.register<Test>("functionalTest") {
         }
     jvmArgumentProviders.add(fixtureArgs)
     systemProperty("portal.codegen.kotlinVersion", kotlinVersion)
+    // Gradle TestKit daemons spawned by functionalTest intentionally outlive individual test classes.
+    systemProperty("mazewall.leakAudit", "false")
 }
 
 pitest {

@@ -272,6 +272,14 @@ public object SupervisorSeccompNotifInstaller {
         companion object {
             fun start(): UncontainedCoordinator = UncontainedCoordinator().begin()
 
+            fun <T> withRunning(block: (UncontainedCoordinator) -> T): T {
+                val coordinator = start()
+                return io.mazewall.platform.fd.ResourceRetirement.runWithCleanup(
+                    action = { block(coordinator) },
+                    cleanup = { attempt(coordinator::close) },
+                )
+            }
+
             private fun awaitUninterruptibly(latch: CountDownLatch) {
                 var interrupted = false
                 try {

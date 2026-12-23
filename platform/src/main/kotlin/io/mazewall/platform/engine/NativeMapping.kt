@@ -4,12 +4,15 @@ import io.mazewall.platform.engine.LinuxNative.SyscallResult
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.lifecycle.MmapFlags
 import io.mazewall.platform.lifecycle.MmapProt
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.Syscall
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /** Owns one mmap/munmap pair. Failed munmap stays mapped for a later close. */
 @MazewallInternal
@@ -18,6 +21,14 @@ public class NativeMapping(
     public val address: Long,
     public val length: Long,
 ) : AutoCloseable {
+    private val trackingId: Long =
+        if (leakAuditEnabled()) {
+            nextId.incrementAndGet().also { id ->
+                liveMappings[id] = LiveMapping(id, address, length, Throwable("NativeMapping allocation site"))
+            }
+        } else {
+            0L
+        }
     private var unmapped = false
 
     @Synchronized
@@ -25,12 +36,33 @@ public class NativeMapping(
         if (unmapped) return
         val nr = Syscall.MUNMAP.numberFor(Arch.current()).toLong()
         when (val result = native.syscall(nr, NativeArg.LongArg(address), NativeArg.LongArg(length))) {
-            is SyscallResult.Success -> unmapped = true
+            is SyscallResult.Success -> {
+                unmapped = true
+                if (trackingId != 0L) {
+                    liveMappings.remove(trackingId)
+                }
+            }
             is SyscallResult.Error -> result.throwErrno("munmap")
         }
     }
 
+    public data class LiveMapping(
+        public val id: Long,
+        public val address: Long,
+        public val length: Long,
+        public val allocationSite: Throwable?,
+    )
+
     public companion object {
+        private const val MAP_SHARED = 1
+        private val nextId = AtomicLong(0L)
+        private val liveMappings = ConcurrentHashMap<Long, LiveMapping>()
+
+        private fun leakAuditEnabled(): Boolean = System.getProperty("mazewall.leakAudit")?.equals("true", ignoreCase = true) == true
+
+        /** Returns currently open tracked mappings when `-Dmazewall.leakAudit=true` is enabled. */
+        public fun snapshotLive(): List<LiveMapping> = liveMappings.values.sortedBy { it.id }
+
         public fun map(
             native: RawSyscallOperations,
             fd: Int,
@@ -40,23 +72,42 @@ public class NativeMapping(
             flags: Int = MAP_SHARED,
         ): NativeMapping {
             val nr = Syscall.MMAP.numberFor(Arch.current()).toLong()
-            val result = native.syscall(
-                nr,
-                NativeArg.LongArg(0),
-                NativeArg.LongArg(length),
-                NativeArg.LongArg(protection.toLong()),
-                NativeArg.LongArg(flags.toLong()),
-                NativeArg.LongArg(fd.toLong()),
-                NativeArg.LongArg(offset),
-            )
-            val address = when (result) {
-                is SyscallResult.Success -> result.value.also { check(it != 0L) { "mmap returned NULL" } }
-                is SyscallResult.Error -> result.throwErrno("mmap")
-            }
+            val result =
+                native.syscall(
+                    nr,
+                    NativeArg.LongArg(0),
+                    NativeArg.LongArg(length),
+                    NativeArg.LongArg(protection.toLong()),
+                    NativeArg.LongArg(flags.toLong()),
+                    NativeArg.LongArg(fd.toLong()),
+                    NativeArg.LongArg(offset),
+                )
+            val address =
+                when (result) {
+                    is SyscallResult.Success -> result.value.also { check(it != 0L) { "mmap returned NULL" } }
+                    is SyscallResult.Error -> result.throwErrno("mmap")
+                }
             return NativeMapping(native, address, length)
         }
 
-        private const val MAP_SHARED = 1
+        /** Loans a [NativeMapping] strictly for the duration of [block] and deterministically unmaps it fatal-first. */
+        public fun <T> withMappedMemory(
+            native: RawSyscallOperations,
+            fd: Int,
+            length: Long,
+            protection: Int,
+            offset: Long,
+            flags: Int = MAP_SHARED,
+            block: (NativeMapping) -> T,
+        ): T {
+            // SUPPRESSION-RATIONALE: [cleanup-boundary] Closed in ResourceRetirement.runWithCleanup on all exit paths.
+            @Suppress("MissingUseCall")
+            val mapping = map(native, fd, length, protection, offset, flags)
+            return ResourceRetirement.runWithCleanup(
+                action = { block(mapping) },
+                cleanup = { attempt { mapping.close() } },
+            )
+        }
     }
 }
 
@@ -70,9 +121,10 @@ public fun NativeEngine.mapMemory(
     addr: Long = 0L,
 ): NativeMapping {
     val result = fileSystem.mmap(addr, length, prot, flags, fd, offset)
-    val address = when (result) {
-        is SyscallResult.Success -> result.value.also { check(it != 0L) { "mmap returned NULL" } }
-        is SyscallResult.Error -> result.throwErrno("mmap")
-    }
+    val address =
+        when (result) {
+            is SyscallResult.Success -> result.value.also { check(it != 0L) { "mmap returned NULL" } }
+            is SyscallResult.Error -> result.throwErrno("mmap")
+        }
     return NativeMapping(raw, address, length)
 }

@@ -21,9 +21,10 @@ class SupervisorSocketSessionTest {
     fun `daemon shutdown owns and closes its shared helper capacity`() {
         val fixture = SupervisorBoundaryFixture()
         val pool = SocketHelperPool(1, 1) { error("idle daemon must not launch a helper") }
-        val daemon = SupervisorDaemonEngine("/tmp/unused-socket-helper-owner", fixture.engine, fixture.sockets, pool)
-        daemon.triggerGlobalShutdown("test")
-        assertThrows(IllegalStateException::class.java) { pool.session() }
+        SupervisorDaemonEngine("/tmp/unused-socket-helper-owner", fixture.engine, fixture.sockets, pool).use { daemon ->
+            daemon.triggerGlobalShutdown("test")
+            assertThrows(IllegalStateException::class.java) { pool.session() }
+        }
     }
 
     @Test

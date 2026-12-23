@@ -133,9 +133,13 @@ internal object SealedHelperProcessPreparation {
                     )
                 val childPid = SubprocessLauncher.launchRawSpawn(inputs)
                 val reaper =
-                    ResourceRetirement.runWithRollback(
+                    ResourceRetirement.runWithFailureRollback(
                         action = { SubprocessReaper.attach(engine, poller, childPid) { Optional.empty() } },
-                        rollback = { SubprocessLauncher.closeDescriptorsQuietly(engine, stdio.parentOwnedFds()) },
+                        rollback = {
+                            attempt { val _ = engine.process.kill(childPid, NativeConstants.SIGKILL) }
+                            attempt { ProcessHandle.of(childPid.toLong()).ifPresent { it.destroyForcibly() } }
+                            attempt { SubprocessLauncher.closeDescriptorsQuietly(engine, stdio.parentOwnedFds()) }
+                        },
                     )
                 HelperSpawnedChild(
                     childPid = childPid,
@@ -178,9 +182,13 @@ internal object SealedHelperProcessPreparation {
         val hostSocket = requireNotNull(stdio.parentProxyFd) { "Missing host SEQPACKET socket" }
         val stderrReadFd = requireNotNull(stdio.parentStderrFd) { "Missing helper stderr pipe" }
         val reaper =
-            ResourceRetirement.runWithRollback(
+            ResourceRetirement.runWithFailureRollback(
                 action = { SubprocessReaper.attach(engine, poller, helperPid) },
-                rollback = { SubprocessLauncher.closeDescriptorsQuietly(engine, listOf(hostSocket, stderrReadFd)) },
+                rollback = {
+                    attempt { val _ = engine.process.kill(helperPid, NativeConstants.SIGKILL) }
+                    attempt { ProcessHandle.of(helperPid.toLong()).ifPresent { it.destroyForcibly() } }
+                    attempt { SubprocessLauncher.closeDescriptorsQuietly(engine, listOf(hostSocket, stderrReadFd)) }
+                },
             )
         val stderrDrain =
             ResourceRetirement.runWithRollback(

@@ -188,6 +188,19 @@ internal class TraceeProcAuthority private constructor(
         }
 
         context(arena: NativeArena)
+        fun <T> withCaptured(
+            tid: Int,
+            engine: NativeEngine,
+            block: (TraceeProcAuthority) -> T,
+        ): T {
+            val authority = capture(tid, engine)
+            return io.mazewall.platform.fd.ResourceRetirement.runWithCleanup(
+                action = { block(authority) },
+                cleanup = { attempt(authority::close) },
+            )
+        }
+
+        context(arena: NativeArena)
         fun capture(
             tid: Int,
             engine: NativeEngine,

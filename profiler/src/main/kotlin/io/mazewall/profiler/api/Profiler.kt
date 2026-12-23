@@ -92,6 +92,13 @@ public object Profiler {
         defaultService.get()?.shutdown()
     }
 
+    internal fun stopDaemonForTest() {
+        defaultService.get()?.let { service ->
+            service.shutdown()
+            service.stopDaemonForTest()
+        }
+    }
+
     public class ProfilerExecutorWrapper internal constructor(
         private val delegate: ExecutorService,
         private val session: ProfilerSession,

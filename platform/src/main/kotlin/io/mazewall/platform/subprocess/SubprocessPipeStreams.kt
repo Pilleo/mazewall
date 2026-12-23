@@ -28,6 +28,19 @@ import java.util.concurrent.locks.ReentrantLock
 @MazewallInternal
 public object SubprocessPipeCleaner {
     public val CLEANER: Cleaner = Cleaner.create()
+    private val gcRescues =
+        java.util.concurrent.atomic
+            .AtomicLong(0L)
+
+    /** Records that the GC Cleaner rescued an unclosed descriptor (called only from Cleaner runnables). */
+    public fun recordGcRescue() {
+        if (System.getProperty("mazewall.leakAudit")?.equals("true", ignoreCase = true) == true) {
+            gcRescues.incrementAndGet()
+        }
+    }
+
+    /** Returns and resets the number of unclosed descriptors rescued by the Cleaner. */
+    public fun drainGcRescues(): Long = gcRescues.getAndSet(0L)
 }
 
 private data class PipeState(
@@ -57,6 +70,11 @@ public class PipeReadinessCoordinator(
     private val ioLock = ReentrantLock()
     private val stateRef = AtomicReference(PipeState())
     private val descriptorClosed = AtomicBoolean(false)
+    private val explicitClose = AtomicBoolean(false)
+
+    internal fun markExplicitClose() {
+        explicitClose.set(true)
+    }
 
     private val registration = PollerRegistration.Pipe(::onEpollReady)
 
@@ -132,6 +150,9 @@ public class PipeReadinessCoordinator(
     }
 
     override fun run() {
+        if (!explicitClose.get() && !descriptorClosed.get()) {
+            SubprocessPipeCleaner.recordGcRescue()
+        }
         close()
     }
 
@@ -241,6 +262,7 @@ public class SubprocessPipeInputStream(
     }
 
     override fun close() {
+        coordinator.markExplicitClose()
         cleanable.clean()
     }
 }
@@ -295,6 +317,7 @@ public class SubprocessPipeOutputStream(
     }
 
     override fun close() {
+        coordinator.markExplicitClose()
         cleanable.clean()
     }
 }

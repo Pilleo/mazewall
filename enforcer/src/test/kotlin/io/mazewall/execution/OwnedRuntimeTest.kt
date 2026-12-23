@@ -119,28 +119,32 @@ class OwnedRuntimeTest : OwnedRuntimeTestBase() {
                 val owner = publicOwner.captureForTest()
                 try {
                     val operation = publicOwner.resolve(RuntimeProfile.HOTSPOT_JIT, workerPolicy, loader.loadClass("fixture.DirectWorker"), emptySet())
-                    val reviewed = buildReviewedDirectWorker(workerPolicy, operation)
-                    val capture = checkNotNull(owner.capturedForTest())
-                    val pin = checkNotNull(capture.root).descriptor
-                    val runtime = open()
-                    hooks.activeRuntime.set(runtime)
                     try {
-                        val ctx = DirectClaimContext(
-                            runtime = runtime,
-                            publicOwner = publicOwner,
-                            owner = owner,
-                            operation = operation,
-                            reviewed = reviewed,
-                            capturedEnv = InstallationEnvironment.capture(Platform.FallbackBehavior.FAIL),
-                            workerPolicy = workerPolicy,
-                            workerJar = jar,
-                            loader = loader,
-                            pin = pin,
-                            hooks = hooks,
-                        )
-                        executeDirectClaimChecks(ctx, foreignCalls)
+                        val reviewed = buildReviewedDirectWorker(workerPolicy, operation)
+                        val capture = checkNotNull(owner.capturedForTest())
+                        val pin = checkNotNull(capture.root).descriptor
+                        val runtime = open()
+                        hooks.activeRuntime.set(runtime)
+                        try {
+                            val ctx = DirectClaimContext(
+                                runtime = runtime,
+                                publicOwner = publicOwner,
+                                owner = owner,
+                                operation = operation,
+                                reviewed = reviewed,
+                                capturedEnv = InstallationEnvironment.capture(Platform.FallbackBehavior.FAIL),
+                                workerPolicy = workerPolicy,
+                                workerJar = jar,
+                                loader = loader,
+                                pin = pin,
+                                hooks = hooks,
+                            )
+                            executeDirectClaimChecks(ctx, foreignCalls)
+                        } finally {
+                            runtime.drain(timeout)
+                        }
                     } finally {
-                        runtime.drain(timeout)
+                        val _ = runCatching { operation.close() }
                     }
                 } finally {
                     owner.close()

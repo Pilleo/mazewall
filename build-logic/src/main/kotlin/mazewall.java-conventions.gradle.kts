@@ -107,6 +107,7 @@ tasks.withType<Test>().configureEach {
     maxHeapSize = testHeap
     systemProperty("io.mazewall.test", "true")
     systemProperty("mazewall.leakAudit", "true")
+    systemProperty("mazewall.leakAudit.threads", "true")
     systemProperty("junit.jupiter.execution.timeout.default", "2 m")
     systemProperty("junit.jupiter.execution.timeout.thread.mode.default", "SEPARATE_THREAD")
     if (isCi) {

@@ -21,6 +21,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ProfilerJavaApiTest {
 
+    @org.junit.jupiter.api.AfterEach
+    void shutdownSharedProfiler() {
+        ProfilerTestCleanup.shutdownAndStopDaemon();
+    }
+
     @Test
     @EnabledIfLinuxAndSupported
     void shutdownNowReturnsQueuedTasksAndInterruptsOnlyItsDelegate() throws Exception {
@@ -61,7 +66,7 @@ class ProfilerJavaApiTest {
             second.shutdownNow();
             assertTrue(first.awaitTermination(5, TimeUnit.SECONDS));
             assertTrue(second.awaitTermination(5, TimeUnit.SECONDS));
-            Profiler.shutdown();
+            ProfilerTestCleanup.shutdownAndStopDaemon();
         }
     }
 
@@ -112,6 +117,7 @@ class ProfilerJavaApiTest {
             assertEquals(1, counter.get());
         } finally {
             directExecutor.shutdown();
+            assertTrue(directExecutor.awaitTermination(5, TimeUnit.SECONDS));
         }
     }
 

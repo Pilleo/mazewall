@@ -206,7 +206,7 @@ class LiveDaemonHandoffTest {
             assertEquals(listOf(IoctlCommand.SECCOMP_IOCTL_NOTIF_SEND.code), sent)
             assertEquals(1, admissionCloses.get())
         } finally {
-            daemon.triggerGlobalShutdown("test cleanup")
+            daemon.close()
             if (socket.isLiveForIo()) real.fileSystem.close(socket)
             if (listener.isLiveForIo()) real.fileSystem.close(listener)
         }

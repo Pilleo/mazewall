@@ -43,7 +43,7 @@ class SubprocessObservedLauncherTest {
         }
 
         val unclaimedSlot = ListenerFdSlot()
-        val fd1 = NativeDescriptorReceipt.acquired(21).consume(FileDescriptorRole.SeccompNotif)
+        val fd1 = NativeDescriptorReceipt.acquired(21, synthetic = true).consume(FileDescriptorRole.SeccompNotif)
         unclaimedSlot.deliver(fd1, Tid(1))
         unclaimedSlot.abortAndCloseIfUnclaimed(engine)
         unclaimedSlot.abortAndCloseIfUnclaimed(engine)
@@ -51,7 +51,7 @@ class SubprocessObservedLauncherTest {
         assertNull(unclaimedSlot.awaitAndClaim())
 
         val claimedSlot = ListenerFdSlot()
-        val fd2 = NativeDescriptorReceipt.acquired(22).consume(FileDescriptorRole.SeccompNotif)
+        val fd2 = NativeDescriptorReceipt.acquired(22, synthetic = true).consume(FileDescriptorRole.SeccompNotif)
         claimedSlot.deliver(fd2, Tid(2))
         val claimed = claimedSlot.awaitAndClaim()
         assertEquals(22, claimed?.first?.value)
@@ -154,7 +154,7 @@ class SubprocessObservedLauncherTest {
                 }
             }
             engine.fileSystem.onOpen = { _, _, _ ->
-                LinuxNative.SyscallResult.Success(900_019L, listOf(NativeDescriptorReceipt.acquired(900_019)))
+                LinuxNative.SyscallResult.Success(900_019L, listOf(NativeDescriptorReceipt.acquired(900_019, synthetic = true)))
             }
             engine.subprocess.onPosixSpawn = { _, _, _, _, _, _ -> throw AssertionError("uncaught-spawn-error") }
 

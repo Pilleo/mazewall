@@ -363,6 +363,8 @@ internal abstract class ConfinedHelperRuntimeHarness {
             var closeFailure: Throwable? = null
             if (!skipFixtureResourceClose && !retainOnExit) {
                 closeFailure = runCatching { opened.resources.close() }.exceptionOrNull()
+            } else {
+                val _ = runCatching { opened.resources.close() }
             }
             runCatching { opened.loader.close() }.exceptionOrNull()?.let { if (closeFailure == null) closeFailure = it else closeFailure.addSuppressed(it) }
             runCatching { opened.endpoint.close() }.exceptionOrNull()?.let { if (closeFailure == null) closeFailure = it else closeFailure.addSuppressed(it) }
@@ -419,6 +421,9 @@ internal abstract class ConfinedHelperRuntimeHarness {
             if (!retainOnExit) {
                 runtime.drain(timeout)
                 runtime.drain(timeout)
+            } else {
+                val _ = runCatching { runtime.drain(timeout) }
+                val _ = runCatching { runtime.drain(timeout) }
             }
         }
     }

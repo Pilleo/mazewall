@@ -1,6 +1,7 @@
 package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.platform.fd.ResourceRetirement
 
 /** Owns an effect until its one-way transfer to the interpreter, or disposal before that transfer. */
 internal class SupervisorReplyHandoff(
@@ -34,6 +35,20 @@ internal class SupervisorReplyHandoff(
             SupervisorReplyEffect.Continue, is SupervisorReplyEffect.Value, is SupervisorReplyEffect.Error, is SupervisorReplyEffect.Recycle,
             is SupervisorReplyEffect.UnsupportedAuthority,
             -> Unit
+        }
+    }
+
+    companion object {
+        /** Runs [block] while owning [effect] and disposes it fatal-first if not transferred. */
+        fun <T> withHandoff(
+            effect: SupervisorReplyEffect,
+            block: (SupervisorReplyHandoff) -> T,
+        ): T {
+            val handoff = SupervisorReplyHandoff(effect)
+            return ResourceRetirement.runWithCleanup(
+                action = { block(handoff) },
+                cleanup = { attempt(handoff::close) },
+            )
         }
     }
 }

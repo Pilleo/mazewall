@@ -25,6 +25,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.close
+import io.mazewall.platform.lifecycle.TestFileDescriptors
 import io.mazewall.platform.lifecycle.testAcquisition
 import io.mazewall.platform.subprocess.ChildCloseStrategy
 import io.mazewall.platform.subprocess.ElfInterpreterParser
@@ -325,7 +326,7 @@ internal class SealedHelperPreparationAndCeilingTest {
             }
         var nextGen = 700
 
-        fun genericFd() = FileDescriptor.acquired(nextGen++, FileDescriptorRole.Generic)
+        fun genericFd() = TestFileDescriptors.adopt(nextGen++, FileDescriptorRole.Generic)
 
         val helperReaper = SubprocessReaper.attach(engine, poller, 5150) { java.util.Optional.empty() }
         // Make reaper waitFor instant after kill by marking pidfd reaped cleanly on first waitid call

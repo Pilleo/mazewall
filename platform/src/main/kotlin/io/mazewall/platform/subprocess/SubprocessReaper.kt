@@ -204,10 +204,14 @@ public class SubprocessReaper private constructor(
     }
 
     private fun unregisterAndClosePidfd() {
-        poller.unregister(pidfdToken, pidfd.value)
-        if (pidfd.isLiveForIo()) {
-            pidfd.close(engine.fileSystem)
+        val retirement = ResourceRetirement()
+        retirement.attempt { poller.unregister(pidfdToken, pidfd.value) }
+        retirement.attempt {
+            if (pidfd.isLiveForIo()) {
+                pidfd.close(engine.fileSystem)
+            }
         }
+        retirement.finish()
     }
 
     private fun registerPidfd() {
@@ -229,7 +233,15 @@ public class SubprocessReaper private constructor(
             handleLookup: (Long) -> Optional<ProcessHandle> = ProcessHandle::of,
         ): SubprocessReaper {
             val pidfd = openPidfd(engine, childPid)
-            val handle = handleLookup(childPid.toLong()).orElse(null)
+            val handle =
+                ResourceRetirement.runWithRollback(
+                    action = { handleLookup(childPid.toLong()).orElse(null) },
+                    rollback = {
+                        if (pidfd.isLiveForIo()) {
+                            pidfd.close(engine.fileSystem)
+                        }
+                    },
+                )
             val reaper = SubprocessReaper(engine, poller, childPid, pidfd, handle)
             return ResourceRetirement.runWithRollback(
                 action = {

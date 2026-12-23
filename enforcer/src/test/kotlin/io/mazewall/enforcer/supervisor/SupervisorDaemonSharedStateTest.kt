@@ -64,9 +64,10 @@ class SupervisorDaemonSharedStateTest {
 
     @Test
     fun `supervisor engine state is the shared delegate state`() {
-        val engine = SupervisorDaemonEngine(socketPath = "/tmp/supervisor-shared-state.sock")
-        assertSame(UnixListenDaemonState.Uninitialized, engine.state)
-        engine.triggerGlobalShutdown("unit")
-        assertTrue(engine.state is UnixListenDaemonState.ShuttingDown)
+        SupervisorDaemonEngine(socketPath = "/tmp/supervisor-shared-state.sock").use { engine ->
+            assertSame(UnixListenDaemonState.Uninitialized, engine.state)
+            engine.triggerGlobalShutdown("unit")
+            assertTrue(engine.state is UnixListenDaemonState.ShuttingDown)
+        }
     }
 }

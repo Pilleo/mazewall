@@ -1,5 +1,6 @@
 package io.mazewall.platform.fd
 
+import io.mazewall.platform.engine.NativeFileSystem
 import io.mazewall.platform.lifecycle.MazewallInternal
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicBoolean
@@ -19,6 +20,21 @@ public class RollbackScope internal constructor() {
         return resource
     }
 
+    /** Registers an owned [FileDescriptor] for LIFO close via [fs] if it is still live for I/O. */
+    public fun <R : FileDescriptorRole> bindFd(
+        fd: FileDescriptor<R, FdState.Open, FdOwnership.Owned>,
+        fs: NativeFileSystem,
+    ): FileDescriptor<R, FdState.Open, FdOwnership.Owned> {
+        cleanups.add {
+            if (fd.isLiveForIo()) {
+                val result = fs.close(fd)
+                fd.markClosed()
+                result.getOrThrow("close bound descriptor")
+            }
+        }
+        return fd
+    }
+
     /** Registers an arbitrary cleanup action for LIFO execution on rollback (or [closeAll]). */
     public fun bindCleanup(cleanup: () -> Unit) {
         cleanups.add(cleanup)
@@ -26,11 +42,21 @@ public class RollbackScope internal constructor() {
 
     /** Runs every registered cleanup in reverse LIFO order, merging failures fatal-first. */
     public fun closeAll() {
+        rollbackMerging(primary = null)
+    }
+
+    internal fun rollbackMerging(primary: Throwable?) {
         val retirement = ResourceRetirement()
+        if (primary != null) {
+            retirement.record(primary)
+        }
         for (index in cleanups.lastIndex downTo 0) {
             retirement.attempt(cleanups[index])
         }
-        retirement.finish()
+        val merged = retirement.finishFailure()
+        if (merged != null && merged !== primary) {
+            throw merged
+        }
     }
 
     /** Returns an idempotent [Closeable] that invokes [closeAll] at most once. */
@@ -66,16 +92,30 @@ public class ResourceRetirement {
             )
 
         /**
-         * Executes [block] inside a [RollbackScope]. If [block] throws any [Throwable], all
+         * Executes [block] inside a [RollbackScope]. If [block] does not complete normally, all
          * bound resources are closed in reverse LIFO order and merged fatal-first.
-         * If [block] succeeds, rollback is disarmed and the return value is preserved.
+         * Intentionally non-inline to forbid non-local returns and avoid copying catch bytecode into callers.
+         *
+         * SUPPRESSION-RATIONALE: [cleanup-boundary] Capture primary failure so rollback always executes
+         * and merges fatal Error precedence via CleanupFailures.
          */
+        @Suppress("TooGenericExceptionCaught")
         public fun <T> transaction(block: RollbackScope.() -> T): T {
             val scope = RollbackScope()
-            return runWithFailureRollback(
-                action = { scope.block() },
-                rollback = { attempt { scope.closeAll() } },
-            )
+            var committed = false
+            var primary: Throwable? = null
+            try {
+                val result = scope.block()
+                committed = true
+                return result
+            } catch (failure: Throwable) {
+                primary = failure
+                throw failure
+            } finally {
+                if (!committed) {
+                    scope.rollbackMerging(primary)
+                }
+            }
         }
 
         /** Closes every non-null resource independently, preserving fatal-first failure precedence. */

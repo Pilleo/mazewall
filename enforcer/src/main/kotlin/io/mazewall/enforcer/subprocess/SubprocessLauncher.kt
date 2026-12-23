@@ -155,6 +155,8 @@ internal object SubprocessLauncher {
                 ChildCloseStrategy.CloseFrom::class.java.name,
                 ChildCloseStrategy.ExplicitCloses::class.java.name,
                 EphemeralSpawnHandoff::class.java.name,
+                io.mazewall.platform.fd.RollbackScope::class.java.name,
+                io.mazewall.platform.fd.CleanupFailures::class.java.name,
                 LinuxNative.SyscallResult.Success::class.java.name,
                 LinuxNative.SyscallResult.Error::class.java.name,
             )
@@ -503,9 +505,17 @@ internal object SubprocessLauncher {
         childPid: Int,
     ): SandboxedProcess {
         val reaper =
-            ResourceRetirement.runWithRollback(
+            ResourceRetirement.runWithFailureRollback(
                 action = { SubprocessReaper.attach(engine, poller, childPid) },
-                rollback = { closeDescriptorsQuietly(engine, stdio.parentOwnedFds()) },
+                rollback = {
+                    attempt {
+                        val _ = engine.process.kill(childPid, io.mazewall.ffi.NativeConstants.SIGKILL)
+                    }
+                    attempt {
+                        ProcessHandle.of(childPid.toLong()).ifPresent { it.destroyForcibly() }
+                    }
+                    attempt { closeDescriptorsQuietly(engine, stdio.parentOwnedFds()) }
+                },
             )
         var stdinStream: OutputStream? = null
         var stdoutStream: InputStream? = null

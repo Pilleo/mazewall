@@ -93,11 +93,6 @@ internal class SubprocessUserNotifCollector(
     private val readySignaled = AtomicBoolean(false)
     private val stopFdLock = Any()
     private var stopFdClosed = false
-    private val stopEventFd: FileDescriptor<FileDescriptorRole.Generic, FdState.Open, FdOwnership.Owned> =
-        engine.subprocess
-            .eventfd(0, NativeConstants.EFD_CLOEXEC or NativeConstants.EFD_NONBLOCK)
-            .getFdOrThrow("eventfd(profiler-stop)", FileDescriptorRole.Generic)
-
     private val syscallByNumber: Map<Int, Syscall> = buildSyscallNumberMap(arch)
     private val observations = ArrayList<ProfileObservation>()
     private val warnings = LinkedHashSet<String>()
@@ -109,6 +104,10 @@ internal class SubprocessUserNotifCollector(
     private var hadUninspectableOpenFlags = false
     private val resolver = SyscallPathResolver(memoryReader)
     private val connectResolver = ConnectAddressResolver(memoryReader)
+    private val stopEventFd: FileDescriptor<FileDescriptorRole.Generic, FdState.Open, FdOwnership.Owned> =
+        engine.subprocess
+            .eventfd(0, NativeConstants.EFD_CLOEXEC or NativeConstants.EFD_NONBLOCK)
+            .getFdOrThrow("eventfd(profiler-stop)", FileDescriptorRole.Generic)
 
     fun requestStop() {
         stopRequested.set(true)

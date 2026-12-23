@@ -26,7 +26,7 @@ internal fun runSubprocessWedgeDemo(fixtureRoot: Path): SubprocessWedgeOutcome {
     val shPath = Path.of("/bin/sh").toRealPath()
 
     // 1. Approved read inside the confined workspace succeeds under Landlock + Seccomp + scrubbed env.
-    val allowedProc =
+    val allowedOutput =
         MazewallProcess
             .builder(catPath, input.toString())
             .allowReadOnly(workspace)
@@ -34,14 +34,17 @@ internal fun runSubprocessWedgeDemo(fixtureRoot: Path): SubprocessWedgeOutcome {
             .procAccess(ProcAccess.NONE)
             .degradedPolicy(ProcessDegradedPolicy.STRICT)
             .start()
-    val allowedExit = allowedProc.runAndWait(Duration.ofSeconds(5))
-    val allowedOutput = allowedProc.inputStream.readAllBytes().decodeToString().trim()
-    check(allowedExit == 0) { "Approved workspace read failed with exit $allowedExit" }
-    check(allowedOutput == "approved workspace payload") { "Unexpected stdout: $allowedOutput" }
+            .useStreams { proc ->
+                val exit = proc.runAndWait(Duration.ofSeconds(5))
+                val output = proc.inputStream.readAllBytes().decodeToString().trim()
+                check(exit == 0) { "Approved workspace read failed with exit $exit" }
+                check(output == "approved workspace payload") { "Unexpected stdout: $output" }
+                output
+            }
 
     // 2. Sibling read outside the allowed Landlock workspace fails closed with Permission denied,
     // while the host JVM can still read its own sibling file normally.
-    val deniedProc =
+    val deniedStderr =
         MazewallProcess
             .builder(catPath, sibling.toString())
             .allowReadOnly(workspace)
@@ -49,17 +52,20 @@ internal fun runSubprocessWedgeDemo(fixtureRoot: Path): SubprocessWedgeOutcome {
             .procAccess(ProcAccess.NONE)
             .degradedPolicy(ProcessDegradedPolicy.STRICT)
             .start()
-    val deniedExit = deniedProc.runAndWait(Duration.ofSeconds(5))
-    val deniedStderr = deniedProc.errorStream.readAllBytes().decodeToString().trim()
-    check(deniedExit != 0) { "Sibling read outside workspace unexpectedly succeeded" }
-    check(deniedStderr.contains("Permission denied", ignoreCase = true)) {
-        "Expected kernel EACCES Permission denied on sibling read, got stderr: $deniedStderr"
-    }
+            .useStreams { proc ->
+                val exit = proc.runAndWait(Duration.ofSeconds(5))
+                val stderr = proc.errorStream.readAllBytes().decodeToString().trim()
+                check(exit != 0) { "Sibling read outside workspace unexpectedly succeeded" }
+                check(stderr.contains("Permission denied", ignoreCase = true)) {
+                    "Expected kernel EACCES Permission denied on sibling read, got stderr: $stderr"
+                }
+                stderr
+            }
     val hostSiblingContent = Files.readString(sibling)
     check(hostSiblingContent == "host secret") { "Host JVM lost access to sibling: $hostSiblingContent" }
 
     // 3. Unlisted binary / shell-out from inside a confined tool fails closed with EACCES.
-    val shellProc =
+    val shellStderr =
         MazewallProcess
             .builder(shPath, "-c", "$catPath $input")
             .allowReadOnly(workspace)
@@ -67,9 +73,12 @@ internal fun runSubprocessWedgeDemo(fixtureRoot: Path): SubprocessWedgeOutcome {
             .procAccess(ProcAccess.NONE)
             .degradedPolicy(ProcessDegradedPolicy.STRICT)
             .start()
-    val shellExit = shellProc.runAndWait(Duration.ofSeconds(5))
-    val shellStderr = shellProc.errorStream.readAllBytes().decodeToString().trim()
-    check(shellExit != 0) { "Unlisted /bin/cat invocation inside /bin/sh unexpectedly succeeded" }
+            .useStreams { proc ->
+                val exit = proc.runAndWait(Duration.ofSeconds(5))
+                val stderr = proc.errorStream.readAllBytes().decodeToString().trim()
+                check(exit != 0) { "Unlisted /bin/cat invocation inside /bin/sh unexpectedly succeeded" }
+                stderr
+            }
 
     return SubprocessWedgeOutcome(
         allowedOutput = allowedOutput,
@@ -78,6 +87,15 @@ internal fun runSubprocessWedgeDemo(fixtureRoot: Path): SubprocessWedgeOutcome {
         hostSiblingContent = hostSiblingContent,
     )
 }
+
+private inline fun <T> io.mazewall.enforcer.api.SandboxedProcess.useStreams(block: (io.mazewall.enforcer.api.SandboxedProcess) -> T): T =
+    try {
+        block(this)
+    } finally {
+        outputStream.close()
+        inputStream.close()
+        errorStream.close()
+    }
 
 /**
  * Demonstrates confining an external OS binary in-place via [MazewallProcess] without CLONE_NEWUSER

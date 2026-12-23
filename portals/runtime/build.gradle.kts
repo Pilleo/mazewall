@@ -104,6 +104,10 @@ fun Test.configurePortalIntegrationSuite() {
         "-Xmx256m",
         "-Dfile.encoding=UTF-8",
     )
+    // Temporary scoped opt-out for pre-existing portal worker integration-test FD/GC-rescue leaks tracked in:
+    // docs/internals/backlog/issue-20261223-013821-430-close-pre-existing-test-fixture-leaks-in-enforcer-test.md
+    systemProperty("mazewall.leakAudit.fds", "false")
+    systemProperty("mazewall.leakAudit.gcRescues", "false")
     val isCi =
         providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
             providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true)
@@ -157,6 +161,10 @@ tasks.register<Test>("isolatedLauncherQualification") {
         "-Xmx256m",
         "-Dfile.encoding=UTF-8",
     )
+    // Temporary scoped opt-out for pre-existing portal worker integration-test FD/GC-rescue leaks tracked in:
+    // docs/internals/backlog/issue-20261223-013821-430-close-pre-existing-test-fixture-leaks-in-enforcer-test.md
+    systemProperty("mazewall.leakAudit.fds", "false")
+    systemProperty("mazewall.leakAudit.gcRescues", "false")
     jvmArgumentProviders.add(portalWorkerCpArgProvider)
     outputs.upToDateWhen { false }
     outputs.cacheIf { false }

@@ -253,10 +253,12 @@ public class SubprocessEpollPoller public constructor(
     }
 
     override fun close() {
-        if (!stopped.compareAndSet(false, true)) return
-        signalWakeup()
+        val firstStop = stopped.compareAndSet(false, true)
+        if (firstStop) {
+            signalWakeup()
+        }
         var interrupted = false
-        if (Thread.currentThread() !== pollerThread) {
+        if (Thread.currentThread() !== pollerThread && pollerThread.isAlive) {
             try {
                 pollerThread.join(JOIN_TIMEOUT_MILLIS)
             } catch (_: InterruptedException) {
@@ -315,13 +317,14 @@ public class SubprocessEpollPoller public constructor(
         private val sharedRef = AtomicReference<SubprocessEpollPoller?>()
 
         public fun shared(): SubprocessEpollPoller {
-            sharedRef.get()?.let { return it }
-            val created = SubprocessEpollPoller(LinuxNative.snapshot())
-            if (sharedRef.compareAndSet(null, created)) {
-                return created
+            while (true) {
+                sharedRef.get()?.let { return it }
+                val created = SubprocessEpollPoller(LinuxNative.snapshot())
+                if (sharedRef.compareAndSet(null, created)) {
+                    return created
+                }
+                created.close()
             }
-            created.close()
-            return checkNotNull(sharedRef.get())
         }
 
         /**

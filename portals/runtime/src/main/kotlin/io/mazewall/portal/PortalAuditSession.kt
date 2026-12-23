@@ -145,10 +145,24 @@ internal class PortalAuditSession(
     override fun close() {
         enabled = false
         monitor.retired(id)
+        var interrupted = Thread.interrupted()
         try {
             channel?.close()
         } finally {
             thread.interrupt()
+            val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(2L)
+            while (thread.isAlive && Thread.currentThread() !== thread) {
+                val remainingMs = ((deadlineNanos - System.nanoTime()) / 1_000_000L).coerceAtLeast(0L)
+                if (remainingMs <= 0L) break
+                try {
+                    thread.join(remainingMs)
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                }
+            }
+            if (interrupted) {
+                Thread.currentThread().interrupt()
+            }
         }
     }
 

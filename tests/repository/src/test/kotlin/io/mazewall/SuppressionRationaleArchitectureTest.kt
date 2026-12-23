@@ -170,7 +170,7 @@ class SuppressionRationaleArchitectureTest {
     private companion object {
         // Ratchet cap: 6 pure in-memory JDK streams + 105 audited Mazewall domain classes whose
         // ownership transfers out of factories or across ResourceRetirement / field lifetimes.
-        const val MAX_MISSING_USE_IGNORE_ENTRIES = 111
+        const val MAX_MISSING_USE_IGNORE_ENTRIES = 109
     }
 
     private fun findRepoRoot(): Path {

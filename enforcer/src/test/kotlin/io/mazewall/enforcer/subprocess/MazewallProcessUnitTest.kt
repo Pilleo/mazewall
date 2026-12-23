@@ -259,19 +259,26 @@ internal class MazewallProcessUnitTest {
                         hostPid = 900,
                         procFdDir = procFdDir,
                     )
-                assertEquals(4242L, proc.pid())
-                assertTrue(proc.supportsNormalTermination())
-                assertTrue(proc.isAlive)
-                recordedCloses = closedAddFds.toIntArray()
-                assertEquals(listOf(55, 77), recordedCloses.toList())
+                try {
+                    assertEquals(4242L, proc.pid())
+                    assertTrue(proc.supportsNormalTermination())
+                    assertTrue(proc.isAlive)
+                    recordedCloses = closedAddFds.toIntArray()
+                    assertEquals(listOf(55, 77), recordedCloses.toList())
 
-                var killedSignal = -1
-                engine.subprocess.onPidfdSendSignal = { _, sig, _, _ ->
-                    killedSignal = sig
-                    LinuxNative.SyscallResult.Success(0L)
+                    var killedSignal = -1
+                    engine.subprocess.onPidfdSendSignal = { _, sig, _, _ ->
+                        killedSignal = sig
+                        LinuxNative.SyscallResult.Success(0L)
+                    }
+                    assertThrows<TimeoutException> { proc.runAndWait(Duration.ofMillis(1)) }
+                    assertEquals(NativeConstants.SIGKILL, killedSignal)
+                } finally {
+                    proc.outputStream.close()
+                    proc.inputStream.close()
+                    proc.errorStream.close()
+                    proc.proxyChannel?.close()
                 }
-                assertThrows<TimeoutException> { proc.runAndWait(Duration.ofMillis(1)) }
-                assertEquals(NativeConstants.SIGKILL, killedSignal)
 
                 // Exercise INHERIT + redirectErrorStream + DISCARD + posix_spawn failure rollback
                 val inheritMergedSpec =
@@ -395,12 +402,19 @@ internal class MazewallProcessUnitTest {
                         hostPid = 900,
                         procFdDir = procFdDir,
                     )
-                assertTrue((112 to ProcessNetworkPolicy.PreConnectedProxy.CHILD_FD) in dup2Bindings)
-                assertEquals(listOf(55), explicitCloses)
-                assertTrue(112 in closedFds)
-                assertFalse(113 in closedFds)
-                proc.proxyChannel?.close()
-                assertTrue(113 in closedFds)
+                try {
+                    assertTrue((112 to ProcessNetworkPolicy.PreConnectedProxy.CHILD_FD) in dup2Bindings)
+                    assertEquals(listOf(55), explicitCloses)
+                    assertTrue(112 in closedFds)
+                    assertFalse(113 in closedFds)
+                    proc.proxyChannel?.close()
+                    assertTrue(113 in closedFds)
+                } finally {
+                    proc.outputStream.close()
+                    proc.inputStream.close()
+                    proc.errorStream.close()
+                    proc.proxyChannel?.close()
+                }
 
                 // UnixSocket path: fails closed cleanly when posix_spawn fails, closing both client and O_PATH FDs.
                 closedFds.clear()
@@ -437,6 +451,227 @@ internal class MazewallProcessUnitTest {
             }
         } finally {
             executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `Wave C rollback closes socketpair on nonblocking failure, kills child on pidfd failure, and closes validation socket`(
+        @TempDir tempDir: Path,
+    ) {
+        // 1. SubprocessProxyPreparation SocketPair rollback closes both FDs when fcntl(O_NONBLOCK) fails.
+        val closedFds = mutableListOf<Int>()
+        val proxyEngine = MockNativeEngine()
+        proxyEngine.fileSystem.onClose = { fd ->
+            closedFds += fd.value
+            LinuxNative.SyscallResult.Success(0L)
+        }
+        proxyEngine.networking.onSocketpair = { _, _, _, sv ->
+            sv.writeInt(0L, 140)
+            sv.writeInt(Int.SIZE_BYTES.toLong(), 141)
+            LinuxNative.SyscallResult.Success(0L)
+        }
+        proxyEngine.onFcntl = { fd, cmd, _ ->
+            if (cmd == NativeConstants.F_SETFL && fd.value == 141) {
+                LinuxNative.SyscallResult.Error(NativeConstants.EIO, -1L)
+            } else {
+                LinuxNative.SyscallResult.Success(0L)
+            }
+        }
+        assertThrows<Exception> {
+            prepareProxy(ProcessNetworkPolicy.PreConnectedProxy.SocketPair, proxyEngine, 3)
+        }
+        assertTrue(140 in closedFds)
+        assertTrue(141 in closedFds)
+
+        // 2. SubprocessLauncher kills childPid with SIGKILL if pidfdOpen fails after posix_spawn.
+        val exec = minimalElf64(tempDir)
+        val reaperEngine = configuredMockEngine()
+        val killedPids = mutableListOf<Pair<Int, Int>>()
+        reaperEngine.subprocess.onPosixSpawn = { pidOut, _, _, _, _, _ ->
+            pidOut.writeInt(0L, 6262)
+            LinuxNative.SyscallResult.Success(0L)
+        }
+        reaperEngine.process.onPidfdOpen = { _, _ ->
+            LinuxNative.SyscallResult.Error(NativeConstants.EIO, -1L)
+        }
+        reaperEngine.process.onKill = { pid, sig ->
+            killedPids += pid to sig
+            LinuxNative.SyscallResult.Success(0L)
+        }
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            SubprocessEpollPoller(reaperEngine, executor, "test-reaper-rollback").use { poller ->
+                val spec =
+                    MazewallProcess
+                        .builder(exec)
+                        .workingDir(tempDir)
+                        .withoutSystemLibraries()
+                        .redirectInput(Redirect.from(Path.of("/dev/null").toFile()))
+                        .redirectOutput(Redirect.DISCARD)
+                        .redirectError(Redirect.DISCARD)
+                        .buildSpecWithHostEnv(emptyMap(), tempDir)
+                assertThrows<Exception> {
+                    SubprocessLauncher.start(spec, reaperEngine, { poller }, isLinux = true, { 6 }, Arch.current(), 900)
+                }
+            }
+        } finally {
+            executor.shutdownNow()
+        }
+        assertTrue((6262 to NativeConstants.SIGKILL) in killedPids)
+
+        // 3. SupervisorValidationChannel closes socketFd if fcntl(O_NONBLOCK) fails during init.
+        val valEngine = MockNativeEngine()
+        val valClosed = mutableListOf<Int>()
+        valEngine.fileSystem.onClose = { fd ->
+            valClosed += fd.value
+            LinuxNative.SyscallResult.Success(0L)
+        }
+        valEngine.onFcntl = { _, _, _ ->
+            LinuxNative.SyscallResult.Error(NativeConstants.EBADF, -1L)
+        }
+        val socketFd =
+            io.mazewall.platform.lifecycle.TestFileDescriptors
+                .replace<io.mazewall.platform.fd.FileDescriptorRole.UnixSocket>(555)
+        assertThrows<IOException> {
+            io.mazewall.ffi.enforcer.networking
+                .SupervisorValidationChannel(socketFd, valEngine)
+        }
+        assertTrue(555 in valClosed)
+    }
+
+    @Test
+    fun `Wave C withHandoff, withRunning, and UnixSocket normalize rollback release resources`() {
+        // 1. SupervisorReplyHandoff.withHandoff executes block and closes undisposed Continue/Error effects safely.
+        val continueValue =
+            io.mazewall.enforcer.internal.supervisor.SupervisorReplyHandoff
+                .withHandoff(io.mazewall.enforcer.internal.supervisor.SupervisorReplyEffect.Continue) { "ok" }
+        assertEquals("ok", continueValue)
+
+        assertThrows<IllegalStateException> {
+            io.mazewall.enforcer.internal.supervisor.SupervisorReplyHandoff
+                .withHandoff(
+                    io.mazewall.enforcer.internal.supervisor.SupervisorReplyEffect
+                        .Error(NativeConstants.EPERM),
+                ) {
+                    throw IllegalStateException("handoff abort")
+                }
+        }
+
+        // 2. UncontainedCoordinator.withRunning starts and cleanly closes on both normal and exceptional exits.
+        val started =
+            io.mazewall.ffi.enforcer.networking.SupervisorSeccompNotifInstaller.UncontainedCoordinator
+                .withRunning { coordinator -> coordinator.isAliveForTest() }
+        assertTrue(started)
+
+        assertThrows<IllegalStateException> {
+            io.mazewall.ffi.enforcer.networking.SupervisorSeccompNotifInstaller.UncontainedCoordinator
+                .withRunning { throw IllegalStateException("coordinator abort") }
+        }
+
+        // 3. SupervisorDaemonEngine.close() is idempotent and closes helper pool + delegate.
+        val mockEngine = MockNativeEngine()
+        io.mazewall.enforcer.internal.supervisor
+            .SupervisorDaemonEngine("/unused/wave-c-close.sock", engine = mockEngine)
+            .use { daemon ->
+                daemon.triggerGlobalShutdown("wave-c-test")
+                assertTrue(daemon.state is io.mazewall.platform.daemon.UnixListenDaemonState.ShuttingDown)
+            }
+
+        // 4. SubprocessStdioPreparation handles PIPE, WRITE, APPEND, and closed-host INHERIT redirects.
+        val stdioEngine = MockNativeEngine()
+        var nextFd = 20L
+        stdioEngine.fileSystem.onOpen = { _, _, _ -> LinuxNative.SyscallResult.Success(nextFd++) }
+        stdioEngine.subprocess.onPipe2 = { fdsOut, _ ->
+            fdsOut.writeInt(0L, (nextFd++).toInt())
+            fdsOut.writeInt(Int.SIZE_BYTES.toLong(), (nextFd++).toInt())
+            LinuxNative.SyscallResult.Success(0L)
+        }
+        stdioEngine.onFcntl = { _, cmd, _ ->
+            when (cmd) {
+                NativeConstants.F_GETFD -> LinuxNative.SyscallResult.Error(NativeConstants.EBADF, -1L)
+                NativeConstants.F_DUPFD_CLOEXEC -> LinuxNative.SyscallResult.Success(nextFd++)
+                else -> LinuxNative.SyscallResult.Success(0L)
+            }
+        }
+        val exec = Path.of("/bin/true")
+        val tmpFile = Path.of("/tmp/mazewall-stdio-test.out").toFile()
+        val appendSpec =
+            MazewallProcess
+                .builder(exec)
+                .withoutSystemLibraries()
+                .redirectInput(Redirect.INHERIT)
+                .redirectOutput(Redirect.appendTo(tmpFile))
+                .redirectError(Redirect.to(tmpFile))
+                .buildSpecWithHostEnv(emptyMap(), Path.of("/tmp"))
+        val prepared = SubprocessStdioPreparation.prepareStdio(appendSpec, stdioEngine, 3)
+        assertEquals(3, prepared.bindings.size)
+        SubprocessLauncher.closeDescriptorsQuietly(stdioEngine, prepared.allOwnedFds())
+        val pipeSpec =
+            MazewallProcess
+                .builder(exec)
+                .withoutSystemLibraries()
+                .redirectInput(Redirect.PIPE)
+                .redirectOutput(Redirect.PIPE)
+                .redirectError(Redirect.PIPE)
+                .buildSpecWithHostEnv(emptyMap(), Path.of("/tmp"))
+        val pipePrepared = SubprocessStdioPreparation.prepareStdio(pipeSpec, stdioEngine, 3)
+        assertEquals(3, pipePrepared.bindings.size)
+        SubprocessLauncher.closeDescriptorsQuietly(stdioEngine, pipePrepared.allOwnedFds())
+        val readMergeSpec =
+            MazewallProcess
+                .builder(exec)
+                .withoutSystemLibraries()
+                .redirectInput(Redirect.from(tmpFile))
+                .redirectOutput(Redirect.DISCARD)
+                .redirectErrorStream(true)
+                .buildSpecWithHostEnv(emptyMap(), Path.of("/tmp"))
+        val readMergePrepared = SubprocessStdioPreparation.prepareStdio(readMergeSpec, stdioEngine, 3)
+        assertEquals(3, readMergePrepared.bindings.size)
+        SubprocessLauncher.closeDescriptorsQuietly(stdioEngine, readMergePrepared.allOwnedFds())
+
+        // 5. SealedHelperProcessPreparation.verifyPrerequisites rejects missing addchdir_np and Landlock ABI 0.
+        val capEngine = MockNativeEngine()
+        capEngine.subprocess.capabilities = SpawnCapabilities(hasAddChdirNp = false, hasAddCloseFromNp = true)
+        assertThrows<UnsupportedKernelFeatureException> {
+            SealedHelperProcessPreparation.verifyPrerequisites(capEngine, landlockAbi = 6)
+        }
+        capEngine.subprocess.capabilities = SpawnCapabilities(hasAddChdirNp = true, hasAddCloseFromNp = false)
+        assertTrue(
+            SealedHelperProcessPreparation.buildCloseStrategy(capEngine) is io.mazewall.platform.subprocess.ChildCloseStrategy.CloseRangeUnshare,
+        )
+        capEngine.subprocess.capabilities = SpawnCapabilities(hasAddChdirNp = true, hasAddCloseFromNp = true)
+        assertTrue(
+            SealedHelperProcessPreparation.buildCloseStrategy(capEngine) is io.mazewall.platform.subprocess.ChildCloseStrategy.CloseFrom,
+        )
+        assertThrows<UnsupportedKernelFeatureException> {
+            SealedHelperProcessPreparation.verifyPrerequisites(capEngine, landlockAbi = 0)
+        }
+        val dummyReq =
+            SealedHelperLaunchRequest(
+                javaExecutable = exec,
+                javaHome = Path.of("/usr"),
+                helperClasspath = emptyList(),
+                catalogSpecs = emptyList(),
+                linkages = emptyMap(),
+            )
+        assertThrows<io.mazewall.enforcer.api.UnsupportedPlatformException> {
+            SealedHelperProcessPreparation.startSealedHelper(dummyReq, capEngine, isLinux = false, landlockAbi = 6)
+        }
+        val dummySpec =
+            MazewallProcess
+                .builder(exec)
+                .withoutSystemLibraries()
+                .buildSpecWithHostEnv(emptyMap(), Path.of("/tmp"))
+        val dummyTarget = io.mazewall.seccomp.ProtectedProcessTarget(tgid = 100, pgid = 100)
+        assertThrows<IllegalStateException> {
+            SealedHelperProcessPreparation.startFromSealedHelper(
+                spec = dummySpec,
+                hostTarget = dummyTarget,
+                helperTarget = dummyTarget,
+                denyChildProcessFork = true,
+                engine = capEngine,
+                landlockAbi = 6,
+            )
         }
     }
 }

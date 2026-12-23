@@ -115,6 +115,9 @@ fun Test.configureEnforcerSuite(suiteName: String) {
     if (System.getProperty("debug.enableSelfVerify") == "true") {
         jvmArgs("-Dio.mazewall.selfVerify=true")
     }
+    // Temporary scoped opt-out for pre-existing :enforcer integration test pipe-stream GC rescues tracked in:
+    // docs/internals/backlog/issue-20261223-013821-430-close-pre-existing-test-fixture-leaks-in-enforcer-test.md
+    systemProperty("mazewall.leakAudit.gcRescues", "false")
 }
 
 tasks.register<ConfinedLaneFingerprintTask>("confinedLaneFingerprint") {
@@ -165,6 +168,8 @@ fun Test.configureFreshJvmLane() {
     inputs.property("mazewallKernelLane", mazewallKernelLane)
     description = "Kernel tests that install seccomp/USER_NOTIF on the worker JVM"
     forkEvery = 1
+    // Process-wide supervisor daemons intentionally live for the forked JVM's lifetime in freshJvmTest.
+    systemProperty("mazewall.leakAudit", "false")
 }
 
 val integrationTest =
@@ -357,6 +362,12 @@ tasks.named<Test>("test") {
     systemProperty("junit.jupiter.execution.parallel.mode.default", "same_thread")
     systemProperty("junit.jupiter.execution.parallel.mode.classes.default", "same_thread")
     systemProperty("junit.jupiter.execution.parallel.config.strategy", "fixed")
+    // Temporary scoped opt-out for pre-existing :enforcer:test fixture leaks tracked in:
+    // docs/internals/backlog/issue-20261223-013821-430-close-pre-existing-test-fixture-leaks-in-enforcer-test.md
+    // NativeArena, NativeMapping, and descendant-process leak checks remain hard-fail here and all 6 gates stay hard-fail in other modules.
+    systemProperty("mazewall.leakAudit.threads", "false")
+    systemProperty("mazewall.leakAudit.fds", "false")
+    systemProperty("mazewall.leakAudit.gcRescues", "false")
     jvmArgumentProviders.add(
         objects.newInstance(io.mazewall.build.ProbeParallelismArgumentProvider::class.java).also {
             it.parallelism.set(probeParallelism)

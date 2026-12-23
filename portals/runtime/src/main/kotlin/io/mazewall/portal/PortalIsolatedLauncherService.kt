@@ -89,9 +89,12 @@ internal class PortalIsolatedLauncherService internal constructor(
 
     private fun dispatchAccepted(control: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
         try {
-            executor.execute { serveSession(control) }
+            io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
+                action = { executor.execute { serveSession(control) } },
+                rollback = { attempt { RealSocketManager.close(control) } },
+            )
         } catch (_: RejectedExecutionException) {
-            RealSocketManager.close(control)
+            // Shutdown race: accepted socket was already closed by rollback.
         }
     }
 

@@ -113,6 +113,7 @@ public object FdEpoch {
         val generation: Long,
         val owned: Boolean,
         val allocationSite: Throwable? = null,
+        val synthetic: Boolean = false,
     )
 
     @MazewallInternal
@@ -133,11 +134,16 @@ public object FdEpoch {
 
     public fun borrowLiveGeneration(fd: Int): Long = if (fd < 0) 0L else table[fd]?.generation ?: 0L
 
-    public fun adoptKernelReuse(fd: Int): Long {
+    public fun adoptKernelReuse(fd: Int): Long = adoptKernelReuse(fd, synthetic = false)
+
+    public fun adoptKernelReuse(
+        fd: Int,
+        synthetic: Boolean,
+    ): Long {
         if (fd < 0) return 0L
         val identity = nextIdentity()
         val allocationSite = if (leakAuditEnabled) Throwable("FdEpoch owned allocation (fd=$fd)") else null
-        table[fd] = Slot(identity, true, allocationSite)
+        table[fd] = Slot(identity, true, allocationSite, synthetic)
         return identity
     }
 
@@ -146,6 +152,14 @@ public object FdEpoch {
     public fun snapshotOwned(): List<LiveOwnedDescriptor> =
         table.entries
             .filter { it.value.owned }
+            .map { LiveOwnedDescriptor(it.key, it.value.generation, it.value.allocationSite) }
+            .sortedBy { it.generation }
+
+    /** Returns every currently live real (non-synthetic) owned descriptor tracked in the epoch registry. */
+    @MazewallInternal
+    public fun snapshotRealOwned(): List<LiveOwnedDescriptor> =
+        table.entries
+            .filter { it.value.owned && !it.value.synthetic }
             .map { LiveOwnedDescriptor(it.key, it.value.generation, it.value.allocationSite) }
             .sortedBy { it.generation }
 
@@ -535,6 +549,15 @@ public class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O :
             role: R,
             arena: NativeArena? = null,
         ): FileDescriptor<R, FdState.Open, FdOwnership.Owned> = FileDescriptor(FdLifecycle(value, arena, FdEpoch.adoptKernelReuse(value), role, FdOwnership.Owned, value < 0))
+
+        /** Test-only acquisition marker excluded from [FdEpoch.snapshotRealOwned]. */
+        @JvmSynthetic
+        @MazewallInternal
+        public fun <R : FileDescriptorRole> acquiredSynthetic(
+            value: Int,
+            role: R,
+            arena: NativeArena? = null,
+        ): FileDescriptor<R, FdState.Open, FdOwnership.Owned> = FileDescriptor(FdLifecycle(value, arena, FdEpoch.adoptKernelReuse(value, synthetic = true), role, FdOwnership.Owned, value < 0))
 
         /** Creates another typed view of an already owned capability, without adopting an integer. */
         public fun <R : FileDescriptorRole> withRole(
