@@ -395,12 +395,7 @@ internal class WorkerOwnership(
     /** Pool the slot unless the broker closed meanwhile; destroy orphans outside the lifecycle lock. */
     fun returnToPoolOrDestroy(slot: WorkerSlot) {
         val pooled = synchronized(registries.lifecycleGate) {
-            if (getLifecycle() == ProcessBrokerLifecycle.Running) {
-                registries.idle.put(slot)
-                true
-            } else {
-                false
-            }
+            getLifecycle() == ProcessBrokerLifecycle.Running && registries.idle.offer(slot)
         }
         if (!pooled) destroyer.destroySlot(slot)
     }

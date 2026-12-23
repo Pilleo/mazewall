@@ -174,27 +174,45 @@ internal class ProfilerSession(
                 }
             }
         }
-        return synchronized(cleanupLock) {
+        val (outcome, completedNormal) = synchronized(cleanupLock) {
             try {
                 listeners.forEach { it.closeWithResult() }
                 cleanupOutcome = currentCleanupOutcome()
-                val settled = synchronized(lifecycleLock) {
-                    state.clear()
-                    appliedThreads.clear()
-                    installations == 0
-                }
-                // Aborted folds and late installations retain their service owner and TID resolver.
-                if (settled && cleanupOutcome == SeccompCleanupOutcome.Complete && !closureNotified) {
-                    onClosed(this)
-                    closureNotified = true
-                }
+                cleanupOutcome to true
             } catch (failure: Exception) {
                 cleanupOutcome = currentCleanupOutcome(failure)
+                cleanupOutcome to false
             } catch (failure: Error) {
                 cleanupOutcome = currentCleanupOutcome(failure)
                 throw failure
             }
-            cleanupOutcome
+        }
+        return if (completedNormal) settleAfterClose(outcome) else outcome
+    }
+
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Record aborted callback failure before propagating the original fatal error.
+    @Suppress("TooGenericExceptionCaught")
+    private fun settleAfterClose(outcome: SeccompCleanupOutcome): SeccompCleanupOutcome {
+        val shouldNotify = synchronized(lifecycleLock) {
+            state.clear()
+            appliedThreads.clear()
+            installations == 0 && outcome == SeccompCleanupOutcome.Complete && !closureNotified
+        }
+        // Aborted folds and late installations retain their service owner and TID resolver.
+        if (!shouldNotify) return outcome
+        return try {
+            onClosed(this)
+            synchronized(lifecycleLock) { closureNotified = true }
+            outcome
+        } catch (failure: Exception) {
+            synchronized(cleanupLock) {
+                currentCleanupOutcome(failure).also { cleanupOutcome = it }
+            }
+        } catch (failure: Error) {
+            synchronized(cleanupLock) {
+                cleanupOutcome = currentCleanupOutcome(failure)
+            }
+            throw failure
         }
     }
 
