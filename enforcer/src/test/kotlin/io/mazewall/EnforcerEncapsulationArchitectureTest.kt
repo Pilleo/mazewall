@@ -2,17 +2,11 @@ package io.mazewall.enforcer.api
 
 import com.tngtech.archunit.core.domain.JavaClasses
 import com.tngtech.archunit.core.domain.JavaModifier
-import com.tngtech.archunit.core.importer.ImportOption
-import com.tngtech.archunit.junit.AnalyzeClasses
 import com.tngtech.archunit.junit.ArchTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 
 /** Static encapsulation contracts enforced via ArchUnit instead of per-test reflection. */
-@AnalyzeClasses(
-    locations = [MazewallProductionLocations::class],
-    importOptions = [ImportOption.DoNotIncludeTests::class, DoNotIncludeCompiledTestOutputs::class],
-)
 class EnforcerEncapsulationArchitectureTest {
     @ArchTest
     fun `OwnedStackScopingBootstrap captureAdmitted stays private without NativeStackContexts leaks`(allClasses: JavaClasses) {

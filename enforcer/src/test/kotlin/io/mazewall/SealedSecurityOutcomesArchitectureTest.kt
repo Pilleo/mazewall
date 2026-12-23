@@ -1,15 +1,9 @@
 package io.mazewall.enforcer.api
 
 import com.tngtech.archunit.core.domain.JavaClasses
-import com.tngtech.archunit.core.importer.ImportOption
-import com.tngtech.archunit.junit.AnalyzeClasses
 import com.tngtech.archunit.junit.ArchTest
 import org.junit.jupiter.api.Assertions.assertEquals
 
-@AnalyzeClasses(
-    locations = [MazewallProductionLocations::class],
-    importOptions = [ImportOption.DoNotIncludeTests::class, DoNotIncludeCompiledTestOutputs::class],
-)
 class SealedSecurityOutcomesArchitectureTest {
     @ArchTest
     fun sealedSecurityOutcomesHaveAClosedSubclassSet(allClasses: JavaClasses) {

@@ -5,10 +5,9 @@ import io.mazewall.portal.codegen.testapi.SampleGreeter
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.io.TempDir
-import java.net.URLClassLoader
 import java.nio.file.Files
-import java.nio.file.Path
+import java.util.Comparator
+import java.util.concurrent.ConcurrentHashMap
 import javax.tools.ToolProvider
 
 class PortalManifestGeneratorTest {
@@ -35,9 +34,7 @@ class PortalManifestGeneratorTest {
     }
 
     @Test
-    fun `schema fingerprint includes parameterized boundary shape with identical binary names`(
-        @TempDir directory: Path,
-    ) {
+    fun `schema fingerprint includes parameterized boundary shape with identical binary names`() {
         fun contract(element: String): String =
             """
             package fixture;
@@ -46,15 +43,13 @@ class PortalManifestGeneratorTest {
             }
             """.trimIndent()
 
-        val strings = fingerprint(directory.resolve("strings"), contract("String"))
-        assertEquals(strings, fingerprint(directory.resolve("equivalent"), contract("String")))
-        assertNotEquals(strings, fingerprint(directory.resolve("integers"), contract("Integer")))
+        val strings = fingerprint(contract("String"))
+        assertEquals(strings, fingerprint(contract("String")))
+        assertNotEquals(strings, fingerprint(contract("Integer")))
     }
 
     @Test
-    fun `schema fingerprint identifies nested record width and ordering with identical binary names`(
-        @TempDir directory: Path,
-    ) {
+    fun `schema fingerprint identifies nested record width and ordering with identical binary names`() {
         fun contract(components: String): String =
             """
             package fixture;
@@ -65,22 +60,58 @@ class PortalManifestGeneratorTest {
             }
             """.trimIndent()
 
-        val original = fingerprint(directory.resolve("original"), contract("int value, String label"))
-        assertEquals(original, fingerprint(directory.resolve("equivalent"), contract("int value, String label")))
-        assertNotEquals(original, fingerprint(directory.resolve("wide"), contract("long value, String label")))
-        assertNotEquals(original, fingerprint(directory.resolve("reordered"), contract("String label, int value")))
+        val original = fingerprint(contract("int value, String label"))
+        assertEquals(original, fingerprint(contract("int value, String label")))
+        assertNotEquals(original, fingerprint(contract("long value, String label")))
+        assertNotEquals(original, fingerprint(contract("String label, int value")))
     }
 
-    private fun fingerprint(
-        directory: Path,
-        sourceText: String,
-    ): String {
-        val output = Files.createDirectory(directory)
-        val source = Files.writeString(output.resolve("Contract.java"), sourceText)
-        val compiler = checkNotNull(ToolProvider.getSystemJavaCompiler())
-        assertEquals(0, compiler.run(null, null, null, "-d", output.toString(), source.toString()))
-        return URLClassLoader(arrayOf(output.toUri().toURL()), javaClass.classLoader).use { loader ->
-            PortalManifestGenerator.schemaFingerprint(loader.loadClass("fixture.Contract"))
+    private fun fingerprint(sourceText: String): String {
+        val bytecodeByName = compiledFixtures.computeIfAbsent(sourceText, ::compileFixture)
+        val loader = ByteArrayClassLoader(bytecodeByName, javaClass.classLoader)
+        return PortalManifestGenerator.schemaFingerprint(loader.loadClass("fixture.Contract"))
+    }
+
+    private class ByteArrayClassLoader(
+        private val bytecodeByName: Map<String, ByteArray>,
+        parent: ClassLoader,
+    ) : ClassLoader(parent) {
+        override fun findClass(name: String): Class<*> {
+            val bytes = bytecodeByName[name] ?: throw ClassNotFoundException(name)
+            return defineClass(name, bytes, 0, bytes.size)
+        }
+    }
+
+    private companion object {
+        val compiledFixtures = ConcurrentHashMap<String, Map<String, ByteArray>>()
+
+        fun compileFixture(sourceText: String): Map<String, ByteArray> {
+            val output = Files.createTempDirectory("portal-manifest-fixture-")
+            try {
+                val source = Files.writeString(output.resolve("Contract.java"), sourceText)
+                val compiler = checkNotNull(ToolProvider.getSystemJavaCompiler())
+                assertEquals(0, compiler.run(null, null, null, "-d", output.toString(), source.toString()))
+                return Files.walk(output).use { stream ->
+                    stream
+                        .filter { Files.isRegularFile(it) && it.toString().endsWith(".class") }
+                        .toList()
+                        .associate { classFile ->
+                            val binaryName =
+                                output
+                                    .relativize(classFile)
+                                    .toString()
+                                    .removeSuffix(".class")
+                                    .replace('/', '.')
+                            binaryName to Files.readAllBytes(classFile)
+                        }
+                }
+            } finally {
+                Files.walk(output).use { stream ->
+                    stream
+                        .sorted(Comparator.reverseOrder())
+                        .forEach { Files.deleteIfExists(it) }
+                }
+            }
         }
     }
 }

@@ -250,14 +250,19 @@ val gitHooksDir: File by lazy {
 
 tasks.register<Copy>("installGitHooks") {
     group = "git"
-    description = "Installs the pre-commit audit and verification hook"
+    description = "Installs the pre-commit and pre-push audit and verification hooks"
     from("$rootDir/scripts/hooks/pre-commit") {
         rename { "pre-commit" }
     }
+    from("$rootDir/scripts/hooks/pre-push") {
+        rename { "pre-push" }
+    }
     into(gitHooksDir)
-    val hookFile = gitHooksDir.resolve("pre-commit")
+    val preCommitFile = gitHooksDir.resolve("pre-commit")
+    val prePushFile = gitHooksDir.resolve("pre-push")
     doLast {
-        hookFile.setExecutable(true)
+        preCommitFile.setExecutable(true)
+        prePushFile.setExecutable(true)
     }
 }
 

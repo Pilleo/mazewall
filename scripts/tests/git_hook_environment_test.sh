@@ -6,6 +6,7 @@ set -euo pipefail
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 HOOK="$SCRIPT_DIR/../hooks/pre-commit"
+PRE_PUSH_HOOK="$SCRIPT_DIR/../hooks/pre-push"
 CONFINED_BUILD_LANE="$SCRIPT_DIR/../confined_build_lane.sh"
 # The test itself may be invoked from a hook. Never let that context reach fixtures.
 GIT_LOCAL_NAMES=$(git rev-parse --local-env-vars)
@@ -184,11 +185,11 @@ GRADLE
   [[ $(git --git-dir="$case_dir/foreign/.git" rev-parse refs/fixture/foreign) == "$(git --git-dir="$case_dir/foreign/.git" rev-parse HEAD)" ]] || fail 'foreign ref missing'
   [[ $(git --git-dir="$case_dir/foreign/.git" config --local user.name) == 'Foreign Fixture' ]] || fail 'foreign identity not updated'
   [[ $(git --git-dir="$case_dir/foreign/.git" config --local core.bare) == true ]] || fail 'foreign config not updated'
-  printf 'build\n' > "$case_dir/expected-args"
+  printf 'unitCheck\n' > "$case_dir/expected-args"
   if [[ $portal != included ]]; then
     grep -q 'GATE DEGRADED' "$case_dir/hook.log" || fail 'excluded portal gate was silent'
   fi
-  printf '%s\n' --max-workers=3 --build-cache --configuration-cache >> "$case_dir/expected-args"
+  printf '%s\n' --build-cache --configuration-cache >> "$case_dir/expected-args"
   diff -u "$case_dir/expected-args" "$case_dir/gradle-args" || fail 'gate argument selection changed'
   if (( gradle_status == 0 )); then
     [[ $status == 0 && $(cat "$case_dir/hook-status") == 0 ]] || fail 'successful gate aborted commit'
@@ -196,7 +197,7 @@ GRADLE
     [[ $(git -C "$case_dir/worktree" status --porcelain) == '' ]] || fail 'original commit index not clean'
   else
     [[ $status == 1 && $(cat "$case_dir/hook-status") == 1 ]] || fail 'Gradle failure did not abort commit with existing hook status 1'
-    grep -q 'ERROR: Full Gradle build failed. Commit aborted.' "$case_dir/hook.log" || fail 'Gradle verification failure diagnostic missing'
+    grep -q 'ERROR: Fast Gradle unitCheck failed. Commit aborted.' "$case_dir/hook.log" || fail 'Gradle verification failure diagnostic missing'
     [[ $(git -C "$case_dir/worktree" rev-parse HEAD) == "$(cat "$case_dir/original-head")" ]] || fail 'failed gate advanced original HEAD'
   fi
   echo "PASS: $label — real worktree exports isolated; foreign Git only; gate arguments/status preserved"
@@ -421,10 +422,9 @@ RUNNER
 
   git -C "$case_dir/repo" add .
   git -C "$case_dir/repo" commit -q -m baseline
-  cp "$HOOK" "$case_dir/hooks/pre-commit"
-  chmod +x "$case_dir/hooks/pre-commit"
-  printf 'val safe = 2\n' > "$case_dir/repo/Safe.kt"
-  git -C "$case_dir/repo" add Safe.kt
+  git init -q --bare "$case_dir/remote.git"
+  cp "$PRE_PUSH_HOOK" "$case_dir/hooks/pre-push"
+  chmod +x "$case_dir/hooks/pre-push"
   git -C "$case_dir/repo" rev-parse HEAD > "$case_dir/original-head"
 
   export CASE_DIR="$case_dir" RUNNER_STATUS="$runner_status"
@@ -437,30 +437,29 @@ RUNNER
   set +e
   if [[ $mode == docker-force-fresh ]]; then
     env "${sock_env[@]}" PATH="$test_path" XDG_CACHE_HOME="$case_dir/cache" MAZEWALL_FRESH_KERNEL_EVIDENCE=true \
-      git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" commit -m "$label" > "$case_dir/commit.log" 2>&1
+      git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" push "$case_dir/remote.git" main > "$case_dir/commit.log" 2>&1
   else
     env "${sock_env[@]}" PATH="$test_path" XDG_CACHE_HOME="$case_dir/cache" \
-      git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" commit -m "$label" > "$case_dir/commit.log" 2>&1
+      git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" push "$case_dir/remote.git" main > "$case_dir/commit.log" 2>&1
   fi
   status=$?
   set -e
 
-  printf '%s\n' build -PmazewallKernelLane=BASELINE :enforcer:confinedLaneFingerprint --max-workers=3 --build-cache --configuration-cache > "$case_dir/expected-args"
+  printf '%s\n' kernelCheck verifyGradleReproducibility -PmazewallKernelLane=BASELINE :enforcer:confinedLaneFingerprint --build-cache --configuration-cache > "$case_dir/expected-args"
   diff -u "$case_dir/expected-args" "$case_dir/gradle-args" || fail "$label: expected BASELINE gradle args"
 
   if [[ $mode == unavailable ]]; then
-    [[ $status == 0 ]] || fail "$label: commit should succeed when confined lane is unavailable"
+    [[ $status == 0 ]] || fail "$label: push should succeed when confined lane is unavailable"
     grep -q 'GATE DEGRADED: Skipping CONFINED kernel lane' "$case_dir/commit.log" || fail "$label: missing explicit GATE DEGRADED notice"
-    echo "PASS: $label — BASELINE host build + explicit GATE DEGRADED skip when confined lane unavailable"
+    echo "PASS: $label — BASELINE kernelCheck + explicit GATE DEGRADED skip when confined lane unavailable"
     return
   fi
 
   if [[ $mode == docker-skip ]]; then
-    [[ $status == 0 ]] || fail "$label: skipped confined lane aborted commit"
+    [[ $status == 0 ]] || fail "$label: skipped confined lane aborted push"
     [[ ! -e $case_dir/confined-args ]] || fail "$label: confined runner ran despite matching fingerprint"
     grep -q 'CONFINED kernel lane up-to-date' "$case_dir/commit.log" || fail "$label: missing up-to-date skip message"
-    [[ $(git -C "$case_dir/repo" rev-parse HEAD^) == "$(cat "$case_dir/original-head")" ]] || fail 'commit did not advance HEAD'
-    echo "PASS: $label — BASELINE host build + unchanged CONFINED container lane skipped cleanly"
+    echo "PASS: $label — BASELINE kernelCheck + unchanged CONFINED container lane skipped cleanly"
     return
   fi
 
@@ -469,20 +468,18 @@ RUNNER
   grep -qx -- '--image' "$case_dir/confined-args" || fail "$label: missing --image flag"
   grep -qx -- '--gradle-home' "$case_dir/confined-args" || fail "$label: missing --gradle-home flag"
   if (( runner_status == 0 )); then
-    [[ $status == 0 ]] || fail "$label: successful confined lane aborted commit"
-    [[ $(git -C "$case_dir/repo" rev-parse HEAD^) == "$(cat "$case_dir/original-head")" ]] || fail 'commit did not advance HEAD'
+    [[ $status == 0 ]] || fail "$label: successful confined lane aborted push"
     diff -u "$case_dir/repo/enforcer/build/confined-lane/fingerprint.txt" "$case_dir/repo/enforcer/build/confined-lane/last-success.txt" \
       || fail "$label: last-success.txt did not record matching fingerprint"
-    echo "PASS: $label — BASELINE host build + CONFINED container lane succeeded with sanitized Git env"
+    echo "PASS: $label — BASELINE kernelCheck + CONFINED container lane succeeded with sanitized Git env"
   else
-    [[ $status == 1 ]] || fail "$label: failed confined lane did not abort commit"
+    [[ $status == 1 ]] || fail "$label: failed confined lane did not abort push"
     [[ ! -e $case_dir/repo/enforcer/build/confined-lane/last-success.txt ]] || fail "$label: failed confined lane left last-success.txt behind"
-    grep -q 'ERROR: CONFINED kernel lane failed. Commit aborted.' "$case_dir/commit.log" || fail 'missing confined lane failure diagnostic'
-    grep -Fq 'preserved at /tmp/mazewall-precommit-confined-last-fail.log' "$case_dir/commit.log" || fail 'missing preserved confined failure log path'
-    [[ -s /tmp/mazewall-precommit-confined-last-fail.log ]] || fail 'preserved confined failure log missing or empty'
-    grep -Fq 'mock confined runner failure' /tmp/mazewall-precommit-confined-last-fail.log || fail 'preserved confined failure log missing failure output'
-    [[ $(git -C "$case_dir/repo" rev-parse HEAD) == "$(cat "$case_dir/original-head")" ]] || fail 'failed confined lane advanced HEAD'
-    echo "PASS: $label — failed CONFINED container lane aborted commit cleanly"
+    grep -q 'ERROR: CONFINED kernel lane failed. Push aborted.' "$case_dir/commit.log" || fail 'missing confined lane failure diagnostic'
+    grep -Fq 'preserved at /tmp/mazewall-prepush-confined-last-fail.log' "$case_dir/commit.log" || fail 'missing preserved confined failure log path'
+    [[ -s /tmp/mazewall-prepush-confined-last-fail.log ]] || fail 'preserved confined failure log missing or empty'
+    grep -Fq 'mock confined runner failure' /tmp/mazewall-prepush-confined-last-fail.log || fail 'preserved confined failure log missing failure output'
+    echo "PASS: $label — failed CONFINED container lane aborted push cleanly"
   fi
 }
 
@@ -593,7 +590,7 @@ GRADLE
   header="$(head -n 1 "$hist_file")"
   [[ "$header" == "$expected_header" ]] || fail "unexpected header: $header"
   last_row="$(tail -n 1 "$hist_file")"
-  awk -F'\t' '{ exit (NF == 13 && $2 == "main" && $3 == "pass" && $4 == "none" && $5 == "1" && $10 == "inline" ? 0 : 1) }' <<< "$last_row" \
+  awk -F'\t' '{ exit (NF == 13 && $2 == "main" && $3 == "pass" && $4 == "none" && $5 == "1" && $10 == "pre-push" ? 0 : 1) }' <<< "$last_row" \
     || fail "unexpected pass timing row: $last_row"
 
   # 2. Gradle failure records outcome=fail, failed_stage=gradle.

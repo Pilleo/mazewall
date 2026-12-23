@@ -7,6 +7,8 @@ import com.tngtech.archunit.core.importer.ImportOption
 import com.tngtech.archunit.core.importer.Location
 import com.tngtech.archunit.junit.AnalyzeClasses
 import com.tngtech.archunit.junit.ArchTest
+import com.tngtech.archunit.junit.ArchTests
+import com.tngtech.archunit.junit.CacheMode
 import com.tngtech.archunit.junit.LocationProvider
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods
@@ -56,8 +58,27 @@ class MazewallProductionLocations : LocationProvider {
 @AnalyzeClasses(
     locations = [MazewallProductionLocations::class],
     importOptions = [ImportOption.DoNotIncludeTests::class, DoNotIncludeCompiledTestOutputs::class],
+    cacheMode = CacheMode.FOREVER,
 )
 class ArchitectureTest {
+    @ArchTest
+    val genericExceptionCatchRules: ArchTests = ArchTests.`in`(GenericExceptionCatchArchitectureTest::class.java)
+
+    @ArchTest
+    val supervisorReplyRules: ArchTests = ArchTests.`in`(SupervisorReplyArchitectureTest::class.java)
+
+    @ArchTest
+    val containmentAckPathRules: ArchTests = ArchTests.`in`(ContainmentAckPathArchitectureTest::class.java)
+
+    @ArchTest
+    val containerStateRules: ArchTests = ArchTests.`in`(ContainerStateArchitectureTest::class.java)
+
+    @ArchTest
+    val enforcerEncapsulationRules: ArchTests = ArchTests.`in`(EnforcerEncapsulationArchitectureTest::class.java)
+
+    @ArchTest
+    val sealedSecurityOutcomesRules: ArchTests = ArchTests.`in`(SealedSecurityOutcomesArchitectureTest::class.java)
+
     private class UnrelatedThreadSpawn {
         fun unrelated() {
             Thread {}

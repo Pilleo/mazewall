@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Git pre-push hook to run privileged kernelCheck, reproducibility verification,
+# and the fingerprint-cached rootful Docker CONFINED kernel lane before pushing.
+set -euo pipefail
+
+# Drain ref-update lines from stdin so child Gradle/Docker calls never consume them.
+cat >/dev/null || true
+
+ROOT_DIR="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+
+if ! grep -Eq '^[[:space:]]*include\(":portals:runtime"\)' "$ROOT_DIR/settings.gradle.kts"; then
+  echo "!!! GATE DEGRADED: ':portals:runtime' is not included in settings.gradle.kts."
+  echo "!!! Pushing WITHOUT :portals:runtime integration tests. Re-include before merging."
+fi
+
+source "$ROOT_DIR/scripts/confined_build_lane.sh"
+
+GRADLE_ARGS=("kernelCheck" "verifyGradleReproducibility")
+SPLIT_CONFINED_LANE=false
+if grep -Eq '^[[:space:]]*include\(":enforcer"\)' "$ROOT_DIR/settings.gradle.kts" && ! has_cap_checkpoint_restore; then
+  # Confined-helper kernel tests open /proc/self/map_files and require CAP_CHECKPOINT_RESTORE.
+  # Run BASELINE on the unprivileged host, then run CONFINED in rootful Docker when available.
+  GRADLE_ARGS+=("-PmazewallKernelLane=BASELINE" ":enforcer:confinedLaneFingerprint")
+  SPLIT_CONFINED_LANE=true
+fi
+if [[ -n "${MAZEWALL_PREPUSH_MAX_WORKERS:-}" ]]; then
+  GRADLE_ARGS+=("--max-workers=${MAZEWALL_PREPUSH_MAX_WORKERS}")
+fi
+GRADLE_ARGS+=(--build-cache --configuration-cache)
+
+echo "==> Running privileged kernelCheck and reproducibility verification before push..."
+echo "==> Build tasks to run: ${GRADLE_ARGS[*]}"
+
+PREPUSH_TEST_LOCK=/tmp/mazewall-precommit-test.lock
+run_without_git_local_environment() (
+  local names name
+  names=$(git rev-parse --local-env-vars) || exit $?
+  for name in $names; do
+    unset "$name" || exit $?
+  done
+  "$@"
+)
+
+run_locked() {
+  run_without_git_local_environment flock -w 900 "$PREPUSH_TEST_LOCK" "$@" </dev/null
+}
+
+gradle_rc=0
+run_locked ./gradlew "${GRADLE_ARGS[@]}" > /tmp/mazewall-prepush-test.log 2>&1 || gradle_rc=$?
+if (( gradle_rc != 0 )); then
+  echo "--- Failing tests ---"
+  grep -E "FAILED$|FAILED |e: " /tmp/mazewall-prepush-test.log | head -20 || true
+  echo "-------------------"
+  echo "ERROR: Privileged kernelCheck failed. Push aborted. Full log: /tmp/mazewall-prepush-test.log"
+  exit 1
+fi
+
+if [[ "$SPLIT_CONFINED_LANE" == true ]]; then
+  if CONFINED_BLOCKER=$(confined_lane_blocker "$ROOT_DIR"); then
+    echo "!!! GATE DEGRADED: Skipping CONFINED kernel lane (CAP_CHECKPOINT_RESTORE absent on host; container lane unavailable: $CONFINED_BLOCKER)."
+    echo "!!! CI's 'Confined Helper Kernel' job still enforces these tests before merge."
+  else
+    CONFINED_FP="$ROOT_DIR/enforcer/build/confined-lane/fingerprint.txt"
+    CONFINED_OK="$ROOT_DIR/enforcer/build/confined-lane/last-success.txt"
+    fresh_evidence_lc="${MAZEWALL_FRESH_KERNEL_EVIDENCE:-0}"
+    fresh_evidence_lc="${fresh_evidence_lc,,}"
+    if [[ "$fresh_evidence_lc" != "1" && "$fresh_evidence_lc" != "true" && -s "$CONFINED_FP" && -s "$CONFINED_OK" ]] && cmp -s "$CONFINED_FP" "$CONFINED_OK"; then
+      echo "==> CONFINED kernel lane up-to-date (inputs unchanged since last passing run); skipping. Set MAZEWALL_FRESH_KERNEL_EVIDENCE=1 to force."
+    else
+      rm -f "$CONFINED_OK"
+      echo "==> Running CONFINED kernel lane in rootful Docker (CAP_CHECKPOINT_RESTORE)..."
+      confined_rc=0
+      run_locked bash -eu -c 'source "$1/scripts/confined_build_lane.sh"; run_confined_build_lane "$1"' _ "$ROOT_DIR" > /tmp/mazewall-prepush-confined.log 2>&1 || confined_rc=$?
+      if (( confined_rc != 0 )); then
+        cp -f /tmp/mazewall-prepush-confined.log /tmp/mazewall-prepush-confined-last-fail.log 2>/dev/null || true
+        echo "--- Confined helper lane failure ---"
+        tail -30 /tmp/mazewall-prepush-confined.log || true
+        echo "------------------------------------"
+        echo "ERROR: CONFINED kernel lane failed. Push aborted. Full log: /tmp/mazewall-prepush-confined.log (preserved at /tmp/mazewall-prepush-confined-last-fail.log)"
+        exit 1
+      fi
+      if [[ -s "$CONFINED_FP" ]]; then
+        cp "$CONFINED_FP" "$CONFINED_OK"
+      fi
+    fi
+  fi
+fi
+
+echo "==> Privileged kernelCheck and CONFINED verification passed successfully."
+exit 0

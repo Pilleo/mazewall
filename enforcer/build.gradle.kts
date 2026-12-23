@@ -135,7 +135,7 @@ tasks.register<ConfinedLaneFingerprintTask>("confinedLaneFingerprint") {
         rootProject.file("scripts/confined_ci_image.sh"),
         rootProject.file("infra/dev/confined-helper-seccomp.json"),
         rootProject.file("gradle/wrapper/gradle-wrapper.properties"),
-        layout.projectDirectory.file("build.gradle.kts"),
+        layout.projectDirectory.file("src/confinedIntegrationTest/resources/fixture/Operation.java"),
     )
     kernelEnvironment.set(providers.of(KernelEnvironmentFingerprint::class.java) {})
     fingerprintFile.set(layout.buildDirectory.file("confined-lane/fingerprint.txt"))
