@@ -63,7 +63,8 @@ public class SeccompDaemonEngine(
         Long,
     ) -> LinuxNative.SyscallResult<Long, *> = engine.memory::write,
     private val hooks: SeccompConnectionHooks = SeccompConnectionHooks(),
-) {
+) : AutoCloseable {
+    private val ownsConnectionExecutor: Boolean = hooks.connectionExecutor == null
     private val diagnostics: DiagnosticSink get() = hooks.diagnostics
     public val connectionExecutor: ExecutorService = hooks.connectionExecutor ?: Executors.newFixedThreadPool(maxConnections) { r ->
         Thread(r).apply {
@@ -96,10 +97,6 @@ public class SeccompDaemonEngine(
             record.state = SeccompAdmissionState.Bound(socket)
             true
         }
-
-    private fun releaseAdmission(record: SeccompAdmissionRecord) {
-        synchronized(admissionGate) { admissions.removeAll { it === record } }
-    }
 
     public val clientSockets: CopyOnWriteArrayList<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>> =
         hooks.clientSockets
@@ -178,6 +175,13 @@ public class SeccompDaemonEngine(
     public fun triggerGlobalShutdown(source: String = "unknown") {
         synchronized(admissionGate) { admissionClosed = true }
         applyEvent(UnixListenDaemonEvent.ShutdownRequested(source))
+    }
+
+    override fun close() {
+        triggerGlobalShutdown("close")
+        if (ownsConnectionExecutor && !connectionExecutor.isShutdown) {
+            connectionExecutor.shutdownNow()
+        }
     }
 
     /** Records the errno, stops admission, then throws. EINTR is not a failure. */
@@ -286,7 +290,7 @@ public class SeccompDaemonEngine(
             if (bound) cleanupFailedConnection(clientFd)
             throw expectedAcceptError
         } finally {
-            if (!submitted && !bound) releaseAdmission(record)
+            if (!submitted && !bound) synchronized(admissionGate) { admissions.removeAll { it === record } }
         }
     }
 
@@ -394,20 +398,17 @@ public class SeccompDaemonEngine(
             }
         } ?: return
         val outcome = pair.second.retireCompletion()
-        val stop = synchronized(admissionGate) {
+        synchronized(admissionGate) {
             val running = pair.first.state as? SeccompAdmissionState.Running
             check(admissions.any { it === pair.first } && running != null && running.session === pair.second && running.retirement is SessionRetirement.Pending)
             pair.first.state = running.copy(retirement = outcome, advancing = false)
             if (outcome is SessionRetirement.Unknown) {
                 admissionClosed = true
-                true
-            } else {
-                false
             }
         }
-        if (stop) {
+        if (outcome is SessionRetirement.Unknown) {
             triggerGlobalShutdown("eventfd retirement unknown")
-            val failure = (outcome as SessionRetirement.Unknown).failure
+            val failure = outcome.failure
             SeccompCleanupInterpreter.closeResources(listOf({ throw failure }), ::recordCleanup)
         }
     }
@@ -489,7 +490,7 @@ public class SeccompDaemonEngine(
     public fun handleConnection(socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
         val record = reserveAdmission() ?: return
         if (!bindAdmission(record, socketFd, false)) {
-            releaseAdmission(record)
+            synchronized(admissionGate) { admissions.removeAll { it === record } }
             return
         }
         synchronized(admissionGate) {

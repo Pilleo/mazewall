@@ -5,6 +5,7 @@ import io.mazewall.platform.seccomp.BpfInstruction
 import io.mazewall.platform.seccomp.BpfSimulator
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.Syscall
+import io.mazewall.platform.syscall.SyscallGroups
 
 /**
  * Audits that the installed profiling filter actually TRAPS filesystem-mutation syscalls
@@ -13,7 +14,8 @@ import io.mazewall.platform.syscall.Syscall
  */
 internal object MutationTrapAudit {
     /** Syscalls whose mutation capability is invisible unless the filter traps them. */
-    private val MUTATION_SYSCALLS = listOf(Syscall.CREAT, Syscall.TRUNCATE, Syscall.FTRUNCATE)
+    private val MUTATION_SYSCALLS: Set<Syscall> =
+        SyscallGroups.FS_MUTATE_ALL - setOf(Syscall.CHOWN, Syscall.LCHOWN, Syscall.FCHOWN, Syscall.FCHOWNAT, Syscall.UTIME, Syscall.UTIMES, Syscall.UTIMENSAT, Syscall.FSYNC, Syscall.FDATASYNC)
 
     /**
      * @return mutation syscall names whose NR (on [arch]) the program does NOT deny with an

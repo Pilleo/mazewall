@@ -1,5 +1,8 @@
 package io.mazewall.platform.lifecycle
 
+// Type-enforcement boundary: do not add value classes for output-only Ints (e.g. errno),
+// single-caller flags, or multi-meaning OS ints like kill(2) negative PGIDs (see .agents/CODE_QUALITY.md).
+
 /**
  * Type-safe wrapper for system call numbers.
  */
@@ -10,18 +13,6 @@ public value class SyscallNumber(
     public val nr: Int,
 ) {
     override fun toString(): String = "nr($nr)"
-}
-
-/**
- * Type-safe wrapper for POSIX error numbers.
- */
-@JvmInline
-@MazewallInternal
-public value class Errno(
-@MazewallInternal
-    public val value: Int,
-) {
-    override fun toString(): String = "errno($value)"
 }
 
 @OptIn(ExperimentalStdlibApi::class)

@@ -195,6 +195,8 @@ public object SubprocessObservedLauncher {
                 NativeDescriptorReceipt.Companion::class.java.name,
                 ResourceRetirement::class.java.name,
                 ResourceRetirement.Companion::class.java.name,
+                io.mazewall.platform.fd.RollbackScope::class.java.name,
+                io.mazewall.platform.fd.CleanupFailures::class.java.name,
                 FileDescriptor::class.java.name,
                 "io.mazewall.platform.fd.FileDescriptorKt",
                 FdOwnership.Owned::class.java.name,

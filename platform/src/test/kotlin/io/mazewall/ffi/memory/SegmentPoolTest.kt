@@ -90,4 +90,20 @@ class SegmentPoolTest {
             }
         }
     }
+
+    @Test
+    fun `borrowed arena close causes rent and checkedSegment to fail`() {
+        val arena =
+            io.mazewall.ffi.memory.NativeArena
+                .ofConfined()
+        val pool = SegmentPool.borrowed(32L, arena, poolSize = 1)
+        val lease = pool.rent()
+        arena.close()
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException::class.java) {
+            pool.rent()
+        }
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException::class.java) {
+            pool.checkedSegment(lease)
+        }
+    }
 }

@@ -1,6 +1,6 @@
 package io.mazewall.enforcer.api
 
-import io.mazewall.platform.syscall.Syscall
+import io.mazewall.platform.syscall.SyscallGroups
 import io.mazewall.seccomp.ProcessFilterInstaller
 
 /**
@@ -25,16 +25,10 @@ public object ProcessPolicies {
         ProcessPolicyBuilder
             .denyList(runtime)
             .allowNonThreadClone()
-            .block(
-                Syscall.CONNECT,
-                Syscall.SENDTO,
-                Syscall.SENDMSG,
-                Syscall.SENDMMSG,
-                Syscall.RECVMMSG,
-                Syscall.SOCKET,
-            ).block(Syscall.BIND, Syscall.LISTEN, Syscall.ACCEPT, Syscall.ACCEPT4)
-            .block(Syscall.IO_URING_SETUP, Syscall.IO_URING_ENTER, Syscall.IO_URING_REGISTER)
-            .forRuntime(runtime)
+            .apply {
+                for (sys in SyscallGroups.NETWORK_ALL) block(sys)
+                for (sys in SyscallGroups.IO_URING) block(sys)
+            }.forRuntime(runtime)
             .build()
 
     /**

@@ -42,6 +42,8 @@ class ProfilerConcurrencyBoundaryTest {
             wrapped.shutdown()
         } finally {
             executor.shutdown()
+            assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS))
+            ProfilerTestCleanup.shutdownAndStopDaemon()
         }
     }
 }

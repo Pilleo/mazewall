@@ -31,6 +31,7 @@ public enum class SocketDirection {
     WRITE,
 }
 
+// Orthogonal full-duplex read/write axes + inFlightIo refcount stay an immutable snapshot rather than a cross-product sealed FSM.
 private data class SocketState(
     val closing: Boolean = false,
     val readClosed: Boolean = false,
@@ -90,7 +91,13 @@ public class SocketReadinessCoordinator(
     private val writeLock = ReentrantLock()
     private val epollStateLock = ReentrantLock()
     private val descriptorClosed = AtomicBoolean(false)
+    private val explicitClose = AtomicBoolean(false)
     private val registration = PollerRegistration.Socket(::onEpollEvents)
+
+    internal fun markExplicitClose() {
+        explicitClose.set(true)
+    }
+
     private var state = SocketState()
 
     public fun enterIo(direction: SocketDirection) {
@@ -125,7 +132,7 @@ public class SocketReadinessCoordinator(
                     val shouldClose = state.shouldCloseDescriptor()
                     if (shouldClose && state.registered) {
                         state = state.copy(registered = false)
-                        cleanup.attempt { poller.unregister(token, fd.value) }
+                        cleanup.attempt { poller.unregister(token, fd) }
                     }
                     shouldClose
                 }
@@ -203,7 +210,7 @@ public class SocketReadinessCoordinator(
                             registered = false,
                         )
                     if (wasRegistered) {
-                        cleanup.attempt { poller.unregister(token, fd.value) }
+                        cleanup.attempt { poller.unregister(token, fd) }
                     }
                     state.inFlightIo == 0
                 }
@@ -218,6 +225,9 @@ public class SocketReadinessCoordinator(
     }
 
     override fun run() {
+        if (!explicitClose.get() && fd.isLiveForIo()) {
+            SubprocessPipeCleaner.recordGcRescue()
+        }
         close()
     }
 
@@ -233,9 +243,9 @@ public class SocketReadinessCoordinator(
             ResourceRetirement.runWithRollback(
                 action = {
                     if (needAdd) {
-                        poller.register(token, fd.value, mask, registration)
+                        poller.register(token, fd, mask, registration)
                     } else {
-                        poller.rearm(token, fd.value, mask)
+                        poller.rearm(token, fd, mask)
                     }
                 },
                 rollback = {
@@ -280,7 +290,7 @@ public class SocketReadinessCoordinator(
                 state = state.copy(writeWaiter = null, writeReady = true)
             }
             val remainingMask = state.combinedEpollMask()
-            if (remainingMask != 0 && !poller.tryRearm(token, fd.value, remainingMask)) {
+            if (remainingMask != 0 && !poller.tryRearm(token, fd, remainingMask)) {
                 rWaiter = rWaiter ?: state.readWaiter
                 wWaiter = wWaiter ?: state.writeWaiter
                 state = state.copy(readWaiter = null, writeWaiter = null, readReady = true, writeReady = true)
@@ -307,7 +317,7 @@ public class SocketReadinessCoordinator(
     private fun rearmRemainingAfterHalfCloseLocked(): Thread? {
         if (!state.registered) return null
         val remainingMask = state.combinedEpollMask()
-        if (remainingMask == 0 || poller.tryRearm(token, fd.value, remainingMask)) {
+        if (remainingMask == 0 || poller.tryRearm(token, fd, remainingMask)) {
             return null
         }
         val extraWaiter = state.readWaiter ?: state.writeWaiter
@@ -333,7 +343,7 @@ public class SocketReadinessCoordinator(
                     val shouldClose = state.shouldCloseDescriptor()
                     if (shouldClose && state.registered) {
                         state = state.copy(registered = false)
-                        cleanup.attempt { poller.unregister(token, fd.value) }
+                        cleanup.attempt { poller.unregister(token, fd) }
                     }
                     shouldClose
                 }
@@ -369,18 +379,28 @@ public class SocketReadinessCoordinator(
     }
 
     private fun <T> withEpollStateLock(block: () -> T): T {
-        val acquired =
-            try {
-                epollStateLock.tryLock(EPOLL_STATE_LOCK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            } catch (interrupted: InterruptedException) {
-                Thread.currentThread().interrupt()
-                error("Interrupted acquiring socket epoll state lock (${interrupted.message ?: interrupted.javaClass.simpleName})")
-            }
-        check(acquired) { "Timed out acquiring socket epoll state lock" }
+        val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(EPOLL_STATE_LOCK_TIMEOUT_SECONDS)
+        var wasInterrupted = Thread.interrupted()
+        var acquired = false
         try {
+            while (!acquired) {
+                val remainingNanos = deadlineNanos - System.nanoTime()
+                if (remainingNanos <= 0L) break
+                try {
+                    acquired = epollStateLock.tryLock(remainingNanos, TimeUnit.NANOSECONDS)
+                } catch (_: InterruptedException) {
+                    wasInterrupted = true
+                }
+            }
+            check(acquired) { "Timed out acquiring socket epoll state lock" }
             return block()
         } finally {
-            epollStateLock.unlock()
+            if (acquired) {
+                epollStateLock.unlock()
+            }
+            if (wasInterrupted) {
+                Thread.currentThread().interrupt()
+            }
         }
     }
 
@@ -456,6 +476,7 @@ public class SubprocessSocketChannel(
 
     @Throws(IOException::class)
     override fun close() {
+        coordinator.markExplicitClose()
         cleanable.clean()
     }
 }

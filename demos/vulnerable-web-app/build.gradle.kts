@@ -65,6 +65,9 @@ tasks.withType<Test> {
     useJUnitPlatform()
     // Fresh JVM permission-evidence fixtures require deterministic native diagnostics.
     environment("LC_ALL", "C")
+    // Spring Boot demo installs permanent USER_NOTIF filters served by the shared JVM-lifetime
+    // ProfilerDaemon until the JVM shutdown hook runs; external consumers cannot call internal test teardown.
+    systemProperty("mazewall.leakAudit.descendants", "false")
     dependsOn(tasks.named("bootJar"))
 }
 

@@ -186,9 +186,9 @@ public object RealNativeProcess : NativeProcess {
     }
 
     override fun pidfdOpen(
-        pid: Int,
+        pid: io.mazewall.platform.lifecycle.Pid,
         flags: Int,
-    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = SyscallInvoker.pidfdOpen(PIDFD_OPEN, pid, flags).recordDescriptorAcquisition()
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = SyscallInvoker.pidfdOpen(PIDFD_OPEN, pid.value, flags).recordDescriptorAcquisition()
 
     override fun pidfdGetFd(
         pidfd: FileDescriptor<*, FdState.Open, FdOwnership>,

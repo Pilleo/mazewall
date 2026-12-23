@@ -1,5 +1,7 @@
 package io.mazewall.platform.fd
 
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeSyscallException
 import org.junit.jupiter.api.Test
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
@@ -130,6 +132,162 @@ class ResourceRetirementTest {
             assertTrue(FdEpoch.snapshotOwned().none { it.fd == syntheticFd && it.generation == gen })
         } finally {
             if (prev == null) System.clearProperty("mazewall.leakAudit") else System.setProperty("mazewall.leakAudit", prev)
+        }
+    }
+
+    @Test
+    fun `runWithCleanup executes cleanup on normal return and merges failures fatal-first`() {
+        var cleaned = false
+        val value = ResourceRetirement.runWithCleanup(
+            action = { 42 },
+            cleanup = { attempt { cleaned = true } },
+        )
+        assertEquals(42, value)
+        assertTrue(cleaned)
+
+        val cleanupErr = IOException("cleanup failed")
+        val thrownOnReturn = assertFailsWith<IOException> {
+            ResourceRetirement.runWithCleanup(
+                action = { 7 },
+                cleanup = { attempt { throw cleanupErr } },
+            )
+        }
+        assertSame(cleanupErr, thrownOnReturn)
+
+        val actionErr = IllegalStateException("action failed")
+        val thrownNonFatal = assertFailsWith<IllegalStateException> {
+            ResourceRetirement.runWithCleanup(
+                action = { throw actionErr },
+                cleanup = { attempt { throw IOException("secondary") } },
+            )
+        }
+        assertSame(actionErr, thrownNonFatal)
+        assertEquals(1, thrownNonFatal.suppressed.size)
+
+        val fatalCleanup = AssertionError("fatal cleanup")
+        val thrownFatal = assertFailsWith<AssertionError> {
+            ResourceRetirement.runWithCleanup(
+                action = { throw IllegalStateException("non-fatal action") },
+                cleanup = { attempt { throw fatalCleanup } },
+            )
+        }
+        assertSame(fatalCleanup, thrownFatal)
+    }
+
+    @Test
+    fun `closeMerging handles clean close, null primary, non-fatal suppression, and fatal promotion`() {
+        var closed = false
+        ResourceRetirement.closeMerging(AutoCloseable { closed = true }, primary = null)
+        assertTrue(closed)
+
+        val closeErr = IOException("close err")
+        val noPrimary = assertFailsWith<IOException> {
+            ResourceRetirement.closeMerging(AutoCloseable { throw closeErr }, primary = null)
+        }
+        assertSame(closeErr, noPrimary)
+
+        val primary = IllegalStateException("primary")
+        ResourceRetirement.closeMerging(AutoCloseable { throw IOException("suppressed") }, primary = primary)
+        assertEquals(1, primary.suppressed.size)
+
+        val fatalClose = AssertionError("fatal close")
+        val promoted = assertFailsWith<AssertionError> {
+            ResourceRetirement.closeMerging(AutoCloseable { throw fatalClose }, primary = IllegalStateException("non-fatal"))
+        }
+        assertSame(fatalClose, promoted)
+    }
+
+    @Test
+    fun `RollbackScope bindFd closes live descriptor once and skips already-closed descriptor`() {
+        val closedFds = mutableListOf<Int>()
+        val fakeFs = FakeCloseFileSystem(closedFds)
+        val liveFd = FileDescriptor.acquiredSynthetic(999_201, FileDescriptorRole.Generic)
+        val alreadyClosed = FileDescriptor.acquiredSynthetic(999_202, FileDescriptorRole.Generic)
+        alreadyClosed.markClosed()
+        val failure = IllegalStateException("rollback trigger")
+        val thrown = assertFailsWith<IllegalStateException> {
+            ResourceRetirement.transaction {
+                val _ = bindFd(liveFd, fakeFs)
+                val _ = bindFd(alreadyClosed, fakeFs)
+                throw failure
+            }
+        }
+        assertSame(failure, thrown)
+        assertEquals(listOf(999_201), closedFds)
+        assertEquals(false, liveFd.isLiveForIo())
+
+        val failingFd = FileDescriptor.acquiredSynthetic(999_203, FileDescriptorRole.Generic)
+        val errFs = FakeCloseFileSystem(closedFds, errno = 9)
+        val scope = RollbackScope()
+        val _ = scope.bindFd(failingFd, errFs)
+        assertFailsWith<NativeSyscallException> { scope.closeAll() }
+    }
+
+    @Test
+    fun `ResourceRetirement preserves InterruptedException status across cleanup and finish`() {
+        try {
+            val retirement = ResourceRetirement()
+            retirement.record(InterruptedException("boom"))
+            assertNotNull(retirement.failure)
+            assertEquals(false, Thread.currentThread().isInterrupted)
+            val failure = retirement.finishFailure()
+            assertTrue(failure is InterruptedException)
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally {
+            Thread.interrupted()
+        }
+
+        try {
+            Thread.currentThread().interrupt()
+            val preInterrupted = ResourceRetirement()
+            assertEquals(false, Thread.currentThread().isInterrupted)
+            preInterrupted.finish()
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    private class FakeCloseFileSystem(
+        private val closedFds: MutableList<Int>,
+        private val errno: Int = 0,
+    ) : io.mazewall.platform.engine.NativeFileSystem {
+        override fun open(
+            path: io.mazewall.ffi.memory.ManagedSegment,
+            flags: io.mazewall.platform.lifecycle.OpenFlags,
+            mode: Int,
+        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = throw UnsupportedOperationException()
+
+        override fun openat(
+            dirfd: FileDescriptor<*, FdState.Open, FdOwnership>,
+            path: io.mazewall.ffi.memory.ManagedSegment,
+            flags: io.mazewall.platform.lifecycle.OpenFlags,
+            mode: Int,
+        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = throw UnsupportedOperationException()
+
+        override fun readlink(
+            path: io.mazewall.ffi.memory.ManagedSegment,
+            buf: io.mazewall.ffi.memory.ManagedSegment,
+            bufsiz: Long,
+        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = throw UnsupportedOperationException()
+
+        override fun mmap(
+            addr: Long,
+            length: Long,
+            prot: io.mazewall.platform.lifecycle.MmapProt,
+            flags: io.mazewall.platform.lifecycle.MmapFlags,
+            fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+            offset: Long,
+        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = throw UnsupportedOperationException()
+
+        override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+            closedFds += fd.value
+            val _ = FdEpoch.retire(fd.value, fd.generation)
+            return if (errno == 0) {
+                LinuxNative.SyscallResult.Success(0L)
+            } else {
+                LinuxNative.SyscallResult.Error(errno, -1L)
+            }
         }
     }
 }

@@ -12,7 +12,7 @@ object TestFileDescriptors {
         value: Int,
         role: R,
         arena: NativeArena? = null,
-    ): FileDescriptor<R, FdState.Open, FdOwnership.Owned> = FileDescriptor.acquired(value, role, arena)
+    ): FileDescriptor<R, FdState.Open, FdOwnership.Owned> = FileDescriptor.acquiredSynthetic(value, role, arena)
 
     inline fun <reified R : FileDescriptorRole> replace(
         value: Int,
@@ -35,7 +35,7 @@ object TestFileDescriptors {
 
 fun LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>.testAcquisition(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
     when (this) {
-        is LinuxNative.SyscallResult.Success -> LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(value).recordDescriptorAcquisition()
+        is LinuxNative.SyscallResult.Success -> LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(value).recordDescriptorAcquisition(synthetic = true)
         is LinuxNative.SyscallResult.Error -> this
     }
 

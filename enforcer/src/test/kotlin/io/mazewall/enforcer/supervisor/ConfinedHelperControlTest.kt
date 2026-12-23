@@ -320,10 +320,14 @@ class ConfinedHelperControlTest {
             }
 
             override fun close() {
-                daemon.triggerGlobalShutdown("parent fixture")
-                thread.join(10_000)
-                check(!thread.isAlive)
-                ended.get(1, TimeUnit.SECONDS)
+                try {
+                    daemon.triggerGlobalShutdown("parent fixture")
+                    thread.join(10_000)
+                    check(!thread.isAlive)
+                    ended.get(1, TimeUnit.SECONDS)
+                } finally {
+                    daemon.close()
+                }
             }
         }
 

@@ -269,7 +269,7 @@ public interface NativeProcess {    public fun gettid(): io.mazewall.platform.li
     public fun prctl(command: io.mazewall.platform.syscall.PrctlCommand): SyscallResult<Long, SyscallHandledState.Unhandled>
 
     public fun pidfdOpen(
-        pid: Int,
+        pid: io.mazewall.platform.lifecycle.Pid,
         flags: Int,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 

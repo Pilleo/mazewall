@@ -683,7 +683,11 @@ internal class LiveDispatcherB7QualificationTest {
         private val loader: URLClassLoader,
     ) : AutoCloseable {
         override fun close() {
-            loader.close()
+            try {
+                runtime.close()
+            } finally {
+                loader.close()
+            }
         }
     }
 

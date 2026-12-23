@@ -196,10 +196,10 @@ class TraceeAuthorityNativeContractTest {
         val tid = LinuxNative.process.gettid().value
         val process = object : NativeProcess by LinuxNative.process {
             override fun pidfdOpen(
-                pid: Int,
+                pid: io.mazewall.platform.lifecycle.Pid,
                 flags: Int,
             ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                assertEquals(tid, pid)
+                assertEquals(tid, pid.value)
                 assertEquals(NativeConstants.PIDFD_THREAD, flags)
                 return LinuxNative.SyscallResult.Error(NativeConstants.EINVAL, -1)
             }

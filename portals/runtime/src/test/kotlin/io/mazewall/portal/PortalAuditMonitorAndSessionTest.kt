@@ -76,7 +76,9 @@ class PortalAuditMonitorAndSessionTest {
         val reader = PortalDenialReader(enabled = true)
         val config = PortalDenialObservation(Path.of("/tmp/unused-audit.sock"), collectorUser = "root", required = false)
         val monitor = PortalAuditMonitor(config, reader)
-        monitor.requireCoverage(UUID.randomUUID())
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow {
+            monitor.requireCoverage(UUID.randomUUID())
+        }
     }
 
     @Test

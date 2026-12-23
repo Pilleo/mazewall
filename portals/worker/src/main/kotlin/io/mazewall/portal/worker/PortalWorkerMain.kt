@@ -250,7 +250,10 @@ public object PortalWorkerMain {
         policies: () -> Array<Policy<*, Uncompiled>>,
     ) {
         val args = arrayOf(socketPath)
-        val plan = (parseWorkerLaunchPlan(args) as WorkerLaunchDecision.Ready).plan
+        val plan = when (val decision = parseWorkerLaunchPlan(args)) {
+            is WorkerLaunchDecision.Ready -> decision.plan
+            WorkerLaunchDecision.MissingSocket -> error("Missing socket path for standalone profile")
+        }
         start(args, plan = plan) { ContainedExecutors.installOnDedicatedProcess(*policies()) }
     }
 

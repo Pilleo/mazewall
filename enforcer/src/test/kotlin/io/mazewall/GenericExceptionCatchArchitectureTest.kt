@@ -158,6 +158,7 @@ class GenericExceptionCatchArchitectureTest {
                 "io.mazewall.ffi.internal.RealNativeStackContexts" to setOf("matchArguments", "invokeMatchArguments", "setup", "completion"),
                 "io.mazewall.ffi.internal.RealNativeStackContexts\$Companion" to setOf("runBootstrap"),
                 "io.mazewall.ffi.internal.ProductionDeploymentVerifier" to setOf("observe", "observeChecked", "observeV2", "measureClasspath", "checkManagedLayout", "sha256File"),
+                "io.mazewall.ffi.memory.NativeArena\$Companion" to setOf("withConfined"),
                 "io.mazewall.ffi.networking.SeccompConnection" to setOf("closeDescriptor"),
                 "io.mazewall.ffi.networking.SupervisorSocketUtils" to setOf("connectDescriptorWithRetry"),
                 "io.mazewall.platform.subprocess.ElfInterpreterParser" to setOf("parse"),

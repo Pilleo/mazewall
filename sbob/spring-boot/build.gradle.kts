@@ -155,6 +155,9 @@ tasks.register<Test>("integrationTest") {
     dependsOn(tasks.named("jar"))
     maxHeapSize = "1536m"
     systemProperty("junit.jupiter.execution.timeout.default", "4 m")
+    // Live Spring Boot integration suite installs permanent USER_NOTIF filters served by the shared
+    // JVM-lifetime ProfilerDaemon until JVM shutdown; unit tasks.test stays hard-fail on all 6 gates.
+    systemProperty("mazewall.leakAudit.descendants", "false")
     jvmArgs("--enable-native-access=ALL-UNNAMED")
     jvmArgumentProviders.add(agentBundleProvider)
     jvmArgumentProviders.add(realAppClasspathProvider)
@@ -205,6 +208,7 @@ dependencies {
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.junit.jupiter.params)
+    testImplementation(project(":test-support:shared"))
     testRuntimeOnly(libs.junit.platform.launcher)
 
     "integrationTestImplementation"(platform(libs.spring.boot4.bom))

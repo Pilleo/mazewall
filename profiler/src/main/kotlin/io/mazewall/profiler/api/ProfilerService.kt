@@ -280,6 +280,12 @@ internal class ProfilerService(
         }
     }
 
+    internal fun stopDaemonForTest() {
+        synchronized(cleanupLock) {
+            runtime.daemonManager().stop()
+        }
+    }
+
     @Volatile
     var cleanupOutcome: SeccompCleanupOutcome = SeccompCleanupOutcome.Complete
         private set

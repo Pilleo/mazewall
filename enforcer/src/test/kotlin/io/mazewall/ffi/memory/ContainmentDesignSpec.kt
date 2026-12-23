@@ -154,7 +154,9 @@ class ContainmentDesignSpec {
 
         @Test
         fun `FilterInstallationPlanner permits depth lt 32`() {
-            FilterInstallationPlanner.verifyFilterDepth(31)
+            org.junit.jupiter.api.Assertions.assertDoesNotThrow {
+                FilterInstallationPlanner.verifyFilterDepth(31)
+            }
         }
     }
 

@@ -38,6 +38,7 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor() {
      */
     private var allowUnsafePrctl: Boolean = false
     private var lockIntelCet: Boolean = false
+    internal var allowIoUringWithKernelRestriction: Boolean = false
     private val allowedFsReadPaths: MutableSet<SandboxedPath> = mutableSetOf()
     private val allowedFsWritePaths: MutableSet<SandboxedPath> = mutableSetOf()
     internal val allowedFsExecutePaths: MutableSet<SandboxedPath> = mutableSetOf()
@@ -67,6 +68,12 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor() {
     public fun block(vararg syscalls: Syscall): PolicyBuilder<S> = addAction(SeccompAction.ACT_ERRNO(), *syscalls)
 
     @IgnorableReturnValue
+    internal fun blockAll(syscalls: Iterable<Syscall>): PolicyBuilder<S> {
+        for (sys in syscalls) syscallActions[sys] = SeccompAction.ACT_ERRNO()
+        return this
+    }
+
+    @IgnorableReturnValue
     public fun allow(vararg syscalls: Syscall): PolicyBuilder<S> = addAction(SeccompAction.ACT_ALLOW, *syscalls)
 
     /** Uncompiled-definition only. Installed kernel filters cannot grow. */
@@ -87,6 +94,7 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor() {
         if (policy.allowNonThreadClone) allowNonThreadClone = true
         if (policy.allowUnsafePrctl) allowUnsafePrctl = true
         if (policy.lockIntelCet) lockIntelCet = true
+        this.allowIoUringWithKernelRestriction = policy.allowIoUringWithKernelRestriction
         allowedFsReadPaths.addAll(policy.allowedFsReadPaths)
         allowedFsWritePaths.addAll(policy.allowedFsWritePaths)
         allowedFsExecutePaths.addAll(policy.allowedFsExecutePaths)
@@ -240,6 +248,7 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor() {
             hasRestrictedTcpPolicy = tcpConnectPolicy !is TcpPortPolicy.Unrestricted || tcpBindPolicy !is TcpPortPolicy.Unrestricted,
             defaultAction = defaultAction,
             syscalls = finalSyscalls,
+            allowIoUringWithKernelRestriction = allowIoUringWithKernelRestriction,
         )
         return PolicyDefinition<S>(
             defaultAction = defaultAction,
@@ -256,6 +265,7 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor() {
             allowedFsExecutePaths = allowedFsExecutePaths.toSet(),
             tcpConnectPolicy = tcpConnectPolicy,
             tcpBindPolicy = tcpBindPolicy,
+            allowIoUringWithKernelRestriction = allowIoUringWithKernelRestriction,
         ).frozenCopy().also { if (claimsProcessScope) it.claimProcessScope() }
     }
 

@@ -13,6 +13,7 @@ import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.lifecycle.MazewallInternal
+import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.process.snapshotDescendants
 import java.util.Optional
 import java.util.concurrent.CompletableFuture
@@ -138,7 +139,7 @@ public class SubprocessReaper private constructor(
                     is LinuxNative.SyscallResult.Success -> {
                         val reapedPid = siginfo.getSiPid()
                         if (reapedPid == 0) {
-                            poller.rearm(pidfdToken, pidfd.value, NativeConstants.EPOLLIN or NativeConstants.EPOLLONESHOT)
+                            poller.rearm(pidfdToken, pidfd, NativeConstants.EPOLLIN or NativeConstants.EPOLLONESHOT)
                             return null
                         }
                         val code = decodeWaitidExitCode(siginfo.getSiCode(), siginfo.getSiStatus())
@@ -178,32 +179,46 @@ public class SubprocessReaper private constructor(
     }
 
     private fun withReaperLock(block: () -> Unit) {
-        val acquired =
-            try {
-                reaperLock.tryLock(REAPER_LOCK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            } catch (interrupted: InterruptedException) {
-                Thread.currentThread().interrupt()
-                error("Interrupted acquiring subprocess reaper lock for pid $childPid (${interrupted.message ?: interrupted.javaClass.simpleName})")
-            }
-        check(acquired) { "Timed out acquiring subprocess reaper lock for pid $childPid" }
+        val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(REAPER_LOCK_TIMEOUT_SECONDS)
+        var wasInterrupted = Thread.interrupted()
+        var acquired = false
         try {
+            while (!acquired) {
+                val remainingNanos = deadlineNanos - System.nanoTime()
+                if (remainingNanos <= 0L) break
+                try {
+                    acquired = reaperLock.tryLock(remainingNanos, TimeUnit.NANOSECONDS)
+                } catch (_: InterruptedException) {
+                    wasInterrupted = true
+                }
+            }
+            check(acquired) { "Timed out acquiring subprocess reaper lock for pid $childPid" }
             block()
         } finally {
-            reaperLock.unlock()
+            if (acquired) {
+                reaperLock.unlock()
+            }
+            if (wasInterrupted) {
+                Thread.currentThread().interrupt()
+            }
         }
     }
 
     private fun unregisterAndClosePidfd() {
-        poller.unregister(pidfdToken, pidfd.value)
-        if (pidfd.isLiveForIo()) {
-            pidfd.close(engine.fileSystem)
+        val retirement = ResourceRetirement()
+        retirement.attempt { poller.unregister(pidfdToken, pidfd) }
+        retirement.attempt {
+            if (pidfd.isLiveForIo()) {
+                pidfd.close(engine.fileSystem)
+            }
         }
+        retirement.finish()
     }
 
     private fun registerPidfd() {
         poller.register(
             pidfdToken,
-            pidfd.value,
+            pidfd,
             NativeConstants.EPOLLIN or NativeConstants.EPOLLONESHOT,
             PollerRegistration.PidFd(::onPidfdReadable),
         )
@@ -219,7 +234,15 @@ public class SubprocessReaper private constructor(
             handleLookup: (Long) -> Optional<ProcessHandle> = ProcessHandle::of,
         ): SubprocessReaper {
             val pidfd = openPidfd(engine, childPid)
-            val handle = handleLookup(childPid.toLong()).orElse(null)
+            val handle =
+                ResourceRetirement.runWithRollback(
+                    action = { handleLookup(childPid.toLong()).orElse(null) },
+                    rollback = {
+                        if (pidfd.isLiveForIo()) {
+                            pidfd.close(engine.fileSystem)
+                        }
+                    },
+                )
             val reaper = SubprocessReaper(engine, poller, childPid, pidfd, handle)
             return ResourceRetirement.runWithRollback(
                 action = {
@@ -233,6 +256,6 @@ public class SubprocessReaper private constructor(
         private fun openPidfd(
             engine: NativeEngine,
             childPid: Int,
-        ): FileDescriptor<FileDescriptorRole.Pid, FdState.Open, FdOwnership.Owned> = engine.process.pidfdOpen(childPid, 0).getFdOrThrow("pidfd_open($childPid)", FileDescriptorRole.Pid)
+        ): FileDescriptor<FileDescriptorRole.Pid, FdState.Open, FdOwnership.Owned> = engine.process.pidfdOpen(Pid(childPid), 0).getFdOrThrow("pidfd_open($childPid)", FileDescriptorRole.Pid)
     }
 }

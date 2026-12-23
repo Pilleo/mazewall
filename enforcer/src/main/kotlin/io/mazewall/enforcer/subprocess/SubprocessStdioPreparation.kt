@@ -12,7 +12,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
-import io.mazewall.platform.fd.close
+import io.mazewall.platform.fd.RollbackScope
 import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.subprocess.Dup2Binding
 import io.mazewall.platform.subprocess.MIN_SAFE_CHILD_FD
@@ -20,7 +20,7 @@ import io.mazewall.platform.subprocess.STDERR_FD
 import io.mazewall.platform.subprocess.configureNonBlockingPipeFd
 import io.mazewall.platform.subprocess.duplicateHostFdToSafeSlot
 import io.mazewall.platform.subprocess.isHostFdOpen
-import io.mazewall.platform.subprocess.normalizeChildStdioFd
+import io.mazewall.platform.subprocess.normalizeFd
 import java.lang.ProcessBuilder.Redirect
 import java.nio.file.Path
 
@@ -52,62 +52,58 @@ internal object SubprocessStdioPreparation {
         spec: ProcessSandboxSpec,
         engine: NativeEngine,
         minSafeFd: Int = MIN_SAFE_CHILD_FD,
-    ): PreparedStdio {
-        val hostStdioOpen = BooleanArray(MIN_SAFE_CHILD_FD) { fdNum -> isHostFdOpen(engine, fdNum) }
-        val childOwned = mutableListOf<OwnedAnyFd>()
-        val bindings = mutableListOf<Dup2Binding>()
-        var parentStdin: OwnedPipeFd? = null
-        var parentStdout: OwnedPipeFd? = null
-        var parentStderr: OwnedPipeFd? = null
-        var parentProxy: OwnedUnixSocketFd? = null
+    ): PreparedStdio =
+        ResourceRetirement.transaction {
+            val hostStdioOpen = BooleanArray(MIN_SAFE_CHILD_FD) { fdNum -> isHostFdOpen(engine, fdNum) }
+            val childOwned = mutableListOf<OwnedAnyFd>()
+            val bindings = mutableListOf<Dup2Binding>()
+            var parentStdin: OwnedPipeFd? = null
+            var parentStdout: OwnedPipeFd? = null
+            var parentStderr: OwnedPipeFd? = null
+            var parentProxy: OwnedUnixSocketFd? = null
 
-        return ResourceRetirement.runWithRollback(
-            action = {
-                prepareInputRedirect(spec.stdinRedirect, engine, childOwned, bindings, hostStdioOpen[STDIN_FD], minSafeFd) { parentStdin = it }
-                val stdoutSourceFd =
-                    prepareOutputRedirect(
-                        redirect = spec.stdoutRedirect,
-                        targetFd = STDOUT_FD,
-                        engine = engine,
-                        childOwned = childOwned,
-                        bindings = bindings,
-                        hostTargetOpen = hostStdioOpen[STDOUT_FD],
-                        minSafeFd = minSafeFd,
-                    ) { parentStdout = it }
-                if (spec.redirectErrorStream) {
-                    bindMergedStderr(stdoutSourceFd, engine, childOwned, bindings, minSafeFd)
-                } else {
-                    val _ = prepareOutputRedirect(
-                        redirect = spec.stderrRedirect,
-                        targetFd = STDERR_FD,
-                        engine = engine,
-                        childOwned = childOwned,
-                        bindings = bindings,
-                        hostTargetOpen = hostStdioOpen[STDERR_FD],
-                        minSafeFd = minSafeFd,
-                    ) { parentStderr = it }
-                }
-                prepareProxy(spec.networkPolicy, engine, minSafeFd)?.let { proxy ->
-                    childOwned.add(proxy.childProxyFd)
-                    bindings.add(proxy.binding)
-                    parentProxy = proxy.parentProxyFd
-                }
-                PreparedStdio(
+            prepareInputRedirect(spec.stdinRedirect, engine, childOwned, bindings, hostStdioOpen[STDIN_FD], minSafeFd) { parentStdin = it }
+            val stdoutSourceFd =
+                prepareOutputRedirect(
+                    redirect = spec.stdoutRedirect,
+                    targetFd = STDOUT_FD,
+                    engine = engine,
+                    childOwned = childOwned,
                     bindings = bindings,
-                    childOwnedFds = childOwned,
-                    parentStdinFd = parentStdin,
-                    parentStdoutFd = parentStdout,
-                    parentStderrFd = parentStderr,
-                    parentProxyFd = parentProxy,
-                )
-            },
-            rollback = {
-                SubprocessLauncher.closeDescriptorsQuietly(engine, listOfNotNull(parentStdin, parentStdout, parentStderr, parentProxy) + childOwned)
-            },
-        )
-    }
+                    hostTargetOpen = hostStdioOpen[STDOUT_FD],
+                    minSafeFd = minSafeFd,
+                ) { parentStdout = it }
+            if (spec.redirectErrorStream) {
+                bindMergedStderr(stdoutSourceFd, engine, childOwned, bindings, minSafeFd)
+            } else {
+                val _ = prepareOutputRedirect(
+                    redirect = spec.stderrRedirect,
+                    targetFd = STDERR_FD,
+                    engine = engine,
+                    childOwned = childOwned,
+                    bindings = bindings,
+                    hostTargetOpen = hostStdioOpen[STDERR_FD],
+                    minSafeFd = minSafeFd,
+                ) { parentStderr = it }
+            }
+            prepareProxy(spec.networkPolicy, engine, minSafeFd)?.let { proxy ->
+                val childProxy = bindFd(proxy.childProxyFd, engine.fileSystem)
+                val parentProxyBound = proxy.parentProxyFd?.let { bindFd(it, engine.fileSystem) }
+                childOwned.add(childProxy)
+                bindings.add(proxy.binding)
+                parentProxy = parentProxyBound
+            }
+            PreparedStdio(
+                bindings = bindings,
+                childOwnedFds = childOwned,
+                parentStdinFd = parentStdin,
+                parentStdoutFd = parentStdout,
+                parentStderrFd = parentStderr,
+                parentProxyFd = parentProxy,
+            )
+        }
 
-    private fun prepareInputRedirect(
+    private fun RollbackScope.prepareInputRedirect(
         redirect: Redirect,
         engine: NativeEngine,
         childOwned: MutableList<OwnedAnyFd>,
@@ -119,17 +115,19 @@ internal object SubprocessStdioPreparation {
         val redirectType: Redirect.Type = redirect.type()
         when (redirectType) {
             Redirect.Type.PIPE -> {
-                val (readEnd, writeEnd) = createPipePair(engine)
+                val (rawReadEnd, rawWriteEnd) = createPipePair(engine)
+                val writeEnd = bindFd(rawWriteEnd, engine.fileSystem)
+                val readEnd = bindFd(rawReadEnd, engine.fileSystem)
                 onParentPipe(writeEnd)
-                configurePipeNonBlocking(engine, writeEnd, closeOnFailure = listOf(readEnd, writeEnd))
-                val normalizedChild = normalizeOrRollback(engine, readEnd, extraClose = writeEnd, minSafeFd = minSafeFd)
+                configureNonBlockingPipeFd(engine, writeEnd)
+                val normalizedChild = normalizeFd(engine, readEnd, FileDescriptorRole.Pipe, minSafeFd)
                 childOwned.add(normalizedChild)
                 bindings.add(Dup2Binding(normalizedChild.value, STDIN_FD))
             }
             Redirect.Type.INHERIT -> {
                 if (!hostStdinOpen) {
                     val nullFd = openRedirectFile(engine, DEV_NULL_PATH.toString(), NativeConstants.O_RDONLY or NativeConstants.O_CLOEXEC, 0)
-                    val normalized = normalizeChildStdioFd(engine, nullFd, FileDescriptorRole.Generic, minSafeFd)
+                    val normalized = normalizeFd(engine, nullFd, FileDescriptorRole.Generic, minSafeFd)
                     childOwned.add(normalized)
                     bindings.add(Dup2Binding(normalized.value, STDIN_FD))
                 }
@@ -137,7 +135,7 @@ internal object SubprocessStdioPreparation {
             Redirect.Type.READ -> {
                 val file = requireNotNull(redirect.file()) { "Redirect.Type.READ requires a non-null file" }
                 val fileFd = openRedirectFile(engine, file.path, NativeConstants.O_RDONLY or NativeConstants.O_CLOEXEC, 0)
-                val normalized = normalizeChildStdioFd(engine, fileFd, FileDescriptorRole.Generic, minSafeFd)
+                val normalized = normalizeFd(engine, fileFd, FileDescriptorRole.Generic, minSafeFd)
                 childOwned.add(normalized)
                 bindings.add(Dup2Binding(normalized.value, STDIN_FD))
             }
@@ -146,7 +144,7 @@ internal object SubprocessStdioPreparation {
         }
     }
 
-    private fun prepareOutputRedirect(
+    private fun RollbackScope.prepareOutputRedirect(
         redirect: Redirect,
         targetFd: Int,
         engine: NativeEngine,
@@ -158,7 +156,7 @@ internal object SubprocessStdioPreparation {
     ): Int? {
         if (redirect == Redirect.DISCARD) {
             val nullFd = openRedirectFile(engine, DEV_NULL_PATH.toString(), NativeConstants.O_WRONLY or NativeConstants.O_CLOEXEC, 0)
-            val normalized = normalizeChildStdioFd(engine, nullFd, FileDescriptorRole.Generic, minSafeFd)
+            val normalized = normalizeFd(engine, nullFd, FileDescriptorRole.Generic, minSafeFd)
             childOwned.add(normalized)
             bindings.add(Dup2Binding(normalized.value, targetFd))
             return normalized.value
@@ -166,9 +164,11 @@ internal object SubprocessStdioPreparation {
         val redirectType: Redirect.Type = redirect.type()
         return when (redirectType) {
             Redirect.Type.PIPE -> {
-                val (readEnd, writeEnd) = createPipePair(engine)
-                configurePipeNonBlocking(engine, readEnd, closeOnFailure = listOf(readEnd, writeEnd))
-                val normalizedChild = normalizeOrRollback(engine, writeEnd, extraClose = readEnd, minSafeFd = minSafeFd)
+                val (rawReadEnd, rawWriteEnd) = createPipePair(engine)
+                val readEnd = bindFd(rawReadEnd, engine.fileSystem)
+                val writeEnd = bindFd(rawWriteEnd, engine.fileSystem)
+                configureNonBlockingPipeFd(engine, readEnd)
+                val normalizedChild = normalizeFd(engine, writeEnd, FileDescriptorRole.Pipe, minSafeFd)
                 childOwned.add(normalizedChild)
                 bindings.add(Dup2Binding(normalizedChild.value, targetFd))
                 onParentPipe(readEnd)
@@ -179,7 +179,7 @@ internal object SubprocessStdioPreparation {
                     null
                 } else {
                     val nullFd = openRedirectFile(engine, DEV_NULL_PATH.toString(), NativeConstants.O_WRONLY or NativeConstants.O_CLOEXEC, 0)
-                    val normalized = normalizeChildStdioFd(engine, nullFd, FileDescriptorRole.Generic, minSafeFd)
+                    val normalized = normalizeFd(engine, nullFd, FileDescriptorRole.Generic, minSafeFd)
                     childOwned.add(normalized)
                     bindings.add(Dup2Binding(normalized.value, targetFd))
                     normalized.value
@@ -190,7 +190,7 @@ internal object SubprocessStdioPreparation {
                 val modeFlag = if (redirect.type() == Redirect.Type.APPEND) NativeConstants.O_APPEND else NativeConstants.O_TRUNC
                 val flags = NativeConstants.O_WRONLY or NativeConstants.O_CREAT or modeFlag or NativeConstants.O_CLOEXEC
                 val fileFd = openRedirectFile(engine, file.path, flags, NativeConstants.DEFAULT_FILE_CREATE_MODE)
-                val normalized = normalizeChildStdioFd(engine, fileFd, FileDescriptorRole.Generic, minSafeFd)
+                val normalized = normalizeFd(engine, fileFd, FileDescriptorRole.Generic, minSafeFd)
                 childOwned.add(normalized)
                 bindings.add(Dup2Binding(normalized.value, targetFd))
                 normalized.value
@@ -199,7 +199,7 @@ internal object SubprocessStdioPreparation {
         }
     }
 
-    private fun bindMergedStderr(
+    private fun RollbackScope.bindMergedStderr(
         stdoutSourceFd: Int?,
         engine: NativeEngine,
         childOwned: MutableList<OwnedAnyFd>,
@@ -210,21 +210,10 @@ internal object SubprocessStdioPreparation {
             bindings.add(Dup2Binding(stdoutSourceFd, STDERR_FD))
             return
         }
-        val duped = duplicateHostFdToSafeSlot(engine, STDOUT_FD, minSafeFd)
+        val duped = bindFd(duplicateHostFdToSafeSlot(engine, STDOUT_FD, minSafeFd), engine.fileSystem)
         childOwned.add(duped)
         bindings.add(Dup2Binding(duped.value, STDERR_FD))
     }
-
-    private fun normalizeOrRollback(
-        engine: NativeEngine,
-        childPipe: OwnedPipeFd,
-        extraClose: OwnedPipeFd,
-        minSafeFd: Int,
-    ): OwnedPipeFd =
-        ResourceRetirement.runWithRollback(
-            action = { normalizeChildStdioFd(engine, childPipe, FileDescriptorRole.Pipe, minSafeFd) },
-            rollback = { SubprocessLauncher.closeDescriptorsQuietly(engine, listOf(extraClose)) },
-        )
 
     private fun createPipePair(engine: NativeEngine): Pair<OwnedPipeFd, OwnedPipeFd> =
         NativeArena.ofConfined().use { arena ->
@@ -233,17 +222,6 @@ internal object SubprocessStdioPreparation {
                 .pipe2(pipeFds, NativeConstants.O_CLOEXEC)
                 .getFdPairOrThrow("pipe2", FileDescriptorRole.Pipe)
         }
-
-    private fun configurePipeNonBlocking(
-        engine: NativeEngine,
-        pipeFd: OwnedPipeFd,
-        closeOnFailure: List<OwnedAnyFd>,
-    ) {
-        ResourceRetirement.runWithRollback(
-            action = { configureNonBlockingPipeFd(engine, pipeFd) },
-            rollback = { SubprocessLauncher.closeDescriptorsQuietly(engine, closeOnFailure) },
-        )
-    }
 
     private fun openRedirectFile(
         engine: NativeEngine,

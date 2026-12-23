@@ -125,10 +125,9 @@ internal class PreparedLandlock private constructor(
         }
         val fd = acquiredRuleset ?: return
         check(fd.isLiveForIo()) { "Owned acquisition ruleset has already retired" }
-        environment.native.fileSystem
-            .close(fd)
-            .getOrThrow("close failed prepared ruleset")
+        val result = environment.native.fileSystem.close(fd)
         fd.markClosed()
+        result.getOrThrow("close failed prepared ruleset")
     }
 
     internal fun mapRetainedAcquisition(
@@ -228,10 +227,11 @@ internal class PreparedLandlock private constructor(
         }
         check(fd.isLiveForIo())
         direct.phase = DirectPhase.CloseDispatched
-        direct.environment.native.fileSystem
-            .close(fd)
-            .getOrThrow("close direct Landlock ruleset")
+        val result =
+            direct.environment.native.fileSystem
+                .close(fd)
         fd.markClosed()
+        result.getOrThrow("close direct Landlock ruleset")
     }
 
     @Synchronized
@@ -242,10 +242,11 @@ internal class PreparedLandlock private constructor(
                 check(ownership == ResourceOwnership.Borrowed)
                 val fd = acquiredRuleset ?: return
                 check(fd.isLiveForIo()) { "Retained Landlock ruleset is not live for its first close" }
-                mode.environment.native.fileSystem
-                    .close(fd)
-                    .getOrThrow("close retained Landlock ruleset")
+                val result =
+                    mode.environment.native.fileSystem
+                        .close(fd)
                 fd.markClosed()
+                result.getOrThrow("close retained Landlock ruleset")
             }
             is Mode.OwnedAcquisition -> closeOwned(closeResources = mode.claimedOperation == null)
             Mode.PrebuiltForTest -> closeOwned(closeResources = true)
@@ -253,13 +254,17 @@ internal class PreparedLandlock private constructor(
     }
 
     private fun closeOwned(closeResources: Boolean) {
-        val target = checkNotNull(ruleset)
+        val target = ruleset
+        val fdToClose = target?.fd ?: acquiredRuleset
+        val nativeToClose = target?.native ?: (mode as? Mode.OwnedAcquisition)?.environment?.native
         val cleanup = ResourceRetirement()
-        cleanup.attempt {
-            if (target.fd.isLiveForIo()) {
-                val result = target.native.fileSystem.close(target.fd)
-                target.fd.markClosed()
-                result.getOrThrow("close prepared Landlock ruleset")
+        if (fdToClose != null && nativeToClose != null) {
+            cleanup.attempt {
+                if (fdToClose.isLiveForIo()) {
+                    val result = nativeToClose.fileSystem.close(fdToClose)
+                    fdToClose.markClosed()
+                    result.getOrThrow("close prepared Landlock ruleset")
+                }
             }
         }
         if (closeResources) {

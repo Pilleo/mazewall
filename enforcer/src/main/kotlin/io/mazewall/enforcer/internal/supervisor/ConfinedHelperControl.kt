@@ -61,14 +61,25 @@ internal class ConfinedHelperControl(
         val failureReported = AtomicBoolean()
     }
 
+    private sealed interface AdmissionState {
+        data object PendingAttach : AdmissionState
+
+        data class Idle(
+            val sequence: Long,
+        ) : AdmissionState
+
+        data class InFlight(
+            val serial: Long,
+        ) : AdmissionState
+
+        data object Revoked : AdmissionState
+    }
+
     internal inner class LiveAdmission(
         private val socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
     ) : LiveListenerAdmission,
         LiveNotificationAdmission {
-        private var active = true
-        private var attached = false
-        private var inFlight = false
-        private var sequence = 0L
+        private var state: AdmissionState = AdmissionState.PendingAttach
         private var lastConsumedInvocation = 0L
         private var lastConsumedPublication = 0L
 
@@ -83,20 +94,24 @@ internal class ConfinedHelperControl(
 
         fun attach(candidate: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
             synchronized(gate) {
-                check(active && setupReady && reason.get() == null && socket === candidate && !attached) { "Live listener admission is no longer current" }
-                attached = true
+                check(state is AdmissionState.PendingAttach && setupReady && reason.get() == null && socket === candidate) {
+                    "Live listener admission is no longer current"
+                }
+                state = AdmissionState.Idle(0L)
             }
         }
 
         override fun begin(candidate: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>): Long? =
             synchronized(gate) {
-                val sessionCurrent = active && attached && setupReady && reason.get() == null
-                if (!sessionCurrent || socket !== candidate || inFlight || sequence == Long.MAX_VALUE) {
-                    active = false
+                val current = state as? AdmissionState.Idle
+                val sessionCurrent = current != null && setupReady && reason.get() == null
+                if (!sessionCurrent || socket !== candidate || current.sequence == Long.MAX_VALUE) {
+                    state = AdmissionState.Revoked
                     return@synchronized null
                 }
-                inFlight = true
-                ++sequence
+                val next = current.sequence + 1L
+                state = AdmissionState.InFlight(next)
+                next
             }
 
         override fun finish(
@@ -104,13 +119,13 @@ internal class ConfinedHelperControl(
             success: Boolean,
         ): Boolean =
             synchronized(gate) {
-                if (!inFlight || sequence != serial) {
-                    active = false
+                val current = state as? AdmissionState.InFlight
+                if (current == null || current.serial != serial) {
+                    state = AdmissionState.Revoked
                     return@synchronized false
                 }
-                inFlight = false
-                val accepted = success && active && attached && setupReady && reason.get() == null
-                if (!accepted) active = false
+                val accepted = success && setupReady && reason.get() == null
+                state = if (accepted) AdmissionState.Idle(serial) else AdmissionState.Revoked
                 accepted
             }
 
@@ -120,9 +135,10 @@ internal class ConfinedHelperControl(
             publicationId: Long,
         ): Boolean =
             synchronized(gate) {
-                val sessionValid = active && attached && setupReady && reason.get() == null && inFlight && sequence == serial
+                val current = state as? AdmissionState.InFlight
+                val sessionValid = current != null && setupReady && reason.get() == null && current.serial == serial
                 if (!sessionValid) {
-                    active = false
+                    state = AdmissionState.Revoked
                     return@synchronized false
                 }
                 isFreshPublication(invocationId, publicationId)
@@ -134,17 +150,18 @@ internal class ConfinedHelperControl(
             publicationId: Long,
         ): Boolean =
             synchronized(gate) {
-                if (!inFlight || sequence != serial) {
-                    active = false
+                val current = state as? AdmissionState.InFlight
+                if (current == null || current.serial != serial) {
+                    state = AdmissionState.Revoked
                     return@synchronized false
                 }
-                inFlight = false
-                val accepted = active && attached && setupReady && reason.get() == null && isFreshPublication(invocationId, publicationId)
+                val accepted = setupReady && reason.get() == null && isFreshPublication(invocationId, publicationId)
                 if (accepted) {
                     lastConsumedInvocation = invocationId
                     lastConsumedPublication = publicationId
+                    state = AdmissionState.Idle(serial)
                 } else {
-                    active = false
+                    state = AdmissionState.Revoked
                 }
                 accepted
             }
@@ -157,13 +174,14 @@ internal class ConfinedHelperControl(
             deadline: ConfinedDeadline,
         ): ConfinedReadExchange? {
             val captured = synchronized(gate) {
-                val valid = active && attached && setupReady && reason.get() == null && inFlight && sequence == serial
+                val current = state as? AdmissionState.InFlight
+                val valid = current != null && setupReady && reason.get() == null && current.serial == serial
                 val currentBinding = binding
                 val session = activeSession
                 if (valid && currentBinding != null && session != null) {
                     currentBinding to session
                 } else {
-                    active = false
+                    state = AdmissionState.Revoked
                     null
                 }
             }
@@ -173,7 +191,7 @@ internal class ConfinedHelperControl(
         }
 
         override fun close() {
-            synchronized(gate) { active = false }
+            synchronized(gate) { state = AdmissionState.Revoked }
         }
     }
 
@@ -228,7 +246,7 @@ internal class ConfinedHelperControl(
                 Conversation(socket).also { conversation = it }
             }
             owner = accepted
-            converse(channel, received, accepted)
+            converse(channel, received, frame, accepted)
         } else {
             retire(channel, received)
         }
@@ -260,9 +278,9 @@ internal class ConfinedHelperControl(
     private fun converse(
         channel: ConfinedHelperChannel,
         received: ConfinedHelperChannel.ReceivedFrame,
+        frame: ConfinedHelperProtocol.Frame.Setup,
         owner: Conversation,
     ) {
-        val frame = received.frame as ConfinedHelperProtocol.Frame.Setup
         var relay: ConfinedHelperRelay? = null
         var retirementFrame: ConfinedHelperChannel.ReceivedFrame? = null
         val cleanup = SocketCleanup()

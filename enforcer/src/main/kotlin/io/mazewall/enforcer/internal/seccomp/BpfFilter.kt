@@ -197,24 +197,11 @@ public object BpfFilter {
      * parent signal masks would otherwise remain trapped with blocked signals, causing missed thread interrupts
      * or unkillable JVM threads).
      */
-    internal fun getJvmCriticalNrs(arch: Arch): Set<Int> {
-        val nrs = mutableSetOf(
-            Syscall.FUTEX.numberFor(arch),
-            Syscall.SCHED_YIELD.numberFor(arch),
-            Syscall.RT_SIGRETURN.numberFor(arch),
-            Syscall.RT_SIGACTION.numberFor(arch),
-            Syscall.MADVISE.numberFor(arch),
-            Syscall.GETTID.numberFor(arch),
-            Syscall.CLOSE.numberFor(arch),
-            Syscall.RT_SIGPROCMASK.numberFor(arch),
-            Syscall.MMAP.numberFor(arch),
-            Syscall.MPROTECT.numberFor(arch),
-            Syscall.PKEY_MPROTECT.numberFor(arch),
-        )
-        // arch_prctl exists on x86_64 only (resolves to -1 elsewhere, filtered below).
-        nrs.add(Syscall.ARCH_PRCTL.numberFor(arch))
-        return nrs.filter { it >= 0 }.toSet()
-    }
+    internal fun getJvmCriticalNrs(arch: Arch): Set<Int> =
+        io.mazewall.platform.syscall.SyscallGroups.JVM_CRITICAL
+            .map { it.numberFor(arch) }
+            .filter { it >= 0 }
+            .toSet()
 
     internal fun emitInspections(
         builder: BpfBuilder.Active,
@@ -503,17 +490,10 @@ public object BpfFilter {
         arch: Arch,
     ): Boolean =
         nr >= 0 &&
-            (
-                nr == arch.open ||
-                    nr == arch.openat ||
-                    nr == arch.openat2 ||
-                    nr == arch.connect ||
-                    nr == arch.accept ||
-                    nr == arch.accept4 ||
-                    nr == arch.execve ||
-                    nr == arch.execveat ||
-                    nr == arch.fork ||
-                    nr == arch.vfork ||
-                    nr == arch.clone
-                )
+            io.mazewall.platform.seccomp.SupervisedKind
+                .classify(
+                    io.mazewall.platform.lifecycle
+                        .SyscallNumber(nr),
+                    arch,
+                ) != io.mazewall.platform.seccomp.SupervisedKind.Unknown
 }

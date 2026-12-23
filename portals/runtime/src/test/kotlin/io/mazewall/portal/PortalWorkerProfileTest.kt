@@ -118,6 +118,7 @@ class PortalWorkerProfileTest {
             ),
         )
 
+        kotlin.test.assertEquals(1, runtime.health().size)
         runtime.close()
     }
 

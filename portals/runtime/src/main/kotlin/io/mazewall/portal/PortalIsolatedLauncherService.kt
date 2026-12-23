@@ -36,14 +36,29 @@ internal class PortalIsolatedLauncherService internal constructor(
     private val shutdownTimeoutMillis: Long = TimeUnit.SECONDS.toMillis(SHUTDOWN_TIMEOUT_SECONDS),
     private val shutdownNowTimeoutMillis: Long = TimeUnit.SECONDS.toMillis(SHUTDOWN_NOW_TIMEOUT_SECONDS),
 ) : AutoCloseable {
+    private sealed interface AcceptLoopState {
+        data object NotStarted : AcceptLoopState
+
+        data class Running(
+            val thread: Thread,
+        ) : AcceptLoopState
+
+        data object Exited : AcceptLoopState
+    }
+
+    private enum class CloseStage {
+        OPEN,
+        SERVER_CLOSED,
+        FULLY_CLOSED,
+    }
+
     private val running = AtomicBoolean(true)
-    private val serverClosed = AtomicBoolean()
-    private val loopStarted = AtomicBoolean()
+    private val acceptLoopState =
+        java.util.concurrent.atomic
+            .AtomicReference<AcceptLoopState>(AcceptLoopState.NotStarted)
     private val loopExited = CountDownLatch(1)
     private val closeLock = Any()
-    private var fullyClosed = false
-
-    @Volatile private var loopThread: Thread? = null
+    private var closeStage: CloseStage = CloseStage.OPEN
     private val executor =
         ThreadPoolExecutor(
             0,
@@ -55,8 +70,7 @@ internal class PortalIsolatedLauncherService internal constructor(
         )
 
     fun run() {
-        loopThread = Thread.currentThread()
-        loopStarted.set(true)
+        acceptLoopState.set(AcceptLoopState.Running(Thread.currentThread()))
         try {
             NativeArena.ofConfined().use { arena ->
                 val pollFd = PollFdSegment.of(arena.allocate(Layouts.POLLFD))
@@ -67,6 +81,7 @@ internal class PortalIsolatedLauncherService internal constructor(
                 }
             }
         } finally {
+            acceptLoopState.set(AcceptLoopState.Exited)
             loopExited.countDown()
             close()
         }
@@ -89,9 +104,12 @@ internal class PortalIsolatedLauncherService internal constructor(
 
     private fun dispatchAccepted(control: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
         try {
-            executor.execute { serveSession(control) }
+            io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
+                action = { executor.execute { serveSession(control) } },
+                rollback = { attempt { RealSocketManager.close(control) } },
+            )
         } catch (_: RejectedExecutionException) {
-            RealSocketManager.close(control)
+            // Shutdown race: accepted socket was already closed by rollback.
         }
     }
 
@@ -132,12 +150,13 @@ internal class PortalIsolatedLauncherService internal constructor(
             .ResourceRetirement()
         val loopDidExit = awaitAcceptLoopExit(retirement)
         synchronized(closeLock) {
-            if (fullyClosed) {
+            if (closeStage == CloseStage.FULLY_CLOSED) {
                 retirement.finish()
                 return
             }
             // Only close the listening FD once the accept loop is no longer polling it.
-            if (loopDidExit && serverClosed.compareAndSet(false, true)) {
+            if (loopDidExit && closeStage == CloseStage.OPEN) {
+                closeStage = CloseStage.SERVER_CLOSED
                 retirement.attempt { RealSocketManager.close(server) }
             }
             val sessionsTerminated = shutdownExecutor(retirement)
@@ -146,15 +165,19 @@ internal class PortalIsolatedLauncherService internal constructor(
             if (sessionsTerminated && loopDidExit) {
                 retirement.attempt { Files.deleteIfExists(registry.socketPath) }
                 retirement.attempt { serviceLock.close() }
-                fullyClosed = true
+                closeStage = CloseStage.FULLY_CLOSED
             }
         }
         retirement.finish()
     }
 
     private fun awaitAcceptLoopExit(retirement: io.mazewall.platform.fd.ResourceRetirement): Boolean {
-        if (!loopStarted.get() || loopThread === Thread.currentThread()) return true
-        loopThread?.interrupt()
+        val thread = when (val current: AcceptLoopState = acceptLoopState.get()) {
+            AcceptLoopState.NotStarted, AcceptLoopState.Exited -> return true
+            is AcceptLoopState.Running -> current.thread
+        }
+        if (thread === Thread.currentThread()) return true
+        thread.interrupt()
         var exited = false
         retirement.attempt {
             exited = loopExited.await(shutdownTimeoutMillis, TimeUnit.MILLISECONDS)
@@ -179,11 +202,11 @@ internal class PortalIsolatedLauncherService internal constructor(
     }
 
     internal fun markLoopStartedForTest(thread: Thread) {
-        loopThread = thread
-        loopStarted.set(true)
+        acceptLoopState.set(AcceptLoopState.Running(thread))
     }
 
     internal fun markLoopExitedForTest() {
+        acceptLoopState.set(AcceptLoopState.Exited)
         loopExited.countDown()
     }
 

@@ -62,7 +62,9 @@ class FileDescriptorTest {
                 TestFileDescriptors
                     .adopt(realFd(), FileDescriptorRole.Generic)
 
+            assertTrue(owned.isLiveForIo())
             owned.close()
+            assertFalse(owned.isLiveForIo())
         }
 
     @Test

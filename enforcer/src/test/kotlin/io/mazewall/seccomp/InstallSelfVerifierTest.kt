@@ -81,7 +81,9 @@ class InstallSelfVerifierTest {
     fun `matching kernel passes verification`() {
         val program = blacklistProgram()
         oracleMock(program)
-        InstallSelfVerifier.verify(program, arch) // must not throw
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow {
+            InstallSelfVerifier.verify(program, arch)
+        }
     }
 
     @Test
@@ -95,7 +97,9 @@ class InstallSelfVerifierTest {
             null
         }
 
-        InstallSelfVerifier.verify(program, arch)
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow {
+            InstallSelfVerifier.verify(program, arch)
+        }
     }
 
     @Test

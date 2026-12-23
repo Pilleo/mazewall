@@ -615,7 +615,6 @@ standard-library:
             - "io.mazewall.enforcer.internal.execution.DirectResolutionCapture"
             - "io.mazewall.enforcer.internal.execution.PreparedHelperReadPlan"
             - "io.mazewall.enforcer.internal.execution.PreparedResourceSet"
-            - "io.mazewall.enforcer.internal.supervisor.BoundedHelperStderrDrain"
             - "io.mazewall.enforcer.internal.supervisor.ConfinedHelperConfinement"
             - "io.mazewall.enforcer.internal.supervisor.ConfinedHelperControl.LiveAdmission"
             - "io.mazewall.enforcer.internal.supervisor.LiveInstallationLifetime"
@@ -673,7 +672,6 @@ standard-library:
             - "io.mazewall.portal.PortalRequestByteBudget.Reservation"
             - "io.mazewall.portal.ProcessBroker"
             - "io.mazewall.portal.RawPortal"
-            - "io.mazewall.portal.WorkerEndpoint"
             - "io.mazewall.portal.worker.ChannelWorkerTransport"
             # :profiler — session/scope/collector handles transferred to callers and retired via ResourceRetirement and CleanupFailures.merge; guarded by LauncherSessionListener.
             - "io.mazewall.profiler.api.HotSpotProfilingSession"

@@ -31,10 +31,15 @@ internal object SyscallEffectMapper {
             "mkdirat",
             "rmdir",
             "chmod",
+            "fchmod",
             "fchmodat",
             "chown",
+            "fchown",
             "fchownat",
             "lchown",
+            "utime",
+            "utimes",
+            "utimensat",
             "link",
             "linkat",
             "symlink",
@@ -47,6 +52,7 @@ internal object SyscallEffectMapper {
         setOf(
             "stat",
             "lstat",
+            "fstatat",
             "newfstatat",
             "statx",
             "access",
@@ -96,9 +102,9 @@ internal object SyscallEffectMapper {
             "bind", "listen" -> networkEffect(netProto, JvmEffect.JVM_EFFECT_NET_BIND_LISTEN)
             "socket", "socketpair" -> if (netProto != null) networkEffect(netProto, JvmEffect.JVM_EFFECT_NET_CONNECT_TCP) else emptySet()
             "accept", "accept4" -> setOf(JvmEffect.JVM_EFFECT_NET_ACCEPT)
-            "sendto", "sendmsg", "recvfrom", "recvmsg" -> setOf(JvmEffect.JVM_EFFECT_NET_DATAGRAM)
+            "sendto", "sendmsg", "sendmmsg", "recvfrom", "recvmsg", "recvmmsg" -> setOf(JvmEffect.JVM_EFFECT_NET_DATAGRAM)
             "execve", "execveat" -> setOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC)
-            "io_uring_setup", "io_uring_enter" -> setOf(JvmEffect.JVM_EFFECT_IO_URING)
+            "io_uring_setup", "io_uring_enter", "io_uring_register" -> setOf(JvmEffect.JVM_EFFECT_IO_URING)
             else -> emptySet()
         }
 

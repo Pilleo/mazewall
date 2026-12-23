@@ -187,7 +187,9 @@ class FilterInstallationPlannerTest {
     @ParameterizedTest(name = "depth {0} is below the installation limit")
     @ValueSource(ints = [0, 10, 11, 31])
     fun `verifyFilterDepth permits depths below 32`(depth: Int) {
-        FilterInstallationPlanner.verifyFilterDepth(depth)
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow {
+            FilterInstallationPlanner.verifyFilterDepth(depth)
+        }
     }
 
     @ParameterizedTest(name = "depth {0} is rejected at the installation limit")
@@ -295,7 +297,7 @@ class FilterInstallationPlannerTest {
                 eperm to trace,
                 notify to trace,
                 eperm to notify,
-                eperm to eacces,
+                eperm to eperm,
             )
         for ((existing, incoming) in nonEscalations) {
             val explicitPolicy =
@@ -307,7 +309,13 @@ class FilterInstallationPlannerTest {
                     .definition
             val explicitState =
                 ContainerState(
-                    syscallActions = mapOf(Syscall.GETPPID to existing),
+                    syscallActions =
+                        mapOf(
+                            Syscall.GETPPID to existing,
+                            Syscall.IO_URING_SETUP to SeccompAction.ACT_ERRNO(),
+                            Syscall.IO_URING_ENTER to SeccompAction.ACT_ERRNO(),
+                            Syscall.IO_URING_REGISTER to SeccompAction.ACT_ERRNO(),
+                        ),
                     defaultAction = SeccompAction.ACT_ALLOW,
                     allowsMmapExec = false,
                     allowsNonThreadClone = false,
@@ -544,8 +552,8 @@ class FilterInstallationPlannerTest {
     }
 
     @Test
-    fun `same-rank payload ties preserve first-policy AlreadySatisfied semantics`() {
-        val tiePairs =
+    fun `same-rank payload ties install incoming policy matching Linux newest-first semantics`() {
+        val differingTiePairs =
             listOf(
                 SeccompAction.ACT_ERRNO(NativeConstants.EACCES) to SeccompAction.ACT_ERRNO(NativeConstants.EPERM),
                 SeccompAction.ACT_ERRNO(NativeConstants.EPERM) to SeccompAction.ACT_ERRNO(NativeConstants.EACCES),
@@ -553,7 +561,7 @@ class FilterInstallationPlannerTest {
                 SeccompAction.ACT_TRACE(2) to SeccompAction.ACT_TRACE(1),
             )
 
-        for ((existing, incoming) in tiePairs) {
+        for ((existing, incoming) in differingTiePairs) {
             val defaultState =
                 ContainerState(
                     filterDepth = 1,
@@ -570,9 +578,11 @@ class FilterInstallationPlannerTest {
                     .allow(Syscall.READ)
                     .build()
                     .definition
-            assertIs<FilterInstallationPlanner.PlanDecision.AlreadySatisfied>(
-                FilterInstallationPlanner.plan(incomingDefaultPolicy, defaultState),
-            )
+            val defaultDecision =
+                assertIs<FilterInstallationPlanner.PlanDecision.Install>(
+                    FilterInstallationPlanner.plan(incomingDefaultPolicy, defaultState),
+                )
+            assertEquals(incoming, defaultDecision.nextProjection.defaultAction)
 
             val syscallState =
                 ContainerState(
@@ -588,6 +598,61 @@ class FilterInstallationPlannerTest {
                     .denyList(RuntimeProfile.NATIVE_IMAGE)
                     .defaultAction(SeccompAction.ACT_ALLOW)
                     .addAction(incoming, Syscall.GETPPID)
+                    .build()
+                    .definition
+            val syscallDecision =
+                assertIs<FilterInstallationPlanner.PlanDecision.Install>(
+                    FilterInstallationPlanner.plan(incomingSyscallPolicy, syscallState),
+                )
+            assertEquals(incoming, syscallDecision.nextProjection.effectiveAction(Syscall.GETPPID))
+        }
+
+        val identicalPairs =
+            listOf(
+                SeccompAction.ACT_ERRNO(NativeConstants.EPERM),
+                SeccompAction.ACT_TRACE(1),
+            )
+        for (same in identicalPairs) {
+            val defaultState =
+                ContainerState(
+                    filterDepth = 1,
+                    defaultAction = same,
+                    syscallActions = mapOf(Syscall.READ to SeccompAction.ACT_ALLOW),
+                    allowsMmapExec = false,
+                    allowsNonThreadClone = false,
+                    allowsUnsafePrctl = false,
+                )
+            val incomingDefaultPolicy =
+                ProcessPolicyBuilder
+                    .denyList(RuntimeProfile.NATIVE_IMAGE)
+                    .defaultAction(same)
+                    .allow(Syscall.READ)
+                    .build()
+                    .definition
+            assertIs<FilterInstallationPlanner.PlanDecision.AlreadySatisfied>(
+                FilterInstallationPlanner.plan(incomingDefaultPolicy, defaultState),
+            )
+
+            val syscallState =
+                ContainerState(
+                    filterDepth = 1,
+                    defaultAction = SeccompAction.ACT_ALLOW,
+                    syscallActions =
+                        mapOf(
+                            Syscall.GETPPID to same,
+                            Syscall.IO_URING_SETUP to SeccompAction.ACT_ERRNO(),
+                            Syscall.IO_URING_ENTER to SeccompAction.ACT_ERRNO(),
+                            Syscall.IO_URING_REGISTER to SeccompAction.ACT_ERRNO(),
+                        ),
+                    allowsMmapExec = false,
+                    allowsNonThreadClone = false,
+                    allowsUnsafePrctl = false,
+                )
+            val incomingSyscallPolicy =
+                ProcessPolicyBuilder
+                    .denyList(RuntimeProfile.NATIVE_IMAGE)
+                    .defaultAction(SeccompAction.ACT_ALLOW)
+                    .addAction(same, Syscall.GETPPID)
                     .build()
                     .definition
             assertIs<FilterInstallationPlanner.PlanDecision.AlreadySatisfied>(

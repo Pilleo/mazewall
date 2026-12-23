@@ -5,6 +5,8 @@ package io.mazewall.enforcer.api
  *
  * Hierarchy: [ProcessWideSafe] ⊂ [ThreadLocalOnly].
  * Anything safe for the whole process is safe for a single thread, but not vice versa.
+ * Frozen public ABI; runtime `requireNoWorkerFilesystemIntent()` guards Java/unchecked-cast
+ * callers (see `.agents/CODE_QUALITY.md`).
  */
 public sealed interface PolicyScope {
     /** Enforces thread-local restrictions (e.g. Landlock FS rules). */

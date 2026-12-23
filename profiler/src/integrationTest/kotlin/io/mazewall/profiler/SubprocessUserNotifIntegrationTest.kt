@@ -179,8 +179,14 @@ class SubprocessUserNotifIntegrationTest : BaseIntegrationTest() {
                             .env("T11_ENFORCED", "1")
                             .buildSpec()
                     val enforced = MazewallProcess.start(replaySpec)
-                    val exit = enforced.waitFor()
-                    assertEquals(0, exit, "Enforced round-trip failed: ${enforced.errorStream.readAllBytes().toString(StandardCharsets.UTF_8)}")
+                    try {
+                        val exit = enforced.waitFor()
+                        assertEquals(0, exit, "Enforced round-trip failed: ${enforced.errorStream.readAllBytes().toString(StandardCharsets.UTF_8)}")
+                    } finally {
+                        enforced.outputStream.close()
+                        enforced.inputStream.close()
+                        enforced.errorStream.close()
+                    }
                 }
             }
             assertTrue(expectedPort > 0)

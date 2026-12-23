@@ -17,7 +17,7 @@ class ProfilerStressTest : BaseIntegrationTest() {
         @org.junit.jupiter.api.AfterAll
         @JvmStatic
         fun tearDownAll() {
-            Profiler.shutdown()
+            ProfilerTestCleanup.shutdownAndStopDaemon()
         }
     }
 

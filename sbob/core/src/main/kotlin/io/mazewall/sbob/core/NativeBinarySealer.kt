@@ -235,9 +235,39 @@ public object NativeBinarySealer {
         when (mode) {
             NativeSealMode.DETACHED_SIDECAR -> {
                 val outAbs = outputPath.toAbsolutePath().normalize()
-                outAbs.parent?.let { Files.createDirectories(it) }
-                Files.write(outAbs, payload.zipBytes)
-                val _ = SealVerifier.loadVerifiedNativeBinary(inputBinary, detachedSealPath = outAbs)
+                val parent = outAbs.parent?.also { Files.createDirectories(it) }
+                val temp = Files.createTempFile(parent, ".sbob-seal-", ".tmp")
+                var primary: Throwable? = null
+                var cleanupError: Throwable? = null
+                try {
+                    Files.write(temp, payload.zipBytes)
+                    val _ = SealVerifier.loadVerifiedNativeBinary(inputBinary, detachedSealPath = temp)
+                    Files.move(temp, outAbs, StandardCopyOption.REPLACE_EXISTING)
+                } catch (
+                    // SUPPRESSION-RATIONALE: [cleanup-boundary] Capture primary failure so temp-file deletion failures attach as suppressed instead of masking it.
+                    @Suppress("TooGenericExceptionCaught")
+                    failure: Throwable,
+                ) {
+                    primary = failure
+                    throw failure
+                } finally {
+                    try {
+                        Files.deleteIfExists(temp)
+                    } catch (
+                        // SUPPRESSION-RATIONALE: [cleanup-boundary] Attach cleanup failure to primary failure when present so the root error is preserved.
+                        @Suppress("TooGenericExceptionCaught")
+                        cleanupFailure: Throwable,
+                    ) {
+                        if (primary != null) {
+                            primary.addSuppressed(cleanupFailure)
+                        } else {
+                            cleanupError = cleanupFailure
+                        }
+                    }
+                }
+                if (cleanupError != null) {
+                    throw cleanupError
+                }
             }
             NativeSealMode.EMBEDDED_ELF_SECTION -> {
                 embedSectionWithObjcopy(
@@ -247,7 +277,6 @@ public object NativeBinarySealer {
                     replaceExisting = inspected.sectionBytes != null,
                     objcopyExecutable = objcopyExecutable,
                 )
-                val _ = SealVerifier.loadVerifiedNativeBinary(outputPath)
             }
         }
         return NativeSealResult(
@@ -372,6 +401,7 @@ public object NativeBinarySealer {
             val command = buildObjcopyCommand(objcopyExecutable, inputBinary, temp, payload, replaceExisting)
             runObjcopy(command, objcopyExecutable, log)
             copyPosixPermissions(inputBinary, temp)
+            val _ = SealVerifier.loadVerifiedNativeBinary(temp)
             Files.move(temp, outAbs, StandardCopyOption.REPLACE_EXISTING)
         } catch (
             // SUPPRESSION-RATIONALE: [cleanup-boundary] Capture primary failure so temp-file deletion failures attach as suppressed instead of masking it.
@@ -475,10 +505,19 @@ public object NativeBinarySealer {
         }
         val exitCode = process.exitValue()
         requireConfig(exitCode == 0) {
-            val stderr = Files.readString(logFile, StandardCharsets.UTF_8).trim()
+            val stderr = readBoundedUtf8(logFile, maxBytes = 64 * 1024).trim()
             "'$objcopyExecutable' exited with $exitCode embedding $ELF_SECTION_NAME: $stderr"
         }
     }
+
+    private fun readBoundedUtf8(
+        path: Path,
+        maxBytes: Int,
+    ): String =
+        Files.newInputStream(path).use { input ->
+            val bytes = input.readNBytes(maxBytes)
+            String(bytes, StandardCharsets.UTF_8)
+        }
 
     private fun copyPosixPermissions(
         source: Path,

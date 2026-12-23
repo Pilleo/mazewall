@@ -261,9 +261,27 @@ public object SeqpacketSocket {
             SupervisorSocketUtils.closeRejectedDescriptors(decodedFds, FileDescriptorRole.Generic, engine.fileSystem)
             throw IOException(rejectionReason)
         }
-        val out = ByteArray(bytesReceived.toInt())
-        ManagedSegment.copy(payloadBuf, 0L, out, 0, out.size)
-        val ownedFds = decodedFds.map { fd -> FileDescriptor.acquired(fd, FileDescriptorRole.Generic) }
+        val ownedFds =
+            io.mazewall.platform.fd.ResourceRetirement.transaction {
+                decodedFds.map { fd ->
+                    bindFd(FileDescriptor.acquired(fd, FileDescriptorRole.Generic), engine.fileSystem)
+                }
+            }
+        val out =
+            io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
+                action = {
+                    val bytes = ByteArray(bytesReceived.toInt())
+                    ManagedSegment.copy(payloadBuf, 0L, bytes, 0, bytes.size)
+                    bytes
+                },
+                rollback = {
+                    for (fd in ownedFds) {
+                        attempt {
+                            if (fd.isLiveForIo()) fd.close(engine.fileSystem)
+                        }
+                    }
+                },
+            )
         return SeqpacketMessage(out, ownedFds)
     }
 

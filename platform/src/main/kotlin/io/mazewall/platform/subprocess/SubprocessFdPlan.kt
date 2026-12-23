@@ -15,6 +15,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.RollbackScope
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.fd.use
 import io.mazewall.platform.lifecycle.MazewallInternal
@@ -146,6 +147,33 @@ public data class SubprocessFileActionsPlan(
             is ChildCloseStrategy.CloseRangeUnshare -> Unit
         }
     }
+}
+
+/**
+ * Atomically normalizes [fd] to a descriptor >= [minSafeFd] (closing the original immediately
+ * if duplicated) and binds the normalized descriptor to this [RollbackScope].
+ */
+@MazewallInternal
+public fun <R : FileDescriptorRole> RollbackScope.normalizeFd(
+    engine: NativeEngine,
+    fd: FileDescriptor<R, FdState.Open, FdOwnership.Owned>,
+    role: R,
+    minSafeFd: Int = MIN_SAFE_CHILD_FD,
+): FileDescriptor<R, FdState.Open, FdOwnership.Owned> {
+    if (fd.value >= minSafeFd) {
+        return bindFd(fd, engine.fileSystem)
+    }
+    val duplicated =
+        bindFd(
+            engine.raw
+                .fcntl(fd, NativeConstants.F_DUPFD_CLOEXEC, minSafeFd.toLong())
+                .getFdOrThrow("fcntl(F_DUPFD_CLOEXEC)", role),
+            engine.fileSystem,
+        )
+    val closeResult = engine.fileSystem.close(fd)
+    fd.markClosed()
+    closeResult.getOrThrow("close original fd after normalize")
+    return duplicated
 }
 
 /**

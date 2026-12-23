@@ -34,7 +34,7 @@ internal class BoundedHelperStderrDrain(
     init {
         poller.register(
             token = token,
-            fd = stderrReadFd.value,
+            fd = stderrReadFd,
             events = NativeConstants.EPOLLIN or NativeConstants.EPOLLRDHUP,
             registration = PollerRegistration.Pipe(::drainAvailable),
         )
@@ -54,7 +54,7 @@ internal class BoundedHelperStderrDrain(
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         val retirement = ResourceRetirement()
-        retirement.attempt { poller.unregister(token, stderrReadFd.value) }
+        retirement.attempt { poller.unregister(token, stderrReadFd) }
         retirement.attempt {
             if (stderrReadFd.isLiveForIo()) {
                 stderrReadFd.close(engine.fileSystem)

@@ -5,7 +5,12 @@ import io.mazewall.platform.syscall.SeccompAction
 
 private const val SECCOMP_DATA_SIZE = 64
 
-/** The supported classic-BPF subset; opcodes cannot contradict their operands. */
+/**
+ * The supported classic-BPF subset; opcodes cannot contradict their operands.
+ *
+ * Uses `Short`/`Int` with `init { require(...) }` + static/symbolic verifiers rather than Kotlin
+ * unsigned value classes (`UByte`/`UInt`) to preserve clean FFM/JVM ABI (see `.agents/CODE_QUALITY.md`).
+ */
 @MazewallInternal
 public sealed interface BpfInstruction {
     public val code: Short

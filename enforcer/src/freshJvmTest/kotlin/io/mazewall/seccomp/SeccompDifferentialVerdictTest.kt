@@ -477,4 +477,57 @@ class SeccompDifferentialVerdictTest : BaseIntegrationTest() {
         // Liveness: getpid must still work (both layers allow it)
         assertTrue(ProcessHandle.current().pid() > 0)
     }
+
+    @Test
+    fun `stacked equal-rank ACT_ERRNO ties return newest filter payload on real kernel and match simulator`() {
+        val syscallA = Syscall.SOCKET
+        val syscallB = Syscall.UMASK
+        val nrA = syscallA.numberFor(arch)
+        val nrB = syscallB.numberFor(arch)
+        val firstPolicy = ProcessPolicyBuilder
+            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .defaultAction(SeccompAction.ACT_ALLOW)
+            .addAction(SeccompAction.ACT_ERRNO(NativeConstants.EACCES), syscallA)
+            .addAction(SeccompAction.ACT_ERRNO(NativeConstants.EPERM), syscallB)
+            .build()
+        val secondPolicy = ProcessPolicyBuilder
+            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .defaultAction(SeccompAction.ACT_ALLOW)
+            .addAction(SeccompAction.ACT_ERRNO(NativeConstants.EPERM), syscallA)
+            .addAction(SeccompAction.ACT_ERRNO(NativeConstants.ENOENT), syscallB)
+            .build()
+        val prog1 = firstPolicy.compile(arch).compiledFilters
+        val prog2 = secondPolicy.compile(arch).compiledFilters
+
+        fun simulatedStacked(nr: Int): Int {
+            var winning = NativeConstants.SECCOMP_RET_ALLOW
+            val mask = 0xFFFF0000.toInt()
+            for (prog in listOf(prog2, prog1)) {
+                val verdict = checkNotNull(BpfSimulator.simulate(prog, nr, arch))
+                if ((verdict and mask) < (winning and mask)) winning = verdict
+            }
+            return winning
+        }
+        assertEquals(NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM, simulatedStacked(nrA))
+        assertEquals(NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.ENOENT, simulatedStacked(nrB))
+
+        var errA = -1
+        var errB = -1
+        var threadFailure: Throwable? = null
+        val worker = Thread.ofPlatform().start {
+            try {
+                ContainedExecutors.installOnCurrentThread(firstPolicy)
+                ContainedExecutors.installOnCurrentThread(secondPolicy)
+                errA = (LinuxNative.raw.syscall(nrA.toLong()) as LinuxNative.SyscallResult.Error).errno
+                errB = (LinuxNative.raw.syscall(nrB.toLong()) as LinuxNative.SyscallResult.Error).errno
+            } catch (t: Throwable) {
+                threadFailure = t
+            }
+        }
+        worker.join(10_000)
+        assertFalse(worker.isAlive, "Stacked tie-break probe thread did not finish")
+        threadFailure?.let { throw it }
+        assertEquals(NativeConstants.EPERM, errA, "Newest filter payload (EPERM) must win for SOCKET")
+        assertEquals(NativeConstants.ENOENT, errB, "Newest filter payload (ENOENT) must win for UMASK")
+    }
 }

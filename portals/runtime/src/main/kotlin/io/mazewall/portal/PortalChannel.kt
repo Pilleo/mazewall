@@ -62,8 +62,15 @@ public class PortalChannel(
     private val io = PortalIo(socket) { closed.get() }
 
     init {
-        require(sendPayloadLimit in 1..PortalFrame.MAX_PAYLOAD && receivePayloadLimit in 1..PortalFrame.MAX_PAYLOAD)
-        require(capabilityLimit in 0..PortalFrame.MAX_FDS)
+        ResourceRetirement.runWithFailureRollback(
+            action = {
+                require(sendPayloadLimit in 1..PortalFrame.MAX_PAYLOAD && receivePayloadLimit in 1..PortalFrame.MAX_PAYLOAD)
+                require(capabilityLimit in 0..PortalFrame.MAX_FDS)
+            },
+            rollback = {
+                attempt { sockets.close(socket) }
+            },
+        )
     }
 
     @MazewallInternal

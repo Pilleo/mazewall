@@ -16,7 +16,9 @@ import kotlin.contracts.contract
  * Non-owning allocation view over a native [Arena].
  *
  * Separating allocation from ownership prevents non-owners (including [NativeArena.global])
- * from calling `close()` on arenas they do not own.
+ * from calling `close()` on arenas they do not own. Do NOT widen transient
+ * `context(arena: NativeArena)` helpers to [NativeAllocator], because [NativeArena.global]
+ * implements [NativeAllocator] and would allow permanent off-heap leaks (see `.agents/CODE_QUALITY.md`).
  */
 @MazewallInternal
 public interface NativeAllocator {
@@ -159,13 +161,30 @@ public class NativeArena internal constructor(
 
         public fun global(): NativeAllocator = GlobalNativeAllocator(Arena.global())
 
-        /** Loans a confined [NativeAllocator] for the duration of [block] and deterministically closes it on exit. */
+        /**
+         * Loans a confined [NativeArena] for the duration of [block] and deterministically closes it fatal-first on exit.
+         *
+         * SUPPRESSION-RATIONALE: [cleanup-boundary] Preserves primary failure and promotes fatal close Error via CleanupFailures.merge.
+         */
         @OptIn(ExperimentalContracts::class)
-        public inline fun <T> withConfined(block: (NativeAllocator) -> T): T {
+        @Suppress("TooGenericExceptionCaught")
+        public inline fun <T> withConfined(block: (NativeArena) -> T): T {
             contract {
                 callsInPlace(block, InvocationKind.EXACTLY_ONCE)
             }
-            return ofConfined().use { block(it) }
+            // SUPPRESSION-RATIONALE: [cleanup-boundary] Closed in finally on all exit paths including non-local returns.
+            @Suppress("MissingUseCall")
+            val arena = ofConfined()
+            var primary: Throwable? = null
+            try {
+                return block(arena)
+            } catch (failure: Throwable) {
+                primary = failure
+                throw failure
+            } finally {
+                io.mazewall.platform.fd.ResourceRetirement
+                    .closeMerging(arena, primary)
+            }
         }
 
         /** Returns currently open tracked arenas when `-Dmazewall.leakAudit=true` is enabled. */

@@ -725,10 +725,8 @@ internal class LiveInvocationBeginProbe : ConfinedHelperRuntimeWhiteBoxHarness()
                 assertTaskBeginOutcome(mode, domain, recording, invocation, callback, dependent, second, state)
             } finally {
                 worker.join()
-                if (mode == "task_begin") {
-                    recording.workerOwner.get()?.let { recording.contexts.retireWorker(it) }
-                    ready.value.close()
-                }
+                recording.workerOwner.get()?.let { runCatching { recording.contexts.retireWorker(it) } }
+                runCatching { ready.value.close() }
             }
         }
 }

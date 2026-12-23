@@ -69,10 +69,16 @@ public object SbobPolicyCompiler {
             Syscall.FINIT_MODULE,
             Syscall.PERF_EVENT_OPEN,
             Syscall.USERFAULTFD,
+            Syscall.MEMFD_SECRET,
             Syscall.MOUNT,
             Syscall.UMOUNT2,
+            Syscall.MOVE_MOUNT,
+            Syscall.FSOPEN,
+            Syscall.OPEN_TREE,
             Syscall.PIVOT_ROOT,
             Syscall.CHROOT,
+            Syscall.UNSHARE,
+            Syscall.SETNS,
             Syscall.SHMGET,
             Syscall.SHMAT,
             Syscall.SHMCTL,
@@ -105,6 +111,9 @@ public object SbobPolicyCompiler {
             Syscall.FCHOWN,
             Syscall.FCHOWNAT,
             Syscall.LCHOWN,
+            Syscall.UTIME,
+            Syscall.UTIMES,
+            Syscall.UTIMENSAT,
         )
 
     private val fsReadSyscalls: Set<Syscall> =
@@ -161,11 +170,14 @@ public object SbobPolicyCompiler {
             builder.addAction(enosysAction, syscall)
         }
         val landlockWrites =
-            when {
-                writableOverridePaths.isNotEmpty() -> w0SinkWritePaths + writableOverridePaths
-                writeProfile == WriteProfile.W0 -> w0SinkWritePaths
-                writeProfile == WriteProfile.W1 -> w0SinkWritePaths.plusElement(tempDir)
-                else -> null
+            if (writableOverridePaths.isNotEmpty()) {
+                w0SinkWritePaths + writableOverridePaths
+            } else {
+                when (writeProfile) {
+                    WriteProfile.W0 -> w0SinkWritePaths
+                    WriteProfile.W1 -> w0SinkWritePaths.plusElement(tempDir)
+                    WriteProfile.W2 -> null
+                }
             }
         return StageK0Plan(
             runtimeProfile = runtime,
@@ -196,10 +208,14 @@ public object SbobPolicyCompiler {
             builder.block(syscall)
         }
         val narrowedLandlock =
-            when {
-                writableOverridePaths.isNotEmpty() && writeProfile == WriteProfile.W2 -> w0SinkWritePaths + writableOverridePaths
-                droppedWrite -> w0SinkWritePaths
-                else -> null
+            when (writeProfile) {
+                WriteProfile.W2 ->
+                    when {
+                        writableOverridePaths.isNotEmpty() -> w0SinkWritePaths + writableOverridePaths
+                        droppedWrite -> w0SinkWritePaths
+                        else -> null
+                    }
+                WriteProfile.W0, WriteProfile.W1 -> if (droppedWrite) w0SinkWritePaths else null
             }
         val pathScopedW2 = writeProfile == WriteProfile.W2 && writableOverridePaths.isNotEmpty()
         return StageK1Plan(

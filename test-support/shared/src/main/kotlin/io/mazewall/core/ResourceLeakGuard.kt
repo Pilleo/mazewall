@@ -4,10 +4,12 @@ import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.readLong
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeMapping
 import io.mazewall.platform.fd.FdEpoch
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.subprocess.SubprocessEpollPoller
+import io.mazewall.platform.subprocess.SubprocessPipeCleaner
 import org.junit.jupiter.api.extension.AfterEachCallback
 import org.junit.jupiter.api.extension.BeforeEachCallback
 import org.junit.jupiter.api.extension.ExtendWith
@@ -87,22 +89,25 @@ public object ResourceLeakAssertions {
                     site
                     .stackTraceToString()
                     .lineSequence()
-                    .take(8)
+                    .take(16)
                     .joinToString("\n") { "      $it" },
                 )
             }
         }
-        for (fd in leakedFds) {
+        for (fd in leakedFds.take(25)) {
             out.append("\n  - OwnedFileDescriptor(fd=${fd.fd}, generation=${fd.generation})")
             fd.allocationSite?.let { site ->
                 out.append(" adopted at:\n").append(
                     site
                     .stackTraceToString()
                     .lineSequence()
-                    .take(8)
+                    .take(16)
                     .joinToString("\n") { "      $it" },
                 )
             }
+        }
+        if (leakedFds.size > 25) {
+            out.append("\n  ... and ${leakedFds.size - 25} more")
         }
         return out.toString()
     }
@@ -188,8 +193,46 @@ public class NativeArenaSuiteLeakListener : LauncherSessionListener {
             failures.add(pollerFailure.message ?: pollerFailure.javaClass.simpleName)
         }
         val leakedArenas = NativeArena.snapshotLive()
-        if (leakedArenas.isNotEmpty()) {
-            failures.add(ResourceLeakAssertions.formatLeakReport("NativeArenaSuiteLeakListener", leakedArenas, emptyList()))
+        val leakedRealFds = FdEpoch.snapshotRealOwned()
+        val failOnFds = !System.getProperty("mazewall.leakAudit.fds").equals("false", ignoreCase = true)
+        if (leakedArenas.isNotEmpty() || (failOnFds && leakedRealFds.isNotEmpty())) {
+            val reportFds = if (failOnFds) leakedRealFds else emptyList()
+            failures.add(ResourceLeakAssertions.formatLeakReport("NativeArenaSuiteLeakListener", leakedArenas, reportFds))
+        }
+        if (!failOnFds && leakedRealFds.isNotEmpty()) {
+            System.err.println(ResourceLeakAssertions.formatLeakReport("NativeArenaSuiteLeakListener [warn]", emptyList(), leakedRealFds))
+        }
+        val leakedMappings = NativeMapping.snapshotLive()
+        if (leakedMappings.isNotEmpty()) {
+            failures.add(
+                "NativeArenaSuiteLeakListener detected ${leakedMappings.size} live NativeMapping(s): " +
+                    leakedMappings.joinToString(", ") { "id=${it.id}(addr=${it.address}, len=${it.length})" },
+            )
+        }
+        val gcRescues = SubprocessPipeCleaner.drainGcRescues()
+        if (gcRescues > 0L) {
+            val report = "NativeArenaSuiteLeakListener detected $gcRescues unclosed descriptor(s) rescued by SubprocessPipeCleaner GC fallback"
+            if (!System.getProperty("mazewall.leakAudit.gcRescues").equals("false", ignoreCase = true)) {
+                failures.add(report)
+            } else {
+                System.err.println(report)
+            }
+        }
+        val liveDescendants =
+            ProcessHandle
+                .current()
+                .descendants()
+                .filter { it.isAlive }
+                .toList()
+        if (liveDescendants.isNotEmpty()) {
+            val report =
+                "NativeArenaSuiteLeakListener detected ${liveDescendants.size} live descendant process(es): " +
+                    liveDescendants.joinToString(", ") { "pid=${it.pid()}" }
+            if (!System.getProperty("mazewall.leakAudit.descendants").equals("false", ignoreCase = true)) {
+                failures.add(report)
+            } else {
+                System.err.println(report)
+            }
         }
         val leakedThreads = findLiveMazewallThreads()
         if (leakedThreads.isNotEmpty()) {
@@ -236,7 +279,19 @@ public class NativeArenaSuiteLeakListener : LauncherSessionListener {
             }.sortedBy { it.name }
 
     private companion object {
-        val OWNED_THREAD_PREFIXES = listOf("mazewall-", "supervisor-", "portal-", "seccomp-")
-        const val THREAD_SETTLE_NANOS = 200_000_000L
+        val OWNED_THREAD_PREFIXES =
+            listOf(
+                "mazewall-",
+                "supervisor-",
+                "portal-",
+                "seccomp-",
+                "live-supervisor-",
+                "live-validation-",
+                "trace-listener-",
+                "trace-collector-",
+                "profiler-preparation",
+                "sbob-observe-",
+            )
+        const val THREAD_SETTLE_NANOS = 1_000_000_000L
     }
 }

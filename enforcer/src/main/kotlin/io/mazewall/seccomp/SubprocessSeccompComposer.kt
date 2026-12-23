@@ -147,7 +147,7 @@ internal object SubprocessSeccompComposer {
         sockFprog: ManagedSegment,
         native: NativeEngine,
     ) {
-        val _ = PureJavaBpfEngine.installFilter(arch, sockFprog, useTsync = false, native = native)
+        val _ = PureJavaBpfEngine.installFilter(arch, sockFprog, SeccompInstallMode.ThreadLocal, native = native)
     }
 
     fun withPreparedProgram(

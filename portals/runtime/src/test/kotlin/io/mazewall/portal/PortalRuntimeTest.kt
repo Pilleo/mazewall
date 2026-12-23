@@ -205,16 +205,18 @@ class PortalRuntimeTest {
 
         val classpath = config.workerClasspath(manifest)
 
-        check(
+        kotlin.test.assertEquals(
+            "worker.jar",
             java.nio.file.Path
-            .of(classpath)
-            .fileName
-            .toString() == "worker.jar",
-        ) { classpath }
-        check(
+                .of(classpath)
+                .fileName
+                .toString(),
+            classpath,
+        )
+        kotlin.test.assertTrue(
             Files.isRegularFile(
                 java.nio.file.Path
-            .of(classpath),
+                    .of(classpath),
             ),
         )
     }

@@ -69,8 +69,8 @@ internal class TcpConservationSensor(
             val fd = native.networking
                 .socket(NativeConstants.AF_INET, NativeConstants.SOCK_STREAM or NativeConstants.SOCK_CLOEXEC, 0)
                 .getFdOrThrow("ScopedProfiler kernel probe socket")
-            NativeArena.ofConfined().use { arena ->
-                fd.use(native.fileSystem) { live ->
+            val _ = fd.use(native.fileSystem) { live ->
+                NativeArena.ofConfined().use { arena ->
                     val buf = SnapshotBuffers(arena)
                     val _ = readTcpInfo(native, live, buf)
                         ?: throw UnsupportedKernelFeatureException("getsockopt(IPPROTO_TCP, TCP_INFO) unsupported on probe socket.")

@@ -82,15 +82,15 @@ class SupervisorDaemonEngineTest {
         val sockets = object : SocketManager by RealSocketManager {
             override fun createUnixServer(socketPath: String): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> = throw startup
         }
-        val daemon = SupervisorDaemonEngine("/unused/startup-failure.sock", socketManager = sockets, socketHelpers = helpers)
-
-        try {
-            val reported = assertThrows(Throwable::class.java) { daemon.run() }
-            assertSame(primary, reported)
-            assertEquals(listOf(suppressed), reported.suppressed.toList())
-            assertEquals(1, retirements.get())
-        } finally {
-            helpers.close()
+        SupervisorDaemonEngine("/unused/startup-failure.sock", socketManager = sockets, socketHelpers = helpers).use { daemon ->
+            try {
+                val reported = assertThrows(Throwable::class.java) { daemon.run() }
+                assertSame(primary, reported)
+                assertEquals(listOf(suppressed), reported.suppressed.toList())
+                assertEquals(1, retirements.get())
+            } finally {
+                helpers.close()
+            }
         }
         assertEquals(2, retirements.get(), "A failed helper close remains retryable")
     }
@@ -152,6 +152,7 @@ class SupervisorDaemonEngineTest {
                 assertTrue(newer.isLiveForIo())
             }
         } finally {
+            daemon.close()
             replacement.get()?.let { if (it.isLiveForIo()) it.close(real.fileSystem) }
             if (socket.isLiveForIo()) socket.close(real.fileSystem)
             if (listener.isLiveForIo()) listener.close(real.fileSystem)
@@ -231,10 +232,14 @@ class SupervisorDaemonEngineTest {
             assertEquals(0, listenerReads.get())
             assertEquals(1, reaps.get())
         } finally {
-            daemon.triggerGlobalShutdown("confined test")
-            thread.join(10_000)
-            kotlin.test.assertFalse(thread.isAlive)
-            finished.get(1, TimeUnit.SECONDS)
+            try {
+                daemon.triggerGlobalShutdown("confined test")
+                thread.join(10_000)
+                kotlin.test.assertFalse(thread.isAlive)
+                finished.get(1, TimeUnit.SECONDS)
+            } finally {
+                daemon.close()
+            }
         }
     }
 
@@ -268,21 +273,22 @@ class SupervisorDaemonEngineTest {
             assertEquals("/dev/null", Files.readSymbolicLink(Path.of("/proc/self/fd/${socketFd.value}")).toString())
             assertEquals("/dev/null", Files.readSymbolicLink(Path.of("/proc/self/fd/${listenerFd.value}")).toString())
             val socketManager = TestSocketManager()
-            val engine = SupervisorDaemonEngine("/tmp/test.sock", engine = mockEngine, socketManager = socketManager)
-            val connection = io.mazewall.ffi.networking.SeccompConnection
-                .FdAttached(socketFd, listenerFd)
-                .also { it.socketManager = socketManager }
-            NativeArena.ofConfined().use { arena ->
-                val pollFd = PollFdSegment.of(arena.allocate(8))
-                mockEngine.onPoll = { fds, _, _ ->
-                    PollFdSegment.of(fds).setRevents(NativeConstants.POLLOUT)
-                    LinuxNative.SyscallResult.Success(1L)
+            SupervisorDaemonEngine("/tmp/test.sock", engine = mockEngine, socketManager = socketManager).use { engine ->
+                val connection = io.mazewall.ffi.networking.SeccompConnection
+                    .FdAttached(socketFd, listenerFd)
+                    .also { it.socketManager = socketManager }
+                NativeArena.ofConfined().use { arena ->
+                    val pollFd = PollFdSegment.of(arena.allocate(8))
+                    mockEngine.onPoll = { fds, _, _ ->
+                        PollFdSegment.of(fds).setRevents(NativeConstants.POLLOUT)
+                        LinuxNative.SyscallResult.Success(1L)
+                    }
+
+                    val result = engine.processConnectionStep(arena, connection, socketFd, pollFd.managed)
+
+                    assertNotNull(result, "processConnectionStep should return non-null on successful retry")
+                    assertEquals(1, writeCalls)
                 }
-
-                val result = engine.processConnectionStep(arena, connection, socketFd, pollFd.managed)
-
-                assertNotNull(result, "processConnectionStep should return non-null on successful retry")
-                assertEquals(1, writeCalls)
             }
         } finally {
             assertTrue(RealNativeEngine.fileSystem.close(socketFd) is LinuxNative.SyscallResult.Success, "owned ACK socket closed")
@@ -313,14 +319,15 @@ class SupervisorDaemonEngineTest {
                 return super.accept(serverFd)
             }
         }
-        val engine = SupervisorDaemonEngine("/tmp/test.sock", engine = mockEngine, socketManager = socketManager)
-        val serverFd = TestFileDescriptors
-            .replace<FileDescriptorRole.UnixSocket>(5)
+        SupervisorDaemonEngine("/tmp/test.sock", engine = mockEngine, socketManager = socketManager).use { engine ->
+            val serverFd = TestFileDescriptors
+                .replace<FileDescriptorRole.UnixSocket>(5)
 
-        engine.handleNewConnection(serverFd)
+            engine.handleNewConnection(serverFd)
 
-        assertEquals(2, acceptCalls)
-        assertEquals(0, socketManagerAcceptCalls)
+            assertEquals(2, acceptCalls)
+            assertEquals(0, socketManagerAcceptCalls)
+        }
     }
 
     @Test
@@ -340,13 +347,14 @@ class SupervisorDaemonEngineTest {
             LinuxNative.SyscallResult.Error(NativeConstants.EPERM, -1L)
         }
 
-        val engine = SupervisorDaemonEngine("/tmp/test.sock", engine = mockEngine, socketManager = TestSocketManager())
-        val serverFd = TestFileDescriptors
-            .replace<FileDescriptorRole.UnixSocket>(5)
+        SupervisorDaemonEngine("/tmp/test.sock", engine = mockEngine, socketManager = TestSocketManager()).use { engine ->
+            val serverFd = TestFileDescriptors
+                .replace<FileDescriptorRole.UnixSocket>(5)
 
-        engine.handleNewConnection(serverFd)
+            engine.handleNewConnection(serverFd)
 
-        assertEquals(2, acceptCalls)
+            assertEquals(2, acceptCalls)
+        }
     }
 
     @Test
@@ -368,13 +376,14 @@ class SupervisorDaemonEngineTest {
                     .replace(11)
             }
         }
-        val engine = SupervisorDaemonEngine("/tmp/test.sock", engine = mockEngine, socketManager = mockSocket)
-        val serverFd = TestFileDescriptors
-            .replace<FileDescriptorRole.UnixSocket>(5)
+        SupervisorDaemonEngine("/tmp/test.sock", engine = mockEngine, socketManager = mockSocket).use { engine ->
+            val serverFd = TestFileDescriptors
+                .replace<FileDescriptorRole.UnixSocket>(5)
 
-        engine.handleNewConnection(serverFd)
+            engine.handleNewConnection(serverFd)
 
-        assertEquals(0, fallbackAcceptCalls, "accept4 file descriptor zero is a successful result")
+            assertEquals(0, fallbackAcceptCalls, "accept4 file descriptor zero is a successful result")
+        }
     }
 
     @Test
@@ -441,21 +450,22 @@ class SupervisorDaemonEngineTest {
                     unit: java.util.concurrent.TimeUnit,
                 ): T = throw UnsupportedOperationException()
             }
-        val engine = SupervisorDaemonEngine("/tmp/test.sock", engine = mockEngine, socketManager = mockSocket, connectionExecutor = throwingExecutor)
-        val serverFd = TestFileDescriptors
-            .replace<FileDescriptorRole.UnixSocket>(5)
+        SupervisorDaemonEngine("/tmp/test.sock", engine = mockEngine, socketManager = mockSocket, connectionExecutor = throwingExecutor).use { engine ->
+            val serverFd = TestFileDescriptors
+                .replace<FileDescriptorRole.UnixSocket>(5)
 
-        var caughtError = false
-        try {
-            engine.handleNewConnection(serverFd)
-        } catch (e: OutOfMemoryError) {
-            caughtError = true
-            assertEquals("Simulated OOM", e.message)
+            var caughtError = false
+            try {
+                engine.handleNewConnection(serverFd)
+            } catch (e: OutOfMemoryError) {
+                caughtError = true
+                assertEquals("Simulated OOM", e.message)
+            }
+
+            assertTrue(caughtError, "OutOfMemoryError should bubble up")
+            assertTrue(mockSocket.closedFds.contains(12), "Client socket 12 should be closed when thread creation fails")
+            assertEquals(0, engine.clientSockets.size, "Client socket should be removed from tracking list")
         }
-
-        assertTrue(caughtError, "OutOfMemoryError should bubble up")
-        assertTrue(mockSocket.closedFds.contains(12), "Client socket 12 should be closed when thread creation fails")
-        assertEquals(0, engine.clientSockets.size, "Client socket should be removed from tracking list")
     }
 
     internal open class TestSocketManager(
@@ -529,12 +539,12 @@ class SupervisorDaemonEngineTest {
             }
         }
 
-        val engine = SupervisorDaemonEngine("/tmp/test.sock", engine = mockEngine, socketManager = mockSocket)
-
-        try {
-            engine.run()
-        } catch (e: RuntimeException) {
-            assertEquals("Simulated loop interrupt", e.message)
+        SupervisorDaemonEngine("/tmp/test.sock", engine = mockEngine, socketManager = mockSocket).use { engine ->
+            try {
+                engine.run()
+            } catch (e: RuntimeException) {
+                assertEquals("Simulated loop interrupt", e.message)
+            }
         }
 
         assertTrue(expectedCloses.await(1, TimeUnit.SECONDS), "Server and client sockets should close")
@@ -666,6 +676,7 @@ class SupervisorDaemonEngineTest {
             engine.triggerGlobalShutdown("test teardown")
             shutdownAllowed.countDown()
             awaitCondition(description = "supervisor reactor terminated after shutdown") { !engineThread.isAlive }
+            engine.close()
         }
         failure.get()?.let { throw it }
 
@@ -793,6 +804,7 @@ class SupervisorDaemonEngineTest {
             }
         } finally {
             releasePoll.countDown()
+            engine.close()
             stdinOut.close()
             if (failServerClose && serverSocket.isLiveForIo()) {
                 RealSocketManager.close(serverSocket)

@@ -260,10 +260,14 @@ internal class SupervisorSocketUtilsTest {
             DescriptorTransferOp.RECV -> {
                 val socketFd = TestFileDescriptors.replace<FileDescriptorRole.UnixSocket>(10)
                 val result = SupervisorSocketUtils.recvDescriptor(socketFd)
-                if (case.failOnNonEintr) {
-                    assertNull(result)
-                } else {
-                    assertEquals(42, result?.value)
+                try {
+                    if (case.failOnNonEintr) {
+                        assertNull(result)
+                    } else {
+                        assertEquals(42, result?.value)
+                    }
+                } finally {
+                    result?.close(mockEngine.fileSystem)
                 }
             }
         }

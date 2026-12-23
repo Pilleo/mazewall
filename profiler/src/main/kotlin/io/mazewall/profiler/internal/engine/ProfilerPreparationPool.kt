@@ -134,13 +134,17 @@ internal class ProfilerPreparationPool(
         retirement.attempt { children.forEach { it.toHandle().destroyForcibly() } }
         try {
             if (!workers.awaitTermination(CLOSE_SECONDS, TimeUnit.SECONDS)) {
+                workers.shutdownNow()
                 cleanupFailures.add(IOException("Profiler preparation workers did not terminate"))
             }
         } catch (failure: InterruptedException) {
+            workers.shutdownNow()
             Thread.currentThread().interrupt()
             retirement.record(IOException("Interrupted closing profiler preparation pool", failure))
         } finally {
-            retirement.attempt { ArrayList(children).forEach(::reap) }
+            for (child in ArrayList(children)) {
+                retirement.attempt { reap(child) }
+            }
         }
         if (cleanupFailures.isNotEmpty()) {
             var merged: Throwable? = null

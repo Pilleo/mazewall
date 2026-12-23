@@ -39,6 +39,12 @@ public interface KernelEnforcementBackend {
         denyExecute: Boolean,
         denyTcpBind: Boolean,
     ) {
+        if (denyExecute || denyTcpBind) {
+            throw SbobFailureException(
+                ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
+                "KernelEnforcementBackend must implement 4-arg applyProcessLandlockWriteAllowlist when denyExecute=$denyExecute or denyTcpBind=$denyTcpBind",
+            )
+        }
         applyProcessLandlockWriteAllowlist(writablePaths, tsync)
     }
 
@@ -191,23 +197,31 @@ public object SbobKernelLockdown {
         denyTcpBind: Boolean,
     ): Boolean {
         val narrowed = plan.landlockNarrowedWritePaths ?: return false
-        return when {
-            caps.landlockTsyncSupported -> {
-                backend.applyProcessLandlockWriteAllowlist(
-                    writablePaths = narrowed,
-                    tsync = true,
-                    denyExecute = denyExecute,
-                    denyTcpBind = denyTcpBind,
-                )
-                true
-            }
-            (plan.requiresPathScopedLandlockTsync && tsyncPolicy != LandlockTsyncPolicy.ALLOW_SECCOMP_FALLBACK_PRE_V8) ||
-                tsyncPolicy == LandlockTsyncPolicy.ALWAYS_REQUIRE_ABI_V8_TSYNC ->
+        if (caps.landlockTsyncSupported) {
+            backend.applyProcessLandlockWriteAllowlist(
+                writablePaths = narrowed,
+                tsync = true,
+                denyExecute = denyExecute,
+                denyTcpBind = denyTcpBind,
+            )
+            return true
+        }
+        return when (tsyncPolicy) {
+            LandlockTsyncPolicy.ALWAYS_REQUIRE_ABI_V8_TSYNC ->
                 throw SbobFailureException(
                     ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
                     "Stage K1 Landlock TSYNC unavailable on ABI ${caps.landlockAbiVersion} under policy $tsyncPolicy",
                 )
-            else -> false
+            LandlockTsyncPolicy.REQUIRE_TSYNC_FOR_PATH_SCOPED_K1 ->
+                if (plan.requiresPathScopedLandlockTsync) {
+                    throw SbobFailureException(
+                        ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
+                        "Stage K1 Landlock TSYNC unavailable on ABI ${caps.landlockAbiVersion} under policy $tsyncPolicy",
+                    )
+                } else {
+                    false
+                }
+            LandlockTsyncPolicy.ALLOW_SECCOMP_FALLBACK_PRE_V8 -> false
         }
     }
 

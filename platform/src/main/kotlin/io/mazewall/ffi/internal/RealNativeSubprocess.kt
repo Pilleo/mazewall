@@ -13,6 +13,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.NativeDescriptorReceipt
+import io.mazewall.platform.fd.close
 import io.mazewall.platform.fd.ebadfUnlessLive
 import io.mazewall.platform.fd.recordDescriptorAcquisition
 import io.mazewall.platform.lifecycle.MazewallInternal
@@ -342,10 +343,17 @@ public object RealNativeSubprocess : NativeSubprocess {
         NativeTransfer.bytes(fdsOut, 2L * Int.SIZE_BYTES, writable = true)
         val result = SubprocessSyscallInvoker.pipe2(PIPE2, fdsOut.native, flags)
         if (result is LinuxNative.SyscallResult.Success) {
-            result.descriptorReceipts = listOf(
-                NativeDescriptorReceipt.acquired(fdsOut.readInt(0L)),
-                NativeDescriptorReceipt.acquired(fdsOut.readInt(Int.SIZE_BYTES.toLong())),
-            )
+            val fd0 = NativeDescriptorReceipt.acquired(fdsOut.readInt(0L))
+            val fd1 =
+                io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
+                    action = { NativeDescriptorReceipt.acquired(fdsOut.readInt(Int.SIZE_BYTES.toLong())) },
+                    rollback = {
+                        fd0
+                            .consume(io.mazewall.platform.fd.FileDescriptorRole.Generic)
+                            .close(io.mazewall.platform.engine.LinuxNative.fileSystem)
+                    },
+                )
+            result.descriptorReceipts = listOf(fd0, fd1)
         }
         return result
     }

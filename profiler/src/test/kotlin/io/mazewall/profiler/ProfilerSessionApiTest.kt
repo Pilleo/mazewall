@@ -276,6 +276,7 @@ class ProfilerSessionApiTest {
             drainComplete = true,
             environment = case.environment,
         )
+        kotlin.test.assertNotNull(coverage)
         case.verify(coverage)
     }
 

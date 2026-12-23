@@ -73,6 +73,7 @@ public class PolicyDefinition<out S : PolicyScope>(
         allowedFsExecutePaths: Set<SandboxedPath>,
         tcpConnectPolicy: TcpPortPolicy,
         tcpBindPolicy: TcpPortPolicy,
+        allowIoUringWithKernelRestriction: Boolean = false,
     ) : this(
         defaultAction = defaultAction,
         syscallActions = syscallActions,
@@ -91,6 +92,7 @@ public class PolicyDefinition<out S : PolicyScope>(
                 allowedFsExecutePaths = java.util.Set.copyOf(allowedFsExecutePaths),
                 tcpConnectPolicy = tcpConnectPolicy,
                 tcpBindPolicy = tcpBindPolicy,
+                allowIoUringWithKernelRestriction = allowIoUringWithKernelRestriction,
             )
     }
 
@@ -98,11 +100,15 @@ public class PolicyDefinition<out S : PolicyScope>(
         val allowedFsExecutePaths: Set<SandboxedPath>,
         val tcpConnectPolicy: TcpPortPolicy,
         val tcpBindPolicy: TcpPortPolicy,
+        val allowIoUringWithKernelRestriction: Boolean = false,
     ) {
         companion object {
-            val DEFAULT = ExtendedState(emptySet(), TcpPortPolicy.Unrestricted, TcpPortPolicy.Unrestricted)
+            val DEFAULT = ExtendedState(emptySet(), TcpPortPolicy.Unrestricted, TcpPortPolicy.Unrestricted, false)
         }
     }
+
+    internal val allowIoUringWithKernelRestriction: Boolean
+        get() = extendedState.allowIoUringWithKernelRestriction
 
     internal val requiresLandlockNet: Boolean
         get() = tcpConnectPolicy !is TcpPortPolicy.Unrestricted || tcpBindPolicy !is TcpPortPolicy.Unrestricted
@@ -178,6 +184,7 @@ public class PolicyDefinition<out S : PolicyScope>(
         allowedFsExecutePaths: Set<SandboxedPath> = this.allowedFsExecutePaths,
         tcpConnectPolicy: TcpPortPolicy = this.tcpConnectPolicy,
         tcpBindPolicy: TcpPortPolicy = this.tcpBindPolicy,
+        allowIoUringWithKernelRestriction: Boolean = this.allowIoUringWithKernelRestriction,
     ): PolicyDefinition<S> {
         val copied =
             PolicyDefinition<S>(
@@ -195,6 +202,7 @@ public class PolicyDefinition<out S : PolicyScope>(
                 allowedFsExecutePaths = allowedFsExecutePaths,
                 tcpConnectPolicy = tcpConnectPolicy,
                 tcpBindPolicy = tcpBindPolicy,
+                allowIoUringWithKernelRestriction = allowIoUringWithKernelRestriction,
             )
         copied.adoptProcessClaimFrom(this)
         return copied
@@ -223,7 +231,8 @@ public class PolicyDefinition<out S : PolicyScope>(
             lockIntelCet == other.lockIntelCet &&
             enforceFilesystemLandlock == other.enforceFilesystemLandlock &&
             tcpConnectPolicy == other.tcpConnectPolicy &&
-            tcpBindPolicy == other.tcpBindPolicy
+            tcpBindPolicy == other.tcpBindPolicy &&
+            allowIoUringWithKernelRestriction == other.allowIoUringWithKernelRestriction
 
     private fun hasSameCollections(other: PolicyDefinition<*>): Boolean =
         syscallActions == other.syscallActions &&
@@ -247,6 +256,7 @@ public class PolicyDefinition<out S : PolicyScope>(
             enforceFilesystemLandlock,
             tcpConnectPolicy,
             tcpBindPolicy,
+            allowIoUringWithKernelRestriction,
             customViolationPhrases,
             customViolationRegexes,
         )
@@ -259,6 +269,7 @@ public class PolicyDefinition<out S : PolicyScope>(
             "allowedFsExecutePaths=$allowedFsExecutePaths, " +
             "enforceFilesystemLandlock=$enforceFilesystemLandlock, " +
             "tcpConnectPolicy=$tcpConnectPolicy, tcpBindPolicy=$tcpBindPolicy, " +
+            "allowIoUringWithKernelRestriction=$allowIoUringWithKernelRestriction, " +
             "customViolationPhrases=$customViolationPhrases, " +
             "customViolationRegexes=$customViolationRegexes)"
 
@@ -341,11 +352,14 @@ public class PolicyDefinition<out S : PolicyScope>(
             val combinedPhrases = policies.flatMap { it.customViolationPhrases }.distinct()
             val combinedRegexes = policies.flatMap { it.customViolationRegexes }.distinct()
 
+            val allowIoUringRestricted = policies.all { it.allowIoUringWithKernelRestriction }
+
             applyLandlockOpenAndIoUringRules(
                 enforceFilesystemLandlock = enforceFilesystemLandlock,
                 hasRestrictedTcpPolicy = combinedTcpConnect !is TcpPortPolicy.Unrestricted || combinedTcpBind !is TcpPortPolicy.Unrestricted,
                 combinedDefaultAction = combinedDefaultAction,
                 combinedSyscalls = combinedSyscalls,
+                allowIoUringWithKernelRestriction = allowIoUringRestricted,
             )
 
             return PolicyDefinition<S>(
@@ -363,6 +377,7 @@ public class PolicyDefinition<out S : PolicyScope>(
                 allowedFsExecutePaths = fsExecs,
                 tcpConnectPolicy = combinedTcpConnect,
                 tcpBindPolicy = combinedTcpBind,
+                allowIoUringWithKernelRestriction = allowIoUringRestricted,
             ).frozenCopy()
         }
 
@@ -376,56 +391,28 @@ public class PolicyDefinition<out S : PolicyScope>(
                 policies.map(selector).reduce { acc, set -> intersectPaths(acc, set) }
             }
 
-        private val IO_URING_SYSCALLS: List<Syscall> =
-            listOf(Syscall.IO_URING_SETUP, Syscall.IO_URING_ENTER, Syscall.IO_URING_REGISTER)
-
-        private val IO_URING_REACHABLE_SYSCALLS: List<Syscall> =
-            listOf(
-                Syscall.OPEN,
-                Syscall.OPENAT,
-                Syscall.OPENAT2,
-                Syscall.CREAT,
-                Syscall.UNLINK,
-                Syscall.UNLINKAT,
-                Syscall.RENAME,
-                Syscall.RENAMEAT,
-                Syscall.RENAMEAT2,
-                Syscall.MKDIR,
-                Syscall.MKDIRAT,
-                Syscall.LINK,
-                Syscall.LINKAT,
-                Syscall.SYMLINK,
-                Syscall.SYMLINKAT,
-                Syscall.TRUNCATE,
-                Syscall.FTRUNCATE,
-                Syscall.SOCKET,
-                Syscall.CONNECT,
-                Syscall.BIND,
-                Syscall.LISTEN,
-                Syscall.ACCEPT,
-                Syscall.ACCEPT4,
-                Syscall.SENDTO,
-                Syscall.SENDMSG,
-                Syscall.SENDMMSG,
-                Syscall.RECVFROM,
-                Syscall.RECVMMSG,
-            )
-
         private fun applyLandlockOpenAndIoUringRules(
             enforceFilesystemLandlock: Boolean,
             hasRestrictedTcpPolicy: Boolean,
             combinedDefaultAction: SeccompAction,
             combinedSyscalls: MutableMap<Syscall, SeccompAction>,
+            allowIoUringWithKernelRestriction: Boolean,
         ) {
             if (enforceFilesystemLandlock) {
-                for (sys in listOf(Syscall.OPEN, Syscall.OPENAT, Syscall.OPENAT2)) {
+                for (sys in io.mazewall.platform.syscall.SyscallGroups.FS_OPEN) {
                     val current = combinedSyscalls[sys] ?: combinedDefaultAction
                     if (current.restrictivenessRank() <= SeccompAction.ACT_ALLOW.restrictivenessRank()) {
                         combinedSyscalls[sys] = SeccompAction.ACT_ALLOW
                     }
                 }
             }
-            applyIoUringRules(enforceFilesystemLandlock, hasRestrictedTcpPolicy, combinedDefaultAction, combinedSyscalls)
+            applyIoUringRules(
+                enforceFilesystemLandlock = enforceFilesystemLandlock,
+                hasRestrictedTcpPolicy = hasRestrictedTcpPolicy,
+                defaultAction = combinedDefaultAction,
+                syscalls = combinedSyscalls,
+                allowIoUringWithKernelRestriction = allowIoUringWithKernelRestriction,
+            )
         }
 
         internal fun applyIoUringRules(
@@ -433,14 +420,15 @@ public class PolicyDefinition<out S : PolicyScope>(
             hasRestrictedTcpPolicy: Boolean,
             defaultAction: SeccompAction,
             syscalls: MutableMap<Syscall, SeccompAction>,
+            allowIoUringWithKernelRestriction: Boolean = false,
         ) {
-            val restrictsAnyReachable =
+            val restrictsAnything =
                 defaultAction != SeccompAction.ACT_ALLOW ||
                     enforceFilesystemLandlock ||
                     hasRestrictedTcpPolicy ||
-                    IO_URING_REACHABLE_SYSCALLS.any { sys -> (syscalls[sys] ?: defaultAction) != SeccompAction.ACT_ALLOW }
-            if (restrictsAnyReachable) {
-                for (ioUringSys in IO_URING_SYSCALLS) {
+                    syscalls.values.any { it != SeccompAction.ACT_ALLOW }
+            if (restrictsAnything && !allowIoUringWithKernelRestriction) {
+                for (ioUringSys in io.mazewall.platform.syscall.SyscallGroups.IO_URING) {
                     val current = syscalls[ioUringSys] ?: defaultAction
                     if (current == SeccompAction.ACT_ALLOW) {
                         syscalls[ioUringSys] = SeccompAction.ACT_ERRNO()

@@ -12,12 +12,11 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
-import io.mazewall.platform.fd.close
 import io.mazewall.platform.subprocess.Dup2Binding
 import io.mazewall.platform.subprocess.MIN_SAFE_CHILD_FD
 import io.mazewall.platform.subprocess.configureNonBlockingFd
 import io.mazewall.platform.subprocess.connectUnixSocketNoFollow
-import io.mazewall.platform.subprocess.normalizeChildStdioFd
+import io.mazewall.platform.subprocess.normalizeFd
 
 internal typealias OwnedUnixSocketFd = FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>
 
@@ -53,49 +52,41 @@ internal fun prepareProxy(
 private fun prepareSocketPair(
     engine: NativeEngine,
     minUnreservedFd: Int,
-): PreparedProxy {
-    val (rawChildFd, parentFd) =
-        NativeArena.ofConfined().use { arena ->
-            val sv = arena.allocate(2L * Int.SIZE_BYTES, Int.SIZE_BYTES.toLong())
-            engine.networking
-                .socketpair(
-                    NativeConstants.AF_UNIX,
-                    NativeConstants.SOCK_STREAM or NativeConstants.SOCK_CLOEXEC,
-                    0,
-                    sv,
-                ).getFdPairOrThrow("socketpair(AF_UNIX)", FileDescriptorRole.UnixSocket, engine.fileSystem)
-        }
-    return ResourceRetirement.runWithRollback(
-        action = {
-            configureNonBlockingFd(engine, parentFd)
-            val normalizedChild = normalizeChildStdioFd(engine, rawChildFd, FileDescriptorRole.UnixSocket, minUnreservedFd)
-            PreparedProxy(
-                childProxyFd = normalizedChild,
-                parentProxyFd = parentFd,
-                binding = Dup2Binding(normalizedChild.value, ProcessNetworkPolicy.PreConnectedProxy.CHILD_FD),
-            )
-        },
-        rollback = {
-            if (parentFd.isLiveForIo()) parentFd.close(engine.fileSystem)
-            if (rawChildFd.isLiveForIo()) rawChildFd.close(engine.fileSystem)
-        },
-    )
-}
+): PreparedProxy =
+    ResourceRetirement.transaction {
+        val (rawChildFd, parentFd) =
+            NativeArena.ofConfined().use { arena ->
+                val sv = arena.allocate(2L * Int.SIZE_BYTES, Int.SIZE_BYTES.toLong())
+                engine.networking
+                    .socketpair(
+                        NativeConstants.AF_UNIX,
+                        NativeConstants.SOCK_STREAM or NativeConstants.SOCK_CLOEXEC,
+                        0,
+                        sv,
+                    ).getFdPairOrThrow("socketpair(AF_UNIX)", FileDescriptorRole.UnixSocket, engine.fileSystem)
+            }
+        val boundParent = bindFd(parentFd, engine.fileSystem)
+        val boundRawChild = bindFd(rawChildFd, engine.fileSystem)
+        configureNonBlockingFd(engine, boundParent)
+        val normalizedChild = normalizeFd(engine, boundRawChild, FileDescriptorRole.UnixSocket, minUnreservedFd)
+        PreparedProxy(
+            childProxyFd = normalizedChild,
+            parentProxyFd = boundParent,
+            binding = Dup2Binding(normalizedChild.value, ProcessNetworkPolicy.PreConnectedProxy.CHILD_FD),
+        )
+    }
 
 private fun prepareExternalUnixSocket(
     policy: ProcessNetworkPolicy.PreConnectedProxy.UnixSocket,
     engine: NativeEngine,
     minUnreservedFd: Int,
-): PreparedProxy {
-    val clientFd = connectUnixSocketNoFollow(engine, policy.socketPath.toString())
-    val normalizedChild =
-        ResourceRetirement.runWithRollback(
-            action = { normalizeChildStdioFd(engine, clientFd, FileDescriptorRole.UnixSocket, minUnreservedFd) },
-            rollback = { if (clientFd.isLiveForIo()) clientFd.close(engine.fileSystem) },
+): PreparedProxy =
+    ResourceRetirement.transaction {
+        val clientFd = bindFd(connectUnixSocketNoFollow(engine, policy.socketPath.toString()), engine.fileSystem)
+        val normalizedChild = normalizeFd(engine, clientFd, FileDescriptorRole.UnixSocket, minUnreservedFd)
+        PreparedProxy(
+            childProxyFd = normalizedChild,
+            parentProxyFd = null,
+            binding = Dup2Binding(normalizedChild.value, ProcessNetworkPolicy.PreConnectedProxy.CHILD_FD),
         )
-    return PreparedProxy(
-        childProxyFd = normalizedChild,
-        parentProxyFd = null,
-        binding = Dup2Binding(normalizedChild.value, ProcessNetworkPolicy.PreConnectedProxy.CHILD_FD),
-    )
-}
+    }

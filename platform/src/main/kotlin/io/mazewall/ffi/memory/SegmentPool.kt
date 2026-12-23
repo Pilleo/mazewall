@@ -33,7 +33,7 @@ public class SegmentPool private constructor(
     @Synchronized
     public fun rent(): SegmentLease {
         check(!closed) { "SegmentPool is closed" }
-        check(arenaForOwnership?.isAlive != false) { "SegmentPool arena is closed" }
+        check(allocator.isAlive) { "SegmentPool arena is closed" }
         val nextGeneration = Math.incrementExact(generation)
         val buffer = queue.poll() ?: allocate()
         buffer.fill(0)
@@ -47,7 +47,7 @@ public class SegmentPool private constructor(
     public fun checkedSegment(lease: SegmentLease): ManagedSegment {
         require(lease.owner === this) { "Segment lease belongs to another pool" }
         check(checkedOut[lease.generation] === lease) { "Segment lease is closed" }
-        check(arenaForOwnership?.isAlive != false) { "SegmentPool arena is closed" }
+        check(allocator.isAlive) { "SegmentPool arena is closed" }
         return lease.buffer
     }
 

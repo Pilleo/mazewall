@@ -20,6 +20,8 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.close
+import io.mazewall.platform.lifecycle.Pid
+import io.mazewall.platform.lifecycle.TestFileDescriptors
 import io.mazewall.platform.lifecycle.testAcquisition
 import io.mazewall.platform.subprocess.PollerRegistration
 import io.mazewall.platform.subprocess.SubprocessEpollPoller
@@ -62,7 +64,7 @@ internal class SealedSpawnerServerAndClientTest {
             payload: ByteArray,
             descriptors: List<FileDescriptor<*, FdState.Open, FdOwnership>>,
         ) {
-            val generic = descriptors.map { FileDescriptor.acquired(it.value, FileDescriptorRole.Generic) }
+            val generic = descriptors.map { TestFileDescriptors.adopt(it.value, FileDescriptorRole.Generic) }
             outboundReplies.put(SeqpacketMessage(payload, generic))
         }
 
@@ -126,7 +128,7 @@ internal class SealedSpawnerServerAndClientTest {
                         sealRequest: SealedSpawnerRequest.SealCatalog,
                         helperTarget: ProtectedProcessTarget,
                     ): InitializedHelperCeiling {
-                        val pidfd = engine.process.pidfdOpen(sealRequest.hostPid, 0)
+                        val pidfd = engine.process.pidfdOpen(Pid(sealRequest.hostPid), 0)
                         val fd = (pidfd as LinuxNative.SyscallResult.Success).takeDescriptorReceipt().consume(FileDescriptorRole.Pid)
                         return InitializedHelperCeiling(fd, landlockAbi = 8)
                     }
@@ -411,6 +413,8 @@ internal class SealedSpawnerServerAndClientTest {
             w2.close(realEngine.fileSystem)
             assertTrue(p2.waitFor(3, TimeUnit.SECONDS))
             assertEquals(-1, p2.exitValue())
+            p1.shutdownCleanerForClose()
+            p2.shutdownCleanerForClose()
         } finally {
             poller.close()
         }
@@ -605,7 +609,7 @@ internal class SealedSpawnerServerAndClientTest {
                         sealRequest: SealedSpawnerRequest.SealCatalog,
                         helperTarget: ProtectedProcessTarget,
                     ): InitializedHelperCeiling {
-                        val fd = (engine.process.pidfdOpen(sealRequest.hostPid, 0) as LinuxNative.SyscallResult.Success)
+                        val fd = (engine.process.pidfdOpen(Pid(sealRequest.hostPid), 0) as LinuxNative.SyscallResult.Success)
                             .takeDescriptorReceipt()
                             .consume(FileDescriptorRole.Pid)
                         return InitializedHelperCeiling(fd, landlockAbi = 8)

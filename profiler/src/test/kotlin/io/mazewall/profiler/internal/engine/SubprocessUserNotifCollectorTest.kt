@@ -146,7 +146,7 @@ class SubprocessUserNotifCollectorTest {
         var nextNotif: Triple<Long, Int, LongArray>? = null
         var readyCalls = 0
         engine.subprocess.onEventfd = { _, _ ->
-            LinuxNative.SyscallResult.Success(30L, listOf(NativeDescriptorReceipt.acquired(30)))
+            LinuxNative.SyscallResult.Success(30L, listOf(NativeDescriptorReceipt.acquired(30, synthetic = true)))
         }
         engine.onPoll = { fds, _, _ ->
             val pfd0 = PollFdSegment.of(fds.asSlice(0L, Layouts.POLLFD_SIZE))
@@ -212,7 +212,7 @@ class SubprocessUserNotifCollectorTest {
                 ): String? = "/tmp"
             }
 
-        val listenerFd = NativeDescriptorReceipt.acquired(25).consume(FileDescriptorRole.SeccompNotif)
+        val listenerFd = NativeDescriptorReceipt.acquired(25, synthetic = true).consume(FileDescriptorRole.SeccompNotif)
         val result =
             SubprocessUserNotifCollector(
                 engine = engine,
@@ -274,7 +274,7 @@ class SubprocessUserNotifCollectorTest {
         val sentReplies = mutableListOf<Triple<Long, Int, Int>>()
         var nextNotif: Triple<Long, Int, LongArray>? = null
         engine.subprocess.onEventfd = { _, _ ->
-            LinuxNative.SyscallResult.Success(30L, listOf(NativeDescriptorReceipt.acquired(30)))
+            LinuxNative.SyscallResult.Success(30L, listOf(NativeDescriptorReceipt.acquired(30, synthetic = true)))
         }
         engine.onPoll = { fds, _, _ ->
             val pfd0 = PollFdSegment.of(fds.asSlice(0L, Layouts.POLLFD_SIZE))
@@ -317,7 +317,7 @@ class SubprocessUserNotifCollectorTest {
             }
         }
 
-        val listenerFd = NativeDescriptorReceipt.acquired(25).consume(FileDescriptorRole.SeccompNotif)
+        val listenerFd = NativeDescriptorReceipt.acquired(25, synthetic = true).consume(FileDescriptorRole.SeccompNotif)
         val result =
             SubprocessUserNotifCollector(
                 engine = engine,
@@ -350,11 +350,11 @@ class SubprocessUserNotifCollectorTest {
         val engine = MockNativeEngine()
         var pidfdGetFdCalled = false
         engine.process.onPidfdOpen = { _, _ ->
-            LinuxNative.SyscallResult.Success(40L, listOf(NativeDescriptorReceipt.acquired(40)))
+            LinuxNative.SyscallResult.Success(40L, listOf(NativeDescriptorReceipt.acquired(40, synthetic = true)))
         }
         engine.process.onPidfdGetFd = { _, _, _ ->
             pidfdGetFdCalled = true
-            LinuxNative.SyscallResult.Success(41L, listOf(NativeDescriptorReceipt.acquired(41)))
+            LinuxNative.SyscallResult.Success(41L, listOf(NativeDescriptorReceipt.acquired(41, synthetic = true)))
         }
         engine.onIoctl = { _, req, _ ->
             if (req == NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID) {
@@ -363,7 +363,7 @@ class SubprocessUserNotifCollectorTest {
                 LinuxNative.SyscallResult.Success(0L)
             }
         }
-        val listenerFd = NativeDescriptorReceipt.acquired(25).consume(FileDescriptorRole.SeccompNotif)
+        val listenerFd = NativeDescriptorReceipt.acquired(25, synthetic = true).consume(FileDescriptorRole.SeccompNotif)
         NativeArena.ofConfined().use { arena ->
             context(arena) {
                 val kind = SubprocessSocketInspector.inspectRemoteSocketKind(engine, listenerFd, 99L, Tid(100), 3)
@@ -418,7 +418,7 @@ class SubprocessUserNotifCollectorTest {
         val engine = MockNativeEngine()
         var nextNotif: Triple<Long, Int, LongArray>? = null
         engine.subprocess.onEventfd = { _, _ ->
-            LinuxNative.SyscallResult.Success(30L, listOf(NativeDescriptorReceipt.acquired(30)))
+            LinuxNative.SyscallResult.Success(30L, listOf(NativeDescriptorReceipt.acquired(30, synthetic = true)))
         }
         engine.onPoll = { fds, _, _ ->
             val pfd0 = PollFdSegment.of(fds.asSlice(0L, Layouts.POLLFD_SIZE))
@@ -467,7 +467,7 @@ class SubprocessUserNotifCollectorTest {
                     len: Int,
                 ): ByteArray? = if (remoteAddr == 0x300L && len == 16) sockaddr else null
             }
-        val listenerFd = NativeDescriptorReceipt.acquired(25).consume(FileDescriptorRole.SeccompNotif)
+        val listenerFd = NativeDescriptorReceipt.acquired(25, synthetic = true).consume(FileDescriptorRole.SeccompNotif)
         val result =
             SubprocessUserNotifCollector(
                 engine = engine,
@@ -502,7 +502,7 @@ class SubprocessUserNotifCollectorTest {
         val engine = MockNativeEngine()
         var writes = 0
         engine.subprocess.onEventfd = { _, _ ->
-            LinuxNative.SyscallResult.Success(30L, listOf(NativeDescriptorReceipt.acquired(30)))
+            LinuxNative.SyscallResult.Success(30L, listOf(NativeDescriptorReceipt.acquired(30, synthetic = true)))
         }
         engine.memory.onWrite = { _, _, _ ->
             writes++
@@ -737,7 +737,7 @@ class SubprocessUserNotifCollectorTest {
         val queue = ArrayDeque(pollSteps)
         val engine = MockNativeEngine()
         engine.subprocess.onEventfd = { _, _ ->
-            LinuxNative.SyscallResult.Success(30L, listOf(NativeDescriptorReceipt.acquired(30)))
+            LinuxNative.SyscallResult.Success(30L, listOf(NativeDescriptorReceipt.acquired(30, synthetic = true)))
         }
         engine.onPoll = { fds, nfds, _ ->
             queue.removeFirstOrNull()?.invoke(fds, nfds) ?: run {
@@ -748,7 +748,7 @@ class SubprocessUserNotifCollectorTest {
         engine.onIoctl = { _, req, _ ->
             if (req == NativeConstants.SECCOMP_IOCTL_NOTIF_RECV) onRecv() else LinuxNative.SyscallResult.Success(0L)
         }
-        val listenerFd = NativeDescriptorReceipt.acquired(25).consume(FileDescriptorRole.SeccompNotif)
+        val listenerFd = NativeDescriptorReceipt.acquired(25, synthetic = true).consume(FileDescriptorRole.SeccompNotif)
         return SubprocessUserNotifCollector(engine, arch, 32, SubprocessIoUringMode.DENY).collect(listenerFd, spawner)
     }
 
@@ -763,7 +763,7 @@ class SubprocessUserNotifCollectorTest {
         var current: Pair<Long, Triple<Int, Int, LongArray>>? = null
         val engine = MockNativeEngine()
         engine.subprocess.onEventfd = { _, _ ->
-            LinuxNative.SyscallResult.Success(30L, listOf(NativeDescriptorReceipt.acquired(30)))
+            LinuxNative.SyscallResult.Success(30L, listOf(NativeDescriptorReceipt.acquired(30, synthetic = true)))
         }
         engine.onPoll = { fds, _, _ ->
             val pfd0 = PollFdSegment.of(fds.asSlice(0L, Layouts.POLLFD_SIZE))
@@ -789,7 +789,7 @@ class SubprocessUserNotifCollectorTest {
                 LinuxNative.SyscallResult.Success(0L)
             }
         }
-        val listenerFd = NativeDescriptorReceipt.acquired(25).consume(FileDescriptorRole.SeccompNotif)
+        val listenerFd = NativeDescriptorReceipt.acquired(25, synthetic = true).consume(FileDescriptorRole.SeccompNotif)
         return SubprocessUserNotifCollector(engine, arch, 64, SubprocessIoUringMode.DENY, reader, socketKindOverride).collect(listenerFd, spawner)
     }
 }

@@ -113,7 +113,10 @@ class BootstrapStackCaptureBoundaryTest {
 
         val service = ProfilerService(runtime)
         val session = service.openSession(captureStackTraces = false)
-        session.close()
+        kotlin.test.assertNotNull(session)
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow {
+            session.close()
+        }
     }
 
     @Test
@@ -138,7 +141,10 @@ class BootstrapStackCaptureBoundaryTest {
 
         val service = ProfilerService(runtime)
         val session = service.openSession(captureStackTraces = true)
-        session.close()
+        kotlin.test.assertNotNull(session)
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow {
+            session.close()
+        }
     }
 
     @Test
@@ -164,7 +170,10 @@ class BootstrapStackCaptureBoundaryTest {
 
         val service = ProfilerService(runtime)
         val session = service.openSession(captureStackTraces = true)
-        session.close()
+        kotlin.test.assertNotNull(session)
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow {
+            session.close()
+        }
     }
 
     @Test

@@ -7,6 +7,7 @@ import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.lifecycle.OpenFlags
+import io.mazewall.platform.lifecycle.Pid
 import java.io.ByteArrayOutputStream
 
 internal class TraceeAuthorityFailure(
@@ -188,6 +189,19 @@ internal class TraceeProcAuthority private constructor(
         }
 
         context(arena: NativeArena)
+        fun <T> withCaptured(
+            tid: Int,
+            engine: NativeEngine,
+            block: (TraceeProcAuthority) -> T,
+        ): T {
+            val authority = capture(tid, engine)
+            return io.mazewall.platform.fd.ResourceRetirement.runWithCleanup(
+                action = { block(authority) },
+                cleanup = { attempt(authority::close) },
+            )
+        }
+
+        context(arena: NativeArena)
         fun capture(
             tid: Int,
             engine: NativeEngine,
@@ -204,7 +218,7 @@ internal class TraceeProcAuthority private constructor(
                     val exactThread = tid != tgid
                     val acquiredPidfd = own(
                         engine.process.pidfdOpen(
-                            if (exactThread) tid else tgid,
+                            Pid(if (exactThread) tid else tgid),
                             if (exactThread) NativeConstants.PIDFD_THREAD else 0,
                         ),
                         engine,

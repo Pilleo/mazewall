@@ -219,12 +219,12 @@ internal class PortalIsolatedLinuxLauncherBackend(
                         PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx--x--x")),
                     )
                 val socketPath = directory.resolve("worker.sock")
-                require(socketPath.toString().toByteArray(Charsets.UTF_8).size <= PrivateUnixEndpoint.MAX_SUN_PATH_BYTES) {
-                    "isolated worker socket path exceeds sockaddr_un"
-                }
                 var listener: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
                 return io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
                     action = {
+                        require(socketPath.toString().toByteArray(Charsets.UTF_8).size <= PrivateUnixEndpoint.MAX_SUN_PATH_BYTES) {
+                            "isolated worker socket path exceeds sockaddr_un"
+                        }
                         val opened = RealSocketManager.createUnixServer(socketPath.toString()).also { listener = it }
                         Files.setPosixFilePermissions(socketPath, PosixFilePermissions.fromString("rw-------"))
                         setOwner(socketPath, credentials)

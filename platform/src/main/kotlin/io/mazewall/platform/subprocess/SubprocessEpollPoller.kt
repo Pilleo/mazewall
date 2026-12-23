@@ -80,29 +80,29 @@ public class SubprocessEpollPoller public constructor(
 
     public fun register(
         token: Long,
-        fd: Int,
+        fd: FileDescriptor<*, FdState.Open, *>,
         events: Int,
         registration: PollerRegistration,
     ) {
         registrations[token] = registration
         ResourceRetirement.runWithRollback(
-            action = { controlEpoll(NativeConstants.EPOLL_CTL_ADD, fd, events, token) },
+            action = { controlEpoll(NativeConstants.EPOLL_CTL_ADD, fd.value, events, token) },
             rollback = { registrations.remove(token, registration) },
         )
     }
 
     public fun rearm(
         token: Long,
-        fd: Int,
+        fd: FileDescriptor<*, FdState.Open, *>,
         events: Int,
     ) {
-        controlEpoll(NativeConstants.EPOLL_CTL_MOD, fd, events, token)
+        controlEpoll(NativeConstants.EPOLL_CTL_MOD, fd.value, events, token)
     }
 
     /** Non-throwing `EPOLL_CTL_MOD` safe for use inside the singleton poller loop. */
     public fun tryRearm(
         token: Long,
-        fd: Int,
+        fd: FileDescriptor<*, FdState.Open, *>,
         events: Int,
     ): Boolean {
         if (!epfd.isLiveForIo()) return false
@@ -110,17 +110,17 @@ public class SubprocessEpollPoller public constructor(
             val ev = EpollEventSegment.allocate(arena)
             ev.setEvents(events)
             ev.setData(token)
-            engine.subprocess.epollCtl(epfd, NativeConstants.EPOLL_CTL_MOD, fd, ev.managed) is LinuxNative.SyscallResult.Success
+            engine.subprocess.epollCtl(epfd, NativeConstants.EPOLL_CTL_MOD, fd.value, ev.managed) is LinuxNative.SyscallResult.Success
         }
     }
 
     public fun unregister(
         token: Long,
-        fd: Int,
+        fd: FileDescriptor<*, FdState.Open, *>,
     ) {
         registrations.remove(token)
         if (!epfd.isLiveForIo()) return
-        val result = engine.subprocess.epollCtl(epfd, NativeConstants.EPOLL_CTL_DEL, fd, ManagedSegment.NULL)
+        val result = engine.subprocess.epollCtl(epfd, NativeConstants.EPOLL_CTL_DEL, fd.value, ManagedSegment.NULL)
         if (result is LinuxNative.SyscallResult.Error &&
             result.errno != NativeConstants.ENOENT &&
             result.errno != NativeConstants.EBADF
@@ -253,10 +253,12 @@ public class SubprocessEpollPoller public constructor(
     }
 
     override fun close() {
-        if (!stopped.compareAndSet(false, true)) return
-        signalWakeup()
+        val firstStop = stopped.compareAndSet(false, true)
+        if (firstStop) {
+            signalWakeup()
+        }
         var interrupted = false
-        if (Thread.currentThread() !== pollerThread) {
+        if (Thread.currentThread() !== pollerThread && pollerThread.isAlive) {
             try {
                 pollerThread.join(JOIN_TIMEOUT_MILLIS)
             } catch (_: InterruptedException) {
@@ -315,13 +317,14 @@ public class SubprocessEpollPoller public constructor(
         private val sharedRef = AtomicReference<SubprocessEpollPoller?>()
 
         public fun shared(): SubprocessEpollPoller {
-            sharedRef.get()?.let { return it }
-            val created = SubprocessEpollPoller(LinuxNative.snapshot())
-            if (sharedRef.compareAndSet(null, created)) {
-                return created
+            while (true) {
+                sharedRef.get()?.let { return it }
+                val created = SubprocessEpollPoller(LinuxNative.snapshot())
+                if (sharedRef.compareAndSet(null, created)) {
+                    return created
+                }
+                created.close()
             }
-            created.close()
-            return checkNotNull(sharedRef.get())
         }
 
         /**

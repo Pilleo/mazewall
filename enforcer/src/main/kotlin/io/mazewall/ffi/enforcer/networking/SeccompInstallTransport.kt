@@ -70,14 +70,14 @@ internal class SeccompInstallTransport(
 
     fun send(
         socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
-        listener: Int,
+        listener: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership>,
     ): Boolean =
         NativeArena.ofConfined().use { arena ->
             val poll = PollFdSegment.of(arena.allocate(Layouts.POLLFD))
             poll.setFd(socket.value)
             poll.setEvents(POLLOUT)
             var attempts = 0
-            SupervisorSocketUtils.sendDescriptor(socket.value, listener, native.networking) {
+            SupervisorSocketUtils.sendDescriptor(socket, listener, native.networking) {
                 handshake.checkActive()
                 check(attempts++ < MAX_SEND_ATTEMPTS) { "Installation descriptor send retry budget exhausted" }
                 if (attempts > 1) {

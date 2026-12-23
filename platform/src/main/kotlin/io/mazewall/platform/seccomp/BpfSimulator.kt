@@ -39,21 +39,22 @@ public object BpfSimulator {
         var accumulator = 0
         while (pc < program.size) {
             val inst = program[pc]
-            when (inst.code) {
-                0x20.toShort() -> { // BPF_LD | BPF_W | BPF_ABS
+            when (inst) {
+                is BpfInstruction.Ld -> {
                     accumulator = loadSeccompDataWord(inst.k, syscallNr, auditToken, args, pc)
                     pc++
                 }
-                0x15.toShort() -> pc += jumpOffset(accumulator == inst.k, inst) // BPF_JMP | BPF_JEQ | BPF_K
-                0x25.toShort() -> pc += jumpOffset(unsignedValue(accumulator) > unsignedValue(inst.k), inst) // BPF_JMP | BPF_JGT | BPF_K
-                0x45.toShort() -> pc += jumpOffset((unsignedValue(accumulator) and unsignedValue(inst.k)) != 0L, inst) // BPF_JMP | BPF_JSET | BPF_K
-                0x05.toShort() -> pc += inst.k + 1 // BPF_JMP | BPF_JA
-                0x54.toShort() -> { // BPF_ALU | BPF_AND | BPF_K
+                is BpfInstruction.Jmp -> when (inst.comparison) {
+                    BpfInstruction.Comparison.EQUAL -> pc += jumpOffset(accumulator == inst.k, inst)
+                    BpfInstruction.Comparison.GREATER_THAN -> pc += jumpOffset(unsignedValue(accumulator) > unsignedValue(inst.k), inst)
+                    BpfInstruction.Comparison.BITS_SET -> pc += jumpOffset((unsignedValue(accumulator) and unsignedValue(inst.k)) != 0L, inst)
+                }
+                is BpfInstruction.Ja -> pc += inst.k + 1
+                is BpfInstruction.Alu -> {
                     accumulator = accumulator and inst.k
                     pc++
                 }
-                0x06.toShort() -> return inst.k // BPF_RET | BPF_K
-                else -> error("BpfSimulator does not implement opcode 0x${inst.code.toUByte().toString(16)} at pc=$pc")
+                is BpfInstruction.Ret -> return inst.k
             }
         }
         return null

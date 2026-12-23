@@ -122,7 +122,7 @@ class ProcessContainmentTest : BaseIntegrationTest() {
                 Syscall.EXECVEAT,
                 Syscall.FORK,
                 Syscall.VFORK,
-                Syscall.IO_URING_SETUP,
+                Syscall.MEMFD_SECRET,
                 Syscall.CONNECT,
                 Syscall.SOCKET,
                 Syscall.BIND,

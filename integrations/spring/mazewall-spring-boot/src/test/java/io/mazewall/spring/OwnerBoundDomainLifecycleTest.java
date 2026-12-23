@@ -387,6 +387,7 @@ class OwnerBoundDomainLifecycleTest {
             assertEquals(afterFailure, closes.get());
         } finally {
             closeFailure.set(null);
+            DelegatingNativeEngineFixture.cleanupFaultInjectedDescriptors();
         }
     }
 
@@ -436,6 +437,7 @@ class OwnerBoundDomainLifecycleTest {
             timedRelease.countDown();
             closeFailure.set(null);
             if (timedCaller != null) timedCaller.join(15_000);
+            DelegatingNativeEngineFixture.cleanupFaultInjectedDescriptors();
         }
     }
 

@@ -542,12 +542,22 @@ public object RealNativeNetworking : NativeNetworking {
         NativeTransfer.bytes(sv, 2L * Int.SIZE_BYTES, writable = true)
         val result = SyscallInvoker.socketpair(SOCKETPAIR, domain, type, protocol, sv.native)
         if (result is LinuxNative.SyscallResult.Success) {
-            result.descriptorReceipts = listOf(
+            val fd0 =
                 io.mazewall.platform.fd.NativeDescriptorReceipt
-                    .acquired(sv.readInt(0)),
-                io.mazewall.platform.fd.NativeDescriptorReceipt
-                    .acquired(sv.readInt(Int.SIZE_BYTES.toLong())),
-            )
+                    .acquired(sv.readInt(0))
+            val fd1 =
+                io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
+                    action = {
+                        io.mazewall.platform.fd.NativeDescriptorReceipt
+                            .acquired(sv.readInt(Int.SIZE_BYTES.toLong()))
+                    },
+                    rollback = {
+                        fd0
+                            .consume(io.mazewall.platform.fd.FileDescriptorRole.Generic)
+                            .close(RealNativeFileSystem)
+                    },
+                )
+            result.descriptorReceipts = listOf(fd0, fd1)
         }
         return result
     }

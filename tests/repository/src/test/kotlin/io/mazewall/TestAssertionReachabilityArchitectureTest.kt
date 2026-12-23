@@ -1,10 +1,12 @@
 package io.mazewall
 
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.lang.classfile.Attributes
 import java.lang.classfile.ClassFile
 import java.lang.classfile.MethodModel
+import java.lang.classfile.instruction.FieldInstruction
 import java.lang.classfile.instruction.InvokeDynamicInstruction
 import java.lang.classfile.instruction.InvokeInstruction
 import java.lang.constant.DirectMethodHandleDesc
@@ -34,6 +36,7 @@ class TestAssertionReachabilityArchitectureTest {
         val testMethods = mutableListOf<MethodRef>()
         val callGraph = mutableMapOf<MethodRef, Set<MethodRef>>()
         val methodsByOwner = mutableMapOf<String, MutableSet<MethodRef>>()
+        val superClassByOwner = mutableMapOf<String, String>()
 
         for (dir in classDirs) {
             Files.walk(dir).use { stream ->
@@ -42,12 +45,15 @@ class TestAssertionReachabilityArchitectureTest {
                     .forEach { file ->
                         val model = classFile.parse(Files.readAllBytes(file))
                         val owner = model.thisClass().asInternalName()
+                        model.superclass().ifPresent { superClass ->
+                            superClassByOwner[owner] = superClass.asInternalName()
+                        }
                         for (method in model.methods()) {
                             val ref = MethodRef(owner, method.methodName().stringValue(), method.methodTypeSymbol().descriptorString())
                             if (isJunitTestMethod(method)) {
                                 testMethods.add(ref)
                             }
-                            callGraph[ref] = invokedTargets(method)
+                            callGraph[ref] = invokedTargets(method, owner)
                             methodsByOwner.getOrPut(owner) { mutableSetOf() }.add(ref)
                         }
                     }
@@ -57,7 +63,7 @@ class TestAssertionReachabilityArchitectureTest {
         assertTrue(testMethods.isNotEmpty(), "Expected discovered @Test methods")
         val offenders =
             testMethods
-                .filterNot { reachesVerifier(it, callGraph, methodsByOwner) }
+                .filterNot { reachesVerifier(it, callGraph, methodsByOwner, superClassByOwner) }
                 .map { "${it.owner}#${it.name}${it.descriptor}" }
                 .sorted()
 
@@ -102,7 +108,10 @@ class TestAssertionReachabilityArchitectureTest {
         }
     }
 
-    private fun invokedTargets(method: MethodModel): Set<MethodRef> {
+    private fun invokedTargets(
+        method: MethodModel,
+        owner: String,
+    ): Set<MethodRef> {
         val code = method.findAttribute(Attributes.code()).orElse(null) ?: return emptySet()
         val targets = mutableSetOf<MethodRef>()
         for (el in code.elementList()) {
@@ -115,6 +124,13 @@ class TestAssertionReachabilityArchitectureTest {
                             el.typeSymbol().descriptorString(),
                         ),
                     )
+                }
+
+                is FieldInstruction -> {
+                    val fieldOwner = el.owner().asInternalName()
+                    if (fieldOwner.startsWith("$owner$")) {
+                        targets.add(MethodRef(fieldOwner, "<init>", "()V"))
+                    }
                 }
 
                 is InvokeDynamicInstruction -> {
@@ -135,10 +151,26 @@ class TestAssertionReachabilityArchitectureTest {
         return targets
     }
 
+    private fun resolveTarget(
+        target: MethodRef,
+        callGraph: Map<MethodRef, Set<MethodRef>>,
+        superClassByOwner: Map<String, String>,
+    ): MethodRef? {
+        if (target in callGraph) return target
+        var superOwner = superClassByOwner[target.owner]
+        while (superOwner != null) {
+            val candidate = MethodRef(superOwner, target.name, target.descriptor)
+            if (candidate in callGraph) return candidate
+            superOwner = superClassByOwner[superOwner]
+        }
+        return null
+    }
+
     private fun reachesVerifier(
         start: MethodRef,
         callGraph: Map<MethodRef, Set<MethodRef>>,
         methodsByOwner: Map<String, Set<MethodRef>>,
+        superClassByOwner: Map<String, String>,
     ): Boolean {
         val visited = HashSet<MethodRef>()
         val queue = ArrayDeque<MethodRef>()
@@ -149,8 +181,9 @@ class TestAssertionReachabilityArchitectureTest {
             val targets = callGraph[current] ?: continue
             for (target in targets) {
                 if (isVerifierTarget(target)) return true
-                if (target in callGraph && target !in visited) {
-                    queue.addLast(target)
+                val resolved = resolveTarget(target, callGraph, superClassByOwner)
+                if (resolved != null && resolved !in visited) {
+                    queue.addLast(resolved)
                 }
                 if (target.name == "<init>" && target.owner.startsWith("${current.owner}$")) {
                     methodsByOwner[target.owner]
@@ -164,10 +197,60 @@ class TestAssertionReachabilityArchitectureTest {
 
     private fun isVerifierTarget(ref: MethodRef): Boolean {
         val owner = ref.owner
-        val name = ref.name
-        if (VERIFIER_OWNER_PREFIXES.any(owner::startsWith)) return true
-        val lowerName = name.lowercase(java.util.Locale.ROOT)
-        return VERIFIER_METHOD_PREFIXES.any(lowerName::startsWith)
+        if (owner.startsWith("kotlin/jvm/internal/Intrinsics")) return false
+        return VERIFIER_OWNER_PREFIXES.any(owner::startsWith)
+    }
+
+    @Test
+    fun `negative canary rejects zero-assertion method calling Intrinsics checkNotNullExpressionValue`() {
+        val className = "io/mazewall/SyntheticZeroAssertionCanary"
+        val classDesc = java.lang.constant.ClassDesc
+            .ofInternalName(className)
+        val intrinsicsDesc = java.lang.constant.ClassDesc
+            .ofInternalName("kotlin/jvm/internal/Intrinsics")
+        val checkMethodDesc = java.lang.constant.MethodTypeDesc
+            .ofDescriptor("(Ljava/lang/Object;Ljava/lang/String;)V")
+        val bytes =
+            java.lang.classfile.ClassFile
+                .of()
+                .build(classDesc) { builder ->
+                    builder.withMethodBody(
+                        "zeroAssertion",
+                        java.lang.constant.ConstantDescs.MTD_void,
+                        java.lang.classfile.ClassFile.ACC_PUBLIC,
+                    ) { code ->
+                        code.aconst_null()
+                        code.aconst_null()
+                        code.invokestatic(intrinsicsDesc, "checkNotNullExpressionValue", checkMethodDesc)
+                        code.return_()
+                    }
+                }
+        val parsed =
+            java.lang.classfile.ClassFile
+                .of()
+                .parse(bytes)
+        val callGraph = HashMap<MethodRef, Set<MethodRef>>()
+        val methodsByOwner = HashMap<String, Set<MethodRef>>()
+        val methodRefs = HashSet<MethodRef>()
+        for (method in parsed.methods()) {
+            val ref = MethodRef(className, method.methodName().stringValue(), method.methodType().stringValue())
+            methodRefs.add(ref)
+            val targets = HashSet<MethodRef>()
+            method.code().ifPresent { code ->
+                for (element in code) {
+                    if (element is java.lang.classfile.instruction.InvokeInstruction) {
+                        targets.add(MethodRef(element.owner().asInternalName(), element.name().stringValue(), element.type().stringValue()))
+                    }
+                }
+            }
+            callGraph[ref] = targets
+        }
+        methodsByOwner[className] = methodRefs
+        val start = MethodRef(className, "zeroAssertion", "()V")
+        assertFalse(
+            reachesVerifier(start, callGraph, methodsByOwner, emptyMap()),
+            "Intrinsics.checkNotNullExpressionValue must never satisfy assertion reachability",
+        )
     }
 
     private data class MethodRef(
@@ -192,7 +275,9 @@ class TestAssertionReachabilityArchitectureTest {
         val VERIFIER_OWNER_PREFIXES =
             listOf(
                 "org/junit/jupiter/api/Assertions",
+                "org/junit/jupiter/api/AssertionFailureBuilder",
                 "org/junit/jupiter/api/Assumptions",
+                "org/opentest4j/",
                 "kotlin/test/",
                 "io/kotest/",
                 "org/jetbrains/lincheck/",
@@ -200,17 +285,11 @@ class TestAssertionReachabilityArchitectureTest {
                 "org/assertj/",
                 "java/lang/AssertionError",
                 "kotlin/PreconditionsKt",
-            )
-
-        val VERIFIER_METHOD_PREFIXES =
-            listOf(
-                "assert",
-                "verify",
-                "fail",
-                "expect",
-                "check",
-                "require",
-                "should",
+                "io/mazewall/core/ResourceLeakAssertions",
+                "io/mazewall/core/FaultMatrix",
+                "io/mazewall/core/StateMachineModelChecker",
+                "io/mazewall/enforcer/api/IsolatedProcessTester",
+                "io/mazewall/testing/",
             )
 
         val CORE_UNIT_TEST_CLASS_DIRS =

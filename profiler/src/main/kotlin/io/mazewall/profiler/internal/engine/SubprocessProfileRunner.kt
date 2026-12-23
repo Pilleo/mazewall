@@ -54,6 +54,7 @@ internal object SubprocessProfileRunner {
         val listenerSlot = ListenerFdSlot()
         val collectionRef = AtomicReference<SubprocessCollectionResult?>()
         var collectorThread: Thread? = null
+        var spawnerThread: Thread? = null
         var stdinThread: Thread? = null
         var stdoutThread: Thread? = null
         var stderrThread: Thread? = null
@@ -96,6 +97,7 @@ internal object SubprocessProfileRunner {
                 )
 
             val process = launch.process
+            spawnerThread = launch.spawnerThread
             launchedProcess = process
             stdinThread = startStdinWriter(spec, options.stdinBytes, process.outputStream, runId)
             stdoutThread = startStreamReader(process.inputStream, options.maxOutputBytes, stdoutState, "stdout", runId)
@@ -134,7 +136,7 @@ internal object SubprocessProfileRunner {
                 )
             return buildResult(outcome, options, collection, timedOut, drainGraceExpired)
         } finally {
-            cleanupAfterRun(engine, listenerSlot, collector, collectorThread, stdinThread, launchedProcess)
+            cleanupAfterRun(engine, listenerSlot, collector, collectorThread, spawnerThread, stdinThread, stdoutThread, stderrThread, launchedProcess)
         }
     }
 
@@ -143,11 +145,15 @@ internal object SubprocessProfileRunner {
         listenerSlot: ListenerFdSlot,
         collector: SubprocessUserNotifCollector,
         collectorThread: Thread?,
+        spawnerThread: Thread?,
         stdinThread: Thread?,
+        stdoutThread: Thread?,
+        stderrThread: Thread?,
         launchedProcess: Process?,
     ) {
-        val cleanup = io.mazewall.platform.fd
-            .ResourceRetirement()
+        val cleanup =
+            io.mazewall.platform.fd
+                .ResourceRetirement()
         cleanup.attempt { stdinThread?.interrupt() }
         cleanup.attempt { listenerSlot.abortAndCloseIfUnclaimed(engine) }
         if (collectorThread != null && collectorThread.isAlive) {
@@ -158,6 +164,13 @@ internal object SubprocessProfileRunner {
             cleanup.attempt { launchedProcess.destroyForcibly() }
             cleanup.attempt { waitUninterruptibly(launchedProcess, KILL_EXIT_WAIT_MS) }
         }
+        cleanup.attempt { launchedProcess?.outputStream?.close() }
+        cleanup.attempt { launchedProcess?.inputStream?.close() }
+        cleanup.attempt { launchedProcess?.errorStream?.close() }
+        spawnerThread?.takeIf(Thread::isAlive)?.let { t -> cleanup.attempt { joinUninterruptibly(t, SPAWNER_JOIN_MS) } }
+        stdinThread?.takeIf(Thread::isAlive)?.let { t -> cleanup.attempt { joinUninterruptibly(t, IO_JOIN_MS) } }
+        stdoutThread?.takeIf(Thread::isAlive)?.let { t -> cleanup.attempt { joinUninterruptibly(t, IO_JOIN_MS) } }
+        stderrThread?.takeIf(Thread::isAlive)?.let { t -> cleanup.attempt { joinUninterruptibly(t, IO_JOIN_MS) } }
         if (collectorThread == null || !collectorThread.isAlive) {
             cleanup.attempt { collector.close() }
         }
@@ -168,10 +181,20 @@ internal object SubprocessProfileRunner {
         thread: Thread,
         timeoutMs: Long,
     ) {
+        val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+        var interrupted = Thread.interrupted()
         try {
-            thread.join(timeoutMs)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
+            while (thread.isAlive) {
+                val remainingMs = ((deadlineNanos - System.nanoTime()) / 1_000_000L).coerceAtLeast(0L)
+                if (remainingMs <= 0L) break
+                try {
+                    thread.join(remainingMs)
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                }
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
         }
     }
 
@@ -179,10 +202,20 @@ internal object SubprocessProfileRunner {
         process: Process,
         timeoutMs: Long,
     ) {
+        val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+        var interrupted = Thread.interrupted()
         try {
-            process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
+            while (process.isAlive) {
+                val remainingMs = ((deadlineNanos - System.nanoTime()) / 1_000_000L).coerceAtLeast(0L)
+                if (remainingMs <= 0L) break
+                try {
+                    process.waitFor(remainingMs, TimeUnit.MILLISECONDS)
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                }
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
         }
     }
 

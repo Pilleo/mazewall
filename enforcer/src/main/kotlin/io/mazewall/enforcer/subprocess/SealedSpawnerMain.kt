@@ -19,6 +19,7 @@ import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.fd.use
+import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.subprocess.SubprocessEpollPoller
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.PrctlCommand
@@ -195,7 +196,7 @@ internal object SealedSpawnerMain {
             }
             val hostPidfd =
                 engine.process
-                    .pidfdOpen(sealRequest.hostPid, 0)
+                    .pidfdOpen(Pid(sealRequest.hostPid), 0)
                     .getFdOrThrow("pidfd_open(hostPid=${sealRequest.hostPid})", FileDescriptorRole.Pid)
             return ResourceRetirement.runWithRollback(
                 action = {
@@ -247,7 +248,7 @@ internal object SealedSpawnerMain {
                     allowChildFork = allowChildFork,
                 )
             SubprocessSeccompComposer.withPreparedProgram(program, engine) { sockFprog ->
-                val _ = PureJavaBpfEngine.installFilter(arch, sockFprog, useTsync = true, native = engine)
+                val _ = PureJavaBpfEngine.installFilter(arch, sockFprog, io.mazewall.seccomp.SeccompInstallMode.ProcessWideTsync, native = engine)
             }
         }
     }

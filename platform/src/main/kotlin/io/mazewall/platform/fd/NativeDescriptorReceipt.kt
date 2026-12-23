@@ -7,8 +7,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** Single-use evidence attached by the native boundary to a descriptor acquisition result. */
 public class NativeDescriptorReceipt private constructor(
     value: Int,
+    synthetic: Boolean = false,
 ) {
-    private val descriptor = FileDescriptor.acquired(value, FileDescriptorRole.Generic)
+    private val descriptor =
+        if (synthetic) {
+            FileDescriptor.acquiredSynthetic(value, FileDescriptorRole.Generic)
+        } else {
+            FileDescriptor.acquired(value, FileDescriptorRole.Generic)
+        }
     private val consumed = AtomicBoolean()
 
     @JvmSynthetic
@@ -23,15 +29,29 @@ public class NativeDescriptorReceipt private constructor(
         @JvmSynthetic
         @MazewallInternal
         public fun acquired(value: Int): NativeDescriptorReceipt = NativeDescriptorReceipt(value)
+
+        @JvmSynthetic
+        @MazewallInternal
+        public fun acquired(
+            value: Int,
+            synthetic: Boolean,
+        ): NativeDescriptorReceipt = NativeDescriptorReceipt(value, synthetic)
     }
 }
 
 @JvmSynthetic
 @MazewallInternal
-public fun LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>.recordDescriptorAcquisition(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+public fun LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>.recordDescriptorAcquisition(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+    recordDescriptorAcquisition(synthetic = false)
+
+@JvmSynthetic
+@MazewallInternal
+public fun LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>.recordDescriptorAcquisition(
+    synthetic: Boolean,
+): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
     if (this is LinuxNative.SyscallResult.Success) {
         require(value in 0L..Int.MAX_VALUE.toLong()) { "Native descriptor result is outside the int range: $value" }
-        descriptorReceipts = listOf(NativeDescriptorReceipt.acquired(value.toInt()))
+        descriptorReceipts = listOf(NativeDescriptorReceipt.acquired(value.toInt(), synthetic))
     }
     return this
 }

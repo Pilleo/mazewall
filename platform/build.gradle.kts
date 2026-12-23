@@ -156,6 +156,7 @@ pitest {
             "io.mazewall.ffi.networking.SeccompConnectionMachine*",
             "io.mazewall.platform.syscall.PrctlCommand*",
             "io.mazewall.platform.syscall.Syscall*",
+            "io.mazewall.platform.fd.ResourceRetirement*",
         ),
     )
     excludedClasses.set(
@@ -168,7 +169,14 @@ pitest {
     // Kotlin inserts this non-null check for AtomicReference.get(); stateRef's
     // generic contract makes a null result impossible, so removing it is also
     // observationally equivalent.
-    excludedMethods.set(setOf("apply\\${'$'}io_mazewall_platform"))
+    // runWithCleanup's Unit-returning lambdas discard their return value, so
+    // PIT's "replace return value with null" mutant is observationally equivalent.
+    excludedMethods.set(
+        setOf(
+            "apply\\${'$'}io_mazewall_platform",
+            "*runWithCleanup*lambda*",
+        ),
+    )
     targetTests.set(
         setOf(
             "io.mazewall.platform.lifecycle.SeccompActionTest",
@@ -180,6 +188,8 @@ pitest {
             "io.mazewall.SyscallTest",
             "io.mazewall.platform.lifecycle.SyscallParsingTest",
             "io.mazewall.platform.syscall.SyscallLinuxNameTest",
+            "io.mazewall.core.SyscallTaxonomyTest",
+            "io.mazewall.platform.fd.ResourceRetirementTest",
         ),
     )
     timeoutConstInMillis.set(2000)

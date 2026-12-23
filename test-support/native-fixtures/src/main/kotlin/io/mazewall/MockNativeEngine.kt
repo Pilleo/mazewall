@@ -222,8 +222,8 @@ open class MockNativeNetworking : NativeNetworking {
         val result = onSocketpair(domain, type, protocol, sv)
         if (result is LinuxNative.SyscallResult.Success) {
             result.descriptorReceipts = listOf(
-                NativeDescriptorReceipt.acquired(sv.readInt(0L)),
-                NativeDescriptorReceipt.acquired(sv.readInt(Int.SIZE_BYTES.toLong())),
+                NativeDescriptorReceipt.acquired(sv.readInt(0L), synthetic = true),
+                NativeDescriptorReceipt.acquired(sv.readInt(Int.SIZE_BYTES.toLong()), synthetic = true),
             )
         }
         return result
@@ -343,9 +343,9 @@ open class MockNativeProcess : NativeProcess {
     ) = onPrctl(command)
 
     override fun pidfdOpen(
-        pid: Int,
+        pid: io.mazewall.platform.lifecycle.Pid,
         flags: Int,
-    ) = onPidfdOpen(pid, flags).testAcquisition()
+    ) = onPidfdOpen(pid.value, flags).testAcquisition()
 
     override fun pidfdGetFd(
         pidfd: FileDescriptor<*, FdState.Open, FdOwnership>,
@@ -452,8 +452,8 @@ open class MockNativeSubprocess : NativeSubprocess {
         val result = onPipe2(fdsOut, flags)
         if (result is LinuxNative.SyscallResult.Success) {
             result.descriptorReceipts = listOf(
-                NativeDescriptorReceipt.acquired(fdsOut.readInt(0L)),
-                NativeDescriptorReceipt.acquired(fdsOut.readInt(Int.SIZE_BYTES.toLong())),
+                NativeDescriptorReceipt.acquired(fdsOut.readInt(0L), synthetic = true),
+                NativeDescriptorReceipt.acquired(fdsOut.readInt(Int.SIZE_BYTES.toLong()), synthetic = true),
             )
         }
         return result

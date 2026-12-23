@@ -74,7 +74,7 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
     }
 
     override fun install(policy: CompiledSandbox<*>): SeccompEngine<EngineState.Loaded> {
-        installInternal(policy, useTsync = false)
+        installInternal(policy, SeccompInstallMode.ThreadLocal)
         return LoadedEngine(this)
     }
 
@@ -83,18 +83,19 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
         if (!SeccompPlatformProbe.isSeccompTsyncSupported(native)) {
             throw UnsupportedKernelFeatureException("Process-wide Seccomp synchronization (TSYNC) requires Linux 3.17+.")
         }
-        installInternal(policy, useTsync = true, native = native, isLinux = SeccompPlatformProbe.isLinux())
+        installInternal(policy, SeccompInstallMode.ProcessWideTsync, native = native, isLinux = SeccompPlatformProbe.isLinux())
         return LoadedEngine(this)
     }
 
     private fun installInternal(
         policy: CompiledSandbox<*>,
-        useTsync: Boolean,
+        mode: SeccompInstallMode,
         native: NativeEngine = LinuxNative.snapshot(),
         isLinux: Boolean = SeccompPlatformProbe.isLinux(),
         arch: Arch = Arch.current(),
         onApplied: () -> Unit = {},
     ) {
+        val useTsync = mode is SeccompInstallMode.ProcessWideTsync
         io.mazewall.enforcer.diagnostics.requirePlatformThread()
         // Pre-charge classloading of engine states to prevent deadlocks/failures under active filters
         val preloaded = listOf<Any>(
@@ -164,7 +165,8 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
         if (processWide && !tsyncSupported) {
             throw UnsupportedKernelFeatureException("Process-wide Seccomp synchronization (TSYNC) requires Linux 3.17+.")
         }
-        installInternal(policy, processWide, native, isLinux, arch, onApplied)
+        val mode = if (processWide) SeccompInstallMode.ProcessWideTsync else SeccompInstallMode.ThreadLocal
+        installInternal(policy, mode, native, isLinux, arch, onApplied)
     }
 
     private fun getStepName(): String {
@@ -279,10 +281,15 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
     internal fun installFilter(
         arch: Arch,
         prog: ManagedSegment,
-        useTsync: Boolean,
+        mode: SeccompInstallMode,
         native: NativeEngine = LinuxNative.snapshot(),
     ): SeccompInstallationState.FilterApplied {
-        val mode = if (useTsync) SeccompInstallMode.ProcessWideTsync else SeccompInstallMode.ThreadLocal
+        val useTsync = when (mode) {
+            SeccompInstallMode.ThreadLocal -> false
+            SeccompInstallMode.ProcessWideTsync -> true
+            SeccompInstallMode.ThreadLocalWithListener ->
+                throw IllegalArgumentException("Listener installation must use SupervisorSeccompNotifInstaller")
+        }
         val flags = mode.kernelFlags()
         while (true) {
             val result = native.raw.syscall(

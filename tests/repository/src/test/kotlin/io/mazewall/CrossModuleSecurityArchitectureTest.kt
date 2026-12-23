@@ -68,6 +68,8 @@ class CrossModuleSecurityArchitectureTest {
             setOf(
                 "java.lang.foreign.Arena",
                 "io.mazewall.ffi.memory.NativeArena",
+                "io.mazewall.platform.engine.NativeMapping",
+                "io.mazewall.platform.socket.PrivateUnixEndpoint",
                 "java.nio.channels.Selector",
                 "java.nio.channels.SocketChannel",
                 "java.nio.channels.ServerSocketChannel",
@@ -94,6 +96,10 @@ class CrossModuleSecurityArchitectureTest {
                 "io.mazewall.platform.fd.FdLifecycle",
                 // Private scratch-buffer holder borrowing the caller's scoped NativeArena.
                 "io.mazewall.profiler.internal.scoped.TcpConservationSensor\$SnapshotBuffers",
+                // Internal carrier data class whose endpoint/cgroup/audit are retired by StartupRetirement and SlotDestroyer.
+                "io.mazewall.portal.DirectWorkerResources",
+                // Internal startup-attempt holder whose endpoint is retired by StartupRetirement.
+                "io.mazewall.portal.StartupAttempt",
             )
         val violations = mutableListOf<String>()
         for (javaClass in allClasses) {
