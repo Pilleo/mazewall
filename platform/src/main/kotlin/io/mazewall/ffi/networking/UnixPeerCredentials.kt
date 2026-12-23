@@ -49,6 +49,20 @@ public object UnixPeerCredentials {
             ).also { require(it.pid > 0) { "invalid Unix peer PID" } }
         }
 
+    public fun verifyPeer(
+        engine: NativeEngine,
+        socket: FileDescriptor<*, FdState.Open, FdOwnership>,
+        expectedPid: Long,
+        expectedUid: Long = engine.raw.syscall(Arch.current().geteuid.toLong()).getOrThrow("geteuid"),
+    ) {
+        val peer = observe(engine, socket)
+        if (peer.pid != expectedPid || peer.uid != expectedUid) {
+            throw SecurityException(
+                "Unauthorized Unix peer credentials: expected pid=$expectedPid uid=$expectedUid, got pid=${peer.pid} uid=${peer.uid}",
+            )
+        }
+    }
+
     private const val CREDENTIAL_BYTES = 3 * Int.SIZE_BYTES
     private const val UID_OFFSET = 4L
     private const val GID_OFFSET = 8L

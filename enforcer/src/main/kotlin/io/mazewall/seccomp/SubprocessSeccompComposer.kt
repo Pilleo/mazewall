@@ -9,6 +9,7 @@ import io.mazewall.ffi.enforcer.ScopedBpfProgram
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.ExtraHardeningSyscallGroups
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.seccomp.SeccompComposerPrimitives.CLONE_THREAD_FLAG
@@ -294,7 +295,9 @@ internal object SubprocessSeccompComposer {
             builder = builder,
             arch = arch,
             syscalls = UNCONDITIONAL_EPERM_SYSCALLS + extraDenied + forkDenied,
+            extraNrs = ExtraHardeningSyscallGroups.numbersFor(arch, ExtraHardeningSyscallGroups.IPC_ALL),
             labelPrefix = "subprocess",
+            criticalOverlapMessagePrefix = "Subprocess Seccomp denylist overlapped JVM critical syscalls",
         )
     }
 }

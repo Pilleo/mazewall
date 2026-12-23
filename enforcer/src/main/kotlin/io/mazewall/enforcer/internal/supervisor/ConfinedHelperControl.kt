@@ -226,13 +226,13 @@ internal class ConfinedHelperControl(
             stopping() || Thread.currentThread().isInterrupted || owner?.let { it.ended.count != 0L && it.cancelled.get() } == true
         }, parent::isAlive)
         val cap = ConfinedDeadline.mint(native) { TimeUnit.MILLISECONDS.toNanos(deadline.remainingMillis().toLong()) }
+        authenticate(socket)
         when (channel.peekByte(cap)) {
             0 -> return PreludeOutcome.LegacyListener
             ConfinedWirePreludes.CONTROL_MAGIC -> Unit
             ConfinedWirePreludes.LIVE_MAGIC -> return acceptLiveListener(socket, channel, cap)
             else -> throw IllegalArgumentException("Unknown confined control prelude")
         }
-        authenticate(socket)
         check(channel.receive(1, cap).single() == ConfinedWirePreludes.CONTROL_MARKER) { "Confined control marker changed" }
         val received = channel.receiveFrame(cap)
         val frame = received.frame
@@ -258,7 +258,6 @@ internal class ConfinedHelperControl(
         channel: ConfinedHelperChannel,
         deadline: ConfinedDeadline,
     ): PreludeOutcome {
-        authenticate(socket)
         check(channel.receive(1, deadline).single() == ConfinedWirePreludes.LIVE_MARKER) { "Live prelude marker changed" }
         val decoded = ConfinedWirePreludes.decodeLivePrelude(channel.receive(ConfinedWirePreludes.LIVE_PAYLOAD_BYTES, deadline))
         val requested = decoded.binding

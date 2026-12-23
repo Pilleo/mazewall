@@ -93,12 +93,21 @@ internal class SealedSpawnerSeccompComposerTest {
         assertEquals(eperm(), simulate(insns, arch, Syscall.EXECVEAT, 3L, 0L, 0L, 0L, NativeConstants.AT_EMPTY_PATH.toLong()))
         assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.EXECVEAT, -100L, 0L, 0L, 0L, 0L))
 
-        // Host PID/PGID signaling blocked while helper child PID signaling allowed
+        // Host PID/PGID signaling blocked (including kill(0) process-group broadcast) while helper child PID signaling allowed
         assertEquals(eperm(), simulate(insns, arch, Syscall.KILL, hostTarget.tgid.toLong(), 9L))
         assertEquals(eperm(), simulate(insns, arch, Syscall.KILL, (-hostTarget.pgid).toLong(), 9L))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.KILL, 0L, 9L))
         assertEquals(eperm(), simulate(insns, arch, Syscall.KILL, -1L, 9L))
         assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.KILL, 99999L, 9L))
         assertEquals(eperm(), simulate(insns, arch, Syscall.TGKILL, hostTarget.tgid.toLong(), 1L, 9L))
+
+        // Extra hardening syscalls (metadata mutation + SysV/POSIX IPC) blocked
+        for (extra in io.mazewall.platform.syscall.ExtraHardeningSyscallGroups.ALL) {
+            val nr = extra.numberFor(arch)
+            if (nr >= 0) {
+                assertEquals(eperm(), BpfSimulator.simulate(insns, nr, arch.audit), "Expected EPERM for ${extra.kernelName} on ${arch.name}")
+            }
+        }
 
         // Sockets blocked when !allowTcpConnect except UNIX stream/seqpacket socketpair
         assertEquals(eperm(), simulate(insns, arch, Syscall.SOCKET, NativeConstants.AF_INET.toLong(), NativeConstants.SOCK_STREAM.toLong(), 0L))

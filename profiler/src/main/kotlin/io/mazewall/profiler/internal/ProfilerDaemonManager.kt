@@ -125,6 +125,7 @@ internal class ProfilerDaemonManager(
                 mainArgs = listOf(socketPath),
                 maxHeap = "64m",
                 javaAgents = JavaAgentSelection.JacocoOnly,
+                extraJvmArgs = JvmChildProcess.HARDENED_DAEMON_JVM_ARGS,
             )
         val pbArgs = JvmChildProcess.commandLine(spec)
         logger.info("Spawning ProfilerDaemon: ${pbArgs.joinToString(" ")}")

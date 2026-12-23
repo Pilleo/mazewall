@@ -78,6 +78,59 @@ class SeccompDaemonEngineTest {
     }
 
     @Test
+    fun `peerAuthenticator rejection closes client socket without submitting to executor`() {
+        val native = LinuxNative.snapshot()
+        val server = native.networking.socket(1, 1 or NativeConstants.SOCK_CLOEXEC, 0).getFdOrThrow("server", FileDescriptorRole.UnixSocket)
+        val client = native.networking.socket(1, 1 or NativeConstants.SOCK_CLOEXEC, 0).getFdOrThrow("client", FileDescriptorRole.UnixSocket)
+        val authCalls = java.util.concurrent.atomic
+            .AtomicInteger()
+        val executorCalls = java.util.concurrent.atomic
+            .AtomicInteger()
+        val executor = object : java.util.concurrent.AbstractExecutorService() {
+            override fun execute(command: Runnable) {
+                executorCalls.incrementAndGet()
+            }
+
+            override fun shutdown() {}
+
+            override fun shutdownNow(): MutableList<Runnable> = mutableListOf()
+
+            override fun isShutdown(): Boolean = false
+
+            override fun isTerminated(): Boolean = false
+
+            override fun awaitTermination(
+                timeout: Long,
+                unit: java.util.concurrent.TimeUnit,
+            ): Boolean = true
+        }
+        val daemon = SeccompDaemonEngine(
+            "/unused/peer-auth.sock",
+            notifHandlerFactory = { _, _ -> error("unused") },
+            engine = native,
+            hooks = SeccompConnectionHooks(
+                connectionAcceptor = { client },
+                peerAuthenticator = {
+                    authCalls.incrementAndGet()
+                    throw SecurityException("wrong peer pid")
+                },
+                connectionExecutor = executor,
+                diagnostics = io.mazewall.platform.daemon.DiagnosticSink.NOOP,
+            ),
+        )
+        try {
+            daemon.handleNewConnection(server)
+            assertEquals(1, authCalls.get())
+            assertEquals(0, executorCalls.get())
+            assertEquals(0, daemon.admissionsSnapshot.size)
+            kotlin.test.assertFalse(client.isLiveForIo())
+        } finally {
+            if (client.isLiveForIo()) client.close(native.fileSystem)
+            if (server.isLiveForIo()) server.close(native.fileSystem)
+        }
+    }
+
+    @Test
     fun `accepted reused descriptor is retained and closed after unknown socket cutoff`() = reusedSocket(false)
 
     @Test

@@ -53,6 +53,14 @@ public data class ChildStdoutPump(
  */
 @MazewallInternal
 public object JvmChildProcess {
+    /** Baseline JVM hardening flags for Mazewall sidecar daemons and helper JVMs. */
+    public val HARDENED_DAEMON_JVM_ARGS: List<String> =
+        listOf(
+            "-XX:+DisableAttachMechanism",
+            "-XX:-EnableDynamicAgentLoading",
+            "-XX:-UsePerfData",
+        )
+
     public fun commandLine(spec: JvmChildSpec): List<String> {
         val javaBin = System.getProperty("java.home") + "/bin/java"
         val classpath = spec.classpath ?: System.getProperty("java.class.path")

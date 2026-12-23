@@ -243,6 +243,63 @@ int main(void) {
     OFFSET(stat, st_ino);
     OFFSET(stat, st_mode);
     CONST(SECCOMP_IOCTL_NOTIF_ID_VALID);
+#ifdef __NR_fchmodat2
+    CONST(__NR_fchmodat2);
+#endif
+#ifdef __NR_mknod
+    CONST(__NR_mknod);
+#endif
+#ifdef __NR_mknodat
+    CONST(__NR_mknodat);
+#endif
+#ifdef __NR_setxattr
+    CONST(__NR_setxattr);
+#endif
+#ifdef __NR_lsetxattr
+    CONST(__NR_lsetxattr);
+#endif
+#ifdef __NR_fsetxattr
+    CONST(__NR_fsetxattr);
+#endif
+#ifdef __NR_removexattr
+    CONST(__NR_removexattr);
+#endif
+#ifdef __NR_lremovexattr
+    CONST(__NR_lremovexattr);
+#endif
+#ifdef __NR_fremovexattr
+    CONST(__NR_fremovexattr);
+#endif
+#ifdef __NR_semget
+    CONST(__NR_semget);
+#endif
+#ifdef __NR_semop
+    CONST(__NR_semop);
+#endif
+#ifdef __NR_semctl
+    CONST(__NR_semctl);
+#endif
+#ifdef __NR_semtimedop
+    CONST(__NR_semtimedop);
+#endif
+#ifdef __NR_msgget
+    CONST(__NR_msgget);
+#endif
+#ifdef __NR_msgsnd
+    CONST(__NR_msgsnd);
+#endif
+#ifdef __NR_msgrcv
+    CONST(__NR_msgrcv);
+#endif
+#ifdef __NR_msgctl
+    CONST(__NR_msgctl);
+#endif
+#ifdef __NR_mq_open
+    CONST(__NR_mq_open);
+#endif
+#ifdef __NR_mq_unlink
+    CONST(__NR_mq_unlink);
+#endif
 #ifdef PIDFD_THREAD
     CONST(PIDFD_THREAD);
 #endif

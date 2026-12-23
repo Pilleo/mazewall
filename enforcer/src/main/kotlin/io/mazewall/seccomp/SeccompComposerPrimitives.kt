@@ -139,6 +139,7 @@ internal object SeccompComposerPrimitives {
     ) {
         val deniedKillTargets =
             buildSet {
+                add(0)
                 add(-1)
                 targets.forEach { target ->
                     add(target.tgid)
