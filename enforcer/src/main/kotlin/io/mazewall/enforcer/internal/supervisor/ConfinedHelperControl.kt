@@ -33,12 +33,14 @@ internal class ConfinedHelperControl(
     private val observations: HelperSecurityObservation = HelperSecurityObservation(),
     private val stopping: () -> Boolean = { false },
     private val retryConnection: (FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) -> Unit = {},
+    private val onSealed: (() -> Unit)? = null,
 ) {
     private val helperIdentity = pool.confinedProcessIdentity()
     private val gate = Any()
     private var binding: ConfinedBinding? = null
     private var conversation: Conversation? = null
     private var setupReady = false
+    private val daemonSealed = AtomicBoolean(false)
     private var activeSession: SocketHelperPool.Session? = null
     private val liveAttempts = LongArray(LIVE_ATTEMPT_LIMIT)
     private var liveAttemptCount = 0
@@ -291,10 +293,17 @@ internal class ConfinedHelperControl(
                     authenticate(owner.socket)
                     observations.requireSetupOwner(manifest, bootstrap.parent)
                 }, { capability, descriptor -> check(observations.observeRoot(descriptor.handle) == capability.identity) { "Confined root identity differs" } }, {
-                    synchronized(gate) {
-                        check(conversation === owner && !owner.cancelled.get() && reason.get() == null) { "Confined setup was retired" }
-                        setupReady = true
-                        activeSession = session
+                    val firstSeal =
+                        synchronized(gate) {
+                            check(conversation === owner && !owner.cancelled.get() && reason.get() == null) { "Confined setup was retired" }
+                            val first = !setupReady
+                            setupReady = true
+                            activeSession = session
+                            first
+                        }
+                    if (firstSeal && onSealed != null) {
+                        onSealed.invoke()
+                        daemonSealed.set(true)
                     }
                 })
                 relay = active
@@ -409,9 +418,15 @@ internal class ConfinedHelperControl(
     private fun authenticate(socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
         ConfinedHelperRejection.classifyObservation {
             observations.requirePeer(SupervisorHelperCredentials.observe(native, socket), bootstrap.parent)
-            val self = observations.observeAncestry(bootstrap.child.identity.pid, native.process.gettid(), HelperSecurityObservation.Lineage.Bootstrap)
+            val expectedSelfLineage =
+                if (daemonSealed.get()) {
+                    HelperSecurityObservation.Lineage.DaemonSealed
+                } else {
+                    HelperSecurityObservation.Lineage.Bootstrap
+                }
+            val self = observations.observeAncestry(bootstrap.child.identity.pid, native.process.gettid(), expectedSelfLineage)
             check(self.identity == bootstrap.child.identity) { "Daemon incarnation changed" }
-            self.requireLineage(bootstrap.child, HelperSecurityObservation.Lineage.Bootstrap)
+            self.requireLineage(bootstrap.child, expectedSelfLineage)
             val parent = observations.observeAncestry(bootstrap.parent.identity.pid, Tid(bootstrap.parent.identity.pid.value), HelperSecurityObservation.Lineage.Bootstrap)
             check(parent.identity == bootstrap.parent.identity) { "Parent incarnation changed" }
             if (parent.ancestry.canonical == bootstrap.parent.ancestry.canonical) {

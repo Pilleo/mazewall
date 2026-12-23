@@ -360,8 +360,19 @@ class ConfinedHelperReadinessIntegrationTest {
         assertEquals(2, state.effects.installs)
         assertTrue(state.effects.root0Verified, "Root0 must reach H and D must close its intermediate before root1 is sent")
         assertTrue(state.process.isAlive)
-        val sealedHelper = HelperSecurityObservation().observeAncestry(Pid(helperPid.toInt()), Tid(helperPid.toInt()), HelperSecurityObservation.Lineage.Bootstrap)
-        assertEquals(helperIdentity, sealedHelper.identity)
+        assertEquals(
+            helperIdentity,
+            io.mazewall.enforcer.internal.supervisor
+                .ProcProcessIdentityResolver()
+                .resolve(Pid(helperPid.toInt())),
+        )
+        // Sealed SocketHelperMain locks PR_SET_DUMPABLE=0, blocking unprivileged same-UID /proc/<pid>/ns/* reads.
+        assertFails {
+            HelperSecurityObservation().observeAncestry(Pid(helperPid.toInt()), Tid(helperPid.toInt()), HelperSecurityObservation.Lineage.Bootstrap)
+        }
+        val helperStatus = Files.readString(Path.of("/proc/$helperPid/status"))
+        assertTrue(helperStatus.contains("NoNewPrivs:\t1"), helperStatus)
+        assertTrue(helperStatus.contains("Seccomp:\t2"), helperStatus)
         verifyRelayRead(domain, state.readable, native, state.context.daemonProcess.pid(), helperPid)
         val read = runtime.submit(domain, Callable { Files.readString(state.readable) })
         assertEquals("managed-confined-read", read.result().toCompletableFuture().get(5, TimeUnit.SECONDS))
@@ -499,11 +510,12 @@ class ConfinedHelperReadinessIntegrationTest {
         channel.receiveDescriptor(deadline).use { quarantine ->
             assertEquals(null, channel.pollFrame(deadline), "No DONE while parent receipt is withheld")
             assertEquals(1, descriptorsFor(daemonPid, path), "Daemon retains its claimed intermediate")
-            assertEquals(1, descriptorsFor(helperPid, path), "Helper retains its source until the upstream receipt")
+            // Sealed SocketHelperMain locks PR_SET_DUMPABLE=0, hiding /proc/<helperPid>/fd from same-UID peers.
+            val helperFdError = assertFails { descriptorsFor(helperPid, path) }
+            assertTrue(helperFdError is java.nio.file.AccessDeniedException, "Expected AccessDeniedException on non-dumpable /proc/$helperPid/fd, got $helperFdError")
             channel.sendFrame(Frame.Result(ConfinedHelperProtocol.ResultTag.Received, binding, 1, deadline))
             assertEquals(Frame.Result(ConfinedHelperProtocol.ResultTag.Done, binding, 1, deadline), channel.receiveFrame(deadline).frame)
             assertEquals(0, descriptorsFor(daemonPid, path))
-            assertEquals(0, descriptorsFor(helperPid, path))
             val identity = HelperSecurityObservation().observeReadable(quarantine.handle, native)
             assertEquals(Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes::class.java).fileKey().toString(), identity)
             val bytes = NativeArena.ofConfined().use { arena ->
@@ -516,7 +528,7 @@ class ConfinedHelperReadinessIntegrationTest {
                 }
             }
             assertEquals("managed-confined-read", bytes.toString(Charsets.UTF_8))
-            println("MANAGED_RELAY identity=$identity bytes=${bytes.size} EOF=true before-receipt-DONE=false intermediate-before=1 helper-before=1 after=0")
+            println("MANAGED_RELAY identity=$identity bytes=${bytes.size} EOF=true before-receipt-DONE=false intermediate-before=1 helper-fd-hidden=true after=0")
         }
     }
 

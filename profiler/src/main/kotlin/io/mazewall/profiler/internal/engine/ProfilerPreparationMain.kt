@@ -1,12 +1,12 @@
 package io.mazewall.profiler.internal.engine
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.profiler.api.PathResolution
-import io.mazewall.profiler.api.PathResolutionCause
-import io.mazewall.profiler.api.PathResolutionFailure
+import io.mazewall.platform.syscall.Arch
 import io.mazewall.profiler.api.SyscallEvent
 import io.mazewall.profiler.api.SyscallEventState
-import io.mazewall.profiler.api.combinePathResolution
+import io.mazewall.seccomp.DaemonSecurityAttestation
+import io.mazewall.seccomp.UserNotifDaemonRole
 import java.io.DataInputStream
 import java.io.DataOutputStream
 
@@ -15,6 +15,34 @@ internal object ProfilerPreparationMain {
     @JvmStatic
     fun main(args: Array<String>) {
         require(args.isEmpty())
+        val engine = LinuxNative.snapshot()
+        val arch = Arch.current()
+        val parentPid =
+            ProcessHandle
+                .current()
+                .parent()
+                .orElseThrow()
+                .pid()
+                .toInt()
+        val parentPgid =
+            engine.process
+                .getpgid(parentPid)
+                .getOrThrow("getpgid(parent=$parentPid)")
+                .toInt()
+        // Linux Landlock's hook_ptrace_access_check forbids a Landlocked task from reading a
+        // non-Landlocked tracee via process_vm_readv (-EPERM). Enforce read-only filesystem
+        // access via BPF (open/openat write-flag denial + openat2 and FS-mutation EPERM) instead,
+        // while keeping PR_SET_DUMPABLE=0 and full /proc/self/task/*/status attestation.
+        DaemonSecurityAttestation.lockAndInstall(
+            engine = engine,
+            arch = arch,
+            role = UserNotifDaemonRole.ProfilerPreparation,
+            hostTargetPid = parentPid,
+            hostTargetPgid = parentPgid,
+            installReadOnlyLandlock = false,
+            lockNonDumpable = true,
+            verifyProcTaskStatus = true,
+        )
         // SUPPRESSION-RATIONALE: [host-boundary] Non-owning wrappers over child process stdin/stdout binary protocol pipe.
         @Suppress("MissingUseCall")
         val input = DataInputStream(System.`in`)

@@ -22,10 +22,27 @@ internal class RealDaemonRunner(
                 .orElseThrow()
                 .pid()
         val native = LinuxNative.snapshot()
+        val parentPidInt = Math.toIntExact(parentPid)
+        val parentPgid =
+            native.process
+                .getpgid(parentPidInt)
+                .getOrThrow("getpgid(parent=$parentPidInt)")
+                .toInt()
         ProfilerDaemonEngine(
             socketPath = it,
             prewarmPreparation = true,
             peerAuthenticator = { socket -> UnixPeerCredentials.verifyPeer(native, socket, parentPid) },
+            beforeReady = {
+                io.mazewall.seccomp.DaemonSecurityAttestation.lockAndInstall(
+                    engine = native,
+                    arch =
+                        io.mazewall.platform.syscall.Arch
+                            .current(),
+                    role = io.mazewall.seccomp.UserNotifDaemonRole.ProfilerDaemon,
+                    hostTargetPid = parentPidInt,
+                    hostTargetPgid = parentPgid,
+                )
+            },
         )
     },
     private val registerShutdownHook: (Thread) -> Unit = Runtime.getRuntime()::addShutdownHook,

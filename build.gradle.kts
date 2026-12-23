@@ -45,9 +45,13 @@ val assertionReachabilityModules =
         ":sbob:spring-boot",
     )
 
+val sidecarWitnessModules =
+    assertionReachabilityModules + ":sbob:annotations"
+
 tasks.named<Test>("test") {
     useJUnitPlatform()
     dependsOn(assertionReachabilityModules.map { "$it:testClasses" })
+    dependsOn(sidecarWitnessModules.map { "$it:classes" })
     classpath += sbobRuntimeArchUnit
     // SingletonProviderArchitectureTest + PackageCycleArchitectureTest + CrossModuleSecurityArchitectureTest share one CacheMode.FOREVER ArchUnit import.
     maxParallelForks = 1

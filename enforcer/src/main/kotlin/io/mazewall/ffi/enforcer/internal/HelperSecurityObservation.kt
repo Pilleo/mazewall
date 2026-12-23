@@ -47,6 +47,7 @@ internal class HelperSecurityObservation(
     ) {
         Bootstrap("bootstrap-v1"),
         Tier1("tier1-v1"),
+        DaemonSealed("daemon-sealed-v1"),
     }
 
     data class Observation(
@@ -66,7 +67,7 @@ internal class HelperSecurityObservation(
                 .associate { it.substringBefore('=') to it.substringAfter('=') }
             val expected = when (lineage) {
                 Lineage.Bootstrap -> bootstrap.ancestry.canonical
-                Lineage.Tier1 -> fields.entries.joinToString("\n", postfix = "\n") { (key, value) ->
+                Lineage.Tier1, Lineage.DaemonSealed -> fields.entries.joinToString("\n", postfix = "\n") { (key, value) ->
                     val next = when (key) {
                         "noNewPrivs" -> "1"
                         "seccomp" -> "2"

@@ -224,6 +224,7 @@ public class SeccompDaemonEngine(
                 is UnixListenDaemonEffect.LogListening ->
                     diagnostics.emit(DiagnosticLevel.INFO, DIAGNOSTIC_TAG, "Listening on ${effect.socketPath} (fd=${effect.serverFd})")
                 is UnixListenDaemonEffect.PublishReady -> {
+                    hooks.beforeReady?.invoke()
                     println(readySentinel)
                     System.out.flush()
                 }

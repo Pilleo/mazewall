@@ -38,6 +38,7 @@ internal class ProfilerDaemonEngine internal constructor(
     private val prewarmPreparation: Boolean = false,
     connectionExecutor: java.util.concurrent.ExecutorService? = null,
     peerAuthenticator: ((FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) -> Unit)? = null,
+    beforeReady: (() -> Unit)? = null,
 ) {
     constructor(socketPath: String) : this(socketPath, RealProfilerTransport)
 
@@ -76,6 +77,13 @@ internal class ProfilerDaemonEngine internal constructor(
             .SeccompConnectionHooks(
                 connectionAcceptor = transport::accept,
                 peerAuthenticator = peerAuthenticator,
+                beforeReady =
+                    beforeReady?.let { sealFn ->
+                        {
+                            preparation.sealNoReplenish()
+                            sealFn()
+                        }
+                    },
                 connectionExecutor = connectionExecutor,
             ),
     )

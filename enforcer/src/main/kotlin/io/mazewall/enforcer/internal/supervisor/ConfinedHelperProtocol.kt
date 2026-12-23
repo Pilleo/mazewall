@@ -140,7 +140,7 @@ internal class HelperAncestry private constructor(
                 "noNewPrivs" -> require(value in setOf("0", "1"))
                 "seccomp" -> require(value in setOf("0", "1", "2"))
                 "seccompFilters" -> require(isUnsigned(value))
-                "lineage" -> require(value in setOf("bootstrap-v1", "tier1-v1"))
+                "lineage" -> require(value in setOf("bootstrap-v1", "tier1-v1", "daemon-sealed-v1"))
                 else -> error("Unknown canonical ancestry field")
             }
         }
