@@ -164,7 +164,7 @@ public object SupervisorSeccompNotifInstaller {
         handshake.checkActive()
         receipt.requireCurrent()
         handshake.checkActive()
-        return SeccompInstallTransport(native, handshake).send(socket, listener.value)
+        return SeccompInstallTransport(native, handshake).send(socket, listener)
     }
 
     private class CoordinatorSession(
@@ -220,7 +220,7 @@ public object SupervisorSeccompNotifInstaller {
             val transfer = ResourceRetirement()
             transfer.attempt {
                 val sent = when (mode) {
-                    ValidationMode.Legacy -> if (hooks.send === defaultSend) transport.send(socketFd, fdRef.value) else hooks.send(socketFd.value, fdRef.value)
+                    ValidationMode.Legacy -> if (hooks.send === defaultSend) transport.send(socketFd, fdRef) else hooks.send(socketFd.value, fdRef.value)
                     is ValidationMode.Live -> transferLiveListener(native, socketFd, fdRef, mode.receipt, handshake)
                 }
                 check(sent) { "Failed to send seccomp listener FD to daemon" }

@@ -141,7 +141,7 @@ public class PipeReadinessCoordinator(
         val cleanup = ResourceRetirement()
         previous.waiter?.let(LockSupport::unpark)
         if (previous.registered) {
-            cleanup.attempt { poller.unregister(token, fd.value) }
+            cleanup.attempt { poller.unregister(token, fd) }
         }
         if (previous.inFlightIo == 0) {
             cleanup.attempt { closeDescriptorOnce() }
@@ -174,9 +174,9 @@ public class PipeReadinessCoordinator(
         ResourceRetirement.runWithRollback(
             action = {
                 if (needAdd) {
-                    poller.register(token, fd.value, mask, registration)
+                    poller.register(token, fd, mask, registration)
                 } else {
-                    poller.rearm(token, fd.value, mask)
+                    poller.rearm(token, fd, mask)
                 }
             },
             rollback = {
@@ -200,7 +200,7 @@ public class PipeReadinessCoordinator(
         if (!descriptorClosed.compareAndSet(false, true)) return
         val cleanup = ResourceRetirement()
         if (stateRef.get().registered) {
-            cleanup.attempt { poller.unregister(token, fd.value) }
+            cleanup.attempt { poller.unregister(token, fd) }
         }
         if (fd.isLiveForIo()) {
             cleanup.attempt { fd.close(engine.fileSystem) }

@@ -231,7 +231,8 @@ public class PolicyDefinition<out S : PolicyScope>(
             lockIntelCet == other.lockIntelCet &&
             enforceFilesystemLandlock == other.enforceFilesystemLandlock &&
             tcpConnectPolicy == other.tcpConnectPolicy &&
-            tcpBindPolicy == other.tcpBindPolicy
+            tcpBindPolicy == other.tcpBindPolicy &&
+            allowIoUringWithKernelRestriction == other.allowIoUringWithKernelRestriction
 
     private fun hasSameCollections(other: PolicyDefinition<*>): Boolean =
         syscallActions == other.syscallActions &&
@@ -255,6 +256,7 @@ public class PolicyDefinition<out S : PolicyScope>(
             enforceFilesystemLandlock,
             tcpConnectPolicy,
             tcpBindPolicy,
+            allowIoUringWithKernelRestriction,
             customViolationPhrases,
             customViolationRegexes,
         )
@@ -267,6 +269,7 @@ public class PolicyDefinition<out S : PolicyScope>(
             "allowedFsExecutePaths=$allowedFsExecutePaths, " +
             "enforceFilesystemLandlock=$enforceFilesystemLandlock, " +
             "tcpConnectPolicy=$tcpConnectPolicy, tcpBindPolicy=$tcpBindPolicy, " +
+            "allowIoUringWithKernelRestriction=$allowIoUringWithKernelRestriction, " +
             "customViolationPhrases=$customViolationPhrases, " +
             "customViolationRegexes=$customViolationRegexes)"
 

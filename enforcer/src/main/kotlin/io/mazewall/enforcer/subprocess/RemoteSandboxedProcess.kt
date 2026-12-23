@@ -50,7 +50,7 @@ private class ExitPipeMonitor(
     fun start() {
         poller.register(
             token = token,
-            fd = exitReadFd.value,
+            fd = exitReadFd,
             events = NativeConstants.EPOLLIN or NativeConstants.EPOLLRDHUP or NativeConstants.EPOLLONESHOT,
             registration = PollerRegistration.Pipe(::onReady),
         )
@@ -76,7 +76,7 @@ private class ExitPipeMonitor(
                     val rearmed =
                         poller.tryRearm(
                             token,
-                            exitReadFd.value,
+                            exitReadFd,
                             NativeConstants.EPOLLIN or NativeConstants.EPOLLRDHUP or NativeConstants.EPOLLONESHOT,
                         )
                     if (!rearmed) {
@@ -143,7 +143,7 @@ private class ExitPipeMonitor(
     private fun closeQuietly() {
         if (!closed.compareAndSet(false, true)) return
         val retirement = ResourceRetirement()
-        retirement.attempt { poller.unregister(token, exitReadFd.value) }
+        retirement.attempt { poller.unregister(token, exitReadFd) }
         retirement.attempt {
             if (exitReadFd.isLiveForIo()) exitReadFd.close(engine.fileSystem)
         }

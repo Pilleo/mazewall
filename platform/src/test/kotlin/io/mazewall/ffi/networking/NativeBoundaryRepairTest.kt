@@ -50,7 +50,7 @@ class NativeBoundaryRepairTest {
                 return real.networking.sendmsg(sockfd, msg, flags)
             }
         }
-        assertTrue(SupervisorSocketUtils.sendDescriptor(sender.value, sender.value, transport) { polls++ })
+        assertTrue(SupervisorSocketUtils.sendDescriptor(sender, sender, transport) { polls++ })
         val received = requireNotNull(SupervisorSocketUtils.recvDescriptor(receiver))
         real.fileSystem.close(received).getOrThrow("close received")
         assertEquals(2, polls)
@@ -66,7 +66,7 @@ class NativeBoundaryRepairTest {
                 flags: Int,
             ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success(0)
         }
-        assertFalse(SupervisorSocketUtils.sendDescriptor(sender.value, sender.value, transport) {})
+        assertFalse(SupervisorSocketUtils.sendDescriptor(sender, sender, transport) {})
     }
 
     private fun installNetworking(transport: NativeNetworking) {

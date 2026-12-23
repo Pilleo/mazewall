@@ -34,9 +34,7 @@ internal object ContainedExecutorSeccompInstaller {
         coordinator: SupervisorSeccompNotifInstaller.UncontainedCoordinator? = null,
         // SUPPRESSION-RATIONALE: [type-witness] Enforces ADR-001 Landlock-before-Seccomp ordering at the call site without runtime overhead.
         @Suppress("UnusedParameter")
-        landlockOrder: io.mazewall.landlock.LandlockOrderProof =
-            io.mazewall.landlock.LandlockOrderProof
-                .notApplicable(),
+        landlockOrder: io.mazewall.landlock.LandlockOrderProof,
     ): SupervisorSession? {
         val state = if (processWide) ContainmentStateRegistry.processState else ContainmentStateRegistry.threadState
         return when (val decision = FilterInstallationPlanner.plan(combinedPolicy, state)) {

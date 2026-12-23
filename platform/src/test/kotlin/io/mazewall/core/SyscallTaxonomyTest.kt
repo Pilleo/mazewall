@@ -29,6 +29,13 @@ class SyscallTaxonomyTest {
         assertTrue(Syscall.CREAT in SyscallGroups.FS_MUTATE_PATH)
         assertTrue(Syscall.FTRUNCATE in SyscallGroups.FS_MUTATE_ALL)
         assertFalse(Syscall.FTRUNCATE in SyscallGroups.FS_MUTATE_PATH)
+        assertTrue(Syscall.CONNECT in SyscallGroups.NETWORK_ALL)
+        assertTrue(Syscall.EXECVE in SyscallGroups.PROCESS_EXEC)
+        assertTrue(Syscall.CLONE in SyscallGroups.PROCESS_FORK)
+        assertTrue(Syscall.FUTEX in SyscallGroups.JVM_CRITICAL)
+        assertTrue(SyscallGroups.NETWORK_ALL.all { SyscallTaxonomy.familyOf(it) in setOf(SyscallFamily.NETWORK_CONTROL, SyscallFamily.NETWORK_DATA) })
+        assertTrue(SyscallGroups.PROCESS_EXEC.all { SyscallTaxonomy.familyOf(it) == SyscallFamily.PROCESS_EXEC })
+        assertTrue(SyscallGroups.PROCESS_FORK.all { SyscallTaxonomy.familyOf(it) == SyscallFamily.PROCESS_FORK })
         assertEquals(SyscallFamily.IO_URING, SyscallTaxonomy.familyOf(Syscall.IO_URING_REGISTER))
     }
 

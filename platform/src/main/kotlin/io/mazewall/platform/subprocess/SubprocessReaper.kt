@@ -13,6 +13,7 @@ import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.lifecycle.MazewallInternal
+import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.process.snapshotDescendants
 import java.util.Optional
 import java.util.concurrent.CompletableFuture
@@ -138,7 +139,7 @@ public class SubprocessReaper private constructor(
                     is LinuxNative.SyscallResult.Success -> {
                         val reapedPid = siginfo.getSiPid()
                         if (reapedPid == 0) {
-                            poller.rearm(pidfdToken, pidfd.value, NativeConstants.EPOLLIN or NativeConstants.EPOLLONESHOT)
+                            poller.rearm(pidfdToken, pidfd, NativeConstants.EPOLLIN or NativeConstants.EPOLLONESHOT)
                             return null
                         }
                         val code = decodeWaitidExitCode(siginfo.getSiCode(), siginfo.getSiStatus())
@@ -205,7 +206,7 @@ public class SubprocessReaper private constructor(
 
     private fun unregisterAndClosePidfd() {
         val retirement = ResourceRetirement()
-        retirement.attempt { poller.unregister(pidfdToken, pidfd.value) }
+        retirement.attempt { poller.unregister(pidfdToken, pidfd) }
         retirement.attempt {
             if (pidfd.isLiveForIo()) {
                 pidfd.close(engine.fileSystem)
@@ -217,7 +218,7 @@ public class SubprocessReaper private constructor(
     private fun registerPidfd() {
         poller.register(
             pidfdToken,
-            pidfd.value,
+            pidfd,
             NativeConstants.EPOLLIN or NativeConstants.EPOLLONESHOT,
             PollerRegistration.PidFd(::onPidfdReadable),
         )
@@ -255,6 +256,6 @@ public class SubprocessReaper private constructor(
         private fun openPidfd(
             engine: NativeEngine,
             childPid: Int,
-        ): FileDescriptor<FileDescriptorRole.Pid, FdState.Open, FdOwnership.Owned> = engine.process.pidfdOpen(childPid, 0).getFdOrThrow("pidfd_open($childPid)", FileDescriptorRole.Pid)
+        ): FileDescriptor<FileDescriptorRole.Pid, FdState.Open, FdOwnership.Owned> = engine.process.pidfdOpen(Pid(childPid), 0).getFdOrThrow("pidfd_open($childPid)", FileDescriptorRole.Pid)
     }
 }

@@ -7,6 +7,7 @@ import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.lifecycle.OpenFlags
+import io.mazewall.platform.lifecycle.Pid
 import java.io.ByteArrayOutputStream
 
 internal class TraceeAuthorityFailure(
@@ -217,7 +218,7 @@ internal class TraceeProcAuthority private constructor(
                     val exactThread = tid != tgid
                     val acquiredPidfd = own(
                         engine.process.pidfdOpen(
-                            if (exactThread) tid else tgid,
+                            Pid(if (exactThread) tid else tgid),
                             if (exactThread) NativeConstants.PIDFD_THREAD else 0,
                         ),
                         engine,

@@ -70,7 +70,8 @@ public sealed interface SeccompInstallationState {
             useTsync: Boolean,
             native: NativeEngine = LinuxNative.snapshot(),
         ): FilterApplied {
-            return PureJavaBpfEngine.installFilter(arch, program, useTsync, native)
+            val mode = if (useTsync) SeccompInstallMode.ProcessWideTsync else SeccompInstallMode.ThreadLocal
+            return PureJavaBpfEngine.installFilter(arch, program, mode, native)
         }
     }
 

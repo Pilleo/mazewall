@@ -15,18 +15,6 @@ public value class SyscallNumber(
     override fun toString(): String = "nr($nr)"
 }
 
-/**
- * Type-safe wrapper for POSIX error numbers.
- */
-@JvmInline
-@MazewallInternal
-public value class Errno(
-@MazewallInternal
-    public val value: Int,
-) {
-    override fun toString(): String = "errno($value)"
-}
-
 @OptIn(ExperimentalStdlibApi::class)
 @JvmExposeBoxed
 @JvmInline

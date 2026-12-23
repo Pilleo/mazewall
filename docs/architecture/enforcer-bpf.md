@@ -51,7 +51,9 @@ All UAPI structs live exclusively in `io.mazewall.ffi.Layouts` using explicit `M
 ### Internal Monotonicity & Compile-Time Proofs
 
 - `SeccompMonotonicInspector` permits strictly `seccomp(SECCOMP_SET_MODE_FILTER, flags in {0, TSYNC}, ...)` on default-deny (`ALLOW_LIST`) policies (rejecting `NEW_LISTENER`, `STRICT`, `GET_ACTION_AVAIL`, and non-zero high-32-bit flags).
-- `SeccompInstallMode` (`ThreadLocal` | `ProcessWideTsync` | `ThreadLocalWithListener`) makes combining `TSYNC` and `NEW_LISTENER` unrepresentable at compile time.
-- `LandlockOrderProof` documents the internal ADR-001 ordering witness separating Landlock enforcement from Seccomp filter installation.
+- `SeccompInstallMode` (`ThreadLocal` | `ProcessWideTsync` | `ThreadLocalWithListener`) makes combining `TSYNC` and `NEW_LISTENER` unrepresentable at compile time and is wired directly into `PureJavaBpfEngine.installFilter` and `installInternal` (rejecting `ThreadLocalWithListener` outside `SupervisorSeccompNotifInstaller`).
+- `LandlockOrderProof` is a required (non-defaulted) parameter on `ContainedExecutorSeccompInstaller.installPlannedFilter`, enforcing ADR-001 ordering at every call site.
+- `PolicyDefinition.equals`/`hashCode`/`toString` include `allowIoUringWithKernelRestriction`, verified exhaustively via `PolicyFieldDifferentialWitnessTest` (JDK 25 `java.lang.classfile`).
+- `FilterInstallationPlanner.plan` and `ContainerState.withAppliedFilter` are verified against Linux's newest-wins equal-rank `ACT_ERRNO` tie-breaking in both `StackedFilterDifferentialOracleTest` and real-kernel `SeccompDifferentialVerdictTest`.
 - `TerminalSupervisorRoute` narrows `SupervisorRoute` to terminal decisions excluding `AskJvm`.
 - `BpfFilter.build(..., profilingMode = true)` bypasses implicit `allowNonThreadClone = false` on default-ALLOW policies to avoid glibc `fork()` malloc-arena deadlock under synchronous `USER_NOTIF` ACK while still trapping `execve`/`execveat`.

@@ -133,17 +133,14 @@ public object SupervisorSocketUtils {
     public fun sendDescriptor(
         socketFd: Int,
         fdToSend: Int,
-    ): Boolean = sendDescriptor(socketFd, fdToSend, LinuxNative.snapshot().networking)
+    ): Boolean = sendRawDescriptor(socketFd, fdToSend, LinuxNative.snapshot().networking)
 
-    /** Raw compatibility entrypoint. The caller owns both integer lifetimes. */
-    @io.mazewall.platform.lifecycle.MazewallInternal
-    public fun sendDescriptor(
+    private fun sendRawDescriptor(
         socketFd: Int,
         fdToSend: Int,
         networking: NativeNetworking,
-        beforeAttempt: (() -> Unit)? = null,
     ): Boolean =
-        sendDescriptorMessage(beforeAttempt) { cmsg, msg, flags ->
+        sendDescriptorMessage(beforeAttempt = null) { cmsg, msg, flags ->
             cmsg.setDataFd(fdToSend)
             networking.sendmsg(FileDescriptor.unixSocket(socketFd), msg, flags)
         }

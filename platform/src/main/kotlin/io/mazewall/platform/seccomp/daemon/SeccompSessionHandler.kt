@@ -54,25 +54,62 @@ public class SeccompSessionHandler(
         override fun signal() = wakeup.signal()
     }
 
+    private sealed interface RetirementState {
+        data object NotStarted : RetirementState
+
+        data object PendingRetry : RetirementState
+
+        data class InFlight(
+            val priorSnapshot: SessionRetirement?,
+        ) : RetirementState
+
+        data class Terminal(
+            val outcome: SessionRetirement,
+        ) : RetirementState
+    }
+
+    private sealed interface SessionPhase {
+        data object ActiveIdle : SessionPhase
+
+        data class ActivePending(
+            val notification: PendingNotification,
+        ) : SessionPhase
+
+        data object PassThroughIdle : SessionPhase
+
+        data class PassThroughPending(
+            val notification: PendingNotification,
+        ) : SessionPhase
+
+        data object Terminated : SessionPhase
+    }
+
     private val completionSignal: NotificationCompletionWakeup = WakeupSignal(completionWakeup)
     private val retirementGate = Any()
-    private var completionRetirement: SessionRetirement? = null
-    private var retirementInFlight = false
+    private var retirementState: RetirementState = RetirementState.NotStarted
     private val closeGate = Any()
     private var closeInFlight = false
 
-    public fun completionRetirementSnapshot(): SessionRetirement? = synchronized(retirementGate) { completionRetirement }
+    public fun completionRetirementSnapshot(): SessionRetirement? =
+        synchronized(retirementGate) {
+            when (val current = retirementState) {
+                RetirementState.NotStarted -> null
+                RetirementState.PendingRetry -> SessionRetirement.Pending
+                is RetirementState.InFlight -> current.priorSnapshot
+                is RetirementState.Terminal -> current.outcome
+            }
+        }
 
     // SUPPRESSION-RATIONALE: [cleanup-boundary] Retain any fake or native wakeup failure as unknown.
     @Suppress("TooGenericExceptionCaught")
     public fun retireCompletion(): SessionRetirement {
         synchronized(retirementGate) {
-            when (val current = completionRetirement) {
-                SessionRetirement.Complete, is SessionRetirement.Unknown -> return current
-                SessionRetirement.Pending, null -> Unit
+            when (val current = retirementState) {
+                is RetirementState.Terminal -> return current.outcome
+                is RetirementState.InFlight -> return SessionRetirement.Pending
+                RetirementState.NotStarted -> retirementState = RetirementState.InFlight(null)
+                RetirementState.PendingRetry -> retirementState = RetirementState.InFlight(SessionRetirement.Pending)
             }
-            if (retirementInFlight) return SessionRetirement.Pending
-            retirementInFlight = true
         }
         val outcome = try {
             completionWakeup.retire()
@@ -80,8 +117,10 @@ public class SeccompSessionHandler(
             SessionRetirement.Unknown(failure)
         }
         synchronized(retirementGate) {
-            completionRetirement = outcome
-            retirementInFlight = false
+            retirementState = when (outcome) {
+                SessionRetirement.Pending -> RetirementState.PendingRetry
+                SessionRetirement.Complete, is SessionRetirement.Unknown -> RetirementState.Terminal(outcome)
+            }
         }
         return outcome
     }
@@ -100,8 +139,26 @@ public class SeccompSessionHandler(
     private val notif: ManagedSegment get() = buffers.notif
     private val resp: ManagedSegment get() = buffers.resp
 
-    private var isPassThrough = false
-    private var pending: PendingNotification? = null
+    private var phase: SessionPhase = SessionPhase.ActiveIdle
+
+    private val isPassThrough: Boolean
+        get() = phase is SessionPhase.PassThroughIdle || phase is SessionPhase.PassThroughPending
+
+    private val pending: PendingNotification?
+        get() =
+            when (val current = phase) {
+                is SessionPhase.ActivePending -> current.notification
+                is SessionPhase.PassThroughPending -> current.notification
+                SessionPhase.ActiveIdle, SessionPhase.PassThroughIdle, SessionPhase.Terminated -> null
+            }
+
+    private fun clearPendingKeepingMode() {
+        phase = when (phase) {
+            is SessionPhase.ActivePending -> SessionPhase.ActiveIdle
+            is SessionPhase.PassThroughPending -> SessionPhase.PassThroughIdle
+            SessionPhase.ActiveIdle, SessionPhase.PassThroughIdle, SessionPhase.Terminated -> phase
+        }
+    }
 
     /** Completion wakeups are prompt, while periodic polls retain control-exchange progress. */
     public fun pollTimeoutMillis(): Int = pending?.let { pendingDeadlinePollTimeoutMillis(it.deadline.remainingMillis(nanoTime())) } ?: IDLE_POLL_MS
@@ -120,8 +177,8 @@ public class SeccompSessionHandler(
         var finished: Boolean = false
     }
 
-    public var isTerminated: Boolean = false
-        private set
+    public val isTerminated: Boolean
+        get() = phase is SessionPhase.Terminated
 
     override fun close() {
         when (val outcome = closeWithResult()) {
@@ -152,8 +209,8 @@ public class SeccompSessionHandler(
         val outcome = SeccompCleanupInterpreter.closeResources(
             listOf(
                 {
-                    isTerminated = true
                     val current = pending
+                    phase = SessionPhase.Terminated
                     if (current != null) denyAndTerminate(current)
                 },
                 {
@@ -197,7 +254,7 @@ public class SeccompSessionHandler(
             (listenerRevents and errorOrHup) != 0 -> {
                 // Linux seccomp_notify_poll emits lone HUP only when no filter users remain.
                 if (listenerRevents == NativeConstants.POLLHUP.toInt()) notifHandler.endStream(SeccompStreamEnd.PRODUCER_EXIT)
-                isTerminated = true
+                phase = SessionPhase.Terminated
                 LoopAction.Break
             }
             (listenerRevents and NativeConstants.POLLIN.toInt()) != 0 -> receiveAndAdvanceNotification(pollFds, pfd1.managed)
@@ -220,7 +277,7 @@ public class SeccompSessionHandler(
             ReceiveOutcome.Closed,
             is ReceiveOutcome.Failed,
             -> {
-                isTerminated = true
+                phase = SessionPhase.Terminated
                 return LoopAction.Break
             }
         }
@@ -230,7 +287,7 @@ public class SeccompSessionHandler(
             Deadline.afterMillis(NOTIFICATION_TIMEOUT_MS, startedAtNanos),
             startedAtNanos,
         )
-        pending = current
+        phase = if (isPassThrough) SessionPhase.PassThroughPending(current) else SessionPhase.ActivePending(current)
         NotificationLivenessMetrics.counters.started()
         // Queued tracees must not turn a pending helper wait into a busy listener poll.
         pfd1.setFd(-1)
@@ -269,7 +326,7 @@ public class SeccompSessionHandler(
         if (!isPassThrough && (socketRevents and (NativeConstants.POLLIN.toInt() or errorOrHup)) != 0) {
             val isDeadOrShutdown = (socketRevents and errorOrHup) != 0 || handleShutdownRequest(ackBuf, pollFds)
             if (isDeadOrShutdown) {
-                isTerminated = true
+                phase = SessionPhase.Terminated
                 return LoopAction.Break
             }
         }
@@ -284,7 +341,7 @@ public class SeccompSessionHandler(
         val revents = wakeupPollFd.getRevents().toInt()
         val errorOrHup = NativeConstants.POLLERR.toInt() or NativeConstants.POLLHUP.toInt() or NativeConstants.POLLNVAL.toInt()
         if ((revents and errorOrHup) != 0) {
-            isTerminated = true
+            phase = SessionPhase.Terminated
             return
         }
         if ((revents and NativeConstants.POLLIN.toInt()) != 0) completionWakeup.drain()
@@ -323,14 +380,17 @@ public class SeccompSessionHandler(
         ResourceRetirement.runWithCleanup(
             action = {
                 val outcome = recordReply(current, progress.reply)
-                if (outcome != UserNotifReplyResult.Sent) isTerminated = true
+                if (outcome != UserNotifReplyResult.Sent) phase = SessionPhase.Terminated
                 progress.onReply(outcome)
                 handleReadyPostReply(progress.result, pollFds)
                 completed = true
             },
             cleanup = {
-                if (!completed) isTerminated = true
-                pending = null
+                if (!completed) {
+                    phase = SessionPhase.Terminated
+                } else {
+                    clearPendingKeepingMode()
+                }
                 PollFdSegment.of(pollFds.asSlice(0L, Layouts.POLLFD_SIZE)).setFd(listenerFd.value)
                 finish(current)
                 attempt { current.work?.close() }
@@ -345,14 +405,15 @@ public class SeccompSessionHandler(
     ) {
         when (result) {
             NotifResult.HANDLED -> Unit
-            NotifResult.TERMINATE -> isTerminated = true
+            NotifResult.TERMINATE -> phase = SessionPhase.Terminated
             NotifResult.PASS_THROUGH -> if (!isTerminated) enterPassThrough(pollFds)
         }
     }
 
     private fun enterPassThrough(pollFds: ManagedSegment) {
         notifHandler.endStream(SeccompStreamEnd.PASS_THROUGH)
-        isPassThrough = true
+        val current = pending
+        phase = if (current != null) SessionPhase.PassThroughPending(current) else SessionPhase.PassThroughIdle
         PollFdSegment.of(pollFds.asSlice(Layouts.POLLFD_SIZE, Layouts.POLLFD_SIZE)).setFd(-1)
         closeControlSocket()
     }
@@ -362,8 +423,7 @@ public class SeccompSessionHandler(
         expired: Boolean = false,
         lateCompletion: Boolean = false,
     ) {
-        isTerminated = true
-        pending = null
+        phase = SessionPhase.Terminated
         ResourceRetirement.runWithCleanup(
             action = {
                 if (current.lease.claim()) {

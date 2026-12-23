@@ -11,6 +11,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.close
+import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.seccomp.UserNotifValidation
 import io.mazewall.profiler.api.NetworkEndpoint
@@ -153,7 +154,7 @@ internal object SubprocessSocketInspector {
         tid: Tid,
         procStatusReader: (Tid) -> Int?,
     ): FileDescriptor<FileDescriptorRole.Pid, FdState.Open, FdOwnership.Owned>? {
-        val direct = engine.process.pidfdOpen(tid.value, NativeConstants.PIDFD_THREAD)
+        val direct = engine.process.pidfdOpen(Pid(tid.value), NativeConstants.PIDFD_THREAD)
         if (direct is LinuxNative.SyscallResult.Success) {
             return direct.takeDescriptorReceipt().consume(FileDescriptorRole.Pid)
         }
@@ -163,7 +164,7 @@ internal object SubprocessSocketInspector {
             } else {
                 return null
             }
-        val group = engine.process.pidfdOpen(tgid, 0)
+        val group = engine.process.pidfdOpen(Pid(tgid), 0)
         return if (group is LinuxNative.SyscallResult.Success) {
             group.takeDescriptorReceipt().consume(FileDescriptorRole.Pid)
         } else {

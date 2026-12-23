@@ -302,6 +302,12 @@ pitest {
             "io.mazewall.enforcer.api.PolicyDefinition*",
             "io.mazewall.enforcer.internal.supervisor.SupervisorNotificationMachine*",
             "io.mazewall.enforcer.state.ContainmentStateRegistry*",
+            "io.mazewall.landlock.LandlockRules*",
+            "io.mazewall.seccomp.SubprocessSeccompComposer*",
+            "io.mazewall.seccomp.SeccompComposerPrimitives*",
+            "io.mazewall.enforcer.state.ContainerState*",
+            "io.mazewall.enforcer.api.PolicyBuilder*",
+            "io.mazewall.seccomp.ProcessFilterInstaller*",
         ),
     )
 
@@ -319,6 +325,20 @@ pitest {
             "io.mazewall.enforcer.FilterInstallationPlannerTest",
             "io.mazewall.enforcer.internal.supervisor.SupervisorNotificationMachineTest",
             "io.mazewall.enforcer.ContainmentStateRegistryTest",
+            "io.mazewall.landlock.LandlockAbiMatrixTest",
+            "io.mazewall.landlock.LandlockWriteAllowlistTest",
+            "io.mazewall.landlock.LandlockExceptionSafetyTest",
+            "io.mazewall.seccomp.SubprocessSeccompComposerTest",
+            "io.mazewall.enforcer.ContainerStateTest",
+            "io.mazewall.enforcer.api.PolicyBuilderContractTest",
+            "io.mazewall.seccomp.ProcessFilterInstallerTest",
+            "io.mazewall.landlock.LandlockFailureModeTest",
+            "io.mazewall.landlock.LandlockApplyResultTest",
+            "io.mazewall.landlock.SubprocessLandlockComposerTest",
+            "io.mazewall.landlock.CapturedLandlockBackendTest",
+            "io.mazewall.seccomp.SealedSpawnerSeccompComposerTest",
+            "io.mazewall.enforcer.PolicyFieldDifferentialWitnessTest",
+            "io.mazewall.seccomp.StackedFilterDifferentialOracleTest",
         ),
     )
 

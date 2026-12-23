@@ -343,9 +343,9 @@ open class MockNativeProcess : NativeProcess {
     ) = onPrctl(command)
 
     override fun pidfdOpen(
-        pid: Int,
+        pid: io.mazewall.platform.lifecycle.Pid,
         flags: Int,
-    ) = onPidfdOpen(pid, flags).testAcquisition()
+    ) = onPidfdOpen(pid.value, flags).testAcquisition()
 
     override fun pidfdGetFd(
         pidfd: FileDescriptor<*, FdState.Open, FdOwnership>,

@@ -132,7 +132,7 @@ public class SocketReadinessCoordinator(
                     val shouldClose = state.shouldCloseDescriptor()
                     if (shouldClose && state.registered) {
                         state = state.copy(registered = false)
-                        cleanup.attempt { poller.unregister(token, fd.value) }
+                        cleanup.attempt { poller.unregister(token, fd) }
                     }
                     shouldClose
                 }
@@ -210,7 +210,7 @@ public class SocketReadinessCoordinator(
                             registered = false,
                         )
                     if (wasRegistered) {
-                        cleanup.attempt { poller.unregister(token, fd.value) }
+                        cleanup.attempt { poller.unregister(token, fd) }
                     }
                     state.inFlightIo == 0
                 }
@@ -243,9 +243,9 @@ public class SocketReadinessCoordinator(
             ResourceRetirement.runWithRollback(
                 action = {
                     if (needAdd) {
-                        poller.register(token, fd.value, mask, registration)
+                        poller.register(token, fd, mask, registration)
                     } else {
-                        poller.rearm(token, fd.value, mask)
+                        poller.rearm(token, fd, mask)
                     }
                 },
                 rollback = {
@@ -290,7 +290,7 @@ public class SocketReadinessCoordinator(
                 state = state.copy(writeWaiter = null, writeReady = true)
             }
             val remainingMask = state.combinedEpollMask()
-            if (remainingMask != 0 && !poller.tryRearm(token, fd.value, remainingMask)) {
+            if (remainingMask != 0 && !poller.tryRearm(token, fd, remainingMask)) {
                 rWaiter = rWaiter ?: state.readWaiter
                 wWaiter = wWaiter ?: state.writeWaiter
                 state = state.copy(readWaiter = null, writeWaiter = null, readReady = true, writeReady = true)
@@ -317,7 +317,7 @@ public class SocketReadinessCoordinator(
     private fun rearmRemainingAfterHalfCloseLocked(): Thread? {
         if (!state.registered) return null
         val remainingMask = state.combinedEpollMask()
-        if (remainingMask == 0 || poller.tryRearm(token, fd.value, remainingMask)) {
+        if (remainingMask == 0 || poller.tryRearm(token, fd, remainingMask)) {
             return null
         }
         val extraWaiter = state.readWaiter ?: state.writeWaiter
@@ -343,7 +343,7 @@ public class SocketReadinessCoordinator(
                     val shouldClose = state.shouldCloseDescriptor()
                     if (shouldClose && state.registered) {
                         state = state.copy(registered = false)
-                        cleanup.attempt { poller.unregister(token, fd.value) }
+                        cleanup.attempt { poller.unregister(token, fd) }
                     }
                     shouldClose
                 }
