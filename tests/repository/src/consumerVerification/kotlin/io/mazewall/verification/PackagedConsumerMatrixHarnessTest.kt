@@ -29,7 +29,7 @@ class PackagedConsumerMatrixHarnessTest {
 
     @Test
     fun `command selects JDK 25 once and keeps both language checks`() {
-        val arguments = packagedConsumerArguments(directory, directory, "0.1.0-test", "2.5.0", writeLocks = false)
+        val arguments = packagedConsumerArguments(directory, directory, "0.1.0-test", "2.4.21", writeLocks = false)
         assertEquals(listOf("-PconsumerJdk=25"), arguments.filter { it.startsWith("-PconsumerJdk=") })
         assertTrue(
             arguments.containsAll(
@@ -58,16 +58,16 @@ class PackagedConsumerMatrixHarnessTest {
             ),
         )
         assertFalse(arguments.contains("--write-locks"))
-        assertTrue(packagedConsumerArguments(directory, directory, "0.1.0-test", "2.5.0", writeLocks = true).contains("--write-locks"))
+        assertTrue(packagedConsumerArguments(directory, directory, "0.1.0-test", "2.4.21", writeLocks = true).contains("--write-locks"))
 
-        val withoutProfiler = packagedConsumerArguments(directory, directory, "0.1.0-test", "2.5.0", writeLocks = false, includeProfilerApi = false)
+        val withoutProfiler = packagedConsumerArguments(directory, directory, "0.1.0-test", "2.4.21", writeLocks = false, includeProfilerApi = false)
         assertFalse(withoutProfiler.contains("-PincludeProfilerApi=true"))
         assertFalse(withoutProfiler.contains(":profiler-api:check"))
         assertFalse(withoutProfiler.contains(":java-api:verifyProfilerTestScope"))
         assertFalse(arguments.contains("--offline"))
         assertTrue(arguments.none { it.startsWith("-PconsumerOfflineRepo=") })
 
-        val offlineArguments = packagedConsumerArguments(directory, directory, "0.1.0-test", "2.5.0", writeLocks = false, offlineRepo = directory, springBootVersion = "4.2.0")
+        val offlineArguments = packagedConsumerArguments(directory, directory, "0.1.0-test", "2.4.21", writeLocks = false, offlineRepo = directory, springBootVersion = "4.2.0")
         assertTrue(offlineArguments.contains("--offline"))
         assertTrue(offlineArguments.contains("-PconsumerOfflineRepo=$directory"))
         assertTrue(offlineArguments.contains("-PconsumerSpringBootVersion=4.2.0"))

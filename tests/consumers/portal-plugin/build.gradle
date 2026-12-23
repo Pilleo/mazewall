@@ -167,7 +167,7 @@ tasks.register('verifyPublishedPlugin') {
             assert artifacts.every { !it.coordinate.startsWith('io.mazewall:profiler:') } :
                 "$name unexpectedly resolves MazeWall Profiler"
         }
-        assert graphs.plugin.any { it.coordinate == 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0' }
+        assert graphs.plugin.any { it.coordinate == 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21' }
         def loaded = [:]
         ['io.mazewall.portal.codegen.PortalCodegenPlugin': 'codegen',
          'io.mazewall.portal.worker.PortalWorkerMain': 'worker'].each { name, module ->
@@ -212,7 +212,7 @@ tasks.register('verifyPublishedPlugin') {
         assert !args.any { it.contains('skip') || it.contains('prerelease') }
         evidence.mkdirs()
         new File(evidence, 'graph.json').text = JsonOutput.prettyPrint(JsonOutput.toJson([
-            graphs: graphs, loaded: loaded, kotlin: '2.5.0', compilerArgs: args,
+            graphs: graphs, loaded: loaded, kotlin: '2.4.21', compilerArgs: args,
             generated: generated.collectEntries { [(it.path): sha(it)] }
         ])) + '\n'
         println 'PUBLISHED_PORTAL_PLUGIN_OK'

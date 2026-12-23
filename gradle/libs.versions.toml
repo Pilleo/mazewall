@@ -1,9 +1,10 @@
 [versions]
-kotlin = "2.5.0"
+kotlin = "2.4.21"
 jetbrainsAnnotations = "26.1.0"
 kotlinxSerializationJSON = "1.13.0"
 kotlinxCoroutines = "1.11.0"
 detekt = "2.0.0-alpha.8"
+kotlinAnalysisApi = "2.5.0"
 ktlint = "15.0.1"
 pitest = "1.19.0"
 pitestJunit5Plugin = "1.2.3"
@@ -29,7 +30,7 @@ detekt-gradle-plugin = { module = "dev.detekt:detekt-gradle-plugin", version.ref
 detekt-api = { module = "dev.detekt:detekt-api", version.ref = "detekt" }
 detekt-core = { module = "dev.detekt:detekt-core", version.ref = "detekt" }
 detekt-tooling = { module = "dev.detekt:detekt-tooling", version.ref = "detekt" }
-kotlin-analysis-api-standalone-implementation = { module = "org.jetbrains.kotlin:kotlin-analysis-api-standalone-implementation", version.ref = "kotlin" }
+kotlin-analysis-api-standalone-implementation = { module = "org.jetbrains.kotlin:kotlin-analysis-api-standalone-implementation", version.ref = "kotlinAnalysisApi" }
 ktlint-gradle-plugin = { module = "org.jlleitschuh.gradle:ktlint-gradle", version.ref = "ktlint" }
 kotlinxSerialization = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinxSerializationJSON" }
 kotlinxCoroutines = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinxCoroutines" }

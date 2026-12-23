@@ -41,7 +41,8 @@ class FailureBoundaryTest {
         assertSame(
             error,
             assertThrows(AssertionError::class.java) {
-                val _ = FailureBoundary.runCatchingNonFatal(action = { throw error }, onFailure = { "swallowed" })
+                val result = FailureBoundary.runCatchingNonFatal(action = { throw error }, onFailure = { "swallowed" })
+                assertEquals("unreachable", result)
             },
         )
         val failure = IllegalStateException("non-fatal")

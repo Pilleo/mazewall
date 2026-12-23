@@ -8,7 +8,7 @@ and require the MazeWall JAR paths to match the supplied repository/version.
 The matrix and standalone Preview build share the [artifact verifier](preview/verify-packaged-artifacts.gradle).
 Each fixture declares the modules it expects on each classpath.
 
-The default consumer compiler is **stable Kotlin 2.5.0**. The producer pins its
+The default consumer compiler is **stable Kotlin 2.4.21**. The producer pins its
 compiler separately. No metadata or prerelease skip flags are used.
 `consumerKotlinVersion` accepts only a pinned stable release. `consumerJdk`
 selects the compilation and execution toolchain, including diagnostic javac.
@@ -93,7 +93,7 @@ locks once, then omit `--write-locks` for acceptance:
 ```bash
 flock "$lock" ./gradlew -p tests/consumers --console=plain \
   --no-configuration-cache --no-build-cache \
-  -PincludeDocSnippets=true -PconsumerKotlinVersion=2.5.0 \
+  -PincludeDocSnippets=true -PconsumerKotlinVersion=2.4.21 \
   -PconsumerRepository="$repository" -PconsumerVersion="$version" \
   -PconsumerJdk=22 :doc-snippets:clean :doc-snippets:consumerEnvironment :doc-snippets:run
 # Repeat with -PconsumerJdk=25 using the same reviewed locks.
