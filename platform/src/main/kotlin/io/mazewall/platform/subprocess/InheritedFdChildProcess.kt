@@ -313,7 +313,8 @@ public object InheritedFdChildProcess {
 
         val reaper =
             ResourceRetirement.runWithFailureRollback(
-                action = { SubprocessReaper.attach(engine, poller, childPid) },
+                // SupervisorDaemonConfined BPF-denies pidfd_send_signal(2) while allowing kill(2) on non-host child PIDs.
+                action = { SubprocessReaper.attach(engine, poller, childPid, useKillForDirectSignal = true) },
                 rollback = {
                     attempt { val _ = engine.process.kill(childPid, NativeConstants.SIGKILL) }
                     attempt { ProcessHandle.of(childPid.toLong()).ifPresent { it.destroyForcibly() } }
