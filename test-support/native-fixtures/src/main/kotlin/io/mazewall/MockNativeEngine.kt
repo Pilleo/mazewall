@@ -324,6 +324,7 @@ open class MockNativeProcess : NativeProcess {
     public var onKill: (pidOrNegPgid: Int, signal: Int) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _ -> LinuxNative.SyscallResult.Success(0L) }
     public var onGetpgid: (pid: Int) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { LinuxNative.SyscallResult.Success(1000L) }
     public var onGetpgrp: () -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { LinuxNative.SyscallResult.Success(1000L) }
+    public var onGetppid: () -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { LinuxNative.SyscallResult.Success(1000L) }
 
     public var archPrctlLongResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success(0L)
     public var archPrctlAddrResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success(0L)
@@ -370,6 +371,8 @@ open class MockNativeProcess : NativeProcess {
     override fun getpgid(pid: Int) = onGetpgid(pid)
 
     override fun getpgrp() = onGetpgrp()
+
+    override fun getppid() = onGetppid()
 
     override fun getOpenFileLimit(softAndHardOut: ManagedSegment) = onGetOpenFileLimit(softAndHardOut)
 }
