@@ -733,6 +733,9 @@ class TraceeAuthorityIntegrationTest {
         pid: Long,
         baselineSwitches: Long,
     ) {
+        var stableSample: Pair<Char, Long>? = null
+        var stableSinceNanos = 0L
+        val quiescenceNanos = TimeUnit.MILLISECONDS.toNanos(25)
         awaitCondition(description = "authority helper enters blocking FIFO open") {
             val rootObserved =
                 Files.list(Path.of("/proc/$pid/task")).use { tasks ->
@@ -745,10 +748,18 @@ class TraceeAuthorityIntegrationTest {
                     }
                 }
             if (rootObserved) return@awaitCondition true
-            val first = readMainThreadStatus(pid) ?: return@awaitCondition false
-            if (first.first != 'S' || first.second <= baselineSwitches) return@awaitCondition false
-            Thread.sleep(25)
-            readMainThreadStatus(pid) == first
+            val current = readMainThreadStatus(pid)
+            if (current == null || current.first != 'S' || current.second <= baselineSwitches) {
+                stableSample = null
+                return@awaitCondition false
+            }
+            val now = System.nanoTime()
+            if (current != stableSample) {
+                stableSample = current
+                stableSinceNanos = now
+                return@awaitCondition false
+            }
+            now - stableSinceNanos >= quiescenceNanos
         }
     }
 
