@@ -18,6 +18,13 @@ import java.nio.charset.StandardCharsets
 public value class BoundedWireReader(
     public val input: DataInputStream,
 ) {
+    public fun readCanonicalBoolean(label: String = "boolean"): Boolean =
+        when (val raw = input.readUnsignedByte()) {
+            0 -> false
+            1 -> true
+            else -> throw IOException("Noncanonical $label byte: $raw")
+        }
+
     public fun readBoundedInt(
         range: IntRange,
         label: String,
@@ -71,7 +78,9 @@ public value class BoundedWireReader(
         val count = readBoundedInt(0..maxItems, "$label size")
         val map = LinkedHashMap<String, String>(count)
         repeat(count) {
-            map[readUtf8(maxStringBytes, "$label key")] = readUtf8(maxStringBytes, "$label value")
+            val key = readUtf8(maxStringBytes, "$label key")
+            val value = readUtf8(maxStringBytes, "$label value")
+            if (map.put(key, value) != null) throw IOException("Duplicate key in $label")
         }
         return map
     }

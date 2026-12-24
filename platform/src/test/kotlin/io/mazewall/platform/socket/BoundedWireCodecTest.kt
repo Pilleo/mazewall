@@ -9,7 +9,9 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class BoundedWireCodecTest {
     private fun frameBytes(block: (BoundedWireWriter) -> Unit): ByteArray {
@@ -73,6 +75,36 @@ class BoundedWireCodecTest {
             assertFailsWith<IllegalArgumentException> { writer.writeUtf8("123456789", maxBytes = 8) }
             assertFailsWith<IllegalArgumentException> { writer.writeBoundedSize(5, maxItems = 4) }
             assertFailsWith<IllegalArgumentException> { writer.writeBoundedSize(-1, maxItems = 4) }
+        }
+    }
+
+    @Test
+    fun `readCanonicalBoolean accepts only 0 and 1 and rejects 2 through 255`() {
+        assertFalse(readerOf(byteArrayOf(0)).readCanonicalBoolean())
+        assertTrue(readerOf(byteArrayOf(1)).readCanonicalBoolean())
+        for (raw in 2..255) {
+            assertFailsWith<IOException> {
+                readerOf(byteArrayOf(raw.toByte())).readCanonicalBoolean("flag")
+            }
+        }
+    }
+
+    @Test
+    fun `readStringMap round-trips unique keys and rejects duplicate keys`() {
+        val valid = frameBytes { writer ->
+            writer.writeStringMap(linkedMapOf("a" to "1", "b" to "2"), 10, 32)
+        }
+        assertEquals(mapOf("a" to "1", "b" to "2"), readerOf(valid).readStringMap(10, 32))
+
+        val duplicate = frameBytes { writer ->
+            writer.writeBoundedSize(2, 10)
+            writer.writeUtf8("k", 32)
+            writer.writeUtf8("v1", 32)
+            writer.writeUtf8("k", 32)
+            writer.writeUtf8("v2", 32)
+        }
+        assertFailsWith<IOException> {
+            readerOf(duplicate).readStringMap(10, 32)
         }
     }
 }
