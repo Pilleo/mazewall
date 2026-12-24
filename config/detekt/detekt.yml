@@ -28,6 +28,14 @@ mazewall:
         active: true
         maxMutableFields: 6
         maxNullableOrBooleanVars: 3
+    ForbiddenAmbientNativeAccess:
+        active: true
+    NoEscapingConfinedSegment:
+        active: true
+    NoVirtualThreadContainmentCall:
+        active: true
+    MustCaptureErrnoImmediately:
+        active: true
 
 config:
     validation: true
