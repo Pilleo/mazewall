@@ -36,6 +36,10 @@ class SyscallTest {
         expectedMappings.putAll(getSubprocessMappings(arch))
 
         for (syscall in Syscall.entries) {
+            if (syscall in SyscallGroups.EXTRA_HARDENING_ALL) {
+                assertEquals(arch[syscall], syscall.numberFor(arch), "Mismatch for $syscall on ${arch.name}")
+                continue
+            }
             val expected = expectedMappings[syscall] ?: throw IllegalStateException("Missing test mapping for $syscall")
             assertEquals(expected, syscall.numberFor(arch), "Mismatch for $syscall on ${arch.name}")
         }

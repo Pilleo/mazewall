@@ -25,7 +25,6 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.seccomp.BpfInstruction
 import io.mazewall.platform.seccomp.BpfSimulator
 import io.mazewall.platform.syscall.Arch
-import io.mazewall.platform.syscall.ExtraHardeningSyscall
 import io.mazewall.platform.syscall.Syscall
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -167,18 +166,18 @@ class UnifiedBpfComposerMatrixTest {
         }
         val deniedExtras =
             listOf(
-                ExtraHardeningSyscall.KEXEC_LOAD,
-                ExtraHardeningSyscall.KEXEC_FILE_LOAD,
-                ExtraHardeningSyscall.LSM_SET_SELF_ATTR,
-                ExtraHardeningSyscall.OPEN_BY_HANDLE_AT,
-                ExtraHardeningSyscall.FSCONFIG,
-                ExtraHardeningSyscall.FSMOUNT,
-                ExtraHardeningSyscall.FSPICK,
-                ExtraHardeningSyscall.MOUNT_SETATTR,
-                ExtraHardeningSyscall.OPEN_TREE_ATTR,
-                ExtraHardeningSyscall.QUOTACTL_FD,
-                ExtraHardeningSyscall.DELETE_MODULE,
-                ExtraHardeningSyscall.FCHROOT,
+                Syscall.KEXEC_LOAD,
+                Syscall.KEXEC_FILE_LOAD,
+                Syscall.LSM_SET_SELF_ATTR,
+                Syscall.OPEN_BY_HANDLE_AT,
+                Syscall.FSCONFIG,
+                Syscall.FSMOUNT,
+                Syscall.FSPICK,
+                Syscall.MOUNT_SETATTR,
+                Syscall.OPEN_TREE_ATTR,
+                Syscall.QUOTACTL_FD,
+                Syscall.DELETE_MODULE,
+                Syscall.FCHROOT,
             )
         for (extra in deniedExtras) {
             val nr = extra.numberFor(case.arch)
@@ -186,7 +185,7 @@ class UnifiedBpfComposerMatrixTest {
             assertNotEquals(
                 NativeConstants.SECCOMP_RET_ALLOW,
                 BpfSymbolicVerifier.verdictForExact(case.program, case.arch, nr),
-                "${case.label} (${case.arch}): hardened composer must deny ${extra.kernelName}",
+                "${case.label} (${case.arch}): hardened composer must deny ${extra.linuxName}",
             )
         }
     }

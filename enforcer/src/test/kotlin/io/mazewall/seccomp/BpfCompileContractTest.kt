@@ -21,7 +21,7 @@ class BpfCompileContractTest {
     fun `only verified immutable programs and valid builder transitions compile`() {
         val setup = """
             var initial = BpfProgram.Companion.builder();
-            var active = initial.checkArch(Arch.Companion.getAMD64()).loadSyscallNr();
+            var active = initial.checkArch(Arch.AMD64.INSTANCE).loadSyscallNr();
             BpfProgram<BpfStatus.Unverified> raw = active.allow().build();
         """.trimIndent()
         compiles(setup + "BpfProgram<BpfStatus.Verified> checked = BpfStaticVerifier.INSTANCE.verify(raw);", expected = true)

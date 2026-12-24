@@ -4,8 +4,8 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.seccomp.BpfInstruction
 import io.mazewall.platform.seccomp.BpfSimulator
 import io.mazewall.platform.syscall.Arch
-import io.mazewall.platform.syscall.ExtraHardeningSyscallGroups
 import io.mazewall.platform.syscall.Syscall
+import io.mazewall.platform.syscall.SyscallGroups
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
@@ -70,10 +70,10 @@ internal class UserNotifDaemonSeccompComposerTest {
         }
 
         // Extra hardening syscalls denied
-        for (extra in ExtraHardeningSyscallGroups.ALL) {
+        for (extra in SyscallGroups.EXTRA_HARDENING_ALL) {
             val nr = extra.numberFor(arch)
             if (nr >= 0) {
-                assertEquals(eperm(), BpfSimulator.simulate(insns, nr, arch.audit), "Expected EPERM for ${extra.kernelName} in ${role.name} on ${arch.name}")
+                assertEquals(eperm(), BpfSimulator.simulate(insns, nr, arch.audit), "Expected EPERM for ${extra.linuxName} in ${role.name} on ${arch.name}")
             }
         }
 

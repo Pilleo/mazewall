@@ -1,6 +1,5 @@
 package io.mazewall.enforcer.engine
 
-import io.mazewall.enforcer.*
 import io.mazewall.enforcer.api.*
 import io.mazewall.enforcer.api.PolicyBuilder
 import io.mazewall.enforcer.api.PolicyDefinition

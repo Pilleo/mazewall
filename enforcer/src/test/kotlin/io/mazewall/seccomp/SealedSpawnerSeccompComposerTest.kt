@@ -102,10 +102,10 @@ internal class SealedSpawnerSeccompComposerTest {
         assertEquals(eperm(), simulate(insns, arch, Syscall.TGKILL, hostTarget.tgid.toLong(), 1L, 9L))
 
         // Extra hardening syscalls (metadata mutation + SysV/POSIX IPC) blocked
-        for (extra in io.mazewall.platform.syscall.ExtraHardeningSyscallGroups.ALL) {
+        for (extra in io.mazewall.platform.syscall.SyscallGroups.EXTRA_HARDENING_ALL) {
             val nr = extra.numberFor(arch)
             if (nr >= 0) {
-                assertEquals(eperm(), BpfSimulator.simulate(insns, nr, arch.audit), "Expected EPERM for ${extra.kernelName} on ${arch.name}")
+                assertEquals(eperm(), BpfSimulator.simulate(insns, nr, arch.audit), "Expected EPERM for ${extra.linuxName} on ${arch.name}")
             }
         }
 

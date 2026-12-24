@@ -862,7 +862,6 @@ style:
             - "**/LinuxNative.kt"
             - "**/PureJavaBpfEngine.kt"
             - "**/SeccompAction.kt"
-            - "**/Arch.kt"
             - "**/Syscall.kt"
             - "**/androidTest/**"
             - "**/commonTest/**"

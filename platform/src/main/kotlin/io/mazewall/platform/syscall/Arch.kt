@@ -1,483 +1,174 @@
 package io.mazewall.platform.syscall
 
-public data class Arch(
+/**
+ * Closed Linux architecture selector backed by the unified [Syscall] table.
+ *
+ * Replaces the historical 147-parameter `data class Arch` so adding syscalls never breaks ABI
+ * and `when (arch)` expressions are compiler-checked exhaustive with zero `else` branches.
+ */
+public sealed class Arch private constructor(
     public val name: String,
     public val audit: Int,
-    public val fork: Int,
-    public val vfork: Int,
-    public val clone: Int,
-    public val clone3: Int,
-    public val execve: Int,
-    public val execveat: Int,
-    public val connect: Int,
-    public val bind: Int,
-    public val listen: Int,
-    public val accept: Int,
-    public val accept4: Int,
-    public val sendto: Int,
-    public val recvfrom: Int,
-    public val getsockopt: Int,
-    public val setsockopt: Int,
-    public val getsockname: Int,
-    public val getpeername: Int,
-    public val sendmsg: Int,
-    public val sendmmsg: Int,
-    public val recvmmsg: Int,
-    public val openat: Int,
-    public val openat2: Int,
-    public val open: Int,
-    public val mmap: Int,
-    public val mprotect: Int,
-    public val pkeyMprotect: Int,
-    public val madvise: Int,
-    public val ptrace: Int,
-    public val socket: Int,
-    public val initModule: Int,
-    public val finitModule: Int,
-    public val memfdCreate: Int,
-    public val ioUringSetup: Int,
-    public val ioUringEnter: Int,
-    public val bpf: Int,
-    public val perfEventOpen: Int,
-    public val processVmWritev: Int,
-    public val processVmReadv: Int,
-    public val userfaultfd: Int,
-    public val unshare: Int,
-    public val setns: Int,
-    public val mount: Int,
-    public val umount2: Int,
-    public val pivotRoot: Int,
-    public val chroot: Int,
-    public val ioctl: Int,
-    public val prctl: Int,
-    public val archPrctl: Int,
-    public val gettid: Int,
-    public val getpid: Int,
-    public val getppid: Int,
-    public val getuid: Int,
-    public val geteuid: Int,
-    public val getgid: Int,
-    public val getegid: Int,
-    public val getcwd: Int,
-    public val umask: Int,
-    public val chown: Int,
-    public val lchown: Int,
-    public val fchown: Int,
-    public val fchownat: Int,
-    public val utime: Int,
-    public val utimes: Int,
-    public val utimensat: Int,
-    public val mkdir: Int,
-    public val mkdirat: Int,
-    public val rmdir: Int,
-    public val rename: Int,
-    public val renameat: Int,
-    public val renameat2: Int,
-    public val link: Int,
-    public val linkat: Int,
-    public val unlink: Int,
-    public val unlinkat: Int,
-    public val symlink: Int,
-    public val symlinkat: Int,
-    public val readlink: Int,
-    public val readlinkat: Int,
-    public val chmod: Int,
-    public val fchmod: Int,
-    public val fchmodat: Int,
-    public val fstatat: Int,
-    public val statx: Int,
-    public val read: Int,
-    public val write: Int,
-    public val close: Int,
-    public val fstat: Int,
-    public val lseek: Int,
-    public val munmap: Int,
-    public val brk: Int,
-    public val rtSigaction: Int,
-    public val rtSigprocmask: Int,
-    public val rtSigreturn: Int,
-    public val pread64: Int,
-    public val pwrite64: Int,
-    public val fcntl: Int,
-    public val futex: Int,
-    public val schedYield: Int,
-    public val getrandom: Int,
-    public val clockGettime: Int,
-    public val exit: Int,
-    public val exitGroup: Int,
-    public val fsync: Int,
-    public val fdatasync: Int,
-    public val creat: Int,
-    public val truncate: Int,
-    public val ftruncate: Int,
-    public val pause: Int,
-    public val nanosleep: Int,
-    public val pidfdOpen: Int,
-    public val pidfdGetFd: Int,
     public val seccompSyscallNumber: Int,
-    public val kill: Int,
-    public val tgkill: Int,
-    public val tkill: Int,
-    public val pidfdSendSignal: Int,
-    public val rtSigqueueinfo: Int,
-    public val rtTgsigqueueinfo: Int,
-    public val kcmp: Int,
-    public val processMadvise: Int,
-    public val processMrelease: Int,
-    public val movePages: Int,
-    public val migratePages: Int,
-    public val getMempolicy: Int,
-    public val shmget: Int,
-    public val shmat: Int,
-    public val shmctl: Int,
-    public val prlimit64: Int,
-    public val setpriority: Int,
-    public val ioprioSet: Int,
-    public val schedSetscheduler: Int,
-    public val schedSetparam: Int,
-    public val schedSetattr: Int,
-    public val schedSetaffinity: Int,
-    public val memfdSecret: Int,
-    public val ioUringRegister: Int,
-    public val keyctl: Int,
-    public val addKey: Int,
-    public val requestKey: Int,
-    public val moveMount: Int,
-    public val fsopen: Int,
-    public val openTree: Int,
-    public val socketpair: Int,
-    public val setsid: Int,
-    public val setpgid: Int,
 ) {
-    public companion object {
-        public const val AUDIT_ARCH_X86_64: Int = 0xC000003E.toInt()
-        public const val AUDIT_ARCH_AARCH64: Int = 0xC00000B7.toInt()
+    /** Linux x86-64 (`AUDIT_ARCH_X86_64`). */
+    public data object AMD64 : Arch("amd64", AUDIT_ARCH_X86_64, SECCOMP_NR_AMD64)
 
-        public val AMD64: Arch =
-            Arch(
-                name = "amd64",
-                audit = AUDIT_ARCH_X86_64,
-                fork = 57,
-                vfork = 58,
-                clone = 56,
-                clone3 = 435,
-                execve = 59,
-                execveat = 322,
-                connect = 42,
-                bind = 49,
-                listen = 50,
-                accept = 43,
-                accept4 = 288,
-                sendto = 44,
-                recvfrom = 45,
-                getsockopt = 55,
-                setsockopt = 54,
-                getsockname = 51,
-                getpeername = 52,
-                sendmsg = 46,
-                sendmmsg = 307,
-                recvmmsg = 299,
-                openat = 257,
-                openat2 = 437,
-                open = 2,
-                mmap = 9,
-                mprotect = 10,
-                pkeyMprotect = 329,
-                madvise = 28,
-                ptrace = 101,
-                socket = 41,
-                initModule = 175,
-                finitModule = 313,
-                memfdCreate = 319,
-                ioUringSetup = 425,
-                ioUringEnter = 426,
-                bpf = 321,
-                perfEventOpen = 298,
-                processVmWritev = 311,
-                processVmReadv = 310,
-                userfaultfd = 323,
-                unshare = 272,
-                setns = 308,
-                mount = 165,
-                umount2 = 166,
-                pivotRoot = 155,
-                chroot = 161,
-                ioctl = 16,
-                prctl = 157,
-                archPrctl = 158,
-                gettid = 186,
-                getpid = 39,
-                getppid = 110,
-                getuid = 102,
-                geteuid = 107,
-                getgid = 104,
-                getegid = 108,
-                getcwd = 79,
-                umask = 95,
-                chown = 92,
-                lchown = 94,
-                fchown = 93,
-                fchownat = 260,
-                utime = 132,
-                utimes = 235,
-                utimensat = 280,
-                mkdir = 83,
-                mkdirat = 258,
-                rmdir = 84,
-                rename = 82,
-                renameat = 264,
-                renameat2 = 316,
-                link = 86,
-                linkat = 265,
-                unlink = 87,
-                unlinkat = 263,
-                symlink = 88,
-                symlinkat = 266,
-                readlink = 89,
-                readlinkat = 267,
-                chmod = 90,
-                fchmod = 91,
-                fchmodat = 268,
-                fstatat = 262,
-                statx = 332,
-                read = 0,
-                write = 1,
-                close = 3,
-                fstat = 5,
-                lseek = 8,
-                munmap = 11,
-                brk = 12,
-                rtSigaction = 13,
-                rtSigprocmask = 14,
-                rtSigreturn = 15,
-                pread64 = 17,
-                pwrite64 = 18,
-                fcntl = 72,
-                futex = 202,
-                schedYield = 24,
-                getrandom = 318,
-                clockGettime = 228,
-                exit = 60,
-                exitGroup = 231,
-                fsync = 74,
-                fdatasync = 75,
-                creat = 85,
-                truncate = 76,
-                ftruncate = 77,
-                pause = 34,
-                nanosleep = 35,
-                pidfdOpen = 434,
-                pidfdGetFd = 438,
-                seccompSyscallNumber = 317,
-                kill = 62,
-                tgkill = 234,
-                tkill = 200,
-                pidfdSendSignal = 424,
-                rtSigqueueinfo = 129,
-                rtTgsigqueueinfo = 297,
-                kcmp = 312,
-                processMadvise = 440,
-                processMrelease = 448,
-                movePages = 279,
-                migratePages = 256,
-                getMempolicy = 239,
-                shmget = 29,
-                shmat = 30,
-                shmctl = 31,
-                prlimit64 = 302,
-                setpriority = 141,
-                ioprioSet = 251,
-                schedSetscheduler = 144,
-                schedSetparam = 142,
-                schedSetattr = 314,
-                schedSetaffinity = 203,
-                memfdSecret = 447,
-                ioUringRegister = 427,
-                keyctl = 250,
-                addKey = 248,
-                requestKey = 249,
-                moveMount = 429,
-                fsopen = 430,
-                openTree = 428,
-                socketpair = 53,
-                setsid = 112,
-                setpgid = 109,
-            )
+    /** Linux ARM64 (`AUDIT_ARCH_AARCH64`). */
+    public data object AARCH64 : Arch("aarch64", AUDIT_ARCH_AARCH64, SECCOMP_NR_AARCH64)
 
-        public val AARCH64: Arch =
-            Arch(
-                name = "aarch64",
-                audit = AUDIT_ARCH_AARCH64,
-                fork = -1,
-                vfork = -1,
-                clone = 220,
-                clone3 = 435,
-                execve = 221,
-                execveat = 281,
-                connect = 203,
-                bind = 200,
-                listen = 201,
-                accept = 202,
-                accept4 = 242,
-                sendto = 206,
-                recvfrom = 207,
-                getsockopt = 209,
-                setsockopt = 208,
-                getsockname = 204,
-                getpeername = 205,
-                sendmsg = 211,
-                sendmmsg = 269,
-                recvmmsg = 243,
-                openat = 56,
-                openat2 = 437,
-                open = -1,
-                mmap = 222,
-                mprotect = 226,
-                pkeyMprotect = 288,
-                madvise = 233,
-                ptrace = 117,
-                socket = 198,
-                initModule = 105,
-                finitModule = 273,
-                memfdCreate = 279,
-                ioUringSetup = 425,
-                ioUringEnter = 426,
-                bpf = 280,
-                perfEventOpen = 241,
-                processVmWritev = 271,
-                processVmReadv = 270,
-                userfaultfd = 282,
-                unshare = 97,
-                setns = 268,
-                mount = 40,
-                umount2 = 39,
-                pivotRoot = 41,
-                chroot = 51,
-                ioctl = 29,
-                prctl = 167,
-                archPrctl = -1,
-                gettid = 178,
-                getpid = 172,
-                getppid = 173,
-                getuid = 174,
-                geteuid = 175,
-                getgid = 176,
-                getegid = 177,
-                getcwd = 17,
-                umask = 166,
-                chown = -1,
-                lchown = -1,
-                fchown = 55,
-                fchownat = 54,
-                utime = -1,
-                utimes = -1,
-                utimensat = 88,
-                mkdir = -1,
-                mkdirat = 34,
-                rmdir = -1,
-                rename = -1,
-                renameat = 38,
-                renameat2 = 276,
-                link = -1,
-                linkat = 37,
-                unlink = -1,
-                unlinkat = 35,
-                symlink = -1,
-                symlinkat = 36,
-                readlink = -1,
-                readlinkat = 78,
-                chmod = -1,
-                fchmod = 52,
-                fchmodat = 53,
-                fstatat = 79,
-                statx = 291,
-                read = 63,
-                write = 64,
-                close = 57,
-                fstat = 80,
-                lseek = 62,
-                munmap = 215,
-                brk = 214,
-                rtSigaction = 134,
-                rtSigprocmask = 135,
-                rtSigreturn = 139,
-                pread64 = 67,
-                pwrite64 = 68,
-                fcntl = 25,
-                futex = 98,
-                schedYield = 124,
-                getrandom = 278,
-                clockGettime = 113,
-                exit = 93,
-                exitGroup = 94,
-                fsync = 82,
-                fdatasync = 83,
-                creat = -1,
-                truncate = 45,
-                ftruncate = 46,
-                pause = -1,
-                nanosleep = 101,
-                pidfdOpen = 434,
-                pidfdGetFd = 438,
-                seccompSyscallNumber = 277,
-                kill = 129,
-                tgkill = 131,
-                tkill = 130,
-                pidfdSendSignal = 424,
-                rtSigqueueinfo = 138,
-                rtTgsigqueueinfo = 240,
-                kcmp = 272,
-                processMadvise = 440,
-                processMrelease = 448,
-                movePages = 239,
-                migratePages = 238,
-                getMempolicy = 236,
-                shmget = 194,
-                shmat = 196,
-                shmctl = 195,
-                prlimit64 = 261,
-                setpriority = 140,
-                ioprioSet = 30,
-                schedSetscheduler = 119,
-                schedSetparam = 118,
-                schedSetattr = 274,
-                schedSetaffinity = 122,
-                memfdSecret = 447,
-                ioUringRegister = 427,
-                keyctl = 219,
-                addKey = 217,
-                requestKey = 218,
-                moveMount = 429,
-                fsopen = 430,
-                openTree = 428,
-                socketpair = 199,
-                setsid = 157,
-                setpgid = 154,
-            )
+    /** Returns the syscall number for [syscall] on this architecture, or `-1` if unavailable. */
+    public operator fun get(syscall: Syscall): Int = syscall.numberFor(this)
 
-        @JvmStatic
-        @JvmOverloads
-        public fun current(osArch: String = System.getProperty("os.arch") ?: ""): Arch =
-            when (osArch) {
-                "amd64", "x86_64" -> AMD64
-                "aarch64", "arm64" -> AARCH64
-                else -> throw UnsupportedOperationException("Architecture not supported: $osArch")
-            }
-
-        @JvmStatic
-        public fun fromAudit(audit: Int): Arch =
-            when (audit) {
-                AUDIT_ARCH_X86_64 -> AMD64
-                AUDIT_ARCH_AARCH64 -> AARCH64
-                else -> throw UnsupportedOperationException("Audit architecture not supported: $audit")
-            }
-    }
+    public val fork: Int get() = Syscall.FORK.numberFor(this)
+    public val vfork: Int get() = Syscall.VFORK.numberFor(this)
+    public val clone: Int get() = Syscall.CLONE.numberFor(this)
+    public val clone3: Int get() = Syscall.CLONE3.numberFor(this)
+    public val execve: Int get() = Syscall.EXECVE.numberFor(this)
+    public val execveat: Int get() = Syscall.EXECVEAT.numberFor(this)
+    public val connect: Int get() = Syscall.CONNECT.numberFor(this)
+    public val bind: Int get() = Syscall.BIND.numberFor(this)
+    public val listen: Int get() = Syscall.LISTEN.numberFor(this)
+    public val accept: Int get() = Syscall.ACCEPT.numberFor(this)
+    public val accept4: Int get() = Syscall.ACCEPT4.numberFor(this)
+    public val sendto: Int get() = Syscall.SENDTO.numberFor(this)
+    public val recvfrom: Int get() = Syscall.RECVFROM.numberFor(this)
+    public val getsockopt: Int get() = Syscall.GETSOCKOPT.numberFor(this)
+    public val setsockopt: Int get() = Syscall.SETSOCKOPT.numberFor(this)
+    public val getsockname: Int get() = Syscall.GETSOCKNAME.numberFor(this)
+    public val getpeername: Int get() = Syscall.GETPEERNAME.numberFor(this)
+    public val sendmsg: Int get() = Syscall.SENDMSG.numberFor(this)
+    public val sendmmsg: Int get() = Syscall.SENDMMSG.numberFor(this)
+    public val recvmmsg: Int get() = Syscall.RECVMMSG.numberFor(this)
+    public val openat: Int get() = Syscall.OPENAT.numberFor(this)
+    public val openat2: Int get() = Syscall.OPENAT2.numberFor(this)
+    public val open: Int get() = Syscall.OPEN.numberFor(this)
+    public val mmap: Int get() = Syscall.MMAP.numberFor(this)
+    public val mprotect: Int get() = Syscall.MPROTECT.numberFor(this)
+    public val pkeyMprotect: Int get() = Syscall.PKEY_MPROTECT.numberFor(this)
+    public val madvise: Int get() = Syscall.MADVISE.numberFor(this)
+    public val ptrace: Int get() = Syscall.PTRACE.numberFor(this)
+    public val socket: Int get() = Syscall.SOCKET.numberFor(this)
+    public val initModule: Int get() = Syscall.INIT_MODULE.numberFor(this)
+    public val finitModule: Int get() = Syscall.FINIT_MODULE.numberFor(this)
+    public val memfdCreate: Int get() = Syscall.MEMFD_CREATE.numberFor(this)
+    public val ioUringSetup: Int get() = Syscall.IO_URING_SETUP.numberFor(this)
+    public val ioUringEnter: Int get() = Syscall.IO_URING_ENTER.numberFor(this)
+    public val bpf: Int get() = Syscall.BPF.numberFor(this)
+    public val perfEventOpen: Int get() = Syscall.PERF_EVENT_OPEN.numberFor(this)
+    public val processVmWritev: Int get() = Syscall.PROCESS_VM_WRITEV.numberFor(this)
+    public val processVmReadv: Int get() = Syscall.PROCESS_VM_READV.numberFor(this)
+    public val userfaultfd: Int get() = Syscall.USERFAULTFD.numberFor(this)
+    public val unshare: Int get() = Syscall.UNSHARE.numberFor(this)
+    public val setns: Int get() = Syscall.SETNS.numberFor(this)
+    public val mount: Int get() = Syscall.MOUNT.numberFor(this)
+    public val umount2: Int get() = Syscall.UMOUNT2.numberFor(this)
+    public val pivotRoot: Int get() = Syscall.PIVOT_ROOT.numberFor(this)
+    public val chroot: Int get() = Syscall.CHROOT.numberFor(this)
+    public val ioctl: Int get() = Syscall.IOCTL.numberFor(this)
+    public val prctl: Int get() = Syscall.PRCTL.numberFor(this)
+    public val archPrctl: Int get() = Syscall.ARCH_PRCTL.numberFor(this)
+    public val gettid: Int get() = Syscall.GETTID.numberFor(this)
+    public val getpid: Int get() = Syscall.GETPID.numberFor(this)
+    public val getppid: Int get() = Syscall.GETPPID.numberFor(this)
+    public val getuid: Int get() = Syscall.GETUID.numberFor(this)
+    public val geteuid: Int get() = Syscall.GETEUID.numberFor(this)
+    public val getgid: Int get() = Syscall.GETGID.numberFor(this)
+    public val getegid: Int get() = Syscall.GETEGID.numberFor(this)
+    public val getcwd: Int get() = Syscall.GETCWD.numberFor(this)
+    public val umask: Int get() = Syscall.UMASK.numberFor(this)
+    public val chown: Int get() = Syscall.CHOWN.numberFor(this)
+    public val lchown: Int get() = Syscall.LCHOWN.numberFor(this)
+    public val fchown: Int get() = Syscall.FCHOWN.numberFor(this)
+    public val fchownat: Int get() = Syscall.FCHOWNAT.numberFor(this)
+    public val utime: Int get() = Syscall.UTIME.numberFor(this)
+    public val utimes: Int get() = Syscall.UTIMES.numberFor(this)
+    public val utimensat: Int get() = Syscall.UTIMENSAT.numberFor(this)
+    public val mkdir: Int get() = Syscall.MKDIR.numberFor(this)
+    public val mkdirat: Int get() = Syscall.MKDIRAT.numberFor(this)
+    public val rmdir: Int get() = Syscall.RMDIR.numberFor(this)
+    public val rename: Int get() = Syscall.RENAME.numberFor(this)
+    public val renameat: Int get() = Syscall.RENAMEAT.numberFor(this)
+    public val renameat2: Int get() = Syscall.RENAMEAT2.numberFor(this)
+    public val link: Int get() = Syscall.LINK.numberFor(this)
+    public val linkat: Int get() = Syscall.LINKAT.numberFor(this)
+    public val unlink: Int get() = Syscall.UNLINK.numberFor(this)
+    public val unlinkat: Int get() = Syscall.UNLINKAT.numberFor(this)
+    public val symlink: Int get() = Syscall.SYMLINK.numberFor(this)
+    public val symlinkat: Int get() = Syscall.SYMLINKAT.numberFor(this)
+    public val readlink: Int get() = Syscall.READLINK.numberFor(this)
+    public val readlinkat: Int get() = Syscall.READLINKAT.numberFor(this)
+    public val chmod: Int get() = Syscall.CHMOD.numberFor(this)
+    public val fchmod: Int get() = Syscall.FCHMOD.numberFor(this)
+    public val fchmodat: Int get() = Syscall.FCHMODAT.numberFor(this)
+    public val fstatat: Int get() = Syscall.FSTATAT.numberFor(this)
+    public val statx: Int get() = Syscall.STATX.numberFor(this)
+    public val read: Int get() = Syscall.READ.numberFor(this)
+    public val write: Int get() = Syscall.WRITE.numberFor(this)
+    public val close: Int get() = Syscall.CLOSE.numberFor(this)
+    public val fstat: Int get() = Syscall.FSTAT.numberFor(this)
+    public val lseek: Int get() = Syscall.LSEEK.numberFor(this)
+    public val munmap: Int get() = Syscall.MUNMAP.numberFor(this)
+    public val brk: Int get() = Syscall.BRK.numberFor(this)
+    public val rtSigaction: Int get() = Syscall.RT_SIGACTION.numberFor(this)
+    public val rtSigprocmask: Int get() = Syscall.RT_SIGPROCMASK.numberFor(this)
+    public val rtSigreturn: Int get() = Syscall.RT_SIGRETURN.numberFor(this)
+    public val pread64: Int get() = Syscall.PREAD64.numberFor(this)
+    public val pwrite64: Int get() = Syscall.PWRITE64.numberFor(this)
+    public val fcntl: Int get() = Syscall.FCNTL.numberFor(this)
+    public val futex: Int get() = Syscall.FUTEX.numberFor(this)
+    public val schedYield: Int get() = Syscall.SCHED_YIELD.numberFor(this)
+    public val getrandom: Int get() = Syscall.GETRANDOM.numberFor(this)
+    public val clockGettime: Int get() = Syscall.CLOCK_GETTIME.numberFor(this)
+    public val exit: Int get() = Syscall.EXIT.numberFor(this)
+    public val exitGroup: Int get() = Syscall.EXIT_GROUP.numberFor(this)
+    public val fsync: Int get() = Syscall.FSYNC.numberFor(this)
+    public val fdatasync: Int get() = Syscall.FDATASYNC.numberFor(this)
+    public val creat: Int get() = Syscall.CREAT.numberFor(this)
+    public val truncate: Int get() = Syscall.TRUNCATE.numberFor(this)
+    public val ftruncate: Int get() = Syscall.FTRUNCATE.numberFor(this)
+    public val pause: Int get() = Syscall.PAUSE.numberFor(this)
+    public val nanosleep: Int get() = Syscall.NANOSLEEP.numberFor(this)
+    public val pidfdOpen: Int get() = Syscall.PIDFD_OPEN.numberFor(this)
+    public val pidfdGetFd: Int get() = Syscall.PIDFD_GETFD.numberFor(this)
+    public val kill: Int get() = Syscall.KILL.numberFor(this)
+    public val tgkill: Int get() = Syscall.TGKILL.numberFor(this)
+    public val tkill: Int get() = Syscall.TKILL.numberFor(this)
+    public val pidfdSendSignal: Int get() = Syscall.PIDFD_SEND_SIGNAL.numberFor(this)
+    public val rtSigqueueinfo: Int get() = Syscall.RT_SIGQUEUEINFO.numberFor(this)
+    public val rtTgsigqueueinfo: Int get() = Syscall.RT_TGSIGQUEUEINFO.numberFor(this)
+    public val kcmp: Int get() = Syscall.KCMP.numberFor(this)
+    public val processMadvise: Int get() = Syscall.PROCESS_MADVISE.numberFor(this)
+    public val processMrelease: Int get() = Syscall.PROCESS_MRELEASE.numberFor(this)
+    public val movePages: Int get() = Syscall.MOVE_PAGES.numberFor(this)
+    public val migratePages: Int get() = Syscall.MIGRATE_PAGES.numberFor(this)
+    public val getMempolicy: Int get() = Syscall.GET_MEMPOLICY.numberFor(this)
+    public val shmget: Int get() = Syscall.SHMGET.numberFor(this)
+    public val shmat: Int get() = Syscall.SHMAT.numberFor(this)
+    public val shmctl: Int get() = Syscall.SHMCTL.numberFor(this)
+    public val prlimit64: Int get() = Syscall.PRLIMIT64.numberFor(this)
+    public val setpriority: Int get() = Syscall.SETPRIORITY.numberFor(this)
+    public val ioprioSet: Int get() = Syscall.IOPRIO_SET.numberFor(this)
+    public val schedSetscheduler: Int get() = Syscall.SCHED_SETSCHEDULER.numberFor(this)
+    public val schedSetparam: Int get() = Syscall.SCHED_SETPARAM.numberFor(this)
+    public val schedSetattr: Int get() = Syscall.SCHED_SETATTR.numberFor(this)
+    public val schedSetaffinity: Int get() = Syscall.SCHED_SETAFFINITY.numberFor(this)
+    public val memfdSecret: Int get() = Syscall.MEMFD_SECRET.numberFor(this)
+    public val ioUringRegister: Int get() = Syscall.IO_URING_REGISTER.numberFor(this)
+    public val keyctl: Int get() = Syscall.KEYCTL.numberFor(this)
+    public val addKey: Int get() = Syscall.ADD_KEY.numberFor(this)
+    public val requestKey: Int get() = Syscall.REQUEST_KEY.numberFor(this)
+    public val moveMount: Int get() = Syscall.MOVE_MOUNT.numberFor(this)
+    public val fsopen: Int get() = Syscall.FSOPEN.numberFor(this)
+    public val openTree: Int get() = Syscall.OPEN_TREE.numberFor(this)
+    public val socketpair: Int get() = Syscall.SOCKETPAIR.numberFor(this)
+    public val setsid: Int get() = Syscall.SETSID.numberFor(this)
+    public val setpgid: Int get() = Syscall.SETPGID.numberFor(this)
 
     @io.mazewall.platform.lifecycle.MazewallInternal
     public fun isSimpleDescriptorCreatingSyscall(nr: Long): Boolean {
         if (nr !in 0L..Int.MAX_VALUE) return false
-        val num = nr.toInt()
-        return num in simpleDescriptorCreatingSyscalls
+        return nr.toInt() in simpleDescriptorCreatingSyscalls
     }
 
     private val simpleDescriptorCreatingSyscalls: Set<Int> by lazy(LazyThreadSafetyMode.PUBLICATION) {
@@ -499,5 +190,40 @@ public data class Arch(
             add(fsopen)
             add(openTree)
         }
+    }
+
+    public companion object {
+        public const val AUDIT_ARCH_X86_64: Int = 0xC000003E.toInt()
+        public const val AUDIT_ARCH_AARCH64: Int = 0xC00000B7.toInt()
+        private const val SECCOMP_NR_AMD64: Int = 317
+        private const val SECCOMP_NR_AARCH64: Int = 277
+
+        /** All supported Linux architectures. */
+        public val entries: List<Arch> by lazy(LazyThreadSafetyMode.PUBLICATION) { listOf(AMD64, AARCH64) }
+
+        /** Java-friendly accessor for [AMD64]. */
+        @JvmStatic
+        public fun amd64(): Arch = AMD64
+
+        /** Java-friendly accessor for [AARCH64]. */
+        @JvmStatic
+        public fun aarch64(): Arch = AARCH64
+
+        @JvmStatic
+        @JvmOverloads
+        public fun current(osArch: String = System.getProperty("os.arch") ?: ""): Arch =
+            when (osArch) {
+                "amd64", "x86_64" -> AMD64
+                "aarch64", "arm64" -> AARCH64
+                else -> throw UnsupportedOperationException("Architecture not supported: $osArch")
+            }
+
+        @JvmStatic
+        public fun fromAudit(audit: Int): Arch =
+            when (audit) {
+                AUDIT_ARCH_X86_64 -> AMD64
+                AUDIT_ARCH_AARCH64 -> AARCH64
+                else -> throw UnsupportedOperationException("Audit architecture not supported: $audit")
+            }
     }
 }

@@ -12,8 +12,8 @@ Auto-generated L1 boundary atlas. Regenerate with `./gradlew updateArchitectureA
 
 | Metric | Count | Details |
 |---|---|---|
-| Published modules | 15 | `793` files, `139204` LOC (`src/main`) |
-| Public `.api` surface | 8768 lines | 403 top-level public concepts (no `$` synthetics) |
+| Published modules | 15 | `791` files, `138844` LOC (`src/main`) |
+| Public `.api` surface | 8666 lines | 402 top-level public concepts (no `$` synthetics) |
 | Production `main()` entrypoints | 10 | Listed in the entrypoint table below |
 | Seccomp BPF composers | 6 | `BpfFilter.kt`, `PortalWorkerSeccompComposer.kt`, `SealedSpawnerSeccompComposer.kt`, `SubprocessSeccompComposer.kt`, `UserNotifDaemonSeccompComposer.kt`, `SubprocessUserNotifFilter.kt` |
 | Landlock appliers | 7 | `ProcessLockdown.kt`, `ConfinedHelperConfinement.kt`, `SocketHelperMain.kt`, `SupervisorDaemon.kt`, `Landlock.kt`, `DaemonSecurityAttestation.kt`, `ProfilerPreparationMain.kt` |
@@ -24,8 +24,8 @@ Auto-generated L1 boundary atlas. Regenerate with `./gradlew updateArchitectureA
 
 | Module | Files | LOC | `.api` Lines | Concepts | JPMS Exports | Module Dependencies |
 |---|---:|---:|---:|---:|---|---|
-| `:platform` | 112 | 23175 | 897 | 26 | 5 public, 10 qualified | — |
-| `:enforcer` | 280 | 50759 | 1864 | 102 | 5 public, 7 qualified | `:platform`, `:sbob:schema` |
+| `:platform` | 111 | 22876 | 800 | 26 | 5 public, 10 qualified | — |
+| `:enforcer` | 279 | 50698 | 1859 | 101 | 4 public, 7 qualified | `:platform`, `:sbob:schema` |
 | `:profiler` | 143 | 21605 | 1547 | 65 | 1 public | `:enforcer`, `:platform`, `:sbob:schema` |
 | `:portals:runtime` | 101 | 13960 | 1031 | 73 | 1 public | `:enforcer`, `:platform` |
 | `:portals:codegen` | 16 | 3481 | 94 | 9 | automatic | `:platform`, `:portals:runtime`, `:portals:worker` |

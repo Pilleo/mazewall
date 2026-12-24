@@ -193,10 +193,9 @@ public class EventFdCompletionWakeup private constructor(
             engine: NativeEngine,
             allocateBuffer: (NativeArena) -> ManagedSegment = { it.allocate(COUNTER_BYTES) },
         ): EventFdCompletionWakeup {
-            val syscallNumber = when (val arch = Arch.current()) {
+            val syscallNumber = when (Arch.current()) {
                 Arch.AMD64 -> 290L
                 Arch.AARCH64 -> 19L
-                else -> throw UnsupportedOperationException("eventfd2 is unavailable on ${arch.name}")
             }
             val flags = EFD_NONBLOCK or EFD_CLOEXEC.toLong()
             val result = engine.raw

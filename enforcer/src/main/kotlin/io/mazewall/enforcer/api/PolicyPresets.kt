@@ -1,6 +1,5 @@
 package io.mazewall.enforcer.api
 
-import io.mazewall.enforcer.*
 import io.mazewall.enforcer.api.*
 import io.mazewall.enforcer.diagnostics.*
 import io.mazewall.enforcer.engine.*
@@ -25,7 +24,7 @@ public object PolicyPresets {
             .block(Syscall.READLINK, Syscall.READLINKAT)
             // File content mutations (issue-20260821-113000): creat/truncate bypass open-based
             // traps; without these blocks USER_NOTIF profiling never observes them.
-            .block(Syscall.FTRUNCATE, Syscall.FCHMOD)
+            .block(Syscall.FTRUNCATE, Syscall.FCHMOD, Syscall.FSETXATTR, Syscall.FREMOVEXATTR)
             .block(Syscall.FORK, Syscall.VFORK, Syscall.UNSHARE, Syscall.SETNS)
             .block(Syscall.MEMFD_CREATE, Syscall.MEMFD_SECRET, Syscall.USERFAULTFD, Syscall.BPF)
             .blockAll(SyscallGroups.IO_URING)

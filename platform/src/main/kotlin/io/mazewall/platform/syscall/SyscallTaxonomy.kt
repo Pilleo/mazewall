@@ -46,9 +46,13 @@ public object SyscallTaxonomy {
             Syscall.RENAME, Syscall.RENAMEAT, Syscall.RENAMEAT2, Syscall.LINK, Syscall.LINKAT,
             Syscall.UNLINK, Syscall.UNLINKAT, Syscall.SYMLINK, Syscall.SYMLINKAT, Syscall.CHOWN,
             Syscall.LCHOWN, Syscall.FCHOWNAT, Syscall.CHMOD, Syscall.FCHMODAT, Syscall.UTIME,
-            Syscall.UTIMES, Syscall.UTIMENSAT,
+            Syscall.UTIMES, Syscall.UTIMENSAT, Syscall.FCHMODAT2, Syscall.MKNOD, Syscall.MKNODAT,
+            Syscall.SETXATTR, Syscall.LSETXATTR, Syscall.SETXATTRAT, Syscall.REMOVEXATTR,
+            Syscall.LREMOVEXATTR, Syscall.REMOVEXATTRAT, Syscall.FILE_SETATTR,
             -> SyscallFamily.FS_MUTATE_PATH
-            Syscall.FTRUNCATE, Syscall.FCHOWN, Syscall.FCHMOD, Syscall.FSYNC, Syscall.FDATASYNC -> SyscallFamily.FS_MUTATE_FD
+            Syscall.FTRUNCATE, Syscall.FCHOWN, Syscall.FCHMOD, Syscall.FSYNC, Syscall.FDATASYNC,
+            Syscall.FSETXATTR, Syscall.FREMOVEXATTR,
+            -> SyscallFamily.FS_MUTATE_FD
             Syscall.MMAP, Syscall.MPROTECT, Syscall.PKEY_MPROTECT, Syscall.MUNMAP,
             Syscall.MADVISE, Syscall.BRK, Syscall.MEMFD_CREATE, Syscall.MEMFD_SECRET,
             -> SyscallFamily.MEMORY_EXEC
@@ -60,9 +64,17 @@ public object SyscallTaxonomy {
             Syscall.FSOPEN, Syscall.OPEN_TREE, Syscall.PERF_EVENT_OPEN, Syscall.KEYCTL,
             Syscall.ADD_KEY, Syscall.REQUEST_KEY, Syscall.KCMP, Syscall.PROCESS_MADVISE,
             Syscall.PROCESS_MRELEASE, Syscall.MOVE_PAGES, Syscall.MIGRATE_PAGES, Syscall.GET_MEMPOLICY,
+            Syscall.FSCONFIG, Syscall.FSMOUNT, Syscall.FSPICK, Syscall.MOUNT_SETATTR,
+            Syscall.OPEN_TREE_ATTR, Syscall.OPEN_BY_HANDLE_AT, Syscall.LSM_SET_SELF_ATTR,
+            Syscall.DELETE_MODULE, Syscall.KEXEC_LOAD, Syscall.KEXEC_FILE_LOAD,
+            Syscall.QUOTACTL_FD, Syscall.FCHROOT,
             -> SyscallFamily.KERNEL_ABUSE
             Syscall.KILL, Syscall.TGKILL, Syscall.TKILL, Syscall.PIDFD_SEND_SIGNAL,
             Syscall.RT_SIGQUEUEINFO, Syscall.RT_TGSIGQUEUEINFO, Syscall.SHMGET, Syscall.SHMAT, Syscall.SHMCTL,
+            Syscall.SEMGET, Syscall.SEMOP, Syscall.SEMCTL, Syscall.SEMTIMEDOP,
+            Syscall.MSGGET, Syscall.MSGSND, Syscall.MSGRCV, Syscall.MSGCTL,
+            Syscall.MQ_OPEN, Syscall.MQ_UNLINK, Syscall.MQ_TIMEDSEND, Syscall.MQ_TIMEDRECEIVE,
+            Syscall.MQ_NOTIFY, Syscall.MQ_GETSETATTR,
             -> SyscallFamily.IPC_SIGNAL
             Syscall.FUTEX, Syscall.SCHED_YIELD, Syscall.RT_SIGACTION, Syscall.RT_SIGPROCMASK,
             Syscall.RT_SIGRETURN, Syscall.GETTID, Syscall.CLOSE, Syscall.ARCH_PRCTL,
@@ -139,4 +151,67 @@ public object SyscallGroups {
             Syscall.PKEY_MPROTECT,
             Syscall.ARCH_PRCTL,
         )
+
+    public val METADATA_MUTATION: List<Syscall> =
+        listOf(
+            Syscall.FCHMODAT2,
+            Syscall.MKNOD,
+            Syscall.MKNODAT,
+            Syscall.SETXATTR,
+            Syscall.LSETXATTR,
+            Syscall.FSETXATTR,
+            Syscall.SETXATTRAT,
+            Syscall.REMOVEXATTR,
+            Syscall.LREMOVEXATTR,
+            Syscall.FREMOVEXATTR,
+            Syscall.REMOVEXATTRAT,
+            Syscall.FILE_SETATTR,
+        )
+
+    public val SYSV_IPC: List<Syscall> =
+        listOf(
+            Syscall.SEMGET,
+            Syscall.SEMOP,
+            Syscall.SEMCTL,
+            Syscall.SEMTIMEDOP,
+            Syscall.MSGGET,
+            Syscall.MSGSND,
+            Syscall.MSGRCV,
+            Syscall.MSGCTL,
+        )
+
+    public val POSIX_MQ: List<Syscall> =
+        listOf(
+            Syscall.MQ_OPEN,
+            Syscall.MQ_UNLINK,
+            Syscall.MQ_TIMEDSEND,
+            Syscall.MQ_TIMEDRECEIVE,
+            Syscall.MQ_NOTIFY,
+            Syscall.MQ_GETSETATTR,
+        )
+
+    public val KERNEL_SURFACE_AND_MOUNT: List<Syscall> =
+        listOf(
+            Syscall.FSCONFIG,
+            Syscall.FSMOUNT,
+            Syscall.FSPICK,
+            Syscall.MOUNT_SETATTR,
+            Syscall.OPEN_TREE_ATTR,
+            Syscall.OPEN_BY_HANDLE_AT,
+            Syscall.LSM_SET_SELF_ATTR,
+            Syscall.DELETE_MODULE,
+            Syscall.KEXEC_LOAD,
+            Syscall.KEXEC_FILE_LOAD,
+            Syscall.QUOTACTL_FD,
+            Syscall.FCHROOT,
+        )
+
+    public val IPC_ALL: List<Syscall> = SYSV_IPC + POSIX_MQ
+
+    public val EXTRA_HARDENING_ALL: List<Syscall> = METADATA_MUTATION + IPC_ALL + KERNEL_SURFACE_AND_MOUNT
+
+    public fun numbersFor(
+        arch: Arch,
+        syscalls: Iterable<Syscall>,
+    ): List<Int> = syscalls.map { it.numberFor(arch) }.filter { it >= 0 }
 }

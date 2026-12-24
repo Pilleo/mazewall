@@ -177,10 +177,10 @@ internal class SubprocessSeccompComposerTest {
         assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.KILL, 77777L, 15L))
 
         // Extra SysV/POSIX IPC syscalls blocked
-        for (extra in io.mazewall.platform.syscall.ExtraHardeningSyscallGroups.IPC_ALL) {
+        for (extra in io.mazewall.platform.syscall.SyscallGroups.IPC_ALL) {
             val nr = extra.numberFor(arch)
             if (nr >= 0) {
-                assertEquals(eperm(), BpfSimulator.simulate(insns, nr, arch.audit), "Expected EPERM for ${extra.kernelName} on ${arch.name}")
+                assertEquals(eperm(), BpfSimulator.simulate(insns, nr, arch.audit), "Expected EPERM for ${extra.linuxName} on ${arch.name}")
             }
         }
 

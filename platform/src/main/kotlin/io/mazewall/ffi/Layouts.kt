@@ -313,7 +313,6 @@ public object Layouts {
         when (arch) {
             Arch.AMD64 -> EPOLL_EVENT_X86_64
             Arch.AARCH64 -> EPOLL_EVENT_AARCH64
-            else -> throw UnsupportedOperationException("epoll_event layout is unavailable for ${arch.name}")
         }
 
     public val EPOLL_EVENT: StructLayout by lazy { epollEventLayoutFor(Arch.current()) }
@@ -359,7 +358,6 @@ public object Layouts {
         when (arch) {
             Arch.AMD64 -> STAT_X86_64
             Arch.AARCH64 -> STAT_AARCH64
-            else -> throw UnsupportedOperationException("stat layout is unavailable for ${arch.name}")
         }
 
     public val STAT: StructLayout by lazy { statLayoutFor(Arch.current()) }

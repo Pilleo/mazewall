@@ -19,8 +19,8 @@ class PlatformJavaApiTest {
     @Test
     void staticFactoriesAndBoxedValueClassesWorkFromJava() {
         assertNotNull(Arch.current());
-        assertEquals(Arch.Companion.getAMD64(), Arch.current("x86_64"));
-        assertEquals(Arch.Companion.getAMD64(), Arch.fromAudit(Arch.AUDIT_ARCH_X86_64));
+        assertEquals(Arch.AMD64.INSTANCE, Arch.current("x86_64"));
+        assertEquals(Arch.AMD64.INSTANCE, Arch.fromAudit(Arch.AUDIT_ARCH_X86_64));
         assertEquals(
                 SeccompAction.ACT_KILL_PROCESS.INSTANCE,
                 SeccompAction.stricterOf(SeccompAction.ACT_ALLOW.INSTANCE, SeccompAction.ACT_KILL_PROCESS.INSTANCE)

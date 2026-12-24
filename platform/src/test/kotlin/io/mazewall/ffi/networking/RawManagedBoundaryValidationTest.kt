@@ -293,11 +293,11 @@ class RawManagedBoundaryValidationTest {
     }
 
     @Test
-    fun `validate fails closed on unknown custom Arch`() {
+    fun `validate accepts supported sealed Arch entries`() {
+        assertEquals(listOf(Arch.AMD64, Arch.AARCH64), Arch.entries)
         NativeArena.ofConfined().use { arena ->
-            val unknown = Arch.AMD64.copy(name = "riscv64")
-            assertThrows<UnsupportedOperationException> {
-                RawNativeTransfer.validate(unknown.read.toLong(), arrayOf(NativeArg.LongArg(0), NativeArg.MemoryArg(arena.allocate(8)), NativeArg.LongArg(8)), unknown)
+            for (arch in Arch.entries) {
+                RawNativeTransfer.validate(arch.read.toLong(), arrayOf(NativeArg.LongArg(0), NativeArg.MemoryArg(arena.allocate(8)), NativeArg.LongArg(8)), arch)
             }
         }
     }

@@ -46,6 +46,7 @@ object PackageTopologyPolicy {
         setOf(
             "io.mazewall",
             "io.mazewall.core",
+            "io.mazewall.enforcer",
             "io.mazewall.enforcer.supervisor",
             "io.mazewall.profiler",
             "io.mazewall.profiler.engine",

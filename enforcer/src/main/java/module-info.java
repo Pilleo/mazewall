@@ -9,7 +9,6 @@ module io.mazewall.enforcer {
     requires java.logging;
     requires java.management;
 
-    exports io.mazewall.enforcer;
     exports io.mazewall.enforcer.api;
     exports io.mazewall.enforcer.api.execution;
     exports io.mazewall.enforcer.diagnostics;
