@@ -1,4 +1,4 @@
-package io.mazewall.sbob
+package io.mazewall.sbob.runtime
 
 import io.mazewall.sbob.schema.SbobPatternRenderer
 

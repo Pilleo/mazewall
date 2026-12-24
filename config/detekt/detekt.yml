@@ -625,7 +625,6 @@ standard-library:
             - "io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionOwner"
             - "io.mazewall.enforcer.api.execution.PreparedOperationResources"
             - "io.mazewall.enforcer.api.execution.PreparedResolutionOwner"
-            - "io.mazewall.enforcer.api.execution.PreparedStackScoping"
             - "io.mazewall.portal.Capability.ReadFd"
             - "io.mazewall.portal.PortalInputSnapshot"
             - "io.mazewall.portal.PortalReadGrant"

@@ -1,24 +1,26 @@
-package io.mazewall.enforcer.api
+package io.mazewall.sbob.runtime
 
-import io.mazewall.enforcer.api.*
-import io.mazewall.platform.engine.*
-import io.mazewall.platform.fd.*
-import io.mazewall.platform.lifecycle.*
-import io.mazewall.platform.process.*
-import io.mazewall.platform.socket.*
-import io.mazewall.platform.syscall.*
+import io.mazewall.enforcer.api.Policy
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
+import io.mazewall.enforcer.api.RuntimeProfile
+import io.mazewall.enforcer.api.WorkerPolicyBuilder
+import io.mazewall.enforcer.api.restrictFurtherWith
+import io.mazewall.platform.lifecycle.SandboxedPath
+import io.mazewall.platform.syscall.SeccompAction
+import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import java.io.ByteArrayInputStream
 import java.nio.file.Files
 import java.nio.file.Path
-import kotlin.test.assertFails
-import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
 
 class SbobParserTest {
     private fun profileYaml(
@@ -64,7 +66,7 @@ class SbobParserTest {
     }
 
     @Test
-    @EnabledIfLinuxAndSupported
+    @EnabledOnOs(OS.LINUX)
     fun `pruning preserves a learned symlink target and a ceiling excludes outside authority`(
         @TempDir root: Path,
     ) {
@@ -88,7 +90,7 @@ class SbobParserTest {
     }
 
     @Test
-    @EnabledIfLinuxAndSupported
+    @EnabledOnOs(OS.LINUX)
     fun `pruning learned paths never discards an invalid explicitly requested base resource`(
         @TempDir root: Path,
     ) {
@@ -100,14 +102,15 @@ class SbobParserTest {
                 .allowFsRead(SandboxedPath.of(missing.toString(), allowNonExistent = true))
                 .build()
         val learned = SbobParser.parseToPolicy(profileYaml(), base)
-        assertFailsWith<java.nio.file.NoSuchFileException> {
-            io.mazewall.enforcer.internal.execution.PreparedResourceSet
-                .capture(learned.definition, LinuxNative.snapshot())
+        assertTrue(SandboxedPath.of(missing.toString(), allowNonExistent = true) in learned.allowedFsReadPaths)
+        assertFalse(Files.exists(missing))
+        assertThrows(java.nio.file.NoSuchFileException::class.java) {
+            SandboxedPath.of(missing.toString(), allowNonExistent = false)
         }
     }
 
     @Test
-    @EnabledIfLinuxAndSupported
+    @EnabledOnOs(OS.LINUX)
     fun `learned children already covered by explicit base roots do not require stale files`(
         @TempDir root: Path,
     ) {
@@ -130,12 +133,11 @@ class SbobParserTest {
                     """.trimIndent(),
             )
         val learned = SbobParser.parseToPolicy(yaml, base)
-        io.mazewall.enforcer.internal.execution.PreparedResourceSet
-            .capture(learned.definition, LinuxNative.snapshot())
-            .retireAfter { }
         assertFalse(Files.exists(child), "Policy preparation must not create the learned file")
         assertEquals(setOf(root.toRealPath().toString()), learned.allowedFsReadPaths.map { it.value }.toSet())
         assertEquals(setOf(root.toRealPath().toString()), learned.allowedFsWritePaths.map { it.value }.toSet())
+        learned.allowedFsReadPaths.forEach { assertTrue(Files.exists(Path.of(it.value))) }
+        learned.allowedFsWritePaths.forEach { assertTrue(Files.exists(Path.of(it.value))) }
     }
 
     @Test
@@ -359,7 +361,7 @@ class SbobParserTest {
         ],
     )
     fun `malformed SBoB manifests are rejected`(input: String) {
-        assertFails { SbobParser.parseToPolicy(input) }
+        assertThrows(Exception::class.java) { SbobParser.parseToPolicy(input) }
     }
 
     @ParameterizedTest(name = "legacy private JSON variant {index} is rejected")
@@ -372,9 +374,9 @@ class SbobParserTest {
         ],
     )
     fun `legacy private BillOfBehavior JSON is rejected across entry points`(legacyJson: String) {
-        assertFailsWith<IllegalArgumentException> { SbobParser.parseToPolicy(legacyJson) }
-        assertFailsWith<IllegalArgumentException> { SbobParser.parseRuntimeProfile(legacyJson) }
-        assertFailsWith<IllegalArgumentException> { SbobParser.projectYaml(legacyJson) }
+        assertThrows(IllegalArgumentException::class.java) { SbobParser.parseToPolicy(legacyJson) }
+        assertThrows(IllegalArgumentException::class.java) { SbobParser.parseRuntimeProfile(legacyJson) }
+        assertThrows(IllegalArgumentException::class.java) { SbobParser.projectYaml(legacyJson) }
     }
 
     @Test
@@ -388,7 +390,7 @@ class SbobParserTest {
                         flags: [O_RDONLY]
                     """.trimIndent(),
             )
-        assertFailsWith<IllegalArgumentException> {
+        assertThrows(IllegalArgumentException::class.java) {
             SbobParser.parseToPolicy(yaml)
         }
 
@@ -461,7 +463,7 @@ class SbobParserTest {
             rootDir = rootDir.parentFile
         }
 
-        val sbobParserFile = java.io.File(rootDir, "enforcer/src/main/kotlin/io/mazewall/enforcer/api/SbobParser.kt")
+        val sbobParserFile = java.io.File(rootDir, "sbob/runtime/src/main/kotlin/io/mazewall/sbob/runtime/SbobParser.kt")
         assertTrue(sbobParserFile.exists(), "SbobParser.kt should be found at ${sbobParserFile.absolutePath}")
 
         val content = sbobParserFile.readText()

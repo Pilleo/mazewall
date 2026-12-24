@@ -16,7 +16,6 @@ plugins {
     id("mazewall.quality-conventions")
     id("mazewall.publishing-conventions")
     id("mazewall.pitest-conventions")
-    alias(libs.plugins.kotlinPluginSerialization)
 }
 
 kotlin {
@@ -250,10 +249,9 @@ if (FocusedTestTasks.requested(gradle.startParameter)) {
 
 dependencies {
     api(project(":platform"))
-    api(project(":sbob:schema"))
     compileOnly(libs.jetbrains.annotations)
     compileOnly(libs.kotlinxCoroutines)
-    api(libs.kotlinxSerialization)
+    implementation(libs.kotlinxSerialization)
     testImplementation(project(":test-support:shared"))
     testImplementation(project(":test-support:native-fixtures"))
     testImplementation(project(":test-support:enforcer-fixtures"))
@@ -297,7 +295,6 @@ pitest {
             "io.mazewall.seccomp.SocketAddressFamilyInspector*",
             "io.mazewall.seccomp.SeccompMonotonicInspector*",
             "io.mazewall.seccomp.PureJavaBpfEngine*",
-            "io.mazewall.enforcer.api.SbobParser*",
             "io.mazewall.enforcer.engine.FilterInstallationPlanner*",
             "io.mazewall.enforcer.api.PolicyDefinition*",
             "io.mazewall.enforcer.internal.supervisor.SupervisorNotificationMachine*",
@@ -323,8 +320,6 @@ pitest {
             "io.mazewall.seccomp.BpfFilterTest",
             "io.mazewall.seccomp.BpfSymbolicDifferentialTest",
             "io.mazewall.seccomp.PureJavaBpfEngineDowncallTest",
-            "io.mazewall.enforcer.api.SbobParserTest",
-            "io.mazewall.enforcer.api.SbobProjectorTest",
             "io.mazewall.enforcer.FilterInstallationPlannerTest",
             "io.mazewall.enforcer.internal.supervisor.SupervisorNotificationMachineTest",
             "io.mazewall.enforcer.ContainmentStateRegistryTest",
@@ -403,10 +398,6 @@ tasks.named<Test>("test") {
         excludeTestsMatching("io.mazewall.ffi.internal.OwnedStackScopingPackagedAccessTest.managed t4 fixture preserves checked helper history retirement")
     }
     dependsOn(tasks.named("jar"), managedLayoutFixtureJar)
-    inputs
-        .dir(rootProject.layout.projectDirectory.dir("profiler/jvm-enricher/internal/merge/testdata"))
-        .withPropertyName("jvmEnricherSbobGoldenFixtures")
-        .withPathSensitivity(PathSensitivity.RELATIVE)
     jvmArgumentProviders.add(
         objects.newInstance(io.mazewall.build.ManagedFixtureClasspathArgumentProvider::class.java).also { fixtureArgs ->
             fixtureArgs.platformJar.from(resolvedPlatformJar)

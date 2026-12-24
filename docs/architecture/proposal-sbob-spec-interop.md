@@ -1,16 +1,16 @@
 ---
 status: active
-owner_packages: ["io.mazewall.enforcer.api", "io.mazewall.profiler.api", "io.mazewall.sbob.schema"]
-last_verified: 2026-12-17
+owner_packages: ["io.mazewall.enforcer.api", "io.mazewall.profiler.api", "io.mazewall.sbob.schema", "io.mazewall.sbob.runtime"]
+last_verified: 2026-12-24
 ---
 
 # SBOB spec interop
 
-Status: Implemented across PR 4A-1 (Landlock `EXECUTE` + ABI 4 TCP port policy), PR 4A-2 (`:sbob:schema` JPMS reuse + `:enforcer` `SbobProjector` + `SbobParser`), PR 4B (`:profiler` rootless `USER_NOTIF` `argv`/`/proc/<tid>/exe`/protocol capture + `BillOfBehavior.toRuntimeProfile` / `RuntimeProfileExporter`), and PR 4C (retired legacy private `sbob.schema.json`, `BobDeserializer`, `PolicyTransformer`, `BillOfBehaviorDto`, `SbobParser.parseJsonToPolicy`, and `BillOfBehavior.toJson`/`fromJson`/`fromFile`/`fromStream`).
+Status: Implemented across PR 4A-1 (Landlock `EXECUTE` + ABI 4 TCP port policy), PR 4A-2 (`:sbob:schema` JPMS reuse + `SbobProjector`/`SbobParser`, subsequently moved from `:enforcer` to `:sbob:runtime` to keep `:enforcer` free of `:sbob:schema`/`snakeyaml-engine`), PR 4B (`:profiler` rootless `USER_NOTIF` `argv`/`/proc/<tid>/exe`/protocol capture + `BillOfBehavior.toRuntimeProfile` / `RuntimeProfileExporter`), and PR 4C (retired legacy private `sbob.schema.json`, `BobDeserializer`, `PolicyTransformer`, `BillOfBehaviorDto`, `SbobParser.parseJsonToPolicy`, and `BillOfBehavior.toJson`/`fromJson`/`fromFile`/`fromStream`).
 Spec pin: [sbob-spec 0.4.0](https://github.com/k8sstormcenter/sbob-spec/blob/main/spec/sbob-v0.4.0.md) (`apiVersion: profiles.sbob/v1beta1`, `kind: RuntimeProfile`). The website summary still says 0.3.2; that summary is not the pin.
 Date: 2026-12-16.
 
-This design covers both directions: the profiler emits a document a 0.4.0 consumer can read, and the enforcer installs a kernel projection of a 0.4.0 document. Mazewall supports only the standard SBOB v0.4.0 `RuntimeProfile` YAML/JSON format (`SbobParser.parseToPolicy` / `parseRuntimeProfile` / `project` / `projectYaml`, and `BillOfBehavior` / `ProfilingResult` / `ProfileDocument.toRuntimeProfile` / `toRuntimeProfileYaml`); legacy private JSON (`sbob.schema.json`, `BobDeserializer`, `PolicyTransformer`, `SbobParser.parseJsonToPolicy`) has been removed pre-1.0. Note also that `ProfileDocument.toJson()` (`formatVersion`, `behavior`, `coverage`) is Mazewall's profiler envelope JSON and remains distinct from SBOB manifests. The concept of record, including the static fat-JAR generator, is [proposal-sbob-concept.md](proposal-sbob-concept.md).
+This design covers both directions: the profiler emits a document a 0.4.0 consumer can read, and `:sbob:runtime` (`io.mazewall.sbob.runtime.SbobParser`) projects a 0.4.0 document onto `:enforcer` policies using only public APIs. Mazewall supports only the standard SBOB v0.4.0 `RuntimeProfile` YAML/JSON format (`SbobParser.parseToPolicy` / `parseRuntimeProfile` / `project` / `projectYaml`, and `BillOfBehavior` / `ProfilingResult` / `ProfileDocument.toRuntimeProfile` / `toRuntimeProfileYaml`); legacy private JSON (`sbob.schema.json`, `BobDeserializer`, `PolicyTransformer`, `SbobParser.parseJsonToPolicy`) has been removed pre-1.0. Note also that `ProfileDocument.toJson()` (`formatVersion`, `behavior`, `coverage`) is Mazewall's profiler envelope JSON and remains distinct from SBOB manifests. The concept of record, including the static fat-JAR generator, is [proposal-sbob-concept.md](proposal-sbob-concept.md).
 
 ## Decision
 

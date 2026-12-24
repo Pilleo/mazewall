@@ -1,15 +1,12 @@
-package io.mazewall.sbob
+package io.mazewall.sbob.runtime
 
-import io.mazewall.enforcer.api.PolicyBuilder
 import io.mazewall.enforcer.api.PolicyDefinition
-import io.mazewall.enforcer.api.PolicyScope
-import io.mazewall.enforcer.api.SbobFidelityEntry
-import io.mazewall.enforcer.api.SbobProjectionCategory
-import io.mazewall.enforcer.api.SbobProjectionDisposition
+import io.mazewall.enforcer.api.PolicyPresets
+import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.allowFsExecute
-import io.mazewall.enforcer.api.allowTcpBindPortSet
-import io.mazewall.enforcer.api.allowTcpConnectPortSet
-import io.mazewall.enforcer.engine.JvmFloorPresets
+import io.mazewall.enforcer.api.allowTcpBindPorts
+import io.mazewall.enforcer.api.allowTcpConnectPorts
+import io.mazewall.platform.lifecycle.PathNormalizer
 import io.mazewall.platform.lifecycle.SandboxedPath
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
@@ -83,12 +80,12 @@ internal object SbobProjectionSections {
     private const val ROOT_PATH = "/"
 
     fun projectSyscalls(
-        builder: PolicyBuilder<PolicyScope.ThreadLocalOnly>,
+        builder: WorkerPolicyBuilder,
         base: PolicyDefinition<*>,
         sections: BehavioralSections,
         entries: MutableList<SbobFidelityEntry>,
-    ): Pair<PolicyBuilder<PolicyScope.ThreadLocalOnly>, Set<Syscall>> {
-        val floorSyscalls = JvmFloorPresets.fullJvmFloor().toSet()
+    ): Set<Syscall> {
+        val floorSyscalls = PolicyPresets.JVM_FLOOR_SYSCALLS
         entries +=
             SbobFidelityEntry(
                 category = SbobProjectionCategory.JVM_FLOOR,
@@ -109,7 +106,7 @@ internal object SbobProjectionSections {
         val allowed = resolveAllowedSyscalls(sections, subtractedNonFloor, entries)
         val effectiveAllow = (allowed + floorSyscalls) - subtractedNonFloor
         applySyscallPlan(builder, base, effectiveAllow, subtractedNonFloor)
-        return builder to subtractedNonFloor
+        return subtractedNonFloor
     }
 
     private fun resolveSubtractedSyscalls(
@@ -190,7 +187,7 @@ internal object SbobProjectionSections {
     }
 
     private fun applySyscallPlan(
-        builder: PolicyBuilder<PolicyScope.ThreadLocalOnly>,
+        builder: WorkerPolicyBuilder,
         base: PolicyDefinition<*>,
         effectiveAllow: Set<Syscall>,
         subtractedNonFloor: Set<Syscall>,
@@ -203,7 +200,7 @@ internal object SbobProjectionSections {
     }
 
     private fun applyDenylistSyscalls(
-        builder: PolicyBuilder<PolicyScope.ThreadLocalOnly>,
+        builder: WorkerPolicyBuilder,
         base: PolicyDefinition<*>,
         effectiveAllow: Set<Syscall>,
         subtractedNonFloor: Set<Syscall>,
@@ -213,7 +210,7 @@ internal object SbobProjectionSections {
     }
 
     private fun applyAllowlistSyscalls(
-        builder: PolicyBuilder<PolicyScope.ThreadLocalOnly>,
+        builder: WorkerPolicyBuilder,
         base: PolicyDefinition<*>,
         effectiveAllow: Set<Syscall>,
         subtractedNonFloor: Set<Syscall>,
@@ -251,12 +248,12 @@ internal object SbobProjectionSections {
     }
 
     fun projectOpens(
-        initialBuilder: PolicyBuilder<PolicyScope.ThreadLocalOnly>,
+        builder: WorkerPolicyBuilder,
         base: PolicyDefinition<*>,
         sections: BehavioralSections,
         baseCwd: Path?,
         entries: MutableList<SbobFidelityEntry>,
-    ): PolicyBuilder<PolicyScope.ThreadLocalOnly> {
+    ) {
         if (sections.opens.isEmpty()) {
             entries +=
                 SbobFidelityEntry(
@@ -289,16 +286,14 @@ internal object SbobProjectionSections {
 
         reportHoleSubtracts(subtractedModes.reads + subtractedModes.writes, state.widenedParents, "${sections.sourcePrefix}.subtract.opens", entries)
 
-        var builder = initialBuilder
         val prunedReads = PathNormalizer.normalizeAndPrune(state.readCandidates + baseModes.reads, baseCwd)
         val prunedWrites = PathNormalizer.normalizeAndPrune(state.writeCandidates + baseModes.writes, baseCwd)
         for (path in prunedReads) {
-            builder = builder.allowFsRead(SandboxedPath.of(path, allowNonExistent = true))
+            builder.allowFsRead(SandboxedPath.of(path, allowNonExistent = true))
         }
         for (path in prunedWrites) {
-            builder = builder.allowFsWrite(SandboxedPath.of(path, allowNonExistent = true))
+            builder.allowFsWrite(SandboxedPath.of(path, allowNonExistent = true))
         }
-        return builder
     }
 
     private fun recordOpenConstraints(
@@ -441,13 +436,13 @@ internal object SbobProjectionSections {
     }
 
     fun projectExecs(
-        initialBuilder: PolicyBuilder<PolicyScope.ThreadLocalOnly>,
+        builder: WorkerPolicyBuilder,
         base: PolicyDefinition<*>,
         sections: BehavioralSections,
         subtractedSyscalls: Set<Syscall>,
         baseCwd: Path?,
         entries: MutableList<SbobFidelityEntry>,
-    ): PolicyBuilder<PolicyScope.ThreadLocalOnly> {
+    ) {
         if (sections.execs.isEmpty()) {
             entries +=
                 SbobFidelityEntry(
@@ -468,15 +463,13 @@ internal object SbobProjectionSections {
 
         reportHoleSubtracts(subtractedExecs, state.widenedParents, "${sections.sourcePrefix}.subtract.execs", entries)
 
-        var builder = initialBuilder
         if (state.execCandidates.isNotEmpty()) {
             val pruned = PathNormalizer.normalizeAndPrune(state.execCandidates + baseExecs, baseCwd)
             for (path in pruned) {
-                builder = builder.allowFsExecute(SandboxedPath.of(path, allowNonExistent = true))
+                builder.allowFsExecute(SandboxedPath.of(path, allowNonExistent = true))
             }
             allowExecSyscallsIfNotSubtracted(builder, base, subtractedSyscalls)
         }
-        return builder
     }
 
     private fun recordExecConstraints(
@@ -584,7 +577,7 @@ internal object SbobProjectionSections {
     }
 
     private fun allowExecSyscallsIfNotSubtracted(
-        builder: PolicyBuilder<PolicyScope.ThreadLocalOnly>,
+        builder: WorkerPolicyBuilder,
         base: PolicyDefinition<*>,
         subtractedSyscalls: Set<Syscall>,
     ) {
@@ -624,19 +617,18 @@ internal object SbobProjectionSections {
     }
 
     fun projectNetwork(
-        initialBuilder: PolicyBuilder<PolicyScope.ThreadLocalOnly>,
+        builder: WorkerPolicyBuilder,
         sections: BehavioralSections,
         entries: MutableList<SbobFidelityEntry>,
-    ): Pair<PolicyBuilder<PolicyScope.ThreadLocalOnly>, Boolean> {
+    ): Boolean {
         val connectPorts = collectDirectionPorts(sections.egress, sections.subtract?.egress.orEmpty(), "${sections.sourcePrefix}.egress", "${sections.sourcePrefix}.subtract.egress", entries)
         val bindPorts = collectDirectionPorts(sections.ingress, sections.subtract?.ingress.orEmpty(), "${sections.sourcePrefix}.ingress", "${sections.sourcePrefix}.subtract.ingress", entries)
 
-        var builder = initialBuilder
         if (connectPorts.isNotEmpty()) {
-            builder = builder.allowTcpConnectPortSet(connectPorts)
+            connectPorts.forEach { builder.allowTcpConnectPorts(it) }
         }
         if (bindPorts.isNotEmpty()) {
-            builder = builder.allowTcpBindPortSet(bindPorts)
+            bindPorts.forEach { builder.allowTcpBindPorts(it) }
         }
         val requiresAbi4 = connectPorts.isNotEmpty() || bindPorts.isNotEmpty()
         if (requiresAbi4) {
@@ -648,7 +640,7 @@ internal object SbobProjectionSections {
                     detail = "Landlock ABI 4+ required at install time for projected TCP port restrictions.",
                 )
         }
-        return builder to requiresAbi4
+        return requiresAbi4
     }
 
     private fun collectDirectionPorts(

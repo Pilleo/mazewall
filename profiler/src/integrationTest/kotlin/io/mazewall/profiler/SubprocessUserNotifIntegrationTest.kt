@@ -9,9 +9,9 @@ import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.ProcAccess
 import io.mazewall.enforcer.api.ProcessNetworkPolicy
 import io.mazewall.enforcer.api.RuntimeProfile
-import io.mazewall.enforcer.api.SbobParser
 import io.mazewall.enforcer.api.TcpPortPolicy
 import io.mazewall.platform.syscall.Syscall
+import io.mazewall.sbob.runtime.SbobParser
 import io.mazewall.sbob.schema.RuntimeProfileDocument
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals

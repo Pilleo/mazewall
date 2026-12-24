@@ -68,6 +68,10 @@ pitest {
             "io.mazewall.sbob.runtime.BytecodeGuardEngine*",
             "io.mazewall.sbob.runtime.SbobObservationRecorder*",
             "io.mazewall.sbob.runtime.SbobKernelLockdown*",
+            "io.mazewall.sbob.runtime.SbobParser*",
+            "io.mazewall.sbob.runtime.SbobProjector*",
+            "io.mazewall.sbob.runtime.SbobProjectionSections*",
+            "io.mazewall.sbob.runtime.SbobPathPattern*",
         ),
     )
     targetTests.set(
@@ -77,6 +81,8 @@ pitest {
             "io.mazewall.sbob.runtime.BytecodeGuardAndGateTest",
             "io.mazewall.sbob.runtime.SbobObservationRecorderTest",
             "io.mazewall.sbob.runtime.SbobKernelLockdownTest",
+            "io.mazewall.sbob.runtime.SbobParserTest",
+            "io.mazewall.sbob.runtime.SbobProjectorTest",
         ),
     )
     timeoutConstInMillis.set(2000)
@@ -84,4 +90,11 @@ pitest {
     coverageThreshold.set(91)
     mutationThreshold.set(78)
     testStrengthThreshold.set(82)
+}
+
+tasks.named<Test>("test") {
+    inputs
+        .dir(rootProject.layout.projectDirectory.dir("profiler/jvm-enricher/internal/merge/testdata"))
+        .withPropertyName("jvmEnricherSbobGoldenFixtures")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
 }

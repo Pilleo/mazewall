@@ -5,7 +5,6 @@ package io.mazewall.profiler
 import io.mazewall.enforcer.api.ContainedExecutors
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.RuntimeProfile
-import io.mazewall.enforcer.api.SbobParser
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.seccomp.BpfSimulator
 import io.mazewall.platform.syscall.Arch
@@ -17,6 +16,7 @@ import io.mazewall.profiler.api.ScopeOptions
 import io.mazewall.profiler.api.ScopedProfiler
 import io.mazewall.profiler.compiler.BobCompiler
 import io.mazewall.profiler.compiler.StraceLogParser
+import io.mazewall.sbob.runtime.SbobParser
 import io.mazewall.seccomp.UserNotifDaemonRole
 import io.mazewall.seccomp.UserNotifDaemonSeccompComposer
 import org.junit.jupiter.api.Assertions.assertEquals

@@ -51,6 +51,7 @@ object PackageTopologyPolicy {
             "io.mazewall.profiler",
             "io.mazewall.profiler.engine",
             "io.mazewall.profiler.attribution",
+            "io.mazewall.sbob",
         )
 
     val JAVA_KEYWORDS =

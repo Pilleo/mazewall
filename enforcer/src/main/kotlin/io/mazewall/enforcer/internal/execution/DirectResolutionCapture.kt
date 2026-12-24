@@ -713,7 +713,6 @@ internal class DirectResolutionCapture private constructor() : Retireable {
                     if (classMismatchMessage != null) require(matches) { classMismatchMessage } else require(matches)
                     checkNotNull(binding.adapterIdentity["methodDescriptor"])
                 }
-                OperationAdapter.KOOG_TOOL -> throw IllegalArgumentException("Koog actual tool binding belongs to the process adapter")
             }
             val matched = implementation.methods.singleOrNull { method ->
                 method.name + MethodType.methodType(method.returnType, method.parameterTypes.toList()).toMethodDescriptorString() == descriptor

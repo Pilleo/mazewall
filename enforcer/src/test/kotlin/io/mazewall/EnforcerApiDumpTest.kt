@@ -25,6 +25,7 @@ class EnforcerApiDumpTest {
             "io/mazewall/ffi/networking/",
             "io/mazewall/landlock/",
             "io/mazewall/seccomp/",
+            "io/mazewall/sbob/",
         ).forEach { forbiddenPackage ->
             assertFalse(apiDump.contains(forbiddenPackage), "enforcer.api exposes $forbiddenPackage")
         }

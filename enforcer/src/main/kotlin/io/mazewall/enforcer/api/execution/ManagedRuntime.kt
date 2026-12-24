@@ -380,7 +380,7 @@ public class ManagedRuntime private constructor(
     internal fun closeScopingPreparation(preparation: ScopingPreparation) = operations.closeScopingPreparation(operationsPermit, preparation)
 
     /** Claims matching prepared scoping once; closing the wrapper does not revoke the domain, use [drain]. */
-    public fun prepare(
+    internal fun prepare(
         policy: Policy<*, Uncompiled>,
         limits: DomainLimits,
         scoping: PreparedStackScoping,

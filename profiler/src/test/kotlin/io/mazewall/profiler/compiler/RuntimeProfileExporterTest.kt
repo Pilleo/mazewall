@@ -2,7 +2,6 @@ package io.mazewall.profiler.compiler
 
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.RuntimeProfile
-import io.mazewall.enforcer.api.SbobParser
 import io.mazewall.enforcer.api.TcpPortPolicy
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Arch
@@ -21,6 +20,7 @@ import io.mazewall.profiler.api.ProfileObservation
 import io.mazewall.profiler.api.ProfilingCoverage
 import io.mazewall.profiler.api.ProfilingResult
 import io.mazewall.profiler.api.TraceEvent
+import io.mazewall.sbob.runtime.SbobParser
 import io.mazewall.sbob.schema.RuntimeProfileDocument
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse

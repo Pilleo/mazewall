@@ -1,10 +1,9 @@
-package io.mazewall.enforcer.api
+package io.mazewall.sbob.runtime
 
-import io.mazewall.enforcer.api.*
-import io.mazewall.enforcer.diagnostics.*
-import io.mazewall.enforcer.engine.*
-import io.mazewall.enforcer.state.*
-import io.mazewall.sbob.SbobProjector
+import io.mazewall.enforcer.api.Policy
+import io.mazewall.enforcer.api.PolicyScope
+import io.mazewall.enforcer.api.RuntimeProfile
+import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.sbob.schema.RuntimeProfileCodec
 import io.mazewall.sbob.schema.RuntimeProfileDocument
 import io.mazewall.sbob.schema.SbobFailureException

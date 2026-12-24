@@ -1,17 +1,9 @@
-package io.mazewall.sbob
+package io.mazewall.sbob.runtime
 
 import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.PolicyBuilder
-import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.RuntimeProfile
-import io.mazewall.enforcer.api.SbobFidelityEntry
-import io.mazewall.enforcer.api.SbobFidelityReport
-import io.mazewall.enforcer.api.SbobProjection
-import io.mazewall.enforcer.api.SbobProjectionCategory
-import io.mazewall.enforcer.api.SbobProjectionDisposition
 import io.mazewall.enforcer.api.Uncompiled
-import io.mazewall.enforcer.api.baseAny
-import io.mazewall.enforcer.api.forRuntime
+import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.sbob.schema.RuntimeProfileDocument
 import java.nio.file.Path
 
@@ -61,16 +53,16 @@ internal object SbobProjector {
         }
 
         val sections = resolveSections(document, container)
-        var builder =
-            PolicyBuilder<PolicyScope.ThreadLocalOnly>()
-                .baseAny(base.definition)
+        val builder =
+            WorkerPolicyBuilder
+                .denyList(runtime)
+                .base(base.definition)
                 .forRuntime(runtime)
 
-        val (afterSyscalls, subtractedSyscalls) = SbobProjectionSections.projectSyscalls(builder, base.definition, sections, entries)
-        builder = SbobProjectionSections.projectOpens(afterSyscalls, base.definition, sections, baseCwd, entries)
-        builder = SbobProjectionSections.projectExecs(builder, base.definition, sections, subtractedSyscalls, baseCwd, entries)
-        val (afterNetwork, requiresAbi4) = SbobProjectionSections.projectNetwork(builder, sections, entries)
-        builder = afterNetwork
+        val subtractedSyscalls = SbobProjectionSections.projectSyscalls(builder, base.definition, sections, entries)
+        SbobProjectionSections.projectOpens(builder, base.definition, sections, baseCwd, entries)
+        SbobProjectionSections.projectExecs(builder, base.definition, sections, subtractedSyscalls, baseCwd, entries)
+        val requiresAbi4 = SbobProjectionSections.projectNetwork(builder, sections, entries)
         recordUnsupportedSections(sections, entries)
 
         val report =
@@ -79,7 +71,7 @@ internal object SbobProjector {
                 requiresLandlockNetAbi4 = requiresAbi4,
                 isGoverningDocument = isGoverning,
             )
-        return SbobProjection(Policy(builder.build()), report)
+        return SbobProjection(builder.build(), report)
     }
 
     private fun resolveSections(

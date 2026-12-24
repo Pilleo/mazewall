@@ -1,5 +1,4 @@
 package io.mazewall.profiler.api
-import io.mazewall.enforcer.api.SbobParser
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
@@ -9,6 +8,7 @@ import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.*
 import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.compiler.BobCompiler
+import io.mazewall.sbob.runtime.SbobParser
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
