@@ -11,6 +11,7 @@ import io.mazewall.enforcer.internal.supervisor.TraceeAuthorityProtocol
 import io.mazewall.enforcer.internal.supervisor.TraceeAuthoritySnapshot
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.TestFileDescriptors
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.io.ByteArrayInputStream
@@ -28,24 +29,65 @@ class TraceeAuthorityProtocolFuzzTest {
         val stubReceive: () -> SupervisorOwnedFd = {
             SupervisorOwnedFd(TestFileDescriptors.replace<FileDescriptorRole.Generic>(72001), stubFs)
         }
-        attemptRead(bytes) { TraceeAuthorityProtocol.readRequest(it) }
-        attemptRead(bytes) { TraceeAuthorityProtocol.readSnapshot(it) }
-        attemptRead(bytes) { TraceeAuthorityProtocol.readDecision(it) }
-        attemptRead(bytes) { TraceeAuthorityProtocol.readEffect(it, stubReceive) }
+        verifyCanonicalFrame(
+            bytes = bytes,
+            decode = { TraceeAuthorityProtocol.readRequest(it) },
+            reencode = { out, (notif, roots) -> TraceeAuthorityProtocol.writeRequest(out, notif, roots) },
+        )
+        verifyCanonicalFrame(
+            bytes = bytes,
+            decode = { TraceeAuthorityProtocol.readSnapshot(it) },
+            reencode = { out, snapshot -> TraceeAuthorityProtocol.writeSnapshot(out, snapshot) },
+        )
+        verifyCanonicalFrame(
+            bytes = bytes,
+            decode = { TraceeAuthorityProtocol.readDecision(it) },
+            reencode = { out, decision -> TraceeAuthorityProtocol.writeDecision(out, decision) },
+        )
+        verifyCanonicalFrame(
+            bytes = bytes,
+            decode = { TraceeAuthorityProtocol.readEffect(it, stubReceive) },
+            reencode = { out, effect -> TraceeAuthorityProtocol.writeEffect(out, effect) {} },
+        )
     }
 
-    private fun attemptRead(
-        bytes: ByteArray,
-        reader: (DataInputStream) -> Unit,
-    ) {
-        try {
-            DataInputStream(ByteArrayInputStream(bytes)).use(reader)
-        } catch (_: IOException) {
-            // Expected fail-closed rejection for truncated or malformed frames.
-        } catch (_: IllegalArgumentException) {
-            // Expected fail-closed rejection for out-of-bounds fields.
+    @FuzzTest(maxDuration = "5s")
+    fun fuzzStatefulAuthorityExchange(provider: FuzzedDataProvider) {
+        val steps = provider.consumeInt(1, 6)
+        repeat(steps) {
+            val path = provider.consumeString(32).replace('\u0000', '_')
+            val decision = TraceeAuthorityDecision(SupervisorRoute.AskJvm, path.ifEmpty { null })
+            val encoded = encode { out -> TraceeAuthorityProtocol.writeDecision(out, decision) }
+            val decoded = DataInputStream(ByteArrayInputStream(encoded)).use { TraceeAuthorityProtocol.readDecision(it) }
+            assertEquals(decision, decoded)
+            assertArrayEquals(encoded, encode { out -> TraceeAuthorityProtocol.writeDecision(out, decoded) })
         }
     }
+
+    private fun <T> verifyCanonicalFrame(
+        bytes: ByteArray,
+        decode: (DataInputStream) -> T,
+        reencode: (DataOutputStream, T) -> Unit,
+    ) {
+        val bais = ByteArrayInputStream(bytes)
+        val decoded =
+            try {
+                DataInputStream(bais).use(decode)
+            } catch (_: IOException) {
+                return
+            } catch (_: IllegalArgumentException) {
+                return
+            }
+        val consumed = bytes.size - bais.available()
+        val reencoded = encode { out -> reencode(out, decoded) }
+        assertArrayEquals(bytes.copyOfRange(0, consumed), reencoded)
+    }
+
+    private fun encode(write: (DataOutputStream) -> Unit): ByteArray =
+        ByteArrayOutputStream()
+            .also { baos ->
+                DataOutputStream(baos).use(write)
+            }.toByteArray()
 
     @Test
     fun `regression seeds roundtrip decision snapshot and effect frames`() {

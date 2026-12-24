@@ -255,7 +255,7 @@ internal object SealedSpawnerProtocol {
             when (val op = input.readUnsignedByte()) {
                 REQ_SEAL_CATALOG -> decodeSealCatalog(input)
                 REQ_SPAWN -> decodeSpawn(input)
-                REQ_SIGNAL -> SealedSpawnerRequest.Signal(input.readLong(), input.readBoolean())
+                REQ_SIGNAL -> SealedSpawnerRequest.Signal(input.readLong(), BoundedWireReader(input).readCanonicalBoolean("signal force"))
                 REQ_SHUTDOWN -> SealedSpawnerRequest.Shutdown
                 else -> throw IOException("Unknown spawner request opcode: $op")
             }
@@ -364,7 +364,7 @@ internal object SealedSpawnerProtocol {
         val hostPid = input.readInt()
         val hostPgid = input.readInt()
         val maxConcurrent = input.readInt()
-        val hasCanary = input.readBoolean()
+        val hasCanary = BoundedWireReader(input).readCanonicalBoolean("has canary")
         val canaryPath = if (hasCanary) readString(input) else null
         val entries = readList(input) { decodeEntry(input) }
         return SealedSpawnerRequest.SealCatalog(hostPid, hostPgid, maxConcurrent, canaryPath, entries)
@@ -420,15 +420,15 @@ internal object SealedSpawnerProtocol {
             readOnlyPaths = readList(input) { readString(input) },
             readWritePaths = readList(input) { readString(input) },
             environment = readStringMap(input),
-            includeSystemLibraries = input.readBoolean(),
+            includeSystemLibraries = BoundedWireReader(input).readCanonicalBoolean("includeSystemLibraries"),
             procAccess = decodeProcAccess(input.readInt()),
             networkPolicy = decodeNetworkPolicy(input),
             stdinRedirect = RedirectWireKind.fromWireId(input.readUnsignedByte()),
             stdoutRedirect = RedirectWireKind.fromWireId(input.readUnsignedByte()),
             stderrRedirect = RedirectWireKind.fromWireId(input.readUnsignedByte()),
-            redirectErrorStream = input.readBoolean(),
+            redirectErrorStream = BoundedWireReader(input).readCanonicalBoolean("redirectErrorStream"),
             maxDurationMillis = validateSealedSpawnerDurationMillis(input.readLong()),
-            denyChildProcessFork = input.readBoolean(),
+            denyChildProcessFork = BoundedWireReader(input).readCanonicalBoolean("denyChildProcessFork"),
         )
 
     private fun encodeSegment(
@@ -478,13 +478,18 @@ internal object SealedSpawnerProtocol {
     private fun decodeSegment(input: DataInputStream): ArgSegment =
         when (val kind = input.readUnsignedByte()) {
             SEG_LITERAL -> ArgSegment.Literal(readString(input))
-            SEG_ENUM ->
+            SEG_ENUM -> {
+                val name = readString(input)
+                val rawList = readList(input) { readString(input) }
+                val allowedSet = rawList.toSet()
+                requireWire(allowedSet.size == rawList.size) { "Duplicate enum choice in wire slot" }
                 ArgSegment.Slot(
                     ArgSlot.EnumChoice(
-                        name = readString(input),
-                        allowed = readList(input) { readString(input) }.toSet(),
+                        name = name,
+                        allowed = allowedSet,
                     ),
                 )
+            }
             SEG_BOUNDED_INT ->
                 ArgSegment.Slot(
                     ArgSlot.BoundedInt(
@@ -501,14 +506,19 @@ internal object SealedSpawnerProtocol {
                         maxLength = input.readInt(),
                     ),
                 )
-            SEG_SCOPED_PATH ->
+            SEG_SCOPED_PATH -> {
+                val name = readString(input)
+                val rawRoot = readString(input)
+                val root = Path.of(rawRoot)
+                requireWire(root.toString() == rawRoot) { "Noncanonical scoped path root: $rawRoot" }
                 ArgSegment.Slot(
                     ArgSlot.ScopedPath(
-                        name = readString(input),
-                        root = Path.of(readString(input)),
-                        writable = input.readBoolean(),
+                        name = name,
+                        root = root,
+                        writable = BoundedWireReader(input).readCanonicalBoolean("scoped path writable"),
                     ),
                 )
+            }
             else -> throw IOException("Unknown ArgSegment kind: $kind")
         }
 
@@ -532,7 +542,12 @@ internal object SealedSpawnerProtocol {
     private fun decodeNetworkPolicy(input: DataInputStream): ProcessNetworkPolicy =
         when (val kind = input.readUnsignedByte()) {
             NET_DENY_ALL -> ProcessNetworkPolicy.DenyAll
-            NET_ALLOW_TCP -> ProcessNetworkPolicy.AllowTcpConnect(readList(input) { input.readInt() }.toSet())
+            NET_ALLOW_TCP -> {
+                val rawPorts = readList(input) { input.readInt() }
+                val canonicalPorts = rawPorts.distinct().sorted()
+                requireWire(rawPorts == canonicalPorts) { "Noncanonical TCP port list" }
+                ProcessNetworkPolicy.AllowTcpConnect(canonicalPorts.toSet())
+            }
             NET_SOCKET_PAIR -> ProcessNetworkPolicy.PreConnectedProxy.SocketPair
             else -> throw IOException("Unknown network policy wire kind: $kind")
         }
@@ -564,7 +579,9 @@ internal object SealedSpawnerProtocol {
         val count = readBoundedSize(input)
         val map = LinkedHashMap<String, FileIdentity>(count)
         repeat(count) {
-            map[readString(input)] = readIdentity(input)
+            val key = readString(input)
+            val identity = readIdentity(input)
+            if (map.put(key, identity) != null) throw IOException("Duplicate key in wire identity map")
         }
         return map
     }
