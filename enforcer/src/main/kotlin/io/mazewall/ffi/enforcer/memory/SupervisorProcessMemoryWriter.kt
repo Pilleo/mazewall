@@ -6,6 +6,7 @@ import io.mazewall.ffi.memory.IovecSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.unwrap
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
 import java.lang.foreign.MemorySegment
@@ -15,7 +16,7 @@ import java.lang.foreign.ValueLayout
  * Shared utility for writing memory to remote processes/threads using process_vm_writev.
  */
 internal object SupervisorProcessMemoryWriter {
-    context(arena: NativeArena)
+    context(arena: NativeArena, engine: NativeEngine)
     public fun writeBytes(
         tid: Tid,
         remoteAddr: Long,
@@ -35,7 +36,7 @@ internal object SupervisorProcessMemoryWriter {
 
         var res: LinuxNative.SyscallResult<Long, *>
         do {
-            res = LinuxNative.memory.processVmWritev(Pid(tid.value), ConfinedSegment(localIov.segment), 1, ConfinedSegment(remoteIov.segment), 1, 0)
+            res = engine.memory.processVmWritev(Pid(tid.value), ConfinedSegment(localIov.segment), 1, ConfinedSegment(remoteIov.segment), 1, 0)
         } while (res is LinuxNative.SyscallResult.Error && res.errno == io.mazewall.ffi.NativeConstants.EINTR)
         return res is LinuxNative.SyscallResult.Success && res.value == bytes.size.toLong()
     }

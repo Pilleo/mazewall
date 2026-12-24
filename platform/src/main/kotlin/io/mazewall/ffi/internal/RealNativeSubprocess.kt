@@ -350,7 +350,7 @@ public object RealNativeSubprocess : NativeSubprocess {
                     rollback = {
                         fd0
                             .consume(io.mazewall.platform.fd.FileDescriptorRole.Generic)
-                            .close(io.mazewall.platform.engine.LinuxNative.fileSystem)
+                            .close(RealNativeFileSystem)
                     },
                 )
             result.descriptorReceipts = listOf(fd0, fd1)

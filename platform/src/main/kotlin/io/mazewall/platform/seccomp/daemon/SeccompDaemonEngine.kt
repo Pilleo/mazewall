@@ -54,7 +54,7 @@ public class SeccompDaemonEngine(
     ) -> SeccompNotifHandler,
     handshakeAckByte: Byte = PROTOCOL_ACK_BYTE,
     private val maxConnections: Int = 200,
-    private val engine: NativeEngine = LinuxNative,
+    private val engine: NativeEngine = LinuxNative.snapshot(),
     private val socketManager: SocketManager = RealSocketManager,
     private val raw: RawSyscallOperations = engine.raw,
     private val handshakeWriter: (

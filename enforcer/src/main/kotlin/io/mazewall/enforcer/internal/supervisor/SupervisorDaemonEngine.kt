@@ -16,7 +16,7 @@ import io.mazewall.platform.socket.SocketManager
 /** Sidecar that CONTINUEs or EPERMs live syscalls for a sandboxed JVM. Not a profiler. */
 internal class SupervisorDaemonEngine(
     socketPath: String,
-    private val engine: NativeEngine = LinuxNative,
+    private val engine: NativeEngine = LinuxNative.snapshot(),
     socketManager: SocketManager = io.mazewall.platform.socket.RealSocketManager,
     private val socketHelpers: SocketHelperPool = SocketHelperPool(factory = SocketHelperProcess::start),
     private val confinedBootstrap: SocketHelperProcess.ConfinedStartup? = null,

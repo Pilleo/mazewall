@@ -5,6 +5,7 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.writeLong
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
@@ -65,7 +66,7 @@ public class PortalChannel(
             action = {
                 require(sendPayloadLimit in 1..PortalFrame.MAX_PAYLOAD && receivePayloadLimit in 1..PortalFrame.MAX_PAYLOAD)
                 require(capabilityLimit in 0..PortalFrame.MAX_FDS)
-                PortalIo(socket) { closed.get() }
+                PortalIo(socket, closing = { closed.get() })
             },
             rollback = {
                 attempt { sockets.close(socket) }
@@ -292,6 +293,7 @@ internal fun openGrantedRead(
     rootDir: Path,
     relative: String,
     provenance: PortalGrantProvenance?,
+    engine: NativeEngine = LinuxNative,
 ): Capability.ReadFd {
     require(relative.isNotEmpty()) { "relative path required" }
     require(!relative.startsWith("/")) { "absolute paths are not granted; pass a path relative to root" }
@@ -303,7 +305,7 @@ internal fun openGrantedRead(
                 NativeConstants.O_RDONLY or NativeConstants.O_DIRECTORY or NativeConstants.O_CLOEXEC,
             )
         val rootFd =
-            LinuxNative.fileSystem
+            engine.fileSystem
                 .open(arena.allocateFrom(rootDir.toAbsolutePath().toString()), rootFlags)
                 .getFdOrThrow("open grant root")
         var rootClosed = false
@@ -317,7 +319,7 @@ internal fun openGrantedRead(
             how.writeLong(Layouts.OPEN_HOW_RESOLVE_OFFSET, NativeConstants.RESOLVE_BENEATH)
             when (
                 val opened =
-                    LinuxNative.fileSystem.openat2(
+                    engine.fileSystem.openat2(
                         rootFd,
                         arena.allocateFrom(relative),
                         how,
@@ -333,11 +335,11 @@ internal fun openGrantedRead(
 
                 is LinuxNative.SyscallResult.Success -> {
                     val granted = opened.getFdOrThrow("open grant", FileDescriptorRole.Granted)
-                    val readFd = Capability.ReadFd(granted, provenance).requireRegularFile(relative)
+                    val readFd = with(engine) { Capability.ReadFd(granted, provenance, engine).requireRegularFile(relative) }
                     rootClosed = true
                     return ResourceRetirement.runWithFailureRollback(
                         action = {
-                            rootFd.close(LinuxNative.fileSystem)
+                            rootFd.close(engine.fileSystem)
                             readFd
                         },
                         rollback = {
@@ -348,7 +350,7 @@ internal fun openGrantedRead(
             }
         } finally {
             if (!rootClosed) {
-                rootFd.close(LinuxNative.fileSystem)
+                rootFd.close(engine.fileSystem)
             }
         }
     }
@@ -358,6 +360,7 @@ internal fun openGrantedRead(
  * `openat2` pins the resolved object before this check. Looking it up through the owned
  * descriptor therefore validates that exact object instead of re-resolving the caller path.
  */
+context(engine: NativeEngine)
 private fun Capability.ReadFd.requireRegularFile(relative: String): Capability.ReadFd =
     io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
         action = {
@@ -365,8 +368,8 @@ private fun Capability.ReadFd.requireRegularFile(relative: String): Capability.R
                 borrow { fd ->
                     Files.isRegularFile(Path.of("/proc/self/fd/${fd.value}")).also { regular ->
                         if (regular) {
-                            val currentFlags = LinuxNative.raw.fcntl(fd, NativeConstants.F_GETFL, 0L).getOrThrow("fcntl(F_GETFL) $relative")
-                            LinuxNative.raw
+                            val currentFlags = engine.raw.fcntl(fd, NativeConstants.F_GETFL, 0L).getOrThrow("fcntl(F_GETFL) $relative")
+                            engine.raw
                                 .fcntl(fd, NativeConstants.F_SETFL, currentFlags and NativeConstants.O_NONBLOCK.inv())
                                 .getOrThrow("fcntl(F_SETFL) $relative")
                         }

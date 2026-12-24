@@ -522,13 +522,17 @@ class SocketHelperProcessTest {
             assertTimeoutPreemptively(java.time.Duration.ofSeconds(1)) {
                 failure =
                     assertThrows(java.io.IOException::class.java) {
-                        SocketHelperProcess.awaitConnection(server, timeoutMillis = 120L) { _, timeout ->
-                            observedTimeouts += timeout
-                            if (++polls > 1) {
-                                throw java.io.IOException("poll expired at ${timeout}ms")
-                            }
-                            false
-                        }
+                        SocketHelperProcess.awaitConnection(
+                            server,
+                            timeoutMillis = 120L,
+                            poll = { _, timeout ->
+                                observedTimeouts += timeout
+                                if (++polls > 1) {
+                                    throw java.io.IOException("poll expired at ${timeout}ms")
+                                }
+                                false
+                            },
+                        )
                     }
             }
             assertTrue(observedTimeouts.isNotEmpty())

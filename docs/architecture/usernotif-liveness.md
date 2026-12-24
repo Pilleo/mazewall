@@ -1,7 +1,7 @@
 ---
 status: active
 owner_packages: ["io.mazewall.platform.seccomp.daemon", "io.mazewall.enforcer.internal.supervisor"]
-last_verified: 2026-12-20
+last_verified: 2026-12-24
 ---
 
 # Seccomp USER_NOTIF Liveness & Supervisor Proxy
@@ -11,8 +11,8 @@ last_verified: 2026-12-20
 ## Hard Liveness Contracts
 
 1. **ACK every notification**: Every notification ID read via `SECCOMP_IOCTL_NOTIF_RECV` **must** receive a terminal `SECCOMP_IOCTL_NOTIF_SEND` reply (`CONTINUE`, error `-EPERM`/`-EACCES`, or `ADDFD`) on every exception, cancellation, or shutdown path.
-2. **One poll / single-owner reader**: The shared `SeccompNotifLoop` owns the listener FD exclusively. Never share a single `USER_NOTIF` FD across competing pollers or retry an already-retired FD integer.
-3. **TOCTOU check via `NOTIF_ID_VALID`**: Whenever inspecting tracee memory (`/proc/<pid>/mem` or `process_vm_readv`), validate the cookie via `SECCOMP_IOCTL_NOTIF_ID_VALID` **before** and **after** dereferencing user-space pointers. If `ENOENT` indicates the notification disappeared (e.g., killed by `SIGKILL`), treat the ID as dead and release request resources cleanly without retrying the syscall.
+2. **One poll / single-owner reader**: The shared `SeccompDaemonEngine` / `SeccompSessionReactor` owns the listener FD exclusively. Never share a single `USER_NOTIF` FD across competing pollers or retry an already-retired FD integer.
+3. **TOCTOU check via `NOTIF_ID_VALID` & proof tokens**: Whenever inspecting tracee memory (`/proc/<pid>/mem` or `process_vm_readv`), validate the cookie via `SECCOMP_IOCTL_NOTIF_ID_VALID` **before** and **after** dereferencing user-space pointers. Listener-side pipelines enforce this order at compile time through `NotifValidated.PreRead -> NotifValidated.PostRead` proof tokens (`UserNotifValidation.validatePreRead`, `validatePostRead`, `revalidate`, and `withValidatedRead`), whose constructors are module-internal to `:platform`. If `ENOENT` indicates the notification disappeared (e.g., killed by `SIGKILL`), treat the ID as dead and release request resources cleanly without retrying the syscall.
 4. **Never inspect tracee from the tracee's own JVM safepoint-sensitive path**: `USER_NOTIF` daemon threads must run on dedicated uncontained platform threads outside any contained executor and free of Java classloading locks that a paused tracee thread might hold.
 
 ## Listener Installation vs `TSYNC`

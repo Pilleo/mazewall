@@ -46,7 +46,7 @@ public sealed interface ClassLoadDecision {
 public class BytecodeGuardEngine(
     private val bundle: VerifiedSealBundle,
 ) {
-    private val inTransform: ThreadLocal<Boolean> = ThreadLocal.withInitial { false }
+    private val inTransform: ScopedValue<Boolean> = ScopedValue.newInstance()
     private val allowedHiddenCallers: Set<String> = bundle.jvmProfile.classUniverse.allowedJdkHiddenClassCallers
         .toSet()
     private val allowedHiddenHosts: Set<String> = bundle.jvmProfile.classUniverse.hiddenClassLambdaHosts
@@ -55,7 +55,7 @@ public class BytecodeGuardEngine(
     /** Validates a single JVM class-load event and returns [ClassLoadDecision]. */
     public fun evaluate(request: ClassLoadRequest): ClassLoadDecision {
         val rawName = request.internalClassName ?: "io/mazewall/sbob/poison/UnnamedClass"
-        if (inTransform.get()) {
+        if (inTransform.orElse(false)) {
             val isBootstrapOrAgent = request.loaderKind == LoaderKind.BOOTSTRAP || request.loaderKind == LoaderKind.AGENT
             return if (isBootstrapOrAgent) {
                 ClassLoadDecision.Allow
@@ -63,23 +63,11 @@ public class BytecodeGuardEngine(
                 poison(rawName, "Re-entrant class transform denied outside bootstrap/agent classloader for '$rawName'")
             }
         }
-        inTransform.set(true)
-        try {
-            return evaluateInner(request, rawName)
-        } finally {
-            inTransform.set(false)
-        }
+        return ScopedValue.where(inTransform, true).call<ClassLoadDecision, RuntimeException> { evaluateInner(request, rawName) }
     }
 
     /** Executes [action] with the current thread marked inside an active class transformation (for re-entrancy testing). */
-    public fun <T> withTransformInProgress(action: () -> T): T {
-        inTransform.set(true)
-        return try {
-            action()
-        } finally {
-            inTransform.set(false)
-        }
-    }
+    public fun <T> withTransformInProgress(action: () -> T): T = ScopedValue.where(inTransform, true).call<T, Throwable> { action() }
 
     private fun evaluateInner(
         request: ClassLoadRequest,

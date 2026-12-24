@@ -12,6 +12,7 @@ import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.NewFdFlags
 import io.mazewall.platform.lifecycle.OpenFlags
+import io.mazewall.platform.seccomp.NotifValidated
 import io.mazewall.platform.seccomp.SeccompNotifications
 import io.mazewall.platform.seccomp.UserNotifReplyResult
 import io.mazewall.platform.seccomp.daemon.ControlSocketExchange
@@ -150,6 +151,7 @@ private class LiveNotificationWork(
             val invocationId: Long,
             val publicationId: Long,
             val exchange: ConfinedReadExchange,
+            val preHelper: NotifValidated.PreRead,
             val handedOff: AtomicBoolean = AtomicBoolean(false),
         ) : WorkPhase
 
@@ -272,7 +274,8 @@ private class LiveNotificationWork(
     private fun pollSuffix(state: WorkPhase.AwaitSuffix): NotificationProgress {
         val suffixBytes = state.exchange.poll() ?: return NotificationProgress.Await
         val verdict = LiveObservationProtocol.parseAuthorizationVerdict(state.header, suffixBytes)
-        if (!replies.isNotificationValid(notification.id) || !admission.admitPublication(serial, verdict.invocationId, verdict.publicationId)) {
+        val preHelper = replies.validatePreRead(notification.id)
+        if (preHelper == null || !admission.admitPublication(serial, verdict.invocationId, verdict.publicationId)) {
             val accepted = admission.finish(serial, true)
             observation = LiveObservation.ObservationDenied
             phase = WorkPhase.Finished()
@@ -286,7 +289,7 @@ private class LiveNotificationWork(
             phase = WorkPhase.Finished()
             terminalError(NativeConstants.EPERM, NotifResult.TERMINATE)
         } else {
-            val next = WorkPhase.AwaitHelperRead(verdict.openFlags, verdict.invocationId, verdict.publicationId, read)
+            val next = WorkPhase.AwaitHelperRead(verdict.openFlags, verdict.invocationId, verdict.publicationId, read, preHelper)
             phase = next
             pollHelperRead(next)
         }
@@ -325,8 +328,8 @@ private class LiveNotificationWork(
         publicationId: Long,
     ): NotificationProgress {
         state.handedOff.compareAndSet(false, true)
-        val valid = replies.isNotificationValid(notification.id) && admission.admitPublication(serial, invocationId, publicationId)
-        return if (!valid) {
+        val postHelper = replies.validatePostRead(state.preHelper)
+        return if (postHelper == null || !admission.admitPublication(serial, invocationId, publicationId)) {
             descriptor.retire()
             val accepted = admission.finish(serial, true)
             observation = LiveObservation.ObservationDenied
@@ -336,7 +339,7 @@ private class LiveNotificationWork(
             observation = LiveObservation.ObservationMatched
             val descriptorRef = AtomicReference<SupervisorOwnedFd?>(descriptor)
             phase = WorkPhase.ReadyAddFd(descriptorRef)
-            terminalAddFd(descriptorRef, descriptor, authorizedFlags, invocationId, publicationId)
+            terminalAddFd(descriptorRef, descriptor, authorizedFlags, invocationId, publicationId, postHelper)
         }
     }
 
@@ -370,6 +373,7 @@ private class LiveNotificationWork(
         openFlags: Int,
         invocationId: Long,
         publicationId: Long,
+        proof: NotifValidated.PostRead,
     ): NotificationProgress {
         var addFdSent = false
         return NotificationProgress.Ready(
@@ -380,7 +384,7 @@ private class LiveNotificationWork(
                 } else {
                     SupervisorReplyEffect.Error()
                 }
-                when (val outcome = replies.execute(effect, SupervisorReplyContext(notification.id, response))) {
+                when (val outcome = replies.execute(effect, SupervisorReplyContext(proof.notificationId, response))) {
                     ReplyExecutionResult.ReplySucceeded -> {
                         addFdSent = owned != null
                         UserNotifReplyResult.Sent

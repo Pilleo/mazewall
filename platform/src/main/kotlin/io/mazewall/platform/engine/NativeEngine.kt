@@ -37,6 +37,15 @@ public interface NativeEngine {    public val fileSystem: NativeFileSystem
     public val raw: RawSyscallOperations
     public val bpf: NativeBpf get() = raw.asBpf()
     public val subprocess: NativeSubprocess get() = UnsupportedNativeSubprocess
+
+    /** Kernel-backed liveness probe kept behind the native facade. */
+    public fun isDescriptorLive(fd: Int): Boolean =
+        fd >= 0 &&
+            raw.fcntl(
+                FileDescriptor.generic(fd),
+                io.mazewall.ffi.NativeConstants.F_GETFD,
+                0L,
+            ) is SyscallResult.Success
 }
 
 /**

@@ -147,7 +147,7 @@ internal class SocketHelperProcess internal constructor(
 
     private fun receiveAuthorityDescriptor(): SupervisorOwnedFd {
         val fd = RealSocketManager.recvDescriptor(channel, FileDescriptorRole.Generic) ?: throw IOException("Missing authority descriptor")
-        return SupervisorOwnedFd(fd, LinuxNative.fileSystem)
+        return SupervisorOwnedFd(fd, native.fileSystem)
     }
 
     override fun execute(
@@ -162,7 +162,7 @@ internal class SocketHelperProcess internal constructor(
         if (!RealSocketManager.sendDescriptor(channel, socket.handle)) throw IOException("Helper descriptor send failed")
         return SocketHelperProtocol.readResult(input) {
             val fd = RealSocketManager.recvDescriptor(channel, FileDescriptorRole.Generic) ?: throw IOException("Missing accepted descriptor")
-            SupervisorOwnedFd(fd, LinuxNative.fileSystem)
+            SupervisorOwnedFd(fd, native.fileSystem)
         }
     }
 
@@ -226,10 +226,10 @@ internal class SocketHelperProcess internal constructor(
                     }
                 }
                 process = launch(builder)
-                awaitConnection(server, connectTimeoutMillis)
+                awaitConnection(server, connectTimeoutMillis, native = native)
                 channel = RealSocketManager.accept(server)
                 io.mazewall.ffi.enforcer.networking.SupervisorHelperCredentials
-                    .verify(LinuxNative, channel, process.pid())
+                    .verify(native, channel, process.pid())
                 val confined = parent?.let {
                     val childPid = Pid(process.pid().toInt())
                     val child = observations.observeAncestry(childPid, Tid(childPid.value), HelperSecurityObservation.Lineage.Bootstrap)
@@ -281,8 +281,10 @@ internal class SocketHelperProcess internal constructor(
         internal fun awaitConnection(
             server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
             timeoutMillis: Long = SupervisorPrewarmBudget.parse(System.getProperty(SupervisorPrewarmBudget.PROPERTY)),
-            poll: (io.mazewall.ffi.memory.ManagedSegment, Int) -> Boolean = ::pollNativeReady,
+            poll: ((io.mazewall.ffi.memory.ManagedSegment, Int) -> Boolean)? = null,
+            native: NativeEngine = LinuxNative.snapshot(),
         ) {
+            val pollFn = poll ?: { seg, timeout -> pollNativeReady(native, seg, timeout) }
             NativeArena.ofConfined().use { arena ->
                 val pollFd = PollFdSegment.of(arena.allocate(Layouts.POLLFD))
                 pollFd.setFd(server.value)
@@ -291,16 +293,17 @@ internal class SocketHelperProcess internal constructor(
                 while (true) {
                     val left = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()).coerceAtLeast(0)
                     if (left == 0L) throw IOException("Socket helper startup timed out after ${timeoutMillis}ms")
-                    if (poll(pollFd.managed, left.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())) break
+                    if (pollFn(pollFd.managed, left.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())) break
                 }
             }
         }
 
         private fun pollNativeReady(
+            native: NativeEngine,
             poll: io.mazewall.ffi.memory.ManagedSegment,
             timeout: Int,
         ): Boolean =
-            when (val result = LinuxNative.raw.poll(poll, 1, timeout)) {
+            when (val result = native.raw.poll(poll, 1, timeout)) {
                 is LinuxNative.SyscallResult.Success -> {
                     if (result.value == 0L) throw IOException("Socket helper startup timed out")
                     true

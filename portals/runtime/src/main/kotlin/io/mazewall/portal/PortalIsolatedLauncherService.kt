@@ -6,6 +6,7 @@ import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.PollFdSegment
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
@@ -90,8 +91,9 @@ internal class PortalIsolatedLauncherService internal constructor(
     }
 
     private fun pollNextControl(pollFd: PollFdSegment): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? {
+        val engine = LinuxNative.snapshot()
         val count =
-            when (val pollRes = LinuxNative.raw.poll(pollFd.managed, 1L, ACCEPT_POLL_MS)) {
+            when (val pollRes = engine.raw.poll(pollFd.managed, 1L, ACCEPT_POLL_MS)) {
                 is LinuxNative.SyscallResult.Success -> pollRes.value
                 is LinuxNative.SyscallResult.Error -> {
                     if (pollRes.errno == NativeConstants.EINTR || !running.get()) return null
@@ -101,7 +103,7 @@ internal class PortalIsolatedLauncherService internal constructor(
         if (count <= 0L || (pollFd.getRevents().toInt() and NativeConstants.POLLIN.toInt()) == 0) {
             return null
         }
-        return acceptNonblockingOrNull()
+        return acceptNonblockingOrNull(engine)
     }
 
     private fun dispatchAccepted(control: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
@@ -115,8 +117,8 @@ internal class PortalIsolatedLauncherService internal constructor(
         }
     }
 
-    private fun acceptNonblockingOrNull(): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? =
-        when (val accepted = LinuxNative.networking.accept4(server, ManagedSegment.NULL, ManagedSegment.NULL, NativeConstants.SOCK_CLOEXEC)) {
+    private fun acceptNonblockingOrNull(engine: NativeEngine): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? =
+        when (val accepted = engine.networking.accept4(server, ManagedSegment.NULL, ManagedSegment.NULL, NativeConstants.SOCK_CLOEXEC)) {
             is LinuxNative.SyscallResult.Success ->
                 accepted.getFdOrThrow("isolated launcher accept", FileDescriptorRole.UnixSocket)
             is LinuxNative.SyscallResult.Error -> {
@@ -220,8 +222,9 @@ internal class PortalIsolatedLauncherService internal constructor(
                 action = {
                     PortalIsolatedLauncherRecovery.reconcile(registry)
                     PortalIsolatedLauncherSocket.reconcile(registry.socketPath, 0, registry.brokerGid)
-                    val openedServer = RealSocketManager.createUnixServer(registry.socketPath.toString()).also { server = it }
-                    NonblockingUnixStream.setNonblocking(LinuxNative.raw, openedServer).getOrThrow("isolated launcher O_NONBLOCK")
+                    val engine = LinuxNative.snapshot()
+                    val openedServer = RealSocketManager.capture(engine).createUnixServer(registry.socketPath.toString()).also { server = it }
+                    NonblockingUnixStream.setNonblocking(engine.raw, openedServer).getOrThrow("isolated launcher O_NONBLOCK")
                     Files.setAttribute(registry.socketPath, "unix:uid", 0, NOFOLLOW_LINKS)
                     Files.setAttribute(registry.socketPath, "unix:gid", registry.brokerGid.toInt(), NOFOLLOW_LINKS)
                     Files.setPosixFilePermissions(registry.socketPath, PosixFilePermissions.fromString("rw-rw----"))

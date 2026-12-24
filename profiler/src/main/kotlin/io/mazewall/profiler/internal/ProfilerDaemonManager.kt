@@ -37,7 +37,7 @@ internal data class DaemonContext(
  * Manages the lifecycle of the shared Profiler Daemon.
  */
 internal class ProfilerDaemonManager(
-    private val engine: NativeEngine = LinuxNative,
+    private val engine: NativeEngine = LinuxNative.snapshot(),
     private val socketManager: SocketManager = RealSocketManager,
     private val processLauncher: ProcessLauncher = RealProcessLauncher,
 ) {

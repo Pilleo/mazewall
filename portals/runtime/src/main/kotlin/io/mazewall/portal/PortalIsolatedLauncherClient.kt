@@ -36,7 +36,7 @@ internal object PortalIsolatedLauncherClient {
         var worker: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
         return io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
             action = {
-                val peer = UnixPeerCredentials.observe(LinuxNative, socket)
+                val peer = UnixPeerCredentials.observe(LinuxNative.snapshot(), socket)
                 require(peer.uid == endpoint.expectedUid && peer.gid == endpoint.expectedGid) {
                     "isolated launcher peer credentials do not match configuration"
                 }

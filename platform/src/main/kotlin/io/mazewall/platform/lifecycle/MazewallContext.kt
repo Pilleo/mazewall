@@ -37,12 +37,12 @@ package io.mazewall.platform.lifecycle
  * client (WP-08); this type is intentionally pure-JVM until that gate.
  */
 public object MazewallContext {
-    private val current: ThreadLocal<ContextId> = ThreadLocal.withInitial { ContextId.UNKNOWN }
+    private val current: ScopedValue<ContextId> = ScopedValue.newInstance()
 
     /**
      * The context currently associated with the calling platform thread.
      */
-    public fun current(): ContextId = current.get()
+    public fun current(): ContextId = current.orElse(ContextId.UNKNOWN)
 
     /**
      * Runs [block] with [context] recorded as the calling thread's semantic scope, restoring
@@ -64,17 +64,11 @@ public object MazewallContext {
                 "mid-scope would leave its context on the carrier LWP and mis-attribute " +
                 "the next virtual thread scheduled there."
         }
-        val previous = current.get()
-        if (previous == context) {
+        if (current() == context) {
             // Fast path: storage already holds the target value, no marker downcall needed.
             // This is exactly equivalent to the normal path for observable state.
             return block()
         }
-        current.set(context)
-        try {
-            return block()
-        } finally {
-            current.set(previous)
-        }
+        return ScopedValue.where(current, context).call<T, Throwable> { block() }
     }
 }

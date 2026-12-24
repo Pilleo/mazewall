@@ -19,8 +19,10 @@ import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.NewFdFlags
+import io.mazewall.platform.seccomp.NotifValidated
 import io.mazewall.platform.seccomp.UserNotifReply
 import io.mazewall.platform.seccomp.UserNotifReplyResult
+import io.mazewall.platform.seccomp.UserNotifValidation
 import io.mazewall.platform.seccomp.daemon.NotificationProgress
 import io.mazewall.platform.seccomp.daemon.NotificationWork
 
@@ -40,18 +42,14 @@ internal class SupervisorReplyInterpreter(
     private val listener: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
     private val rewrite: SupervisorExecRewriteExchange,
 ) {
-    fun isNotificationValid(id: Long): Boolean =
-        NativeArena.ofConfined().use { arena ->
-        val buffer = arena.allocate(8L)
-        buffer.writeLong(0L, id)
-            repeat(MAX_IOCTL_ATTEMPTS) {
-            when (val result = engine.raw.ioctl(listener, NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID, buffer)) {
-                is LinuxNative.SyscallResult.Success -> return@use true
-                is LinuxNative.SyscallResult.Error -> if (result.errno != NativeConstants.EINTR) return@use false
-            }
-        }
-        false
-    }
+    context(arena: NativeArena)
+    fun validatePreRead(id: Long): NotifValidated.PreRead? = UserNotifValidation.validatePreRead(engine.raw, listener, id, MAX_IOCTL_ATTEMPTS)
+
+    context(arena: NativeArena)
+    fun validatePostRead(preRead: NotifValidated.PreRead): NotifValidated.PostRead? = UserNotifValidation.validatePostRead(engine.raw, listener, preRead, MAX_IOCTL_ATTEMPTS)
+
+    context(arena: NativeArena)
+    fun revalidate(proof: NotifValidated): NotifValidated.PostRead? = UserNotifValidation.revalidate(engine.raw, listener, proof, MAX_IOCTL_ATTEMPTS)
 
     /** Nonterminal exec injection/rewrite precedes the reactor's terminal reply lease. */
     context(arena: NativeArena)
@@ -122,7 +120,7 @@ internal class SupervisorReplyInterpreter(
             val address = arena.allocate(maxOf(1, snapshot.size).toLong())
             io.mazewall.ffi.memory.ManagedSegment
                 .copy(snapshot, 0, address, 0, snapshot.size)
-            if (SupervisorPeerAddress().copy(effect.request, address, effect.length)) {
+            if (SupervisorPeerAddress(engine).copy(effect.request, address, effect.length)) {
                 injectReply(context, descriptor, NewFdFlags.forAccept(effect.request.flags))
             } else {
                 sendError(context, NativeConstants.EFAULT)

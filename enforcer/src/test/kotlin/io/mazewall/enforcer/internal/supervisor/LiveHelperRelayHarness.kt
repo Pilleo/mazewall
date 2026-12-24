@@ -149,6 +149,9 @@ internal fun buildStage2MockRaw(
             arg: TypedSegment<P>,
         ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
             assertSame(listener, fd)
+            if (command.code == NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID) {
+                return checkStage2IdValid(scenario, stats)
+            }
             return handleStage2IoctlCommand(command.code, arg.segment, workerTid, syscallNr, args, stats)
         }
     }

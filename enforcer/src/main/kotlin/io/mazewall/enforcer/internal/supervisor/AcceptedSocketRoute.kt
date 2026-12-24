@@ -3,6 +3,8 @@ package io.mazewall.enforcer.internal.supervisor
 import io.mazewall.ffi.enforcer.memory.SupervisorProcessMemoryWriter
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.TraceeMemoryReader
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.lifecycle.Tid
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -17,7 +19,11 @@ internal data class AcceptRequest(
 )
 
 /** Copies only bounded peer bytes and reports failed tracee writes to the reply interpreter. */
-internal class SupervisorPeerAddress {
+internal class SupervisorPeerAddress(
+    private val engine: NativeEngine,
+) {
+    private val reader = TraceeMemoryReader.captured(engine)
+
     context(arena: NativeArena)
     fun copy(
         request: AcceptRequest,
@@ -25,7 +31,7 @@ internal class SupervisorPeerAddress {
         actualLength: Int,
     ): Boolean {
         if (request.address == 0L || request.addressLength == 0L) return true
-        val requested = SupervisorProcessMemoryReader
+        val requested = reader
             .readBytes(request.tid, request.addressLength, Int.SIZE_BYTES)
             ?.takeIf { it.size == Int.SIZE_BYTES } ?: return false
         val requestedLength = ByteBuffer.wrap(requested).order(ByteOrder.nativeOrder()).int
@@ -42,12 +48,14 @@ internal class SupervisorPeerAddress {
     ): Boolean {
         val bytes = ByteArray(copyLength)
         ManagedSegment.copy(address, 0, bytes, 0, copyLength)
-        val copied = copyLength == 0 || SupervisorProcessMemoryWriter.writeBytes(request.tid, request.address, bytes)
         val length = ByteBuffer
             .allocate(Int.SIZE_BYTES)
             .order(ByteOrder.nativeOrder())
             .putInt(actualLength)
             .array()
-        return copied && SupervisorProcessMemoryWriter.writeBytes(request.tid, request.addressLength, length)
+        return with(engine) {
+            val copied = copyLength == 0 || SupervisorProcessMemoryWriter.writeBytes(request.tid, request.address, bytes)
+            copied && SupervisorProcessMemoryWriter.writeBytes(request.tid, request.addressLength, length)
+        }
     }
 }

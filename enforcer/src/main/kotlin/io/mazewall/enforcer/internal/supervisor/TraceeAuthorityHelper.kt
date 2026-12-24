@@ -2,6 +2,7 @@ package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.seccomp.SeccompNotification
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -13,11 +14,18 @@ internal object TraceeAuthorityHelper {
         input: DataInputStream,
         output: DataOutputStream,
         send: (SupervisorOwnedFd) -> Unit,
+    ) = serve(input, output, LinuxNative.snapshot(), send)
+
+    fun serve(
+        input: DataInputStream,
+        output: DataOutputStream,
+        engine: NativeEngine,
+        send: (SupervisorOwnedFd) -> Unit,
     ) {
         val (notification, roots) = TraceeAuthorityProtocol.readRequest(input)
         NativeArena.ofConfined().use { arena ->
             with(arena) {
-                serveInArena(notification, roots, input, output, send)
+                serveInArena(notification, roots, input, output, engine, send)
             }
         }
     }
@@ -28,14 +36,15 @@ internal object TraceeAuthorityHelper {
         roots: List<String>,
         input: DataInputStream,
         output: DataOutputStream,
+        engine: NativeEngine,
         send: (SupervisorOwnedFd) -> Unit,
     ) {
         var authority: TraceeProcAuthority? = null
         try {
             var execution: TraceeAuthorityExecution? = null
             val snapshot = try {
-                val acquired = TraceeProcAuthority.capture(notification.pid, LinuxNative).also { authority = it }
-                TraceeAuthorityExecution(LinuxNative, acquired, notification, roots).also { execution = it }.prepare()
+                val acquired = TraceeProcAuthority.capture(notification.pid, engine).also { authority = it }
+                TraceeAuthorityExecution(engine, acquired, notification, roots).also { execution = it }.prepare()
             } catch (failure: TraceeAuthorityFailure) {
                 TraceeAuthoritySnapshot(0, null, null, SupervisorRoute.Abort(failure.errno, "authority acquisition failed"))
             }

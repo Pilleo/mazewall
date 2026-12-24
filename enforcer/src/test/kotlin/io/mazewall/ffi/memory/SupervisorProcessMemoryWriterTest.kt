@@ -19,13 +19,15 @@ class SupervisorProcessMemoryWriterTest {
 
         NativeArena.ofConfined().use { arena ->
             with(arena) {
-                // Zero remote address
-                val res1 = SupervisorProcessMemoryWriter.writeBytes(tid, 0L, byteArrayOf(1, 2, 3))
-                assertFalse(res1)
+                with(MockNativeEngine()) {
+                    // Zero remote address
+                    val res1 = SupervisorProcessMemoryWriter.writeBytes(tid, 0L, byteArrayOf(1, 2, 3))
+                    assertFalse(res1)
 
-                // Empty bytes
-                val res2 = SupervisorProcessMemoryWriter.writeBytes(tid, 1000L, ByteArray(0))
-                assertFalse(res2)
+                    // Empty bytes
+                    val res2 = SupervisorProcessMemoryWriter.writeBytes(tid, 1000L, ByteArray(0))
+                    assertFalse(res2)
+                }
             }
         }
     }

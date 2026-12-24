@@ -4,6 +4,7 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
@@ -24,10 +25,11 @@ internal object PortalBuiltinDispatch {
         method: PortalMethod,
         payload: ByteArray,
         fds: List<Capability.ReadFd>,
+        engine: NativeEngine = LinuxNative.snapshot(),
     ): ByteArray =
         when (method) {
             PortalMethod.Echo -> payload
-            PortalMethod.Checksum -> fds.single().borrow { checksum(it) }
+            PortalMethod.Checksum -> fds.single().borrow { checksum(it, engine) }
             PortalMethod.Sleep -> {
                 val ms =
                     if (payload.size >= 4) {
@@ -44,13 +46,16 @@ internal object PortalBuiltinDispatch {
             is PortalMethod.Generated -> throw UnknownPortalMethod(method)
         }
 
-    private fun checksum(fd: FileDescriptor<FileDescriptorRole.Granted, FdState.Open, FdOwnership>): ByteArray {
+    private fun checksum(
+        fd: FileDescriptor<FileDescriptorRole.Granted, FdState.Open, FdOwnership>,
+        engine: NativeEngine,
+    ): ByteArray {
         val adler = Adler32()
         NativeArena.ofConfined().use { arena ->
             val buf = arena.allocate(4096)
             val chunk = ByteArray(4096)
             while (true) {
-                when (val res = LinuxNative.memory.read(fd, buf, 4096)) {
+                when (val res = engine.memory.read(fd, buf, 4096)) {
                     is LinuxNative.SyscallResult.Error<*> -> {
                         if (res.errno == NativeConstants.EINTR) continue
                         error("checksum read errno=${res.errno}")

@@ -1,5 +1,6 @@
 package io.mazewall.profiler.internal.engine
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.TraceeMemoryReader
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Arch
@@ -61,7 +62,9 @@ internal object ProfilerPreparationMain {
                 with(arena) {
                     val notification = request.notification
                     val tid = Tid(notification.pid)
-                    SyscallPathResolver(RealMemoryReader, SessionEventLedger()).resolve(SyscallEvent<SyscallEventState.Raw>(tid, request.syscallName, notification.args.toList()))
+                    val reader = EngineBackedMemoryReader(TraceeMemoryReader.captured(engine))
+                    val rawEvent = SyscallEvent<SyscallEventState.Raw>(tid, request.syscallName, notification.args.toList())
+                    SyscallPathResolver(reader, SessionEventLedger()).resolve(rawEvent)
                 }
             }
             ProfilerPreparationProtocol.writeResponse(output, request, event)

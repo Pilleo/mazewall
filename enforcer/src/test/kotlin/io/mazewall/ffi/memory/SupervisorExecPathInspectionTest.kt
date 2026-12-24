@@ -11,6 +11,7 @@ import io.mazewall.platform.lifecycle.*
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.process.*
 import io.mazewall.platform.seccomp.SeccompNotifications
+import io.mazewall.platform.seccomp.UserNotifValidation
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
 import io.mazewall.platform.syscall.Arch
@@ -53,7 +54,12 @@ class SupervisorExecPathInspectionTest {
             notification.writeInt(20, Arch.AMD64.audit)
             notification.writeLong(32, 4096)
             val prepared = with(arena) {
-                SupervisorRoutePreparation(memory) { 1 }.prepare(SeccompNotifications.read(notification), arena.allocate(Layouts.SECCOMP_NOTIF_RESP))
+                val seccompNotif = SeccompNotifications.read(notification)
+                val validEngine = MockNativeEngine().apply {
+                    onIoctl = { _, _, _ -> LinuxNative.SyscallResult.Success(0L) }
+                }
+                val preRead = checkNotNull(UserNotifValidation.validatePreRead(validEngine.raw, FileDescriptor.seccompNotif(1), seccompNotif.id))
+                SupervisorRoutePreparation(memory) { 1 }.prepare(seccompNotif, arena.allocate(Layouts.SECCOMP_NOTIF_RESP), preRead)
             }
             assertEquals("/bin/true", prepared.context.request.path)
             assertEquals(SupervisorRoute.AskJvm, prepared.route)

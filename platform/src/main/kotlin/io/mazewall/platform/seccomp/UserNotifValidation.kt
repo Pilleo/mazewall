@@ -24,10 +24,86 @@ private const val DEFAULT_NOTIF_IOCTL_ATTEMPTS = 8
 private const val MIN_NON_STDIO_FD = 3L
 
 /**
+ * Proof token witnessing that `SECCOMP_IOCTL_NOTIF_ID_VALID` succeeded for [notificationId].
+ * Constructors are module-internal so only [UserNotifValidation] can mint tokens.
+ */
+@MazewallInternal
+public sealed interface NotifValidated {
+    public val notificationId: Long
+
+    /** Validated before reading tracee memory or dispatching an out-of-process read. */
+    @MazewallInternal
+    public class PreRead internal constructor(
+        override val notificationId: Long,
+    ) : NotifValidated
+
+    /** Validated after reading tracee memory / completing a helper stage, before committing or replying. */
+    @MazewallInternal
+    public class PostRead internal constructor(
+        override val notificationId: Long,
+    ) : NotifValidated
+}
+
+/**
  * Shared seccomp USER_NOTIF listener installation and TOCTOU notification validation.
  */
 @MazewallInternal
 public object UserNotifValidation {
+    context(arena: NativeArena)
+    public fun validatePreRead(
+        raw: RawSyscallOperations,
+        listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership>,
+        id: Long,
+        maxAttempts: Int = DEFAULT_NOTIF_IOCTL_ATTEMPTS,
+    ): NotifValidated.PreRead? =
+        if (isNotificationValid(raw, listenerFd, id, arena, maxAttempts)) {
+            NotifValidated.PreRead(id)
+        } else {
+            null
+        }
+
+    context(arena: NativeArena)
+    public fun validatePostRead(
+        raw: RawSyscallOperations,
+        listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership>,
+        preRead: NotifValidated.PreRead,
+        maxAttempts: Int = DEFAULT_NOTIF_IOCTL_ATTEMPTS,
+    ): NotifValidated.PostRead? =
+        if (isNotificationValid(raw, listenerFd, preRead.notificationId, arena, maxAttempts)) {
+            NotifValidated.PostRead(preRead.notificationId)
+        } else {
+            null
+        }
+
+    context(arena: NativeArena)
+    public fun revalidate(
+        raw: RawSyscallOperations,
+        listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership>,
+        proof: NotifValidated,
+        maxAttempts: Int = DEFAULT_NOTIF_IOCTL_ATTEMPTS,
+    ): NotifValidated.PostRead? =
+        if (isNotificationValid(raw, listenerFd, proof.notificationId, arena, maxAttempts)) {
+            NotifValidated.PostRead(proof.notificationId)
+        } else {
+            null
+        }
+
+    context(arena: NativeArena)
+    public fun <T, R> withValidatedRead(
+        raw: RawSyscallOperations,
+        listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership>,
+        id: Long,
+        maxAttempts: Int = DEFAULT_NOTIF_IOCTL_ATTEMPTS,
+        onInvalid: () -> R,
+        read: (NotifValidated.PreRead) -> T,
+        commit: (T, NotifValidated.PostRead) -> R,
+    ): R {
+        val preRead = validatePreRead(raw, listenerFd, id, maxAttempts) ?: return onInvalid()
+        val observed = read(preRead)
+        val postRead = validatePostRead(raw, listenerFd, preRead, maxAttempts) ?: return onInvalid()
+        return commit(observed, postRead)
+    }
+
     public fun isNotificationValid(
         raw: RawSyscallOperations,
         listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership>,

@@ -205,10 +205,3 @@ public fun openPath(
     return native.fileSystem
         .open(segment, flags)
 }
-
-@MazewallInternal
-context(arena: NativeArena)
-public fun allocateBpfProgram(filters: List<io.mazewall.platform.seccomp.BpfInstruction>): ManagedSegment {
-    return io.mazewall.platform.engine.LinuxNative.memory
-        .newSockFProg(filters)
-}

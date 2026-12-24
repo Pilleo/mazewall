@@ -346,11 +346,15 @@ internal class SubprocessUserNotifCollector(
         if (observations.size >= maxObservations) {
             counters = counters.copy(truncatedByLimit = true, droppedEvents = counters.droppedEvents + 1)
             warnings.add("USER_NOTIF observation limit reached ($maxObservations)")
-        } else if (UserNotifValidation.isNotificationValid(engine.raw, notifFd, notif.id, arena)) {
-            val observation = extractObservation(notifFd, notif, syscall)
-            if (UserNotifValidation.isNotificationValid(engine.raw, notifFd, notif.id, arena)) {
-                observation?.let(observations::add)
-            }
+        } else {
+            val _ = UserNotifValidation.withValidatedRead(
+                raw = engine.raw,
+                listenerFd = notifFd,
+                id = notif.id,
+                onInvalid = {},
+                read = { extractObservation(notifFd, notif, syscall) },
+                commit = { observation, _ -> observation?.let(observations::add) },
+            )
         }
         sendContinue(notifFd, notif.id, respSeg)
     }

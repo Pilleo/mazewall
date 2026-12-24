@@ -176,4 +176,91 @@ class UserNotifValidationTest {
             assertSame(engine.subprocess, LinuxNative.subprocess)
         }
     }
+
+    @Test
+    fun `withValidatedRead enforces PreRead and PostRead gates`() {
+        val engine = MockNativeEngine()
+        val fd = FileDescriptor.seccompNotif(12)
+        val responses = ArrayDeque<LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>>()
+        engine.onIoctl = { _, req, arg ->
+            assertEquals(NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID, req)
+            assertEquals(77L, arg.readLong(0L))
+            responses.removeFirst()
+        }
+
+        NativeArena.ofConfined().use { arena ->
+            with(arena) {
+                // Case 1: PreRead invalid -> neither read nor commit executes.
+                responses.addLast(LinuxNative.SyscallResult.Error(NativeConstants.ENOENT, -1L))
+                var readCalled = false
+                var commitCalled = false
+                val r1 = UserNotifValidation.withValidatedRead(
+                    engine.raw,
+                    fd,
+                    77L,
+                    onInvalid = { "invalid" },
+                    read = {
+                        readCalled = true
+                        "data"
+                    },
+                    commit = { _, _ ->
+                        commitCalled = true
+                        "committed"
+                    },
+                )
+                assertEquals("invalid", r1)
+                assertFalse(readCalled)
+                assertFalse(commitCalled)
+
+                // Case 2: PreRead valid, PostRead invalid -> read executes, commit skipped.
+                responses.addLast(LinuxNative.SyscallResult.Success(0L))
+                responses.addLast(LinuxNative.SyscallResult.Error(NativeConstants.ENOENT, -1L))
+                val r2 = UserNotifValidation.withValidatedRead(
+                    engine.raw,
+                    fd,
+                    77L,
+                    onInvalid = { "stale" },
+                    read = { pre ->
+                        assertEquals(77L, pre.notificationId)
+                        readCalled = true
+                        "data"
+                    },
+                    commit = { _, _ ->
+                        commitCalled = true
+                        "committed"
+                    },
+                )
+                assertEquals("stale", r2)
+                assertTrue(readCalled)
+                assertFalse(commitCalled)
+
+                // Case 3: Both valid -> commit receives PostRead proof with matching id.
+                responses.addLast(LinuxNative.SyscallResult.Success(0L))
+                responses.addLast(LinuxNative.SyscallResult.Success(0L))
+                val r3 = UserNotifValidation.withValidatedRead(
+                    engine.raw,
+                    fd,
+                    77L,
+                    onInvalid = { "invalid" },
+                    read = { "payload" },
+                    commit = { value, post ->
+                        assertEquals(77L, post.notificationId)
+                        commitCalled = true
+                        "$value:${post.notificationId}"
+                    },
+                )
+                assertEquals("payload:77", r3)
+                assertTrue(commitCalled)
+
+                // Case 4: revalidate carries proof lineage.
+                responses.addLast(LinuxNative.SyscallResult.Success(0L))
+                val pre = checkNotNull(UserNotifValidation.validatePreRead(engine.raw, fd, 77L))
+                responses.addLast(LinuxNative.SyscallResult.Success(0L))
+                val post = checkNotNull(UserNotifValidation.validatePostRead(engine.raw, fd, pre))
+                responses.addLast(LinuxNative.SyscallResult.Success(0L))
+                val re = checkNotNull(UserNotifValidation.revalidate(engine.raw, fd, post))
+                assertEquals(77L, re.notificationId)
+            }
+        }
+    }
 }

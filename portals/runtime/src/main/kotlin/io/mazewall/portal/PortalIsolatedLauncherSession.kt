@@ -77,7 +77,7 @@ internal class PortalIsolatedLauncherSession(
         control: PortalChannel,
         runtime: SessionRuntime,
     ) {
-        val peer = UnixPeerCredentials.observe(LinuxNative, controlSocket)
+        val peer = UnixPeerCredentials.observe(LinuxNative.snapshot(), controlSocket)
         require(peer.uid == registry.brokerUid && peer.gid == registry.brokerGid) {
             "isolated launcher broker credentials are unauthorized"
         }
