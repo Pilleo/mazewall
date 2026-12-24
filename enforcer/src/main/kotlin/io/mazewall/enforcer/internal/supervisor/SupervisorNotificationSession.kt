@@ -20,11 +20,15 @@ internal class SupervisorNotificationSession(
     private val exchange: JvmVerdictExchange,
     private val replies: SupervisorReplyInterpreter,
     private val reportUncaught: (Throwable) -> Unit,
-    private val authority: ((SeccompNotification, ManagedSegment, Deadline) -> NotificationWork)? = null,
+    private val authority: (
+        context(NativeArena)
+        (SeccompNotification, ManagedSegment, Deadline) -> NotificationWork
+    )? = null,
 ) : Retireable {
     private val active = mutableSetOf<NotificationWork>()
     private var closed = false
 
+    context(arena: NativeArena)
     fun begin(
         notification: SeccompNotification,
         response: ManagedSegment,
@@ -45,7 +49,7 @@ internal class SupervisorNotificationSession(
         return io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
             action = {
                 val delegate = if (authority != null) {
-                    authority.invoke(notification, response, deadline)
+                    authority(notification, response, deadline)
                 } else {
                     val dispatcher = SupervisorRouteDispatcher(engine, descriptors, helpers).also { acquired = it }
                     SupervisorNotificationWork(notification, response, deadline, preparation, exchange, dispatcher, replies, reportUncaught)

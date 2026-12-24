@@ -3,6 +3,7 @@ package io.mazewall.enforcer.internal.supervisor
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.platform.seccomp.NotifValidated
 import io.mazewall.platform.seccomp.UserNotifReplyResult
 import io.mazewall.platform.seccomp.daemon.ControlSocketExchange
 import io.mazewall.platform.seccomp.daemon.NotifResult
@@ -27,10 +28,12 @@ internal class SupervisorNotificationWork(
         class AwaitVerdict(
             val route: PreparedSupervisorRoute,
             val control: ControlSocketExchange,
+            val proof: NotifValidated.PostRead,
         ) : Phase
 
         class AwaitRoute(
             val future: CompletableFuture<SupervisorReplyEffect>,
+            val proof: NotifValidated.PostRead,
         ) : Phase
 
         class AwaitSecureExec(
@@ -50,18 +53,16 @@ internal class SupervisorNotificationWork(
     override fun poll(): NotificationProgress =
         when (val current = phase) {
             Phase.Unstarted -> {
-                if (!replies.isNotificationValid(notification.id)) {
-                    return terminal(SupervisorReplyEffect.Error(io.mazewall.ffi.NativeConstants.ENOENT), NotifResult.TERMINATE)
-                }
-                val route = preparation.prepare(notification, response)
-                if (!replies.isNotificationValid(notification.id)) {
-                    return terminal(SupervisorReplyEffect.Error(io.mazewall.ffi.NativeConstants.ENOENT), NotifResult.TERMINATE)
-                }
+                val preRead = replies.validatePreRead(notification.id)
+                    ?: return terminal(SupervisorReplyEffect.Error(io.mazewall.ffi.NativeConstants.ENOENT), NotifResult.TERMINATE)
+                val route = preparation.prepare(notification, response, preRead)
+                val postRead = replies.validatePostRead(preRead)
+                    ?: return terminal(SupervisorReplyEffect.Error(io.mazewall.ffi.NativeConstants.ENOENT), NotifResult.TERMINATE)
                 phase =
                     if (route.route == SupervisorRoute.AskJvm) {
-                        Phase.AwaitVerdict(route, exchange.begin(route.context.request, deadline))
+                        Phase.AwaitVerdict(route, exchange.begin(route.context.request, deadline), postRead)
                     } else {
-                        Phase.AwaitRoute(routes.execute(route.route, route.context, null))
+                        Phase.AwaitRoute(routes.execute(route.route, route.context, null), postRead)
                     }
                 NotificationProgress.Await
             }
@@ -75,12 +76,11 @@ internal class SupervisorNotificationWork(
     context(arena: NativeArena)
     private fun pollVerdict(current: Phase.AwaitVerdict): NotificationProgress {
         val bytes = current.control.poll() ?: return NotificationProgress.Await
-        if (!replies.isNotificationValid(notification.id)) {
-            return terminal(SupervisorReplyEffect.Error(io.mazewall.ffi.NativeConstants.ENOENT), NotifResult.TERMINATE)
-        }
+        val postVerdict = replies.revalidate(current.proof)
+            ?: return terminal(SupervisorReplyEffect.Error(io.mazewall.ffi.NativeConstants.ENOENT), NotifResult.TERMINATE)
         return when (val verdict = exchange.decode(current.route.context.request, bytes)) {
             is JvmExchangeResult.Verdict -> {
-                phase = Phase.AwaitRoute(routes.execute(verdict.route, current.route.context, verdict.path))
+                phase = Phase.AwaitRoute(routes.execute(verdict.route, current.route.context, verdict.path), postVerdict)
                 NotificationProgress.Await
             }
             is JvmExchangeResult.Timeout, is JvmExchangeResult.Malformed, is JvmExchangeResult.TransportFailed ->
@@ -95,7 +95,7 @@ internal class SupervisorNotificationWork(
         } else {
             val effect = current.future.join()
             when {
-                !replies.isNotificationValid(notification.id) -> {
+                replies.revalidate(current.proof) == null -> {
                     SupervisorReplyHandoff(effect).retire()
                     terminal(SupervisorReplyEffect.Error(io.mazewall.ffi.NativeConstants.ENOENT), NotifResult.TERMINATE)
                 }

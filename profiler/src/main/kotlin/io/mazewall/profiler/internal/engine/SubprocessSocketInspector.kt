@@ -126,28 +126,35 @@ internal object SubprocessSocketInspector {
         notifId: Long,
         pidfd: FileDescriptor<FileDescriptorRole.Pid, FdState.Open, FdOwnership.Owned>,
         targetFd: Int,
-    ): SocketKind {
-        if (!UserNotifValidation.isNotificationValid(engine.raw, listenerFd, notifId, arena)) {
-            return SocketKind.Unknown
-        }
-        val dupRes = engine.process.pidfdGetFd(pidfd, targetFd, 0)
-        if (dupRes !is LinuxNative.SyscallResult.Success) return SocketKind.Unknown
-        val dupFd = dupRes.takeDescriptorReceipt().consume(FileDescriptorRole.Generic)
-        return try {
-            val domain = readSocketIntOption(engine, dupFd, NativeConstants.SO_DOMAIN)
-            val type = readSocketIntOption(engine, dupFd, NativeConstants.SO_TYPE)
-            val protocol = readSocketIntOption(engine, dupFd, NativeConstants.SO_PROTOCOL)
-            if (!UserNotifValidation.isNotificationValid(engine.raw, listenerFd, notifId, arena)) {
-                SocketKind.Unknown
-            } else {
-                classifySocket(domain, type, protocol)
-            }
-        } finally {
-            if (dupFd.isLiveForIo()) {
-                dupFd.close(engine.fileSystem)
-            }
-        }
-    }
+    ): SocketKind =
+        UserNotifValidation.withValidatedRead(
+            raw = engine.raw,
+            listenerFd = listenerFd,
+            id = notifId,
+            onInvalid = { SocketKind.Unknown },
+            read = {
+                val dupRes = engine.process.pidfdGetFd(pidfd, targetFd, 0)
+                if (dupRes !is LinuxNative.SyscallResult.Success) {
+                    null
+                } else {
+                    val dupFd = dupRes.takeDescriptorReceipt().consume(FileDescriptorRole.Generic)
+                    try {
+                        Triple(
+                            readSocketIntOption(engine, dupFd, NativeConstants.SO_DOMAIN),
+                            readSocketIntOption(engine, dupFd, NativeConstants.SO_TYPE),
+                            readSocketIntOption(engine, dupFd, NativeConstants.SO_PROTOCOL),
+                        )
+                    } finally {
+                        if (dupFd.isLiveForIo()) {
+                            dupFd.close(engine.fileSystem)
+                        }
+                    }
+                }
+            },
+            commit = { options, _ ->
+                if (options == null) SocketKind.Unknown else classifySocket(options.first, options.second, options.third)
+            },
+        )
 
     private fun openTargetPidfd(
         engine: NativeEngine,

@@ -10,6 +10,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.platform.seccomp.NotifValidated
 import io.mazewall.platform.seccomp.UserNotifReply
 import io.mazewall.platform.seccomp.UserNotifReplyResult
 import io.mazewall.platform.seccomp.UserNotifValidation
@@ -129,7 +130,7 @@ internal class ProfilerSessionHandler(
         private fun advance(): NotificationProgress =
             when (val current = workPhase) {
                 WorkPhase.Idle -> advanceIdle()
-                is WorkPhase.Preparing -> advancePreparing(current.job)
+                is WorkPhase.Preparing -> advancePreparing(current)
                 is WorkPhase.AwaitingAck -> advanceAck(current)
                 WorkPhase.Completed -> error("Notification work is already terminal")
             }
@@ -137,25 +138,24 @@ internal class ProfilerSessionHandler(
         context(arena: NativeArena)
         private fun advanceIdle(): NotificationProgress {
             val current = state as? ProfilerState.ActiveSession ?: return reply(NativeConstants.ECONNRESET, NotifResult.TERMINATE)
-            if (!UserNotifValidation.isNotificationValid(ioOps.raw, listenerFd, notification.id, arena)) {
-                return notificationGoneProgress()
-            }
+            val preRead = UserNotifValidation.validatePreRead(ioOps.raw, listenerFd, notification.id)
+                ?: return notificationGoneProgress()
             val job = submitPreparation()
-            workPhase = WorkPhase.Preparing(job)
+            workPhase = WorkPhase.Preparing(job, preRead)
             return if (!job.result.isDone) {
                 NotificationProgress.Await
             } else {
-                completePreparation(current, job.result.join())
+                completePreparation(current, job.result.join(), preRead)
             }
         }
 
         context(arena: NativeArena)
-        private fun advancePreparing(job: ProfilerPreparationJob): NotificationProgress {
+        private fun advancePreparing(preparing: WorkPhase.Preparing): NotificationProgress {
             val current = state as? ProfilerState.ActiveSession ?: return reply(NativeConstants.ECONNRESET, NotifResult.TERMINATE)
-            return if (!job.result.isDone) {
+            return if (!preparing.job.result.isDone) {
                 NotificationProgress.Await
             } else {
-                completePreparation(current, job.result.join())
+                completePreparation(current, preparing.job.result.join(), preparing.preRead)
             }
         }
 
@@ -163,20 +163,29 @@ internal class ProfilerSessionHandler(
         private fun completePreparation(
             current: ProfilerState.ActiveSession,
             event: SyscallEvent<SyscallEventState.Resolved>,
+            preRead: NotifValidated.PreRead,
         ): NotificationProgress {
-            if (!UserNotifValidation.isNotificationValid(ioOps.raw, listenerFd, notification.id, arena)) {
-                return notificationGoneProgress()
-            }
+            val postRead = UserNotifValidation.validatePostRead(ioOps.raw, listenerFd, preRead)
+                ?: return notificationGoneProgress()
             if (isNoisePath(notification.nr, event)) {
                 state = ProfilerSessionMachine.evaluate(current, ProfilerSessionEvent.NoisePathBypassed).state
                 return reply(0, NotifResult.HANDLED)
             }
+            return encodeAndSendEvent(current, event, postRead)
+        }
+
+        context(arena: NativeArena)
+        private fun encodeAndSendEvent(
+            current: ProfilerState.ActiveSession,
+            event: SyscallEvent<SyscallEventState.Resolved>,
+            postRead: NotifValidated.PostRead,
+        ): NotificationProgress {
             val frame = io.mazewall.profiler.internal.TraceEventEncoder
                 .encode(event)
             val newExchange = ControlSocketExchange(ioOps.raw, ioOps.controlMemory(), socketFd, frame, ACK_BUF_SIZE.toInt(), deadline, minimumResponseSize = 1)
             val awaiting = WorkPhase.AwaitingAck(newExchange)
             workPhase = awaiting
-            state = transitionToAckWait(current, notification.id, event)
+            state = transitionToAckWait(current, postRead.notificationId, event)
             // Completing preparation creates a locally runnable control exchange. Drive its
             // first nonblocking write now; otherwise an eventfd wakeup would be consumed
             // before the exchange is armed and the reactor would sleep until the deadline.
@@ -301,6 +310,7 @@ internal class ProfilerSessionHandler(
 
         class Preparing(
             val job: ProfilerPreparationJob,
+            val preRead: NotifValidated.PreRead,
         ) : WorkPhase
 
         class AwaitingAck(

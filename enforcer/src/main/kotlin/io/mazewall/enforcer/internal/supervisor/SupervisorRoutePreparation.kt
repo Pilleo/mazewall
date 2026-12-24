@@ -6,6 +6,7 @@ import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.TraceeMemoryReader
 import io.mazewall.platform.lifecycle.SyscallNumber
 import io.mazewall.platform.lifecycle.Tid
+import io.mazewall.platform.seccomp.NotifValidated
 import io.mazewall.platform.seccomp.SeccompNotification
 import io.mazewall.platform.syscall.Arch
 
@@ -23,7 +24,9 @@ internal class SupervisorRoutePreparation(
     fun prepare(
         notification: SeccompNotification,
         response: ManagedSegment,
+        preRead: NotifValidated.PreRead,
     ): PreparedSupervisorRoute {
+        require(preRead.notificationId == notification.id) { "PreRead proof notificationId mismatch" }
         val arch = Arch.fromAudit(notification.arch)
         val tid = Tid(notification.pid)
         val args = SupervisorArgumentExtractor.extract(

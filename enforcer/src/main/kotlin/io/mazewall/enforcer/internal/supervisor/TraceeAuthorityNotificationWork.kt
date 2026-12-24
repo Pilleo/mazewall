@@ -4,6 +4,7 @@ import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.Tid
+import io.mazewall.platform.seccomp.NotifValidated
 import io.mazewall.platform.seccomp.SeccompNotification
 import io.mazewall.platform.seccomp.UserNotifReplyResult
 import io.mazewall.platform.seccomp.daemon.ControlSocketExchange
@@ -22,23 +23,26 @@ internal class TraceeAuthorityNotificationWork(
     private val session: SocketHelperPool.Session,
     private val exchange: JvmVerdictExchange,
     private val replies: SupervisorReplyInterpreter,
-    private val valid: () -> Boolean,
+    preRead: NotifValidated.PreRead,
     private val reportUncaught: (Throwable) -> Unit,
 ) : NotificationWork {
     private sealed interface Phase {
         data class AwaitingSnapshot(
             val pending: CompletableFuture<SocketHelperResult>,
+            val preRead: NotifValidated.PreRead,
         ) : Phase
 
         data class AwaitingVerdict(
             val request: JvmVerdictRequest,
             val transport: ControlSocketExchange,
             val pending: CompletableFuture<SocketHelperResult>,
+            val proof: NotifValidated.PostRead,
         ) : Phase
 
         data class AwaitingResult(
             val request: JvmVerdictRequest,
             val pending: CompletableFuture<SocketHelperResult>,
+            val proof: NotifValidated.PostRead,
         ) : Phase
 
         data class PreparingExec(
@@ -53,7 +57,7 @@ internal class TraceeAuthorityNotificationWork(
     }
 
     private val job = TraceeAuthorityJob(notification, deadline, roots)
-    private var phase: Phase = Phase.AwaitingSnapshot(session.submitAuthority(job))
+    private var phase: Phase = Phase.AwaitingSnapshot(session.submitAuthority(job), preRead)
 
     // SUPPRESSION-RATIONALE: This bounded interpreter explicitly yields at helper, verdict and exec stages; each terminal branch transfers exactly one owned effect.
     context(arena: NativeArena)
@@ -71,7 +75,8 @@ internal class TraceeAuthorityNotificationWork(
     private fun pollSnapshot(current: Phase.AwaitingSnapshot): NotificationProgress {
         if (!job.prepared.isDone) return NotificationProgress.Await
         val snapshot = job.prepared.join()
-        if (!valid()) {
+        val postSnapshot = replies.validatePostRead(current.preRead)
+        if (postSnapshot == null) {
             disposeWhenDone(current.pending)
             return terminal(SupervisorReplyEffect.Error(), NotifResult.TERMINATE)
         }
@@ -79,9 +84,9 @@ internal class TraceeAuthorityNotificationWork(
         val header = NotifHeader(notification.nr, Tid(notification.pid), Arch.fromAudit(notification.arch), notification.arch, snapshot.ppid, notification.args)
         val captured = JvmVerdictRequest(notification.id, header, snapshot.resolvedPath ?: snapshot.path, snapshot.address)
         if (snapshot.route == SupervisorRoute.AskJvm) {
-            phase = Phase.AwaitingVerdict(captured, exchange.begin(captured, deadline), current.pending)
+            phase = Phase.AwaitingVerdict(captured, exchange.begin(captured, deadline), current.pending, postSnapshot)
         } else {
-            phase = Phase.AwaitingResult(captured, current.pending)
+            phase = Phase.AwaitingResult(captured, current.pending, postSnapshot)
             job.decision.complete(TraceeAuthorityDecision(snapshot.route, null))
         }
         return NotificationProgress.Await
@@ -90,13 +95,14 @@ internal class TraceeAuthorityNotificationWork(
     context(arena: NativeArena)
     private fun pollVerdict(current: Phase.AwaitingVerdict): NotificationProgress {
         val bytes = current.transport.poll() ?: return NotificationProgress.Await
-        if (!valid()) {
+        val postVerdict = replies.revalidate(current.proof)
+        if (postVerdict == null) {
             disposeWhenDone(current.pending)
             return terminal(SupervisorReplyEffect.Error(), NotifResult.TERMINATE)
         }
         return when (val verdict = exchange.decode(current.request, bytes)) {
             is JvmExchangeResult.Verdict -> {
-                phase = Phase.AwaitingResult(current.request, current.pending)
+                phase = Phase.AwaitingResult(current.request, current.pending, postVerdict)
                 job.decision.complete(TraceeAuthorityDecision(verdict.route, verdict.path))
                 NotificationProgress.Await
             }
@@ -111,7 +117,7 @@ internal class TraceeAuthorityNotificationWork(
     private fun pollResult(current: Phase.AwaitingResult): NotificationProgress {
         if (!current.pending.isDone) return NotificationProgress.Await
         val result: SocketHelperResult = current.pending.join()
-        if (!valid()) {
+        if (replies.revalidate(current.proof) == null) {
             result.dispose()
             return terminal(SupervisorReplyEffect.Error(), NotifResult.TERMINATE)
         }

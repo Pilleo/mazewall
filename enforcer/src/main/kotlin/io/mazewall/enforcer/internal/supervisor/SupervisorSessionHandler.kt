@@ -56,7 +56,15 @@ internal class SupervisorSessionHandler internal constructor(
         replies,
         routeCompletion::reportUncaught,
         authorityRoots?.let { roots ->
-            TraceeAuthorityWorkFactory(socketHelpers, roots, exchange, replies, routeCompletion::reportUncaught)::begin
+            val factory = TraceeAuthorityWorkFactory(socketHelpers, roots, exchange, replies, routeCompletion::reportUncaught)
+            val callback: context(NativeArena) (
+                io.mazewall.platform.seccomp.SeccompNotification,
+                ManagedSegment,
+                Deadline,
+            ) -> NotificationWork = { notification, response, deadline ->
+                factory.begin(notification, response, deadline)
+            }
+            callback
         },
     )
 
