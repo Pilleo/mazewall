@@ -37,7 +37,7 @@ class MazewallProfileManagerTest {
             }
         }
         var stopped = false
-        val manager = MazewallProfileManager.forTesting(owner, listOf(ProfilingResult(Unit, BillOfBehavior(), emptyMap(), collectorCoverage()))) { stopped = true }
+        val manager = MazewallProfileManager.forTesting(owner, listOf(ProfilingResult(Unit, BillOfBehavior(), collectorCoverage()))) { stopped = true }
         val target = directory.resolve("retained.json")
         try {
             assertTrue(entered.await(1, java.util.concurrent.TimeUnit.SECONDS))
@@ -71,7 +71,7 @@ class MazewallProfileManagerTest {
     fun `orderly shutdown retains lossy collector beside a complete collector and rejects enforcement`() {
         val owner = ServiceExecutorOwner(Duration.ofSeconds(1))
         val profiles = listOf(collectorCoverage(), collectorCoverage(droppedEvents = 3)).map { coverage ->
-            ProfilingResult(Unit, BillOfBehavior(), emptyMap(), coverage)
+            ProfilingResult(Unit, BillOfBehavior(), coverage)
         }
         val manager = MazewallProfileManager.forTesting(owner, profiles) {}
         val target = directory.resolve("sbob.yaml")
@@ -87,7 +87,7 @@ class MazewallProfileManagerTest {
     @Test
     fun `orderly shutdown with complete collectors permits enforcement`() {
         val owner = ServiceExecutorOwner(Duration.ofSeconds(1))
-        val manager = MazewallProfileManager.forTesting(owner, listOf(ProfilingResult(Unit, BillOfBehavior(), emptyMap(), collectorCoverage()))) {}
+        val manager = MazewallProfileManager.forTesting(owner, listOf(ProfilingResult(Unit, BillOfBehavior(), collectorCoverage()))) {}
         val target = directory.resolve("sbob.yaml")
         assertIs<ExecutorDrain.Complete>(manager.publish(target))
         assertEquals(ProfileArtifactPublisher.readCurrent(target).evidence, ProfileArtifactPublisher.resolveEvidencePath(target))
@@ -143,7 +143,7 @@ class MazewallProfileManagerTest {
     fun `physical drain followed by collector cleanup failure cannot authorize enforcement`() {
         val owner = ServiceExecutorOwner(Duration.ofSeconds(1))
         var attempts = 0
-        val manager = MazewallProfileManager.forTesting(owner, listOf(ProfilingResult(Unit, BillOfBehavior(), emptyMap(), collectorCoverage()))) {
+        val manager = MazewallProfileManager.forTesting(owner, listOf(ProfilingResult(Unit, BillOfBehavior(), collectorCoverage()))) {
             if (attempts++ == 0) error("cleanup boom")
         }
         val target = directory.resolve("failed-cleanup.json")

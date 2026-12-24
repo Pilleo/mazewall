@@ -320,6 +320,26 @@ public class ProfilingCoverage internal constructor(
             strategy: ProfileStrategy,
             strategyReason: String,
             processWide: Boolean,
+            stacks: StackAttribution,
+            droppedEvents: Int,
+            drainComplete: Boolean,
+            environment: ProfileEnvironment,
+        ): ProfilingCoverage =
+            infer(
+                strategy = strategy,
+                strategyReason = strategyReason,
+                processWide = processWide,
+                observations = emptyList(),
+                stacks = stacks,
+                droppedEvents = droppedEvents,
+                drainComplete = drainComplete,
+                environment = environment,
+            )
+
+        internal fun infer(
+            strategy: ProfileStrategy,
+            strategyReason: String,
+            processWide: Boolean,
             observations: List<ProfileObservation>,
             stacks: StackAttribution,
             droppedEvents: Int,

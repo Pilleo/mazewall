@@ -217,7 +217,7 @@ public class MazewallProfiler private constructor(
                 inferred
             }
         val result = raw
-            .copy(
+            .copyWithEvidence(
             behavior = behavior,
             coverage = boundInferred.retainStricterPathResolution(raw.coverage),
             observations = liveObservations + recordedObservations,

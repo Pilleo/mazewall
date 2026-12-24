@@ -3,16 +3,16 @@ package io.mazewall.profiler.api
 import io.mazewall.profiler.internal.ProfilerSyscallCatalog
 
 /** Heap-only evidence for a syscall's path operands, in their original operand order. */
-public sealed interface PathResolution {
-    public val paths: List<String>
-    public val failures: List<PathResolutionFailure>
+internal sealed interface PathResolution {
+    val paths: List<String>
+    val failures: List<PathResolutionFailure>
 
-    public data object NotApplicable : PathResolution {
+    data object NotApplicable : PathResolution {
         override val paths: List<String> = emptyList()
         override val failures: List<PathResolutionFailure> = emptyList()
     }
 
-    public class Resolved(
+    class Resolved(
         paths: List<String>,
     ) : PathResolution {
         override val paths: List<String> = java.util.List.copyOf(paths)
@@ -29,7 +29,7 @@ public sealed interface PathResolution {
         override fun toString(): String = "Resolved(paths=$paths)"
     }
 
-    public class Partial(
+    class Partial(
         paths: List<String>,
         failures: List<PathResolutionFailure>,
     ) : PathResolution {
@@ -47,7 +47,7 @@ public sealed interface PathResolution {
         override fun toString(): String = "Partial(paths=$paths, failures=$failures)"
     }
 
-    public class Failed(
+    class Failed(
         failures: List<PathResolutionFailure>,
     ) : PathResolution {
         override val paths: List<String> = emptyList()

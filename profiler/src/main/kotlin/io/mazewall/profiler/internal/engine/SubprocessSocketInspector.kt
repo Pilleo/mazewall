@@ -1,6 +1,9 @@
 package io.mazewall.profiler.internal.engine
 
+import io.mazewall.ffi.DecodedSocketType
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.SocketFamily
+import io.mazewall.ffi.SocketSemantics
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.readInt
 import io.mazewall.ffi.memory.writeInt
@@ -52,7 +55,6 @@ internal sealed interface SocketCacheEntry {
 }
 
 internal object SubprocessSocketInspector {
-    private val NON_TYPE_FLAG_MASK = (NativeConstants.SOCK_NONBLOCK or NativeConstants.SOCK_CLOEXEC).inv()
     private val TGID_LINE_REGEX = Regex("""^Tgid:\s+(\d+)""")
 
     fun classifySocket(
@@ -60,25 +62,29 @@ internal object SubprocessSocketInspector {
         type: Int?,
         protocol: Int?,
     ): SocketKind {
-        val cleanType = type?.let { it and NON_TYPE_FLAG_MASK }
-        return when (domain) {
-            NativeConstants.AF_UNIX, NativeConstants.AF_NETLINK -> SocketKind.LocalOrNetlink
-            NativeConstants.AF_INET, NativeConstants.AF_INET6 -> classifyInetSocket(cleanType, protocol)
-            else -> SocketKind.Unknown
+        if (domain == null) return SocketKind.Unknown
+        return when (SocketFamily.fromRaw(domain)) {
+            SocketFamily.Unix, SocketFamily.Netlink -> SocketKind.LocalOrNetlink
+            SocketFamily.Inet, SocketFamily.Inet6 -> classifyInetSocket(type, protocol)
+            SocketFamily.Unspec, is SocketFamily.Unknown -> SocketKind.Unknown
         }
     }
 
     private fun classifyInetSocket(
-        cleanType: Int?,
+        rawType: Int?,
         protocol: Int?,
-    ): SocketKind =
-        when (cleanType) {
-            NativeConstants.SOCK_RAW -> SocketKind.Raw
-            NativeConstants.SOCK_DGRAM -> SocketKind.Udp
-            NativeConstants.SOCK_STREAM -> if (protocol == NativeConstants.IPPROTO_SCTP) SocketKind.Sctp else SocketKind.Tcp
-            NativeConstants.SOCK_SEQPACKET -> if (protocol == NativeConstants.IPPROTO_SCTP) SocketKind.Sctp else SocketKind.Unknown
-            else -> SocketKind.Unknown
+    ): SocketKind {
+        if (rawType == null) return SocketKind.Unknown
+        val decoded = DecodedSocketType.decode(rawType)
+        if (decoded.unknownFlagBits != 0) return SocketKind.Unknown
+        return when (decoded.semantics) {
+            SocketSemantics.Raw -> SocketKind.Raw
+            SocketSemantics.Datagram -> SocketKind.Udp
+            SocketSemantics.Stream -> if (protocol == NativeConstants.IPPROTO_SCTP) SocketKind.Sctp else SocketKind.Tcp
+            SocketSemantics.Seqpacket -> if (protocol == NativeConstants.IPPROTO_SCTP) SocketKind.Sctp else SocketKind.Unknown
+            is SocketSemantics.Unknown -> SocketKind.Unknown
         }
+    }
 
     fun tagEndpoint(
         endpoint: NetworkEndpoint,

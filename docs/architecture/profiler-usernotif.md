@@ -1,7 +1,7 @@
 ---
 status: active
 owner_packages: ["io.mazewall.profiler.api", "io.mazewall.profiler.internal.engine", "io.mazewall.profiler.ffi"]
-last_verified: 2026-12-21
+last_verified: 2026-12-24
 ---
 
 # Profiler (`USER_NOTIF` & `BillOfBehavior`)
@@ -29,6 +29,7 @@ last_verified: 2026-12-21
 ## `BillOfBehavior` Lifecycle
 
 - **`BillOfBehavior`**: Immutable value object capturing allowed/observed syscalls, filesystem read/write paths, and network intents.
+- **Public API boundary & UAPI reuse**: `:profiler`'s exported `io.mazewall.profiler.api` surface keeps operator-facing profiling entrypoints, `BillOfBehavior`, `ProfilingResult`, `ProfilingCoverage`, `PathResolutionFailure`/`PathResolutionCause`, `EbpfLoad`/`ProfileEnvironment`, `HotSpot*`, `StructuredProfile*`, and `Scoped*` public; internal collector/wire/decoder types (`TraceEvent`, `ProfileObservation`, `SyscallEvent`, `UringOp`, `FsEffect`, `EbpfCapability`, `PathResolution`, `OpenFlagsEvidence`, `ObservedSyscall`, `AddressFamily`, `SocketType`, `IpProtocol`, `Mmap*`, `Observation*`) are `internal`. `OpenFlagsDecoder`, `SockaddrDecoder`, and `SubprocessSocketInspector` delegate directly to `:platform`'s `@MazewallInternal` UAPI codecs (`DecodedOpenFlags`, `SocketFamily`, `DecodedSocketType`/`SocketSemantics`), preserving `O_APPEND` write semantics and `O_ACCMODE == 3` unknown-bits handling.
 - **Monoidal composition**: Multiple observed runs compose associatively (`combine`) without losing attribution uncertainty (`PathResolutionFailure` stays explicit rather than inventing a clean path).
 - **Export / review separation**: `RuntimeProfileExporter` (`BillOfBehavior.toRuntimeProfile` / `toRuntimeProfileYaml`, exposed via `ProfilingResult` and `ProfileDocument`) emits learned SBOB v0.4.0 `RuntimeProfile` YAML manifests without `sbob/managed-by: User`. `ProfileDocument` JSON preserves `BillOfBehavior.sbobEvidence` (`openDetails`, `execDetails`, `connectProtocols`) and nullable `StackTraceElement` metadata for lossless offline `toRuntimeProfileYaml(...)` export. Runtime discovery never mutates an active `ContainerState` or bypasses `PreparedOperationResources` review requirements.
 

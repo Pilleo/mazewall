@@ -19,18 +19,18 @@ private fun defaultOpenFlagsEvidence(
     }
 
 /** A syscall identity that keeps forward-compatible names explicit. */
-public sealed interface ObservedSyscall {
-    public data class Known(
-        public val syscall: Syscall,
+internal sealed interface ObservedSyscall {
+    data class Known(
+        val syscall: Syscall,
     ) : ObservedSyscall
 
-    public data class Unknown(
-        public val raw: String,
+    data class Unknown(
+        val raw: String,
     ) : ObservedSyscall
 
-    public companion object {
+    companion object {
         @JvmStatic
-        public fun parse(raw: String): ObservedSyscall =
+        fun parse(raw: String): ObservedSyscall =
             try {
                 Known(Syscall.valueOf(raw.uppercase(Locale.ROOT)))
             } catch (_: IllegalArgumentException) {
@@ -40,22 +40,22 @@ public sealed interface ObservedSyscall {
 }
 
 /** Linux socket address-family values, including future or platform-specific values. */
-public sealed interface AddressFamily {
-    public enum class Known : AddressFamily {
+internal sealed interface AddressFamily {
+    enum class Known : AddressFamily {
         INET,
         INET6,
     }
 
-    public data class Unknown(
-        public val raw: Int,
+    data class Unknown(
+        val raw: Int,
     ) : AddressFamily
 
-    public companion object {
+    companion object {
         internal const val INET_RAW: Int = 2
         internal const val INET6_RAW: Int = 10
 
         @JvmStatic
-        public fun fromRaw(raw: Int): AddressFamily =
+        fun fromRaw(raw: Int): AddressFamily =
             when (raw) {
                 INET_RAW -> Known.INET
                 INET6_RAW -> Known.INET6
@@ -65,29 +65,23 @@ public sealed interface AddressFamily {
 }
 
 /** Raw socket type bits remain available while preventing accidental protocol mixing. */
-@OptIn(ExperimentalStdlibApi::class)
-@JvmExposeBoxed
 @JvmInline
-public value class SocketType(
-    public val raw: Int,
+internal value class SocketType(
+    val raw: Int,
 )
 
 /** Raw IP protocol numbers remain available while preventing accidental socket-type mixing. */
-@OptIn(ExperimentalStdlibApi::class)
-@JvmExposeBoxed
 @JvmInline
-public value class IpProtocol(
-    public val raw: Int,
+internal value class IpProtocol(
+    val raw: Int,
 )
 
 /** Linux `mmap(2)` protection bits kept distinct from unrelated integer arguments. */
-@OptIn(ExperimentalStdlibApi::class)
-@JvmExposeBoxed
 @JvmInline
-public value class MmapProtection(
-    public val bits: Int,
+internal value class MmapProtection(
+    val bits: Int,
 ) {
-    public val allowsExecution: Boolean get() = bits and EXECUTE_BIT != 0
+    val allowsExecution: Boolean get() = bits and EXECUTE_BIT != 0
 
     private companion object {
         private const val EXECUTE_BIT = 0x04
@@ -95,19 +89,15 @@ public value class MmapProtection(
 }
 
 /** Linux `mmap(2)` mapping flags kept distinct from protection bits and descriptors. */
-@OptIn(ExperimentalStdlibApi::class)
-@JvmExposeBoxed
 @JvmInline
-public value class MmapFlags(
-    public val bits: Int,
+internal value class MmapFlags(
+    val bits: Int,
 )
 
 /** The raw `mmap(2)` descriptor argument; `-1` is valid for anonymous mappings. */
-@OptIn(ExperimentalStdlibApi::class)
-@JvmExposeBoxed
 @JvmInline
-public value class MmapFileDescriptor(
-    public val value: Int,
+internal value class MmapFileDescriptor(
+    val value: Int,
 )
 
 /**
@@ -124,19 +114,17 @@ public value class MmapFileDescriptor(
  * No `MemorySegment` references, slices, or views of off-heap memory may escape or be stored within
  * any [TraceEvent] instance.
  */
-@OptIn(ExperimentalStdlibApi::class)
-@JvmExposeBoxed
-public sealed class TraceEvent {
-    public abstract val tid: Tid
-    public abstract val syscallName: String
-    public abstract val stackTrace: List<String>?
-    public val observedSyscall: ObservedSyscall get() = ObservedSyscall.parse(syscallName)
+internal sealed class TraceEvent {
+    abstract val tid: Tid
+    abstract val syscallName: String
+    abstract val stackTrace: List<String>?
+    val observedSyscall: ObservedSyscall get() = ObservedSyscall.parse(syscallName)
 
     /**
      * List of filesystem paths associated with this event.
      * Defaults to empty for non-file syscalls.
      */
-    public open val paths: List<String> get() = emptyList()
+    open val paths: List<String> get() = emptyList()
 
     private var resolutionEvidence: PathResolution? = null
     private var connectEvidence: ConnectResolution? = null
@@ -147,7 +135,7 @@ public sealed class TraceEvent {
     internal val openerExecutableInternal: String? get() = openerExeEvidence
 
     /** Typed collector evidence, or the explicitly lossy legacy-constructor projection. */
-    public val pathResolution: PathResolution get() = resolutionEvidence ?: legacyPathResolution(syscallName, paths)
+    val pathResolution: PathResolution get() = resolutionEvidence ?: legacyPathResolution(syscallName, paths)
 
     /** Copies attach immutable evidence before publishing the newly constructed event. */
     protected fun <E : TraceEvent> copyEvidenceTo(copy: E): E {
@@ -167,7 +155,7 @@ public sealed class TraceEvent {
     private var jvmStackTraceStorage: Array<StackTraceElement>? = null
 
     /** A defensive snapshot; attribution must not mutate an event after publication. */
-    public var jvmStackTrace: Array<StackTraceElement>?
+    var jvmStackTrace: Array<StackTraceElement>?
         get() = jvmStackTraceStorage?.copyOf()
         set(value) {
             jvmStackTraceStorage = value?.copyOf()
@@ -176,20 +164,18 @@ public sealed class TraceEvent {
     /**
      * A generic event for syscalls that don't have a specialized type yet.
      */
-    @OptIn(ExperimentalStdlibApi::class)
-    @JvmExposeBoxed
-    public class Generic(
+    class Generic(
         override val tid: Tid,
         override val syscallName: String,
         args: List<Long>,
         paths: List<String> = emptyList(),
         stackTrace: List<String>? = null,
     ) : TraceEvent() {
-        public val args: List<Long> = java.util.List.copyOf(args)
+        val args: List<Long> = java.util.List.copyOf(args)
         override val paths: List<String> = java.util.List.copyOf(paths)
         override val stackTrace: List<String>? = stackTrace?.let { java.util.List.copyOf(it) }
 
-        public fun copy(
+        fun copy(
             tid: Tid = this.tid,
             syscallName: String = this.syscallName,
             args: List<Long> = this.args,
@@ -197,15 +183,15 @@ public sealed class TraceEvent {
             stackTrace: List<String>? = this.stackTrace,
         ): Generic = copyEvidenceTo(Generic(tid, syscallName, args, paths, stackTrace))
 
-        public operator fun component1(): Tid = tid
+        operator fun component1(): Tid = tid
 
-        public operator fun component2(): String = syscallName
+        operator fun component2(): String = syscallName
 
-        public operator fun component3(): List<Long> = args
+        operator fun component3(): List<Long> = args
 
-        public operator fun component4(): List<String> = paths
+        operator fun component4(): List<String> = paths
 
-        public operator fun component5(): List<String>? = stackTrace
+        operator fun component5(): List<String>? = stackTrace
 
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
@@ -232,16 +218,14 @@ public sealed class TraceEvent {
     /**
      * Specialized event for file opening operations (OPEN, OPENAT, OPENAT2).
      */
-    @OptIn(ExperimentalStdlibApi::class)
-    @JvmExposeBoxed
-    public class Open(
+    class Open(
         override val tid: Tid,
         override val syscallName: String,
-        public val path: String,
-        public val flags: Long,
-        public val mode: Int,
+        val path: String,
+        val flags: Long,
+        val mode: Int,
         stackTrace: List<String>? = null,
-        public val openFlagsEvidence: OpenFlagsEvidence = defaultOpenFlagsEvidence(syscallName, flags),
+        val openFlagsEvidence: OpenFlagsEvidence = defaultOpenFlagsEvidence(syscallName, flags),
     ) : TraceEvent() {
         override val paths: List<String> = listOf(path)
         override val stackTrace: List<String>? = stackTrace?.let { java.util.List.copyOf(it) }
@@ -252,9 +236,9 @@ public sealed class TraceEvent {
             }
         }
 
-        public val openerExecutable: String? get() = openerExecutableInternal
+        val openerExecutable: String? get() = openerExecutableInternal
 
-        public fun copy(
+        fun copy(
             tid: Tid = this.tid,
             syscallName: String = this.syscallName,
             path: String = this.path,
@@ -272,17 +256,17 @@ public sealed class TraceEvent {
             return copyEvidenceTo(Open(tid, syscallName, path, flags, mode, stackTrace, evidence))
         }
 
-        public operator fun component1(): Tid = tid
+        operator fun component1(): Tid = tid
 
-        public operator fun component2(): String = syscallName
+        operator fun component2(): String = syscallName
 
-        public operator fun component3(): String = path
+        operator fun component3(): String = path
 
-        public operator fun component4(): Long = flags
+        operator fun component4(): Long = flags
 
-        public operator fun component5(): Int = mode
+        operator fun component5(): Int = mode
 
-        public operator fun component6(): List<String>? = stackTrace
+        operator fun component6(): List<String>? = stackTrace
 
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
@@ -313,17 +297,15 @@ public sealed class TraceEvent {
     /**
      * Specialized event for process execution (EXECVE, EXECVEAT).
      */
-    @OptIn(ExperimentalStdlibApi::class)
-    @JvmExposeBoxed
-    public class Exec(
+    class Exec(
         override val tid: Tid,
         override val syscallName: String,
-        public val path: String,
+        val path: String,
         stackTrace: List<String>? = null,
     ) : TraceEvent() {
         private var argvStorage: List<String>? = null
 
-        public constructor(
+        constructor(
             tid: Tid,
             syscallName: String,
             path: String,
@@ -339,13 +321,13 @@ public sealed class TraceEvent {
             }
         }
 
-        public val argv: List<String>?
+        val argv: List<String>?
             get() = argvStorage ?: (execArgvResolution as? ExecArgvResolution.Resolved)?.argv
 
         override val paths: List<String> = listOf(path)
         override val stackTrace: List<String>? = stackTrace?.let { java.util.List.copyOf(it) }
 
-        public fun copy(
+        fun copy(
             tid: Tid = this.tid,
             syscallName: String = this.syscallName,
             path: String = this.path,
@@ -358,13 +340,13 @@ public sealed class TraceEvent {
                 }
             }
 
-        public operator fun component1(): Tid = tid
+        operator fun component1(): Tid = tid
 
-        public operator fun component2(): String = syscallName
+        operator fun component2(): String = syscallName
 
-        public operator fun component3(): String = path
+        operator fun component3(): String = path
 
-        public operator fun component4(): List<String>? = stackTrace
+        operator fun component4(): List<String>? = stackTrace
 
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
@@ -389,22 +371,20 @@ public sealed class TraceEvent {
     /**
      * Specialized event for memory mapping (MMAP).
      */
-    @OptIn(ExperimentalStdlibApi::class)
-    @JvmExposeBoxed
-    public class Mmap(
+    class Mmap(
         override val tid: Tid,
-        public val addr: Long,
-        public val len: Long,
-        public val protection: MmapProtection,
-        public val mappingFlags: MmapFlags,
-        public val fileDescriptor: MmapFileDescriptor,
-        public val offset: Long,
+        val addr: Long,
+        val len: Long,
+        val protection: MmapProtection,
+        val mappingFlags: MmapFlags,
+        val fileDescriptor: MmapFileDescriptor,
+        val offset: Long,
         stackTrace: List<String>? = null,
     ) : TraceEvent() {
         override val syscallName: String = "MMAP"
         override val stackTrace: List<String>? = stackTrace?.let { java.util.List.copyOf(it) }
 
-        public fun copy(
+        fun copy(
             tid: Tid = this.tid,
             addr: Long = this.addr,
             len: Long = this.len,
@@ -415,24 +395,24 @@ public sealed class TraceEvent {
             stackTrace: List<String>? = this.stackTrace,
         ): Mmap = copyEvidenceTo(Mmap(tid, addr, len, protection, mappingFlags, fileDescriptor, offset, stackTrace))
 
-        public operator fun component1(): Tid = tid
+        operator fun component1(): Tid = tid
 
-        public operator fun component2(): Long = addr
+        operator fun component2(): Long = addr
 
-        public operator fun component3(): Long = len
+        operator fun component3(): Long = len
 
-        public operator fun component4(): MmapProtection = protection
+        operator fun component4(): MmapProtection = protection
 
-        public operator fun component5(): MmapFlags = mappingFlags
+        operator fun component5(): MmapFlags = mappingFlags
 
-        public operator fun component6(): MmapFileDescriptor = fileDescriptor
+        operator fun component6(): MmapFileDescriptor = fileDescriptor
 
-        public operator fun component7(): Long = offset
+        operator fun component7(): Long = offset
 
-        public operator fun component8(): List<String>? = stackTrace
+        operator fun component8(): List<String>? = stackTrace
 
         /** Returns true if the mapping is executable (PROT_EXEC). */
-        public val isExecutable: Boolean get() = protection.allowsExecution
+        val isExecutable: Boolean get() = protection.allowsExecution
 
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
@@ -463,19 +443,17 @@ public sealed class TraceEvent {
     /**
      * Specialized event for network socket operations.
      */
-    @OptIn(ExperimentalStdlibApi::class)
-    @JvmExposeBoxed
-    public class Socket(
+    class Socket(
         override val tid: Tid,
-        public val domain: Int,
-        public val type: Int,
-        public val protocol: Int,
+        val domain: Int,
+        val type: Int,
+        val protocol: Int,
         stackTrace: List<String>? = null,
     ) : TraceEvent() {
         override val syscallName: String = "SOCKET"
         override val stackTrace: List<String>? = stackTrace?.let { java.util.List.copyOf(it) }
 
-        public fun copy(
+        fun copy(
             tid: Tid = this.tid,
             domain: Int = this.domain,
             type: Int = this.type,
@@ -483,22 +461,22 @@ public sealed class TraceEvent {
             stackTrace: List<String>? = this.stackTrace,
         ): Socket = copyEvidenceTo(Socket(tid, domain, type, protocol, stackTrace))
 
-        public operator fun component1(): Tid = tid
+        operator fun component1(): Tid = tid
 
-        public operator fun component2(): Int = domain
+        operator fun component2(): Int = domain
 
-        public operator fun component3(): Int = type
+        operator fun component3(): Int = type
 
-        public operator fun component4(): Int = protocol
+        operator fun component4(): Int = protocol
 
-        public operator fun component5(): List<String>? = stackTrace
+        operator fun component5(): List<String>? = stackTrace
 
-        public val addressFamily: AddressFamily get() = AddressFamily.fromRaw(domain)
-        public val socketType: SocketType get() = SocketType(type)
-        public val ipProtocol: IpProtocol get() = IpProtocol(protocol)
+        val addressFamily: AddressFamily get() = AddressFamily.fromRaw(domain)
+        val socketType: SocketType get() = SocketType(type)
+        val ipProtocol: IpProtocol get() = IpProtocol(protocol)
 
         /** Returns true if this is an AF_INET or AF_INET6 socket. */
-        public val isIpSocket: Boolean get() = domain == AddressFamily.INET_RAW || domain == AddressFamily.INET6_RAW
+        val isIpSocket: Boolean get() = domain == AddressFamily.INET_RAW || domain == AddressFamily.INET6_RAW
 
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
@@ -523,9 +501,7 @@ public sealed class TraceEvent {
     /**
      * Specialized event for filesystem mutation (MKDIR, RMDIR, UNLINK, etc.).
      */
-    @OptIn(ExperimentalStdlibApi::class)
-    @JvmExposeBoxed
-    public class FsMutation(
+    class FsMutation(
         override val tid: Tid,
         override val syscallName: String,
         paths: List<String>,
@@ -534,20 +510,20 @@ public sealed class TraceEvent {
         override val paths: List<String> = java.util.List.copyOf(paths)
         override val stackTrace: List<String>? = stackTrace?.let { java.util.List.copyOf(it) }
 
-        public fun copy(
+        fun copy(
             tid: Tid = this.tid,
             syscallName: String = this.syscallName,
             paths: List<String> = this.paths,
             stackTrace: List<String>? = this.stackTrace,
         ): FsMutation = copyEvidenceTo(FsMutation(tid, syscallName, paths, stackTrace))
 
-        public operator fun component1(): Tid = tid
+        operator fun component1(): Tid = tid
 
-        public operator fun component2(): String = syscallName
+        operator fun component2(): String = syscallName
 
-        public operator fun component3(): List<String> = paths
+        operator fun component3(): List<String> = paths
 
-        public operator fun component4(): List<String>? = stackTrace
+        operator fun component4(): List<String>? = stackTrace
 
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
@@ -575,9 +551,9 @@ public sealed class TraceEvent {
         execArgvEvidence = evidence
     }
 
-    public companion object {
+    companion object {
         @JvmStatic
-        public fun fromSyscallEvent(event: SyscallEvent<SyscallEventState.Resolved>): TraceEvent {
+        fun fromSyscallEvent(event: SyscallEvent<SyscallEventState.Resolved>): TraceEvent {
             val openHowFlags = event.openHowFlags
             val base =
                 if (event.syscallName.equals("OPENAT2", ignoreCase = true) && event.paths.isNotEmpty() && openHowFlags != null) {
@@ -622,7 +598,7 @@ public sealed class TraceEvent {
          * Legacy factory method for creating a [TraceEvent].
          * Maps raw data into the polymorphic hierarchy.
          */
-        public operator fun invoke(
+        operator fun invoke(
             tidValue: Int,
             syscallName: String,
             args: LongArray,

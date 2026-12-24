@@ -6,46 +6,46 @@ import java.util.Locale
  * Parsed `IORING_OP_*` token. Classification must go through [parse] / [FsEffect.ofUring],
  * never `String.contains("OPENAT")`.
  */
-public sealed interface UringOp {
-    public data object Open : UringOp
+internal sealed interface UringOp {
+    data object Open : UringOp
 
-    public data object Write : UringOp
+    data object Write : UringOp
 
-    public data object Unlink : UringOp
+    data object Unlink : UringOp
 
-    public data object Rename : UringOp
+    data object Rename : UringOp
 
-    public data object Mkdir : UringOp
+    data object Mkdir : UringOp
 
-    public data object Rmdir : UringOp
+    data object Rmdir : UringOp
 
-    public data object Truncate : UringOp
+    data object Truncate : UringOp
 
-    public data object Link : UringOp
+    data object Link : UringOp
 
-    public data object Sync : UringOp
+    data object Sync : UringOp
 
-    public data object CloseDirect : UringOp
+    data object CloseDirect : UringOp
 
-    public data object Network : UringOp
+    data object Network : UringOp
 
-    public data class Unknown(
+    data class Unknown(
         val raw: String,
     ) : UringOp
 
-    public fun isPathBearing(): Boolean =
+    fun isPathBearing(): Boolean =
         when (this) {
             Open, Write, Unlink, Rename, Mkdir, Rmdir, Truncate, Link -> true
             Sync, CloseDirect, Network, is Unknown -> false
         }
 
-    public fun isFilesystemMutation(): Boolean =
+    fun isFilesystemMutation(): Boolean =
         when (this) {
             Write, Unlink, Rename, Mkdir, Rmdir, Truncate, Link, Sync, CloseDirect -> true
             Open, Network, is Unknown -> false
         }
 
-    public companion object {
+    companion object {
         private val PATH_PREFIX_RULES: List<Pair<String, UringOp>> = listOf(
             "OPEN" to Open,
             "WRITE" to Write,
@@ -59,7 +59,7 @@ public sealed interface UringOp {
         private val NETWORK_PREFIXES: List<String> = listOf("CONNECT", "SEND", "RECV", "ACCEPT")
 
         @JvmStatic
-        public fun parse(opcode: String): UringOp {
+        fun parse(opcode: String): UringOp {
             val raw = opcode.uppercase(Locale.US)
             val token = raw.removePrefix("IORING_OP_")
             PATH_PREFIX_RULES.firstOrNull { (prefix, _) -> token.startsWith(prefix) }?.let { return it.second }
@@ -77,28 +77,28 @@ public sealed interface UringOp {
 /**
  * Landlock consequence of an io_uring op. [UnknownOpenMode] is not a write.
  */
-public sealed interface FsEffect {
-    public val paths: List<String>
+internal sealed interface FsEffect {
+    val paths: List<String>
 
-    public data class Read(
+    data class Read(
         override val paths: List<String>,
     ) : FsEffect
 
-    public data class Write(
+    data class Write(
         override val paths: List<String>,
     ) : FsEffect
 
-    public data class UnknownOpenMode(
+    data class UnknownOpenMode(
         override val paths: List<String>,
     ) : FsEffect
 
-    public data class Unenforceable(
+    data class Unenforceable(
         override val paths: List<String>,
     ) : FsEffect
 
-    public companion object {
+    companion object {
         @JvmStatic
-        public fun ofUring(
+        fun ofUring(
             op: UringOp,
             paths: List<String>,
         ): FsEffect =

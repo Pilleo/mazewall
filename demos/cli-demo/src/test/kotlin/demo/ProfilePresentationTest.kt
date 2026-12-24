@@ -32,7 +32,7 @@ class ProfilePresentationTest {
     @Order(2)
     @DisplayName("02.2 — Missing coverage is a refusal to enforce, not permission")
     fun incompleteCoverage() {
-        val incomplete = ProfilingResult("diagnostic only", BillOfBehavior(), emptyMap())
+        val incomplete = ProfilingResult("diagnostic only", BillOfBehavior())
         assertFailsWith<IncompleteProfileException> { compileProfileForDemo(incomplete) }
         println("RESULT: incomplete observations cannot compile an enforcement policy")
         println("NEXT: policies apply on owned workers; understand their caller, admission and lifetime.")

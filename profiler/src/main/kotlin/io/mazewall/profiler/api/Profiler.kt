@@ -106,9 +106,9 @@ public object Profiler {
         AutoCloseable {
         private val drain = ProfilerExecutorDrain(delegate, session)
 
-        public val recentLogs: CopyOnWriteArrayList<TraceEvent>
+        internal val recentLogs: CopyOnWriteArrayList<TraceEvent>
             get() = CopyOnWriteArrayList(session.logs)
-        public val recentStackProfiles: Map<TraceEvent, List<Array<StackTraceElement>>>
+        internal val recentStackProfiles: Map<TraceEvent, List<Array<StackTraceElement>>>
             get() = session.stackProfiles
 
         override fun close() {

@@ -253,7 +253,7 @@ class ProfilerSessionApiTest {
         assertEquals(NetworkEndpoint("2001:db8::1", 443), v6.endpoint)
     }
 
-    data class CoverageInferenceCase(
+    internal data class CoverageInferenceCase(
         val label: String,
         val strategy: ProfileStrategy,
         val observations: List<ProfileObservation>,
@@ -265,7 +265,7 @@ class ProfilerSessionApiTest {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("coverageInferenceCases")
-    fun `coverage inference classifies completeness path quality and uring visibility`(case: CoverageInferenceCase) {
+    internal fun `coverage inference classifies completeness path quality and uring visibility`(case: CoverageInferenceCase) {
         val coverage = ProfilingCoverage.infer(
             strategy = case.strategy,
             strategyReason = "t",
@@ -742,7 +742,8 @@ class ProfilerSessionApiTest {
 
     companion object {
         @JvmStatic
-        fun coverageInferenceCases(): Stream<CoverageInferenceCase> {
+        @JvmName("coverageInferenceCases")
+        internal fun coverageInferenceCases(): Stream<CoverageInferenceCase> {
             val corr = ObservationCorrelation(1, Tid(1))
             val deniedEnv = ProfileEnvironment("t", EbpfLoad.Denied("x"))
             val availableEnv = ProfileEnvironment("t", EbpfLoad.Available)

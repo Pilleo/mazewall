@@ -43,7 +43,7 @@ private val jsonSerializer = Json {
  * profiling run. This is the raw output of the [Profiler] — completely decoupled
  * from any [io.mazewall.enforcer.api.Policy].
  */
-public class BillOfBehavior(
+public class BillOfBehavior internal constructor(
     opens: Set<String> = emptySet(),
     fsWritePaths: Set<String> = emptySet(),
     syscalls: Set<Syscall> = emptySet(),
@@ -54,8 +54,18 @@ public class BillOfBehavior(
      * Keyed by [TraceEvent] identity; multiple events for the same syscall name
      * may produce different stack entries if triggered from different call sites.
      */
-    stackProfile: Map<TraceEvent, List<Array<StackTraceElement>>> = emptyMap(),
+    stackProfile: Map<TraceEvent, List<Array<StackTraceElement>>>,
 ) {
+    @JvmOverloads
+    public constructor(
+        opens: Set<String> = emptySet(),
+        fsWritePaths: Set<String> = emptySet(),
+        syscalls: Set<Syscall> = emptySet(),
+        execs: Set<String> = emptySet(),
+        connects: Set<NetworkEndpoint> = emptySet(),
+        ioUringOps: Set<String> = emptySet(),
+    ) : this(opens, fsWritePaths, syscalls, execs, connects, ioUringOps, emptyMap())
+
     public val opens: Set<String> = java.util.Set.copyOf(opens)
     public val fsWritePaths: Set<String> = java.util.Set.copyOf(fsWritePaths)
     public val syscalls: Set<Syscall> = java.util.Set.copyOf(syscalls)
@@ -65,7 +75,7 @@ public class BillOfBehavior(
     private val stackProfileStorage = ImmutableStackProfile.copyOf(stackProfile)
     internal var sbobEvidence: SbobObservationEvidence = SbobObservationEvidence.EMPTY
         private set
-    public val stackProfile: Map<TraceEvent, List<Array<StackTraceElement>>>
+    internal val stackProfile: Map<TraceEvent, List<Array<StackTraceElement>>>
         get() = stackProfileStorage.snapshot()
 
     public fun copy(
@@ -75,8 +85,12 @@ public class BillOfBehavior(
         execs: Set<String> = this.execs,
         connects: Set<NetworkEndpoint> = this.connects,
         ioUringOps: Set<String> = this.ioUringOps,
-        stackProfile: Map<TraceEvent, List<Array<StackTraceElement>>> = this.stackProfile,
     ): BillOfBehavior =
+        BillOfBehavior(opens, fsWritePaths, syscalls, execs, connects, ioUringOps, this.stackProfile).also { copied ->
+            copied.sbobEvidence = sbobEvidence.pruneTo(copied.opens, copied.fsWritePaths, copied.execs, copied.connects)
+        }
+
+    internal fun withStackProfile(stackProfile: Map<TraceEvent, List<Array<StackTraceElement>>>): BillOfBehavior =
         BillOfBehavior(opens, fsWritePaths, syscalls, execs, connects, ioUringOps, stackProfile).also { copied ->
             copied.sbobEvidence = sbobEvidence.pruneTo(copied.opens, copied.fsWritePaths, copied.execs, copied.connects)
         }
