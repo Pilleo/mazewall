@@ -18,23 +18,21 @@ import kotlin.test.assertSame
 
 class HotSpotResultCompatibilityTest {
     @Test
-    fun `legacy public result constructor and copy descriptors remain present`() {
+    fun `public result constructor and copy descriptors remain present`() {
         val type = ProfilingResult::class.java
-        assertSame(type, type.getConstructor(Any::class.java, BillOfBehavior::class.java, Map::class.java, ProfilingCoverage::class.java, List::class.java).declaringClass)
+        assertSame(type, type.getConstructor(Any::class.java, BillOfBehavior::class.java, ProfilingCoverage::class.java).declaringClass)
         assertSame(
             type,
             type
                 .getConstructor(
                     Any::class.java,
                     BillOfBehavior::class.java,
-                    Map::class.java,
                     ProfilingCoverage::class.java,
-                    List::class.java,
                     Int::class.javaPrimitiveType,
                     kotlin.jvm.internal.DefaultConstructorMarker::class.java,
                 ).declaringClass,
         )
-        assertSame(type, type.getMethod("copy", Any::class.java, BillOfBehavior::class.java, Map::class.java, ProfilingCoverage::class.java, List::class.java).declaringClass)
+        assertSame(type, type.getMethod("copy", Any::class.java, BillOfBehavior::class.java, ProfilingCoverage::class.java).declaringClass)
         assertSame(
             type,
             type
@@ -43,9 +41,7 @@ class HotSpotResultCompatibilityTest {
                     type,
                     Any::class.java,
                     BillOfBehavior::class.java,
-                    Map::class.java,
                     ProfilingCoverage::class.java,
-                    List::class.java,
                     Int::class.javaPrimitiveType,
                     Any::class.java,
                 ).declaringClass,

@@ -8,7 +8,7 @@ import recipes.convertProfile
 
 fun main() {
     // The public legacy constructor genuinely has absent/incomplete collection evidence.
-    val result = ProfilingResult(Unit, BillOfBehavior(), emptyMap())
+    val result = ProfilingResult(Unit, BillOfBehavior())
     check(!result.coverage.complete)
     val document = ProfileDocument.fromJson(result.toProfileDocumentJson())
     check(document.coverage == result.coverage)

@@ -19,6 +19,7 @@ class ProfilerAckPreloadTest {
             ExecArgvResolution::class,
             OpenFlagsEvidence::class,
             AddressFamily::class,
+            io.mazewall.ffi.SocketFamily::class,
             io.mazewall.profiler.compiler.ClassifiedEndpoint::class,
         )
         for (root in roots) {

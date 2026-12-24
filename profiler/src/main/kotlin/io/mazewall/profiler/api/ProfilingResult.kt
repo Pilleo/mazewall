@@ -29,22 +29,18 @@ public class ProfilingResult<T> private constructor(
     observations: List<ProfileObservation>,
     private val structuredOwner: StructuredProfileEvidence?,
 ) {
+    @JvmOverloads
     public constructor(
         value: T,
         behavior: BillOfBehavior,
+        coverage: ProfilingCoverage = defaultLegacyCoverage(),
+    ) : this(value, behavior, emptyMap(), coverage, emptyList(), null)
+
+    internal constructor(
+        value: T,
+        behavior: BillOfBehavior,
         stackProfile: Map<TraceEvent, List<Array<StackTraceElement>>>,
-        coverage: ProfilingCoverage = ProfilingCoverage(
-        strategy = ProfileStrategy.USER_NOTIF,
-        strategyReason = "legacy result without coverage",
-        processWide = false,
-        ioUring = IoUringVisibility.UNSEEN,
-        pathResolution = PathResolutionQuality.NONE,
-        stacks = StackAttribution.SKIPPED,
-        droppedEvents = 0,
-        drainComplete = false,
-        environment = ProfileEnvironment("unknown", EbpfLoad.Denied("unprobed")),
-        integrity = ProfileIntegrity(false),
-    ),
+        coverage: ProfilingCoverage = defaultLegacyCoverage(),
         observations: List<ProfileObservation> = emptyList(),
     ) : this(value, behavior, stackProfile, coverage, observations, null)
 
@@ -63,9 +59,9 @@ public class ProfilingResult<T> private constructor(
     /** Ordered immutable provider evidence; absent for existing profiling mechanisms. */
     public val structuredEvidence: StructuredProfileEvidence? get() = structuredOwner
     private val stackProfileStorage = ImmutableStackProfile.copyOf(stackProfile)
-    public val stackProfile: Map<TraceEvent, List<Array<StackTraceElement>>>
+    internal val stackProfile: Map<TraceEvent, List<Array<StackTraceElement>>>
         get() = stackProfileStorage.snapshot()
-    public val observations: List<ProfileObservation> = java.util.List.copyOf(
+    internal val observations: List<ProfileObservation> = java.util.List.copyOf(
         observations.map { observation ->
             when (observation) {
                 is ProfileObservation.Syscall -> observation.withPathResolution(observation.pathResolution)
@@ -76,6 +72,12 @@ public class ProfilingResult<T> private constructor(
     )
 
     public fun copy(
+        value: T = this.value,
+        behavior: BillOfBehavior = this.behavior,
+        coverage: ProfilingCoverage = this.coverage,
+    ): ProfilingResult<T> = copyWithEvidence(value, behavior, this.stackProfile, coverage, this.observations)
+
+    internal fun copyWithEvidence(
         value: T = this.value,
         behavior: BillOfBehavior = this.behavior,
         stackProfile: Map<TraceEvent, List<Array<StackTraceElement>>> = this.stackProfile,
@@ -198,3 +200,17 @@ public class ProfilingResult<T> private constructor(
         }
     }
 }
+
+private fun defaultLegacyCoverage(): ProfilingCoverage =
+    ProfilingCoverage(
+        strategy = ProfileStrategy.USER_NOTIF,
+        strategyReason = "legacy result without coverage",
+        processWide = false,
+        ioUring = IoUringVisibility.UNSEEN,
+        pathResolution = PathResolutionQuality.NONE,
+        stacks = StackAttribution.SKIPPED,
+        droppedEvents = 0,
+        drainComplete = false,
+        environment = ProfileEnvironment("unknown", EbpfLoad.Denied("unprobed")),
+        integrity = ProfileIntegrity(false),
+    )

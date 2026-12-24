@@ -19,7 +19,7 @@ public sealed interface EbpfLoad {
     ) : EbpfLoad
 }
 
-public object EbpfCapability {
+internal object EbpfCapability {
     private const val CAP_SYS_ADMIN = 21
     private const val CAP_PERFMON = 38
     private const val CAP_BPF = 39
@@ -29,7 +29,7 @@ public object EbpfCapability {
 
     @JvmStatic
     @JvmOverloads
-    public fun probe(
+    fun probe(
         selfNsUser: Path = Path.of("/proc/self/ns/user"),
         initNsUser: Path = Path.of("/proc/1/ns/user"),
         status: Path = Path.of("/proc/self/status"),

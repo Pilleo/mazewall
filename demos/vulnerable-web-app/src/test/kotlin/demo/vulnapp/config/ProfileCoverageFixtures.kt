@@ -11,7 +11,6 @@ internal fun collectorCoverage(droppedEvents: Int = 0): ProfilingCoverage =
         strategy = ProfileStrategy.USER_NOTIF,
         strategyReason = "test collector",
         processWide = false,
-        observations = emptyList(),
         stacks = StackAttribution.SKIPPED,
         droppedEvents = droppedEvents,
         drainComplete = true,

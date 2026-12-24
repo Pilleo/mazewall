@@ -345,7 +345,7 @@ private fun <T> assembleResult(
     val failedConnections = events.mapNotNull { (it.connectResolution as? ConnectResolution.Failed)?.detail }.distinct()
     val cutoff = if (executorCutoff) listOf("Profiler collection stopped before accepted executor work ended") else emptyList()
     val coverage = inferred.withWarnings(inferred.warnings + failedConnections + cutoff)
-    return ProfilingResult(value, BobCompiler.compileObservations(observations, allowIncompleteOpenFlags = true).copy(stackProfile = stacks), stacks, coverage, observations)
+    return ProfilingResult(value, BobCompiler.compileObservations(observations, allowIncompleteOpenFlags = true).withStackProfile(stacks), stacks, coverage, observations)
 }
 
 /** Include unattempted owners when an earlier close aborted the fold. Fatal errors remain causes. */

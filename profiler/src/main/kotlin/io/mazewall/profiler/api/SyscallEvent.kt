@@ -5,12 +5,12 @@ import io.mazewall.platform.lifecycle.Tid
 /**
  * States for the syscall event resolution pipeline.
  */
-public sealed interface SyscallEventState {
+internal sealed interface SyscallEventState {
     /** Raw registers captured from the kernel. */
-    public interface Raw : SyscallEventState
+    interface Raw : SyscallEventState
 
     /** Inspection finished; individual operand failures remain evidence, not proof of completeness. */
-    public interface Resolved : SyscallEventState
+    interface Resolved : SyscallEventState
 }
 
 /**
@@ -38,17 +38,15 @@ public sealed interface SyscallEventState {
  * @param paths The list of resolved filesystem paths extracted from the tracee's memory.
  * @param stackTrace The captured JVM stack trace of the triggering thread, if available.
  */
-@OptIn(ExperimentalStdlibApi::class)
-@JvmExposeBoxed
-public class SyscallEvent<out S : SyscallEventState>(
-    public val tid: Tid,
-    public val syscallName: String,
+internal class SyscallEvent<out S : SyscallEventState>(
+    val tid: Tid,
+    val syscallName: String,
     args: List<Long>,
     paths: List<String> = emptyList(),
     stackTrace: List<String>? = null,
 ) {
-    public val args: List<Long> = java.util.List.copyOf(args)
-    public val pathResolution: PathResolution =
+    val args: List<Long> = java.util.List.copyOf(args)
+    val pathResolution: PathResolution =
         if (paths is SyscallPaths && paths.syscallName == syscallName) paths.resolution else legacyPathResolution(syscallName, paths)
     internal val connectResolution: ConnectResolution =
         if (paths is SyscallPaths && paths.syscallName == syscallName && paths.connectArguments == this.args) paths.connect else legacyConnectResolution(syscallName)
@@ -58,8 +56,8 @@ public class SyscallEvent<out S : SyscallEventState>(
         if (paths is SyscallPaths && paths.syscallName == syscallName) paths.openerExecutable else null
     internal val openHowFlags: Long? =
         if (paths is SyscallPaths && paths.syscallName == syscallName) paths.openHowFlags else null
-    public val paths: List<String> = SyscallPaths(syscallName, pathResolution, connectResolution, this.args, execArgvResolution, openerExecutable, openHowFlags)
-    public val stackTrace: List<String>? = stackTrace?.let { java.util.List.copyOf(it) }
+    val paths: List<String> = SyscallPaths(syscallName, pathResolution, connectResolution, this.args, execArgvResolution, openerExecutable, openHowFlags)
+    val stackTrace: List<String>? = stackTrace?.let { java.util.List.copyOf(it) }
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -93,7 +91,7 @@ public class SyscallEvent<out S : SyscallEventState>(
         return "SyscallEvent(tid=$tid, syscallName=$syscallName, args=$args, paths=$paths, stackTrace=${stackTrace ?: "none"}, pathResolution=$pathResolution)"
     }
 
-    public companion object {
+    companion object {
         internal fun <S : SyscallEventState> fromEvidence(
             tid: Tid,
             syscallName: String,
@@ -124,11 +122,9 @@ public class SyscallEvent<out S : SyscallEventState>(
             )
         }
 
-        @OptIn(ExperimentalStdlibApi::class)
         @JvmStatic
-        @JvmExposeBoxed
         @JvmOverloads
-        public fun <S : SyscallEventState> fromResolution(
+        fun <S : SyscallEventState> fromResolution(
             tid: Tid,
             syscallName: String,
             args: List<Long>,

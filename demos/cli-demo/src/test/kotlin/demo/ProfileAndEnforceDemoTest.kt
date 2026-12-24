@@ -38,7 +38,7 @@ class ProfileAndEnforceDemoTest {
     }
     @Test
     fun `incomplete observation cannot compile an enforcement policy`() {
-        val incomplete = ProfilingResult("diagnostic", BillOfBehavior(), emptyMap())
+        val incomplete = ProfilingResult("diagnostic", BillOfBehavior())
         assertFailsWith<IncompleteProfileException> { compileProfileForDemo(incomplete) }
     }
 

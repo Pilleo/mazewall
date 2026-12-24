@@ -1,6 +1,6 @@
 package io.mazewall.profiler.internal
 
-import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.SocketFamily
 import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.NetworkEndpoint
 import java.net.InetAddress
@@ -29,9 +29,9 @@ internal object SockaddrDecoder {
         if (bytes.size !in FAMILY_BYTES..MAX_BYTES) return failed(ConnectResolution.Reason.INVALID_ARGUMENTS, "invalid sockaddr size")
         val buffer = ByteBuffer.wrap(bytes).order(order)
         val family = buffer.short.toInt() and FAMILY_MASK
-        return when (family) {
-            NativeConstants.AF_UNSPEC -> ConnectResolution.NotApplicable
-            NativeConstants.AF_INET ->
+        return when (val parsed = SocketFamily.fromRaw(family)) {
+            SocketFamily.Unspec -> ConnectResolution.NotApplicable
+            SocketFamily.Inet ->
                 if (bytes.size <
                 INET_BYTES
                 ) {
@@ -39,16 +39,16 @@ internal object SockaddrDecoder {
                 } else {
                     endpoint(InetAddress.getByAddress(bytes.copyOfRange(IPV4_ADDRESS_OFFSET, IPV4_ADDRESS_END)).hostAddress, port(bytes))
                 }
-            NativeConstants.AF_INET6 -> if (bytes.size < INET6_BYTES) {
+            SocketFamily.Inet6 -> if (bytes.size < INET6_BYTES) {
                 truncated()
             } else {
                 val host = InetAddress.getByAddress(bytes.copyOfRange(IPV6_ADDRESS_OFFSET, IPV6_SCOPE_OFFSET)).hostAddress
                 val scope = buffer.getInt(IPV6_SCOPE_OFFSET)
                 endpoint(if (scope == 0) host else "$host%${Integer.toUnsignedString(scope)}", port(bytes))
             }
-            NativeConstants.AF_UNIX -> unix(bytes)
-            NativeConstants.AF_NETLINK -> endpoint("netlink:", null)
-            else -> failed(ConnectResolution.Reason.UNSUPPORTED_FAMILY, "unsupported CONNECT address family $family")
+            SocketFamily.Unix -> unix(bytes)
+            SocketFamily.Netlink -> endpoint("netlink:", null)
+            is SocketFamily.Unknown -> failed(ConnectResolution.Reason.UNSUPPORTED_FAMILY, "unsupported CONNECT address family ${parsed.rawFamily}")
         }
     }
 

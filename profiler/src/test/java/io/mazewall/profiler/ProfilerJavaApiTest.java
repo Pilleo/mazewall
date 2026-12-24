@@ -101,7 +101,7 @@ class ProfilerJavaApiTest {
         assertThrows(IncompleteProfileException.class, behavior::toDsl);
 
         var coverage = ProfilingCoverage.Companion.infer(
-                ProfileStrategy.USER_NOTIF, "test", false, List.of(), StackAttribution.SKIPPED,
+                ProfileStrategy.USER_NOTIF, "test", false, StackAttribution.SKIPPED,
                 0, true, new ProfileEnvironment("test", new EbpfLoad.Denied("test"), null, null));
         assertNotNull(behavior.toPolicy(base, cwd, coverage));
         assertNotNull(behavior.toDsl("Policy.PURE_COMPUTE_UNSAFE", base, cwd, coverage));
@@ -164,34 +164,9 @@ class ProfilerJavaApiTest {
         try (var defaultProfiler = MazewallProfiler.open()) {
             assertNotNull(defaultProfiler);
         }
-        assertNotNull(EbpfCapability.probe());
-        assertNotNull(AddressFamily.fromRaw(2));
-        assertNotNull(ObservedSyscall.parse("openat"));
-        assertNotNull(UringOp.parse("openat"));
-        assertNotNull(FsEffect.ofUring(UringOp.parse("openat"), List.of("/tmp/x")));
-
-        var tid = new io.mazewall.platform.lifecycle.Tid(7);
-        var socketEvent = new TraceEvent.Socket(tid, 2, 1, 6, null);
-        assertEquals(7, socketEvent.getTid().getValue());
-        assertEquals(1, socketEvent.getSocketType().getRaw());
-        assertEquals(6, socketEvent.getIpProtocol().getRaw());
-
-        var mmapEvent = new TraceEvent.Mmap(
-                tid, 0L, 4096L, new MmapProtection(4), new MmapFlags(2), new MmapFileDescriptor(-1), 0L, null
-        );
-        assertEquals(7, mmapEvent.getTid().getValue());
-        assertEquals(4, mmapEvent.getProtection().getBits());
-        assertEquals(2, mmapEvent.getMappingFlags().getBits());
-        assertEquals(-1, mmapEvent.getFileDescriptor().getValue());
-
-        assertNotNull(ProfileObservation.fromTraceEvent(socketEvent));
-        var syscallEvent = SyscallEvent.<SyscallEventState.Resolved>fromResolution(
-                tid, "openat", List.of(), PathResolution.NotApplicable.INSTANCE
-        );
-        assertNotNull(syscallEvent);
 
         var coverage = ProfilingCoverage.infer(
-                ProfileStrategy.USER_NOTIF, "test", false, List.of(), StackAttribution.SKIPPED,
+                ProfileStrategy.USER_NOTIF, "test", false, StackAttribution.SKIPPED,
                 0, true, new ProfileEnvironment("test", new EbpfLoad.Denied("test"), null, null)
         );
         assertNotNull(coverage);

@@ -29,7 +29,7 @@ class TraceEventAndSessionEventTest {
         assertEquals(104, errorReplied.errno)
     }
 
-    data class TraceEventCase(
+    internal data class TraceEventCase(
         val syscallName: String,
         val args: LongArray,
         val paths: List<String>,
@@ -40,7 +40,7 @@ class TraceEventAndSessionEventTest {
 
     @ParameterizedTest(name = "TraceEvent instantiation for {0}")
     @MethodSource("traceEventCases")
-    fun `trace event factory instantiates expected subtype with equal invoke copy`(case: TraceEventCase) {
+    internal fun `trace event factory instantiates expected subtype with equal invoke copy`(case: TraceEventCase) {
         val event = TraceEvent(
             tidValue = 1234,
             syscallName = case.syscallName,
@@ -63,7 +63,8 @@ class TraceEventAndSessionEventTest {
 
     companion object {
         @JvmStatic
-        fun traceEventCases(): Stream<TraceEventCase> =
+        @JvmName("traceEventCases")
+        internal fun traceEventCases(): Stream<TraceEventCase> =
             Stream.of(
             TraceEventCase(
                 syscallName = "OPENAT",

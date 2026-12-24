@@ -8,34 +8,32 @@ import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.compiler.ObservedTransportProtocol
 
 /** Which collector produced an observation. Strategies are not interchangeable. */
-public enum class ObservationSource {
+internal enum class ObservationSource {
     USER_NOTIF,
     STRACE,
     EBPF,
 }
 
 /** Correlation key for merging collectors (eBPF + USER_NOTIF) later. */
-@OptIn(ExperimentalStdlibApi::class)
-@JvmExposeBoxed
-public data class ObservationCorrelation(
+internal data class ObservationCorrelation(
     val tgid: Int,
     val tid: Tid,
     val ktimeNs: Long? = null,
 )
 
 /** Result of decoding the exact flags operand reported by a tracing backend. */
-public sealed interface OpenFlagsEvidence {
-    public val value: Long
+internal sealed interface OpenFlagsEvidence {
+    val value: Long
 
-    public data class Complete(
+    data class Complete(
         override val value: Long,
     ) : OpenFlagsEvidence
 
-    public class Incomplete(
+    class Incomplete(
         override val value: Long,
         unknownSymbols: Set<String>,
     ) : OpenFlagsEvidence {
-        public val unknownSymbols: Set<String> = java.util.Set.copyOf(unknownSymbols)
+        val unknownSymbols: Set<String> = java.util.Set.copyOf(unknownSymbols)
 
         init {
             require(unknownSymbols.isNotEmpty()) { "incomplete open flags need an unknown symbol" }
@@ -59,30 +57,30 @@ public sealed interface OpenFlagsEvidence {
  * typed evidence while retaining the paths projection and its syscall name or io_uring opcode;
  * explicitly replacing paths with an ordinary list uses the legacy resolution adapter.
  */
-public sealed interface ProfileObservation {
-    public val correlation: ObservationCorrelation
-    public val source: ObservationSource
-    public val paths: List<String>
-    public val pathResolution: PathResolution
+internal sealed interface ProfileObservation {
+    val correlation: ObservationCorrelation
+    val source: ObservationSource
+    val paths: List<String>
+    val pathResolution: PathResolution
 
-    public class Syscall(
+    class Syscall(
         override val correlation: ObservationCorrelation,
         override val source: ObservationSource,
-        public val name: String,
+        val name: String,
         args: List<Long> = emptyList(),
         paths: List<String> = emptyList(),
         openFlags: Long? = null,
         /** Tier E semantic context; null for unattributed observations. */
-        public val contextId: Long? = null,
-        public val openFlagsEvidence: OpenFlagsEvidence? = openFlags?.let(OpenFlagsEvidence::Complete),
+        val contextId: Long? = null,
+        val openFlagsEvidence: OpenFlagsEvidence? = openFlags?.let(OpenFlagsEvidence::Complete),
     ) : ProfileObservation {
-        public val args: List<Long> = java.util.List.copyOf(args)
+        val args: List<Long> = java.util.List.copyOf(args)
 
         /**
          * Legacy numeric projection. It is available only when [openFlagsEvidence] is complete;
          * callers that need to reason about unresolved flags must use the typed evidence.
          */
-        public val openFlags: Long? = (openFlagsEvidence as? OpenFlagsEvidence.Complete)?.value ?: openFlags?.takeIf { openFlagsEvidence == null }
+        val openFlags: Long? = (openFlagsEvidence as? OpenFlagsEvidence.Complete)?.value ?: openFlags?.takeIf { openFlagsEvidence == null }
         override val pathResolution: PathResolution = paths.resolutionFor("syscall:$name") ?: legacyPathResolution(name, paths)
         internal val execArgvResolution: ExecArgvResolution =
             (paths as? ObservationPaths)?.takeIf { it.operation == "syscall:$name" }?.execArgv ?: legacyExecArgvResolution(name)
@@ -123,7 +121,7 @@ public sealed interface ProfileObservation {
                 openFlagsEvidence,
             )
 
-        public fun copy(
+        fun copy(
             correlation: ObservationCorrelation = this.correlation,
             source: ObservationSource = this.source,
             name: String = this.name,
@@ -147,19 +145,19 @@ public sealed interface ProfileObservation {
             }
         }
 
-        public operator fun component1(): ObservationCorrelation = correlation
+        operator fun component1(): ObservationCorrelation = correlation
 
-        public operator fun component2(): ObservationSource = source
+        operator fun component2(): ObservationSource = source
 
-        public operator fun component3(): String = name
+        operator fun component3(): String = name
 
-        public operator fun component4(): List<Long> = args
+        operator fun component4(): List<Long> = args
 
-        public operator fun component5(): List<String> = paths
+        operator fun component5(): List<String> = paths
 
-        public operator fun component6(): Long? = openFlags
+        operator fun component6(): Long? = openFlags
 
-        public operator fun component7(): Long? = contextId
+        operator fun component7(): Long? = contextId
 
         override fun equals(other: Any?): Boolean =
             other is Syscall &&
@@ -192,10 +190,10 @@ public sealed interface ProfileObservation {
             "Syscall(correlation=$correlation, source=$source, name=$name, args=$args, paths=$paths, openFlags=${openFlags ?: "none"}, contextId=${contextId ?: "none"}, openFlagsEvidence=${openFlagsEvidence ?: "none"}, pathResolution=$pathResolution)"
     }
 
-    public class IoUring(
+    class IoUring(
         override val correlation: ObservationCorrelation,
         override val source: ObservationSource,
-        public val opcode: String,
+        val opcode: String,
         paths: List<String> = emptyList(),
     ) : ProfileObservation {
         override val pathResolution: PathResolution = paths.resolutionFor("uring:$opcode") ?: legacyPathResolution(opcode, paths, if (UringOp.parse(opcode).isPathBearing()) 1 else 0)
@@ -203,7 +201,7 @@ public sealed interface ProfileObservation {
 
         internal fun withPathResolution(resolution: PathResolution): IoUring = IoUring(correlation, source, opcode, ObservationPaths("uring:$opcode", resolution))
 
-        public fun copy(
+        fun copy(
             correlation: ObservationCorrelation = this.correlation,
             source: ObservationSource = this.source,
             opcode: String = this.opcode,
@@ -213,13 +211,13 @@ public sealed interface ProfileObservation {
             return if (opcode == this.opcode && paths === this.paths) copied.withPathResolution(pathResolution) else copied
         }
 
-        public operator fun component1(): ObservationCorrelation = correlation
+        operator fun component1(): ObservationCorrelation = correlation
 
-        public operator fun component2(): ObservationSource = source
+        operator fun component2(): ObservationSource = source
 
-        public operator fun component3(): String = opcode
+        operator fun component3(): String = opcode
 
-        public operator fun component4(): List<String> = paths
+        operator fun component4(): List<String> = paths
 
         override fun equals(other: Any?): Boolean = other is IoUring && correlation == other.correlation && source == other.source && opcode == other.opcode && pathResolution == other.pathResolution
 
@@ -234,10 +232,10 @@ public sealed interface ProfileObservation {
         override fun toString(): String = "IoUring(correlation=$correlation, source=$source, opcode=$opcode, paths=$paths, pathResolution=$pathResolution)"
     }
 
-    public class Connect(
+    class Connect(
         override val correlation: ObservationCorrelation,
         override val source: ObservationSource,
-        public val endpoint: NetworkEndpoint,
+        val endpoint: NetworkEndpoint,
         paths: List<String> = emptyList(),
     ) : ProfileObservation {
         override val pathResolution: PathResolution = paths.resolutionFor("connect") ?: legacyPathResolution("CONNECT", paths, 0)
@@ -250,7 +248,7 @@ public sealed interface ProfileObservation {
         internal fun withTransportProtocol(protocol: ObservedTransportProtocol?): Connect =
             Connect(correlation, source, endpoint, ObservationPaths("connect", pathResolution, transportProtocol = protocol))
 
-        public fun copy(
+        fun copy(
             correlation: ObservationCorrelation = this.correlation,
             source: ObservationSource = this.source,
             endpoint: NetworkEndpoint = this.endpoint,
@@ -260,13 +258,13 @@ public sealed interface ProfileObservation {
             return if (paths === this.paths) copied.withPathResolution(pathResolution).withTransportProtocol(transportProtocol) else copied
         }
 
-        public operator fun component1(): ObservationCorrelation = correlation
+        operator fun component1(): ObservationCorrelation = correlation
 
-        public operator fun component2(): ObservationSource = source
+        operator fun component2(): ObservationSource = source
 
-        public operator fun component3(): NetworkEndpoint = endpoint
+        operator fun component3(): NetworkEndpoint = endpoint
 
-        public operator fun component4(): List<String> = paths
+        operator fun component4(): List<String> = paths
 
         override fun equals(other: Any?): Boolean =
             other is Connect &&
@@ -288,10 +286,10 @@ public sealed interface ProfileObservation {
         override fun toString(): String = "Connect(correlation=$correlation, source=$source, endpoint=$endpoint, paths=$paths, pathResolution=$pathResolution)"
     }
 
-    public companion object {
+    companion object {
         @JvmStatic
         @JvmOverloads
-        public fun fromSyscallEvent(
+        fun fromSyscallEvent(
             event: SyscallEvent<SyscallEventState.Resolved>,
             source: ObservationSource = ObservationSource.USER_NOTIF,
             tgid: Int = 0,
@@ -299,7 +297,7 @@ public sealed interface ProfileObservation {
 
         @JvmStatic
         @JvmOverloads
-        public fun fromTraceEvent(
+        fun fromTraceEvent(
             event: TraceEvent,
             source: ObservationSource = ObservationSource.USER_NOTIF,
             tgid: Int = 0,
