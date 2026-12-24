@@ -81,6 +81,7 @@ flowchart LR
 ## Subsystem Index
 
 - [Architecture Atlas & Sprawl Ledger](atlas.md) (auto-generated L1 baseline)
+- [Zoom-Out Audit & 10-Minute Presentation Guide](zoom-out-guide.md)
 - [Security Model & Threat Boundaries](security-model.md)
 - [BPF Compilation & Enforcer Installation](enforcer-bpf.md)
 - [Landlock, Prepared Workers & FD Ownership](enforcer-landlock-workers.md)
