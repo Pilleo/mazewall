@@ -2,7 +2,10 @@ package io.mazewall.profiler.internal.engine
 
 import io.mazewall.ffi.networking.UnixPeerCredentials
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.seccomp.daemon.DaemonLivenessConfig
 import io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
+import io.mazewall.platform.subprocess.ParentPidfd
 import java.io.IOException
 
 internal interface DaemonRunner {
@@ -14,22 +17,45 @@ internal class RealDaemonRunner(
     // SUPPRESSION-RATIONALE: [host-boundary] Non-owning default reader over daemon stdin; closing it would close System.in.
     @Suppress("MissingUseCall")
     private val stdinReader: java.io.Reader = System.`in`.reader(),
-    private val engineFactory: (String) -> ProfilerDaemonEngine = {
-        val parentPid =
-            ProcessHandle
-                .current()
-                .parent()
-                .orElseThrow()
-                .pid()
+    private val engineFactory: ((String) -> ProfilerDaemonEngine)? = null,
+    private val registerShutdownHook: (Thread) -> Unit = Runtime.getRuntime()::addShutdownHook,
+    private val removeShutdownHook: (Thread) -> Unit = Runtime.getRuntime()::removeShutdownHook,
+) : DaemonRunner {
+    override fun runDaemon(args: Array<String>) {
+        if (args.isEmpty()) {
+            System.err.println("Usage: ProfilerDaemon <socket_path>")
+            exitFn(1)
+            return
+        }
+        val socketPath = args[0]
+        val customFactory = engineFactory
+        if (customFactory != null) {
+            runConfiguredEngine(customFactory(socketPath))
+            return
+        }
         val native = LinuxNative.snapshot()
-        val parentPidInt = Math.toIntExact(parentPid)
+        val pinnedParent = ParentPidfd.pinCurrentParent(native)
+        try {
+            runConfiguredEngine(createProductionEngine(socketPath, native, pinnedParent))
+        } finally {
+            pinnedParent.close(native)
+        }
+    }
+
+    private fun createProductionEngine(
+        socketPath: String,
+        native: NativeEngine,
+        pinnedParent: ParentPidfd.PinnedParent,
+    ): ProfilerDaemonEngine {
+        val parentPidInt = pinnedParent.pid
+        val parentPid = parentPidInt.toLong()
         val parentPgid =
             native.process
                 .getpgid(parentPidInt)
                 .getOrThrow("getpgid(parent=$parentPidInt)")
                 .toInt()
-        ProfilerDaemonEngine(
-            socketPath = it,
+        return ProfilerDaemonEngine(
+            socketPath = socketPath,
             prewarmPreparation = true,
             peerAuthenticator = { socket -> UnixPeerCredentials.verifyPeer(native, socket, parentPid) },
             beforeReady = {
@@ -43,22 +69,13 @@ internal class RealDaemonRunner(
                     hostTargetPgid = parentPgid,
                 )
             },
+            liveness = DaemonLivenessConfig(parentPidfd = pinnedParent.pidfd, enableEventfdWakeup = true),
         )
-    },
-    private val registerShutdownHook: (Thread) -> Unit = Runtime.getRuntime()::addShutdownHook,
-    private val removeShutdownHook: (Thread) -> Unit = Runtime.getRuntime()::removeShutdownHook,
-) : DaemonRunner {
+    }
+
     // SUPPRESSION-RATIONALE: [daemon-boundary] Daemon main boundary must fail closed on any uncaught startup/run error.
     @Suppress("TooGenericExceptionCaught")
-    override fun runDaemon(args: Array<String>) {
-        if (args.isEmpty()) {
-            System.err.println("Usage: ProfilerDaemon <socket_path>")
-            exitFn(1)
-            return
-        }
-        val socketPath = args[0]
-        val engine = engineFactory(socketPath)
-
+    private fun runConfiguredEngine(engine: ProfilerDaemonEngine) {
         val hook = Thread { engine.triggerGlobalShutdown("JVM Shutdown Hook") }
         registerShutdownHook(hook)
 
