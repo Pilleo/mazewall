@@ -141,7 +141,7 @@ class OwnedStackScopingPackagedAccessTest {
     @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "mazewall.managed.t4.fixture.classpath", matches = ".+")
     fun `managed t4 fixture proves checked original native ownership`() {
         val classpath = requireNotNull(System.getProperty("mazewall.managed.t4.fixture.classpath")).split(java.io.File.pathSeparator)
-        assertEquals(7, classpath.size)
+        assertEquals(5, classpath.size)
         val definitions = assertUniqueEffectiveDefinitions(classpath)
         val output = runChild(classpath, "t4")
         println(output)
@@ -155,7 +155,7 @@ class OwnedStackScopingPackagedAccessTest {
     @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "mazewall.managed.t4.fixture.classpath", matches = ".+")
     fun `managed t4 fixture preserves checked helper history retirement`() {
         val classpath = requireNotNull(System.getProperty("mazewall.managed.t4.fixture.classpath")).split(java.io.File.pathSeparator)
-        assertEquals(7, classpath.size)
+        assertEquals(5, classpath.size)
         val definitions = assertUniqueEffectiveDefinitions(classpath)
         val supportManifest = java.nio.file.Path
             .of(requireNotNull(System.getProperty("mazewall.managed.t4.fixture.supportManifest")) { "mazewall.managed.t4.fixture.supportManifest required" })
@@ -375,7 +375,7 @@ class OwnedStackScopingPackagedAccessTest {
     @Test
     fun `actual final jar child accepts the seven role component baseline`() {
         val classpath = requireNotNull(System.getProperty("mazewall.managed.fixture.classpath")).split(java.io.File.pathSeparator)
-        assertEquals(7, classpath.size)
+        assertEquals(5, classpath.size)
         val definitions = assertUniqueEffectiveDefinitions(classpath)
         val output = runChild(classpath, "valid")
         assertTrue(output.contains("MANAGED_COMPONENT_VALID"))
@@ -447,7 +447,7 @@ class OwnedStackScopingPackagedAccessTest {
         val classpath = requireNotNull(System.getProperty("mazewall.managed.fixture.classpath")).split(java.io.File.pathSeparator).toMutableList()
         val member = "io/mazewall/ffi/internal/OwnedStackScopingPackagedWorkload.class"
         val bytes = java.util.jar
-            .JarFile(classpath[6])
+            .JarFile(classpath[4])
             .use { jar -> jar.getInputStream(jar.getJarEntry(member)).readAllBytes() }
         val jar = java.nio.file.Files
             .createTempFile(
@@ -465,7 +465,7 @@ class OwnedStackScopingPackagedAccessTest {
             output.write(bytes)
             output.closeEntry()
         }
-        classpath[5] = jar.toRealPath().toString()
+        classpath[3] = jar.toRealPath().toString()
         val failure = org.junit.jupiter.api
             .assertThrows<IllegalStateException> { assertUniqueEffectiveDefinitions(classpath) }
         assertTrue(failure.message.orEmpty().contains(member))
@@ -499,7 +499,7 @@ class OwnedStackScopingPackagedAccessTest {
             output.write("unreviewed.Provider\n".toByteArray())
             output.closeEntry()
         }
-        classpath[5] = jar.toRealPath().toString()
+        classpath[3] = jar.toRealPath().toString()
         val failure = org.junit.jupiter.api
             .assertThrows<IllegalStateException> { assertUniqueEffectiveDefinitions(classpath) }
         assertTrue(failure.message.orEmpty().contains("unexpected service"))
@@ -525,7 +525,7 @@ class OwnedStackScopingPackagedAccessTest {
                 .newOutputStream(jar),
                     manifest,
             ).use { }
-        classpath[5] = jar.toRealPath().toString()
+        classpath[3] = jar.toRealPath().toString()
         assertTrue(runChild(classpath, "reject").contains("MANAGED_REJECTED:live deployment: managed manifest classpath"))
     }
 

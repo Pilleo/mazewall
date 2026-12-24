@@ -31,8 +31,7 @@ final class ProductionDeploymentVerifier {
     private static final String PINNED_ARCH = "amd64";
 
     static final List<String> MANAGED_ROLES = List.of(
-            "helper", "enforcer", "kotlin_stdlib", "serialization_core",
-            "serialization_json", "jetbrains_annotations", "managed_fixture");
+            "helper", "enforcer", "kotlin_stdlib", "jetbrains_annotations", "managed_fixture");
 
     static final List<String> BASE_NATIVE_ROLES = List.of(
             "agent", "helper", "java", "release", "modules",
@@ -367,8 +366,6 @@ final class ProductionDeploymentVerifier {
                     "helper", List.of("io.mazewall.ffi.internal.LiveStackBootstrap", "io.mazewall.ffi.internal.RealNativeStackContexts"),
                     "enforcer", List.of("io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap", "io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt"),
                     "kotlin_stdlib", List.of("kotlin.jvm.internal.Intrinsics"),
-                    "serialization_core", List.of("kotlinx.serialization.KSerializer"),
-                    "serialization_json", List.of("kotlinx.serialization.json.Json"),
                     "jetbrains_annotations", List.of("org.jetbrains.annotations.NotNull"),
                     "managed_fixture", List.of(
                             "io.mazewall.ffi.internal.OwnedStackScopingPackagedFixture",

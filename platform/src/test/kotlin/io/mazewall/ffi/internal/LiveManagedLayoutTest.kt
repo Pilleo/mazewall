@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test
 import java.util.Optional
 
 class LiveManagedLayoutTest {
-    private val managed = listOf("helper", "enforcer", "kotlin_stdlib", "serialization_core", "serialization_json", "jetbrains_annotations", "managed_fixture")
+    private val managed = listOf("helper", "enforcer", "kotlin_stdlib", "jetbrains_annotations", "managed_fixture")
     private val native = listOf("agent", "helper", "java", "release", "modules", "libjvm", "libjava", "libnio", "libc", "loader")
 
     private fun identity(

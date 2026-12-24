@@ -38,8 +38,6 @@ public abstract class ConfinedFixtureClasspathArgumentProvider implements Comman
                 getPlatformJar().getSingleFile().getCanonicalPath(),
                 getEnforcerJar().get().getAsFile().getCanonicalPath(),
                 dependency(Pattern.compile("^kotlin-stdlib-[0-9].*\\.jar$")),
-                dependency(Pattern.compile("^kotlinx-serialization-core-jvm-[0-9].*\\.jar$")),
-                dependency(Pattern.compile("^kotlinx-serialization-json-jvm-[0-9].*\\.jar$")),
                 dependency(Pattern.compile("^kotlinx-coroutines-core-jvm-[0-9].*\\.jar$")),
                 dependency(Pattern.compile("^slf4j-api-[0-9].*\\.jar$"))
             );

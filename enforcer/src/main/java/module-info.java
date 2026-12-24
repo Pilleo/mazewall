@@ -1,8 +1,6 @@
 module io.mazewall.enforcer {
     requires transitive kotlin.stdlib;
     requires transitive io.mazewall.platform;
-    requires kotlinx.serialization.core;
-    requires kotlinx.serialization.json;
     requires static kotlinx.coroutines.core;
     requires static org.jetbrains.annotations;
     requires java.logging;

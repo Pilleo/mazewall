@@ -9,11 +9,6 @@ import io.mazewall.enforcer.api.hasWorkerFilesystemIntent
 import io.mazewall.platform.lifecycle.SandboxedPath
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 
 /** The schema encodes the existing definition; compilation remains the canonical BPF pipeline. */
 internal object CanonicalPolicyJson {
@@ -25,7 +20,9 @@ internal object CanonicalPolicyJson {
     private val FS_REQUIRED = setOf("kind", "read", "write")
     private val FS_OPTIONAL = setOf("execute")
 
-    fun encode(artifact: CanonicalPolicyArtifact): String {
+    fun encode(artifact: CanonicalPolicyArtifact): String = toJsonObject(artifact).toJson()
+
+    fun toJsonObject(artifact: CanonicalPolicyArtifact): ArtifactJson.Obj {
         val policy = artifact.definition
         require(
             policy.enforceFilesystemLandlock ||
@@ -33,7 +30,7 @@ internal object CanonicalPolicyJson {
         ) {
             "Disabled filesystem enforcement cannot carry grants"
         }
-        return buildJsonObject {
+        return buildArtifactJsonObject {
             put("formatVersion", VERSION)
             put(
                 "scope",
@@ -46,9 +43,9 @@ internal object CanonicalPolicyJson {
             put("defaultAction", encodeAction(policy.defaultAction))
             put(
                 "syscalls",
-                JsonArray(
+                ArtifactJson.Arr(
                     policy.syscallActions.entries.sortedBy { it.key.name }.map { (syscall, action) ->
-                        buildJsonObject {
+                        buildArtifactJsonObject {
                             put("name", syscall.name)
                             put("action", encodeAction(action))
                         }
@@ -57,7 +54,7 @@ internal object CanonicalPolicyJson {
             )
             put(
                 "arguments",
-                buildJsonObject {
+                buildArtifactJsonObject {
                     put("executableMappings", policy.allowMmapExec)
                     put("nonThreadClone", policy.allowNonThreadClone)
                     put("unsafePrctl", policy.allowUnsafePrctl)
@@ -66,7 +63,7 @@ internal object CanonicalPolicyJson {
             )
             put(
                 "filesystem",
-                buildJsonObject {
+                buildArtifactJsonObject {
                     put(
                         "kind",
                         when {
@@ -85,7 +82,7 @@ internal object CanonicalPolicyJson {
             if (policy.requiresLandlockNet) {
                 put(
                     "network",
-                    buildJsonObject {
+                    buildArtifactJsonObject {
                         put("tcpConnect", encodeTcpPortPolicy(policy.tcpConnectPolicy))
                         put("tcpBind", encodeTcpPortPolicy(policy.tcpBindPolicy))
                     },
@@ -93,13 +90,13 @@ internal object CanonicalPolicyJson {
             }
             put(
                 "diagnostics",
-                buildJsonObject {
+                buildArtifactJsonObject {
                     put("phrases", strings(policy.customViolationPhrases))
                     put(
                         "regexes",
-                        JsonArray(
+                        ArtifactJson.Arr(
                             policy.customViolationRegexes.map { expression ->
-                                buildJsonObject {
+                                buildArtifactJsonObject {
                                     put("pattern", expression.pattern)
                                     put("options", strings(expression.options.map { it.name }.sorted()))
                                 }
@@ -108,17 +105,19 @@ internal object CanonicalPolicyJson {
                     )
                 },
             )
-        }.toString()
+        }
     }
 
-    fun decode(document: String): CanonicalPolicyArtifact {
-        val root = StrictArtifactJson.parse(document).fields(ROOT_REQUIRED, ROOT_OPTIONAL)
-        require(root.getValue("formatVersion").intValue() == VERSION) { "Unsupported policy artifact version" }
-        val runtime = RuntimeProfile.valueOf(root.getValue("runtime").stringValue())
-        return when (val scope = root.getValue("scope").stringValue()) {
-            "WORKER" -> CanonicalPolicyArtifact.Worker(runtime, definition<PolicyScope.ThreadLocalOnly>(root))
+    fun decode(document: String): CanonicalPolicyArtifact = decodeObject(StrictArtifactJson.parse(document))
+
+    fun decodeObject(root: ArtifactJson.Obj): CanonicalPolicyArtifact {
+        val checked = root.fields(ROOT_REQUIRED, ROOT_OPTIONAL)
+        require(checked.getValue("formatVersion").intValue() == VERSION) { "Unsupported policy artifact version" }
+        val runtime = RuntimeProfile.valueOf(checked.getValue("runtime").stringValue())
+        return when (val scope = checked.getValue("scope").stringValue()) {
+            "WORKER" -> CanonicalPolicyArtifact.Worker(runtime, definition<PolicyScope.ThreadLocalOnly>(checked))
             "PROCESS" -> {
-                val parsed = definition<PolicyScope.ProcessWideSafe>(root)
+                val parsed = definition<PolicyScope.ProcessWideSafe>(checked)
                 require(!parsed.hasWorkerFilesystemIntent()) { "Process artifacts cannot contain worker filesystem or TCP intent" }
                 CanonicalPolicyArtifact.Process(runtime, parsed)
             }
@@ -126,7 +125,7 @@ internal object CanonicalPolicyJson {
         }
     }
 
-    private fun <S : PolicyScope> definition(root: JsonObject): PolicyDefinition<S> {
+    private fun <S : PolicyScope> definition(root: ArtifactJson.Obj): PolicyDefinition<S> {
         val args = root.getValue("arguments").objectValue().fields("executableMappings", "nonThreadClone", "unsafePrctl", "cetLock")
         val filesystem = root.getValue("filesystem").objectValue().fields(FS_REQUIRED, FS_OPTIONAL)
         val reads = paths(filesystem, "read")
@@ -194,18 +193,18 @@ internal object CanonicalPolicyJson {
         )
     }
 
-    private fun encodeTcpPortPolicy(policy: TcpPortPolicy): JsonObject =
-        buildJsonObject {
+    private fun encodeTcpPortPolicy(policy: TcpPortPolicy): ArtifactJson.Obj =
+        buildArtifactJsonObject {
             when (policy) {
                 TcpPortPolicy.Unrestricted -> put("kind", "UNRESTRICTED")
                 is TcpPortPolicy.AllowPorts -> {
                     put("kind", "ALLOW_PORTS")
-                    put("ports", JsonArray(policy.ports.sorted().map { JsonPrimitive(it) }))
+                    put("ports", ArtifactJson.Arr(policy.ports.sorted().map { ArtifactJson.Num(it) }))
                 }
             }
         }
 
-    private fun decodeNetwork(root: JsonObject): Pair<TcpPortPolicy, TcpPortPolicy> {
+    private fun decodeNetwork(root: ArtifactJson.Obj): Pair<TcpPortPolicy, TcpPortPolicy> {
         val network = root["network"] ?: return TcpPortPolicy.Unrestricted to TcpPortPolicy.Unrestricted
         val obj = network.objectValue().fields("tcpConnect", "tcpBind")
         val connect = decodeTcpPortPolicy(obj.getValue("tcpConnect").objectValue())
@@ -216,7 +215,7 @@ internal object CanonicalPolicyJson {
         return connect to bind
     }
 
-    private fun decodeTcpPortPolicy(value: JsonObject): TcpPortPolicy =
+    private fun decodeTcpPortPolicy(value: ArtifactJson.Obj): TcpPortPolicy =
         when (val kind = value.getValue("kind").stringValue()) {
             "UNRESTRICTED" -> {
                 val _ = value.fields("kind")
@@ -235,7 +234,7 @@ internal object CanonicalPolicyJson {
         }
 
     private fun paths(
-        root: JsonObject,
+        root: ArtifactJson.Obj,
         key: String,
     ): Set<SandboxedPath> {
         val values = root.getValue(key).arrayValue().map { it.stringValue() }
@@ -251,10 +250,10 @@ internal object CanonicalPolicyJson {
         }.toSet()
     }
 
-    private fun strings(values: List<String>): JsonArray = JsonArray(values.map { JsonPrimitive(it) })
+    private fun strings(values: List<String>): ArtifactJson.Arr = ArtifactJson.Arr(values.map { ArtifactJson.Str(it) })
 
-    private fun encodeAction(action: SeccompAction): JsonObject =
-        buildJsonObject {
+    private fun encodeAction(action: SeccompAction): ArtifactJson.Obj =
+        buildArtifactJsonObject {
         val kind = when (action) {
             SeccompAction.ACT_ALLOW -> "ALLOW"
             SeccompAction.ACT_LOG -> "LOG"
@@ -279,7 +278,7 @@ internal object CanonicalPolicyJson {
         }
     }
 
-    private fun decodeAction(value: JsonObject): SeccompAction {
+    private fun decodeAction(value: ArtifactJson.Obj): SeccompAction {
         val kind = value.getValue("kind").stringValue()
         if (kind == "ERRNO" || kind == "TRACE") {
             val _ = value.fields("kind", "data")

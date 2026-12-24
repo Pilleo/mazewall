@@ -183,7 +183,7 @@ internal fun canonicalRequestValidation() {
 }
 
 internal fun buildManagedLayoutIdentity(mode: String): Pair<LiveStackBootstrap.LiveDeploymentIdentity, List<String>> {
-    val managed = listOf("helper", "enforcer", "kotlin_stdlib", "serialization_core", "serialization_json", "jetbrains_annotations", "managed_fixture")
+    val managed = listOf("helper", "enforcer", "kotlin_stdlib", "jetbrains_annotations", "managed_fixture")
     val native = listOf("agent", "helper", "java", "release", "modules", "libjvm", "libjava", "libnio", "libc", "loader")
     val actualClasspath = System.getProperty("java.class.path").split(File.pathSeparator)
     require(actualClasspath.size >= managed.size)
@@ -237,7 +237,7 @@ internal fun protectedOwner(
 ) {
     val agent = resolveVmAgentPath()
     val classpath = System.getProperty("java.class.path").split(File.pathSeparator)
-    check(classpath.size == 7)
+    check(classpath.size == 5)
     val requestedAgent = if (mode == "protected-reject-agent") agent.resolveSibling("not-the-agent.so") else agent
     val artifacts = mutableListOf(
         LiveStackBootstrap.ArtifactIdentity("agent", requestedAgent.toString(), "0".repeat(64), "00", "test-request"),
@@ -372,7 +372,7 @@ internal fun buildCheckedFixtureIdentity(
         LiveStackBootstrap.ArtifactIdentity(parts[0], parts[1], parts[2], parts[3], parts[4])
     }
     val byRole = artifacts.associateBy { it.role() }
-    val managedRoles = listOf("helper", "enforcer", "kotlin_stdlib", "serialization_core", "serialization_json", "jetbrains_annotations", "managed_fixture")
+    val managedRoles = listOf("helper", "enforcer", "kotlin_stdlib", "jetbrains_annotations", "managed_fixture")
     val classpath = managedRoles.map { checkNotNull(byRole[it]).canonicalPath() }
     val argumentsPath = Path.of(requireNotNull(System.getProperty("mazewall.fixture.vmArguments"))).toRealPath()
     val frozenArguments = Files.readAllLines(argumentsPath)

@@ -35,8 +35,6 @@ class CommandLineArgumentProvidersTest {
         val childEffectsJar = touch(tempDir.resolve("child-effects.jar"))
         val operationJar = touch(tempDir.resolve("operation.jar"))
         val stdlib = touch(cpDir.resolve("kotlin-stdlib-2.4.21.jar"))
-        val serCore = touch(cpDir.resolve("kotlinx-serialization-core-jvm-1.13.0.jar"))
-        val serJson = touch(cpDir.resolve("kotlinx-serialization-json-jvm-1.13.0.jar"))
         val coroutines = touch(cpDir.resolve("kotlinx-coroutines-core-jvm-1.11.0.jar"))
         val slf4j = touch(cpDir.resolve("slf4j-api-2.0.20.jar"))
         val unrelated = touch(cpDir.resolve("unrelated-1.0.jar"))
@@ -47,12 +45,12 @@ class CommandLineArgumentProvidersTest {
                 this.enforcerJar.set(enforcerJar.toFile())
                 this.childEffectsFixtureJar.set(childEffectsJar.toFile())
                 this.operationFixtureJar.set(operationJar.toFile())
-                this.runtimeFiles.from(unrelated.toFile(), slf4j.toFile(), coroutines.toFile(), serJson.toFile(), serCore.toFile(), stdlib.toFile())
+                this.runtimeFiles.from(unrelated.toFile(), slf4j.toFile(), coroutines.toFile(), stdlib.toFile())
             }
 
         val args = provider.asArguments().toList()
         val expectedCp =
-            listOf(platformJar, enforcerJar, stdlib, serCore, serJson, coroutines, slf4j)
+            listOf(platformJar, enforcerJar, stdlib, coroutines, slf4j)
                 .joinToString(File.pathSeparator) { it.toRealPath().toString() }
         assertEquals(
             listOf(
@@ -70,7 +68,7 @@ class CommandLineArgumentProvidersTest {
                 this.enforcerJar.set(enforcerJar.toFile())
                 this.childEffectsFixtureJar.set(childEffectsJar.toFile())
                 this.operationFixtureJar.set(operationJar.toFile())
-                this.runtimeFiles.from(stdlib.toFile(), serCore.toFile(), serJson.toFile(), coroutines.toFile())
+                this.runtimeFiles.from(stdlib.toFile(), coroutines.toFile())
             }
         assertThrows(IllegalStateException::class.java) { missingProvider.asArguments() }
 
@@ -82,7 +80,7 @@ class CommandLineArgumentProvidersTest {
                 this.enforcerJar.set(enforcerJar.toFile())
                 this.childEffectsFixtureJar.set(childEffectsJar.toFile())
                 this.operationFixtureJar.set(operationJar.toFile())
-                this.runtimeFiles.from(stdlib.toFile(), serCore.toFile(), serJson.toFile(), coroutines.toFile(), slf4j.toFile(), dupSlf4j.toFile())
+                this.runtimeFiles.from(stdlib.toFile(), coroutines.toFile(), slf4j.toFile(), dupSlf4j.toFile())
             }
         assertThrows(IllegalStateException::class.java) { duplicateProvider.asArguments() }
     }
@@ -94,8 +92,6 @@ class CommandLineArgumentProvidersTest {
         val enforcerJar = touch(tempDir.resolve("enforcer.jar"))
         val fixtureJar = touch(tempDir.resolve("fixture.jar"))
         val stdlib = touch(cpDir.resolve("kotlin-stdlib-2.4.21.jar"))
-        val serCore = touch(cpDir.resolve("kotlinx-serialization-core-jvm-1.13.0.jar"))
-        val serJson = touch(cpDir.resolve("kotlinx-serialization-json-jvm-1.13.0.jar"))
         val annotations = touch(cpDir.resolve("annotations-23.0.0.jar"))
 
         val provider =
@@ -103,11 +99,11 @@ class CommandLineArgumentProvidersTest {
                 this.platformJar.from(platformJar.toFile())
                 this.enforcerJar.set(enforcerJar.toFile())
                 this.fixtureJar.set(fixtureJar.toFile())
-                this.runtimeFiles.from(annotations.toFile(), serJson.toFile(), serCore.toFile(), stdlib.toFile())
+                this.runtimeFiles.from(annotations.toFile(), stdlib.toFile())
             }
 
         val expectedCp =
-            listOf(platformJar, enforcerJar, stdlib, serCore, serJson, annotations, fixtureJar)
+            listOf(platformJar, enforcerJar, stdlib, annotations, fixtureJar)
                 .joinToString(File.pathSeparator) { it.toRealPath().toString() }
         assertEquals(
             listOf("-Dmazewall.managed.fixture.classpath=$expectedCp"),
@@ -119,7 +115,7 @@ class CommandLineArgumentProvidersTest {
                 this.platformJar.from(platformJar.toFile())
                 this.enforcerJar.set(enforcerJar.toFile())
                 this.fixtureJar.set(fixtureJar.toFile())
-                this.runtimeFiles.from(stdlib.toFile(), serCore.toFile(), serJson.toFile())
+                this.runtimeFiles.from(stdlib.toFile())
             }
         assertThrows(IllegalStateException::class.java) { missingAnnotations.asArguments() }
 
@@ -129,7 +125,7 @@ class CommandLineArgumentProvidersTest {
                 this.platformJar.from(platformJar.toFile())
                 this.enforcerJar.set(enforcerJar.toFile())
                 this.fixtureJar.set(fixtureJar.toFile())
-                this.runtimeFiles.from(stdlib.toFile(), serCore.toFile(), serJson.toFile(), annotations.toFile(), dupAnnotations.toFile())
+                this.runtimeFiles.from(stdlib.toFile(), annotations.toFile(), dupAnnotations.toFile())
             }
         assertThrows(IllegalStateException::class.java) { duplicateProvider.asArguments() }
     }
@@ -189,15 +185,13 @@ class CommandLineArgumentProvidersTest {
         val t4EnforcerJar = touch(tempDir.resolve("t4-enforcer.jar"))
         val t4LayoutJar = touch(tempDir.resolve("t4-layout.jar"))
         val t4Stdlib = touch(t4Dir.resolve("kotlin-stdlib-2.4.21.jar"))
-        val t4SerCore = touch(t4Dir.resolve("kotlinx-serialization-core-jvm-1.13.0.jar"))
-        val t4SerJson = touch(t4Dir.resolve("kotlinx-serialization-json-jvm-1.13.0.jar"))
         val t4Annotations = touch(t4Dir.resolve("annotations-23.0.0.jar"))
         val t4Provider =
             objects.newInstance(ManagedT4FixtureArgumentProvider::class.java).apply {
                 fixtureFiles.from(t4FixtureJar.toFile())
                 enforcerJar.set(t4EnforcerJar.toFile())
                 managedLayoutFixtureJar.set(t4LayoutJar.toFile())
-                runtimeFiles.from(t4Stdlib.toFile(), t4SerCore.toFile(), t4SerJson.toFile(), t4Annotations.toFile())
+                runtimeFiles.from(t4Stdlib.toFile(), t4Annotations.toFile())
                 expectedPath.set(expectedT4.toRealPath().toString())
                 agentPath.set(agentT4.toRealPath().toString())
                 vmArgumentsPath.set(vmArgsT4.toRealPath().toString())
@@ -205,7 +199,7 @@ class CommandLineArgumentProvidersTest {
                 applicationRootPath.set(appRootT4.toRealPath().toString())
             }
         val expectedT4Cp =
-            listOf(t4FixtureJar, t4EnforcerJar, t4Stdlib, t4SerCore, t4SerJson, t4Annotations, t4LayoutJar)
+            listOf(t4FixtureJar, t4EnforcerJar, t4Stdlib, t4Annotations, t4LayoutJar)
                 .joinToString(File.pathSeparator) { it.toRealPath().toString() }
         assertEquals(
             listOf(
@@ -223,7 +217,7 @@ class CommandLineArgumentProvidersTest {
                 fixtureFiles.from(t4FixtureJar.toFile())
                 enforcerJar.set(t4EnforcerJar.toFile())
                 managedLayoutFixtureJar.set(t4LayoutJar.toFile())
-                runtimeFiles.from(t4Stdlib.toFile(), t4SerCore.toFile(), t4SerJson.toFile(), t4Annotations.toFile())
+                runtimeFiles.from(t4Stdlib.toFile(), t4Annotations.toFile())
             }
         assertThrows(IllegalStateException::class.java) { missingT4Expected.asArguments() }
 

@@ -36,8 +36,6 @@ public abstract class ManagedFixtureClasspathArgumentProvider implements Command
                 getPlatformJar().getSingleFile().getCanonicalPath(),
                 getEnforcerJar().get().getAsFile().getCanonicalPath(),
                 dependency(Pattern.compile("^kotlin-stdlib-[0-9].*\\.jar$")),
-                dependency(Pattern.compile("^kotlinx-serialization-core-jvm-[0-9].*\\.jar$")),
-                dependency(Pattern.compile("^kotlinx-serialization-json-jvm-[0-9].*\\.jar$")),
                 dependency(Pattern.compile("^annotations-[0-9].*\\.jar$")),
                 getFixtureJar().get().getAsFile().getCanonicalPath()
             );
