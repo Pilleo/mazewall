@@ -158,17 +158,19 @@ internal object PortalOperationGenerator {
         code.addStatement("val reader = %T(payload, %S)", codecReader, context)
         val reader = CodeBlock.of("reader")
         val names = NameAllocator().apply { newName("reader", "reader") }
-        when {
-            reply.kind is BoundaryTypes.Kind.UnitT -> code.addStatement("val build: () -> %T = { }", UNIT)
-            containsRecord(reply.kind) -> code.addStatement(
-                "val build: () -> %T = %L",
-                returnType,
-                decodeDeferred(reply.kind, reader, reply.nullable, types.returnType, types.bindings, names),
-            )
-            else -> {
-                code.addStatement("val value = %L", decode(reply.kind, reader, reply.nullable, types.returnType, types.bindings))
-                code.addStatement("val build: () -> %T = { value }", returnType)
-            }
+        when (val kind = reply.kind) {
+            BoundaryTypes.Kind.UnitT -> code.addStatement("val build: () -> %T = { }", UNIT)
+            is BoundaryTypes.Kind.Value ->
+                if (containsRecord(kind)) {
+                    code.addStatement(
+                        "val build: () -> %T = %L",
+                        returnType,
+                        decodeDeferred(kind, reader, reply.nullable, types.returnType, types.bindings, names),
+                    )
+                } else {
+                    code.addStatement("val value = %L", decode(kind, reader, reply.nullable, types.returnType, types.bindings))
+                    code.addStatement("val build: () -> %T = { value }", returnType)
+                }
         }
         code.addStatement("reader.requireExhausted()")
         code.addStatement("build")
