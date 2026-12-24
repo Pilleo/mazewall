@@ -1,7 +1,7 @@
 package io.mazewall.portal.worker
 
 import io.mazewall.portal.Capability
-import io.mazewall.portal.PortalMethod
+import io.mazewall.portal.wire.PortalMethod
 import java.util.LinkedHashMap
 
 internal typealias PortalDispatcherHandler =

@@ -2,7 +2,7 @@ package io.mazewall.portal.codegen
 
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.portal.PortalWorkerArtifact
-import io.mazewall.portal.WorkerBundleMaterializer
+import io.mazewall.portal.spi.WorkerBundleMaterializer
 import io.mazewall.portal.worker.verifyGeneratedWorkerConfiguration
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.RegularFileProperty

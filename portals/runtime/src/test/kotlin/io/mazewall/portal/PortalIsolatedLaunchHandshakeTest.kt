@@ -1,5 +1,10 @@
 package io.mazewall.portal
 
+import io.mazewall.portal.spi.PortalChannel
+import io.mazewall.portal.spi.PortalIsolatedLaunchIdentity
+import io.mazewall.portal.spi.PortalParentAuthorization
+import io.mazewall.portal.spi.PortalWorkerGeneration
+import io.mazewall.portal.spi.PortalWorkerReady
 import org.junit.jupiter.api.Test
 import java.util.UUID
 import kotlin.test.assertEquals

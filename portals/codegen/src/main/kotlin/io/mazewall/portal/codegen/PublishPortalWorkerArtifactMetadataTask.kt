@@ -2,8 +2,8 @@ package io.mazewall.portal.codegen
 
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.MazewallInternal
-import io.mazewall.portal.PortalWorkerArtifactCatalog
-import io.mazewall.portal.PortalWorkerBundleFormat
+import io.mazewall.portal.spi.PortalWorkerArtifactCatalog
+import io.mazewall.portal.spi.PortalWorkerBundleFormat
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty

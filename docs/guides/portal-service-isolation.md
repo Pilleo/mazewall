@@ -299,7 +299,7 @@ only registered selectors, measured generation/resource identities, a launch
 nonce, and its remaining startup budget. It cannot provide a command, path,
 credential, or wider timeout.
 
-Run `io.mazewall.portal.PortalIsolatedLauncherMain` from the exact installed
+Run `io.mazewall.portal.internal.PortalIsolatedLauncherMain` from the exact installed
 runtime classpath with the registry path as its sole argument. The qualified
 systemd service used `Type=exec`, `KillMode=control-group`,
 `NoNewPrivileges=yes`, a finite stop timeout, and this capability bounding set:

@@ -8,6 +8,12 @@ import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.SocketManager
+import io.mazewall.portal.internal.PortalCgroupController
+import io.mazewall.portal.internal.PortalCgroupHandle
+import io.mazewall.portal.internal.StartupAttempt
+import io.mazewall.portal.internal.StartupRetirement
+import io.mazewall.portal.internal.WorkerResourceRetirement
+import io.mazewall.portal.spi.CleanupCollector
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue

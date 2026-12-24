@@ -1,5 +1,7 @@
 package io.mazewall.portal
 
+import io.mazewall.portal.internal.PortalServiceRegistry
+
 /** Configured cgroup memory ceilings for all worker processes in a runtime. */
 public sealed interface PortalWorkerMemoryTotal {
     public class Limited internal constructor(

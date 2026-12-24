@@ -1,5 +1,8 @@
 package io.mazewall.portal
 
+import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.wire.PortalCodec
+import io.mazewall.portal.wire.PortalReplyBudget
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue

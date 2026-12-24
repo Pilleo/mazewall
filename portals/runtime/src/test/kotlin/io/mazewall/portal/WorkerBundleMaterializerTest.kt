@@ -7,6 +7,8 @@ import io.mazewall.platform.lifecycle.*
 import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
+import io.mazewall.portal.spi.PortalMeasurementBudget
+import io.mazewall.portal.spi.WorkerBundleMaterializer
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue

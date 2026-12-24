@@ -401,7 +401,7 @@ val verifyJpmsModules =
                     setOf(
                         "io.mazewall.profiler.api",
                     ),
-                "io.mazewall.portal.runtime" to setOf("io.mazewall.portal"),
+                "io.mazewall.portal.runtime" to setOf("io.mazewall.portal", "io.mazewall.portal.wire"),
                 "io.mazewall.portal.worker" to setOf("io.mazewall.portal.worker"),
                 "io.mazewall.sbob.annotations" to setOf("io.mazewall.sbob.annotations"),
                 "io.mazewall.sbob.schema" to setOf("io.mazewall.sbob.schema"),

@@ -1,5 +1,7 @@
 package io.mazewall.portal
 
+import io.mazewall.portal.spi.PortalWorkerLaunch
+import io.mazewall.portal.spi.WorkerBundleMaterializer
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -110,7 +112,7 @@ class PortalIsolatedLauncherQualificationTest {
                 "-Xmx128m",
                 "-cp",
                 serviceClasspath,
-                "io.mazewall.portal.PortalIsolatedLauncherMain",
+                "io.mazewall.portal.internal.PortalIsolatedLauncherMain",
                 configPath.toString(),
             )
             await("launcher socket") { Files.isRegularFile(socketPath) || Files.exists(socketPath) }

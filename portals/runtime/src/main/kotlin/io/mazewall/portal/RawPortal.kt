@@ -3,6 +3,15 @@ package io.mazewall.portal
 
 import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
+import io.mazewall.portal.internal.PortalBrokerPolicy
+import io.mazewall.portal.spi.PortalGrantIssuer
+import io.mazewall.portal.spi.PortalGrantProvenance
+import io.mazewall.portal.spi.PortalGrantTransfer
+import io.mazewall.portal.spi.PortalInternalMethods
+import io.mazewall.portal.spi.PortalLaunchPreparationMode
+import io.mazewall.portal.spi.RawPortalClasspathValidation
+import io.mazewall.portal.spi.RawPortalLaunchSpec
+import io.mazewall.portal.spi.RawPortalProtocol
 import java.io.File
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
@@ -124,6 +133,8 @@ public class RawPortal private constructor(
                     grantIssuer = issuer,
                     rawLaunch = RawPortalLaunchSpec(handlerClassName, validatedHandlers),
                 )
+
+            @Suppress("MissingUseCall") // SUPPRESSION-RATIONALE: [ownership-transfer] Broker is rolled back on startup failure and otherwise owned by the returned RawPortal.
             val broker =
                 ProcessBroker(
                     limits = effectiveLimits,

@@ -2,6 +2,7 @@ package io.mazewall.portal
 
 import io.mazewall.core.FaultMatrix
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.portal.internal.PortalBrokerOwnership
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

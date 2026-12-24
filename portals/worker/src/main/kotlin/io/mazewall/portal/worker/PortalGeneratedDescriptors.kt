@@ -1,9 +1,9 @@
 package io.mazewall.portal.worker
 
 import io.mazewall.platform.lifecycle.MazewallInternal
-import io.mazewall.portal.PortalGeneratedContract
 import io.mazewall.portal.PortalServiceManifest
-import io.mazewall.portal.PortalServiceManifestCatalog
+import io.mazewall.portal.spi.PortalServiceManifestCatalog
+import io.mazewall.portal.wire.PortalGeneratedContract
 
 /** Validates the configured packaged worker without initializing guest classes. */
 @MazewallInternal

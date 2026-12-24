@@ -7,6 +7,9 @@ import io.mazewall.platform.lifecycle.*
 import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
+import io.mazewall.portal.internal.LocalPortalCgroupController
+import io.mazewall.portal.internal.PortalCgroupHandle
+import io.mazewall.portal.internal.RealPortalCgroupController
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.IOException

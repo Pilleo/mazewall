@@ -1,5 +1,6 @@
 package io.mazewall.portal
 
+import io.mazewall.portal.spi.PortalWorkerArtifactCatalog
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.net.URLClassLoader

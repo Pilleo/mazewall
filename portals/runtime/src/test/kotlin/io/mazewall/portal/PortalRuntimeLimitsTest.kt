@@ -1,6 +1,9 @@
 package io.mazewall.portal
 
 import io.mazewall.platform.fd.retireAfter
+import io.mazewall.portal.internal.PortalCallAdmission
+import io.mazewall.portal.internal.PortalRequestByteBudget
+import io.mazewall.portal.spi.PortalFrame
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

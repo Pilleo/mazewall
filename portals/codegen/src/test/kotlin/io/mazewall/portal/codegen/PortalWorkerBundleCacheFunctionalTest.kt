@@ -1,7 +1,7 @@
 package io.mazewall.portal.codegen
 
 import io.mazewall.portal.PortalInstanceMode
-import io.mazewall.portal.PortalWorkerArtifactCatalog
+import io.mazewall.portal.spi.PortalWorkerArtifactCatalog
 import org.gradle.testfixtures.ProjectBuilder
 import org.gradle.testkit.runner.GradleRunner
 import org.gradle.testkit.runner.TaskOutcome

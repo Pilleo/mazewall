@@ -2,8 +2,8 @@ package io.mazewall.portal.worker
 
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
-import io.mazewall.portal.PortalOpenFileLimit
-import io.mazewall.portal.PortalWorkerArgs
+import io.mazewall.portal.spi.PortalOpenFileLimit
+import io.mazewall.portal.spi.PortalWorkerArgs
 
 internal object PortalWorkerOpenFiles {
     fun apply(

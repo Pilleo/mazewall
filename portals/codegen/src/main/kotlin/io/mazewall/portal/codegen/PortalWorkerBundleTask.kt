@@ -2,7 +2,7 @@
 
 package io.mazewall.portal.codegen
 
-import io.mazewall.portal.PortalWorkerBundleFormat
+import io.mazewall.portal.spi.PortalWorkerBundleFormat
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.RegularFileProperty

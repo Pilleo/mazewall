@@ -3,6 +3,17 @@
 package io.mazewall.portal
 
 import io.mazewall.platform.fd.FailureBoundary
+import io.mazewall.portal.internal.Portal
+import io.mazewall.portal.internal.PortalAuditMonitor
+import io.mazewall.portal.internal.PortalBrokerOwnership
+import io.mazewall.portal.internal.PortalBrokerPolicy
+import io.mazewall.portal.internal.PortalRequestByteBudget
+import io.mazewall.portal.internal.PortalServiceRegistry
+import io.mazewall.portal.internal.PortalStatefulInvocationGate
+import io.mazewall.portal.spi.PortalGrantIssuer
+import io.mazewall.portal.spi.PortalGrantTransfer
+import io.mazewall.portal.spi.PortalWorkerLaunch
+import io.mazewall.portal.wire.PortalReplyBudget
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
@@ -152,6 +163,7 @@ public class PortalRuntime private constructor(
         val manifest = registry.resolve(type, id)
         return proxies
             .computeIfAbsent(manifest.serviceId) {
+                @Suppress("MissingUseCall") // SUPPRESSION-RATIONALE: [ownership-transfer] Broker is owned by PortalBrokerOwnership and closed on PortalRuntime.close().
                 val delegate = Portal.create(type, manifest.schemaId) { acquireBroker(manifest) }
                 createServiceProxy(type, manifest, delegate)
             }.let { value ->
@@ -249,12 +261,14 @@ public class PortalRuntime private constructor(
         brokers.assertOpen()
     }
 
+    @Suppress("MissingUseCall") // SUPPRESSION-RATIONALE: [ownership-transfer] Borrowed handle does not own the broker; PortalBrokerOwnership closes it on runtime shutdown.
     private fun brokerFor(manifest: PortalServiceManifest): PortalBrokerHandle = acquireBroker(manifest).asHandle()
 
     private fun acquireBroker(manifest: PortalServiceManifest): ProcessBroker =
         FailureBoundary.runCatchingNonFatal(
             action = {
                 brokers.acquire(manifest.isolationGroup, {
+                    @Suppress("MissingUseCall") // SUPPRESSION-RATIONALE: [ownership-transfer] Newly constructed ProcessBroker is transferred into PortalBrokerOwnership.
                     ProcessBroker(
                         workerClasspath = config.workerClasspath(manifest),
                         workerProfile = config.profile(manifest),

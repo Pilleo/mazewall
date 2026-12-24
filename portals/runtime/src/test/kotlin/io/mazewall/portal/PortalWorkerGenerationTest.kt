@@ -1,5 +1,7 @@
 package io.mazewall.portal
 
+import io.mazewall.portal.spi.PortalServiceManifestCodec
+import io.mazewall.portal.spi.PortalWorkerGeneration
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir

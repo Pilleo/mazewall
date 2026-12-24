@@ -1,14 +1,14 @@
 package io.mazewall.portal.worker
 
 import io.mazewall.portal.Capability
-import io.mazewall.portal.PortalFrame
-import io.mazewall.portal.PortalInternalMethods
-import io.mazewall.portal.PortalKind
 import io.mazewall.portal.PortalMalformedPayloadException
-import io.mazewall.portal.PortalMethod
-import io.mazewall.portal.PortalPayload
-import io.mazewall.portal.PortalRequestWriter
-import io.mazewall.portal.RawPortalProtocol
+import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.spi.PortalInternalMethods
+import io.mazewall.portal.spi.PortalKind
+import io.mazewall.portal.spi.PortalPayload
+import io.mazewall.portal.spi.RawPortalProtocol
+import io.mazewall.portal.wire.PortalMethod
+import io.mazewall.portal.wire.PortalRequestWriter
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -85,7 +85,7 @@ internal class RawPortalWorkerBootstrapTest {
         val config = RawPortalWorkerConfig("com.example.GoodHandler", listOf(handlerJar))
 
         val workerGen = RawPortalWorkerBootstrap.captureGeneration(runtimeJar.toString(), config, PortalWorkerMain::class.java.classLoader)
-        val brokerGen = io.mazewall.portal.PortalWorkerGeneration
+        val brokerGen = io.mazewall.portal.spi.PortalWorkerGeneration
             .captureRaw(runtimeJar.toString(), "com.example.GoodHandler", listOf(handlerJar))
         assertEquals(brokerGen, workerGen)
     }
@@ -143,7 +143,7 @@ internal class RawPortalWorkerBootstrapTest {
                         """
                         package test.handlers;
                         import io.mazewall.portal.Capability;
-                        import io.mazewall.portal.PortalFrame;
+                        import io.mazewall.portal.spi.PortalFrame;
                         import io.mazewall.portal.RawPortalHandler;
                         import java.util.List;
                         public class OversizedHandler implements RawPortalHandler {

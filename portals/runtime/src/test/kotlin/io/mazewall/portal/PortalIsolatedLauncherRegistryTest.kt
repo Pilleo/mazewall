@@ -1,5 +1,7 @@
 package io.mazewall.portal
 
+import io.mazewall.portal.internal.PortalIsolatedLauncherRegistry
+import io.mazewall.portal.internal.PortalIsolatedResourceContract
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
 import kotlin.test.assertEquals

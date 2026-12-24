@@ -4,6 +4,9 @@ import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.ffi.memory.writeLong
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.process.JvmLaunchPreparation
+import io.mazewall.portal.internal.PortalPreExecLauncher
+import io.mazewall.portal.spi.PortalOpenFileLimit
+import io.mazewall.portal.spi.PortalParentResources
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows

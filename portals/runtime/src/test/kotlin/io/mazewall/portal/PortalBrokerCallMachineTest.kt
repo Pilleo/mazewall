@@ -7,6 +7,16 @@ import io.mazewall.platform.lifecycle.*
 import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
+import io.mazewall.portal.internal.PortalBrokerCallEffect
+import io.mazewall.portal.internal.PortalBrokerCallEvent
+import io.mazewall.portal.internal.PortalBrokerCallMachine
+import io.mazewall.portal.internal.PortalBrokerCallState
+import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.spi.PortalKind
+import io.mazewall.portal.spi.PortalPayload
+import io.mazewall.portal.spi.PortalRemoteFailure
+import io.mazewall.portal.spi.PortalRemoteFailureCodec
+import io.mazewall.portal.wire.PortalMethod
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test

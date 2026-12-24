@@ -188,7 +188,7 @@ public class PortalWorkerLifecycle private constructor(
 
     override fun toString(): String = "PortalWorkerLifecycle(state=$state, pid=${java.util.Objects.toString(pid)}, detail=${java.util.Objects.toString(detail)})"
 
-    public companion object {
+    internal companion object {
         internal fun notStarted(): PortalWorkerLifecycle = PortalWorkerLifecycle(PortalWorkerLifecycleState.NOT_STARTED)
     }
 
@@ -247,3 +247,11 @@ public enum class PortalWorkerLifecycleState {
     RETIRED,
     CLOSED,
 }
+
+/** Read-only cgroup v2 observation collected by [PortalRuntime.health]. */
+public data class PortalCgroupUsage(
+    public val directory: String,
+    public val memoryCurrentBytes: Long?,
+    public val memoryEvents: Map<String, Long?>,
+    public val cpuUsageMicros: Long?,
+)

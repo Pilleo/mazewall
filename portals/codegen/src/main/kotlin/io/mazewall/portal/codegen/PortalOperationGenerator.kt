@@ -12,7 +12,6 @@ import com.squareup.kotlinpoet.TypeName
 import com.squareup.kotlinpoet.TypeSpec
 import com.squareup.kotlinpoet.UNIT
 import com.squareup.kotlinpoet.asClassName
-import io.mazewall.portal.PortalGeneratedNames
 import io.mazewall.portal.codegen.PortalCodecEmitter.containsRecord
 import io.mazewall.portal.codegen.PortalCodecEmitter.decode
 import io.mazewall.portal.codegen.PortalCodecEmitter.decodeDeferred
@@ -20,11 +19,12 @@ import io.mazewall.portal.codegen.PortalCodecEmitter.writeEncoded
 import io.mazewall.portal.codegen.PortalStubGenerator.MethodKotlinTypes
 import io.mazewall.portal.codegen.PortalStubGenerator.resolveMethodKotlinTypes
 import io.mazewall.portal.codegen.PortalStubGenerator.typeName
+import io.mazewall.portal.spi.PortalGeneratedNames
 
 @OptIn(com.squareup.kotlinpoet.DelicateKotlinPoetApi::class)
 internal object PortalOperationGenerator {
-    private val generatedPortalMethod = ClassName("io.mazewall.portal", "PortalMethod").nestedClass("Generated")
-    private val codecReader = ClassName("io.mazewall.portal", "PortalCodec").nestedClass("Reader")
+    private val generatedPortalMethod = ClassName("io.mazewall.portal.wire", "PortalMethod").nestedClass("Generated")
+    private val codecReader = ClassName("io.mazewall.portal.wire", "PortalCodec").nestedClass("Reader")
     private val readRoot = ClassName("io.mazewall.portal", "PortalReadRoot")
     private val readGrant = ClassName("io.mazewall.portal", "PortalReadGrant")
     private val invalidRootNameCharacter = Regex("[^A-Z0-9_]")

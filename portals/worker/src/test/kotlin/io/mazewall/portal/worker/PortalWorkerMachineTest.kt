@@ -1,9 +1,9 @@
 package io.mazewall.portal.worker
 
-import io.mazewall.portal.PortalFrame
-import io.mazewall.portal.PortalKind
-import io.mazewall.portal.PortalMethod
-import io.mazewall.portal.PortalPayload
+import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.spi.PortalKind
+import io.mazewall.portal.spi.PortalPayload
+import io.mazewall.portal.wire.PortalMethod
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue

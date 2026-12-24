@@ -9,6 +9,13 @@ import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
+import io.mazewall.portal.internal.IncompleteBrokerCleanupException
+import io.mazewall.portal.internal.PortalBrokerPolicy
+import io.mazewall.portal.internal.PortalRequestByteBudget
+import io.mazewall.portal.spi.ProcessBrokerLifecycle
+import io.mazewall.portal.wire.PortalCodec
+import io.mazewall.portal.wire.PortalMethod
+import io.mazewall.portal.wire.PortalReplyBudget
 import io.mazewall.testing.awaitCondition
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse

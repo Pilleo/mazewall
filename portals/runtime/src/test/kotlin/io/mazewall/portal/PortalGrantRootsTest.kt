@@ -1,5 +1,6 @@
 package io.mazewall.portal
 
+import io.mazewall.portal.spi.PortalGrantIssuer
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test

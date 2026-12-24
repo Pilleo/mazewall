@@ -1,9 +1,9 @@
 package io.mazewall.portal.codegen
 
 import io.mazewall.portal.PortalInstanceMode
-import io.mazewall.portal.PortalServiceManifestCatalog
-import io.mazewall.portal.PortalWorkerArtifactCatalog
 import io.mazewall.portal.codegen.testapi.SampleGreeter
+import io.mazewall.portal.spi.PortalServiceManifestCatalog
+import io.mazewall.portal.spi.PortalWorkerArtifactCatalog
 import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals

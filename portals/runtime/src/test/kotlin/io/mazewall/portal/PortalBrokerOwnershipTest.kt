@@ -1,5 +1,12 @@
 package io.mazewall.portal
 
+import io.mazewall.portal.internal.PortalBrokerOwnership
+import io.mazewall.portal.internal.PortalOwnershipEvent
+import io.mazewall.portal.internal.PortalOwnershipPhase
+import io.mazewall.portal.internal.PortalRuntimeOwnershipLifecycle
+import io.mazewall.portal.internal.PortalStatefulAdmission
+import io.mazewall.portal.internal.StatefulGroupEvent
+import io.mazewall.portal.internal.StatefulGroupPhase
 import org.junit.jupiter.api.Test
 import java.io.IOException
 import java.util.concurrent.CountDownLatch

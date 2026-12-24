@@ -1,8 +1,8 @@
 package io.mazewall.portal.worker
 
-import io.mazewall.portal.PortalIncompleteFrameException
-import io.mazewall.portal.PortalPeerClosedException
-import io.mazewall.portal.PortalReadTimeoutException
+import io.mazewall.portal.spi.PortalIncompleteFrameException
+import io.mazewall.portal.spi.PortalPeerClosedException
+import io.mazewall.portal.spi.PortalReadTimeoutException
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import java.io.IOException

@@ -10,7 +10,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.portal.Capability
-import io.mazewall.portal.PortalMethod
+import io.mazewall.portal.wire.PortalMethod
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.zip.Adler32

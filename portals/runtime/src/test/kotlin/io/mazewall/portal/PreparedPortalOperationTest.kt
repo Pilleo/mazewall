@@ -3,6 +3,13 @@ package io.mazewall.portal
 import io.mazewall.enforcer.api.execution.CancellationDisposition
 import io.mazewall.enforcer.api.execution.ExecutionEnd
 import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.portal.internal.PortalInvocationEvent
+import io.mazewall.portal.internal.PortalInvocationLifecycle
+import io.mazewall.portal.internal.PortalInvocationPhase
+import io.mazewall.portal.internal.PortalInvocationRetirement
+import io.mazewall.portal.internal.PortalOperationOwner
+import io.mazewall.portal.wire.PortalCodec
+import io.mazewall.portal.wire.PortalRequestWriter
 import org.junit.jupiter.api.Test
 import java.time.Duration
 import java.util.concurrent.Callable

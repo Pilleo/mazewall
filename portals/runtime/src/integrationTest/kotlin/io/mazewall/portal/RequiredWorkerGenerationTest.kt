@@ -4,6 +4,7 @@ import io.mazewall.enforcer.api.execution.ExecutionDiagnosticState
 import io.mazewall.enforcer.api.execution.ExecutionGeneration
 import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
+import io.mazewall.portal.spi.PortalReadTimeoutException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -118,6 +119,7 @@ class RequiredWorkerGenerationTest {
             """
             package fixture;
             import io.mazewall.portal.*;
+            import io.mazewall.portal.spi.*;
             import io.mazewall.platform.socket.RealSocketManager;
             public class AckSentinelWorker {
                 public static void main(String[] args) throws Exception {

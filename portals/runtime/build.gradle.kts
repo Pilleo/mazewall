@@ -28,22 +28,6 @@ kotlin {
         filters {
             exclude {
                 annotatedWith.add("io.mazewall.platform.lifecycle.MazewallInternal")
-                byNames.addAll(
-                    "io.mazewall.portal.Capability",
-                    "io.mazewall.portal.Capability.Companion",
-                    "io.mazewall.portal.MaterializedWorkerBundle",
-                    "io.mazewall.portal.PortalChannelKt",
-                    "io.mazewall.portal.PortalFrame",
-                    "io.mazewall.portal.PortalFrame.**",
-                    "io.mazewall.portal.PortalKind.**",
-                    "io.mazewall.portal.PortalKind",
-                    "io.mazewall.portal.PortalRemoteFailureCodec",
-                    "io.mazewall.portal.PortalServiceManifestCatalog",
-                    "io.mazewall.portal.PortalServiceManifestCodec",
-                    "io.mazewall.portal.PortalWorkerArtifactCatalog",
-                    "io.mazewall.portal.PortalWorkerBundleFormat",
-                    "io.mazewall.portal.WorkerBundleMaterializer",
-                )
             }
         }
     }
@@ -198,14 +182,14 @@ dependencies {
 pitest {
     targetClasses.set(
         setOf(
-            "io.mazewall.portal.PortalFrame*",
-            "io.mazewall.portal.PortalKind*",
-            "io.mazewall.portal.PortalMethod*",
-            "io.mazewall.portal.PortalCodec*",
-            "io.mazewall.portal.PortalBrokerCallMachine*",
-            "io.mazewall.portal.PortalIsolatedLauncherSessionMachine*",
-            "io.mazewall.portal.ProcessBrokerLifecycle*",
-            "io.mazewall.portal.PortalGrantTransfer*",
+            "io.mazewall.portal.spi.PortalFrame*",
+            "io.mazewall.portal.spi.PortalKind*",
+            "io.mazewall.portal.wire.PortalMethod*",
+            "io.mazewall.portal.wire.PortalCodec*",
+            "io.mazewall.portal.internal.PortalBrokerCallMachine*",
+            "io.mazewall.portal.internal.PortalIsolatedLauncherSessionMachine*",
+            "io.mazewall.portal.spi.ProcessBrokerLifecycle*",
+            "io.mazewall.portal.spi.PortalGrantTransfer*",
             "io.mazewall.portal.PortalGrantRoots*",
         ),
     )

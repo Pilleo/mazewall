@@ -1,5 +1,6 @@
 package io.mazewall.portal
 
+import io.mazewall.portal.spi.PortalOpenFileLimit
 import java.time.Duration
 
 /**

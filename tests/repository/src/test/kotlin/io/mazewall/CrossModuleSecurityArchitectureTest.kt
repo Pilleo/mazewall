@@ -94,15 +94,15 @@ class CrossModuleSecurityArchitectureTest {
                 // Holds process-lifetime Arena.global() symbol lookup.
                 "io.mazewall.ffi.internal.RealNativeStackContexts\$Binding",
                 // Private borrowed line reader over SocketChannel/Selector owned by PortalAuditSession.
-                "io.mazewall.portal.PortalAuditSession\$AuditInput",
+                "io.mazewall.portal.internal.PortalAuditSession\$AuditInput",
                 // Shared lifecycle token holding an optional borrowed NativeArena reference closed via FileDescriptor.close().
                 "io.mazewall.platform.fd.FdLifecycle",
                 // Private scratch-buffer holder borrowing the caller's scoped NativeArena.
                 "io.mazewall.profiler.internal.scoped.TcpConservationSensor\$SnapshotBuffers",
                 // Internal carrier data class whose endpoint/cgroup/audit are retired by StartupRetirement and SlotDestroyer.
-                "io.mazewall.portal.DirectWorkerResources",
+                "io.mazewall.portal.internal.DirectWorkerResources",
                 // Internal startup-attempt holder whose endpoint is retired by StartupRetirement.
-                "io.mazewall.portal.StartupAttempt",
+                "io.mazewall.portal.internal.StartupAttempt",
             )
         val violations = mutableListOf<String>()
         for (javaClass in allClasses) {

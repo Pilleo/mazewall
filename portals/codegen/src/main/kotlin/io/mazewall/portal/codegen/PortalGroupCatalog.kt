@@ -10,8 +10,8 @@ import com.squareup.kotlinpoet.TypeSpec
 import com.squareup.kotlinpoet.asClassName
 import io.mazewall.portal.PortalGroup
 import io.mazewall.portal.PortalServiceManifest
-import io.mazewall.portal.PortalServiceManifestCatalog
 import io.mazewall.portal.PortalServiceRef
+import io.mazewall.portal.spi.PortalServiceManifestCatalog
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.model.ObjectFactory
 import org.gradle.api.provider.Property

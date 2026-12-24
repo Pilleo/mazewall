@@ -2,6 +2,8 @@ package io.mazewall.portal
 
 import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.socket.RealSocketManager
+import io.mazewall.portal.internal.PortalIsolatedLauncherLock
+import io.mazewall.portal.internal.PortalIsolatedLauncherSocket
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files

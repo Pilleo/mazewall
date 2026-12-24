@@ -4,6 +4,9 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import io.mazewall.portal.wire.PortalCodec;
+import io.mazewall.portal.wire.PortalMethod;
+import io.mazewall.portal.wire.PortalRequestWriter;
 
 class PortalJavaApiTest {
 

@@ -1,6 +1,9 @@
 package io.mazewall.portal
 
 import io.mazewall.platform.fd.retireAfter
+import io.mazewall.portal.internal.PortalIsolatedCredentialPool
+import io.mazewall.portal.internal.PortalIsolatedLauncherCapacityException
+import io.mazewall.portal.internal.PortalIsolatedWorkerCredentials
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

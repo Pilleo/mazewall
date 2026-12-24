@@ -1,8 +1,8 @@
 package io.mazewall.portal.worker
 
 import io.mazewall.portal.Capability
-import io.mazewall.portal.PortalGeneratedNames
-import io.mazewall.portal.PortalMethod
+import io.mazewall.portal.spi.PortalGeneratedNames
+import io.mazewall.portal.wire.PortalMethod
 
 /**
  * Compatibility registry for callers using the original global startup API.

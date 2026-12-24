@@ -1,5 +1,7 @@
 package io.mazewall.portal
 
+import io.mazewall.portal.internal.PortalStatefulInvocationGate
+import io.mazewall.portal.wire.PortalDeclaredExceptionMapper
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
