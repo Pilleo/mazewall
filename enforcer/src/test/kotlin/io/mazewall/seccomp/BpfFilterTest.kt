@@ -670,40 +670,49 @@ class BpfFilterTest {
     @Test
     fun `spawn propagation preserves non-denial behavior and explicit actions`() {
         for (arch in listOf(Arch.AMD64, Arch.AARCH64)) {
-            for (exec in listOf(Syscall.EXECVE, Syscall.EXECVEAT)) {
             val spawn = listOf(Syscall.FORK, Syscall.VFORK, Syscall.CLONE).filter { it.numberFor(arch) >= 0 }
-            for (syscall in spawn) {
-                val nr = syscall.numberFor(arch)
-
-                fun verdict(
-                    default: SeccompAction,
-                    explicit: SeccompAction?,
-                ): Int? {
-                    val actions = mutableMapOf<Syscall, SeccompAction>(exec to SeccompAction.ACT_NOTIFY)
-                    if (explicit != null) actions[syscall] = explicit
-                    val policy = PolicyDefinition<PolicyScope.ThreadLocalOnly>(defaultAction = default, syscallActions = actions)
-                    return BpfSimulator.simulate(BpfFilter.build(arch, policy).instructions, nr, arch.audit, LongArray(6))
-                }
-                for ((action, expected) in listOf(
-                    SeccompAction.ACT_KILL_PROCESS to NativeConstants.SECCOMP_RET_KILL_PROCESS,
-                    SeccompAction.ACT_KILL_THREAD to NativeConstants.SECCOMP_RET_KILL_THREAD,
-                    SeccompAction.ACT_TRAP to NativeConstants.SECCOMP_RET_TRAP,
-                    SeccompAction.ACT_ERRNO(NativeConstants.EACCES) to (NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EACCES),
-                )) {
-                    assertEquals(expected, verdict(action, null))
-                    assertEquals(expected, verdict(SeccompAction.ACT_ALLOW, action))
-                }
-                assertEquals(NativeConstants.SECCOMP_RET_USER_NOTIF, verdict(SeccompAction.ACT_ALLOW, null))
-                assertEquals(NativeConstants.SECCOMP_RET_USER_NOTIF, verdict(SeccompAction.ACT_ERRNO(), SeccompAction.ACT_ALLOW))
-                assertEquals(NativeConstants.SECCOMP_RET_USER_NOTIF, verdict(SeccompAction.ACT_ALLOW, SeccompAction.ACT_NOTIFY))
-                assertFailsWith<IllegalArgumentException> { verdict(SeccompAction.ACT_LOG, null) }
-                assertFailsWith<IllegalArgumentException> { verdict(SeccompAction.ACT_TRACE(37), null) }
-                assertEquals(NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EACCES, verdict(SeccompAction.ACT_ALLOW, SeccompAction.ACT_ERRNO(NativeConstants.EACCES)))
-                assertEquals(NativeConstants.SECCOMP_RET_TRACE or 37, verdict(SeccompAction.ACT_ALLOW, SeccompAction.ACT_TRACE(37)))
-                assertEquals(NativeConstants.SECCOMP_RET_LOG, verdict(SeccompAction.ACT_ALLOW, SeccompAction.ACT_LOG))
+            for (exec in listOf(Syscall.EXECVE, Syscall.EXECVEAT)) {
+                for (syscall in spawn) assertSpawnPropagation(arch, exec, spawn, syscall)
             }
         }
+    }
+
+    private fun assertSpawnPropagation(
+        arch: Arch,
+        exec: Syscall,
+        spawn: List<Syscall>,
+        syscall: Syscall,
+    ) {
+        val nr = syscall.numberFor(arch)
+        val otherExec = if (exec == Syscall.EXECVE) Syscall.EXECVEAT else Syscall.EXECVE
+
+        fun verdict(
+            default: SeccompAction,
+            explicit: SeccompAction?,
+        ): Int? {
+            val actions = mutableMapOf<Syscall, SeccompAction>(exec to SeccompAction.ACT_NOTIFY, otherExec to SeccompAction.ACT_ERRNO())
+            if (explicit != null) for (sibling in spawn) actions[sibling] = explicit
+            val policy = PolicyDefinition<PolicyScope.ThreadLocalOnly>(defaultAction = default, syscallActions = actions)
+            return BpfSimulator.simulate(BpfFilter.build(arch, policy).instructions, nr, arch.audit, LongArray(6))
         }
+        val expectedDenials = listOf(
+            SeccompAction.ACT_KILL_PROCESS to NativeConstants.SECCOMP_RET_KILL_PROCESS,
+            SeccompAction.ACT_KILL_THREAD to NativeConstants.SECCOMP_RET_KILL_THREAD,
+            SeccompAction.ACT_TRAP to NativeConstants.SECCOMP_RET_TRAP,
+            SeccompAction.ACT_ERRNO(NativeConstants.EACCES) to (NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EACCES),
+        )
+        for ((action, expected) in expectedDenials) {
+            assertEquals(expected, verdict(action, null))
+            assertEquals(expected, verdict(SeccompAction.ACT_ALLOW, action))
+        }
+        assertEquals(NativeConstants.SECCOMP_RET_USER_NOTIF, verdict(SeccompAction.ACT_ALLOW, null))
+        assertEquals(NativeConstants.SECCOMP_RET_USER_NOTIF, verdict(SeccompAction.ACT_ERRNO(), SeccompAction.ACT_ALLOW))
+        assertEquals(NativeConstants.SECCOMP_RET_USER_NOTIF, verdict(SeccompAction.ACT_ALLOW, SeccompAction.ACT_NOTIFY))
+        assertFailsWith<IllegalArgumentException> { verdict(SeccompAction.ACT_LOG, null) }
+        assertFailsWith<IllegalArgumentException> { verdict(SeccompAction.ACT_TRACE(37), null) }
+        assertEquals(NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EACCES, verdict(SeccompAction.ACT_ALLOW, SeccompAction.ACT_ERRNO(NativeConstants.EACCES)))
+        assertEquals(NativeConstants.SECCOMP_RET_TRACE or 37, verdict(SeccompAction.ACT_ALLOW, SeccompAction.ACT_TRACE(37)))
+        assertEquals(NativeConstants.SECCOMP_RET_LOG, verdict(SeccompAction.ACT_ALLOW, SeccompAction.ACT_LOG))
     }
 
     @Test
@@ -724,7 +733,11 @@ class BpfFilterTest {
         for (arch in listOf(Arch.AMD64, Arch.AARCH64)) {
             for (action in listOf(SeccompAction.ACT_LOG, SeccompAction.ACT_TRACE(37))) {
                 for (exec in listOf(Syscall.EXECVE, Syscall.EXECVEAT)) {
-                    val policy = PolicyDefinition<PolicyScope.ThreadLocalOnly>(defaultAction = action, syscallActions = mapOf(exec to SeccompAction.ACT_NOTIFY))
+                    val otherExec = if (exec == Syscall.EXECVE) Syscall.EXECVEAT else Syscall.EXECVE
+                    val policy = PolicyDefinition<PolicyScope.ThreadLocalOnly>(
+                        defaultAction = action,
+                        syscallActions = mapOf(exec to SeccompAction.ACT_NOTIFY, otherExec to SeccompAction.ACT_ERRNO()),
+                    )
                     assertFailsWith<IllegalArgumentException> { BpfFilter.build(arch, policy) }
                     BpfFilter.build(arch, policy, profilingMode = true)
                     val explicit = policy.copy(
@@ -746,10 +759,10 @@ class BpfFilterTest {
                 val expectedSupervisable = SupervisedKind.classify(SyscallNumber(nr), arch) != SupervisedKind.Unknown
                 val actions = mapOf(nr to SeccompAction.ACT_NOTIFY)
                 if (expectedSupervisable) {
-                    BpfFilter.buildFromActions(arch, actions, SeccompAction.ACT_ALLOW, pipeline, profilingMode = false)
+                    BpfFilter.buildFromActions(arch, actions, SeccompAction.ACT_ERRNO(), pipeline, profilingMode = false)
                 } else {
                     val failure = assertFailsWith<IllegalArgumentException> {
-                        BpfFilter.buildFromActions(arch, actions, SeccompAction.ACT_ALLOW, pipeline, profilingMode = false)
+                        BpfFilter.buildFromActions(arch, actions, SeccompAction.ACT_ERRNO(), pipeline, profilingMode = false)
                     }
                     assertTrue(failure.message.orEmpty().contains("has no supervisor handler"))
                 }
@@ -945,7 +958,10 @@ class BpfFilterTest {
         val compiled =
             BpfFilter.buildFromActions(
                 arch = targetArch,
-                syscallActions = mapOf(targetArch.execve to SeccompAction.ACT_NOTIFY),
+                syscallActions = mapOf(
+                    targetArch.execve to SeccompAction.ACT_NOTIFY,
+                    targetArch.execveat to SeccompAction.ACT_ERRNO(),
+                ),
                 defaultAction = SeccompAction.ACT_ALLOW,
                 pipeline = pipeline,
             )
@@ -955,10 +971,7 @@ class BpfFilterTest {
             NativeConstants.SECCOMP_RET_ALLOW,
             BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(0x00010000L)),
         )
-        assertEquals(
-            NativeConstants.SECCOMP_RET_USER_NOTIF,
-            BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(0L)),
-        )
+        assertEquals(NativeConstants.SECCOMP_RET_USER_NOTIF, BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(0L)))
     }
 
     @ParameterizedTest(name = "PURE_COMPUTE_UNSAFE bypasses implicit non-thread clone trap only in profilingMode ({0})")
@@ -966,20 +979,10 @@ class BpfFilterTest {
     fun `PURE_COMPUTE_UNSAFE bypasses implicit non-thread clone trap only in profilingMode`(targetArch: Arch) {
         val policy = Policy.PURE_COMPUTE_UNSAFE.definition
         val profileFilter = BpfFilter.build(targetArch, policy, profilingMode = true).instructions
-        assertEquals(
-            NativeConstants.SECCOMP_RET_ALLOW,
-            BpfSimulator.simulate(profileFilter, targetArch.clone, targetArch.audit, LongArray(6)),
-        )
-        assertEquals(
-            NativeConstants.SECCOMP_RET_USER_NOTIF,
-            BpfSimulator.simulate(profileFilter, targetArch.execve, targetArch.audit, LongArray(6)),
-        )
-
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, BpfSimulator.simulate(profileFilter, targetArch.clone, targetArch.audit, LongArray(6)))
+        assertEquals(NativeConstants.SECCOMP_RET_USER_NOTIF, BpfSimulator.simulate(profileFilter, targetArch.execve, targetArch.audit, LongArray(6)))
         val enforcedFilter = BpfFilter.build(targetArch, policy, profilingMode = false).instructions
-        assertEquals(
-            NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM,
-            BpfSimulator.simulate(enforcedFilter, targetArch.clone, targetArch.audit, LongArray(6)),
-        )
+        assertEquals(NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM, BpfSimulator.simulate(enforcedFilter, targetArch.clone, targetArch.audit, LongArray(6)))
     }
 
     companion object {

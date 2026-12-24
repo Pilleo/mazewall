@@ -40,6 +40,10 @@ class PermanentSupervisorRegistrationIntegrationTest : BaseIntegrationTest() {
                     if (args.any { it.toString().contains(file.name) }) calls.incrementAndGet()
                     true
                 },
+                Syscall.OPENAT2 to { _, args, _ ->
+                    if (args.any { it.toString().contains(file.name) }) calls.incrementAndGet()
+                    true
+                },
             )
         val scoping = object : StacktraceScopingPolicy {
             override val handlers: Map<Syscall, ScopingHandler> = handlers

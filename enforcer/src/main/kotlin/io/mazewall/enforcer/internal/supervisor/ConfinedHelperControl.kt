@@ -453,24 +453,40 @@ internal class ConfinedHelperControl(
     private fun authenticate(socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
         ConfinedHelperRejection.classifyObservation {
             observations.requirePeer(SupervisorHelperCredentials.observe(native, socket), bootstrap.parent)
-            val expectedSelfLineage =
-                if (daemonSealed.get()) {
-                    HelperSecurityObservation.Lineage.DaemonSealed
-                } else {
-                    HelperSecurityObservation.Lineage.Bootstrap
-                }
-            val self = observations.observeAncestry(bootstrap.child.identity.pid, native.process.gettid(), expectedSelfLineage)
-            check(self.identity == bootstrap.child.identity) { "Daemon incarnation changed" }
-            self.requireLineage(bootstrap.child, expectedSelfLineage)
-            val parent = observations.observeAncestry(bootstrap.parent.identity.pid, Tid(bootstrap.parent.identity.pid.value), HelperSecurityObservation.Lineage.Bootstrap)
-            check(parent.identity == bootstrap.parent.identity) { "Parent incarnation changed" }
-            if (parent.ancestry.canonical == bootstrap.parent.ancestry.canonical) {
-                parent.requireLineage(bootstrap.parent, HelperSecurityObservation.Lineage.Bootstrap)
+            check(parentHealthy()) { "Confined parent exited" }
+            if (daemonSealed.get()) {
+                authenticateSealed()
             } else {
-                // The label names the expected known layer; every observed field is still checked.
-                val tier1 = parent.ancestry.withLineage(HelperSecurityObservation.Lineage.Tier1)
-                parent.copy(ancestry = tier1).requireLineage(bootstrap.parent, HelperSecurityObservation.Lineage.Tier1)
+                authenticateBootstrap()
             }
+        }
+    }
+
+    private fun authenticateBootstrap() {
+        val self = observations.observeAncestry(bootstrap.child.identity.pid, native.process.gettid(), HelperSecurityObservation.Lineage.Bootstrap)
+        check(self.identity == bootstrap.child.identity) { "Daemon incarnation changed" }
+        self.requireLineage(bootstrap.child, HelperSecurityObservation.Lineage.Bootstrap)
+        val parent = observations.observeAncestry(bootstrap.parent.identity.pid, Tid(bootstrap.parent.identity.pid.value), HelperSecurityObservation.Lineage.Bootstrap)
+        check(parent.identity == bootstrap.parent.identity) { "Parent incarnation changed" }
+        if (parent.ancestry.canonical == bootstrap.parent.ancestry.canonical) {
+            parent.requireLineage(bootstrap.parent, HelperSecurityObservation.Lineage.Bootstrap)
+        } else {
+            // The label names the expected known layer; every observed field is still checked.
+            val tier1 = parent.ancestry.withLineage(HelperSecurityObservation.Lineage.Tier1)
+            parent.copy(ancestry = tier1).requireLineage(bootstrap.parent, HelperSecurityObservation.Lineage.Tier1)
+        }
+    }
+
+    private fun authenticateSealed() {
+        val self = observations.observeSealedAncestry(bootstrap.child.identity.pid, native.process.gettid(), HelperSecurityObservation.Lineage.DaemonSealed)
+        check(self.identity == bootstrap.child.identity) { "Daemon incarnation changed" }
+        self.requireLineage(bootstrap.child, HelperSecurityObservation.Lineage.DaemonSealed)
+        val parent = observations.observeSealedAncestry(bootstrap.parent.identity.pid, Tid(bootstrap.parent.identity.pid.value), HelperSecurityObservation.Lineage.Bootstrap)
+        check(parent.identity == bootstrap.parent.identity) { "Parent incarnation changed" }
+        if (parent.matchesLineage(bootstrap.parent, HelperSecurityObservation.Lineage.Bootstrap)) {
+            parent.requireLineage(bootstrap.parent, HelperSecurityObservation.Lineage.Bootstrap)
+        } else {
+            parent.withLineage(HelperSecurityObservation.Lineage.Tier1).requireLineage(bootstrap.parent, HelperSecurityObservation.Lineage.Tier1)
         }
     }
 }

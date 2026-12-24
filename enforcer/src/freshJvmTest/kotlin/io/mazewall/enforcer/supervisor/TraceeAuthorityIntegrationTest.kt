@@ -76,8 +76,9 @@ class TraceeAuthorityIntegrationTest {
                 val job = tracee.open()
                 val result = session.submitAuthority(job)
                 job.prepared.get(10, TimeUnit.SECONDS)
+                val baseline = awaitMainThreadSleeping(pid.get())
                 job.decision.complete(TraceeAuthorityDecision(SupervisorRoute.InjectFd, null))
-                awaitBlockedFifo(pid.get())
+                awaitBlockedFifo(pid.get(), baseline)
                 val before = System.nanoTime()
                 session.cancel()
                 assertTrue(System.nanoTime() - before < TimeUnit.MILLISECONDS.toNanos(500), "reactor cancellation must not join reaping")
@@ -717,17 +718,64 @@ class TraceeAuthorityIntegrationTest {
         }
     }
 
-    private fun awaitBlockedFifo(pid: Long) {
+    private fun awaitMainThreadSleeping(pid: Long): Long {
+        var baseline = -1L
+        awaitCondition(description = "authority helper main thread sleeping") {
+            val status = readMainThreadStatus(pid) ?: return@awaitCondition false
+            if (status.first != 'S') return@awaitCondition false
+            baseline = status.second
+            true
+        }
+        return baseline
+    }
+
+    private fun awaitBlockedFifo(
+        pid: Long,
+        baselineSwitches: Long,
+    ) {
         awaitCondition(description = "authority helper enters blocking FIFO open") {
-            Files.list(Path.of("/proc/$pid/task")).use { tasks ->
-                tasks.anyMatch { task ->
-                try {
-                    Files.readString(task.resolve("wchan")).trim() == "wait_for_partner"
-                } catch (_: java.nio.file.NoSuchFileException) {
-                    false
+            val rootObserved =
+                Files.list(Path.of("/proc/$pid/task")).use { tasks ->
+                    tasks.anyMatch { task ->
+                        try {
+                            Files.readString(task.resolve("wchan")).trim() == "wait_for_partner"
+                        } catch (_: java.nio.file.NoSuchFileException) {
+                            false
+                        }
+                    }
                 }
-            }
-            }
+            if (rootObserved) return@awaitCondition true
+            val first = readMainThreadStatus(pid) ?: return@awaitCondition false
+            if (first.first != 'S' || first.second <= baselineSwitches) return@awaitCondition false
+            Thread.sleep(25)
+            readMainThreadStatus(pid) == first
         }
     }
+
+    private fun readMainThreadStatus(pid: Long): Pair<Char, Long>? =
+        Files.list(Path.of("/proc/$pid/task")).use { tasks ->
+            tasks
+                .map { task ->
+                    try {
+                        val lines = Files.readAllLines(task.resolve("status"))
+                        val name = lines.firstOrNull { it.startsWith("Name:\t") }?.removePrefix("Name:\t")?.trim()
+                        val tid = task.fileName.toString().toLongOrNull()
+                        if (name != "java" || tid == null || tid == pid) {
+                            null
+                        } else {
+                            val state = lines.firstOrNull { it.startsWith("State:\t") }?.removePrefix("State:\t")?.firstOrNull()
+                            val switches = lines
+                                .firstOrNull { it.startsWith("voluntary_ctxt_switches:\t") }
+                                ?.removePrefix("voluntary_ctxt_switches:\t")
+                                ?.trim()
+                                ?.toLongOrNull()
+                            if (state != null && switches != null) state to switches else null
+                        }
+                    } catch (_: java.nio.file.NoSuchFileException) {
+                        null
+                    }
+                }.filter { it != null }
+                .findFirst()
+                .orElse(null)
+        }
 }

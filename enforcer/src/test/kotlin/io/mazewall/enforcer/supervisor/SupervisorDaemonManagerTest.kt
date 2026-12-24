@@ -661,10 +661,10 @@ class SupervisorDaemonManagerTest {
         val exitLatch = CountDownLatch(1)
         val exitCodeReceived = java.util.concurrent.atomic
             .AtomicInteger(-1)
-        val manager = SupervisorDaemonManager(mockEngine, mockSocket, mockLauncher) { exitCode ->
+        val manager = SupervisorDaemonManager(mockEngine, mockSocket, mockLauncher, onUnexpectedExit = { exitCode ->
             exitCodeReceived.set(exitCode)
             exitLatch.countDown()
-        }
+        })
 
         val reports = mutableListOf<MazewallEvents.DaemonExited>()
         val listener = DiagnosticEventListener { event ->
@@ -720,7 +720,7 @@ class SupervisorDaemonManagerTest {
             }
         }
         val exits = AtomicInteger(0)
-        val manager = SupervisorDaemonManager(mockEngine, MockSocketManager(), mockLauncher) { exits.incrementAndGet() }
+        val manager = SupervisorDaemonManager(mockEngine, MockSocketManager(), mockLauncher, onUnexpectedExit = { exits.incrementAndGet() })
 
         val initial = manager.getOrSpawnSharedDaemon()
         first.setAlive(false)
@@ -772,6 +772,53 @@ class SupervisorDaemonManagerTest {
             assertEquals("/tmp/fallback-mock-dir/supervisor.sock", context.socketPath)
         } finally {
             manager.stop()
+        }
+    }
+
+    @Test
+    fun `default death policy quarantines active installations without halting JVM`() {
+        val mockEngine = MockNativeEngine()
+        val first = MockProcess(9999L, SupervisorDaemon.DAEMON_READY_SENTINEL + "\n")
+        val second = MockProcess(10000L, SupervisorDaemon.DAEMON_READY_SENTINEL + "\n")
+        val mockLauncher = MockProcessLauncher(first)
+        val quarantined = AtomicReference<Throwable?>()
+        val manager = SupervisorDaemonManager(
+            engine = mockEngine,
+            socketManager = MockSocketManager(),
+            processLauncher = mockLauncher,
+            quarantineActive = { cause -> quarantined.set(cause) },
+        )
+        assertEquals(SupervisorDeathPolicy.QuarantineAndFailClosed, manager.currentDeathPolicy())
+        val initial = manager.getOrSpawnSharedDaemon()
+        assertFalse(manager.isDefunct)
+        first.setAlive(false)
+        mockLauncher.mockProcess = second
+        val replacement = manager.getOrSpawnSharedDaemon()
+        assertEquals(10000L, replacement.daemonProcess.pid())
+        assertTrue(initial.daemonProcess === first)
+        assertNotNull(quarantined.get())
+        assertTrue(
+            quarantined
+            .get()!!
+            .message
+            .orEmpty()
+            .contains("9999"),
+        )
+        manager.stop()
+    }
+
+    @Test
+    fun `Supervision configureDeathPolicy updates and returns configured policy`() {
+        val previous = Supervision.currentDeathPolicy()
+        val custom = SupervisorDeathPolicy.Custom {}
+        try {
+            assertEquals(SupervisorDeathPolicy.QuarantineAndFailClosed, previous)
+            Supervision.configureDeathPolicy(custom)
+            assertSame(custom, Supervision.currentDeathPolicy())
+            Supervision.configureDeathPolicy(SupervisorDeathPolicy.HaltJvm.DEFAULT)
+            assertEquals(SupervisorDeathPolicy.HaltJvm(1), Supervision.currentDeathPolicy())
+        } finally {
+            Supervision.configureDeathPolicy(previous)
         }
     }
 

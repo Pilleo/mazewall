@@ -101,8 +101,7 @@ internal object SocketHelperMain {
             registration = PollerRegistration.PidFd { Runtime.getRuntime().halt(ParentPidfd.OWNER_EXIT_CODE) },
         )
         try {
-            // Keep PR_GET_DUMPABLE readable (lockNonDumpable = false) so unprivileged owner-death tests
-            // can inspect /proc/<helperPid>/fd and /proc/<helperPid>/task/*/wchan.
+            // Lock PR_SET_DUMPABLE=0 so same-UID peers cannot inspect /proc/<helperPid>/fd, /mem, or kernel wchan.
             DaemonSecurityAttestation.lockAndInstall(
                 engine = native,
                 arch = Arch.current(),
@@ -110,7 +109,7 @@ internal object SocketHelperMain {
                 hostTargetPid = parent.pid,
                 hostTargetPgid = parentPgid,
                 installReadOnlyLandlock = false,
-                lockNonDumpable = false,
+                lockNonDumpable = true,
                 verifyProcTaskStatus = true,
             )
             // SUPPRESSION-RATIONALE: [host-boundary] Non-owning wrappers over helper process stdin/stdout binary protocol pipe.

@@ -15,6 +15,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Tid
+import io.mazewall.platform.subprocess.ParentPidfd
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -389,21 +390,10 @@ internal class ConfinedHelperSession(
             requireNotNull(context.confinedHelper)
             bootstrap.requireCommon()
             observations.requirePeer(SupervisorHelperCredentials.observe(native, acquired), bootstrap.child)
-            val daemon = observations.observeAncestry(bootstrap.child.identity.pid, Tid(bootstrap.child.identity.pid.value), HelperSecurityObservation.Lineage.Bootstrap)
-            check(daemon.identity == bootstrap.child.identity) { "Confined daemon incarnation changed" }
-            if (daemon.ancestry.canonical == bootstrap.child.ancestry.canonical) {
-                daemon.requireLineage(bootstrap.child, HelperSecurityObservation.Lineage.Bootstrap)
-            } else {
-                check(state !is State.Unprepared && state !is State.Preparing) {
-                    "Confined daemon lineage changed before setup completed"
-                }
-                val sealedAncestry =
-                    io.mazewall.enforcer.internal.supervisor.HelperAncestry.parse(
-                        daemon.ancestry.canonical.removeSuffix("lineage=bootstrap-v1\n") +
-                            "lineage=${HelperSecurityObservation.Lineage.DaemonSealed.wire}\n",
-                    )
-                daemon.copy(ancestry = sealedAncestry).requireLineage(bootstrap.child, HelperSecurityObservation.Lineage.DaemonSealed)
+            context.daemonPidfd?.let { pidfd ->
+                check(ParentPidfd.isParentAlive(native, pidfd)) { "Confined daemon pidfd indicates daemon exited" }
             }
+            verifyDaemonAncestry(bootstrap)
             val lineage = HelperSecurityObservation.Lineage.entries.single { entry ->
                 plan.manifest.ancestry.canonical
                     .endsWith("lineage=${entry.wire}\n")
@@ -415,6 +405,28 @@ internal class ConfinedHelperSession(
                     parent.ancestry.canonical == plan.manifest.ancestry.canonical,
             ) { "Confined parent ancestry differs" }
             parent.requireLineage(bootstrap.parent, lineage)
+        }
+    }
+
+    private fun verifyDaemonAncestry(bootstrap: SocketHelperProcess.ConfinedStartup) {
+        val daemonPid = bootstrap.child.identity.pid
+        if (state is State.Unprepared || state is State.Preparing) {
+            val daemon = observations.observeAncestry(daemonPid, Tid(daemonPid.value), HelperSecurityObservation.Lineage.Bootstrap)
+            check(daemon.identity == bootstrap.child.identity) { "Confined daemon incarnation changed" }
+            check(daemon.ancestry.canonical == bootstrap.child.ancestry.canonical) {
+                "Confined daemon lineage changed before setup completed"
+            }
+            daemon.requireLineage(bootstrap.child, HelperSecurityObservation.Lineage.Bootstrap)
+            return
+        }
+        val daemon = observations.observeSealedAncestry(daemonPid, Tid(daemonPid.value), HelperSecurityObservation.Lineage.Bootstrap)
+        check(daemon.identity == bootstrap.child.identity) { "Confined daemon incarnation changed" }
+        if (daemon.matchesLineage(bootstrap.child, HelperSecurityObservation.Lineage.Bootstrap)) {
+            daemon.requireLineage(bootstrap.child, HelperSecurityObservation.Lineage.Bootstrap)
+        } else {
+            daemon
+                .withLineage(HelperSecurityObservation.Lineage.DaemonSealed)
+                .requireLineage(bootstrap.child, HelperSecurityObservation.Lineage.DaemonSealed)
         }
     }
 

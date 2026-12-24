@@ -323,6 +323,42 @@ class ConfinedHelperConfinementTest {
     }
 
     @Test
+    fun `sealed observation skips ptrace-gated ns and root paths and checks exact lineage deltas`() {
+        val readPaths = mutableListOf<Path>()
+        val bootstrap = observer().observeAncestry(Pid(123), Tid(321), HelperSecurityObservation.Lineage.Bootstrap)
+        val sealedObserver = HelperSecurityObservation(
+            namespaceKey = { path -> error("Sealed observation must not inspect ptrace-gated path $path") },
+            readBounded = { path, _ ->
+                readPaths.add(path)
+                val base = when (path.fileName.toString()) {
+                    "stat" -> stat
+                    "status" ->
+                        status
+                            .replace("NoNewPrivs:\t0", "NoNewPrivs:\t1")
+                            .replace("Seccomp:\t0", "Seccomp:\t2")
+                            .replace("Seccomp_filters:\t0", "Seccomp_filters:\t1")
+                    "timens_offsets" -> offsets
+                    "uid_map", "gid_map" -> "         0          0 4294967295\n"
+                    "mountinfo" -> mount
+                    else -> error("Unexpected sealed observation $path")
+                }
+                base.toByteArray()
+            },
+        )
+        val sealed = sealedObserver.observeSealedAncestry(Pid(123), Tid(321), HelperSecurityObservation.Lineage.DaemonSealed)
+        assertTrue(readPaths.none { "/ns/" in it.toString() || it.fileName.toString() == "root" })
+        assertTrue(sealed.matchesLineage(bootstrap, HelperSecurityObservation.Lineage.DaemonSealed))
+        sealed.requireLineage(bootstrap, HelperSecurityObservation.Lineage.DaemonSealed)
+        assertFails { sealed.requireLineage(bootstrap, HelperSecurityObservation.Lineage.Bootstrap) }
+        val tampered = sealed.copy(canonical = sealed.canonical.replace("groups=2", "groups=2,3"))
+        assertFails { tampered.requireLineage(bootstrap, HelperSecurityObservation.Lineage.DaemonSealed) }
+        val tamperedFilters = sealed.copy(canonical = sealed.canonical.replace("seccompFilters=1", "seccompFilters=2"))
+        assertFails { tamperedFilters.requireLineage(bootstrap, HelperSecurityObservation.Lineage.DaemonSealed) }
+        val tamperedTime = sealed.copy(monotonicOffsetNanos = 1)
+        assertFails { tamperedTime.requireLineage(bootstrap, HelperSecurityObservation.Lineage.DaemonSealed) }
+    }
+
+    @Test
     fun `namespace bind mount roots are observed without treating their names as paths`() {
         val namespaceMount = "2516 530 0:4 mnt:[4026532895] /run/ns/test rw - nsfs nsfs rw\n"
         val observation = observer { path, text -> if (path.fileName.toString() == "mountinfo") namespaceMount else text }

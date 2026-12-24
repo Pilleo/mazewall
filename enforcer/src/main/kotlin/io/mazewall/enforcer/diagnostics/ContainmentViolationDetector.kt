@@ -10,6 +10,11 @@ import java.util.logging.Logger
 
 private const val FALLBACK_LOG_MESSAGE_LIMIT = 120
 
+private fun defaultSupervisorDefunctCheck(): Boolean =
+    io.mazewall.enforcer.internal.supervisor.SupervisorDaemonManager
+        .getInstance()
+        .isDefunct
+
 /**
  * Strategy interface for identifying containment violations from exceptions.
  */
@@ -33,13 +38,13 @@ public data class ContainmentDiagnostic(
 public class ContainmentViolationDetector
     @JvmOverloads
     constructor(
-    private val customMatchers: List<ViolationMatcher> = emptyList(),
-    private val useDefaults: Boolean = true,
-    private val classLoader: ClassLoader? = Thread.currentThread().contextClassLoader ?: ContainmentViolationDetector::class.java.classLoader,
-    private val loadServices: Boolean = true,
-    private val initialCustomPhrases: List<String> = emptyList(),
-    private val initialCustomRegexes: List<Regex> = emptyList(),
-) {
+        private val customMatchers: List<ViolationMatcher> = emptyList(),
+        private val useDefaults: Boolean = true,
+        private val classLoader: ClassLoader? = Thread.currentThread().contextClassLoader ?: ContainmentViolationDetector::class.java.classLoader,
+        private val loadServices: Boolean = true,
+        private val initialCustomPhrases: List<String> = emptyList(),
+        private val initialCustomRegexes: List<Regex> = emptyList(),
+    ) {
     private val logger = Logger.getLogger(ContainmentViolationDetector::class.java.name)
     private val matchers = CopyOnWriteArrayList<ViolationMatcher>()
     private val customPhrases = CopyOnWriteArrayList<String>()
@@ -49,7 +54,7 @@ public class ContainmentViolationDetector
         resetToDefaults()
     }
 
-    private fun registerDefaultMatchers() {
+    internal fun registerDefaultMatchers(isSupervisorDefunct: () -> Boolean = ::defaultSupervisorDefunctCheck) {
         // PRECEDENCE 2: structured NIO denial (typed, locale-independent).
         registerMatcher { t -> t is AccessDeniedException }
 
@@ -67,6 +72,18 @@ public class ContainmentViolationDetector
             val matched = t is IOException &&
                 (VIOLATION_PHRASES_REGEX.containsMatchIn(msg) || ERRNO_VIOLATION_REGEX.containsMatchIn(msg))
             if (matched) logFallback("io-phrase", t)
+            matched
+        }
+        registerDefunctSupervisorMatcher(isSupervisorDefunct)
+    }
+
+    private fun registerDefunctSupervisorMatcher(isSupervisorDefunct: () -> Boolean) {
+        registerMatcher { t ->
+            if (!isSupervisorDefunct()) return@registerMatcher false
+            val msg = t.message ?: return@registerMatcher false
+            val matched = ENOSYS_VIOLATION_REGEX.containsMatchIn(msg) ||
+                (t is IOException && ENOSYS_PHRASES_REGEX.containsMatchIn(msg))
+            if (matched) logFallback("defunct-supervisor-enosys", t)
             matched
         }
     }
@@ -263,6 +280,14 @@ public class ContainmentViolationDetector
 
     public companion object {
         private val ERRNO_VIOLATION_REGEX = Regex("""\b(error|errno)[=:]?\s*(1|13|22)\b""", RegexOption.IGNORE_CASE)
+        private val ENOSYS_VIOLATION_REGEX = Regex("""\b(error|errno)[=:]?\s*38\b""", RegexOption.IGNORE_CASE)
+        private val ENOSYS_PHRASES_REGEX: Regex = run {
+            val phrases = mutableListOf(Regex.escape("Function not implemented"))
+            val strerror38 = io.mazewall.ffi.memory
+                .getSystemStrerror(38)
+            if (strerror38 != null && strerror38.isNotEmpty()) phrases.add(Regex.escape(strerror38))
+            Regex("(?U)\\b(${phrases.distinct().joinToString("|")})\\b", RegexOption.IGNORE_CASE)
+        }
 
         public val DENIED_PHRASES: Array<String> = arrayOf(
             "Operation not permitted",

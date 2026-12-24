@@ -49,8 +49,10 @@ class SupervisorBpfCompilationTest {
     fun `policy builder with supervise produces notify action in bpf filter`() {
         val policy = ProcessPolicyBuilder
             .denyList(RuntimeProfile.NATIVE_IMAGE)
-            .addAction(io.mazewall.platform.syscall.SeccompAction.ACT_NOTIFY, Syscall.OPENAT)
-            .addAction(io.mazewall.platform.syscall.SeccompAction.ACT_NOTIFY, Syscall.CONNECT)
+            .addAction(SeccompAction.ACT_NOTIFY, Syscall.OPEN)
+            .addAction(SeccompAction.ACT_NOTIFY, Syscall.OPENAT)
+            .addAction(SeccompAction.ACT_NOTIFY, Syscall.OPENAT2)
+            .addAction(SeccompAction.ACT_NOTIFY, Syscall.CONNECT)
             .build()
 
         assertTrue(policy.definition.hasSupervisedSyscalls)
@@ -87,5 +89,40 @@ class SupervisorBpfCompilationTest {
 
         assertTrue(foundOpenatNotify, "Filter should contain JEQ to RET USER_NOTIF for supervised openat")
         assertTrue(foundConnectNotify, "Filter should contain JEQ to RET USER_NOTIF for supervised connect")
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["amd64", "aarch64"])
+    fun `asymmetric ACT_NOTIFY syscall alias families fail compilation unless profiling`(architecture: String) {
+        val targetArch = if (architecture == "amd64") Arch.AMD64 else Arch.AARCH64
+        val cases = listOf(
+            Syscall.OPENAT,
+            Syscall.OPENAT2,
+            Syscall.ACCEPT4,
+            Syscall.EXECVEAT,
+        )
+        for (syscall in cases) {
+            val policy = ProcessPolicyBuilder
+                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .defaultAction(SeccompAction.ACT_ALLOW)
+                .addAction(SeccompAction.ACT_NOTIFY, syscall)
+                .build()
+            val error = assertFailsWith<IllegalArgumentException> { BpfFilter.build(targetArch, policy.definition) }
+            assertTrue(error.message.orEmpty().contains("Asymmetric ACT_NOTIFY"), "Expected alias-symmetry failure for $syscall on $architecture: ${error.message}")
+            assertTrue(BpfFilter.build(targetArch, policy.definition, profilingMode = true).instructions.isNotEmpty())
+        }
+    }
+
+    @Test
+    fun `symmetric ACT_NOTIFY open family with denied sibling compiles cleanly`() {
+        val policy = ProcessPolicyBuilder
+            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .defaultAction(SeccompAction.ACT_ALLOW)
+            .addAction(SeccompAction.ACT_NOTIFY, Syscall.OPENAT)
+            .addAction(SeccompAction.ACT_ERRNO(NativeConstants.EPERM), Syscall.OPEN)
+            .addAction(SeccompAction.ACT_ERRNO(NativeConstants.EPERM), Syscall.OPENAT2)
+            .build()
+        assertTrue(BpfFilter.build(Arch.AMD64, policy.definition).instructions.isNotEmpty())
+        assertTrue(BpfFilter.build(Arch.AARCH64, policy.definition).instructions.isNotEmpty())
     }
 }

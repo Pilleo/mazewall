@@ -147,6 +147,9 @@ public object BpfFilter {
         // parent thread's stack trace during the spawn entry (fork/vfork/clone).
         // If execve is supervised, we automatically upgrade spawn syscalls to ACT_NOTIFY.
         upgradeSpawnSyscallsForExecSupervision(arch, defaultAction, effectiveSyscallActions, profilingMode)
+        if (!profilingMode) {
+            validateSupervisedAliasSymmetry(arch, effectiveSyscallActions, defaultAction)
+        }
 
         val defaultNativeAction = resolveAction(defaultAction, profilingMode)
 
@@ -401,6 +404,37 @@ public object BpfFilter {
         syscallActions.forEach { (nr, action) ->
             require(action != SeccompAction.ACT_NOTIFY || isSupervisableSyscall(nr, arch)) {
                 "ACT_NOTIFY syscall $nr on ${arch.name} has no supervisor handler"
+            }
+        }
+    }
+
+    /**
+     * When a supervised listener FD closes on supervisor exit, Linux wakes blocked `USER_NOTIF`
+     * waiters with `-ENOSYS`, which triggers glibc fallbacks (e.g. `openat2 -> openat -> open`,
+     * `accept4 -> accept`, `execveat -> execve`, `clone -> fork`). Every sibling in a fallback
+     * family must therefore also be supervised or denied — never `ACT_ALLOW` or `ACT_LOG`.
+     */
+    private fun validateSupervisedAliasSymmetry(
+        arch: Arch,
+        effectiveSyscallActions: Map<Int, SeccompAction>,
+        defaultAction: SeccompAction,
+    ) {
+        val families = listOf(
+            "open" to listOf(arch.open, arch.openat, arch.openat2),
+            "accept" to listOf(arch.accept, arch.accept4),
+            "exec" to listOf(arch.execve, arch.execveat),
+            "spawn" to listOf(arch.fork, arch.vfork, arch.clone),
+        )
+        for ((family, rawMembers) in families) {
+            val members = rawMembers.filter { it >= 0 }
+            if (members.none { effectiveSyscallActions[it] == SeccompAction.ACT_NOTIFY }) continue
+            for (siblingNr in members) {
+                val siblingAction = effectiveSyscallActions[siblingNr] ?: defaultAction
+                require(siblingAction != SeccompAction.ACT_ALLOW && siblingAction != SeccompAction.ACT_LOG) {
+                    "Asymmetric ACT_NOTIFY in '$family' syscall family on ${arch.name}: " +
+                        "sibling syscall $siblingNr falls back to $siblingAction " +
+                        "(must be ACT_NOTIFY or denied so supervisor exit ENOSYS cannot fail open)"
+                }
             }
         }
     }
