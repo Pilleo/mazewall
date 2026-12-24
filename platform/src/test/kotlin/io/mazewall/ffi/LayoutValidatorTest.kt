@@ -95,11 +95,6 @@ class LayoutValidatorTest {
         assertEquals(8L, arm64.byteAlignment())
         assertEquals(0L, arm64.byteOffset(MemoryLayout.PathElement.groupElement("events")))
         assertEquals(8L, arm64.byteOffset(MemoryLayout.PathElement.groupElement("data")))
-
-        val unknownArch = Arch.AMD64.copy(name = "riscv64")
-        assertThrows(UnsupportedOperationException::class.java) {
-            Layouts.epollEventLayoutFor(unknownArch)
-        }
     }
 
     @Test
@@ -117,11 +112,6 @@ class LayoutValidatorTest {
         assertEquals(0L, arm64.byteOffset(MemoryLayout.PathElement.groupElement("st_dev")))
         assertEquals(8L, arm64.byteOffset(MemoryLayout.PathElement.groupElement("st_ino")))
         assertEquals(16L, arm64.byteOffset(MemoryLayout.PathElement.groupElement("st_mode")))
-
-        val unknownArch = Arch.AMD64.copy(name = "riscv64")
-        assertThrows(UnsupportedOperationException::class.java) {
-            Layouts.statLayoutFor(unknownArch)
-        }
     }
 
     @Test

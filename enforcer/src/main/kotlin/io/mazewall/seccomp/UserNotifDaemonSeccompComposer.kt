@@ -3,9 +3,9 @@ package io.mazewall.seccomp
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.syscall.Arch
-import io.mazewall.platform.syscall.ExtraHardeningSyscallGroups
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
+import io.mazewall.platform.syscall.SyscallGroups
 import io.mazewall.seccomp.SeccompComposerPrimitives.CLONE_THREAD_FLAG
 import io.mazewall.seccomp.SeccompComposerPrimitives.argHi
 import io.mazewall.seccomp.SeccompComposerPrimitives.argLo
@@ -14,7 +14,7 @@ import io.mazewall.seccomp.SeccompComposerPrimitives.argLo
  * Role profiles for self-confining Mazewall's out-of-process `USER_NOTIF` daemons and helper JVMs.
  *
  * Each role denies `execve`/`execveat`/`fork`/`vfork`, `io_uring`, `memfd_*`, `ptrace`,
- * `process_vm_writev`, namespaces, mounts, keyrings, and [ExtraHardeningSyscallGroups.ALL],
+ * `process_vm_writev`, namespaces, mounts, keyrings, and [SyscallGroups.EXTRA_HARDENING_ALL],
  * while keeping only the exact `ioctl` commands and socket operations required by that role.
  */
 @MazewallInternal
@@ -201,7 +201,7 @@ public object UserNotifDaemonSeccompComposer {
             builder = builder,
             arch = arch,
             syscalls = deniedSyscallsFor(role),
-            extraNrs = ExtraHardeningSyscallGroups.numbersFor(arch, ExtraHardeningSyscallGroups.ALL),
+            extraNrs = SyscallGroups.numbersFor(arch, SyscallGroups.EXTRA_HARDENING_ALL),
             labelPrefix = role.labelPrefix,
             criticalOverlapMessagePrefix = "USER_NOTIF daemon Seccomp denylist overlapped JVM critical syscalls for ${role.name}",
         )

@@ -2,9 +2,9 @@ package io.mazewall.seccomp
 
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.syscall.Arch
-import io.mazewall.platform.syscall.ExtraHardeningSyscallGroups
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
+import io.mazewall.platform.syscall.SyscallGroups
 import io.mazewall.seccomp.SeccompComposerPrimitives.CLONE_THREAD_FLAG
 import io.mazewall.seccomp.SeccompComposerPrimitives.argHi
 import io.mazewall.seccomp.SeccompComposerPrimitives.argLo
@@ -77,7 +77,7 @@ internal object PortalWorkerSeccompComposer {
         ) + SeccompComposerPrimitives.CROSS_PROCESS_AND_KERNEL_SURFACE_SYSCALLS +
             SeccompComposerPrimitives.READ_ONLY_FS_MUTATION_SYSCALLS
 
-    internal fun extraUnconditionalEpermNrs(arch: Arch): List<Int> = ExtraHardeningSyscallGroups.numbersFor(arch, ExtraHardeningSyscallGroups.ALL)
+    internal fun extraUnconditionalEpermNrs(arch: Arch): List<Int> = SyscallGroups.numbersFor(arch, SyscallGroups.EXTRA_HARDENING_ALL)
 
     fun compile(
         arch: Arch,

@@ -42,6 +42,16 @@ class ResourceRetirementTest {
             ResourceRetirement.applyOrClose(resourceWithFatal) { throw primary }
         }
         assertSame(fatalClose, fatalThrown)
+
+        var normalClosed = false
+        val cleanPrimary = IllegalStateException("configure failed cleanly")
+        val cleanResource = AutoCloseable { normalClosed = true }
+        val normalThrown = assertFailsWith<IllegalStateException> {
+            ResourceRetirement.applyOrClose(cleanResource) { throw cleanPrimary }
+        }
+        assertSame(cleanPrimary, normalThrown)
+        assertTrue(normalClosed)
+        assertEquals(0, normalThrown.suppressed.size)
     }
 
     @Test

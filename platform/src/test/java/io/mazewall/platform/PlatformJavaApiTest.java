@@ -19,13 +19,16 @@ class PlatformJavaApiTest {
     @Test
     void staticFactoriesAndBoxedValueClassesWorkFromJava() {
         assertNotNull(Arch.current());
-        assertEquals(Arch.Companion.getAMD64(), Arch.current("x86_64"));
-        assertEquals(Arch.Companion.getAMD64(), Arch.fromAudit(Arch.AUDIT_ARCH_X86_64));
+        assertEquals(Arch.AMD64.INSTANCE, Arch.current("x86_64"));
+        assertEquals(Arch.AMD64.INSTANCE, Arch.amd64());
+        assertEquals(Arch.AARCH64.INSTANCE, Arch.aarch64());
+        assertEquals(Arch.AMD64.INSTANCE, Arch.fromAudit(Arch.AUDIT_ARCH_X86_64));
         assertEquals(
                 SeccompAction.ACT_KILL_PROCESS.INSTANCE,
                 SeccompAction.stricterOf(SeccompAction.ACT_ALLOW.INSTANCE, SeccompAction.ACT_KILL_PROCESS.INSTANCE)
         );
         assertEquals(Syscall.READ, Syscall.tryParse("read"));
+        assertEquals(Syscall.OPENAT, Syscall.fromLinuxName("openat"));
 
         Pid pid = new Pid(42);
         Tid tid = new Tid(99);

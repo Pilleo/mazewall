@@ -62,6 +62,28 @@ class PrctlCommandTest {
     }
 
     @org.junit.jupiter.api.Test
+    internal fun `data class commands expose typed constructor properties`() {
+        val memArg = NativeArg.MemoryArg(ManagedSegment.NULL)
+        assertEquals(true, PrctlCommand.SetNoNewPrivs(true).enabled)
+        assertEquals(false, PrctlCommand.SetNoNewPrivs(false).enabled)
+        val setSeccomp = PrctlCommand.SetSeccomp(2L, memArg)
+        assertEquals(2L, setSeccomp.mode)
+        assertEquals(memArg, setSeccomp.filter)
+        assertEquals(memArg, PrctlCommand.SetName(memArg).name)
+        assertEquals(memArg, PrctlCommand.GetName(memArg).buffer)
+        assertEquals(9L, PrctlCommand.SetPdeathsig(9L).signal)
+        assertEquals(true, PrctlCommand.SetDumpable(true).enabled)
+        assertEquals(false, PrctlCommand.SetDumpable(false).enabled)
+        val setMm = PrctlCommand.SetMm(1L, memArg)
+        assertEquals(1L, setMm.mmOption)
+        assertEquals(memArg, setMm.arg)
+        val capAmbient = PrctlCommand.CapAmbient(1L, 2L)
+        assertEquals(1L, capAmbient.capOption)
+        assertEquals(2L, capAmbient.capability)
+        assertEquals(7L, PrctlCommand.SetPtracer(7L).tracerPid)
+    }
+
+    @org.junit.jupiter.api.Test
     internal fun `getppid returns parent process identifier`() {
         val ppid = LinuxNative
             .snapshot()

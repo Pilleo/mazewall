@@ -37,6 +37,31 @@ class SyscallTaxonomyTest {
         assertTrue(SyscallGroups.PROCESS_EXEC.all { SyscallTaxonomy.familyOf(it) == SyscallFamily.PROCESS_EXEC })
         assertTrue(SyscallGroups.PROCESS_FORK.all { SyscallTaxonomy.familyOf(it) == SyscallFamily.PROCESS_FORK })
         assertEquals(SyscallFamily.IO_URING, SyscallTaxonomy.familyOf(Syscall.IO_URING_REGISTER))
+
+        assertTrue(SyscallGroups.METADATA_MUTATION.isNotEmpty())
+        assertTrue(SyscallGroups.SYSV_IPC.isNotEmpty())
+        assertTrue(SyscallGroups.POSIX_MQ.isNotEmpty())
+        assertTrue(SyscallGroups.KERNEL_SURFACE_AND_MOUNT.isNotEmpty())
+        assertEquals(SyscallGroups.SYSV_IPC + SyscallGroups.POSIX_MQ, SyscallGroups.IPC_ALL)
+        assertEquals(
+            SyscallGroups.METADATA_MUTATION + SyscallGroups.IPC_ALL + SyscallGroups.KERNEL_SURFACE_AND_MOUNT,
+            SyscallGroups.EXTRA_HARDENING_ALL,
+        )
+        assertTrue(
+            SyscallGroups.METADATA_MUTATION.all {
+                SyscallTaxonomy.familyOf(it) in setOf(SyscallFamily.FS_MUTATE_PATH, SyscallFamily.FS_MUTATE_FD)
+            },
+        )
+        assertTrue(SyscallGroups.IPC_ALL.all { SyscallTaxonomy.familyOf(it) == SyscallFamily.IPC_SIGNAL })
+        assertTrue(SyscallGroups.KERNEL_SURFACE_AND_MOUNT.all { SyscallTaxonomy.familyOf(it) == SyscallFamily.KERNEL_ABUSE })
+        assertEquals(
+            listOf(0, 133, 472),
+            SyscallGroups.numbersFor(Arch.AMD64, listOf(Syscall.READ, Syscall.MKNOD, Syscall.FCHROOT)),
+        )
+        assertEquals(
+            listOf(33),
+            SyscallGroups.numbersFor(Arch.AARCH64, listOf(Syscall.MKNOD, Syscall.MKNODAT)),
+        )
     }
 
     @Test

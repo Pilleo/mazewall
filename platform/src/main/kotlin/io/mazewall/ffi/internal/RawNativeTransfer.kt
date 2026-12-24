@@ -66,7 +66,6 @@ public object RawNativeTransfer {
         when (arch) {
             Arch.AMD64 -> amd64Schemas
             Arch.AARCH64 -> aarch64Schemas
-            else -> throw UnsupportedOperationException("Architecture not supported: ${arch.name}")
         }
 
     private fun buildSchemas(arch: Arch): Map<Long, TransferSchema> {
@@ -111,7 +110,6 @@ public object RawNativeTransfer {
         val ppollNr = when (arch) {
             Arch.AMD64 -> AMD64_PPOLL_NR
             Arch.AARCH64 -> AARCH64_PPOLL_NR
-            else -> throw UnsupportedOperationException("Architecture not supported: ${arch.name}")
         }
         register(ppollNr) { a ->
             a.elements(ARG_0, a.number(ARG_1), Layouts.POLLFD_SIZE, writable = true)
@@ -149,7 +147,6 @@ public object RawNativeTransfer {
         val recvmsgNr = when (arch) {
             Arch.AMD64 -> AMD64_RECVMSG_NR
             Arch.AARCH64 -> AARCH64_RECVMSG_NR
-            else -> throw UnsupportedOperationException("Architecture not supported: ${arch.name}")
         }
         register(recvmsgNr) { a -> a.bytes(ARG_1, Layouts.MSGHDR.byteSize(), writable = true) }
         register(arch.socketpair) { a -> a.bytes(ARG_3, SOCKETPAIR_FDS_SIZE, writable = true) }

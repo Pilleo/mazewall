@@ -1,6 +1,5 @@
 package io.mazewall.seccomp
 
-import io.mazewall.enforcer.*
 import io.mazewall.enforcer.api.*
 import io.mazewall.enforcer.api.CompiledSandbox
 import io.mazewall.enforcer.diagnostics.*

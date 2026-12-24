@@ -1,6 +1,5 @@
 package io.mazewall.landlock
 
-import io.mazewall.enforcer.*
 import io.mazewall.enforcer.api.*
 import io.mazewall.enforcer.api.Platform
 import io.mazewall.enforcer.api.PolicyDefinition

@@ -38,7 +38,7 @@ class CAbiLayoutOracleTest {
     }
 
     @Test
-    fun `all Syscall and ExtraHardeningSyscall numbers and host security-sensitive syscalls match system syscall headers`() {
+    fun `all Syscall numbers and host security-sensitive syscalls match system syscall headers`() {
         val arch = Arch.current()
         val hostSyscalls = readHostSyscallMacros()
         assertTrue(hostSyscalls.size >= 250, "Expected at least 250 __NR_* macros from <sys/syscall.h>, got ${hostSyscalls.size}")
@@ -49,27 +49,29 @@ class CAbiLayoutOracleTest {
             val hostVal =
                 hostSyscalls[syscall.linuxName]
                     ?: if (syscall == Syscall.FSTATAT) hostSyscalls["fstatat"] else null
+            if (hostVal == null && syscall in SyscallGroups.EXTRA_HARDENING_ALL) {
+                continue
+            }
             assertEquals(expected.toLong(), hostVal?.toLong(), "UAPI mismatch for Syscall.${syscall.name} (${syscall.linuxName}) on ${arch.name}")
         }
 
-        assertEquals(
-            ExtraHardeningSyscall.entries.toSet(),
-            ExtraHardeningSyscallGroups.ALL.toSet(),
-            "ExtraHardeningSyscallGroups.ALL must classify every ExtraHardeningSyscall constant",
+        val verifiedExtraCount =
+            SyscallGroups.EXTRA_HARDENING_ALL.count { it.numberFor(arch) >= 0 && hostSyscalls.containsKey(it.linuxName) }
+        assertTrue(
+            verifiedExtraCount >= 25,
+            "Expected at least 25 EXTRA_HARDENING_ALL syscalls in <sys/syscall.h> on ${arch.name}, got $verifiedExtraCount",
         )
-        for (extra in ExtraHardeningSyscall.entries) {
-            val expected = extra.numberFor(arch)
-            if (expected < 0) continue
-            hostSyscalls[extra.kernelName]?.let { hostVal ->
-                assertEquals(expected, hostVal, "UAPI mismatch for ExtraHardeningSyscall.${extra.name} (${extra.kernelName}) on ${arch.name}")
-            }
-        }
+
+        assertEquals(
+            Syscall.entries.filter { it in SyscallGroups.EXTRA_HARDENING_ALL }.toSet(),
+            SyscallGroups.EXTRA_HARDENING_ALL.toSet(),
+            "SyscallGroups.EXTRA_HARDENING_ALL must reference valid Syscall constants",
+        )
 
         val knownNames =
             buildSet {
                 Syscall.entries.forEach { add(it.linuxName) }
                 add("fstatat")
-                ExtraHardeningSyscall.entries.forEach { add(it.kernelName) }
             }
         val unclassified =
             hostSyscalls.keys
@@ -191,14 +193,14 @@ class CAbiLayoutOracleTest {
             }
         }
         var verifiedExtraSyscalls = 0
-        for (entry in ExtraHardeningSyscall.entries) {
+        for (entry in SyscallGroups.EXTRA_HARDENING_ALL) {
             val expected = entry.numberFor(arch)
             if (expected < 0) continue
-            actual["const.__NR_${entry.kernelName}"]?.let { hostVal ->
+            actual["const.__NR_${entry.linuxName}"]?.let { hostVal ->
                 assertEquals(
                     expected.toLong(),
                     hostVal,
-                    "Linux UAPI syscall mismatch for __NR_${entry.kernelName} on ${arch.name}",
+                    "Linux UAPI syscall mismatch for __NR_${entry.linuxName} on ${arch.name}",
                 )
                 verifiedExtraSyscalls++
             }
@@ -206,7 +208,7 @@ class CAbiLayoutOracleTest {
         val minExpectedExtra = if (arch == Arch.AMD64) 17 else 16
         assertTrue(
             verifiedExtraSyscalls >= minExpectedExtra,
-            "Expected at least $minExpectedExtra ExtraHardeningSyscall entries verified on ${arch.name}, got $verifiedExtraSyscalls",
+            "Expected at least $minExpectedExtra SyscallGroups.EXTRA_HARDENING_ALL entries verified on ${arch.name}, got $verifiedExtraSyscalls",
         )
     }
 

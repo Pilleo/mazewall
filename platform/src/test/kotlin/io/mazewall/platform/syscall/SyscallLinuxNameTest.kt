@@ -46,9 +46,8 @@ class SyscallLinuxNameTest {
             assertNull(Syscall.fromNumber(arch, 9999))
         }
         assertEquals(Syscall.READ, Syscall.fromNumber(Arch.AMD64, 0))
-        val synthetic = Arch.AMD64.copy(name = "synthetic", read = 999)
-        assertEquals(Syscall.READ, Syscall.fromNumber(synthetic, 999))
-        assertNull(Syscall.fromNumber(synthetic, 12345))
-        assertNull(Syscall.fromNumber(synthetic, -1))
+        assertEquals(Syscall.READ, Syscall.fromNumber(Arch.AARCH64, 63))
+        assertNull(Syscall.fromNumber(Arch.AMD64, 12345))
+        assertNull(Syscall.fromNumber(Arch.AMD64, -1))
     }
 }

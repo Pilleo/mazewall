@@ -145,14 +145,11 @@ public object NativeConstants { // Poll events
             tmpfile = O_TMPFILE_BASE or 0x00004000,
         )
 
-    private const val HEX_RADIX: Int = 16
-
     /** Returns exact Linux `fcntl.h` open(2) bitmasks for [arch] (x86_64 vs aarch64 diverge). */
     public fun openFlagsFor(arch: Arch): ArchOpenFlags =
-        when (arch.audit) {
-            Arch.AUDIT_ARCH_AARCH64 -> AARCH64_OPEN_FLAGS
-            Arch.AUDIT_ARCH_X86_64 -> AMD64_OPEN_FLAGS
-            else -> throw IllegalArgumentException("Unsupported Linux architecture for open flags: ${arch.name} (audit=0x${arch.audit.toString(HEX_RADIX)})")
+        when (arch) {
+            Arch.AARCH64 -> AARCH64_OPEN_FLAGS
+            Arch.AMD64 -> AMD64_OPEN_FLAGS
         }
 
     // Host-arch open(2) flags; use openFlagsFor(arch) when inspecting cross-arch syscalls.

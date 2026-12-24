@@ -2,6 +2,7 @@ package io.mazewall.seccomp
 
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.internal.seccomp.BpfFilter
+import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.seccomp.BpfInstruction
 import io.mazewall.platform.seccomp.BpfSimulator
 import io.mazewall.platform.syscall.Arch
@@ -126,10 +127,11 @@ class BpfVerificationBoundaryTest {
     }
 
     @Test
-    fun `x32 guard follows audit ABI rather than metadata object equality`() {
-        val arch = Arch.AMD64.copy(name = "same ABI")
-        val program = BpfProgram.dsl(arch) { allow() }
-        assertEquals(Int.MIN_VALUE, BpfSimulator.simulate(program.instructions, 0x4000003b, arch))
+    fun `x32 guard rejects x32 syscall numbers on AMD64 and leaves AARCH64 unguarded`() {
+        val amd64Program = BpfProgram.dsl(Arch.AMD64) { allow() }
+        assertEquals(Int.MIN_VALUE, BpfSimulator.simulate(amd64Program.instructions, 0x4000003b, Arch.AMD64))
+        val arm64Program = BpfProgram.dsl(Arch.AARCH64) { allow() }
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, BpfSimulator.simulate(arm64Program.instructions, 63, Arch.AARCH64))
     }
 
     @Test

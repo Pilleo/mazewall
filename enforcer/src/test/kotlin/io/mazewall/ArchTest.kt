@@ -68,8 +68,8 @@ class ArchTest {
     @Test
     fun `test Arch companion access`() {
         val comp = Arch.Companion
-        assertNotNull(comp.AMD64)
-        assertNotNull(comp.AARCH64)
+        assertEquals(Arch.AMD64, comp.amd64())
+        assertEquals(Arch.AARCH64, comp.aarch64())
 
         val current = Arch.current()
         assertNotNull(current)

@@ -1,8 +1,7 @@
 package io.mazewall
 
-import io.mazewall.platform.syscall.ExtraHardeningSyscall
-import io.mazewall.platform.syscall.ExtraHardeningSyscallGroups
 import io.mazewall.platform.syscall.Syscall
+import io.mazewall.platform.syscall.SyscallGroups
 import io.mazewall.platform.syscall.SyscallTaxonomy
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -17,8 +16,8 @@ import kotlin.io.path.isRegularFile
 /**
  * Exhaustive JDK 25 `java.lang.classfile` witness ensuring:
  * 1. Every production caller of `BpfStaticVerifier.verify` is explicitly registered.
- * 2. Every `Syscall` enum constant is classified by [SyscallTaxonomy.familyOf] and every
- *    `ExtraHardeningSyscall` enum constant is included in [ExtraHardeningSyscallGroups.ALL].
+ * 2. Every `Syscall` enum constant is classified by [SyscallTaxonomy.familyOf] and
+ *    [SyscallGroups.EXTRA_HARDENING_ALL] contains unique valid `Syscall` entries.
  * 3. Every ioctl constant declared in `NativeConstants` has an explicit Seccomp disposition.
  */
 internal class SyscallAndIoctlWitnessTest {
@@ -86,20 +85,10 @@ internal class SyscallAndIoctlWitnessTest {
             SyscallTaxonomy.familyOf(syscall)
         }
 
-        val extraClass = repoRoot.resolve("platform/build/classes/kotlin/main/io/mazewall/platform/syscall/ExtraHardeningSyscall.class")
-        assertTrue(Files.isRegularFile(extraClass), "Missing compiled ExtraHardeningSyscall.class")
-        val extraModel = classFile.parse(extraClass)
-        val extraEnumFields =
-            extraModel
-                .fields()
-                .filter { (it.flags().flagsMask() and ClassFile.ACC_ENUM) != 0 }
-                .map { it.fieldName().stringValue() }
-                .toSortedSet()
-        assertEquals(ExtraHardeningSyscall.entries.map { it.name }.toSortedSet(), extraEnumFields)
         assertEquals(
-            ExtraHardeningSyscall.entries.toSet(),
-            ExtraHardeningSyscallGroups.ALL.toSet(),
-            "Every ExtraHardeningSyscall constant must appear in ExtraHardeningSyscallGroups.ALL",
+            SyscallGroups.EXTRA_HARDENING_ALL.size,
+            SyscallGroups.EXTRA_HARDENING_ALL.toSet().size,
+            "SyscallGroups.EXTRA_HARDENING_ALL must not contain duplicates",
         )
     }
 
