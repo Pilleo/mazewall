@@ -39,7 +39,7 @@ class PackagedConsumerMatrixTest {
                 if (includeProfilerApi) {
                     listOf("platform", "schema", "enforcer", "profiler")
                 } else {
-                    listOf("platform", "schema", "enforcer")
+                    listOf("platform", "enforcer")
                 }
             val hashes = buildList {
                 for (module in expectedModules) {

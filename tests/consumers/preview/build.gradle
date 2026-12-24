@@ -83,8 +83,8 @@ apply from: 'verify-packaged-artifacts.gradle'
 tasks.register('verifyPreviewClasspaths') {
     doLast {
         def repoDir = remote ? null : new File(location)
-        [compileClasspath: ['enforcer', 'platform', 'schema'],
-         runtimeClasspath: ['enforcer', 'platform', 'schema'],
+        [compileClasspath: ['enforcer', 'platform'],
+         runtimeClasspath: ['enforcer', 'platform'],
          profilerOnlyCompile: ['enforcer', 'platform', 'profiler', 'schema'],
          testRuntimeClasspath: ['enforcer', 'platform', 'profiler', 'schema'],
          sbobPreview: ['sbob-spring-boot', 'sbob-agent', 'sbob-runtime', 'sbob-core', 'sbob-annotations', 'schema', 'enforcer', 'platform'],
