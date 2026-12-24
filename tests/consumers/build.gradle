@@ -75,7 +75,7 @@ tasks.register('resolveIntegrationBaselines') {
 
 apply from: 'preview/verify-packaged-artifacts.gradle'
 
-ext.verifyPackagedArtifacts = { configuration, expectedModules = ['enforcer', 'platform', 'schema'] ->
+ext.verifyPackagedArtifacts = { configuration, expectedModules = ['enforcer', 'platform'] ->
     verifyPublishedArtifacts(configuration, expectedModules,
         providers.gradleProperty('consumerVersion').get(),
         new File(providers.gradleProperty('consumerRepository').get()))
@@ -93,7 +93,7 @@ subprojects {
                 configurations.getByName(name).resolvedConfiguration.resolvedArtifacts.sort { it.moduleVersion.id.toString() }.each {
                     logger.lifecycle("${project.name} ${name}: ${it.moduleVersion.id} -> ${it.file}")
                 }
-                def owners = project.name in ['doc-snippets', 'profiler-api'] ? ['enforcer', 'platform', 'profiler', 'schema'] : ['enforcer', 'platform', 'schema']
+                def owners = project.name in ['doc-snippets', 'profiler-api'] ? ['enforcer', 'platform', 'profiler', 'schema'] : ['enforcer', 'platform']
                 rootProject.verifyPackagedArtifacts(configurations.getByName(name), owners)
             }
             def compilerClasspath = configurations.findByName('kotlinBuildToolsApiClasspath')

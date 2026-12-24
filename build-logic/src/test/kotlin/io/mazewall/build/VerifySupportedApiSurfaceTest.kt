@@ -62,6 +62,7 @@ class VerifySupportedApiSurfaceTest {
                 content =
                     """
                     public final class io/mazewall/landlock/Ruleset {}
+                    public final class io/mazewall/sbob/SbobProjector {}
                     public final class io/mazewall/platform/process/JvmLaunchPreparation {}
                     public final class io/mazewall/platform/syscall/Arch${'$'}Companion {}
                     """.trimIndent(),
@@ -86,6 +87,7 @@ class VerifySupportedApiSurfaceTest {
         val violations = SupportedApiSurfacePolicy.findViolations(badPlatform, listOf(badEnforcer, badProfiler, badWorker))
         assertTrue("platform.api exposes io/mazewall/ffi/" in violations)
         assertTrue("enforcer.api exposes io/mazewall/landlock/" in violations)
+        assertTrue("enforcer.api exposes io/mazewall/sbob/" in violations)
         assertTrue("enforcer.api exposes unsupported platform type io/mazewall/platform/process/JvmLaunchPreparation" in violations)
         assertTrue("profiler.api exposes io/mazewall/profiler/tierE/" in violations)
         assertTrue("worker.api exposes java/lang/foreign/" in violations)

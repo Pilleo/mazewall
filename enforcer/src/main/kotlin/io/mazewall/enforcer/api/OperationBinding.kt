@@ -1,7 +1,7 @@
 package io.mazewall.enforcer.api
 
 /** Adapter identity fields are data until matched against trusted application configuration. */
-public enum class OperationAdapter { CALLABLE, SPRING_METHOD, KOOG_TOOL }
+public enum class OperationAdapter { CALLABLE, SPRING_METHOD }
 
 public enum class CoverageFacet { SYSCALLS, FILE_PATHS, NETWORK_DESTINATIONS, ASYNC_EXECUTION, PROCESS_THREADS }
 
@@ -20,7 +20,6 @@ public class OperationBinding(
         val fields = when (adapter) {
             OperationAdapter.CALLABLE -> setOf("entryPoint")
             OperationAdapter.SPRING_METHOD -> setOf("beanName", "className", "methodDescriptor")
-            OperationAdapter.KOOG_TOOL -> setOf("toolName", "contractId")
         }
         require(this.adapterIdentity.keys == fields && this.adapterIdentity.values.all { it.isNotBlank() }) { "Adapter identity does not match its versioned schema" }
     }

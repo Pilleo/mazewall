@@ -395,7 +395,6 @@ val verifyJpmsModules =
                         "io.mazewall.enforcer.api",
                         "io.mazewall.enforcer.api.execution",
                         "io.mazewall.enforcer.diagnostics",
-                        "io.mazewall.sbob",
                     ),
                 "io.mazewall.profiler" to
                     setOf(

@@ -1,9 +1,5 @@
-package io.mazewall.sbob
+package io.mazewall.platform.lifecycle
 
-import io.mazewall.enforcer.api.*
-import io.mazewall.enforcer.diagnostics.*
-import io.mazewall.enforcer.engine.*
-import io.mazewall.enforcer.state.*
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -89,7 +85,7 @@ public object PathNormalizer {
         return false
     }
 
-    private fun resolvePhysicalOrSyntactic(p: Path): Path {
+    internal fun resolvePhysicalOrSyntactic(p: Path): Path {
         var current = p.toAbsolutePath()
         var suffix = Paths.get("")
         while (current != null) {

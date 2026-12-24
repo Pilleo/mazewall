@@ -12,7 +12,7 @@ import java.nio.file.Paths
  * absolute and normalized. Note that this class performs purely **syntactic**
  * normalization; it does not resolve symlinks. Physical symlink resolution
  * should be performed prior to creating a [SandboxedPath] (e.g., via
- * `io.mazewall.sbob.PathNormalizer`) if security guarantees against TOCTOU
+ * [PathNormalizer]) if security guarantees against TOCTOU
  * are required.
  *
  * Symlink resolution at the kernel level is intentionally deferred (via
@@ -96,20 +96,4 @@ public fun SandboxedPath.isUnderAny(ancestors: Set<SandboxedPath>): Boolean = an
  * Resolves the longest existing ancestor (following symlinks), then re-appends any non-existent
  * tail components syntactically. Falls back to the syntactic value when nothing can be resolved.
  */
-public fun SandboxedPath.resolveReal(): SandboxedPath {
-    var current = Paths.get(value)
-    val unresolvedTail = ArrayDeque<String>()
-    while (true) {
-        try {
-            var resolved = current.toRealPath()
-            for (segment in unresolvedTail.asReversed()) {
-                resolved = resolved.resolve(segment)
-            }
-            return SandboxedPath.unsafe(resolved.toString())
-        } catch (_: java.io.IOException) {
-            val name = current.fileName ?: return this
-            unresolvedTail.addLast(name.toString())
-            current = current.parent ?: return this
-        }
-    }
-}
+public fun SandboxedPath.resolveReal(): SandboxedPath = SandboxedPath.unsafe(PathNormalizer.resolvePhysicalOrSyntactic(Paths.get(value)).toString())

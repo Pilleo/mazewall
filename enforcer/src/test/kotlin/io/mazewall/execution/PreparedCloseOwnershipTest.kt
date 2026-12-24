@@ -110,9 +110,6 @@ class PreparedCloseOwnershipTest {
     fun `claimed manager rollback retires exact artifact and grants once after ruleset`() = runProbe("legacy338claimedmanager")
 
     @Test
-    fun `direct manager rejects process-only adapter before owner transfer`() = runProbe("direct-binding-koog")
-
-    @Test
     fun `direct manager rejects mismatched spring class before owner transfer`() = runProbe("direct-binding-spring")
 
     @Test
@@ -275,7 +272,6 @@ internal object PreparedCloseOwnershipProbe {
     ) {
         val handlers: Map<String, () -> Unit> =
             mapOf(
-                "direct-binding-koog" to { directBindingRefusal(dir, DirectBindingRefusalCase.KOOG) },
                 "direct-binding-spring" to { directBindingRefusal(dir, DirectBindingRefusalCase.SPRING) },
                 "direct-binding-inherited" to { directBindingRefusal(dir, DirectBindingRefusalCase.INHERITED) },
                 "direct-binding-digest" to { directBindingRefusal(dir, DirectBindingRefusalCase.DIGEST_MISMATCH) },

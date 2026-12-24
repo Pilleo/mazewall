@@ -1,12 +1,19 @@
-package io.mazewall.enforcer.api
+package io.mazewall.sbob.runtime
 
-import io.mazewall.enforcer.engine.JvmFloorPresets
+import io.mazewall.enforcer.api.Policy
+import io.mazewall.enforcer.api.PolicyPresets
+import io.mazewall.enforcer.api.ProcessPolicies
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
+import io.mazewall.enforcer.api.RuntimeProfile
+import io.mazewall.enforcer.api.TcpPortPolicy
+import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.platform.lifecycle.SandboxedPath
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -14,7 +21,6 @@ import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
-import kotlin.test.assertFailsWith
 
 class SbobProjectorTest {
     @Test
@@ -93,7 +99,7 @@ class SbobProjectorTest {
               name: bad
             spec: {}
             """.trimIndent()
-        assertFailsWith<IllegalArgumentException> { SbobParser.parseRuntimeProfile(wrongKind) }
+        assertThrows(IllegalArgumentException::class.java) { SbobParser.parseRuntimeProfile(wrongKind) }
 
         val wrongApi =
             """
@@ -103,7 +109,7 @@ class SbobProjectorTest {
               name: bad
             spec: {}
             """.trimIndent()
-        assertFailsWith<IllegalArgumentException> { SbobParser.parseRuntimeProfile(wrongApi) }
+        assertThrows(IllegalArgumentException::class.java) { SbobParser.parseRuntimeProfile(wrongApi) }
 
         val mismatchedSubject =
             """
@@ -116,10 +122,10 @@ class SbobProjectorTest {
                 sbob/subject-type: container
             spec: {}
             """.trimIndent()
-        assertFailsWith<IllegalArgumentException> { SbobParser.parseRuntimeProfile(mismatchedSubject) }
+        assertThrows(IllegalArgumentException::class.java) { SbobParser.parseRuntimeProfile(mismatchedSubject) }
 
         val malformedYaml = "apiVersion: [unclosed"
-        assertFailsWith<IllegalArgumentException> { SbobParser.parseRuntimeProfile(malformedYaml) }
+        assertThrows(IllegalArgumentException::class.java) { SbobParser.parseRuntimeProfile(malformedYaml) }
 
         val groupedYaml =
             """
@@ -134,8 +140,8 @@ class SbobProjectorTest {
                   syscalls:
                     - read
             """.trimIndent()
-        assertFailsWith<IllegalArgumentException> { SbobParser.projectYaml(groupedYaml) }
-        assertFailsWith<IllegalArgumentException> { SbobParser.projectYaml(groupedYaml, container = "missing") }
+        assertThrows(IllegalArgumentException::class.java) { SbobParser.projectYaml(groupedYaml) }
+        assertThrows(IllegalArgumentException::class.java) { SbobParser.projectYaml(groupedYaml, container = "missing") }
 
         val ungroupedYaml =
             """
@@ -147,7 +153,7 @@ class SbobProjectorTest {
               syscalls:
                 - read
             """.trimIndent()
-        assertFailsWith<IllegalArgumentException> { SbobParser.projectYaml(ungroupedYaml, container = "app") }
+        assertThrows(IllegalArgumentException::class.java) { SbobParser.projectYaml(ungroupedYaml, container = "app") }
     }
 
     @Test
@@ -214,7 +220,7 @@ class SbobProjectorTest {
         val emptyProj = SbobParser.projectYaml(absentSectionsYaml, base = allowListBase, runtime = RuntimeProfile.NATIVE_IMAGE)
         assertTrue(emptyProj.report.isGoverningDocument)
         assertFalse(emptyProj.policy.definition.allowMmapExec)
-        for (floorSys in JvmFloorPresets.fullJvmFloor()) {
+        for (floorSys in PolicyPresets.JVM_FLOOR_SYSCALLS) {
             assertTrue(emptyProj.policy.isSyscallAllowed(floorSys), "Missing JVM floor syscall $floorSys")
         }
         assertEquals(5, emptyProj.report.entries.count { it.category == SbobProjectionCategory.SECTION_ABSENT })
@@ -525,7 +531,7 @@ class SbobProjectorTest {
             assertTrue(streamPolicy.isSyscallAllowed(Syscall.OPENAT))
         }
 
-        assertFailsWith<IllegalArgumentException> {
+        assertThrows(IllegalArgumentException::class.java) {
             SbobParser.parseToPolicy("""{"opens":["/etc/passwd"]}""")
         }
     }

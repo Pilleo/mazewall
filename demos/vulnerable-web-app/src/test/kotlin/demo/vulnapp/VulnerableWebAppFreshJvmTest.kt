@@ -317,7 +317,7 @@ class VulnerableWebAppFreshJvmTest {
             }
 
             val generation = ProfileArtifactPublisher.readCurrent(target)
-            val profile = io.mazewall.enforcer.api.SbobParser
+            val profile = io.mazewall.sbob.runtime.SbobParser
                 .parseRuntimeProfile(generation.evidence)
             assertTrue(
                 profile.spec.execs.isNotEmpty() || profile.spec.syscalls.isNotEmpty(),

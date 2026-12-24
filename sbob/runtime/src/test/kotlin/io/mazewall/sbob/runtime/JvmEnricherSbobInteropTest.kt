@@ -1,7 +1,8 @@
 // @ref: docs/architecture/proposal-sbob-spec-interop.md
 
-package io.mazewall.enforcer.api
+package io.mazewall.sbob.runtime
 
+import io.mazewall.enforcer.api.TcpPortPolicy
 import io.mazewall.sbob.schema.RuntimeProfileDocument
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -81,6 +82,7 @@ class JvmEnricherSbobInteropTest {
     private fun locateFixturesDir(): Path {
         val candidates =
             listOf(
+                Path.of("../../profiler/jvm-enricher/internal/merge/testdata"),
                 Path.of("../profiler/jvm-enricher/internal/merge/testdata"),
                 Path.of("profiler/jvm-enricher/internal/merge/testdata"),
             )

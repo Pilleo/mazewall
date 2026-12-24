@@ -503,7 +503,6 @@ internal class OwnedStackScopingBootstrap private constructor(
                 io.mazewall.enforcer.api.OperationAdapter.SPRING_METHOD ->
                     captured.artifact.binding.adapterIdentity
                     .getValue("methodDescriptor")
-                io.mazewall.enforcer.api.OperationAdapter.KOOG_TOOL -> throw IllegalArgumentException("Unsupported live operation adapter")
             }
             return captured.methods.filterIsInstance<java.lang.reflect.Method>().singleOrNull { method ->
                 method.declaringClass.isAssignableFrom(captured.resources.implementationClass) &&
@@ -664,6 +663,8 @@ internal class OwnedStackScopingBootstrap private constructor(
             validateSealed(staging, enrollment, sealed)
             val _ = runtime.attachSealedScopingOwner(preparation, sealed)
             val bootstrap = OwnedStackScopingBootstrap(runtime, preparation, inputs, staging, enrollment, sealed)
+
+            @Suppress("MissingUseCall") // SUPPRESSION-RATIONALE: [ownership-transfer] PreparedStackScoping ownership transfers via LiveSetup.Ready to the caller/ManagedRuntime.
             val ready = LiveSetup.Ready(
                 io.mazewall.enforcer.api.execution
                     .PreparedStackScoping(bootstrap),

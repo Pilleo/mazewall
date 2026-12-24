@@ -10,6 +10,12 @@ import io.mazewall.platform.syscall.SyscallGroups
 
 public object PolicyPresets {
     /**
+     * Mandatory Linux syscalls required for JVM coordination (signals, futexes, GC safepoints, memory management).
+     */
+    @JvmField
+    public val JVM_FLOOR_SYSCALLS: Set<Syscall> = java.util.Set.copyOf(JvmFloorPresets.fullJvmFloor().toList())
+
+    /**
      * Low-level building block. Blocks all network I/O, process execution, and file opens.
      */
     @JvmField

@@ -69,7 +69,6 @@ internal enum class DirectBindingRefusalCase(
     val checkMissing: Boolean = false,
     val checkInherited: Boolean = false,
 ) {
-    KOOG(OperationAdapter.KOOG_TOOL, mapOf("toolName" to "tool", "contractId" to "contract"), "Koog actual tool binding belongs to the process adapter", 1),
     SPRING(OperationAdapter.SPRING_METHOD, mapOf("beanName" to "bean", "className" to "fixture.Other", "methodDescriptor" to "call()I"), "Failed requirement.", 1),
     INHERITED(OperationAdapter.CALLABLE, mapOf("entryPoint" to "hashCode()I"), "Failed requirement.", 1, checkInherited = true),
     DIGEST_MISMATCH(
@@ -430,13 +429,13 @@ internal fun verifyDirectBindingMismatchRetry(
     check(reviewed.binding.implementationSha256 != operation.implementationSha256 || reviewed.binding.resourceGeneration != operation.resourceGeneration)
     val retryReview = buildReviewedOperation(
         policy,
-        OperationAdapter.KOOG_TOOL,
+        OperationAdapter.SPRING_METHOD,
         operation.implementationSha256,
         operation.resourceGeneration,
-        mapOf("toolName" to "tool", "contractId" to "contract"),
+        mapOf("beanName" to "bean", "className" to "fixture.Other", "methodDescriptor" to "call()I"),
     )
     val retryFailure = runCatching { actualRuntime.prepare(retryReview, DomainLimits(1, 1), operation) }.exceptionOrNull()
-    check(retryFailure is IllegalArgumentException && retryFailure.message == "Koog actual tool binding belongs to the process adapter")
+    check(retryFailure is IllegalArgumentException && retryFailure.message == "Failed requirement.")
     check(reached.get() == 1 && createCalls.get() == 0)
 }
 

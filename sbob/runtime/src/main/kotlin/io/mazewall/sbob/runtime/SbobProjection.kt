@@ -1,4 +1,8 @@
-package io.mazewall.enforcer.api
+package io.mazewall.sbob.runtime
+
+import io.mazewall.enforcer.api.Policy
+import io.mazewall.enforcer.api.PolicyScope
+import io.mazewall.enforcer.api.Uncompiled
 
 // @ref: docs/architecture/proposal-sbob-spec-interop.md
 

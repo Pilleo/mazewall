@@ -29,6 +29,7 @@ dependencies {
 
     implementation(project(":enforcer"))
     implementation(project(":profiler"))
+    implementation(project(":sbob:runtime"))
 
     // Spring Boot Starters
     implementation("org.springframework.boot:spring-boot-starter-web")

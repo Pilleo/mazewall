@@ -2,10 +2,10 @@ package io.mazewall.enforcer.api.execution
 
 import io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap
 
-public class PreparedStackScoping internal constructor(
+internal class PreparedStackScoping(
     private val bootstrap: OwnedStackScopingBootstrap,
 ) : AutoCloseable {
     internal fun wrapsBootstrapForTest(candidate: OwnedStackScopingBootstrap?): Boolean = bootstrap === candidate
 
-    public override fun close(): Unit = bootstrap.close()
+    override fun close(): Unit = bootstrap.close()
 }

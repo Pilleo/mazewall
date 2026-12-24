@@ -71,6 +71,7 @@ object SupportedApiSurfacePolicy {
                     "io/mazewall/landlock/",
                     "io/mazewall/seccomp/",
                     "io/mazewall/enforcer/engine/",
+                    "io/mazewall/sbob/",
                 ),
             "profiler/api/profiler.api" to
                 listOf(

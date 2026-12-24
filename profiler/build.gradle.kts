@@ -277,6 +277,7 @@ dependencies {
     testImplementation(project(":test-support:native-fixtures"))
     testImplementation(project(":test-support:enforcer-fixtures"))
     testImplementation(project(":test-support:containers"))
+    testImplementation(project(":sbob:runtime"))
     testImplementation(kotlin("test"))
     testImplementation(libs.junit.jupiter.api)
     testImplementation(libs.junit.jupiter.params)
