@@ -5,38 +5,98 @@ import io.mazewall.enforcer.internal.supervisor.ConfinedHelperProtocol.ControlTa
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperProtocol.Frame
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperProtocol.ResultTag
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperProtocol.RootTag
-import io.mazewall.ffi.Layouts
-import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
 import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 import io.mazewall.ffi.enforcer.networking.ConfinedHelperChannel
-import io.mazewall.ffi.memory.NativeArena
-import io.mazewall.ffi.memory.PollFdSegment
+import io.mazewall.ffi.enforcer.networking.SupervisorHelperCredentials
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
-import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.close
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.process.JavaAgentSelection
 import io.mazewall.platform.process.JvmChildProcess
 import io.mazewall.platform.process.JvmChildSpec
-import io.mazewall.platform.process.RealProcessLauncher
-import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.RealSocketManager
+import io.mazewall.platform.subprocess.ChildStdio
+import io.mazewall.platform.subprocess.InheritedChildLaunchSpec
+import io.mazewall.platform.subprocess.InheritedFdChildProcess
+import io.mazewall.platform.subprocess.NativeChildHandle
+import io.mazewall.platform.subprocess.SubprocessEpollPoller
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.File
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.TimeUnit
+
+/** Abstraction over a spawned helper child with an inherited FD 3 `AF_UNIX` `SOCK_STREAM`. */
+internal interface HelperChildProcess {
+    val pid: Long
+    val processHandle: ProcessHandle
+    val controlSocket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>
+    val inputStream: InputStream?
+    val outputStream: OutputStream?
+
+    fun isAlive(): Boolean
+
+    fun terminate()
+}
+
+private class NativeHelperChild(
+    private val handle: NativeChildHandle,
+) : HelperChildProcess {
+    override val pid: Long get() = handle.pid.toLong()
+    override val processHandle: ProcessHandle
+        get() = requireNotNull(handle.reaper.processHandle) { "Missing ProcessHandle for helper pid ${handle.pid}" }
+    override val controlSocket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>
+        get() = handle.controlSocket
+    override val inputStream: InputStream? get() = handle.stdoutStream
+    override val outputStream: OutputStream? get() = handle.stdinStream
+
+    override fun isAlive(): Boolean = handle.isAlive()
+
+    override fun terminate() {
+        var interrupted = false
+        val retirement = ResourceRetirement()
+        retirement.attempt { handle.stdinStream?.close() }
+        retirement.attempt { handle.stdoutStream?.close() }
+        retirement.attempt { handle.stderrStream?.close() }
+        handle.signalKill()
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(REAP_TIMEOUT_SECONDS)
+        try {
+            while (handle.isAlive()) {
+                val left = deadline - System.nanoTime()
+                check(left > 0) { "Socket helper could not be reaped" }
+                try {
+                    val _ = handle.awaitExit(TimeUnit.NANOSECONDS.toMillis(left).coerceAtLeast(1L))
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                }
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
+        }
+        retirement.finish()
+    }
+
+    private companion object {
+        const val REAP_TIMEOUT_SECONDS = 5L
+    }
+}
 
 /** One reusable independent JVM; killing it interrupts native accept/connect without changing OFD flags. */
 internal class SocketHelperProcess internal constructor(
-    private val process: Process,
+    private val child: HelperChildProcess,
     private val channel: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
-    endpoint: PrivateUnixEndpoint,
     private val native: NativeEngine = LinuxNative.snapshot(),
     private val confined: ConfinedStartup? = null,
     private val observations: HelperSecurityObservation = HelperSecurityObservation(),
@@ -51,45 +111,60 @@ internal class SocketHelperProcess internal constructor(
         }
     }
 
-    /** Exact acquired child identity; [close] remains responsible for physical retirement. */
+    /** Exact acquired child identity; [retire] remains responsible for physical retirement. */
     internal val processHandle: ProcessHandle
-        get() = process.toHandle()
+        get() = child.processHandle
 
     override val confinedIdentity: ProcessIdentity? get() = confined?.child?.identity
 
-    private val lifetime = SocketHelperLifetime(
-        reap = { terminate(process) },
-        closeChannel = { channel.close(native.fileSystem) },
-        closeEndpoint = endpoint::retire,
-    )
+    private val lifetime =
+        SocketHelperLifetime(
+            reap = child::terminate,
+            closeChannel = { channel.close(native.fileSystem) },
+        )
 
-    // SUPPRESSION-RATIONALE: [host-boundary] Non-owning wrappers over Process stdio pipes; terminate(process) owns pipe lifecycle.
+    // SUPPRESSION-RATIONALE: [host-boundary] Non-owning wrappers over helper stdio pipes; child.terminate() owns pipe lifecycle.
     @Suppress("MissingUseCall")
-    private val input = if (confined == null) DataInputStream(process.inputStream) else null
+    private val input = if (confined == null) DataInputStream(requireNotNull(child.inputStream)) else null
 
-    // SUPPRESSION-RATIONALE: [host-boundary] Non-owning wrappers over Process stdio pipes; terminate(process) owns pipe lifecycle.
+    // SUPPRESSION-RATIONALE: [host-boundary] Non-owning wrappers over helper stdio pipes; child.terminate() owns pipe lifecycle.
     @Suppress("MissingUseCall")
-    private val output = if (confined == null) DataOutputStream(process.outputStream) else null
+    private val output = if (confined == null) DataOutputStream(requireNotNull(child.outputStream)) else null
 
     override fun runConfined(exchange: ConfinedHelperJob) {
         checkNotNull(confined) { "Legacy helper cannot run a confined session" }
         lifetime.runConfinedIo {
-            val transport = ConfinedHelperChannel(native, channel, {
-                exchange.checkActive(ConfinedDeadline.now(native))
-                !lifetime.accepting
-            }, { process.isAlive })
-            val io = ConfinedHelperProcessIo(transport, exchange, ::validateConfinedSetup, { capability, owner ->
-                check(observations.observeRoot(owner.handle) == capability.identity) { "Transferred helper root differs from manifest" }
-            }, { request, owner ->
-                val key = observations.observeReadable(owner.handle, native)
-                when (request.purpose) {
-                    HelperPurpose.Application -> Unit
-                    HelperPurpose.RuntimeSupport -> check(
-                        key == exchange.manifest.capabilities[request.index]
-                        .identity.key,
-                    ) { "Helper support result identity mismatch" }
-                }
-            })
+            val transport =
+                ConfinedHelperChannel(
+                    native,
+                    channel,
+                    {
+                        exchange.checkActive(ConfinedDeadline.now(native))
+                        !lifetime.accepting
+                    },
+                    { child.isAlive() },
+                )
+            val io =
+                ConfinedHelperProcessIo(
+                    transport,
+                    exchange,
+                    ::validateConfinedSetup,
+                    { capability, owner ->
+                        check(observations.observeRoot(owner.handle) == capability.identity) { "Transferred helper root differs from manifest" }
+                    },
+                    { request, owner ->
+                        val key = observations.observeReadable(owner.handle, native)
+                        when (request.purpose) {
+                            HelperPurpose.Application -> Unit
+                            HelperPurpose.RuntimeSupport ->
+                                check(
+                                    key ==
+                                        exchange.manifest.capabilities[request.index]
+                                            .identity.key,
+                                ) { "Helper support result identity mismatch" }
+                        }
+                    },
+                )
             while (true) {
                 exchange.checkActive(ConfinedDeadline.now(native))
                 val ticket = exchange.poll(ConfinedDeadline.now(native))
@@ -106,12 +181,12 @@ internal class SocketHelperProcess internal constructor(
         val startup = requireNotNull(confined)
         ConfinedHelperRejection.classifyObservation {
             val parent = observations.observeAncestry(startup.parent.identity.pid, native.process.gettid(), HelperSecurityObservation.Lineage.Bootstrap)
-            val child = observations.observeAncestry(startup.child.identity.pid, Tid(startup.child.identity.pid.value), HelperSecurityObservation.Lineage.Bootstrap)
-            check(parent.identity == startup.parent.identity && child.identity == startup.child.identity)
+            val observedChild = observations.observeAncestry(startup.child.identity.pid, Tid(startup.child.identity.pid.value), HelperSecurityObservation.Lineage.Bootstrap)
+            check(parent.identity == startup.parent.identity && observedChild.identity == startup.child.identity)
             startup.parent.time.requireCommon(parent.time)
-            parent.time.requireCommon(child.time)
-            check(parent.ancestry.canonical == startup.parent.ancestry.canonical && child.ancestry.canonical == startup.child.ancestry.canonical)
-            check(parent.ancestry.canonical == child.ancestry.canonical)
+            parent.time.requireCommon(observedChild.time)
+            check(parent.ancestry.canonical == startup.parent.ancestry.canonical && observedChild.ancestry.canonical == startup.child.ancestry.canonical)
+            check(parent.ancestry.canonical == observedChild.ancestry.canonical)
             observations.requireSetupOwner(manifest, parent)
         }
     }
@@ -172,179 +247,123 @@ internal class SocketHelperProcess internal constructor(
         fun startConfined(
             classpath: String = System.getProperty("java.class.path"),
             observations: HelperSecurityObservation = HelperSecurityObservation(),
-            launch: (ProcessBuilder) -> Process = { it.start() },
+            retainOnIncompleteReap: (SocketHelper) -> Unit = {},
+            launch: ((InheritedChildLaunchSpec) -> HelperChildProcess)? = null,
         ): SocketHelperProcess {
             check(!Thread.currentThread().isVirtual) { "Confined helper must start on a platform thread" }
             require(
-                classpath.split(java.io.File.pathSeparator).all {
-                    it.isNotEmpty() &&
-                        java.nio.file.Files
-                    .isRegularFile(
-                        java.nio.file.Path
-                        .of(it),
-                    )
+                classpath.split(File.pathSeparator).all {
+                    it.isNotEmpty() && Files.isRegularFile(Path.of(it))
                 },
             ) { "Confined runtime needs exact classpath files" }
-            return start(confinedClasspath = classpath, observations = observations, launch = launch)
+            return start(
+                confinedClasspath = classpath,
+                observations = observations,
+                retainOnIncompleteReap = retainOnIncompleteReap,
+                launch = launch,
+            )
         }
 
-        fun start(): SocketHelperProcess = start(null)
+        fun start(retainOnIncompleteReap: (SocketHelper) -> Unit = {}): SocketHelperProcess = start(confinedClasspath = null, retainOnIncompleteReap = retainOnIncompleteReap)
 
-        @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Rolls back startup owners and attaches SocketHelperStartupRetirement to outermost failure.
+        internal fun spawnNativeChild(
+            spec: InheritedChildLaunchSpec,
+            native: NativeEngine = LinuxNative.snapshot(),
+        ): HelperChildProcess = NativeHelperChild(InheritedFdChildProcess.spawnStream(native, SubprocessEpollPoller.shared(), spec))
+
+        @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Rolls back startup owners and reports incomplete reap via typed callback.
         private fun start(
             confinedClasspath: String?,
             observations: HelperSecurityObservation = HelperSecurityObservation(),
-            connectTimeoutMillis: Long = SupervisorPrewarmBudget.parse(System.getProperty(SupervisorPrewarmBudget.PROPERTY)),
-            launch: (ProcessBuilder) -> Process = { it.start() },
+            retainOnIncompleteReap: (SocketHelper) -> Unit = {},
+            launch: ((InheritedChildLaunchSpec) -> HelperChildProcess)? = null,
         ): SocketHelperProcess {
             val native = LinuxNative.snapshot()
-            val endpoint = PrivateUnixEndpoint.create(RealProcessLauncher, "mw-socket-", "helper.sock")
-            var process: Process? = null
-            var server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
+            val parentPid = ProcessHandle.current().pid()
+            var child: HelperChildProcess? = null
             var channel: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
             try {
-                server = RealSocketManager.createUnixServer(endpoint.path)
-                val command = JvmChildProcess.commandLine(
-                    JvmChildSpec(
-                    SocketHelperMain::class.java.name,
-                        listOf(endpoint.path, ProcessHandle.current().pid().toString()) + if (confinedClasspath == null) emptyList() else listOf("--confined-read-v1"),
-                        javaAgents = JavaAgentSelection.None,
-                        classpath = confinedClasspath,
-                        extraJvmArgs = JvmChildProcess.HARDENED_DAEMON_JVM_ARGS,
-                ),
-                )
-                val builder = ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.INHERIT)
-                if (confinedClasspath != null) builder.redirectInput(java.io.File("/dev/null")).redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                val parent = if (confinedClasspath == null) {
-                    null
-                } else {
-                    val pid = Pid(ProcessHandle.current().pid().toInt())
-                    val bootstrap = observations.observeAncestry(pid, Tid(pid.value), HelperSecurityObservation.Lineage.Bootstrap)
-                    observations.observeAncestry(pid, native.process.gettid(), HelperSecurityObservation.Lineage.Bootstrap).also { actual ->
-                        bootstrap.time.requireCommon(actual.time)
-                        check(bootstrap.identity == actual.identity && bootstrap.ancestry.canonical == actual.ancestry.canonical) { "Helper spawning thread differs from bootstrap" }
-                    }
-                }
-                process = launch(builder)
-                awaitConnection(server, connectTimeoutMillis, native = native)
-                channel = RealSocketManager.accept(server)
-                io.mazewall.ffi.enforcer.networking.SupervisorHelperCredentials
-                    .verify(native, channel, process.pid())
-                val confined = parent?.let {
-                    val childPid = Pid(process.pid().toInt())
-                    val child = observations.observeAncestry(childPid, Tid(childPid.value), HelperSecurityObservation.Lineage.Bootstrap)
-                    observations.requirePeer(
-                        io.mazewall.ffi.enforcer.networking.SupervisorHelperCredentials
-                        .observe(native, channel),
-                            child,
+                val mainArgs =
+                    listOf(SocketHelperMain.FD3_ARG, parentPid.toString()) +
+                        if (confinedClasspath == null) emptyList() else listOf(SocketHelperMain.CONFINED_ARG)
+                val command =
+                    JvmChildProcess.commandLine(
+                        JvmChildSpec(
+                            SocketHelperMain::class.java.name,
+                            mainArgs,
+                            javaAgents = JavaAgentSelection.None,
+                            classpath = confinedClasspath,
+                            extraJvmArgs = JvmChildProcess.HARDENED_DAEMON_JVM_ARGS,
+                        ),
                     )
-                    ConfinedStartup(it, child).also(ConfinedStartup::requireCommon)
-                }
-                RealSocketManager.close(server)
-                server = null
-                endpoint.retire()
-                return SocketHelperProcess(process, channel, endpoint, native, confined, observations)
+                val spec =
+                    InheritedChildLaunchSpec(
+                        executablePath = command[0],
+                        argv = command,
+                        stdin = if (confinedClasspath == null) ChildStdio.Pipe else ChildStdio.DevNull,
+                        stdout = if (confinedClasspath == null) ChildStdio.Pipe else ChildStdio.DevNull,
+                        stderr = ChildStdio.DevNull,
+                    )
+                val parent =
+                    if (confinedClasspath == null) {
+                        null
+                    } else {
+                        val pid = Pid(parentPid.toInt())
+                        val bootstrap = observations.observeAncestry(pid, Tid(pid.value), HelperSecurityObservation.Lineage.Bootstrap)
+                        observations.observeAncestry(pid, native.process.gettid(), HelperSecurityObservation.Lineage.Bootstrap).also { actual ->
+                            bootstrap.time.requireCommon(actual.time)
+                            check(bootstrap.identity == actual.identity && bootstrap.ancestry.canonical == actual.ancestry.canonical) {
+                                "Helper spawning thread differs from bootstrap"
+                            }
+                        }
+                    }
+                val spawned =
+                    launch?.invoke(spec)
+                        ?: NativeHelperChild(InheritedFdChildProcess.spawnStream(native, SubprocessEpollPoller.shared(), spec))
+                child = spawned
+                channel = spawned.controlSocket
+                // On Linux socketpair(2), SO_PEERCRED records the creator (parent) PID on both ends.
+                SupervisorHelperCredentials.verify(native, channel, parentPid)
+                val confined =
+                    parent?.let {
+                        val childPid = Pid(spawned.pid.toInt())
+                        val observedChild = observations.observeAncestry(childPid, Tid(childPid.value), HelperSecurityObservation.Lineage.Bootstrap)
+                        ConfinedStartup(it, observedChild).also(ConfinedStartup::requireCommon)
+                    }
+                return SocketHelperProcess(spawned, channel, native, confined, observations)
             } catch (failure: Throwable) {
-                rollbackStartup(failure, process, channel, server, endpoint, native)
+                rollbackStartup(failure, child, channel, native, retainOnIncompleteReap)
             }
         }
 
         internal fun rollbackStartup(
             failure: Throwable,
-            process: Process?,
+            child: HelperChildProcess?,
             channel: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?,
-            server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?,
-            endpoint: PrivateUnixEndpoint,
             native: NativeEngine,
+            retainOnIncompleteReap: (SocketHelper) -> Unit,
         ): Nothing {
-            val lifetime = SocketHelperLifetime(
-                reap = { process?.let(::terminate) },
-                closeChannel = {
-                    val channels = SocketCleanup()
-                    channels.attempt { channel?.close(native.fileSystem) }
-                    channels.attempt { server?.close(native.fileSystem) }
-                    channels.rethrow()
-                },
-                closeEndpoint = endpoint::retire,
-            )
+            val lifetime =
+                SocketHelperLifetime(
+                    reap = { child?.terminate() },
+                    closeChannel = { channel?.close(native.fileSystem) },
+                )
             val retirement = SocketCleanup()
             retirement.attempt(lifetime::retire)
             val cleanup = SocketCleanup(failure)
             retirement.failure?.let { incomplete ->
                 cleanup.attempt { throw incomplete }
-                requireNotNull(cleanup.failure).addSuppressed(SocketHelperStartupRetirement(lifetime))
+                retainOnIncompleteReap(RetainedStartupHelper(lifetime))
             }
             cleanup.rethrow()
             throw failure
         }
-
-        internal fun awaitConnection(
-            server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
-            timeoutMillis: Long = SupervisorPrewarmBudget.parse(System.getProperty(SupervisorPrewarmBudget.PROPERTY)),
-            poll: ((io.mazewall.ffi.memory.ManagedSegment, Int) -> Boolean)? = null,
-            native: NativeEngine = LinuxNative.snapshot(),
-        ) {
-            val pollFn = poll ?: { seg, timeout -> pollNativeReady(native, seg, timeout) }
-            NativeArena.ofConfined().use { arena ->
-                val pollFd = PollFdSegment.of(arena.allocate(Layouts.POLLFD))
-                pollFd.setFd(server.value)
-                pollFd.setEvents(NativeConstants.POLLIN)
-                val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
-                while (true) {
-                    val left = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()).coerceAtLeast(0)
-                    if (left == 0L) throw IOException("Socket helper startup timed out after ${timeoutMillis}ms")
-                    if (pollFn(pollFd.managed, left.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())) break
-                }
-            }
-        }
-
-        private fun pollNativeReady(
-            native: NativeEngine,
-            poll: io.mazewall.ffi.memory.ManagedSegment,
-            timeout: Int,
-        ): Boolean =
-            when (val result = native.raw.poll(poll, 1, timeout)) {
-                is LinuxNative.SyscallResult.Success -> {
-                    if (result.value == 0L) throw IOException("Socket helper startup timed out")
-                    true
-                }
-                is LinuxNative.SyscallResult.Error -> {
-                    if (result.errno != NativeConstants.EINTR) throw IOException("Helper startup poll errno=${result.errno}")
-                    false
-                }
-            }
-
-        private fun terminate(process: Process) {
-            var interrupted = false
-            val retirement = ResourceRetirement()
-            retirement.attempt { process.outputStream.close() }
-            retirement.attempt { process.inputStream.close() }
-            retirement.attempt { process.errorStream.close() }
-            process.destroyForcibly()
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-            try {
-                while (process.isAlive) {
-                    val left = deadline - System.nanoTime()
-                    check(left > 0) { "Socket helper could not be reaped" }
-                    try {
-                        process.waitFor(left, TimeUnit.NANOSECONDS)
-                    } catch (_: InterruptedException) {
-                        interrupted = true
-                    }
-                }
-            } finally {
-                if (interrupted) Thread.currentThread().interrupt()
-            }
-            retirement.finish()
-        }
     }
 }
 
-/** Failed acquisition keeps its cleanup owner reachable without replacing the primary/fatal cause. */
-internal class SocketHelperStartupRetirement(
+private class RetainedStartupHelper(
     private val lifetime: SocketHelperLifetime,
-) : RuntimeException("Socket helper startup retirement is incomplete", null, false, false),
-    SocketHelper {
+) : SocketHelper {
     override fun execute(
         operation: SocketOperation,
         socket: SupervisorOwnedFd,

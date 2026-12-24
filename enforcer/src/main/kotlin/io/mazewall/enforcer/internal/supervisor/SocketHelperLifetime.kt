@@ -10,11 +10,10 @@ private const val IO_QUIESCENCE_TIMEOUT_SECONDS = 5L
 internal class SocketHelperLifetime(
     private val reap: () -> Unit,
     private val closeChannel: () -> Unit,
-    private val closeEndpoint: () -> Unit,
 ) : Retireable {
     private enum class ConfinedIo { NotStarted, Active, Quiesced }
 
-    private enum class ReleaseStep { Reap, Channel, Endpoint }
+    private enum class ReleaseStep { Reap, Channel }
 
     private val ioGate = Any()
     private var confinedIo = ConfinedIo.NotStarted
@@ -60,7 +59,6 @@ internal class SocketHelperLifetime(
             val cleanup = SocketCleanup()
             retireStep(cleanup, ReleaseStep.Reap, reap)
             retireStep(cleanup, ReleaseStep.Channel, closeChannel)
-            retireStep(cleanup, ReleaseStep.Endpoint, closeEndpoint)
             cleanup.rethrow()
         } finally {
             synchronized(ioGate) {

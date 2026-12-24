@@ -26,6 +26,8 @@ public enum class UserNotifDaemonRole(
     internal val allowAddFd: Boolean,
     internal val allowUserNotifIoctls: Boolean,
     internal val enforceReadOnlyOpenInBpf: Boolean,
+    internal val allowConnect: Boolean = false,
+    internal val allowTraceeAuthority: Boolean = false,
 ) {
     ProfilerPreparation(
         labelPrefix = "prof_prep",
@@ -44,6 +46,17 @@ public enum class UserNotifDaemonRole(
         allowAddFd = false,
         allowUserNotifIoctls = false,
         enforceReadOnlyOpenInBpf = false,
+    ),
+    SocketHelperLegacy(
+        labelPrefix = "sock_helper_leg",
+        allowProcessVmReadv = true,
+        allowAccept = true,
+        allowSendMsg = true,
+        allowAddFd = false,
+        allowUserNotifIoctls = false,
+        enforceReadOnlyOpenInBpf = false,
+        allowConnect = true,
+        allowTraceeAuthority = true,
     ),
     SupervisorDaemonConfined(
         labelPrefix = "sup_daemon",
@@ -123,7 +136,6 @@ public object UserNotifDaemonSeccompComposer {
             // Cross-process inspection, signaling, namespaces, mounts & kernel attack surface
             Syscall.PTRACE,
             Syscall.PROCESS_VM_WRITEV,
-            Syscall.PIDFD_GETFD,
             Syscall.PIDFD_SEND_SIGNAL,
             Syscall.TKILL,
             Syscall.RT_SIGQUEUEINFO,
@@ -136,7 +148,6 @@ public object UserNotifDaemonSeccompComposer {
         listOf(
             Syscall.SOCKET,
             Syscall.SOCKETPAIR,
-            Syscall.CONNECT,
             Syscall.BIND,
             Syscall.LISTEN,
             Syscall.ACCEPT,
@@ -144,19 +155,16 @@ public object UserNotifDaemonSeccompComposer {
             Syscall.SENDTO,
             Syscall.SENDMMSG,
             Syscall.RECVMMSG,
-            Syscall.PIDFD_OPEN,
         )
 
     private val ACCEPTING_DENIED_NETWORK_SYSCALLS: List<Syscall> =
         listOf(
             Syscall.SOCKET,
             Syscall.SOCKETPAIR,
-            Syscall.CONNECT,
             Syscall.BIND,
             Syscall.LISTEN,
             Syscall.SENDMMSG,
             Syscall.RECVMMSG,
-            Syscall.PIDFD_OPEN,
         )
 
     public fun compile(
@@ -215,6 +223,13 @@ public object UserNotifDaemonSeccompComposer {
             }
             if (!role.allowSendMsg) {
                 add(Syscall.SENDMSG)
+            }
+            if (!role.allowConnect) {
+                add(Syscall.CONNECT)
+            }
+            if (!role.allowTraceeAuthority) {
+                add(Syscall.PIDFD_OPEN)
+                add(Syscall.PIDFD_GETFD)
             }
             if (role.enforceReadOnlyOpenInBpf) {
                 // Deny openat2 so struct open_how pointer indirection cannot bypass BPF open/openat flag checks.

@@ -40,6 +40,7 @@ internal class ConfinedHelperChannel(
     private val socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
     private val cancelled: () -> Boolean,
     private val healthy: () -> Boolean,
+    private val ownerPidfd: FileDescriptor<FileDescriptorRole.Pid, FdState.Open, *>? = null,
 ) {
     data class ReceivedFrame(
         val frame: ConfinedHelperProtocol.Frame,
@@ -318,16 +319,32 @@ internal class ConfinedHelperChannel(
         deadline: ConfinedDeadline,
     ): Boolean =
         NativeArena.ofConfined().use { arena ->
-            val poll = PollFdSegment.of(arena.allocate(Layouts.POLLFD))
-            poll.setFd(socket.value)
-            poll.setEvents(events)
+            val pidfd = ownerPidfd
+            val nfds = if (pidfd != null) 2L else 1L
+            val entrySize = Layouts.POLLFD.byteSize()
+            val fds = arena.arena.allocate(entrySize * nfds, Layouts.POLLFD.byteAlignment())
+            val fdsManaged = ConfinedSegment(fds)
+            val sockPoll = PollFdSegment.of(ConfinedSegment(fds.asSlice(0L, entrySize)))
+            sockPoll.setFd(socket.value)
+            sockPoll.setEvents(events)
+            sockPoll.setRevents(0)
+            val ownerPoll =
+                pidfd?.let {
+                    PollFdSegment.of(ConfinedSegment(fds.asSlice(entrySize, entrySize))).apply {
+                        setFd(it.value)
+                        setEvents(NativeConstants.POLLIN)
+                        setRevents(0)
+                    }
+                }
             val now = guard(deadline)
-            poll.setRevents(0)
-            val result = native.raw.poll(poll.managed, 1, deadline.pollMillis(now))
+            val result = native.raw.poll(fdsManaged, nfds, deadline.pollMillis(now))
             val count = progress(result, "poll helper channel")
             guard(deadline)
+            if (ownerPoll != null && ownerPoll.getRevents().toInt() != 0) {
+                throw IOException("Confined helper owner exited")
+            }
             if (count == null || count == 0L) return@use false
-            if (count != 1L || !NonblockingUnixStream.isPollEventReady(poll.getRevents().toInt(), events)) throw IOException("Helper channel poll failed")
+            if (count != 1L || !NonblockingUnixStream.isPollEventReady(sockPoll.getRevents().toInt(), events)) throw IOException("Helper channel poll failed")
             true
         }
 

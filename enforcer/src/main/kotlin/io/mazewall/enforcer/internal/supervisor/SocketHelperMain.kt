@@ -10,78 +10,145 @@ import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.readInt
 import io.mazewall.ffi.memory.writeInt
 import io.mazewall.ffi.memory.writeLong
+import io.mazewall.ffi.networking.SeqpacketSocket
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
-import io.mazewall.platform.fd.*
+import io.mazewall.platform.fd.FdOwnership
+import io.mazewall.platform.fd.FdState
+import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.close
 import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.socket.RealSocketManager
+import io.mazewall.platform.subprocess.InheritedFdChildProcess
+import io.mazewall.platform.subprocess.ParentPidfd
+import io.mazewall.platform.subprocess.PollerRegistration
+import io.mazewall.platform.subprocess.SubprocessEpollPoller
+import io.mazewall.platform.syscall.Arch
+import io.mazewall.seccomp.DaemonSecurityAttestation
+import io.mazewall.seccomp.ProtectedProcessTarget
+import io.mazewall.seccomp.UserNotifDaemonRole
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.EOFException
 import java.io.IOException
 
-/** Private child entry point; receives only an already authorized snapshot and an owned SCM_RIGHTS duplicate. */
+/** Private child entry point; receives only an inherited FD 3 socketpair end and pins its parent via pidfd. */
 internal object SocketHelperMain {
+    const val FD3_ARG: String = "--fd3"
+    const val CONFINED_ARG: String = "--confined-read-v1"
+    private const val LEGACY_ARGS = 2
     private const val CONFINED_ARGS = 3
 
     @JvmStatic
     fun main(args: Array<String>) {
-        require(args.size == 2 || (args.size == CONFINED_ARGS && args[2] == "--confined-read-v1"))
-        SocketHelperOwner.watch(args[1].toLong())
+        require(
+            (args.size == LEGACY_ARGS && args[0] == FD3_ARG) ||
+                (args.size == CONFINED_ARGS && args[0] == FD3_ARG && args[2] == CONFINED_ARG),
+        ) {
+            "SocketHelperMain requires '$FD3_ARG <parentPid> [$CONFINED_ARG]'"
+        }
+        val expectedParentPid = args[1].toInt()
+        if (expectedParentPid <= 0) {
+            Runtime.getRuntime().halt(ParentPidfd.OWNER_EXIT_CODE)
+        }
         val native = LinuxNative.snapshot()
-        val channel = RealSocketManager.connect(args[0])
+        // Pin parent pidfd strictly BEFORE Seccomp denies pidfd_open(2) (confined) or registers epoll (legacy).
+        val parent =
+            ParentPidfd.pinExpectedParent(native, expectedParentPid)
+                ?: Runtime.getRuntime().halt(ParentPidfd.OWNER_EXIT_CODE).let { error("unreachable") }
         val cleanup = SocketCleanup()
+        var channel: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
         cleanup.attempt {
-            io.mazewall.ffi.enforcer.networking.SupervisorHelperCredentials
-                .verify(native, channel, args[1].toLong())
+            val adopted =
+                SeqpacketSocket.adoptInheritedStream(
+                    engine = native,
+                    rawFd = InheritedFdChildProcess.INHERITED_FD,
+                    minDupFd = InheritedFdChildProcess.MIN_UNRESERVED_FD,
+                )
+            channel = adopted
+            SupervisorHelperCredentials.verify(native, adopted, expectedParentPid.toLong())
             if (args.size == CONFINED_ARGS) {
-                confined(channel, Pid(args[1].toInt()), native)
+                confined(adopted, parent, native)
             } else {
-                serveLegacy(channel, native)
+                serveLegacy(adopted, parent, native)
             }
         }
-        cleanup.attempt { RealSocketManager.close(channel) }
+        cleanup.attempt { channel?.close(native.fileSystem) }
+        cleanup.attempt { parent.close(native) }
         cleanup.rethrow()
     }
 
     private fun serveLegacy(
         channel: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        parent: ParentPidfd.PinnedParent,
         native: NativeEngine,
     ) {
-        // SUPPRESSION-RATIONALE: [host-boundary] Non-owning wrappers over helper process stdin/stdout binary protocol pipe.
-        @Suppress("MissingUseCall")
-        val input = DataInputStream(System.`in`)
+        val parentPgid =
+            native.process
+                .getpgid(parent.pid)
+                .getOrThrow("getpgid(parent=${parent.pid})")
+                .toInt()
+        val poller = SubprocessEpollPoller.shared()
+        val token = poller.allocateToken()
+        poller.register(
+            token = token,
+            fd = parent.pidfd,
+            events = io.mazewall.ffi.NativeConstants.EPOLLIN,
+            registration = PollerRegistration.PidFd { Runtime.getRuntime().halt(ParentPidfd.OWNER_EXIT_CODE) },
+        )
+        try {
+            // Keep PR_GET_DUMPABLE readable (lockNonDumpable = false) so unprivileged owner-death tests
+            // can inspect /proc/<helperPid>/fd and /proc/<helperPid>/task/*/wchan.
+            DaemonSecurityAttestation.lockAndInstall(
+                engine = native,
+                arch = Arch.current(),
+                role = UserNotifDaemonRole.SocketHelperLegacy,
+                hostTargetPid = parent.pid,
+                hostTargetPgid = parentPgid,
+                installReadOnlyLandlock = false,
+                lockNonDumpable = false,
+                verifyProcTaskStatus = true,
+            )
+            // SUPPRESSION-RATIONALE: [host-boundary] Non-owning wrappers over helper process stdin/stdout binary protocol pipe.
+            @Suppress("MissingUseCall")
+            val input = DataInputStream(System.`in`)
 
-        // SUPPRESSION-RATIONALE: [host-boundary] Non-owning wrappers over helper process stdin/stdout binary protocol pipe.
-        @Suppress("MissingUseCall")
-        val output = DataOutputStream(System.out)
-        while (true) {
-            val tag = try {
-                input.readUnsignedByte()
-            } catch (_: EOFException) {
-                return
-            }
-            if (tag == TraceeAuthorityProtocol.OPERATION) {
-                TraceeAuthorityHelper.serve(input, output, native) { descriptor ->
-                    if (!RealSocketManager.sendDescriptor(channel, descriptor.handle)) throw IOException("Authority descriptor send failed")
+            // SUPPRESSION-RATIONALE: [host-boundary] Non-owning wrappers over helper process stdin/stdout binary protocol pipe.
+            @Suppress("MissingUseCall")
+            val output = DataOutputStream(System.out)
+            while (true) {
+                val tag =
+                    try {
+                        input.readUnsignedByte()
+                    } catch (_: EOFException) {
+                        return
+                    }
+                if (tag == TraceeAuthorityProtocol.OPERATION) {
+                    TraceeAuthorityHelper.serve(input, output, native) { descriptor ->
+                        if (!RealSocketManager.sendDescriptor(channel, descriptor.handle)) throw IOException("Authority descriptor send failed")
+                    }
+                    continue
                 }
-                continue
+                val operation = SocketHelperProtocol.readOperation(input, tag)
+                val result = receiveOperation(channel, operation, native)
+                sendResult(output, channel, result)
             }
-            val operation = SocketHelperProtocol.readOperation(input, tag)
-            val result = receiveOperation(channel, operation, native)
-            sendResult(output, channel, result)
+        } finally {
+            poller.unregister(token, parent.pidfd)
         }
     }
 
     private fun confined(
         channel: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
-        parentPid: Pid,
+        parent: ParentPidfd.PinnedParent,
         native: NativeEngine,
     ) {
         check(!Thread.currentThread().isVirtual) { "Confined helper operation thread must be a platform thread" }
+        val parentPid = Pid(parent.pid)
         val observations = HelperSecurityObservation()
         val selfPid = Pid(ProcessHandle.current().pid().toInt())
         val startup = SocketHelperProcess.ConfinedStartup(
@@ -90,27 +157,37 @@ internal object SocketHelperMain {
         )
         startup.requireCommon()
         observations.requirePeer(SupervisorHelperCredentials.observe(native, channel), startup.parent)
-        val parent = ProcessHandle.current().parent().orElseThrow { IOException("Missing helper parent") }
-        check(parent.pid() == parentPid.value.toLong() && parent.isAlive) { "Helper parent identity changed" }
-        // ProcessHandle.isAlive reads proc; observe exit on the prestarted trusted JDK reaper instead.
-        val parentExit = parent.onExit()
-        val transport = ConfinedHelperChannel(native, channel, { false }, { !parentExit.isDone })
+        check(parent.isAlive(native)) { "Helper parent exited before confined setup" }
+        val transport =
+            ConfinedHelperChannel(
+                native = native,
+                socket = channel,
+                cancelled = { false },
+                healthy = { parent.isAlive(native) },
+                ownerPidfd = parent.pidfd,
+            )
 
         fun validate(manifest: ConfinedManifest) {
-                val current = observations.observeAncestry(selfPid, native.process.gettid(), HelperSecurityObservation.Lineage.Bootstrap)
-                val observedParent = observations.observeAncestry(parentPid, Tid(parentPid.value), HelperSecurityObservation.Lineage.Bootstrap)
-                 SocketHelperProcess.ConfinedStartup(observedParent, current).requireCommon()
-                 startup.child.time.requireCommon(current.time)
-                 check(current.identity == startup.child.identity && observedParent.identity == startup.parent.identity && current.ancestry.canonical == startup.child.ancestry.canonical)
-                 observations.requireSetupOwner(manifest, current)
+            val current = observations.observeAncestry(selfPid, native.process.gettid(), HelperSecurityObservation.Lineage.Bootstrap)
+            val observedParent = observations.observeAncestry(parentPid, Tid(parentPid.value), HelperSecurityObservation.Lineage.Bootstrap)
+            SocketHelperProcess.ConfinedStartup(observedParent, current).requireCommon()
+            startup.child.time.requireCommon(current.time)
+            check(current.identity == startup.child.identity && observedParent.identity == startup.parent.identity && current.ancestry.canonical == startup.child.ancestry.canonical)
+            observations.requireSetupOwner(manifest, current)
         }
         val parentPgid =
             native.process
                 .getpgid(parentPid.value)
                 .getOrThrow("getpgid(parent=${parentPid.value})")
                 .toInt()
-        val hostTarget = io.mazewall.seccomp.ProtectedProcessTarget(parentPid.value, parentPgid)
-        ConfinedHelperConfinement(native, observations, channel.value, hostTarget).retireAfter { confinement ->
+        val hostTarget = ProtectedProcessTarget(parentPid.value, parentPgid)
+        ConfinedHelperConfinement(
+            native = native,
+            observations = observations,
+            channelFd = channel.value,
+            hostTarget = hostTarget,
+            extraAllowedFds = setOf(parent.pidfd.value),
+        ).retireAfter { confinement ->
             serveConfined(transport, confinement, observations, native, ::validate)
         }
     }
@@ -229,7 +306,7 @@ internal object SocketHelperMain {
     }
 
     private fun receiveOperation(
-        channel: io.mazewall.platform.fd.FileDescriptor<FileDescriptorRole.UnixSocket, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership.Owned>,
+        channel: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         operation: SocketOperation,
         native: NativeEngine,
     ): SocketHelperResult {
@@ -242,7 +319,7 @@ internal object SocketHelperMain {
     // SUPPRESSION-RATIONALE: Each exhaustive effect branch validates its own transfer; finally disposes the effect on every failed write or descriptor send.
     private fun sendResult(
         output: DataOutputStream,
-        channel: io.mazewall.platform.fd.FileDescriptor<FileDescriptorRole.UnixSocket, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership.Owned>,
+        channel: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         result: SocketHelperResult,
     ) {
         try {
@@ -273,7 +350,7 @@ internal object SocketHelperMain {
     }
 
     private fun sendDescriptorOrThrow(
-        channel: io.mazewall.platform.fd.FileDescriptor<FileDescriptorRole.UnixSocket, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership.Owned>,
+        channel: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         descriptor: SupervisorOwnedFd,
         errorMessage: String,
     ) {
@@ -293,48 +370,49 @@ internal class SocketOperationExecutor(
         socket: SupervisorOwnedFd,
     ): SocketHelperResult =
         when (operation) {
-        is SocketOperation.Connect -> {
-            val snapshot = operation.address
-            val address = arena.allocate(snapshot.size.toLong())
-            ManagedSegment.copy(snapshot, 0, address, 0, snapshot.size)
-            when (val result = engine.networking.connect(socket.handle, address, snapshot.size)) {
-                is LinuxNative.SyscallResult.Success -> SocketHelperResult.Connected
-                is LinuxNative.SyscallResult.Error -> SocketHelperResult.Failed(result.errno)
+            is SocketOperation.Connect -> {
+                val snapshot = operation.address
+                val address = arena.allocate(snapshot.size.toLong())
+                ManagedSegment.copy(snapshot, 0, address, 0, snapshot.size)
+                when (val result = engine.networking.connect(socket.handle, address, snapshot.size)) {
+                    is LinuxNative.SyscallResult.Success -> SocketHelperResult.Connected
+                    is LinuxNative.SyscallResult.Error -> SocketHelperResult.Failed(result.errno)
+                }
+            }
+            is SocketOperation.Accept -> {
+                val address = arena.allocate(SocketHelperProtocol.MAX_ADDRESS_BYTES.toLong())
+                val length = arena.allocate(Int.SIZE_BYTES.toLong())
+                length.writeInt(0, SocketHelperProtocol.MAX_ADDRESS_BYTES)
+                when (val accepted = SupervisorDescriptorResult.from(engine.networking.accept4(socket.handle, address, length, operation.flags), engine)) {
+                    is SupervisorDescriptorResult.Denied -> SocketHelperResult.Failed(accepted.errno)
+                    is SupervisorDescriptorResult.Opened ->
+                        ResourceRetirement.runWithRollback(
+                            action = {
+                                val size = length.readInt(0)
+                                if (size !in 0..SocketHelperProtocol.MAX_ADDRESS_BYTES) throw IOException("Invalid kernel peer address length $size")
+                                val bytes = ByteArray(size)
+                                ManagedSegment.copy(address, 0, bytes, 0, size)
+                                SocketHelperResult.Accepted(accepted.descriptor, bytes, size)
+                            },
+                            rollback = accepted.descriptor::retire,
+                        )
+                }
+            }
+            is SocketOperation.OpenAt2 -> {
+                val how = arena.allocate(Layouts.OPEN_HOW_SIZE)
+                how.writeLong(Layouts.OPEN_HOW_FLAGS_OFFSET, operation.flags)
+                how.writeLong(Layouts.OPEN_HOW_MODE_OFFSET, operation.mode)
+                how.writeLong(Layouts.OPEN_HOW_RESOLVE_OFFSET, operation.resolve)
+                when (
+                    val opened =
+                        SupervisorDescriptorResult.from(
+                            engine.fileSystem.openat2(socket.handle, arena.allocateFrom(operation.path), how, Layouts.OPEN_HOW_SIZE),
+                            engine,
+                        )
+                ) {
+                    is SupervisorDescriptorResult.Denied -> SocketHelperResult.Failed(opened.errno)
+                    is SupervisorDescriptorResult.Opened -> SocketHelperResult.Opened(opened.descriptor)
+                }
             }
         }
-        is SocketOperation.Accept -> {
-            val address = arena.allocate(SocketHelperProtocol.MAX_ADDRESS_BYTES.toLong())
-            val length = arena.allocate(Int.SIZE_BYTES.toLong())
-            length.writeInt(0, SocketHelperProtocol.MAX_ADDRESS_BYTES)
-            when (val accepted = SupervisorDescriptorResult.from(engine.networking.accept4(socket.handle, address, length, operation.flags), engine)) {
-                is SupervisorDescriptorResult.Denied -> SocketHelperResult.Failed(accepted.errno)
-                is SupervisorDescriptorResult.Opened ->
-                    io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
-                        action = {
-                            val size = length.readInt(0)
-                            if (size !in 0..SocketHelperProtocol.MAX_ADDRESS_BYTES) throw IOException("Invalid kernel peer address length $size")
-                            val bytes = ByteArray(size)
-                            ManagedSegment.copy(address, 0, bytes, 0, size)
-                            SocketHelperResult.Accepted(accepted.descriptor, bytes, size)
-                        },
-                        rollback = accepted.descriptor::retire,
-                    )
-            }
-        }
-        is SocketOperation.OpenAt2 -> {
-            val how = arena.allocate(Layouts.OPEN_HOW_SIZE)
-            how.writeLong(Layouts.OPEN_HOW_FLAGS_OFFSET, operation.flags)
-            how.writeLong(Layouts.OPEN_HOW_MODE_OFFSET, operation.mode)
-            how.writeLong(Layouts.OPEN_HOW_RESOLVE_OFFSET, operation.resolve)
-            when (
-                val opened = SupervisorDescriptorResult.from(
-                engine.fileSystem.openat2(socket.handle, arena.allocateFrom(operation.path), how, Layouts.OPEN_HOW_SIZE),
-                    engine,
-            )
-            ) {
-                is SupervisorDescriptorResult.Denied -> SocketHelperResult.Failed(opened.errno)
-                is SupervisorDescriptorResult.Opened -> SocketHelperResult.Opened(opened.descriptor)
-            }
-        }
-    }
 }

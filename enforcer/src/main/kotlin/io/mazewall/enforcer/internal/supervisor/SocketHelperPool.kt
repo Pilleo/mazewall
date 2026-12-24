@@ -19,7 +19,7 @@ internal class SocketHelperPool private constructor(
     active: Int,
     queued: Int,
     private val prewarmTimeoutMillis: Long,
-    private val factory: () -> SocketHelper,
+    private val factory: ((SocketHelper) -> Unit) -> SocketHelper,
     private val provisioning: PoolProvisioning,
 ) : Retireable {
     constructor(
@@ -30,7 +30,7 @@ internal class SocketHelperPool private constructor(
         active = active,
         queued = queued,
         prewarmTimeoutMillis = SupervisorPrewarmBudget.parse(System.getProperty(SupervisorPrewarmBudget.PROPERTY)),
-        factory = factory,
+        factory = { _ -> factory() },
         provisioning = PoolProvisioning.Legacy,
     )
 
@@ -43,7 +43,7 @@ internal class SocketHelperPool private constructor(
         active = active,
         queued = queued,
         prewarmTimeoutMillis = prewarmTimeoutMillis,
-        factory = factory,
+        factory = { _ -> factory() },
         provisioning = PoolProvisioning.Legacy,
     )
 
@@ -54,7 +54,7 @@ internal class SocketHelperPool private constructor(
         active = 1,
         queued = 1,
         prewarmTimeoutMillis = SupervisorPrewarmBudget.parse(System.getProperty(SupervisorPrewarmBudget.PROPERTY)),
-        factory = factory,
+        factory = { _ -> factory() },
         provisioning = provisioning,
     )
 
@@ -434,6 +434,7 @@ internal class SocketHelperPool private constructor(
         private var helper: SocketHelper? = null
         private var reapState: ReapState = ReapState.None
         private var cancelled = false
+        private var startupRetained = false
 
         internal fun reapingForTest(): CountDownLatch? = reapState.latchOrNull
 
@@ -476,6 +477,7 @@ internal class SocketHelperPool private constructor(
         }
 
         private fun runLegacy(request: SocketHelperRequest) {
+            startupRetained = false
             val outcome = SocketJobOutcome()
             executeLegacyRequest(request, outcome)
             retireLegacyOutcome(outcome)
@@ -500,19 +502,16 @@ internal class SocketHelperPool private constructor(
         }
 
         private fun retireLegacyOutcome(outcome: SocketJobOutcome) {
-            val retainedStartup = outcome.cleanup.failure
-                ?.suppressed
-                ?.any { it is SocketHelperStartupRetirement } == true
             if (outcome.cleanup.failure != null) {
                 outcome.dispose()
-                if (!retainedStartup) outcome.cleanup.attempt { retireHelper() }
+                if (!startupRetained) outcome.cleanup.attempt { retireHelper() }
             }
             val discard = synchronized(gate) {
                 helper = null
                 cancelled || session.isClosed()
             }
             if (discard) {
-                if (!retainedStartup) outcome.cleanup.attempt { retireHelper() }
+                if (!startupRetained) outcome.cleanup.attempt { retireHelper() }
                 outcome.dispose()
             }
             // A worker may win retirement before its queued reaper runs. Drain that
@@ -543,14 +542,12 @@ internal class SocketHelperPool private constructor(
             helpers[thread]?.let { return it }
             // A replaced executor thread must not allocate while an unreaped helper still owns capacity.
             check(helpers.size < executor.corePoolSize) { "Socket helper capacity is retained until reap" }
-            return io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
-                action = { SocketHelperSlot(factory()).also { helpers[thread] = it } },
-                rollback = { failure ->
-                    failure.suppressed.filterIsInstance<SocketHelperStartupRetirement>().singleOrNull()?.let { retained ->
-                        helpers[thread] = SocketHelperSlot(retained)
-                    }
-                },
-            )
+            val acquired =
+                factory { retained ->
+                    helpers[thread] = SocketHelperSlot(retained)
+                    startupRetained = true
+                }
+            return SocketHelperSlot(acquired).also { helpers[thread] = it }
         }
 
         private fun runConfined(selected: Work.Confined) {
@@ -730,6 +727,31 @@ internal class SocketHelperPool private constructor(
     }
 
     companion object {
+        internal fun withRetention(
+            provisioning: PoolProvisioning,
+            factory: (retainOnIncompleteReap: (SocketHelper) -> Unit) -> SocketHelper,
+        ): SocketHelperPool =
+            SocketHelperPool(
+                active = 1,
+                queued = 1,
+                prewarmTimeoutMillis = SupervisorPrewarmBudget.parse(System.getProperty(SupervisorPrewarmBudget.PROPERTY)),
+                factory = factory,
+                provisioning = provisioning,
+            )
+
+        internal fun withRetention(
+            active: Int = setting("mazewall.supervisor.socketHelpers", DEFAULT_ACTIVE, 1..MAX_ACTIVE),
+            queued: Int = setting("mazewall.supervisor.socketQueue", DEFAULT_QUEUED, 1..MAX_QUEUED),
+            factory: (retainOnIncompleteReap: (SocketHelper) -> Unit) -> SocketHelper,
+        ): SocketHelperPool =
+            SocketHelperPool(
+                active = active,
+                queued = queued,
+                prewarmTimeoutMillis = SupervisorPrewarmBudget.parse(System.getProperty(SupervisorPrewarmBudget.PROPERTY)),
+                factory = factory,
+                provisioning = PoolProvisioning.Legacy,
+            )
+
         private fun retiring(state: ConfinedSessionState): ConfinedSessionState =
             when (state) {
             is ConfinedSessionState.SettingUp -> ConfinedSessionState.Retiring(state.binding, state.slot)
