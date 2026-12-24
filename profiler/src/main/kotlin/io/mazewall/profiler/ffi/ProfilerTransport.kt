@@ -76,7 +76,7 @@ internal interface NativeIoOperations {
 
 /** Managed-segment adapter used by the shared nonblocking reactor exchange. */
 internal fun NativeIoOperations.controlMemory(): NativeMemory =
-    object : NativeMemory by LinuxNative.memory {
+    object : NativeMemory by LinuxNative.snapshot().memory {
     override fun read(
         fd: FileDescriptor<*, FdState.Open, FdOwnership>,
         buf: ManagedSegment,

@@ -40,7 +40,7 @@ public class SeccompSessionHandler(
     private val notifHandler: SeccompNotifHandler,
     private val onShutdown: (String) -> Unit = {},
     private val onSocketClosed: () -> Unit = {},
-    private val engine: NativeEngine = LinuxNative,
+    private val engine: NativeEngine = LinuxNative.snapshot(),
     private val socketManager: SocketManager = RealSocketManager,
     private val nanoTime: () -> Long = System::nanoTime,
     providedCompletionWakeup: SessionCompletionWakeup? = null,

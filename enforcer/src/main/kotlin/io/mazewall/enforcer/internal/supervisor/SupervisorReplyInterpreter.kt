@@ -120,7 +120,7 @@ internal class SupervisorReplyInterpreter(
             val address = arena.allocate(maxOf(1, snapshot.size).toLong())
             io.mazewall.ffi.memory.ManagedSegment
                 .copy(snapshot, 0, address, 0, snapshot.size)
-            if (SupervisorPeerAddress().copy(effect.request, address, effect.length)) {
+            if (SupervisorPeerAddress(engine).copy(effect.request, address, effect.length)) {
                 injectReply(context, descriptor, NewFdFlags.forAccept(effect.request.flags))
             } else {
                 sendError(context, NativeConstants.EFAULT)

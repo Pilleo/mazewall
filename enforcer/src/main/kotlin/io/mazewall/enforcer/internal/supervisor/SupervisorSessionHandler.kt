@@ -2,6 +2,7 @@ package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.TraceeMemoryReader
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.*
@@ -32,9 +33,9 @@ internal class SupervisorSessionHandler internal constructor(
     constructor(
         socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
-        engine: NativeEngine = LinuxNative,
+        engine: NativeEngine = LinuxNative.snapshot(),
         socketManager: SocketManager = RealSocketManager,
-        preparation: SupervisorRoutePreparation = SupervisorRoutePreparation(),
+        preparation: SupervisorRoutePreparation = SupervisorRoutePreparation(TraceeMemoryReader.captured(engine)),
         socketHelpers: SocketHelperPool = SupervisorSocketHelpers.pool,
         admission: SupervisorAdmission = SupervisorSocketHelpers.admission,
         authorityRoots: List<String>? = null,

@@ -3,6 +3,7 @@ package io.mazewall.portal
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.networking.SupervisorSocketUtils
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
@@ -16,11 +17,14 @@ import java.io.IOException
 internal class PortalIo(
     private val socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
     private val closing: () -> Boolean,
+    private val engine: NativeEngine = LinuxNative,
 ) {
-    private fun stream(): NonblockingUnixStream = NonblockingUnixStream(LinuxNative.raw, LinuxNative.memory, socket, POLL_SLICE_MS)
+    private val sockets = RealSocketManager.capture(engine)
+
+    private fun stream(): NonblockingUnixStream = NonblockingUnixStream(engine.raw, engine.memory, socket, POLL_SLICE_MS)
 
     init {
-        NonblockingUnixStream.setNonblocking(LinuxNative.raw, socket).getOrThrow("portal O_NONBLOCK")
+        NonblockingUnixStream.setNonblocking(engine.raw, socket).getOrThrow("portal O_NONBLOCK")
     }
 
     fun write(
@@ -56,7 +60,7 @@ internal class PortalIo(
         if (!SupervisorSocketUtils.sendDescriptor(
                 socket,
                 fd,
-                LinuxNative.networking,
+                engine.networking,
             ) { await(deadline, NativeConstants.POLLOUT, false) }
         ) {
                 throw IOException("portal SCM_RIGHTS send failed")
@@ -67,7 +71,7 @@ internal class PortalIo(
         val fd = receiveDescriptor(FileDescriptorRole.Granted, deadline)
         return io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
             action = { Capability.readFd(fd) },
-            rollback = { RealSocketManager.close(fd) },
+            rollback = { sockets.close(fd) },
         )
     }
 

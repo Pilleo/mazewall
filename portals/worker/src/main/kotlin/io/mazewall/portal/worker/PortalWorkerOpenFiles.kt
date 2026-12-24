@@ -1,14 +1,18 @@
 package io.mazewall.portal.worker
 
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.portal.PortalOpenFileLimit
 import io.mazewall.portal.PortalWorkerArgs
 
 internal object PortalWorkerOpenFiles {
-    fun apply(args: Array<String>): Int? {
+    fun apply(
+        args: Array<String>,
+        engine: NativeEngine = LinuxNative.snapshot(),
+    ): Int? {
         val cap = parse(args) ?: return null
-        val inherited = PortalOpenFileLimit.readSelf()
-        LinuxNative.process
+        val inherited = PortalOpenFileLimit.readSelf(engine)
+        engine.process
             .setOpenFileLimit(minOf(inherited.soft, cap.toLong()), minOf(inherited.hard, cap.toLong()))
             .getOrThrow("install worker open-file limit")
         return cap

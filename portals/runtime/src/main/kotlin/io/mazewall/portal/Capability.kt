@@ -4,6 +4,7 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
@@ -29,6 +30,7 @@ public class Capability private constructor() {
     public class ReadFd internal constructor(
         private val fd: FileDescriptor<FileDescriptorRole.Granted, FdState.Open, FdOwnership.Owned>,
         internal val provenance: PortalGrantProvenance?,
+        private val engine: NativeEngine = LinuxNative,
     ) : AutoCloseable {
         internal constructor(fd: FileDescriptor<FileDescriptorRole.Granted, FdState.Open, FdOwnership.Owned>) : this(fd, null)
 
@@ -64,8 +66,8 @@ public class Capability private constructor() {
             cancelled: () -> Boolean,
         ): ReadFd =
             borrowUntil(deadline, cancelled) { source ->
-                val duplicate = LinuxNative.raw.fcntl(source, NativeConstants.F_DUPFD_CLOEXEC, 0).getFdOrThrow("duplicate portal grant", FileDescriptorRole.Granted)
-                ReadFd(duplicate, provenance)
+                val duplicate = engine.raw.fcntl(source, NativeConstants.F_DUPFD_CLOEXEC, 0).getFdOrThrow("duplicate portal grant", FileDescriptorRole.Granted)
+                ReadFd(duplicate, provenance, engine)
             }
 
         /** Reads at the shared file offset. Returns zero at EOF. Use a buffer of at most 64 KiB. */
@@ -87,7 +89,7 @@ public class Capability private constructor() {
             length: Long,
         ): Int {
             while (true) {
-                when (val result = LinuxNative.memory.read(source, scratch, length)) {
+                when (val result = engine.memory.read(source, scratch, length)) {
                     is LinuxNative.SyscallResult.Success -> return result.value.toInt()
                     is LinuxNative.SyscallResult.Error -> {
                         if (result.errno == NativeConstants.EINTR) continue
@@ -102,7 +104,7 @@ public class Capability private constructor() {
             check(lock.holdCount == 1) { "cannot close capability from its active borrow" }
             if (!retired) {
                 closed = true
-                val result = io.mazewall.platform.engine.LinuxNative.fileSystem
+                val result = engine.fileSystem
                     .close(fd)
                 retired = true // Native result is terminal, even errno: its integer may already be reused.
                 result.getOrThrow("close portal capability")

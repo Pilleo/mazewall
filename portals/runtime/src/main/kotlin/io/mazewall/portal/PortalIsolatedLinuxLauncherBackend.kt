@@ -73,7 +73,7 @@ internal class PortalIsolatedLinuxLauncherBackend(
                         .also { resources.process = it }
                 val startedPump = PortalWorkerOutput(startedProcess.inputStream).also { resources.pump = it }
                 val acceptedWorker = acceptWorker(openedEndpoint, startedProcess, deadline).also { resources.worker = it }
-                val peer = UnixPeerCredentials.observe(LinuxNative, acceptedWorker)
+                val peer = UnixPeerCredentials.observe(LinuxNative.snapshot(), acceptedWorker)
                 require(peer.uid == credentials.uid && peer.gid == credentials.gid) {
                     "isolated worker peer credentials do not match its lease"
                 }

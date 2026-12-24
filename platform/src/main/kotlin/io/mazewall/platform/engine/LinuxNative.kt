@@ -79,12 +79,13 @@ public object LinuxNative : NativeEngine {    @Volatile
     override val bpf: NativeBpf get() = engine.bpf
 
     /** Kernel-backed liveness probe kept behind the native facade. */
-    public fun isDescriptorLive(fd: Int): Boolean =        fd >= 0 &&
-        raw.fcntl(
-            FileDescriptor.generic(fd),
-            NativeConstants.F_GETFD,
-            0L,
-        ) is SyscallResult.Success
+    override fun isDescriptorLive(fd: Int): Boolean =
+        fd >= 0 &&
+            raw.fcntl(
+                FileDescriptor.generic(fd),
+                NativeConstants.F_GETFD,
+                0L,
+            ) is SyscallResult.Success
 
     /**
      * Marker interface for system call handling states.

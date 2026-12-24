@@ -33,7 +33,7 @@ import io.mazewall.profiler.ffi.TransportNativeEngine
 internal class ProfilerDaemonEngine internal constructor(
     socketPath: String,
     private val transport: ProfilerTransport = RealProfilerTransport,
-    engine: NativeEngine = LinuxNative,
+    engine: NativeEngine = LinuxNative.snapshot(),
     socketManager: SocketManager = transport,
     private val prewarmPreparation: Boolean = false,
     connectionExecutor: java.util.concurrent.ExecutorService? = null,

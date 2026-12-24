@@ -31,22 +31,26 @@ internal object SocketHelperMain {
     fun main(args: Array<String>) {
         require(args.size == 2 || (args.size == CONFINED_ARGS && args[2] == "--confined-read-v1"))
         SocketHelperOwner.watch(args[1].toLong())
+        val native = LinuxNative.snapshot()
         val channel = RealSocketManager.connect(args[0])
         val cleanup = SocketCleanup()
         cleanup.attempt {
             io.mazewall.ffi.enforcer.networking.SupervisorHelperCredentials
-                .verify(LinuxNative, channel, args[1].toLong())
+                .verify(native, channel, args[1].toLong())
             if (args.size == CONFINED_ARGS) {
-                confined(channel, Pid(args[1].toInt()), LinuxNative.snapshot())
+                confined(channel, Pid(args[1].toInt()), native)
             } else {
-                serveLegacy(channel)
+                serveLegacy(channel, native)
             }
         }
         cleanup.attempt { RealSocketManager.close(channel) }
         cleanup.rethrow()
     }
 
-    private fun serveLegacy(channel: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
+    private fun serveLegacy(
+        channel: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        native: NativeEngine,
+    ) {
         // SUPPRESSION-RATIONALE: [host-boundary] Non-owning wrappers over helper process stdin/stdout binary protocol pipe.
         @Suppress("MissingUseCall")
         val input = DataInputStream(System.`in`)
@@ -61,13 +65,13 @@ internal object SocketHelperMain {
                 return
             }
             if (tag == TraceeAuthorityProtocol.OPERATION) {
-                TraceeAuthorityHelper.serve(input, output) { descriptor ->
+                TraceeAuthorityHelper.serve(input, output, native) { descriptor ->
                     if (!RealSocketManager.sendDescriptor(channel, descriptor.handle)) throw IOException("Authority descriptor send failed")
                 }
                 continue
             }
             val operation = SocketHelperProtocol.readOperation(input, tag)
-            val result = receiveOperation(channel, operation)
+            val result = receiveOperation(channel, operation, native)
             sendResult(output, channel, result)
         }
     }
@@ -227,11 +231,12 @@ internal object SocketHelperMain {
     private fun receiveOperation(
         channel: io.mazewall.platform.fd.FileDescriptor<FileDescriptorRole.UnixSocket, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership.Owned>,
         operation: SocketOperation,
+        native: NativeEngine,
     ): SocketHelperResult {
-                val descriptor = RealSocketManager.recvDescriptor(channel, FileDescriptorRole.Generic) ?: throw IOException("Missing operation descriptor")
-        return SupervisorOwnedFd(descriptor, LinuxNative.fileSystem).retireAfter { socket ->
-                    NativeArena.ofConfined().use { arena -> with(arena) { SocketOperationExecutor(LinuxNative).execute(operation, socket) } }
-                }
+        val descriptor = RealSocketManager.recvDescriptor(channel, FileDescriptorRole.Generic) ?: throw IOException("Missing operation descriptor")
+        return SupervisorOwnedFd(descriptor, native.fileSystem).retireAfter { socket ->
+            NativeArena.ofConfined().use { arena -> with(arena) { SocketOperationExecutor(native).execute(operation, socket) } }
+        }
     }
 
     // SUPPRESSION-RATIONALE: Each exhaustive effect branch validates its own transfer; finally disposes the effect on every failed write or descriptor send.

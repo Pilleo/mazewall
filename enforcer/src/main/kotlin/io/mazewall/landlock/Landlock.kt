@@ -219,16 +219,19 @@ internal object Landlock {
     /**
      * Returns `true` if the running kernel supports Landlock (ABI v1+) and the OS is Linux.
      */
-    fun isSupported(osName: String = System.getProperty("os.name") ?: ""): Boolean {
+    fun isSupported(
+        osName: String = System.getProperty("os.name") ?: "",
+        native: NativeEngine = LinuxNative.snapshot(),
+    ): Boolean {
         if (!osName.equals("Linux", ignoreCase = true)) return false
-        return getAbiVersion() >= 1
+        return getAbiVersion(native) >= 1
     }
 
     /**
      * Queries the kernel for the highest Landlock ABI version it supports.
      */
-    fun getAbiVersion(): Int {
-        val result = LinuxNative.raw
+    fun getAbiVersion(native: NativeEngine = LinuxNative.snapshot()): Int {
+        val result = native.raw
             .syscall(
             NativeConstants.LANDLOCK_CREATE_RULESET_NR,
             io.mazewall.platform.syscall.NativeArg
@@ -609,6 +612,7 @@ internal object Landlock {
         accessMaskFs: Long,
         accessMaskNet: Long,
         abi: Int,
+        native: NativeEngine = LinuxNative.snapshot(),
     ): FileDescriptor<FileDescriptorRole.Ruleset, FdState.Open, FdOwnership.Owned> {
         val rulesetAttr = LandlockRulesetAttrSegment.allocate()
         rulesetAttr.setHandledAccessFs(accessMaskFs)
@@ -616,7 +620,7 @@ internal object Landlock {
         rulesetAttr.setScoped(0L)
         val size = rulesetAttrSize(abi)
         val rulesetAttrManaged = rulesetAttr.managed
-        val res = LinuxNative.raw.syscall(
+        val res = native.raw.syscall(
             NativeConstants.LANDLOCK_CREATE_RULESET_NR,
             io.mazewall.platform.syscall.NativeArg
                 .MemoryArg(rulesetAttrManaged),

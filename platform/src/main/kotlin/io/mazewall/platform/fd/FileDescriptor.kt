@@ -240,7 +240,10 @@ public object FdEpoch {
         generation: Long,
     ): Boolean = table[fd]?.let { it.generation == generation && it.owned } ?: false
 
-    public fun verifyKernelLiveness(fd: Int): Boolean = LinuxNative.isDescriptorLive(fd)
+    public fun verifyKernelLiveness(
+        fd: Int,
+        engine: io.mazewall.platform.engine.NativeEngine = LinuxNative.snapshot(),
+    ): Boolean = engine.isDescriptorLive(fd)
 
     public fun auditClose(
         fd: Int,
