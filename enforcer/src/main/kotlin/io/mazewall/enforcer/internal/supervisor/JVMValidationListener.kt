@@ -18,7 +18,9 @@ import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.SyscallNumber
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.seccomp.SupervisedKind
+import io.mazewall.platform.seccomp.SupervisedSyscall
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
 import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.io.File
@@ -226,7 +228,7 @@ internal class JVMValidationListener(
         var spawnContextAccepted = true
 
         // --- STACKTRACE PROPAGATION LOGIC ---
-        if (nr == traceeArch.execve || nr == traceeArch.execveat) {
+        if (nr == traceeArch[Syscall.EXECVE] || nr == traceeArch[Syscall.EXECVEAT]) {
             if (validationState is ScopingValidationState.SafeToValidate && validationState.rawStack.isEmpty()) {
                 // Empty stack trace on execve suggests a child process.
                 // Consume this session's authorization for the parent's exact process lifetime.
@@ -263,7 +265,7 @@ internal class JVMValidationListener(
                         if (authMs > SLOW_AUTH_THRESHOLD_MS) {
                             logger.warning("[SUPERVISOR-DIAGNOSTIC] scopingPolicy.authorize took ${authMs}ms for syscall ${syscallResolution.syscall}")
                         }
-                        if (res && (nr == traceeArch.fork || nr == traceeArch.vfork || nr == traceeArch.clone)) {
+                        if (res && (nr == traceeArch[Syscall.FORK] || nr == traceeArch[Syscall.VFORK] || nr == traceeArch[Syscall.CLONE])) {
                             val tgid = getTgid(pidVal)
                             stackTrace.isNotEmpty() &&
                                 tgid != null &&
@@ -293,19 +295,25 @@ internal class JVMValidationListener(
         syscallResolution: SupervisorSyscallResolution,
         isAllowed: Boolean,
     ) {
-        val kind = SupervisedKind.classify(SyscallNumber(nr), traceeArch)
-        val verdict = when {
-            syscallResolution is SupervisorSyscallResolution.Unknown || !isAllowed -> JvmVerdict.Deny(NativeConstants.EPERM)
-            else -> when (kind) {
-                is SupervisedKind.Accept -> JvmVerdict.InjectFd
-                is SupervisedKind.Open,
-                is SupervisedKind.Exec,
-                is SupervisedKind.Connect,
-                is SupervisedKind.Spawn,
-                is SupervisedKind.Unknown,
-                -> JvmVerdict.Allow
+        val kind = SupervisedSyscall.parse(traceeArch, SyscallNumber(nr)).kind
+        val verdict =
+            if (!isAllowed) {
+                JvmVerdict.Deny(NativeConstants.EPERM)
+            } else {
+                when (syscallResolution) {
+                    is SupervisorSyscallResolution.Unknown -> JvmVerdict.Deny(NativeConstants.EPERM)
+                    is SupervisorSyscallResolution.Known ->
+                        when (kind) {
+                            is SupervisedKind.Accept -> JvmVerdict.InjectFd
+                            is SupervisedKind.Open,
+                            is SupervisedKind.Exec,
+                            is SupervisedKind.Connect,
+                            is SupervisedKind.Spawn,
+                            is SupervisedKind.Unknown,
+                            -> JvmVerdict.Allow
+                        }
+                }
             }
-        }
 
         val execPath = if (isAllowed && kind is SupervisedKind.Exec) {
             resolveExecTargetPath(nr, argsList, pidVal, traceeArch)
@@ -347,8 +355,8 @@ internal class JVMValidationListener(
         traceeArch: Arch,
     ): Long =
         when {
-            nr == traceeArch.execve && argsList.isNotEmpty() && argsList[0] is Long -> argsList[0] as Long
-            nr == traceeArch.execveat && argsList.size > 1 && argsList[1] is Long -> argsList[1] as Long
+            nr == traceeArch[Syscall.EXECVE] && argsList.isNotEmpty() && argsList[0] is Long -> argsList[0] as Long
+            nr == traceeArch[Syscall.EXECVEAT] && argsList.size > 1 && argsList[1] is Long -> argsList[1] as Long
             else -> 0L
         }
 

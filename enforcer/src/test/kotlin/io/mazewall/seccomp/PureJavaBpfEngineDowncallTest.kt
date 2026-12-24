@@ -13,6 +13,7 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.PrctlCommand
+import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -54,9 +55,9 @@ class PureJavaBpfEngineDowncallTest(
     @Test
     fun `architecture constants match expected UAPI numbers`() {
         assertEquals(target.expectedSeccompNr, target.arch.seccompSyscallNumber)
-        assertEquals(target.expectedPrctlNr, target.arch.prctl)
+        assertEquals(target.expectedPrctlNr, target.arch[Syscall.PRCTL])
         assertEquals(target.expectedAudit, target.arch.audit)
-        assertTrue(target.arch.prctl > 0)
+        assertTrue(target.arch[Syscall.PRCTL] > 0)
     }
 
     @Test

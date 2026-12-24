@@ -59,7 +59,7 @@ class TraceeAuthorityReactorTest {
                 NativeArena.ofConfined().use { arena ->
                     with(arena) {
                     val work = handler.beginNotification(
-                        fixture.notification(arena, Arch.AMD64.openat),
+                        fixture.notification(arena, Arch.AMD64[Syscall.OPENAT]),
                         arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
                         fixture.listener,
                         fixture.socket,
@@ -104,7 +104,7 @@ class TraceeAuthorityReactorTest {
             fun job() =
                 TraceeAuthorityJob(
                 io.mazewall.platform.seccomp
-                .SeccompNotification(42, 123, Arch.AMD64.audit, Arch.AMD64.openat, LongArray(6)),
+                .SeccompNotification(42, 123, Arch.AMD64.audit, Arch.AMD64[Syscall.OPENAT], LongArray(6)),
                     Deadline.afterMillis(30000),
                     emptyList(),
             )
@@ -154,7 +154,7 @@ class TraceeAuthorityReactorTest {
                     with(arena) {
                         val work =
                             handler.beginNotification(
-                                fixture.notification(arena, Arch.AMD64.openat),
+                                fixture.notification(arena, Arch.AMD64[Syscall.OPENAT]),
                                 arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
                                 fixture.listener,
                                 fixture.socket,
@@ -227,7 +227,7 @@ class TraceeAuthorityReactorTest {
                         with(arena) {
                             val work =
                                 handler.beginNotification(
-                                    fixture.notification(arena, Arch.AMD64.clone),
+                                    fixture.notification(arena, Arch.AMD64[Syscall.CLONE]),
                                     arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
                                     fixture.listener,
                                     fixture.socket,
@@ -282,7 +282,7 @@ class TraceeAuthorityReactorTest {
                         with(arena) {
                             val work =
                                 handler.beginNotification(
-                                    fixture.notification(arena, Arch.AMD64.execve),
+                                    fixture.notification(arena, Arch.AMD64[Syscall.EXECVE]),
                                     arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
                                     fixture.listener,
                                     fixture.socket,
@@ -356,7 +356,7 @@ class TraceeAuthorityReactorTest {
                         with(arena) {
                             val work =
                                 handler.beginNotification(
-                                    fixture.notification(arena, Arch.AMD64.openat),
+                                    fixture.notification(arena, Arch.AMD64[Syscall.OPENAT]),
                                     arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
                                     fixture.listener,
                                     fixture.socket,

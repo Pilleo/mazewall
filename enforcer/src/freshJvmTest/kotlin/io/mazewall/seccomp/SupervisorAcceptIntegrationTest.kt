@@ -75,7 +75,7 @@ class SupervisorAcceptIntegrationTest : BaseIntegrationTest() {
                 }
             }
         } finally {
-            if (peer == Peer.READ_ONLY) LinuxNative.raw.syscall(Arch.current().munmap.toLong(), NativeArg.LongArg(readOnly), NativeArg.LongArg(4096)).getOrThrow("munmap")
+            if (peer == Peer.READ_ONLY) LinuxNative.raw.syscall(Arch.current()[Syscall.MUNMAP].toLong(), NativeArg.LongArg(readOnly), NativeArg.LongArg(4096)).getOrThrow("munmap")
             raw.shutdown()
             assertTrue(raw.awaitTermination(10, TimeUnit.SECONDS))
         }
@@ -120,7 +120,7 @@ class SupervisorAcceptIntegrationTest : BaseIntegrationTest() {
             }
             val length = if (peer == Peer.NONE) ManagedSegment.NULL else arena.allocate(4L).also { it.writeInt(0, if (peer == Peer.WRITABLE) 128 else 16) }
             val accepted = if (peer == Peer.NONE) {
-                LinuxNative.raw.syscall(Arch.current().accept.toLong(), NativeArg.FdArg(listener.handle), NativeArg.MemoryArg(address), NativeArg.MemoryArg(length))
+                LinuxNative.raw.syscall(Arch.current()[Syscall.ACCEPT].toLong(), NativeArg.FdArg(listener.handle), NativeArg.MemoryArg(address), NativeArg.MemoryArg(length))
             } else {
                 LinuxNative.networking.accept4(listener.handle, address, length, 524288)
             }
@@ -157,7 +157,7 @@ class SupervisorAcceptIntegrationTest : BaseIntegrationTest() {
         NativeArena.ofConfined().use { arena ->
         val address = arena.allocate(16L)
         val length = arena.allocate(4L).also { it.writeInt(0, 16) }
-        LinuxNative.raw.syscall(Arch.current().getsockname.toLong(), NativeArg.FdArg(listener.handle), NativeArg.MemoryArg(address), NativeArg.MemoryArg(length)).getOrThrow("getsockname")
+        LinuxNative.raw.syscall(Arch.current()[Syscall.GETSOCKNAME].toLong(), NativeArg.FdArg(listener.handle), NativeArg.MemoryArg(address), NativeArg.MemoryArg(length)).getOrThrow("getsockname")
         ((address.readByte(2).toInt() and 255) shl 8) or (address.readByte(3).toInt() and 255)
     }
 }

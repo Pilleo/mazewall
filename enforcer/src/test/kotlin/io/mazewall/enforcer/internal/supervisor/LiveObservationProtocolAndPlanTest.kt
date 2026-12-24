@@ -16,6 +16,7 @@ import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.seccomp.SeccompNotification
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.ByteBuffer
@@ -42,7 +43,7 @@ class LiveObservationProtocolAndPlanTest {
             id = 42L,
             pid = 999,
             arch = Arch.AUDIT_ARCH_X86_64,
-            nr = Arch.AMD64.open,
+            nr = Arch.AMD64[Syscall.OPEN],
             args = longArrayOf(0x2000L, NativeConstants.O_CLOEXEC.toLong(), 0L, 0L, 0L, 0L),
         )
         val observeBytes = LiveObservationProtocol.request(openNotif, 1L, deadline)
@@ -148,12 +149,12 @@ class LiveObservationProtocolAndPlanTest {
 
         val badNotifs = listOf(
             openNotif.copy(arch = Arch.AUDIT_ARCH_AARCH64),
-            openNotif.copy(nr = Arch.AMD64.openat2),
+            openNotif.copy(nr = Arch.AMD64[Syscall.OPENAT2]),
             openNotif.copy(args = longArrayOf(0L, NativeConstants.O_CLOEXEC.toLong(), 0L, 0L, 0L, 0L)),
             openNotif.copy(args = longArrayOf(0x2000L, 1L, 0L, 0L, 0L, 0L)),
             openNotif.copy(args = longArrayOf(0x2000L, 0x1_0000_0000L, 0L, 0L, 0L, 0L)),
             openNotif.copy(args = longArrayOf(0x2000L, 0L, 42L, 0L, 0L, 0L)),
-            openNotif.copy(nr = Arch.AMD64.openat, args = longArrayOf(5L, 0x2000L, 0L, 0L, 0L, 0L)),
+            openNotif.copy(nr = Arch.AMD64[Syscall.OPENAT], args = longArrayOf(5L, 0x2000L, 0L, 0L, 0L, 0L)),
         )
         badNotifs.forEach { bad -> assertNull(LiveObservationProtocol.expectedOpenFlags(bad)) }
     }

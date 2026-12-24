@@ -1,6 +1,8 @@
 package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.platform.lifecycle.OpenFlags
+import io.mazewall.platform.lifecycle.SyscallNumber
+import io.mazewall.platform.seccomp.SupervisedSyscall
 import io.mazewall.platform.syscall.Arch
 
 /** A directory-fd number owned by the tracee, never by the supervisor process. */
@@ -57,11 +59,16 @@ internal sealed interface SupervisedOpen {
             arch: Arch,
             how: OpenHow? = null,
         ): SupervisedOpen? =
-            when (nr) {
-                arch.open -> parseOpen(args, path)
-                arch.openat -> parseOpenAt(args, path)
-                arch.openat2 -> parseOpenAt2(args, path, how)
-                else -> null
+            when (SupervisedSyscall.parse(arch, SyscallNumber(nr))) {
+                is SupervisedSyscall.Open.Plain -> parseOpen(args, path)
+                is SupervisedSyscall.Open.At -> parseOpenAt(args, path)
+                is SupervisedSyscall.Open.At2 -> parseOpenAt2(args, path, how)
+                is SupervisedSyscall.Connect,
+                is SupervisedSyscall.Accept,
+                is SupervisedSyscall.Exec,
+                is SupervisedSyscall.Spawn,
+                is SupervisedSyscall.Unknown,
+                -> null
             }
 
         private fun parseOpen(

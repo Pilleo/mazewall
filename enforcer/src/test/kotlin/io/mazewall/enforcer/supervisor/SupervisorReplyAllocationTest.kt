@@ -42,7 +42,7 @@ class SupervisorReplyAllocationTest {
                         val escaped = try {
                             handler
                                 .beginNotification(
-                                    fixture.notification(arena, Arch.AMD64.clone),
+                                    fixture.notification(arena, Arch.AMD64[Syscall.CLONE]),
                                     arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
                                     fixture.listener,
                                     fixture.socket,
@@ -62,7 +62,7 @@ class SupervisorReplyAllocationTest {
                         }
                         handler.retire()
                         fixture.responseId = 43
-                        val next = fixture.notification(arena, Arch.AMD64.clone).also { it.writeLong(0, 43) }
+                        val next = fixture.notification(arena, Arch.AMD64[Syscall.CLONE]).also { it.writeLong(0, 43) }
                         assertThrows(IllegalStateException::class.java) {
                             handler.beginNotification(
                                 next,
@@ -121,7 +121,7 @@ class SupervisorReplyAllocationTest {
                 with(arena) {
                     val handler = fixture.handler(socketHelpers = pool)
                     val work = handler.beginNotification(
-                        fixture.notification(arena, Arch.AMD64.connect),
+                        fixture.notification(arena, Arch.AMD64[Syscall.CONNECT]),
                         arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
                         fixture.listener,
                         fixture.socket,

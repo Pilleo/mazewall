@@ -30,12 +30,8 @@ internal fun normalizeIpHost(host: String): String {
         .removeSuffix("]")
         .substringBefore('%')
     val literal = tryParseIpLiteral(trimmed)
-    return when {
-        literal == null -> trimmed.lowercase(Locale.ROOT)
-        literal is Inet4Address -> literal.hostAddress
-        literal.hostAddress == EXPANDED_IPV6_LOOPBACK -> "::1"
-        else -> literal.hostAddress
-    }
+    val address = literal?.hostAddress ?: return trimmed.lowercase(Locale.ROOT)
+    return if (literal !is Inet4Address && address == EXPANDED_IPV6_LOOPBACK) "::1" else address
 }
 
 internal fun isLoopbackHost(host: String): Boolean {

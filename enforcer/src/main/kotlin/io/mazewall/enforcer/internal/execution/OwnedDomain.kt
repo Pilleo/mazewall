@@ -57,10 +57,14 @@ internal class OwnedDomain(
     internal val registrationKey: Long = generation
     private val lock = Any()
     private var releaseMode: DomainReleaseMode =
-        when {
-            scoping is FrozenStackScoping.Live -> DomainReleaseMode.Live(LiveRelease())
-            preparedOperation?.isDirectResult() == true -> DomainReleaseMode.Direct()
-            else -> DomainReleaseMode.Standard
+        when (scoping) {
+            is FrozenStackScoping.Live -> DomainReleaseMode.Live(LiveRelease())
+            is FrozenStackScoping.Legacy ->
+                if (preparedOperation?.isDirectResult() == true) {
+                    DomainReleaseMode.Direct()
+                } else {
+                    DomainReleaseMode.Standard
+                }
         }
     private var phase: GenerationPhase = GenerationPhase.Preparing
     private val bootstrap = Thread.currentThread()

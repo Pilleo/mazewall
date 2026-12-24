@@ -39,6 +39,7 @@ import io.mazewall.platform.process.JvmChildProcess
 import io.mazewall.platform.process.JvmChildSpec
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
+import io.mazewall.platform.syscall.Syscall
 import java.io.File
 import java.lang.foreign.ValueLayout
 import java.lang.ref.WeakReference
@@ -836,7 +837,7 @@ internal object ConfinedHelperProcessFixture {
                                         val size = arena.allocate(4).also { it.writeInt(0, 4096) }
                                         real.raw
                                             .syscall(
-                                                Arch.current().setsockopt.toLong(),
+                                                Arch.current()[Syscall.SETSOCKOPT].toLong(),
                                                 NativeArg.FdArg(sockfd),
                                                 NativeArg.IntArg(1),
                                                 NativeArg.IntArg(7),

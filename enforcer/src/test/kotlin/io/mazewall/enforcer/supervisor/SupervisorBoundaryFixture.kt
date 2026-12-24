@@ -232,11 +232,11 @@ internal class SupervisorBoundaryFixture {
         buffer.writeInt(16, nr)
         buffer.writeInt(20, Arch.AMD64.audit)
         val args = when (nr) {
-            Arch.AMD64.open -> longArrayOf(4096, 0, 0)
-            Arch.AMD64.openat -> longArrayOf(-100, 4096, 0, 0)
-            Arch.AMD64.openat2 -> longArrayOf(-100, 4096, 8192, 24)
-            Arch.AMD64.connect -> longArrayOf(4, 8192, 8)
-            Arch.AMD64.accept, Arch.AMD64.accept4 -> longArrayOf(4, 0, 0, 0)
+            Arch.AMD64[Syscall.OPEN] -> longArrayOf(4096, 0, 0)
+            Arch.AMD64[Syscall.OPENAT] -> longArrayOf(-100, 4096, 0, 0)
+            Arch.AMD64[Syscall.OPENAT2] -> longArrayOf(-100, 4096, 8192, 24)
+            Arch.AMD64[Syscall.CONNECT] -> longArrayOf(4, 8192, 8)
+            Arch.AMD64[Syscall.ACCEPT], Arch.AMD64[Syscall.ACCEPT4] -> longArrayOf(4, 0, 0, 0)
             else -> longArrayOf(0, 0, 0)
         }
         args.forEachIndexed { index, value -> buffer.writeLong(32L + index * 8, value) }
@@ -245,9 +245,9 @@ internal class SupervisorBoundaryFixture {
 
     fun context(
         arena: NativeArena,
-        nr: Int = Arch.AMD64.clone,
+        nr: Int = Arch.AMD64[Syscall.CLONE],
     ): SupervisorRouteContext {
-        val path = if (nr in listOf(Arch.AMD64.open, Arch.AMD64.openat, Arch.AMD64.openat2)) "/tmp/task8-target" else null
+        val path = if (nr in listOf(Arch.AMD64[Syscall.OPEN], Arch.AMD64[Syscall.OPENAT], Arch.AMD64[Syscall.OPENAT2])) "/tmp/task8-target" else null
         val address = byteArrayOf(2, 0, 0, 80, 127, 0, 0, 1)
         return SupervisorRouteContext(
             JvmVerdictRequest(42, NotifHeader(nr, Tid(1), Arch.AMD64, Arch.AMD64.audit, 0, LongArray(6)), path, address),

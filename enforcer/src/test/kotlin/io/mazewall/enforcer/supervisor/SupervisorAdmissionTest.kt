@@ -115,7 +115,7 @@ class SupervisorAdmissionTest {
         val io = fixture.engine.onIoctl
         fixture.engine.onIoctl = { fd, command, buffer ->
             if (command == IoctlCommand.SECCOMP_IOCTL_NOTIF_RECV.code) {
-                notification(buffer, if (path == "success") Arch.AMD64.clone else 999999)
+                notification(buffer, if (path == "success") Arch.AMD64[Syscall.CLONE] else 999999)
                 if (path == "exception") buffer.writeInt(20, 0)
                 SupervisorBoundaryFixture.success(0)
             } else {

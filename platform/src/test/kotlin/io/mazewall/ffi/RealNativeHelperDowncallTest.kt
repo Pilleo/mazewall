@@ -154,7 +154,7 @@ class RealNativeHelperDowncallTest {
 
     @Test
     fun `aarch64 renameat uses Linux generic syscall number 38`() {
-        assertEquals(38, Arch.AARCH64.renameat)
+        assertEquals(38, Arch.AARCH64[Syscall.RENAMEAT])
         assertEquals(38, Syscall.RENAMEAT.numberFor(Arch.AARCH64))
     }
 
@@ -171,14 +171,14 @@ class RealNativeHelperDowncallTest {
         NativeArena.ofConfined().use { arena ->
             assertEquals(
                 ProcessHandle.current().pid(),
-                RealNativeEngine.raw.syscall(arch.getpid.toLong(), zero, zero, zero, zero, zero, zero).getOrThrow("syscall(getpid)"),
+                RealNativeEngine.raw.syscall(arch[Syscall.GETPID].toLong(), zero, zero, zero, zero, zero, zero).getOrThrow("syscall(getpid)"),
             )
             val randomBuf = arena.allocate(8L)
             assertEquals(
                 8L,
                 RealNativeEngine.raw
                     .syscall(
-                        arch.getrandom.toLong(),
+                        arch[Syscall.GETRANDOM].toLong(),
                         NativeArg.MemoryArg(randomBuf),
                         NativeArg.LongArg(8L),
                         zero,

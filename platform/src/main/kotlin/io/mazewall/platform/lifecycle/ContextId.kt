@@ -17,6 +17,7 @@ package io.mazewall.platform.lifecycle
  * uncertain case — missing scope declaration, storage-create failure, dropped events,
  * pre-attach windows — must degrade to [UNKNOWN], never to a guessed neighbor value.
  */
+@MazewallInternal
 @JvmInline
 public value class ContextId(
     public val value: UInt,
@@ -58,6 +59,7 @@ public value class ContextId(
 
     override fun toString(): String = "context($value)"
 
+    @MazewallInternal
     public companion object {
         private const val BYTE_MASK = 0xFF
         private const val SHIFT_BYTE_1 = 8

@@ -142,7 +142,7 @@ class SocketHelperProcessTest {
                 native.networking.acceptResult = LinuxNative.SyscallResult.Success(81181)
                 native.pollResult = LinuxNative.SyscallResult.Success(1)
                 native.onSyscall = { nr, _, _, _, buffer, size, _ ->
-                    assertEquals(Arch.current().getsockopt.toLong(), nr)
+                    assertEquals(Arch.current()[Syscall.GETSOCKOPT].toLong(), nr)
                     (buffer as NativeArg.MemoryArg).value.writeInt(0, ProcessHandle.current().pid().toInt())
                     buffer.value.writeInt(4, 1)
                     buffer.value.writeInt(8, 2)
@@ -386,7 +386,7 @@ class SocketHelperProcessTest {
     fun `peer credentials use exact UAPI widths and preserve unsigned UID GID`() {
         val native = MockNativeEngine()
         native.onSyscall = { nr, _, level, option, buffer, size, _ ->
-            assertEquals(Arch.current().getsockopt.toLong(), nr)
+            assertEquals(Arch.current()[Syscall.GETSOCKOPT].toLong(), nr)
             assertEquals(1L, level.asLong)
             assertEquals(17L, option.asLong)
             val credential = (buffer as NativeArg.MemoryArg).value

@@ -156,7 +156,7 @@ internal abstract class ConfinedHelperRuntimeHarness {
                 a6: NativeArg,
             ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
                 beforeNative(nr)
-                if (nr == Arch.current().getsockopt.toLong() && a2.asLong == 1L && a3.asLong == 17L) beforePeerCredentials()
+                if (nr == Arch.current()[Syscall.GETSOCKOPT].toLong() && a2.asLong == 1L && a3.asLong == 17L) beforePeerCredentials()
                 return when (nr) {
                     Arch.current().seccompSyscallNumber.toLong() -> {
                         installs.incrementAndGet()

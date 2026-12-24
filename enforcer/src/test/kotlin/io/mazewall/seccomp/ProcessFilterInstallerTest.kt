@@ -330,17 +330,17 @@ class ProcessFilterInstallerTest {
                 for (allowed in listOf(0x00010000L, 0x003D0F00L)) {
                     assertEquals(
                         NativeConstants.SECCOMP_RET_ALLOW,
-                        BpfSimulator.simulate(filter, targetArch.clone, targetArch.audit, longArrayOf(allowed)),
+                        BpfSimulator.simulate(filter, targetArch[Syscall.CLONE], targetArch.audit, longArrayOf(allowed)),
                     )
                 }
                 assertEquals(
                     enosys,
-                    BpfSimulator.simulate(filter, targetArch.clone3, targetArch.audit, longArrayOf(0L, 0L)),
+                    BpfSimulator.simulate(filter, targetArch[Syscall.CLONE3], targetArch.audit, longArrayOf(0L, 0L)),
                 )
                 for (denied in listOf(17L, 0x00004100L, 0x10010000L, 0x40010000L)) {
                     assertEquals(
                         eperm,
-                        BpfSimulator.simulate(filter, targetArch.clone, targetArch.audit, longArrayOf(denied)),
+                        BpfSimulator.simulate(filter, targetArch[Syscall.CLONE], targetArch.audit, longArrayOf(denied)),
                     )
                 }
             }

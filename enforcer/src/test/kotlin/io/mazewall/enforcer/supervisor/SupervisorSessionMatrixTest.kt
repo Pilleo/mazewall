@@ -25,7 +25,7 @@ import java.util.concurrent.TimeUnit
 class SupervisorSessionMatrixTest {
     private data class Case(
         val name: String,
-        val nr: Int = Arch.AMD64.clone,
+        val nr: Int = Arch.AMD64[Syscall.CLONE],
         val configure: (SupervisorBoundaryFixture) -> Unit = {},
         val expectedReplies: Int = 1,
         val expectedError: Int = 0,
@@ -49,16 +49,16 @@ class SupervisorSessionMatrixTest {
                 deadlineMillis = 50,
             ),
             Case("malformed verdict", configure = { it.decision = 99 }, expectedError = -1),
-            Case("oversized path frame", Arch.AMD64.clone, { it.pathLength = 4097 }, expectedError = -1, expectedResult = NotifResult.TERMINATE),
-            Case("open", Arch.AMD64.open, expectedError = -1),
-            Case("openat", Arch.AMD64.openat, expectedError = -1),
-            Case("openat2", Arch.AMD64.openat2, expectedError = -1),
-            Case("connect", Arch.AMD64.connect),
-            Case("accept", Arch.AMD64.accept),
-            Case("secure exec without path", Arch.AMD64.execve, expectedError = -1),
+            Case("oversized path frame", Arch.AMD64[Syscall.CLONE], { it.pathLength = 4097 }, expectedError = -1, expectedResult = NotifResult.TERMINATE),
+            Case("open", Arch.AMD64[Syscall.OPEN], expectedError = -1),
+            Case("openat", Arch.AMD64[Syscall.OPENAT], expectedError = -1),
+            Case("openat2", Arch.AMD64[Syscall.OPENAT2], expectedError = -1),
+            Case("connect", Arch.AMD64[Syscall.CONNECT]),
+            Case("accept", Arch.AMD64[Syscall.ACCEPT]),
+            Case("secure exec without path", Arch.AMD64[Syscall.EXECVE], expectedError = -1),
             Case("id mismatch", configure = { it.responseId = 99 }, expectedError = -1, expectedResult = NotifResult.TERMINATE),
             Case("reply failure", configure = { it.replyResult = SupervisorBoundaryFixture.failure(13) }, expectReplyFailure = true),
-            Case("injection failure", Arch.AMD64.open, { it.injectionResult = SupervisorBoundaryFixture.failure(1) }, expectedError = -1),
+            Case("injection failure", Arch.AMD64[Syscall.OPEN], { it.injectionResult = SupervisorBoundaryFixture.failure(1) }, expectedError = -1),
         ).map { case ->
             DynamicTest.dynamicTest(case.name) {
                 val fixture = SupervisorBoundaryFixture()

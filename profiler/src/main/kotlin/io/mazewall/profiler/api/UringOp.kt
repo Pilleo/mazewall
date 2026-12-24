@@ -102,10 +102,21 @@ public sealed interface FsEffect {
             op: UringOp,
             paths: List<String>,
         ): FsEffect =
-            when {
-                op is UringOp.Open -> UnknownOpenMode(paths)
-                op.isFilesystemMutation() -> Write(paths)
-                else -> Unenforceable(paths)
+            when (op) {
+                UringOp.Open -> UnknownOpenMode(paths)
+                UringOp.Write,
+                UringOp.Unlink,
+                UringOp.Rename,
+                UringOp.Mkdir,
+                UringOp.Rmdir,
+                UringOp.Truncate,
+                UringOp.Link,
+                UringOp.Sync,
+                UringOp.CloseDirect,
+                -> Write(paths)
+                UringOp.Network,
+                is UringOp.Unknown,
+                -> Unenforceable(paths)
             }
     }
 }

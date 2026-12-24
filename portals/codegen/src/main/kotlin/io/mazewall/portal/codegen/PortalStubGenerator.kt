@@ -201,8 +201,8 @@ internal object PortalStubGenerator {
         decodedName: String,
         returnContext: String,
     ) {
-        when {
-            method.reply.kind is BoundaryTypes.Kind.UnitT -> {
+        when (val kind = method.reply.kind) {
+            BoundaryTypes.Kind.UnitT -> {
                 val block =
                     CodeBlock
                         .builder()
@@ -214,59 +214,59 @@ internal object PortalStubGenerator {
                         .build()
                 spec.addCode(block)
             }
-            PortalCodecEmitter.containsRecord(method.reply.kind) -> {
-                val returnTypeName = typeName(method.reply.type, kotlinTypes.returnType, kotlinTypes.bindings)
-                    .copy(nullable = method.reply.nullable)
-                val buildLambdaType = LambdaTypeName.get(returnType = returnTypeName)
-                val block =
-                    CodeBlock
-                        .builder()
-                        .add("return %L", invocationHeader)
-                        .indent()
-                        .addStatement("val %N = %T(%N, %S)", readerName, codecReader, resultName, returnContext)
-                        .addStatement(
-                            "val %N: %T = %L",
-                            decodedName,
-                            buildLambdaType,
-                            PortalCodecEmitter.decodeDeferred(
-                                method.reply.kind,
-                                CodeBlock.of("%N", readerName),
-                                method.reply.nullable,
-                                kotlinTypes.returnType,
-                                kotlinTypes.bindings,
-                                names,
-                            ),
-                        ).addStatement("%N.requireExhausted()", readerName)
-                        .addStatement("%N", decodedName)
-                        .unindent()
-                        .add("}\n")
-                        .build()
-                spec.addCode(block)
-            }
-            else -> {
-                val block =
-                    CodeBlock
-                        .builder()
-                        .add("return %L", invocationHeader)
-                        .indent()
-                        .addStatement("val %N = %T(%N, %S)", readerName, codecReader, resultName, returnContext)
-                        .addStatement(
-                            "val %N = %L",
-                            decodedName,
-                            PortalCodecEmitter.decode(
-                                method.reply.kind,
-                                CodeBlock.of("%N", readerName),
-                                method.reply.nullable,
-                                kotlinTypes.returnType,
-                                kotlinTypes.bindings,
-                            ),
-                        ).addStatement("%N.requireExhausted()", readerName)
-                        .addStatement("%N", decodedName)
-                        .unindent()
-                        .add("}\n")
-                        .build()
-                spec.addCode(block)
-            }
+            is BoundaryTypes.Kind.Value ->
+                if (PortalCodecEmitter.containsRecord(kind)) {
+                    val returnTypeName = typeName(method.reply.type, kotlinTypes.returnType, kotlinTypes.bindings)
+                        .copy(nullable = method.reply.nullable)
+                    val buildLambdaType = LambdaTypeName.get(returnType = returnTypeName)
+                    val block =
+                        CodeBlock
+                            .builder()
+                            .add("return %L", invocationHeader)
+                            .indent()
+                            .addStatement("val %N = %T(%N, %S)", readerName, codecReader, resultName, returnContext)
+                            .addStatement(
+                                "val %N: %T = %L",
+                                decodedName,
+                                buildLambdaType,
+                                PortalCodecEmitter.decodeDeferred(
+                                    kind,
+                                    CodeBlock.of("%N", readerName),
+                                    method.reply.nullable,
+                                    kotlinTypes.returnType,
+                                    kotlinTypes.bindings,
+                                    names,
+                                ),
+                            ).addStatement("%N.requireExhausted()", readerName)
+                            .addStatement("%N", decodedName)
+                            .unindent()
+                            .add("}\n")
+                            .build()
+                    spec.addCode(block)
+                } else {
+                    val block =
+                        CodeBlock
+                            .builder()
+                            .add("return %L", invocationHeader)
+                            .indent()
+                            .addStatement("val %N = %T(%N, %S)", readerName, codecReader, resultName, returnContext)
+                            .addStatement(
+                                "val %N = %L",
+                                decodedName,
+                                PortalCodecEmitter.decode(
+                                    kind,
+                                    CodeBlock.of("%N", readerName),
+                                    method.reply.nullable,
+                                    kotlinTypes.returnType,
+                                    kotlinTypes.bindings,
+                                ),
+                            ).addStatement("%N.requireExhausted()", readerName)
+                            .addStatement("%N", decodedName)
+                            .unindent()
+                            .add("}\n")
+                            .build()
+                    spec.addCode(block)
+                }
         }
     }
 
@@ -357,29 +357,29 @@ internal object PortalStubGenerator {
         val arguments = method.request.parameters
             .mapIndexed { index, parameter ->
             val argumentName = argumentNames.getValue(parameter)
-            when {
-                parameter.kind is BoundaryTypes.Kind.ReadFd -> {
+            when (val kind = parameter.kind) {
+                BoundaryTypes.Kind.ReadFd -> {
                     handle.addComment("Capability slot %L: %N", descriptorIndex, argumentName)
                     handle.addStatement("val %N = %N[%L]", argumentName, grantedName, descriptorIndex++)
                     CodeBlock.of("%N", argumentName)
                 }
-                PortalCodecEmitter.containsRecord(parameter.kind) -> {
-                    val decode = PortalCodecEmitter.decodeDeferred(
-                        parameter.kind,
-                        reader,
-                        parameter.nullable,
-                        kotlinTypes.parameters.getOrNull(index),
-                        kotlinTypes.bindings,
-                        names,
-                    )
-                    handle.addStatement("val %N = %N.inContext(%S) { %L }", argumentName, readerName, parameter.sourceName, decode)
-                    CodeBlock.of("%N()", argumentName)
-                }
-                else -> {
-                    val decode = PortalCodecEmitter.decode(parameter.kind, reader, parameter.nullable, kotlinTypes.parameters.getOrNull(index), kotlinTypes.bindings)
-                    handle.addStatement("val %N = %N.inContext(%S) { %L }", argumentName, readerName, parameter.sourceName, decode)
-                    CodeBlock.of("%N", argumentName)
-                }
+                is BoundaryTypes.Kind.InputSnapshot, is BoundaryTypes.Kind.Value ->
+                    if (PortalCodecEmitter.containsRecord(kind)) {
+                        val decode = PortalCodecEmitter.decodeDeferred(
+                            kind,
+                            reader,
+                            parameter.nullable,
+                            kotlinTypes.parameters.getOrNull(index),
+                            kotlinTypes.bindings,
+                            names,
+                        )
+                        handle.addStatement("val %N = %N.inContext(%S) { %L }", argumentName, readerName, parameter.sourceName, decode)
+                        CodeBlock.of("%N()", argumentName)
+                    } else {
+                        val decode = PortalCodecEmitter.decode(kind, reader, parameter.nullable, kotlinTypes.parameters.getOrNull(index), kotlinTypes.bindings)
+                        handle.addStatement("val %N = %N.inContext(%S) { %L }", argumentName, readerName, parameter.sourceName, decode)
+                        CodeBlock.of("%N", argumentName)
+                    }
             }
         }.joinToCode()
         handle.addStatement("%N.requireExhausted()", readerName)

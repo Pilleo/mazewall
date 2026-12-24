@@ -97,7 +97,7 @@ class SupervisorTerminalFailureTest {
                     with(arena) {
                         handler
                             .beginNotification(
-                                fixture.notification(arena, Arch.AMD64.clone),
+                                fixture.notification(arena, Arch.AMD64[Syscall.CLONE]),
                                 arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
                                 fixture.listener,
                                 fixture.socket,
@@ -118,7 +118,7 @@ class SupervisorTerminalFailureTest {
                         fixture.pathLength = null
                         fixture.frameLength = Layouts.SUPERVISOR_RESPONSE_SIZE
                         fixture.responseId = 43
-                        val next = fixture.notification(arena, Arch.AMD64.clone).also { it.writeLong(0, 43) }
+                        val next = fixture.notification(arena, Arch.AMD64[Syscall.CLONE]).also { it.writeLong(0, 43) }
                         assertThrows(IllegalStateException::class.java) {
                             handler.beginNotification(
                                 next,

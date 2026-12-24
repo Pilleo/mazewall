@@ -23,6 +23,7 @@ class MazewallRuleSetProvider : RuleSetProvider {
                 ::NoEscapingConfinedSegment,
                 ::NoVirtualThreadContainmentCall,
                 ::MustCaptureErrnoImmediately,
+                ::NoElseOnSealedWhen,
             ),
         )
 }

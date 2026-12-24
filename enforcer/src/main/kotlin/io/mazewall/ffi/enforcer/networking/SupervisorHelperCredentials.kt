@@ -11,6 +11,7 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
+import io.mazewall.platform.syscall.Syscall
 import java.lang.foreign.MemoryLayout
 import java.lang.foreign.ValueLayout
 
@@ -51,7 +52,7 @@ internal object SupervisorHelperCredentials {
             val length = arena.allocate(ValueLayout.JAVA_INT).also { it.writeInt(0, CREDENTIAL_BYTES) }
             val _ = engine.raw
                 .syscall(
-                    Arch.current().getsockopt.toLong(),
+                    Arch.current()[Syscall.GETSOCKOPT].toLong(),
                     NativeArg.FdArg(socket),
                     NativeArg.IntArg(SOL_SOCKET),
                     NativeArg.IntArg(SO_PEERCRED),

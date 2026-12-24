@@ -47,9 +47,9 @@ class BpfSymbolicDifferentialTest {
             "$name ($arch): clone(CLONE_THREAD) without CLONE_NEW* must always return ACT_ALLOW",
         )
 
-        if (arch.clone >= 0) {
-            val cloneZero = BpfSymbolicVerifier.verdictForExact(program, arch, arch.clone, longArrayOf(0L))
-            val cloneNewUser = BpfSymbolicVerifier.verdictForExact(program, arch, arch.clone, longArrayOf(CLONE_NEWUSER))
+        if (arch[Syscall.CLONE] >= 0) {
+            val cloneZero = BpfSymbolicVerifier.verdictForExact(program, arch, arch[Syscall.CLONE], longArrayOf(0L))
+            val cloneNewUser = BpfSymbolicVerifier.verdictForExact(program, arch, arch[Syscall.CLONE], longArrayOf(CLONE_NEWUSER))
             if (rules.inspectNonThreadClone) {
                 assertNotEquals(
                     NativeConstants.SECCOMP_RET_ALLOW,
@@ -70,8 +70,8 @@ class BpfSymbolicDifferentialTest {
             }
         }
 
-        if (arch.clone3 >= 0) {
-            val clone3Verdicts = BpfSymbolicVerifier.possibleVerdictsFor(paths, arch, arch.clone3)
+        if (arch[Syscall.CLONE3] >= 0) {
+            val clone3Verdicts = BpfSymbolicVerifier.possibleVerdictsFor(paths, arch, arch[Syscall.CLONE3])
             assertEquals(
                 setOf(NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.ENOSYS),
                 clone3Verdicts,
@@ -79,8 +79,8 @@ class BpfSymbolicDifferentialTest {
             )
         }
 
-        if (arch.mmap >= 0) {
-            val mmapExec = BpfSymbolicVerifier.verdictForExact(program, arch, arch.mmap, longArrayOf(0L, 4096L, PROT_EXEC))
+        if (arch[Syscall.MMAP] >= 0) {
+            val mmapExec = BpfSymbolicVerifier.verdictForExact(program, arch, arch[Syscall.MMAP], longArrayOf(0L, 4096L, PROT_EXEC))
             if (!rules.allowExecutableMappings) {
                 assertNotEquals(
                     NativeConstants.SECCOMP_RET_ALLOW,
@@ -90,8 +90,8 @@ class BpfSymbolicDifferentialTest {
             }
         }
 
-        if (arch.prctl >= 0) {
-            val prctlSetMm = BpfSymbolicVerifier.verdictForExact(program, arch, arch.prctl, longArrayOf(PR_SET_MM))
+        if (arch[Syscall.PRCTL] >= 0) {
+            val prctlSetMm = BpfSymbolicVerifier.verdictForExact(program, arch, arch[Syscall.PRCTL], longArrayOf(PR_SET_MM))
             if (rules.inspectUnsafePrctl) {
                 assertNotEquals(
                     NativeConstants.SECCOMP_RET_ALLOW,
@@ -107,7 +107,7 @@ class BpfSymbolicDifferentialTest {
             }
         }
 
-        for (criticalNr in listOf(arch.futex, arch.rtSigreturn, arch.exitGroup)) {
+        for (criticalNr in listOf(arch[Syscall.FUTEX], arch[Syscall.RT_SIGRETURN], arch[Syscall.EXIT_GROUP])) {
             if (criticalNr >= 0) {
                 val verdicts = BpfSymbolicVerifier.possibleVerdictsFor(paths, arch, criticalNr)
                 assertEquals(
@@ -140,10 +140,10 @@ class BpfSymbolicDifferentialTest {
                     )
                 }
             }
-            if (arch.clone >= 0) {
+            if (arch[Syscall.CLONE] >= 0) {
                 assertEquals(
                     NativeConstants.SECCOMP_RET_ALLOW,
-                    BpfSymbolicVerifier.verdictForExact(program, arch, arch.clone, longArrayOf(0L)),
+                    BpfSymbolicVerifier.verdictForExact(program, arch, arch[Syscall.CLONE], longArrayOf(0L)),
                     "$label ($arch) must explicitly allow non-thread clone for subprocess spawns",
                 )
             }
@@ -222,7 +222,7 @@ class BpfSymbolicDifferentialTest {
         val fragment = (decision as FilterInstallationPlanner.PlanDecision.Install).fragment
         for (arch in listOf(Arch.AMD64, Arch.AARCH64)) {
             val program = BpfFilter.build(arch, fragment, warnOnUnsafePrctl = false).instructions
-            val cloneZero = BpfSymbolicVerifier.verdictForExact(program, arch, arch.clone, longArrayOf(0L))
+            val cloneZero = BpfSymbolicVerifier.verdictForExact(program, arch, arch[Syscall.CLONE], longArrayOf(0L))
             assertNotEquals(
                 NativeConstants.SECCOMP_RET_ALLOW,
                 cloneZero,

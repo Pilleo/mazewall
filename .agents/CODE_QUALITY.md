@@ -21,7 +21,7 @@ To ensure mazewall is production-grade, secure, and maintainable, all code chang
     - New supervisor/syscall decision: sealed `SupervisorRoute` / `SupervisedKind`, exhaustive `when`, no `else ->` on those types.
     - Unit-test the matrix without UNIX sockets. Interpreter tests may use `MockNativeEngine`.
     - Adding a sealed subtype: update `SealedSecurityOutcomesArchitectureTest` in the same commit.
-    - Silent `else` on sealed/enum/`Boolean` `when` is a Detekt error (`ElseCaseInsteadOfExhaustiveWhen` via `detektMain`). Do not add a file-list source scan.
+    - Silent `else` on sealed/enum/`Boolean` `when` is a Detekt error (`ElseCaseInsteadOfExhaustiveWhen` and `mazewall.NoElseOnSealedWhen` via `detektMain`; see [ADR-006](../docs/decisions/ADR-006-asymmetric-uapi-sealing.md)). Do not add a file-list source scan.
     - `mazewall.LongIfElseChain` warns on an if/else chain of 4 or more branches. `mazewall.EnumStateWithNullablePayload` uses Kotlin Analysis API type resolution to warn when a non-sealed class stores a `*State`/`*Phase` enum beside a nullable field (ignoring sealed state machines and bare enums without nullable payloads).
     - `EPERM` / `EACCES`: rethrow or `Rejected` / `Abort`. Never `recover { 0 }`.
     - Keep machines, events, and effects private where possible; use `internal` for actual module callers. `public` is for required operator-facing types (`Policy`, `FileDescriptor`, `UnixListenDaemonState`). Cross-module protocol helpers stay public only when another Gradle module must call them; mark those with `@MazewallInternal` (`SupervisedKind`, `UserNotifReply`, `SeccompNotifications`).

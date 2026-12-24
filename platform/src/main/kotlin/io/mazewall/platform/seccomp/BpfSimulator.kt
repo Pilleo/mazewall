@@ -2,6 +2,7 @@ package io.mazewall.platform.seccomp
 
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
 
 /**
  * Reference interpreter for compiled seccomp-BPF programs.
@@ -127,9 +128,9 @@ public object SyscallProbeMatrix {
     ): List<Probe> =
         buildList {
         add(Probe(0, "nr-zero-edge"))
-        add(Probe(arch.getpid, "low-real"))
+        add(Probe(arch[Syscall.GETPID], "low-real"))
         add(Probe(SYNTHETIC_MID_NR, "synthetic-mid"))
-        add(Probe(arch.pidfdGetFd, "high-real"))
+        add(Probe(arch[Syscall.PIDFD_GETFD], "high-real"))
         add(Probe(SYNTHETIC_HIGH_NR, "synthetic-high"))
     }.filter { it.nr !in excludedNrs }
 

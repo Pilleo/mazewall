@@ -26,7 +26,7 @@ class NativeTransferValidationTest {
             val fd = RealNativeEngine.fileSystem.open(arena.allocateFrom("/dev/null"), OpenFlags.RDONLY).getFdOrThrow("open")
             try {
                 assertThrows<IllegalArgumentException> {
-                    RealNativeEngine.raw.syscall(Arch.current().read.toLong(), NativeArg.FdArg(fd), NativeArg.MemoryArg(arena.allocate(4)), NativeArg.LongArg(5))
+                    RealNativeEngine.raw.syscall(Arch.current()[Syscall.READ].toLong(), NativeArg.FdArg(fd), NativeArg.MemoryArg(arena.allocate(4)), NativeArg.LongArg(5))
                 }
             } finally {
                 RealNativeEngine.fileSystem.close(fd)

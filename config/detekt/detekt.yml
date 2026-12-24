@@ -36,6 +36,16 @@ mazewall:
         active: true
     MustCaptureErrnoImmediately:
         active: true
+    NoElseOnSealedWhen:
+        active: true
+        severity: error
+        ignoredSubjectTypes:
+            - "java.lang.foreign.MemoryLayout"
+            - "java.lang.classfile.AnnotationValue"
+            - "java.lang.classfile.CodeElement"
+            - "java.lang.classfile.constantpool.PoolEntry"
+            # Pre-existing in frozen :sbob:core pending static SBOB unfreeze.
+            - "io.mazewall.sbob.core.internal.StaticProxyTupleExtractor.AbsVal"
 
 config:
     validation: true

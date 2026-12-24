@@ -438,7 +438,7 @@ class ConfinedHelperReadinessIntegrationTest {
                 a5: NativeArg,
                 a6: NativeArg,
             ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                if (armed && case == ReadinessCase.PeerPermission && nr == Arch.current().getsockopt.toLong() && Thread.currentThread().name.startsWith("mazewall-manager-")) {
+                if (armed && case == ReadinessCase.PeerPermission && nr == Arch.current()[Syscall.GETSOCKOPT].toLong() && Thread.currentThread().name.startsWith("mazewall-manager-")) {
                     injected = true
                     return LinuxNative.SyscallResult.Error(13, -1L)
                 }

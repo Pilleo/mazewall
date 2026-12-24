@@ -58,7 +58,7 @@ class SupervisorSocketSessionTest {
             NativeArena.ofConfined().use { arena ->
                 with(arena) {
                     val work = handler.beginNotification(
-                        fixture.notification(arena, Arch.AMD64.connect),
+                        fixture.notification(arena, Arch.AMD64[Syscall.CONNECT]),
                         arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
                         fixture.listener,
                         fixture.socket,

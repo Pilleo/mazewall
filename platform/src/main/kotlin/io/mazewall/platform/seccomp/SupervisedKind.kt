@@ -3,6 +3,7 @@ package io.mazewall.platform.seccomp
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.lifecycle.SyscallNumber
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
 
 /** USER_NOTIF kinds shared by supervisor policy and profiler noise filtering. */
 @MazewallInternal
@@ -26,11 +27,11 @@ public sealed interface SupervisedKind {
         ): SupervisedKind {
             if (nr.nr < 0) return Unknown
             return when (nr.nr) {
-                arch.open, arch.openat, arch.openat2 -> Open
-                arch.connect -> Connect
-                arch.accept, arch.accept4 -> Accept
-                arch.execve, arch.execveat -> Exec
-                arch.fork, arch.vfork, arch.clone -> Spawn
+                arch[Syscall.OPEN], arch[Syscall.OPENAT], arch[Syscall.OPENAT2] -> Open
+                arch[Syscall.CONNECT] -> Connect
+                arch[Syscall.ACCEPT], arch[Syscall.ACCEPT4] -> Accept
+                arch[Syscall.EXECVE], arch[Syscall.EXECVEAT] -> Exec
+                arch[Syscall.FORK], arch[Syscall.VFORK], arch[Syscall.CLONE] -> Spawn
                 else -> Unknown
             }
         }

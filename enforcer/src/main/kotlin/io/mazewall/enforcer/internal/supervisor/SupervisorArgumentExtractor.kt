@@ -5,6 +5,7 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -23,20 +24,20 @@ internal object SupervisorArgumentExtractor {
         var dirfd = TraceeDirFd.CurrentWorkingDirectory
         var openHow: OpenHowDecode = OpenHowDecode.Absent
         when (nr) {
-            arch.open -> path = readString(tid, args[0])
-            arch.openat -> {
+            arch[Syscall.OPEN] -> path = readString(tid, args[0])
+            arch[Syscall.OPENAT] -> {
                 dirfd = TraceeDirFd(args[0].toInt())
                 path = readString(tid, args[1])
             }
-            arch.openat2 -> {
+            arch[Syscall.OPENAT2] -> {
                 dirfd = TraceeDirFd(args[0].toInt())
                 path = readString(tid, args[1])
                 openHow = decodeOpenHow(if (args.size > OPENAT2_SIZE_ARG_INDEX) args[OPENAT2_SIZE_ARG_INDEX] else 0L) { length -> readBytes(tid, args[2], length) }
             }
-            arch.connect -> args[2].toInt().takeIf { it in 1..MAX_ADDRESS_LENGTH }?.let { sockaddr = readBytes(tid, args[1], it) }
-            arch.accept, arch.accept4 -> dirfd = TraceeDirFd(args[0].toInt())
-            arch.execve -> path = readString(tid, args[0])
-            arch.execveat -> {
+            arch[Syscall.CONNECT] -> args[2].toInt().takeIf { it in 1..MAX_ADDRESS_LENGTH }?.let { sockaddr = readBytes(tid, args[1], it) }
+            arch[Syscall.ACCEPT], arch[Syscall.ACCEPT4] -> dirfd = TraceeDirFd(args[0].toInt())
+            arch[Syscall.EXECVE] -> path = readString(tid, args[0])
+            arch[Syscall.EXECVEAT] -> {
                 dirfd = TraceeDirFd(args[0].toInt())
                 path = readString(tid, args[1])
             }

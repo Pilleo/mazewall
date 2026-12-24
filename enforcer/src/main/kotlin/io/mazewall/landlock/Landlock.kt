@@ -8,6 +8,7 @@ import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.enforcer.diagnostics.*
 import io.mazewall.enforcer.engine.*
 import io.mazewall.enforcer.state.*
+import io.mazewall.ffi.LandlockAbi
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ConfinedSegment
@@ -97,10 +98,14 @@ import java.util.logging.Logger
 internal object Landlock {
     /** The kernel requires the request size to stop at fields supported by its ABI. */
     internal fun rulesetAttrSize(abi: Int): Long =
-        when {
-            abi >= 6 -> Layouts.LANDLOCK_RULESET_ATTR_SIZE
-            abi >= 4 -> Layouts.LANDLOCK_RULESET_ATTR_V4_SIZE
-            else -> Layouts.LANDLOCK_RULESET_ATTR_V1_SIZE
+        when (val probed = LandlockAbi.fromProbe(abi, 0)) {
+            is LandlockAbi.Unsupported -> Layouts.LANDLOCK_RULESET_ATTR_V1_SIZE
+            is LandlockAbi.Supported ->
+                when (probed.attrTier) {
+                    LandlockAbi.Supported.AttrTier.V6 -> Layouts.LANDLOCK_RULESET_ATTR_SIZE
+                    LandlockAbi.Supported.AttrTier.V4 -> Layouts.LANDLOCK_RULESET_ATTR_V4_SIZE
+                    LandlockAbi.Supported.AttrTier.V1 -> Layouts.LANDLOCK_RULESET_ATTR_V1_SIZE
+                }
         }
 
     /**

@@ -12,8 +12,8 @@ Auto-generated L1 boundary atlas. Regenerate with `./gradlew updateArchitectureA
 
 | Metric | Count | Details |
 |---|---|---|
-| Published modules | 15 | `778` files, `138170` LOC (`src/main`) |
-| Public `.api` surface | 8701 lines | 403 top-level public concepts (no `$` synthetics) |
+| Published modules | 15 | `782` files, `138780` LOC (`src/main`) |
+| Public `.api` surface | 8376 lines | 390 top-level public concepts (no `$` synthetics) |
 | Production `main()` entrypoints | 10 | Listed in the entrypoint table below |
 | Seccomp BPF composers | 6 | `BpfFilter.kt`, `PortalWorkerSeccompComposer.kt`, `SealedSpawnerSeccompComposer.kt`, `SubprocessSeccompComposer.kt`, `UserNotifDaemonSeccompComposer.kt`, `SubprocessUserNotifFilter.kt` |
 | Landlock appliers | 7 | `ProcessLockdown.kt`, `ConfinedHelperConfinement.kt`, `SocketHelperMain.kt`, `SupervisorDaemon.kt`, `Landlock.kt`, `DaemonSecurityAttestation.kt`, `ProfilerPreparationMain.kt` |
@@ -24,11 +24,11 @@ Auto-generated L1 boundary atlas. Regenerate with `./gradlew updateArchitectureA
 
 | Module | Files | LOC | `.api` Lines | Concepts | JPMS Exports | Module Dependencies |
 |---|---:|---:|---:|---:|---|---|
-| `:platform` | 111 | 22868 | 800 | 26 | 5 public, 10 qualified | — |
-| `:enforcer` | 266 | 50032 | 1894 | 102 | 4 public, 7 qualified | `:platform`, `:sbob:schema` |
-| `:profiler` | 143 | 21605 | 1547 | 65 | 1 public | `:enforcer`, `:platform`, `:sbob:schema` |
+| `:platform` | 115 | 23422 | 475 | 13 | 5 public, 10 qualified | — |
+| `:enforcer` | 266 | 50071 | 1894 | 102 | 4 public, 7 qualified | `:platform`, `:sbob:schema` |
+| `:profiler` | 143 | 21620 | 1547 | 65 | 1 public | `:enforcer`, `:platform`, `:sbob:schema` |
 | `:portals:runtime` | 101 | 13960 | 1031 | 73 | 1 public | `:enforcer`, `:platform` |
-| `:portals:codegen` | 16 | 3481 | 94 | 9 | automatic | `:platform`, `:portals:runtime`, `:portals:worker` |
+| `:portals:codegen` | 16 | 3483 | 94 | 9 | automatic | `:platform`, `:portals:runtime`, `:portals:worker` |
 | `:portals:worker` | 13 | 1972 | 20 | 3 | 1 public | `:enforcer`, `:platform`, `:portals:runtime` |
 | `:sbob:annotations` | 2 | 60 | — | — | 1 public | — |
 | `:sbob:schema` | 23 | 2634 | 1509 | 22 | 1 public | — |

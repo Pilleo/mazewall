@@ -9,6 +9,7 @@ import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
+import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Test
 import java.nio.file.AccessDeniedException
 import java.nio.file.Files
@@ -100,7 +101,7 @@ internal object PortalWorkerIsolationProbeMain {
             listOf(
                 errno(
                     LinuxNative.raw.syscall(
-                        Arch.current().ptrace.toLong(),
+                        Arch.current()[Syscall.PTRACE].toLong(),
                         NativeArg.LongArg(NativeConstants.PTRACE_ATTACH),
                         NativeArg.IntArg(target),
                     ),
@@ -109,7 +110,7 @@ internal object PortalWorkerIsolationProbeMain {
                 errno(LinuxNative.memory.processVmWritev(Pid(target), localIov.managed, 1, remoteIov.managed, 1, 0)),
                 errno(
                     LinuxNative.raw.syscall(
-                        Arch.current().pidfdGetFd.toLong(),
+                        Arch.current()[Syscall.PIDFD_GETFD].toLong(),
                         NativeArg.IntArg(-1),
                         NativeArg.IntArg(0),
                         NativeArg.IntArg(0),

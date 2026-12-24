@@ -19,21 +19,21 @@ internal class NetworkSyscallMapperTest {
         @JvmStatic
         fun networkMappings(): Stream<Arguments> =
             Stream.of(
-                Arguments.of("connect", Syscall.CONNECT, Arch.AMD64.connect, Arch.AARCH64.connect),
-                Arguments.of("bind", Syscall.BIND, Arch.AMD64.bind, Arch.AARCH64.bind),
-                Arguments.of("listen", Syscall.LISTEN, Arch.AMD64.listen, Arch.AARCH64.listen),
-                Arguments.of("accept", Syscall.ACCEPT, Arch.AMD64.accept, Arch.AARCH64.accept),
-                Arguments.of("accept4", Syscall.ACCEPT4, Arch.AMD64.accept4, Arch.AARCH64.accept4),
-                Arguments.of("sendto", Syscall.SENDTO, Arch.AMD64.sendto, Arch.AARCH64.sendto),
-                Arguments.of("sendmsg", Syscall.SENDMSG, Arch.AMD64.sendmsg, Arch.AARCH64.sendmsg),
-                Arguments.of("sendmmsg", Syscall.SENDMMSG, Arch.AMD64.sendmmsg, Arch.AARCH64.sendmmsg),
-                Arguments.of("recvfrom", Syscall.RECVFROM, Arch.AMD64.recvfrom, Arch.AARCH64.recvfrom),
-                Arguments.of("recvmmsg", Syscall.RECVMMSG, Arch.AMD64.recvmmsg, Arch.AARCH64.recvmmsg),
-                Arguments.of("socket", Syscall.SOCKET, Arch.AMD64.socket, Arch.AARCH64.socket),
-                Arguments.of("getsockopt", Syscall.GETSOCKOPT, Arch.AMD64.getsockopt, Arch.AARCH64.getsockopt),
-                Arguments.of("setsockopt", Syscall.SETSOCKOPT, Arch.AMD64.setsockopt, Arch.AARCH64.setsockopt),
-                Arguments.of("getsockname", Syscall.GETSOCKNAME, Arch.AMD64.getsockname, Arch.AARCH64.getsockname),
-                Arguments.of("getpeername", Syscall.GETPEERNAME, Arch.AMD64.getpeername, Arch.AARCH64.getpeername),
+                Arguments.of("connect", Syscall.CONNECT, Arch.AMD64[Syscall.CONNECT], Arch.AARCH64[Syscall.CONNECT]),
+                Arguments.of("bind", Syscall.BIND, Arch.AMD64[Syscall.BIND], Arch.AARCH64[Syscall.BIND]),
+                Arguments.of("listen", Syscall.LISTEN, Arch.AMD64[Syscall.LISTEN], Arch.AARCH64[Syscall.LISTEN]),
+                Arguments.of("accept", Syscall.ACCEPT, Arch.AMD64[Syscall.ACCEPT], Arch.AARCH64[Syscall.ACCEPT]),
+                Arguments.of("accept4", Syscall.ACCEPT4, Arch.AMD64[Syscall.ACCEPT4], Arch.AARCH64[Syscall.ACCEPT4]),
+                Arguments.of("sendto", Syscall.SENDTO, Arch.AMD64[Syscall.SENDTO], Arch.AARCH64[Syscall.SENDTO]),
+                Arguments.of("sendmsg", Syscall.SENDMSG, Arch.AMD64[Syscall.SENDMSG], Arch.AARCH64[Syscall.SENDMSG]),
+                Arguments.of("sendmmsg", Syscall.SENDMMSG, Arch.AMD64[Syscall.SENDMMSG], Arch.AARCH64[Syscall.SENDMMSG]),
+                Arguments.of("recvfrom", Syscall.RECVFROM, Arch.AMD64[Syscall.RECVFROM], Arch.AARCH64[Syscall.RECVFROM]),
+                Arguments.of("recvmmsg", Syscall.RECVMMSG, Arch.AMD64[Syscall.RECVMMSG], Arch.AARCH64[Syscall.RECVMMSG]),
+                Arguments.of("socket", Syscall.SOCKET, Arch.AMD64[Syscall.SOCKET], Arch.AARCH64[Syscall.SOCKET]),
+                Arguments.of("getsockopt", Syscall.GETSOCKOPT, Arch.AMD64[Syscall.GETSOCKOPT], Arch.AARCH64[Syscall.GETSOCKOPT]),
+                Arguments.of("setsockopt", Syscall.SETSOCKOPT, Arch.AMD64[Syscall.SETSOCKOPT], Arch.AARCH64[Syscall.SETSOCKOPT]),
+                Arguments.of("getsockname", Syscall.GETSOCKNAME, Arch.AMD64[Syscall.GETSOCKNAME], Arch.AARCH64[Syscall.GETSOCKNAME]),
+                Arguments.of("getpeername", Syscall.GETPEERNAME, Arch.AMD64[Syscall.GETPEERNAME], Arch.AARCH64[Syscall.GETPEERNAME]),
             )
     }
 

@@ -37,7 +37,7 @@ class ProfilerFilterVerdictMappingTest {
             .build()
         val program = BpfFilter.build(arch, policy.definition, profilingMode = true).instructions
 
-        val excluded = setOf(Syscall.GETPID.numberFor(arch), arch.ioctl)
+        val excluded = setOf(Syscall.GETPID.numberFor(arch), arch[Syscall.IOCTL])
         for (probe in SyscallProbeMatrix.structural(arch, excluded)) {
             assertEquals(
                 NativeConstants.SECCOMP_RET_USER_NOTIF,
@@ -63,7 +63,7 @@ class ProfilerFilterVerdictMappingTest {
 
         assertEquals(
             NativeConstants.SECCOMP_RET_ALLOW,
-            BpfSimulator.simulate(program, arch.ioctl, arch),
+            BpfSimulator.simulate(program, arch[Syscall.IOCTL], arch),
             "ioctl must be forced to ALLOW in profiling mode",
         )
         assertEquals(

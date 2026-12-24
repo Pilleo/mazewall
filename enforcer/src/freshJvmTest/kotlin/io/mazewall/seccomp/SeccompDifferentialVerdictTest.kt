@@ -172,13 +172,13 @@ class SeccompDifferentialVerdictTest : BaseIntegrationTest() {
             val prctlArgs = longArrayOf(prctlOption)
             val prctlExpectedDenied = BpfSimulator.simulate(
                 compiled.compiledFilters,
-                arch.prctl,
+                arch[Syscall.PRCTL],
                 arch.audit,
                 prctlArgs,
             ) != NativeConstants.SECCOMP_RET_ALLOW
             assertEquals(
                 prctlExpectedDenied,
-                kernelDenied(arch.prctl, prctlArgs),
+                kernelDenied(arch[Syscall.PRCTL], prctlArgs),
                 "seed=0x4d415a45 sample=$sample prctlOption=0x${prctlOption.toULong().toString(16)}",
             )
 
@@ -186,13 +186,13 @@ class SeccompDifferentialVerdictTest : BaseIntegrationTest() {
             val mprotectArgs = longArrayOf(0L, 4096L, protections)
             val mprotectExpectedDenied = BpfSimulator.simulate(
                 compiled.compiledFilters,
-                arch.mprotect,
+                arch[Syscall.MPROTECT],
                 arch.audit,
                 mprotectArgs,
             ) != NativeConstants.SECCOMP_RET_ALLOW
             assertEquals(
                 mprotectExpectedDenied,
-                kernelDenied(arch.mprotect, mprotectArgs),
+                kernelDenied(arch[Syscall.MPROTECT], mprotectArgs),
                 "seed=0x4d415a45 sample=$sample protections=0x${protections.toULong().toString(16)}",
             )
         }

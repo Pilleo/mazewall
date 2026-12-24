@@ -9,7 +9,9 @@ import io.mazewall.enforcer.diagnostics.ContainmentViolationDetector
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ConfinedSegment
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
 import io.mazewall.platform.syscall.NativeArg
 import org.junit.jupiter.api.Test
 import java.io.File
@@ -92,7 +94,7 @@ class ProtectionDemonstrationTest {
                         val name = arena.allocateFrom("test_memfd_protected")
                         val res =
                         LinuxNative.raw.syscall(
-                            arch.memfdCreate.toLong(),
+                            arch[Syscall.MEMFD_CREATE].toLong(),
                             io.mazewall.platform.syscall.NativeArg
                                 .MemoryArg(ConfinedSegment(name)),
                             io.mazewall.platform.syscall.NativeArg.NullArg,
@@ -133,7 +135,7 @@ class ProtectionDemonstrationTest {
                         val pageSize = 4096L
                         val mapping =
                             LinuxNative.raw.syscall(
-                                arch.mmap.toLong(),
+                                arch[Syscall.MMAP].toLong(),
                                 NativeArg.NullArg,
                                 NativeArg.LongArg(pageSize),
                                 NativeArg.IntArg(PROT_READ or PROT_WRITE),
@@ -150,7 +152,7 @@ class ProtectionDemonstrationTest {
                             when (
                                 val protection =
                                     LinuxNative.raw.syscall(
-                                        arch.mprotect.toLong(),
+                                        arch[Syscall.MPROTECT].toLong(),
                                         NativeArg.LongArg(address),
                                         NativeArg.LongArg(pageSize),
                                         NativeArg.IntArg(PROT_READ or PROT_EXEC),
@@ -165,7 +167,7 @@ class ProtectionDemonstrationTest {
                         } finally {
                             LinuxNative.raw
                                 .syscall(
-                                    arch.munmap.toLong(),
+                                    arch[Syscall.MUNMAP].toLong(),
                                     NativeArg.LongArg(address),
                                     NativeArg.LongArg(pageSize),
                                 ).getOrThrow("munmap")
@@ -225,6 +227,7 @@ class ProtectionDemonstrationTest {
             .runIsolatedMethod(javaClass.name, "protectedNativeOpenBody")
     }
 
+    @OptIn(MazewallInternal::class)
     fun protectedNativeOpenBody() {
         // PURE_COMPUTE uses PURE_COMPUTE_UNSAFE and automatically enables Landlock
         OwnedDemoRuntime.run(Policy.NO_EXEC_HOTSPOT) { runtime ->

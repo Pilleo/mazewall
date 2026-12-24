@@ -36,6 +36,7 @@ package io.mazewall.platform.lifecycle
  * Kernel-visible transition emission (the native marker downcall) arrives with the FFM bridge
  * client (WP-08); this type is intentionally pure-JVM until that gate.
  */
+@MazewallInternal
 public object MazewallContext {
     private val current: ScopedValue<ContextId> = ScopedValue.newInstance()
 

@@ -24,7 +24,7 @@ class TraceeAuthorityReplyContractTest {
     @Test
     fun `authorized scalar completion waits for JVM verdict then replies once`() {
         val fixture = SupervisorBoundaryFixture()
-        withHelper(fixture, Arch.AMD64.clone, SupervisorRoute.AskJvm, { decision ->
+        withHelper(fixture, Arch.AMD64[Syscall.CLONE], SupervisorRoute.AskJvm, { decision ->
             assertEquals(SupervisorRoute.Continue, decision.route)
             SupervisorReplyEffect.Continue
         }) { terminal ->
@@ -39,7 +39,7 @@ class TraceeAuthorityReplyContractTest {
     @Test
     fun `preparation denial skips JVM and preserves errno`() {
         val fixture = SupervisorBoundaryFixture()
-        withHelper(fixture, Arch.AMD64.openat, SupervisorRoute.Abort(13, "unreadable"), { decision ->
+        withHelper(fixture, Arch.AMD64[Syscall.OPENAT], SupervisorRoute.Abort(13, "unreadable"), { decision ->
             assertEquals(13, (decision.route as SupervisorRoute.Abort).errno)
             SupervisorReplyEffect.Error(13)
         }) { terminal ->
@@ -52,7 +52,7 @@ class TraceeAuthorityReplyContractTest {
     @Test
     fun `mismatched JVM reply terminates before helper execution`() {
         val fixture = SupervisorBoundaryFixture().also { it.responseId = 99 }
-        withHelper(fixture, Arch.AMD64.clone, SupervisorRoute.AskJvm, { error("malformed verdict must not reach helper execution") }) { terminal ->
+        withHelper(fixture, Arch.AMD64[Syscall.CLONE], SupervisorRoute.AskJvm, { error("malformed verdict must not reach helper execution") }) { terminal ->
             assertEquals(NotifResult.TERMINATE, terminal.result)
             assertEquals(UserNotifReplyResult.Sent, terminal.reply())
             assertEquals(1, fixture.replies.size)
@@ -62,7 +62,7 @@ class TraceeAuthorityReplyContractTest {
     @Test
     fun `allowed exec fails closed with EPERM without rewrite handshake or descriptor injection`() {
         val fixture = SupervisorBoundaryFixture()
-        withHelper(fixture, Arch.AMD64.execve, SupervisorRoute.AskJvm, { decision ->
+        withHelper(fixture, Arch.AMD64[Syscall.EXECVE], SupervisorRoute.AskJvm, { decision ->
             val abort = assertInstanceOf(SupervisorRoute.Abort::class.java, decision.route)
             assertEquals(1, abort.errno)
             SupervisorReplyEffect.Error(abort.errno)

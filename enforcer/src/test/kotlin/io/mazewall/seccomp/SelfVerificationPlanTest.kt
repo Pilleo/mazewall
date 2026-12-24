@@ -38,9 +38,9 @@ class SelfVerificationPlanTest {
 
         val plan = SelfVerificationPlan.create(program.instructions, arch)
 
-        assertEquals(arch.getpid, plan.livenessNr)
+        assertEquals(arch[Syscall.GETPID], plan.livenessNr)
         assertTrue(plan.probeLiveness)
-        assertTrue(plan.deniedProbes.contains(arch.connect to NativeConstants.EPERM))
+        assertTrue(plan.deniedProbes.contains(arch[Syscall.CONNECT] to NativeConstants.EPERM))
     }
 
     @Test
@@ -57,7 +57,7 @@ class SelfVerificationPlanTest {
         )
 
         assertTrue(plan.probeLiveness)
-        assertTrue(plan.deniedProbes.contains(arch.connect to NativeConstants.EACCES))
+        assertTrue(plan.deniedProbes.contains(arch[Syscall.CONNECT] to NativeConstants.EACCES))
     }
 
     @Test
@@ -100,11 +100,11 @@ class SelfVerificationPlanTest {
                 )
             assertTrue(fullPlan.probeLiveness)
             assertTrue(
-                fullPlan.deniedProbes.contains(targetArch.clone3 to NativeConstants.ENOSYS),
+                fullPlan.deniedProbes.contains(targetArch[Syscall.CLONE3] to NativeConstants.ENOSYS),
                 "Expected clone3 ENOSYS probe on ${targetArch.name}, got ${fullPlan.deniedProbes}",
             )
             assertFalse(
-                fullPlan.deniedProbes.any { (nr, errno) -> nr == targetArch.clone3 && errno != NativeConstants.ENOSYS },
+                fullPlan.deniedProbes.any { (nr, errno) -> nr == targetArch[Syscall.CLONE3] && errno != NativeConstants.ENOSYS },
                 "clone3 must never expect EPERM on ${targetArch.name}",
             )
             assertFalse(
@@ -124,7 +124,7 @@ class SelfVerificationPlanTest {
                     mergedState = restrictiveMerged,
                 )
             assertFalse(
-                boundedPlan.deniedProbes.any { (nr, errno) -> nr == targetArch.clone3 && errno != NativeConstants.ENOSYS },
+                boundedPlan.deniedProbes.any { (nr, errno) -> nr == targetArch[Syscall.CLONE3] && errno != NativeConstants.ENOSYS },
             )
 
             // Stacked prior UnsafePrctlInspector / MmapExecInspector must suppress prctl and mmap even when delta allows them.
@@ -149,8 +149,8 @@ class SelfVerificationPlanTest {
                     maxProbes = Int.MAX_VALUE,
                     mergedState = stackedArgMerged,
                 )
-            assertFalse(argPlan.deniedProbes.any { (nr, _) -> nr == targetArch.prctl })
-            assertFalse(argPlan.deniedProbes.any { (nr, _) -> nr == targetArch.mmap })
+            assertFalse(argPlan.deniedProbes.any { (nr, _) -> nr == targetArch[Syscall.PRCTL] })
+            assertFalse(argPlan.deniedProbes.any { (nr, _) -> nr == targetArch[Syscall.MMAP] })
             assertFalse(argPlan.deniedProbes.any { (nr, _) -> nr in criticalNrs })
             assertTrue(argPlan.deniedProbes.contains(Syscall.GETPPID.numberFor(targetArch) to NativeConstants.EPERM))
         }

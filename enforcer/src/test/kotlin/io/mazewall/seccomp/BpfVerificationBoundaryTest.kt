@@ -7,6 +7,7 @@ import io.mazewall.platform.seccomp.BpfInstruction
 import io.mazewall.platform.seccomp.BpfSimulator
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.SeccompAction
+import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -159,23 +160,23 @@ class BpfVerificationBoundaryTest {
         for (arch in listOf(Arch.AMD64, Arch.AARCH64)) {
             val program = BpfFilter.buildFromActions(
                 arch,
-                mapOf(arch.prctl to SeccompAction.ACT_ERRNO(13)),
+                mapOf(arch[Syscall.PRCTL] to SeccompAction.ACT_ERRNO(13)),
                 SeccompAction.ACT_ALLOW,
                 BpfFilter.getSyscallInspectionPipeline(),
             )
             for (option in listOf(15L, 16L, 21L, 22L, 38L, 39L)) {
-                assertEquals(0x7fff0000, BpfSimulator.simulate(program.instructions, arch.prctl, arch.audit, longArrayOf(option)))
+                assertEquals(0x7fff0000, BpfSimulator.simulate(program.instructions, arch[Syscall.PRCTL], arch.audit, longArrayOf(option)))
             }
-            assertEquals(SeccompAction.ACT_ERRNO(13).toKernelReturnCode(), BpfSimulator.simulate(program.instructions, arch.prctl, arch.audit, longArrayOf(35)))
+            assertEquals(SeccompAction.ACT_ERRNO(13).toKernelReturnCode(), BpfSimulator.simulate(program.instructions, arch[Syscall.PRCTL], arch.audit, longArrayOf(35)))
 
             val killProgram = BpfFilter.buildFromActions(
                 arch,
-                mapOf(arch.prctl to SeccompAction.ACT_KILL_PROCESS),
+                mapOf(arch[Syscall.PRCTL] to SeccompAction.ACT_KILL_PROCESS),
                 SeccompAction.ACT_ALLOW,
                 BpfFilter.getSyscallInspectionPipeline(),
             )
-            assertEquals(0x7fff0000, BpfSimulator.simulate(killProgram.instructions, arch.prctl, arch.audit, longArrayOf(15L)))
-            assertEquals(SeccompAction.ACT_KILL_PROCESS.toKernelReturnCode(), BpfSimulator.simulate(killProgram.instructions, arch.prctl, arch.audit, longArrayOf(35)))
+            assertEquals(0x7fff0000, BpfSimulator.simulate(killProgram.instructions, arch[Syscall.PRCTL], arch.audit, longArrayOf(15L)))
+            assertEquals(SeccompAction.ACT_KILL_PROCESS.toKernelReturnCode(), BpfSimulator.simulate(killProgram.instructions, arch[Syscall.PRCTL], arch.audit, longArrayOf(35)))
         }
     }
 
@@ -196,7 +197,7 @@ class BpfVerificationBoundaryTest {
                 context: InspectionContext,
             ): List<SyscallInspection> =
                 listOf(
-                SyscallInspection(arch.clone3, SyscallArgument.FIRST, ArgCheck.MaskEquals(0, 0), SeccompAction.ACT_ALLOW, SeccompAction.ACT_ALLOW),
+                SyscallInspection(arch[Syscall.CLONE3], SyscallArgument.FIRST, ArgCheck.MaskEquals(0, 0), SeccompAction.ACT_ALLOW, SeccompAction.ACT_ALLOW),
             )
         }
         assertFailsWith<IllegalArgumentException> {

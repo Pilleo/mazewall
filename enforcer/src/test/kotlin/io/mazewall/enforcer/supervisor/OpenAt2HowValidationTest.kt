@@ -4,6 +4,7 @@ import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -50,14 +51,14 @@ class OpenAt2HowValidationTest {
         val args = longArrayOf(-100, 0x1000, 0x2000, size, 0, 0)
         val extracted =
             SupervisorArgumentExtractor.extract(
-                arch.openat2,
+                arch[Syscall.OPENAT2],
                 Tid(1),
                 args,
                 arch,
                 readString = { _, _ -> "relative-file" },
                 readBytes = { _, _, length -> how.copyOf(length.coerceAtMost(how.size)) },
             )
-        return SupervisorInjectionPlan.create(arch.openat2, arch, args, extracted)
+        return SupervisorInjectionPlan.create(arch[Syscall.OPENAT2], arch, args, extracted)
     }
 
     private fun openHow(

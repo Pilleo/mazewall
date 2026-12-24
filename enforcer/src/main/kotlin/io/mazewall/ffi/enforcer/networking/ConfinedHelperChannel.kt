@@ -26,6 +26,7 @@ import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.socket.NonblockingUnixStream
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
+import io.mazewall.platform.syscall.Syscall
 import java.io.EOFException
 import java.io.IOException
 import java.lang.foreign.MemoryLayout
@@ -125,7 +126,7 @@ internal class ConfinedHelperChannel(
                     await(NativeConstants.POLLIN, deadline)
                     guard(deadline)
                     val result = native.raw.syscall(
-                        Arch.current().recvfrom.toLong(),
+                        Arch.current()[Syscall.RECVFROM].toLong(),
                         NativeArg.FdArg(socket),
                         NativeArg.MemoryArg(byte),
                         NativeArg.LongArg(1),
@@ -439,7 +440,7 @@ internal data class ConfinedDeadline(
             try {
             NativeArena.ofConfined().use { arena ->
             val timespec = arena.allocate(TIMESPEC)
-            val result = native.raw.syscall(Arch.current().clockGettime.toLong(), NativeArg.IntArg(1), NativeArg.MemoryArg(timespec))
+            val result = native.raw.syscall(Arch.current()[Syscall.CLOCK_GETTIME].toLong(), NativeArg.IntArg(1), NativeArg.MemoryArg(timespec))
             check(result.helperValue("helper CLOCK_MONOTONIC") == 0L) { "Invalid clock_gettime return value" }
             val seconds = timespec.readLong(0)
             val nanos = timespec.readLong(8)

@@ -8,6 +8,7 @@ import io.mazewall.platform.seccomp.BpfSimulator
 import io.mazewall.platform.seccomp.SyscallProbeMatrix
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.SeccompAction
+import io.mazewall.platform.syscall.Syscall
 
 /**
  * Pure, bounded probe selection for post-install self-verification.
@@ -34,7 +35,7 @@ internal data class SelfVerificationPlan(
             maxProbes: Int = MAX_PROBES,
             mergedState: ContainerState? = null,
         ): SelfVerificationPlan {
-            val livenessNr = arch.getpid
+            val livenessNr = arch[Syscall.GETPID]
             val jvmCriticalNrs = if (mergedState == null) emptySet() else BpfFilter.getJvmCriticalNrs(arch)
             return SelfVerificationPlan(
                 livenessNr = livenessNr,
@@ -110,11 +111,11 @@ internal data class SelfVerificationPlan(
             mergedState: ContainerState,
         ): Boolean =
             isArgInspected(instructions, nr) ||
-                (!mergedState.allowsUnsafePrctl && arch.prctl >= 0 && nr == arch.prctl) ||
+                (!mergedState.allowsUnsafePrctl && arch[Syscall.PRCTL] >= 0 && nr == arch[Syscall.PRCTL]) ||
                 (
                     !mergedState.allowsMmapExec &&
                         nr >= 0 &&
-                        (nr == arch.mmap || nr == arch.mprotect || nr == arch.pkeyMprotect)
+                        (nr == arch[Syscall.MMAP] || nr == arch[Syscall.MPROTECT] || nr == arch[Syscall.PKEY_MPROTECT])
                 )
 
         private fun effectiveUnionReturnCode(
@@ -124,7 +125,7 @@ internal data class SelfVerificationPlan(
             jvmCriticalNrs: Set<Int>,
         ): Int {
             // Every compiled filter forces clone3 -> ENOSYS and allows the 0-arg JVM floor before linear scan.
-            if (arch.clone3 >= 0 && nr == arch.clone3) {
+            if (arch[Syscall.CLONE3] >= 0 && nr == arch[Syscall.CLONE3]) {
                 return SeccompAction.ACT_ERRNO(NativeConstants.ENOSYS).toKernelReturnCode()
             }
             if (nr in jvmCriticalNrs) {

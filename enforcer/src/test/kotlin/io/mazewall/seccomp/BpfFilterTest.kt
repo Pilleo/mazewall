@@ -120,7 +120,7 @@ class BpfFilterTest {
         ).build()
         val filter = BpfFilter.build(arch, policy.definition).instructions
 
-        val clone3Nr = arch.clone3
+        val clone3Nr = arch[Syscall.CLONE3]
         var found = false
         for (i in filter.indices) {
             val f = filter[i]
@@ -606,7 +606,7 @@ class BpfFilterTest {
             .loadSyscallNr()
         val inspections = listOf(
             SyscallInspection(
-                syscallNumber = arch.prctl,
+                syscallNumber = arch[Syscall.PRCTL],
                 argument = SyscallArgument.FIRST,
                 check = ArgCheck.EqualsAny32(listOf(15)),
                 ifMatched = SeccompAction.ACT_ALLOW,
@@ -623,12 +623,12 @@ class BpfFilterTest {
 
         assertEquals(
             NativeConstants.SECCOMP_RET_ALLOW,
-            BpfSimulator.simulate(instructions, arch.prctl, arch.audit, longArrayOf(optionWithGarbageHighWord)),
+            BpfSimulator.simulate(instructions, arch[Syscall.PRCTL], arch.audit, longArrayOf(optionWithGarbageHighWord)),
             "low-word match with garbage high word must be ALLOWED",
         )
         assertEquals(
             NativeConstants.SECCOMP_RET_ERRNO or 1,
-            BpfSimulator.simulate(instructions, arch.prctl, arch.audit, longArrayOf(wrongOptionWithGarbageHighWord)),
+            BpfSimulator.simulate(instructions, arch[Syscall.PRCTL], arch.audit, longArrayOf(wrongOptionWithGarbageHighWord)),
             "low-word mismatch must be denied regardless of high word",
         )
     }
@@ -641,7 +641,7 @@ class BpfFilterTest {
         )
         for (arch in listOf(Arch.AMD64, Arch.AARCH64)) {
             val program = BpfFilter.build(arch, policy).instructions
-            for (nr in listOf(arch.fork, arch.vfork, arch.clone).filter { it >= 0 }) {
+            for (nr in listOf(arch[Syscall.FORK], arch[Syscall.VFORK], arch[Syscall.CLONE]).filter { it >= 0 }) {
                 val action = BpfSimulator.simulate(program, nr, arch.audit, LongArray(6))
                 assertEquals(NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EACCES, action, "spawn $nr on $arch")
             }
@@ -655,14 +655,14 @@ class BpfFilterTest {
             val policy = PolicyDefinition<PolicyScope.ThreadLocalOnly>(defaultAction = denial, syscallActions = mapOf(Syscall.EXECVE to SeccompAction.ACT_NOTIFY))
             val program = BpfFilter.build(arch, policy).instructions
             val thread = LongArray(6).also { it[0] = 0x10000 }
-            assertEquals(NativeConstants.SECCOMP_RET_ALLOW, BpfSimulator.simulate(program, arch.clone, arch.audit, thread))
-            assertEquals(NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EACCES, BpfSimulator.simulate(program, arch.clone, arch.audit, LongArray(6)))
-            assertEquals(NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.ENOSYS, BpfSimulator.simulate(program, arch.clone3, arch))
+            assertEquals(NativeConstants.SECCOMP_RET_ALLOW, BpfSimulator.simulate(program, arch[Syscall.CLONE], arch.audit, thread))
+            assertEquals(NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EACCES, BpfSimulator.simulate(program, arch[Syscall.CLONE], arch.audit, LongArray(6)))
+            assertEquals(NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.ENOSYS, BpfSimulator.simulate(program, arch[Syscall.CLONE3], arch))
             assertEquals(NativeConstants.SECCOMP_RET_ALLOW, BpfSimulator.simulate(program, Syscall.FUTEX.numberFor(arch), arch))
             for (defaultAction in listOf(denial, SeccompAction.ACT_KILL_PROCESS, SeccompAction.ACT_KILL_THREAD, SeccompAction.ACT_TRAP, SeccompAction.ACT_LOG, SeccompAction.ACT_TRACE(37))) {
                 val profilePolicy = policy.copy(defaultAction = defaultAction)
                 val profile = BpfFilter.build(arch, profilePolicy, profilingMode = true).instructions
-                assertEquals(NativeConstants.SECCOMP_RET_USER_NOTIF, BpfSimulator.simulate(profile, arch.clone, arch.audit, LongArray(6)))
+                assertEquals(NativeConstants.SECCOMP_RET_USER_NOTIF, BpfSimulator.simulate(profile, arch[Syscall.CLONE], arch.audit, LongArray(6)))
             }
         }
     }
@@ -720,7 +720,7 @@ class BpfFilterTest {
         for (arch in listOf(Arch.AMD64, Arch.AARCH64)) {
             val symbols = listOf(Syscall.FORK, Syscall.VFORK, Syscall.CLONE, Syscall.EXECVE, Syscall.EXECVEAT)
             val resolved = symbols.map { it.numberFor(arch) }
-            assertEquals(listOf(arch.fork, arch.vfork, arch.clone, arch.execve, arch.execveat), resolved)
+            assertEquals(listOf(arch[Syscall.FORK], arch[Syscall.VFORK], arch[Syscall.CLONE], arch[Syscall.EXECVE], arch[Syscall.EXECVEAT]), resolved)
             val present = resolved.filter { it >= 0 }
             assertEquals(present.size, present.toSet().size)
         }
@@ -873,7 +873,7 @@ class BpfFilterTest {
                 .allowNonThreadClone()
                 .build()
         val filter = BpfFilter.build(targetArch, policy.definition).instructions
-        val cloneNr = targetArch.clone
+        val cloneNr = targetArch[Syscall.CLONE]
         assertFalse(
             filter.any { it.code == 0x15.toShort() && it.k == cloneNr },
             "Default-ALLOW policy with allowNonThreadClone=true and unblocked CLONE must not emit dead JEQ clone on ${targetArch.name}",
@@ -894,7 +894,7 @@ class BpfFilterTest {
         val eperm = NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM
         val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build()
         val filter = BpfFilter.build(targetArch, policy.definition).instructions
-        val cloneNr = targetArch.clone
+        val cloneNr = targetArch[Syscall.CLONE]
         assertEquals(
             NativeConstants.SECCOMP_RET_ALLOW,
             BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(0x00010000L)),
@@ -911,7 +911,7 @@ class BpfFilterTest {
         val eperm = NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM
         val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).block(Syscall.CLONE).build()
         val filter = BpfFilter.build(targetArch, policy.definition).instructions
-        val cloneNr = targetArch.clone
+        val cloneNr = targetArch[Syscall.CLONE]
         for (allowed in listOf(0x00010000L, 0x003D0F00L)) {
             assertEquals(
                 NativeConstants.SECCOMP_RET_ALLOW,
@@ -940,7 +940,7 @@ class BpfFilterTest {
                 allowNonThreadClone = true,
             )
         val filter = compiled.instructions
-        val cloneNr = targetArch.clone
+        val cloneNr = targetArch[Syscall.CLONE]
         assertEquals(
             NativeConstants.SECCOMP_RET_ALLOW,
             BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(0x00010000L)),
@@ -959,14 +959,14 @@ class BpfFilterTest {
             BpfFilter.buildFromActions(
                 arch = targetArch,
                 syscallActions = mapOf(
-                    targetArch.execve to SeccompAction.ACT_NOTIFY,
-                    targetArch.execveat to SeccompAction.ACT_ERRNO(),
+                    targetArch[Syscall.EXECVE] to SeccompAction.ACT_NOTIFY,
+                    targetArch[Syscall.EXECVEAT] to SeccompAction.ACT_ERRNO(),
                 ),
                 defaultAction = SeccompAction.ACT_ALLOW,
                 pipeline = pipeline,
             )
         val filter = compiled.instructions
-        val cloneNr = targetArch.clone
+        val cloneNr = targetArch[Syscall.CLONE]
         assertEquals(
             NativeConstants.SECCOMP_RET_ALLOW,
             BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(0x00010000L)),
@@ -979,10 +979,10 @@ class BpfFilterTest {
     fun `PURE_COMPUTE_UNSAFE bypasses implicit non-thread clone trap only in profilingMode`(targetArch: Arch) {
         val policy = Policy.PURE_COMPUTE_UNSAFE.definition
         val profileFilter = BpfFilter.build(targetArch, policy, profilingMode = true).instructions
-        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, BpfSimulator.simulate(profileFilter, targetArch.clone, targetArch.audit, LongArray(6)))
-        assertEquals(NativeConstants.SECCOMP_RET_USER_NOTIF, BpfSimulator.simulate(profileFilter, targetArch.execve, targetArch.audit, LongArray(6)))
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, BpfSimulator.simulate(profileFilter, targetArch[Syscall.CLONE], targetArch.audit, LongArray(6)))
+        assertEquals(NativeConstants.SECCOMP_RET_USER_NOTIF, BpfSimulator.simulate(profileFilter, targetArch[Syscall.EXECVE], targetArch.audit, LongArray(6)))
         val enforcedFilter = BpfFilter.build(targetArch, policy, profilingMode = false).instructions
-        assertEquals(NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM, BpfSimulator.simulate(enforcedFilter, targetArch.clone, targetArch.audit, LongArray(6)))
+        assertEquals(NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM, BpfSimulator.simulate(enforcedFilter, targetArch[Syscall.CLONE], targetArch.audit, LongArray(6)))
     }
 
     companion object {

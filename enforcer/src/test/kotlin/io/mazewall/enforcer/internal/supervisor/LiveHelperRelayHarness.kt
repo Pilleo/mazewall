@@ -30,6 +30,7 @@ import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
+import io.mazewall.platform.syscall.Syscall
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
@@ -254,7 +255,7 @@ internal class LiveHelperRelayHarness(
                     a6: NativeArg,
                 ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
                     when (nr) {
-                        Arch.current().getsockopt.toLong() -> {
+                        Arch.current()[Syscall.GETSOCKOPT].toLong() -> {
                             val data = (a4 as NativeArg.MemoryArg).value
                             data.writeInt(0, pid.value)
                             data.writeInt(4, uid)

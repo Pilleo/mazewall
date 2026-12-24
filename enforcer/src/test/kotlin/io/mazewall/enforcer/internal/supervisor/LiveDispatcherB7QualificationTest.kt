@@ -187,7 +187,7 @@ internal class LiveDispatcherB7QualificationTest {
                 listener = relay.liveListeners.single(),
                 fixture = fixture,
                 workerTid = workerTids.single(),
-                syscallNr = Arch.AMD64.open,
+                syscallNr = Arch.AMD64[Syscall.OPEN],
                 requestedPath = allowedFile.toString(),
                 flagsArg = NativeConstants.O_CLOEXEC,
                 dirfdArg = 0L,
@@ -322,7 +322,7 @@ internal class LiveDispatcherB7QualificationTest {
                 listener = relay.liveListeners.single(),
                 fixture = fixture,
                 workerTid = workerTids.single(),
-                syscallNr = Arch.AMD64.open,
+                syscallNr = Arch.AMD64[Syscall.OPEN],
                 requestedPath = allowedFile.toString(),
                 flagsArg = NativeConstants.O_CLOEXEC,
                 dirfdArg = 0L,
@@ -415,7 +415,7 @@ internal class LiveDispatcherB7QualificationTest {
                     listener = relay.liveListeners.single(),
                     fixture = fixture,
                     workerTid = workerTids.single(),
-                    syscallNr = Arch.AMD64.open,
+                    syscallNr = Arch.AMD64[Syscall.OPEN],
                     requestedPath = targetPath,
                     flagsArg = flags,
                     dirfdArg = 0L,
@@ -813,7 +813,7 @@ internal class LiveDispatcherB7QualificationTest {
         NativeArena.ofConfined().use { arena ->
             val pathSeg = arena.allocateFrom(requestedPath)
             val args = when (syscallNr) {
-                Arch.AMD64.openat -> longArrayOf(dirfdArg, pathSeg.address(), flagsArg.toLong(), modeArg, 0L, 0L)
+                Arch.AMD64[Syscall.OPENAT] -> longArrayOf(dirfdArg, pathSeg.address(), flagsArg.toLong(), modeArg, 0L, 0L)
                 else -> longArrayOf(pathSeg.address(), flagsArg.toLong(), modeArg, 0L, 0L, 0L)
             }
             val mockNative = object : NativeEngine by relay.native {

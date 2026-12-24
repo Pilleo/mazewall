@@ -139,7 +139,7 @@ public object BpfFilter {
         val effectiveSyscallActions = syscallActions.toMutableMap()
 
         if (profilingMode) {
-            effectiveSyscallActions[arch.ioctl] = SeccompAction.ACT_ALLOW
+            effectiveSyscallActions[arch[Syscall.IOCTL]] = SeccompAction.ACT_ALLOW
         }
 
         // --- STACKTRACE PROPAGATION FOR PROCESS SPAWNING ---
@@ -420,10 +420,10 @@ public object BpfFilter {
         defaultAction: SeccompAction,
     ) {
         val families = listOf(
-            "open" to listOf(arch.open, arch.openat, arch.openat2),
-            "accept" to listOf(arch.accept, arch.accept4),
-            "exec" to listOf(arch.execve, arch.execveat),
-            "spawn" to listOf(arch.fork, arch.vfork, arch.clone),
+            "open" to listOf(arch[Syscall.OPEN], arch[Syscall.OPENAT], arch[Syscall.OPENAT2]),
+            "accept" to listOf(arch[Syscall.ACCEPT], arch[Syscall.ACCEPT4]),
+            "exec" to listOf(arch[Syscall.EXECVE], arch[Syscall.EXECVEAT]),
+            "spawn" to listOf(arch[Syscall.FORK], arch[Syscall.VFORK], arch[Syscall.CLONE]),
         )
         for ((family, rawMembers) in families) {
             val members = rawMembers.filter { it >= 0 }
@@ -445,11 +445,11 @@ public object BpfFilter {
         effectiveSyscallActions: MutableMap<Int, SeccompAction>,
         profilingMode: Boolean,
     ) {
-        val isExecSupervised = effectiveSyscallActions[arch.execve] == SeccompAction.ACT_NOTIFY ||
-            effectiveSyscallActions[arch.execveat] == SeccompAction.ACT_NOTIFY
+        val isExecSupervised = effectiveSyscallActions[arch[Syscall.EXECVE]] == SeccompAction.ACT_NOTIFY ||
+            effectiveSyscallActions[arch[Syscall.EXECVEAT]] == SeccompAction.ACT_NOTIFY
         if (!isExecSupervised) return
 
-        val spawnSyscalls = listOf(arch.fork, arch.vfork, arch.clone).filter { it >= 0 }
+        val spawnSyscalls = listOf(arch[Syscall.FORK], arch[Syscall.VFORK], arch[Syscall.CLONE]).filter { it >= 0 }
         validateSpawnComposition(defaultAction, effectiveSyscallActions, spawnSyscalls, profilingMode)
         val inheritedDenial =
             when (defaultAction) {

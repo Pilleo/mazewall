@@ -2,6 +2,7 @@ package io.mazewall.platform.seccomp
 
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.SeccompAction
+import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
@@ -103,9 +104,9 @@ internal class BpfSimulatorTest {
         assertEquals(
             listOf(
                 SyscallProbeMatrix.Probe(0, "nr-zero-edge"),
-                SyscallProbeMatrix.Probe(Arch.AMD64.getpid, "low-real"),
+                SyscallProbeMatrix.Probe(Arch.AMD64[Syscall.GETPID], "low-real"),
                 SyscallProbeMatrix.Probe(SyscallProbeMatrix.SYNTHETIC_MID_NR, "synthetic-mid"),
-                SyscallProbeMatrix.Probe(Arch.AMD64.pidfdGetFd, "high-real"),
+                SyscallProbeMatrix.Probe(Arch.AMD64[Syscall.PIDFD_GETFD], "high-real"),
                 SyscallProbeMatrix.Probe(SyscallProbeMatrix.SYNTHETIC_HIGH_NR, "synthetic-high"),
             ),
             SyscallProbeMatrix.structural(Arch.AMD64),
