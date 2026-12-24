@@ -213,14 +213,6 @@ public object NativeConstants { // Poll events
     public const val PTRACE_SETREGS: Long = 13L
     public const val PTRACE_ATTACH: Long = 16L
     public const val PTRACE_DETACH: Long = 17L
-    public const val USER_REGS_X86_64_SIZE: Long = 216L
-    public const val USER_REGS_X86_64_R10: Long = 56L
-    public const val USER_REGS_X86_64_R8: Long = 72L
-    public const val USER_REGS_X86_64_RAX: Long = 80L
-    public const val USER_REGS_X86_64_RDX: Long = 96L
-    public const val USER_REGS_X86_64_RSI: Long = 104L
-    public const val USER_REGS_X86_64_RDI: Long = 112L
-    public const val USER_REGS_X86_64_ORIG_RAX: Long = 120L
 
     // Socket options
     public const val SOL_SOCKET: Int = 1

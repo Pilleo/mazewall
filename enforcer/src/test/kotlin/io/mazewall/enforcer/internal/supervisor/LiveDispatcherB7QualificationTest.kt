@@ -819,7 +819,7 @@ internal class LiveDispatcherB7QualificationTest {
             val mockNative = object : NativeEngine by relay.native {
                 override val raw = buildStage2MockRaw(relay.native, listener.listener, workerTid, scenario, syscallNr, args, stats)
             }
-            val replies = SupervisorReplyInterpreter(mockNative, listener.listener, SupervisorExecRewriteExchange(mockNative, listener.socket))
+            val replies = SupervisorReplyInterpreter(mockNative, listener.listener)
             val handler = LiveListenerHandler(listener.listener, replies, mockNative, listener.admission, authorizeEffects = true)
             SeccompSessionHandler(listener.socket, listener.listener, handler, engine = mockNative).retireAfter { reactor ->
                 val poll = arena.allocate(Layouts.POLLFD, 2)

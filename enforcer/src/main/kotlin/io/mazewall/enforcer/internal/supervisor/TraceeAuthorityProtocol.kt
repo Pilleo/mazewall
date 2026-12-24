@@ -1,7 +1,6 @@
 package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.platform.lifecycle.NewFdFlags
-import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.seccomp.SeccompNotification
 import io.mazewall.platform.socket.BoundedWireReader
 import io.mazewall.platform.socket.BoundedWireWriter
@@ -16,10 +15,8 @@ internal object TraceeAuthorityProtocol {
     private const val MAX_PATH = 4095
     private const val REGISTER_COUNT = 6
     private const val MAX_ERRNO = 4095
-    private const val ROUTE_EXEC = 3
     private const val ROUTE_ABORT = 4
     private const val EFFECT_FD = 3
-    private const val EFFECT_EXEC = 4
     private const val EFFECT_UNSUPPORTED = 5
 
     fun writeRequest(
@@ -87,7 +84,6 @@ internal object TraceeAuthorityProtocol {
             SupervisorRoute.Continue -> output.writeByte(0)
             SupervisorRoute.AskJvm -> output.writeByte(1)
             SupervisorRoute.InjectFd -> output.writeByte(2)
-            SupervisorRoute.SecureExec -> output.writeByte(ROUTE_EXEC)
             is SupervisorRoute.Abort -> {
                 output.writeByte(ROUTE_ABORT)
                 output.writeInt(route.errno)
@@ -100,7 +96,6 @@ internal object TraceeAuthorityProtocol {
         0 -> SupervisorRoute.Continue
         1 -> SupervisorRoute.AskJvm
         2 -> SupervisorRoute.InjectFd
-        ROUTE_EXEC -> SupervisorRoute.SecureExec
         ROUTE_ABORT -> SupervisorRoute.Abort(bounded(input.readInt(), 1..MAX_ERRNO, "errno"), "authority preparation")
         else -> throw IOException("Invalid authority route")
     }
@@ -130,29 +125,11 @@ internal object TraceeAuthorityProtocol {
                 output.writeInt(effect.flags.value)
                 effect.descriptor
             }
-            is SupervisorReplyEffect.SecureExecAndReply -> {
-                output.writeByte(EFFECT_EXEC)
-                output.writeInt(effect.request.tid.value)
-                output.writeLong(effect.request.argv)
-                output.writeLong(effect.request.envp)
-                output.writeLong(effect.request.execveat)
-                output.writeLong(checkNotNull(effect.capturedEmptyPath))
-                when (val target = effect.target) {
-                    is SupervisorDescriptorResult.Denied -> {
-                        output.writeInt(target.errno)
-                        null
-                    }
-                    is SupervisorDescriptorResult.Opened -> {
-                        output.writeInt(0)
-                        target.descriptor
-                    }
-                }
-            }
             is SupervisorReplyEffect.UnsupportedAuthority -> {
                 output.writeByte(EFFECT_UNSUPPORTED)
                 null
             }
-            is SupervisorReplyEffect.AcceptedSocket, is SupervisorReplyEffect.Recycle -> throw IOException("Invalid authority terminal effect")
+            is SupervisorReplyEffect.Recycle -> throw IOException("Invalid authority terminal effect")
         }
         output.flush()
         descriptor?.let(send)
@@ -170,13 +147,6 @@ internal object TraceeAuthorityProtocol {
             val flags = input.readInt()
             if (flags != 0 && flags != io.mazewall.ffi.NativeConstants.O_CLOEXEC) throw IOException("Invalid injected fd flags")
             SupervisorReplyEffect.AddFdAndReply(receive(), NewFdFlags(flags))
-        }
-        EFFECT_EXEC -> {
-            val request = SecureExecRequest(Tid(input.readInt()), input.readLong(), input.readLong(), input.readLong())
-            val nul = input.readLong()
-            val errno = bounded(input.readInt(), 0..MAX_ERRNO, "exec errno")
-            val target = if (errno == 0) SupervisorDescriptorResult.Opened(receive()) else SupervisorDescriptorResult.Denied(errno)
-            SupervisorReplyEffect.SecureExecAndReply(request, target, nul)
         }
         EFFECT_UNSUPPORTED -> SupervisorReplyEffect.UnsupportedAuthority(UnsupportedTraceeAuthority.AcceptPeerMemory)
         else -> throw IOException("Invalid authority effect")

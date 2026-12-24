@@ -82,7 +82,6 @@ class SupervisorReplyHandoffTest {
             SupervisorReplyEffect.Continue,
             SupervisorReplyEffect.Error(13),
             SupervisorReplyEffect.Recycle("invalid transition"),
-            SupervisorReplyEffect.SecureExecAndReply(SecureExecRequest(Tid(1), 4096, 8192, 322), SupervisorDescriptorResult.Denied(13)),
         )
         NativeArena.ofConfined().use { arena ->
             with(arena) {
@@ -101,15 +100,11 @@ class SupervisorReplyHandoffTest {
 
     private fun effect(
         fixture: SupervisorBoundaryFixture,
-        secureExec: Boolean,
+        @Suppress("UNUSED_PARAMETER") secureExec: Boolean,
     ): SupervisorReplyEffect {
         val opened = SupervisorDescriptorResult.from(SupervisorBoundaryFixture.success(51002).testAcquisition(), fixture.engine) as SupervisorDescriptorResult.Opened
-        return if (secureExec) {
-            SupervisorReplyEffect.SecureExecAndReply(SecureExecRequest(Tid(1), 4096, 8192, 322), opened)
-        } else {
-            SupervisorReplyEffect.AddFdAndReply(opened.descriptor, NewFdFlags.NONE)
-        }
+        return SupervisorReplyEffect.AddFdAndReply(opened.descriptor, NewFdFlags.NONE)
     }
 
-    private fun interpreter(fixture: SupervisorBoundaryFixture) = SupervisorReplyInterpreter(fixture.engine, fixture.listener, SupervisorExecRewriteExchange(fixture.engine, fixture.socket))
+    private fun interpreter(fixture: SupervisorBoundaryFixture) = SupervisorReplyInterpreter(fixture.engine, fixture.listener)
 }

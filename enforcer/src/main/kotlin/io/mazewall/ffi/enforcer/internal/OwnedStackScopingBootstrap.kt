@@ -29,8 +29,23 @@ internal fun prepareOwnedStackScoping(
 ): LiveSetup<io.mazewall.enforcer.api.execution.PreparedStackScoping> =
     OwnedStackScopingBootstrap.prepare(runtime, artifact, limits, resources, agentArtifact, identity, owners, methods, corridors, scopingPolicy)
 
-private const val CHECKED_OPEN_ROUTE = 2
-private const val CHECKED_OPENAT_ROUTE = 257
+internal fun requireSupportedLiveArchitecture(
+    arch: io.mazewall.platform.syscall.Arch = io.mazewall.platform.syscall.Arch
+    .current(),
+) {
+    if (arch != io.mazewall.platform.syscall.Arch.AMD64) {
+        throw UnsupportedOperationException(
+            "Live stack scoping currently supports Linux x86_64 (AMD64) only; got ${arch.name}",
+        )
+    }
+}
+
+private val CHECKED_OPEN_ROUTE: Int =
+    io.mazewall.platform.syscall.Syscall.OPEN
+        .numberFor(io.mazewall.platform.syscall.Arch.AMD64)
+private val CHECKED_OPENAT_ROUTE: Int =
+    io.mazewall.platform.syscall.Syscall.OPENAT
+        .numberFor(io.mazewall.platform.syscall.Arch.AMD64)
 
 internal class CheckedObservations(
     val beforeClaim: () -> Unit,
@@ -65,6 +80,7 @@ internal class CheckedBootstrapRequest(
     constructor(path: Path, identity: LiveDeploymentHandle) : this(path, identity, null)
 
     init {
+        requireSupportedLiveArchitecture()
         require(identity.isClosedOnlyNoRetransform)
         require(identity.routeSubset == listOf(CHECKED_OPEN_ROUTE, CHECKED_OPENAT_ROUTE))
         val agents = identity.artifacts.filter { it.role == "agent" }
@@ -220,8 +236,8 @@ internal class CaptureInputs(
         .routeSubset
         .map { route ->
         when (route) {
-            io.mazewall.platform.syscall.Arch.AMD64.open -> io.mazewall.platform.syscall.Syscall.OPEN
-            io.mazewall.platform.syscall.Arch.AMD64.openat -> io.mazewall.platform.syscall.Syscall.OPENAT
+            CHECKED_OPEN_ROUTE -> io.mazewall.platform.syscall.Syscall.OPEN
+            CHECKED_OPENAT_ROUTE -> io.mazewall.platform.syscall.Syscall.OPENAT
             else -> error("Unsupported route")
         }
     }.toSet()

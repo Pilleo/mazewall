@@ -2,6 +2,7 @@ package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.enforcer.api.*
 import io.mazewall.enforcer.api.NeedsFreshJvm
+import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.lifecycle.*
@@ -144,15 +145,11 @@ class TraceeAuthorityIntegrationTest {
                     val job = TraceeAuthorityJob(notification, Deadline.afterMillis(30000), emptyList())
                     val result = session.submitAuthority(job)
                     assertEquals(SupervisorRoute.AskJvm, job.prepared.get(10, TimeUnit.SECONDS).route)
-                    job.decision.complete(TraceeAuthorityDecision(SupervisorRoute.SecureExec, null))
+                    job.decision.complete(TraceeAuthorityDecision(SupervisorRoute.Abort(NativeConstants.EPERM, "exec supervision unsupported via USER_NOTIF"), null))
                     val received = authority(result)
                     assertEffect(received) {
-                    val effect = assertInstanceOf(SupervisorReplyEffect.SecureExecAndReply::class.java, received)
-                    assertEquals(0x1234L, effect.request.argv)
-                    assertEquals(0x5678L, effect.request.envp)
-                    assertTrue(checkNotNull(effect.capturedEmptyPath) > 0)
-                    val target = assertInstanceOf(SupervisorDescriptorResult.Opened::class.java, effect.target)
-                    assertEquals(Path.of("/bin/true").toRealPath(), Path.of("/proc/self/fd/${target.descriptor.handle.value}").toRealPath())
+                        val effect = assertInstanceOf(SupervisorReplyEffect.Error::class.java, received)
+                        assertEquals(NativeConstants.EPERM, effect.errno)
                     }
                 }
             }
@@ -178,20 +175,30 @@ class TraceeAuthorityIntegrationTest {
         probe(directory, "bin/true").use { tracee ->
             SocketHelperPool(1, 1, SocketHelperProcess::start).retireAfter { pool ->
                 for (dirfd in listOf(Int.MIN_VALUE, Int.MIN_VALUE + 1, -101, -1)) {
-                    pool.session().retireAfter { session ->
-                        val arch = Arch.current()
-                        val args = if (exec) longArrayOf(dirfd.toLong(), tracee.address, 0x1234, 0x5678, 0, 0) else longArrayOf(dirfd.toLong(), tracee.address, 524288, 0, 0, 0)
-                        val notification = SeccompNotification(47, tracee.tid, arch.audit, if (exec) arch.execveat else arch.openat, args)
-                        val job = TraceeAuthorityJob(notification, Deadline.afterMillis(30000), emptyList())
-                        val result = session.submitAuthority(job)
-                        job.prepared.get(10, TimeUnit.SECONDS)
-                        job.decision.complete(TraceeAuthorityDecision(if (exec) SupervisorRoute.SecureExec else SupervisorRoute.InjectFd, null))
-                        val effect = authority(result)
-                        SupervisorReplyHandoff(effect).retireAfter {
-                            assertEquals(SupervisorReplyEffect.Error(9), effect, "invalid relative dirfd $dirfd must return EBADF")
-                        }
-                    }
+                    assertInvalidDirfdRejected(pool, tracee, dirfd, exec)
                 }
+            }
+        }
+    }
+
+    private fun assertInvalidDirfdRejected(
+        pool: SocketHelperPool,
+        tracee: Probe,
+        dirfd: Int,
+        exec: Boolean,
+    ) {
+        pool.session().retireAfter { session ->
+            val arch = Arch.current()
+            val args = if (exec) longArrayOf(dirfd.toLong(), tracee.address, 0x1234, 0x5678, 0, 0) else longArrayOf(dirfd.toLong(), tracee.address, 524288, 0, 0, 0)
+            val notification = SeccompNotification(47, tracee.tid, arch.audit, if (exec) arch.execveat else arch.openat, args)
+            val job = TraceeAuthorityJob(notification, Deadline.afterMillis(30000), emptyList())
+            val result = session.submitAuthority(job)
+            job.prepared.get(10, TimeUnit.SECONDS)
+            val decision = if (exec) SupervisorRoute.Abort(NativeConstants.EPERM, "exec unsupported") else SupervisorRoute.InjectFd
+            job.decision.complete(TraceeAuthorityDecision(decision, null))
+            val effect = authority(result)
+            SupervisorReplyHandoff(effect).retireAfter {
+                assertEquals(SupervisorReplyEffect.Error(9), effect, "invalid relative dirfd $dirfd must return EBADF")
             }
         }
     }
@@ -623,33 +630,33 @@ class TraceeAuthorityIntegrationTest {
     }
 
     @Test
-    fun `quality F11 secure exec assertion failure disposes whole actual target owner`() {
-        probe(directory, "/bin/true").use { tracee ->
+    fun `quality F11 open assertion failure disposes whole actual target owner`() {
+        val targetFile = Files.writeString(directory.resolve("owned-target.txt"), "ok")
+        probe(directory, targetFile.toString()).use { tracee ->
             SocketHelperPool(1, 1, SocketHelperProcess::start).retireAfter { pool ->
                 pool.session().retireAfter { session ->
                     val arch = Arch.current()
-                    val notification = SeccompNotification(46, tracee.tid, arch.audit, arch.execve, longArrayOf(tracee.address, 0x1234, 0x5678, 0, 0, 0))
+                    val notification = SeccompNotification(46, tracee.tid, arch.audit, arch.openat, longArrayOf(-100L, tracee.address, 524288, 0, 0, 0))
                     val job = TraceeAuthorityJob(notification, Deadline.afterMillis(30000), emptyList())
                     val pending = session.submitAuthority(job)
                     job.prepared.get(10, TimeUnit.SECONDS)
-                    job.decision.complete(TraceeAuthorityDecision(SupervisorRoute.SecureExec, null))
+                    job.decision.complete(TraceeAuthorityDecision(SupervisorRoute.InjectFd, null))
                     val effect = authority(pending)
-                    var target: SupervisorDescriptorResult.Opened? = null
-                    val failure = AssertionError("secure exec assertion failed before target use")
+                    var opened: SupervisorReplyEffect.AddFdAndReply? = null
+                    val failure = AssertionError("open assertion failed before target use")
                     var escaped = false
                     assertSame(
                         failure,
                         assertThrows(AssertionError::class.java) {
                             assertEffect(effect) {
-                                val secure = assertInstanceOf(SupervisorReplyEffect.SecureExecAndReply::class.java, effect)
-                                target = assertInstanceOf(SupervisorDescriptorResult.Opened::class.java, secure.target)
+                                opened = assertInstanceOf(SupervisorReplyEffect.AddFdAndReply::class.java, effect)
                                 throw failure
                             }
                         },
                     )
-                    escaped = checkNotNull(target).descriptor.handle.isLiveForIo()
-                    assertFalse(checkNotNull(target).descriptor.handle.isLiveForIo())
-                    assertFalse(escaped, "Assertion failure escaped secure exec target owner")
+                    escaped = checkNotNull(opened).descriptor.handle.isLiveForIo()
+                    assertFalse(checkNotNull(opened).descriptor.handle.isLiveForIo())
+                    assertFalse(escaped, "Assertion failure escaped open target owner")
                 }
             }
         }

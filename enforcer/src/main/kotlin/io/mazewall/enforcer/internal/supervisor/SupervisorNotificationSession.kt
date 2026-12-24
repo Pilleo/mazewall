@@ -2,7 +2,6 @@ package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
-import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.Tid
@@ -13,17 +12,11 @@ import io.mazewall.platform.seccomp.daemon.NotificationWork
 /** Reactor-owned notification leases; a listener's retirement disposes all of its work. */
 internal class SupervisorNotificationSession(
     private val admission: SupervisorAdmission,
-    private val engine: NativeEngine,
-    private val descriptors: TraceeDescriptorImporter,
-    private val helpers: SocketHelperPool,
-    private val preparation: SupervisorRoutePreparation,
-    private val exchange: JvmVerdictExchange,
     private val replies: SupervisorReplyInterpreter,
-    private val reportUncaught: (Throwable) -> Unit,
     private val authority: (
         context(NativeArena)
         (SeccompNotification, ManagedSegment, Deadline) -> NotificationWork
-    )? = null,
+    ),
 ) : Retireable {
     private val active = mutableSetOf<NotificationWork>()
     private var closed = false
@@ -44,16 +37,10 @@ internal class SupervisorNotificationSession(
                 override fun poll(): NotificationProgress = NotificationProgress.Ready({ replies.rejectOverload(SupervisorReplyContext(notification.id, response)) })
             }
         }
-        var acquired: SupervisorRouteDispatcher? = null
         var createdDelegate: NotificationWork? = null
         return io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
             action = {
-                val delegate = if (authority != null) {
-                    authority(notification, response, deadline)
-                } else {
-                    val dispatcher = SupervisorRouteDispatcher(engine, descriptors, helpers).also { acquired = it }
-                    SupervisorNotificationWork(notification, response, deadline, preparation, exchange, dispatcher, replies, reportUncaught)
-                }.also { createdDelegate = it }
+                val delegate = authority(notification, response, deadline).also { createdDelegate = it }
                 // SUPPRESSION-RATIONALE: [ownership-transfer] Returned NotificationWork is owned and closed by the session handler.
                 @Suppress("MissingUseCall")
                 object : NotificationWork {
@@ -71,7 +58,6 @@ internal class SupervisorNotificationSession(
                         retired = true
                         val cleanup = SocketCleanup()
                         cleanup.attempt { delegate.retire() }
-                        cleanup.attempt { acquired?.cancel() }
                         cleanup.attempt { capacity.close() }
                         active -= this
                         cleanup.rethrow()
@@ -81,7 +67,6 @@ internal class SupervisorNotificationSession(
             rollback = {
                 val cleanup = SocketCleanup()
                 cleanup.attempt { createdDelegate?.retire() }
-                cleanup.attempt { acquired?.cancel() }
                 cleanup.attempt { capacity.close() }
                 cleanup.rethrow()
             },

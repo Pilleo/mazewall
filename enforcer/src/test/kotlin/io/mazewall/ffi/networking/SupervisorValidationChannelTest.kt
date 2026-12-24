@@ -66,41 +66,6 @@ class SupervisorValidationChannelTest {
     }
 
     @Test
-    fun `sendExecRewriteAck reuses single preallocated native buffer across calls`() {
-        val observedAddresses = mutableListOf<Long>()
-        val observedBytes = mutableListOf<Byte>()
-        val mockMemory =
-            object : MockNativeMemory() {
-                override fun write(
-                    fd: FileDescriptor<*, FdState.Open, FdOwnership>,
-                    buf: io.mazewall.ffi.memory.ManagedSegment,
-                    count: Long,
-                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                    assertEquals(1L, count)
-                    observedAddresses += buf.address()
-                    observedBytes += buf.readByte(0L)
-                    return LinuxNative.SyscallResult.Success(1L)
-                }
-            }
-        val mockEngine =
-            MockNativeEngine(memory = mockMemory).apply {
-                onPoll = { fds, _, _ ->
-                    io.mazewall.ffi.memory.PollFdSegment
-                        .of(fds)
-                        .setRevents(NativeConstants.POLLOUT)
-                    LinuxNative.SyscallResult.Success(1L)
-                }
-            }
-        channel(mockEngine).retireAfter { ch ->
-            ch.sendExecRewriteAck(true)
-            ch.sendExecRewriteAck(false)
-        }
-        assertEquals(2, observedAddresses.size)
-        assertEquals(observedAddresses[0], observedAddresses[1])
-        assertEquals(listOf(1.toByte(), 0.toByte()), observedBytes)
-    }
-
-    @Test
     fun `constructor fails closed when fcntl nonblocking fails`() {
         val engine =
             object : MockNativeEngine() {
@@ -284,66 +249,6 @@ class SupervisorValidationChannelTest {
         assertEquals(13, capturedErrorNr)
 
         // Clean up
-        channel.retire()
-    }
-
-    @Test
-    fun `sendExecRewriteAck writes the ack byte fully`() {
-        var writtenCount: Long? = null
-        var ack: Byte? = null
-        val mockMemory = object : MockNativeMemory() {
-            override fun write(
-                fd: FileDescriptor<*, FdState.Open, FdOwnership>,
-                buf: io.mazewall.ffi.memory.ManagedSegment,
-                count: Long,
-            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                writtenCount = count
-                ack = buf.readByte(0)
-                return LinuxNative.SyscallResult.Success(count)
-            }
-        }
-        val engine = object : MockNativeEngine(memory = mockMemory) {}.apply {
-            onPoll = { fds, _, _ ->
-                io.mazewall.ffi.memory.PollFdSegment
-                    .of(fds)
-                    .setRevents(NativeConstants.POLLOUT)
-                LinuxNative.SyscallResult.Success(1L)
-            }
-        }
-        val channel = channel(engine)
-        channel.sendExecRewriteAck(true)
-        assertEquals(1L, writtenCount)
-        assertEquals(1.toByte(), ack)
-        channel.retire()
-    }
-
-    @Test
-    fun `sendExecRewriteAck(false) writes 0`() {
-        var writtenCount: Long? = null
-        var ack: Byte? = null
-        val mockMemory = object : MockNativeMemory() {
-            override fun write(
-                fd: FileDescriptor<*, FdState.Open, FdOwnership>,
-                buf: io.mazewall.ffi.memory.ManagedSegment,
-                count: Long,
-            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                writtenCount = count
-                ack = buf.readByte(0)
-                return LinuxNative.SyscallResult.Success(count)
-            }
-        }
-        val engine = object : MockNativeEngine(memory = mockMemory) {}.apply {
-            onPoll = { fds, _, _ ->
-                io.mazewall.ffi.memory.PollFdSegment
-                    .of(fds)
-                    .setRevents(NativeConstants.POLLOUT)
-                LinuxNative.SyscallResult.Success(1L)
-            }
-        }
-        val channel = channel(engine)
-        channel.sendExecRewriteAck(false)
-        assertEquals(1L, writtenCount)
-        assertEquals(0.toByte(), ack)
         channel.retire()
     }
 

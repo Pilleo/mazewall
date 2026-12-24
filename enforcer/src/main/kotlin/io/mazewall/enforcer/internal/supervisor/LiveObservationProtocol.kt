@@ -91,7 +91,10 @@ internal object LiveObservationProtocol {
     const val AUTHORIZATION_HEADER_BYTES = REQUEST_BYTES + Int.SIZE_BYTES * 5 + Long.SIZE_BYTES * 2
     const val MAX_LIVE_SUFFIX_BYTES = 4095
     const val MAX_LIVE_RUNTIME_CAPABILITIES = 64
-    val LIVE_ALLOWED_OPEN_FLAGS: Int = NativeConstants.O_CLOEXEC or NativeConstants.O_LARGEFILE
+
+    fun liveAllowedOpenFlags(arch: Arch): Int = NativeConstants.O_CLOEXEC or NativeConstants.openFlagsFor(arch).largefile
+
+    val LIVE_ALLOWED_OPEN_FLAGS: Int = liveAllowedOpenFlags(Arch.current())
 
     private const val MAGIC = 0x4d574f42
     private const val VERSION = 1
@@ -210,38 +213,59 @@ internal object LiveObservationProtocol {
         nr: Int,
         args: LongArray,
     ): ParsedLiveOpen? {
-        if (arch != Arch.AUDIT_ARCH_X86_64 || args.size != ARG_COUNT) return null
-        val atFdcwdUnsigned = NativeConstants.AT_FDCWD.toLong() and 0xffff_ffffL
-        val syscall: Syscall
-        val dirfdOk: Boolean
-        val pathAddr: Long
-        val rawFlags: Long
-        val rawMode: Long
-        when (nr) {
-            Arch.AMD64.open -> {
-                syscall = Syscall.OPEN
-                dirfdOk = true
-                pathAddr = args[0]
-                rawFlags = args[1]
-                rawMode = args[SYSCALL_ARG_INDEX_2]
-            }
-            Arch.AMD64.openat -> {
-                syscall = Syscall.OPENAT
-                val dirfd = args[0]
-                dirfdOk = dirfd == NativeConstants.AT_FDCWD.toLong() || dirfd == atFdcwdUnsigned
-                pathAddr = args[1]
-                rawFlags = args[SYSCALL_ARG_INDEX_2]
-                rawMode = args[SYSCALL_ARG_INDEX_3]
-            }
-            else -> return null
+        val decodedArch = decodeLiveArch(arch)
+        val syscall = if (decodedArch != null && args.size == ARG_COUNT) Syscall.fromNumber(decodedArch, nr) else null
+        return if (decodedArch == null || syscall == null) {
+            null
+        } else {
+            val parsed = extractLiveOpenArgs(syscall, args)
+            val allowedFlags = liveAllowedOpenFlags(decodedArch)
+            parsed
+                ?.takeIf { isValidLiveOpen(it, allowedFlags) }
+                ?.let { ParsedLiveOpen(syscall, it.pathAddr, it.rawFlags.toInt()) }
         }
-        val valid = dirfdOk &&
-            pathAddr != 0L &&
-            rawMode == 0L &&
-            (rawFlags ushr HIGH_UINT_SHIFT) == 0L &&
-            (rawFlags.toInt() and LIVE_ALLOWED_OPEN_FLAGS.inv()) == 0
-        return if (valid) ParsedLiveOpen(syscall, pathAddr, rawFlags.toInt()) else null
     }
+
+    private fun decodeLiveArch(arch: Int): Arch? =
+        when (arch) {
+            Arch.AUDIT_ARCH_X86_64 -> Arch.AMD64
+            Arch.AUDIT_ARCH_AARCH64 -> Arch.AARCH64
+            else -> null
+        }
+
+    private fun extractLiveOpenArgs(
+        syscall: Syscall,
+        args: LongArray,
+    ): LiveOpenArgs? {
+        val atFdcwdUnsigned = NativeConstants.AT_FDCWD.toLong() and 0xffff_ffffL
+        return when (syscall) {
+            Syscall.OPEN -> LiveOpenArgs(dirfdOk = true, pathAddr = args[0], rawFlags = args[1], rawMode = args[SYSCALL_ARG_INDEX_2])
+            Syscall.OPENAT -> LiveOpenArgs(
+                dirfdOk = args[0] == NativeConstants.AT_FDCWD.toLong() || args[0] == atFdcwdUnsigned,
+                pathAddr = args[1],
+                rawFlags = args[SYSCALL_ARG_INDEX_2],
+                rawMode = args[SYSCALL_ARG_INDEX_3],
+            )
+            else -> null
+        }
+    }
+
+    private fun isValidLiveOpen(
+        parsed: LiveOpenArgs,
+        allowedFlags: Int,
+    ): Boolean =
+        parsed.dirfdOk &&
+            parsed.pathAddr != 0L &&
+            parsed.rawMode == 0L &&
+            (parsed.rawFlags ushr HIGH_UINT_SHIFT) == 0L &&
+            (parsed.rawFlags.toInt() and allowedFlags.inv()) == 0
+
+    private class LiveOpenArgs(
+        val dirfdOk: Boolean,
+        val pathAddr: Long,
+        val rawFlags: Long,
+        val rawMode: Long,
+    )
 
     fun expectedOpenFlags(notification: SeccompNotification): Int? = parseLiveOpen(notification.arch, notification.nr, notification.args)?.openFlags
 

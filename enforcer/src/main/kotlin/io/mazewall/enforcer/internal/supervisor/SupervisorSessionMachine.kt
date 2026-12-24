@@ -185,7 +185,6 @@ internal object SupervisorSessionMachine {
             is SupervisorRoute.Continue,
             is SupervisorRoute.Abort,
             is SupervisorRoute.InjectFd,
-            is SupervisorRoute.SecureExec,
             -> SupervisorSessionTransition(SupervisorSessionState.ExecutingReply, SupervisorSessionEffect.ExecuteRoute(route))
         }
 

@@ -27,12 +27,6 @@ internal class SupervisorReplyHandoff(
         pending = null
         when (effect) {
             is SupervisorReplyEffect.AddFdAndReply -> effect.descriptor.retire()
-            is SupervisorReplyEffect.AcceptedSocket -> effect.descriptor.retire()
-            is SupervisorReplyEffect.SecureExecAndReply ->
-                when (val target = effect.target) {
-                    is SupervisorDescriptorResult.Opened -> target.descriptor.retire()
-                    is SupervisorDescriptorResult.Denied -> Unit
-                }
             SupervisorReplyEffect.Continue, is SupervisorReplyEffect.Value, is SupervisorReplyEffect.Error, is SupervisorReplyEffect.Recycle,
             is SupervisorReplyEffect.UnsupportedAuthority,
             -> Unit

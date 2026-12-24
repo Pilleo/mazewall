@@ -546,11 +546,7 @@ class LiveAuthorizationFlowTest {
                     val mockNative = object : NativeEngine by real {
                         override val raw = buildStage2MockRaw(real, listener, workerOwner.tid.value, scenario, syscallNr, args, stats)
                     }
-                    val replies = SupervisorReplyInterpreter(
-                        mockNative,
-                        listener,
-                        SupervisorExecRewriteExchange(mockNative, daemonSocket),
-                    )
+                    val replies = SupervisorReplyInterpreter(mockNative, listener)
                     val handler = LiveListenerHandler(listener, replies, mockNative, admission, authorizeEffects = true)
                     SeccompSessionHandler(daemonSocket, listener, handler, engine = mockNative).retireAfter { reactor ->
                         val poll = arena.allocate(Layouts.POLLFD, 2)

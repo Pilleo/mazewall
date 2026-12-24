@@ -22,26 +22,6 @@ internal sealed interface SupervisorReplyEffect {
         val flags: NewFdFlags,
     ) : SupervisorReplyEffect
 
-    class AcceptedSocket(
-        val descriptor: SupervisorOwnedFd,
-        val request: AcceptRequest,
-        address: ByteArray,
-        val length: Int,
-    ) : SupervisorReplyEffect {
-        init {
-            require(length in 0..address.size) { "Accepted peer address length must fit its snapshot" }
-        }
-
-        private val snapshot = address.copyOf()
-        val address: ByteArray get() = snapshot.copyOf()
-    }
-
-    data class SecureExecAndReply(
-        val request: SecureExecRequest,
-        val target: SupervisorDescriptorResult,
-        val capturedEmptyPath: Long? = null,
-    ) : SupervisorReplyEffect
-
     data class UnsupportedAuthority(
         val authority: UnsupportedTraceeAuthority,
     ) : SupervisorReplyEffect

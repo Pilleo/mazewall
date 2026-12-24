@@ -5,6 +5,7 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.readString
+import io.mazewall.ffi.memory.writeLong
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
@@ -73,11 +74,10 @@ class TraceeAuthorityExecutionTest {
                     )
                     assertNull(snapshot.path)
                     val denied = assertInstanceOf(
-                        SupervisorReplyEffect.SecureExecAndReply::class.java,
-                        execution.execute(TraceeAuthorityDecision(SupervisorRoute.SecureExec, "/bin/true")),
+                        SupervisorReplyEffect.Error::class.java,
+                        execution.execute(TraceeAuthorityDecision(SupervisorRoute.Abort(NativeConstants.EPERM, "exec unsupported"), "/bin/true")),
                     )
-                    assertEquals(SupervisorDescriptorResult.Denied(NativeConstants.EACCES), denied.target)
-                    assertEquals(0L, denied.capturedEmptyPath)
+                    assertEquals(NativeConstants.EPERM, denied.errno)
                 }
             }
         }
@@ -117,6 +117,71 @@ class TraceeAuthorityExecutionTest {
                     assertEquals(SupervisorRoute.AskJvm, exec.prepare().route)
                 }
             }
+        }
+    }
+
+    @Test
+    fun `non-bypass JVM-authorized open rejects symlink swap at leaf and preserves EXDEV for absolute RESOLVE_BENEATH`() {
+        val arch = Arch.current()
+        val tempDir = java.nio.file.Files
+            .createTempDirectory("mazewall-open-toctou-")
+        try {
+            val realDir = java.nio.file.Files
+                .createDirectories(tempDir.resolve("dir"))
+                .toRealPath()
+            val target = java.nio.file.Files
+                .writeString(realDir.resolve("file.txt"), "safe")
+            val secret = java.nio.file.Files
+                .writeString(tempDir.resolve("secret.txt"), "secret")
+            NativeArena.ofConfined().use { arena ->
+                with(arena) {
+                    val tid = LinuxNative.process.gettid().value
+                    val pathAddr = arena.allocateFrom(target.toString()).address()
+                    val notif = SeccompNotification(
+                        51,
+                        tid,
+                        arch.audit,
+                        arch.openat,
+                        longArrayOf(NativeConstants.AT_FDCWD.toLong(), pathAddr, NativeConstants.O_RDONLY.toLong(), 0, 0, 0),
+                    )
+                    TraceeProcAuthority.capture(tid, LinuxNative).retireAfter { authority ->
+                        val exec = TraceeAuthorityExecution(LinuxNative, authority, notif, emptyList())
+                        assertEquals(SupervisorRoute.AskJvm, exec.prepare().route)
+                        java.nio.file.Files
+                            .delete(target)
+                        java.nio.file.Files
+                            .createSymbolicLink(target, secret)
+                        val denied = assertInstanceOf(
+                            SupervisorReplyEffect.Error::class.java,
+                            exec.execute(TraceeAuthorityDecision(SupervisorRoute.InjectFd, null)),
+                        )
+                        assertEquals(NativeConstants.ELOOP, denied.errno)
+                    }
+                    // Absolute openat2 with RESOLVE_BENEATH must still return EXDEV.
+                    val howSeg = arena.allocate(io.mazewall.ffi.Layouts.OPEN_HOW_SIZE)
+                    howSeg.writeLong(io.mazewall.ffi.Layouts.OPEN_HOW_FLAGS_OFFSET, NativeConstants.O_RDONLY.toLong())
+                    howSeg.writeLong(io.mazewall.ffi.Layouts.OPEN_HOW_MODE_OFFSET, 0L)
+                    howSeg.writeLong(io.mazewall.ffi.Layouts.OPEN_HOW_RESOLVE_OFFSET, NativeConstants.RESOLVE_BENEATH)
+                    val openat2Notif = SeccompNotification(
+                        52,
+                        tid,
+                        arch.audit,
+                        arch.openat2,
+                        longArrayOf(NativeConstants.AT_FDCWD.toLong(), pathAddr, howSeg.address(), io.mazewall.ffi.Layouts.OPEN_HOW_SIZE, 0, 0),
+                    )
+                    TraceeProcAuthority.capture(tid, LinuxNative).retireAfter { authority ->
+                        val exec = TraceeAuthorityExecution(LinuxNative, authority, openat2Notif, emptyList())
+                        assertEquals(SupervisorRoute.AskJvm, exec.prepare().route)
+                        val denied = assertInstanceOf(
+                            SupervisorReplyEffect.Error::class.java,
+                            exec.execute(TraceeAuthorityDecision(SupervisorRoute.InjectFd, null)),
+                        )
+                        assertEquals(NativeConstants.EXDEV, denied.errno)
+                    }
+                }
+            }
+        } finally {
+            tempDir.toFile().deleteRecursively()
         }
     }
 }

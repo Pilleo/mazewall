@@ -93,7 +93,7 @@ internal class JVMValidationListener(
 
             while (!closed.get()) {
                 val request = channel.readRequest(dis, ::readValidationRequest) ?: break
-                processValidationRequest(dis, channel, request)
+                processValidationRequest(channel, request)
             }
         } catch (expectedStop: IOException) {
             if (!closed.get()) failure = expectedStop
@@ -149,7 +149,6 @@ internal class JVMValidationListener(
     }
 
     private fun processValidationRequest(
-        dis: DataInputStream,
         channel: SupervisorValidationChannel,
         request: ValidationRequest,
     ) {
@@ -168,7 +167,7 @@ internal class JVMValidationListener(
         val isAllowed = inspection.spawnContextAccepted &&
             authorizeValidation(inspection.state, syscallResolution, request.pid, request.syscall, traceeArch)
         logSlowValidation(startMs, request.syscall)
-        sendValidationResponse(dis, channel, request.id, request.syscall, request.arguments, request.pid, traceeArch, syscallResolution, isAllowed)
+        sendValidationResponse(channel, request.id, request.syscall, request.arguments, request.pid, traceeArch, syscallResolution, isAllowed)
     }
 
     private fun logSlowInspection(
@@ -285,7 +284,6 @@ internal class JVMValidationListener(
         }
 
     private fun sendValidationResponse(
-        dis: DataInputStream,
         channel: SupervisorValidationChannel,
         id: Long,
         nr: Int,
@@ -318,9 +316,6 @@ internal class JVMValidationListener(
             diagnostics.emit(DiagnosticLevel.INFO, DIAGNOSTIC_TAG, "sending exec path to daemon: $execPath")
         }
         channel.sendResponse(id, verdict, execPath)
-        if (isAllowed && (nr == traceeArch.execve || nr == traceeArch.execveat)) {
-            SupervisorInstaller.completeParentExecRewrite(dis, channel, logger)
-        }
     }
 
     private fun resolveExecTargetPath(

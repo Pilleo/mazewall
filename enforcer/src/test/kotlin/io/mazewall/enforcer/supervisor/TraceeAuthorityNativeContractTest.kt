@@ -67,22 +67,18 @@ class TraceeAuthorityNativeContractTest {
     }
 
     @Test
-    fun `exec captures executable descriptor and immutable nul without executing it`() {
+    fun `exec fails closed with EPERM without opening executable or scanning proc maps`() {
         NativeArena.ofConfined().use { arena ->
             with(arena) {
             val notification = notification(Arch.current().execve, longArrayOf(arena.allocateFrom("/bin/true").address(), 12, 13, 0, 0, 0))
             TraceeProcAuthority.capture(notification.pid, LinuxNative).retireAfter { authority ->
                 val execution = TraceeAuthorityExecution(LinuxNative, authority, notification, emptyList())
                 assertEquals(SupervisorRoute.AskJvm, execution.prepare().route)
-                val result = assertInstanceOf(SupervisorReplyEffect.SecureExecAndReply::class.java, execution.execute(TraceeAuthorityDecision(SupervisorRoute.SecureExec, null)))
-                SupervisorReplyHandoff(result).retireAfter {
-                    val opened = assertInstanceOf(SupervisorDescriptorResult.Opened::class.java, result.target)
-                    assertEquals(Path.of("/bin/true").toRealPath(), Path.of("/proc/self/fd/${opened.descriptor.handle.value}").toRealPath())
-                    assertTrue(checkNotNull(result.capturedEmptyPath) > 0)
-                    assertEquals(0.toByte(), authority.read(checkNotNull(result.capturedEmptyPath), 1).single())
-                    assertEquals(12L, result.request.argv)
-                    assertEquals(13L, result.request.envp)
-                }
+                val denied = assertInstanceOf(
+                    SupervisorReplyEffect.Error::class.java,
+                    execution.execute(TraceeAuthorityDecision(SupervisorRoute.Abort(NativeConstants.EPERM, "exec supervision unsupported via USER_NOTIF"), null)),
+                )
+                assertEquals(NativeConstants.EPERM, denied.errno)
             }
         }
         }

@@ -32,23 +32,6 @@ internal class SupervisorNotificationMachineTest {
             Pair(JvmVerdict.Allow, 0),
             Pair(JvmVerdict.InjectFd, 0),
         )
-
-        data class ExecRewriteCase(
-            val name: String,
-            val arch: Arch,
-            val path: String?,
-            val expectedPlan: ExecRewritePlan,
-        ) {
-            override fun toString(): String = name
-        }
-
-        @JvmStatic
-        fun execRewriteCases(): Stream<ExecRewriteCase> =
-            Stream.of(
-            ExecRewriteCase("unsupported on AARCH64", Arch.AARCH64, "/bin/true", ExecRewritePlan.UnsupportedArch),
-            ExecRewriteCase("missing path on AMD64", Arch.AMD64, null, ExecRewritePlan.MissingPath),
-            ExecRewriteCase("ready on AMD64 with path", Arch.AMD64, "/bin/true", ExecRewritePlan.Ready("/bin/true")),
-        )
     }
 
     @Test
@@ -129,7 +112,7 @@ internal class SupervisorNotificationMachineTest {
         "Connect, Allow,    InjectFd",
         "Connect, InjectFd, InjectFd",
         "Exec,    Deny,     Abort",
-        "Exec,    Allow,    SecureExec",
+        "Exec,    Allow,    Unsupported",
         "Exec,    InjectFd, Unsupported",
         "Spawn,   Deny,     Abort",
         "Spawn,   Allow,    Continue",
@@ -163,7 +146,6 @@ internal class SupervisorNotificationMachineTest {
         }
         val expectedRoute = when (expectedRouteType) {
             "Continue" -> SupervisorRoute.Continue
-            "SecureExec" -> SupervisorRoute.SecureExec
             "InjectFd" -> SupervisorRoute.InjectFd
             "Abort" -> SupervisorRoute.Abort(NativeConstants.EPERM, "jvm deny")
             else -> error("Unknown expected route $expectedRouteType")
@@ -219,9 +201,40 @@ internal class SupervisorNotificationMachineTest {
         assertEquals(expectedTargetName, actualTargetName)
     }
 
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("execRewriteCases")
-    fun `exec rewrite planning tests`(testCase: ExecRewriteCase) {
-        assertEquals(testCase.expectedPlan, planExecRewrite(testCase.arch, testCase.path, null))
+    @Test
+    fun `live stack architecture gate fails closed on aarch64`() {
+        org.junit.jupiter.api.assertThrows<UnsupportedOperationException> {
+            io.mazewall.ffi.enforcer.internal
+                .requireSupportedLiveArchitecture(Arch.AARCH64)
+        }
+        io.mazewall.ffi.enforcer.internal
+            .requireSupportedLiveArchitecture(Arch.AMD64)
+    }
+
+    @Test
+    fun `LiveObservationProtocol parseLiveOpen uses architecture-specific syscall numbers and O_LARGEFILE`() {
+        val amd64Largefile = NativeConstants.openFlagsFor(Arch.AMD64).largefile
+        val aarch64Largefile = NativeConstants.openFlagsFor(Arch.AARCH64).largefile
+        val amd64Parsed = LiveObservationProtocol.parseLiveOpen(
+            Arch.AUDIT_ARCH_X86_64,
+            Syscall.OPENAT.numberFor(Arch.AMD64),
+            longArrayOf(NativeConstants.AT_FDCWD.toLong(), 0x1000L, (NativeConstants.O_CLOEXEC or amd64Largefile).toLong(), 0L, 0L, 0L),
+        )
+        assertEquals(Syscall.OPENAT, amd64Parsed?.syscall)
+        val aarch64Parsed = LiveObservationProtocol.parseLiveOpen(
+            Arch.AUDIT_ARCH_AARCH64,
+            Syscall.OPENAT.numberFor(Arch.AARCH64),
+            longArrayOf(NativeConstants.AT_FDCWD.toLong(), 0x1000L, (NativeConstants.O_CLOEXEC or aarch64Largefile).toLong(), 0L, 0L, 0L),
+        )
+        assertEquals(Syscall.OPENAT, aarch64Parsed?.syscall)
+        // AMD64 openat number (257) is not openat on aarch64 (56).
+        assertEquals(
+            null,
+            LiveObservationProtocol.parseLiveOpen(
+                Arch.AUDIT_ARCH_AARCH64,
+                Syscall.OPENAT.numberFor(Arch.AMD64),
+                longArrayOf(NativeConstants.AT_FDCWD.toLong(), 0x1000L, NativeConstants.O_CLOEXEC.toLong(), 0L, 0L, 0L),
+            ),
+        )
     }
 }

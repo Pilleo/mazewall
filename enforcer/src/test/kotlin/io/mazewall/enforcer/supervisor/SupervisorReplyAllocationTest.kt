@@ -49,7 +49,12 @@ class SupervisorReplyAllocationTest {
                                     Deadline.afterMillis(30_000),
                                 ).retireAfter { work ->
                                     assertEquals(NotificationProgress.Await, work.poll())
-                                    work.poll()
+                                    val waitUntil = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                                    while (System.nanoTime() < waitUntil) {
+                                        if (work.poll() !is NotificationProgress.Await) error("Expected poll failure before Ready")
+                                        Thread.onSpinWait()
+                                    }
+                                    error("Timed out waiting for poll failure")
                                 }
                             null
                         } catch (error: Throwable) {
@@ -93,16 +98,21 @@ class SupervisorReplyAllocationTest {
         }
         SocketHelperPool(1, 1) {
             object : SocketHelper {
+                override fun executeAuthority(job: TraceeAuthorityJob): SupervisorReplyEffect {
+                    job.prepared.complete(TraceeAuthoritySnapshot(0, null, null, SupervisorRoute.AskJvm, byteArrayOf(2, 0, 0, 80, 127, 0, 0, 1)))
+                    job.decision.get(5, TimeUnit.SECONDS)
+                    entered.countDown()
+                    release.awaitOrFail("release connect after work close")
+                    return SupervisorReplyEffect.AddFdAndReply(
+                        SupervisorOwnedFd(TestFileDescriptors.replace<FileDescriptorRole.Generic>(51004), fixture.engine.fileSystem),
+                        NewFdFlags.NONE,
+                    )
+                }
+
                 override fun execute(
                     operation: SocketOperation,
                     socket: SupervisorOwnedFd,
-                ): SocketHelperResult {
-                    entered.countDown()
-                    release.awaitOrFail("release connect after work close")
-                    return SocketHelperResult.Opened(
-                        SupervisorOwnedFd(TestFileDescriptors.replace<FileDescriptorRole.Generic>(51004), fixture.engine.fileSystem),
-                    )
-                }
+                ): SocketHelperResult = error("unused")
 
                 override fun retire() = Unit
             }
@@ -128,7 +138,7 @@ class SupervisorReplyAllocationTest {
                     closedAccepted.awaitOrFail("late accepted descriptor disposed")
                     assertAll(
                         { assertEquals(emptyList<KernelReply>(), fixture.replies) },
-                        { assertEquals(setOf(51004, 51005, 51006), fixture.closed.toSet()) },
+                        { assertEquals(setOf(51004), fixture.closed.toSet()) },
                         { assertEquals(1, fixture.writeCount) },
                         { assertEquals(1, fixture.sockets.closeCalledCount.get()) },
                     )

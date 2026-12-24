@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import java.util.concurrent.TimeUnit
 
 class SupervisorSessionHandlerTest {
     @Test
@@ -142,7 +143,7 @@ class SupervisorSessionHandlerTest {
                             Deadline.afterMillis(30_000),
                         ).retireAfter { work ->
                             assertEquals(NotificationProgress.Await, work.poll())
-                            val failure = assertThrows(ControlSocketFailure::class.java) { work.poll() }
+                            val failure = assertThrows(ControlSocketFailure::class.java) { pollUntilFailure(work) }
                             assertEquals(13, failure.errno)
                         }
                 }
@@ -167,7 +168,7 @@ class SupervisorSessionHandlerTest {
                             Deadline.afterMillis(30_000),
                         ).retireAfter { work ->
                             assertEquals(NotificationProgress.Await, work.poll())
-                            assertThrows(OutOfMemoryError::class.java) { work.poll() }
+                            assertThrows(OutOfMemoryError::class.java) { pollUntilFailure(work) }
                         }
                 }
             }
@@ -201,6 +202,16 @@ class SupervisorSessionHandlerTest {
             }
         }
         assertEquals(1, fixture.replies.size)
+    }
+
+    context(arena: NativeArena)
+    private fun pollUntilFailure(work: io.mazewall.platform.seccomp.daemon.NotificationWork) {
+        val waitUntil = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (System.nanoTime() < waitUntil) {
+            if (work.poll() !is NotificationProgress.Await) error("Expected poll failure before Ready")
+            Thread.onSpinWait()
+        }
+        error("Timed out waiting for poll failure")
     }
 
     private fun notification(buffer: ManagedSegment) {

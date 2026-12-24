@@ -9,6 +9,7 @@ import io.mazewall.platform.seccomp.UserNotifReplyResult
 import io.mazewall.platform.seccomp.daemon.NotifResult
 import io.mazewall.platform.seccomp.daemon.NotificationProgress
 import io.mazewall.platform.seccomp.daemon.NotificationWork
+import io.mazewall.platform.syscall.Arch
 
 /** Listener-bound authority jobs share daemon capacity and retain only that listener's reply interpreter. */
 internal class TraceeAuthorityWorkFactory(
@@ -48,6 +49,7 @@ internal class TraceeAuthorityWorkFactory(
                     )
             }
         }
+        val _ = Arch.fromAudit(notification.arch)
         val session = helpers.session()
         return io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
             action = {

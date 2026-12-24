@@ -247,15 +247,11 @@ class TraceeAuthorityReactorTest {
             }
         }
 
-        // 2. Close in PreparingExec cleanly closes the exec work without replying.
+        // 2. Close during AwaitingResult cleanly retires pending authority work without replying.
         run {
             val fixture = SupervisorBoundaryFixture()
-            val enteredPreparingExec = CountDownLatch(1)
-            fixture.engine.onPoll = { _, _, _ ->
-                enteredPreparingExec.countDown()
-                LinuxNative.SyscallResult.Success(0L)
-            }
-            val readyForExec = CountDownLatch(1)
+            val enteredAwaitingResult = CountDownLatch(1)
+            val releaseHelper = CountDownLatch(1)
             SocketHelperPool(1, 1) {
                 object : SocketHelper {
                     override fun execute(
@@ -264,15 +260,11 @@ class TraceeAuthorityReactorTest {
                     ): SocketHelperResult = error("Unexpected socket request")
 
                     override fun executeAuthority(job: TraceeAuthorityJob): SupervisorReplyEffect {
-                        job.prepared.complete(TraceeAuthoritySnapshot(1, "/bin/true", "/bin/true", SupervisorRoute.SecureExec, null))
-                        val decision = job.decision.get(5, TimeUnit.SECONDS)
-                        assertEquals(SupervisorRoute.SecureExec, decision.route)
-                        readyForExec.countDown()
-                        return SupervisorReplyEffect.SecureExecAndReply(
-                            SecureExecRequest(Tid(1), 0, 0, Arch.AMD64.execveat.toLong()),
-                            SupervisorDescriptorResult.Denied(13),
-                            0,
-                        )
+                        job.prepared.complete(TraceeAuthoritySnapshot(1, "/bin/true", "/bin/true", SupervisorRoute.Abort(13, "denied"), null))
+                        job.decision.get(5, TimeUnit.SECONDS)
+                        enteredAwaitingResult.countDown()
+                        assertTrue(releaseHelper.await(5, TimeUnit.SECONDS))
+                        return SupervisorReplyEffect.Error(13)
                     }
 
                     override fun retire() = Unit
@@ -297,14 +289,15 @@ class TraceeAuthorityReactorTest {
                                     Deadline.afterMillis(30_000),
                                 )
                             awaitCondition(
-                                description = "PreparingExec phase reached",
+                                description = "AwaitingResult phase reached",
                                 timeout = java.time.Duration.ofSeconds(5),
                             ) {
-                                work.poll() == NotificationProgress.Await && enteredPreparingExec.count == 0L
+                                work.poll() == NotificationProgress.Await && enteredAwaitingResult.count == 0L
                             }
                             assertEquals(NotificationProgress.Await, work.poll())
                             work.retire()
                             work.retire()
+                            releaseHelper.countDown()
                             assertTrue(fixture.replies.isEmpty())
                         }
                     }

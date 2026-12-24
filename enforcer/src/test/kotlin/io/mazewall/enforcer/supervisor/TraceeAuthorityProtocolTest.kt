@@ -50,7 +50,7 @@ class TraceeAuthorityProtocolTest {
 
     @Test
     fun `all authority routes and bounded snapshots round trip without aliasing`() {
-        val routes = listOf(SupervisorRoute.Continue, SupervisorRoute.AskJvm, SupervisorRoute.InjectFd, SupervisorRoute.SecureExec, SupervisorRoute.Abort(13, "denied"))
+        val routes = listOf(SupervisorRoute.Continue, SupervisorRoute.AskJvm, SupervisorRoute.InjectFd, SupervisorRoute.Abort(13, "denied"))
         for (route in routes) {
             val address = byteArrayOf(2, 0, 1, 127)
             val snapshot = TraceeAuthoritySnapshot(17, "/tmp/λ", "/tmp/λ", route, address)
@@ -89,13 +89,6 @@ class TraceeAuthorityProtocolTest {
             .replace<io.mazewall.platform.fd.FileDescriptorRole.Generic>(52921),
                 fixture.engine.fileSystem,
         )
-        val exec = SecureExecRequest(
-            io.mazewall.platform.lifecycle
-            .Tid(123),
-                12,
-            13,
-            Arch.AMD64.execveat.toLong(),
-        )
         val effects = listOf(
             SupervisorReplyEffect.Continue,
             SupervisorReplyEffect.Error(13),
@@ -105,8 +98,6 @@ class TraceeAuthorityProtocolTest {
                 io.mazewall.platform.lifecycle
                 .NewFdFlags(524288),
             ),
-            SupervisorReplyEffect.SecureExecAndReply(exec, SupervisorDescriptorResult.Opened(descriptor), 1234),
-            SupervisorReplyEffect.SecureExecAndReply(exec, SupervisorDescriptorResult.Denied(1), 0),
             SupervisorReplyEffect.UnsupportedAuthority(UnsupportedTraceeAuthority.AcceptPeerMemory),
         )
         descriptor.retireAfter {
@@ -124,16 +115,7 @@ class TraceeAuthorityProtocolTest {
                 }
                 assertEquals(effect, result)
                 assertEquals(
-                    if (effect is SupervisorReplyEffect.AddFdAndReply ||
-                    (
-                        effect is SupervisorReplyEffect.SecureExecAndReply &&
-                    effect.target is SupervisorDescriptorResult.Opened
-                    )
-                    ) {
-                        1
-                    } else {
-                        0
-                    },
+                    if (effect is SupervisorReplyEffect.AddFdAndReply) 1 else 0,
                         sent,
                 )
                 assertEquals(sent, received)

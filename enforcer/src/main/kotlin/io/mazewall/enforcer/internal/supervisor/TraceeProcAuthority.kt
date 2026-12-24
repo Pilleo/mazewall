@@ -142,28 +142,6 @@ internal class TraceeProcAuthority private constructor(
         }
     }
 
-    // SUPPRESSION-RATIONALE: Malformed or non-executable proc-map records are skipped independently; only a validated readable executable mapping can supply the snapshot.
-    context(arena: NativeArena)
-    fun readOnlyNul(): Long {
-        val maps = readFile(proc, "maps", MAX_MAPS_BYTES, engine)
-        for (line in maps.lineSequence()) {
-            val candidate = parseExecutableMapRange(line) ?: continue
-            val bytes = read(candidate.first, minOf(64L, candidate.second - candidate.first).toInt())
-            val nul = bytes.indexOf(0)
-            if (nul >= 0) return candidate.first + nul
-        }
-        return 0
-    }
-
-    private fun parseExecutableMapRange(line: String): Pair<Long, Long>? {
-        val columns = line.split(' ', limit = 3)
-        if (columns.getOrNull(1) != "r-xp") return null
-        val bounds = columns[0].split('-')
-        val start = bounds[0].toLongOrNull(16)
-        val end = bounds.getOrNull(1)?.toLongOrNull(16)
-        return if (start != null && end != null && end > start) start to end else null
-    }
-
     context(arena: NativeArena)
     private fun openRelative(
         path: String,
