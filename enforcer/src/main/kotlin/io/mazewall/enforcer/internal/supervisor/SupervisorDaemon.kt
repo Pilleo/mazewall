@@ -111,9 +111,8 @@ internal object SupervisorDaemon {
                     confinedBootstrap = startup,
                     peerAuthenticator = peerAuth,
                     onConfinedSealed = {
-                        // Linux Landlock's hook_ptrace_access_check denies reading /proc/<parentPid>/task/<parentPid>/ns/*
-                        // from a Landlocked task when the parent JVM is not in a sub-domain. Enforce read-only filesystem
-                        // access via BPF (open/openat write-flag denial + openat2 and FS-mutation EPERM) instead.
+                        // Two-phase HelperSecurityObservation (Bootstrap pre-seal -> Sealed post-seal over mode-0444 /proc files)
+                        // plus pinned daemonPidfd / ParentPidfd remove any need to read ptrace-gated ns/* or root magic symlinks.
                         io.mazewall.seccomp.DaemonSecurityAttestation.lockAndInstall(
                             engine = native,
                             arch =
@@ -122,8 +121,8 @@ internal object SupervisorDaemon {
                             role = io.mazewall.seccomp.UserNotifDaemonRole.SupervisorDaemonConfined,
                             hostTargetPid = parentPidInt,
                             hostTargetPgid = parentPgid,
-                            installReadOnlyLandlock = false,
-                            lockNonDumpable = false,
+                            installReadOnlyLandlock = true,
+                            lockNonDumpable = true,
                             verifyProcTaskStatus = true,
                         )
                     },

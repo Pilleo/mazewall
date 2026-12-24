@@ -437,6 +437,97 @@ internal class HelperSecurityObservation(
         }
     }
 
+    /**
+     * Phase 2 post-seal observation over ptrace-free mode-0444 `/proc` files only.
+     * Excludes `ns/<name>` and `root` magic symlinks that Linux gates behind `PTRACE_MODE_READ_FSCREDS`
+     * once a peer locks `PR_SET_DUMPABLE=0` or installs read-only Landlock.
+     */
+    data class SealedObservation(
+        val identity: ProcessIdentity,
+        val canonical: String,
+        val monotonicOffsetSeconds: Long,
+        val monotonicOffsetNanos: Int,
+    ) {
+        fun withLineage(lineage: Lineage): SealedObservation {
+            val updated =
+                canonical
+                    .trimEnd()
+                    .lines()
+                    .joinToString("\n", postfix = "\n") { row ->
+                        if (row.startsWith("lineage=")) "lineage=${lineage.wire}" else row
+                    }
+            return copy(canonical = updated)
+        }
+
+        fun matchesLineage(
+            bootstrap: Observation,
+            lineage: Lineage,
+        ): Boolean =
+            monotonicOffsetSeconds == 0L &&
+                monotonicOffsetNanos == 0 &&
+                canonical == expectedSealedCanonical(bootstrap, lineage)
+
+        fun requireLineage(
+            bootstrap: Observation,
+            lineage: Lineage,
+        ) {
+            require(monotonicOffsetSeconds == 0L && monotonicOffsetNanos == 0) {
+                "Nonzero monotonic time namespace offset is unsupported"
+            }
+            val expected = expectedSealedCanonical(bootstrap, lineage)
+            check(canonical == expected) {
+                val changedFields = expected
+                    .lineSequence()
+                    .zip(canonical.lineSequence())
+                    .filter { (expectedField, observedField) -> expectedField != observedField }
+                    .joinToString(", ") { (field, _) -> field.substringBefore('=') }
+                "Sealed helper ancestry differs from the known ${lineage.wire} layer (fields: $changedFields)"
+            }
+        }
+    }
+
+    fun observeSealedAncestry(
+        tgid: Pid,
+        tid: Tid,
+        lineage: Lineage,
+    ): SealedObservation {
+        require(tgid.value > 0 && tid.value > 0)
+        val identity = processIdentity(tgid)
+        val task = Path.of("/proc/${tgid.value}/task/${tid.value}")
+        val status = text(task.resolve("status"), STATUS_LIMIT)
+        require(field(status, "Tgid").toInt() == tgid.value && field(status, "Pid").toInt() == tid.value) { "Helper task identity changed" }
+        val (monotonicSeconds, monotonicNanos, _) = parseTimensOffsets(tid)
+        require(monotonicSeconds == 0L && monotonicNanos == 0) { "Nonzero monotonic time namespace offset is unsupported" }
+        val uidMap = text(task.resolve("uid_map"), STATUS_LIMIT).also(::validateIdMap)
+        val gidMap = text(task.resolve("gid_map"), STATUS_LIMIT).also(::validateIdMap)
+        val mounts = text(task.resolve("mountinfo"), MOUNT_LIMIT).also(::validateMounts)
+        val canonical = buildSealedCanonical(status, uidMap, gidMap, mounts, monotonicSeconds, monotonicNanos, lineage)
+        require(processIdentity(tgid) == identity) { "Helper process incarnation changed during sealed observation" }
+        return SealedObservation(identity, canonical, monotonicSeconds, monotonicNanos)
+    }
+
+    private fun buildSealedCanonical(
+        status: String,
+        uidMap: String,
+        gidMap: String,
+        mounts: String,
+        monotonicSeconds: Long,
+        monotonicNanos: Int,
+        lineage: Lineage,
+    ): String {
+        val groups = field(status, "Groups").let { if (it.isEmpty()) emptyList() else it.split(WHITESPACE).map(::unsigned) }
+        return buildString {
+            append("uid=").append(ids(field(status, "Uid"))).append('\n')
+            append("gid=").append(ids(field(status, "Gid"))).append('\n')
+            append("groups=").append(groups.distinct().sorted().joinToString(",")).append('\n')
+            listOf("Inh", "Prm", "Eff", "Bnd", "Amb").forEach { suffix -> append("cap$suffix=").append(field(status, "Cap$suffix")).append('\n') }
+            append("monotonicOffsetSec=$monotonicSeconds\nmonotonicOffsetNsec=$monotonicNanos\n")
+            append("uidMap=${sha256(uidMap)}\ngidMap=${sha256(gidMap)}\nmountViewDigest=${sha256(mounts)}\n")
+            append("noNewPrivs=${field(status, "NoNewPrivs")}\nseccomp=${field(status, "Seccomp")}\nseccompFilters=${field(status, "Seccomp_filters")}\n")
+            append("lineage=${lineage.wire}\n")
+        }
+    }
+
     fun observeTimeDomain(
         tgid: Pid,
         tid: Tid,
@@ -445,6 +536,11 @@ internal class HelperSecurityObservation(
         val task = Path.of("/proc/${tgid.value}/task/${tid.value}/ns")
         val current = namespaceKey(task.resolve("time")).also(::requireNamespaceKey)
         val children = namespaceKey(task.resolve("time_for_children")).also(::requireNamespaceKey)
+        val (monotonicSeconds, monotonicNanos, rawText) = parseTimensOffsets(tid)
+        return TimeDomainObservation(current, children, monotonicSeconds, monotonicNanos, rawText)
+    }
+
+    private fun parseTimensOffsets(tid: Tid): Triple<Long, Int, String> {
         val bytes = readBounded(Path.of("/proc/${tid.value}/timens_offsets"), OFFSET_LIMIT)
         require(bytes.size in 1..OFFSET_LIMIT) { "Missing or oversized time namespace offsets" }
         val text = bytes.decodeToString(throwOnInvalidSequence = true)
@@ -460,7 +556,7 @@ internal class HelperSecurityObservation(
         }
         require(offsets.map { it.first }.toSet() == setOf("monotonic", "boottime")) { "Duplicate or unknown time namespace clocks" }
         val monotonic = offsets.single { it.first == "monotonic" }.second
-        return TimeDomainObservation(current, children, monotonic.first, monotonic.second, text)
+        return Triple(monotonic.first, monotonic.second, text)
     }
 
     private companion object {
@@ -492,6 +588,50 @@ internal class HelperSecurityObservation(
         val NAMESPACE_MOUNT_ROOT = Regex("[a-z_]+:\\[[1-9][0-9]*]")
         val OFFSET_ROW = Regex("[ \\t]*(monotonic|boottime)[ \\t]+(-?[0-9]+)[ \\t]+([0-9]+)[ \\t]*")
         val NAMESPACE_KEY = Regex("\\(dev=[0-9a-f]+,ino=[1-9][0-9]*\\)")
+        val SEALED_KEYS = listOf(
+            "uid",
+            "gid",
+            "groups",
+            "capInh",
+            "capPrm",
+            "capEff",
+            "capBnd",
+            "capAmb",
+            "monotonicOffsetSec",
+            "monotonicOffsetNsec",
+            "uidMap",
+            "gidMap",
+            "mountViewDigest",
+            "noNewPrivs",
+            "seccomp",
+            "seccompFilters",
+            "lineage",
+        )
+
+        fun expectedSealedCanonical(
+            bootstrap: Observation,
+            lineage: Lineage,
+        ): String {
+            check(bootstrap.ancestry.canonical.endsWith("lineage=bootstrap-v1\n")) { "Expected captured bootstrap ancestry" }
+            val fields = bootstrap.ancestry.canonical
+                .trimEnd()
+                .lines()
+                .associate { it.substringBefore('=') to it.substringAfter('=') }
+            return SEALED_KEYS.joinToString("\n", postfix = "\n") { key ->
+                val value = fields.getValue(key)
+                val next = when (lineage) {
+                    Lineage.Bootstrap -> value
+                    Lineage.Tier1, Lineage.DaemonSealed -> when (key) {
+                        "noNewPrivs" -> "1"
+                        "seccomp" -> "2"
+                        "seccompFilters" -> Math.addExact(value.toLong(), 1L).toString()
+                        "lineage" -> lineage.wire
+                        else -> value
+                    }
+                }
+                "$key=$next"
+            }
+        }
 
         fun requireNamespaceKey(key: String) {
             require(key.length <= NAMESPACE_KEY_LIMIT && NAMESPACE_KEY.matches(key)) { "Unsupported namespace object identity" }

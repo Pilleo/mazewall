@@ -17,13 +17,40 @@ import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.syscall.Arch
+import java.util.concurrent.ConcurrentHashMap
 import java.util.logging.Logger
 
 internal object SupervisorInstaller {
     private val installations = ThreadLocal.withInitial { mutableListOf<SupervisorInstallationLifetime>() }
     private val liveInstallations = ThreadLocal.withInitial { mutableListOf<LiveInstallationLifetime>() }
+    private val activeLegacyInstallations = ConcurrentHashMap.newKeySet<SupervisorInstallationLifetime>()
+    private val activeLiveInstallations = ConcurrentHashMap.newKeySet<LiveInstallationLifetime>()
+    private val logger = Logger.getLogger(SupervisorInstaller::class.java.name)
 
     internal fun threadInstallationsForTest(): List<SupervisorInstallationLifetime> = installations.get().toList()
+
+    /** Quarantines every active supervised installation after unexpected supervisor daemon exit. */
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Must quarantine every remaining active installation even if one fails.
+    internal fun quarantineAllActive(cause: Throwable) {
+        activeLegacyInstallations.toList().forEach { lifetime ->
+            try {
+                lifetime.fail(cause)
+            } catch (failure: Exception) {
+                logger.log(java.util.logging.Level.WARNING, "Failed to quarantine active supervisor installation", failure)
+            } finally {
+                activeLegacyInstallations.remove(lifetime)
+            }
+        }
+        activeLiveInstallations.toList().forEach { lifetime ->
+            try {
+                lifetime.fail(cause)
+            } catch (failure: Exception) {
+                logger.log(java.util.logging.Level.WARNING, "Failed to quarantine active Live supervisor installation", failure)
+            } finally {
+                activeLiveInstallations.remove(lifetime)
+            }
+        }
+    }
 
     internal fun prepareConfinedHelper(
         plan: PreparedHelperReadPlan,
@@ -123,7 +150,8 @@ internal object SupervisorInstaller {
         check(installations.get().isEmpty() && liveInstallations.get().isEmpty()) { "Live supervision requires a fresh platform thread" }
         validateNotVirtual()
         val filter = BpfFilter.build(Arch.current(), policy)
-        val lifetime = LiveInstallationLifetime(Thread.currentThread(), native, receipt)
+        val lifetime = LiveInstallationLifetime(Thread.currentThread(), native, receipt, activeLiveInstallations::remove)
+        activeLiveInstallations.add(lifetime)
         var applied = false
         return ResourceRetirement.runWithFailureRollback(
             action = {
@@ -183,7 +211,8 @@ internal object SupervisorInstaller {
         val tid = native.process.gettid()
         val ownedInstallations = installations.get()
         val runtime = SupervisorRuntimeContext()
-        val lifetime = SupervisorInstallationLifetime(Thread.currentThread(), runtime, capturedScoping)
+        val lifetime = SupervisorInstallationLifetime(Thread.currentThread(), runtime, capturedScoping, activeLegacyInstallations::remove)
+        activeLegacyInstallations.add(lifetime)
         var previousLease: SupervisorSession? = null
         val session = SupervisorSession {
             runtime.unregister(tid)

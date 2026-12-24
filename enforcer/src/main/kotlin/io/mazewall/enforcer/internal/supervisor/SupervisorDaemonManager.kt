@@ -1,6 +1,7 @@
 package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.enforcer.api.ContainmentChildLaunch
+import io.mazewall.enforcer.api.SupervisorDeathPolicy
 import io.mazewall.enforcer.diagnostics.requirePlatformThread
 import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
 import io.mazewall.ffi.memory.writeByte
@@ -9,7 +10,12 @@ import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.fd.FdOwnership
+import io.mazewall.platform.fd.FdState
+import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.close
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.process.ChildProcessResources
@@ -22,6 +28,7 @@ import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
+import io.mazewall.platform.subprocess.ParentPidfd
 import java.nio.file.Path
 import java.util.logging.Logger
 
@@ -36,6 +43,7 @@ internal data class SupervisorContext(
     val confinedBootstrap: SocketHelperProcess.ConfinedStartup? = null,
     val confinedHelper: HelperSecurityObservation.Observation? = null,
     val logTail: SupervisorLogTail = SupervisorLogTail(),
+    val daemonPidfd: FileDescriptor<FileDescriptorRole.Pid, FdState.Open, FdOwnership.Owned>? = null,
 )
 
 /**
@@ -49,11 +57,35 @@ internal class SupervisorDaemonManager
     private val processLauncher: ProcessLauncher = RealProcessLauncher,
     private val observations: HelperSecurityObservation = HelperSecurityObservation(),
     useRealShutdownWait: Boolean = processLauncher === RealProcessLauncher,
-    private val onUnexpectedExit: (exitCode: Int) -> Unit = { _ ->
-        // The halt itself is non-negotiable: stranded USER_NOTIF waiters cannot be resumed.
-        Runtime.getRuntime().halt(1)
-    },
+    initialDeathPolicy: SupervisorDeathPolicy = SupervisorDeathPolicy.QuarantineAndFailClosed,
+    private val quarantineActive: (Throwable) -> Unit = {},
 ) {
+    internal constructor(
+        engine: NativeEngine = LinuxNative.snapshot(),
+        socketManager: SocketManager = RealSocketManager.capture(engine),
+        processLauncher: ProcessLauncher = RealProcessLauncher,
+        observations: HelperSecurityObservation = HelperSecurityObservation(),
+        useRealShutdownWait: Boolean = processLauncher === RealProcessLauncher,
+        onUnexpectedExit: (exitCode: Int) -> Unit,
+    ) : this(
+        engine = engine,
+        socketManager = socketManager,
+        processLauncher = processLauncher,
+        observations = observations,
+        useRealShutdownWait = useRealShutdownWait,
+        initialDeathPolicy = SupervisorDeathPolicy.Custom { exitCode -> onUnexpectedExit(exitCode) },
+    )
+
+    @Volatile private var deathPolicy: SupervisorDeathPolicy = initialDeathPolicy
+
+    internal fun setDeathPolicy(policy: SupervisorDeathPolicy) {
+        deathPolicy = policy
+    }
+
+    internal fun currentDeathPolicy(): SupervisorDeathPolicy = deathPolicy
+
+    internal val isDefunct: Boolean
+        get() = daemonHandle is DaemonHandle.Defunct
     private val logger = Logger.getLogger(SupervisorDaemonManager::class.java.name)
     private val daemonLock = Any()
     private val shutdownWaitMs: Long =
@@ -127,7 +159,9 @@ internal class SupervisorDaemonManager
         private const val SHUTDOWN_WAIT_MS = 2_000L
         private const val MOCK_SHUTDOWN_WAIT_MS = 100L
         private const val LATCH_TIMEOUT_SECONDS = 30L
-        private val INSTANCE_DEFAULT = SupervisorDaemonManager()
+        private val INSTANCE_DEFAULT = SupervisorDaemonManager(
+            quarantineActive = SupervisorInstaller::quarantineAllActive,
+        )
 
         @JvmStatic
         public fun getInstance(): SupervisorDaemonManager = INSTANCE_DEFAULT
@@ -265,7 +299,15 @@ internal class SupervisorDaemonManager
                 lastLogLines = reportLines,
             ),
         )
-        onUnexpectedExit(exitCode)
+        val cause = IllegalStateException(
+            "SupervisorDaemon (PID=${context.daemonProcess.pid()}) exited unexpectedly with exit code $exitCode; active supervised installations quarantined",
+        )
+        quarantineActive(cause)
+        when (val policy = deathPolicy) {
+            SupervisorDeathPolicy.QuarantineAndFailClosed -> Unit
+            is SupervisorDeathPolicy.HaltJvm -> Runtime.getRuntime().halt(policy.exitCode)
+            is SupervisorDeathPolicy.Custom -> policy.handler.accept(exitCode)
+        }
     }
 
     private fun cleanupDaemon(context: SupervisorContext) {
@@ -281,6 +323,9 @@ internal class SupervisorDaemonManager
         }
         val cleanup = ResourceRetirement()
         cleanup.attempt { DaemonPtracer.retire(engine, process) }
+        cleanup.attempt {
+            context.daemonPidfd?.let { if (it.isLiveForIo()) it.close(engine.fileSystem) }
+        }
         if (resources != null) {
             cleanup.attempt {
                 if (process.isAlive) triggerDaemonShutdown(context.socketPath, process)
@@ -410,41 +455,68 @@ internal class SupervisorDaemonManager
             val pid = Pid(Math.toIntExact(daemonProcess.pid()))
             SocketHelperProcess.ConfinedStartup(it, observeConfined(pid, Tid(pid.value))).also(SocketHelperProcess.ConfinedStartup::requireCommon)
         }
+        val daemonPidfd = acquireDaemonPidfd(requested, daemonProcess)
+        return ResourceRetirement.runWithRollback(
+            action = {
+                DaemonPtracer.authorize(engine, daemonProcess)
 
-        DaemonPtracer.authorize(engine, daemonProcess)
+                val logTail = SupervisorLogTail()
+                startup.startBoundedOutputPump(
+                    sentinel = SupervisorDaemon.DAEMON_READY_SENTINEL,
+                    maxLineChars = SupervisorLogTail.MAX_LINE_CHARS,
+                    onLine = { line ->
+                        logTail.record(line)
+                        System.err.println("[SUPERVISOR-DAEMON] $line")
+                        System.err.flush()
+                    },
+                    onOversizedLine = logTail::recordOversizedLine,
+                    threadName = "supervisor-daemon-output",
+                    onStreamClosed = { observeDaemonExit(daemonProcess) },
+                )
 
-        val logTail = SupervisorLogTail()
-        startup.startBoundedOutputPump(
-            sentinel = SupervisorDaemon.DAEMON_READY_SENTINEL,
-            maxLineChars = SupervisorLogTail.MAX_LINE_CHARS,
-            onLine = { line ->
-                logTail.record(line)
-                System.err.println("[SUPERVISOR-DAEMON] $line")
-                System.err.flush()
+                startup.registerShutdownHook()
+                startup.awaitReady(LATCH_TIMEOUT_SECONDS)
+                verifyConfinedReadiness(confinedBootstrap, daemonPidfd)
+                val confinedHelper = confinedBootstrap?.let { observations.observeOnlyChild(it.child) }
+                val context = SupervisorContext(socketPath, socketDir, daemonProcess, startup.shutdownHook, confinedBootstrap, confinedHelper, logTail, daemonPidfd)
+                val running = DaemonHandle.Running(context, requested)
+                val resources = startup.commit()
+                if (requested == PoolProvisioning.PrestartedConfined) {
+                    confined = ConfinedTracking.Committed(context, confined.retirementViewOrNull)
+                }
+                ownedResources = resources
+                daemonHandle = running
+                context
             },
-            onOversizedLine = logTail::recordOversizedLine,
-            threadName = "supervisor-daemon-output",
-            onStreamClosed = { observeDaemonExit(daemonProcess) },
+            rollback = {
+                daemonPidfd?.let { if (it.isLiveForIo()) it.close(engine.fileSystem) }
+            },
         )
+    }
 
-        startup.registerShutdownHook()
-        startup.awaitReady(LATCH_TIMEOUT_SECONDS)
+    private fun acquireDaemonPidfd(
+        requested: PoolProvisioning,
+        daemonProcess: Process,
+    ): FileDescriptor<FileDescriptorRole.Pid, FdState.Open, FdOwnership.Owned>? =
+        if (requested == PoolProvisioning.PrestartedConfined) {
+            engine.process
+                .pidfdOpen(Pid(Math.toIntExact(daemonProcess.pid())), 0)
+                .getFdOrThrow("pidfd_open(daemon=${daemonProcess.pid()})", FileDescriptorRole.Pid)
+        } else {
+            null
+        }
+
+    private fun verifyConfinedReadiness(
+        confinedBootstrap: SocketHelperProcess.ConfinedStartup?,
+        daemonPidfd: FileDescriptor<FileDescriptorRole.Pid, FdState.Open, FdOwnership.Owned>?,
+    ) {
         confinedBootstrap?.let {
             val pid = it.child.identity.pid
             val current = observeConfined(pid, Tid(pid.value))
             check(current.identity == it.child.identity) { "Daemon incarnation changed before readiness" }
             current.requireLineage(it.child, HelperSecurityObservation.Lineage.Bootstrap)
         }
-        val confinedHelper = confinedBootstrap?.let { observations.observeOnlyChild(it.child) }
-        val context = SupervisorContext(socketPath, socketDir, daemonProcess, startup.shutdownHook, confinedBootstrap, confinedHelper, logTail)
-        val running = DaemonHandle.Running(context, requested)
-        val resources = startup.commit()
-        if (requested == PoolProvisioning.PrestartedConfined) {
-            confined = ConfinedTracking.Committed(context, confined.retirementViewOrNull)
-        }
-        ownedResources = resources
-        daemonHandle = running
-        return context
+        daemonPidfd?.let { check(ParentPidfd.isParentAlive(engine, it)) { "Confined daemon exited before readiness" } }
     }
 
     private fun observeConfined(

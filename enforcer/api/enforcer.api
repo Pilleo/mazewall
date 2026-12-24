@@ -1118,7 +1118,42 @@ public abstract interface class io/mazewall/enforcer/api/SubprocessChannel : jav
 
 public final class io/mazewall/enforcer/api/Supervision {
 	public static final field INSTANCE Lio/mazewall/enforcer/api/Supervision;
+	public static final fun configureDeathPolicy (Lio/mazewall/enforcer/api/SupervisorDeathPolicy;)V
+	public static final fun currentDeathPolicy ()Lio/mazewall/enforcer/api/SupervisorDeathPolicy;
 	public static final fun prepareSupervisor ()V
+}
+
+public abstract interface class io/mazewall/enforcer/api/SupervisorDeathPolicy {
+}
+
+public final class io/mazewall/enforcer/api/SupervisorDeathPolicy$Custom : io/mazewall/enforcer/api/SupervisorDeathPolicy {
+	public fun <init> (Ljava/util/function/IntConsumer;)V
+	public final fun getHandler ()Ljava/util/function/IntConsumer;
+}
+
+public final class io/mazewall/enforcer/api/SupervisorDeathPolicy$HaltJvm : io/mazewall/enforcer/api/SupervisorDeathPolicy {
+	public static final field Companion Lio/mazewall/enforcer/api/SupervisorDeathPolicy$HaltJvm$Companion;
+	public static final field DEFAULT Lio/mazewall/enforcer/api/SupervisorDeathPolicy$HaltJvm;
+	public fun <init> ()V
+	public fun <init> (I)V
+	public synthetic fun <init> (IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()I
+	public final fun copy (I)Lio/mazewall/enforcer/api/SupervisorDeathPolicy$HaltJvm;
+	public static synthetic fun copy$default (Lio/mazewall/enforcer/api/SupervisorDeathPolicy$HaltJvm;IILjava/lang/Object;)Lio/mazewall/enforcer/api/SupervisorDeathPolicy$HaltJvm;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getExitCode ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/enforcer/api/SupervisorDeathPolicy$HaltJvm$Companion {
+}
+
+public final class io/mazewall/enforcer/api/SupervisorDeathPolicy$QuarantineAndFailClosed : io/mazewall/enforcer/api/SupervisorDeathPolicy {
+	public static final field INSTANCE Lio/mazewall/enforcer/api/SupervisorDeathPolicy$QuarantineAndFailClosed;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public abstract interface class io/mazewall/enforcer/api/TcpPortPolicy {

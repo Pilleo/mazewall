@@ -27,6 +27,7 @@ internal class SupervisorInstallationLifetime(
     private val owner: Thread,
     val runtime: SupervisorRuntimeContext,
     val capturedScoping: CapturedScopingPolicy = CapturedScopingPolicy.capture(DefaultStacktraceScopingPolicy),
+    private val onRetire: (SupervisorInstallationLifetime) -> Unit = {},
 ) : Retireable {
     private sealed interface Phase {
         val failureOrNull: Throwable?
@@ -128,6 +129,7 @@ internal class SupervisorInstallationLifetime(
             if (owned != null) cleanup.attempt { owned.close() }
         } finally {
             if (current.watcherOrNull !== Thread.currentThread()) current.watcherOrNull?.interrupt()
+            onRetire(this)
             retirement.countDown()
         }
         cleanup.finish()

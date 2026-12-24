@@ -93,8 +93,15 @@ class SyscallCatalogParityTest {
         for (arch in listOf(Arch.AMD64, Arch.AARCH64)) {
             val supervised =
                 PolicyBuilder<PolicyScope.ThreadLocalOnly>()
-                    .addAction(SeccompAction.ACT_NOTIFY, Syscall.OPENAT, Syscall.CONNECT, Syscall.EXECVE)
-                    .build()
+                    .addAction(
+                        SeccompAction.ACT_NOTIFY,
+                        Syscall.OPEN,
+                        Syscall.OPENAT,
+                        Syscall.OPENAT2,
+                        Syscall.CONNECT,
+                        Syscall.EXECVE,
+                        Syscall.EXECVEAT,
+                    ).build()
             val program = BpfFilter.build(arch, supervised, warnOnUnsafePrctl = false)
             assertTrue(program.instructions.isNotEmpty())
 

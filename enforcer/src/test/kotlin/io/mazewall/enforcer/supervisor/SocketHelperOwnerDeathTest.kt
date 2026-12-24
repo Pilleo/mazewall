@@ -55,28 +55,31 @@ class SocketHelperOwnerDeathTest {
             helper = ProcessHandle.of(identity[0].toLong()).orElseThrow()
             val helperPath = Path.of("/proc", helper.pid().toString())
             val inode = identity[1]
-            await("helper owns imported listener") {
-                if (!Files.exists(helperPath.resolve("fd"))) {
+            val socketInode = inode.removePrefix("socket:[").removeSuffix("]")
+            await("helper hides /proc/<pid>/fd under PR_SET_DUMPABLE=0") {
+                try {
+                    Files.list(helperPath.resolve("fd")).use { it.count() }
                     false
-                } else {
-                    try {
-                        Files.list(helperPath.resolve("fd")).use { paths -> paths.anyMatch { Files.readSymbolicLink(it).toString() == inode } }
-                    } catch (_: java.nio.file.NoSuchFileException) {
-                        false
-                    }
+                } catch (_: java.nio.file.AccessDeniedException) {
+                    true
+                } catch (_: java.nio.file.NoSuchFileException) {
+                    false
                 }
             }
-            await("helper blocked in native accept") {
+            await("imported listener visible in /proc/net/tcp") {
+                Files.readAllLines(Path.of("/proc/net/tcp")).any { it.trim().split(Regex("\\s+")).contains(socketInode) }
+            }
+            await("helper redacts wchan under PR_SET_DUMPABLE=0") {
                 if (!Files.exists(helperPath.resolve("task"))) {
                     false
                 } else {
                     try {
                         Files.list(helperPath.resolve("task")).use { paths ->
-                            paths.anyMatch { taskDir ->
+                            paths.allMatch { taskDir ->
                                 try {
-                                    Files.readString(taskDir.resolve("wchan")).contains("accept")
+                                    Files.readString(taskDir.resolve("wchan")).trim() == "0"
                                 } catch (_: java.nio.file.NoSuchFileException) {
-                                    false
+                                    true
                                 }
                             }
                         }
@@ -88,7 +91,6 @@ class SocketHelperOwnerDeathTest {
             owner.destroyForcibly()
             assertTrue(owner.waitFor(5, TimeUnit.SECONDS))
             await("helper exited independently of blocked accept") { procExited(helperPath) }
-            val socketInode = inode.removePrefix("socket:[").removeSuffix("]")
             await("imported listener released") { Files.readAllLines(Path.of("/proc/net/tcp")).none { it.trim().split(Regex("\\s+")).contains(socketInode) } }
         } finally {
             owner.destroyForcibly()

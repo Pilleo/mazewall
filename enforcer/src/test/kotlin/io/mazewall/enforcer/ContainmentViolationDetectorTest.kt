@@ -214,4 +214,20 @@ class ContainmentViolationDetectorTest {
         main.addSuppressed(root)
         assertTrue(ContainmentViolationDetector.diagnose(main) != null)
     }
+
+    @Test
+    fun `ENOSYS is inferred as containment failure only when supervisor daemon is defunct`() {
+        val aliveDetector = ContainmentViolationDetector(useDefaults = false, loadServices = false).apply {
+            registerDefaultMatchers(isSupervisorDefunct = { false })
+        }
+        val defunctDetector = ContainmentViolationDetector(useDefaults = false, loadServices = false).apply {
+            registerDefaultMatchers(isSupervisorDefunct = { true })
+        }
+        val enosysPhrase = IOException("Function not implemented")
+        val enosysErrno = IOException("syscall failed: errno=38")
+        assertEquals(null, aliveDetector.diagnose(enosysPhrase))
+        assertEquals(null, aliveDetector.diagnose(enosysErrno))
+        assertEquals(ContainmentViolationEvidence.INFERRED_PERMISSION_FAILURE, defunctDetector.diagnose(enosysPhrase)?.evidence)
+        assertEquals(ContainmentViolationEvidence.INFERRED_PERMISSION_FAILURE, defunctDetector.diagnose(enosysErrno)?.evidence)
+    }
 }

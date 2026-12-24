@@ -374,7 +374,18 @@ class ConfinedHelperReadinessIntegrationTest {
         val helperStatus = Files.readString(Path.of("/proc/$helperPid/status"))
         assertTrue(helperStatus.contains("NoNewPrivs:\t1"), helperStatus)
         assertTrue(helperStatus.contains("Seccomp:\t2"), helperStatus)
-        verifyRelayRead(domain, state.readable, native, state.context.daemonProcess.pid(), helperPid)
+        val daemonPid = state.context.daemonProcess.pid()
+        val daemonStatus = Files.readString(Path.of("/proc/$daemonPid/status"))
+        assertTrue(daemonStatus.contains("NoNewPrivs:\t1"), daemonStatus)
+        assertTrue(daemonStatus.contains("Seccomp:\t2"), daemonStatus)
+        // Sealed SupervisorDaemonConfined locks PR_SET_DUMPABLE=0, blocking same-UID /proc/<pid>/ns/* reads.
+        assertFails {
+            HelperSecurityObservation().observeAncestry(Pid(daemonPid.toInt()), Tid(daemonPid.toInt()), HelperSecurityObservation.Lineage.Bootstrap)
+        }
+        val daemonBootstrap = requireNotNull(state.context.confinedBootstrap).child
+        val daemonSealed = HelperSecurityObservation().observeSealedAncestry(Pid(daemonPid.toInt()), Tid(daemonPid.toInt()), HelperSecurityObservation.Lineage.DaemonSealed)
+        daemonSealed.requireLineage(daemonBootstrap, HelperSecurityObservation.Lineage.DaemonSealed)
+        verifyRelayRead(domain, state.readable, native, daemonPid, helperPid)
         val read = runtime.submit(domain, Callable { Files.readString(state.readable) })
         assertEquals("managed-confined-read", read.result().toCompletableFuture().get(5, TimeUnit.SECONDS))
         println("MANAGED_READY helper=$helperIdentity generation=${domain.generation} worker-read=true parent-exec-denied=true late-bootstrap-refused=true")
@@ -510,13 +521,15 @@ class ConfinedHelperReadinessIntegrationTest {
         channel.sendFrame(Frame.Result(ConfinedHelperProtocol.ResultTag.Expected, binding, 1, deadline))
         channel.receiveDescriptor(deadline).retireAfter { quarantine ->
             assertEquals(null, channel.pollFrame(deadline), "No DONE while parent receipt is withheld")
-            assertEquals(1, descriptorsFor(daemonPid, path), "Daemon retains its claimed intermediate")
-            // Sealed SocketHelperMain locks PR_SET_DUMPABLE=0, hiding /proc/<helperPid>/fd from same-UID peers.
+            // Sealed SupervisorDaemonConfined and SocketHelperMain both lock PR_SET_DUMPABLE=0, hiding /proc/<pid>/fd from same-UID peers.
+            val daemonFdError = assertFails { descriptorsFor(daemonPid, path) }
+            assertTrue(daemonFdError is java.nio.file.AccessDeniedException, "Expected AccessDeniedException on non-dumpable /proc/$daemonPid/fd, got $daemonFdError")
             val helperFdError = assertFails { descriptorsFor(helperPid, path) }
             assertTrue(helperFdError is java.nio.file.AccessDeniedException, "Expected AccessDeniedException on non-dumpable /proc/$helperPid/fd, got $helperFdError")
             channel.sendFrame(Frame.Result(ConfinedHelperProtocol.ResultTag.Received, binding, 1, deadline))
             assertEquals(Frame.Result(ConfinedHelperProtocol.ResultTag.Done, binding, 1, deadline), channel.receiveFrame(deadline).frame)
-            assertEquals(0, descriptorsFor(daemonPid, path))
+            val daemonFdAfterError = assertFails { descriptorsFor(daemonPid, path) }
+            assertTrue(daemonFdAfterError is java.nio.file.AccessDeniedException, "Expected AccessDeniedException on non-dumpable /proc/$daemonPid/fd after DONE, got $daemonFdAfterError")
             val identity = HelperSecurityObservation().observeReadable(quarantine.handle, native)
             assertEquals(Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes::class.java).fileKey().toString(), identity)
             val bytes = NativeArena.ofConfined().use { arena ->

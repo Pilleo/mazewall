@@ -271,7 +271,15 @@ class ProfilerDogfoodingIntegrationTest : BaseIntegrationTest() {
         val result = MazewallProfiler.profileProcess(spec)
         assertEquals(0, countHostSeccompNotifyFds(), "Host JVM must end with zero leaked seccomp notify FDs")
         assertEquals(0, result.value.exitCode, "SocketHelperMain stderr=${result.value.stderr.toString(StandardCharsets.UTF_8)}")
-        assertTrue(result.coverage.complete, "Expected complete coverage on SocketHelperMain: ${result.coverage.warnings}")
+        assertTrue(result.coverage.drainComplete, "SocketHelperMain drain must complete")
+        assertEquals(IoUringVisibility.DISABLED_FOR_HYBRID, result.coverage.ioUring)
+        // SocketHelperLegacy locks PR_SET_DUMPABLE=0, so non-root process_vm_readv returns VmReadDenied after sealing.
+        val unexpectedWarnings =
+            result.coverage.warnings.filterNot { warning ->
+                warning == "one or more path-bearing events did not fully resolve a path" ||
+                    warning.contains("VmReadDenied")
+            }
+        assertTrue(unexpectedWarnings.isEmpty(), "Unexpected coverage warnings on SocketHelperMain: $unexpectedWarnings")
         assertNegativeCeilings("SocketHelperMain", result.behavior)
     }
 

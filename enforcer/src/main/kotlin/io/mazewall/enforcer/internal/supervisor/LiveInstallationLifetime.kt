@@ -22,6 +22,7 @@ internal class LiveInstallationLifetime(
     private val owner: Thread,
     private val native: NativeEngine,
     private val receipt: LiveValidationTransport?,
+    private val onRetire: (LiveInstallationLifetime) -> Unit = {},
 ) : Retireable {
     constructor(owner: Thread, native: NativeEngine) : this(owner, native, null)
 
@@ -262,6 +263,7 @@ internal class LiveInstallationLifetime(
         try {
             endpoint?.revoke()
         } finally {
+            onRetire(this)
             currentWatcher?.interrupt()
         }
     }
