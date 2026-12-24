@@ -7,6 +7,9 @@ import io.mazewall.platform.lifecycle.*
 import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
+import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.spi.PortalKind
+import io.mazewall.portal.wire.PortalMethod
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows

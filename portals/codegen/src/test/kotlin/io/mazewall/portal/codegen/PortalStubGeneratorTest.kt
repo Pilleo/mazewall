@@ -1,6 +1,5 @@
 package io.mazewall.portal.codegen
 
-import io.mazewall.portal.PortalGeneratedNames
 import io.mazewall.portal.codegen.testapi.BadStream
 import io.mazewall.portal.codegen.testapi.BinaryAndCollectionService
 import io.mazewall.portal.codegen.testapi.CompanionShadowService
@@ -20,6 +19,7 @@ import io.mazewall.portal.codegen.testapi.StrictContractService
 import io.mazewall.portal.codegen.testapi.UnreadablePojoService
 import io.mazewall.portal.codegen.testapi.ValidPojoService
 import io.mazewall.portal.codegen.testapi.WrongReaderPojoService
+import io.mazewall.portal.spi.PortalGeneratedNames
 import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
@@ -119,7 +119,7 @@ class PortalStubGeneratorTest {
         val stub = files.single { it.name == "SampleGreeterPortalStub" }.toString()
         val dispatcher = files.single { it.name == "SampleGreeterPortalDispatcher" }.toString()
         assertTrue(stub.contains("SampleGreeterPortalStub"))
-        assertTrue(stub.contains("ProcessBroker"))
+        assertTrue(stub.contains("PortalWireBroker"))
         assertTrue(stub.contains("broker.invoke"))
         assertTrue(stub.contains("PortalMethod.Generated"))
         assertTrue(stub.contains("broker.invokeEncoded("), stub)

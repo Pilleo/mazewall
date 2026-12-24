@@ -23,7 +23,7 @@ import com.squareup.kotlinpoet.TypeSpec
 import com.squareup.kotlinpoet.UNIT
 import com.squareup.kotlinpoet.asClassName
 import com.squareup.kotlinpoet.asTypeName
-import io.mazewall.portal.PortalGeneratedNames
+import io.mazewall.portal.spi.PortalGeneratedNames
 import java.io.File
 import java.lang.reflect.Method
 import java.lang.reflect.ParameterizedType
@@ -44,11 +44,11 @@ internal data class PortalGeneratedSources(
 internal object PortalStubGenerator {
     private const val GENERATED_ID_MODULUS = 1_000_000_000
     private const val GENERATED_ID_OFFSET = 1_000
-    private val processBroker = ClassName("io.mazewall.portal", "ProcessBroker")
-    private val portalMethod = ClassName("io.mazewall.portal", "PortalMethod")
+    private val portalWireBroker = ClassName("io.mazewall.portal.wire", "PortalWireBroker")
+    private val portalMethod = ClassName("io.mazewall.portal.wire", "PortalMethod")
     private val generatedPortalMethod = portalMethod.nestedClass("Generated")
-    private val portalCodec = ClassName("io.mazewall.portal", "PortalCodec")
-    private val requestWriter = ClassName("io.mazewall.portal", "PortalRequestWriter")
+    private val portalCodec = ClassName("io.mazewall.portal.wire", "PortalCodec")
+    private val requestWriter = ClassName("io.mazewall.portal.wire", "PortalRequestWriter")
     private val capability = ClassName("io.mazewall.portal", "Capability")
     private val readFd = capability.nestedClass("ReadFd")
     private val codecReader = portalCodec.nestedClass("Reader")
@@ -98,10 +98,10 @@ internal object PortalStubGenerator {
                 .addModifiers(KModifier.PUBLIC)
                 .addSuperinterface(service.asClassName())
                 .primaryConstructor(
-                    FunSpec.constructorBuilder().addParameter(ParameterSpec.builder(brokerName, processBroker).build()).build(),
+                    FunSpec.constructorBuilder().addParameter(ParameterSpec.builder(brokerName, portalWireBroker).build()).build(),
                 ).addProperty(
                     PropertySpec
-                        .builder(brokerName, processBroker)
+                        .builder(brokerName, portalWireBroker)
                         .initializer("%N", brokerName)
                         .addModifiers(KModifier.PRIVATE)
                         .build(),
@@ -563,7 +563,7 @@ private fun TypeSpec.Builder.addSchemaIdentity(schemaId: String): TypeSpec.Build
             .build(),
     ).addAnnotation(
         AnnotationSpec
-            .builder(ClassName("io.mazewall.portal", "PortalGeneratedContract"))
+            .builder(ClassName("io.mazewall.portal.wire", "PortalGeneratedContract"))
             .addMember("%S", schemaId)
             .build(),
     )

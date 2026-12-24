@@ -3,6 +3,11 @@ package io.mazewall.portal
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
+import io.mazewall.portal.spi.PortalGenerationCaptures
+import io.mazewall.portal.spi.PortalGenerationMeasurement
+import io.mazewall.portal.spi.PortalMeasurementBudget
+import io.mazewall.portal.spi.PortalWorkerGeneration
+import io.mazewall.portal.spi.PortalWorkerLaunch
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir

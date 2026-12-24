@@ -15,6 +15,12 @@ import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
+import io.mazewall.portal.internal.IncompleteBrokerCleanupException
+import io.mazewall.portal.spi.CleanupCollector
+import io.mazewall.portal.spi.PortalParentResources
+import io.mazewall.portal.spi.PortalServiceManifestCodec
+import io.mazewall.portal.spi.ProcessBrokerLifecycle
+import io.mazewall.portal.wire.PortalMethod
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -46,12 +52,12 @@ class RequiredWorkerLaunchProfileTest {
             """
             package fixture;
             import io.mazewall.portal.*;
-            @io.mazewall.portal.PortalGeneratedContract(schemaId = "schema")
+            @io.mazewall.portal.wire.PortalGeneratedContract(schemaId = "schema")
             public class Nested_13_LaunchFixture_8_ContractPortalStub implements LaunchFixture.Contract {
-                private final ProcessBroker broker;
-                public Nested_13_LaunchFixture_8_ContractPortalStub(ProcessBroker broker) { this.broker = broker; }
+                private final io.mazewall.portal.wire.PortalWireBroker broker;
+                public Nested_13_LaunchFixture_8_ContractPortalStub(io.mazewall.portal.wire.PortalWireBroker broker) { this.broker = broker; }
                 public String region() {
-                    return new String(broker.invoke(new PortalMethod.Generated(102030), new byte[] {1}, new Capability.ReadFd[0]), java.nio.charset.StandardCharsets.UTF_8);
+                    return broker.invokeValidated(new io.mazewall.portal.wire.PortalMethod.Generated(102030), new byte[] {1}, new Capability.ReadFd[0], bytes -> new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
                 }
             }
         """.trimIndent(),
@@ -62,6 +68,7 @@ class RequiredWorkerLaunchProfileTest {
             """
             package fixture;
             import io.mazewall.portal.*;
+            import io.mazewall.portal.spi.*;
             public class PublicLaunchHost {
                 public static void main(String[] args) throws Exception {
                     if (!"legacy-region".equals(System.getenv("MAZEWALL_DEPLOYMENT_REGION"))) throw new AssertionError("host deployment marker absent");
@@ -785,6 +792,7 @@ class RequiredWorkerLaunchProfileTest {
             """
             package fixture;
             import io.mazewall.portal.*;
+            import io.mazewall.portal.wire.*;
             import io.mazewall.portal.worker.PortalWorkerMain;
             public class LaunchFixture {
                 static java.io.FileInputStream canary;
@@ -813,7 +821,7 @@ class RequiredWorkerLaunchProfileTest {
                         return sample.length;
                     }
                 }
-                @io.mazewall.portal.PortalGeneratedContract(schemaId = "schema")
+                @io.mazewall.portal.wire.PortalGeneratedContract(schemaId = "schema")
                 public static class Dispatcher {
                     public static final Dispatcher INSTANCE = new Dispatcher();
                     public int[] getMETHOD_IDS() { return new int[] {102030}; }

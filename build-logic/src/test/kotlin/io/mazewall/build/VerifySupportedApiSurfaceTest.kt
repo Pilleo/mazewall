@@ -93,6 +93,25 @@ class VerifySupportedApiSurfaceTest {
     }
 
     @Test
+    fun `portal runtime snapshot rejects wire spi and internal packages`() {
+        val badRuntime =
+            ApiSnapshotInput(
+                relativePath = "portals/runtime/api/runtime.api",
+                displayLabel = "runtime.api",
+                content =
+                    """
+                    public final class io/mazewall/portal/wire/PortalCodec {}
+                    public final class io/mazewall/portal/spi/PortalFrame {}
+                    public final class io/mazewall/portal/internal/PortalServiceRegistry {}
+                    """.trimIndent(),
+            )
+        val violations = SupportedApiSurfacePolicy.findViolations(cleanPlatformSnapshot(), listOf(badRuntime))
+        assertTrue("runtime.api exposes io/mazewall/portal/wire/" in violations)
+        assertTrue("runtime.api exposes io/mazewall/portal/spi/" in violations)
+        assertTrue("runtime.api exposes io/mazewall/portal/internal/" in violations)
+    }
+
+    @Test
     fun `unknown snapshot path fails closed`() {
         val unknown =
             ApiSnapshotInput(

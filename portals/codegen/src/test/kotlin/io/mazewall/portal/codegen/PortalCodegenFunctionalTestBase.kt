@@ -144,7 +144,7 @@ open class PortalCodegenFunctionalTestBase {
             """
             package fixture;
 
-            import io.mazewall.portal.PortalCodec;
+            import io.mazewall.portal.wire.PortalCodec;
 
             public final class PlainJavaPortalExample {
                 public static void main(String[] args) {
@@ -201,6 +201,7 @@ open class PortalCodegenFunctionalTestBase {
 
     private fun workerRoundTripBody(namesCheck: String): String =
         """
+        @file:OptIn(io.mazewall.platform.lifecycle.MazewallInternal::class)
         package fixture
         import io.mazewall.portal.codegen.testapi.KotlinDataDto
         import io.mazewall.portal.codegen.testapi.KotlinDataDtoService
@@ -208,8 +209,8 @@ open class PortalCodegenFunctionalTestBase {
         import io.mazewall.portal.codegen.testapi.KotlinJvmRecordDto
         import io.mazewall.portal.codegen.testapi.KotlinJvmRecordDtoService
         import io.mazewall.portal.codegen.testapi.KotlinJvmRecordDtoServicePortalDispatcher
-        import io.mazewall.portal.PortalCodec
-        import io.mazewall.portal.PortalMethod
+        import io.mazewall.portal.wire.PortalCodec
+        import io.mazewall.portal.wire.PortalMethod
         private fun methodId(name: String, parameterTypes: String): Int =
             (("fixture.A#" + name + "#" + parameterTypes).hashCode() and Int.MAX_VALUE) % 1_000_000_000 + 1_000
         fun main() {

@@ -1,10 +1,10 @@
 package io.mazewall.portal.codegen
 
 import io.mazewall.portal.PortalInstanceMode
-import io.mazewall.portal.PortalServiceManifestCodec
 import io.mazewall.portal.codegen.testapi.KotlinDataDtoService
 import io.mazewall.portal.codegen.testapi.KotlinJvmRecordDtoService
 import io.mazewall.portal.codegen.testapi.MethodIdShadowService
+import io.mazewall.portal.spi.PortalServiceManifestCodec
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -112,10 +112,10 @@ class PortalCodegenBundleFunctionalTest : PortalCodegenFunctionalTestBase() {
             .copy(projectDir.resolve("build/libs/portal-codegen-fixture.jar"), relocated.resolve("host.jar"))
         projectDir.resolve("build").toFile().deleteRecursively()
         java.net.URLClassLoader(arrayOf(relocated.resolve("host.jar").toUri().toURL()), null).use { loader ->
-            val artifact = io.mazewall.portal.PortalWorkerArtifactCatalog
+            val artifact = io.mazewall.portal.spi.PortalWorkerArtifactCatalog
                 .load(loader, relocated.resolve("cache"))
                 .getValue("fixture-worker")
-            val bundle = io.mazewall.portal.WorkerBundleMaterializer
+            val bundle = io.mazewall.portal.spi.WorkerBundleMaterializer
                 .materialize(artifact, relocated.resolve("cache"))
             assertTrue(bundle.classpath.all(java.nio.file.Files::isRegularFile))
             java.util.jar.JarFile(relocated.resolve("host.jar").toFile()).use { jar ->

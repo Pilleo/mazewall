@@ -4,12 +4,12 @@ import io.mazewall.platform.fd.FailureBoundary
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.Retireable
 import io.mazewall.portal.Capability
-import io.mazewall.portal.PortalFrame
 import io.mazewall.portal.PortalMalformedPayloadException
-import io.mazewall.portal.PortalMethod
-import io.mazewall.portal.PortalPayload
-import io.mazewall.portal.PortalRemoteFailure
-import io.mazewall.portal.PortalRemoteFailureCodec
+import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.spi.PortalPayload
+import io.mazewall.portal.spi.PortalRemoteFailure
+import io.mazewall.portal.spi.PortalRemoteFailureCodec
+import io.mazewall.portal.wire.PortalMethod
 
 internal sealed interface PortalWorkerReceive {
     data class Frame(

@@ -8,32 +8,33 @@ import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalCallException
-import io.mazewall.portal.PortalChannel
-import io.mazewall.portal.PortalCodec
-import io.mazewall.portal.PortalFrame
-import io.mazewall.portal.PortalGenerationMeasurement
 import io.mazewall.portal.PortalInstanceMode
 import io.mazewall.portal.PortalInvocationEvidence
-import io.mazewall.portal.PortalKind
 import io.mazewall.portal.PortalMalformedPayloadException
-import io.mazewall.portal.PortalMethod
-import io.mazewall.portal.PortalParentAuthorization
-import io.mazewall.portal.PortalPayload
-import io.mazewall.portal.PortalRequestWriter
 import io.mazewall.portal.PortalRuntimeLimits
 import io.mazewall.portal.PortalWorkerArtifact
-import io.mazewall.portal.PortalWorkerGeneration
-import io.mazewall.portal.PortalWorkerLaunch
-import io.mazewall.portal.PortalWorkerReady
 import io.mazewall.portal.ProcessBroker
-import io.mazewall.portal.ProcessBrokerLifecycle
 import io.mazewall.portal.codegen.testapi.BinaryAndCollectionService
 import io.mazewall.portal.codegen.testapi.KotlinDataDtoService
 import io.mazewall.portal.codegen.testapi.KotlinJvmRecordDtoService
 import io.mazewall.portal.codegen.testapi.MethodIdShadowService
 import io.mazewall.portal.codegen.testapi.StrictContractService
 import io.mazewall.portal.codegen.testapi.StrictDto
-import io.mazewall.portal.openGrantedRead
+import io.mazewall.portal.spi.PortalChannel
+import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.spi.PortalGenerationMeasurement
+import io.mazewall.portal.spi.PortalKind
+import io.mazewall.portal.spi.PortalParentAuthorization
+import io.mazewall.portal.spi.PortalPayload
+import io.mazewall.portal.spi.PortalWorkerGeneration
+import io.mazewall.portal.spi.PortalWorkerLaunch
+import io.mazewall.portal.spi.PortalWorkerReady
+import io.mazewall.portal.spi.ProcessBrokerLifecycle
+import io.mazewall.portal.spi.openGrantedRead
+import io.mazewall.portal.wire.PortalCodec
+import io.mazewall.portal.wire.PortalMethod
+import io.mazewall.portal.wire.PortalRequestWriter
+import io.mazewall.portal.wire.PortalWireBroker
 import io.mazewall.portal.worker.PortalWorkerMain
 import org.gradle.testkit.runner.TaskOutcome
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -100,9 +101,10 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
         writeFixture(apiJar, listOf("fixture.BooleanPojoService"), compileGenerated = true)
         projectDir.resolve("src/portalWorker/kotlin/fixture/Main.kt").writeText(
             """
+            @file:OptIn(io.mazewall.platform.lifecycle.MazewallInternal::class)
             package fixture
-            import io.mazewall.portal.PortalCodec
-            import io.mazewall.portal.PortalMethod
+            import io.mazewall.portal.wire.PortalCodec
+            import io.mazewall.portal.wire.PortalMethod
             fun main() {
                 val implementation = object : BooleanPojoService {
                     override fun invert(value: BooleanPojo) =
@@ -164,9 +166,10 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
         )
         projectDir.resolve("src/portalWorker/kotlin/fixture/Main.kt").writeText(
             """
+            @file:OptIn(io.mazewall.platform.lifecycle.MazewallInternal::class)
             package fixture
-            import io.mazewall.portal.PortalCodec
-            import io.mazewall.portal.PortalMethod
+            import io.mazewall.portal.wire.PortalCodec
+            import io.mazewall.portal.wire.PortalMethod
             import io.mazewall.portal.codegen.testapi.BinaryAndCollectionService
             import io.mazewall.portal.codegen.testapi.BinaryAndCollectionServicePortalDispatcher
             private fun idFor(service: String, name: String, params: String): PortalMethod.Generated =
@@ -303,11 +306,12 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
 
     private fun strictDecodeDispatcherMainSource(): String =
         """
+        @file:OptIn(io.mazewall.platform.lifecycle.MazewallInternal::class)
         package fixture
         import io.mazewall.portal.Capability
-        import io.mazewall.portal.PortalCodec
+        import io.mazewall.portal.wire.PortalCodec
         import io.mazewall.portal.PortalMalformedPayloadException
-        import io.mazewall.portal.PortalMethod
+        import io.mazewall.portal.wire.PortalMethod
         import io.mazewall.portal.codegen.testapi.StrictContractService
         import io.mazewall.portal.codegen.testapi.StrictContractServicePortalDispatcher
         import io.mazewall.portal.codegen.testapi.StrictDto
@@ -487,7 +491,7 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
     ) {
         URLClassLoader(arrayOf(classesDir), javaClass.classLoader).use { loader ->
             val stubClass = loader.loadClass("io.mazewall.portal.codegen.testapi.StrictContractServicePortalStub")
-            val stub = stubClass.getConstructor(ProcessBroker::class.java).newInstance(broker) as StrictContractService
+            val stub = stubClass.getConstructor(PortalWireBroker::class.java).newInstance(broker) as StrictContractService
             var observedReady = 1
 
             fun awaitReplaced(expectedSpawns: Int) {
@@ -565,7 +569,7 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
                 )
             try {
                 singletonBroker.start()
-                val singletonStub = stubClass.getConstructor(ProcessBroker::class.java).newInstance(singletonBroker) as StrictContractService
+                val singletonStub = stubClass.getConstructor(PortalWireBroker::class.java).newInstance(singletonBroker) as StrictContractService
                 queuedReplies += PortalCodec.concat(listOf(PortalCodec.encodeString("invalid-dto"), PortalCodec.encodeInt(1)))
                 assertEquals("rejected by dto", assertThrows(IllegalArgumentException::class.java) { singletonStub.buildDto("x") }.message)
                 assertEquals(1, singletonBroker.spawnedWorkers())
@@ -674,13 +678,14 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
 
     private fun boundedDispatcherMainSource(): String =
         """
+        @file:OptIn(io.mazewall.platform.lifecycle.MazewallInternal::class)
         package fixture
         import io.mazewall.portal.PortalCallException
-        import io.mazewall.portal.PortalCodec
-        import io.mazewall.portal.PortalFrame
+        import io.mazewall.portal.wire.PortalCodec
+        import io.mazewall.portal.spi.PortalFrame
         import io.mazewall.portal.PortalInvocationEvidence
-        import io.mazewall.portal.PortalMethod
-        import io.mazewall.portal.PortalRequestWriter
+        import io.mazewall.portal.wire.PortalMethod
+        import io.mazewall.portal.wire.PortalRequestWriter
         private fun idFor(name: String): PortalMethod.Generated {
             val method = BoundedEncodeService::class.java.methods.single { it.name == name }
             val key = BoundedEncodeService::class.java.name + "#" + method.name + "#" + method.parameterTypes.joinToString(",") { it.name }
@@ -852,7 +857,7 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
                 val serviceInterface = loader.loadClass("fixture.BoundedEncodeService")
                 val pojoClass = loader.loadClass("fixture.ThrowingGetterPojo")
                 val stubClass = loader.loadClass("fixture.BoundedEncodeServicePortalStub")
-                val stub = stubClass.getConstructor(ProcessBroker::class.java).newInstance(broker)
+                val stub = stubClass.getConstructor(PortalWireBroker::class.java).newInstance(broker)
 
                 val sendListsMethod = serviceInterface.getMethod("sendLists", List::class.java)
                 val echoStringMethod = serviceInterface.getMethod("echoString", String::class.java)

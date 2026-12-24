@@ -8,6 +8,17 @@ import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.socket.RealSocketManager
+import io.mazewall.portal.internal.PortalIsolatedLaunchReceipt
+import io.mazewall.portal.internal.PortalIsolatedLaunchRequest
+import io.mazewall.portal.internal.PortalIsolatedLauncherClient
+import io.mazewall.portal.internal.PortalIsolatedLauncherEndpoint
+import io.mazewall.portal.internal.PortalIsolatedResourceContract
+import io.mazewall.portal.spi.PortalChannel
+import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.spi.PortalKind
+import io.mazewall.portal.spi.PortalReadTimeoutException
+import io.mazewall.portal.spi.PortalWorkerGeneration
+import io.mazewall.portal.wire.PortalMethod
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files

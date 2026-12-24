@@ -1,5 +1,11 @@
 package io.mazewall.portal
 
+import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.spi.PortalKind
+import io.mazewall.portal.spi.PortalParentAuthorization
+import io.mazewall.portal.spi.PortalParentGate
+import io.mazewall.portal.spi.PortalParentGatePhase
+import io.mazewall.portal.wire.PortalMethod
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

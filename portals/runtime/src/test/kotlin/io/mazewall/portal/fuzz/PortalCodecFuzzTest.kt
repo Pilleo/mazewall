@@ -2,8 +2,8 @@ package io.mazewall.portal.fuzz
 
 import com.code_intelligence.jazzer.api.FuzzedDataProvider
 import com.code_intelligence.jazzer.junit.FuzzTest
-import io.mazewall.portal.PortalCodec
 import io.mazewall.portal.PortalMalformedPayloadException
+import io.mazewall.portal.wire.PortalCodec
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows

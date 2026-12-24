@@ -1,9 +1,9 @@
 package io.mazewall.portal.codegen
 
-import io.mazewall.portal.PortalGeneratedNames
 import io.mazewall.portal.PortalInstanceMode
 import io.mazewall.portal.PortalServiceId
 import io.mazewall.portal.PortalServiceManifest
+import io.mazewall.portal.spi.PortalGeneratedNames
 
 /** Explicit build-time binding between a public contract and a worker implementation. */
 public data class PortalServiceRegistration(

@@ -6,20 +6,20 @@ import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.portal.Capability
-import io.mazewall.portal.PortalFrame
 import io.mazewall.portal.PortalInstanceMode
-import io.mazewall.portal.PortalInternalMethods
-import io.mazewall.portal.PortalIsolatedLaunchIdentity
-import io.mazewall.portal.PortalLaunchContract
 import io.mazewall.portal.PortalLaunchProfile
-import io.mazewall.portal.PortalMethod
-import io.mazewall.portal.PortalParentAuthorization
 import io.mazewall.portal.PortalServiceId
 import io.mazewall.portal.PortalServiceManifest
-import io.mazewall.portal.PortalWorkerArgs
-import io.mazewall.portal.PortalWorkerGeneration
-import io.mazewall.portal.RawPortalProtocol
-import io.mazewall.portal.openGrantedRead
+import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.spi.PortalInternalMethods
+import io.mazewall.portal.spi.PortalIsolatedLaunchIdentity
+import io.mazewall.portal.spi.PortalLaunchContract
+import io.mazewall.portal.spi.PortalParentAuthorization
+import io.mazewall.portal.spi.PortalWorkerArgs
+import io.mazewall.portal.spi.PortalWorkerGeneration
+import io.mazewall.portal.spi.RawPortalProtocol
+import io.mazewall.portal.spi.openGrantedRead
+import io.mazewall.portal.wire.PortalMethod
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -46,7 +46,7 @@ import kotlin.test.assertTrue
 class PortalWorkerMainDecisionTest {
     private val sampleSession = "0123456789abcdef0123456789abcdef"
     private val sampleLaunchContract =
-        io.mazewall.portal.PortalLaunchContract.fromArgument(
+        io.mazewall.portal.spi.PortalLaunchContract.fromArgument(
             java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(
                 "format=2\npreparation=inherited\nstdio=jdk-pipes\nfds=no-startup-transfer\n".toByteArray(Charsets.US_ASCII),
             ),

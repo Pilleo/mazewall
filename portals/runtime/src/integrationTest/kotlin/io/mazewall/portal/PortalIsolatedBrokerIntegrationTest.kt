@@ -8,6 +8,13 @@ import io.mazewall.platform.process.JvmLaunchPreparation
 import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.RealSocketManager
+import io.mazewall.portal.internal.PortalIsolatedLaunchReceipt
+import io.mazewall.portal.internal.PortalIsolatedLaunchRequest
+import io.mazewall.portal.spi.PortalChannel
+import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.spi.PortalKind
+import io.mazewall.portal.spi.PortalPeerClosedException
+import io.mazewall.portal.wire.PortalMethod
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir

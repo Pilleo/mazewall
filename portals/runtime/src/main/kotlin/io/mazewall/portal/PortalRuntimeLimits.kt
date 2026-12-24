@@ -1,5 +1,7 @@
 package io.mazewall.portal
 
+import io.mazewall.portal.spi.PortalFrame
+
 /** Immutable finite host-approved worker, admission, deadline and protocol bounds. */
 public data class PortalRuntimeLimits(
     public val workers: Int = 1,

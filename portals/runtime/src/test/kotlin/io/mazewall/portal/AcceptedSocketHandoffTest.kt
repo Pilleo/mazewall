@@ -17,6 +17,7 @@ import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.syscall.*
+import io.mazewall.portal.internal.AcceptedSocketHandoff
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull

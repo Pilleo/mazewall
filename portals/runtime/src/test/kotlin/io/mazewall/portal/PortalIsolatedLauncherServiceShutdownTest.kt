@@ -1,6 +1,12 @@
 package io.mazewall.portal
 
 import io.mazewall.platform.socket.RealSocketManager
+import io.mazewall.portal.internal.PortalIsolatedCredentialPool
+import io.mazewall.portal.internal.PortalIsolatedLauncherBackend
+import io.mazewall.portal.internal.PortalIsolatedLauncherLock
+import io.mazewall.portal.internal.PortalIsolatedLauncherRegistry
+import io.mazewall.portal.internal.PortalIsolatedLauncherService
+import io.mazewall.portal.spi.PosixPathTrust
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files

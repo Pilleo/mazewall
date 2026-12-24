@@ -10,6 +10,10 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
+import io.mazewall.portal.wire.PortalCodec
+import io.mazewall.portal.wire.PortalGeneratedContract
+import io.mazewall.portal.wire.PortalMethod
+import io.mazewall.portal.wire.PortalWireBroker
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -39,9 +43,13 @@ interface OwnedEchoService {
 @OptIn(io.mazewall.platform.lifecycle.MazewallInternal::class)
 @PortalGeneratedContract("builtin-echo-fixture")
 class OwnedEchoServicePortalStub(
-    private val broker: ProcessBroker,
+    private val broker: PortalWireBroker,
 ) : OwnedEchoService {
-    override fun echo(value: String): String = broker.echo(value)
+    override fun echo(value: String): String =
+        broker.invokeValidated(PortalMethod.Echo, value.toByteArray(Charsets.UTF_8)) { reply ->
+            io.mazewall.platform.socket.StrictUtf8
+                .decode(reply)
+        }
 }
 
 class PreparedPortalOperationIntegrationTest {

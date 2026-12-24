@@ -1,5 +1,14 @@
 package io.mazewall.portal
 
+import io.mazewall.portal.internal.PortalIsolatedLauncherEndpoint
+import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.spi.PortalKind
+import io.mazewall.portal.spi.PortalLaunchContract
+import io.mazewall.portal.spi.PortalLaunchPreparationMode
+import io.mazewall.portal.spi.PortalParentAuthorization
+import io.mazewall.portal.spi.PortalParentResources
+import io.mazewall.portal.spi.PortalWorkerGeneration
+import io.mazewall.portal.spi.PortalWorkerReady
 import org.junit.jupiter.api.Test
 import java.nio.channels.FileChannel
 import java.nio.file.Files

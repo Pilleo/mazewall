@@ -31,6 +31,9 @@ object SupportedApiSurfacePolicy {
             "io/mazewall/seccomp/",
             "io/mazewall/enforcer/engine/",
             "io/mazewall/profiler/engine/",
+            "io/mazewall/portal/wire/",
+            "io/mazewall/portal/spi/",
+            "io/mazewall/portal/internal/",
             "java/lang/foreign/",
         )
 

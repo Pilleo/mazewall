@@ -1,10 +1,10 @@
 package io.mazewall.portal.worker
 
 import io.mazewall.platform.lifecycle.Deadline
-import io.mazewall.portal.PortalMethod
-import io.mazewall.portal.PortalWorkerArgs
-import io.mazewall.portal.PortalWorkerGeneration
-import io.mazewall.portal.PortalWorkerReady
+import io.mazewall.portal.spi.PortalWorkerArgs
+import io.mazewall.portal.spi.PortalWorkerGeneration
+import io.mazewall.portal.spi.PortalWorkerReady
+import io.mazewall.portal.wire.PortalMethod
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest

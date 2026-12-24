@@ -13,14 +13,14 @@ import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.api.installOnSignalIsolatedDedicatedProcess
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.portal.Capability
-import io.mazewall.portal.PortalChannel
-import io.mazewall.portal.PortalFrame
-import io.mazewall.portal.PortalMethod
-import io.mazewall.portal.PortalPeerClosedException
-import io.mazewall.portal.PortalReadTimeoutException
-import io.mazewall.portal.PortalRequestWriter
-import io.mazewall.portal.PortalWorkerArgs
-import io.mazewall.portal.PortalWorkerReady
+import io.mazewall.portal.spi.PortalChannel
+import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.spi.PortalPeerClosedException
+import io.mazewall.portal.spi.PortalReadTimeoutException
+import io.mazewall.portal.spi.PortalWorkerArgs
+import io.mazewall.portal.spi.PortalWorkerReady
+import io.mazewall.portal.wire.PortalMethod
+import io.mazewall.portal.wire.PortalRequestWriter
 import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -109,7 +109,7 @@ public object PortalWorkerMain {
             capabilityLimit: Int,
         )
 
-        fun checkStartupDescriptors(launch: io.mazewall.portal.PortalLaunchContract)
+        fun checkStartupDescriptors(launch: io.mazewall.portal.spi.PortalLaunchContract)
 
         fun sendControl(
             frame: PortalFrame,
@@ -206,7 +206,7 @@ public object PortalWorkerMain {
 
     internal fun verifyWorkerGeneration(
         expectedGeneration: String,
-        actual: io.mazewall.portal.PortalWorkerGeneration,
+        actual: io.mazewall.portal.spi.PortalWorkerGeneration,
     ) {
         require(expectedGeneration == "${actual.inputs}:${actual.manifests}:${actual.runtime}") {
             "actual worker inputs do not match required launch generation"
@@ -385,10 +385,10 @@ public object PortalWorkerMain {
     internal data class RequiredStartup(
         val session: String,
         val pid: Long,
-        val generation: io.mazewall.portal.PortalWorkerGeneration,
+        val generation: io.mazewall.portal.spi.PortalWorkerGeneration,
         val launchIdentity: String,
         val resources: String,
-        val isolatedLaunch: io.mazewall.portal.PortalIsolatedLaunchIdentity?,
+        val isolatedLaunch: io.mazewall.portal.spi.PortalIsolatedLaunchIdentity?,
         val deadline: io.mazewall.platform.lifecycle.Deadline,
         val maxResponseBytes: Int = PortalFrame.MAX_PAYLOAD,
     ) {
@@ -407,9 +407,9 @@ public object PortalWorkerMain {
     internal class StartupHooks(
         val publishPending: () -> Unit = ::publishParentAuthPending,
         val currentPid: () -> Long = { ProcessHandle.current().pid() },
-        val checkLaunch: (io.mazewall.portal.PortalLaunchContract, Long, Boolean) -> Unit = ::verifyLaunchContract,
+        val checkLaunch: (io.mazewall.portal.spi.PortalLaunchContract, Long, Boolean) -> Unit = ::verifyLaunchContract,
         val measureResources: (Long, Boolean, Int?, Boolean) -> String = ::measureStartupResources,
-        val captureGeneration: (Array<String>, String?, RawPortalWorkerConfig?) -> io.mazewall.portal.PortalWorkerGeneration = { a, g, r ->
+        val captureGeneration: (Array<String>, String?, RawPortalWorkerConfig?) -> io.mazewall.portal.spi.PortalWorkerGeneration = { a, g, r ->
             captureRequiredGeneration(a, g, r)
         },
     )
@@ -434,7 +434,7 @@ public object PortalWorkerMain {
         val deadline = io.mazewall.platform.lifecycle.Deadline
             .afterMillis(requireNotNull(parent.timeoutMs))
         hooks.publishPending()
-        val launch = io.mazewall.portal.PortalLaunchContract
+        val launch = io.mazewall.portal.spi.PortalLaunchContract
             .fromArgument(requireNotNull(parent.launchContractArg))
         val pid = hooks.currentPid()
         hooks.checkLaunch(launch, pid, preExecLandlock)
@@ -442,10 +442,10 @@ public object PortalWorkerMain {
         val resources = hooks.measureResources(pid, parent.requireCgroup, maxOpenFiles, preExecLandlock)
         val permit =
             if (parent.isolatedLaunchId == null) {
-                io.mazewall.portal.PortalParentAuthorization
+                io.mazewall.portal.spi.PortalParentAuthorization
                     .accept(authorization, session, pid, launch.identity, resources)
             } else {
-                io.mazewall.portal.PortalParentAuthorization
+                io.mazewall.portal.spi.PortalParentAuthorization
                     .acceptIsolated(authorization, session, pid, launch.identity, resources, parent.isolatedLaunchId)
             }
         channel.configureTransportBounds(
@@ -477,7 +477,7 @@ public object PortalWorkerMain {
     }
 
     private fun verifyLaunchContract(
-        launch: io.mazewall.portal.PortalLaunchContract,
+        launch: io.mazewall.portal.spi.PortalLaunchContract,
         pid: Long,
         preExecLandlock: Boolean,
     ) {
@@ -495,10 +495,10 @@ public object PortalWorkerMain {
         preExecLandlock: Boolean,
     ): String =
         if (preExecLandlock) {
-            io.mazewall.portal.PortalParentResources
+            io.mazewall.portal.spi.PortalParentResources
                 .measureWorkerPreExec(requireCgroup, maxOpenFiles)
         } else {
-            io.mazewall.portal.PortalParentResources
+            io.mazewall.portal.spi.PortalParentResources
                 .measure(pid, requireCgroup, maxOpenFiles)
         }
 
@@ -636,12 +636,12 @@ public object PortalWorkerMain {
         classpath: String = System.getProperty("java.class.path"),
         classLoader: ClassLoader = PortalWorkerMain::class.java.classLoader,
         loadManifests: (ClassLoader) -> List<io.mazewall.portal.PortalServiceManifest> =
-            io.mazewall.portal.PortalServiceManifestCatalog::load,
-        captureRaw: (String, RawPortalWorkerConfig, ClassLoader) -> io.mazewall.portal.PortalWorkerGeneration =
+            io.mazewall.portal.spi.PortalServiceManifestCatalog::load,
+        captureRaw: (String, RawPortalWorkerConfig, ClassLoader) -> io.mazewall.portal.spi.PortalWorkerGeneration =
             RawPortalWorkerBootstrap::captureGeneration,
-        captureStandard: (String, Path?, List<io.mazewall.portal.PortalServiceManifest>) -> io.mazewall.portal.PortalWorkerGeneration =
-            io.mazewall.portal.PortalWorkerGeneration::capture,
-    ): io.mazewall.portal.PortalWorkerGeneration {
+        captureStandard: (String, Path?, List<io.mazewall.portal.PortalServiceManifest>) -> io.mazewall.portal.spi.PortalWorkerGeneration =
+            io.mazewall.portal.spi.PortalWorkerGeneration::capture,
+    ): io.mazewall.portal.spi.PortalWorkerGeneration {
         val actual =
             if (rawConfig != null) {
                 captureRaw(classpath, rawConfig, classLoader)
@@ -671,7 +671,7 @@ private class PortalWorkerStartupChannel(
         channel.configureTransportBounds(sendPayloadLimit, receivePayloadLimit, capabilityLimit)
     }
 
-    override fun checkStartupDescriptors(launch: io.mazewall.portal.PortalLaunchContract) {
+    override fun checkStartupDescriptors(launch: io.mazewall.portal.spi.PortalLaunchContract) {
         channel.checkStartupDescriptors(launch)
     }
 
@@ -689,7 +689,7 @@ private class ChannelWorkerTransport(
 ) : PortalWorkerTransport {
     override fun receive(): PortalWorkerReceive = receiveWorkerFrame { channel.receive(idleTimeoutMs) }
 
-    override fun send(frame: io.mazewall.portal.PortalFrame) {
+    override fun send(frame: io.mazewall.portal.spi.PortalFrame) {
         channel.send(frame)
     }
 

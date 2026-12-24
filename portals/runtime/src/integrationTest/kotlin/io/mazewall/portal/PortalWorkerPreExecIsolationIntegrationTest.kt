@@ -7,6 +7,12 @@ import io.mazewall.platform.process.JvmChildSpec
 import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.RealSocketManager
+import io.mazewall.portal.internal.PortalPreExecLauncher
+import io.mazewall.portal.spi.PortalOpenFileLimit
+import io.mazewall.portal.spi.PortalServiceManifestCodec
+import io.mazewall.portal.spi.PortalWorkerLaunch
+import io.mazewall.portal.spi.WorkerBundleMaterializer
+import io.mazewall.portal.wire.PortalMethod
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -258,7 +264,7 @@ class PortalWorkerPreExecIsolationIntegrationTest {
             package fixture;
             import java.nio.charset.StandardCharsets;
             import java.util.List;
-            @io.mazewall.portal.PortalGeneratedContract(schemaId = "pre-exec-probe-fixture")
+            @io.mazewall.portal.wire.PortalGeneratedContract(schemaId = "pre-exec-probe-fixture")
             public class PreExecProbeDispatcher {
                 public static final PreExecProbeDispatcher INSTANCE = new PreExecProbeDispatcher();
                 public int[] getMETHOD_IDS() { return new int[] { 4242 }; }

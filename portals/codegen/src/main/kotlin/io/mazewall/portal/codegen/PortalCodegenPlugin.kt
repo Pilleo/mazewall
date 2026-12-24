@@ -2,8 +2,8 @@ package io.mazewall.portal.codegen
 
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.MazewallInternal
-import io.mazewall.portal.PortalGeneratedNames
-import io.mazewall.portal.PortalServiceManifestCatalog
+import io.mazewall.portal.spi.PortalGeneratedNames
+import io.mazewall.portal.spi.PortalServiceManifestCatalog
 import io.mazewall.portal.worker.PortalWorkerMain
 import org.gradle.api.Action
 import org.gradle.api.DefaultTask
@@ -205,7 +205,7 @@ public abstract class GeneratePortalStubsTask : DefaultTask() {
         Files.createDirectories(file.parent)
         Files.writeString(
             file,
-            io.mazewall.portal.PortalServiceManifestCodec
+            io.mazewall.portal.spi.PortalServiceManifestCodec
             .encode(manifest),
         )
     }

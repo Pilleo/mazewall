@@ -40,7 +40,7 @@ class PortalGeneratedDescriptorTest {
             assertContentEquals(
                 byteArrayOf(9),
                 builder.build().dispatchOrNull(
-                    io.mazewall.portal.PortalMethod
+                    io.mazewall.portal.wire.PortalMethod
                 .Generated(1100),
                     byteArrayOf(9),
                     emptyList(),
@@ -90,7 +90,7 @@ class PortalGeneratedDescriptorTest {
             assertContentEquals(
                 byteArrayOf(9),
                 builder.build().dispatchOrNull(
-                    io.mazewall.portal.PortalMethod
+                    io.mazewall.portal.wire.PortalMethod
                     .Generated(1100),
                         byteArrayOf(9),
                     emptyList(),
@@ -119,7 +119,7 @@ class PortalGeneratedDescriptorTest {
         schemaId: String,
         implementationName: String = PublishedTableEchoServiceImpl::class.java.name,
     ): String =
-        io.mazewall.portal.PortalServiceManifestCodec.encode(
+        io.mazewall.portal.spi.PortalServiceManifestCodec.encode(
             io.mazewall.portal.PortalServiceManifest(
                 serviceId = io.mazewall.portal.PortalServiceId("published-echo"),
                 contractName = PublishedTableEchoService::class.java.name,
@@ -139,7 +139,7 @@ class PortalGeneratedDescriptorTest {
         root.resolve("services").createDirectories()
         root.resolve("services.index").writeText("published-echo\n")
         val manifest =
-            io.mazewall.portal.PortalServiceManifestCodec.encode(
+            io.mazewall.portal.spi.PortalServiceManifestCodec.encode(
                 io.mazewall.portal.PortalServiceManifest(
                     serviceId = io.mazewall.portal.PortalServiceId("published-echo"),
                     contractName = PublishedTableEchoService::class.java.name,
@@ -263,7 +263,7 @@ class PortalGeneratedDescriptorTest {
         serviceId: String,
         workerArtifact: String,
     ): String =
-        io.mazewall.portal.PortalServiceManifestCodec.encode(
+        io.mazewall.portal.spi.PortalServiceManifestCodec.encode(
             io.mazewall.portal.PortalServiceManifest(
                 serviceId = io.mazewall.portal.PortalServiceId(serviceId),
                 contractName = "fixture.$serviceId.Contract",

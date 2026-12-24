@@ -1,5 +1,7 @@
 package io.mazewall.portal
 
+import io.mazewall.portal.internal.PortalReplacementDecision
+import io.mazewall.portal.internal.PortalReplacementMachine
 import org.junit.jupiter.api.Test
 import java.time.Duration
 import kotlin.test.assertEquals

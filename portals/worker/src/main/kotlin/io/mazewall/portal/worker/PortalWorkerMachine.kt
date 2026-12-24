@@ -1,8 +1,8 @@
 package io.mazewall.portal.worker
 
-import io.mazewall.portal.PortalFrame
-import io.mazewall.portal.PortalKind
-import io.mazewall.portal.PortalPayload
+import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.spi.PortalKind
+import io.mazewall.portal.spi.PortalPayload
 
 /** Pure worker RPC lifecycle; socket I/O and received descriptor ownership stay in the serve loop. */
 internal sealed interface PortalWorkerState {

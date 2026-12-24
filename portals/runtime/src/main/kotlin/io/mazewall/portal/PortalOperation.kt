@@ -3,6 +3,8 @@
 package io.mazewall.portal
 
 import io.mazewall.platform.lifecycle.MazewallInternal
+import io.mazewall.portal.wire.PortalMethod
+import io.mazewall.portal.wire.PortalRequestWriter
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 

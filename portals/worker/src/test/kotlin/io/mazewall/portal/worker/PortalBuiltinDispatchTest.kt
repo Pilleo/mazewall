@@ -11,7 +11,7 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.TestFileDescriptors
 import io.mazewall.portal.Capability
-import io.mazewall.portal.PortalMethod
+import io.mazewall.portal.wire.PortalMethod
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments

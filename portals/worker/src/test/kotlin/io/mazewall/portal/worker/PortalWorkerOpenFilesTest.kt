@@ -6,7 +6,7 @@ import io.mazewall.ffi.memory.writeLong
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.NativeProcess
-import io.mazewall.portal.PortalOpenFileLimit
+import io.mazewall.portal.spi.PortalOpenFileLimit
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments

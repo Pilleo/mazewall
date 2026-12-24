@@ -9,6 +9,14 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.portal.internal.PortalOperationOwner
+import io.mazewall.portal.internal.PortalRequestByteBudget
+import io.mazewall.portal.internal.PortalSnapshotResources
+import io.mazewall.portal.spi.PortalGrantIssuer
+import io.mazewall.portal.spi.PortalGrantProvenance
+import io.mazewall.portal.spi.PortalGrantTransfer
+import io.mazewall.portal.spi.openGrantedRead
+import io.mazewall.portal.wire.PortalMethod
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.IOException

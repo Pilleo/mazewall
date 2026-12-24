@@ -1,5 +1,10 @@
 package io.mazewall.portal
 
+import io.mazewall.portal.internal.PortalIsolatedLauncherSessionEffect
+import io.mazewall.portal.internal.PortalIsolatedLauncherSessionEvent
+import io.mazewall.portal.internal.PortalIsolatedLauncherSessionMachine
+import io.mazewall.portal.internal.PortalIsolatedLauncherSessionState
+import io.mazewall.portal.internal.requireAdvanced
 import org.junit.jupiter.api.Test
 import java.util.UUID
 import kotlin.test.assertEquals

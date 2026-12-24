@@ -6,4 +6,9 @@ module io.mazewall.portal.runtime {
     requires jdk.net;
 
     exports io.mazewall.portal;
+    exports io.mazewall.portal.wire;
+
+    exports io.mazewall.portal.spi to
+        io.mazewall.portal.worker,
+        io.mazewall.portal.codegen;
 }

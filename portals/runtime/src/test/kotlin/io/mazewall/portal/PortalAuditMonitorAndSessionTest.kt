@@ -2,6 +2,8 @@ package io.mazewall.portal
 
 import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.portal.internal.PortalAuditMonitor
+import io.mazewall.portal.internal.PortalAuditSession
 import org.junit.jupiter.api.Test
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress

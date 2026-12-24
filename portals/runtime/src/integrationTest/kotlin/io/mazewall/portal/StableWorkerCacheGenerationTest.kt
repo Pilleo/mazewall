@@ -2,6 +2,11 @@ package io.mazewall.portal
 
 import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
+import io.mazewall.portal.spi.PortalMeasurementBudget
+import io.mazewall.portal.spi.PortalPeerClosedException
+import io.mazewall.portal.spi.PortalWorkerGeneration
+import io.mazewall.portal.spi.PortalWorkerLaunch
+import io.mazewall.portal.spi.WorkerBundleMaterializer
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir

@@ -2,6 +2,11 @@ package io.mazewall.portal
 
 import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.socket.RealSocketManager
+import io.mazewall.portal.spi.PortalChannel
+import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.spi.PortalKind
+import io.mazewall.portal.wire.PortalMethod
+import io.mazewall.portal.wire.PortalRequestWriter
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.net.UnixDomainSocketAddress

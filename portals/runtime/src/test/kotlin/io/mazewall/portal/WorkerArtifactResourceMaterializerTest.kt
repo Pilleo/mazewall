@@ -1,5 +1,7 @@
 package io.mazewall.portal
 
+import io.mazewall.portal.spi.WorkerArtifactResourceMaterializer
+import io.mazewall.portal.spi.WorkerBundleMaterializer
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files

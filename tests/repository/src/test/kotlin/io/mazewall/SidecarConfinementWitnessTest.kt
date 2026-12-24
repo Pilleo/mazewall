@@ -91,7 +91,7 @@ internal class SidecarConfinementWitnessTest {
                     ),
                 "io.mazewall.profiler.strace.StraceWorkloadRunner" to
                     EntrypointClassification.NonSidecarEntrypoint("Developer strace workload harness"),
-                "io.mazewall.portal.PortalIsolatedLauncherMain" to
+                "io.mazewall.portal.internal.PortalIsolatedLauncherMain" to
                     EntrypointClassification.NonSidecarEntrypoint("Root operator launcher service that spawns confined workers"),
                 "io.mazewall.sbob.core.internal.JdkSinkCatalogGeneratorMain" to
                     EntrypointClassification.NonSidecarEntrypoint("Build-time offline JDK sink catalog generator"),

@@ -12,6 +12,51 @@ import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
+import io.mazewall.portal.internal.AcquiredWorker
+import io.mazewall.portal.internal.BROKER_POLL_SLICE_MS
+import io.mazewall.portal.internal.BrokerCallContext
+import io.mazewall.portal.internal.BrokerCleanupFailure
+import io.mazewall.portal.internal.BrokerCloseResult
+import io.mazewall.portal.internal.BrokerRegistries
+import io.mazewall.portal.internal.BrokerSpawnContext
+import io.mazewall.portal.internal.BrokerSpawnState
+import io.mazewall.portal.internal.CloseOperation
+import io.mazewall.portal.internal.ClosePreparation
+import io.mazewall.portal.internal.IncompleteBrokerCleanupException
+import io.mazewall.portal.internal.PortalBrokerPolicy
+import io.mazewall.portal.internal.PortalCallAdmission
+import io.mazewall.portal.internal.PortalCgroupController
+import io.mazewall.portal.internal.PortalInvocationRetirement
+import io.mazewall.portal.internal.PortalOperationOwner
+import io.mazewall.portal.internal.PortalSnapshotResources
+import io.mazewall.portal.internal.PortalWorkerLaunchHandle
+import io.mazewall.portal.internal.RealPortalCgroupController
+import io.mazewall.portal.internal.SlotDestroyer
+import io.mazewall.portal.internal.StartupHandshake
+import io.mazewall.portal.internal.StartupRetirement
+import io.mazewall.portal.internal.WorkerLaunchPreparer
+import io.mazewall.portal.internal.WorkerOwnership
+import io.mazewall.portal.internal.WorkerSlot
+import io.mazewall.portal.internal.awaitBrokerCloseOperation
+import io.mazewall.portal.internal.awaitBrokerStartup
+import io.mazewall.portal.internal.awaitMaintenance
+import io.mazewall.portal.internal.callAdmittedFlow
+import io.mazewall.portal.internal.raiseBrokerFailure
+import io.mazewall.portal.internal.spawnWorkerFlow
+import io.mazewall.portal.spi.CleanupCollector
+import io.mazewall.portal.spi.PortalGenerationCaptures
+import io.mazewall.portal.spi.PortalGrantProvenance
+import io.mazewall.portal.spi.PortalInternalMethods
+import io.mazewall.portal.spi.PortalLaunchPreparationMode
+import io.mazewall.portal.spi.PortalWorkerLaunch
+import io.mazewall.portal.spi.ProcessBrokerLifecycle
+import io.mazewall.portal.spi.ProcessBrokerLifecycleEvent
+import io.mazewall.portal.spi.ProcessBrokerLifecycleMachine
+import io.mazewall.portal.spi.ProcessBrokerLifecycleTransition
+import io.mazewall.portal.spi.openGrantedRead
+import io.mazewall.portal.wire.PortalMethod
+import io.mazewall.portal.wire.PortalRequestWriter
+import io.mazewall.portal.wire.PortalWireBroker
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
@@ -58,6 +103,7 @@ internal class PortalBrokerHandle(
  * Closing stops admission and drains those owners. Failed cleanup is reported and remains
  * retryable; a caller must retain the broker until close succeeds.
  */
+@MazewallInternal
 public class ProcessBroker internal constructor(
     private val limits: PortalRuntimeLimits = PortalRuntimeLimits(),
     sockets: SocketManager = RealSocketManager,
@@ -69,7 +115,8 @@ public class ProcessBroker internal constructor(
     private val policy: PortalBrokerPolicy = PortalBrokerPolicy(),
     workerLaunch: PortalWorkerLaunch? = null,
     launchProfile: PortalLaunchProfile = PortalLaunchProfile(),
-) : AutoCloseable {
+) : AutoCloseable,
+    PortalWireBroker {
     @MazewallInternal
     public constructor(
         limits: PortalRuntimeLimits = PortalRuntimeLimits(),
@@ -115,6 +162,7 @@ public class ProcessBroker internal constructor(
         }
     }
 
+    @MazewallInternal
     public companion object {
         // The encoded value, immutable frame storage, write copy and native write buffer.
         private const val OWNED_WIRE_COPIES = 4L
@@ -346,7 +394,7 @@ public class ProcessBroker internal constructor(
      * exceptions thrown after wire decoding preserve their identity without discarding a healthy
      * worker.
      */
-    public fun <T> invokeValidated(
+    public override fun <T> invokeValidated(
         method: PortalMethod,
         payload: ByteArray,
         vararg granted: Capability.ReadFd,
@@ -354,7 +402,7 @@ public class ProcessBroker internal constructor(
     ): T = call(method, payload, granted.toList(), decodeReply)
 
     /** Generated stub entry point. Admission precedes application getters and encoder allocation. */
-    public fun <T> invokeEncoded(
+    public override fun <T> invokeEncoded(
         method: PortalMethod,
         vararg granted: Capability.ReadFd,
         encode: (PortalRequestWriter) -> Unit,
@@ -363,10 +411,10 @@ public class ProcessBroker internal constructor(
 
     /** Generated entry for DTO replies. Materialization runs after returning the worker to its pool. */
     @MazewallInternal
-    public fun <T> invokeReconstructed(
+    public override fun <T> invokeReconstructed(
         method: PortalMethod,
         vararg granted: Capability.ReadFd,
-        encode: ((PortalRequestWriter) -> Unit)? = null,
+        encode: ((PortalRequestWriter) -> Unit)?,
         decodeReply: (ByteArray) -> (() -> T),
     ): T =
         if (encode == null) {
@@ -748,35 +796,3 @@ public class ProcessBroker internal constructor(
         throw PortalCallException(failed.reason, PortalInvocationEvidence.NOT_STARTED)
     }
 }
-
-private fun awaitBrokerStartup(
-    completion: CountDownLatch?,
-    deadline: Deadline,
-): Boolean {
-    if (completion == null || completion.count == 0L) return true
-    return try {
-        completion.await(deadline.remainingMillis().coerceAtLeast(0).toLong(), TimeUnit.MILLISECONDS)
-    } catch (_: InterruptedException) {
-        Thread.currentThread().interrupt()
-        false
-    }
-}
-
-private fun awaitBrokerCloseOperation(operation: CloseOperation): BrokerCloseResult =
-    try {
-        val remaining = operation.deadline
-            .remainingMillis()
-            .coerceAtLeast(0)
-            .toLong()
-        operation.result.get(remaining, TimeUnit.MILLISECONDS)
-    } catch (interrupted: InterruptedException) {
-        Thread.currentThread().interrupt()
-        throw PortalCallException("interrupted while waiting for broker cleanup", cause = interrupted)
-    } catch (timedOut: TimeoutException) {
-        throw IncompleteBrokerCleanupException(
-            "ProcessBroker close did not finish before its shared deadline",
-            listOf(BrokerCleanupFailure("concurrent broker close", timedOut)),
-        )
-    } catch (failed: ExecutionException) {
-        throw (failed.cause ?: failed)
-    }

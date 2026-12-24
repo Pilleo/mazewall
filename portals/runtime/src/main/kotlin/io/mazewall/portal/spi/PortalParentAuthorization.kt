@@ -1,0 +1,305 @@
+package io.mazewall.portal.spi
+import io.mazewall.platform.lifecycle.MazewallInternal
+import io.mazewall.portal.PortalLaunchProfile
+import io.mazewall.portal.wire.PortalMethod
+
+/** Parent sends this only after required parent-side resource setup has succeeded. */
+@MazewallInternal
+public data class PortalParentAuthorization(
+    public val session: String,
+    public val childPid: Long,
+    public val launch: String,
+    public val resources: String = "none",
+    public val isolatedLaunch: PortalIsolatedLaunchIdentity? = null,
+    public val maxRequestBytes: Int = PortalFrame.MAX_PAYLOAD,
+    public val maxResponseBytes: Int = PortalFrame.MAX_PAYLOAD,
+    public val maxCapabilities: Int = PortalFrame.MAX_FDS,
+) {
+    public constructor(session: String, childPid: Long) : this(session, childPid, PortalLaunchProfile().contract().identity)
+
+    private val hasCustomTransportBounds: Boolean
+        get() =
+            maxRequestBytes != PortalFrame.MAX_PAYLOAD ||
+                maxResponseBytes != PortalFrame.MAX_PAYLOAD ||
+                maxCapabilities != PortalFrame.MAX_FDS
+
+    init {
+        require(session.matches(Regex("[0-9a-f]{32}"))) { "invalid parent startup session" }
+        require(childPid > 0) { "invalid parent-authorized child PID" }
+        require(launch.matches(Regex("[0-9a-f]{64}"))) { "invalid parent-authorized launch identity" }
+        require(resources == "none" || resources.matches(Regex("[0-9a-f]{64}"))) { "invalid parent resource identity" }
+        require(maxRequestBytes in 1..PortalFrame.MAX_PAYLOAD) { "invalid parent-authorized maxRequestBytes" }
+        require(maxResponseBytes in 1..PortalFrame.MAX_PAYLOAD) { "invalid parent-authorized maxResponseBytes" }
+        require(maxCapabilities in 0..PortalFrame.MAX_FDS) { "invalid parent-authorized maxCapabilities" }
+    }
+
+    public fun frame(): PortalFrame = PortalFrame(PortalKind.Request, 0, METHOD, record(), 0)
+
+    private fun record(): ByteArray =
+        AsciiRecordCodec.encode {
+            AsciiRecordCodec.appendField(this, "format", if (isolatedLaunch == null) "2" else "3")
+            AsciiRecordCodec.appendField(this, "session", session)
+            AsciiRecordCodec.appendField(this, "childPid", childPid)
+            isolatedLaunch?.let { append(it.recordFields()) }
+            AsciiRecordCodec.appendField(this, "launch", launch)
+            AsciiRecordCodec.appendField(this, "resources", resources)
+            if (hasCustomTransportBounds) {
+                AsciiRecordCodec.appendField(this, "maxRequestBytes", maxRequestBytes)
+                AsciiRecordCodec.appendField(this, "maxResponseBytes", maxResponseBytes)
+                AsciiRecordCodec.appendField(this, "maxCapabilities", maxCapabilities)
+            }
+        }
+
+    public fun acknowledgement(): PortalFrame = PortalFrame(PortalKind.Response, 0, METHOD, frame().payload, 0)
+
+    @MazewallInternal
+    public companion object {
+        public val METHOD: PortalMethod.Generated = PortalInternalMethods.PARENT_AUTHORIZATION
+
+        public fun accept(
+            frame: PortalFrame,
+            expectedSession: String,
+            actualPid: Long,
+            expectedLaunch: String = PortalLaunchProfile().contract().identity,
+            expectedResources: String = "none",
+            expectedIsolatedLaunch: PortalIsolatedLaunchIdentity? = null,
+            expectedMaxRequestBytes: Int? = null,
+            expectedMaxResponseBytes: Int? = null,
+            expectedMaxCapabilities: Int? = null,
+        ): PortalParentAuthorization {
+            val actual = decode(frame, PortalKind.Request)
+            val boundsMatch =
+                (expectedMaxRequestBytes == null || actual.maxRequestBytes == expectedMaxRequestBytes) &&
+                    (expectedMaxResponseBytes == null || actual.maxResponseBytes == expectedMaxResponseBytes) &&
+                    (expectedMaxCapabilities == null || actual.maxCapabilities == expectedMaxCapabilities)
+            require(
+                PortalParentGate.evaluate(
+                    PortalParentGatePhase.WAITING,
+                    actual.session == expectedSession &&
+                        actual.childPid == actualPid &&
+                        actual.launch == expectedLaunch &&
+                        actual.resources == expectedResources &&
+                        actual.isolatedLaunch == expectedIsolatedLaunch &&
+                        boundsMatch,
+                ) == PortalParentGatePhase.AUTHORIZED,
+            ) {
+                "parent startup authorization does not match this session and child"
+            }
+            return actual
+        }
+
+        public fun acceptAcknowledgement(
+            frame: PortalFrame,
+            expectedSession: String,
+            actualPid: Long,
+            expectedLaunch: String = PortalLaunchProfile().contract().identity,
+            expectedResources: String = "none",
+            expectedIsolatedLaunch: PortalIsolatedLaunchIdentity? = null,
+            expectedMaxRequestBytes: Int = PortalFrame.MAX_PAYLOAD,
+            expectedMaxResponseBytes: Int = PortalFrame.MAX_PAYLOAD,
+            expectedMaxCapabilities: Int = PortalFrame.MAX_FDS,
+        ): PortalParentAuthorization =
+            acceptExpected(
+            frame,
+            PortalParentAuthorization(
+                expectedSession,
+                actualPid,
+                expectedLaunch,
+                expectedResources,
+                expectedIsolatedLaunch,
+                expectedMaxRequestBytes,
+                expectedMaxResponseBytes,
+                expectedMaxCapabilities,
+            ),
+            PortalKind.Response,
+        )
+
+        public fun acceptIsolated(
+            frame: PortalFrame,
+            expectedSession: String,
+            actualPid: Long,
+            expectedLaunch: String,
+            expectedResources: String,
+            expectedLaunchId: java.util.UUID,
+        ): PortalParentAuthorization {
+            val actual = decode(frame, PortalKind.Request)
+            require(
+                PortalParentGate.evaluate(
+                    PortalParentGatePhase.WAITING,
+                    actual.session == expectedSession &&
+                        actual.childPid == actualPid &&
+                        actual.launch == expectedLaunch &&
+                        actual.resources == expectedResources &&
+                        actual.isolatedLaunch?.launchId == expectedLaunchId,
+                ) == PortalParentGatePhase.AUTHORIZED,
+            ) {
+                "parent startup authorization does not match isolated launch"
+            }
+            return actual
+        }
+
+        private fun acceptExpected(
+            frame: PortalFrame,
+            expected: PortalParentAuthorization,
+            expectedKind: PortalKind,
+        ): PortalParentAuthorization {
+            val actual = decode(frame, expectedKind)
+            require(
+                PortalParentGate.evaluate(
+                    PortalParentGatePhase.WAITING,
+                    actual == expected,
+                ) ==
+                    PortalParentGatePhase.AUTHORIZED,
+            ) {
+                "parent startup authorization does not match this session and child"
+            }
+            return expected
+        }
+
+        private fun decode(
+            frame: PortalFrame,
+            expectedKind: PortalKind,
+        ): PortalParentAuthorization {
+            require(frame.kind == expectedKind && frame.requestId == 0 && frame.method == METHOD && frame.fdCount == 0) {
+                "expected parent startup control frame"
+            }
+            require(frame.payload.size <= PortalChannel.MAX_CONTROL_BYTES) { "oversized parent startup authorization" }
+            val bytes = frame.payload.copyToByteArray()
+            val lines = AsciiRecordCodec.decodeLines(bytes, "parent startup authorization")
+            val isolated = lines.firstOrNull() == "format=3"
+            val baseKeys =
+                if (isolated) {
+                    listOf("format", "session", "childPid", "launchId", "brokerVisiblePid", "launch", "resources")
+                } else {
+                    listOf("format", "session", "childPid", "launch", "resources")
+                }
+            val hasBounds = lines.size == baseKeys.size + 3
+            val expectedKeys =
+                if (hasBounds) {
+                    baseKeys + listOf("maxRequestBytes", "maxResponseBytes", "maxCapabilities")
+                } else {
+                    baseKeys
+                }
+            val values = AsciiRecordCodec.decodeFieldValues(lines, expectedKeys, "parent startup authorization")
+            require(values[0] == if (isolated) "3" else "2") { "unsupported parent startup authorization format" }
+            val childPid = AsciiRecordCodec.decodePositivePid(values[2], "parent-authorized PID")
+            val isolatedIdentity =
+                if (isolated) {
+                    PortalIsolatedLaunchIdentity(
+                        AsciiRecordCodec.decodeUuid(values[3], "isolated launch"),
+                        AsciiRecordCodec.decodePositivePid(values[4], "parent-authorized PID"),
+                    )
+                } else {
+                    null
+                }
+            val tail = if (isolated) 5 else 3
+            val (maxRequestBytes, maxResponseBytes, maxCapabilities) = decodeTransportBounds(values, tail + 2, hasBounds)
+            val permit =
+                PortalParentAuthorization(
+                    session = values[1],
+                    childPid = childPid,
+                    launch = values[tail],
+                    resources = values[tail + 1],
+                    isolatedLaunch = isolatedIdentity,
+                    maxRequestBytes = maxRequestBytes,
+                    maxResponseBytes = maxResponseBytes,
+                    maxCapabilities = maxCapabilities,
+                )
+            require(permit.record().contentEquals(bytes)) { "noncanonical parent startup authorization" }
+            return permit
+        }
+
+        private fun decodeTransportBounds(
+            values: List<String>,
+            startIndex: Int,
+            hasBounds: Boolean,
+        ): Triple<Int, Int, Int> =
+            if (hasBounds) {
+                Triple(
+                    decodeStrictInt(values[startIndex], "maxRequestBytes"),
+                    decodeStrictInt(values[startIndex + 1], "maxResponseBytes"),
+                    decodeStrictInt(values[startIndex + 2], "maxCapabilities"),
+                )
+            } else {
+                Triple(PortalFrame.MAX_PAYLOAD, PortalFrame.MAX_PAYLOAD, PortalFrame.MAX_FDS)
+            }
+
+        private fun decodeStrictInt(
+            raw: String,
+            label: String,
+        ): Int =
+            raw.toIntOrNull()?.takeIf { it.toString() == raw }
+                ?: throw IllegalArgumentException("invalid parent-authorized $label")
+    }
+}
+
+internal enum class PortalParentGatePhase { WAITING, AUTHORIZED, REJECTED }
+
+/** Required membership is observed in procfs on both sides after genuine parent setup. */
+@MazewallInternal
+public object PortalParentResources {
+    public fun measure(
+        pid: Long,
+        required: Boolean,
+        maxOpenFiles: Int? = null,
+    ): String {
+        val membership = if (required) membership(pid) else ""
+        val files = maxOpenFiles?.let { PortalOpenFileLimit.verify(pid, it) }
+        if (files == null) return if (required) launchDigest(membership) else "none"
+        return launchDigest("${membership}nofile=${files.soft}:${files.hard}\n")
+    }
+
+    public fun measureBrokerPreExec(
+        pid: Long,
+        requireCgroup: Boolean,
+        maxOpenFiles: Int? = null,
+    ): String {
+        if (requireCgroup) {
+            val _ = membership(pid)
+        }
+        val files = maxOpenFiles?.let { PortalOpenFileLimit.verify(pid, it) }
+        return preExecDigest(requireCgroup, files)
+    }
+
+    public fun measureWorkerPreExec(
+        requireCgroup: Boolean,
+        maxOpenFiles: Int? = null,
+    ): String {
+        val files = maxOpenFiles?.let { PortalOpenFileLimit.verifySelfWithoutProc(it) }
+        return preExecDigest(requireCgroup, files)
+    }
+
+    internal fun preExecDigest(
+        requireCgroup: Boolean,
+        files: PortalOpenFileLimit?,
+    ): String {
+        if (!requireCgroup && files == null) return "none"
+        val raw = buildString {
+            if (requireCgroup) append("cgroup=broker-verified\n")
+            if (files != null) append("nofile=${files.soft}:${files.hard}\n")
+        }
+        return launchDigest(raw)
+    }
+
+    private fun membership(pid: Long): String {
+        val actual = java.nio.file.Files
+            .readString(
+                java.nio.file.Path
+                .of("/proc/$pid/cgroup"),
+            )
+        require(actual.lineSequence().any { it.startsWith("0::/") && it != "0::/" }) { "required worker cgroup v2 membership is absent" }
+        return actual
+    }
+}
+
+internal object PortalParentGate {
+    fun evaluate(
+        phase: PortalParentGatePhase,
+        matches: Boolean,
+    ): PortalParentGatePhase =
+        when (phase) {
+        PortalParentGatePhase.WAITING -> if (matches) PortalParentGatePhase.AUTHORIZED else PortalParentGatePhase.REJECTED
+        PortalParentGatePhase.AUTHORIZED -> error("parent startup authorization already consumed")
+        PortalParentGatePhase.REJECTED -> PortalParentGatePhase.REJECTED
+    }
+}

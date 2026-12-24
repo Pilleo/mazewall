@@ -1,5 +1,6 @@
 package io.mazewall.portal
 
+import io.mazewall.portal.internal.PortalAuditMonitor
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
 import java.util.UUID

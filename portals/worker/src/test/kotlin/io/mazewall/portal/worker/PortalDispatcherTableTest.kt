@@ -6,7 +6,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.portal.Capability
-import io.mazewall.portal.PortalMethod
+import io.mazewall.portal.wire.PortalMethod
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
@@ -42,7 +42,7 @@ public object ClosingCapabilityPortalDispatcher {
 }
 
 @OptIn(io.mazewall.platform.lifecycle.MazewallInternal::class)
-@io.mazewall.portal.PortalGeneratedContract("sha256:test")
+@io.mazewall.portal.wire.PortalGeneratedContract("sha256:test")
 public object PublishedTableEchoServicePortalDispatcher {
     public val METHOD_IDS: IntArray = intArrayOf(1100)
 

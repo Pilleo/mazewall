@@ -1,6 +1,13 @@
 package io.mazewall.portal
 
 import io.mazewall.platform.fd.retireAfter
+import io.mazewall.portal.internal.LocalPortalCgroupController
+import io.mazewall.portal.internal.PortalCgroupHandle
+import io.mazewall.portal.internal.PortalIsolatedLauncherInstallation
+import io.mazewall.portal.internal.PortalIsolatedLauncherLock
+import io.mazewall.portal.internal.PortalIsolatedLauncherSocket
+import io.mazewall.portal.internal.attachRequired
+import io.mazewall.portal.spi.PosixPathTrust
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest

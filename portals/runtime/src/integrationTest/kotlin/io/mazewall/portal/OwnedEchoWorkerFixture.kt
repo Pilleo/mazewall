@@ -1,5 +1,12 @@
 package io.mazewall.portal
 
+import io.mazewall.portal.spi.PortalServiceManifestCodec
+import io.mazewall.portal.spi.PortalWorkerLaunch
+import io.mazewall.portal.spi.WorkerBundleMaterializer
+import io.mazewall.portal.wire.PortalCodec
+import io.mazewall.portal.wire.PortalGeneratedContract
+import io.mazewall.portal.wire.PortalMethod
+import io.mazewall.portal.wire.PortalWireBroker
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
@@ -20,7 +27,7 @@ interface SecondaryReplyService : ValidatedReplyService
 @OptIn(io.mazewall.platform.lifecycle.MazewallInternal::class)
 @PortalGeneratedContract("validated-reply-fixture")
 class SecondaryReplyServicePortalStub(
-    broker: ProcessBroker,
+    broker: PortalWireBroker,
 ) : SecondaryReplyService {
     private val delegate = ValidatedReplyServicePortalStub(broker)
 
@@ -30,7 +37,7 @@ class SecondaryReplyServicePortalStub(
 @OptIn(io.mazewall.platform.lifecycle.MazewallInternal::class)
 @PortalGeneratedContract("validated-reply-fixture")
 class ValidatedReplyServicePortalStub(
-    private val broker: ProcessBroker,
+    private val broker: PortalWireBroker,
 ) : ValidatedReplyService {
     override fun call(mode: String): String = callWithMethod(4242, mode)
 
@@ -114,7 +121,7 @@ internal fun validatedReplyWorkerBundle(
             import java.nio.ByteBuffer;
             import java.nio.ByteOrder;
             import java.nio.charset.StandardCharsets;
-            @io.mazewall.portal.PortalGeneratedContract(schemaId = "${manifest.schemaId}")
+            @io.mazewall.portal.wire.PortalGeneratedContract(schemaId = "${manifest.schemaId}")
             public class ValidatedReplyPortalDispatcher {
                 public static final ValidatedReplyPortalDispatcher INSTANCE = new ValidatedReplyPortalDispatcher();
                 public int[] getMETHOD_IDS() { return new int[] {4242}; }
@@ -163,7 +170,7 @@ internal fun validatedReplyWorkerBundle(
         """.trimIndent()
         sources["SecondaryReplyPortalDispatcher.java"] = """
             package fixture;
-            @io.mazewall.portal.PortalGeneratedContract(schemaId = "${additionalManifests.first().schemaId}")
+            @io.mazewall.portal.wire.PortalGeneratedContract(schemaId = "${additionalManifests.first().schemaId}")
             public class SecondaryReplyPortalDispatcher extends ValidatedReplyPortalDispatcher {
                 public static final SecondaryReplyPortalDispatcher INSTANCE = new SecondaryReplyPortalDispatcher();
                 public int[] getMETHOD_IDS() { return new int[] {4243}; }
@@ -281,7 +288,7 @@ internal fun ownedEchoWorkerFixture(
             "package fixture; public class OwnedEchoImpl implements io.mazewall.portal.OwnedEchoService { public OwnedEchoImpl() {} public String echo(String value) { return $echoExpression; } }",
         "OwnedEchoPortalDispatcher.java" to """
             package fixture;
-            @io.mazewall.portal.PortalGeneratedContract(schemaId = "${manifest.schemaId}")
+            @io.mazewall.portal.wire.PortalGeneratedContract(schemaId = "${manifest.schemaId}")
             public class OwnedEchoPortalDispatcher {
                 public static final OwnedEchoPortalDispatcher INSTANCE = new OwnedEchoPortalDispatcher();
                 public int[] getMETHOD_IDS() { return new int[] {4242}; }

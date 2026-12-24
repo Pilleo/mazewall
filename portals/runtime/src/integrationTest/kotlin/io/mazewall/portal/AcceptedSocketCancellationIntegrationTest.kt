@@ -12,6 +12,8 @@ import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
+import io.mazewall.portal.spi.CleanupCollector
+import io.mazewall.portal.spi.ProcessBrokerLifecycle
 import io.mazewall.testing.awaitCondition
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir

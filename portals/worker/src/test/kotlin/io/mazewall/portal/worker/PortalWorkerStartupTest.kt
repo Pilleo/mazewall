@@ -1,6 +1,6 @@
 package io.mazewall.portal.worker
 
-import io.mazewall.portal.PortalFrame
+import io.mazewall.portal.spi.PortalFrame
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import java.io.IOException

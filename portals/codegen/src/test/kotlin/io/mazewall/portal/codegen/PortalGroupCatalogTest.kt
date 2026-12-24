@@ -3,9 +3,9 @@ package io.mazewall.portal.codegen
 import io.mazewall.portal.PortalInstanceMode
 import io.mazewall.portal.PortalServiceId
 import io.mazewall.portal.PortalServiceManifest
-import io.mazewall.portal.PortalServiceManifestCodec
 import io.mazewall.portal.codegen.testapi.SampleFd
 import io.mazewall.portal.codegen.testapi.SampleGreeter
+import io.mazewall.portal.spi.PortalServiceManifestCodec
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest

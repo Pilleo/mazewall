@@ -10,6 +10,9 @@ import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
+import io.mazewall.portal.internal.IncompleteBrokerCleanupException
+import io.mazewall.portal.spi.PortalReadTimeoutException
+import io.mazewall.portal.spi.ProcessBrokerLifecycle
 import io.mazewall.testing.awaitCondition
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -279,7 +282,7 @@ class ProcessBrokerStartupCleanupIntegrationTest {
             closer.start()
             awaitCondition(java.time.Duration.ofSeconds(2), "close in awaitBrokerStartup for active launcher acquisition") {
                 val stack = closer.stackTrace
-                stack.any { it.className == "io.mazewall.portal.ProcessBrokerKt" && it.methodName.startsWith("awaitBrokerStartup") } &&
+                stack.any { it.className == "io.mazewall.portal.internal.ProcessBrokerSlotLifecycleKt" && it.methodName.startsWith("awaitBrokerStartup") } &&
                     stack.any { it.className == "java.util.concurrent.CountDownLatch" && it.methodName == "await" }
             }
             assertFalse(startup.isDone, "startup must still own the acquisition at interruption")
@@ -439,7 +442,7 @@ class ProcessBrokerStartupCleanupIntegrationTest {
             waiter.start()
             awaitCondition(java.time.Duration.ofSeconds(30), "concurrent closer joined shared close") {
                 val stack = waiter.stackTrace
-                stack.any { it.className == "io.mazewall.portal.ProcessBrokerKt" && it.methodName.startsWith("awaitBrokerCloseOperation") } &&
+                stack.any { it.className == "io.mazewall.portal.internal.ProcessBrokerSlotLifecycleKt" && it.methodName.startsWith("awaitBrokerCloseOperation") } &&
                     stack.any { it.className == "java.util.concurrent.CompletableFuture" && it.methodName == "get" }
             }
             releaseClose.countDown()
@@ -504,7 +507,7 @@ class ProcessBrokerStartupCleanupIntegrationTest {
             awaitCondition(java.time.Duration.ofSeconds(30), "close awaiting cancelled startup") {
                 val stack = closer.stackTrace
                 broker.lifecycleState() == ProcessBrokerLifecycle.Closing &&
-                    stack.any { it.className == "io.mazewall.portal.ProcessBrokerKt" && it.methodName.startsWith("awaitBrokerStartup") } &&
+                    stack.any { it.className == "io.mazewall.portal.internal.ProcessBrokerSlotLifecycleKt" && it.methodName.startsWith("awaitBrokerStartup") } &&
                     stack.any { it.className == "java.util.concurrent.CountDownLatch" && it.methodName == "await" }
             }
             assertFalse(closing.isDone, "close must join the startup owner before publishing Closed")

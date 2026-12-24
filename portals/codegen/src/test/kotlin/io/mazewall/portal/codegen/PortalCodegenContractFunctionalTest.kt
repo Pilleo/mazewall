@@ -1,19 +1,19 @@
 package io.mazewall.portal.codegen
 
 import io.mazewall.platform.socket.RealSocketManager
-import io.mazewall.portal.PortalChannel
-import io.mazewall.portal.PortalCodec
-import io.mazewall.portal.PortalFrame
-import io.mazewall.portal.PortalKind
-import io.mazewall.portal.PortalMethod
-import io.mazewall.portal.PortalPayload
 import io.mazewall.portal.PortalWorkerArtifact
-import io.mazewall.portal.WorkerBundleMaterializer
 import io.mazewall.portal.codegen.testapi.AbstractDtoService
 import io.mazewall.portal.codegen.testapi.KotlinDataDtoService
 import io.mazewall.portal.codegen.testapi.KotlinJvmRecordDtoService
 import io.mazewall.portal.codegen.testapi.MethodIdShadowService
 import io.mazewall.portal.codegen.testapi.NullableMemberDtoService
+import io.mazewall.portal.spi.PortalChannel
+import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.spi.PortalKind
+import io.mazewall.portal.spi.PortalPayload
+import io.mazewall.portal.spi.WorkerBundleMaterializer
+import io.mazewall.portal.wire.PortalCodec
+import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.worker.PortalWorkerMain
 import org.gradle.testkit.runner.TaskOutcome
 import org.gradle.testkit.runner.UnexpectedBuildFailure

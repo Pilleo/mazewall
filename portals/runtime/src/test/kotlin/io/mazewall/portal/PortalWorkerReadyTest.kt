@@ -1,5 +1,14 @@
 package io.mazewall.portal
 
+import io.mazewall.portal.spi.PortalChannel
+import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.spi.PortalIsolatedLaunchIdentity
+import io.mazewall.portal.spi.PortalKind
+import io.mazewall.portal.spi.PortalParentAuthorization
+import io.mazewall.portal.spi.PortalReadyGate
+import io.mazewall.portal.spi.PortalReadyPhase
+import io.mazewall.portal.spi.PortalWorkerGeneration
+import io.mazewall.portal.spi.PortalWorkerReady
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 

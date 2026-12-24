@@ -1,5 +1,6 @@
 package io.mazewall.portal
 
+import io.mazewall.portal.internal.Portal
 import io.mazewall.testing.awaitCondition
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.params.ParameterizedTest

@@ -3,6 +3,7 @@ package io.mazewall.portal
 import io.mazewall.platform.process.JvmLaunchPreparation
 import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
+import io.mazewall.portal.wire.PortalMethod
 import java.io.FilterInputStream
 import java.io.InputStream
 import java.nio.file.Path

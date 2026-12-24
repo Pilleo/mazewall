@@ -1,17 +1,17 @@
 package io.mazewall.portal.worker
 
 import io.mazewall.portal.Capability
-import io.mazewall.portal.PortalFrame
-import io.mazewall.portal.PortalInternalMethods
 import io.mazewall.portal.PortalMalformedPayloadException
-import io.mazewall.portal.PortalMeasurementBudget
-import io.mazewall.portal.PortalMethod
-import io.mazewall.portal.PortalServiceManifestCatalog
-import io.mazewall.portal.PortalWorkerArgs
-import io.mazewall.portal.PortalWorkerGeneration
-import io.mazewall.portal.RawPortalClasspathValidation
 import io.mazewall.portal.RawPortalHandler
-import io.mazewall.portal.RawPortalProtocol
+import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.spi.PortalInternalMethods
+import io.mazewall.portal.spi.PortalMeasurementBudget
+import io.mazewall.portal.spi.PortalServiceManifestCatalog
+import io.mazewall.portal.spi.PortalWorkerArgs
+import io.mazewall.portal.spi.PortalWorkerGeneration
+import io.mazewall.portal.spi.RawPortalClasspathValidation
+import io.mazewall.portal.spi.RawPortalProtocol
+import io.mazewall.portal.wire.PortalMethod
 import java.io.File
 import java.net.URLClassLoader
 import java.nio.file.Path

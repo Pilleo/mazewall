@@ -1,5 +1,9 @@
 package io.mazewall.portal
 
+import io.mazewall.portal.internal.PortalServiceRegistry
+import io.mazewall.portal.spi.PortalServiceManifestCatalog
+import io.mazewall.portal.spi.PortalWorkerArtifactCatalog
+import io.mazewall.portal.spi.WorkerBundleMaterializer
 import java.nio.file.Path
 
 /**

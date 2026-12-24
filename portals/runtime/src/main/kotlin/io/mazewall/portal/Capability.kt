@@ -13,6 +13,11 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.MazewallInternal
+import io.mazewall.portal.spi.CleanupCollector
+import io.mazewall.portal.spi.CleanupFailure
+import io.mazewall.portal.spi.CleanupOutcome
+import io.mazewall.portal.spi.PortalAdmission
+import io.mazewall.portal.spi.PortalGrantProvenance
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -112,6 +117,7 @@ public class Capability private constructor() {
         }
     }
 
+    @MazewallInternal
     public companion object {
         private const val MAX_READ_BYTES = 64 * 1024
 

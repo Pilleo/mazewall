@@ -3,11 +3,11 @@ package io.mazewall.portal.codegen
 import io.mazewall.portal.PortalRuntime
 import io.mazewall.portal.PortalRuntimeConfig
 import io.mazewall.portal.PortalRuntimeLimits
-import io.mazewall.portal.PortalServiceManifestCatalog
 import io.mazewall.portal.PortalWorkerArtifact
 import io.mazewall.portal.PortalWorkerProfile
 import io.mazewall.portal.PortalWorkerStartupException
-import io.mazewall.portal.WorkerBundleMaterializer
+import io.mazewall.portal.spi.PortalServiceManifestCatalog
+import io.mazewall.portal.spi.WorkerBundleMaterializer
 import org.gradle.testkit.runner.GradleRunner
 import org.gradle.testkit.runner.TaskOutcome
 import org.junit.jupiter.api.Assertions.assertEquals

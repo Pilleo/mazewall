@@ -83,9 +83,9 @@ internal data class PortalServiceSchema(
                         ) { "scoped Portal methods require directly declared ReadFd slots: ${service.name}.${method.name}" }
                     }
                     val request = PortalRequestSchema(java.util.List.copyOf(parameters))
-                    require(request.capabilityCount <= io.mazewall.portal.PortalFrame.MAX_FDS) {
+                    require(request.capabilityCount <= io.mazewall.portal.spi.PortalFrame.MAX_FDS) {
                         "portal method ${service.name}.${method.name} declares ${request.capabilityCount} ReadFd parameters, " +
-                            "exceeding limit ${io.mazewall.portal.PortalFrame.MAX_FDS}"
+                            "exceeding limit ${io.mazewall.portal.spi.PortalFrame.MAX_FDS}"
                     }
                     PortalMethodSchema(
                         method = method,

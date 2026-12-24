@@ -1,10 +1,10 @@
 package io.mazewall.portal.codegen
 
-import io.mazewall.portal.PortalCodec
-import io.mazewall.portal.PortalFrame
-import io.mazewall.portal.PortalGeneratedNames
-import io.mazewall.portal.PortalRequestWriter
 import io.mazewall.portal.codegen.BoundaryTypes.Kind
+import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.spi.PortalGeneratedNames
+import io.mazewall.portal.wire.PortalCodec
+import io.mazewall.portal.wire.PortalRequestWriter
 import java.security.MessageDigest
 import java.util.HexFormat
 
