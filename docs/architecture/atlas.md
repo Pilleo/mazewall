@@ -1,0 +1,109 @@
+---
+status: active
+owner_packages: ["io.mazewall.build"]
+last_verified: 2026-12-24
+---
+
+# Mazewall Architecture Atlas & Sprawl Ledger
+
+Auto-generated L1 boundary atlas. Regenerate with `./gradlew updateArchitectureAtlas`; verified in `unitCheck` by `:verifyArchitectureAtlas`.
+
+## Kernel Surface & Sprawl Ledger
+
+| Metric | Count | Details |
+|---|---|---|
+| Published modules | 15 | `793` files, `139204` LOC (`src/main`) |
+| Public `.api` surface | 8768 lines | 403 top-level public concepts (no `$` synthetics) |
+| Production `main()` entrypoints | 10 | Listed in the entrypoint table below |
+| Seccomp BPF composers | 6 | `BpfFilter.kt`, `PortalWorkerSeccompComposer.kt`, `SealedSpawnerSeccompComposer.kt`, `SubprocessSeccompComposer.kt`, `UserNotifDaemonSeccompComposer.kt`, `SubprocessUserNotifFilter.kt` |
+| Landlock appliers | 7 | `ProcessLockdown.kt`, `ConfinedHelperConfinement.kt`, `SocketHelperMain.kt`, `SupervisorDaemon.kt`, `Landlock.kt`, `DaemonSecurityAttestation.kt`, `ProfilerPreparationMain.kt` |
+| `*Machine.kt` state machines | 13 | `ConfinedHelperMachine.kt`, `SupervisorNotificationMachine.kt`, `SupervisorSessionMachine.kt`, `TraceeAuthorityDecisionMachine.kt`, `SeccompConnectionMachine.kt`, `UnixListenDaemonMachine.kt`, `SeccompDaemonMachine.kt`, `PortalBrokerCallMachine.kt`, `PortalIsolatedLauncherSessionMachine.kt`, `PortalWorkerMachine.kt`, `TraceListenerMachine.kt`, `ProfilerSessionMachine.kt`, `HotSpotSessionMachine.kt` |
+| Top 6 package hotspots | 347 files | `io.mazewall.portal` (101), `io.mazewall.enforcer.internal.supervisor` (79), `io.mazewall.enforcer.api` (57), `io.mazewall.profiler.api` (38), `io.mazewall.sbob.core.internal` (37), `io.mazewall.enforcer.internal.execution` (35) |
+
+## Module Mass, JPMS Exports & Dependencies
+
+| Module | Files | LOC | `.api` Lines | Concepts | JPMS Exports | Module Dependencies |
+|---|---:|---:|---:|---:|---|---|
+| `:platform` | 112 | 23175 | 897 | 26 | 5 public, 10 qualified | — |
+| `:enforcer` | 280 | 50759 | 1864 | 102 | 5 public, 7 qualified | `:platform`, `:sbob:schema` |
+| `:profiler` | 143 | 21605 | 1547 | 65 | 1 public | `:enforcer`, `:platform`, `:sbob:schema` |
+| `:portals:runtime` | 101 | 13960 | 1031 | 73 | 1 public | `:enforcer`, `:platform` |
+| `:portals:codegen` | 16 | 3481 | 94 | 9 | automatic | `:platform`, `:portals:runtime`, `:portals:worker` |
+| `:portals:worker` | 13 | 1972 | 20 | 3 | 1 public | `:enforcer`, `:platform`, `:portals:runtime` |
+| `:sbob:annotations` | 2 | 60 | — | — | 1 public | — |
+| `:sbob:schema` | 23 | 2634 | 1509 | 22 | 1 public | — |
+| `:sbob:core` | 49 | 13600 | 860 | 39 | 1 public, 1 qualified | `:sbob:annotations`, `:sbob:schema` |
+| `:sbob:graalvm-feature` | 13 | 1712 | 207 | 13 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:schema` |
+| `:sbob:cli` | 4 | 842 | 6 | 1 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:schema` |
+| `:sbob:gradle-plugin` | 12 | 1297 | 181 | 11 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:schema` |
+| `:sbob:runtime` | 12 | 2312 | 396 | 27 | 1 public | `:enforcer`, `:sbob:core`, `:sbob:schema` |
+| `:sbob:agent` | 6 | 1224 | 81 | 6 | 1 public | `:sbob:runtime` |
+| `:sbob:spring-boot` | 7 | 571 | 75 | 6 | automatic | `:sbob:agent`, `:sbob:runtime` |
+
+## Module Dependency Graph
+
+```mermaid
+flowchart LR
+    platform[":platform"]
+    enforcer[":enforcer"]
+    profiler[":profiler"]
+    portals_runtime[":portals:runtime"]
+    portals_codegen[":portals:codegen"]
+    portals_worker[":portals:worker"]
+    sbob_annotations[":sbob:annotations"]
+    sbob_schema[":sbob:schema"]
+    sbob_core[":sbob:core"]
+    sbob_graalvm_feature[":sbob:graalvm-feature"]
+    sbob_cli[":sbob:cli"]
+    sbob_gradle_plugin[":sbob:gradle-plugin"]
+    sbob_runtime[":sbob:runtime"]
+    sbob_agent[":sbob:agent"]
+    sbob_spring_boot[":sbob:spring-boot"]
+    enforcer --> platform
+    enforcer --> sbob_schema
+    profiler --> enforcer
+    profiler --> platform
+    profiler --> sbob_schema
+    portals_runtime --> enforcer
+    portals_runtime --> platform
+    portals_codegen --> platform
+    portals_codegen --> portals_runtime
+    portals_codegen --> portals_worker
+    portals_worker --> enforcer
+    portals_worker --> platform
+    portals_worker --> portals_runtime
+    sbob_core --> sbob_annotations
+    sbob_core --> sbob_schema
+    sbob_graalvm_feature --> sbob_annotations
+    sbob_graalvm_feature --> sbob_core
+    sbob_graalvm_feature --> sbob_schema
+    sbob_cli --> sbob_annotations
+    sbob_cli --> sbob_core
+    sbob_cli --> sbob_graalvm_feature
+    sbob_cli --> sbob_schema
+    sbob_gradle_plugin --> sbob_annotations
+    sbob_gradle_plugin --> sbob_core
+    sbob_gradle_plugin --> sbob_graalvm_feature
+    sbob_gradle_plugin --> sbob_schema
+    sbob_runtime --> enforcer
+    sbob_runtime --> sbob_core
+    sbob_runtime --> sbob_schema
+    sbob_agent --> sbob_runtime
+    sbob_spring_boot --> sbob_agent
+    sbob_spring_boot --> sbob_runtime
+```
+
+## Production `main()` Entrypoints
+
+| Module | Entrypoint | Source Path |
+|---|---|---|
+| `:enforcer` | `SocketHelperMain` | `enforcer/src/main/kotlin/io/mazewall/enforcer/internal/supervisor/SocketHelperMain.kt` |
+| `:enforcer` | `SupervisorDaemon` | `enforcer/src/main/kotlin/io/mazewall/enforcer/internal/supervisor/SupervisorDaemon.kt` |
+| `:enforcer` | `SealedSpawnerMain` | `enforcer/src/main/kotlin/io/mazewall/enforcer/subprocess/SealedSpawnerMain.kt` |
+| `:portals:runtime` | `PortalIsolatedLauncherService` | `portals/runtime/src/main/kotlin/io/mazewall/portal/PortalIsolatedLauncherService.kt` |
+| `:portals:worker` | `PortalWorkerMain` | `portals/worker/src/main/kotlin/io/mazewall/portal/worker/PortalWorkerMain.kt` |
+| `:profiler` | `ProfilerDaemon` | `profiler/src/main/kotlin/io/mazewall/profiler/internal/engine/ProfilerDaemon.kt` |
+| `:profiler` | `ProfilerPreparationMain` | `profiler/src/main/kotlin/io/mazewall/profiler/internal/engine/ProfilerPreparationMain.kt` |
+| `:profiler` | `StraceWorkloadRunner` | `profiler/src/main/kotlin/io/mazewall/profiler/strace/StraceWorkloadRunner.kt` |
+| `:sbob:cli` | `SbobCli` | `sbob/cli/src/main/kotlin/io/mazewall/sbob/cli/SbobCli.kt` |
+| `:sbob:core` | `JdkSinkCatalogDeriver` | `sbob/core/src/main/kotlin/io/mazewall/sbob/core/internal/JdkSinkCatalogDeriver.kt` |

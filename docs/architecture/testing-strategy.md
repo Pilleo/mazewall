@@ -12,7 +12,7 @@ Mazewall separates host-safe unit/tooling verification from privileged Linux ker
 
 | Scope | Command | Notes |
 |---|---|---|
-| Host-safe fast suite | `./gradlew unitCheck --configuration-cache` | Runs unit tests, `ktlintCheck`, `detektMain`, `validateBacklog`, `validateDocRefs`, `verifySupportedApiSurface`, `verifyPackageTopology` |
+| Host-safe fast suite | `./gradlew unitCheck --configuration-cache` | Runs unit tests, `ktlintCheck`, `detektMain`, `validateBacklog`, `validateDocRefs`, `verifyArchitectureAtlas`, `verifySupportedApiSurface`, `verifyPackageTopology` |
 | Single module compile/test | `./gradlew :<mod>:compileKotlin` / `:<mod>:test --tests <Class>` | Preferred while iterating |
 | Full local quality gate | `./gradlew build` | Runs full host + `BASELINE` integration suites |
 | Opt-in frozen Tier E suite | `./gradlew -PincludeTierE=true :profiler-tier-e:unitCheck` | Compiles BTF, runs Tier E unit tests, `installedDistributionTest`, ArchUnit, Detekt, and ktlint |

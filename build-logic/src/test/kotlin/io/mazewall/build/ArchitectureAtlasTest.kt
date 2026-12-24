@@ -1,0 +1,230 @@
+package io.mazewall.build
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+
+class ArchitectureAtlasTest {
+    @TempDir
+    lateinit var repoRoot: Path
+
+    private val fixtureModules =
+        listOf(
+            AtlasModuleMetadata(":platform", "platform", "platform/api/platform.api"),
+            AtlasModuleMetadata(":enforcer", "enforcer", "enforcer/api/enforcer.api"),
+            AtlasModuleMetadata(":sbob:annotations", "sbob/annotations", null),
+        )
+
+    @Test
+    fun `scans mass, JPMS exports, dependencies, compressed concepts, entrypoints, and kernel sprawl`() {
+        writeFixtureRepository()
+
+        val snapshot = ArchitectureAtlasPolicy.scanRepository(repoRoot, fixtureModules, "2026-12-24")
+
+        assertEquals(3, snapshot.modules.size)
+        assertEquals(4, snapshot.totalFiles)
+        assertEquals(18, snapshot.totalLoc)
+        assertEquals(7, snapshot.totalApiLines)
+        assertEquals(2, snapshot.totalApiConcepts)
+
+        val platform = snapshot.modules.first { it.modulePath == ":platform" }
+        assertEquals("1 public, 1 qualified", platform.jpmsSummary)
+        assertTrue(platform.dependencies.isEmpty())
+
+        val enforcer = snapshot.modules.first { it.modulePath == ":enforcer" }
+        assertEquals("1 public", enforcer.jpmsSummary)
+        assertEquals(listOf(":platform"), enforcer.dependencies)
+
+        val annotations = snapshot.modules.first { it.modulePath == ":sbob:annotations" }
+        assertEquals("automatic", annotations.jpmsSummary)
+        assertEquals(null, annotations.apiLines)
+
+        assertEquals(
+            listOf("enforcer/src/main/kotlin/io/mazewall/enforcer/DemoMain.kt"),
+            snapshot.entrypoints.map { it.relativePath },
+        )
+        assertEquals(
+            listOf("enforcer/src/main/kotlin/io/mazewall/enforcer/DemoComposer.kt"),
+            snapshot.seccompComposers,
+        )
+        assertEquals(
+            listOf("enforcer/src/main/kotlin/io/mazewall/enforcer/DemoComposer.kt"),
+            snapshot.landlockAppliers,
+        )
+        assertEquals(
+            listOf("platform/src/main/kotlin/io/mazewall/platform/ConnMachine.kt"),
+            snapshot.stateMachineFiles,
+        )
+        assertEquals("io.mazewall.enforcer", snapshot.topPackages.first().packageName)
+        assertEquals(2, snapshot.topPackages.first().fileCount)
+    }
+
+    @Test
+    fun `update preserves last_verified and verify fails closed on drift`() {
+        writeFixtureRepository()
+        val atlasPath = repoRoot.resolve(ArchitectureAtlasPolicy.ATLAS_RELATIVE_PATH)
+        Files.createDirectories(atlasPath.parent)
+        Files.writeString(
+            atlasPath,
+            """
+            ---
+            status: active
+            owner_packages: ["io.mazewall.build"]
+            last_verified: 2026-01-15
+            ---
+            stale
+            """.trimIndent() + "\n",
+        )
+
+        val updated = ArchitectureAtlasPolicy.update(repoRoot, atlasPath, fixtureModules)
+        assertEquals("2026-01-15", updated.lastVerified)
+        val markdown = Files.readString(atlasPath)
+        assertTrue(markdown.contains("last_verified: 2026-01-15"))
+        assertTrue(markdown.contains("flowchart LR"))
+        assertFalse(markdown.contains("test-support"))
+        assertTrue(markdown.trimEnd('\n').lineSequence().count() <= ArchitectureAtlasPolicy.MAX_ATLAS_LINES)
+
+        ArchitectureAtlasPolicy.verify(repoRoot, atlasPath, fixtureModules)
+
+        Files.writeString(atlasPath, markdown + "\nextra drift line\n")
+        val error =
+            assertThrows(IllegalStateException::class.java) {
+                ArchitectureAtlasPolicy.verify(repoRoot, atlasPath, fixtureModules)
+            }
+        assertTrue(error.message!!.contains("Architecture atlas drift detected"))
+        assertTrue(error.message!!.contains("updateArchitectureAtlas"))
+    }
+
+    @Test
+    fun `verify fails closed when atlas file is missing or exceeds line budget`() {
+        writeFixtureRepository()
+        val atlasPath = repoRoot.resolve(ArchitectureAtlasPolicy.ATLAS_RELATIVE_PATH)
+
+        val missingError =
+            assertThrows(IllegalStateException::class.java) {
+                ArchitectureAtlasPolicy.verify(repoRoot, atlasPath, fixtureModules)
+            }
+        assertTrue(missingError.message!!.contains("Missing architecture atlas file"))
+
+        Files.createDirectories(atlasPath.parent)
+        Files.writeString(atlasPath, (1..181).joinToString("\n") { "line $it" } + "\n")
+        val budgetError =
+            assertThrows(IllegalStateException::class.java) {
+                ArchitectureAtlasPolicy.verify(repoRoot, atlasPath, fixtureModules)
+            }
+        assertTrue(budgetError.message!!.contains("exceeds 180-line budget"))
+    }
+
+    private fun writeFixtureRepository() {
+        // :platform
+        writeFile(
+            "platform/src/main/java/module-info.java",
+            """
+            module io.mazewall.platform {
+                exports io.mazewall.platform;
+                exports io.mazewall.ffi to io.mazewall.enforcer;
+            }
+            """.trimIndent() + "\n",
+        )
+        writeFile(
+            "platform/src/main/kotlin/io/mazewall/platform/ConnMachine.kt",
+            """
+            package io.mazewall.platform
+
+            class ConnMachine
+            """.trimIndent() + "\n",
+        )
+        writeFile(
+            "platform/api/platform.api",
+            """
+            public final class io/mazewall/platform/ConnMachine
+            public final class io/mazewall/platform/ConnMachine${'$'}Companion
+            public final class io/mazewall/platform/ConnMachine${'$'}${'$'}serializer
+            """.trimIndent() + "\n",
+        )
+
+        // :enforcer
+        writeFile(
+            "enforcer/build.gradle.kts",
+            """
+            dependencies {
+                api(project(":platform"))
+                testImplementation(project(":test-support:shared"))
+            }
+            """.trimIndent() + "\n",
+        )
+        writeFile(
+            "enforcer/src/main/java/module-info.java",
+            """
+            module io.mazewall.enforcer {
+                exports io.mazewall.enforcer;
+            }
+            """.trimIndent() + "\n",
+        )
+        writeFile(
+            "enforcer/src/main/kotlin/io/mazewall/enforcer/DemoComposer.kt",
+            """
+            package io.mazewall.enforcer
+
+            fun compose() {
+                builder.checkArch(arch)
+                Landlock.apply(rules)
+            }
+            """.trimIndent() + "\n",
+        )
+        writeFile(
+            "enforcer/src/main/kotlin/io/mazewall/enforcer/DemoMain.kt",
+            """
+            package io.mazewall.enforcer
+
+            object DemoMain {
+                fun main(args: Array<String>) {
+                    println(args.size)
+                }
+            }
+            """.trimIndent() + "\n",
+        )
+        writeFile(
+            "enforcer/src/main/kotlin/io/mazewall/enforcer/BpfBuilder.kt",
+            """
+            package io.mazewall.enforcer
+
+            class BpfBuilder { fun checkArch(x: Int) = x }
+            """.trimIndent(),
+        )
+        // Overwrite check to count exact non-excluded files:
+        Files.delete(repoRoot.resolve("enforcer/src/main/kotlin/io/mazewall/enforcer/BpfBuilder.kt"))
+        writeFile(
+            "enforcer/api/enforcer.api",
+            """
+            public final class io/mazewall/enforcer/DemoMain
+            // trailing comment
+            // line 3
+            // line 4
+            """.trimIndent() + "\n",
+        )
+
+        // :sbob:annotations (automatic module, no .api)
+        writeFile(
+            "sbob/annotations/src/main/java/io/mazewall/sbob/annotations/Marker.java",
+            """
+            package io.mazewall.sbob.annotations;
+            public @interface Marker {}
+            """.trimIndent() + "\n",
+        )
+    }
+
+    private fun writeFile(
+        relativePath: String,
+        content: String,
+    ) {
+        val target = repoRoot.resolve(relativePath)
+        Files.createDirectories(target.parent)
+        Files.writeString(target, content)
+    }
+}
