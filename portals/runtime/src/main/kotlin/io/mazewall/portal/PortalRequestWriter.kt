@@ -287,10 +287,10 @@ public class PortalRequestWriter
         private const val LONG_HIGH_SHIFT: Int = 32
         private const val MIN_MAP_ENTRY_BYTES: Long = 2L
         private val EMPTY_BYTES: ByteArray = ByteArray(0)
-        private val replyByteLimit: ThreadLocal<Int?> = ThreadLocal()
+        private val replyByteLimit: ScopedValue<Int> = ScopedValue.newInstance()
 
         @JvmStatic
-        public fun forReply(): PortalRequestWriter = PortalRequestWriter(maxBytes = replyByteLimit.get() ?: PortalFrame.MAX_PAYLOAD)
+        public fun forReply(): PortalRequestWriter = PortalRequestWriter(maxBytes = replyByteLimit.orElse(PortalFrame.MAX_PAYLOAD))
 
         public fun <T> withReplyLimit(
             maxBytes: Int,
@@ -299,13 +299,7 @@ public class PortalRequestWriter
             require(maxBytes in 0..PortalFrame.MAX_PAYLOAD) {
                 "portal reply limit $maxBytes exceeds protocol bound ${PortalFrame.MAX_PAYLOAD}"
             }
-            val previous = replyByteLimit.get()
-            replyByteLimit.set(maxBytes)
-            return try {
-                block()
-            } finally {
-                if (previous == null) replyByteLimit.remove() else replyByteLimit.set(previous)
-            }
+            return ScopedValue.where(replyByteLimit, maxBytes).call<T, Throwable> { block() }
         }
     }
 }

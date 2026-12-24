@@ -48,7 +48,7 @@ public final class BoundInvocationInterceptor implements MethodInterceptor {
     private static final MethodHandle DETERMINE_TRANSACTION_MANAGER = findAspectSupportMethod(
             "determineTransactionManager",
             MethodType.methodType(TransactionManager.class, TransactionAttribute.class, Class.class));
-    private static final ThreadLocal<ExecutionContext> ACTIVE = new ThreadLocal<>();
+    private static final ScopedValue<ExecutionContext> ACTIVE = ScopedValue.newInstance();
     private sealed interface TransactionBoundaryMode
             permits TransactionBoundaryMode.SimpleS0, TransactionBoundaryMode.JdbcS2 {
         record SimpleS0() implements TransactionBoundaryMode {}
@@ -239,7 +239,7 @@ public final class BoundInvocationInterceptor implements MethodInterceptor {
             throw rejected("Invocation does not match the proved singleton/method/proxy");
         }
         current.validate();
-        ExecutionContext active = ACTIVE.get();
+        ExecutionContext active = ACTIVE.isBound() ? ACTIVE.get() : null;
         if (active != null && (active.dispatcher != dispatcher || active.manager != current.manager)) {
             throw rejected("Nested dispatch to a different execution binding or transaction manager");
         }
@@ -259,7 +259,7 @@ public final class BoundInvocationInterceptor implements MethodInterceptor {
             // Keep the canonical runtime's inline transition and observed-failure classification.
             return dispatcher.call(() -> {
                 if (Thread.currentThread() != active.worker || Thread.currentThread().isVirtual()
-                        || ACTIVE.get() != active) {
+                        || (ACTIVE.isBound() ? ACTIVE.get() : null) != active) {
                     throw rejected("Nested dispatch must retain the exact active physical worker/context");
                 }
                 current.validate();
@@ -268,7 +268,7 @@ public final class BoundInvocationInterceptor implements MethodInterceptor {
         }
         Thread caller = Thread.currentThread();
         return dispatcher.call(() -> {
-            if (Thread.currentThread() == caller || Thread.currentThread().isVirtual() || ACTIVE.get() != null) {
+            if (Thread.currentThread() == caller || Thread.currentThread().isVirtual() || ACTIVE.isBound()) {
                 throw rejected("Dispatch must leave the caller and enter a clean platform thread");
             }
             if (TransactionSynchronizationManager.isActualTransactionActive()
@@ -277,16 +277,12 @@ public final class BoundInvocationInterceptor implements MethodInterceptor {
                 throw rejected("Worker has unrelated thread-bound transaction/resources");
             }
             current.validate(); // Recheck after queueing, before any transaction/body entry.
-            ACTIVE.set(new ExecutionContext(dispatcher, current.manager, Thread.currentThread()));
-            try {
-                return switch (mode) {
-                    case TransactionBoundaryMode.SimpleS0 ignored -> proceedOnce.proceed();
-                    case TransactionBoundaryMode.JdbcS2 s2 -> preserveFatalIdentity(() -> s2.guard().execute(proceedOnce,
-                            dispatcher instanceof ManagedRuntimeDispatcher owned ? owned.generation() : null));
-                };
-            } finally {
-                ACTIVE.remove();
-            }
+            return ScopedValue.where(ACTIVE, new ExecutionContext(dispatcher, current.manager, Thread.currentThread())).call(() ->
+                    switch (mode) {
+                        case TransactionBoundaryMode.SimpleS0 ignored -> proceedOnce.proceed();
+                        case TransactionBoundaryMode.JdbcS2 s2 -> preserveFatalIdentity(() -> s2.guard().execute(proceedOnce,
+                                dispatcher instanceof ManagedRuntimeDispatcher owned ? owned.generation() : null));
+                    });
         });
     }
 

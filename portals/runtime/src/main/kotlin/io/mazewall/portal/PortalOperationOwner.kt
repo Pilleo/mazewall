@@ -66,7 +66,7 @@ internal class PortalOperationOwner(
     private val lock = Any()
     private var gate: AdmissionGate = AdmissionGate.Open
     private val live = LinkedHashMap<OwnedPortalInvocation<*>, Admission>()
-    private val encoding = ThreadLocal<Boolean>()
+    private val encoding: ScopedValue<Boolean> = ScopedValue.newInstance()
     private val metrics = AtomicReference(OperationMetrics())
     private val dispatch = ThreadPoolExecutor(
         limits.workers,
@@ -137,13 +137,7 @@ internal class PortalOperationOwner(
                 metrics.updateAndGet { it.copy(admitted = it.admitted + 1L) }
                 lease
             }
-            val previous = encoding.get()
-            encoding.set(true)
-            val task = try {
-                encode(bytes)
-            } finally {
-                if (previous == null) encoding.remove() else encoding.set(previous)
-            }
+            val task = ScopedValue.where(encoding, true).call<Callable<T>, Throwable> { encode(bytes) }
             synchronized(lock) {
                 checkOpenForSnapshot(deadline)
                 invocation.setSnapshot(task)
@@ -310,7 +304,7 @@ internal class PortalOperationOwner(
 
     fun assertExternalClose() {
         check(PortalInvocationRetirement.deadline(identity) == null) { "cannot close a Portal runtime from its own operation mapping" }
-        check(encoding.get() != true) { "cannot close a Portal runtime from its own snapshot encoder" }
+        check(!encoding.orElse(false)) { "cannot close a Portal runtime from its own snapshot encoder" }
     }
 
     fun stop() {

@@ -18,13 +18,8 @@ internal class PortalInvocationRetirement(
     private val retirements = LinkedHashSet<CompletableFuture<Unit>>()
 
     fun <T> run(action: Callable<T>): T {
-        check(current.get() == null) { "nested asynchronous Portal dispatch is unsupported" }
-        current.set(this)
-        return try {
-            action.call()
-        } finally {
-            current.remove()
-        }
+        check(!current.isBound) { "nested asynchronous Portal dispatch is unsupported" }
+        return ScopedValue.where(current, this).call<T, Exception> { action.call() }
     }
 
     fun awaitRetirement(): Throwable? {
@@ -51,17 +46,18 @@ internal class PortalInvocationRetirement(
     }
 
     companion object {
-        private val current = ThreadLocal<PortalInvocationRetirement>()
+        private val current: ScopedValue<PortalInvocationRetirement> = ScopedValue.newInstance()
+
+        private fun activeOrNull(): PortalInvocationRetirement? = if (current.isBound) current.get() else null
 
         fun deadline(identity: Any): Deadline? =
-            current
-                .get()
+            activeOrNull()
                 ?.also {
             check(it.identity === identity) { "operation attempted a different prepared Portal broker" }
         }?.deadline
 
         fun dispatched(identity: Any) {
-            current.get()?.let {
+            activeOrNull()?.let {
                 check(it.identity === identity) { "operation attempted a different prepared Portal broker" }
                 it.started = true
             }
@@ -71,7 +67,7 @@ internal class PortalInvocationRetirement(
             retirement: CompletableFuture<Unit>,
             failure: Throwable? = null,
         ) {
-            current.get()?.let {
+            activeOrNull()?.let {
                 it.retirements.add(retirement)
                 if (failure != null) it.failure = CleanupFailures.merge(it.failure, failure)
             }

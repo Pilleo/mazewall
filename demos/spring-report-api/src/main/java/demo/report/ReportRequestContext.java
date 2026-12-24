@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /** Per-request metadata only. No servlet request, connection, credentials or global receipt registry. */
 final class ReportRequestContext {
-    private static final ThreadLocal<Receipt> CURRENT = new ThreadLocal<>();
+    private static final ScopedValue<Receipt> CURRENT = ScopedValue.newInstance();
     static final AtomicInteger bodyEntries = new AtomicInteger();
     static final AtomicInteger cleanContexts = new AtomicInteger();
     static final class Receipt {
@@ -22,15 +22,12 @@ final class ReportRequestContext {
             return completed == null || completed.transactions().isEmpty() ? "UNKNOWN" : completed.transactions().getFirst().outcome().name();
         }
     }
-    static Receipt current() { return CURRENT.get(); }
+    static Receipt current() { return CURRENT.isBound() ? CURRENT.get() : null; }
     static <T> T with(Receipt receipt, Callable<T> body) throws Exception {
-        Receipt previous = CURRENT.get();
-        CURRENT.set(receipt);
-        try { return body.call(); }
-        finally { if (previous == null) CURRENT.remove(); else CURRENT.set(previous); }
+        return ScopedValue.where(CURRENT, receipt).call(body::call);
     }
     static void bodyStarted(String id) {
-        var receipt = CURRENT.get();
+        var receipt = current();
         if (receipt != null) {
             if (!receipt.id.equals(id)) throw new IllegalStateException("Request correlation changed before body entry");
             receipt.bodyEntered = true;
@@ -40,20 +37,20 @@ final class ReportRequestContext {
     static InvocationContextBridge bridge(SpringTransactionEffects effects, AtomicReference<Thread> worker) {
         var security = new SpringSecurityContextBridge();
         return invocation -> {
-            Receipt receipt = CURRENT.get();
+            Receipt receipt = current();
             if (receipt == null) throw new IllegalStateException("Explicit request metadata required before dispatch");
             var delegated = security.capture(invocation);
             return () -> {
                 Thread actual = Thread.currentThread();
                 worker.compareAndSet(null, actual);
-                if (worker.get() != actual || actual.isVirtual() || CURRENT.get() != null
+                if (worker.get() != actual || actual.isVirtual() || CURRENT.isBound()
                         || org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication() != null) throw new IllegalStateException("Clean single owned worker required");
                 var before = effects.lastCompletion();
                 try { return with(receipt, delegated); }
                 finally {
                     var after = effects.lastCompletion();
                     if (after != null && after != before) receipt.transaction.set(after);
-                    if (CURRENT.get() != null || org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication() != null) throw new IllegalStateException("Worker context was not restored");
+                    if (CURRENT.isBound() || org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication() != null) throw new IllegalStateException("Worker context was not restored");
                     cleanContexts.incrementAndGet();
                 }
             };

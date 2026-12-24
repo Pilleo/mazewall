@@ -17,7 +17,7 @@ public final class SpringTransactionEffects {
         public Completion { transactions = List.copyOf(transactions); }
     }
 
-    private static final ThreadLocal<Scope> CURRENT = new ThreadLocal<>();
+    private static final ScopedValue<Scope> CURRENT = ScopedValue.newInstance();
     private final AtomicLong nextInvocation = new AtomicLong();
     private final AtomicReference<Completion> last = new AtomicReference<>();
 
@@ -25,33 +25,32 @@ public final class SpringTransactionEffects {
     public Completion lastCompletion() { return last.get(); }
 
     Object execute(InvocationDispatcher.Body body) throws Throwable {
-        Scope previous = CURRENT.get();
+        Scope previous = currentIfPresent();
         if (previous != null && previous.owner == this) return body.proceed();
         Scope scope = new Scope(this, nextInvocation.incrementAndGet(), Thread.currentThread());
-        CURRENT.set(scope);
-        Throwable failure = null;
-        try {
-            return body.proceed();
-        } catch (Throwable problem) {
-            failure = problem instanceof TransactionalFailureBridge bridge ? bridge.original() : problem;
-            throw problem;
-        } finally {
-            last.set(new Completion(scope.id, scope.worker.threadId(),
-                    scope.transactions.stream().map(Effect::snapshot).toList(), failure, scope.diagnostic));
-            if (previous == null) CURRENT.remove();
-            else CURRENT.set(previous);
-        }
+        return ScopedValue.where(CURRENT, scope).call(() -> {
+            Throwable failure = null;
+            try {
+                return body.proceed();
+            } catch (Throwable problem) {
+                failure = problem instanceof TransactionalFailureBridge bridge ? bridge.original() : problem;
+                throw problem;
+            } finally {
+                last.set(new Completion(scope.id, scope.worker.threadId(),
+                        scope.transactions.stream().map(Effect::snapshot).toList(), failure, scope.diagnostic));
+            }
+        });
     }
 
     static Scope current() {
-        Scope scope = CURRENT.get();
+        Scope scope = currentIfPresent();
         if (scope == null || scope.worker != Thread.currentThread()) {
             throw new IllegalStateException("JDBC diagnosis must run inside the exact physical dispatch scope");
         }
         return scope;
     }
 
-    static Scope currentIfPresent() { return CURRENT.get(); }
+    static Scope currentIfPresent() { return CURRENT.isBound() ? CURRENT.get() : null; }
 
     static final class Scope {
         final SpringTransactionEffects owner;

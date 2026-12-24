@@ -232,6 +232,12 @@ class BytecodeGuardAndGateTest {
                 ClassLoadDecision.Allow,
                 engine.evaluate(ClassLoadRequest(LoaderKind.BOOTSTRAP, "java/lang/String", ByteArray(2))),
             )
+            engine.withTransformInProgress {
+                assertInstanceOf(
+                    ClassLoadDecision.RejectWithPoison::class.java,
+                    engine.evaluate(ClassLoadRequest(LoaderKind.LAUNCHED_CLASSLOADER, "com/evil/NestedReentrant", ByteArray(2))),
+                )
+            }
             assertInstanceOf(
                 ClassLoadDecision.RejectWithPoison::class.java,
                 engine.evaluate(ClassLoadRequest(LoaderKind.LAUNCHED_CLASSLOADER, "com/evil/Reentrant", ByteArray(2))),
