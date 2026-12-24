@@ -9,6 +9,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.seccomp.daemon.DaemonLivenessConfig
 import io.mazewall.platform.seccomp.daemon.SeccompConnectionHooks
 import io.mazewall.platform.seccomp.daemon.SeccompDaemonEngine
 import io.mazewall.platform.socket.SocketManager
@@ -26,6 +27,7 @@ internal class SupervisorDaemonEngine(
     connectionExecutor: java.util.concurrent.ExecutorService? = null,
     peerAuthenticator: ((FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) -> Unit)? = null,
     private val onConfinedSealed: (() -> Unit)? = null,
+    private val liveness: DaemonLivenessConfig = DaemonLivenessConfig.NONE,
 ) : Retireable {
     private val admission = SupervisorAdmission()
     private var confinedControl: ConfinedHelperControl? = null
@@ -67,6 +69,7 @@ internal class SupervisorDaemonEngine(
             },
             afterConnectionClosed = confinedBootstrap?.let { { socket, outcome -> requireNotNull(confinedControl).connectionClosed(socket, outcome) } },
             connectionExecutor = connectionExecutor,
+            liveness = liveness,
         ),
     )
 
@@ -97,6 +100,7 @@ internal class SupervisorDaemonEngine(
                         stopping = { delegate.isGlobalShutdown() },
                         retryConnection = delegate::retryConnectionCleanup,
                         onSealed = onConfinedSealed,
+                        ownerPidfd = liveness.parentPidfd,
                     )
             }
             delegate.run()

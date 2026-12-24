@@ -12,7 +12,9 @@ import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
+import io.mazewall.platform.seccomp.daemon.DaemonLivenessConfig
 import io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
+import io.mazewall.platform.subprocess.ParentPidfd
 import java.io.IOException
 import java.io.InputStream
 import kotlin.system.exitProcess
@@ -59,8 +61,25 @@ internal object SupervisorDaemon {
         val mode = provisioning(args)
         val socketPath = args[0]
         val native = LinuxNative.snapshot()
-        val parent = ProcessHandle.current().parent().orElseThrow()
-        val parentPid = parent.pid()
+        val pinnedParent = ParentPidfd.pinCurrentParent(native)
+        val exitCode =
+            try {
+                buildEngine(mode, socketPath, native, pinnedParent).retireAfter(::runEngine)
+            } finally {
+                pinnedParent.close(native)
+            }
+        if (exitCode != 0) exitProcess(exitCode)
+    }
+
+    private fun buildEngine(
+        mode: PoolProvisioning,
+        socketPath: String,
+        native: NativeEngine,
+        pinnedParent: ParentPidfd.PinnedParent,
+    ): SupervisorDaemonEngine {
+        val parentPidInt = pinnedParent.pid
+        val parentPid = parentPidInt.toLong()
+        val liveness = DaemonLivenessConfig(parentPidfd = pinnedParent.pidfd, enableEventfdWakeup = true)
         val peerAuth: (
             io.mazewall.platform.fd.FileDescriptor<
                 io.mazewall.platform.fd.FileDescriptorRole.UnixSocket,
@@ -68,47 +87,51 @@ internal object SupervisorDaemon {
                 io.mazewall.platform.fd.FdOwnership.Owned,
             >,
         ) -> Unit = { socket -> UnixPeerCredentials.verifyPeer(native, socket, parentPid) }
-        val exitCode =
-            when (mode) {
-                PoolProvisioning.Legacy -> SupervisorDaemonEngine(socketPath, engine = native, peerAuthenticator = peerAuth).retireAfter(::runEngine)
-                PoolProvisioning.PrestartedConfined -> {
-                    val parentPidInt = Math.toIntExact(parentPid)
-                    val parentPgid =
-                        native.process
-                            .getpgid(parentPidInt)
-                            .getOrThrow("getpgid(parent=$parentPidInt)")
-                            .toInt()
-                    val startup = observeConfinedBootstrap(Pid(parentPidInt), native)
-                    SupervisorDaemonEngine(
-                        socketPath,
-                        engine = native,
-                        socketHelpers =
-                            SocketHelperPool.withRetention(mode) { retain ->
-                                SocketHelperProcess.startConfined(retainOnIncompleteReap = retain)
-                            },
-                        confinedBootstrap = startup,
-                        peerAuthenticator = peerAuth,
-                        onConfinedSealed = {
-                            // Linux Landlock's hook_ptrace_access_check denies reading /proc/<parentPid>/task/<parentPid>/ns/*
-                            // from a Landlocked task when the parent JVM is not in a sub-domain. Enforce read-only filesystem
-                            // access via BPF (open/openat write-flag denial + openat2 and FS-mutation EPERM) instead.
-                            io.mazewall.seccomp.DaemonSecurityAttestation.lockAndInstall(
-                                engine = native,
-                                arch =
-                                    io.mazewall.platform.syscall.Arch
-                                        .current(),
-                                role = io.mazewall.seccomp.UserNotifDaemonRole.SupervisorDaemonConfined,
-                                hostTargetPid = parentPidInt,
-                                hostTargetPgid = parentPgid,
-                                installReadOnlyLandlock = false,
-                                lockNonDumpable = false,
-                                verifyProcTaskStatus = true,
-                            )
+        return when (mode) {
+            PoolProvisioning.Legacy ->
+                SupervisorDaemonEngine(
+                    socketPath,
+                    engine = native,
+                    peerAuthenticator = peerAuth,
+                    liveness = liveness,
+                )
+            PoolProvisioning.PrestartedConfined -> {
+                val parentPgid =
+                    native.process
+                        .getpgid(parentPidInt)
+                        .getOrThrow("getpgid(parent=$parentPidInt)")
+                        .toInt()
+                val startup = observeConfinedBootstrap(Pid(parentPidInt), native)
+                SupervisorDaemonEngine(
+                    socketPath,
+                    engine = native,
+                    socketHelpers =
+                        SocketHelperPool.withRetention(mode) { retain ->
+                            SocketHelperProcess.startConfined(retainOnIncompleteReap = retain)
                         },
-                    ).retireAfter(::runEngine)
-                }
+                    confinedBootstrap = startup,
+                    peerAuthenticator = peerAuth,
+                    onConfinedSealed = {
+                        // Linux Landlock's hook_ptrace_access_check denies reading /proc/<parentPid>/task/<parentPid>/ns/*
+                        // from a Landlocked task when the parent JVM is not in a sub-domain. Enforce read-only filesystem
+                        // access via BPF (open/openat write-flag denial + openat2 and FS-mutation EPERM) instead.
+                        io.mazewall.seccomp.DaemonSecurityAttestation.lockAndInstall(
+                            engine = native,
+                            arch =
+                                io.mazewall.platform.syscall.Arch
+                                    .current(),
+                            role = io.mazewall.seccomp.UserNotifDaemonRole.SupervisorDaemonConfined,
+                            hostTargetPid = parentPidInt,
+                            hostTargetPgid = parentPgid,
+                            installReadOnlyLandlock = false,
+                            lockNonDumpable = false,
+                            verifyProcTaskStatus = true,
+                        )
+                    },
+                    liveness = liveness,
+                )
             }
-        if (exitCode != 0) exitProcess(exitCode)
+        }
     }
 
     @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [daemon-boundary] Sidecar main boundary logs any uncaught Throwable and returns non-zero exit code fail-closed.

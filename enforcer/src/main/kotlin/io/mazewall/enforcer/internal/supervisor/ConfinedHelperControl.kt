@@ -14,6 +14,7 @@ import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.seccomp.daemon.LiveListenerAdmission
 import io.mazewall.platform.seccomp.daemon.PreludeOutcome
 import io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
+import io.mazewall.platform.subprocess.ParentPidfd
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -34,6 +35,7 @@ internal class ConfinedHelperControl(
     private val stopping: () -> Boolean = { false },
     private val retryConnection: (FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) -> Unit = {},
     private val onSealed: (() -> Unit)? = null,
+    private val ownerPidfd: FileDescriptor<FileDescriptorRole.Pid, FdState.Open, *>? = null,
 ) {
     private sealed interface ControlSession {
         val bindingOrNull: ConfinedBinding? get() = null
@@ -72,9 +74,15 @@ internal class ConfinedHelperControl(
     private val retirement = ReentrantLock()
     private val parentPid = bootstrap.parent.identity.pid.value
         .toLong()
-    private val parent = ProcessHandle
-        .of(parentPid)
-        .orElseThrow()
+    private val parentHealthy: () -> Boolean =
+        if (ownerPidfd != null) {
+            { ParentPidfd.isParentAlive(native, ownerPidfd) }
+        } else {
+            val parent = ProcessHandle
+                .of(parentPid)
+                .orElseThrow()
+            parent::isAlive
+        }
 
     private class Conversation(
         val socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
@@ -251,7 +259,7 @@ internal class ConfinedHelperControl(
         var owner: Conversation? = null
         val channel = ConfinedHelperChannel(native, socket, {
             stopping() || Thread.currentThread().isInterrupted || owner?.let { it.ended.count != 0L && it.cancelled.get() } == true
-        }, parent::isAlive)
+        }, parentHealthy, ownerPidfd)
         val cap = ConfinedDeadline.mint(native) { TimeUnit.MILLISECONDS.toNanos(deadline.remainingMillis().toLong()) }
         authenticate(socket)
         when (channel.peekByte(cap)) {
