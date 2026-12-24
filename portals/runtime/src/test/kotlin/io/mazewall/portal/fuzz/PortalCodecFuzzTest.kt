@@ -4,6 +4,7 @@ import com.code_intelligence.jazzer.api.FuzzedDataProvider
 import com.code_intelligence.jazzer.junit.FuzzTest
 import io.mazewall.portal.PortalCodec
 import io.mazewall.portal.PortalMalformedPayloadException
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import kotlin.test.assertEquals
@@ -15,40 +16,62 @@ class PortalCodecFuzzTest {
         val ops = IntArray(opCount) { provider.consumeInt(0, OP_COUNT - 1) }
         val payload = provider.consumeRemainingAsBytes()
         val reader = PortalCodec.Reader(payload, "fuzz")
+        val reencodedParts = ArrayList<ByteArray>(opCount)
+        var allCanonical = true
         try {
             for (op in ops) {
-                executeOp(reader, op)
+                val part = executeOp(reader, op)
+                if (part == null) allCanonical = false else reencodedParts.add(part)
             }
             reader.requireExhausted()
         } catch (_: PortalMalformedPayloadException) {
-            // Expected fail-closed rejection for malformed portal payloads.
+            return
         } catch (_: IllegalArgumentException) {
-            // Expected fail-closed rejection for invalid arguments.
+            return
+        }
+        if (allCanonical) {
+            assertArrayEquals(payload, PortalCodec.concat(reencodedParts))
         }
     }
 
     private fun executeOp(
         reader: PortalCodec.Reader,
         op: Int,
-    ) {
+    ): ByteArray? =
         when (op) {
-            0 -> reader.boolean()
-            1 -> reader.byte()
-            2 -> reader.short()
-            3 -> reader.int()
-            4 -> reader.long()
-            5 -> reader.float()
-            6 -> reader.double()
-            7 -> reader.char()
-            8 -> reader.bytes()
-            9 -> reader.string()
-            10 -> reader.uuid()
-            11 -> reader.instant()
-            12 -> reader.bigDecimal()
-            13 -> reader.collectionCount()
-            else -> reader.map(reader::string, reader::int)
+            0 -> PortalCodec.encodeBoolean(reader.boolean())
+            1 -> PortalCodec.encodeByte(reader.byte())
+            2 -> PortalCodec.encodeShort(reader.short())
+            3 -> PortalCodec.encodeInt(reader.int())
+            4 -> PortalCodec.encodeLong(reader.long())
+            5 -> PortalCodec.encodeFloat(reader.float())
+            6 -> PortalCodec.encodeDouble(reader.double())
+            7 -> PortalCodec.encodeChar(reader.char())
+            8 -> PortalCodec.encodeBytes(reader.bytes())
+            9 -> PortalCodec.encodeString(reader.string())
+            10 -> {
+                reader.uuid()
+                null
+            }
+            11 -> {
+                reader.instant()
+                null
+            }
+            12 -> {
+                reader.bigDecimal()
+                null
+            }
+            13 -> PortalCodec.encodeInt(reader.collectionCount())
+            else -> {
+                val decoded = reader.map(reader::string, reader::int)
+                val entries = mutableListOf(PortalCodec.encodeInt(decoded.size))
+                decoded.forEach { (k, v) ->
+                    entries.add(PortalCodec.encodeString(k))
+                    entries.add(PortalCodec.encodeInt(v))
+                }
+                PortalCodec.concat(entries)
+            }
         }
-    }
 
     @Test
     fun `regression seeds validate canonical values and reject malformed payloads`() {

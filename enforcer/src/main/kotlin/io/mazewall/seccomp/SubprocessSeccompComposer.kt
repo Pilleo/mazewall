@@ -295,7 +295,7 @@ internal object SubprocessSeccompComposer {
             builder = builder,
             arch = arch,
             syscalls = UNCONDITIONAL_EPERM_SYSCALLS + extraDenied + forkDenied,
-            extraNrs = ExtraHardeningSyscallGroups.numbersFor(arch, ExtraHardeningSyscallGroups.IPC_ALL),
+            extraNrs = ExtraHardeningSyscallGroups.numbersFor(arch, ExtraHardeningSyscallGroups.IPC_ALL + ExtraHardeningSyscallGroups.KERNEL_SURFACE_AND_MOUNT),
             labelPrefix = "subprocess",
             criticalOverlapMessagePrefix = "Subprocess Seccomp denylist overlapped JVM critical syscalls",
         )

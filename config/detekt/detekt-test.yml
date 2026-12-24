@@ -18,6 +18,14 @@ mazewall:
         active: false
     NoBlockingOrNestedSynchronized:
         active: false
+    ForbiddenAmbientNativeAccess:
+        active: false
+    NoEscapingConfinedSegment:
+        active: false
+    NoVirtualThreadContainmentCall:
+        active: false
+    MustCaptureErrnoImmediately:
+        active: false
 
 config:
     validation: true

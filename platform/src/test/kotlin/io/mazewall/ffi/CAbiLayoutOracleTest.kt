@@ -38,6 +38,68 @@ class CAbiLayoutOracleTest {
     }
 
     @Test
+    fun `all Syscall and ExtraHardeningSyscall numbers and host security-sensitive syscalls match system syscall headers`() {
+        val arch = Arch.current()
+        val hostSyscalls = readHostSyscallMacros()
+        assertTrue(hostSyscalls.size >= 250, "Expected at least 250 __NR_* macros from <sys/syscall.h>, got ${hostSyscalls.size}")
+
+        for (syscall in Syscall.entries) {
+            val expected = syscall.numberFor(arch)
+            if (expected < 0) continue
+            val hostVal =
+                hostSyscalls[syscall.linuxName]
+                    ?: if (syscall == Syscall.FSTATAT) hostSyscalls["fstatat"] else null
+            assertEquals(expected.toLong(), hostVal?.toLong(), "UAPI mismatch for Syscall.${syscall.name} (${syscall.linuxName}) on ${arch.name}")
+        }
+
+        assertEquals(
+            ExtraHardeningSyscall.entries.toSet(),
+            ExtraHardeningSyscallGroups.ALL.toSet(),
+            "ExtraHardeningSyscallGroups.ALL must classify every ExtraHardeningSyscall constant",
+        )
+        for (extra in ExtraHardeningSyscall.entries) {
+            val expected = extra.numberFor(arch)
+            if (expected < 0) continue
+            hostSyscalls[extra.kernelName]?.let { hostVal ->
+                assertEquals(expected, hostVal, "UAPI mismatch for ExtraHardeningSyscall.${extra.name} (${extra.kernelName}) on ${arch.name}")
+            }
+        }
+
+        val knownNames =
+            buildSet {
+                Syscall.entries.forEach { add(it.linuxName) }
+                add("fstatat")
+                ExtraHardeningSyscall.entries.forEach { add(it.kernelName) }
+            }
+        val unclassified =
+            hostSyscalls.keys
+                .filter { SECURITY_SENSITIVE_SYSCALL_REGEX.containsMatchIn(it) }
+                .filterNot { it in knownNames || it in REVIEWED_UNCLASSIFIED_HOST_SYSCALLS }
+                .sorted()
+        assertTrue(
+            unclassified.isEmpty(),
+            "Unclassified host security-sensitive syscalls in <sys/syscall.h> on ${arch.name}: $unclassified",
+        )
+    }
+
+    private fun readHostSyscallMacros(): Map<String, Int> {
+        val process = ProcessBuilder("cc", "-dM", "-E", "-x", "c", "-").start()
+        process.outputStream.bufferedWriter().use { writer ->
+            writer.write("#include <sys/syscall.h>\n")
+        }
+        val macroRegex = Regex("""^#define __NR_([a-zA-Z0-9_]+)\s+([0-9]+)$""")
+        val macros = LinkedHashMap<String, Int>()
+        process.inputStream.bufferedReader().useLines { lines ->
+            for (line in lines) {
+                val match = macroRegex.matchEntire(line.trim()) ?: continue
+                macros[match.groupValues[1]] = match.groupValues[2].toInt()
+            }
+        }
+        assertEquals(0, process.waitFor(), "cc preprocessor failed reading <sys/syscall.h>")
+        return macros
+    }
+
+    @Test
     fun `arch open flags match Linux x86_64 and aarch64 UAPI bitmasks`() {
         val amd64 = NativeConstants.openFlagsFor(Arch.AMD64)
         assertEquals(0x00004000, amd64.direct)
@@ -380,4 +442,52 @@ class CAbiLayoutOracleTest {
         "const.SCM_RIGHTS" to NativeConstants.SCM_RIGHTS.toLong(),
         "const.RESOLVE_NO_SYMLINKS" to NativeConstants.RESOLVE_NO_SYMLINKS,
     )
+
+    companion object {
+        private val SECURITY_SENSITIVE_SYSCALL_REGEX =
+            Regex(
+                "exec|fork|clone|mount|fsopen|fsconfig|fsmount|fspick|open_tree|uring|memfd|ptrace|pidfd|" +
+                    "keyctl|add_key|request_key|bpf|module|xattr|mknod|chmod|chown|unlink|rename|link|" +
+                    "mkdir|rmdir|symlink|truncate|socket|connect|bind|listen|accept|sendmsg|sendto|" +
+                    "sendmmsg|recvmmsg|shmget|shmat|shmctl|semget|semop|semctl|semtimedop|msgget|msgsnd|" +
+                    "msgrcv|msgctl|mq_|landlock|seccomp|unshare|setns|chroot|pivot_root|kexec|userfaultfd|" +
+                    "perf_event_open|process_vm|kcmp|lsm_|file_setattr|quotactl|open_by_handle",
+            )
+
+        private val REVIEWED_UNCLASSIFIED_HOST_SYSCALLS: Set<String> =
+            setOf(
+                // Read-only xattr / mount / LSM queries
+                "getxattr",
+                "lgetxattr",
+                "fgetxattr",
+                "listxattr",
+                "llistxattr",
+                "flistxattr",
+                "getxattrat",
+                "listxattrat",
+                "statmount",
+                "listmount",
+                "lsm_get_self_attr",
+                "lsm_list_modules",
+                // Read-only / detach / obsolete syscalls
+                "create_module",
+                "query_module",
+                "quotactl",
+                "recvmsg",
+                "shmdt",
+                "readlink",
+                "readlinkat",
+                "fstatat",
+                "newfstatat",
+                "fsync",
+                "fdatasync",
+                // Sandbox self-installation primitives tracked via Arch / NativeConstants
+                "seccomp",
+                "landlock_create_ruleset",
+                "landlock_add_rule",
+                "landlock_restrict_self",
+                // NUMA memory policy binding (matched by bind substring)
+                "mbind",
+            )
+    }
 }

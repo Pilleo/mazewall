@@ -19,6 +19,10 @@ class MazewallRuleSetProvider : RuleSetProvider {
                 ::ConcurrentMutableStateBudget,
                 ::NoSideEffectInAtomicUpdate,
                 ::NoBlockingOrNestedSynchronized,
+                ::ForbiddenAmbientNativeAccess,
+                ::NoEscapingConfinedSegment,
+                ::NoVirtualThreadContainmentCall,
+                ::MustCaptureErrnoImmediately,
             ),
         )
 }

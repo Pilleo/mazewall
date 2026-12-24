@@ -79,6 +79,17 @@ internal data class ConfinedBinding(
 internal class HelperAncestry private constructor(
     val canonical: String,
 ) {
+    fun withLineage(lineage: io.mazewall.ffi.enforcer.internal.HelperSecurityObservation.Lineage): HelperAncestry {
+        val updated =
+            canonical
+                .dropLast(1)
+                .split('\n')
+                .joinToString("\n", postfix = "\n") { row ->
+                    if (row.startsWith("lineage=")) "lineage=${lineage.wire}" else row
+                }
+        return parse(updated)
+    }
+
     companion object {
         private const val PROCESS_ID_FIELDS = 4
         private val keys = listOf(

@@ -180,28 +180,36 @@ class SubprocessPlatformIntegrationTest {
 
     @Test
     fun `virtual threads do not pin carrier across concurrent subprocess launches and pipe IO`() {
-        // Warm up cold JVM classloading (BuiltinClassLoader synchronizes internally on first class load).
-        val warmup = CompletableFuture<Unit>()
-        Thread.ofVirtual().start {
-            try {
-                launch("/bin/sh", "-c", "sleep 0.02; cat").use { child ->
-                    child.stdin.write("warmup\n".toByteArray(StandardCharsets.UTF_8))
-                    child.stdin.close()
-                    assertEquals("warmup\n", child.stdout.readAllBytes().toString(StandardCharsets.UTF_8))
-                    assertEquals(0, child.reaper.waitFor())
+        // Warm up cold JVM classloading and ConcurrentHashMap$CounterCell under contention.
+        val warmupFutures =
+            (0 until 8).map { idx ->
+                val future = CompletableFuture<Unit>()
+                Thread.ofVirtual().start {
+                    try {
+                        val payload = "warmup-$idx\n"
+                        launch("/bin/sh", "-c", "sleep 0.02; cat").use { child ->
+                            child.stdin.write(payload.toByteArray(StandardCharsets.UTF_8))
+                            child.stdin.close()
+                            assertEquals(payload, child.stdout.readAllBytes().toString(StandardCharsets.UTF_8))
+                            assertEquals(0, child.reaper.waitFor())
+                        }
+                        future.complete(Unit)
+                    } catch (failure: Throwable) {
+                        future.completeExceptionally(failure)
+                    }
                 }
-                warmup.complete(Unit)
-            } catch (failure: Throwable) {
-                warmup.completeExceptionally(failure)
+                future
             }
-        }
-        warmup.get(10, TimeUnit.SECONDS)
+        warmupFutures.forEach { it.get(10, TimeUnit.SECONDS) }
 
         val jfrPath = Files.createTempFile("mazewall-vt-pinning", ".jfr")
         try {
             Recording().use { recording ->
                 recording.enable("jdk.VirtualThreadPinned").withThreshold(Duration.ZERO)
                 recording.start()
+                // Trigger JFR's lazy jdk.internal.event.ThrowableTracer <clinit> on this platform thread
+                // before virtual threads allocate leak-tracking Throwables inside NativeArena.ofConfined().
+                checkNotNull(Throwable("jfr-warmup").message)
 
                 val futures =
                     (0 until 20).map { index ->

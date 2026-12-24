@@ -21,9 +21,12 @@ public enum class ExtraHardeningSyscall(
     SETXATTR("setxattr", 188, 5),
     LSETXATTR("lsetxattr", 189, 6),
     FSETXATTR("fsetxattr", 190, 7),
+    SETXATTRAT("setxattrat", 463, 463),
     REMOVEXATTR("removexattr", 197, 14),
     LREMOVEXATTR("lremovexattr", 198, 15),
     FREMOVEXATTR("fremovexattr", 199, 16),
+    REMOVEXATTRAT("removexattrat", 466, 466),
+    FILE_SETATTR("file_setattr", 469, 469),
 
     // SysV IPC (semaphores & message queues)
     SEMGET("semget", 64, 190),
@@ -38,6 +41,24 @@ public enum class ExtraHardeningSyscall(
     // POSIX message queues
     MQ_OPEN("mq_open", 240, 180),
     MQ_UNLINK("mq_unlink", 241, 181),
+    MQ_TIMEDSEND("mq_timedsend", 242, 182),
+    MQ_TIMEDRECEIVE("mq_timedreceive", 243, 183),
+    MQ_NOTIFY("mq_notify", 244, 184),
+    MQ_GETSETATTR("mq_getsetattr", 245, 185),
+
+    // Kernel surface, mount API, handles, LSM & root-escape syscalls (Linux 5.x–7.x)
+    FSCONFIG("fsconfig", 431, 431),
+    FSMOUNT("fsmount", 432, 432),
+    FSPICK("fspick", 433, 433),
+    MOUNT_SETATTR("mount_setattr", 442, 442),
+    OPEN_TREE_ATTR("open_tree_attr", 467, 467),
+    OPEN_BY_HANDLE_AT("open_by_handle_at", 304, 265),
+    LSM_SET_SELF_ATTR("lsm_set_self_attr", 460, 460),
+    DELETE_MODULE("delete_module", 176, 106),
+    KEXEC_LOAD("kexec_load", 246, 104),
+    KEXEC_FILE_LOAD("kexec_file_load", 320, 294),
+    QUOTACTL_FD("quotactl_fd", 443, 443),
+    FCHROOT("fchroot", 472, 472),
     ;
 
     public fun numberFor(arch: Arch): Int =
@@ -59,9 +80,12 @@ public object ExtraHardeningSyscallGroups {
             ExtraHardeningSyscall.SETXATTR,
             ExtraHardeningSyscall.LSETXATTR,
             ExtraHardeningSyscall.FSETXATTR,
+            ExtraHardeningSyscall.SETXATTRAT,
             ExtraHardeningSyscall.REMOVEXATTR,
             ExtraHardeningSyscall.LREMOVEXATTR,
             ExtraHardeningSyscall.FREMOVEXATTR,
+            ExtraHardeningSyscall.REMOVEXATTRAT,
+            ExtraHardeningSyscall.FILE_SETATTR,
         )
 
     public val SYSV_IPC: List<ExtraHardeningSyscall> =
@@ -80,11 +104,31 @@ public object ExtraHardeningSyscallGroups {
         listOf(
             ExtraHardeningSyscall.MQ_OPEN,
             ExtraHardeningSyscall.MQ_UNLINK,
+            ExtraHardeningSyscall.MQ_TIMEDSEND,
+            ExtraHardeningSyscall.MQ_TIMEDRECEIVE,
+            ExtraHardeningSyscall.MQ_NOTIFY,
+            ExtraHardeningSyscall.MQ_GETSETATTR,
+        )
+
+    public val KERNEL_SURFACE_AND_MOUNT: List<ExtraHardeningSyscall> =
+        listOf(
+            ExtraHardeningSyscall.FSCONFIG,
+            ExtraHardeningSyscall.FSMOUNT,
+            ExtraHardeningSyscall.FSPICK,
+            ExtraHardeningSyscall.MOUNT_SETATTR,
+            ExtraHardeningSyscall.OPEN_TREE_ATTR,
+            ExtraHardeningSyscall.OPEN_BY_HANDLE_AT,
+            ExtraHardeningSyscall.LSM_SET_SELF_ATTR,
+            ExtraHardeningSyscall.DELETE_MODULE,
+            ExtraHardeningSyscall.KEXEC_LOAD,
+            ExtraHardeningSyscall.KEXEC_FILE_LOAD,
+            ExtraHardeningSyscall.QUOTACTL_FD,
+            ExtraHardeningSyscall.FCHROOT,
         )
 
     public val IPC_ALL: List<ExtraHardeningSyscall> = SYSV_IPC + POSIX_MQ
 
-    public val ALL: List<ExtraHardeningSyscall> = METADATA_MUTATION + IPC_ALL
+    public val ALL: List<ExtraHardeningSyscall> = METADATA_MUTATION + IPC_ALL + KERNEL_SURFACE_AND_MOUNT
 
     public fun numbersFor(
         arch: Arch,

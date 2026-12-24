@@ -5,6 +5,7 @@ import com.code_intelligence.jazzer.junit.FuzzTest
 import io.mazewall.enforcer.subprocess.SealedSpawnerProtocol
 import io.mazewall.enforcer.subprocess.SealedSpawnerRequest
 import io.mazewall.enforcer.subprocess.SealedSpawnerResponse
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.io.IOException
@@ -31,6 +32,35 @@ class SealedSpawnerProtocolFuzzTest {
         fuzzResponseFrame(frame)
     }
 
+    @FuzzTest(maxDuration = "5s")
+    fun fuzzStatefulCommandSequence(provider: FuzzedDataProvider) {
+        val steps = provider.consumeInt(1, 8)
+        repeat(steps) {
+            when (provider.consumeInt(0, 3)) {
+                0 -> {
+                    val req = SealedSpawnerRequest.Signal(provider.consumeLong(), provider.consumeBoolean())
+                    val encoded = SealedSpawnerProtocol.encodeRequest(req)
+                    assertEquals(req, SealedSpawnerProtocol.decodeRequest(encoded))
+                    assertArrayEquals(encoded, SealedSpawnerProtocol.encodeRequest(SealedSpawnerProtocol.decodeRequest(encoded)))
+                }
+                1 -> {
+                    val encoded = SealedSpawnerProtocol.encodeRequest(SealedSpawnerRequest.Shutdown)
+                    assertEquals(SealedSpawnerRequest.Shutdown, SealedSpawnerProtocol.decodeRequest(encoded))
+                }
+                2 -> {
+                    val resp = SealedSpawnerResponse.Ready(provider.consumeInt(), provider.consumeInt(), provider.consumeInt())
+                    val encoded = SealedSpawnerProtocol.encodeResponse(resp)
+                    assertArrayEquals(encoded, SealedSpawnerProtocol.encodeResponse(SealedSpawnerProtocol.decodeResponse(encoded)))
+                }
+                else -> {
+                    val resp = SealedSpawnerResponse.SpawnOk(provider.consumeLong(), provider.consumeInt(), provider.consumeInt())
+                    val encoded = SealedSpawnerProtocol.encodeResponse(resp)
+                    assertArrayEquals(encoded, SealedSpawnerProtocol.encodeResponse(SealedSpawnerProtocol.decodeResponse(encoded)))
+                }
+            }
+        }
+    }
+
     private fun fuzzRequestFrame(frame: ByteArray) {
         val decoded =
             try {
@@ -40,7 +70,7 @@ class SealedSpawnerProtocolFuzzTest {
             } catch (_: IllegalArgumentException) {
                 return
             }
-        SealedSpawnerProtocol.encodeRequest(decoded)
+        assertArrayEquals(frame, SealedSpawnerProtocol.encodeRequest(decoded))
     }
 
     private fun fuzzResponseFrame(frame: ByteArray) {
@@ -52,16 +82,19 @@ class SealedSpawnerProtocolFuzzTest {
             } catch (_: IllegalArgumentException) {
                 return
             }
-        SealedSpawnerProtocol.encodeResponse(decoded)
+        assertArrayEquals(frame, SealedSpawnerProtocol.encodeResponse(decoded))
     }
 
     @Test
-    fun `regression seeds roundtrip basic frames and reject malformed headers`() {
+    fun `regression seeds roundtrip basic frames and reject noncanonical encodings`() {
         val shutdownBytes = SealedSpawnerProtocol.encodeRequest(SealedSpawnerRequest.Shutdown)
         assertEquals(SealedSpawnerRequest.Shutdown, SealedSpawnerProtocol.decodeRequest(shutdownBytes))
 
         val signal = SealedSpawnerRequest.Signal(handleId = 7L, force = true)
-        assertEquals(signal, SealedSpawnerProtocol.decodeRequest(SealedSpawnerProtocol.encodeRequest(signal)))
+        val signalBytes = SealedSpawnerProtocol.encodeRequest(signal)
+        assertEquals(signal, SealedSpawnerProtocol.decodeRequest(signalBytes))
+        val nonCanonicalSignal = signalBytes.copyOf().also { it[it.lastIndex] = 2 }
+        assertThrows<IOException> { SealedSpawnerProtocol.decodeRequest(nonCanonicalSignal) }
 
         val ackBytes = SealedSpawnerProtocol.encodeResponse(SealedSpawnerResponse.Ack)
         assertEquals(SealedSpawnerResponse.Ack, SealedSpawnerProtocol.decodeResponse(ackBytes))

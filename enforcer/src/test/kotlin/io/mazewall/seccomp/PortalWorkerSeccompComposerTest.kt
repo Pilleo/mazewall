@@ -179,7 +179,7 @@ internal class PortalWorkerSeccompComposerTest {
     fun `blocks ABI v1-v5 metadata mutation and SysV and POSIX IPC syscalls`(arch: Arch) {
         val insns = PortalWorkerSeccompComposer.compile(arch, selfPid).instructions
         val extraNrs = PortalWorkerSeccompComposer.extraUnconditionalEpermNrs(arch)
-        val expectedCount = if (arch == Arch.AMD64) 19 else 18
+        val expectedCount = if (arch == Arch.AMD64) 38 else 37
         assertEquals(expectedCount, extraNrs.size)
         for (nr in extraNrs) {
             assertEquals(

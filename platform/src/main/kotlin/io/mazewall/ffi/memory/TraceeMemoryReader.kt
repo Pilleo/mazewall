@@ -276,9 +276,35 @@ public interface TraceeMemoryReader {
 
         /** Construct a reader backed by the process' Linux native adapters. */
         @JvmStatic
-        public fun real(): TraceeMemoryReader = InjectedReal(LinuxNative.memory, LinuxNative.fileSystem)
+        public fun real(): TraceeMemoryReader = captured(LinuxNative.snapshot())
     }
 
     /** Compatibility singleton retained for existing callers. */
-    public object Real : TraceeMemoryReader by InjectedReal(LinuxNative.memory, LinuxNative.fileSystem)
+    public object Real : TraceeMemoryReader {
+        context(arena: NativeArena)
+        override fun readString(
+            tid: Tid,
+            remoteAddr: Long,
+            maxLen: Int,
+        ): String? = real().readString(tid, remoteAddr, maxLen)
+
+        context(arena: NativeArena)
+        override fun readBytes(
+            tid: Tid,
+            remoteAddr: Long,
+            len: Int,
+        ): ByteArray? = real().readBytes(tid, remoteAddr, len)
+
+        context(arena: NativeArena)
+        override fun resolveLink(
+            tid: Tid,
+            link: String,
+        ): String? = real().resolveLink(tid, link)
+
+        context(arena: NativeArena)
+        override fun resolveLinkResult(
+            tid: Tid,
+            link: String,
+        ): LinkTarget = real().resolveLinkResult(tid, link)
+    }
 }

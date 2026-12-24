@@ -468,7 +468,7 @@ internal class ConfinedHelperControl(
                 parent.requireLineage(bootstrap.parent, HelperSecurityObservation.Lineage.Bootstrap)
             } else {
                 // The label names the expected known layer; every observed field is still checked.
-                val tier1 = HelperAncestry.parse(parent.ancestry.canonical.removeSuffix("lineage=bootstrap-v1\n") + "lineage=tier1-v1\n")
+                val tier1 = parent.ancestry.withLineage(HelperSecurityObservation.Lineage.Tier1)
                 parent.copy(ancestry = tier1).requireLineage(bootstrap.parent, HelperSecurityObservation.Lineage.Tier1)
             }
         }
