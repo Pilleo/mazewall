@@ -46,13 +46,13 @@ fun LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>.t
     a3: NativeArg,
 ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
     val arch = Arch.current()
-    val acquired = nr == arch.open.toLong() ||
-        nr == arch.openat.toLong() ||
-        nr == arch.openat2.toLong() ||
-        nr == arch.socket.toLong() ||
-        nr == arch.memfdCreate.toLong() ||
-        nr == arch.pidfdOpen.toLong() ||
-        nr == arch.pidfdGetFd.toLong() ||
+    val acquired = nr == arch[Syscall.OPEN].toLong() ||
+        nr == arch[Syscall.OPENAT].toLong() ||
+        nr == arch[Syscall.OPENAT2].toLong() ||
+        nr == arch[Syscall.SOCKET].toLong() ||
+        nr == arch[Syscall.MEMFD_CREATE].toLong() ||
+        nr == arch[Syscall.PIDFD_OPEN].toLong() ||
+        nr == arch[Syscall.PIDFD_GETFD].toLong() ||
         (nr == NativeConstants.LANDLOCK_CREATE_RULESET_NR && a3.asLong == 0L) ||
         (
             nr == arch.seccompSyscallNumber.toLong() &&

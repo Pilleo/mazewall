@@ -46,7 +46,7 @@ class CanonicalPolicyArtifactTest {
         assertFalse(decoded.policy.definition.enforceLandlock)
         for (arch in listOf(Arch.AMD64, Arch.AARCH64)) {
             val program = BpfFilter.build(arch, decoded.policy.definition)
-            assertEquals(0x7ff00011, BpfSimulator.simulate(program.instructions, arch.connect, arch))
+            assertEquals(0x7ff00011, BpfSimulator.simulate(program.instructions, arch[Syscall.CONNECT], arch))
         }
     }
 

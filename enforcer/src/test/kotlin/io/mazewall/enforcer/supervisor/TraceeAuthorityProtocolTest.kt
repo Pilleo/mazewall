@@ -22,7 +22,7 @@ class TraceeAuthorityProtocolTest {
     @Test
     fun `request owns six registers independently of mutable notification storage`() {
         val args = longArrayOf(-100, 4096, 524288, 0, 0, 0)
-        val job = TraceeAuthorityJob(SeccompNotification(42, 123, Arch.AMD64.audit, Arch.AMD64.openat, args), Deadline.afterMillis(30000), listOf("/jdk"))
+        val job = TraceeAuthorityJob(SeccompNotification(42, 123, Arch.AMD64.audit, Arch.AMD64[Syscall.OPENAT], args), Deadline.afterMillis(30000), listOf("/jdk"))
         args[1] = 1
         job.notification.args[1] = 2
         assertEquals(4096, job.notification.args[1])
@@ -30,7 +30,7 @@ class TraceeAuthorityProtocolTest {
 
     @Test
     fun `bounded private request round trips identity registers and daemon bypass roots`() {
-        val notification = SeccompNotification(42, 123, Arch.AMD64.audit, Arch.AMD64.openat, longArrayOf(-100, 4096, 0, 0, 0, 0))
+        val notification = SeccompNotification(42, 123, Arch.AMD64.audit, Arch.AMD64[Syscall.OPENAT], longArrayOf(-100, 4096, 0, 0, 0, 0))
         val output = ByteArrayOutputStream()
         TraceeAuthorityProtocol.writeRequest(DataOutputStream(output), notification, listOf("/jdk", "/agent.jar"))
         val request = TraceeAuthorityProtocol.readRequest(DataInputStream(ByteArrayInputStream(output.toByteArray())))

@@ -35,6 +35,7 @@ import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.seccomp.daemon.PreludeOutcome
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
+import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.EOFException
@@ -181,12 +182,12 @@ class ConfinedHelperPreludeAndLiveControlTest {
                 .toInt()
             wire.native.onSyscall = { nr, a, b, c, d, e, f ->
                 when (nr) {
-                    Arch.current().recvfrom.toLong() -> {
+                    Arch.current()[Syscall.RECVFROM].toLong() -> {
                         assertEquals(0x42L, d.asLong)
                         (b as NativeArg.MemoryArg).value.writeByte(0, wire.incoming.first())
                         LinuxNative.SyscallResult.Success(1L)
                     }
-                    Arch.current().getsockopt.toLong() -> {
+                    Arch.current()[Syscall.GETSOCKOPT].toLong() -> {
                         val data = (d as NativeArg.MemoryArg).value
                         data.writeInt(0, peerPid)
                         data.writeInt(4, uid)
@@ -493,7 +494,7 @@ class ConfinedHelperPreludeAndLiveControlTest {
                 val clock = requireNotNull(wire.native.onSyscall)
                 var peeks = 0
                 wire.native.onSyscall = { nr, fd, buffer, count, flags, address, length ->
-                    if (nr == Arch.current().recvfrom.toLong()) {
+                    if (nr == Arch.current()[Syscall.RECVFROM].toLong()) {
                         assertEquals(wire.socket.value.toLong(), fd.asLong)
                         assertEquals(1L, count.asLong)
                         assertEquals(0x42L, flags.asLong)
@@ -520,7 +521,7 @@ class ConfinedHelperPreludeAndLiveControlTest {
             ConfinedHelperChannelTest.Fixture().use { wire ->
                 val clock = requireNotNull(wire.native.onSyscall)
                 wire.native.onSyscall = { nr, a, b, c, d, e, f ->
-                    if (nr == Arch.current().recvfrom.toLong()) LinuxNative.SyscallResult.Error(errno, -1L) else clock(nr, a, b, c, d, e, f)
+                    if (nr == Arch.current()[Syscall.RECVFROM].toLong()) LinuxNative.SyscallResult.Error(errno, -1L) else clock(nr, a, b, c, d, e, f)
                 }
                 assertFailsWith<TimeoutException> { wire.channel.peekByte(ConfinedDeadline(1_075_000_000)) }
                 assertTrue(wire.now <= 1_100_000_000)
@@ -535,7 +536,7 @@ class ConfinedHelperPreludeAndLiveControlTest {
             ConfinedHelperChannelTest.Fixture().use { wire ->
                 val clock = requireNotNull(wire.native.onSyscall)
                 wire.native.onSyscall = { nr, a, b, c, d, e, f ->
-                    if (nr != Arch.current().recvfrom.toLong()) {
+                    if (nr != Arch.current()[Syscall.RECVFROM].toLong()) {
                         clock(nr, a, b, c, d, e, f)
                     } else if (errno == 0) {
                         LinuxNative.SyscallResult.Success(0L)

@@ -5,6 +5,7 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
+import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -59,7 +60,7 @@ class RawNativeTransferTest {
         NativeArena.ofConfined().use { arena ->
             val okBuf = arena.allocate(Layouts.statLayoutFor(arch))
             RawNativeTransfer.validate(
-                nr = arch.fstat.toLong(),
+                nr = arch[Syscall.FSTAT].toLong(),
                 args = arrayOf(
                     NativeArg.LongArg(3L),
                     NativeArg.MemoryArg(okBuf),
@@ -68,7 +69,7 @@ class RawNativeTransferTest {
             val tinyBuf = arena.allocate(Layouts.STAT_SIZE - 1L)
             assertThrows<IllegalArgumentException> {
                 RawNativeTransfer.validate(
-                    nr = arch.fstat.toLong(),
+                    nr = arch[Syscall.FSTAT].toLong(),
                     args = arrayOf(
                         NativeArg.LongArg(3L),
                         NativeArg.MemoryArg(tinyBuf),

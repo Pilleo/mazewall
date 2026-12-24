@@ -8,6 +8,7 @@ package io.mazewall.platform.lifecycle
  * must treat every kind as advisory detection data (see the `UNTRUSTED ATTRIBUTION METADATA`
  * contract on [ContextId]).
  */
+@MazewallInternal
 public enum class AttributionKind {
     /**
      * No semantic context was declared; the observation carries only kernel facts.

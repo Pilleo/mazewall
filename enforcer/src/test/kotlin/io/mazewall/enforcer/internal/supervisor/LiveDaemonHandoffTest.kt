@@ -25,6 +25,7 @@ import io.mazewall.platform.seccomp.daemon.*
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayOutputStream
@@ -368,7 +369,7 @@ class LiveDaemonHandoffTest {
             val response = arena.allocate(Layouts.SECCOMP_NOTIF_RESP)
             notif.writeLong(Layouts.SECCOMP_NOTIF_ID_OFFSET, 77L)
             notif.writeInt(Layouts.SECCOMP_NOTIF_PID_OFFSET, 999)
-            notif.writeInt(Layouts.SECCOMP_NOTIF_NR_OFFSET, Arch.AMD64.open)
+            notif.writeInt(Layouts.SECCOMP_NOTIF_NR_OFFSET, Arch.AMD64[Syscall.OPEN])
             notif.writeInt(Layouts.SECCOMP_NOTIF_ARCH_OFFSET, Arch.AUDIT_ARCH_X86_64)
             notif.writeLong(Layouts.SECCOMP_NOTIF_ARGS_OFFSET, 0x2000L)
             notif.writeLong(Layouts.SECCOMP_NOTIF_ARGS_OFFSET + 8L, NativeConstants.O_CLOEXEC.toLong())

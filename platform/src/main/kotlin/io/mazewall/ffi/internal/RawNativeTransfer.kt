@@ -7,6 +7,7 @@ import io.mazewall.ffi.memory.native
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
+import io.mazewall.platform.syscall.Syscall
 import java.lang.foreign.ValueLayout
 import java.util.Collections
 
@@ -77,33 +78,33 @@ public object RawNativeTransfer {
     }
 
     private fun MutableMap<Long, TransferSchema>.registerIoSchemas(arch: Arch) {
-        register(arch.read) { a -> a.bytes(ARG_1, a.number(ARG_2), writable = true) }
-        register(arch.pread64) { a -> a.bytes(ARG_1, a.number(ARG_2), writable = true) }
-        register(arch.write) { a -> a.bytes(ARG_1, a.number(ARG_2)) }
-        register(arch.pwrite64) { a -> a.bytes(ARG_1, a.number(ARG_2)) }
-        register(arch.getcwd) { a -> a.bytes(ARG_0, a.number(ARG_1), writable = true) }
-        register(arch.getrandom) { a -> a.bytes(ARG_0, a.number(ARG_1), writable = true) }
+        register(arch[Syscall.READ]) { a -> a.bytes(ARG_1, a.number(ARG_2), writable = true) }
+        register(arch[Syscall.PREAD64]) { a -> a.bytes(ARG_1, a.number(ARG_2), writable = true) }
+        register(arch[Syscall.WRITE]) { a -> a.bytes(ARG_1, a.number(ARG_2)) }
+        register(arch[Syscall.PWRITE64]) { a -> a.bytes(ARG_1, a.number(ARG_2)) }
+        register(arch[Syscall.GETCWD]) { a -> a.bytes(ARG_0, a.number(ARG_1), writable = true) }
+        register(arch[Syscall.GETRANDOM]) { a -> a.bytes(ARG_0, a.number(ARG_1), writable = true) }
         // struct timespec is two native longs on the supported LP64 ABIs.
-        register(arch.clockGettime) { a -> a.bytes(ARG_1, TIMESPEC_SIZE, writable = true) }
-        register(arch.mprotect) { a -> a.bytes(ARG_0, a.number(ARG_1)) }
-        register(arch.pkeyMprotect) { a -> a.bytes(ARG_0, a.number(ARG_1)) }
-        register(arch.fstat) { a -> a.bytes(ARG_1, Layouts.statLayoutFor(arch).byteSize(), writable = true) }
-        register(arch.readlink) { a ->
+        register(arch[Syscall.CLOCK_GETTIME]) { a -> a.bytes(ARG_1, TIMESPEC_SIZE, writable = true) }
+        register(arch[Syscall.MPROTECT]) { a -> a.bytes(ARG_0, a.number(ARG_1)) }
+        register(arch[Syscall.PKEY_MPROTECT]) { a -> a.bytes(ARG_0, a.number(ARG_1)) }
+        register(arch[Syscall.FSTAT]) { a -> a.bytes(ARG_1, Layouts.statLayoutFor(arch).byteSize(), writable = true) }
+        register(arch[Syscall.READLINK]) { a ->
             a.path(ARG_0)
             a.bytes(ARG_1, a.number(ARG_2), writable = true)
         }
-        register(arch.readlinkat) { a ->
+        register(arch[Syscall.READLINKAT]) { a ->
             a.path(ARG_1)
             a.bytes(ARG_2, a.number(ARG_3), writable = true)
         }
-        register(arch.open) { a -> a.path(ARG_0) }
-        register(arch.memfdCreate) { a -> a.path(ARG_0) }
-        register(arch.openat) { a -> a.path(ARG_1) }
-        register(arch.openat2) { a ->
+        register(arch[Syscall.OPEN]) { a -> a.path(ARG_0) }
+        register(arch[Syscall.MEMFD_CREATE]) { a -> a.path(ARG_0) }
+        register(arch[Syscall.OPENAT]) { a -> a.path(ARG_1) }
+        register(arch[Syscall.OPENAT2]) { a ->
             a.path(ARG_1)
             a.bytes(ARG_2, a.number(ARG_3))
         }
-        register(arch.ioctl) { a -> a.memory(ARG_2)?.let { segment -> NativeTransfer.ioctl(a.number(ARG_1), segment) } }
+        register(arch[Syscall.IOCTL]) { a -> a.memory(ARG_2)?.let { segment -> NativeTransfer.ioctl(a.number(ARG_1), segment) } }
         if (arch == Arch.AMD64) {
             register(AMD64_POLL_NR) { a -> a.elements(ARG_0, a.number(ARG_1), Layouts.POLLFD_SIZE, writable = true) }
         }
@@ -116,45 +117,45 @@ public object RawNativeTransfer {
             a.bytes(ARG_2, TIMESPEC_SIZE, writable = true)
             a.bytes(ARG_3, a.number(ARG_4))
         }
-        register(arch.processVmReadv) { a ->
+        register(arch[Syscall.PROCESS_VM_READV]) { a ->
             a.elements(ARG_1, a.number(ARG_2), Layouts.IOVEC.byteSize())
             a.elements(ARG_3, a.number(ARG_4), Layouts.IOVEC.byteSize())
         }
-        register(arch.processVmWritev) { a ->
+        register(arch[Syscall.PROCESS_VM_WRITEV]) { a ->
             a.elements(ARG_1, a.number(ARG_2), Layouts.IOVEC.byteSize())
             a.elements(ARG_3, a.number(ARG_4), Layouts.IOVEC.byteSize())
         }
     }
 
     private fun MutableMap<Long, TransferSchema>.registerNetworkSchemas(arch: Arch) {
-        register(arch.recvfrom) { a ->
+        register(arch[Syscall.RECVFROM]) { a ->
             a.bytes(ARG_1, a.number(ARG_2), writable = true)
             a.socketAddress(ARG_4, ARG_5)
         }
-        register(arch.sendto) { a ->
+        register(arch[Syscall.SENDTO]) { a ->
             a.bytes(ARG_1, a.number(ARG_2))
             a.bytes(ARG_4, a.number(ARG_5))
         }
-        register(arch.bind) { a -> a.bytes(ARG_1, a.number(ARG_2)) }
-        register(arch.connect) { a -> a.bytes(ARG_1, a.number(ARG_2)) }
-        register(arch.accept) { a -> a.socketAddress(ARG_1, ARG_2) }
-        register(arch.accept4) { a -> a.socketAddress(ARG_1, ARG_2) }
-        register(arch.getsockname) { a -> a.socketAddress(ARG_1, ARG_2) }
-        register(arch.getpeername) { a -> a.socketAddress(ARG_1, ARG_2) }
-        register(arch.setsockopt) { a -> a.bytes(ARG_3, a.number(ARG_4)) }
-        register(arch.getsockopt) { a -> a.socketAddress(ARG_3, ARG_4) }
-        register(arch.sendmsg) { a -> a.bytes(ARG_1, Layouts.MSGHDR.byteSize()) }
+        register(arch[Syscall.BIND]) { a -> a.bytes(ARG_1, a.number(ARG_2)) }
+        register(arch[Syscall.CONNECT]) { a -> a.bytes(ARG_1, a.number(ARG_2)) }
+        register(arch[Syscall.ACCEPT]) { a -> a.socketAddress(ARG_1, ARG_2) }
+        register(arch[Syscall.ACCEPT4]) { a -> a.socketAddress(ARG_1, ARG_2) }
+        register(arch[Syscall.GETSOCKNAME]) { a -> a.socketAddress(ARG_1, ARG_2) }
+        register(arch[Syscall.GETPEERNAME]) { a -> a.socketAddress(ARG_1, ARG_2) }
+        register(arch[Syscall.SETSOCKOPT]) { a -> a.bytes(ARG_3, a.number(ARG_4)) }
+        register(arch[Syscall.GETSOCKOPT]) { a -> a.socketAddress(ARG_3, ARG_4) }
+        register(arch[Syscall.SENDMSG]) { a -> a.bytes(ARG_1, Layouts.MSGHDR.byteSize()) }
         val recvmsgNr = when (arch) {
             Arch.AMD64 -> AMD64_RECVMSG_NR
             Arch.AARCH64 -> AARCH64_RECVMSG_NR
         }
         register(recvmsgNr) { a -> a.bytes(ARG_1, Layouts.MSGHDR.byteSize(), writable = true) }
-        register(arch.socketpair) { a -> a.bytes(ARG_3, SOCKETPAIR_FDS_SIZE, writable = true) }
+        register(arch[Syscall.SOCKETPAIR]) { a -> a.bytes(ARG_3, SOCKETPAIR_FDS_SIZE, writable = true) }
     }
 
     private fun MutableMap<Long, TransferSchema>.registerSecuritySchemas(arch: Arch) {
-        register(arch.bpf) { a -> a.bytes(ARG_1, a.number(ARG_2), writable = true) }
-        register(arch.pidfdSendSignal) { a -> a.bytes(ARG_2, Layouts.SIGINFO_T_SIZE) }
+        register(arch[Syscall.BPF]) { a -> a.bytes(ARG_1, a.number(ARG_2), writable = true) }
+        register(arch[Syscall.PIDFD_SEND_SIGNAL]) { a -> a.bytes(ARG_2, Layouts.SIGINFO_T_SIZE) }
         register(NativeConstants.LANDLOCK_CREATE_RULESET_NR) { a -> a.bytes(ARG_0, a.number(ARG_1)) }
         register(NativeConstants.LANDLOCK_ADD_RULE_NR) { a ->
             when (val ruleType = a.number(ARG_1)) {
@@ -172,7 +173,7 @@ public object RawNativeTransfer {
                 else -> throw IllegalArgumentException("Unsupported seccomp operation: $op")
             }
         }
-        register(arch.perfEventOpen) { a ->
+        register(arch[Syscall.PERF_EVENT_OPEN]) { a ->
             a.memory(ARG_0)?.let { attr ->
                 NativeTransfer.bytes(attr, PERF_EVENT_ATTR_MIN_SIZE, writable = true)
                 val size = Integer.toUnsignedLong(attr.native.get(ValueLayout.JAVA_INT, PERF_EVENT_ATTR_SIZE_OFFSET))

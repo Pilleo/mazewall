@@ -70,14 +70,14 @@ class SyscallTaxonomyTest {
             assertFalse(arch.isSimpleDescriptorCreatingSyscall(-1L))
             assertFalse(arch.isSimpleDescriptorCreatingSyscall(Long.MIN_VALUE))
             assertFalse(arch.isSimpleDescriptorCreatingSyscall(1L shl 32))
-            if (arch.creat >= 0) {
-                assertTrue(arch.isSimpleDescriptorCreatingSyscall(arch.creat.toLong()))
+            if (arch[Syscall.CREAT] >= 0) {
+                assertTrue(arch.isSimpleDescriptorCreatingSyscall(arch[Syscall.CREAT].toLong()))
             }
-            if (arch.openat >= 0) {
-                assertTrue(arch.isSimpleDescriptorCreatingSyscall(arch.openat.toLong()))
+            if (arch[Syscall.OPENAT] >= 0) {
+                assertTrue(arch.isSimpleDescriptorCreatingSyscall(arch[Syscall.OPENAT].toLong()))
             }
-            if (arch.getpid >= 0) {
-                assertFalse(arch.isSimpleDescriptorCreatingSyscall(arch.getpid.toLong()))
+            if (arch[Syscall.GETPID] >= 0) {
+                assertFalse(arch.isSimpleDescriptorCreatingSyscall(arch[Syscall.GETPID].toLong()))
             }
         }
     }

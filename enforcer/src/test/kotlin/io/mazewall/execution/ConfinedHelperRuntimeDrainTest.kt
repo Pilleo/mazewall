@@ -12,6 +12,7 @@ import io.mazewall.ffi.internal.captureSynthetic
 import io.mazewall.platform.engine.LiveSetup
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
@@ -301,7 +302,7 @@ internal class ConfinedHelperRuntimeDrainTest : ConfinedHelperRuntimeWhiteBoxHar
         val release = CountDownLatch(1)
         val fatal = LinkageError("controlled retry clock failure")
         beforeNative = { nr ->
-            if (Thread.currentThread() === f.managerThread && nr == Arch.current().clockGettime.toLong()) {
+            if (Thread.currentThread() === f.managerThread && nr == Arch.current()[Syscall.CLOCK_GETTIME].toLong()) {
                 entered.countDown()
                 check(release.await(5, TimeUnit.SECONDS))
                 throw fatal

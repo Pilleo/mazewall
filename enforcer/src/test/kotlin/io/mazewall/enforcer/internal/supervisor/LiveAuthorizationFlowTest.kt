@@ -315,8 +315,8 @@ class LiveAuthorizationFlowTest {
             LiveStage2Scenario.AllowOpenatAtFdcwd,
             LiveStage2Scenario.AllowLoweredOpenatWithOpen0,
             LiveStage2Scenario.DenyNonAtFdcwd,
-            -> Arch.AMD64.openat
-            else -> Arch.AMD64.open
+            -> Arch.AMD64[Syscall.OPENAT]
+            else -> Arch.AMD64[Syscall.OPEN]
         }
         val flagsArg = when (scenario) {
             LiveStage2Scenario.AllowOpen0ZeroFlags -> 0
@@ -540,7 +540,7 @@ class LiveAuthorizationFlowTest {
                     val pathSeg = if (scenario == LiveStage2Scenario.DenyNullPathAddress) null else arena.allocateFrom(requestedPath)
                     val pathAddr = pathSeg?.address() ?: 0L
                     val args = when (syscallNr) {
-                        Arch.AMD64.openat -> longArrayOf(dirfdArg, pathAddr, flagsArg.toLong(), modeArg, 0L, 0L)
+                        Arch.AMD64[Syscall.OPENAT] -> longArrayOf(dirfdArg, pathAddr, flagsArg.toLong(), modeArg, 0L, 0L)
                         else -> longArrayOf(pathAddr, flagsArg.toLong(), modeArg, 0L, 0L, 0L)
                     }
                     val mockNative = object : NativeEngine by real {

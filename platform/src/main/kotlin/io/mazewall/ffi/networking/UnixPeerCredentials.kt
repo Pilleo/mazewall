@@ -10,6 +10,7 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
+import io.mazewall.platform.syscall.Syscall
 import java.lang.foreign.MemoryLayout
 import java.lang.foreign.ValueLayout
 
@@ -34,7 +35,7 @@ public object UnixPeerCredentials {
                 .also { it.writeInt(0, CREDENTIAL_BYTES) }
             engine.raw
                 .syscall(
-                    Arch.current().getsockopt.toLong(),
+                    Arch.current()[Syscall.GETSOCKOPT].toLong(),
                     NativeArg.FdArg(socket),
                     NativeArg.IntArg(SOL_SOCKET),
                     NativeArg.IntArg(SO_PEERCRED),
@@ -53,7 +54,7 @@ public object UnixPeerCredentials {
         engine: NativeEngine,
         socket: FileDescriptor<*, FdState.Open, FdOwnership>,
         expectedPid: Long,
-        expectedUid: Long = engine.raw.syscall(Arch.current().geteuid.toLong()).getOrThrow("geteuid"),
+        expectedUid: Long = engine.raw.syscall(Arch.current()[Syscall.GETEUID].toLong()).getOrThrow("geteuid"),
     ) {
         val peer = observe(engine, socket)
         if (peer.pid != expectedPid || peer.uid != expectedUid) {

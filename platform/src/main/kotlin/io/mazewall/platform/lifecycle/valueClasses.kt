@@ -29,6 +29,7 @@ public value class Tid(
     public val value: Int,
 )
 
+@MazewallInternal
 @OptIn(ExperimentalStdlibApi::class)
 @JvmExposeBoxed
 @JvmInline
@@ -39,6 +40,7 @@ public value class Uid(
 /**
  * Type-safe wrapper for native memory addresses.
  */
+@MazewallInternal
 @OptIn(ExperimentalStdlibApi::class)
 @JvmExposeBoxed
 @JvmInline
@@ -55,12 +57,14 @@ private const val HEX_RADIX = 16
 /**
  * Type-safe wrapper for open system call flags (e.g., O_RDONLY, O_CLOEXEC).
  */
+@MazewallInternal
 @OptIn(ExperimentalStdlibApi::class)
 @JvmExposeBoxed
 @JvmInline
 public value class OpenFlags(
     public val value: Int,
 ) {
+    @MazewallInternal
     public companion object {
         public val RDONLY: OpenFlags = OpenFlags(0)
     }
@@ -74,12 +78,14 @@ public value class OpenFlags(
  * `newfd_flags` for SECCOMP_ADDFD. Built from the **tracee syscall** flags, not a
  * hardcoded CLOEXEC. Exec inject is [forExec].
  */
+@MazewallInternal
 @OptIn(ExperimentalStdlibApi::class)
 @JvmExposeBoxed
 @JvmInline
 public value class NewFdFlags(
     public val value: Int,
 ) {
+    @MazewallInternal
     public companion object {
         public val NONE: NewFdFlags = NewFdFlags(0)
         public val CLOEXEC: NewFdFlags = NewFdFlags(io.mazewall.ffi.NativeConstants.O_CLOEXEC)
@@ -100,6 +106,7 @@ public value class NewFdFlags(
 /**
  * Type-safe wrapper for mmap memory protection flags (e.g., PROT_READ, PROT_WRITE).
  */
+@MazewallInternal
 @OptIn(ExperimentalStdlibApi::class)
 @JvmExposeBoxed
 @JvmInline
@@ -112,6 +119,7 @@ public value class MmapProt(
 /**
  * Type-safe wrapper for mmap mapping flags (e.g., MAP_SHARED, MAP_PRIVATE).
  */
+@MazewallInternal
 @OptIn(ExperimentalStdlibApi::class)
 @JvmExposeBoxed
 @JvmInline
@@ -124,6 +132,7 @@ public value class MmapFlags(
 /**
  * Type-safe wrapper for clone flags (e.g., CLONE_VM, CLONE_THREAD).
  */
+@MazewallInternal
 @OptIn(ExperimentalStdlibApi::class)
 @JvmExposeBoxed
 @JvmInline

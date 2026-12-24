@@ -93,7 +93,7 @@ class InstallSelfVerifierTest {
             onSyscall = { _, _, _, _, _, _, _ -> LinuxNative.SyscallResult.Success(0L) }
         }
         oracleMock(program) { nr ->
-            if (nr == arch.getpid) LinuxNative.setEngine(foreign)
+            if (nr == arch[Syscall.GETPID]) LinuxNative.setEngine(foreign)
             null
         }
 
@@ -165,7 +165,7 @@ class InstallSelfVerifierTest {
     fun `failed liveness aborts with clear message`() {
         val program = blacklistProgram()
         oracleMock(program) { nr ->
-            if (nr == arch.getpid) LinuxNative.SyscallResult.Error(13, -1) else null
+            if (nr == arch[Syscall.GETPID]) LinuxNative.SyscallResult.Error(13, -1) else null
         }
 
         val ex = assertFailsWith<IllegalStateException> { InstallSelfVerifier.verify(program, arch) }
@@ -232,7 +232,7 @@ class InstallSelfVerifierTest {
         // Force a mismatch on EVERY probe; verification passes only because arg-dependent NRs
         // (prctl et al.) are never selected.
         engine.onSyscall = { nr, _, _, _, _, _, _ ->
-            if (nr == arch.getpid.toLong()) {
+            if (nr == arch[Syscall.GETPID].toLong()) {
                 LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(4321)
             } else {
                 LinuxNative.SyscallResult.Error<LinuxNative.SyscallHandledState.Unhandled>(
@@ -246,7 +246,7 @@ class InstallSelfVerifierTest {
         }
         // prctl is arg-inspected; the verifier must have skipped it despite predicting EPERM
         // for zero-filled args.
-        assertTrue(!ex.message!!.contains("nr=${arch.prctl}"))
+        assertTrue(!ex.message!!.contains("nr=${arch[Syscall.PRCTL]}"))
     }
 
     @Test

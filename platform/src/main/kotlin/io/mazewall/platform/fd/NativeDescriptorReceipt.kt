@@ -5,6 +5,7 @@ import io.mazewall.platform.lifecycle.MazewallInternal
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Single-use evidence attached by the native boundary to a descriptor acquisition result. */
+@MazewallInternal
 public class NativeDescriptorReceipt private constructor(
     value: Int,
     synthetic: Boolean = false,

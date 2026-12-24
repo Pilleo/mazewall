@@ -46,12 +46,12 @@ class ArchTest {
 
     @Test
     fun `amd64 has memfd_create syscall number 319`() {
-        assertEquals(319, Arch.AMD64.memfdCreate)
+        assertEquals(319, Arch.AMD64[Syscall.MEMFD_CREATE])
     }
 
     @Test
     fun `aarch64 has memfd_create syscall number 279`() {
-        assertEquals(279, Arch.AARCH64.memfdCreate)
+        assertEquals(279, Arch.AARCH64[Syscall.MEMFD_CREATE])
     }
 
     @ParameterizedTest

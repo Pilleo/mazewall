@@ -26,17 +26,24 @@ internal class HotSpotSessionMachine(
         state: HotSpotSessionState,
         event: HotSpotSessionEvent,
         now: Long,
-    ): HotSpotSessionTransition? =
-        when {
-        event is HotSpotSessionEvent.Failure -> fail(state, event.cause)
-        state is HotSpotSessionState.Failed -> HotSpotSessionTransition(
-            if (event == HotSpotSessionEvent.CleanupJoined) HotSpotSessionState.Failed(state.failures, false) else state,
-        )
-        state is HotSpotSessionState.Completed -> HotSpotSessionTransition(state)
-        // Subtraction is wrap-safe for these finite nanoTime windows; nanoTime need not be positive.
-        (state is HotSpotSessionState.Starting && now - state.startupDeadline >= 0) ||
-            (state is HotSpotSessionState.Finishing && now - state.deadline >= 0) -> fail(state, HotSpotProtocolException("HotSpot startup/stop deadline expired"))
-        else -> null
+    ): HotSpotSessionTransition? {
+        if (event is HotSpotSessionEvent.Failure) return fail(state, event.cause)
+        return when (state) {
+            is HotSpotSessionState.Failed ->
+                HotSpotSessionTransition(
+                    if (event == HotSpotSessionEvent.CleanupJoined) HotSpotSessionState.Failed(state.failures, false) else state,
+                )
+            is HotSpotSessionState.Completed -> HotSpotSessionTransition(state)
+            // Subtraction is wrap-safe for these finite nanoTime windows; nanoTime need not be positive.
+            is HotSpotSessionState.Starting ->
+                if (now - state.startupDeadline >= 0) fail(state, HotSpotProtocolException("HotSpot startup/stop deadline expired")) else null
+            is HotSpotSessionState.Finishing ->
+                if (now - state.deadline >= 0) fail(state, HotSpotProtocolException("HotSpot startup/stop deadline expired")) else null
+            HotSpotSessionState.Created,
+            is HotSpotSessionState.Ready,
+            is HotSpotSessionState.Running,
+            -> null
+        }
     }
 
     private fun dispatch(

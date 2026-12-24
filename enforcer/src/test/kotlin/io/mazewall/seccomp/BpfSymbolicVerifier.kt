@@ -4,6 +4,7 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.seccomp.BpfInstruction
 import io.mazewall.platform.seccomp.BpfSimulator
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
 
 /**
  * Exact symbolic verifier for Mazewall's forward-only classic BPF programs.
@@ -162,14 +163,14 @@ internal object BpfSymbolicVerifier {
         program: List<BpfInstruction>,
         arch: Arch,
     ): Boolean {
-        if (arch.clone < 0) return true
+        if (arch[Syscall.CLONE] < 0) return true
         val samples =
             listOf(
                 0x00010000L, // CLONE_THREAD
                 0x003D0F00L, // glibc pthread_create flags
             )
         return samples.all { flags ->
-            BpfSimulator.simulate(program, arch.clone, arch.audit, longArrayOf(flags)) == NativeConstants.SECCOMP_RET_ALLOW
+            BpfSimulator.simulate(program, arch[Syscall.CLONE], arch.audit, longArrayOf(flags)) == NativeConstants.SECCOMP_RET_ALLOW
         }
     }
 

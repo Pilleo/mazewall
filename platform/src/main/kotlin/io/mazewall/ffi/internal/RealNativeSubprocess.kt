@@ -19,6 +19,7 @@ import io.mazewall.platform.fd.recordDescriptorAcquisition
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
+import io.mazewall.platform.syscall.Syscall
 import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.Linker
 import java.lang.foreign.ValueLayout
@@ -411,7 +412,7 @@ public object RealNativeSubprocess : NativeSubprocess {
         } else {
             val infoArg = if (info.address() == 0L) NativeArg.NullArg else NativeArg.MemoryArg(info)
             RealNativeEngine.syscall(
-                Arch.current().pidfdSendSignal.toLong(),
+                Arch.current()[Syscall.PIDFD_SEND_SIGNAL].toLong(),
                 NativeArg.FdArg(pidfd),
                 NativeArg.LongArg(signal.toLong()),
                 infoArg,

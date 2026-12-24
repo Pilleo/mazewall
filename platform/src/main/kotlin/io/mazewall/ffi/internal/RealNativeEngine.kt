@@ -152,9 +152,9 @@ public object RealNativeEngine : NativeEngine, RawSyscallOperations, NativeStack
         a3: Long,
     ): Boolean {
         if (arch.isSimpleDescriptorCreatingSyscall(nr)) return true
-        if (nr == arch.bpf.toLong()) return isBpfFdReturningCommand(a1)
+        if (nr == arch[Syscall.BPF].toLong()) return isBpfFdReturningCommand(a1)
 
-        val isDup = nr == arch.fcntl.toLong() && (a2 == NativeConstants.F_DUPFD.toLong() || a2 == NativeConstants.F_DUPFD_CLOEXEC.toLong())
+        val isDup = nr == arch[Syscall.FCNTL].toLong() && (a2 == NativeConstants.F_DUPFD.toLong() || a2 == NativeConstants.F_DUPFD_CLOEXEC.toLong())
         val isLandlockRuleset = nr == NativeConstants.LANDLOCK_CREATE_RULESET_NR && a3 == 0L
         val isSeccompListener = nr == arch.seccompSyscallNumber.toLong() &&
             a1 == NativeConstants.SECCOMP_SET_MODE_FILTER.toLong() &&
@@ -322,8 +322,7 @@ public object RealNativeFileSystem : NativeFileSystem {
         NativeTransfer.bytes(how, size)
         dirfd.ebadfUnlessDirfd()?.let { return it }
         val nr = io.mazewall.platform.syscall.Arch
-            .current()
-            .openat2
+            .current()[io.mazewall.platform.syscall.Syscall.OPENAT2]
             .toLong()
         return RealNativeEngine.syscall(
             nr,
@@ -375,8 +374,7 @@ public object RealNativeFileSystem : NativeFileSystem {
         NativeTransfer.bytes(statBuf, Layouts.STAT_SIZE, writable = true)
         fd.ebadfUnlessLive()?.let { return it }
         val nr = io.mazewall.platform.syscall.Arch
-            .current()
-            .fstat
+            .current()[io.mazewall.platform.syscall.Syscall.FSTAT]
             .toLong()
         return RealNativeEngine.invokeValidatedSyscall2(nr, fd.value.toLong(), statBuf.address())
     }

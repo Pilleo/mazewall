@@ -49,6 +49,7 @@ import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.seccomp.daemon.SeccompSessionHandler
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
+import io.mazewall.platform.syscall.Syscall
 import java.util.concurrent.Callable
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
@@ -157,7 +158,7 @@ internal class LiveHandshakeAndObservationProbe : ConfinedHelperRuntimeWhiteBoxH
         result: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>,
     ): Boolean {
         if (mode != "b6_handshake_after_auth" || result !is LinuxNative.SyscallResult.Success) return false
-        if (nr != Arch.current().getsockopt.toLong() || a1 !is NativeArg.FdArg) return false
+        if (nr != Arch.current()[Syscall.GETSOCKOPT].toLong() || a1 !is NativeArg.FdArg) return false
         return a1.fd === targetSocket && a2.asLong == 1L && a3.asLong == 17L
     }
 

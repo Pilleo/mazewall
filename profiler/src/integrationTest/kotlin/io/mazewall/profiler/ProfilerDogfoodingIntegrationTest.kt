@@ -588,7 +588,7 @@ internal object PreparationDogfoodDriver {
             )
         val child = SeqpacketPreparationChild(engine, handle)
         try {
-            val notification = SeccompNotification(1L, 1, 0, Arch.current().getpid, LongArray(GETPID_ARG_COUNT))
+            val notification = SeccompNotification(1L, 1, 0, Arch.current()[Syscall.GETPID], LongArray(GETPID_ARG_COUNT))
             val request = ProfilerPreparationProtocol.Request(notification, "GETPID")
             val event = child.sendAndReceive(request)
             check(event.syscallName == "GETPID") { "Unexpected response syscall: ${event.syscallName}" }

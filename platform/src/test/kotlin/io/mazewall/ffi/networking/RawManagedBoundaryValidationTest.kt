@@ -32,7 +32,7 @@ class RawManagedBoundaryValidationTest {
     @Test
     fun `managed protection calls validate the full address range`() {
         NativeArena.ofConfined().use { arena ->
-            for (number in listOf(Arch.current().mprotect, Arch.current().pkeyMprotect)) {
+            for (number in listOf(Arch.current()[Syscall.MPROTECT], Arch.current()[Syscall.PKEY_MPROTECT])) {
                 val buffer = arena.allocate(16).asSlice(0, 8)
                 val args = arrayOf<NativeArg>(NativeArg.MemoryArg(buffer), NativeArg.LongArg(8), NativeArg.LongArg(1), NativeArg.LongArg(-1), NativeArg.LongArg(0), NativeArg.LongArg(0))
                 org.junit.jupiter.api
@@ -58,7 +58,10 @@ class RawManagedBoundaryValidationTest {
             try {
                 val output = arena.allocate(4)
                 assertEquals(0L, RealNativeEngine.raw.ioctl(first, 0x541b, output).getOrThrow("FIONREAD"))
-                assertEquals(0L, RealNativeEngine.raw.syscall(Arch.current().ioctl.toLong(), NativeArg.FdArg(first), NativeArg.LongArg(0x541b), NativeArg.MemoryArg(output)).getOrThrow("raw FIONREAD"))
+                assertEquals(
+                    0L,
+                    RealNativeEngine.raw.syscall(Arch.current()[Syscall.IOCTL].toLong(), NativeArg.FdArg(first), NativeArg.LongArg(0x541b), NativeArg.MemoryArg(output)).getOrThrow("raw FIONREAD"),
+                )
             } finally {
                 RealNativeEngine.fileSystem.close(first)
                 RealNativeEngine.fileSystem.close(second)
@@ -71,8 +74,8 @@ class RawManagedBoundaryValidationTest {
         NativeArena.ofConfined().use { arena ->
             val memory = NativeArg.MemoryArg(arena.allocate(8))
             assertAll(
-                { assertThrows<IllegalArgumentException> { RealNativeEngine.raw.syscall(Arch.current().getpid.toLong(), memory) } },
-                { assertThrows<IllegalArgumentException> { RealNativeEngine.raw.syscall(Arch.current().read.toLong(), NativeArg.LongArg(-1), NativeArg.NullArg, memory) } },
+                { assertThrows<IllegalArgumentException> { RealNativeEngine.raw.syscall(Arch.current()[Syscall.GETPID].toLong(), memory) } },
+                { assertThrows<IllegalArgumentException> { RealNativeEngine.raw.syscall(Arch.current()[Syscall.READ].toLong(), NativeArg.LongArg(-1), NativeArg.NullArg, memory) } },
             )
         }
     }
@@ -85,7 +88,7 @@ class RawManagedBoundaryValidationTest {
                 {
                     org.junit.jupiter.api.assertDoesNotThrow {
                         RealNativeEngine.raw.syscall(
-                            Arch.current().clockGettime.toLong(),
+                            Arch.current()[Syscall.CLOCK_GETTIME].toLong(),
                             clock,
                             NativeArg.MemoryArg(arena.allocate(16)),
                         )
@@ -94,7 +97,7 @@ class RawManagedBoundaryValidationTest {
                 {
                     assertThrows<IllegalArgumentException> {
                         RealNativeEngine.raw.syscall(
-                            Arch.current().clockGettime.toLong(),
+                            Arch.current()[Syscall.CLOCK_GETTIME].toLong(),
                             clock,
                             NativeArg.MemoryArg(arena.allocate(16).asSlice(0, 15)),
                         )
@@ -114,7 +117,7 @@ class RawManagedBoundaryValidationTest {
                     { assertThrows<IllegalArgumentException> { RealNativeEngine.raw.ioctl(fd, 0x541b, short) } },
                     {
                         assertThrows<IllegalArgumentException> {
-                            RealNativeEngine.raw.syscall(Arch.current().ioctl.toLong(), NativeArg.FdArg(fd), NativeArg.LongArg(0x541b), NativeArg.MemoryArg(short))
+                            RealNativeEngine.raw.syscall(Arch.current()[Syscall.IOCTL].toLong(), NativeArg.FdArg(fd), NativeArg.LongArg(0x541b), NativeArg.MemoryArg(short))
                         }
                     },
                     { assertThrows<IllegalArgumentException> { RealNativeEngine.raw.ioctl(fd, 0x54ff, arena.allocate(8)) } },
@@ -154,13 +157,13 @@ class RawManagedBoundaryValidationTest {
             val short = NativeArg.MemoryArg(arena.allocate(4096).asSlice(0, 1))
             assertAll(
                 {
-                    if (arch.readlink >= 0) assertThrows<IllegalArgumentException> { RealNativeEngine.raw.syscall(arch.readlink.toLong(), path, short, NativeArg.LongArg(2)) }
+                    if (arch[Syscall.READLINK] >= 0) assertThrows<IllegalArgumentException> { RealNativeEngine.raw.syscall(arch[Syscall.READLINK].toLong(), path, short, NativeArg.LongArg(2)) }
                 },
                 {
-                    assertThrows<IllegalArgumentException> { RealNativeEngine.raw.syscall(arch.readlinkat.toLong(), NativeArg.LongArg(-100), path, short, NativeArg.LongArg(2)) }
+                    assertThrows<IllegalArgumentException> { RealNativeEngine.raw.syscall(arch[Syscall.READLINKAT].toLong(), NativeArg.LongArg(-100), path, short, NativeArg.LongArg(2)) }
                 },
                 {
-                    assertThrows<IllegalArgumentException> { RealNativeEngine.raw.syscall(arch.getcwd.toLong(), short, NativeArg.LongArg(2)) }
+                    assertThrows<IllegalArgumentException> { RealNativeEngine.raw.syscall(arch[Syscall.GETCWD].toLong(), short, NativeArg.LongArg(2)) }
                 },
             )
         }
@@ -172,12 +175,12 @@ class RawManagedBoundaryValidationTest {
             val arch = Arch.current()
             val short = NativeArg.MemoryArg(arena.allocate(32).asSlice(0, 1))
             assertAll(
-                { assertThrows<IllegalArgumentException> { RealNativeEngine.raw.syscall(arch.pread64.toLong(), NativeArg.LongArg(-1), short, NativeArg.LongArg(2)) } },
-                { assertThrows<IllegalArgumentException> { RealNativeEngine.raw.syscall(arch.pwrite64.toLong(), NativeArg.LongArg(-1), short, NativeArg.LongArg(2)) } },
-                { assertThrows<IllegalArgumentException> { RealNativeEngine.raw.syscall(arch.getrandom.toLong(), short, NativeArg.LongArg(2)) } },
-                { assertThrows<IllegalArgumentException> { RealNativeEngine.raw.syscall(arch.recvfrom.toLong(), NativeArg.LongArg(-1), short, NativeArg.LongArg(2)) } },
-                { assertThrows<IllegalArgumentException> { RealNativeEngine.raw.syscall(arch.sendto.toLong(), NativeArg.LongArg(-1), short, NativeArg.LongArg(2)) } },
-                { assertThrows<IllegalArgumentException> { RealNativeEngine.raw.syscall(arch.processVmReadv.toLong(), NativeArg.LongArg(-1), short, NativeArg.LongArg(1)) } },
+                { assertThrows<IllegalArgumentException> { RealNativeEngine.raw.syscall(arch[Syscall.PREAD64].toLong(), NativeArg.LongArg(-1), short, NativeArg.LongArg(2)) } },
+                { assertThrows<IllegalArgumentException> { RealNativeEngine.raw.syscall(arch[Syscall.PWRITE64].toLong(), NativeArg.LongArg(-1), short, NativeArg.LongArg(2)) } },
+                { assertThrows<IllegalArgumentException> { RealNativeEngine.raw.syscall(arch[Syscall.GETRANDOM].toLong(), short, NativeArg.LongArg(2)) } },
+                { assertThrows<IllegalArgumentException> { RealNativeEngine.raw.syscall(arch[Syscall.RECVFROM].toLong(), NativeArg.LongArg(-1), short, NativeArg.LongArg(2)) } },
+                { assertThrows<IllegalArgumentException> { RealNativeEngine.raw.syscall(arch[Syscall.SENDTO].toLong(), NativeArg.LongArg(-1), short, NativeArg.LongArg(2)) } },
+                { assertThrows<IllegalArgumentException> { RealNativeEngine.raw.syscall(arch[Syscall.PROCESS_VM_READV].toLong(), NativeArg.LongArg(-1), short, NativeArg.LongArg(1)) } },
             )
         }
     }
@@ -205,12 +208,12 @@ class RawManagedBoundaryValidationTest {
                 { assertThrows<IllegalArgumentException> { RawNativeTransfer.validate(-1L, arrayOf(NativeArg.MemoryArg(buf32)), arch) } },
                 {
                     assertDoesNotThrow {
-                        RawNativeTransfer.validate(arch.socketpair.toLong(), arrayOf(NativeArg.LongArg(1), NativeArg.LongArg(1), NativeArg.LongArg(0), NativeArg.MemoryArg(pairOut)), arch)
+                        RawNativeTransfer.validate(arch[Syscall.SOCKETPAIR].toLong(), arrayOf(NativeArg.LongArg(1), NativeArg.LongArg(1), NativeArg.LongArg(0), NativeArg.MemoryArg(pairOut)), arch)
                     }
                 },
                 {
                     assertThrows<IllegalArgumentException> {
-                        RawNativeTransfer.validate(arch.socketpair.toLong(), arrayOf(NativeArg.LongArg(1), NativeArg.LongArg(1), NativeArg.LongArg(0), NativeArg.MemoryArg(short1)), arch)
+                        RawNativeTransfer.validate(arch[Syscall.SOCKETPAIR].toLong(), arrayOf(NativeArg.LongArg(1), NativeArg.LongArg(1), NativeArg.LongArg(0), NativeArg.MemoryArg(short1)), arch)
                     }
                 },
                 {
@@ -218,8 +221,8 @@ class RawManagedBoundaryValidationTest {
                     assertDoesNotThrow { RawNativeTransfer.validate(recvmsgNr, arrayOf(NativeArg.LongArg(-1), NativeArg.MemoryArg(msgHdr)), arch) }
                     assertThrows<IllegalArgumentException> { RawNativeTransfer.validate(recvmsgNr, arrayOf(NativeArg.LongArg(-1), NativeArg.MemoryArg(short1)), arch) }
                 },
-                { assertDoesNotThrow { RawNativeTransfer.validate(arch.perfEventOpen.toLong(), arrayOf(NativeArg.MemoryArg(perfDefault)), arch) } },
-                { assertThrows<IllegalArgumentException> { RawNativeTransfer.validate(arch.perfEventOpen.toLong(), arrayOf(NativeArg.MemoryArg(perfBig)), arch) } },
+                { assertDoesNotThrow { RawNativeTransfer.validate(arch[Syscall.PERF_EVENT_OPEN].toLong(), arrayOf(NativeArg.MemoryArg(perfDefault)), arch) } },
+                { assertThrows<IllegalArgumentException> { RawNativeTransfer.validate(arch[Syscall.PERF_EVENT_OPEN].toLong(), arrayOf(NativeArg.MemoryArg(perfBig)), arch) } },
                 {
                     assertDoesNotThrow {
                         RawNativeTransfer.validate(NativeConstants.LANDLOCK_ADD_RULE_NR, arrayOf(NativeArg.LongArg(0), NativeArg.LongArg(1), NativeArg.MemoryArg(pathBeneath)), arch)
@@ -248,14 +251,14 @@ class RawManagedBoundaryValidationTest {
                 {
                     assertDoesNotThrow {
                         RawNativeTransfer.validate(
-                            arch.recvfrom.toLong(),
+                            arch[Syscall.RECVFROM].toLong(),
                             arrayOf(NativeArg.LongArg(-1), NativeArg.MemoryArg(buf32), NativeArg.LongArg(16), NativeArg.LongArg(0), NativeArg.MemoryArg(sockAddr), NativeArg.MemoryArg(len4)),
                             arch,
                         )
                     }
                     assertThrows<IllegalArgumentException> {
                         RawNativeTransfer.validate(
-                            arch.recvfrom.toLong(),
+                            arch[Syscall.RECVFROM].toLong(),
                             arrayOf(NativeArg.LongArg(-1), NativeArg.MemoryArg(buf32), NativeArg.LongArg(16), NativeArg.LongArg(0), NativeArg.MemoryArg(sockAddr), NativeArg.MemoryArg(lenOver)),
                             arch,
                         )
@@ -264,14 +267,14 @@ class RawManagedBoundaryValidationTest {
                 {
                     assertDoesNotThrow {
                         RawNativeTransfer.validate(
-                            arch.sendto.toLong(),
+                            arch[Syscall.SENDTO].toLong(),
                             arrayOf(NativeArg.LongArg(-1), NativeArg.MemoryArg(buf32), NativeArg.LongArg(8), NativeArg.LongArg(0), NativeArg.MemoryArg(sockAddr), NativeArg.LongArg(16)),
                             arch,
                         )
                     }
                     assertThrows<IllegalArgumentException> {
                         RawNativeTransfer.validate(
-                            arch.sendto.toLong(),
+                            arch[Syscall.SENDTO].toLong(),
                             arrayOf(NativeArg.LongArg(-1), NativeArg.MemoryArg(buf32), NativeArg.LongArg(8), NativeArg.LongArg(0), NativeArg.MemoryArg(sockAddr), NativeArg.LongArg(17)),
                             arch,
                         )
@@ -297,7 +300,7 @@ class RawManagedBoundaryValidationTest {
         assertEquals(listOf(Arch.AMD64, Arch.AARCH64), Arch.entries)
         NativeArena.ofConfined().use { arena ->
             for (arch in Arch.entries) {
-                RawNativeTransfer.validate(arch.read.toLong(), arrayOf(NativeArg.LongArg(0), NativeArg.MemoryArg(arena.allocate(8)), NativeArg.LongArg(8)), arch)
+                RawNativeTransfer.validate(arch[Syscall.READ].toLong(), arrayOf(NativeArg.LongArg(0), NativeArg.MemoryArg(arena.allocate(8)), NativeArg.LongArg(8)), arch)
             }
         }
     }

@@ -55,7 +55,7 @@ class AllowListTest : BaseIntegrationTest() {
 
 LinuxNative.networking.socket(2, 1, 0)
 
-        val mmap = Arch.current().mmap.toLong()
+        val mmap = Arch.current()[Syscall.MMAP].toLong()
         if (mmap >= 0) {
 LinuxNative.raw.syscall(
     mmap,
@@ -121,7 +121,7 @@ LinuxNative.raw.syscall(
                     ContainedExecutors.installOnCurrentThread(policy)
 
                     // mmap with PROT_EXEC should fail even though MMAP is allowed
-                    val mmap = Arch.current().mmap.toLong()
+                    val mmap = Arch.current()[Syscall.MMAP].toLong()
                     if (mmap >= 0) {
                         val result =
                         LinuxNative.raw.syscall(
@@ -154,7 +154,7 @@ LinuxNative.raw.syscall(
         }
         val arch = Arch.current()
         LinuxNative.raw.syscall(
-            arch.getppid.toLong(),
+            arch[Syscall.GETPPID].toLong(),
             NativeArg.NullArg,
             NativeArg.NullArg,
             NativeArg.NullArg,
@@ -163,7 +163,7 @@ LinuxNative.raw.syscall(
             NativeArg.NullArg,
         )
         LinuxNative.raw.syscall(
-            arch.getuid.toLong(),
+            arch[Syscall.GETUID].toLong(),
             NativeArg.NullArg,
             NativeArg.NullArg,
             NativeArg.NullArg,
@@ -194,7 +194,7 @@ LinuxNative.raw.syscall(
                     val arch = Arch.current()
                     val allowedResult =
                         LinuxNative.raw.syscall(
-                            arch.getppid.toLong(),
+                            arch[Syscall.GETPPID].toLong(),
                             NativeArg.NullArg,
                             NativeArg.NullArg,
                             NativeArg.NullArg,
@@ -208,7 +208,7 @@ LinuxNative.raw.syscall(
 
                     val controlDenied =
                         LinuxNative.raw.syscall(
-                            arch.getuid.toLong(),
+                            arch[Syscall.GETUID].toLong(),
                             NativeArg.NullArg,
                             NativeArg.NullArg,
                             NativeArg.NullArg,
@@ -223,7 +223,7 @@ LinuxNative.raw.syscall(
                     ContainedExecutors.installOnCurrentThread(withoutGetppid).requireInstalled()
                     val narrowedDenied =
                         LinuxNative.raw.syscall(
-                            arch.getppid.toLong(),
+                            arch[Syscall.GETPPID].toLong(),
                             NativeArg.NullArg,
                             NativeArg.NullArg,
                             NativeArg.NullArg,
@@ -262,7 +262,7 @@ LinuxNative.raw.syscall(
                     val arch = Arch.current()
                     val loggedSuccess =
                         LinuxNative.raw.syscall(
-                            arch.getppid.toLong(),
+                            arch[Syscall.GETPPID].toLong(),
                             NativeArg.NullArg,
                             NativeArg.NullArg,
                             NativeArg.NullArg,
@@ -277,7 +277,7 @@ LinuxNative.raw.syscall(
                     ContainedExecutors.installOnCurrentThread(errnoDefault).requireInstalled()
                     val deniedAfterEscalation =
                         LinuxNative.raw.syscall(
-                            arch.getppid.toLong(),
+                            arch[Syscall.GETPPID].toLong(),
                             NativeArg.NullArg,
                             NativeArg.NullArg,
                             NativeArg.NullArg,

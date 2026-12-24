@@ -208,7 +208,7 @@ class ContainmentDesignSpec {
                 .build(arch, policy.definition)
                 .instructions
 
-            val clone3Nr = arch.clone3
+            val clone3Nr = arch[Syscall.CLONE3]
             var foundClone3 = false
             for (i in filter.indices) {
                 val inst = filter[i]

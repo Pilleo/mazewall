@@ -1,6 +1,7 @@
 package io.mazewall.platform.seccomp.daemon
 
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.PollReadiness
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.PollFdSegment
@@ -189,32 +190,32 @@ public class SeccompConnectionStepper(
     private fun handlePollTimeout(
         connection: SeccompConnection,
         deadline: Deadline?,
-    ): SeccompConnectionStep =
-        when {
-            deadline?.isExpired(nanoTime()) == true -> {
-                handshakeDeadlines.remove(connection)
-                SeccompConnectionStep.Emit(SeccompConnectionEvent.AckFailed)
-            }
-            connection is SeccompConnection.Accepted -> SeccompConnectionStep.Emit(SeccompConnectionEvent.PollIdle)
-            else -> SeccompConnectionStep.Stay
+    ): SeccompConnectionStep {
+        if (deadline?.isExpired(nanoTime()) == true) {
+            handshakeDeadlines.remove(connection)
+            return SeccompConnectionStep.Emit(SeccompConnectionEvent.AckFailed)
         }
+        return when (connection) {
+            is SeccompConnection.Accepted -> SeccompConnectionStep.Emit(SeccompConnectionEvent.PollIdle)
+            is SeccompConnection.FdAttached,
+            is SeccompConnection.Active,
+            -> SeccompConnectionStep.Stay
+        }
+    }
 
     private fun checkReadyEvents(
         connection: SeccompConnection,
         pollFdSegment: ManagedSegment,
         expectedEvent: Short,
     ): SeccompConnectionStep? {
-        val pollFd = PollFdSegment.of(pollFdSegment)
-        val revents = pollFd.getRevents().toInt()
-        val fatalEvents = NativeConstants.POLLERR.toInt() or NativeConstants.POLLNVAL.toInt()
-        val hangup = NativeConstants.POLLHUP.toInt()
-        val readableHangup = expectedEvent == NativeConstants.POLLIN && (revents and NativeConstants.POLLIN.toInt()) != 0
-        return when {
-            (revents and fatalEvents) != 0 -> failPoll(connection)
-            readableHangup -> null
-            (revents and hangup) != 0 -> failPoll(connection)
-            (revents and expectedEvent.toInt()) != 0 -> null
-            else -> failPoll(connection)
+        val revents = PollFdSegment.of(pollFdSegment).getRevents().toInt()
+        return when (PollReadiness.classify(revents, expectedEvent.toInt())) {
+            PollReadiness.Ready -> null
+            PollReadiness.Fatal,
+            PollReadiness.Hangup,
+            PollReadiness.Idle,
+            PollReadiness.Unexpected,
+            -> failPoll(connection)
         }
     }
 

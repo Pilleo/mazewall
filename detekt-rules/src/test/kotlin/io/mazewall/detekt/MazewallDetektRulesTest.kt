@@ -640,14 +640,200 @@ class MazewallDetektRulesTest {
         assertEquals(8, issues.size, "Unexpected issues: ${issues.map { it.message }}")
     }
 
+    @Test
+    fun `NoElseOnSealedWhen flags else on sealed subject`() {
+        val issues = analyzeSource(
+            """
+            package example
+
+            sealed interface Outcome {
+                data object Ok : Outcome
+                data object Failed : Outcome
+            }
+
+            fun describe(outcome: Outcome): String =
+                when (outcome) {
+                    Outcome.Ok -> "ok"
+                    else -> "other"
+                }
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "NoElseOnSealedWhen" }
+
+        assertEquals(1, issues.size, "Unexpected issues: ${issues.map { it.message }}")
+        assertTrue(issues.single().message.contains("example.Outcome"))
+    }
+
+    @Test
+    fun `NoElseOnSealedWhen flags else on nullable sealed subject`() {
+        val issues = analyzeSource(
+            """
+            package example
+
+            sealed interface Outcome {
+                data object Ok : Outcome
+                data object Failed : Outcome
+            }
+
+            fun describe(outcome: Outcome?): String =
+                when (outcome) {
+                    Outcome.Ok -> "ok"
+                    null -> "none"
+                    else -> "other"
+                }
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "NoElseOnSealedWhen" }
+
+        assertEquals(1, issues.size, "Unexpected issues: ${issues.map { it.message }}")
+        assertTrue(issues.single().message.contains("example.Outcome"))
+    }
+
+    @Test
+    fun `NoElseOnSealedWhen flags else on subjectless bare is check`() {
+        val issues = analyzeSource(
+            """
+            package example
+
+            sealed interface Outcome {
+                data class Ok(val value: Int) : Outcome
+                data object Failed : Outcome
+            }
+
+            fun describe(x: Outcome): String =
+                when {
+                    x is Outcome.Ok -> "ok"
+                    else -> "other"
+                }
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "NoElseOnSealedWhen" }
+
+        assertEquals(1, issues.size, "Unexpected issues: ${issues.map { it.message }}")
+        assertTrue(issues.single().message.contains("example.Outcome"))
+    }
+
+    @Test
+    fun `NoElseOnSealedWhen flags else on subjectless multi-branch is checks`() {
+        val issues = analyzeSource(
+            """
+            package example
+
+            sealed interface Outcome {
+                data class Ok(val value: Int) : Outcome
+                data class Failed(val code: Int) : Outcome
+                data object Pending : Outcome
+            }
+
+            fun describe(x: Outcome, strict: Boolean): String =
+                when {
+                    x is Outcome.Ok && strict -> "ok"
+                    x is Outcome.Failed && strict -> "failed"
+                    else -> "other"
+                }
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "NoElseOnSealedWhen" }
+
+        assertEquals(1, issues.size, "Unexpected issues: ${issues.map { it.message }}")
+        assertTrue(issues.single().message.contains("example.Outcome"))
+    }
+
+    @Test
+    fun `NoElseOnSealedWhen ignores configured ignoredSubjectTypes`() {
+        val issues = analyzeSource(
+            """
+            package example
+
+            sealed interface ExternalSealed {
+                data object A : ExternalSealed
+                data object B : ExternalSealed
+            }
+
+            fun describe(value: ExternalSealed): String =
+                when (value) {
+                    ExternalSealed.A -> "a"
+                    else -> "other"
+                }
+            """.trimIndent(),
+            ignoredSealedSubjectTypes = listOf("example.ExternalSealed"),
+        ).filter { it.ruleInstance.id == "NoElseOnSealedWhen" }
+
+        assertEquals(emptyList<Issue>(), issues, "Unexpected issues: ${issues.map { it.message }}")
+    }
+
+    @Test
+    fun `NoElseOnSealedWhen ignores exhaustive sealed when without else`() {
+        val issues = analyzeSource(
+            """
+            package example
+
+            sealed interface Outcome {
+                data object Ok : Outcome
+                data object Failed : Outcome
+            }
+
+            fun describe(outcome: Outcome): String =
+                when (outcome) {
+                    Outcome.Ok -> "ok"
+                    Outcome.Failed -> "failed"
+                }
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "NoElseOnSealedWhen" }
+
+        assertEquals(emptyList<Issue>(), issues, "Unexpected issues: ${issues.map { it.message }}")
+    }
+
+    @Test
+    fun `NoElseOnSealedWhen ignores non-sealed Throwable subject with else`() {
+        val issues = analyzeSource(
+            """
+            package example
+
+            fun describe(error: Throwable): String =
+                when (error) {
+                    is IllegalArgumentException -> "arg"
+                    else -> "other"
+                }
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "NoElseOnSealedWhen" }
+
+        assertEquals(emptyList<Issue>(), issues, "Unexpected issues: ${issues.map { it.message }}")
+    }
+
+    @Test
+    fun `NoElseOnSealedWhen ignores negated compound guard in subjectless when`() {
+        val issues = analyzeSource(
+            """
+            package example
+
+            sealed interface State {
+                data object Ready : State
+                data object Stopped : State
+            }
+
+            fun describe(x: State, flag: Boolean): String =
+                when {
+                    x !is State.Ready || flag -> "not ready"
+                    else -> "ready"
+                }
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "NoElseOnSealedWhen" }
+
+        assertEquals(emptyList<Issue>(), issues, "Unexpected issues: ${issues.map { it.message }}")
+    }
+
     private fun analyzeSource(
         source: String,
         maxFileLength: Int = 800,
         checkValueClasses: Boolean = true,
         checkMissingJvmOverloads: Boolean = true,
+        ignoredSealedSubjectTypes: List<String> = emptyList(),
     ): List<Issue> {
         val sourceFile = tempDir.resolve("Sample.kt")
         val configFile = tempDir.resolve("detekt.yml")
+        val ignoredSealedYaml =
+            if (ignoredSealedSubjectTypes.isEmpty()) {
+                "[]"
+            } else {
+                ignoredSealedSubjectTypes.joinToString(prefix = "[", postfix = "]") { "\"$it\"" }
+            }
         Files.writeString(sourceFile, source)
         Files.writeString(
             configFile,
@@ -678,6 +864,9 @@ class MazewallDetektRulesTest {
                     active: true
                 NoBlockingOrNestedSynchronized:
                     active: true
+                NoElseOnSealedWhen:
+                    active: true
+                    ignoredSubjectTypes: $ignoredSealedYaml
             """.trimIndent(),
         )
 

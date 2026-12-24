@@ -142,7 +142,7 @@ class TraceeAuthorityIntegrationTest {
             SocketHelperPool(1, 1, SocketHelperProcess::start).retireAfter { pool ->
                 pool.session().retireAfter { session ->
                     val arch = Arch.current()
-                    val notification = SeccompNotification(46, tracee.tid, arch.audit, arch.execve, longArrayOf(tracee.address, 0x1234, 0x5678, 0, 0, 0))
+                    val notification = SeccompNotification(46, tracee.tid, arch.audit, arch[Syscall.EXECVE], longArrayOf(tracee.address, 0x1234, 0x5678, 0, 0, 0))
                     val job = TraceeAuthorityJob(notification, Deadline.afterMillis(30000), emptyList())
                     val result = session.submitAuthority(job)
                     assertEquals(SupervisorRoute.AskJvm, job.prepared.get(10, TimeUnit.SECONDS).route)
@@ -191,7 +191,7 @@ class TraceeAuthorityIntegrationTest {
         pool.session().retireAfter { session ->
             val arch = Arch.current()
             val args = if (exec) longArrayOf(dirfd.toLong(), tracee.address, 0x1234, 0x5678, 0, 0) else longArrayOf(dirfd.toLong(), tracee.address, 524288, 0, 0, 0)
-            val notification = SeccompNotification(47, tracee.tid, arch.audit, if (exec) arch.execveat else arch.openat, args)
+            val notification = SeccompNotification(47, tracee.tid, arch.audit, if (exec) arch[Syscall.EXECVEAT] else arch[Syscall.OPENAT], args)
             val job = TraceeAuthorityJob(notification, Deadline.afterMillis(30000), emptyList())
             val result = session.submitAuthority(job)
             job.prepared.get(10, TimeUnit.SECONDS)
@@ -637,7 +637,7 @@ class TraceeAuthorityIntegrationTest {
             SocketHelperPool(1, 1, SocketHelperProcess::start).retireAfter { pool ->
                 pool.session().retireAfter { session ->
                     val arch = Arch.current()
-                    val notification = SeccompNotification(46, tracee.tid, arch.audit, arch.openat, longArrayOf(-100L, tracee.address, 524288, 0, 0, 0))
+                    val notification = SeccompNotification(46, tracee.tid, arch.audit, arch[Syscall.OPENAT], longArrayOf(-100L, tracee.address, 524288, 0, 0, 0))
                     val job = TraceeAuthorityJob(notification, Deadline.afterMillis(30000), emptyList())
                     val pending = session.submitAuthority(job)
                     job.prepared.get(10, TimeUnit.SECONDS)
@@ -702,7 +702,7 @@ class TraceeAuthorityIntegrationTest {
         }
 
         fun open(deadline: Deadline = Deadline.afterMillis(30000)): TraceeAuthorityJob =
-            TraceeAuthorityJob(SeccompNotification(42, tid, Arch.current().audit, Arch.current().openat, longArrayOf(-100, address, 524288, 0, 0, 0)), deadline, emptyList())
+            TraceeAuthorityJob(SeccompNotification(42, tid, Arch.current().audit, Arch.current()[Syscall.OPENAT], longArrayOf(-100, address, 524288, 0, 0, 0)), deadline, emptyList())
 
         override fun close() {
             OwnedAcquisition.releaseOwned(

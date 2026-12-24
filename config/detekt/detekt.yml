@@ -36,6 +36,14 @@ mazewall:
         active: true
     MustCaptureErrnoImmediately:
         active: true
+    NoElseOnSealedWhen:
+        active: true
+        severity: error
+        ignoredSubjectTypes:
+            - "java.lang.foreign.MemoryLayout"
+            - "java.lang.classfile.AnnotationValue"
+            - "java.lang.classfile.CodeElement"
+            - "java.lang.classfile.constantpool.PoolEntry"
 
 config:
     validation: true

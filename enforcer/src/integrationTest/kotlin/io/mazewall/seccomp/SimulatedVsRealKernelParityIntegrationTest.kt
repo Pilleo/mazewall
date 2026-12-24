@@ -133,7 +133,7 @@ class SimulatedVsRealKernelParityIntegrationTest {
                 allowUnsafePrctl = true,
             )
         val prog = BpfFilter.build(arch, policy, warnOnUnsafePrctl = false, profilingMode = true)
-        assertEquals(NativeConstants.SECCOMP_RET_USER_NOTIF, BpfSimulator.simulate(prog.instructions, arch.openat, arch.audit))
+        assertEquals(NativeConstants.SECCOMP_RET_USER_NOTIF, BpfSimulator.simulate(prog.instructions, arch[Syscall.OPENAT], arch.audit))
 
         val simListener = sim.allocateOwnedListener()
         val listenerRef = AtomicReference<FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>?>(null)
@@ -217,7 +217,7 @@ class SimulatedVsRealKernelParityIntegrationTest {
             proceedToOpen.countDown()
 
             // 2. Receive notification, verify ID_VALID, CONTINUE|error -> EINVAL, reply -EPERM, post-reply ENOENT
-            val simNotif1 = sim.enqueueNotification(simListener, nr = Arch.current().openat)
+            val simNotif1 = sim.enqueueNotification(simListener, nr = Arch.current()[Syscall.OPENAT])
             val realId1 = recvWait(real, realListener, notif, traceeErr, traceeThread)
             val simId1 = recvWait(sim, simListener, notif, null, null)
             assertEquals(simNotif1.id, simId1)
@@ -240,7 +240,7 @@ class SimulatedVsRealKernelParityIntegrationTest {
             assertEquals(UserNotifReplyResult.NotificationGone, UserNotifReply.send(sim.raw, simListener, resp))
 
             // 3. Invalid srcfd on ADDFD -> EBADF, then clean CONTINUE
-            sim.enqueueNotification(simListener, nr = Arch.current().openat)
+            sim.enqueueNotification(simListener, nr = Arch.current()[Syscall.OPENAT])
             val realId2 = recvWait(real, realListener, notif, traceeErr, traceeThread)
             val simId2 = recvWait(sim, simListener, notif, null, null)
             assertEquals(NativeConstants.EBADF, sendAddFd(arena, real, realListener, realId2, 999_999))
@@ -254,7 +254,7 @@ class SimulatedVsRealKernelParityIntegrationTest {
             val hostRealFd = real.fileSystem.openat(FileDescriptor.AT_FDCWD, arena.allocateFrom("/dev/null"), OpenFlags.RDONLY).getFdOrThrow("host /dev/null", FileDescriptorRole.Generic)
             val hostSimFd = sim.allocateOwnedRegularFile("/dev/null")
             try {
-                sim.enqueueNotification(simListener, nr = Arch.current().openat)
+                sim.enqueueNotification(simListener, nr = Arch.current()[Syscall.OPENAT])
                 val realId3 = recvWait(real, realListener, notif, traceeErr, traceeThread)
                 val simId3 = recvWait(sim, simListener, notif, null, null)
                 val realInjected = sendAddFdSuccess(arena, real, realListener, realId3, hostRealFd.value)

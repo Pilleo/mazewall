@@ -3,6 +3,7 @@ package io.mazewall.enforcer.internal.supervisor
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.lifecycle.SyscallNumber
 import io.mazewall.platform.seccomp.SupervisedKind
+import io.mazewall.platform.seccomp.SupervisedSyscall
 import io.mazewall.platform.syscall.Arch
 
 internal sealed interface JvmVerdict {
@@ -87,17 +88,22 @@ internal object SupervisorNotificationMachine {
         openHow: OpenHowDecode,
         arch: Arch,
     ): Long? =
-        when (nr) {
-            arch.open -> args.getOrNull(1)
-            arch.openat -> args.getOrNull(2)
-            arch.openat2 ->
+        when (SupervisedSyscall.parse(arch, SyscallNumber(nr))) {
+            is SupervisedSyscall.Open.Plain -> args.getOrNull(1)
+            is SupervisedSyscall.Open.At -> args.getOrNull(2)
+            is SupervisedSyscall.Open.At2 ->
                 when (openHow) {
                     is OpenHowDecode.Parsed ->
                         openHow.how.flags.value
                             .toLong() and UINT32_MASK
                     is OpenHowDecode.Rejected, OpenHowDecode.Absent -> null
                 }
-            else -> null
+            is SupervisedSyscall.Connect,
+            is SupervisedSyscall.Accept,
+            is SupervisedSyscall.Exec,
+            is SupervisedSyscall.Spawn,
+            is SupervisedSyscall.Unknown,
+            -> null
         }
 
     /** 64-bit allowlist: only pure read-only opens without create/truncate/append/tmpfile/high bits may bypass to InjectFd. */

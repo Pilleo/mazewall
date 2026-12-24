@@ -11,6 +11,7 @@ import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.PrctlCommand
+import io.mazewall.platform.syscall.Syscall
 import jdk.jfr.Recording
 import jdk.jfr.consumer.RecordedEvent
 import jdk.jfr.consumer.RecordingFile
@@ -77,7 +78,7 @@ class MazewallProcessLifecycleIntegrationTest : BaseIntegrationTest() {
         val arch = Arch.current()
         val res =
             LinuxNative.raw.syscall(
-                arch.prctl.toLong(),
+                arch[Syscall.PRCTL].toLong(),
                 NativeArg.LongArg(PR_GET_DUMPABLE),
                 NativeArg.LongArg(0L),
                 NativeArg.LongArg(0L),

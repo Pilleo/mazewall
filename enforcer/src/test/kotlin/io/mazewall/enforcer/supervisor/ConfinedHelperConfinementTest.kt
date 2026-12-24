@@ -152,8 +152,7 @@ class ConfinedHelperConfinementTest {
             native.onSyscall = { nr, _, _, _, _, _, _ ->
                 check(
                     nr == io.mazewall.platform.syscall.Arch
-                        .current()
-                        .getsockopt
+                        .current()[io.mazewall.platform.syscall.Syscall.GETSOCKOPT]
                         .toLong(),
                 )
                 throw failure

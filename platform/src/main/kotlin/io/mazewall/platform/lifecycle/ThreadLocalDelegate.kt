@@ -6,6 +6,7 @@ import kotlin.reflect.KProperty
 /**
  * A property delegate for [ThreadLocal] values to provide clean syntactic access.
  */
+@MazewallInternal
 public class ThreadLocalDelegate<T>(
     private val threadLocal: ThreadLocal<T>,
 ) : ReadWriteProperty<Any?, T> {
@@ -24,4 +25,5 @@ public class ThreadLocalDelegate<T>(
 /**
  * Convenience builder for [ThreadLocalDelegate].
  */
+@MazewallInternal
 public fun <T> threadLocal(initialValue: () -> T): ThreadLocalDelegate<T> = ThreadLocalDelegate(ThreadLocal.withInitial(initialValue))

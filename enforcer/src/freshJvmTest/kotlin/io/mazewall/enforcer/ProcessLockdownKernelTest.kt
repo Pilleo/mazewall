@@ -10,6 +10,7 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
+import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -158,7 +159,7 @@ class ProcessLockdownKernelTest : BaseIntegrationTest() {
             val arch = Arch.current()
             val result =
                 LinuxNative.raw.syscall(
-                    arch.clone.toLong(),
+                    arch[Syscall.CLONE].toLong(),
                     NativeArg.LongArg(flags),
                     NativeArg.LongArg(0L),
                     NativeArg.LongArg(0L),
@@ -222,7 +223,7 @@ class ProcessLockdownKernelTest : BaseIntegrationTest() {
             val arch = Arch.current()
             val rwResult =
                 LinuxNative.raw.syscall(
-                    arch.mmap.toLong(),
+                    arch[Syscall.MMAP].toLong(),
                     NativeArg.LongArg(0L),
                     NativeArg.LongArg(PAGE_BYTES),
                     NativeArg.LongArg(PROT_READ or PROT_WRITE),
@@ -245,7 +246,7 @@ class ProcessLockdownKernelTest : BaseIntegrationTest() {
 
                 val execMmap =
                     LinuxNative.raw.syscall(
-                        arch.mmap.toLong(),
+                        arch[Syscall.MMAP].toLong(),
                         NativeArg.LongArg(0L),
                         NativeArg.LongArg(PAGE_BYTES),
                         NativeArg.LongArg(PROT_READ or PROT_EXEC),
@@ -258,7 +259,7 @@ class ProcessLockdownKernelTest : BaseIntegrationTest() {
 
                 val execMprotect =
                     LinuxNative.raw.syscall(
-                        arch.mprotect.toLong(),
+                        arch[Syscall.MPROTECT].toLong(),
                         NativeArg.LongArg(rwPage),
                         NativeArg.LongArg(PAGE_BYTES),
                         NativeArg.LongArg(PROT_READ or PROT_EXEC),
@@ -290,7 +291,7 @@ class ProcessLockdownKernelTest : BaseIntegrationTest() {
                 }
             } finally {
                 LinuxNative.raw.syscall(
-                    arch.munmap.toLong(),
+                    arch[Syscall.MUNMAP].toLong(),
                     NativeArg.LongArg(rwPage),
                     NativeArg.LongArg(PAGE_BYTES),
                     NativeArg.LongArg(0L),

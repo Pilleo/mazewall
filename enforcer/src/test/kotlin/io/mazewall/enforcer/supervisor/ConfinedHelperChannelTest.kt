@@ -26,6 +26,7 @@ import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
+import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -119,7 +120,7 @@ class ConfinedHelperChannelTest {
         }
         val native = MockNativeEngine(networking = networking).also { native ->
             native.onSyscall = { nr, id, buffer, _, _, _, _ ->
-                assertEquals(Arch.current().clockGettime.toLong(), nr)
+                assertEquals(Arch.current()[Syscall.CLOCK_GETTIME].toLong(), nr)
                 assertEquals(1L, id.asLong)
                 (buffer as NativeArg.MemoryArg).value.writeLong(0, now / 1_000_000_000)
                 buffer.value.writeLong(8, now % 1_000_000_000)

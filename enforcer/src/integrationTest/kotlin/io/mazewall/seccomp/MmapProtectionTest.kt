@@ -156,7 +156,7 @@ class MmapProtectionTest : BaseIntegrationTest() {
             pkey: Boolean = false,
         ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
             LinuxNative.raw.syscall(
-                (if (pkey) Arch.current().pkeyMprotect else Arch.current().mprotect).toLong(),
+                (if (pkey) Arch.current()[Syscall.PKEY_MPROTECT] else Arch.current()[Syscall.MPROTECT]).toLong(),
                 NativeArg.LongArg(address),
                 NativeArg.LongArg(4096L),
                 NativeArg.MmapProtArg(MmapProt(prot)),
@@ -173,7 +173,7 @@ class MmapProtectionTest : BaseIntegrationTest() {
             val cleanup = runCatching {
                 LinuxNative.raw
                     .syscall(
-                    Arch.current().munmap.toLong(),
+                    Arch.current()[Syscall.MUNMAP].toLong(),
                     NativeArg.LongArg(address),
                     NativeArg.LongArg(4096L),
                 ).getOrThrow("munmap owned allocation")
@@ -312,7 +312,7 @@ class MmapProtectionTest : BaseIntegrationTest() {
     @Test
     @EnabledIfLinuxAndSupported
     fun finalProtectionAssertionRejectsTranslatedModeledEinval() {
-        val attempt = ProtectionAttempt(Arch.current().mprotect)
+        val attempt = ProtectionAttempt(Arch.current()[Syscall.MPROTECT])
         val transported = translatedProtectionFailure(attempt) {
             strictNativeReturn("modeled mprotect", attempt.syscallNr, attempt) { LinuxNative.SyscallResult.Error(22, -1L) }
         }
@@ -323,7 +323,7 @@ class MmapProtectionTest : BaseIntegrationTest() {
     @Test
     @EnabledIfLinuxAndSupported
     fun finalProtectionAssertionRejectsTranslatedSuppressedCleanup() {
-        val attempt = ProtectionAttempt(Arch.current().mmap)
+        val attempt = ProtectionAttempt(Arch.current()[Syscall.MMAP])
         val primary = IllegalStateException("modeled executable operation unexpectedly succeeded").apply {
             addSuppressed(java.io.IOException("modeled cleanup failed errno=1"))
         }
@@ -338,9 +338,9 @@ class MmapProtectionTest : BaseIntegrationTest() {
     @Test
     @EnabledIfLinuxAndSupported
     fun finalProtectionAssertionRejectsWrongObservedSyscall() {
-        val attempt = ProtectionAttempt(Arch.current().mmap)
+        val attempt = ProtectionAttempt(Arch.current()[Syscall.MMAP])
         val transported = translatedProtectionFailure(attempt) {
-            strictNativeReturn("modeled protection", Arch.current().mprotect, attempt) { LinuxNative.SyscallResult.Error(1, -1L) }
+            strictNativeReturn("modeled protection", Arch.current()[Syscall.MPROTECT], attempt) { LinuxNative.SyscallResult.Error(1, -1L) }
         }
         assertFailsWith<AssertionError> { assertObservedProtectionDenial(transported, attempt) }
     }
@@ -348,7 +348,7 @@ class MmapProtectionTest : BaseIntegrationTest() {
     @Test
     @EnabledIfLinuxAndSupported
     fun finalProtectionAssertionRejectsObservedSuppressedViolation() {
-        val attempt = ProtectionAttempt(Arch.current().mmap)
+        val attempt = ProtectionAttempt(Arch.current()[Syscall.MMAP])
         val modeled = ContainmentViolationException(
             "modeled suppressed protection receipt",
             errno = 1,
@@ -363,7 +363,7 @@ class MmapProtectionTest : BaseIntegrationTest() {
     @Test
     @EnabledIfLinuxAndSupported
     fun finalProtectionAssertionPromotesActualNestedFatal() {
-        val attempt = ProtectionAttempt(Arch.current().mprotect)
+        val attempt = ProtectionAttempt(Arch.current()[Syscall.MPROTECT])
         val fatal = LinkageError("actual fatal protection cleanup")
         val transported = translatedProtectionFailure(attempt) {
             val denial = kotlin.test.assertFails {
@@ -379,7 +379,7 @@ class MmapProtectionTest : BaseIntegrationTest() {
     @Test
     @EnabledIfLinuxAndSupported
     fun finalProtectionAssertionAcceptsBoundModeledObservedDenial() {
-        val attempt = ProtectionAttempt(Arch.current().mprotect)
+        val attempt = ProtectionAttempt(Arch.current()[Syscall.MPROTECT])
         val transported = translatedProtectionFailure(attempt) {
             strictNativeReturn("modeled protection", attempt.syscallNr, attempt) { LinuxNative.SyscallResult.Error(1, -1L) }
         }
@@ -397,7 +397,7 @@ class MmapProtectionTest : BaseIntegrationTest() {
     @Test
     @EnabledIfLinuxAndSupported
     fun `mmap with PROT_EXEC is blocked even if mmap syscall is allowed`() {
-        val attempt = ProtectionAttempt(Arch.current().mmap)
+        val attempt = ProtectionAttempt(Arch.current()[Syscall.MMAP])
         val executor = Executors.newSingleThreadExecutor()
         val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).block(Syscall.PTRACE).build()
         val capturedResult = { requireNotNull(attempt.result) }
@@ -442,7 +442,7 @@ class MmapProtectionTest : BaseIntegrationTest() {
     @EnabledIfLinuxAndSupported
     fun `mprotect with PROT_EXEC is blocked even if mprotect syscall is allowed`() {
         withOwnedMapping(anonymousMapping(0x1 or 0x2)) { address ->
-            val attempt = ProtectionAttempt(Arch.current().mprotect)
+            val attempt = ProtectionAttempt(Arch.current()[Syscall.MPROTECT])
             val executor = Executors.newSingleThreadExecutor()
             val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build()
             val capturedResult = { requireNotNull(attempt.result) }
@@ -481,7 +481,7 @@ class MmapProtectionTest : BaseIntegrationTest() {
     @EnabledIfLinuxAndSupported
     fun `pkey_mprotect with PROT_EXEC is blocked`() {
         withOwnedMapping(anonymousMapping(0x1 or 0x2)) { address ->
-            val attempt = ProtectionAttempt(Arch.current().pkeyMprotect)
+            val attempt = ProtectionAttempt(Arch.current()[Syscall.PKEY_MPROTECT])
             val executor = Executors.newSingleThreadExecutor()
             val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build()
             val capturedResult = { requireNotNull(attempt.result) }

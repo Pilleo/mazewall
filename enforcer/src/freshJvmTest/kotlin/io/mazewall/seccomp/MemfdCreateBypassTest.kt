@@ -40,7 +40,7 @@ class MemfdCreateBypassTest : BaseIntegrationTest() {
                             val name = allocateFrom("test_memfd")
 
 LinuxNative.raw.syscall(
-    arch.memfdCreate.toLong(),
+    arch[Syscall.MEMFD_CREATE].toLong(),
     NativeArg.MemoryArg(name),
     NativeArg.NullArg,
     NativeArg.NullArg,
@@ -74,7 +74,7 @@ LinuxNative.raw.syscall(
                             val name = allocateFrom("test_memfd_blocked")
 
 LinuxNative.raw.syscall(
-    arch.memfdCreate.toLong(),
+    arch[Syscall.MEMFD_CREATE].toLong(),
     NativeArg.MemoryArg(name),
     NativeArg.NullArg,
     NativeArg.NullArg,

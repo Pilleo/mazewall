@@ -69,7 +69,7 @@ class UnifiedBpfComposerMatrixTest {
 
     private fun assertWrongArchRejected(case: ComposerCase) {
         val wrongAudit = 0x40000003 // AUDIT_ARCH_I386
-        val verdict = BpfSimulator.simulate(case.program, case.arch.gettid, wrongAudit, LongArray(6))
+        val verdict = BpfSimulator.simulate(case.program, case.arch[Syscall.GETTID], wrongAudit, LongArray(6))
         assertNotEquals(
             NativeConstants.SECCOMP_RET_ALLOW,
             verdict,
@@ -81,8 +81,8 @@ class UnifiedBpfComposerMatrixTest {
         case: ComposerCase,
         paths: List<BpfSymbolicVerifier.ReturnPath>,
     ) {
-        if (case.arch.clone3 < 0) return
-        val verdicts = BpfSymbolicVerifier.possibleVerdictsFor(paths, case.arch, case.arch.clone3)
+        if (case.arch[Syscall.CLONE3] < 0) return
+        val verdicts = BpfSymbolicVerifier.possibleVerdictsFor(paths, case.arch, case.arch[Syscall.CLONE3])
         assertEquals(
             setOf(NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.ENOSYS),
             verdicts,
@@ -120,17 +120,17 @@ class UnifiedBpfComposerMatrixTest {
 
     private fun assertNonExecMemoryAllowed(case: ComposerCase) {
         val rw = 0x01L or 0x02L // PROT_READ | PROT_WRITE
-        if (case.arch.mmap >= 0) {
+        if (case.arch[Syscall.MMAP] >= 0) {
             assertEquals(
                 NativeConstants.SECCOMP_RET_ALLOW,
-                BpfSymbolicVerifier.verdictForExact(case.program, case.arch, case.arch.mmap, longArrayOf(0L, 4096L, rw, 0x22L, -1L, 0L)),
+                BpfSymbolicVerifier.verdictForExact(case.program, case.arch, case.arch[Syscall.MMAP], longArrayOf(0L, 4096L, rw, 0x22L, -1L, 0L)),
                 "${case.label} (${case.arch}): non-exec mmap(RW) must be allowed",
             )
         }
-        if (case.arch.mprotect >= 0) {
+        if (case.arch[Syscall.MPROTECT] >= 0) {
             assertEquals(
                 NativeConstants.SECCOMP_RET_ALLOW,
-                BpfSymbolicVerifier.verdictForExact(case.program, case.arch, case.arch.mprotect, longArrayOf(0x1000L, 4096L, rw)),
+                BpfSymbolicVerifier.verdictForExact(case.program, case.arch, case.arch[Syscall.MPROTECT], longArrayOf(0x1000L, 4096L, rw)),
                 "${case.label} (${case.arch}): non-exec mprotect(RW) must be allowed",
             )
         }

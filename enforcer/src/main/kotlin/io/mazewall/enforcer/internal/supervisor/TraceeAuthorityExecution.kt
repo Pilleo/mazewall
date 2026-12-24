@@ -16,7 +16,9 @@ import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.lifecycle.isUnder
 import io.mazewall.platform.seccomp.SeccompNotification
 import io.mazewall.platform.seccomp.SupervisedKind
+import io.mazewall.platform.seccomp.SupervisedSyscall
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
 import java.nio.file.Path
 
 /** Helper-only native execution against captured capabilities and the reactor's explicit route decision. */
@@ -27,7 +29,8 @@ internal class TraceeAuthorityExecution(
     roots: List<String>,
 ) {
     private val arch = Arch.fromAudit(notification.arch)
-    private val kind = SupervisedKind.classify(SyscallNumber(notification.nr), arch)
+    private val syscall = SupervisedSyscall.parse(arch, SyscallNumber(notification.nr))
+    private val kind = syscall.kind
     private val bypass = roots.map(Path::of)
     private var capturedArguments: SyscallArguments? = null
 
@@ -154,7 +157,7 @@ internal class TraceeAuthorityExecution(
         if (notification.args[1] != 0L) {
             return SupervisorReplyEffect.UnsupportedAuthority(UnsupportedTraceeAuthority.AcceptPeerMemory)
         }
-        val flags = if (notification.nr == arch.accept4) notification.args[3].toInt() else 0
+        val flags = if (notification.nr == arch[Syscall.ACCEPT4]) notification.args[3].toInt() else 0
         return authority.import(notification.args[0].toInt()).retireAfter { socket ->
             when (val result = SocketOperationExecutor(engine).execute(SocketOperation.Accept(flags), socket)) {
                 is SocketHelperResult.Failed -> SupervisorReplyEffect.Error(result.errno)

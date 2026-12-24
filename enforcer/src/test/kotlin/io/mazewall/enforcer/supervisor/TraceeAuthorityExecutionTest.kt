@@ -56,7 +56,7 @@ class TraceeAuthorityExecutionTest {
                     42,
                     LinuxNative.process.gettid().value,
                     Arch.current().audit,
-                    Arch.current().execve,
+                    Arch.current()[Syscall.EXECVE],
                     longArrayOf(arena.allocateFrom("/bin/true").address(), 0, 0, 0, 0, 0),
                 )
                 TraceeProcAuthority.capture(notification.pid, engine).retireAfter { authority ->
@@ -96,7 +96,7 @@ class TraceeAuthorityExecutionTest {
                 val tid = LinuxNative.process.gettid().value
                 val pathAddr = arena.allocateFrom(releaseFile.toString()).address()
                 // 1. Read-only open under directory bypass root -> InjectFd via pinned root openat2
-                val roNotif = SeccompNotification(43, tid, arch.audit, arch.openat, longArrayOf(NativeConstants.AT_FDCWD.toLong(), pathAddr, NativeConstants.O_RDONLY.toLong(), 0, 0, 0))
+                val roNotif = SeccompNotification(43, tid, arch.audit, arch[Syscall.OPENAT], longArrayOf(NativeConstants.AT_FDCWD.toLong(), pathAddr, NativeConstants.O_RDONLY.toLong(), 0, 0, 0))
                 TraceeProcAuthority.capture(tid, LinuxNative).retireAfter { authority ->
                     val exec = TraceeAuthorityExecution(LinuxNative, authority, roNotif, listOf(javaHome.toString()))
                     assertEquals(SupervisorRoute.InjectFd, exec.prepare().route)
@@ -111,7 +111,7 @@ class TraceeAuthorityExecutionTest {
                     effect.descriptor.retire()
                 }
                 // 3. Mutating O_RDWR open under bypass root -> AskJvm (never fast-path InjectFd)
-                val rwNotif = SeccompNotification(44, tid, arch.audit, arch.openat, longArrayOf(NativeConstants.AT_FDCWD.toLong(), pathAddr, NativeConstants.O_RDWR.toLong(), 0, 0, 0))
+                val rwNotif = SeccompNotification(44, tid, arch.audit, arch[Syscall.OPENAT], longArrayOf(NativeConstants.AT_FDCWD.toLong(), pathAddr, NativeConstants.O_RDWR.toLong(), 0, 0, 0))
                 TraceeProcAuthority.capture(tid, LinuxNative).retireAfter { authority ->
                     val exec = TraceeAuthorityExecution(LinuxNative, authority, rwNotif, listOf(javaHome.toString()))
                     assertEquals(SupervisorRoute.AskJvm, exec.prepare().route)
@@ -141,7 +141,7 @@ class TraceeAuthorityExecutionTest {
                         51,
                         tid,
                         arch.audit,
-                        arch.openat,
+                        arch[Syscall.OPENAT],
                         longArrayOf(NativeConstants.AT_FDCWD.toLong(), pathAddr, NativeConstants.O_RDONLY.toLong(), 0, 0, 0),
                     )
                     TraceeProcAuthority.capture(tid, LinuxNative).retireAfter { authority ->
@@ -166,7 +166,7 @@ class TraceeAuthorityExecutionTest {
                         52,
                         tid,
                         arch.audit,
-                        arch.openat2,
+                        arch[Syscall.OPENAT2],
                         longArrayOf(NativeConstants.AT_FDCWD.toLong(), pathAddr, howSeg.address(), io.mazewall.ffi.Layouts.OPEN_HOW_SIZE, 0, 0),
                     )
                     TraceeProcAuthority.capture(tid, LinuxNative).retireAfter { authority ->

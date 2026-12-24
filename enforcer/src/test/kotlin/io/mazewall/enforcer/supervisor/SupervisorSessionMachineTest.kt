@@ -85,7 +85,7 @@ class SupervisorSessionMachineTest {
 
         assertEquals(
             null,
-            SupervisorJvmVerdictResolver.route(17, arch.open, arch, 18, 1, 0),
+            SupervisorJvmVerdictResolver.route(17, arch[Syscall.OPEN], arch, 18, 1, 0),
         )
     }
 
@@ -96,7 +96,7 @@ class SupervisorSessionMachineTest {
 
         assertEquals(
             SupervisorRoute.InjectFd,
-            SupervisorJvmVerdictResolver.route(17, arch.open, arch, 17, 1, 0),
+            SupervisorJvmVerdictResolver.route(17, arch[Syscall.OPEN], arch, 17, 1, 0),
         )
     }
 

@@ -7,6 +7,7 @@ import io.mazewall.enforcer.state.*
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.SeccompAction
+import io.mazewall.platform.syscall.Syscall
 
 /**
  * Context provided to [SyscallInspector]s to determine how to build their rules.
@@ -65,10 +66,10 @@ internal class Clone3Inspector : SyscallInspector {
         context: InspectionContext,
         handledNrs: MutableSet<Int>,
     ) {
-        if (arch.clone3 >= 0) {
+        if (arch[Syscall.CLONE3] >= 0) {
             val enosysAction = SeccompAction.ACT_ERRNO(NativeConstants.ENOSYS)
-            require(handledNrs.add(arch.clone3)) { "Duplicate inspection for syscall ${arch.clone3}" }
-            builder.expect(arch.clone3) {
+            require(handledNrs.add(arch[Syscall.CLONE3])) { "Duplicate inspection for syscall ${arch[Syscall.CLONE3]}" }
+            builder.expect(arch[Syscall.CLONE3]) {
                 ret(enosysAction)
             }
         }
@@ -86,7 +87,7 @@ internal class MmapExecInspector : SyscallInspector {
     ): List<SyscallInspection> {
         if (context.allowMmapExec) return emptyList()
 
-        return listOf(arch.mmap, arch.mprotect, arch.pkeyMprotect)
+        return listOf(arch[Syscall.MMAP], arch[Syscall.MPROTECT], arch[Syscall.PKEY_MPROTECT])
             .filter { it >= 0 }
             .map { nr ->
                 SyscallInspection(
@@ -123,9 +124,9 @@ internal class ThreadCloneInspector : SyscallInspector {
         arch: Arch,
         context: InspectionContext,
     ): List<SyscallInspection> {
-        if (arch.clone < 0) return emptyList()
+        if (arch[Syscall.CLONE] < 0) return emptyList()
 
-        val nr = arch.clone
+        val nr = arch[Syscall.CLONE]
         val effectiveAction = context.resolveEffectiveAction(nr)
         if (effectiveAction == SeccompAction.ACT_ALLOW && context.allowNonThreadClone) {
             return emptyList()
@@ -165,9 +166,9 @@ internal class UnsafePrctlInspector : SyscallInspector {
         arch: Arch,
         context: InspectionContext,
     ): List<SyscallInspection> {
-        if (context.allowUnsafePrctl || arch.prctl < 0) return emptyList()
+        if (context.allowUnsafePrctl || arch[Syscall.PRCTL] < 0) return emptyList()
 
-        val nr = arch.prctl
+        val nr = arch[Syscall.PRCTL]
         val effectiveAction = context.resolveEffectiveAction(nr)
         return listOf(
             SyscallInspection(
@@ -209,9 +210,9 @@ internal class SocketAddressFamilyInspector : SyscallInspector {
         arch: Arch,
         context: InspectionContext,
     ): List<SyscallInspection> {
-        if (arch.socket < 0) return emptyList()
+        if (arch[Syscall.SOCKET] < 0) return emptyList()
 
-        val socketNr = arch.socket
+        val socketNr = arch[Syscall.SOCKET]
         val effectiveAction = context.resolveEffectiveAction(socketNr)
         if (effectiveAction == SeccompAction.ACT_ALLOW) {
             return emptyList()

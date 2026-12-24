@@ -24,6 +24,7 @@ Follow **Consult → Build → Update** on every non-trivial change: read the ma
 | Clean-slate rewrite audits, zoom-out navigation, 10-minute presentation diagrams | [docs/architecture/zoom-out-guide.md](docs/architecture/zoom-out-guide.md) |
 | Threat model, Tier 1 vs Tier 2, `NO_EXEC_HOTSPOT`, K8s profiles | [docs/architecture/security-model.md](docs/architecture/security-model.md) & [ADR-002](docs/decisions/ADR-002-bpf-linear-scan-and-tier1-baseline.md) |
 | BPF filter compiler, JVM syscall floor, FFM `Layouts`, install order | [docs/architecture/enforcer-bpf.md](docs/architecture/enforcer-bpf.md) & [ADR-001](docs/decisions/ADR-001-landlock-before-seccomp.md) |
+| UAPI sealing, inbound/outbound FFM bitmasks, `NoElseOnSealedWhen` | [ADR-006](docs/decisions/ADR-006-asymmetric-uapi-sealing.md) |
 | Landlock rulesets, `FileDescriptor` epochs, `ManagedRuntime` workers | [docs/architecture/enforcer-landlock-workers.md](docs/architecture/enforcer-landlock-workers.md) & [ADR-004](docs/decisions/ADR-004-usernotif-vs-tsync-and-fd-ownership.md) |
 | `SeccompNotifLoop`, `ADDFD`, `ID_VALID` TOCTOU, supervisor `connect()` | [docs/architecture/usernotif-liveness.md](docs/architecture/usernotif-liveness.md) |
 | Tier S `Profiler`, `BillOfBehavior`, Yama/ptrace, agentless overlays | [docs/architecture/profiler-usernotif.md](docs/architecture/profiler-usernotif.md) |
@@ -46,6 +47,7 @@ Skills live in `.agents/skills/` and are loaded when their task applies; do not 
 ## Coding defaults
 
 - Use sealed classes/interfaces for closed states and outcomes, enums for finite choices, and exhaustive `when`/`switch` branches over closed types.
+- Follow [ADR-006](docs/decisions/ADR-006-asymmetric-uapi-sealing.md) for UAPI boundaries: outbound closed types, inbound parse-once ADTs with `Unknown(raw)` + fail-closed collapse, and no `else ->` on sealed types.
 - Use strict domain types and pure decision functions; keep effects at explicit boundaries and necessary mutable state narrowly owned.
 - Choose the least visibility needed for each declaration and setter: local/private first, then `internal` or package-private, then public only for a required API or caller. Justify exceptions with an actual interop, lifecycle, or compatibility requirement.
 - Always prefer stricter coding practices that help to avoid illegal states and confusion in the future.

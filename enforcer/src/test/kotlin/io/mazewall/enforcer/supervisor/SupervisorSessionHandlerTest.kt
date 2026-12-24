@@ -217,7 +217,7 @@ class SupervisorSessionHandlerTest {
     private fun notification(buffer: ManagedSegment) {
         buffer.writeLong(0, 42)
         buffer.writeInt(8, 1)
-        buffer.writeInt(16, Arch.AMD64.clone)
+        buffer.writeInt(16, Arch.AMD64[Syscall.CLONE])
         buffer.writeInt(20, Arch.AMD64.audit)
     }
 }

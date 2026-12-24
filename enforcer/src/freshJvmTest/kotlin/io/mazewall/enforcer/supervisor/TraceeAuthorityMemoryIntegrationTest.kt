@@ -36,7 +36,7 @@ class TraceeAuthorityMemoryIntegrationTest {
             }
             }
         } finally {
-            LinuxNative.raw.syscall(Arch.current().munmap.toLong(), NativeArg.LongArg(address), NativeArg.LongArg(4096)).getOrThrow("munmap")
+            LinuxNative.raw.syscall(Arch.current()[Syscall.MUNMAP].toLong(), NativeArg.LongArg(address), NativeArg.LongArg(4096)).getOrThrow("munmap")
         }
     }
 
@@ -47,7 +47,7 @@ class TraceeAuthorityMemoryIntegrationTest {
             val page = MemorySegment.ofAddress(address).reinterpret(8192)
             page.set(ValueLayout.JAVA_BYTE, 4094, 'x'.code.toByte())
             page.set(ValueLayout.JAVA_BYTE, 4095, 0)
-            LinuxNative.raw.syscall(Arch.current().mprotect.toLong(), NativeArg.LongArg(address + 4096), NativeArg.LongArg(4096), NativeArg.IntArg(0)).getOrThrow("mprotect")
+            LinuxNative.raw.syscall(Arch.current()[Syscall.MPROTECT].toLong(), NativeArg.LongArg(address + 4096), NativeArg.LongArg(4096), NativeArg.IntArg(0)).getOrThrow("mprotect")
             NativeArena.ofConfined().use { arena ->
                 with(arena) {
                 TraceeProcAuthority.capture(LinuxNative.process.gettid().value, LinuxNative).retireAfter { authority ->
@@ -56,7 +56,7 @@ class TraceeAuthorityMemoryIntegrationTest {
             }
             }
         } finally {
-            LinuxNative.raw.syscall(Arch.current().munmap.toLong(), NativeArg.LongArg(address), NativeArg.LongArg(8192)).getOrThrow("munmap")
+            LinuxNative.raw.syscall(Arch.current()[Syscall.MUNMAP].toLong(), NativeArg.LongArg(address), NativeArg.LongArg(8192)).getOrThrow("munmap")
         }
     }
 }

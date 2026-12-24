@@ -99,7 +99,7 @@ class TraceeAuthorityHelperTest {
         42,
             LinuxNative.process.gettid().value,
             Arch.current().audit,
-        Arch.current().openat,
+        Arch.current()[Syscall.OPENAT],
             longArrayOf(-100, pointer, 0, 0, 0, 0),
     )
 }

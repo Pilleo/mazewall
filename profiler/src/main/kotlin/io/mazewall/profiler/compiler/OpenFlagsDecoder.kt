@@ -59,9 +59,9 @@ internal object LinuxOpenFlags {
     )
 
     fun archBits(arch: Arch): ArchFlagBits =
-        when (arch.audit) {
-            Arch.AUDIT_ARCH_AARCH64 -> ArchFlagBits(ARM64_O_DIRECT, ARM64_O_LARGEFILE, ARM64_O_DIRECTORY, ARM64_O_NOFOLLOW)
-            else -> ArchFlagBits(X86_O_DIRECT, X86_O_LARGEFILE, X86_O_DIRECTORY, X86_O_NOFOLLOW)
+        when (arch) {
+            Arch.AARCH64 -> ArchFlagBits(ARM64_O_DIRECT, ARM64_O_LARGEFILE, ARM64_O_DIRECTORY, ARM64_O_NOFOLLOW)
+            Arch.AMD64 -> ArchFlagBits(X86_O_DIRECT, X86_O_LARGEFILE, X86_O_DIRECTORY, X86_O_NOFOLLOW)
         }
 
     fun tmpfileMask(arch: Arch = Arch.current()): Long = O_TMPFILE_UPPER or archBits(arch).directory

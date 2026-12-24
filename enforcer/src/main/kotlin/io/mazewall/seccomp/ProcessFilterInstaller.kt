@@ -337,7 +337,7 @@ internal object ProcessFilterInstaller {
         if (resolvedNative is RuntimeSnapshot && resolvedNative.isRealEngine) {
             val pid =
                 resolvedNative.raw.syscall(
-                    arch.getpid.toLong(),
+                    arch[Syscall.GETPID].toLong(),
                     NativeArg.LongArg(0),
                     NativeArg.LongArg(0),
                     NativeArg.LongArg(0),

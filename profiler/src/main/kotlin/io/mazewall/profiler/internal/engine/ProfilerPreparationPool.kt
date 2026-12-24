@@ -16,6 +16,7 @@ import io.mazewall.platform.subprocess.InheritedFdChildProcess
 import io.mazewall.platform.subprocess.NativeChildHandle
 import io.mazewall.platform.subprocess.SubprocessEpollPoller
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.SyscallEvent
 import io.mazewall.profiler.api.SyscallEventState
 import java.io.EOFException
@@ -79,7 +80,7 @@ internal class ProfilerPreparationPool(
         val barrier = CountDownLatch(parallelism)
         val completed = CountDownLatch(parallelism)
         val failures = ConcurrentLinkedQueue<Throwable>()
-        val warmup = SeccompNotification(0L, 1, 0, Arch.current().getpid, LongArray(WARMUP_ARG_COUNT))
+        val warmup = SeccompNotification(0L, 1, 0, Arch.current()[Syscall.GETPID], LongArray(WARMUP_ARG_COUNT))
         val request = ProfilerPreparationProtocol.Request(warmup, "GETPID")
         repeat(parallelism) {
             workers.execute {

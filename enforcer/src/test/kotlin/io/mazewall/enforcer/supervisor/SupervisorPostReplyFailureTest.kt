@@ -32,7 +32,7 @@ class SupervisorPostReplyFailureTest {
                 fixture.handler().retireAfter { handler ->
                     handler
                         .beginNotification(
-                            fixture.notification(arena, Arch.AMD64.open),
+                            fixture.notification(arena, Arch.AMD64[Syscall.OPEN]),
                             arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
                             fixture.listener,
                             fixture.socket,

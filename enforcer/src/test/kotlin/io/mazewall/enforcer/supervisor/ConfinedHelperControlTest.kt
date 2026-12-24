@@ -64,6 +64,7 @@ import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
+import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
@@ -602,7 +603,7 @@ class ConfinedHelperControlTest {
                                 a5: NativeArg,
                                 a6: NativeArg,
                             ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
-                                if (nr == Arch.current().getsockopt.toLong()) LinuxNative.SyscallResult.Error(errno, -1L) else f.native.raw.syscall(nr, a1, a2, a3, a4, a5, a6)
+                                if (nr == Arch.current()[Syscall.GETSOCKOPT].toLong()) LinuxNative.SyscallResult.Error(errno, -1L) else f.native.raw.syscall(nr, a1, a2, a3, a4, a5, a6)
                         }
                     }
                     val retained = CompletableFuture<ConfinedHelperSession>()

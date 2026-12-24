@@ -10,6 +10,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
+import io.mazewall.platform.syscall.Syscall
 
 /** Read-only positional access to an already opened /proc/task/mem capability; never a numeric pid lookup. */
 internal class TraceeProcMemory(
@@ -25,7 +26,7 @@ internal class TraceeProcMemory(
         val buffer = arena.allocate(length.toLong())
         return when (
             val result = engine.raw.syscall4(
-                Arch.current().pread64.toLong(),
+                Arch.current()[Syscall.PREAD64].toLong(),
                 NativeArg.FdArg(descriptor),
                 NativeArg.MemoryArg(buffer),
                 NativeArg.LongArg(length.toLong()),

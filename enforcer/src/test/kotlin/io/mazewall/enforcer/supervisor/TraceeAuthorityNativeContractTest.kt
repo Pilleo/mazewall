@@ -30,7 +30,7 @@ class TraceeAuthorityNativeContractTest {
         val target = Files.writeString(root.resolve("target"), "captured contents")
         NativeArena.ofConfined().use { arena ->
             with(arena) {
-            val notification = notification(Arch.current().openat, longArrayOf(-100, arena.allocateFrom(target.toString()).address(), NativeConstants.O_CLOEXEC.toLong(), 0, 0, 0))
+            val notification = notification(Arch.current()[Syscall.OPENAT], longArrayOf(-100, arena.allocateFrom(target.toString()).address(), NativeConstants.O_CLOEXEC.toLong(), 0, 0, 0))
             TraceeProcAuthority.capture(notification.pid, LinuxNative).retireAfter { authority ->
                 assertEquals(notification.pid, authority.task.tid)
                 assertEquals(ProcessHandle.current().pid().toInt(), authority.task.tgid)
@@ -56,7 +56,7 @@ class TraceeAuthorityNativeContractTest {
         NativeArena.ofConfined().use { arena ->
             with(arena) {
             val target = root.resolve("missing.class")
-            val notification = notification(Arch.current().openat, longArrayOf(-100, arena.allocateFrom(target.toString()).address(), 0, 0, 0, 0))
+            val notification = notification(Arch.current()[Syscall.OPENAT], longArrayOf(-100, arena.allocateFrom(target.toString()).address(), 0, 0, 0, 0))
             TraceeProcAuthority.capture(notification.pid, LinuxNative).retireAfter { authority ->
                 val execution = TraceeAuthorityExecution(LinuxNative, authority, notification, listOf(root.toString()))
                 val route = assertInstanceOf(SupervisorRoute.Abort::class.java, execution.prepare().route)
@@ -70,7 +70,7 @@ class TraceeAuthorityNativeContractTest {
     fun `exec fails closed with EPERM without opening executable or scanning proc maps`() {
         NativeArena.ofConfined().use { arena ->
             with(arena) {
-            val notification = notification(Arch.current().execve, longArrayOf(arena.allocateFrom("/bin/true").address(), 12, 13, 0, 0, 0))
+            val notification = notification(Arch.current()[Syscall.EXECVE], longArrayOf(arena.allocateFrom("/bin/true").address(), 12, 13, 0, 0, 0))
             TraceeProcAuthority.capture(notification.pid, LinuxNative).retireAfter { authority ->
                 val execution = TraceeAuthorityExecution(LinuxNative, authority, notification, emptyList())
                 assertEquals(SupervisorRoute.AskJvm, execution.prepare().route)
@@ -89,7 +89,7 @@ class TraceeAuthorityNativeContractTest {
         NativeArena.ofConfined().use { arena ->
             with(arena) {
             TraceeProcAuthority.capture(LinuxNative.process.gettid().value, LinuxNative).retireAfter { authority ->
-                for (nr in listOf(Arch.current().clone, Int.MAX_VALUE, Arch.current().accept4)) {
+                for (nr in listOf(Arch.current()[Syscall.CLONE], Int.MAX_VALUE, Arch.current()[Syscall.ACCEPT4])) {
                     val execution = TraceeAuthorityExecution(LinuxNative, authority, notification(nr, LongArray(6)), emptyList())
                     val prepared = execution.prepare()
                     if (nr == Int.MAX_VALUE) {
@@ -97,7 +97,7 @@ class TraceeAuthorityNativeContractTest {
                     } else {
                         assertEquals(SupervisorRoute.AskJvm, prepared.route)
                     }
-                    val continued = nr == Arch.current().clone || nr == Arch.current().accept4
+                    val continued = nr == Arch.current()[Syscall.CLONE] || nr == Arch.current()[Syscall.ACCEPT4]
                     assertEquals(
                         if (continued) SupervisorReplyEffect.Continue else SupervisorReplyEffect.Error(),
                         execution.execute(TraceeAuthorityDecision(SupervisorRoute.Continue, null)),
@@ -124,7 +124,7 @@ class TraceeAuthorityNativeContractTest {
         arena: NativeArena,
         authority: TraceeProcAuthority,
     ) {
-        for (nr in listOf(Arch.current().accept, Arch.current().accept4)) {
+        for (nr in listOf(Arch.current()[Syscall.ACCEPT], Arch.current()[Syscall.ACCEPT4])) {
             for (peer in longArrayOf(0, 1)) {
                 verifyAcceptCase(arena, authority, nr, peer)
             }
@@ -156,9 +156,9 @@ class TraceeAuthorityNativeContractTest {
     ) {
         with(arena) {
             for ((kind, nr) in listOf(
-                SupervisedKind.Open to Arch.current().openat,
-                SupervisedKind.Connect to Arch.current().connect,
-                SupervisedKind.Exec to Arch.current().execve,
+                SupervisedKind.Open to Arch.current()[Syscall.OPENAT],
+                SupervisedKind.Connect to Arch.current()[Syscall.CONNECT],
+                SupervisedKind.Exec to Arch.current()[Syscall.EXECVE],
                 SupervisedKind.Unknown to Int.MAX_VALUE,
             )) {
                 val execution = TraceeAuthorityExecution(LinuxNative, authority, notification(nr, LongArray(6)), emptyList())
@@ -174,10 +174,10 @@ class TraceeAuthorityNativeContractTest {
         NativeArena.ofConfined().use { arena ->
             with(arena) {
             TraceeProcAuthority.capture(LinuxNative.process.gettid().value, LinuxNative).retireAfter { authority ->
-                val accept = TraceeAuthorityExecution(LinuxNative, authority, notification(Arch.current().accept4, longArrayOf(-1, 1, 0, 0, 0, 0)), emptyList())
+                val accept = TraceeAuthorityExecution(LinuxNative, authority, notification(Arch.current()[Syscall.ACCEPT4], longArrayOf(-1, 1, 0, 0, 0, 0)), emptyList())
                 accept.prepare()
                 assertEquals(SupervisorReplyEffect.Continue, accept.execute(TraceeAuthorityDecision(SupervisorRoute.InjectFd, null)))
-                val open = TraceeAuthorityExecution(LinuxNative, authority, notification(Arch.current().openat, longArrayOf(-100, 0, 0, 0, 0, 0)), emptyList())
+                val open = TraceeAuthorityExecution(LinuxNative, authority, notification(Arch.current()[Syscall.OPENAT], longArrayOf(-100, 0, 0, 0, 0, 0)), emptyList())
                 assertInstanceOf(SupervisorRoute.Abort::class.java, open.prepare().route)
                 assertEquals(14, assertThrows(TraceeAuthorityFailure::class.java) { authority.readPath(1) }.errno)
                 assertEquals(9, assertThrows(TraceeAuthorityFailure::class.java) { authority.directory(TraceeDirFd(Int.MIN_VALUE)) }.errno)
