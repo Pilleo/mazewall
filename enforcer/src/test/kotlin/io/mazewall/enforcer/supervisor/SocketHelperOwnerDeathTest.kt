@@ -23,7 +23,7 @@ class SocketHelperOwnerDeathTest {
     @Test
     fun `helper refuses a missing original parent before opening IPC`() {
         val command = JvmChildProcess.commandLine(
-            JvmChildSpec(SocketHelperMain::class.java.name, listOf("/nonexistent/helper.sock", "0"), javaAgents = JavaAgentSelection.None),
+            JvmChildSpec(SocketHelperMain::class.java.name, listOf(SocketHelperMain.FD3_ARG, "0"), javaAgents = JavaAgentSelection.None),
         )
         val helper = ProcessBuilder(command)
             .redirectInput(Path.of("/dev/null").toFile())

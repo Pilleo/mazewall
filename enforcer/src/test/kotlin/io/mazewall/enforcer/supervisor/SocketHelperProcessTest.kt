@@ -15,6 +15,7 @@ import io.mazewall.platform.lifecycle.*
 import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
+import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayInputStream
@@ -98,9 +99,8 @@ class SocketHelperProcessTest {
             val manifest = ConfinedManifest.create(base.binding.owner.copy(ownerPid = Pid(777), ownerStartTicks = 17), owner.ancestry, base.capabilities)
             ConfinedHelperChannelTest.Fixture(81185).use { wire ->
                 wire.native.process.tid = Tid(333)
-                val endpoint = PrivateUnixEndpoint.create(RealProcessLauncher, "mw-tier1-owner-", "helper.sock")
                 val process = MockProcess(555)
-                val helper = SocketHelperProcess(process, wire.socket, endpoint, wire.native, SocketHelperProcess.ConfinedStartup(parent, child), observedOwner)
+                val helper = SocketHelperProcess(mockHelperChild(process, wire.socket), wire.socket, wire.native, SocketHelperProcess.ConfinedStartup(parent, child), observedOwner)
                 val job = ConfinedHelperJob(manifest, ConfinedDelivery.Relay, deadline)
                 val accepted = job.submit(ConfinedHelperJob.Command.BeginSetup(manifest, deadline))
                 wire.input(ConfinedHelperProtocol.encode(ConfinedHelperProtocol.Frame.Control(ConfinedHelperProtocol.ControlTag.SetupAccepted, manifest.binding, deadline)))
@@ -143,7 +143,7 @@ class SocketHelperProcessTest {
                 native.pollResult = LinuxNative.SyscallResult.Success(1)
                 native.onSyscall = { nr, _, _, _, buffer, size, _ ->
                     assertEquals(Arch.current().getsockopt.toLong(), nr)
-                    (buffer as NativeArg.MemoryArg).value.writeInt(0, 555)
+                    (buffer as NativeArg.MemoryArg).value.writeInt(0, ProcessHandle.current().pid().toInt())
                     buffer.value.writeInt(4, 1)
                     buffer.value.writeInt(8, 2)
                     (size as NativeArg.MemoryArg).value.writeInt(0, 12)
@@ -159,11 +159,11 @@ class SocketHelperProcessTest {
                 val seen = mutableListOf<Path>()
                 var launches = 0
                 val start = {
-                    SocketHelperProcess.startConfined(classpath.toString(), timeObserver(task, change, seen)) { builder ->
+                    SocketHelperProcess.startConfined(classpath.toString(), timeObserver(task, change, seen)) { spec ->
                         launches++
                         assertTrue(seen.any { it.toString().endsWith("/task/333/ns/time_for_children") })
-                        assertEquals(ProcessBuilder.Redirect.from(java.io.File("/dev/null")), builder.redirectInput())
-                        child
+                        assertEquals(io.mazewall.platform.subprocess.ChildStdio.DevNull, spec.stdin)
+                        mockHelperChild(child, FileDescriptor.acquired(81181, FileDescriptorRole.UnixSocket))
                     }
                 }
                 if (change == TimeChange.None) {
@@ -173,7 +173,7 @@ class SocketHelperProcessTest {
                 }
                 assertEquals(if (task == 333 && change != TimeChange.None) 0 else 1, launches, "$task/$change")
                 if (launches == 1) assertFalse(child.isAlive, "Failed acquisition must retire its same child: $task/$change")
-                assertEquals(if (launches == 1) setOf(81180, 81181) else setOf(81180), closed.toSet())
+                assertEquals(if (launches == 1) setOf(81181) else emptySet(), closed.toSet())
                 assertEquals(closed.size, closed.toSet().size)
             }
             }
@@ -192,9 +192,8 @@ class SocketHelperProcessTest {
             for (change in TimeChange.entries.filter { it != TimeChange.None }) {
                 ConfinedHelperChannelTest.Fixture(81182).use { wire ->
             wire.native.process.tid = Tid(333)
-            val endpoint = PrivateUnixEndpoint.create(RealProcessLauncher, "mw-operation-time-", "helper.sock")
             val process = MockProcess(555)
-            val helper = SocketHelperProcess(process, wire.socket, endpoint, wire.native, SocketHelperProcess.ConfinedStartup(parent, child), timeObserver(task, change))
+            val helper = SocketHelperProcess(mockHelperChild(process, wire.socket), wire.socket, wire.native, SocketHelperProcess.ConfinedStartup(parent, child), timeObserver(task, change))
             val base = ConfinedHelperTestData.manifest()
             val manifest = ConfinedManifest.create(base.binding.owner.copy(ownerPid = pid, ownerStartTicks = 17), parent.ancestry, base.capabilities)
             val deadline = ConfinedDeadline(2_000_000_000)
@@ -226,18 +225,17 @@ class SocketHelperProcessTest {
             val reapFailure = IllegalStateException("controlled startup reap")
             var reaps = 0
             var creates = 0
-            val child = object : MockProcess(81130) {
-                override fun destroyForcibly(): Process {
+            val child = MockProcess(81130)
+            val helperChild =
+                mockHelperChild(child, wire.socket) {
                     if (++reaps <= 2) throw reapFailure
-                    destroy()
-                    return this
+                    child.setAlive(false)
                 }
-            }
-            val endpoint = PrivateUnixEndpoint.create(RealProcessLauncher, "mw-startup-retention-", "helper.sock")
-            val pool = SocketHelperPool(PoolProvisioning.PrestartedConfined) {
-                creates++
-                SocketHelperProcess.rollbackStartup(startup, child, wire.socket, null, endpoint, wire.native)
-            }
+            val pool =
+                SocketHelperPool.withRetention(PoolProvisioning.PrestartedConfined) { retain ->
+                    creates++
+                    SocketHelperProcess.rollbackStartup(startup, helperChild, wire.socket, wire.native, retain)
+                }
             try {
                 val failure = assertThrows(Exception::class.java) { pool.prewarm() }
                 assertTrue(startup.suppressed.any { it === reapFailure })
@@ -259,7 +257,6 @@ class SocketHelperProcessTest {
             } finally {
                 child.setAlive(false)
                 pool.retire()
-                endpoint.retire()
             }
         }
         }
@@ -286,8 +283,7 @@ class SocketHelperProcessTest {
         val native = object : NativeEngine by wire.native {
             override val process = real.process
         }
-        val endpoint = PrivateUnixEndpoint.create(RealProcessLauncher, "mw-confined-test-", "helper.sock")
-        val helper = SocketHelperProcess(process, wire.socket, endpoint, native, SocketHelperProcess.ConfinedStartup(ancestry, ancestry))
+        val helper = SocketHelperProcess(mockHelperChild(process, wire.socket), wire.socket, native, SocketHelperProcess.ConfinedStartup(ancestry, ancestry))
         val job = ConfinedHelperJob(ConfinedHelperTestData.manifest(), ConfinedDelivery.Relay, ConfinedDeadline(1_100_000_000))
         wire.pollResult = 0L
         try {
@@ -326,8 +322,7 @@ class SocketHelperProcessTest {
             val native = object : NativeEngine by wire.native {
                 override val process = real.process
             }
-            val endpoint = PrivateUnixEndpoint.create(RealProcessLauncher, "mw-confined-test-", "helper.sock")
-            val helper = SocketHelperProcess(MockProcess(pid.value.toLong()), wire.socket, endpoint, native, SocketHelperProcess.ConfinedStartup(observation, observation))
+            val helper = SocketHelperProcess(mockHelperChild(MockProcess(pid.value.toLong()), wire.socket), wire.socket, native, SocketHelperProcess.ConfinedStartup(observation, observation))
             val cap = ConfinedDeadline(2_000_000_000)
             val job = ConfinedHelperJob(manifest, ConfinedDelivery.Relay, cap)
             val accepted = job.submit(ConfinedHelperJob.Command.BeginSetup(manifest, cap))
@@ -364,8 +359,8 @@ class SocketHelperProcessTest {
             val native = object : NativeEngine by wire.native {
                 override val process = real.process
             }
-            val endpoint = PrivateUnixEndpoint.create(RealProcessLauncher, "mw-confined-permission-", "helper.sock")
-            val helper = SocketHelperProcess(MockProcess(pid.value.toLong()), wire.socket, endpoint, native, SocketHelperProcess.ConfinedStartup(observation, observation), observer)
+            val helper =
+                SocketHelperProcess(mockHelperChild(MockProcess(pid.value.toLong()), wire.socket), wire.socket, native, SocketHelperProcess.ConfinedStartup(observation, observation), observer)
             val cap = ConfinedDeadline(2_000_000_000)
             val job = ConfinedHelperJob(ConfinedHelperTestData.manifest(), ConfinedDelivery.Relay, cap)
             job.submit(ConfinedHelperJob.Command.BeginSetup(job.manifest, cap))
@@ -511,37 +506,29 @@ class SocketHelperProcessTest {
         }
     }
 
-    @Test
-    fun `awaitConnection honors explicit connect timeout instead of hanging five seconds`() {
-        val sockets = MockSocketManager()
-        val server = sockets.createUnixServer("/unused/unused-await-timeout.sock")
-        try {
-            val observedTimeouts = mutableListOf<Int>()
-            var polls = 0
-            lateinit var failure: java.io.IOException
-            assertTimeoutPreemptively(java.time.Duration.ofSeconds(1)) {
-                failure =
-                    assertThrows(java.io.IOException::class.java) {
-                        SocketHelperProcess.awaitConnection(
-                            server,
-                            timeoutMillis = 120L,
-                            poll = { _, timeout ->
-                                observedTimeouts += timeout
-                                if (++polls > 1) {
-                                    throw java.io.IOException("poll expired at ${timeout}ms")
-                                }
-                                false
-                            },
-                        )
-                    }
+    private fun mockHelperChild(
+        process: MockProcess,
+        controlSocket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        onTerminate: (() -> Unit)? = null,
+    ): HelperChildProcess =
+        object : HelperChildProcess {
+            override val pid: Long get() = process.pid()
+            override val processHandle: ProcessHandle get() = process.toHandle()
+            override val controlSocket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>
+                get() = controlSocket
+            override val inputStream: java.io.InputStream get() = process.inputStream
+            override val outputStream: java.io.OutputStream get() = process.outputStream
+
+            override fun isAlive(): Boolean = process.isAlive
+
+            override fun terminate() {
+                if (onTerminate != null) {
+                    onTerminate()
+                } else {
+                    process.destroyForcibly()
+                }
             }
-            assertTrue(observedTimeouts.isNotEmpty())
-            assertTrue(observedTimeouts.all { it in 0..120 }, "Expected bounded poll timeout <= 120ms, got $observedTimeouts")
-            assertTrue(failure.message.orEmpty().contains("timed out") || failure.message.orEmpty().contains("expired"))
-        } finally {
-            sockets.close(server)
         }
-    }
 
     private fun socket(type: Int): SupervisorOwnedFd =
         (SupervisorDescriptorResult.from(LinuxNative.networking.socket(2, type or 524288, 0), LinuxNative) as SupervisorDescriptorResult.Opened).descriptor
@@ -559,4 +546,13 @@ class SocketHelperProcessTest {
     }
 
     private fun address(port: Int): ByteArray = byteArrayOf(2, 0, (port shr 8).toByte(), port.toByte(), 127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0)
+
+    companion object {
+        @JvmStatic
+        @AfterAll
+        fun closeSharedPoller() {
+            io.mazewall.platform.subprocess.SubprocessEpollPoller
+                .closeSharedIfInitialized()
+        }
+    }
 }

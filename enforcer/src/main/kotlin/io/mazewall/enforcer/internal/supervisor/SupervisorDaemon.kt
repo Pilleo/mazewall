@@ -82,7 +82,10 @@ internal object SupervisorDaemon {
                     SupervisorDaemonEngine(
                         socketPath,
                         engine = native,
-                        socketHelpers = SocketHelperPool(mode) { SocketHelperProcess.startConfined() },
+                        socketHelpers =
+                            SocketHelperPool.withRetention(mode) { retain ->
+                                SocketHelperProcess.startConfined(retainOnIncompleteReap = retain)
+                            },
                         confinedBootstrap = startup,
                         peerAuthenticator = peerAuth,
                         onConfinedSealed = {

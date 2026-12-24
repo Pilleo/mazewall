@@ -11,6 +11,7 @@ import io.mazewall.platform.lifecycle.TestFileDescriptors
 import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
+import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
@@ -91,5 +92,14 @@ class SocketHelperCancellationTest {
             assertTrue(result.isCompletedExceptionally)
         }
         assertEquals(listOf(52200, 52201), fixture.closed)
+    }
+
+    companion object {
+        @JvmStatic
+        @AfterAll
+        fun closeSharedPoller() {
+            io.mazewall.platform.subprocess.SubprocessEpollPoller
+                .closeSharedIfInitialized()
+        }
     }
 }

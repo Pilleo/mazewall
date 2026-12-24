@@ -7,6 +7,7 @@ import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.readString
+import io.mazewall.ffi.memory.writeInt
 import io.mazewall.ffi.networking.ConfinedHelperChannelTest
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
@@ -117,28 +118,55 @@ class ConfinedHelperConfinementTest {
             val closeFailure = IllegalStateException("controlled channel close")
             val native = io.mazewall.enforcer.api
                 .MockNativeEngine()
+            val expectedChannelFd = 81140 + if (fatal) 1 else 0
+            val expectedPidfd = 81150
             var closes = 0
-            native.networking.socketResult = LinuxNative.SyscallResult.Success(81140L + if (fatal) 1 else 0)
+            val parent =
+                ProcessHandle
+                    .current()
+                    .parent()
+                    .orElseThrow()
+                    .pid()
+            native.process.onGetppid = { LinuxNative.SyscallResult.Success(parent) }
+            native.process.onPidfdOpen = { _, _ -> LinuxNative.SyscallResult.Success(expectedPidfd.toLong()) }
+            native.onFcntl = { _, cmd, _ ->
+                if (cmd == io.mazewall.ffi.NativeConstants.F_DUPFD_CLOEXEC) {
+                    LinuxNative.SyscallResult.Success(expectedChannelFd.toLong())
+                } else {
+                    LinuxNative.SyscallResult.Success(0L)
+                }
+            }
+            native.networking.onGetsockopt = { _, _, optname, optval, _ ->
+                when (optname) {
+                    io.mazewall.ffi.NativeConstants.SO_DOMAIN -> {
+                        optval.writeInt(0L, io.mazewall.ffi.NativeConstants.AF_UNIX)
+                        LinuxNative.SyscallResult.Success(0L)
+                    }
+                    io.mazewall.ffi.NativeConstants.SO_TYPE -> {
+                        optval.writeInt(0L, io.mazewall.ffi.NativeConstants.SOCK_STREAM)
+                        LinuxNative.SyscallResult.Success(0L)
+                    }
+                    else -> LinuxNative.SyscallResult.Success(0L)
+                }
+            }
             native.onSyscall = { nr, _, _, _, _, _, _ ->
                 check(
                     nr == io.mazewall.platform.syscall.Arch
-                    .current()
-                    .getsockopt
-                    .toLong(),
+                        .current()
+                        .getsockopt
+                        .toLong(),
                 )
                 throw failure
             }
-            native.fileSystem.onClose = {
-                closes++
-                throw closeFailure
+            native.fileSystem.onClose = { fd ->
+                if (fd.value == expectedChannelFd) {
+                    closes++
+                    throw closeFailure
+                }
+                LinuxNative.SyscallResult.Success(0L)
             }
             LinuxNative.setEngine(native)
-            val parent = ProcessHandle
-                .current()
-                .parent()
-                .orElseThrow()
-                .pid()
-            assertSame(failure, assertFails { SocketHelperMain.main(arrayOf("/controlled-helper.sock", parent.toString(), "--confined-read-v1")) })
+            assertSame(failure, assertFails { SocketHelperMain.main(arrayOf(SocketHelperMain.FD3_ARG, parent.toString(), SocketHelperMain.CONFINED_ARG)) })
             assertTrue(failure.suppressed.any { it === closeFailure })
             assertEquals(1, closes)
         }

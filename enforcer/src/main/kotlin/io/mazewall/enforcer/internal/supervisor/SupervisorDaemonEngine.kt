@@ -18,7 +18,10 @@ internal class SupervisorDaemonEngine(
     socketPath: String,
     private val engine: NativeEngine = LinuxNative.snapshot(),
     socketManager: SocketManager = io.mazewall.platform.socket.RealSocketManager,
-    private val socketHelpers: SocketHelperPool = SocketHelperPool(factory = SocketHelperProcess::start),
+    private val socketHelpers: SocketHelperPool =
+        SocketHelperPool.withRetention { retain ->
+            SocketHelperProcess.start(retainOnIncompleteReap = retain)
+        },
     private val confinedBootstrap: SocketHelperProcess.ConfinedStartup? = null,
     connectionExecutor: java.util.concurrent.ExecutorService? = null,
     peerAuthenticator: ((FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) -> Unit)? = null,

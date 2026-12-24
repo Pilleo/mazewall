@@ -1,21 +1,27 @@
 package io.mazewall.profiler.internal.engine
 
+import io.mazewall.ffi.networking.SeqpacketSocket
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.process.JavaAgentSelection
 import io.mazewall.platform.process.JvmChildProcess
 import io.mazewall.platform.process.JvmChildSpec
 import io.mazewall.platform.seccomp.SeccompNotification
+import io.mazewall.platform.subprocess.ChildStdio
+import io.mazewall.platform.subprocess.InheritedChildLaunchSpec
+import io.mazewall.platform.subprocess.InheritedFdChildProcess
+import io.mazewall.platform.subprocess.NativeChildHandle
+import io.mazewall.platform.subprocess.SubprocessEpollPoller
 import io.mazewall.platform.syscall.Arch
-import io.mazewall.profiler.api.PathResolution
-import io.mazewall.profiler.api.PathResolutionCause
-import io.mazewall.profiler.api.PathResolutionFailure
 import io.mazewall.profiler.api.SyscallEvent
 import io.mazewall.profiler.api.SyscallEventState
-import io.mazewall.profiler.api.combinePathResolution
-import java.io.DataInputStream
-import java.io.DataOutputStream
+import java.io.EOFException
 import java.io.IOException
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -23,6 +29,19 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+/** Transport abstraction for one persistent remote-memory reader helper child. */
+internal interface PreparationChild : Retireable {
+    fun sendAndReceive(request: ProfilerPreparationProtocol.Request): SyscallEvent<SyscallEventState.Resolved>
+
+    fun signalKill()
+
+    fun awaitExit(timeoutMillis: Long): Int?
+
+    fun isAlive(): Boolean
+}
 
 /**
  * Owns a bounded set of persistent reader processes. Only these children execute remote-memory reads.
@@ -33,7 +52,7 @@ import java.util.concurrent.TimeUnit
 internal class ProfilerPreparationPool(
     private val parallelism: Int = 4,
     capacity: Int = 64,
-    private val launch: () -> Process = ::launchPreparationChild,
+    private val launch: () -> PreparationChild = ::launchPreparationChild,
 ) : ProfilerPreparation,
     Retireable {
     private val workers = ThreadPoolExecutor(
@@ -44,15 +63,12 @@ internal class ProfilerPreparationPool(
         ArrayBlockingQueue(capacity),
         { runnable -> Thread(runnable, "profiler-preparation").apply { isDaemon = true } },
     )
-    private val children = ConcurrentHashMap.newKeySet<Process>()
+    private val children = ConcurrentHashMap.newKeySet<PreparationChild>()
     private val jobs = ConcurrentHashMap.newKeySet<Job>()
-    private val localChild = ThreadLocal<Child>()
-    private val cleanupFailures = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
-    private val poolFailure = java.util.concurrent.atomic
-        .AtomicReference<Throwable?>()
-    private val sealedNoReplenish =
-        java.util.concurrent.atomic
-            .AtomicBoolean(false)
+    private val localChild = ThreadLocal<PreparationChild>()
+    private val cleanupFailures = ConcurrentLinkedQueue<Throwable>()
+    private val poolFailure = AtomicReference<Throwable?>()
+    private val sealedNoReplenish = AtomicBoolean(false)
 
     /** Marks the prewarmed pool closed to new child spawns (Option A daemon self-confinement). */
     fun sealNoReplenish() {
@@ -90,29 +106,24 @@ internal class ProfilerPreparationPool(
         request: ProfilerPreparationProtocol.Request,
         failures: ConcurrentLinkedQueue<Throwable>,
     ) {
-        var child: Child? = null
+        var child: PreparationChild? = null
         try {
             barrier.countDown()
             check(barrier.await(PREWARM_SECONDS, TimeUnit.SECONDS)) { "Profiler preparation prewarm barrier timed out" }
             val existingChild = localChild.get()
-            child = existingChild ?: run {
-                val launched = launch().also(children::add)
-                io.mazewall.platform.fd.ResourceRetirement
-                    .runWithRollback(
-                        action = { Child(launched).also(localChild::set) },
-                        rollback = { reap(launched) },
-                    )
+            child = existingChild ?: launch().also { launched ->
+                children.add(launched)
+                localChild.set(launched)
             }
-            ProfilerPreparationProtocol.writeRequest(child.output, request)
-            val _ = ProfilerPreparationProtocol.readResponse(child.input, request)
+            val _ = child.sendAndReceive(request)
         } catch (failure: Exception) {
             failures.add(failure)
             localChild.remove()
-            child?.process?.let { reap(it, failure) }
+            child?.let { reap(it, failure) }
         } catch (failure: Error) {
             failures.add(failure)
             localChild.remove()
-            child?.process?.let { reap(it, failure) }
+            child?.let { reap(it, failure) }
             throw failure
         }
     }
@@ -137,11 +148,10 @@ internal class ProfilerPreparationPool(
     }
 
     override fun retire() {
-        val retirement = io.mazewall.platform.fd
-            .ResourceRetirement()
+        val retirement = ResourceRetirement()
         retirement.attempt { workers.shutdown() }
         retirement.attempt { jobs.forEach(Job::retire) }
-        retirement.attempt { children.forEach { it.toHandle().destroyForcibly() } }
+        retirement.attempt { children.forEach(PreparationChild::signalKill) }
         try {
             if (!workers.awaitTermination(CLOSE_SECONDS, TimeUnit.SECONDS)) {
                 workers.shutdownNow()
@@ -159,8 +169,7 @@ internal class ProfilerPreparationPool(
         if (cleanupFailures.isNotEmpty()) {
             var merged: Throwable? = null
             for (failure in cleanupFailures) {
-                merged = io.mazewall.platform.fd.CleanupFailures
-                    .merge(merged, failure)
+                merged = CleanupFailures.merge(merged, failure)
             }
             val primary = merged
             if (primary is Error) {
@@ -177,13 +186,13 @@ internal class ProfilerPreparationPool(
     ) : Runnable,
         ProfilerPreparationJob {
         override val result = CompletableFuture<SyscallEvent<SyscallEventState.Resolved>>()
-        private val cancellation = java.util.concurrent.CancellationException("Profiler preparation cancelled")
-        private var active: Child? = null
+        private val cancellation = CancellationException("Profiler preparation cancelled")
+        private var active: PreparationChild? = null
 
         fun reject(failure: Throwable) {
             synchronized(this) {
                 result.completeExceptionally(RejectedExecutionException("Profiler preparation pool has unreaped resources", failure))
-                active?.process?.toHandle()?.destroyForcibly()
+                active?.signalKill()
             }
             workers.remove(this)
             jobs.remove(this)
@@ -192,9 +201,7 @@ internal class ProfilerPreparationPool(
         override fun retire() {
             synchronized(this) {
                 result.completeExceptionally(cancellation)
-                // Process.destroyForcibly also closes pipe streams and can wait for a concurrent read.
-                // ProcessHandle only signals: the reactor must never join a blocked reader here.
-                active?.process?.toHandle()?.destroyForcibly()
+                active?.signalKill()
             }
             workers.remove(this)
             jobs.remove(this)
@@ -208,7 +215,7 @@ internal class ProfilerPreparationPool(
                 reject(it)
                 return
             }
-            var child: Child? = null
+            var child: PreparationChild? = null
             var primary: Throwable? = null
             try {
                 val existingChild = localChild.get()
@@ -218,22 +225,19 @@ internal class ProfilerPreparationPool(
                         failPool(exhausted)
                         throw exhausted
                     }
-                    val launched = launch().also(children::add)
-                    io.mazewall.platform.fd.ResourceRetirement
-                        .runWithRollback(
-                            action = { Child(launched).also(localChild::set) },
-                            rollback = { reap(launched) },
-                        )
+                    launch().also { launched ->
+                        children.add(launched)
+                        localChild.set(launched)
+                    }
                 }
                 synchronized(this) {
                     if (result.isDone) {
-                        child.process.toHandle().destroyForcibly()
+                        child.signalKill()
                         return
                     }
                     active = child
                 }
-                ProfilerPreparationProtocol.writeRequest(child.output, request)
-                val event = ProfilerPreparationProtocol.readResponse(child.input, request)
+                val event = child.sendAndReceive(request)
                 synchronized(this) {
                     active = null // Stale cancellation cannot kill the next job's process.
                     result.complete(event)
@@ -241,17 +245,17 @@ internal class ProfilerPreparationPool(
             } catch (failure: Exception) {
                 primary = failure
                 if (!result.completeExceptionally(failure)) cancellation.addSuppressed(failure)
-                child?.process?.toHandle()?.destroyForcibly()
+                child?.signalKill()
             } catch (failure: Error) {
                 primary = failure
                 if (!result.completeExceptionally(failure)) cancellation.addSuppressed(failure)
-                child?.process?.toHandle()?.destroyForcibly()
+                child?.signalKill()
                 throw failure
             } finally {
                 synchronized(this) { active = null }
                 if (result.isCancelled || result.isCompletedExceptionally) {
                     localChild.remove()
-                    child?.process?.let { reap(it, primary) }
+                    child?.let { reap(it, primary) }
                 }
                 jobs.remove(this)
             }
@@ -261,25 +265,21 @@ internal class ProfilerPreparationPool(
     // SUPPRESSION-RATIONALE: [cleanup-boundary] Unconfirmed cleanup must revoke capacity even for unexpected process API failures.
     @Suppress("TooGenericExceptionCaught")
     private fun reap(
-        process: Process,
+        child: PreparationChild,
         primary: Throwable? = null,
     ) {
         try {
-            process.toHandle().destroyForcibly()
-            if (!process.waitFor(CLOSE_SECONDS, TimeUnit.SECONDS)) {
+            child.signalKill()
+            if (child.awaitExit(CLOSE_SECONDS * MILLIS_PER_SECOND) == null) {
                 failPool(IOException("Profiler preparation child did not terminate"))
                 return
             }
-            for (stream in listOf(process.inputStream, process.outputStream, process.errorStream)) {
-                try {
-                    stream.close()
-                } catch (failure: IOException) {
-                    // Cancellation may leave buffered request bytes: preserve its failed flush on
-                    // the original I/O failure, not as a claim that a reaped child is still alive.
-                    if (primary != null) primary.addSuppressed(failure) else cleanupFailures.add(failure)
-                }
+            try {
+                child.retire()
+            } catch (failure: IOException) {
+                if (primary != null) primary.addSuppressed(failure) else cleanupFailures.add(failure)
             }
-            children.remove(process)
+            children.remove(child)
         } catch (failure: InterruptedException) {
             Thread.currentThread().interrupt()
             failPool(failure)
@@ -299,32 +299,70 @@ internal class ProfilerPreparationPool(
         }
     }
 
-    private class Child(
-        val process: Process,
-    ) {
-        val input = DataInputStream(process.inputStream)
-        val output = DataOutputStream(process.outputStream)
-    }
-
     companion object {
         private const val CLOSE_SECONDS = 5L
+        private const val MILLIS_PER_SECOND = 1000L
         private const val PREWARM_SECONDS = 15L
         private const val WARMUP_ARG_COUNT = 6
     }
 }
 
-private fun launchPreparationChild(): Process {
+internal class SeqpacketPreparationChild(
+    private val engine: NativeEngine,
+    private val handle: NativeChildHandle,
+) : PreparationChild {
+    override fun sendAndReceive(request: ProfilerPreparationProtocol.Request): SyscallEvent<SyscallEventState.Resolved> {
+        val encoded = ProfilerPreparationProtocol.encodeRequest(request)
+        SeqpacketSocket.writePacket(engine, handle.controlSocket, encoded)
+        val response =
+            SeqpacketSocket.recvPacket(
+                engine = engine,
+                socket = handle.controlSocket,
+                maxPayloadBytes = ProfilerPreparationProtocol.MAX_RESPONSE_PACKET_BYTES,
+                maxFds = 0,
+                rejectAnyAncillary = true,
+            ) ?: throw EOFException("Profiler preparation child closed FD 3 control socket")
+        return ProfilerPreparationProtocol.decodeResponse(response.payload, request)
+    }
+
+    override fun signalKill() {
+        handle.signalKill()
+    }
+
+    override fun awaitExit(timeoutMillis: Long): Int? = handle.awaitExit(timeoutMillis)
+
+    override fun isAlive(): Boolean = handle.isAlive()
+
+    override fun retire() {
+        handle.closeAllStreams()
+    }
+}
+
+internal fun launchPreparationChild(
+    classpath: String? = null,
+    extraJvmArgs: List<String> = JvmChildProcess.HARDENED_DAEMON_JVM_ARGS + "-Xint",
+): PreparationChild {
+    val engine = LinuxNative.snapshot()
     val command =
         JvmChildProcess.commandLine(
             JvmChildSpec(
                 ProfilerPreparationMain::class.java.name,
+                mainArgs = listOf(ProfilerPreparationMain.FD3_SEQPACKET_ARG),
+                classpath = classpath,
                 javaAgents = JavaAgentSelection.None,
-                extraJvmArgs = JvmChildProcess.HARDENED_DAEMON_JVM_ARGS + "-Xint",
+                extraJvmArgs = extraJvmArgs,
             ),
         )
-    return ProcessBuilder(command)
-        .apply {
-        JvmChildProcess.stripInheritedJvmOptions(environment())
-        redirectError(ProcessBuilder.Redirect.DISCARD)
-    }.start()
+    val handle =
+        InheritedFdChildProcess.spawnSeqpacket(
+            engine = engine,
+            poller = SubprocessEpollPoller.shared(),
+            spec =
+                InheritedChildLaunchSpec(
+                    executablePath = command[0],
+                    argv = command,
+                    stderr = ChildStdio.DevNull,
+                ),
+        )
+    return SeqpacketPreparationChild(engine, handle)
 }

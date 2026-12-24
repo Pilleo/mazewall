@@ -61,7 +61,6 @@ internal class UserNotifDaemonSeccompComposerTest {
             Syscall.PTRACE,
             Syscall.PROCESS_VM_WRITEV,
             Syscall.SOCKET,
-            Syscall.CONNECT,
             Syscall.BIND,
             Syscall.LISTEN,
             Syscall.UNLINKAT,
@@ -84,6 +83,13 @@ internal class UserNotifDaemonSeccompComposerTest {
 
         val expectedAccept4 = if (role.allowAccept) NativeConstants.SECCOMP_RET_ALLOW else eperm()
         assertEquals(expectedAccept4, simulate(insns, arch, Syscall.ACCEPT4))
+
+        val expectedConnect = if (role.allowConnect) NativeConstants.SECCOMP_RET_ALLOW else eperm()
+        assertEquals(expectedConnect, simulate(insns, arch, Syscall.CONNECT))
+
+        val expectedTraceeAuthority = if (role.allowTraceeAuthority) NativeConstants.SECCOMP_RET_ALLOW else eperm()
+        assertEquals(expectedTraceeAuthority, simulate(insns, arch, Syscall.PIDFD_OPEN))
+        assertEquals(expectedTraceeAuthority, simulate(insns, arch, Syscall.PIDFD_GETFD))
 
         val expectedSendMsg = if (role.allowSendMsg) NativeConstants.SECCOMP_RET_ALLOW else eperm()
         assertEquals(expectedSendMsg, simulate(insns, arch, Syscall.SENDMSG))

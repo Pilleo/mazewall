@@ -1,13 +1,12 @@
 package io.mazewall.enforcer.internal.supervisor
 
-import io.mazewall.enforcer.api.*
-import io.mazewall.platform.engine.*
-import io.mazewall.platform.fd.*
-import io.mazewall.platform.lifecycle.*
-import io.mazewall.platform.process.*
-import io.mazewall.platform.socket.*
-import io.mazewall.platform.syscall.*
-import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.Test
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
@@ -21,7 +20,7 @@ class SocketHelperLifetimeTest {
         val release = CountDownLatch(1)
         val failure = AtomicReference<Throwable?>()
         val effects = mutableListOf<String>()
-        val lifetime = SocketHelperLifetime({ effects += "reap" }, { effects += "channel" }, { effects += "endpoint" })
+        val lifetime = SocketHelperLifetime({ effects += "reap" }, { effects += "channel" })
         val worker = Thread.ofPlatform().start {
             try {
                 lifetime.runConfinedIo {
@@ -48,57 +47,51 @@ class SocketHelperLifetimeTest {
             lifetime.retire()
         }
         assertNull(failure.get())
-        assertEquals(listOf("reap", "channel", "endpoint"), effects)
+        assertEquals(listOf("reap", "channel"), effects)
         lifetime.retire()
-        assertEquals(3, effects.size)
+        assertEquals(2, effects.size)
     }
 
     @Test
     fun `confined lifetime has one I O owner even before retirement and preserves action failure`() {
         val failure = IOException("read failed")
         val effects = mutableListOf<String>()
-        val lifetime = SocketHelperLifetime({ effects += "reap" }, { effects += "channel" }, { effects += "endpoint" })
+        val lifetime = SocketHelperLifetime({ effects += "reap" }, { effects += "channel" })
         assertSame(failure, assertThrows(IOException::class.java) { lifetime.runConfinedIo { throw failure } })
         assertThrows(IllegalStateException::class.java) { lifetime.runConfinedIo { fail("Retired I/O loop reused") } }
         lifetime.retire()
-        assertEquals(listOf("reap", "channel", "endpoint"), effects)
+        assertEquals(listOf("reap", "channel"), effects)
         assertThrows(IllegalStateException::class.java) { lifetime.runConfinedIo { fail("Closed I/O loop reused") } }
     }
 
     @Test
-    fun `failed reap and endpoint cleanup retry without closing successful channel twice`() {
+    fun `failed reap cleanup retries without closing successful channel twice`() {
         var reaps = 0
         var channels = 0
-        var endpoints = 0
         val delayedReap = IOException("child still alive")
-        val transientEndpoint = IOException("endpoint temporarily busy")
         val lifetime = SocketHelperLifetime(
             reap = { if (++reaps == 1) throw delayedReap },
             closeChannel = { channels++ },
-            closeEndpoint = { if (++endpoints == 1) throw transientEndpoint },
         )
         assertTrue(lifetime.accepting)
         assertSame(delayedReap, assertThrows(IOException::class.java) { lifetime.retire() })
         assertFalse(lifetime.accepting, "failed close still stops admission")
-        assertEquals(listOf(transientEndpoint), delayedReap.suppressed.toList())
-        assertEquals(listOf(1, 1, 1), listOf(reaps, channels, endpoints))
+        assertEquals(listOf(1, 1), listOf(reaps, channels))
         lifetime.retire()
         lifetime.retire()
-        assertEquals(listOf(2, 1, 2), listOf(reaps, channels, endpoints))
+        assertEquals(listOf(2, 1), listOf(reaps, channels))
     }
 
     @Test
     fun `successful reap stays complete while remaining channel cleanup retries`() {
         var reaps = 0
         var channels = 0
-        var endpoints = 0
         val lifetime = SocketHelperLifetime(
             reap = { reaps++ },
             closeChannel = { if (++channels == 1) throw IOException("transient close failure") },
-            closeEndpoint = { endpoints++ },
         )
         assertThrows(IOException::class.java) { lifetime.retire() }
         lifetime.retire()
-        assertEquals(listOf(1, 2, 1), listOf(reaps, channels, endpoints))
+        assertEquals(listOf(1, 2), listOf(reaps, channels))
     }
 }

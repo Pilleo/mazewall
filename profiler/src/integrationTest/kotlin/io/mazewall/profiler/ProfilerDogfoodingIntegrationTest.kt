@@ -18,8 +18,13 @@ import io.mazewall.platform.process.JvmChildSpec
 import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.seccomp.BpfInstruction
 import io.mazewall.platform.seccomp.BpfSimulator
+import io.mazewall.platform.seccomp.SeccompNotification
 import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.RealSocketManager
+import io.mazewall.platform.subprocess.ChildStdio
+import io.mazewall.platform.subprocess.InheritedChildLaunchSpec
+import io.mazewall.platform.subprocess.InheritedFdChildProcess
+import io.mazewall.platform.subprocess.SubprocessEpollPoller
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
@@ -33,6 +38,8 @@ import io.mazewall.profiler.api.ScopedProfiler
 import io.mazewall.profiler.compiler.BobCompiler
 import io.mazewall.profiler.compiler.StraceLogParser
 import io.mazewall.profiler.internal.engine.ProfilerPreparationMain
+import io.mazewall.profiler.internal.engine.ProfilerPreparationProtocol
+import io.mazewall.profiler.internal.engine.SeqpacketPreparationChild
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -228,10 +235,10 @@ class ProfilerDogfoodingIntegrationTest : BaseIntegrationTest() {
         val cmd =
             JvmChildProcess.commandLine(
                 JvmChildSpec(
-                    ProfilerPreparationMain::class.java.name,
+                    PreparationDogfoodDriver::class.java.name,
                     classpath = System.getProperty("java.class.path"),
                     javaAgents = JavaAgentSelection.None,
-                    extraJvmArgs = JvmChildProcess.HARDENED_DAEMON_JVM_ARGS + "-Xint",
+                    extraJvmArgs = JvmChildProcess.HARDENED_DAEMON_JVM_ARGS,
                 ),
             )
         val spec =
@@ -243,49 +250,29 @@ class ProfilerDogfoodingIntegrationTest : BaseIntegrationTest() {
         assertEquals(0, result.value.exitCode, "ProfilerPreparationMain stderr=${result.value.stderr.toString(StandardCharsets.UTF_8)}")
         assertTrue(result.coverage.drainComplete, "ProfilerPreparationMain drain must complete")
         assertEquals(IoUringVisibility.DISABLED_FOR_HYBRID, result.coverage.ioUring)
-        // Do NOT assert coverage.complete here: ProfilerPreparationMain locks PR_SET_DUMPABLE=0 mid-run,
-        // so post-seal VmReadDenied on /proc/self/task/*/status is expected.
         assertNegativeCeilings("ProfilerPreparationMain", result.behavior)
     }
 
     private fun verifySocketHelperCeilings() {
         assertEquals(0, countHostSeccompNotifyFds(), "Host JVM must start with zero leaked seccomp notify FDs")
-        val endpoint = PrivateUnixEndpoint.create(RealProcessLauncher, "mw-dogfood-", "helper.sock")
-        val server = RealSocketManager.createUnixServer(endpoint.path)
-        val acceptThread =
-            Thread.ofPlatform().daemon(true).name("dogfood-helper-accept").start {
-                try {
-                    val client = RealSocketManager.accept(server)
-                    client.close(LinuxNative.fileSystem)
-                } catch (_: Exception) {
-                    // Server closed on teardown before connect if child failed early.
-                }
-            }
-        try {
-            val cmd =
-                JvmChildProcess.commandLine(
-                    JvmChildSpec(
-                        "io.mazewall.enforcer.internal.supervisor.SocketHelperMain",
-                        mainArgs = listOf(endpoint.path, ProcessHandle.current().pid().toString()),
-                        classpath = System.getProperty("java.class.path"),
-                        javaAgents = JavaAgentSelection.None,
-                        extraJvmArgs = JvmChildProcess.HARDENED_DAEMON_JVM_ARGS,
-                    ),
-                )
-            val spec =
-                MazewallProcess
-                    .builder(Path.of(cmd[0]), *cmd.drop(1).toTypedArray())
-                    .buildSpec()
-            val result = MazewallProfiler.profileProcess(spec)
-            assertEquals(0, countHostSeccompNotifyFds(), "Host JVM must end with zero leaked seccomp notify FDs")
-            assertEquals(0, result.value.exitCode, "SocketHelperMain stderr=${result.value.stderr.toString(StandardCharsets.UTF_8)}")
-            assertTrue(result.coverage.complete, "Expected complete coverage on SocketHelperMain: ${result.coverage.warnings}")
-            assertNegativeCeilings("SocketHelperMain", result.behavior)
-        } finally {
-            server.close(LinuxNative.fileSystem)
-            acceptThread.join(TimeUnit.SECONDS.toMillis(JOIN_TIMEOUT_SECONDS))
-            endpoint.retire()
-        }
+        val cmd =
+            JvmChildProcess.commandLine(
+                JvmChildSpec(
+                    SocketHelperDogfoodDriver::class.java.name,
+                    classpath = System.getProperty("java.class.path"),
+                    javaAgents = JavaAgentSelection.None,
+                    extraJvmArgs = JvmChildProcess.HARDENED_DAEMON_JVM_ARGS,
+                ),
+            )
+        val spec =
+            MazewallProcess
+                .builder(Path.of(cmd[0]), *cmd.drop(1).toTypedArray())
+                .buildSpec()
+        val result = MazewallProfiler.profileProcess(spec)
+        assertEquals(0, countHostSeccompNotifyFds(), "Host JVM must end with zero leaked seccomp notify FDs")
+        assertEquals(0, result.value.exitCode, "SocketHelperMain stderr=${result.value.stderr.toString(StandardCharsets.UTF_8)}")
+        assertTrue(result.coverage.complete, "Expected complete coverage on SocketHelperMain: ${result.coverage.warnings}")
+        assertNegativeCeilings("SocketHelperMain", result.behavior)
     }
 
     private fun assertNegativeCeilings(
@@ -560,5 +547,89 @@ class ProfilerDogfoodingIntegrationTest : BaseIntegrationTest() {
                 return 99;
             }
             """.trimIndent()
+    }
+}
+
+internal object PreparationDogfoodDriver {
+    private const val EXIT_WAIT_MILLIS = 10_000L
+    private const val GETPID_ARG_COUNT = 6
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val engine = LinuxNative.snapshot()
+        val cmd =
+            JvmChildProcess.commandLine(
+                JvmChildSpec(
+                    ProfilerPreparationMain::class.java.name,
+                    mainArgs = listOf(ProfilerPreparationMain.FD3_SEQPACKET_ARG),
+                    classpath = System.getProperty("java.class.path"),
+                    javaAgents = JavaAgentSelection.None,
+                    extraJvmArgs = JvmChildProcess.HARDENED_DAEMON_JVM_ARGS + "-Xint",
+                ),
+            )
+        val handle =
+            InheritedFdChildProcess.spawnSeqpacket(
+                engine = engine,
+                poller = SubprocessEpollPoller.shared(),
+                spec =
+                    InheritedChildLaunchSpec(
+                        executablePath = cmd[0],
+                        argv = cmd,
+                        stderr = ChildStdio.DevNull,
+                    ),
+            )
+        val child = SeqpacketPreparationChild(engine, handle)
+        try {
+            val notification = SeccompNotification(1L, 1, 0, Arch.current().getpid, LongArray(GETPID_ARG_COUNT))
+            val request = ProfilerPreparationProtocol.Request(notification, "GETPID")
+            val event = child.sendAndReceive(request)
+            check(event.syscallName == "GETPID") { "Unexpected response syscall: ${event.syscallName}" }
+            child.retire()
+            val exitCode = handle.awaitExit(EXIT_WAIT_MILLIS)
+            check(exitCode == 0) { "ProfilerPreparationMain exited with $exitCode" }
+        } finally {
+            child.retire()
+        }
+    }
+}
+
+internal object SocketHelperDogfoodDriver {
+    private const val EXIT_WAIT_MILLIS = 10_000L
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val engine = LinuxNative.snapshot()
+        val parentPid = ProcessHandle.current().pid().toString()
+        val cmd =
+            JvmChildProcess.commandLine(
+                JvmChildSpec(
+                    "io.mazewall.enforcer.internal.supervisor.SocketHelperMain",
+                    mainArgs = listOf("--fd3", parentPid),
+                    classpath = System.getProperty("java.class.path"),
+                    javaAgents = JavaAgentSelection.None,
+                    extraJvmArgs = JvmChildProcess.HARDENED_DAEMON_JVM_ARGS,
+                ),
+            )
+        val handle =
+            InheritedFdChildProcess.spawnStream(
+                engine = engine,
+                poller = SubprocessEpollPoller.shared(),
+                spec =
+                    InheritedChildLaunchSpec(
+                        executablePath = cmd[0],
+                        argv = cmd,
+                        stdin = ChildStdio.Pipe,
+                        stdout = ChildStdio.Pipe,
+                        stderr = ChildStdio.DevNull,
+                    ),
+            )
+        try {
+            // Closing stdin triggers EOF in SocketHelperMain.serveLegacy after Seccomp sealing.
+            handle.stdinStream?.close()
+            val exitCode = handle.awaitExit(EXIT_WAIT_MILLIS)
+            check(exitCode == 0) { "SocketHelperMain exited with $exitCode" }
+        } finally {
+            handle.closeAllStreams()
+        }
     }
 }

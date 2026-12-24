@@ -12,13 +12,16 @@ import io.mazewall.profiler.internal.TraceEventDecodeResult
 import io.mazewall.profiler.internal.TraceEventDecoder
 import io.mazewall.profiler.internal.TraceEventEncoder
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
 
 /** Private parent/child pipes, unrelated to authorization or the public profiler wire protocol. */
 internal object ProfilerPreparationProtocol {
+    const val MAX_REQUEST_PACKET_BYTES: Int = 4096
     private const val MAX_FRAME_BYTES = 128 * 1024
+    const val MAX_RESPONSE_PACKET_BYTES: Int = MAX_FRAME_BYTES + 64
     private const val MAX_NAME_LENGTH = 256
     private const val SYSCALL_ARGUMENT_COUNT = 6
 
@@ -26,6 +29,54 @@ internal object ProfilerPreparationProtocol {
         val notification: SeccompNotification,
         val syscallName: String,
     )
+
+    fun encodeRequest(request: Request): ByteArray {
+        val bytes = ByteArrayOutputStream()
+        DataOutputStream(bytes).use { writeRequest(it, request) }
+        val encoded = bytes.toByteArray()
+        require(encoded.size in 1..MAX_REQUEST_PACKET_BYTES) {
+            "Preparation request packet exceeds bound: ${encoded.size} > $MAX_REQUEST_PACKET_BYTES"
+        }
+        return encoded
+    }
+
+    fun decodeRequest(packet: ByteArray): Request {
+        require(packet.size in 1..MAX_REQUEST_PACKET_BYTES) {
+            "Invalid preparation request packet size: ${packet.size}"
+        }
+        return DataInputStream(ByteArrayInputStream(packet)).use { input ->
+            val request = readRequest(input)
+            require(input.available() == 0) { "Trailing bytes in preparation request packet" }
+            request
+        }
+    }
+
+    fun encodeResponse(
+        request: Request,
+        event: SyscallEvent<SyscallEventState.Resolved>,
+    ): ByteArray {
+        val bytes = ByteArrayOutputStream()
+        DataOutputStream(bytes).use { writeResponse(it, request, event) }
+        val encoded = bytes.toByteArray()
+        require(encoded.size in 1..MAX_RESPONSE_PACKET_BYTES) {
+            "Preparation response packet exceeds bound: ${encoded.size} > $MAX_RESPONSE_PACKET_BYTES"
+        }
+        return encoded
+    }
+
+    fun decodeResponse(
+        packet: ByteArray,
+        request: Request,
+    ): SyscallEvent<SyscallEventState.Resolved> {
+        require(packet.size in 1..MAX_RESPONSE_PACKET_BYTES) {
+            "Invalid preparation response packet size: ${packet.size}"
+        }
+        return DataInputStream(ByteArrayInputStream(packet)).use { input ->
+            val event = readResponse(input, request)
+            require(input.available() == 0) { "Trailing bytes in preparation response packet" }
+            event
+        }
+    }
 
     fun writeRequest(
         output: DataOutputStream,

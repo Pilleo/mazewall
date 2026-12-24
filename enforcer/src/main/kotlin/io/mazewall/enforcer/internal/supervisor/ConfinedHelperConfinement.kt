@@ -35,6 +35,7 @@ internal class ConfinedHelperConfinement(
     private val observations: HelperSecurityObservation,
     private val channelFd: Int,
     private val hostTarget: ProtectedProcessTarget? = null,
+    private val extraAllowedFds: Set<Int> = emptySet(),
 ) : Retireable {
     private val roots = mutableListOf<SupervisorOwnedFd>()
     private val reopen = OwnedProcFdReopen(native) { Files.readAttributes(it, BasicFileAttributes::class.java) }
@@ -81,13 +82,17 @@ internal class ConfinedHelperConfinement(
                 SupervisorOwnedFd(ruleset, native.fileSystem).retireAfter {
                     val rules = LandlockRuleset<RulesetState.Building>(ruleset, native)
                     addRules(rules, manifest)
-                    observations.requireRuntimeInventory(manifest, roots.map { owner -> owner.handle.value }.toSet() + setOf(proc.descriptor.value, channelFd, ruleset.value), native)
+                    observations.requireRuntimeInventory(
+                        manifest,
+                        roots.map { owner -> owner.handle.value }.toSet() + setOf(proc.descriptor.value, channelFd, ruleset.value) + extraAllowedFds,
+                        native,
+                    )
                     recheckAncestry()
                     deadline.remainingNanos(ConfinedDeadline.now(native))
-                    // Keep Landlock thread-local on the operation thread: LANDLOCK_RESTRICT_SELF_TSYNC
-                    // denies /proc/<ppid>/stat on OpenJDK's process reaper thread (SocketHelperOwner),
-                    // causing halt(125) until Phase 5 migrates owner watching to pidfd_open + epoll.
-                    when (val installed = Landlock.tryEnforceRuleset(rules, processWide = false)) {
+                    // Owner watching uses pidfd_open + epoll/poll (zero /proc/<ppid>/stat reads),
+                    // so LANDLOCK_RESTRICT_SELF_TSYNC can be enabled safely on ABI v8+ kernels.
+                    val processWideLandlock = abi >= io.mazewall.landlock.LandlockWriteAllowlist.ABI_TSYNC
+                    when (val installed = Landlock.tryEnforceRuleset(rules, processWide = processWideLandlock)) {
                         is LandlockRestrictOutcome.Ok -> Unit
                         is LandlockRestrictOutcome.Err -> throw ConfinedHelperRejection(ConfinedRejectReason.Permission, installed.errno)
                     }

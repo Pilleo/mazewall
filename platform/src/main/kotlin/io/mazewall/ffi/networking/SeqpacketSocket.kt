@@ -47,35 +47,61 @@ public object SeqpacketSocket {
     public fun createPair(
         engine: NativeEngine = LinuxNative.snapshot(),
     ): Pair<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>, FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>> =
+        createUnixPair(engine, NativeConstants.SOCK_SEQPACKET, "SOCK_SEQPACKET")
+
+    public fun createStreamPair(
+        engine: NativeEngine = LinuxNative.snapshot(),
+    ): Pair<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>, FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>> =
+        createUnixPair(engine, NativeConstants.SOCK_STREAM, "SOCK_STREAM")
+
+    private fun createUnixPair(
+        engine: NativeEngine,
+        socketType: Int,
+        label: String,
+    ): Pair<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>, FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>> =
         NativeArena.ofConfined().use { arena ->
             val sv = arena.allocate(2L * Int.SIZE_BYTES)
             engine.networking
                 .socketpair(
                     NativeConstants.AF_UNIX,
-                    NativeConstants.SOCK_SEQPACKET or NativeConstants.SOCK_CLOEXEC,
+                    socketType or NativeConstants.SOCK_CLOEXEC,
                     0,
                     sv,
-                ).getFdPairOrThrow("socketpair(AF_UNIX, SOCK_SEQPACKET)", FileDescriptorRole.UnixSocket, engine.fileSystem)
+                ).getFdPairOrThrow("socketpair(AF_UNIX, $label)", FileDescriptorRole.UnixSocket, engine.fileSystem)
         }
 
     public fun adoptInherited(
         engine: NativeEngine,
         rawFd: Int,
         minDupFd: Int = DEFAULT_MIN_DUP_FD,
+    ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> = adoptInheritedSocket(engine, rawFd, NativeConstants.SOCK_SEQPACKET, "SOCK_SEQPACKET", minDupFd)
+
+    public fun adoptInheritedStream(
+        engine: NativeEngine,
+        rawFd: Int,
+        minDupFd: Int = DEFAULT_MIN_DUP_FD,
+    ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> = adoptInheritedSocket(engine, rawFd, NativeConstants.SOCK_STREAM, "SOCK_STREAM", minDupFd)
+
+    private fun adoptInheritedSocket(
+        engine: NativeEngine,
+        rawFd: Int,
+        expectedType: Int,
+        typeLabel: String,
+        minDupFd: Int,
     ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
-        require(rawFd >= 0 && minDupFd > rawFd) { "invalid inherited seqpacket fd ($rawFd) or minDupFd ($minDupFd)" }
+        require(rawFd >= 0 && minDupFd > rawFd) { "invalid inherited $typeLabel fd ($rawFd) or minDupFd ($minDupFd)" }
         val inherited = FileDescriptor.acquired(rawFd, FileDescriptorRole.UnixSocket)
         var closeOriginal = false
         try {
             val domain = readIntSockOpt(engine, inherited, NativeConstants.SOL_SOCKET, NativeConstants.SO_DOMAIN)
             val type = readIntSockOpt(engine, inherited, NativeConstants.SOL_SOCKET, NativeConstants.SO_TYPE)
-            check(domain == NativeConstants.AF_UNIX && type == NativeConstants.SOCK_SEQPACKET) {
-                "inherited FD $rawFd is not AF_UNIX SOCK_SEQPACKET (domain=$domain, type=$type)"
+            check(domain == NativeConstants.AF_UNIX && type == expectedType) {
+                "inherited FD $rawFd is not AF_UNIX $typeLabel (domain=$domain, type=$type)"
             }
             val dup =
                 engine.raw
                     .fcntl(inherited, NativeConstants.F_DUPFD_CLOEXEC, minDupFd.toLong())
-                    .getFdOrThrow("dup inherited seqpacket socket", FileDescriptorRole.UnixSocket)
+                    .getFdOrThrow("dup inherited $typeLabel socket", FileDescriptorRole.UnixSocket)
             closeOriginal = true
             return ResourceRetirement.runWithRollback(
                 action = {

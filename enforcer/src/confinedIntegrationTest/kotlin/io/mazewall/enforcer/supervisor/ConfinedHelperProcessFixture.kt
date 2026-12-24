@@ -338,17 +338,28 @@ internal object ConfinedHelperProcessFixture {
             tracker.creates++
             if (observeChild) tracker.observationStarted = System.nanoTime()
             SocketHelperProcess
-                .startConfined(workspace.classpath.joinToString(File.pathSeparator)) { builderProc ->
-                    if (observeChild) check(!hasInjectedJvmOptions(builderProc.environment())) { "Injected JVM option environment is present" }
-                    if (workspace.childEffects) {
-                        val command = builderProc.command()
-                        val main = command.indexOf(SocketHelperMain::class.java.name)
-                        check(main > 0)
-                        command[main] = ChildEffects::class.java.name
-                        command.addAll(main + 1, listOf(workspace.selected.name, workspace.outside.toString()))
-                        builderProc.redirectError(workspace.childLog.toFile())
+                .startConfined(workspace.classpath.joinToString(File.pathSeparator)) { spec ->
+                    if (observeChild) {
+                        val envMap = spec.envp.associate { entry -> entry.substringBefore('=') to entry.substringAfter('=', "") }
+                        check(!hasInjectedJvmOptions(envMap)) { "Injected JVM option environment is present" }
                     }
-                    builderProc.start()
+                    val adjustedSpec =
+                        if (workspace.childEffects) {
+                            val command = spec.argv.toMutableList()
+                            val main = command.indexOf(SocketHelperMain::class.java.name)
+                            check(main > 0)
+                            command[main] = ChildEffects::class.java.name
+                            command.addAll(main + 1, listOf(workspace.selected.name, workspace.outside.toString()))
+                            spec.copy(
+                                argv = command,
+                                stderr =
+                                    io.mazewall.platform.subprocess.ChildStdio
+                                        .RedirectFile(workspace.childLog.toString()),
+                            )
+                        } else {
+                            spec
+                        }
+                    SocketHelperProcess.spawnNativeChild(adjustedSpec)
                 }.also {
                     tracker.child = it.processHandle
                     if (observeChild) tracker.observedHelper = it

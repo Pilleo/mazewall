@@ -376,7 +376,7 @@ class SupervisorDaemonEngineTest {
                     .replace(11)
             }
         }
-        SupervisorDaemonEngine("/tmp/test.sock", engine = mockEngine, socketManager = mockSocket).retireAfter { engine ->
+        SupervisorDaemonEngine("/tmp/test.sock", engine = mockEngine, socketManager = mockSocket, socketHelpers = noopHelperPool()).retireAfter { engine ->
             val serverFd = TestFileDescriptors
                 .replace<FileDescriptorRole.UnixSocket>(5)
 
@@ -539,7 +539,7 @@ class SupervisorDaemonEngineTest {
             }
         }
 
-        SupervisorDaemonEngine("/tmp/test.sock", engine = mockEngine, socketManager = mockSocket).retireAfter { engine ->
+        SupervisorDaemonEngine("/tmp/test.sock", engine = mockEngine, socketManager = mockSocket, socketHelpers = noopHelperPool()).retireAfter { engine ->
             try {
                 engine.run()
             } catch (e: RuntimeException) {
@@ -650,7 +650,7 @@ class SupervisorDaemonEngineTest {
             }
         }
 
-        val engine = SupervisorDaemonEngine("/tmp/test_resilient.sock", engine = mockEngine, socketManager = mockSocket)
+        val engine = SupervisorDaemonEngine("/tmp/test_resilient.sock", engine = mockEngine, socketManager = mockSocket, socketHelpers = noopHelperPool())
 
         // Run the engine in a background thread
         val failure = AtomicReference<Throwable?>()
@@ -749,7 +749,7 @@ class SupervisorDaemonEngineTest {
             }
         }
 
-        val engine = SupervisorDaemonEngine("/unused/run-engine.sock", engine = mockEngine, socketManager = mockSocket)
+        val engine = SupervisorDaemonEngine("/unused/run-engine.sock", engine = mockEngine, socketManager = mockSocket, socketHelpers = noopHelperPool())
         val resultRef = AtomicReference<Int?>()
         val runFailure = AtomicReference<Throwable?>()
         val runner = Thread {
@@ -811,4 +811,16 @@ class SupervisorDaemonEngineTest {
             }
         }
     }
+
+    private fun noopHelperPool(): SocketHelperPool =
+        SocketHelperPool(1, 1) {
+            object : SocketHelper {
+                override fun execute(
+                    operation: SocketOperation,
+                    socket: SupervisorOwnedFd,
+                ): SocketHelperResult = SocketHelperResult.Connected
+
+                override fun retire() = Unit
+            }
+        }
 }
