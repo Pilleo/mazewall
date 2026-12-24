@@ -52,6 +52,7 @@ public interface LiveListenerAdmission : Retireable
 public data class DaemonLivenessConfig(
     public val parentPidfd: FileDescriptor<FileDescriptorRole.Pid, FdState.Open, *>? = null,
     public val enableEventfdWakeup: Boolean = false,
+    public val nanoTime: () -> Long = System::nanoTime,
 ) {
     public companion object {
         public val NONE: DaemonLivenessConfig = DaemonLivenessConfig()
@@ -135,6 +136,7 @@ public class SeccompConnectionStepper(
         ManagedSegment,
         Deadline,
     ) -> HandshakeWriteOutcome,
+    private val nanoTime: () -> Long = System::nanoTime,
 ) {
     public fun nextStep(
         arena: NativeArena,
@@ -143,7 +145,7 @@ public class SeccompConnectionStepper(
         pollFdManaged: ManagedSegment,
     ): SeccompConnectionStep {
         val deadline = activeHandshakeDeadline(connection)
-        if (deadline?.isExpired() == true) {
+        if (deadline?.isExpired(nanoTime()) == true) {
             handshakeDeadlines.remove(connection)
             return SeccompConnectionStep.Emit(SeccompConnectionEvent.AckFailed)
         }
@@ -155,7 +157,7 @@ public class SeccompConnectionStepper(
 
     private fun activeHandshakeDeadline(connection: SeccompConnection): Deadline? =
         if (connection is SeccompConnection.FdAttached) {
-            handshakeDeadlines.getOrCreate(connection) { Deadline.afterMillis(handshakeAckTimeoutMs) }
+            handshakeDeadlines.getOrCreate(connection) { Deadline.afterMillis(handshakeAckTimeoutMs, nanoTime()) }
         } else {
             null
         }
@@ -171,7 +173,7 @@ public class SeccompConnectionStepper(
         pollFd.setFd(socketFd.value)
         pollFd.setEvents(expectedEvent)
         pollFd.setRevents(0)
-        val timeout = deadline?.remainingMillis()?.coerceAtMost(pollTimeoutMs) ?: pollTimeoutMs
+        val timeout = deadline?.remainingMillis(nanoTime())?.coerceAtMost(pollTimeoutMs) ?: pollTimeoutMs
         val pollRes = raw.poll(pollFdManaged, 1L, timeout)
         if (pollRes is LinuxNative.SyscallResult.Error && pollRes.errno == NativeConstants.EINTR) {
             return SeccompConnectionStep.Stay
@@ -189,7 +191,7 @@ public class SeccompConnectionStepper(
         deadline: Deadline?,
     ): SeccompConnectionStep =
         when {
-            deadline?.isExpired() == true -> {
+            deadline?.isExpired(nanoTime()) == true -> {
                 handshakeDeadlines.remove(connection)
                 SeccompConnectionStep.Emit(SeccompConnectionEvent.AckFailed)
             }

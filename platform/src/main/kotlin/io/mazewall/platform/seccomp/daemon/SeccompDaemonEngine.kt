@@ -113,6 +113,7 @@ public class SeccompDaemonEngine(
         ackBufSize = ACK_BUF_SIZE,
         handshakeAckByte = handshakeAckByte,
         writeHandshakeAck = ::writeHandshakeAck,
+        nanoTime = hooks.liveness.nanoTime,
     )
 
     /** Historical failures stay visible even if a later shutdown retry releases all descriptors. */
@@ -575,7 +576,7 @@ public class SeccompDaemonEngine(
         initial: SeccompConnection,
     ) {
             if (synchronized(admissionGate) { admissionState.isClosed } || isGlobalShutdown()) return
-            val prelude = hooks.beforeListener?.invoke(socketFd, Deadline.afterMillis(PRELUDE_TIMEOUT_MS))
+            val prelude = hooks.beforeListener?.invoke(socketFd, Deadline.afterMillis(PRELUDE_TIMEOUT_MS, hooks.liveness.nanoTime()))
             val live = (prelude as? PreludeOutcome.LiveListener)?.admission
             try {
                 when (prelude) {
@@ -634,7 +635,7 @@ public class SeccompDaemonEngine(
         ack: ManagedSegment,
         deadline: Deadline,
     ): HandshakeWriteOutcome {
-        if (deadline.isExpired()) return HandshakeWriteOutcome.TimedOut
+        if (deadline.isExpired(hooks.liveness.nanoTime())) return HandshakeWriteOutcome.TimedOut
         return when (val result = handshakeWriter(socketFd, ack, ACK_BUF_SIZE)) {
             is LinuxNative.SyscallResult.Success -> if (result.value == ACK_BUF_SIZE) {
                 HandshakeWriteOutcome.Sent
@@ -726,6 +727,7 @@ public class SeccompDaemonEngine(
                 onSocketClosed = connection::markSocketClosed,
                 engine = engine,
                 socketManager = socketManager,
+                nanoTime = hooks.liveness.nanoTime,
             )
             synchronized(admissionGate) {
                 val running = record.state as? SeccompAdmissionState.Running
