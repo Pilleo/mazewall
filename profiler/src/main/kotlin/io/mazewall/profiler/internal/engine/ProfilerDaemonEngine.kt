@@ -9,6 +9,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.seccomp.daemon.DaemonLivenessConfig
 import io.mazewall.platform.seccomp.daemon.SeccompDaemonEngine
 import io.mazewall.platform.socket.SocketManager
 import io.mazewall.platform.syscall.Arch
@@ -39,6 +40,7 @@ internal class ProfilerDaemonEngine internal constructor(
     connectionExecutor: java.util.concurrent.ExecutorService? = null,
     peerAuthenticator: ((FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) -> Unit)? = null,
     beforeReady: (() -> Unit)? = null,
+    liveness: DaemonLivenessConfig = DaemonLivenessConfig.NONE,
 ) {
     constructor(socketPath: String) : this(socketPath, RealProfilerTransport)
 
@@ -75,7 +77,7 @@ internal class ProfilerDaemonEngine internal constructor(
         handshakeWriter = { fd, buffer, count -> transport.write(fd, buffer.native, count) },
         hooks = io.mazewall.platform.seccomp.daemon
             .SeccompConnectionHooks(
-                connectionAcceptor = transport::accept,
+                connectionAcceptor = if (transport === RealProfilerTransport) null else transport::accept,
                 peerAuthenticator = peerAuthenticator,
                 beforeReady =
                     beforeReady?.let { sealFn ->
@@ -85,6 +87,7 @@ internal class ProfilerDaemonEngine internal constructor(
                         }
                     },
                 connectionExecutor = connectionExecutor,
+                liveness = liveness,
             ),
     )
 

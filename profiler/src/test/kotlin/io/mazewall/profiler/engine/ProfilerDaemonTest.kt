@@ -697,6 +697,40 @@ class ProfilerDaemonTest {
         assertTrue(closedFds.contains(100), "Socket FD 100 should have been closed on generic exception")
     }
 
+    @Test
+    fun `RealProfilerTransport uses nonblocking accept4 with EINTR retry`() {
+        val closedFds = mutableListOf<Int>()
+        var accept4Calls = 0
+        val expectedFlags = NativeConstants.SOCK_CLOEXEC or NativeConstants.O_NONBLOCK.toInt()
+        val networking = MockNativeNetworking().apply {
+            onAccept4 = { _, _, _, flags ->
+                assertEquals(expectedFlags, flags)
+                accept4Calls++
+                if (accept4Calls == 1) {
+                    LinuxNative.SyscallResult.Error(NativeConstants.EINTR, -1L)
+                } else {
+                    LinuxNative.SyscallResult.Success(100L)
+                }
+            }
+        }
+        val mockEngine = MockNativeEngine(networking = networking)
+        val sockets = object : io.mazewall.platform.socket.SocketManager by MockTransport() {
+            override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>) {
+                closedFds.add(fd.value)
+            }
+        }
+        val engine = ProfilerDaemonEngine(
+            socketPath = "/tmp/nonblocking-accept-test.sock",
+            transport = RealProfilerTransport,
+            engine = mockEngine,
+            socketManager = sockets,
+            connectionExecutor = throwingConnectionExecutor { error("reject after accept") },
+        )
+        engine.handleNewConnection(TestFileDescriptors.replace<FileDescriptorRole.UnixSocket>(99))
+        assertEquals(2, accept4Calls)
+        assertTrue(closedFds.contains(100), "Accepted FD 100 should have been closed on executor failure")
+    }
+
     private fun throwingConnectionExecutor(onExecute: () -> Unit): java.util.concurrent.ExecutorService =
         object : java.util.concurrent.AbstractExecutorService() {
             override fun shutdown() = Unit

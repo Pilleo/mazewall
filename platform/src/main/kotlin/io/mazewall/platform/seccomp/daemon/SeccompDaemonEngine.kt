@@ -103,6 +103,7 @@ public class SeccompDaemonEngine(
     private val activeListeners = CopyOnWriteArrayList<FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>>()
     private val cleanupRef = AtomicReference(DaemonCleanupSnapshot())
     private val handshakeDeadlines = HandshakeDeadlineRegistry()
+    private val acceptWakeup = SeccompAcceptWakeup(engine, hooks.liveness.enableEventfdWakeup)
     private val connectionStepper = SeccompConnectionStepper(
         raw = raw,
         socketManager = socketManager,
@@ -144,31 +145,35 @@ public class SeccompDaemonEngine(
     }
 
     public fun run() {
-        val serverFd = socketManager.createUnixServer(socketPath)
-        applyEvent(UnixListenDaemonEvent.Bound(serverFd, socketPath))
-        applyEvent(UnixListenDaemonEvent.ReadyAnnounced)
-
+        val shutdownWakeupFd = acceptWakeup.open()
+        var serverFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
         try {
-            NativeArena.ofConfined().use { arena ->
-                val pollFd = PollFdSegment.of(arena.allocate(Layouts.POLLFD))
-                pollFd.setFd(serverFd.value)
-                pollFd.setEvents(NativeConstants.POLLIN)
-
-                while (!isGlobalShutdown()) {
-                    pollFd.setFd(if (synchronized(admissionGate) { admissionState.isClosed || admissionState.records.size >= maxConnections }) -1 else serverFd.value)
-                    val pollRes = raw.poll(pollFd.managed, 1L, POLL_TIMEOUT_MS)
-                    val count = pollRes.recover { errno, _ ->
-                        if (errno != NativeConstants.EINTR) failPoll("accept", errno)
-                        0L
-                    }
-
-                    if (count > 0 && (pollFd.getRevents().toInt() and NativeConstants.POLLIN.toInt()) != 0) {
-                        handleNewConnection(serverFd)
-                    }
-                }
-            }
+            val boundServer = socketManager.createUnixServer(socketPath)
+            serverFd = boundServer
+            applyEvent(UnixListenDaemonEvent.Bound(boundServer, socketPath))
+            applyEvent(UnixListenDaemonEvent.ReadyAnnounced)
+            SeccompAcceptPoll.runAcceptLoop(
+                serverFd = boundServer,
+                raw = raw,
+                pollTimeoutMs = POLL_TIMEOUT_MS,
+                shutdownWakeupFd = shutdownWakeupFd,
+                parentPidfd = hooks.liveness.parentPidfd,
+                callbacks =
+                    AcceptLoopCallbacks(
+                        isAdmissionPaused = { synchronized(admissionGate) { admissionState.isClosed || admissionState.records.size >= maxConnections } },
+                        isGlobalShutdown = ::isGlobalShutdown,
+                        failPoll = failPoll,
+                        onParentExited = { triggerGlobalShutdown("Parent process exited (pidfd)") },
+                        onShutdownWakeupError = { triggerGlobalShutdown("Shutdown wakeup poll error") },
+                        onServerReadable = { handleNewConnection(boundServer) },
+                    ),
+            )
         } finally {
-            applyEvent(UnixListenDaemonEvent.AcceptLoopFinished(serverFd))
+            try {
+                serverFd?.let { applyEvent(UnixListenDaemonEvent.AcceptLoopFinished(it)) }
+            } finally {
+                acceptWakeup.retire(serverFd == null || connectionExecutor.isTerminated, ::recordCleanup)
+            }
         }
         fatalPollFailure.get()?.let { throw it }
     }
@@ -176,6 +181,7 @@ public class SeccompDaemonEngine(
     public fun triggerGlobalShutdown(source: String = "unknown") {
         synchronized(admissionGate) { admissionState = admissionState.close() }
         applyEvent(UnixListenDaemonEvent.ShutdownRequested(source))
+        acceptWakeup.signal()
     }
 
     override fun close() {
@@ -741,6 +747,7 @@ public class SeccompDaemonEngine(
                     isGlobalShutdown = ::isGlobalShutdown,
                     failPoll = failPoll,
                     triggerGlobalShutdown = ::triggerGlobalShutdown,
+                    shutdownWakeupFd = acceptWakeup.pollFdOrMinusOne(),
                 )
             } finally {
                 sessionHandler.closeWithResult { outcome -> publishSessionOutcome(record, connection, sessionHandler, outcome) }
@@ -771,28 +778,5 @@ public class SeccompDaemonEngine(
         }
         recordCleanup(outcome)
         if (stop) triggerGlobalShutdown("eventfd retirement unknown")
-    }
-}
-
-private fun publishFatalCleanup(
-    afterConnectionClosed: ((FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>, SeccompCleanupOutcome) -> Unit)?,
-    connection: SeccompConnection,
-    fatal: Error,
-    published: Boolean,
-    publish: (SeccompCleanupOutcome) -> Unit,
-) {
-    if (published || afterConnectionClosed == null) return
-    val cleanup = ResourceRetirement()
-    cleanup.record(fatal)
-    cleanup.attempt {
-        publish(SeccompCleanupOutcome.Incomplete(listOf(IllegalStateException("Fatal connection cleanup", fatal)), connection.retryableOwnership()))
-    }
-}
-
-private fun handleAcceptFailure(failure: Exception) {
-    when (failure) {
-        is InterruptedException, is java.nio.channels.ClosedByInterruptException -> Thread.currentThread().interrupt()
-        is CancellationException -> throw failure
-        else -> Unit
     }
 }

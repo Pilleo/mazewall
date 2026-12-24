@@ -40,6 +40,24 @@ public sealed interface PreludeOutcome {
 @MazewallInternal
 public interface LiveListenerAdmission : Retireable
 
+/**
+ * Optional OS-backed liveness controls for [SeccompDaemonEngine] accept and session loops.
+ *
+ * - [parentPidfd]: pinned via [io.mazewall.platform.subprocess.ParentPidfd] pre-seal;
+ *   becoming readable (`POLLIN`) immediately triggers global shutdown on parent exit/SIGKILL.
+ * - [enableEventfdWakeup]: allocates a sticky daemon-wide `eventfd` so [SeccompDaemonEngine.triggerGlobalShutdown]
+ *   wakes the accept loop and all active [SeccompSessionReactor] loops in 0ms.
+ */
+@MazewallInternal
+public data class DaemonLivenessConfig(
+    public val parentPidfd: FileDescriptor<FileDescriptorRole.Pid, FdState.Open, *>? = null,
+    public val enableEventfdWakeup: Boolean = false,
+) {
+    public companion object {
+        public val NONE: DaemonLivenessConfig = DaemonLivenessConfig()
+    }
+}
+
 @MazewallInternal
 public class SeccompConnectionHooks(
     public val connectionAcceptor: (
@@ -59,6 +77,7 @@ public class SeccompConnectionHooks(
     public val diagnostics: DiagnosticSink = DiagnosticSink.STDERR,
     public val connectionExecutor: java.util.concurrent.ExecutorService? = null,
     public val clientSockets: CopyOnWriteArrayList<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>> = CopyOnWriteArrayList(),
+    public val liveness: DaemonLivenessConfig = DaemonLivenessConfig.NONE,
 )
 
 /** Result of the bounded daemon handshake acknowledgement write. */
