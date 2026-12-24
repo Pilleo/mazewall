@@ -169,10 +169,14 @@ pitest {
     // Kotlin inserts this non-null check for AtomicReference.get(); stateRef's
     // generic contract makes a null result impossible, so removing it is also
     // observationally equivalent.
-    // runWithCleanup's Unit-returning lambdas discard their return value, so
+    // Unit-returning cleanup/rollback lambdas discard their return value, so
     // PIT's "replace return value with null" mutant is observationally equivalent.
     excludedMethods.addAll(
         "apply\\${'$'}io_mazewall_platform",
+        "*applyOrClose*lambda*1",
+        "*applyOrRetire*lambda*1",
+        "*runWithRollback*lambda*0",
+        "*runWithFailureRollback*lambda*0",
         "*runWithCleanup*lambda*",
     )
     targetTests.set(
@@ -186,6 +190,7 @@ pitest {
             "io.mazewall.SyscallTest",
             "io.mazewall.platform.lifecycle.SyscallParsingTest",
             "io.mazewall.platform.syscall.SyscallLinuxNameTest",
+            "io.mazewall.platform.PlatformJavaApiTest",
             "io.mazewall.core.SyscallTaxonomyTest",
             "io.mazewall.platform.fd.ResourceRetirementTest",
         ),
