@@ -5,10 +5,10 @@ import io.mazewall.enforcer.api.FileSystemPolicy
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.RuntimeProfile
-import io.mazewall.sbob.runtime.SbobParser
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.restrictFurtherWith
+import io.mazewall.sbob.runtime.SbobParser
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
