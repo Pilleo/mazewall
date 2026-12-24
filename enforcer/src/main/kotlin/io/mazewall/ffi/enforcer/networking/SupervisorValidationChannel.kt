@@ -52,14 +52,12 @@ internal class SupervisorValidationChannel(
     private class AllocatedBuffers(
         val singleByteInput: ManagedSegment,
         val bulkInput: ManagedSegment,
-        val execRewriteAckBuf: ManagedSegment,
         val pollFd: PollFdSegment,
         val responseSegment: SupervisorResponseSegment,
     )
 
     private val singleByteInput: ManagedSegment
     private val bulkInput: ManagedSegment
-    private val execRewriteAckBuf: ManagedSegment
     private val pollFd: PollFdSegment
     private val responseSegment: SupervisorResponseSegment
 
@@ -76,14 +74,13 @@ internal class SupervisorValidationChannel(
                             action = {
                                 val singleByte = sharedArena.allocate(1)
                                 val bulk = sharedArena.allocate(INPUT_BUFFER_SIZE.toLong())
-                                val ackBuf = sharedArena.allocate(1)
                                 val poll =
                                     PollFdSegment.of(sharedArena.allocate(Layouts.POLLFD)).apply {
                                         setFd(socketFd.value)
                                         setEvents(NativeConstants.POLLIN)
                                     }
                                 val response = with(sharedArena) { SupervisorResponseSegment.allocate() }
-                                AllocatedBuffers(singleByte, bulk, ackBuf, poll, response)
+                                AllocatedBuffers(singleByte, bulk, poll, response)
                             },
                             rollback = sharedArena::close,
                         )
@@ -96,7 +93,6 @@ internal class SupervisorValidationChannel(
         arena = allocatedArena
         singleByteInput = buffers.singleByteInput
         bulkInput = buffers.bulkInput
-        execRewriteAckBuf = buffers.execRewriteAckBuf
         pollFd = buffers.pollFd
         responseSegment = buffers.responseSegment
     }
@@ -297,11 +293,6 @@ internal class SupervisorValidationChannel(
                 override fun toException(): IOException = IOException("validation poll errno=$errno")
             }
         }
-    }
-
-    public fun sendExecRewriteAck(ok: Boolean) {
-        execRewriteAckBuf.writeByte(0, if (ok) 1.toByte() else 0.toByte())
-        writeFully(execRewriteAckBuf, 1)
     }
 
     override fun retire() {

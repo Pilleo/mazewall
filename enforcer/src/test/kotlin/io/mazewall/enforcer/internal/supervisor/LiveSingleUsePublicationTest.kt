@@ -500,11 +500,7 @@ class LiveSingleUsePublicationTest {
                 override val fileSystem = this@CallState.fileSystem
             }
 
-            val replies = SupervisorReplyInterpreter(
-                native,
-                listener,
-                SupervisorExecRewriteExchange(native, live.accepted),
-            )
+            val replies = SupervisorReplyInterpreter(native, listener)
         }
     }
 }

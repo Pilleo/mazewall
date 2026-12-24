@@ -30,14 +30,18 @@ class SupervisorNotificationCancellationTest {
         val accepted = SupervisorOwnedFd(TestFileDescriptors.replace<FileDescriptorRole.Generic>(52700), fixture.engine.fileSystem)
         SocketHelperPool(1, 1) {
             object : SocketHelper {
+                override fun executeAuthority(job: TraceeAuthorityJob): SupervisorReplyEffect {
+                    job.prepared.complete(TraceeAuthoritySnapshot(0, null, null, SupervisorRoute.AskJvm, byteArrayOf(2, 0, 0, 80, 127, 0, 0, 1)))
+                    job.decision.get(5, TimeUnit.SECONDS)
+                    executing.countDown()
+                    assertTrue(release.await(5, TimeUnit.SECONDS))
+                    return SupervisorReplyEffect.AddFdAndReply(accepted, NewFdFlags.NONE)
+                }
+
                 override fun execute(
                     operation: SocketOperation,
                     socket: SupervisorOwnedFd,
-                ): SocketHelperResult {
-                    executing.countDown()
-                    assertTrue(release.await(5, TimeUnit.SECONDS))
-                    return SocketHelperResult.Accepted(accepted, byteArrayOf(), 0)
-                }
+                ): SocketHelperResult = error("unused")
 
                 override fun retire() {
                     release.countDown()
@@ -54,7 +58,11 @@ class SupervisorNotificationCancellationTest {
                             fixture.socket,
                             Deadline.afterMillis(30000),
                         )
-                        repeat(3) { assertEquals(NotificationProgress.Await, work.poll()) }
+                        val waitUntil = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                        while (executing.count > 0 && System.nanoTime() < waitUntil) {
+                            assertEquals(NotificationProgress.Await, work.poll())
+                            Thread.onSpinWait()
+                        }
                         assertTrue(executing.await(5, TimeUnit.SECONDS))
                         work.retire()
                         work.retire()
@@ -63,7 +71,6 @@ class SupervisorNotificationCancellationTest {
                         pool.retire()
                         assertTrue(fixture.replies.isEmpty())
                         assertEquals(1, fixture.closed.count { it == 52700 })
-                        assertEquals(1, fixture.closed.count { it == 51006 })
                     }
                 }
             }

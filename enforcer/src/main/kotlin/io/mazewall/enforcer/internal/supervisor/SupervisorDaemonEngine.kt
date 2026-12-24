@@ -43,7 +43,6 @@ internal class SupervisorDaemonEngine(
                 listenerFd,
                 engine,
                 socketManager,
-                SupervisorRoutePreparation(),
                 socketHelpers,
                 admission,
                 authorityRoots,
@@ -60,11 +59,7 @@ internal class SupervisorDaemonEngine(
             liveListenerFactory = { live, socket, listener ->
                 val original = live as ConfinedHelperControl.LiveAdmission
                 original.attach(socket)
-                val replies = SupervisorReplyInterpreter(
-                    engine,
-                    listener,
-                    SupervisorExecRewriteExchange(engine, socket),
-                )
+                val replies = SupervisorReplyInterpreter(engine, listener)
                 LiveListenerHandler(listener, replies, engine, original, authorizeEffects = true)
             },
             afterConnectionClosed = confinedBootstrap?.let { { socket, outcome -> requireNotNull(confinedControl).connectionClosed(socket, outcome) } },

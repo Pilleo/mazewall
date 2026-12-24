@@ -42,8 +42,6 @@ internal sealed interface SupervisorRoute {
 
     data object InjectFd : TerminalSupervisorRoute
 
-    data object SecureExec : TerminalSupervisorRoute
-
     data class Abort(
         val errno: Int,
         val reason: String,
@@ -167,7 +165,7 @@ internal object SupervisorNotificationMachine {
                 // Keep peer-address writes in the tracee's kernel-mediated accept
                 // path; this preserves sockaddr/addrlen and EFAULT semantics.
                 is SupervisedKind.Accept -> SupervisorRoute.Continue
-                is SupervisedKind.Exec -> SupervisorRoute.SecureExec
+                is SupervisedKind.Exec -> SupervisorRoute.Abort(NativeConstants.EPERM, "exec supervision unsupported via USER_NOTIF")
                 // The spawn authorization depends on register flags and parent identity,
                 // never on clone's child stack/TID pointer contents. CLONE_THREAD remains
                 // unconditionally allowed by the BPF argument inspector.
@@ -214,28 +212,4 @@ internal fun injectTarget(kind: SupervisedKind): InjectTarget =
     is SupervisedKind.Connect -> InjectTarget.Connect
     is SupervisedKind.Accept -> InjectTarget.Accept
     is SupervisedKind.Exec, is SupervisedKind.Spawn, is SupervisedKind.Unknown -> InjectTarget.Unsupported
-}
-
-internal sealed interface ExecRewritePlan {
-    data class Ready(
-        val path: String,
-    ) : ExecRewritePlan
-
-    data object UnsupportedArch : ExecRewritePlan
-
-    data object MissingPath : ExecRewritePlan
-}
-
-internal fun planExecRewrite(
-    arch: Arch,
-    pathStr: String?,
-    jvmPath: String?,
-): ExecRewritePlan {
-    if (arch.audit != Arch.AUDIT_ARCH_X86_64) return ExecRewritePlan.UnsupportedArch
-    val openPath = when {
-        pathStr != null -> pathStr
-        !jvmPath.isNullOrEmpty() -> jvmPath
-        else -> return ExecRewritePlan.MissingPath
-    }
-    return ExecRewritePlan.Ready(openPath)
 }

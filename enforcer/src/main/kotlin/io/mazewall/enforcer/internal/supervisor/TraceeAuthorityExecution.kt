@@ -30,8 +30,14 @@ internal class TraceeAuthorityExecution(
     private val kind = SupervisedKind.classify(SyscallNumber(notification.nr), arch)
     private val bypass = roots.map(Path::of)
     private var capturedArguments: SyscallArguments? = null
-    private var execPreparationErrno: Int? = null
+
+    private data class ResolvedOpen(
+        val target: Path,
+        val relativeFromPinned: String,
+    )
+
     private var pinnedBypassTarget: Pair<Path, Path>? = null
+    private var resolvedOpen: ResolvedOpen? = null
     private val arguments: SyscallArguments get() = checkNotNull(capturedArguments)
 
     context(arena: NativeArena)
@@ -45,6 +51,8 @@ internal class TraceeAuthorityExecution(
             readBytes = { _, address, length -> authority.read(address, length) },
         )
         val resolved = if (kind is SupervisedKind.Open && arguments.pathStr != null) resolve(checkNotNull(arguments.pathStr)) else null
+        resolvedOpen = resolved
+        val resolvedPath = resolved?.target
         if (kind is SupervisedKind.Exec && !arguments.pathStr.isNullOrEmpty()) {
             val _ = authority.directory(arguments.dirfd, checkNotNull(arguments.pathStr).startsWith('/'))
         }
@@ -52,11 +60,11 @@ internal class TraceeAuthorityExecution(
             is SupervisedKind.Open -> {
                 val openFlags = SupervisorNotificationMachine.extractOpenFlags(notification.nr, notification.args, arguments.openHow, arch)
                 val readOnlyEligible = openFlags != null && SupervisorNotificationMachine.isReadOnlyBypassEligible(openFlags, arch)
-                val matchedRoot = if (resolved != null && readOnlyEligible) bypass.firstOrNull { isUnder(resolved, it) } else null
+                val matchedRoot = if (resolvedPath != null && readOnlyEligible) bypass.firstOrNull { isUnder(resolvedPath, it) } else null
                 when {
-                    resolved == null -> SupervisorRoute.Abort(NativeConstants.EPERM, "unresolved open path")
+                    resolvedPath == null -> SupervisorRoute.Abort(NativeConstants.EPERM, "unresolved open path")
                     matchedRoot != null -> {
-                        pinnedBypassTarget = matchedRoot.toRealPath() to resolved
+                        pinnedBypassTarget = matchedRoot.toRealPath() to resolvedPath
                         SupervisorRoute.InjectFd
                     }
                     else -> SupervisorRoute.AskJvm
@@ -65,7 +73,7 @@ internal class TraceeAuthorityExecution(
             is SupervisedKind.Exec, is SupervisedKind.Spawn, is SupervisedKind.Connect, is SupervisedKind.Accept -> SupervisorRoute.AskJvm
             is SupervisedKind.Unknown -> SupervisorRoute.Abort(NativeConstants.EPERM, "unsupported supervised operation")
         }
-        return TraceeAuthoritySnapshot(authority.ppid, arguments.pathStr, resolved?.toString(), route, arguments.sockaddrBytes)
+        return TraceeAuthoritySnapshot(authority.ppid, arguments.pathStr, resolvedPath?.toString(), route, arguments.sockaddrBytes)
     }
 
     /** Parent-stack authorization is independent of pathname readability; execution is not. */
@@ -75,18 +83,20 @@ internal class TraceeAuthorityExecution(
             authority.readPath(address)
         } catch (failure: TraceeAuthorityFailure) {
             if (kind !is SupervisedKind.Exec) throw failure
-            execPreparationErrno = failure.errno
             null
         }
 
     context(arena: NativeArena)
-    private fun resolve(path: String): Path? {
-        val directory = authority.directory(arguments.dirfd, path.startsWith('/'))
+    private fun resolve(path: String): ResolvedOpen? {
+        val absolute = path.startsWith('/')
+        val directory = authority.directory(arguments.dirfd, absolute)
         val base = Path.of("/proc/self/fd/${directory.handle.value}").toRealPath()
-        val candidate = base.resolve(if (path.startsWith('/')) path.trimStart('/') else path)
+        val candidate = base.resolve(if (absolute) path.trimStart('/') else path)
         return when (val resolution = BypassPaths.resolveForPolicy(candidate)) {
             is BypassPaths.PathResolution.Resolved ->
-                resolution.path.takeIf { path.startsWith('/') || isUnder(it, base) }
+                resolution.path
+                    .takeIf { isUnder(it, base) }
+                    ?.let { target -> ResolvedOpen(target, base.relativize(target).toString().ifEmpty { "." }) }
             is BypassPaths.PathResolution.Missing,
             is BypassPaths.PathResolution.Unsafe,
             -> null
@@ -107,7 +117,6 @@ internal class TraceeAuthorityExecution(
         // accept(2) must execute in the tracee so the kernel, under the original
         // task identity, copies peer output and enforces writable-page semantics.
         SupervisorRoute.InjectFd -> if (kind is SupervisedKind.Accept) SupervisorReplyEffect.Continue else inject()
-        SupervisorRoute.SecureExec -> if (kind is SupervisedKind.Exec) secureExec(decision.path) else SupervisorReplyEffect.Error()
     }
 
     context(arena: NativeArena)
@@ -159,38 +168,6 @@ internal class TraceeAuthorityExecution(
     }
 
     context(arena: NativeArena)
-    private fun secureExec(jvmPath: String?): SupervisorReplyEffect {
-        val args = notification.args
-        val request = SecureExecRequest(Tid(notification.pid), args[if (notification.nr == arch.execve) 1 else 2], args[if (notification.nr == arch.execve) 2 else 3], arch.execveat.toLong())
-        execPreparationErrno?.let { errno ->
-            return SupervisorReplyEffect.SecureExecAndReply(request, SupervisorDescriptorResult.Denied(errno), 0)
-        }
-        return captureExecutable(request, jvmPath)
-    }
-
-    context(arena: NativeArena)
-    private fun captureExecutable(
-        request: SecureExecRequest,
-        jvmPath: String?,
-    ): SupervisorReplyEffect {
-        val args = notification.args
-        val path = when (val plan = planExecRewrite(arch, arguments.pathStr, jvmPath)) {
-            is ExecRewritePlan.Ready -> plan.path
-            ExecRewritePlan.MissingPath, ExecRewritePlan.UnsupportedArch -> return SupervisorReplyEffect.SecureExecAndReply(request, SupervisorDescriptorResult.Denied(NativeConstants.EPERM), 0)
-        }
-        val nul = authority.readOnlyNul()
-        if (nul == 0L) return SupervisorReplyEffect.SecureExecAndReply(request, SupervisorDescriptorResult.Denied(NativeConstants.EPERM), 0)
-        val execFlags = if (notification.nr == arch.execveat) args[4].toInt() else 0
-        val target = if (path.isEmpty() && execFlags and NativeConstants.AT_EMPTY_PATH != 0) {
-            SupervisorDescriptorResult.Opened(authority.import(arguments.dirfd.value))
-        } else {
-            val flags = NativeConstants.O_PATH or NativeConstants.O_CLOEXEC or if (execFlags and NativeConstants.AT_SYMLINK_NOFOLLOW != 0) NativeConstants.O_NOFOLLOW else 0
-            openAt(path, flags.toLong(), 0, 0)
-        }
-        return SupervisorReplyEffect.SecureExecAndReply(request, target, nul)
-    }
-
-    context(arena: NativeArena)
     private fun openAt(
         path: String,
         flags: Long,
@@ -205,8 +182,10 @@ internal class TraceeAuthorityExecution(
         how.writeLong(Layouts.OPEN_HOW_FLAGS_OFFSET, flags)
         how.writeLong(Layouts.OPEN_HOW_MODE_OFFSET, mode)
         val confinement = if (absolute) NativeConstants.RESOLVE_IN_ROOT else NativeConstants.RESOLVE_BENEATH
-        how.writeLong(Layouts.OPEN_HOW_RESOLVE_OFFSET, resolve or confinement)
-        return SupervisorDescriptorResult.from(engine.fileSystem.openat2(directory.handle, arena.allocateFrom(path), how, Layouts.OPEN_HOW_SIZE), engine)
+        val openTarget = resolvedOpen?.relativeFromPinned ?: path
+        val noSymlinks = if (resolvedOpen != null) NativeConstants.RESOLVE_NO_SYMLINKS else 0L
+        how.writeLong(Layouts.OPEN_HOW_RESOLVE_OFFSET, resolve or confinement or noSymlinks)
+        return SupervisorDescriptorResult.from(engine.fileSystem.openat2(directory.handle, arena.allocateFrom(openTarget), how, Layouts.OPEN_HOW_SIZE), engine)
     }
 
     context(arena: NativeArena)

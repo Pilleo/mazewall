@@ -18,9 +18,6 @@ import io.mazewall.enforcer.api.StacktraceScopingPolicy
 import io.mazewall.enforcer.internal.supervisor.SocketHelperPool
 import io.mazewall.enforcer.internal.supervisor.SupervisorInstaller
 import io.mazewall.enforcer.internal.supervisor.SupervisorRoute
-import io.mazewall.enforcer.internal.supervisor.SupervisorRouteDispatcher
-import io.mazewall.enforcer.internal.supervisor.SupervisorRouteExecutor
-import io.mazewall.enforcer.internal.supervisor.SupervisorRoutePreparation
 import io.mazewall.enforcer.internal.supervisor.TraceeAuthorityExecution
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.fd.*
@@ -123,9 +120,6 @@ class ArchitectureTest {
     @ArchTest
     fun supervisorRouteHelpersMustNotLeakOutsideTheirPackage(allClasses: com.tngtech.archunit.core.domain.JavaClasses) {
         listOf(
-            SupervisorRouteDispatcher::class.java,
-            SupervisorRouteExecutor::class.java,
-            SupervisorRoutePreparation::class.java,
             SocketHelperPool::class.java,
             TraceeAuthorityExecution::class.java,
         ).forEach { helper ->

@@ -59,6 +59,45 @@ internal class SupervisorBoundaryFixture {
                     socket: SupervisorOwnedFd,
                 ): SocketHelperResult = NativeArena.ofConfined().use { arena -> with(arena) { SocketOperationExecutor(engine).execute(operation, socket) } }
 
+                override fun executeAuthority(job: TraceeAuthorityJob): SupervisorReplyEffect {
+                    val notification = job.notification
+                    val arch = Arch.fromAudit(notification.arch)
+                    val kind = SupervisorNotificationMachine.classify(SyscallNumber(notification.nr), arch)
+                    val path = if (kind is io.mazewall.platform.seccomp.SupervisedKind.Open) "/tmp/task8-target" else null
+                    val addr = if (kind is io.mazewall.platform.seccomp.SupervisedKind.Connect) byteArrayOf(2, 0, 0, 80, 127, 0, 0, 1) else null
+                    val resolved = path?.let {
+                        when (
+                            val resolution = BypassPaths.resolveForPolicy(
+                                java.nio.file.Path
+                                    .of(it),
+                            )
+                        ) {
+                            is BypassPaths.PathResolution.Resolved -> resolution.path
+                            is BypassPaths.PathResolution.Missing, is BypassPaths.PathResolution.Unsafe -> null
+                        }
+                    }
+                    val route = SupervisorNotificationMachine.evaluateFastPath(kind, resolved, path, openFlags = 0L, arch = arch)
+                    job.prepared.complete(TraceeAuthoritySnapshot(0, path, resolved?.toString(), route, addr))
+                    val decision = job.decision.join()
+                    return when (val decided = decision.route) {
+                        is SupervisorRoute.Abort -> SupervisorReplyEffect.Error(decided.errno)
+                        SupervisorRoute.Continue -> SupervisorReplyEffect.Continue
+                        SupervisorRoute.AskJvm -> SupervisorReplyEffect.Error(NativeConstants.EPERM)
+                        SupervisorRoute.InjectFd ->
+                            when (kind) {
+                                is io.mazewall.platform.seccomp.SupervisedKind.Open -> {
+                                    val opened = SupervisorDescriptorResult.from(engine.fileSystem.openResult.testAcquisition(), engine)
+                                    when (opened) {
+                                        is SupervisorDescriptorResult.Opened -> SupervisorReplyEffect.AddFdAndReply(opened.descriptor, NewFdFlags.NONE)
+                                        is SupervisorDescriptorResult.Denied -> SupervisorReplyEffect.Error(opened.errno)
+                                    }
+                                }
+                                is io.mazewall.platform.seccomp.SupervisedKind.Connect -> SupervisorReplyEffect.Value(0)
+                                else -> SupervisorReplyEffect.Continue
+                            }
+                    }
+                }
+
                 override fun retire() = Unit
             }
         }
@@ -143,7 +182,6 @@ internal class SupervisorBoundaryFixture {
         listener,
         engine,
         socketManager,
-        SupervisorRoutePreparation(memory) { 0 },
         socketHelpers,
         admission,
     )

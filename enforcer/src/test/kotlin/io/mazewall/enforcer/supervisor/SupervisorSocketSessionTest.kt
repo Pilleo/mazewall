@@ -32,18 +32,24 @@ class SupervisorSocketSessionTest {
         val fixture = SupervisorBoundaryFixture()
         val started = CountDownLatch(1)
         val release = CountDownLatch(1)
+        val helperRetired = CountDownLatch(1)
         SocketHelperPool(1, 1) {
             object : SocketHelper {
+                override fun executeAuthority(job: TraceeAuthorityJob): SupervisorReplyEffect {
+                    job.prepared.complete(TraceeAuthoritySnapshot(0, null, null, SupervisorRoute.AskJvm, byteArrayOf(2, 0, 0, 80, 127, 0, 0, 1)))
+                    job.decision.get(5, TimeUnit.SECONDS)
+                    started.countDown()
+                    assertTrue(release.await(5, TimeUnit.SECONDS))
+                    return SupervisorReplyEffect.Value(0)
+                }
+
                 override fun execute(
                     operation: SocketOperation,
                     socket: SupervisorOwnedFd,
-                ): SocketHelperResult {
-                    started.countDown()
-                    assertTrue(release.await(5, TimeUnit.SECONDS))
-                    return SocketHelperResult.Connected
-                }
+                ): SocketHelperResult = error("unused")
 
                 override fun retire() {
+                    helperRetired.countDown()
                     release.countDown()
                 }
             }
@@ -69,7 +75,8 @@ class SupervisorSocketSessionTest {
             }
             pool.retire() // Cancellation schedules reap; explicit shutdown joins owned cleanup.
             assertEquals(0, fixture.replies.size)
-            assertEquals(setOf(51005, 51006), fixture.closed.toSet())
+            assertEquals(0L, helperRetired.count)
+            assertTrue(fixture.closed.isEmpty())
         }
     }
 }

@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import java.util.concurrent.TimeUnit
 
 class SupervisorAdmissionTest {
     @Test
@@ -155,7 +156,18 @@ class SupervisorAdmissionTest {
                         reactor.handleActiveListener(poll)
                     }
                     "shutdown" -> reactor.retire()
-                    else -> repeat(3) { reactor.handleActiveListener(poll) }
+                    else -> {
+                        val waitUntil = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                        while (System.nanoTime() < waitUntil) {
+                            reactor.handleActiveListener(poll)
+                            val probed = admission.acquire(Tid(1))
+                            if (probed != null) {
+                                probed.close()
+                                break
+                            }
+                            Thread.onSpinWait()
+                        }
+                    }
                 }
             }
             // Closing the reactor retires any still-pending work before capacity is

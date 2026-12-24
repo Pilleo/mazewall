@@ -162,7 +162,7 @@ class StateMachineMatrixAndPropertyTest {
                 is SupervisedKind.Accept,
                 is SupervisedKind.Spawn,
                 -> assertEquals(SupervisorRoute.Continue, route)
-                is SupervisedKind.Exec -> assertEquals(SupervisorRoute.SecureExec, route)
+                is SupervisedKind.Exec -> assertEquals(SupervisorRoute.Abort(NativeConstants.EPERM, "exec supervision unsupported via USER_NOTIF"), route)
                 is SupervisedKind.Unknown -> assertIs<SupervisorRoute.Abort>(route)
             }
         }

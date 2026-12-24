@@ -34,8 +34,7 @@ internal class SupervisorDeterministicSimTest {
         val kernel = SimulatedLinuxKernel(clock, rng, SimulatedFaultProfile.fromSeed(rng))
         val listener = kernel.allocateOwnedListener()
         val controlSocket = kernel.allocateOwnedStreamSocket()
-        val rewrite = SupervisorExecRewriteExchange(kernel, controlSocket)
-        val interpreter = SupervisorReplyInterpreter(kernel, listener, rewrite)
+        val interpreter = SupervisorReplyInterpreter(kernel, listener)
         try {
             val notif = kernel.enqueueNotification(listener, nr = 257)
             val notifSeg = arena.allocate(Layouts.SECCOMP_NOTIF)

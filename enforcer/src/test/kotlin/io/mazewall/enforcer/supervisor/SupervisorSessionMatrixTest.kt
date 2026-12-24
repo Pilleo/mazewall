@@ -49,7 +49,7 @@ class SupervisorSessionMatrixTest {
                 deadlineMillis = 50,
             ),
             Case("malformed verdict", configure = { it.decision = 99 }, expectedError = -1),
-            Case("oversized path frame", Arch.AMD64.open, { it.pathLength = 4097 }, expectedError = -1),
+            Case("oversized path frame", Arch.AMD64.clone, { it.pathLength = 4097 }, expectedError = -1, expectedResult = NotifResult.TERMINATE),
             Case("open", Arch.AMD64.open, expectedError = -1),
             Case("openat", Arch.AMD64.openat, expectedError = -1),
             Case("openat2", Arch.AMD64.openat2, expectedError = -1),

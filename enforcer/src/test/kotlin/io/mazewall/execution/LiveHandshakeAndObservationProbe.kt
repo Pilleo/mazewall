@@ -12,10 +12,8 @@ import io.mazewall.enforcer.internal.supervisor.ConfinedHelperPreparation
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperSession
 import io.mazewall.enforcer.internal.supervisor.LiveInstallationLifetime
 import io.mazewall.enforcer.internal.supervisor.LiveListenerHandler
-import io.mazewall.enforcer.internal.supervisor.SupervisorExecRewriteExchange
 import io.mazewall.enforcer.internal.supervisor.SupervisorInstaller
 import io.mazewall.enforcer.internal.supervisor.SupervisorReplyInterpreter
-import io.mazewall.enforcer.internal.supervisor.TraceeDescriptorImporter
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 import io.mazewall.ffi.enforcer.networking.SeccompInstallationGate
@@ -678,7 +676,7 @@ internal class LiveHandshakeAndObservationProbe : ConfinedHelperRuntimeWhiteBoxH
             val native = object : NativeEngine by fixture.relay.native {
                 override val raw = raw
             }
-            val replies = SupervisorReplyInterpreter(native, received, SupervisorExecRewriteExchange(native, live.accepted))
+            val replies = SupervisorReplyInterpreter(native, received)
             val actual = LiveListenerHandler(received, replies, native, liveAdmission)
             val capturedWork = AtomicReference<io.mazewall.platform.seccomp.daemon.NotificationWork>()
             val handler = object : io.mazewall.platform.seccomp.daemon.SeccompNotifHandler by actual {

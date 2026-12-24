@@ -13,10 +13,16 @@ internal data class SupervisorOpenPlan(
 ) {
     companion object {
         fun create(request: SupervisedOpen): SupervisorOpenPlan {
+            val defaultConfinement =
+                if (request.path.startsWith("/")) {
+                    NativeConstants.RESOLVE_IN_ROOT
+                } else {
+                    NativeConstants.RESOLVE_BENEATH
+                }
             val (flags, mode, resolve) =
                 when (request) {
-                    is SupervisedOpen.Open -> Triple(request.flags.value.toLong(), request.mode.toLong(), 0L)
-                    is SupervisedOpen.OpenAt -> Triple(request.flags.value.toLong(), request.mode.toLong(), 0L)
+                    is SupervisedOpen.Open -> Triple(request.flags.value.toLong(), request.mode.toLong(), defaultConfinement)
+                    is SupervisedOpen.OpenAt -> Triple(request.flags.value.toLong(), request.mode.toLong(), defaultConfinement)
                     is SupervisedOpen.OpenAt2 -> Triple(
                         request.how.flags.value
                             .toLong(),

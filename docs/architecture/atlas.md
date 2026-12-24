@@ -12,20 +12,20 @@ Auto-generated L1 boundary atlas. Regenerate with `./gradlew updateArchitectureA
 
 | Metric | Count | Details |
 |---|---|---|
-| Published modules | 15 | `791` files, `138844` LOC (`src/main`) |
+| Published modules | 15 | `778` files, `137801` LOC (`src/main`) |
 | Public `.api` surface | 8666 lines | 402 top-level public concepts (no `$` synthetics) |
 | Production `main()` entrypoints | 10 | Listed in the entrypoint table below |
 | Seccomp BPF composers | 6 | `BpfFilter.kt`, `PortalWorkerSeccompComposer.kt`, `SealedSpawnerSeccompComposer.kt`, `SubprocessSeccompComposer.kt`, `UserNotifDaemonSeccompComposer.kt`, `SubprocessUserNotifFilter.kt` |
 | Landlock appliers | 7 | `ProcessLockdown.kt`, `ConfinedHelperConfinement.kt`, `SocketHelperMain.kt`, `SupervisorDaemon.kt`, `Landlock.kt`, `DaemonSecurityAttestation.kt`, `ProfilerPreparationMain.kt` |
 | `*Machine.kt` state machines | 13 | `ConfinedHelperMachine.kt`, `SupervisorNotificationMachine.kt`, `SupervisorSessionMachine.kt`, `TraceeAuthorityDecisionMachine.kt`, `SeccompConnectionMachine.kt`, `UnixListenDaemonMachine.kt`, `SeccompDaemonMachine.kt`, `PortalBrokerCallMachine.kt`, `PortalIsolatedLauncherSessionMachine.kt`, `PortalWorkerMachine.kt`, `TraceListenerMachine.kt`, `ProfilerSessionMachine.kt`, `HotSpotSessionMachine.kt` |
-| Top 6 package hotspots | 347 files | `io.mazewall.portal` (101), `io.mazewall.enforcer.internal.supervisor` (79), `io.mazewall.enforcer.api` (57), `io.mazewall.profiler.api` (38), `io.mazewall.sbob.core.internal` (37), `io.mazewall.enforcer.internal.execution` (35) |
+| Top 6 package hotspots | 334 files | `io.mazewall.portal` (101), `io.mazewall.enforcer.internal.supervisor` (66), `io.mazewall.enforcer.api` (57), `io.mazewall.profiler.api` (38), `io.mazewall.sbob.core.internal` (37), `io.mazewall.enforcer.internal.execution` (35) |
 
 ## Module Mass, JPMS Exports & Dependencies
 
 | Module | Files | LOC | `.api` Lines | Concepts | JPMS Exports | Module Dependencies |
 |---|---:|---:|---:|---:|---|---|
-| `:platform` | 111 | 22876 | 800 | 26 | 5 public, 10 qualified | — |
-| `:enforcer` | 279 | 50698 | 1859 | 101 | 4 public, 7 qualified | `:platform`, `:sbob:schema` |
+| `:platform` | 111 | 22868 | 800 | 26 | 5 public, 10 qualified | — |
+| `:enforcer` | 266 | 49663 | 1859 | 101 | 4 public, 7 qualified | `:platform`, `:sbob:schema` |
 | `:profiler` | 143 | 21605 | 1547 | 65 | 1 public | `:enforcer`, `:platform`, `:sbob:schema` |
 | `:portals:runtime` | 101 | 13960 | 1031 | 73 | 1 public | `:enforcer`, `:platform` |
 | `:portals:codegen` | 16 | 3481 | 94 | 9 | automatic | `:platform`, `:portals:runtime`, `:portals:worker` |

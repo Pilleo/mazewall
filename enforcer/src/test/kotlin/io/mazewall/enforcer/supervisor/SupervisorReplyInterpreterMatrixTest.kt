@@ -23,66 +23,11 @@ import org.junit.jupiter.params.provider.ValueSource
 
 class SupervisorReplyInterpreterMatrixTest {
     @Test
-    fun `async secure exec denial never injects before its rewrite exchange completes`() {
-        val fixture = SupervisorBoundaryFixture()
-        val effect = SupervisorReplyEffect.SecureExecAndReply(
-            SecureExecRequest(Tid(1), 4096, 8192, 322),
-            SupervisorDescriptorResult.Opened(opened(fixture)),
-        )
-
-        NativeArena.ofConfined().use { arena ->
-            with(arena) {
-                interpreter(fixture)
-                    .prepareSecureExec(effect, SupervisorReplyContext(42, fixture.context(arena).response), Deadline.afterMillis(1_000))
-                    .retireAfter { work ->
-                        work.poll()
-                        val ready = work.poll() as io.mazewall.platform.seccomp.daemon.NotificationProgress.Ready
-                        ready.reply()
-                    }
-            }
-        }
-
-        assertEquals(0, fixture.injectionAttempts)
-        assertEquals(listOf(KernelReply(42, -1, 0, false)), fixture.replies)
-    }
-
-    @Test
     fun `helper overload error has only one interrupted terminal attempt`() {
         val fixture = SupervisorBoundaryFixture()
         fixture.replyResult = SupervisorBoundaryFixture.failure(4)
         assertInstanceOf(ReplyExecutionResult.ReplyFailed::class.java, execute(fixture, SupervisorReplyEffect.Error(11)))
         assertEquals(listOf(KernelReply(42, -11, 0, false)), fixture.replies)
-    }
-
-    @ParameterizedTest
-    @ValueSource(ints = [0, 1, 13])
-    fun `secure exec denial never injects a tracee descriptor before the rewrite decision`(replyErrno: Int) {
-        val fixture = SupervisorBoundaryFixture()
-        fixture.engine.memory.onRead = { _, buffer, size ->
-            assertEquals(1L, size)
-            buffer.writeByte(0, 1)
-            SupervisorBoundaryFixture.success(1)
-        }
-        if (replyErrno != 0) fixture.replyResult = SupervisorBoundaryFixture.failure(replyErrno)
-        val effect = SupervisorReplyEffect.SecureExecAndReply(SecureExecRequest(Tid(1), 4096, 8192, 322), SupervisorDescriptorResult.Opened(opened(fixture)))
-        val result = execute(fixture, effect)
-        if (replyErrno == 0) assertEquals(ReplyExecutionResult.ReplySucceeded, result) else assertInstanceOf(ReplyExecutionResult.ReplyFailed::class.java, result)
-        assertEquals(listOf(KernelReply(42, -1, 0, false)), fixture.replies)
-        assertEquals(listOf(51002), fixture.closed)
-        assertEquals(1, fixture.writeCount)
-        assertEquals(0, fixture.injectionAttempts)
-    }
-
-    @ParameterizedTest
-    @ValueSource(ints = [1, 13])
-    fun `failed nonterminal exec injection aborts once and closes the acquired executable`(errno: Int) {
-        val fixture = SupervisorBoundaryFixture()
-        fixture.injectionResult = SupervisorBoundaryFixture.failure(errno)
-        val effect = SupervisorReplyEffect.SecureExecAndReply(SecureExecRequest(Tid(1), 4096, 8192, 322), SupervisorDescriptorResult.Opened(opened(fixture)))
-        assertEquals(ReplyExecutionResult.ReplySucceeded, execute(fixture, effect))
-        assertEquals(listOf(KernelReply(42, -1, 0, false)), fixture.replies)
-        assertEquals(listOf(51002), fixture.closed)
-        assertEquals(1, fixture.writeCount)
     }
 
     @Test
@@ -178,5 +123,5 @@ class SupervisorReplyInterpreterMatrixTest {
     private fun opened(fixture: SupervisorBoundaryFixture): SupervisorOwnedFd =
         (SupervisorDescriptorResult.from(SupervisorBoundaryFixture.success(51002).testAcquisition(), fixture.engine) as SupervisorDescriptorResult.Opened).descriptor
 
-    private fun interpreter(fixture: SupervisorBoundaryFixture) = SupervisorReplyInterpreter(fixture.engine, fixture.listener, SupervisorExecRewriteExchange(fixture.engine, fixture.socket))
+    private fun interpreter(fixture: SupervisorBoundaryFixture) = SupervisorReplyInterpreter(fixture.engine, fixture.listener)
 }

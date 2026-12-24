@@ -72,11 +72,7 @@ class LiveDaemonHandoffTest {
             override val raw = raw
         }
         try {
-            val replies = SupervisorReplyInterpreter(
-                native,
-                listener,
-                SupervisorExecRewriteExchange(native, socket),
-            )
+            val replies = SupervisorReplyInterpreter(native, listener)
             NativeArena.ofConfined().use { arena ->
                 val notif = arena.allocate(Layouts.SECCOMP_NOTIF)
                 val response = arena.allocate(Layouts.SECCOMP_NOTIF_RESP)
@@ -175,11 +171,7 @@ class LiveDaemonHandoffTest {
                     assertSame(admission, actual)
                     assertSame(socket, actualSocket)
                     assertSame(listener, actualListener)
-                    val replies = SupervisorReplyInterpreter(
-                        native,
-                        actualListener,
-                        SupervisorExecRewriteExchange(native, actualSocket),
-                    )
+                    val replies = SupervisorReplyInterpreter(native, actualListener)
                     val handler = LiveListenerHandler(actualListener, replies)
                     NativeArena.ofConfined().use { arena ->
                         val notif = arena.allocate(Layouts.SECCOMP_NOTIF)
@@ -369,11 +361,7 @@ class LiveDaemonHandoffTest {
                 return exchange
             }
         }
-        val replies = SupervisorReplyInterpreter(
-            native,
-            listener,
-            SupervisorExecRewriteExchange(native, socket),
-        )
+        val replies = SupervisorReplyInterpreter(native, listener)
         val handler = LiveListenerHandler(listener, replies, native, admission, authorizeEffects = true)
         NativeArena.ofConfined().use { arena ->
             val notif = arena.allocate(Layouts.SECCOMP_NOTIF)

@@ -60,16 +60,17 @@ class TraceeAuthorityReplyContractTest {
     }
 
     @Test
-    fun `denied secure exec completes rewrite handshake without injecting descriptor`() {
+    fun `allowed exec fails closed with EPERM without rewrite handshake or descriptor injection`() {
         val fixture = SupervisorBoundaryFixture()
         withHelper(fixture, Arch.AMD64.execve, SupervisorRoute.AskJvm, { decision ->
-            assertEquals(SupervisorRoute.SecureExec, decision.route)
-            SupervisorReplyEffect.SecureExecAndReply(SecureExecRequest(Tid(1), 0, 0, Arch.AMD64.execveat.toLong()), SupervisorDescriptorResult.Denied(13), 0)
+            val abort = assertInstanceOf(SupervisorRoute.Abort::class.java, decision.route)
+            assertEquals(1, abort.errno)
+            SupervisorReplyEffect.Error(abort.errno)
         }) { terminal ->
             assertEquals(UserNotifReplyResult.Sent, terminal.reply())
-            assertEquals(2, fixture.writeCount)
-            assertEquals(2, fixture.readCount)
-            assertEquals(-13, fixture.replies.single().error)
+            assertEquals(1, fixture.writeCount)
+            assertEquals(1, fixture.readCount)
+            assertEquals(-1, fixture.replies.single().error)
         }
     }
 

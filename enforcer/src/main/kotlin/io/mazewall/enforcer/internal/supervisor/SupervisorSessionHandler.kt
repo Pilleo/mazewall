@@ -2,7 +2,6 @@ package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
-import io.mazewall.ffi.memory.TraceeMemoryReader
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.*
@@ -23,10 +22,9 @@ internal class SupervisorSessionHandler internal constructor(
     listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
     engine: NativeEngine,
     socketManager: SocketManager,
-    preparation: SupervisorRoutePreparation,
     socketHelpers: SocketHelperPool,
     admission: SupervisorAdmission,
-    authorityRoots: List<String>?,
+    authorityRoots: List<String>,
     ownership: ControlSocketOwnership,
 ) : SeccompNotifHandler,
     Retireable {
@@ -35,37 +33,22 @@ internal class SupervisorSessionHandler internal constructor(
         listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
         engine: NativeEngine = LinuxNative.snapshot(),
         socketManager: SocketManager = RealSocketManager,
-        preparation: SupervisorRoutePreparation = SupervisorRoutePreparation(TraceeMemoryReader.captured(engine)),
         socketHelpers: SocketHelperPool = SupervisorSocketHelpers.pool,
         admission: SupervisorAdmission = SupervisorSocketHelpers.admission,
-        authorityRoots: List<String>? = null,
-    ) : this(socketFd, listenerFd, engine, socketManager, preparation, socketHelpers, admission, authorityRoots, ControlSocketOwnership.Owned)
+        authorityRoots: List<String> = BypassPaths.safeBypassPaths.map { it.toString() },
+    ) : this(socketFd, listenerFd, engine, socketManager, socketHelpers, admission, authorityRoots, ControlSocketOwnership.Owned)
 
     private val terminated = AtomicBoolean(false)
     private val replyGate = Any()
     private val exchange = JvmVerdictExchange(engine, socketFd, socketManager, ownership)
-    private val descriptors = TraceeDescriptorImporter(engine)
-    private val replies = SupervisorReplyInterpreter(engine, listenerFd, SupervisorExecRewriteExchange(engine, socketFd))
+    private val replies = SupervisorReplyInterpreter(engine, listenerFd)
     private val routeCompletion = SupervisorRouteCompletion()
+    private val authorityFactory = TraceeAuthorityWorkFactory(socketHelpers, authorityRoots, exchange, replies, routeCompletion::reportUncaught)
     private val notifications = SupervisorNotificationSession(
         admission,
-        engine,
-        descriptors,
-        socketHelpers,
-        preparation,
-        exchange,
         replies,
-        routeCompletion::reportUncaught,
-        authorityRoots?.let { roots ->
-            val factory = TraceeAuthorityWorkFactory(socketHelpers, roots, exchange, replies, routeCompletion::reportUncaught)
-            val callback: context(NativeArena) (
-                io.mazewall.platform.seccomp.SeccompNotification,
-                ManagedSegment,
-                Deadline,
-            ) -> NotificationWork = { notification, response, deadline ->
-                factory.begin(notification, response, deadline)
-            }
-            callback
+        authority = { notification, response, deadline ->
+            authorityFactory.begin(notification, response, deadline)
         },
     )
 
@@ -89,4 +72,10 @@ internal class SupervisorSessionHandler internal constructor(
     }
 
     override fun retire() = recycle()
+}
+
+/** One capacity owner per supervisor JVM, shared across all listener sessions. */
+internal object SupervisorSocketHelpers {
+    val admission = SupervisorAdmission()
+    val pool: SocketHelperPool by lazy { SocketHelperPool(factory = SocketHelperProcess::start) }
 }

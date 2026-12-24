@@ -45,10 +45,6 @@ internal class TraceeAuthorityNotificationWork(
             val proof: NotifValidated.PostRead,
         ) : Phase
 
-        data class PreparingExec(
-            val work: NotificationWork,
-        ) : Phase
-
         data class ReplyOffered(
             val handoff: SupervisorReplyHandoff,
         ) : Phase
@@ -66,7 +62,6 @@ internal class TraceeAuthorityNotificationWork(
             is Phase.AwaitingSnapshot -> pollSnapshot(current)
             is Phase.AwaitingVerdict -> pollVerdict(current)
             is Phase.AwaitingResult -> pollResult(current)
-            is Phase.PreparingExec -> current.work.poll()
             is Phase.ReplyOffered, Phase.Closed ->
                 error("TraceeAuthorityNotificationWork polled in ${current::class.simpleName ?: "unknown"} phase")
         }
@@ -129,14 +124,7 @@ internal class TraceeAuthorityNotificationWork(
                 SupervisorReplyEffect.Recycle("Unexpected authority helper result")
             }
         }
-        return if (effect is SupervisorReplyEffect.SecureExecAndReply) {
-            checkNotNull(effect.capturedEmptyPath) { "Authority helper omitted secure-exec snapshot" }
-            val work = replies.prepareSecureExec(effect, SupervisorReplyContext(job.notification.id, response), deadline)
-            phase = Phase.PreparingExec(work)
-            NotificationProgress.Await
-        } else {
-            terminal(effect)
-        }
+        return terminal(effect)
     }
 
     context(arena: NativeArena)
@@ -163,7 +151,6 @@ internal class TraceeAuthorityNotificationWork(
             is Phase.AwaitingSnapshot -> disposeWhenDone(previous.pending)
             is Phase.AwaitingVerdict -> disposeWhenDone(previous.pending)
             is Phase.AwaitingResult -> disposeWhenDone(previous.pending)
-            is Phase.PreparingExec -> cleanup.attempt { previous.work.retire() }
             is Phase.ReplyOffered -> cleanup.attempt { previous.handoff.retire() }
             Phase.Closed -> Unit
         }
