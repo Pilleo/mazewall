@@ -1,10 +1,13 @@
+import io.mazewall.build.ArchitectureAtlasPolicy
 import io.mazewall.build.BuildPolicy
 import io.mazewall.build.JacocoCoveragePolicy
 import io.mazewall.build.PackageTopologyPolicy
 import io.mazewall.build.ShrinkTestReflectionRatchet
 import io.mazewall.build.SupportedApiSurfacePolicy
 import io.mazewall.build.TestReflectionRatchetPolicy
+import io.mazewall.build.UpdateArchitectureAtlas
 import io.mazewall.build.ValidateBacklogAction
+import io.mazewall.build.VerifyArchitectureAtlas
 import io.mazewall.build.VerifyDependencyState
 import io.mazewall.build.VerifyJpmsModules
 import io.mazewall.build.VerifyPackageTopology
@@ -67,6 +70,7 @@ tasks.register("unitCheck") {
                             "detektTest",
                             "validateBacklog",
                             "validateDocRefs",
+                            "verifyArchitectureAtlas",
                             "verifySupportedApiSurface",
                             "verifyPackageTopology",
                             "verifyTestReflectionRatchet",
@@ -423,6 +427,57 @@ val verifyJpmsModules =
         stampFile.set(layout.buildDirectory.file("verification-stamps/jpms-modules.stamp"))
     }
 
+val verifyArchitectureAtlas =
+    tasks.register<VerifyArchitectureAtlas>("verifyArchitectureAtlas") {
+        group = "verification"
+        description = "Verifies that docs/architecture/atlas.md matches module mass, JPMS exports, entrypoints, and kernel sprawl"
+        val moduleRoots = ArchitectureAtlasPolicy.PUBLISHED_MODULES
+        productionSources.from(
+            moduleRoots.flatMap { mod ->
+                (PackageTopologyPolicy.PUBLISHED_MODULE_ROOTS[mod.modulePath] ?: listOf("${mod.directory}/src/main/kotlin"))
+                    .map { rel ->
+                        fileTree(layout.projectDirectory.dir(rel)) {
+                            exclude("**/build/**", "**/.gradle/**")
+                            include("**/*.kt", "**/*.java")
+                        }
+                    }
+            },
+        )
+        moduleDescriptors.from(
+            moduleRoots.map { mod ->
+                fileTree(layout.projectDirectory.dir("${mod.directory}/src/main/java")) {
+                    include("module-info.java")
+                }
+            },
+        )
+        moduleBuildScripts.from(
+            moduleRoots.map { mod ->
+                fileTree(layout.projectDirectory.dir(mod.directory)) {
+                    include("build.gradle.kts")
+                }
+            },
+        )
+        apiSnapshots.from(
+            moduleRoots.mapNotNull { mod ->
+                mod.apiSnapshotPath?.let { rel ->
+                    fileTree(layout.projectDirectory.dir(rel.substringBeforeLast("/"))) {
+                        include(rel.substringAfterLast("/"))
+                    }
+                }
+            },
+        )
+        atlasFile.set(layout.projectDirectory.file(ArchitectureAtlasPolicy.ATLAS_RELATIVE_PATH))
+        repositoryRoot.set(layout.projectDirectory)
+        stampFile.set(layout.buildDirectory.file("verification-stamps/architecture-atlas.stamp"))
+    }
+
+tasks.register<UpdateArchitectureAtlas>("updateArchitectureAtlas") {
+    group = "documentation"
+    description = "Regenerates docs/architecture/atlas.md from published modules, JPMS descriptors, and .api snapshots"
+    atlasFile.set(layout.projectDirectory.file(ArchitectureAtlasPolicy.ATLAS_RELATIVE_PATH))
+    repositoryRoot.set(layout.projectDirectory)
+}
+
 val validateBacklog =
     tasks.register("validateBacklog") {
         group = "verification"
@@ -660,6 +715,7 @@ tasks.named("check") {
     dependsOn(
         validateBacklog,
         validateDocRefs,
+        verifyArchitectureAtlas,
         verifySupportedApiSurface,
         verifyPackageTopology,
         verifyTestReflectionRatchet,

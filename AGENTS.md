@@ -20,6 +20,7 @@ Follow **Consult → Build → Update** on every non-trivial change: read the ma
 | If your task touches… | Read first (`read_if`) |
 |---|---|
 | System topology, module boundaries, sequence overview | [docs/architecture/overview.md](docs/architecture/overview.md) |
+| Module mass, JPMS export counts, `main()` entrypoints, kernel sprawl ledger | [docs/architecture/atlas.md](docs/architecture/atlas.md) (auto-generated via `./gradlew updateArchitectureAtlas`) |
 | Threat model, Tier 1 vs Tier 2, `NO_EXEC_HOTSPOT`, K8s profiles | [docs/architecture/security-model.md](docs/architecture/security-model.md) & [ADR-002](docs/decisions/ADR-002-bpf-linear-scan-and-tier1-baseline.md) |
 | BPF filter compiler, JVM syscall floor, FFM `Layouts`, install order | [docs/architecture/enforcer-bpf.md](docs/architecture/enforcer-bpf.md) & [ADR-001](docs/decisions/ADR-001-landlock-before-seccomp.md) |
 | Landlock rulesets, `FileDescriptor` epochs, `ManagedRuntime` workers | [docs/architecture/enforcer-landlock-workers.md](docs/architecture/enforcer-landlock-workers.md) & [ADR-004](docs/decisions/ADR-004-usernotif-vs-tsync-and-fd-ownership.md) |

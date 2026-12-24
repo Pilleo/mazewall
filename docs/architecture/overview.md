@@ -1,7 +1,7 @@
 ---
 status: active
 owner_packages: ["io.mazewall.platform", "io.mazewall.enforcer", "io.mazewall.profiler", "io.mazewall.portal"]
-last_verified: 2026-12-20
+last_verified: 2026-12-24
 ---
 
 # Mazewall Architecture Overview
@@ -14,12 +14,15 @@ Mazewall is a Linux JVM sandboxing and syscall-observability library built on JD
 |---|---|---|---|
 | `:platform` | `io.mazewall.platform` | Linux UAPI FFM layouts, `NativeEngine` downcalls, `FileDescriptor` lifecycle/epoch tokens, `PrivateUnixEndpoint`, `JvmChildProcess`, `SeccompNotifLoop` | Internal ABI boundary (`io.mazewall.ffi` & `io.mazewall.platform.engine` qualified-exported only to first-party modules and quarantined by `ArchitectureTest`) |
 | `:enforcer` | `io.mazewall.enforcer` | Policy DSL, Seccomp-BPF compiler, Landlock ABI builder, `ContainedExecutors` (Tier 1 & Tier 2), experimental `MazewallProcess` subprocess launcher, `ManagedRuntime` / `PreparedOperationResources`, experimental `USER_NOTIF` supervisor | Production enforcement |
-| `:profiler` | `io.mazewall.profiler` | Tier S (`USER_NOTIF` + `/proc` + Yama/ptrace) behavioral discovery, `BillOfBehavior` compiler, `hotspot-agentless` Go/eBPF collector | Dev/test discovery & profiling |
-| `:profiler-tier-e` | `io.mazewall.profiler.tierE` (opt-in `-PincludeTierE=true`, unpublished) | Frozen Tier E (eBPF + JVMTI `TierEAgentProfiler`, `tier-e-daemon`, `tier-e-tools`, BTF generation) | Opt-in frozen experimental attribution (`policy_eligibility = false`) |
+| `:profiler` | `io.mazewall.profiler` | Tier S (`USER_NOTIF` + `/proc` + Yama/ptrace) behavioral discovery, `BillOfBehavior` compiler, `ScopedProfiler` (`TCP_INFO`/JFR), `jvm-enricher` Go/eBPF collector (supersedes frozen `hotspot-agentless`) | Dev/test discovery & profiling |
+| `:profiler-tier-e` | `io.mazewall.profiler.tierE` (opt-in `-PincludeTierE=true`, unpublished) | Frozen Tier E (eBPF + JVMTI `TierEAgentProfiler`, `tier-e-daemon`, `tier-e-tools`, BTF generation) | Opt-in frozen reference (`policy_eligibility = false`) |
 | `:portals:runtime` | `io.mazewall.portal.runtime` | `ProcessBroker`, `PortalRuntime`, framed `AF_UNIX` RPC, one-way `Capability.ReadFd` (`SCM_RIGHTS`), delegated cgroup v2 & host reply accounting | Experimental OS-process worker isolation |
 | `:portals:worker` | `io.mazewall.portal.worker` | Isolated child JVM entrypoint (`PortalWorkerMain`), permanent ABI 8+ baseline install, `PortalDispatcherTable` | Child JVM runtime |
 | `:portals:codegen` | `io.mazewall.portal.codegen` (automatic) | Gradle + KotlinPoet plugin emitting host stubs, worker dispatchers, bundles, and canonical wire schemas | Build-time codegen |
-| `integrations/spring` | `io.mazewall.spring.*` (automatic) | Spring Boot starter, runtime lifecycle bridge, bean advisor integration | Optional framework adapter |
+| `:sbob:{annotations,schema,core}` | `io.mazewall.sbob.{annotations,schema,core}` | SBoB annotations, SBOB v0.4.0 `RuntimeProfileDocument` & `SbobJvmProfile` codecs, static bytecode/capability analysis & seal verifier | Build/schema core (`:enforcer` depends on `:sbob:schema`) |
+| `:sbob:{cli,gradle-plugin,graalvm-feature}` | automatic | Offline JAR sealing CLI (`SbobCli`), Gradle plugin (`sealSbob`), GraalVM Native Image `Feature` | Build-time SBoB tooling |
+| `:sbob:{runtime,agent,spring-boot}` | `io.mazewall.sbob.{runtime,agent}` + automatic (`spring-boot`) | `-javaagent` bytecode/native-lib guards, Stage K0 boot lock, static AOT Spring Boot Stage K1 `ApplicationReadyEvent` ratchet & enclaves | SBoB runtime ratchet |
+| `integrations/spring` | `io.mazewall.spring.*` (opt-in `-PincludeSpringIntegration=true`, automatic) | Manual/dynamic `:enforcer` Spring Boot starter, runtime lifecycle bridge, bean advisor integration (distinct from static AOT `:sbob:spring-boot`) | Optional framework adapter |
 | `demos/` | — | End-to-end sample applications and deployment contract fixtures | Non-library demos |
 | `tools/ci/` | — | Standalone Kotlin CI routing, workflow/policy validator, and security-audit CLI (`mazewall-ci`) | Internal CI tooling (non-published) |
 
@@ -77,6 +80,7 @@ flowchart LR
 
 ## Subsystem Index
 
+- [Architecture Atlas & Sprawl Ledger](atlas.md) (auto-generated L1 baseline)
 - [Security Model & Threat Boundaries](security-model.md)
 - [BPF Compilation & Enforcer Installation](enforcer-bpf.md)
 - [Landlock, Prepared Workers & FD Ownership](enforcer-landlock-workers.md)
