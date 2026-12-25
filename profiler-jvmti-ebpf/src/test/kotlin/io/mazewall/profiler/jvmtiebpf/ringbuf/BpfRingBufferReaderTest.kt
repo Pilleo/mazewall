@@ -140,13 +140,44 @@ class BpfRingBufferReaderTest {
         }
     }
 
+    @Test
+    fun `reader drains mixed 88 and 352 byte records and rejects unexpected size`() {
+        val mappings = FakeMappings(capacity = 1024L)
+        val allowed = setOf(SyscallInvocationEvent.SIZE_BYTES, SyscallInvocationEvent.EXTENDED_SIZE_BYTES)
+        val reader = BpfRingBufferReader(mappings.native, 7, 1024L, allowed)
+        try {
+            val plain = ByteArray(SyscallInvocationEvent.SIZE_BYTES) { 1 }
+            val ext = ByteArray(SyscallInvocationEvent.EXTENDED_SIZE_BYTES) { 2 }
+            val secondPos = BpfRingBufferReader.alignedRecordSize(SyscallInvocationEvent.SIZE_BYTES)
+            val endPos = secondPos + BpfRingBufferReader.alignedRecordSize(SyscallInvocationEvent.EXTENDED_SIZE_BYTES)
+            mappings.writeRecord(0, SyscallInvocationEvent.SIZE_BYTES, plain)
+            mappings.writeRecord(secondPos, SyscallInvocationEvent.EXTENDED_SIZE_BYTES, ext)
+            mappings.setProducerPosition(endPos)
+
+            val records = reader.drain()
+            assertEquals(2, records.size)
+            assertEquals(SyscallInvocationEvent.SIZE_BYTES, records[0].size)
+            assertEquals(SyscallInvocationEvent.EXTENDED_SIZE_BYTES, records[1].size)
+            assertEquals(endPos, mappings.consumerPosition())
+
+            val badSize = 120
+            mappings.writeRecord(endPos, badSize, ByteArray(badSize))
+            mappings.setProducerPosition(endPos + BpfRingBufferReader.alignedRecordSize(badSize))
+            assertFailsWith<IllegalStateException> { reader.drain() }
+        } finally {
+            reader.close()
+            mappings.close()
+        }
+    }
+
     private class FakeMappings(
         private var failFirstProducerUnmap: Boolean = false,
+        private val capacity: Long = CAPACITY,
     ) : AutoCloseable {
         private val consumerArena = Arena.ofShared()
         private val producerArena = Arena.ofShared()
         private val consumer = consumerArena.allocate(PAGE_SIZE, 8)
-        private val producer = producerArena.allocate(PAGE_SIZE + CAPACITY * 2, 8)
+        private val producer = producerArena.allocate(PAGE_SIZE + capacity * 2, 8)
         private var mappings = 0
         val unmappedAddresses = mutableListOf<Long>()
         val consumerAddress: Long get() = consumer.address()
