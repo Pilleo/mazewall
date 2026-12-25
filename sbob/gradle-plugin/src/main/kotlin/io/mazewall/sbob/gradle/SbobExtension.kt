@@ -6,6 +6,7 @@ import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.Property
+import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.Nested
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
@@ -23,6 +24,7 @@ public interface SbobExtension {
     public val nativeBinaryPath: Property<String>
     public val profileName: Property<String>
     public val entryClass: Property<String>
+    public val appPackages: SetProperty<String>
     public val waiversFile: RegularFileProperty
     public val assertVendor: Property<Boolean>
     public val embedFrameworkProperties: Property<Boolean>

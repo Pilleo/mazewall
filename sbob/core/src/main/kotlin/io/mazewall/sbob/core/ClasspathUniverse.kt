@@ -148,6 +148,54 @@ internal class SnapshotUniverse(
     /** Returns this universe with an updated [jarName] while preserving [SnapshotUniverse] Multi-Release support. */
     fun withJarName(newJarName: String): SnapshotUniverse = SnapshotUniverse(identity.copy(jarName = newJarName), index, hygieneError)
 
+    /**
+     * Re-partitions non-loader classes between [appClassNames] and [libraryClassNames] using
+     * explicit [rawPrefixes] (dots or slashes), pinning declared entrypoint classes as app classes.
+     */
+    internal fun withAppPackagePrefixes(
+        rawPrefixes: Set<String>,
+        explicitEntryClass: String? = null,
+    ): SnapshotUniverse {
+        val normalizedPrefixes =
+            rawPrefixes
+                .map { it.trim().replace('.', '/').trim('/') }
+                .filter { it.isNotEmpty() }
+                .toSet()
+        if (normalizedPrefixes.isEmpty()) {
+            return this
+        }
+        val nonLoaderClasses = (appClassNames + libraryClassNames) - loaderClassNames
+        val pinnedEntries =
+            listOfNotNull(
+                explicitEntryClass,
+                mainAttributes["Start-Class"],
+                mainAttributes["Main-Class"],
+            ).map { it.trim().replace('.', '/') }
+                .filter { it.isNotEmpty() && it !in loaderClassNames && it in index.classBytesByName }
+                .toSet()
+        val newApp = sortedSetOf<String>()
+        val newLib = sortedSetOf<String>()
+        for (cls in nonLoaderClasses) {
+            val matchesPrefix = normalizedPrefixes.any { prefix -> cls == prefix || cls.startsWith("$prefix/") }
+            if (matchesPrefix || cls in pinnedEntries) {
+                newApp.add(cls)
+            } else {
+                newLib.add(cls)
+            }
+        }
+        val newClassToJar = index.classToLibraryJar.filterKeys { it !in newApp }
+        return SnapshotUniverse(
+            identity = identity,
+            index =
+                index.copy(
+                    appClassNames = newApp,
+                    libraryClassNames = newLib,
+                    classToLibraryJar = newClassToJar,
+                ),
+            hygieneError = hygieneError,
+        )
+    }
+
     override fun findClassBytes(internalName: String): ByteArray? = index.classBytesByName[internalName]
 
     override fun readResource(path: String): ByteArray? = index.resourcesByPath[path]?.firstOrNull()

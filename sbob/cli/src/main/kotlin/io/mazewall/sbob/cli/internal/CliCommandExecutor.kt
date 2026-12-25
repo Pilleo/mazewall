@@ -145,7 +145,12 @@ internal object CliCommandExecutor {
             dest.parent?.let { Files.createDirectories(it) }
             Files.writeString(dest, manifest.toJson(), StandardCharsets.UTF_8)
         }
-        val report = SinkSiteReconciler.reconcileTraceJson(manifest, Files.readString(profilePath, StandardCharsets.UTF_8))
+        val report =
+            SinkSiteReconciler.reconcileTraceJson(
+                manifest = manifest,
+                traceJson = Files.readString(profilePath, StandardCharsets.UTF_8),
+                containerName = parsed.optionalSingle("container"),
+            )
         parsed.optionalSingle("admission-draft-out")?.let { draftOutRaw ->
             val dest = Path.of(draftOutRaw)
             dest.parent?.let { Files.createDirectories(it) }
@@ -500,6 +505,7 @@ internal object CliCommandExecutor {
             libraryCapabilities = libraryCapabilities,
             entryClass = parsed.optionalSingle("entry-class") ?: parsed.optionalSingle("start-class"),
             adapterJars = parsed.multi("adapter-jar").map(Path::of),
+            appPackagePrefixes = parsed.multi("app-package").toSet(),
         )
     }
 

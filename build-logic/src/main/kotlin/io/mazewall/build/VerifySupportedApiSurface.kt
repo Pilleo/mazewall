@@ -157,6 +157,15 @@ object SupportedApiSurfacePolicy {
                     "io/mazewall/seccomp/",
                     "java/lang/foreign/",
                 ),
+            "sbob/adapters/api/adapters.api" to
+                listOf(
+                    "io/mazewall/sbob/adapters/internal/",
+                    "io/mazewall/sbob/core/internal/",
+                    "io/mazewall/sbob/schema/internal/",
+                    "io/mazewall/ffi/",
+                    "io/mazewall/seccomp/",
+                    "java/lang/foreign/",
+                ),
         ) + PORTAL_ARTIFACTS.associate { "portals/$it/api/$it.api" to PORTAL_IMPLEMENTATION_PACKAGES }
 
     private val PLATFORM_TYPE_PATTERN = Regex("""io/mazewall/platform/[\w/$]+""")

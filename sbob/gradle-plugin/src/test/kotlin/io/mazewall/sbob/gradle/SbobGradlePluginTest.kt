@@ -493,6 +493,33 @@ class SbobGradlePluginTest {
             draftYaml.contains("name: orders-app-1-0-admission-draft"),
             "Expected DNS-1123 sanitized draft name, got:\n$draftYaml",
         )
+
+        val multiTraceFile = tmp.resolve("multi-ig.ndjson")
+        Files.writeString(
+            multiTraceFile,
+            """
+            {"schema":"mw-ig-event.v1","container_name":"api","syscall":"openat","open_flags":["O_RDONLY"],"path":"/etc/a.conf","frames":[]}
+            {"schema":"mw-ig-event.v1","container_name":"worker","syscall":"openat","open_flags":["O_RDONLY"],"path":"/etc/b.conf","frames":[]}
+            """.trimIndent(),
+            StandardCharsets.UTF_8,
+        )
+        reconcileTask.traceFile.set(multiTraceFile.toFile())
+        reconcileTask.format.set("json")
+        val ambiguousEx = assertThrows(SbobFailureException::class.java) { reconcileTask.reconcile() }
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, ambiguousEx.exitCode)
+
+        reconcileTask.containerName.set("api")
+        reconcileTask.reconcile()
+        val selectedJson =
+            Files.readString(
+                ext.reconcileReportFile
+                    .get()
+                    .asFile
+                    .toPath(),
+                StandardCharsets.UTF_8,
+            )
+        assertTrue(selectedJson.contains("/etc/a.conf"))
+        assertTrue(!selectedJson.contains("/etc/b.conf"))
     }
 
     @Test

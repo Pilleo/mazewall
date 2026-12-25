@@ -323,8 +323,8 @@ public final class io/mazewall/sbob/core/GeneratorOptions {
 	public static final field Companion Lio/mazewall/sbob/core/GeneratorOptions$Companion;
 	public static final field DEFAULT_MAX_CLASSFILE_MAJOR I
 	public fun <init> ()V
-	public fun <init> (Lio/mazewall/sbob/schema/PackagingLayout;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ZLio/mazewall/sbob/schema/ProfilePolicy;Ljava/util/List;ILio/mazewall/sbob/schema/LandlockTsyncPolicy;Lio/mazewall/sbob/schema/SbobWaivers;Ljava/time/LocalDate;Ljava/nio/file/Path;ZZLjava/util/List;Lio/mazewall/sbob/schema/LibraryCapabilityPolicy;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ZLjava/util/List;)V
-	public synthetic fun <init> (Lio/mazewall/sbob/schema/PackagingLayout;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ZLio/mazewall/sbob/schema/ProfilePolicy;Ljava/util/List;ILio/mazewall/sbob/schema/LandlockTsyncPolicy;Lio/mazewall/sbob/schema/SbobWaivers;Ljava/time/LocalDate;Ljava/nio/file/Path;ZZLjava/util/List;Lio/mazewall/sbob/schema/LibraryCapabilityPolicy;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ZLjava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lio/mazewall/sbob/schema/PackagingLayout;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ZLio/mazewall/sbob/schema/ProfilePolicy;Ljava/util/List;ILio/mazewall/sbob/schema/LandlockTsyncPolicy;Lio/mazewall/sbob/schema/SbobWaivers;Ljava/time/LocalDate;Ljava/nio/file/Path;ZZLjava/util/List;Lio/mazewall/sbob/schema/LibraryCapabilityPolicy;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ZLjava/util/List;Ljava/util/Set;)V
+	public synthetic fun <init> (Lio/mazewall/sbob/schema/PackagingLayout;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ZLio/mazewall/sbob/schema/ProfilePolicy;Ljava/util/List;ILio/mazewall/sbob/schema/LandlockTsyncPolicy;Lio/mazewall/sbob/schema/SbobWaivers;Ljava/time/LocalDate;Ljava/nio/file/Path;ZZLjava/util/List;Lio/mazewall/sbob/schema/LibraryCapabilityPolicy;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ZLjava/util/List;Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Lio/mazewall/sbob/schema/PackagingLayout;
 	public final fun component10 ()Lio/mazewall/sbob/schema/LandlockTsyncPolicy;
 	public final fun component11 ()Lio/mazewall/sbob/schema/SbobWaivers;
@@ -340,6 +340,7 @@ public final class io/mazewall/sbob/core/GeneratorOptions {
 	public final fun component20 ()Ljava/util/List;
 	public final fun component21 ()Z
 	public final fun component22 ()Ljava/util/List;
+	public final fun component23 ()Ljava/util/Set;
 	public final fun component3 ()Ljava/lang/String;
 	public final fun component4 ()Ljava/lang/String;
 	public final fun component5 ()Ljava/util/List;
@@ -347,10 +348,11 @@ public final class io/mazewall/sbob/core/GeneratorOptions {
 	public final fun component7 ()Lio/mazewall/sbob/schema/ProfilePolicy;
 	public final fun component8 ()Ljava/util/List;
 	public final fun component9 ()I
-	public final fun copy (Lio/mazewall/sbob/schema/PackagingLayout;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ZLio/mazewall/sbob/schema/ProfilePolicy;Ljava/util/List;ILio/mazewall/sbob/schema/LandlockTsyncPolicy;Lio/mazewall/sbob/schema/SbobWaivers;Ljava/time/LocalDate;Ljava/nio/file/Path;ZZLjava/util/List;Lio/mazewall/sbob/schema/LibraryCapabilityPolicy;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ZLjava/util/List;)Lio/mazewall/sbob/core/GeneratorOptions;
-	public static synthetic fun copy$default (Lio/mazewall/sbob/core/GeneratorOptions;Lio/mazewall/sbob/schema/PackagingLayout;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ZLio/mazewall/sbob/schema/ProfilePolicy;Ljava/util/List;ILio/mazewall/sbob/schema/LandlockTsyncPolicy;Lio/mazewall/sbob/schema/SbobWaivers;Ljava/time/LocalDate;Ljava/nio/file/Path;ZZLjava/util/List;Lio/mazewall/sbob/schema/LibraryCapabilityPolicy;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ZLjava/util/List;ILjava/lang/Object;)Lio/mazewall/sbob/core/GeneratorOptions;
+	public final fun copy (Lio/mazewall/sbob/schema/PackagingLayout;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ZLio/mazewall/sbob/schema/ProfilePolicy;Ljava/util/List;ILio/mazewall/sbob/schema/LandlockTsyncPolicy;Lio/mazewall/sbob/schema/SbobWaivers;Ljava/time/LocalDate;Ljava/nio/file/Path;ZZLjava/util/List;Lio/mazewall/sbob/schema/LibraryCapabilityPolicy;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ZLjava/util/List;Ljava/util/Set;)Lio/mazewall/sbob/core/GeneratorOptions;
+	public static synthetic fun copy$default (Lio/mazewall/sbob/core/GeneratorOptions;Lio/mazewall/sbob/schema/PackagingLayout;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ZLio/mazewall/sbob/schema/ProfilePolicy;Ljava/util/List;ILio/mazewall/sbob/schema/LandlockTsyncPolicy;Lio/mazewall/sbob/schema/SbobWaivers;Ljava/time/LocalDate;Ljava/nio/file/Path;ZZLjava/util/List;Lio/mazewall/sbob/schema/LibraryCapabilityPolicy;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ZLjava/util/List;Ljava/util/Set;ILjava/lang/Object;)Lio/mazewall/sbob/core/GeneratorOptions;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAdapterJars ()Ljava/util/List;
+	public final fun getAppPackagePrefixes ()Ljava/util/Set;
 	public final fun getArchitectures ()Ljava/util/List;
 	public final fun getAssertVendor ()Z
 	public final fun getCompiledActiveProfiles ()Ljava/util/List;
@@ -1019,12 +1021,24 @@ public final class io/mazewall/sbob/core/SinkSiteManifest$Companion {
 
 public final class io/mazewall/sbob/core/SinkSiteReconciler {
 	public static final field INSTANCE Lio/mazewall/sbob/core/SinkSiteReconciler;
+	public final fun parseIgStackEventsJson (Ljava/lang/String;)Ljava/util/List;
+	public final fun parseIgStackEventsJson (Ljava/lang/String;Ljava/lang/String;)Ljava/util/List;
+	public static synthetic fun parseIgStackEventsJson$default (Lio/mazewall/sbob/core/SinkSiteReconciler;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ljava/util/List;
 	public final fun parseJvmEnricherJson (Ljava/lang/String;)Ljava/util/List;
+	public final fun parseJvmEnricherJson (Ljava/lang/String;Ljava/lang/String;)Ljava/util/List;
+	public static synthetic fun parseJvmEnricherJson$default (Lio/mazewall/sbob/core/SinkSiteReconciler;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ljava/util/List;
+	public final fun parseKubescapeEnrichmentJson (Ljava/lang/String;)Ljava/util/List;
+	public final fun parseKubescapeEnrichmentJson (Ljava/lang/String;Ljava/lang/String;)Ljava/util/List;
+	public static synthetic fun parseKubescapeEnrichmentJson$default (Lio/mazewall/sbob/core/SinkSiteReconciler;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ljava/util/List;
 	public final fun parseProfileDocumentJson (Ljava/lang/String;)Ljava/util/List;
 	public final fun parseRuntimeTraceJson (Ljava/lang/String;)Ljava/util/List;
+	public final fun parseRuntimeTraceJson (Ljava/lang/String;Ljava/lang/String;)Ljava/util/List;
+	public static synthetic fun parseRuntimeTraceJson$default (Lio/mazewall/sbob/core/SinkSiteReconciler;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ljava/util/List;
 	public final fun reconcile (Lio/mazewall/sbob/core/SinkSiteManifest;Ljava/util/List;)Lio/mazewall/sbob/core/SinkSiteReconciliationReport;
 	public final fun reconcileProfileDocument (Lio/mazewall/sbob/core/SinkSiteManifest;Ljava/lang/String;)Lio/mazewall/sbob/core/SinkSiteReconciliationReport;
 	public final fun reconcileTraceJson (Lio/mazewall/sbob/core/SinkSiteManifest;Ljava/lang/String;)Lio/mazewall/sbob/core/SinkSiteReconciliationReport;
+	public final fun reconcileTraceJson (Lio/mazewall/sbob/core/SinkSiteManifest;Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/sbob/core/SinkSiteReconciliationReport;
+	public static synthetic fun reconcileTraceJson$default (Lio/mazewall/sbob/core/SinkSiteReconciler;Lio/mazewall/sbob/core/SinkSiteManifest;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/mazewall/sbob/core/SinkSiteReconciliationReport;
 	public final fun synthesizeAdmissionDraft (Lio/mazewall/sbob/core/SinkSiteReconciliationReport;Ljava/lang/String;)Lio/mazewall/sbob/schema/RuntimeProfileDocument;
 	public final fun synthesizeAdmissionDraftYaml (Lio/mazewall/sbob/core/SinkSiteReconciliationReport;Ljava/lang/String;)Ljava/lang/String;
 }

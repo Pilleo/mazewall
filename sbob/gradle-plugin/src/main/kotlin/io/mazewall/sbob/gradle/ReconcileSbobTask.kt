@@ -13,6 +13,7 @@ import org.gradle.api.DefaultTask
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.Property
+import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFile
@@ -31,7 +32,8 @@ import java.util.Locale
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
 /**
- * Cacheable Gradle task reconciling a runtime trace JSON (`ProfileDocument` v1 or `mw-jvm-enricher`)
+ * Cacheable Gradle task reconciling a runtime trace JSON/NDJSON (`ProfileDocument` v1,
+ * `mw-jvm-enricher`, `mw-kubescape-merge` `EnrichmentDocument`, or `mw-ig-enricher`/`ig -o json`)
  * against a static [SinkSiteManifest], optionally emitting a non-governing SBoB v0.4.0 admission draft.
  */
 @CacheableTask
@@ -69,6 +71,10 @@ public abstract class ReconcileSbobTask : DefaultTask() {
     @get:Optional
     @get:Input
     public abstract val entryClass: Property<String>
+
+    @get:Optional
+    @get:Input
+    public abstract val appPackages: SetProperty<String>
 
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
@@ -110,6 +116,10 @@ public abstract class ReconcileSbobTask : DefaultTask() {
     @get:Input
     public abstract val minSteadyStateCoverage: Property<Double>
 
+    @get:Optional
+    @get:Input
+    public abstract val containerName: Property<String>
+
     @get:OutputFile
     public abstract val reportFile: RegularFileProperty
 
@@ -121,7 +131,7 @@ public abstract class ReconcileSbobTask : DefaultTask() {
     public fun reconcile() {
         val manifest = resolveManifest()
         val traceJson = Files.readString(traceFile.get().asFile.toPath(), StandardCharsets.UTF_8)
-        val report = SinkSiteReconciler.reconcileTraceJson(manifest, traceJson)
+        val report = SinkSiteReconciler.reconcileTraceJson(manifest, traceJson, containerName.orNull)
         val rendered = renderReport(report)
         val dest = reportFile.get().asFile.toPath()
         dest.parent?.let { Files.createDirectories(it) }
@@ -166,6 +176,7 @@ public abstract class ReconcileSbobTask : DefaultTask() {
                     entryClass = entryClass.orNull,
                     adapterJars = adapterClasspath.files.map(File::toPath).sorted(),
                     observeReports = observeReports.files.map(File::toPath).sorted(),
+                    appPackagePrefixes = appPackages.getOrElse(emptySet()),
                 ),
             )
         return SbobGenerator.sinkSites(universe = universe, options = options)

@@ -181,4 +181,36 @@ class ReachabilityMetadataParserMatrixTest {
             condSpec.explicit,
         )
     }
+
+    @Test
+    fun `follows native-image_properties resource pointers with relative dot expansion and deduplication`(
+        @TempDir tmp: Path,
+    ) {
+        val props =
+            """
+            Args = -H:ReflectionConfigurationResources=${'$'}{.}/custom-reflect.json \
+                   -H:DynamicProxyConfigurationResources=META-INF/native-image/io.demo/lib/custom-proxy.json \
+                   -H:JNIConfigurationResources=${'$'}{.}/../shared/custom-jni.json
+            """.trimIndent()
+        val reflectJson = """[{"name":"io.demo.PropReflected","allPublicConstructors":true}]"""
+        val proxyJson = """[["io.demo.PropProxyA","io.demo.PropProxyB"]]"""
+        val jniJson = """[{"name":"io.demo.PropJni"}]"""
+        val universe =
+            universeWith(
+                tmp,
+                "native-image-props.jar",
+                mapOf(
+                    "BOOT-INF/classes/META-INF/native-image/io.demo/lib/native-image.properties" to props,
+                    "BOOT-INF/classes/META-INF/native-image/io.demo/lib/custom-reflect.json" to reflectJson,
+                    "BOOT-INF/classes/META-INF/native-image/io.demo/lib/custom-proxy.json" to proxyJson,
+                    "BOOT-INF/classes/META-INF/native-image/io.demo/shared/custom-jni.json" to jniJson,
+                ),
+            )
+
+        val parsed = ReachabilityMetadataParser.parse(universe)
+        assertTrue("io/demo/PropReflected" in parsed.unconditionalReflection)
+        assertTrue("io/demo/PropReflected" in parsed.instantiableReflectionTypes)
+        assertEquals(listOf(listOf("io/demo/PropProxyA", "io/demo/PropProxyB")), parsed.unconditionalProxies)
+        assertEquals(setOf("io/demo/PropJni"), parsed.jniTypes)
+    }
 }

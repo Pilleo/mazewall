@@ -51,7 +51,13 @@ public class QuarkusFastJarFrameworkAdapter : SbobFrameworkAdapter {
                 ),
             phaseARootClasses = generatedRoots,
             phaseAInstantiatedClasses = generatedRoots,
-            exemptReflectiveBootstrapOwners = setOf(APPLICATION_IMPL_INTERNAL, QUARKUS_ENTRY_POINT_INTERNAL),
+            exemptReflectiveBootstrapOwners =
+                setOf(
+                    APPLICATION_IMPL_INTERNAL,
+                    QUARKUS_ENTRY_POINT_INTERNAL,
+                    SMALLRYE_CONFIG_BUILDER_INTERNAL,
+                    ARC_CONTAINER_IMPL_INTERNAL,
+                ),
             syntheticGlueClasses = generatedRoots,
         )
     }
@@ -60,7 +66,10 @@ public class QuarkusFastJarFrameworkAdapter : SbobFrameworkAdapter {
         internalName: String,
         classfileMajor: Int,
         classBytes: ByteArray,
-    ): Boolean = internalName.startsWith(RUNNER_PREFIX) || isQuarkusGizmoGenerated(internalName)
+    ): Boolean =
+        internalName.startsWith(RUNNER_PREFIX) ||
+            internalName.startsWith(BOOTSTRAP_RUNNER_PREFIX) ||
+            isQuarkusGizmoGenerated(internalName)
 
     private fun resolveEntryInternal(
         universe: ClasspathUniverse,
@@ -89,9 +98,12 @@ public class QuarkusFastJarFrameworkAdapter : SbobFrameworkAdapter {
     private companion object {
         const val ADAPTER_PRIORITY = 90
         const val RUNNER_PREFIX = "io/quarkus/runner/"
+        const val BOOTSTRAP_RUNNER_PREFIX = "io/quarkus/bootstrap/runner/"
         const val GENERATED_MAIN_INTERNAL = "io/quarkus/runner/GeneratedMain"
         const val APPLICATION_IMPL_INTERNAL = "io/quarkus/runner/ApplicationImpl"
         const val QUARKUS_ENTRY_POINT_INTERNAL = "io/quarkus/bootstrap/runner/QuarkusEntryPoint"
+        const val SMALLRYE_CONFIG_BUILDER_INTERNAL = "io/smallrye/config/SmallRyeConfigBuilder"
+        const val ARC_CONTAINER_IMPL_INTERNAL = "io/quarkus/arc/impl/ArcContainerImpl"
         const val QUARKUS_APP_DAT = "quarkus/quarkus-application.dat"
         const val QUARKUS_APP_DEPS = "quarkus-app-dependencies.txt"
         val QUARKUS_MAIN_CLASSES =
@@ -113,6 +125,9 @@ public class QuarkusFastJarFrameworkAdapter : SbobFrameworkAdapter {
                 "_ProducerMethod_",
                 "_ProducerField_",
                 "\$\$QuarkusImpl",
+                "\$quarkusrest",
+                "_Route_",
+                "_SubResources",
             )
     }
 }

@@ -85,6 +85,7 @@ internal class PreparedHelperReadPlan private constructor(
     internal val supportOwner: HelperSupportCapture? = null,
 ) : Retireable {
     val binding: HelperBinding get() = manifest.binding.owner
+    internal val applicationRootPath: Path get() = application.resolved
     private val rwLock = ReentrantReadWriteLock()
     private var closed = false
 
@@ -227,6 +228,8 @@ internal class PreparedHelperReadPlan private constructor(
             resources.validate()
             val app = resources.grants.filter { it.purpose == PreparedResourceSet.GrantPurpose.Explicit && it.read && it.path.directory }
             require(app.size == 1) { "Confined helper requires exactly one explicit application read directory" }
+            val appGrant = app.single()
+            requireNoAncestorGrant(resources, appGrant)
             val recipe = validatedSupport(support)
             val owned = mutableListOf<PreparedPath>()
             val capture = {
@@ -258,6 +261,17 @@ internal class PreparedHelperReadPlan private constructor(
                 PreparedHelperReadPlan(manifest, policy, resources, app.single().path, java.util.List.copyOf(pins), native, owner).also { it.validateDescriptors() }
             }
             return if (owner == null) ResourceRetirement.runWithRollback(capture, { retire(owned) }) else capture()
+        }
+
+        private fun requireNoAncestorGrant(
+            resources: PreparedResourceSet,
+            appGrant: PreparedResourceSet.Grant,
+        ) {
+            val noAncestor =
+                resources.grants.all { grant ->
+                    grant === appGrant || !grant.path.directory || !appGrant.path.resolved.startsWith(grant.path.resolved)
+                }
+            require(noAncestor) { "Ancestor directory grant would expose protected application root to worker Landlock" }
         }
 
         private fun validatedSupport(support: List<ReviewedHelperSupport>): ReviewedHelperSupportRecipe {

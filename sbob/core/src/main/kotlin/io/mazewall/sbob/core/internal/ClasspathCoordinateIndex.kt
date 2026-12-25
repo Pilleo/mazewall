@@ -86,6 +86,50 @@ internal object ClasspathCoordinateIndex {
         }
     }
 
+    internal fun parsePomXmlCoordinate(
+        entryPath: String,
+        rawBytes: ByteArray,
+    ): Pair<String, String>? {
+        val middle =
+            if (entryPath.startsWith("META-INF/maven/") && entryPath.endsWith("/pom.xml")) {
+                entryPath.removePrefix("META-INF/maven/").removeSuffix("/pom.xml")
+            } else {
+                ""
+            }
+        val parts = middle.split('/')
+        if (parts.size != 2 || parts[0].isBlank() || parts[1].isBlank()) {
+            return null
+        }
+        val version = extractPomXmlVersion(String(rawBytes, Charsets.UTF_8)) ?: return null
+        return "${parts[0]}:${parts[1]}" to version
+    }
+
+    private fun extractPomXmlVersion(rawXml: String): String? {
+        val withoutComments = XML_COMMENT_REGEX.replace(rawXml, "")
+        val directXml = XML_NESTED_SECTIONS_REGEX.replace(withoutComments, "")
+        val directVersion =
+            XML_VERSION_REGEX
+                .find(directXml)
+                ?.groupValues
+                ?.getOrNull(1)
+                ?.trim()
+                ?.takeIf(String::isNotEmpty)
+        val candidate =
+            directVersion
+                ?: XML_PARENT_REGEX
+                    .find(withoutComments)
+                    ?.groupValues
+                    ?.getOrNull(1)
+                    ?.let { parentBody ->
+                        XML_VERSION_REGEX
+                            .find(parentBody)
+                            ?.groupValues
+                            ?.getOrNull(1)
+                            ?.trim()
+                    }
+        return candidate?.takeIf { it.isNotEmpty() && !it.contains("\${") }
+    }
+
     internal fun extractManifestModuleNames(
         raw: ByteArray,
         names: MutableSet<String>,
@@ -114,17 +158,29 @@ internal object ClasspathCoordinateIndex {
     private fun collectMavenCoordinates(universe: ClasspathUniverse): Map<String, Set<String>> {
         val coords = TreeMap<String, MutableSet<String>>()
         for (path in universe.listResources("META-INF/maven/")) {
-            if (!path.endsWith("/pom.properties")) {
-                continue
-            }
-            for (raw in universe.readAllResources(path)) {
-                parsePomProperties(raw)?.let { (coord, version) ->
-                    coords.computeIfAbsent(coord) { TreeSet() }.add(version)
-                }
+            when {
+                path.endsWith("/pom.properties") ->
+                    for (raw in universe.readAllResources(path)) {
+                        parsePomProperties(raw)?.let { (coord, version) ->
+                            coords.computeIfAbsent(coord) { TreeSet() }.add(version)
+                        }
+                    }
+                path.endsWith("/pom.xml") ->
+                    for (raw in universe.readAllResources(path)) {
+                        parsePomXmlCoordinate(path, raw)?.let { (coord, version) ->
+                            coords.computeIfAbsent(coord) { TreeSet() }.add(version)
+                        }
+                    }
             }
         }
         return coords
     }
+
+    private val XML_COMMENT_REGEX = Regex("""<!--[\s\S]*?-->""")
+    private val XML_NESTED_SECTIONS_REGEX =
+        Regex("""<(parent|dependencies|dependencyManagement|build|profiles|properties)\b[^>]*>[\s\S]*?</\1>""")
+    private val XML_PARENT_REGEX = Regex("""<parent\b[^>]*>([\s\S]*?)</parent>""")
+    private val XML_VERSION_REGEX = Regex("""<version>\s*([^<$\s]+)\s*</version>""")
 
     private fun findVersionsByJarName(
         artifactId: String,

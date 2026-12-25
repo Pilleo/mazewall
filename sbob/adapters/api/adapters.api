@@ -1,3 +1,13 @@
+public final class io/mazewall/sbob/adapters/HelidonFrameworkAdapter : io/mazewall/sbob/core/SbobFrameworkAdapter {
+	public fun <init> ()V
+	public fun extract (Lio/mazewall/sbob/core/ClasspathUniverse;Lio/mazewall/sbob/core/GeneratorOptions;)Lio/mazewall/sbob/core/FrameworkContribution;
+	public fun getId ()Ljava/lang/String;
+	public fun getPriority ()I
+	public fun isFrameworkGeneratedAppClass (Ljava/lang/String;I[B)Z
+	public fun matches (Lio/mazewall/sbob/core/ClasspathUniverse;Lio/mazewall/sbob/core/GeneratorOptions;)Z
+	public fun preparePreSealEntries (Ljava/util/Map;Lio/mazewall/sbob/core/GeneratorOptions;)V
+}
+
 public final class io/mazewall/sbob/adapters/MicronautAotFrameworkAdapter : io/mazewall/sbob/core/SbobFrameworkAdapter {
 	public fun <init> ()V
 	public fun extract (Lio/mazewall/sbob/core/ClasspathUniverse;Lio/mazewall/sbob/core/GeneratorOptions;)Lio/mazewall/sbob/core/FrameworkContribution;
