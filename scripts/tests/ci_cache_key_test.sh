@@ -49,13 +49,13 @@ TMP_WORK=$(mktemp -d /tmp/mazewall-ci-cache-key-test.XXXXXX)
 trap 'rm -rf -- "$TMP_WORK"' EXIT
 
 repo="$TMP_WORK/repo"
-mkdir -p "$repo/scripts" "$repo/profiler-tier-e/src/main/c/btf" "$repo/tools/ci" "$repo/docs"
+mkdir -p "$repo/scripts" "$repo/profiler-jvmti-ebpf/src/main/c/btf" "$repo/tools/ci" "$repo/docs"
 cp "$REPO_ROOT/scripts/ci_cache_key.sh" "$repo/scripts/ci_cache_key.sh"
 chmod +x "$repo/scripts/ci_cache_key.sh"
 
 printf 'rootBuild\n' > "$repo/settings.gradle.kts"
 printf 'lock1\n' > "$repo/settings-gradle.lockfile"
-printf 'int x = 1;\n' > "$repo/profiler-tier-e/src/main/c/btf/invocation_state.c"
+printf 'int x = 1;\n' > "$repo/profiler-jvmti-ebpf/src/main/c/btf/invocation_state.c"
 printf '#!/usr/bin/env bash\n' > "$repo/scripts/setup_ci_podman.sh"
 printf 'class Ci {}\n' > "$repo/tools/ci/Ci.kt"
 printf 'doc\n' > "$repo/docs/readme.md"
@@ -78,7 +78,7 @@ git -C "$repo" add tools/ci/Ci.kt docs/readme.md
 # Updating each previously-drifted input must invalidate the key.
 for rel_path in \
     settings-gradle.lockfile \
-    profiler-tier-e/src/main/c/btf/invocation_state.c \
+    profiler-jvmti-ebpf/src/main/c/btf/invocation_state.c \
     scripts/setup_ci_podman.sh; do
     before=$(bash "$repo/scripts/ci_cache_key.sh")
     printf '\n# changed %s\n' "$rel_path" >> "$repo/$rel_path"

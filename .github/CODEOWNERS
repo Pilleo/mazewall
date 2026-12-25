@@ -12,4 +12,5 @@
 **/seccomp/** @Pilleo
 **/landlock/** @Pilleo
 **/supervisor/** @Pilleo
-/profiler/native/ @Pilleo
+/enforcer/native/ @Pilleo
+/profiler-jvmti-ebpf/native/ @Pilleo

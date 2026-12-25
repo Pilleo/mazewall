@@ -63,7 +63,7 @@ jobs:
                   if printf '%s\n' "$changed" | grep -Eq '(\.(kt|java|gradle|kts)$|^gradle/|^build-logic/|^tools/ci/|libs\.versions\.toml|security-scanners\.yml)'; then
                       run_jvm=true
                   fi
-                  if printf '%s\n' "$changed" | grep -Eq '(^profiler/native/|security-scanners\.yml)'; then
+                  if printf '%s\n' "$changed" | grep -Eq '(^enforcer/native/|^profiler-jvmti-ebpf/native/|security-scanners\.yml)'; then
                       run_cpp=true
                   fi
                   printf 'run_jvm=%s\nrun_cpp=%s\n' "$run_jvm" "$run_cpp" >> "$GITHUB_OUTPUT"
@@ -124,9 +124,13 @@ jobs:
               if: matrix.language == 'cpp' && needs.detect-changes.outputs.run_cpp == 'true'
               run: |
                   set -euo pipefail
-                  cmake -S profiler/native -B "$RUNNER_TEMP/codeql-native-build"
-                  cmake --build "$RUNNER_TEMP/codeql-native-build" \
-                      --target mazewall_live_stack mazewall_tier_e_profiler mazewall_manifest_probe \
+                  cmake -S enforcer/native -B "$RUNNER_TEMP/codeql-enforcer-native-build"
+                  cmake --build "$RUNNER_TEMP/codeql-enforcer-native-build" \
+                      --target mazewall_live_stack mazewall_manifest_probe \
+                      -j"$(nproc)"
+                  cmake -S profiler-jvmti-ebpf/native -B "$RUNNER_TEMP/codeql-jvmti-ebpf-native-build"
+                  cmake --build "$RUNNER_TEMP/codeql-jvmti-ebpf-native-build" \
+                      --target mazewall_tier_e_profiler \
                       -j"$(nproc)"
             - name: Perform CodeQL Analysis
               if: (matrix.language == 'java-kotlin' && needs.detect-changes.outputs.run_jvm == 'true') || (matrix.language == 'cpp' && needs.detect-changes.outputs.run_cpp == 'true')

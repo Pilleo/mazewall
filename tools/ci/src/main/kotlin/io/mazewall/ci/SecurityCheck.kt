@@ -16,7 +16,7 @@ internal object SecurityCheck {
     private val BANNED_PATH_RE = Regex(BANNED_PATH_REGEX_RAW)
     private val ALLOWED_BANNED_EXCEPTION_RE = Regex("""^\.codex/rules/""")
     private val ZONE0_JVM_DIR_RE = Regex("""^(platform|enforcer|profiler|portals/[^/]+|sbob/[^/]+)/src/main/.*\.(kt|java)$""")
-    private val ZONE0_NATIVE_DIR_RE = Regex("""^profiler/native/(src|include)/.*\.(c|cc|cpp|h|hpp)$""")
+    private val ZONE0_NATIVE_DIR_RE = Regex("""^(enforcer|profiler-jvmti-ebpf)/native/(src|include)/.*\.(c|cc|cpp|h|hpp)$""")
     private const val FLAG_TSYNC = "SECCOMP_FILTER_FLAG_TSYNC"
     private const val FLAG_NEW_LISTENER = "SECCOMP_FILTER_FLAG_NEW_LISTENER"
     private val TSYNC_NEW_LISTENER_OR_RE =

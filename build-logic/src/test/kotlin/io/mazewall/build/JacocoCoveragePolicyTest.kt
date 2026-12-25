@@ -110,7 +110,7 @@ class JacocoCoveragePolicyTest {
         assertFalse(JacocoCoveragePolicy.shouldVerifyCombinedCoverageInKernelCheck(":portals:runtime", emptyList()))
         assertFalse(JacocoCoveragePolicy.shouldVerifyCombinedCoverageInKernelCheck(":platform", listOf("integrationTest")))
         assertTrue(JacocoCoveragePolicy.shouldVerifyCombinedCoverageInKernelCheck(":portals:runtime", listOf("integrationTest")))
-        assertTrue(JacocoCoveragePolicy.includesInstalledDistributionExec("profiler-tier-e"))
+        assertTrue(JacocoCoveragePolicy.includesInstalledDistributionExec("profiler-jvmti-ebpf"))
         assertFalse(JacocoCoveragePolicy.includesInstalledDistributionExec("profiler"))
         assertFalse(JacocoCoveragePolicy.includesInstalledDistributionExec("enforcer"))
         assertTrue(JacocoCoveragePolicy.enablesOwnedChildAgent("enforcer", coverageEnabled = true))

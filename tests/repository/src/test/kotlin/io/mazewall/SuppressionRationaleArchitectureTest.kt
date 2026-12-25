@@ -11,7 +11,7 @@ import kotlin.test.assertTrue
 /**
  * Enforces the repository suppression hygiene policy:
  * 1. Every `@Suppress(...)` annotation in active `src/main` Kotlin sources (excluding frozen
- *    `:profiler-tier-e`) must carry a concrete `// SUPPRESSION-RATIONALE:` comment on the same
+ *    `:profiler-jvmti-ebpf`) must carry a concrete `// SUPPRESSION-RATIONALE:` comment on the same
  *    line or immediately preceding line explaining why suppressing is beneficial.
  * 2. Every class listed in `config/detekt/detekt.yml` under `MissingUseCall.ignoreClass` must
  *    be justified by an explicit comment.

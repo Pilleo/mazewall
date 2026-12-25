@@ -160,7 +160,8 @@ internal object PathRouter {
     )
 
     private val NATIVE_TRIGGER_PREFIXES = listOf(
-        "profiler/native/",
+        "enforcer/native/",
+        "profiler-jvmti-ebpf/native/",
         "enforcer/src/main/kotlin/io/mazewall/ffi/enforcer/internal/",
     )
 
@@ -177,7 +178,7 @@ internal object PathRouter {
         "platform/",
         "test-support/shared/",
         "test-support/native-fixtures/",
-        "profiler/native/include/",
+        "enforcer/native/include/",
         "build-logic/",
         "gradle/",
     )
@@ -212,7 +213,7 @@ internal object PathRouter {
         "tests/",
         "portals/",
         "profiler/",
-        "profiler-tier-e/",
+        "profiler-jvmti-ebpf/",
         "test-support/containers/",
         "sbob/",
     )
@@ -229,8 +230,7 @@ internal object PathRouter {
         "profiler/hotspot-agentless/",
         "profiler/jvm-enricher/",
         "profiler/ig-enricher/",
-        "profiler/native/",
-        "profiler-tier-e/",
+        "profiler-jvmti-ebpf/",
         "sbob/",
     )
 
@@ -381,7 +381,7 @@ internal object PathRouter {
             path in ROOT_BUILD_FILES_EXACT ||
             path.startsWith("detekt-rules/") ||
             path.startsWith("config/") ||
-            path.startsWith("profiler/native/include/") ||
+            path.startsWith("enforcer/native/include/") ||
             path.startsWith("platform/") ||
             ENFORCER_PREFIXES.any(path::startsWith) ||
             path.startsWith("test-support/") ||
@@ -389,7 +389,7 @@ internal object PathRouter {
         ) {
             return IntegrationsFlags(buildLogic = false, springDemos = true, consumers = true, tierE = true)
         }
-        if (path.startsWith("profiler-tier-e/") || path.startsWith("profiler/native/")) {
+        if (path.startsWith("profiler-jvmti-ebpf/")) {
             return IntegrationsFlags(buildLogic = false, springDemos = false, consumers = false, tierE = true)
         }
         if (path.startsWith("portals/") || path.startsWith("integrations/spring/") || path.startsWith("demos/") || path.startsWith("sbob/")) {
@@ -414,11 +414,10 @@ internal object PathRouter {
         path.startsWith("profiler/") &&
             !path.startsWith(GO_TRIGGER_PREFIX) &&
             !path.startsWith(JVM_ENRICHER_TRIGGER_PREFIX) &&
-            !path.startsWith(IG_ENRICHER_TRIGGER_PREFIX) &&
-            !path.startsWith("profiler/native/")
+            !path.startsWith(IG_ENRICHER_TRIGGER_PREFIX)
 
     private fun isProfilerKernelPath(path: String): Boolean =
-        path == "profiler/native/tests/TierEAllTargetWorkload.java" ||
+        path == "profiler-jvmti-ebpf/native/tests/TierEAllTargetWorkload.java" ||
             path.startsWith("test-support/containers/") ||
             isKotlinProfilerPath(path)
 
@@ -479,12 +478,7 @@ internal object PathRouter {
     private fun isNonSourceMarkdown(path: String): Boolean = path.endsWith(".md") && "/src/" !in "/$path"
 
     private fun triggersConfined(path: String): Boolean {
-        if (path == "profiler/native/CMakeLists.txt" ||
-            path.startsWith("profiler/native/include/") ||
-            path.startsWith("profiler/native/src/live_") ||
-            path.startsWith("profiler/native/src/private_sha256") ||
-            path == "profiler/native/tools/live_manifest_probe.cpp" ||
-            path in NATIVE_TRIGGER_EXACT ||
+        if (path in NATIVE_TRIGGER_EXACT ||
             ENFORCER_PREFIXES.any(path::startsWith)
         ) {
             return true
