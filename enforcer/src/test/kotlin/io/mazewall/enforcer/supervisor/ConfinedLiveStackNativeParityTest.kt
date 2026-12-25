@@ -9,15 +9,15 @@ import kotlin.test.assertTrue
 /** Guards source-list parity between CMake's MAZEWALL_LIVE_CORE_SOURCES and compileConfinedLiveStackNative. */
 internal class ConfinedLiveStackNativeParityTest {
     @Test
-    fun `enforcer confined native core sources match profiler native CMakeLists`() {
+    fun `enforcer confined native core sources match enforcer native CMakeLists`() {
         val root = Path.of("..").toRealPath()
-        val cmake = Files.readString(root.resolve("profiler/native/CMakeLists.txt"))
+        val cmake = Files.readString(root.resolve("enforcer/native/CMakeLists.txt"))
         val gradle = Files.readString(root.resolve("enforcer/build.gradle.kts"))
 
         val cmakeMatch =
             Regex("""set\(MAZEWALL_LIVE_CORE_SOURCES\s+([^)]+)\)""")
                 .find(cmake)
-        assertTrue(cmakeMatch != null, "MAZEWALL_LIVE_CORE_SOURCES not found in profiler/native/CMakeLists.txt")
+        assertTrue(cmakeMatch != null, "MAZEWALL_LIVE_CORE_SOURCES not found in enforcer/native/CMakeLists.txt")
         val cmakeSources =
             cmakeMatch.groupValues[1]
                 .trim()

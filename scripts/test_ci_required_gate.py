@@ -16,7 +16,7 @@ from typing import Final
 LANES: Final = (
     "core-quality",
     "integrations-and-consumers",
-    "tier-e-quality",
+    "jvmti-ebpf-quality",
     "native-and-agentless",
     "baseline-kernel",
     "confined-helper-kernel",

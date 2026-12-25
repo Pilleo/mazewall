@@ -179,8 +179,8 @@ jobs:
                       **/hs_err_pid*.log
                   if-no-files-found: ignore
 
-    tier-e-quality:
-        name: Tier E Host Quality
+    jvmti-ebpf-quality:
+        name: JVMTI-eBPF Host Quality
         needs: [prepare-ci-tool]
         runs-on: ubuntu-26.04
         timeout-minutes: 30
@@ -198,30 +198,30 @@ jobs:
               with:
                   cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
                   cache-read-only: "true"
-            - name: Run Tier E Host Quality Checks
+            - name: Run JVMTI-eBPF Host Quality Checks
               if: needs.prepare-ci-tool.outputs.integrations_tier_e == 'true'
               run: |
                   set -euo pipefail
                   if ! command -v clang >/dev/null 2>&1; then
                       sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends clang
                   fi
-                  ./gradlew -PincludeTierE=true \
-                      :profiler-tier-e:compileKotlin \
-                      :profiler-tier-e:compileToolingKotlin \
-                      :profiler-tier-e:compileTestKotlin \
-                      :profiler-tier-e:compileIntegrationTestKotlin \
-                      :profiler-tier-e:compileFreshJvmTestKotlin \
-                      :profiler-tier-e:compileRootfulContainerTestKotlin \
-                      :profiler-tier-e:unitCheck \
-                      :profiler-tier-e:ktlintCheck \
-                      :profiler-tier-e:detektMain \
-                      :profiler-tier-e:detektTooling \
+                  ./gradlew -PincludeJvmtiEbpfProfiler=true \
+                      :profiler-jvmti-ebpf:compileKotlin \
+                      :profiler-jvmti-ebpf:compileToolingKotlin \
+                      :profiler-jvmti-ebpf:compileTestKotlin \
+                      :profiler-jvmti-ebpf:compileIntegrationTestKotlin \
+                      :profiler-jvmti-ebpf:compileFreshJvmTestKotlin \
+                      :profiler-jvmti-ebpf:compileRootfulContainerTestKotlin \
+                      :profiler-jvmti-ebpf:unitCheck \
+                      :profiler-jvmti-ebpf:ktlintCheck \
+                      :profiler-jvmti-ebpf:detektMain \
+                      :profiler-jvmti-ebpf:detektTooling \
                       --build-cache --configuration-cache --console=plain
             - name: Upload JUnit Results on Failure
               if: failure() && needs.prepare-ci-tool.outputs.integrations_tier_e == 'true'
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
-                  name: tier-e-quality-junit
+                  name: jvmti-ebpf-quality-junit
                   path: |
                       **/build/test-results/**/*.xml
                       **/hs_err_pid*.log
@@ -247,9 +247,9 @@ jobs:
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: ${{ runner.temp }}/ccache
-                  key: native-ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/native/**') }}
+                  key: native-ccache-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('enforcer/native/**', 'profiler-jvmti-ebpf/native/**') }}
                   restore-keys: |
-                      native-ccache-v1-${{ runner.os }}-${{ runner.arch }}-
+                      native-ccache-v2-${{ runner.os }}-${{ runner.arch }}-
             - name: Run Native Stack Agent CMake and CTest
               if: needs.prepare-ci-tool.outputs.native_run == 'true'
               run: |
@@ -262,11 +262,15 @@ jobs:
                   export CCACHE_COMPRESS=true
                   mkdir -p "$CCACHE_DIR"
                   ccache --zero-stats
-                  cmake -S profiler/native -B "$RUNNER_TEMP/profiler-native-build" \
+                  cmake -S enforcer/native -B "$RUNNER_TEMP/enforcer-native-build" \
                       -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-                  cmake --build "$RUNNER_TEMP/profiler-native-build" -j"$(nproc)"
+                  cmake --build "$RUNNER_TEMP/enforcer-native-build" -j"$(nproc)"
+                  ctest --test-dir "$RUNNER_TEMP/enforcer-native-build" --output-on-failure -LE host-excluded
+                  cmake -S profiler-jvmti-ebpf/native -B "$RUNNER_TEMP/jvmti-ebpf-native-build" \
+                      -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+                  cmake --build "$RUNNER_TEMP/jvmti-ebpf-native-build" -j"$(nproc)"
                   ccache --show-stats
-                  ctest --test-dir "$RUNNER_TEMP/profiler-native-build" --output-on-failure -LE host-excluded
+                  ctest --test-dir "$RUNNER_TEMP/jvmti-ebpf-native-build" --output-on-failure -LE host-excluded
             - name: Run Native Stack Agent ASan and UBSan CTest
               if: needs.prepare-ci-tool.outputs.native_run == 'true'
               run: |
@@ -276,19 +280,26 @@ jobs:
                   export CCACHE_MAXSIZE=256M
                   export CCACHE_COMPRESS=true
                   mkdir -p "$CCACHE_DIR"
-                  cmake -S profiler/native -B "$RUNNER_TEMP/profiler-native-asan-build" \
+                  cmake -S enforcer/native -B "$RUNNER_TEMP/enforcer-native-asan-build" \
                       -DMAZEWALL_ENABLE_SANITIZERS=ON \
                       -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-                  cmake --build "$RUNNER_TEMP/profiler-native-asan-build" --target mazewall_sanitizer_tests -j"$(nproc)"
+                  cmake --build "$RUNNER_TEMP/enforcer-native-asan-build" --target mazewall_sanitizer_tests -j"$(nproc)"
                   ASAN_OPTIONS="halt_on_error=1:abort_on_error=1:detect_leaks=1" \
                       UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" \
-                      ctest --test-dir "$RUNNER_TEMP/profiler-native-asan-build" --output-on-failure -L sanitizer -LE host-excluded
+                      ctest --test-dir "$RUNNER_TEMP/enforcer-native-asan-build" --output-on-failure -L sanitizer -LE host-excluded
+                  cmake -S profiler-jvmti-ebpf/native -B "$RUNNER_TEMP/jvmti-ebpf-native-asan-build" \
+                      -DMAZEWALL_ENABLE_SANITIZERS=ON \
+                      -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+                  cmake --build "$RUNNER_TEMP/jvmti-ebpf-native-asan-build" --target mazewall_sanitizer_tests -j"$(nproc)"
+                  ASAN_OPTIONS="halt_on_error=1:abort_on_error=1:detect_leaks=1" \
+                      UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" \
+                      ctest --test-dir "$RUNNER_TEMP/jvmti-ebpf-native-asan-build" --output-on-failure -L sanitizer -LE host-excluded
             - name: Save Native Ccache
               if: success() && needs.prepare-ci-tool.outputs.native_run == 'true' && github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && steps.cache-ccache.outputs.cache-hit != 'true'
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: ${{ runner.temp }}/ccache
-                  key: native-ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/native/**') }}
+                  key: native-ccache-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('enforcer/native/**', 'profiler-jvmti-ebpf/native/**') }}
             - name: Set up Go
               if: needs.prepare-ci-tool.outputs.go_run == 'true' || needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true' || needs.prepare-ci-tool.outputs.ig_enricher_run == 'true'
               # zizmor: ignore[cache-poisoning] -- native-and-agentless is isolated and publishes no artifacts
@@ -824,7 +835,7 @@ jobs:
 
     build-test-publish:
         name: Build, Test, Security Scan & Publish
-        needs: [core-quality, integrations-and-consumers, tier-e-quality, native-and-agentless, baseline-kernel, confined-helper-kernel, security-check]
+        needs: [core-quality, integrations-and-consumers, jvmti-ebpf-quality, native-and-agentless, baseline-kernel, confined-helper-kernel, security-check]
         if: always()
         runs-on: ubuntu-26.04
         permissions:

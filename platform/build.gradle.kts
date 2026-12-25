@@ -57,7 +57,7 @@ val compileCAbiOracle =
         group = "verification"
         description = "Compiles the host C-header ABI oracle used by Layouts tests."
         val sourceFile = layout.projectDirectory.file("src/test/resources/abi/layout_oracle.c")
-        val includeDir = rootProject.layout.projectDirectory.dir("profiler/native/include")
+        val includeDir = rootProject.layout.projectDirectory.dir("enforcer/native/include")
         inputs.file(sourceFile)
         inputs.file(includeDir.file("live_stack_context_abi.h"))
         inputs.file(includeDir.file("live_stack_match_abi.h"))
@@ -88,7 +88,7 @@ val compileCAbiOracle =
                 .asFile.absolutePath,
             cAbiOracle.get().asFile.absolutePath,
             rootProject.layout.projectDirectory
-                .dir("profiler/native/include")
+                .dir("enforcer/native/include")
                 .asFile.absolutePath,
         )
     }
