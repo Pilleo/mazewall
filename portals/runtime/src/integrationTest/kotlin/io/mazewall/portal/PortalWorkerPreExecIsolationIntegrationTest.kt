@@ -92,7 +92,7 @@ class PortalWorkerPreExecIsolationIntegrationTest {
         assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         val ungrantedSecret = Files.writeString(directory.resolve("broker-secret.txt"), "top-secret")
         val bundle = buildProbeBundle(directory)
-        val materialized = WorkerBundleMaterializer.materialize(bundle.artifact, Files.createDirectory(directory.resolve("cache")))
+        val materialized = WorkerBundleMaterializer.materialize(bundle.artifact, directory.resolve("cache"))
         val workerCp = materialized.classpath.joinToString(File.pathSeparator)
 
         ProcessBroker(

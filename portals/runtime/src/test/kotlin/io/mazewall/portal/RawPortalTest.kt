@@ -162,7 +162,7 @@ internal class RawPortalTest {
 
         val builder = RawPortal.builder("com.example.Handler", listOf(runtimeJar), listOf(handlerJar))
         assertThrows(IllegalArgumentException::class.java) {
-            builder.launchProfile(PortalLaunchProfile())
+            builder.launchProfile(PortalLaunchProfile.inheritedEnvironment())
         }
         assertThrows(IllegalArgumentException::class.java) {
             builder.launchProfile(PortalLaunchProfile(preparation = { }))

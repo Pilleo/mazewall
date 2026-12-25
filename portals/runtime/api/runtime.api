@@ -412,6 +412,7 @@ public final class io/mazewall/portal/PortalLaunchProfile {
 	public final fun getMarkers ()Ljava/util/Map;
 	public final fun getPreparation ()Lio/mazewall/platform/process/JvmLaunchPreparation;
 	public final fun getVersion ()I
+	public static final fun inheritedEnvironment ()Lio/mazewall/portal/PortalLaunchProfile;
 	public static final fun isolated (Ljava/nio/file/Path;)Lio/mazewall/portal/PortalLaunchProfile;
 	public static final fun isolated (Ljava/nio/file/Path;J)Lio/mazewall/portal/PortalLaunchProfile;
 	public static final fun isolated (Ljava/nio/file/Path;JJ)Lio/mazewall/portal/PortalLaunchProfile;
@@ -421,6 +422,7 @@ public final class io/mazewall/portal/PortalLaunchProfile {
 }
 
 public final class io/mazewall/portal/PortalLaunchProfile$Companion {
+	public final fun inheritedEnvironment ()Lio/mazewall/portal/PortalLaunchProfile;
 	public final fun isolated (Ljava/nio/file/Path;)Lio/mazewall/portal/PortalLaunchProfile;
 	public final fun isolated (Ljava/nio/file/Path;J)Lio/mazewall/portal/PortalLaunchProfile;
 	public final fun isolated (Ljava/nio/file/Path;JJ)Lio/mazewall/portal/PortalLaunchProfile;

@@ -34,8 +34,8 @@ public data class PortalDescriptorIdentity(
 
 /**
  * Immutable declared metadata/resource expectations and explicit trusted operator preparation.
- * The compatibility constructor preserves inherited deployment behavior. Use [strict] to give
- * the worker only the explicitly selected noncredential settings.
+ * The no-arg constructor defaults to [strict]. Use [inheritedEnvironment] to explicitly opt into
+ * legacy host-environment inheritance, or [strict] to pass only explicitly selected noncredential settings.
  */
 public class PortalLaunchProfile(
     markers: Map<PortalLaunchMarker, String> = emptyMap(),
@@ -45,6 +45,16 @@ public class PortalLaunchProfile(
     public val preparation: JvmLaunchPreparation? = null,
     jvmArgs: List<String> = emptyList(),
 ) {
+    /** Defaults to strict launch isolation; use [inheritedEnvironment] to opt into inheriting the parent environment. */
+    public constructor() : this(
+        markers = emptyMap(),
+        absentMarkers = emptySet(),
+        forbiddenDescriptors = emptySet(),
+        version = PortalLaunchContract.VERSION,
+        preparation = StrictPortalPreparation(emptyMap(), emptyList()),
+        jvmArgs = emptyList(),
+    )
+
     public val markers: Map<PortalLaunchMarker, String> = java.util.Map.copyOf(markers)
     public val absentMarkers: Set<PortalLaunchMarker> = java.util.Set.copyOf(absentMarkers)
     public val forbiddenDescriptors: Set<PortalDescriptorIdentity> = java.util.Set.copyOf(forbiddenDescriptors)
@@ -68,6 +78,10 @@ public class PortalLaunchProfile(
     }
 
     public companion object {
+        /** Explicitly opts into inheriting the parent process environment (minus loader and JVM injection variables). */
+        @JvmStatic
+        public fun inheritedEnvironment(): PortalLaunchProfile = PortalLaunchProfile(preparation = null)
+
         /** Starts from an empty child environment and accepts only explicit, reviewed JVM options. */
         @JvmStatic
         @JvmOverloads

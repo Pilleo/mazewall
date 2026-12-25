@@ -96,7 +96,10 @@ class PortalLaunchProfileTest {
             PortalServiceManifest(PortalServiceId("launch"), "fixture.Contract", "fixture.Guest", "fixture.Dispatcher", "schema", "group", PortalInstanceMode.STATELESS, "policy", "artifact")
         val config = PortalRuntimeConfig(listOf(manifest), workerProfiles = mapOf("policy" to PortalWorkerProfile()), launchProfiles = emptyMap(), requiredLaunchProfiles = setOf("policy"))
         assertFailsWith<PortalLaunchProfileUnavailableException> { config.validateProfiles() }
-        assertEquals(null, PortalRuntimeConfig(listOf(manifest), workerProfiles = mapOf("policy" to PortalWorkerProfile())).launchProfile(manifest).preparation)
+        assertEquals(
+            PortalLaunchPreparationMode.STRICT,
+            PortalRuntimeConfig(listOf(manifest), workerProfiles = mapOf("policy" to PortalWorkerProfile())).launchProfile(manifest).contract().preparationMode,
+        )
     }
 
     @Test

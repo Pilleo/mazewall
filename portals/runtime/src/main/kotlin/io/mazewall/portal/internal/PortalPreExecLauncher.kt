@@ -46,6 +46,12 @@ internal object PortalPreExecLauncher {
             "JAVA_TOOL_OPTIONS",
             "_JAVA_OPTIONS",
             "JDK_JAVA_OPTIONS",
+            "LD_PRELOAD",
+            "LD_AUDIT",
+            "LD_LIBRARY_PATH",
+            "LD_DEBUG",
+            "LD_PROFILE",
+            "GLIBC_TUNABLES",
         )
 
     private val FORBIDDEN_JVM_ARG_PREFIXES: List<String> =

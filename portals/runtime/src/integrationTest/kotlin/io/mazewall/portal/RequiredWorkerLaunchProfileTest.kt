@@ -88,8 +88,8 @@ class RequiredWorkerLaunchProfileTest {
                         var cache = java.nio.file.Path.of(args[2], mode);
                         PortalRuntimeConfig config;
                         switch (mode) {
-                            case "constructor": config = new PortalRuntimeConfig(PortalServiceManifestCatalog.INSTANCE.load(loader), artifacts, cache, profiles, null, grants, limits); break;
-                            case "load": config = PortalRuntimeConfig.load(loader, artifacts, cache, profiles, null, grants, limits); break;
+                            case "constructor": config = new PortalRuntimeConfig(PortalServiceManifestCatalog.INSTANCE.load(loader), artifacts, cache, profiles, null, grants, limits, java.util.Map.of("policy", PortalLaunchProfile.inheritedEnvironment()), java.util.Set.of()); break;
+                            case "load": config = PortalRuntimeConfig.load(loader, artifacts, cache, profiles, null, grants, limits, java.util.Map.of("policy", PortalLaunchProfile.inheritedEnvironment()), java.util.Set.of()); break;
                             case "operator-constructor": config = new PortalRuntimeConfig(PortalServiceManifestCatalog.INSTANCE.load(loader), artifacts, cache, profiles, null, grants, limits, java.util.Map.of("policy", launch), java.util.Set.of("policy")); break;
                             case "operator-load": config = PortalRuntimeConfig.load(loader, artifacts, cache, profiles, null, grants, limits, java.util.Map.of("policy", launch), java.util.Set.of("policy")); break;
                             default: throw new AssertionError(mode);
