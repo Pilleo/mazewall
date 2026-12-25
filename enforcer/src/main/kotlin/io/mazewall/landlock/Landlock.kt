@@ -415,18 +415,18 @@ internal object Landlock {
     ) {
         System.getProperty("java.home")?.let { addRuleFollowSymlinks(ruleset, it, accessFlags) }
 
-        val classPath = System.getProperty("java.class.path") ?: return
         val seen = mutableSetOf<String>()
-        classPath.split(File.pathSeparator).forEach {
-            val file = File(it)
-            if (file.exists()) {
-                val path = file.absolutePath
-                if (seen.add(path)) {
-                    val rights = if (file.isDirectory) accessFlags else accessFlags and LANDLOCK_ACCESS_FS_READ_DIR.inv()
-                    addRuleFollowSymlinks(ruleset, path, rights)
-                }
+        listOfNotNull(System.getProperty("java.class.path"), System.getProperty("jdk.module.path"))
+            .asSequence()
+            .flatMap { it.splitToSequence(File.pathSeparator) }
+            .filter { it.isNotEmpty() }
+            .map(::File)
+            .filter { it.exists() }
+            .filter { seen.add(it.absolutePath) }
+            .forEach { file ->
+                val rights = if (file.isDirectory) accessFlags else accessFlags and LANDLOCK_ACCESS_FS_READ_DIR.inv()
+                addRuleFollowSymlinks(ruleset, file.absolutePath, rights)
             }
-        }
     }
 
     context(arena: NativeArena)

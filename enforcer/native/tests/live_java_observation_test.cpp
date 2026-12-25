@@ -15,6 +15,11 @@ static std::vector<std::string> observation_v2(const Manifest& m) {
     v.push_back("/fixture/jdk");
     v.push_back(std::to_string(m.jvm_args.size()));
     for (std::size_t i = 0; i < m.jvm_args.size(); ++i) { v.push_back(std::to_string(i)); v.push_back(m.jvm_args[i]); }
+    v.push_back(std::to_string(m.modulepath_indices.size()));
+    for (std::size_t i = 0; i < m.modulepath_indices.size(); ++i) {
+        const auto& a = m.artifacts[m.modulepath_indices[i]];
+        v.push_back(std::to_string(i)); v.push_back(a.path); v.push_back(a.sha256);
+    }
     v.push_back(std::to_string(m.classpath_indices.size()));
     for (std::size_t i = 0; i < m.classpath_indices.size(); ++i) {
         const auto& a = m.artifacts[m.classpath_indices[i]];
@@ -23,8 +28,14 @@ static std::vector<std::string> observation_v2(const Manifest& m) {
     v.push_back(std::to_string(m.witnesses.size()));
     for (std::size_t i = 0; i < m.witnesses.size(); ++i) {
         const auto& w = m.witnesses[i];
+        const auto& a = m.artifacts[w.artifact_index];
+        bool in_mp = false;
+        for (const auto mp_idx : m.modulepath_indices) if (mp_idx == w.artifact_index) { in_mp = true; break; }
+        const std::string mod = in_mp
+            ? (a.role_name == "helper" ? "io.mazewall.platform" : "io.mazewall.enforcer")
+            : "unnamed";
         v.push_back(std::to_string(i)); v.push_back(w.name);
-        v.push_back("system"); v.push_back("unnamed"); v.push_back(m.artifacts[w.artifact_index].path);
+        v.push_back("system"); v.push_back(mod); v.push_back(a.path);
     }
     return v;
 }

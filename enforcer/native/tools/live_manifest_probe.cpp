@@ -45,6 +45,7 @@ struct Spec {
     bool has_live_dir = false;
     std::vector<std::string> target_args;
     std::vector<std::pair<std::string, std::string>> witnesses;
+    std::map<std::size_t, std::string> mp_roles;
     std::map<std::size_t, std::string> cp_roles;
 };
 
@@ -425,6 +426,17 @@ bool parse_spec(const std::string& path, Spec& spec, std::string& err) {
             const auto colon = val.find(':');
             if (colon == std::string::npos) { err = "invalid witness spec: " + val; return false; }
             spec.witnesses.emplace_back(val.substr(0, colon), val.substr(colon + 1));
+        } else if (key == "mp_role") {
+            const auto colon = val.find(':');
+            if (colon == std::string::npos) { err = "invalid mp_role spec: " + val; return false; }
+            std::size_t idx = 0;
+            const std::string idx_str = val.substr(0, colon);
+            const auto [ptr, ec] = std::from_chars(idx_str.data(), idx_str.data() + idx_str.size(), idx);
+            if (ec != std::errc{} || ptr != idx_str.data() + idx_str.size()) {
+                err = "invalid mp_role index: " + val;
+                return false;
+            }
+            spec.mp_roles[idx] = val.substr(colon + 1);
         } else if (key == "cp_role") {
             const auto colon = val.find(':');
             if (colon == std::string::npos) { err = "invalid cp_role spec: " + val; return false; }
@@ -742,6 +754,97 @@ bool resolve_class_codesource_realpath(
     return true;
 }
 
+bool verify_class_module(
+        JNIEnv* env,
+        const std::string& binary_name,
+        const char* expected_boot_module,
+        std::string& err) {
+    auto clear_exc = [&] {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+    };
+    jclass cl_cls = env->FindClass("java/lang/ClassLoader");
+    if (!cl_cls || env->ExceptionCheck()) { clear_exc(); err = "FindClass ClassLoader failed"; return false; }
+    jmethodID get_sys = env->GetStaticMethodID(cl_cls, "getSystemClassLoader", "()Ljava/lang/ClassLoader;");
+    jobject sys_loader = get_sys ? env->CallStaticObjectMethod(cl_cls, get_sys) : nullptr;
+    if (!sys_loader || env->ExceptionCheck()) { clear_exc(); env->DeleteLocalRef(cl_cls); err = "getSystemClassLoader failed"; return false; }
+
+    jclass cls_cls = env->FindClass("java/lang/Class");
+    jmethodID for_name = cls_cls ? env->GetStaticMethodID(
+        cls_cls, "forName", "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;") : nullptr;
+    jstring jname = env->NewStringUTF(binary_name.c_str());
+    jobject target_cls = (for_name && jname)
+        ? env->CallStaticObjectMethod(cls_cls, for_name, jname, JNI_FALSE, sys_loader)
+        : nullptr;
+    if (jname) env->DeleteLocalRef(jname);
+    if (!target_cls || env->ExceptionCheck()) {
+        clear_exc();
+        if (cls_cls) env->DeleteLocalRef(cls_cls);
+        env->DeleteLocalRef(sys_loader);
+        env->DeleteLocalRef(cl_cls);
+        err = "cannot load class for module verification: " + binary_name;
+        return false;
+    }
+    jmethodID get_loader = env->GetMethodID(cls_cls, "getClassLoader", "()Ljava/lang/ClassLoader;");
+    jobject actual_loader = get_loader ? env->CallObjectMethod(target_cls, get_loader) : nullptr;
+    const bool same_loader = actual_loader != nullptr && env->IsSameObject(actual_loader, sys_loader) == JNI_TRUE;
+    if (actual_loader) env->DeleteLocalRef(actual_loader);
+    if (!same_loader || env->ExceptionCheck()) {
+        clear_exc();
+        env->DeleteLocalRef(target_cls);
+        env->DeleteLocalRef(cls_cls);
+        env->DeleteLocalRef(sys_loader);
+        env->DeleteLocalRef(cl_cls);
+        err = "witness not defined by system class loader: " + binary_name;
+        return false;
+    }
+    jmethodID get_mod = env->GetMethodID(cls_cls, "getModule", "()Ljava/lang/Module;");
+    jobject actual_mod = get_mod ? env->CallObjectMethod(target_cls, get_mod) : nullptr;
+    env->DeleteLocalRef(target_cls);
+    env->DeleteLocalRef(cls_cls);
+    if (!actual_mod || env->ExceptionCheck()) {
+        clear_exc();
+        env->DeleteLocalRef(sys_loader);
+        env->DeleteLocalRef(cl_cls);
+        err = "cannot get module for witness: " + binary_name;
+        return false;
+    }
+    bool ok = false;
+    if (expected_boot_module == nullptr) {
+        jmethodID get_unnamed = env->GetMethodID(cl_cls, "getUnnamedModule", "()Ljava/lang/Module;");
+        jobject unnamed = get_unnamed ? env->CallObjectMethod(sys_loader, get_unnamed) : nullptr;
+        ok = unnamed != nullptr && !env->ExceptionCheck() && env->IsSameObject(actual_mod, unnamed) == JNI_TRUE;
+        if (unnamed) env->DeleteLocalRef(unnamed);
+    } else {
+        jclass layer_cls = env->FindClass("java/lang/ModuleLayer");
+        jmethodID boot_m = layer_cls ? env->GetStaticMethodID(layer_cls, "boot", "()Ljava/lang/ModuleLayer;") : nullptr;
+        jobject boot_layer = boot_m ? env->CallStaticObjectMethod(layer_cls, boot_m) : nullptr;
+        jmethodID find_m = (layer_cls && boot_layer) ? env->GetMethodID(layer_cls, "findModule", "(Ljava/lang/String;)Ljava/util/Optional;") : nullptr;
+        jstring jmod = env->NewStringUTF(expected_boot_module);
+        jobject opt = (find_m && jmod) ? env->CallObjectMethod(boot_layer, find_m, jmod) : nullptr;
+        if (jmod) env->DeleteLocalRef(jmod);
+        if (boot_layer) env->DeleteLocalRef(boot_layer);
+        if (layer_cls) env->DeleteLocalRef(layer_cls);
+        if (opt && !env->ExceptionCheck()) {
+            jclass opt_cls = env->FindClass("java/util/Optional");
+            jmethodID or_else = opt_cls ? env->GetMethodID(opt_cls, "orElse", "(Ljava/lang/Object;)Ljava/lang/Object;") : nullptr;
+            jobject found = or_else ? env->CallObjectMethod(opt, or_else, nullptr) : nullptr;
+            ok = found != nullptr && !env->ExceptionCheck() && env->IsSameObject(actual_mod, found) == JNI_TRUE;
+            if (found) env->DeleteLocalRef(found);
+            if (opt_cls) env->DeleteLocalRef(opt_cls);
+        }
+        if (opt) env->DeleteLocalRef(opt);
+    }
+    clear_exc();
+    env->DeleteLocalRef(actual_mod);
+    env->DeleteLocalRef(sys_loader);
+    env->DeleteLocalRef(cl_cls);
+    if (!ok) {
+        err = std::string("witness ") + binary_name + " not in expected module "
+            + (expected_boot_module ? expected_boot_module : "unnamed");
+    }
+    return ok;
+}
+
 bool dump_manifest(JNIEnv* env, std::string& err) {
     for (const char* var : {"JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS"}) {
         const char* value = std::getenv(var);
@@ -773,6 +876,7 @@ bool dump_manifest(JNIEnv* env, std::string& err) {
     const std::string os_name = get_system_property(env, "os.name");
     const std::string os_arch = get_system_property(env, "os.arch");
     const std::string java_home_raw = get_system_property(env, "java.home");
+    const std::string mp_raw = get_system_property(env, "jdk.module.path");
     const std::string cp_raw = get_system_property(env, "java.class.path");
     char java_home_buf[PATH_MAX];
     if (!::realpath(java_home_raw.c_str(), java_home_buf)) {
@@ -941,28 +1045,113 @@ bool dump_manifest(JNIEnv* env, std::string& err) {
         deps.push_back(DepRow{"libjvm", jni_off + slot, "libjvm", target_addr - libjvm->base});
     }
 
-    // Parse classpath entries
-    std::vector<std::string> cp_paths;
-    {
+    // Parse module-path and classpath entries
+    auto split_realpath_list = [&](const std::string& raw, const char* label, std::vector<std::string>& out) -> bool {
+        if (raw.empty()) return true;
         std::size_t off = 0;
-        while (off <= cp_raw.size()) {
-            const auto colon = cp_raw.find(':', off);
-            const auto item = cp_raw.substr(off, colon == std::string::npos ? std::string::npos : colon - off);
+        while (off <= raw.size()) {
+            const auto colon = raw.find(':', off);
+            const auto item = raw.substr(off, colon == std::string::npos ? std::string::npos : colon - off);
             if (!item.empty()) {
                 char buf[PATH_MAX];
                 if (!::realpath(item.c_str(), buf)) {
-                    err = "cannot realpath classpath entry: " + item;
+                    err = std::string("cannot realpath ") + label + " entry: " + item;
                     return false;
                 }
-                cp_paths.emplace_back(buf);
+                out.emplace_back(buf);
             }
             if (colon == std::string::npos) break;
             off = colon + 1;
         }
-    }
-    if (cp_paths.size() < 2) {
-        err = "classpath must have at least 2 entries";
+        return true;
+    };
+    std::vector<std::string> mp_paths;
+    std::vector<std::string> cp_paths;
+    if (!split_realpath_list(mp_raw, "module-path", mp_paths)
+            || !split_realpath_list(cp_raw, "classpath", cp_paths)) {
         return false;
+    }
+    if (mp_paths.size() < 2 || mp_paths.size() > 512) {
+        err = "module-path must have 2..512 entries";
+        return false;
+    }
+    if (cp_paths.empty() || cp_paths.size() > 512) {
+        err = "classpath must have 1..512 entries";
+        return false;
+    }
+    {
+        std::set<std::string> distinct_jars;
+        for (const auto& p : mp_paths) {
+            if (!distinct_jars.insert(p).second) {
+                err = "duplicate module-path entry: " + p;
+                return false;
+            }
+        }
+        for (const auto& p : cp_paths) {
+            if (!distinct_jars.insert(p).second) {
+                err = "classpath entry duplicates module-path or another classpath entry: " + p;
+                return false;
+            }
+        }
+    }
+
+    std::vector<std::string> mp_role_names(mp_paths.size());
+    std::map<std::string, std::size_t> role_to_mp_idx;
+    for (const auto& [idx, role] : spec.mp_roles) {
+        if (idx >= mp_paths.size()) {
+            err = "mp_role index out of bounds: " + std::to_string(idx);
+            return false;
+        }
+        if (!used_roles.insert(role).second) {
+            err = "duplicate module-path role: " + role;
+            return false;
+        }
+        mp_role_names[idx] = role;
+        role_to_mp_idx[role] = idx;
+    }
+
+    const std::array<std::pair<const char*, const char*>, 2> auto_roles{{
+        {"helper", "io.mazewall.ffi.internal.LiveStackBootstrap"},
+        {"enforcer", "io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap"},
+    }};
+    for (const auto& [role_name, anchor_class] : auto_roles) {
+        if (role_to_mp_idx.count(role_name) != 0) continue;
+        std::string anchor_path;
+        if (!resolve_class_codesource_realpath(env, anchor_class, anchor_path, err)) return false;
+        std::size_t matched_idx = mp_paths.size();
+        for (std::size_t i = 0; i < mp_paths.size(); ++i) {
+            if (mp_paths[i] == anchor_path) {
+                if (matched_idx != mp_paths.size()) {
+                    err = std::string("ambiguous module-path entries for role ") + role_name;
+                    return false;
+                }
+                matched_idx = i;
+            }
+        }
+        if (matched_idx == mp_paths.size()) {
+            err = std::string("module-path entry for auto-detected role ") + role_name + " not found: " + anchor_path;
+            return false;
+        }
+        if (!mp_role_names[matched_idx].empty()) {
+            err = std::string("auto-detected role ") + role_name + " collides with explicit role " + mp_role_names[matched_idx];
+            return false;
+        }
+        if (!used_roles.insert(role_name).second) {
+            err = std::string("duplicate module-path role: ") + role_name;
+            return false;
+        }
+        mp_role_names[matched_idx] = role_name;
+        role_to_mp_idx[role_name] = matched_idx;
+    }
+    for (std::size_t i = 0; i < mp_paths.size(); ++i) {
+        if (!mp_role_names[i].empty()) continue;
+        std::string r = "mp_jar_" + std::to_string(i);
+        if (!used_roles.insert(r).second) {
+            err = "duplicate module-path role: " + r;
+            return false;
+        }
+        mp_role_names[i] = r;
+        role_to_mp_idx[r] = i;
     }
 
     std::vector<std::string> cp_role_names(cp_paths.size());
@@ -972,6 +1161,10 @@ bool dump_manifest(JNIEnv* env, std::string& err) {
             err = "cp_role index out of bounds: " + std::to_string(idx);
             return false;
         }
+        if (role == "helper" || role == "enforcer") {
+            err = "role " + role + " must be on module-path, not classpath";
+            return false;
+        }
         if (!used_roles.insert(role).second) {
             err = "duplicate classpath role: " + role;
             return false;
@@ -979,41 +1172,6 @@ bool dump_manifest(JNIEnv* env, std::string& err) {
         cp_role_names[idx] = role;
         role_to_cp_idx[role] = idx;
     }
-
-    const std::array<std::pair<const char*, const char*>, 2> auto_roles{{
-        {"helper", "io.mazewall.ffi.internal.LiveStackBootstrap"},
-        {"enforcer", "io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap"},
-    }};
-    for (const auto& [role_name, anchor_class] : auto_roles) {
-        if (role_to_cp_idx.count(role_name) != 0) continue;
-        std::string anchor_path;
-        if (!resolve_class_codesource_realpath(env, anchor_class, anchor_path, err)) return false;
-        std::size_t matched_idx = cp_paths.size();
-        for (std::size_t i = 0; i < cp_paths.size(); ++i) {
-            if (cp_paths[i] == anchor_path) {
-                if (matched_idx != cp_paths.size()) {
-                    err = std::string("ambiguous classpath entries for role ") + role_name;
-                    return false;
-                }
-                matched_idx = i;
-            }
-        }
-        if (matched_idx == cp_paths.size()) {
-            err = std::string("classpath entry for auto-detected role ") + role_name + " not found: " + anchor_path;
-            return false;
-        }
-        if (!cp_role_names[matched_idx].empty()) {
-            err = std::string("auto-detected role ") + role_name + " collides with explicit role " + cp_role_names[matched_idx];
-            return false;
-        }
-        if (!used_roles.insert(role_name).second) {
-            err = std::string("duplicate classpath role: ") + role_name;
-            return false;
-        }
-        cp_role_names[matched_idx] = role_name;
-        role_to_cp_idx[role_name] = matched_idx;
-    }
-
     for (std::size_t i = 0; i < cp_paths.size(); ++i) {
         if (!cp_role_names[i].empty()) continue;
         std::string r = "cp_jar_" + std::to_string(i);
@@ -1044,15 +1202,28 @@ bool dump_manifest(JNIEnv* env, std::string& err) {
         }
     }
     for (const auto& [wcls, wrole] : effective_witnesses) {
-        const auto rit = role_to_cp_idx.find(wrole);
-        if (rit == role_to_cp_idx.end()) {
-            err = "witness role not in classpath: " + wrole + " for " + wcls;
-            return false;
-        }
         std::string actual_path;
         if (!resolve_class_codesource_realpath(env, wcls, actual_path, err)) return false;
-        if (actual_path != cp_paths[rit->second]) {
-            err = "witness " + wcls + " loaded from " + actual_path + ", expected role " + wrole + " at " + cp_paths[rit->second];
+        if (const auto mit = role_to_mp_idx.find(wrole); mit != role_to_mp_idx.end()) {
+            const char* expected_mod = wrole == "helper" ? "io.mazewall.platform"
+                : wrole == "enforcer" ? "io.mazewall.enforcer" : nullptr;
+            if (!expected_mod) {
+                err = "module-path witness role must be helper or enforcer: " + wrole + " for " + wcls;
+                return false;
+            }
+            if (actual_path != mp_paths[mit->second]) {
+                err = "witness " + wcls + " loaded from " + actual_path + ", expected role " + wrole + " at " + mp_paths[mit->second];
+                return false;
+            }
+            if (!verify_class_module(env, wcls, expected_mod, err)) return false;
+        } else if (const auto cit = role_to_cp_idx.find(wrole); cit != role_to_cp_idx.end()) {
+            if (actual_path != cp_paths[cit->second]) {
+                err = "witness " + wcls + " loaded from " + actual_path + ", expected role " + wrole + " at " + cp_paths[cit->second];
+                return false;
+            }
+            if (!verify_class_module(env, wcls, nullptr, err)) return false;
+        } else {
+            err = "witness role not in module-path or classpath: " + wrole + " for " + wcls;
             return false;
         }
     }
@@ -1102,6 +1273,17 @@ bool dump_manifest(JNIEnv* env, std::string& err) {
             << base64url_encode(pbuf) << "\t" << fsha << "\tsha256:" << fsha
             << "\t" << base64url_encode(spec.source) << "\n";
     }
+    // Module-path JARs
+    for (std::size_t i = 0; i < mp_paths.size(); ++i) {
+        std::string fsha;
+        if (!sha256_file(mp_paths[i], fsha)) {
+            err = "cannot hash module-path jar: " + mp_paths[i];
+            return false;
+        }
+        out << "ARTIFACT\t" << art_idx++ << "\t" << mp_role_names[i] << "\tfile\t"
+            << base64url_encode(mp_paths[i]) << "\t" << fsha << "\tsha256:" << fsha
+            << "\t" << base64url_encode(spec.source) << "\n";
+    }
     // Classpath JARs
     for (std::size_t i = 0; i < cp_paths.size(); ++i) {
         std::string fsha;
@@ -1112,6 +1294,9 @@ bool dump_manifest(JNIEnv* env, std::string& err) {
         out << "ARTIFACT\t" << art_idx++ << "\t" << cp_role_names[i] << "\tfile\t"
             << base64url_encode(cp_paths[i]) << "\t" << fsha << "\tsha256:" << fsha
             << "\t" << base64url_encode(spec.source) << "\n";
+    }
+    for (std::size_t i = 0; i < mp_role_names.size(); ++i) {
+        out << "MODULEPATH\t" << i << "\t" << mp_role_names[i] << "\n";
     }
     for (std::size_t i = 0; i < cp_role_names.size(); ++i) {
         out << "CLASSPATH\t" << i << "\t" << cp_role_names[i] << "\n";

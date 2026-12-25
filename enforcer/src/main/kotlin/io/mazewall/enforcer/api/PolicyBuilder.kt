@@ -128,6 +128,7 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor() {
             JvmClasspathPaths.resolve(
                 javaHome = System.getProperty("java.home"),
                 classPath = System.getProperty("java.class.path"),
+                modulePath = System.getProperty("jdk.module.path"),
             )
         return snapshotAsThreadLocal().apply {
             allowedFsReadPaths.addAll(resolved)

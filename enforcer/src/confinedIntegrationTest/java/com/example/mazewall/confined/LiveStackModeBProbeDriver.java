@@ -1,6 +1,8 @@
-package io.mazewall.ffi.internal;
+package com.example.mazewall.confined;
 
 import java.io.IOException;
+import java.lang.foreign.FunctionDescriptor;
+import java.lang.foreign.Linker;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
@@ -30,7 +32,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * Probe driver executed under libmazewall_manifest_probe.so to resolve libnio PLT slots and emit
  * Manifest v2, plus reflection-based enrollment helpers kept outside Kotlin test roots scanned by
- * VerifyTestReflectionRatchet.
+ * VerifyTestReflectionRatchet and outside io.mazewall.* so modular -cp isolation is proven.
  */
 public final class LiveStackModeBProbeDriver {
     public enum Mode {
@@ -121,6 +123,24 @@ public final class LiveStackModeBProbeDriver {
                     }
                 }
             };
+        }
+    }
+
+    public static void assertUntrustedBoundariesBlocked() {
+        try {
+            Linker.nativeLinker().downcallHandle(FunctionDescriptor.ofVoid());
+            throw new AssertionError("untrusted -cp code must not obtain FFM downcallHandle");
+        } catch (IllegalCallerException expected) {
+            // Expected under --enable-native-access=io.mazewall.platform --illegal-native-access=deny
+        }
+        try {
+            Class<?> bootstrap = Class.forName("io.mazewall.ffi.internal.LiveStackBootstrap");
+            bootstrap.getDeclaredMethod("probe0").invoke(null);
+            throw new AssertionError("untrusted -cp code must not access io.mazewall.ffi.internal");
+        } catch (IllegalAccessException expected) {
+            // Expected because io.mazewall.platform does not export io.mazewall.ffi.internal to unnamed modules
+        } catch (ReflectiveOperationException unexpected) {
+            throw new AssertionError("unexpected reflective failure", unexpected);
         }
     }
 
@@ -232,7 +252,7 @@ public final class LiveStackModeBProbeDriver {
             }
         }
         // Trigger libsyslookup.so and helper native library loads so Manifest v2 includes them.
-        java.lang.foreign.Linker.nativeLinker().defaultLookup().find("strlen");
+        Linker.nativeLinker().defaultLookup().find("strlen");
         ProcessHandle.current().pid();
         java.lang.management.ManagementFactory.getRuntimeMXBean().getInputArguments();
         java.nio.channels.SocketChannel.open(java.net.StandardProtocolFamily.UNIX).close();

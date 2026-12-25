@@ -37,6 +37,8 @@ public data class JvmChildSpec(
      * taken from the broker runtime.
      */
     val classpath: String? = null,
+    val modulePath: String? = null,
+    val mainModule: String? = null,
 )
 
 @MazewallInternal
@@ -63,9 +65,37 @@ public object JvmChildProcess {
 
     public fun commandLine(spec: JvmChildSpec): List<String> {
         val javaBin = System.getProperty("java.home") + "/bin/java"
-        val classpath = spec.classpath ?: System.getProperty("java.class.path")
         val args = mutableListOf<String>()
         args.add(javaBin)
+        if (spec.mainModule != null) {
+            val mp =
+                requireNotNull(spec.modulePath ?: System.getProperty("jdk.module.path")?.takeIf { it.isNotBlank() }) {
+                    "mainModule requires modulePath"
+                }
+            if (spec.enableNativeAccess) {
+                args.add("--enable-native-access=io.mazewall.platform")
+                args.add("--illegal-native-access=deny")
+                args.add("--sun-misc-unsafe-memory-access=deny")
+            }
+            args.add("-Xmx" + spec.maxHeap.removePrefix("-Xmx"))
+            if (spec.disableJvmci) {
+                args.add("-XX:+UnlockExperimentalVMOptions")
+                args.add("-XX:-EnableJVMCI")
+                args.add("-XX:-UseJVMCICompiler")
+            }
+            args.addAll(selectedJavaAgents(spec.javaAgents))
+            args.addAll(spec.extraJvmArgs)
+            args.add("--module-path=$mp")
+            if (!spec.classpath.isNullOrBlank()) {
+                args.add("-cp")
+                args.add(spec.classpath)
+            }
+            args.add("-m")
+            args.add("${spec.mainModule}/${spec.mainClass}")
+            args.addAll(spec.mainArgs)
+            return args
+        }
+        val classpath = spec.classpath ?: System.getProperty("java.class.path")
         if (spec.enableNativeAccess) {
             args.add("--enable-native-access=ALL-UNNAMED")
         }

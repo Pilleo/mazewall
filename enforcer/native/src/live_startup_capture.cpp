@@ -376,13 +376,44 @@ bool is_absent_conditional(const Manifest& manifest, const std::string& role_nam
     }
     return false;
 }
+bool valid_add_modules_arg(std::string_view arg) {
+    constexpr std::string_view kPrefix = "--add-modules=";
+    if (!arg.starts_with(kPrefix)) return false;
+    const auto body = arg.substr(kPrefix.size());
+    if (body.empty() || body.size() > 512) return false;
+    std::set<std::string_view> seen;
+    bool has_enforcer = false;
+    std::size_t pos = 0;
+    while (true) {
+        const auto comma = body.find(',', pos);
+        const auto token = comma == std::string_view::npos ? body.substr(pos) : body.substr(pos, comma - pos);
+        if (token.empty() || token.front() == '.' || token.back() == '.'
+                || token.find("..") != std::string_view::npos) {
+            return false;
+        }
+        if (token == "ALL-MODULE-PATH" || token == "ALL-SYSTEM" || token == "ALL-DEFAULT") {
+            return false;
+        }
+        for (char c : token) {
+            const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                || (c >= '0' && c <= '9') || c == '_' || c == '.';
+            if (!ok) return false;
+        }
+        if (seen.size() >= 16 || !seen.insert(token).second) return false;
+        if (token == "io.mazewall.enforcer") has_enforcer = true;
+        if (comma == std::string_view::npos) break;
+        pos = comma + 1;
+    }
+    return has_enforcer;
+}
 bool supported_launch_v2(const Manifest& manifest, std::string_view live_dir, bool explicit_live_dir) {
     if (!valid_live_dir_path(live_dir)) return false;
     std::size_t java_idx = 0, agent_idx = 0;
     if (!find_role(manifest, "java", java_idx) || !find_role(manifest, "agent", agent_idx)) return false;
     if (manifest.artifacts.size() < 9 || manifest.artifacts.size() > 640
-            || manifest.classpath_indices.size() < 2 || manifest.classpath_indices.size() > 512
-            || manifest.jvm_args.size() < 6 || manifest.jvm_args.size() > 64
+            || manifest.modulepath_indices.size() < 2 || manifest.modulepath_indices.size() > 512
+            || manifest.classpath_indices.size() < 1 || manifest.classpath_indices.size() > 512
+            || manifest.jvm_args.size() < 10 || manifest.jvm_args.size() > 64
             || manifest.process_args.size() < manifest.jvm_args.size() + 4
             || manifest.process_args.size() > 128
             || manifest.process_args[0] != manifest.artifacts[java_idx].path) return false;
@@ -391,15 +422,30 @@ bool supported_launch_v2(const Manifest& manifest, std::string_view live_dir, bo
     for (std::size_t i = 0; i < manifest.jvm_args.size(); ++i) {
         if (manifest.process_args[1 + i] != manifest.jvm_args[i]) return false;
     }
+    std::string expected_modulepath;
+    for (const auto idx : manifest.modulepath_indices) {
+        if (idx >= manifest.artifacts.size()) return false;
+        const auto& entry = manifest.artifacts[idx].path;
+        if (entry.find(':') != std::string::npos || entry.find('*') != std::string::npos) return false;
+        if (!expected_modulepath.empty()) expected_modulepath.push_back(':');
+        expected_modulepath += entry;
+    }
     const auto expected_agent = explicit_live_dir
         ? "-agentpath:" + agent_path + "=live-stack=only,live-dir=" + std::string(live_dir)
         : "-agentpath:" + agent_path + "=live-stack=only";
-    const std::array<std::string, 6> mandatory{
-        "-XX:+DisableAttachMechanism", "-XX:-EnableDynamicAgentLoading", "-Xshare:off",
-        "-XX:-EnableJVMCI", "--enable-native-access=ALL-UNNAMED", expected_agent};
+    const std::array<std::string, 9> mandatory{
+        "-XX:+DisableAttachMechanism",
+        "-XX:-EnableDynamicAgentLoading",
+        "-Xshare:off",
+        "-XX:-EnableJVMCI",
+        "--enable-native-access=io.mazewall.platform",
+        "--illegal-native-access=deny",
+        "--sun-misc-unsafe-memory-access=deny",
+        "--module-path=" + expected_modulepath,
+        expected_agent};
     static constexpr std::array<std::string_view, 17> allowed_exact_optionals{
         "-XX:+UnlockExperimentalVMOptions",
-        "--add-opens=java.base/sun.nio.fs=ALL-UNNAMED",
+        "--add-opens=java.base/sun.nio.fs=io.mazewall.enforcer",
         "-XX:-CreateCoredumpOnCrash",
         "-XX:+UseG1GC",
         "-XX:+UseZGC",
@@ -416,7 +462,8 @@ bool supported_launch_v2(const Manifest& manifest, std::string_view live_dir, bo
         "-XX:+DisableExplicitGC",
         "-XX:+ParallelRefProcEnabled",
     };
-    std::array<unsigned, 6> mandatory_seen{};
+    std::array<unsigned, 9> mandatory_seen{};
+    unsigned add_modules_seen = 0;
     std::set<std::string_view> seen_exact_optionals;
     std::set<std::string_view> seen_param_prefixes;
     std::set<std::string_view> seen_console_xlogs;
@@ -430,7 +477,9 @@ bool supported_launch_v2(const Manifest& manifest, std::string_view live_dir, bo
             if (arg == mandatory[i]) { ++mandatory_seen[i]; matched = true; break; }
         }
         if (matched) continue;
-        if (std::find(allowed_exact_optionals.begin(), allowed_exact_optionals.end(), view) != allowed_exact_optionals.end()) {
+        if (valid_add_modules_arg(view)) {
+            ++add_modules_seen;
+        } else if (std::find(allowed_exact_optionals.begin(), allowed_exact_optionals.end(), view) != allowed_exact_optionals.end()) {
             if (!seen_exact_optionals.insert(view).second) return false;
         } else if (view.starts_with(log_prefix)) {
             if (!seen_param_prefixes.insert(log_prefix).second || !safe_log_path(view.substr(log_prefix.size()))) return false;
@@ -471,6 +520,7 @@ bool supported_launch_v2(const Manifest& manifest, std::string_view live_dir, bo
         }
     }
     for (unsigned count : mandatory_seen) if (count != 1) return false;
+    if (add_modules_seen != 1) return false;
     const auto cp_index = manifest.jvm_args.size() + 1;
     if (manifest.process_args[cp_index] != "-cp") return false;
     std::string classpath;

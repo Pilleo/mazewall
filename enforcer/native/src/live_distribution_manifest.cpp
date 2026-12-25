@@ -220,19 +220,33 @@ bool parse_manifest_v2(const std::vector<std::vector<std::string>>& rows, std::s
         const auto it = role_index.find(std::string(name));
         if (it == role_index.end() || parsed.artifacts[it->second].is_elf) return false;
     }
+    std::set<std::string> mp_roles;
+    std::size_t mp_count = 0;
+    while (pos < rows.size() && rows[pos][0] == "MODULEPATH") {
+        const auto* r = row("MODULEPATH", 3);
+        if (!r || mp_count >= 512 || (*r)[1] != std::to_string(mp_count++)) return false;
+        const std::string& role_name = (*r)[2];
+        if (role_name == "release" || role_name == "modules") return false;
+        const auto it = role_index.find(role_name);
+        if (it == role_index.end() || parsed.artifacts[it->second].is_elf) return false;
+        if (!mp_roles.insert(role_name).second) return false;
+        parsed.modulepath_indices.push_back(it->second);
+    }
+    if (mp_count < 2 || !mp_roles.count("helper") || !mp_roles.count("enforcer")) return false;
     std::set<std::string> cp_roles;
     std::size_t cp_count = 0;
     while (pos < rows.size() && rows[pos][0] == "CLASSPATH") {
         const auto* r = row("CLASSPATH", 3);
         if (!r || cp_count >= 512 || (*r)[1] != std::to_string(cp_count++)) return false;
         const std::string& role_name = (*r)[2];
-        if (role_name == "release" || role_name == "modules") return false;
+        if (role_name == "release" || role_name == "modules"
+                || role_name == "helper" || role_name == "enforcer") return false;
         const auto it = role_index.find(role_name);
         if (it == role_index.end() || parsed.artifacts[it->second].is_elf) return false;
-        if (!cp_roles.insert(role_name).second) return false;
+        if (mp_roles.count(role_name) || !cp_roles.insert(role_name).second) return false;
         parsed.classpath_indices.push_back(it->second);
     }
-    if (cp_count < 2 || !cp_roles.count("helper") || !cp_roles.count("enforcer")) return false;
+    if (cp_count < 1) return false;
     constexpr std::array<std::pair<std::string_view, std::string_view>, 5> core_witnesses{{
         {"io.mazewall.ffi.internal.LiveStackBootstrap", "helper"},
         {"io.mazewall.ffi.internal.ProductionDeploymentVerifier", "helper"},
@@ -247,7 +261,7 @@ bool parse_manifest_v2(const std::vector<std::vector<std::string>>& rows, std::s
         std::string class_name;
         if (!decode((*r)[2], class_name) || !class_name_valid(class_name)) return false;
         const std::string& role_name = (*r)[3];
-        if (!cp_roles.count(role_name)) return false;
+        if (!cp_roles.count(role_name) && role_name != "helper" && role_name != "enforcer") return false;
         const auto idx = role_index.at(role_name);
         if (!seen_witnesses.emplace(class_name, role_name).second) return false;
         parsed.witnesses.push_back(Witness{std::move(class_name), parsed.artifacts[idx].role, idx});

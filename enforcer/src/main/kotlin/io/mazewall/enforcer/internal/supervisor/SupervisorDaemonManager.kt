@@ -408,6 +408,30 @@ internal class SupervisorDaemonManager
         throw selected
     }
 
+    private fun daemonLaunchSpec(
+        socketPath: String,
+        requested: PoolProvisioning,
+    ): JvmChildSpec {
+        val enforcerModule =
+            SupervisorDaemon::class.java.module
+                .takeIf { it.isNamed }
+                ?.name
+        val modulePath = if (enforcerModule != null) System.getProperty("jdk.module.path") else null
+        return JvmChildSpec(
+            mainClass = SupervisorDaemon::class.java.name,
+            mainArgs = when (requested) {
+                PoolProvisioning.Legacy -> listOf(socketPath)
+                PoolProvisioning.PrestartedConfined -> listOf(socketPath, "--confined-read-v1")
+            },
+            maxHeap = "64m",
+            javaAgents = JavaAgentSelection.JacocoOnly,
+            classpath = if (enforcerModule != null) "" else null,
+            modulePath = modulePath,
+            mainModule = enforcerModule,
+            extraJvmArgs = JvmChildProcess.HARDENED_DAEMON_JVM_ARGS + SupervisorPrewarmBudget.childArguments(System.getProperty(SupervisorPrewarmBudget.PROPERTY)),
+        )
+    }
+
     private fun startDaemon(
         startup: ChildStartupTransaction,
         requested: PoolProvisioning,
@@ -416,17 +440,7 @@ internal class SupervisorDaemonManager
         val socketDir = endpoint.dir
         val socketPath = endpoint.path
 
-        val spec =
-            JvmChildSpec(
-                mainClass = SupervisorDaemon::class.java.name,
-                mainArgs = when (requested) {
-                    PoolProvisioning.Legacy -> listOf(socketPath)
-                    PoolProvisioning.PrestartedConfined -> listOf(socketPath, "--confined-read-v1")
-                },
-                maxHeap = "64m",
-                javaAgents = JavaAgentSelection.JacocoOnly,
-                extraJvmArgs = JvmChildProcess.HARDENED_DAEMON_JVM_ARGS + SupervisorPrewarmBudget.childArguments(System.getProperty(SupervisorPrewarmBudget.PROPERTY)),
-            )
+        val spec = daemonLaunchSpec(socketPath, requested)
         val pbArgs = JvmChildProcess.commandLine(spec)
         logger.info("Spawning SupervisorDaemon: ${pbArgs.joinToString(" ")}")
 

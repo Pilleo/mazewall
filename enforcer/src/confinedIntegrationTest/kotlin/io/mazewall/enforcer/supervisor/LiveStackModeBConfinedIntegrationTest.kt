@@ -9,6 +9,9 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.TimeUnit
+import java.util.jar.JarEntry
+import java.util.jar.JarFile
+import java.util.jar.JarOutputStream
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
@@ -16,7 +19,8 @@ import kotlin.test.assertTrue
 
 /**
  * End-to-end real-kernel Mode B (`libmazewall_manifest_probe.so` + `libmazewall_live_stack.so`
- * + Manifest v2 + `/proc/self/map_files`) verification inside the confined helper container.
+ * + Manifest v2 + JPMS `--module-path` + `/proc/self/map_files`) verification inside the confined
+ * helper container.
  */
 class LiveStackModeBConfinedIntegrationTest {
     @TempDir
@@ -35,11 +39,11 @@ class LiveStackModeBConfinedIntegrationTest {
             "io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt" to "enforcer",
         )
 
-    private val cpRoles =
-        listOf("helper", "enforcer", "kotlin_stdlib", "coroutines_core", "slf4j_api", "app_fixture")
+    private val mpRoles =
+        listOf("helper", "enforcer", "kotlin_stdlib")
 
     @Test
-    fun `Manifest v2 probe and Mode B agent verify map_files and refuse tampered jar`() {
+    fun `Manifest v2 probe and Mode B agent verify module-path boundaries and refuse tampered jars`() {
         cleanLiveDir()
         try {
             val work = tempDir.toRealPath()
@@ -50,15 +54,9 @@ class LiveStackModeBConfinedIntegrationTest {
             val outsideFile = Files.writeString(work.resolve("outside.txt"), "forbidden").toRealPath()
             Files.createSymbolicLink(appDir.resolve("escape.txt"), outsideFile)
 
-            val originalCp = checkNotNull(ConfinedFixtureSupport.prebuiltHelperClasspath(includeChildEffects = true))
-            val stagedCp =
-                originalCp.mapIndexed { idx, src ->
-                    val role = cpRoles.getOrElse(idx) { "cp_jar_$idx" }
-                    val dst = work.resolve("$role.jar")
-                    Files.copy(src, dst, StandardCopyOption.REPLACE_EXISTING)
-                    dst.toRealPath()
-                }
-            val cpString = stagedCp.joinToString(File.pathSeparator)
+            val staged = stageModularJars(work)
+            val mpString = staged.modulePathJars.joinToString(File.pathSeparator)
+            val cpString = staged.appJar.toString()
 
             val javaBin = Path.of(System.getProperty("java.home"), "bin/java").toString()
             val baseVmArgs =
@@ -72,7 +70,11 @@ class LiveStackModeBConfinedIntegrationTest {
                     "-XX:MaxRAMPercentage=75.0",
                     "-Xlog:gc=info:stdout:time,level,tags",
                     "-Dapp.env=confined",
-                    "--enable-native-access=ALL-UNNAMED",
+                    "--enable-native-access=io.mazewall.platform",
+                    "--illegal-native-access=deny",
+                    "--sun-misc-unsafe-memory-access=deny",
+                    "--add-modules=io.mazewall.enforcer",
+                    "--module-path=$mpString",
                 )
 
             val specConf = work.resolve("spec.conf")
@@ -81,15 +83,13 @@ class LiveStackModeBConfinedIntegrationTest {
                     add("out_dir=$liveDir")
                     add("target_agent=$stagedAgent")
                     add("source=confined:mode-b-e2e")
-                    add("dump_class=io/mazewall/ffi/internal/LiveStackModeBProbeDriver")
-                    add("target_main=io.mazewall.ffi.internal.LiveStackModeBChild")
+                    add("dump_class=com/example/mazewall/confined/LiveStackModeBProbeDriver")
+                    add("target_main=com.example.mazewall.confined.LiveStackModeBChild")
                     add("target_arg=$stagedAgent")
                     add("target_arg=$appDir")
                     add("target_arg=$outsideFile")
-                    stagedCp.indices.forEach { idx ->
-                        val role = cpRoles.getOrElse(idx) { "cp_jar_$idx" }
-                        add("cp_role=$idx:$role")
-                    }
+                    mpRoles.forEachIndexed { idx, role -> add("mp_role=$idx:$role") }
+                    add("cp_role=0:app_fixture")
                     coreWitnesses.forEach { (cls, role) -> add("witness=$cls:$role") }
                 }
             Files.write(specConf, specLines)
@@ -101,7 +101,7 @@ class LiveStackModeBConfinedIntegrationTest {
                     add("-agentpath:$stagedProbe=$specConf")
                     add("-cp")
                     add(cpString)
-                    add("io.mazewall.ffi.internal.LiveStackModeBProbeDriver")
+                    add("com.example.mazewall.confined.LiveStackModeBProbeDriver")
                     coreWitnesses.forEach { (cls, _) -> add(cls) }
                 }
             val probeResult = runChild(probeCmd, work)
@@ -109,7 +109,7 @@ class LiveStackModeBConfinedIntegrationTest {
             assertTrue(Files.isRegularFile(manifestFile), "distribution.v1 was not generated")
             assertTrue(Files.isRegularFile(bindingFile), "startup-binding.v1 was not generated")
 
-            // 1. Happy path: Mode B verifies Manifest v2, /proc/self/map_files, 4 concurrent workers, ADDFD reads, denials, and clean drain.
+            // 1. Happy path: Mode B verifies Manifest v2, JPMS isolation, FFM denial, /proc/self/map_files, 4 workers, ADDFD reads, denials, and clean drain.
             val targetCmd =
                 buildList {
                     add(javaBin)
@@ -117,23 +117,33 @@ class LiveStackModeBConfinedIntegrationTest {
                     add("-agentpath:$stagedAgent=live-stack=only")
                     add("-cp")
                     add(cpString)
-                    add("io.mazewall.ffi.internal.LiveStackModeBChild")
+                    add("com.example.mazewall.confined.LiveStackModeBChild")
                     add(stagedAgent.toString())
                     add(appDir.toString())
                     add(outsideFile.toString())
                 }
             val validResult = runChild(targetCmd, work)
             assertEquals(0, validResult.exitCode, "Mode B child failed: ${validResult.output}")
+            assertTrue(validResult.output.contains("MODE_B_JPMS_FFM_BOUNDARY_OK"), validResult.output)
             assertTrue(validResult.output.contains("MODE_B_CONFINED_ADDFD_OK"), validResult.output)
             assertTrue(validResult.output.contains("MODE_B_CONFINED_OK"), validResult.output)
 
-            // 2. Negative path: flipping 1 byte in a staged JAR must fail closed on startup.
-            val appJar = stagedCp.last()
-            val bytes = Files.readAllBytes(appJar)
-            bytes[bytes.size - 1] = (bytes[bytes.size - 1].toInt() xor 0xFF).toByte()
-            Files.write(appJar, bytes)
-            val tamperedResult = runChild(targetCmd, work)
-            assertNotEquals(0, tamperedResult.exitCode, "Tampered JAR must be refused: ${tamperedResult.output}")
+            // 2. Negative path A: flipping 1 byte in classpath app_fixture.jar must fail closed on startup.
+            val appBytes = Files.readAllBytes(staged.appJar)
+            val origAppBytes = appBytes.copyOf()
+            appBytes[appBytes.size - 1] = (appBytes[appBytes.size - 1].toInt() xor 0xFF).toByte()
+            Files.write(staged.appJar, appBytes)
+            val tamperedAppResult = runChild(targetCmd, work)
+            assertNotEquals(0, tamperedAppResult.exitCode, "Tampered classpath JAR must be refused: ${tamperedAppResult.output}")
+            Files.write(staged.appJar, origAppBytes)
+
+            // 3. Negative path B: flipping 1 byte in module-path enforcer.jar must fail closed on startup.
+            val enforcerJar = staged.modulePathJars[1]
+            val enforcerBytes = Files.readAllBytes(enforcerJar)
+            enforcerBytes[enforcerBytes.size - 1] = (enforcerBytes[enforcerBytes.size - 1].toInt() xor 0xFF).toByte()
+            Files.write(enforcerJar, enforcerBytes)
+            val tamperedModResult = runChild(targetCmd, work)
+            assertNotEquals(0, tamperedModResult.exitCode, "Tampered module-path JAR must be refused: ${tamperedModResult.output}")
         } finally {
             cleanLiveDir()
         }
@@ -152,15 +162,9 @@ class LiveStackModeBConfinedIntegrationTest {
         val outsideFile = Files.writeString(work.resolve("outside.txt"), "forbidden").toRealPath()
         Files.createSymbolicLink(appDir.resolve("escape.txt"), outsideFile)
 
-        val originalCp = checkNotNull(ConfinedFixtureSupport.prebuiltHelperClasspath(includeChildEffects = true))
-        val stagedCp =
-            originalCp.mapIndexed { idx, src ->
-                val role = cpRoles.getOrElse(idx) { "cp_jar_$idx" }
-                val dst = work.resolve("$role.jar")
-                Files.copy(src, dst, StandardCopyOption.REPLACE_EXISTING)
-                dst.toRealPath()
-            }
-        val cpString = stagedCp.joinToString(File.pathSeparator)
+        val staged = stageModularJars(work)
+        val mpString = staged.modulePathJars.joinToString(File.pathSeparator)
+        val cpString = staged.appJar.toString()
 
         val javaBin = Path.of(System.getProperty("java.home"), "bin/java").toString()
         val baseVmArgs =
@@ -170,7 +174,11 @@ class LiveStackModeBConfinedIntegrationTest {
                 "-Xshare:off",
                 "-XX:+UnlockExperimentalVMOptions",
                 "-XX:-EnableJVMCI",
-                "--enable-native-access=ALL-UNNAMED",
+                "--enable-native-access=io.mazewall.platform",
+                "--illegal-native-access=deny",
+                "--sun-misc-unsafe-memory-access=deny",
+                "--add-modules=io.mazewall.enforcer",
+                "--module-path=$mpString",
             )
 
         val specConf = work.resolve("spec-custom.conf")
@@ -180,8 +188,8 @@ class LiveStackModeBConfinedIntegrationTest {
                 add("live_dir=$customLiveDir")
                 add("target_agent=$stagedAgent")
                 add("source=confined:mode-b-custom-live-dir")
-                add("dump_class=io/mazewall/ffi/internal/LiveStackModeBProbeDriver")
-                add("target_main=io.mazewall.ffi.internal.LiveStackModeBChild")
+                add("dump_class=com/example/mazewall/confined/LiveStackModeBProbeDriver")
+                add("target_main=com.example.mazewall.confined.LiveStackModeBChild")
                 add("target_arg=$stagedAgent")
                 add("target_arg=$appDir")
                 add("target_arg=$outsideFile")
@@ -195,7 +203,7 @@ class LiveStackModeBConfinedIntegrationTest {
                 add("-agentpath:$stagedProbe=$specConf")
                 add("-cp")
                 add(cpString)
-                add("io.mazewall.ffi.internal.LiveStackModeBProbeDriver")
+                add("com.example.mazewall.confined.LiveStackModeBProbeDriver")
                 coreWitnesses.forEach { (cls, _) -> add(cls) }
             }
         val probeResult = runChild(probeCmd, work)
@@ -216,7 +224,7 @@ class LiveStackModeBConfinedIntegrationTest {
                 add("-agentpath:$stagedAgent=live-stack=only,live-dir=$dir")
                 add("-cp")
                 add(cpString)
-                add("io.mazewall.ffi.internal.LiveStackModeBChild")
+                add("com.example.mazewall.confined.LiveStackModeBChild")
                 add(stagedAgent.toString())
                 add(appDir.toString())
                 add(outsideFile.toString())
@@ -225,6 +233,7 @@ class LiveStackModeBConfinedIntegrationTest {
         // Happy path with custom live-dir.
         val validResult = runChild(targetCmdFor(customLiveDir), work)
         assertEquals(0, validResult.exitCode, "Mode B custom live-dir child failed: ${validResult.output}")
+        assertTrue(validResult.output.contains("MODE_B_JPMS_FFM_BOUNDARY_OK"), validResult.output)
         assertTrue(validResult.output.contains("MODE_B_CONFINED_ADDFD_OK"), validResult.output)
         assertTrue(validResult.output.contains("MODE_B_CONFINED_OK"), validResult.output)
 
@@ -263,6 +272,46 @@ class LiveStackModeBConfinedIntegrationTest {
         } finally {
             Files.setPosixFilePermissions(customBinding, PosixFilePermissions.fromString("rw-r--r--"))
         }
+    }
+
+    private data class StagedModularJars(
+        val modulePathJars: List<Path>,
+        val appJar: Path,
+    )
+
+    private fun stageModularJars(work: Path): StagedModularJars {
+        val originalCp = checkNotNull(ConfinedFixtureSupport.prebuiltHelperClasspath(includeChildEffects = true))
+        val modulePathJars =
+            mpRoles.mapIndexed { idx, role ->
+                val dst = work.resolve("$role.jar")
+                Files.copy(originalCp[idx], dst, StandardCopyOption.REPLACE_EXISTING)
+                dst.toRealPath()
+            }
+        val appJar = work.resolve("app_fixture.jar")
+        extractPackageJar(originalCp.last(), "com/example/mazewall/confined/", appJar)
+        return StagedModularJars(modulePathJars, appJar.toRealPath())
+    }
+
+    private fun extractPackageJar(
+        sourceJar: Path,
+        entryPrefix: String,
+        destJar: Path,
+    ) {
+        var count = 0
+        JarFile(sourceJar.toFile()).use { src ->
+            JarOutputStream(Files.newOutputStream(destJar)).use { out ->
+                val entries = src.entries()
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    if (entry.isDirectory || !entry.name.startsWith(entryPrefix) || !entry.name.endsWith(".class")) continue
+                    out.putNextEntry(JarEntry(entry.name))
+                    src.getInputStream(entry).use { it.copyTo(out) }
+                    out.closeEntry()
+                    count++
+                }
+            }
+        }
+        check(count > 0) { "no classes found under $entryPrefix in $sourceJar" }
     }
 
     private fun copyRequired(

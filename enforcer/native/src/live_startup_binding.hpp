@@ -61,6 +61,7 @@ struct Manifest final {
     std::vector<Artifact> artifacts;
     std::vector<Witness> witnesses;
     std::array<bool, 2> conditional_images{};
+    std::vector<std::size_t> modulepath_indices;
     std::vector<std::size_t> classpath_indices;
     std::vector<ConditionalImageEntry> conditional_roles;
     std::vector<std::uint32_t> routes;

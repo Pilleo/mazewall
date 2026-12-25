@@ -322,7 +322,11 @@ public final class LiveStackContextWorkload {
         }
         if (args[0].equals("retransform_only") || args[0].equals("retransform_shared")) {
             var vmArgs = java.lang.management.ManagementFactory.getRuntimeMXBean().getInputArguments();
-            ProductionDeploymentVerifier.checkNoForbiddenVmArguments(vmArgs, true, "retransform");
+            // Unprotected classpath fixture CTest uses ALL-UNNAMED; exclude only those two harness flags before strict check.
+            var checkedArgs = vmArgs.stream()
+                .filter(a -> !a.equals("--enable-native-access=ALL-UNNAMED") && !a.equals("--add-opens=java.base/sun.nio.fs=ALL-UNNAMED"))
+                .toList();
+            ProductionDeploymentVerifier.checkNoForbiddenVmArguments(checkedArgs, true, "retransform");
             require(vmArgs.stream().filter(a -> a.startsWith("-javaagent:")).count() == 1, "single javaagent");
             assertUnready(args[1]);
             require(control0(54, 0, identity) == 0, "jni test retransform deployment");
