@@ -73,9 +73,14 @@ Skills live in `.agents/skills/` and are loaded when their task applies; do not 
 
 ## Pull request workflow
 
-- Do not push directly to the default branch. Use a scoped pull request and preserve unrelated work.
+- Do not push directly to the default branch (`master`). Use a scoped pull request and preserve unrelated work.
 - Preserve serial PR merge handling and reject a task diff that escapes its declared scope.
 - Coordinate concurrent agents so they do not mutate the same worktree without explicit assignment.
+- For parallel multi-machine work:
+  - Run `./scripts/adkw setup-git` once per machine checkout to enable `rerere` and the `merge.ours-regen` driver for `docs/architecture/atlas.md`.
+  - Run `./scripts/adkw pr-overlaps <target-path-or-dir>...` before editing shared modules or `docs/architecture/*.md`, and push an early Draft PR (`gh pr create --draft`) so peer agents see claimed files.
+  - Never hand-resolve conflicts in `docs/architecture/atlas.md` or `*/api/*.api`; after rebasing onto `origin/master` (`git fetch origin master && git rebase origin/master`), keep `origin/master`'s `atlas.md` (`git checkout --theirs docs/architecture/atlas.md` if the driver is unconfigured) and regenerate via `./gradlew updateArchitectureAtlas updateKotlinAbi`.
+  - Rebase onto `origin/master` and re-verify before merging (`master` enforces strict up-to-date status checks).
 
 ## Verification
 
@@ -116,6 +121,8 @@ Verification efficiency defaults:
 ./scripts/adkw backlog
 ./scripts/adkw check-backlog
 ./scripts/adkw new-issue --title "<title>"
+./scripts/adkw setup-git
+./scripts/adkw pr-overlaps <path-or-prefix>...
 ```
 
 <!-- jbcontext-instructions-start -->

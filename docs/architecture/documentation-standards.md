@@ -1,7 +1,7 @@
 ---
 status: active
 owner_packages: ["io.mazewall.build"]
-last_verified: 2026-12-15
+last_verified: 2026-12-25
 ---
 
 # Mazewall Documentation & Harness Standards
@@ -56,3 +56,10 @@ internal object BpfFilter { ... }
 - Use `./scripts/sg.sh` (`ast-grep`) for structural searches and `jbcontext` (`code_search`) for semantic discovery instead of legacy removed `adkw slice`/`blast-radius` commands.
 - Write ephemeral scratch files, test dumps, or drafts inside `build/scratch/` (gitignored), never inside `.claude/`, `.codex/`, `.superpowers/`, or tracked docs.
 - Versioned Git documentation (`AGENTS.md`, `docs/architecture/`, `docs/decisions/`) is authoritative over any external agent memory (`agentmemory`).
+
+## Parallel Branch & Generated-Doc Merge Hygiene
+
+- `.gitattributes` configures `docs/internals/backlog/*.md merge=union` for conflict-free concurrent backlog entries and `docs/architecture/atlas.md merge=ours-regen` for the generated boundary atlas.
+- Run `./scripts/adkw setup-git` once per machine checkout to register `merge.ours-regen.driver=true` and `rerere.enabled=true` locally. Without that driver, Git falls back to standard 3-way merge (`git checkout --theirs docs/architecture/atlas.md` during rebase).
+- Never hand-resolve conflicts in `docs/architecture/atlas.md` or `*/api/*.api`; after rebasing onto `origin/master`, regenerate them via `./gradlew updateArchitectureAtlas updateKotlinAbi` so `:verifyArchitectureAtlas` and `:checkKotlinAbi` pass.
+- Before editing shared modules or architecture docs in parallel across machines, run `./scripts/adkw pr-overlaps <path-or-prefix>...` to detect overlapping open/draft PRs, and open a Draft PR early to publish your claimed paths.
