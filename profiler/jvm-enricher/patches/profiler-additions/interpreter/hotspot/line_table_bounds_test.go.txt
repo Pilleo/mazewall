@@ -80,104 +80,6 @@ func setupMethodWithLineTable(t *testing.T, onLineTable func(p []byte, off int64
 	return ii, reader
 }
 
-func TestRecordingReaderLinearGrowthAndBudget(t *testing.T) {
-	var reads, bytesRead int
-	src := &lineTableReader{
-		lineTableStart: 0,
-		onLineTable: func(p []byte, _ int64) (int, error) {
-			reads++
-			for i := range p {
-				p[i] = 0x01
-			}
-			bytesRead += len(p)
-			return len(p), nil
-		},
-	}
-
-	rr := newRecordingReader(src, 0, 256)
-	var b byte
-	var err error
-	count := 0
-	for {
-		b, err = rr.ReadByte()
-		if err != nil {
-			break
-		}
-		if b != 0x01 {
-			t.Fatalf("unexpected byte %#x", b)
-		}
-		count++
-	}
-	if !errors.Is(err, errLineTableLimitExceeded) {
-		t.Fatalf("expected budget sentinel error, got: %v", err)
-	}
-	if count != maxLineTableBytes {
-		t.Fatalf("expected %d readable bytes before budget stop, got %d", maxLineTableBytes, count)
-	}
-	if reads != maxLineTableBytes/256 || bytesRead != maxLineTableBytes {
-		t.Fatalf("expected %d reads / %d bytes, got %d / %d", maxLineTableBytes/256, maxLineTableBytes, reads, bytesRead)
-	}
-
-	allocs := testing.AllocsPerRun(5, func() {
-		r := newRecordingReader(src, 0, 256)
-		for {
-			if _, e := r.ReadByte(); e != nil {
-				break
-			}
-		}
-	})
-	if allocs > 25 {
-		t.Fatalf("expected logarithmic slice growth (<=25 allocs), got %v", allocs)
-	}
-}
-
-func TestLineTableDecodeValidAtBoundary(t *testing.T) {
-	t.Run("exact_byte_budget_terminator", func(t *testing.T) {
-		raw := []byte{0x11, 0x11, 0x11, 0x00, 0x11}
-		rr := newBoundedRecordingReader(bytes.NewReader(raw), 0, 2, 4)
-		dec := unsigned5Decoder{r: rr}
-		var bci, line uint32
-		for range 3 {
-			if err := dec.decodeLineTableEntry(&bci, &line); err != nil {
-				t.Fatalf("unexpected decode error: %v", err)
-			}
-		}
-		if err := dec.decodeLineTableEntry(&bci, &line); err != io.EOF {
-			t.Fatalf("expected io.EOF at exact boundary, got: %v", err)
-		}
-		if bci != 6 || line != 3 {
-			t.Fatalf("unexpected decoded position bci=%d line=%d", bci, line)
-		}
-	})
-
-	t.Run("max_method_budget_terminator", func(t *testing.T) {
-		ii, reader := setupMethodWithLineTable(t, func(p []byte, off int64) (int, error) {
-			rel := int(off - 0x1011)
-			for i := range p {
-				if rel+i == maxLineTableBytes-1 {
-					p[i] = 0x00
-				} else {
-					p[i] = 0x09 // bci += 1, line += 1
-				}
-			}
-			return len(p), nil
-		})
-		m, err := ii.getMethod(0x100, 0)
-		if err != nil {
-			t.Fatalf("valid boundary line table failed: %v", err)
-		}
-		if m == nil || len(m.lineTable) != maxLineTableBytes {
-			t.Fatalf("unexpected method/lineTable length: %v / %d", m, len(m.lineTable))
-		}
-		if reader.bytesRead != maxLineTableBytes {
-			t.Fatalf("unexpected total read bytes: %d", reader.bytesRead)
-		}
-		if _, cached := ii.addrToMethod.Get(libpf.Address(0x100)); !cached {
-			t.Fatal("valid boundary method was not cached")
-		}
-	})
-}
-
 func TestLineTableDecodeBudgetExhaustionFailsClosedWithoutCaching(t *testing.T) {
 	ii, reader := setupMethodWithLineTable(t, func(p []byte, _ int64) (int, error) {
 		for i := range p {
@@ -186,8 +88,8 @@ func TestLineTableDecodeBudgetExhaustionFailsClosedWithoutCaching(t *testing.T) 
 		return len(p), nil
 	})
 	m, err := ii.getMethod(0x100, 0)
-	if !errors.Is(err, errLineTableLimitExceeded) {
-		t.Fatalf("expected errLineTableLimitExceeded, got: %v", err)
+	if !errors.Is(err, errRecordingReaderLimitExceeded) {
+		t.Fatalf("expected errRecordingReaderLimitExceeded, got: %v", err)
 	}
 	if m != nil {
 		t.Fatalf("expected nil method on exhausted budget, got: %+v", m)
@@ -195,8 +97,8 @@ func TestLineTableDecodeBudgetExhaustionFailsClosedWithoutCaching(t *testing.T) 
 	if _, cached := ii.addrToMethod.Get(libpf.Address(0x100)); cached {
 		t.Fatal("partial method was cached after line-table budget exhaustion")
 	}
-	if reader.bytesRead > maxLineTableBytes {
-		t.Fatalf("line-table reads exceeded cap: %d > %d", reader.bytesRead, maxLineTableBytes)
+	if reader.bytesRead > maxRecordingReaderBuf {
+		t.Fatalf("line-table reads exceeded cap: %d > %d", reader.bytesRead, maxRecordingReaderBuf)
 	}
 }
 

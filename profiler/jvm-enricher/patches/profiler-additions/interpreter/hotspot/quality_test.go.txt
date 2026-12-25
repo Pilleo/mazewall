@@ -36,7 +36,7 @@ func qualityInstance(t *testing.T) (*hotspotInstance, *hotspotMethod) {
 		t.Fatal(err)
 	}
 	ii := i.(*hotspotInstance)
-	m := &hotspotMethod{constMethodAddr: 0x200, methodName: libpf.Intern("fixture.leaf"), bytecodeSize: 16, lineTable: []byte{0}}
+	m := &hotspotMethod{constMethodCheck: 0x200 >> 3, methodName: libpf.Intern("fixture.leaf"), bytecodeSize: 16, lineTable: []byte{0}}
 	ii.addrToMethod.Add(0x100, m)
 	return ii, m
 }
@@ -136,7 +136,7 @@ func TestHotSpotQualityMalformedScopes(t *testing.T) {
 			}
 			originalReader := ii.rm.ReaderAt
 			if tc.name == "unreadable method" {
-				ii.rm.ReaderAt = identityReader(func([]byte, int64) (int, error) { return 0, syscall.EIO })
+				ii.rm.ReaderAt = qualityReaderFunc(func([]byte, int64) (int, error) { return 0, syscall.EIO })
 				defer func() { ii.rm.ReaderAt = originalReader }()
 			}
 			var frames libpf.Frames
@@ -203,6 +203,10 @@ func TestHotSpotQualityCapturedSubtypes(t *testing.T) {
 		}
 	}
 }
+
+type qualityReaderFunc func([]byte, int64) (int, error)
+
+func (f qualityReaderFunc) ReadAt(p []byte, off int64) (int, error) { return f(p, off) }
 
 func FuzzHotSpotScopePC(f *testing.F) {
 	f.Add([]byte{}, uint16(12), uint16(0), uint16(4), int32(10))
