@@ -2,7 +2,6 @@ import io.mazewall.build.ConfinedFixtureClasspathArgumentProvider
 import io.mazewall.build.ConfinedLaneFingerprintTask
 import io.mazewall.build.FocusedTestTasks
 import io.mazewall.build.KernelEnvironmentFingerprint
-import io.mazewall.build.ManagedT4FixtureArgumentProvider
 import io.mazewall.build.MapFilesAccessCheckAction
 import io.mazewall.build.configureJpmsModule
 import io.mazewall.build.registerKernelSourceSet
@@ -358,6 +357,7 @@ val managedLayoutFixtureJar =
             include("io/mazewall/ffi/internal/OwnedStackScopingPackagedFixture*.class")
             include("io/mazewall/ffi/internal/OwnedStackScopingPackagedWorkload.class")
             include("io/mazewall/ffi/internal/OwnedStackScopingPackagedBridge*.class")
+            include("io/mazewall/ffi/internal/ManagedLayoutTestVerifier*.class")
         }
     }
 
@@ -390,13 +390,6 @@ tasks.named<Test>("test") {
             it.parallelism.set(probeParallelism)
         },
     )
-    filter {
-        excludeTestsMatching("io.mazewall.ffi.internal.OwnedStackScopingPackagedAccessTest.managed t4 fixture proves checked original native ownership")
-        excludeTestsMatching("io.mazewall.ffi.internal.OwnedStackScopingPackagedAccessTest.managed t4 fixture rejects invalid actual associations")
-        excludeTestsMatching("io.mazewall.ffi.internal.OwnedStackScopingPackagedAccessTest.managed t4 fixture rejects duplicate nested helper class")
-        excludeTestsMatching("io.mazewall.ffi.internal.OwnedStackScopingPackagedAccessTest.managed t4 fixture preserves checked helper history retirement")
-    }
-    dependsOn(tasks.named("jar"), managedLayoutFixtureJar)
     jvmArgumentProviders.add(
         objects.newInstance(io.mazewall.build.ManagedFixtureClasspathArgumentProvider::class.java).also { fixtureArgs ->
             fixtureArgs.platformJar.from(resolvedPlatformJar)
@@ -405,65 +398,4 @@ tasks.named<Test>("test") {
             fixtureArgs.runtimeFiles.from(configurations.runtimeClasspath)
         },
     )
-}
-
-// Explicit fixture-only task. It is not wired into test, check, or production classpaths.
-val managedT4FixtureEnabled =
-    when (val value = providers.gradleProperty("mazewallManagedT4Fixture").orNull) {
-        null, "false" -> false
-        "true" -> true
-        else -> error("mazewallManagedT4Fixture must be true or false; got '$value'")
-    }
-
-if (managedT4FixtureEnabled) {
-    val managedT4PlatformFixture =
-        configurations.create("managedT4PlatformFixture") {
-            isCanBeConsumed = false
-            isCanBeResolved = true
-            isTransitive = false
-            resolutionStrategy.deactivateDependencyLocking()
-        }
-    dependencies {
-        add("managedT4PlatformFixture", project(mapOf("path" to ":platform", "configuration" to "managedT4FixtureElements")))
-    }
-    val managedT4FixtureFiles: FileCollection = files(managedT4PlatformFixture)
-    val projectRootDir = layout.projectDirectory.asFile
-
-    fun resolveT4Property(name: String): Provider<String> =
-        providers.gradleProperty(name).map { raw ->
-            projectRootDir
-                .toPath()
-                .resolve(raw)
-                .toFile()
-                .canonicalPath
-        }
-
-    val managedLayoutFixtureJarFile = managedLayoutFixtureJar.flatMap { it.archiveFile }
-
-    tasks.register<Test>("managedT4FixtureTest") {
-        group = "verification"
-        description = "Runs the separately authorized synthetic managed t4 native fixture."
-        dependsOn(tasks.named("testClasses"), tasks.named("jar"), managedLayoutFixtureJar)
-        testClassesDirs = sourceSets["test"].output.classesDirs
-        classpath = sourceSets["test"].runtimeClasspath
-        filter {
-            includeTestsMatching("io.mazewall.ffi.internal.OwnedStackScopingPackagedAccessTest.managed t4 fixture proves checked original native ownership")
-            includeTestsMatching("io.mazewall.ffi.internal.OwnedStackScopingPackagedAccessTest.managed t4 fixture rejects invalid actual associations")
-            includeTestsMatching("io.mazewall.ffi.internal.OwnedStackScopingPackagedAccessTest.managed t4 fixture rejects duplicate nested helper class")
-            includeTestsMatching("io.mazewall.ffi.internal.OwnedStackScopingPackagedAccessTest.managed t4 fixture preserves checked helper history retirement")
-        }
-        jvmArgumentProviders.add(
-            objects.newInstance(ManagedT4FixtureArgumentProvider::class.java).apply {
-                fixtureFiles.from(managedT4FixtureFiles)
-                enforcerJar.set(tasks.named<Jar>("jar").flatMap { it.archiveFile })
-                managedLayoutFixtureJar.set(managedLayoutFixtureJarFile)
-                runtimeFiles.from(configurations.named("runtimeClasspath"))
-                expectedPath.set(resolveT4Property("mazewallT4Expected"))
-                agentPath.set(resolveT4Property("mazewallT4Agent"))
-                vmArgumentsPath.set(resolveT4Property("mazewallT4VmArguments"))
-                supportManifestPath.set(resolveT4Property("mazewallT4SupportManifest"))
-                applicationRootPath.set(resolveT4Property("mazewallT4ApplicationRoot"))
-            },
-        )
-    }
 }

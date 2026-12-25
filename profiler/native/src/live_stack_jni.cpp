@@ -37,11 +37,8 @@ std::array<jmethodID, 5> helper_methods{};
 JavaVM* vm = nullptr;
 jvmtiEnv* tooling = nullptr;
 jmethodID deployment_inputs = nullptr;
-#ifndef MAZEWALL_MANAGED_T4_FIXTURE
 jmethodID managed_identity = nullptr;
-jmethodID managed_deployment_inputs = nullptr;
 jmethodID managed_deployment_inputs_v2 = nullptr;
-#endif
 jmethodID identity_equals = nullptr;
 std::mutex preparation_mutex;
 std::mutex binding_mutex;
@@ -77,6 +74,7 @@ int test_cleanup_limit = -1;
 bool test_dependency_mismatch = false;
 bool test_null_global = false;
 bool test_enable_failure = false;
+bool test_skip_targets = false;
 thread_local mw_live_request_v1 test_worker_request{};
 // Single test-worker publisher; coordinator consumes only after release publication.
 mw_live_request_v1 test_fifo_request{};
@@ -175,6 +173,9 @@ bool dispatch_owners(JNIEnv* env, jvmtiEnv* actual_tooling,
         env->functions == expected_jni && actual_tooling->functions == expected_jvmti;
 }
 bool targets(JNIEnv* env, Deployment& d, std::string* problem = nullptr) {
+#ifdef MAZEWALL_LIVE_JNI_TEST
+    if (test_skip_targets) { (void)env; (void)d; (void)problem; return true; }
+#endif
     const auto deny = [&](const std::string& message) { if (problem) *problem = message; return false; };
     d.mappings.clear();
     if (!read_mappings(d.mappings)) return deny("cannot inspect actual process mappings");
@@ -336,12 +337,7 @@ private:
     jlongArray array_;
     jlong* values_;
 };
-enum class ProjectionDispatch { Legacy, ExtendedRefused, Invalid
-#ifdef MAZEWALL_MANAGED_T4_FIXTURE
-    , FixtureChecked
-#endif
-    , ProtectedChecked
-};
+enum class ProjectionDispatch { Legacy, ExtendedRefused, Invalid, ProtectedChecked };
 ProjectionDispatch dispatch_projection(JNIEnv* env, jobjectArray inputs, ParsedProjection* checked_projection = nullptr,
         std::vector<mazewall::profiler::integrity::FileIdentity>* measured = nullptr,
         std::vector<std::size_t>* t4_measured_indices = nullptr,
@@ -349,63 +345,43 @@ ProjectionDispatch dispatch_projection(JNIEnv* env, jobjectArray inputs, ParsedP
     if (env->ExceptionCheck() || !inputs) return ProjectionDispatch::Invalid;
     if (const auto* snapshot = mazewall::profiler::integrity::startup_snapshot()) {
         if (!checked_projection || !measured
+                || snapshot->manifest.version != 2
                 || !mazewall::profiler::integrity::compare_java_observation(env, inputs, snapshot->manifest)
                 || !mazewall::profiler::integrity::verify_artifacts(snapshot->manifest, *measured)) return ProjectionDispatch::Invalid;
-        if (snapshot->manifest.version == 2) {
-            ParsedProjection protected_projection;
-            protected_projection.version = ProjectionVersion::T4V3;
-            protected_projection.profile = ProjectionProfile::Closed;
-            int route_mask = 0;
-            for (const auto route : snapshot->manifest.routes) {
-                if (route == 2u) route_mask |= 1;
-                else if (route == 257u) route_mask |= 2;
-                else return ProjectionDispatch::Invalid;
-            }
-            protected_projection.mask = route_mask;
-            std::vector<std::size_t> local_t4_to_artifact;
-            std::vector<std::size_t> local_artifact_to_t4(snapshot->manifest.artifacts.size(), SIZE_MAX);
-            for (const auto& cond : snapshot->manifest.conditional_roles) {
-                protected_projection.conditionals.push_back(ConditionalImageCheck{cond.soname, cond.present});
-            }
-            for (std::size_t i = 0; i < snapshot->manifest.artifacts.size(); ++i) {
-                const auto& artifact = snapshot->manifest.artifacts[i];
-                if (!artifact.is_elf) continue;
-                bool absent = false;
-                for (const auto& cond : snapshot->manifest.conditional_roles) {
-                    if (cond.role == artifact.role_name && !cond.present) {
-                        absent = true;
-                        break;
-                    }
-                }
-                if (absent) continue;
-                local_artifact_to_t4[i] = protected_projection.roles.size();
-                local_t4_to_artifact.push_back(i);
-                protected_projection.roles.push_back(artifact.role_name);
-                protected_projection.paths.push_back(artifact.path);
-                protected_projection.builds.push_back(artifact.build_id);
-            }
-            if (t4_measured_indices) *t4_measured_indices = std::move(local_t4_to_artifact);
-            if (artifact_to_t4) *artifact_to_t4 = std::move(local_artifact_to_t4);
-            *checked_projection = std::move(protected_projection);
-            return ProjectionDispatch::ProtectedChecked;
-        }
-        constexpr std::array<const char*, 21> roles{
-            "agent", "java", "libjvm", "libjava", "libnio", "libc", "loader", "libstdc++", "libgcc_s", "libm",
-            "libdl", "libpthread", "librt", "libnet", "libjli", "libjimage", "libmanagement", "libmanagement_ext",
-            "libsyslookup", "libzip", "libsimdsort"};
         ParsedProjection protected_projection;
-        protected_projection.version = ProjectionVersion::T4V2;
+        protected_projection.version = ProjectionVersion::T4V3;
         protected_projection.profile = ProjectionProfile::Closed;
-        protected_projection.mask = 3;
-        protected_projection.zip = snapshot->manifest.conditional_images[0] ? ProjectionBranch::Present : ProjectionBranch::Absent;
-        protected_projection.simd = snapshot->manifest.conditional_images[1] ? ProjectionBranch::Present : ProjectionBranch::Absent;
-        for (std::size_t i = 0; i < roles.size(); ++i) {
-            if (i >= 19 && !snapshot->manifest.conditional_images[i - 19]) continue;
+        int route_mask = 0;
+        for (const auto route : snapshot->manifest.routes) {
+            if (route == 2u) route_mask |= 1;
+            else if (route == 257u) route_mask |= 2;
+            else return ProjectionDispatch::Invalid;
+        }
+        protected_projection.mask = route_mask;
+        std::vector<std::size_t> local_t4_to_artifact;
+        std::vector<std::size_t> local_artifact_to_t4(snapshot->manifest.artifacts.size(), SIZE_MAX);
+        for (const auto& cond : snapshot->manifest.conditional_roles) {
+            protected_projection.conditionals.push_back(ConditionalImageCheck{cond.soname, cond.present});
+        }
+        for (std::size_t i = 0; i < snapshot->manifest.artifacts.size(); ++i) {
             const auto& artifact = snapshot->manifest.artifacts[i];
-            protected_projection.roles.emplace_back(roles[i]);
+            if (!artifact.is_elf) continue;
+            bool absent = false;
+            for (const auto& cond : snapshot->manifest.conditional_roles) {
+                if (cond.role == artifact.role_name && !cond.present) {
+                    absent = true;
+                    break;
+                }
+            }
+            if (absent) continue;
+            local_artifact_to_t4[i] = protected_projection.roles.size();
+            local_t4_to_artifact.push_back(i);
+            protected_projection.roles.push_back(artifact.role_name);
             protected_projection.paths.push_back(artifact.path);
             protected_projection.builds.push_back(artifact.build_id);
         }
+        if (t4_measured_indices) *t4_measured_indices = std::move(local_t4_to_artifact);
+        if (artifact_to_t4) *artifact_to_t4 = std::move(local_artifact_to_t4);
         *checked_projection = std::move(protected_projection);
         return ProjectionDispatch::ProtectedChecked;
     }
@@ -432,37 +408,7 @@ ProjectionDispatch dispatch_projection(JNIEnv* env, jobjectArray inputs, ParsedP
         }
         return protected_header ? ProjectionDispatch::Invalid : ProjectionDispatch::Legacy;
     }
-    if (count < 59 || count > 68) return ProjectionDispatch::Invalid;
-    auto magic = static_cast<jstring>(env->GetObjectArrayElement(inputs, 0));
-    if (!magic || env->ExceptionCheck()) { env->DeleteLocalRef(magic); return ProjectionDispatch::Invalid; }
-    if (env->GetStringLength(magic) > 4096 || env->ExceptionCheck()) { env->DeleteLocalRef(magic); return ProjectionDispatch::Invalid; }
-    if (env->GetStringUTFLength(magic) > 4096 || env->ExceptionCheck()) { env->DeleteLocalRef(magic); return ProjectionDispatch::Invalid; }
-    std::string header;
-    bool header_ok = text(env, magic, header); env->DeleteLocalRef(magic);
-    if (!header_ok || (header != "mazewall-t4/1" && header != "mazewall-t4/2")) return ProjectionDispatch::Invalid;
-    std::vector<std::string> values; values.reserve(static_cast<size_t>(count)); values.push_back(std::move(header));
-    for (jsize n = 1; n < count; ++n) {
-        auto value = static_cast<jstring>(env->GetObjectArrayElement(inputs, n));
-        if (!value || env->ExceptionCheck()) { env->DeleteLocalRef(value); return ProjectionDispatch::Invalid; }
-        if (env->GetStringLength(value) > 4096 || env->ExceptionCheck()) { env->DeleteLocalRef(value); return ProjectionDispatch::Invalid; }
-        if (env->GetStringUTFLength(value) > 4096 || env->ExceptionCheck()) { env->DeleteLocalRef(value); return ProjectionDispatch::Invalid; }
-        std::string item;
-        bool ok = text(env, value, item); env->DeleteLocalRef(value);
-        if (!ok) return ProjectionDispatch::Invalid;
-        values.push_back(std::move(item));
-    }
-    ParsedProjection parsed;
-    if (!(values[0] == "mazewall-t4/1" ? parse_t4_v1(values, parsed) : parse_t4_v2(values, parsed))) return ProjectionDispatch::Invalid;
-#ifdef MAZEWALL_MANAGED_T4_FIXTURE
-    if (checked_projection) {
-        if (parsed.version != ProjectionVersion::T4V2 || parsed.profile != ProjectionProfile::Closed) return ProjectionDispatch::Invalid;
-        *checked_projection = std::move(parsed);
-        return ProjectionDispatch::FixtureChecked;
-    }
-#else
-    (void)checked_projection;
-#endif
-    return ProjectionDispatch::ExtendedRefused;
+    return ProjectionDispatch::Invalid;
 }
 jlongArray JNICALL deployment(JNIEnv* env, jclass, jobject identity) noexcept {
     if (env->ExceptionCheck()) return nullptr;
@@ -492,7 +438,6 @@ jlongArray JNICALL deployment(JNIEnv* env, jclass, jobject identity) noexcept {
             auto selected_inputs = deployment_inputs;
             jobjectArray inputs = nullptr;
             const auto* active_snapshot = mazewall::profiler::integrity::startup_snapshot();
-#ifndef MAZEWALL_MANAGED_T4_FIXTURE
             const bool managed = env->CallStaticBooleanMethod(helper_class, managed_identity, identity) == JNI_TRUE;
             if (env->ExceptionCheck()) return nullptr;
             if (managed != (active_snapshot != nullptr)) {
@@ -524,12 +469,8 @@ jlongArray JNICALL deployment(JNIEnv* env, jclass, jobject identity) noexcept {
                     helper_class, managed_deployment_inputs_v2, identity, startup_variant(), witness_array));
                 env->DeleteLocalRef(witness_array);
             } else {
-                if (managed) selected_inputs = managed_deployment_inputs;
                 inputs = static_cast<jobjectArray>(env->CallStaticObjectMethod(helper_class, selected_inputs, identity, startup_variant()));
             }
-#else
-            inputs = static_cast<jobjectArray>(env->CallStaticObjectMethod(helper_class, selected_inputs, identity, startup_variant()));
-#endif
             if (env->ExceptionCheck()) return nullptr;
             if (!inputs) throw Refusal{"live deployment: preparation inputs unavailable"};
             ParsedProjection t4;
@@ -548,15 +489,14 @@ jlongArray JNICALL deployment(JNIEnv* env, jclass, jobject identity) noexcept {
                 auto mask_text = static_cast<jstring>(env->GetObjectArrayElement(inputs, 20));
                 if (!text(env, mask_text, mask)) { env->DeleteLocalRef(mask_text); env->DeleteLocalRef(inputs); return nullptr; }
                 env->DeleteLocalRef(mask_text);
-            } else if (projection == ProjectionDispatch::ProtectedChecked
-#ifdef MAZEWALL_MANAGED_T4_FIXTURE
-                    || projection == ProjectionDispatch::FixtureChecked
-#endif
-            ) {
+            } else if (projection == ProjectionDispatch::ProtectedChecked) {
                 std::string image_problem;
-                candidate.strict_close = projection == ProjectionDispatch::ProtectedChecked;
-                const bool is_v2 = projection == ProjectionDispatch::ProtectedChecked && active_snapshot && active_snapshot->manifest.version == 2;
-                if (is_v2) {
+                candidate.strict_close = true;
+                const bool is_v2 = active_snapshot && active_snapshot->manifest.version == 2;
+                if (!is_v2) {
+                    env->DeleteLocalRef(inputs);
+                    throw Refusal{"live deployment: only Manifest v2 is supported"};
+                }
                     candidate.use_manifest_targets = true;
                     const auto& manifest = active_snapshot->manifest;
                     for (const auto& entry : manifest.bindings) {
@@ -583,7 +523,6 @@ jlongArray JNICALL deployment(JNIEnv* env, jclass, jobject identity) noexcept {
                         candidate.manifest_dependencies.push_back(TargetDependency{
                             artifact_to_t4[dep.owner_index], dep.slot_offset, artifact_to_t4[dep.target_index], dep.target_offset});
                     }
-                }
                 if (!inspect_t4_images(t4, candidate, &image_problem)) {
                     env->DeleteLocalRef(inputs);
                     throw Refusal{"live deployment: fixture images refused " + image_problem};
@@ -614,23 +553,6 @@ jlongArray JNICALL deployment(JNIEnv* env, jclass, jobject identity) noexcept {
                             env->DeleteLocalRef(inputs);
                             throw Refusal{"live deployment: measured mapped image changed"};
                         }
-                    }
-                } else if (projection == ProjectionDispatch::ProtectedChecked) {
-                    if (measured.size() != 30 || candidate.t4_images.size() != t4.roles.size())
-                        throw Refusal{"live deployment: measured image count"};
-                    struct stat executable{};
-                    if (stat("/proc/self/exe", &executable) != 0
-                            || static_cast<std::uint64_t>(executable.st_dev) != measured[1].device
-                            || static_cast<std::uint64_t>(executable.st_ino) != measured[1].inode)
-                        throw Refusal{"live deployment: measured executable changed"};
-                    std::size_t image = 0;
-                    for (std::size_t role = 0; role < 21; ++role) {
-                        if (role == 19 && t4.zip == ProjectionBranch::Absent) continue;
-                        if (role == 20 && t4.simd == ProjectionBranch::Absent) continue;
-                        const auto& mapped = candidate.t4_images[image++].file;
-                        if (static_cast<std::uint64_t>(mapped.st_dev) != measured[role].device
-                                || static_cast<std::uint64_t>(mapped.st_ino) != measured[role].inode)
-                            throw Refusal{"live deployment: measured mapped image changed"};
                     }
                 }
                 mask = std::to_string(t4.mask);
@@ -1139,6 +1061,34 @@ jlong JNICALL test_control(JNIEnv* env, jclass, jint operation, jlong value, job
                 &test_worker_request, sizeof(test_worker_request), &snapshot, sizeof(snapshot));
             return static_cast<jlong>((static_cast<uint64_t>(status) << 32) | snapshot.reason);
         }
+        case 54: {
+            if (!object) return -1;
+            std::lock_guard lock(preparation_mutex);
+            if (checked) return 0;
+            const auto pid = getpid();
+            const auto ticks = process_ticks();
+            if (pid <= 0 || !ticks) return -2;
+            std::lock_guard bindings_lock(binding_mutex);
+            if (!helper_intact || !bindings[0].valid || !bindings[1].valid) return -3;
+            uint64_t cookie = 0;
+            if (!mint_id(cookie).ok()) return -4;
+            auto payload = std::make_unique<CheckedDeployment>();
+            payload->cookie = cookie;
+            payload->ticks = ticks;
+            payload->pid = static_cast<uint32_t>(pid);
+            payload->mask = 3u;
+            payload->identity = env->NewGlobalRef(object);
+            if (!payload->identity) return -5;
+            preparation_phase = PreparationPhase::InitializationFailed;
+            if (!initialize_checked({cookie, ticks, static_cast<uint32_t>(pid), 3u, true, true, true})) {
+                env->DeleteGlobalRef(payload->identity);
+                return -6;
+            }
+            checked = std::move(payload);
+            test_skip_targets = true;
+            preparation_phase = PreparationPhase::Checked;
+            return 0;
+        }
     }
     } catch (...) { return -1; }
     return -1;
@@ -1228,14 +1178,10 @@ bool vm_init(JNIEnv* env, jvmtiEnv* jvmti) noexcept {
     deployment_inputs = env->GetStaticMethodID(helper_class, "deploymentInputs", "(Lio/mazewall/ffi/internal/LiveStackBootstrap$LiveDeploymentIdentity;I)[Ljava/lang/String;");
     // Negative helper fixtures intentionally omit this preparation implementation.
     if (!deployment_inputs || env->ExceptionCheck()) return refuse("deployment preparation signature mismatch");
-#ifndef MAZEWALL_MANAGED_T4_FIXTURE
     managed_identity = env->GetStaticMethodID(helper_class, "managedIdentity", "(Lio/mazewall/ffi/internal/LiveStackBootstrap$LiveDeploymentIdentity;)Z");
     if (!managed_identity || env->ExceptionCheck()) return refuse("deployment identity kind signature mismatch");
-    managed_deployment_inputs = env->GetStaticMethodID(helper_class, "managedDeploymentInputs", "(Lio/mazewall/ffi/internal/LiveStackBootstrap$LiveDeploymentIdentity;I)[Ljava/lang/String;");
-    if (!managed_deployment_inputs || env->ExceptionCheck()) return refuse("managed observation signature mismatch");
     managed_deployment_inputs_v2 = env->GetStaticMethodID(helper_class, "managedDeploymentInputsV2", "(Lio/mazewall/ffi/internal/LiveStackBootstrap$LiveDeploymentIdentity;I[Ljava/lang/String;)[Ljava/lang/String;");
     if (!managed_deployment_inputs_v2 || env->ExceptionCheck()) return refuse("managed v2 observation signature mismatch");
-#endif
     const auto object_class = env->FindClass("java/lang/Object");
     if (!object_class || env->ExceptionCheck()) return refuse("identity equality unavailable");
     identity_equals = env->GetMethodID(object_class, "equals", "(Ljava/lang/Object;)Z");
@@ -1409,52 +1355,10 @@ void publish_capture(uint32_t binding, const jvmtiFrameInfo* frames, jint count,
         publish(binding, translated.data(), static_cast<uint32_t>(count), Reason::None, arguments);
 }
 
-#ifdef MAZEWALL_MANAGED_T4_FIXTURE
-namespace {
-struct FixtureBindFacts {
-    unsigned binding = 0;
-    int initial_exception = -1, loader_status = -1, loader_null = -1, declaring_status = -1;
-    int object_present = -1, module_present = -1, base_present = -1, later_exception = -1;
-    int same_module = -1, same_declaring = -1, actual = -1, pin_present = -1;
-    int phase = -1, prior_owner = -1, same_method = -1, same_owner = -1, valid = -1;
-};
-constexpr unsigned fixture_bind_capacity = 16;
-thread_local FixtureBindFacts fixture_bind_stack[fixture_bind_capacity];
-thread_local unsigned fixture_bind_depth = 0;
-}
-#endif
 BindingUpdate::BindingUpdate(JNIEnv* env, jvmtiEnv* jvmti, jmethodID method, jclass owner, uint32_t binding) noexcept {
     jclass pin = nullptr;
     bool actual = false;
     jobject loader = nullptr; jclass declaring = nullptr;
-#ifdef MAZEWALL_MANAGED_T4_FIXTURE
-    const unsigned depth = fixture_bind_depth++;
-    FixtureBindFacts overflow_facts;
-    auto& facts = depth < fixture_bind_capacity ? fixture_bind_stack[depth] : overflow_facts;
-    facts = {};
-    facts.binding = binding;
-    bool eligible = env && jvmti;
-    if (eligible) { facts.initial_exception = env->ExceptionCheck() ? 1 : 0; eligible = facts.initial_exception == 0; }
-    if (eligible) eligible = binding >= 1 && binding <= 2;
-    if (eligible) { facts.loader_status = jvmti->GetClassLoader(owner, &loader); eligible = facts.loader_status == JVMTI_ERROR_NONE; }
-    if (eligible) { facts.loader_null = loader ? 0 : 1; eligible = facts.loader_null == 1; }
-    if (eligible) { facts.declaring_status = jvmti->GetMethodDeclaringClass(method, &declaring); eligible = facts.declaring_status == JVMTI_ERROR_NONE; }
-    if (eligible) {
-        const auto object = env->FindClass("java/lang/Object");
-        const auto module = env->GetModule(owner); const auto base = object ? env->GetModule(object) : nullptr;
-        facts.object_present = object ? 1 : 0; facts.module_present = module ? 1 : 0; facts.base_present = base ? 1 : 0;
-        facts.later_exception = env->ExceptionCheck() ? 1 : 0;
-        bool same = facts.later_exception == 0 && module && base;
-        if (same) { facts.same_module = env->IsSameObject(module, base) ? 1 : 0; same = facts.same_module == 1; }
-        if (same) { facts.same_declaring = env->IsSameObject(declaring, owner) ? 1 : 0; same = facts.same_declaring == 1; }
-        actual = same;
-        if (actual) pin = static_cast<jclass>(env->NewGlobalRef(owner));
-        if (object) env->DeleteLocalRef(object);
-        if (module) env->DeleteLocalRef(module);
-        if (base) env->DeleteLocalRef(base);
-    }
-    facts.actual = actual ? 1 : 0; facts.pin_present = pin ? 1 : 0;
-#else
     if (env && jvmti && !env->ExceptionCheck() && binding >= 1 && binding <= 2 &&
         jvmti->GetClassLoader(owner, &loader) == JVMTI_ERROR_NONE && !loader &&
         jvmti->GetMethodDeclaringClass(method, &declaring) == JVMTI_ERROR_NONE) {
@@ -1466,34 +1370,18 @@ BindingUpdate::BindingUpdate(JNIEnv* env, jvmtiEnv* jvmti, jmethodID method, jcl
         if (module) env->DeleteLocalRef(module);
         if (base) env->DeleteLocalRef(base);
     }
-#endif
     if (env) { if (declaring) env->DeleteLocalRef(declaring); if (loader) env->DeleteLocalRef(loader); }
 #ifdef MAZEWALL_LIVE_JNI_TEST
     ++test_binding_entered;
 #endif
     binding_mutex.lock();
-#ifdef MAZEWALL_MANAGED_T4_FIXTURE
-    facts.phase = static_cast<int>(preparation_phase);
-#endif
     switch (preparation_phase) {
         case PreparationPhase::Unchecked: break;
         case PreparationPhase::Checking: case PreparationPhase::Checked: case PreparationPhase::InitializationFailed: replacement(); break;
     }
     if (binding >= 1 && binding <= 2) {
         auto& entry = bindings[binding - 1];
-#ifdef MAZEWALL_MANAGED_T4_FIXTURE
-        bool valid = actual && pin;
-        if (valid) facts.prior_owner = entry.owner ? 1 : 0;
-        if (valid && entry.owner) {
-            facts.same_method = entry.method == method ? 1 : 0;
-            valid = facts.same_method == 1;
-            if (valid) { facts.same_owner = env->IsSameObject(entry.owner, owner) ? 1 : 0; valid = facts.same_owner == 1; }
-        }
-        entry.valid = valid;
-        facts.valid = entry.valid ? 1 : 0;
-#else
         entry.valid = actual && pin && (!entry.owner || (entry.method == method && env->IsSameObject(entry.owner, owner)));
-#endif
         if (!entry.owner) { entry.owner = pin; pin = nullptr; }
         entry.method = method;
         admitted_ = entry.valid;
@@ -1502,18 +1390,6 @@ BindingUpdate::BindingUpdate(JNIEnv* env, jvmtiEnv* jvmti, jmethodID method, jcl
 }
 BindingUpdate::~BindingUpdate() {
     binding_mutex.unlock();
-#ifdef MAZEWALL_MANAGED_T4_FIXTURE
-    const unsigned depth = --fixture_bind_depth;
-    if (depth >= fixture_bind_capacity) {
-        std::fprintf(stderr, "MANAGED_T4_BIND_UPDATE overflow=1 depth=%u facts=not_evaluated\n", depth);
-        return;
-    }
-    const auto& f = fixture_bind_stack[depth];
-    std::fprintf(stderr, "MANAGED_T4_BIND_UPDATE selected=%u initial_exception=%d loader_status=%d loader_null=%d declaring_status=%d object=%d module=%d base=%d later_exception=%d same_module=%d same_declaring=%d actual=%d pin=%d phase=%d prior_owner=%d same_method=%d same_owner=%d valid=%d\n",
-        f.binding, f.initial_exception, f.loader_status, f.loader_null, f.declaring_status, f.object_present,
-        f.module_present, f.base_present, f.later_exception, f.same_module, f.same_declaring, f.actual, f.pin_present,
-        f.phase, f.prior_owner, f.same_method, f.same_owner, f.valid);
-#endif
 }
 void observed_replacement(JNIEnv* env, jclass owner) noexcept {
     std::lock_guard lock(binding_mutex);

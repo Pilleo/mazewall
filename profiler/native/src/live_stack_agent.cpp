@@ -158,9 +158,6 @@ void JNICALL on_native_method_bind(
     const uint32_t selected = kind == mazewall::profiler::BindingKind::unix_open0 ? 1u :
         kind == mazewall::profiler::BindingKind::unix_openat0 ? 2u : 0u;
     if (selected != 0u) {
-#ifdef MAZEWALL_MANAGED_T4_FIXTURE
-        std::fprintf(stderr, "MANAGED_T4_BIND_CALLBACK selected=%u address_present=%d\n", selected, address != nullptr);
-#endif
         mazewall::live::jni::BindingUpdate update(env, jvmti, method, owner, selected);
         if (update.admitted() && address != nullptr) {
             if (selected == 1u && address != reinterpret_cast<void*>(proxy_unix_open0)) {

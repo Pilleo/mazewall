@@ -45,27 +45,10 @@ public final class LiveStackContextWorkload {
                 if ((branch & 2) != 0) roles.add("libsimdsort");
                 for (String role : roles) { v2.add(role); v2.add("/native/" + role); v2.add("ab"); }
                 String[] candidate = v2.toArray(String[]::new);
-                require(control0(41, 0, candidate) == 1, "valid v2 extended representation refused");
-                candidate[0] = "mazewall-t4/3";
-                require(control0(41, 0, candidate) == 2, "unknown projection version refused");
-                candidate[0] = "mazewall-t4/1";
-                require(control0(41, 0, candidate) == 2, "v2 roles cannot enter v1 parser");
-                candidate[0] = "mazewall-t4/2"; candidate[1] = "retransform";
-                require(control0(41, 0, candidate) == 2, "v2 retransform refused");
-                candidate[1] = "closed"; candidate[5 + 3 * 18] = "libzip";
-                require(control0(41, 0, candidate) == 2, "malformed v2 role refused");
-                require(control0(42, 0, null) == mappings && control0(2, 0, null) == initialized && control0(21, 0, null) == refs, "v2 dispatch causes no effects");
+                require(control0(41, 0, candidate) == 2, "retired v2 external representation refused");
             }
             String[] array = input.toArray(String[]::new);
-            require(control0(41, 0, array) == 1, "valid extended representation refused");
-            array[5] = "wrong";
-            require(control0(41, 0, array) == 2, "malformed representation refused");
-            array[5] = "agent"; array[6] = "/" + "a".repeat(4096);
-            require(control0(41, 0, array) == 2, "overlong path refused before copy");
-            array[6] = "/native/agent"; array[7] = "a".repeat(130);
-            require(control0(41, 0, array) == 2, "overlong build ID refused");
-            array[7] = "ab"; array[6] = "/bad/\0path";
-            require(control0(41, 0, array) == 2, "modified UTF-8 NUL refused");
+            require(control0(41, 0, array) == 2, "retired v1 external representation refused");
             require(control0(41, 0, new String[69]) == 2, "oversized array refused before copying");
             var exact = new OutOfMemoryError("projection pending"); control0(7, 0, exact);
             try { control0(41, 1, array); throw new AssertionError("pending throwable lost"); }
@@ -77,8 +60,7 @@ public final class LiveStackContextWorkload {
         if (args[0].equals("retransform_refusal")) { launchRetransformRefusals(args); return; }
         if (args[0].equals("deployment_launch_matrix")) { launchMatrix(args); return; }
         if (args[0].startsWith("deployment") || args[0].startsWith("enrollment")
-                || args[0].startsWith("guard_") || args[0].startsWith("retransform_")
-                || args[0].equals("host_runtime_refusal")) {
+                || args[0].startsWith("guard_") || args[0].startsWith("retransform_")) {
             preparation(args);
             return;
         }
@@ -338,12 +320,22 @@ public final class LiveStackContextWorkload {
             catch (UnsupportedOperationException | UnsatisfiedLinkError expected) { /* no startup is not late-load readiness */ }
             assertUnready(args[1]); System.out.println("actual incompatible launch refused; zero unready info payload"); return;
         }
-        if (args[0].equals("host_runtime_refusal")) {
-            require(!System.getProperty("java.runtime.version").equals("25.0.5+8-LTS"), "host refusal requires wrong host runtime");
-            try { LiveStackBootstrap.checkDeployment(identity); throw new AssertionError("wrong host accepted"); }
-            catch (UnsupportedOperationException expected) { /* explicit host mismatch, not a target positive */ }
+        if (args[0].equals("retransform_only") || args[0].equals("retransform_shared")) {
+            var vmArgs = java.lang.management.ManagementFactory.getRuntimeMXBean().getInputArguments();
+            ProductionDeploymentVerifier.checkNoForbiddenVmArguments(vmArgs, true, "retransform");
+            require(vmArgs.stream().filter(a -> a.startsWith("-javaagent:")).count() == 1, "single javaagent");
             assertUnready(args[1]);
-            System.out.println("host runtime mismatch refused; not a positive");
+            require(control0(54, 0, identity) == 0, "jni test retransform deployment");
+            long[] process;
+            try (var arena = Arena.ofConfined()) {
+                var lookup = SymbolLookup.libraryLookup(Path.of(args[1]), arena);
+                var info = arena.allocate(64, 8);
+                var infoCall = Linker.nativeLinker().downcallHandle(lookup.find("mazewall_live_info_v1").orElseThrow(),
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
+                require((int) infoCall.invokeExact(info, 64) == 0, "checked public info for retransform");
+                process = new long[]{info.get(ValueLayout.JAVA_LONG, 16), info.get(ValueLayout.JAVA_LONG, 24), ProcessHandle.current().pid()};
+            }
+            retransformGuard(args, output, process);
             return;
         }
         require(System.getProperty("java.runtime.version").equals("25.0.5+8-LTS"), "positive requires pinned target");

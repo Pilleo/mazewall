@@ -41,28 +41,6 @@ kotlin {
 
 registerKernelSourceSet("integrationTest")
 
-// Isolated synthetic helper; it is never added to the production or default test classpath.
-val managedT4Fixture = sourceSets.create("managedT4Fixture")
-val managedT4PlatformFixtureJar =
-    tasks.register<Jar>("managedT4PlatformFixtureJar") {
-        archiveClassifier.set("managed-t4-fixture")
-        duplicatesStrategy = DuplicatesStrategy.FAIL
-        from(sourceSets["main"].output) {
-            exclude("io/mazewall/ffi/internal/LiveStackBootstrap.class")
-            exclude("io/mazewall/ffi/internal/LiveStackBootstrap\$*.class")
-        }
-        from(managedT4Fixture.output) {
-            include("io/mazewall/ffi/internal/LiveStackBootstrap.class")
-            include("io/mazewall/ffi/internal/LiveStackBootstrap\$*.class")
-        }
-    }
-val managedT4FixtureElements =
-    configurations.create("managedT4FixtureElements") {
-        isCanBeConsumed = true
-        isCanBeResolved = false
-        outgoing.artifact(managedT4PlatformFixtureJar)
-    }
-
 val integrationTest =
     tasks.register<Test>("integrationTest") {
         group = "verification"
@@ -134,7 +112,6 @@ tasks.test {
 }
 
 dependencies {
-    "managedT4FixtureCompileOnly"(sourceSets["main"].output)
     testImplementation(project(":test-support:shared"))
     testImplementation(project(":test-support:native-fixtures"))
     testImplementation(kotlin("test"))

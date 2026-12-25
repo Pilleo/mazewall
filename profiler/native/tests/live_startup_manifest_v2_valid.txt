@@ -71,5 +71,12 @@ DISPATCH	0	jni	libjvm	0x178caa0
 DISPATCH	1	jvmti	libjvm	0x1795fa0
 DEPENDENCY	0	libnio	0x15ee0	libc	0x127990
 DEPENDENCY	1	libnio	0x16100	libc	0x127a90
-DEPENDENCY	2	libnio	0x15f40	libjava	0x1a0a0
+DEPENDENCY	2	libnio	0x15c18	libc	0x2a980
+DEPENDENCY	3	libnio	0x15f40	libjava	0x1a0a0
+DEPENDENCY	4	libjvm	0x178cad0	libjvm	0xb03f90
+DEPENDENCY	5	libjvm	0x178cb08	libjvm	0xb01220
+DEPENDENCY	6	libjvm	0x178cb58	libjvm	0xaf7300
+DEPENDENCY	7	libjvm	0x178cb70	libjvm	0xaf6980
+DEPENDENCY	8	libjvm	0x178cb88	libjvm	0xb0f040
+DEPENDENCY	9	libjvm	0x178cba8	libjvm	0xb05e90
 END

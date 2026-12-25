@@ -78,7 +78,6 @@ class JacocoCoveragePolicyTest {
         assertFalse(JacocoCoveragePolicy.isCheckLifecycleTestTask("confinedIntegrationTest", "BASELINE"))
         assertTrue(JacocoCoveragePolicy.isCheckLifecycleTestTask("confinedIntegrationTest", "CONFINED"))
         assertFalse(JacocoCoveragePolicy.isCheckLifecycleTestTask("isolatedLauncherQualification", "ALL"))
-        assertFalse(JacocoCoveragePolicy.isCheckLifecycleTestTask("managedT4FixtureTest", "ALL"))
     }
 
     @Test
