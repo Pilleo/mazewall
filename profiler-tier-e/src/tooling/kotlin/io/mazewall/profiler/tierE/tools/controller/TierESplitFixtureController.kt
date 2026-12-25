@@ -315,14 +315,9 @@ public object TierESplitFixtureController {
         }
         }
         val symbol = if (config.scenario.markerVersion == "v2") "mazewall_stack_marker_v2" else "mazewall_stack_marker"
-        val symbols = command(listOf("nm", "-D", "--defined-only", library.toString()), Duration.ofSeconds(15), artifacts.resolve("native-symbols.log"))
-        val offset = Files
-            .readAllLines(artifacts.resolve("native-symbols.log"))
-            .map { it.trim().split(Regex("\\s+")) }
-            .firstOrNull { it.size >= 3 && it.last() == symbol }
-            ?.firstOrNull()
-            ?: error("Missing native Tier E marker: $symbol (${symbols.output})")
-        val markerOffset = "0x${offset.toLong(16).toString(16)}"
+        val offset = io.mazewall.profiler.tierE.daemon.ElfSymbolOffset
+            .resolve(library, symbol)
+        val markerOffset = "0x${offset.toString(16)}"
         val uid = Files.getAttribute(shared, "unix:uid") as Int
         val gid = Files.getAttribute(shared, "unix:gid") as Int
         val properties = shared.resolve("target.properties")

@@ -17,8 +17,10 @@ class TierENativeArtifactPackageTest {
         try {
             val native = Files.createDirectories(root.resolve("profiler/native"))
             val src = Files.createDirectories(native.resolve("src"))
+            val tools = Files.createDirectories(native.resolve("tools"))
             Files.writeString(native.resolve("CMakeLists.txt"), "cmake contract\n")
             Files.writeString(src.resolve("agent.cpp"), "agent source\n")
+            val probeSource = Files.writeString(tools.resolve("live_manifest_probe.cpp"), "probe source\n")
             val platformFixtures = Files.createDirectories(root.resolve("platform/src/main/java/io/mazewall/ffi/internal"))
             val bootstrap = Files.writeString(platformFixtures.resolve("LiveStackBootstrap.java"), "bootstrap source")
             val observer = Files.writeString(platformFixtures.resolve("ProductionDeploymentVerifier.java"), "observer source")
@@ -36,7 +38,7 @@ class TierENativeArtifactPackageTest {
             val fixtureJar = Files.createDirectories(bundle.resolve("test-fixtures")).resolve("live-stack-fixture.jar")
             Files.writeString(fixtureJar, "fixture jar")
             val digest = MessageDigest.getInstance("SHA-256")
-            for (path in listOf(bootstrap, observer, native.resolve("CMakeLists.txt"), src.resolve("agent.cpp"))) {
+            for (path in listOf(bootstrap, observer, native.resolve("CMakeLists.txt"), src.resolve("agent.cpp"), probeSource)) {
                 val name = native.relativize(path).toString()
                 digest.update(name.toByteArray())
                 digest.update(0)

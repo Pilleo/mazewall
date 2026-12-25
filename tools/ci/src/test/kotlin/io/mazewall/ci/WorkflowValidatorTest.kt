@@ -89,6 +89,7 @@ class WorkflowValidatorTest {
             readOnlyExpr: String,
             strictMatchExpr: String?,
             excludes: String?,
+            cacheKeyJobExpr: String? = "\${{ inputs.cache-read-only == 'true' && 'core-quality' || '' }}",
         ): Map<String, Any?> {
             val withMap = linkedMapOf<String, Any?>("cache-read-only" to readOnlyExpr)
             if (strictMatchExpr != null) {
@@ -97,14 +98,16 @@ class WorkflowValidatorTest {
             if (excludes != null) {
                 withMap["gradle-home-cache-excludes"] = excludes
             }
+            val step = linkedMapOf<String, Any?>(
+                "name" to "Setup Gradle",
+                "with" to withMap,
+            )
+            if (cacheKeyJobExpr != null) {
+                step["env"] = mapOf("GRADLE_BUILD_ACTION_CACHE_KEY_JOB" to cacheKeyJobExpr)
+            }
             return mapOf(
                 "runs" to mapOf(
-                    "steps" to listOf(
-                        mapOf(
-                            "name" to "Setup Gradle",
-                            "with" to withMap,
-                        ),
-                    ),
+                    "steps" to listOf(step),
                 ),
             )
         }
@@ -171,6 +174,30 @@ class WorkflowValidatorTest {
             missingExcludes,
         )
         assertTrue(missingExcludes.single().contains("caches/mazewall-test-kit"))
+
+        val missingCacheKeyJob = mutableListOf<String>()
+        WorkflowValidator.validateSetupJdkGradleAction(
+            actionDoc(
+                validReadOnly,
+                validStrictMatch,
+                "caches/mazewall-test-kit",
+                cacheKeyJobExpr = null,
+            ),
+            missingCacheKeyJob,
+        )
+        assertTrue(missingCacheKeyJob.single().contains("GRADLE_BUILD_ACTION_CACHE_KEY_JOB"))
+
+        val unguardedCacheKeyJob = mutableListOf<String>()
+        WorkflowValidator.validateSetupJdkGradleAction(
+            actionDoc(
+                validReadOnly,
+                validStrictMatch,
+                "caches/mazewall-test-kit",
+                cacheKeyJobExpr = "core-quality",
+            ),
+            unguardedCacheKeyJob,
+        )
+        assertTrue(unguardedCacheKeyJob.single().contains("GRADLE_BUILD_ACTION_CACHE_KEY_JOB"))
     }
 
     @Test
@@ -317,7 +344,7 @@ class WorkflowValidatorTest {
 
     private fun findRepoRoot(): Path {
         var current = Path.of(".").toAbsolutePath().normalize()
-        while (!Files.isDirectory(current.resolve(".git"))) {
+        while (!Files.exists(current.resolve(".git"))) {
             current = current.parent ?: error("Unable to locate repo root")
         }
         return current

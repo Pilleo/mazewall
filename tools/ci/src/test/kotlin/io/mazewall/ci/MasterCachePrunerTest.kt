@@ -54,8 +54,8 @@ class MasterCachePrunerTest {
 
         assertEquals(2, MasterCachePruner.opaqueMinKeep("gradle-build-cache-v2"))
         assertEquals(2, MasterCachePruner.opaqueMinKeep("gradle-transforms-v2"))
-        assertEquals(1, MasterCachePruner.opaqueMinKeep("gradle-dependencies-v2"))
-        assertEquals(1, MasterCachePruner.opaqueMinKeep("gradle-wrapper-zips-v2"))
+        assertEquals(2, MasterCachePruner.opaqueMinKeep("gradle-dependencies-v2"))
+        assertEquals(2, MasterCachePruner.opaqueMinKeep("gradle-wrapper-zips-v2"))
 
         val gradleHome =
             MasterCachePruner.classifyMasterCacheKey(
@@ -63,8 +63,22 @@ class MasterCachePrunerTest {
             )
         assertTrue(gradleHome is CacheFamily.Partitioned)
         assertEquals("Linux-X64|core-quality", (gradleHome as CacheFamily.Partitioned).bucketKey)
-        assertEquals(4, gradleHome.maxBuckets)
-        assertEquals(3L, gradleHome.deadBucketDays)
+        assertEquals(2, gradleHome.maxBuckets)
+        assertEquals(7L, gradleHome.deadBucketDays)
+
+        val integrationsHome =
+            MasterCachePruner.classifyMasterCacheKey(
+                "gradle-home-v2|Linux-X64|integrations-and-consumers[b8a35c2f917259958c9abe8f2ff1b5ff]-$sha40",
+            )
+        assertTrue(integrationsHome is CacheFamily.Partitioned)
+        assertEquals("Linux-X64|integrations-and-consumers", (integrationsHome as CacheFamily.Partitioned).bucketKey)
+
+        val readonlyHome =
+            MasterCachePruner.classifyMasterCacheKey(
+                "gradle-home-v2|Linux-X64|mutation-tests[b8a35c2f917259958c9abe8f2ff1b5ff]-$sha40",
+            )
+        assertTrue(readonlyHome is CacheFamily.Retired)
+        assertEquals("gradle-home-v2-readonly", readonlyHome.familyName)
 
         val codeqlJavaKotlin = MasterCachePruner.classifyMasterCacheKey("codeql-trap-Linux-X64-java-kotlin-1234")
         assertTrue(codeqlJavaKotlin is CacheFamily.Partitioned)
@@ -144,7 +158,7 @@ class MasterCachePrunerTest {
         assertTrue(byId.getValue(5L).reason is PruneDecisionReason.SkipGraceWindow)
         assertFalse(byId.getValue(6L).delete)
         assertFalse(byId.getValue(7L).delete) // preserves integrations-and-consumers
-        assertFalse(byId.getValue(8L).delete) // preserves mutation-tests
+        assertTrue(byId.getValue(8L).delete) // retires frozen read-only mutation-tests bucket
         assertTrue(byId.getValue(9L).delete) // lower id lost tie
         assertFalse(byId.getValue(10L).delete) // higher id won tie
         assertFalse(byId.getValue(11L).delete)
@@ -154,42 +168,69 @@ class MasterCachePrunerTest {
     }
 
     @Test
-    fun `protects top-2 opaque build-cache and transforms subcaches, top-1 others, and 1h age floor above 6_0 GB`() {
+    fun `protects top-2 opaque subcaches, 24h age floor, kept-home window, and scopes 8_0 GB HWM to master`() {
+        val shaNew = "1".repeat(40)
         val caches =
-            (1L..6L).map { idx ->
+            listOf(
+                // Oldest kept writer home created 30h ago -> reference window starts 30h45m ago.
+                entry(10L, "gradle-home-v2|Linux-X64|integrations-and-consumers[b8a35c2f917259958c9abe8f2ff1b5ff]-$shaNew", 20_000_000L, createdHoursAgo = 30L, accessedHoursAgo = 2L),
+            ) +
+                (1L..5L).map { idx ->
+                    entry(
+                        id = idx,
+                        key = "gradle-build-cache-v2-${idx.toString().padStart(32, 'a')}",
+                        size = 2_000_000_000L,
+                        createdHoursAgo = 50L + idx,
+                        accessedHoursAgo = 30L + idx * 5L, // id=1..2 top-2; id=3..5 older than 24h and outside window
+                    )
+                } +
                 entry(
-                    id = idx,
-                    key = "gradle-build-cache-v2-${idx.toString().padStart(32, 'a')}",
-                    size = 1_500_000_000L,
-                    createdHoursAgo = 10L + idx,
-                    accessedHoursAgo = idx, // id=1..2 most recently accessed, id=3..6 older >= 3h
-                )
-            } +
+                    id = 6L,
+                    key = "gradle-build-cache-v2-${"6".padStart(32, 'a')}",
+                    size = 500_000_000L,
+                    createdHoursAgo = 26L,
+                    accessedHoursAgo = 20L, // beyond top-2 but protected by < 24h age floor
+                ) +
                 entry(
                     id = 7L,
                     key = "gradle-build-cache-v2-${"7".padStart(32, 'a')}",
                     size = 500_000_000L,
-                    createdHoursAgo = 0L,
-                    accessedHoursAgo = 0L,
-                ).copy(
-                    createdAt = now.minusSeconds(30L * 60L),
-                    lastAccessedAt = now.minusSeconds(30L * 60L), // beyond top-2 but protected by < 1h age floor
+                    createdHoursAgo = 48L,
+                    accessedHoursAgo = 30L, // beyond top-2 and > 24h, but protected by kept-home window (>= 30h45m ago)
                 ) +
                 listOf(
-                    entry(8L, "gradle-dependencies-v2-${"8".padStart(32, 'b')}", 500_000_000L, createdHoursAgo = 10L, accessedHoursAgo = 1L),
-                    entry(9L, "gradle-dependencies-v2-${"9".padStart(32, 'b')}", 500_000_000L, createdHoursAgo = 12L, accessedHoursAgo = 8L),
+                    entry(8L, "gradle-dependencies-v2-${"8".padStart(32, 'b')}", 400_000_000L, createdHoursAgo = 60L, accessedHoursAgo = 40L),
+                    entry(9L, "gradle-dependencies-v2-${"9".padStart(32, 'b')}", 400_000_000L, createdHoursAgo = 61L, accessedHoursAgo = 41L),
+                    entry(11L, "gradle-dependencies-v2-${"11".padStart(32, 'b')}", 400_000_000L, createdHoursAgo = 62L, accessedHoursAgo = 60L),
+                    // Huge PR-ref cache must not trigger master opaque deletions below 8 GB default-branch bytes.
+                    entry(12L, "gradle-build-cache-v2-${"c".repeat(32)}", 5_000_000_000L, createdHoursAgo = 1L, accessedHoursAgo = 1L, ref = "refs/pull/99/merge"),
                 )
-        // Total = 10.5 GB > 6.0 GB. Oldest accessed eligible: id=9 (0.5), id=6 (1.5), id=5 (1.5), id=4 (1.5) -> 5.5 GB <= 6.0 GB.
+        // Default-branch total = 0.02 + 10.0 + 1.0 + 1.2 = 12.22 GB > 8.0 GB.
+        // Eligible overflow (oldest accessed first): id=11 (0.4 -> 11.82), id=5 (2.0 -> 9.82), id=4 (2.0 -> 7.82 <= 8.0), so id=3 stays!
         val plan = MasterCachePruner.planPrune(caches, "master", now)
         val byId = plan.decisions.associateBy { it.entry.id }
-        assertFalse(byId.getValue(1L).delete)
-        assertFalse(byId.getValue(2L).delete)
-        assertFalse(byId.getValue(7L).delete) // < 1h age floor protects recent entry beyond top-2
-        assertFalse(byId.getValue(8L).delete) // top-1 in gradle-dependencies-v2
-        assertTrue(byId.getValue(9L).delete)
-        assertTrue(byId.getValue(6L).delete)
+        assertFalse(byId.getValue(1L).delete) // top-2
+        assertFalse(byId.getValue(2L).delete) // top-2
+        assertFalse(byId.getValue(6L).delete) // < 24h age floor
+        assertFalse(byId.getValue(7L).delete) // within kept gradle-home-v2 reference window
+        assertFalse(byId.getValue(8L).delete) // top-2 in gradle-dependencies-v2
+        assertFalse(byId.getValue(9L).delete) // top-2 in gradle-dependencies-v2
+        assertTrue(byId.getValue(11L).delete)
         assertTrue(byId.getValue(5L).delete)
         assertTrue(byId.getValue(4L).delete)
+        assertFalse(byId.getValue(3L).delete) // already <= 8.0 GB default-branch target
+        assertFalse(12L in byId) // PR ref untouched
+
+        // Confirm PR-ref bytes alone cannot push default-branch total above HWM.
+        val underHwm =
+            listOf(
+                entry(20L, "gradle-build-cache-v2-${"2".repeat(32)}", 1_000_000_000L, createdHoursAgo = 80L, accessedHoursAgo = 70L),
+                entry(21L, "gradle-build-cache-v2-${"3".repeat(32)}", 1_000_000_000L, createdHoursAgo = 81L, accessedHoursAgo = 71L),
+                entry(22L, "gradle-build-cache-v2-${"4".repeat(32)}", 1_000_000_000L, createdHoursAgo = 82L, accessedHoursAgo = 72L),
+                entry(23L, "gradle-build-cache-v2-${"5".repeat(32)}", 9_000_000_000L, createdHoursAgo = 1L, accessedHoursAgo = 1L, ref = "refs/pull/100/merge"),
+            )
+        val underPlan = MasterCachePruner.planPrune(underHwm, "master", now)
+        assertTrue(underPlan.decisions.none { it.delete })
     }
 
     @Test

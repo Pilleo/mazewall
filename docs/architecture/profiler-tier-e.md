@@ -1,7 +1,7 @@
 ---
 status: frozen
 owner_packages: ["io.mazewall.profiler.tierE", "io.mazewall.platform.lifecycle"]
-last_verified: 2026-12-20
+last_verified: 2026-12-25
 ---
 
 # Tier E Profiler (Frozen Architecture Reference)

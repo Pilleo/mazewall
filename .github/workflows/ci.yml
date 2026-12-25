@@ -141,7 +141,6 @@ jobs:
               uses: ./.github/actions/setup-jdk-gradle
               with:
                   cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
-                  cache-read-only: "true"
             - name: Run Build Logic Checks
               if: needs.prepare-ci-tool.outputs.integrations_build_logic == 'true'
               run: ./gradlew -p build-logic check --build-cache --no-configuration-cache --no-daemon --console=plain

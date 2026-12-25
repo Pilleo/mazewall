@@ -641,7 +641,7 @@ class PathRouterTest {
     @Test
     fun `every concrete path and directory referenced by PathRouter exists in the repository`() {
         var root = Path.of(".").toAbsolutePath().normalize()
-        while (!Files.isDirectory(root.resolve(".git"))) {
+        while (!Files.exists(root.resolve(".git"))) {
             root = root.parent ?: error("Unable to locate repo root")
         }
         val expectedPaths =

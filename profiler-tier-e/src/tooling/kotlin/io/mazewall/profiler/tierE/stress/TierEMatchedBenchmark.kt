@@ -1940,7 +1940,7 @@ internal object TierEMatchedBenchmark {
     private val BATCH_PATTERN =
         Regex("(?:tier-e-common-workload|tier-e-write-oracle|tier-e-shared-openat-oracle|user-notif-oracle)-batch: phase=(\\w+) index=(\\d+) operations=(\\d+) checksum=(-?\\d+) .*workloadNs=(\\d+)")
     private val CAPTURE_PROFILE_BINDING_PATTERN =
-        Regex("mazewall-stack-agent: capture-profile-binding=\\S+ admitted=(\\d+) excluded=(\\d+)")
+        Regex("(?:mazewall-tier-e-profiler|mazewall-stack-agent): capture-profile-binding=\\S+ admitted=(\\d+) excluded=(\\d+)")
 
     private val CAPTURE_YIELD_BINDINGS_PATTERN = Regex("(?:^|\\s)capture_yield_bindings=([^\\s]*)")
 }

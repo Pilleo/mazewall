@@ -45,7 +45,7 @@ public object TierENativeArtifactPackage {
             paths
                 .filter { file ->
                 val name = native.relativize(file).toString().replace('\\', '/')
-                name == "CMakeLists.txt" || name.startsWith("src/") || name.startsWith("include/") || name.startsWith("tests/")
+                name == "CMakeLists.txt" || name.startsWith("src/") || name.startsWith("include/") || name.startsWith("tests/") || name.startsWith("tools/")
             }.filter { !Files.isDirectory(it, NOFOLLOW_LINKS) }
                 .toList()
         }

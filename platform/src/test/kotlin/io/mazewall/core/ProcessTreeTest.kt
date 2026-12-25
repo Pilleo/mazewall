@@ -2,6 +2,7 @@ package io.mazewall.platform.lifecycle
 
 import io.mazewall.platform.process.destroyForciblyWithDescendants
 import io.mazewall.platform.process.snapshotDescendants
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -33,6 +34,25 @@ class ProcessTreeTest {
         } finally {
             process.destroyForciblyWithDescendants()
             process.waitFor(2, TimeUnit.SECONDS)
+        }
+    }
+
+    @Test
+    fun `destroyForciblyWithDescendants preserves buffered exit diagnostics`() {
+        val marker = "portal worker startup rejected: marker"
+        val process = ProcessBuilder("sh", "-c", "printf '%s\\n' '$marker'").redirectErrorStream(true).start()
+        try {
+            assertTrue(process.waitFor(2, TimeUnit.SECONDS))
+            process.destroyForciblyWithDescendants()
+            val output =
+                process.inputStream
+                    .bufferedReader()
+                    .readText()
+                    .trim()
+            assertEquals(marker, output)
+            assertFalse(process.isAlive)
+        } finally {
+            process.destroyForcibly()
         }
     }
 }
