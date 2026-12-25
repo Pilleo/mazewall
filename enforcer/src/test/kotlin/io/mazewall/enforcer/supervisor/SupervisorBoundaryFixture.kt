@@ -112,6 +112,7 @@ internal class SupervisorBoundaryFixture {
     var readCount = 0
     var writeCount = 0
     var injectionAttempts = 0
+    var nowNanos: Long = 1_000_000_000L
 
     init {
         engine.pollResult = success(1)
@@ -177,6 +178,7 @@ internal class SupervisorBoundaryFixture {
         socketManager: SocketManager = sockets,
         admission: SupervisorAdmission = SupervisorAdmission(),
         socketHelpers: SocketHelperPool = helperPool,
+        nanoTime: () -> Long = System::nanoTime,
     ) = SupervisorSessionHandler(
         socket,
         listener,
@@ -184,6 +186,9 @@ internal class SupervisorBoundaryFixture {
         socketManager,
         socketHelpers,
         admission,
+        BypassPaths.safeBypassPaths.map { it.toString() },
+        ControlSocketOwnership.Owned,
+        nanoTime,
     )
 
     fun awaitSessionClosed() = sessionClosed.awaitOrFail("session terminal cleanup")

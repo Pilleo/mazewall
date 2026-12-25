@@ -52,6 +52,7 @@ internal class JvmVerdictExchange(
     private val socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
     private val sockets: SocketManager,
     private val ownership: ControlSocketOwnership,
+    private val nanoTime: () -> Long = System::nanoTime,
 ) {
     constructor(
         engine: NativeEngine,
@@ -69,7 +70,15 @@ internal class JvmVerdictExchange(
         val bytes = ByteArray(encoded.size.toInt())
         ManagedSegment.copy(encoded.buffer, 0, bytes, 0, bytes.size)
         return io.mazewall.platform.seccomp.daemon
-            .ControlSocketExchange(engine.raw, engine.memory, socket, bytes, Layouts.SUPERVISOR_RESPONSE_SIZE.toInt(), deadline)
+            .ControlSocketExchange(
+                engine.raw,
+                engine.memory,
+                socket,
+                bytes,
+                Layouts.SUPERVISOR_RESPONSE_SIZE.toInt(),
+                deadline,
+                nanoTime = nanoTime,
+            )
     }
 
     context(arena: NativeArena)

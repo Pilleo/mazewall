@@ -600,6 +600,8 @@ internal inline fun terminalClose(
 }
 
 internal object WorkerResourceRetirement {
+    private const val PUMP_CLOSE_REWAIT_MILLIS = 250L
+
     fun retireChannel(
         cleanup: CleanupCollector,
         resource: String,
@@ -643,9 +645,20 @@ internal object WorkerResourceRetirement {
         unstoppedMessage: () -> String,
         markRetired: (Boolean) -> Unit,
     ) {
-        output?.let { stream -> cleanup.attempt("$label stream") { stream.close() } }
+        var stopped = false
+        try {
+            attemptInterruptibleRetirement(cleanup, "$label pump") {
+                stopped = awaitOutputPump(pump.thread, deadline)
+            }
+        } finally {
+            output?.let { stream -> cleanup.attempt("$label stream") { stream.close() } }
+        }
+        if (!stopped && output != null && !Thread.currentThread().isInterrupted) {
+            attemptInterruptibleRetirement(cleanup, "$label pump") {
+                stopped = awaitOutputPump(pump.thread, Deadline.afterMillis(PUMP_CLOSE_REWAIT_MILLIS))
+            }
+        }
         attemptInterruptibleRetirement(cleanup, "$label pump") {
-            val stopped = awaitOutputPump(pump.thread, deadline)
             markRetired(checkRetiredOrInterrupted(stopped, unstoppedMessage))
         }
     }

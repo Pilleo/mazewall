@@ -100,8 +100,19 @@ int main(int argc, char** argv) {
     Sha256 sha; std::array<std::uint8_t, 32> digest{};
     require(sha.update(reinterpret_cast<const std::uint8_t*>(manifest.data()), manifest.size()) && sha.finish(digest));
     const auto binding = "MAZEWALL-BINDING\t1\nMANIFEST\tL2V0Yy9tYXpld2FsbC9saXZlL2Rpc3RyaWJ1dGlvbi52MQ\t" + hex(digest) + "\nEND\n";
+    struct ScopedTempDir {
+        std::string path;
+        pid_t owner_pid;
+        ~ScopedTempDir() {
+            if (::getpid() == owner_pid && !path.empty()) {
+                std::error_code ec;
+                std::filesystem::remove_all(path, ec);
+            }
+        }
+    };
     std::string pattern = std::string(argv[2]) + "/startup-fixture-XXXXXX";
     require(::mkdtemp(pattern.data()) != nullptr); root = pattern;
+    ScopedTempDir temp_dir{root, ::getpid()};
     const auto live = std::filesystem::path(root) / "etc/mazewall/live";
     require(std::filesystem::create_directories(live));
     write(live / "startup-binding.v1", binding); write(live / "distribution.v1", manifest);

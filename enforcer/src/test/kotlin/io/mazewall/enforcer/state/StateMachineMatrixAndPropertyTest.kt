@@ -46,8 +46,8 @@ class StateMachineMatrixAndPropertyTest {
         }
 
     @Test
-    fun `Policy restrictFurtherWith is idempotent commutative and monotonic`() =
-        runBlocking {
+    fun `Policy restrictFurtherWith is idempotent commutative and monotonic`() {
+        runBlocking<Unit> {
             checkAll(150, policyArb(), policyArb()) { left, right ->
                 val self = left.restrictFurtherWith(left)
                 assertEquals(left.definition.defaultAction, self.definition.defaultAction)
@@ -78,10 +78,11 @@ class StateMachineMatrixAndPropertyTest {
                 }
             }
         }
+    }
 
     @Test
-    fun `ContainmentStateRegistry mergeStates is monotonic across random filter sequences`() =
-        runBlocking {
+    fun `ContainmentStateRegistry mergeStates is monotonic across random filter sequences`() {
+        runBlocking<Unit> {
             val actionArb = Arb.of(
                 SeccompAction.ACT_ALLOW,
                 SeccompAction.ACT_ERRNO(NativeConstants.EPERM),
@@ -110,6 +111,7 @@ class StateMachineMatrixAndPropertyTest {
                 }
             }
         }
+    }
 
     @Test
     fun `withAppliedFilter gives incoming filter precedence on equal-rank errno ties`() {
@@ -169,14 +171,15 @@ class StateMachineMatrixAndPropertyTest {
     }
 
     @Test
-    fun `SupervisorNotificationMachine fails closed on unknown wire verdicts`() =
-        runBlocking {
+    fun `SupervisorNotificationMachine fails closed on unknown wire verdicts`() {
+        runBlocking<Unit> {
             checkAll(100, Arb.element(-99, -1, 3, 42, Int.MAX_VALUE)) { raw ->
                 assertIs<JvmVerdictParse.Unknown>(SupervisorNotificationMachine.decodeJvmVerdict(raw, 0))
                 val parsed = SupervisorNotificationMachine.parseJvmVerdict(raw, 0)
                 assertEquals(JvmVerdict.Deny(NativeConstants.EPERM), parsed)
             }
         }
+    }
 
     companion object {
         @JvmStatic

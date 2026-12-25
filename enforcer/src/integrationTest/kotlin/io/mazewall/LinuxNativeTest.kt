@@ -46,33 +46,37 @@ class LinuxNativeTest : BaseIntegrationTest() {
     }
 
     @Test
-    fun testBasicSyscalls() =
+    fun testBasicSyscalls() {
         nativeScope {
-        // test open/close/read/write on a temp file
-        val tempFile =
-            java.nio.file.Files
-                .createTempFile("native-test", ".txt")
-        val path = allocateFrom(tempFile.toString())
+            // test open/close/read/write on a temp file
+            val tempFile =
+                java.nio.file.Files
+                    .createTempFile("native-test", ".txt")
+            try {
+                val path = allocateFrom(tempFile.toString())
 
-        val openResult =
-        LinuxNative.fileSystem.open(
-            path,
-            io.mazewall.platform.lifecycle
-            .OpenFlags(0),
-        ) // O_RDONLY
+                val openResult =
+                    LinuxNative.fileSystem.open(
+                        path,
+                        io.mazewall.platform.lifecycle
+                            .OpenFlags(0),
+                    ) // O_RDONLY
 
-        val fd = openResult.getFdOrThrow("open")
+                val fd = openResult.getFdOrThrow("open")
 
-        val buffer = allocate(1024)
-        val readResult =
-        LinuxNative.memory.read(fd, buffer, 1024)
+                val buffer = allocate(1024)
+                val readResult =
+                    LinuxNative.memory.read(fd, buffer, 1024)
 
-        assertTrue(readResult is LinuxNative.SyscallResult.Success)
+                assertTrue(readResult is LinuxNative.SyscallResult.Success)
 
-        val closeResult = LinuxNative.fileSystem.close(fd)
-        assertTrue(closeResult is LinuxNative.SyscallResult.Success)
-
-        tempFile.toFile().delete()
+                val closeResult = LinuxNative.fileSystem.close(fd)
+                assertTrue(closeResult is LinuxNative.SyscallResult.Success)
+            } finally {
+                java.nio.file.Files
+                    .deleteIfExists(tempFile)
+            }
+        }
     }
 
     @Test

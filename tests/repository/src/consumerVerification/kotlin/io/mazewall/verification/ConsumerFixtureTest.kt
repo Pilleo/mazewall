@@ -215,15 +215,19 @@ class ConsumerFixtureTest {
         Files.writeString(repository.resolve("build/unidentified-output"), "must not copy")
         val before = ConsumerFixture.snapshot(repository)
         val clone = ConsumerFixture.checkout(repository, evidence)
-        val receipt = Json.parseToJsonElement(Files.readString(evidence.resolve("clone.command.json"))).jsonObject
-        assertEquals(0, receipt.getValue("exitCode").jsonPrimitive.int)
-        assertEquals("modified", Files.readString(clone.resolve("changed")))
-        assertEquals("new actual source", Files.readString(clone.resolve("new")))
-        assertTrue(Files.isExecutable(clone.resolve("new")))
-        assertTrue(Files.isSymbolicLink(clone.resolve("alias")))
-        assertFalse(Files.exists(clone.resolve("deleted")))
-        assertFalse(Files.exists(clone.resolve("build")))
-        Files.writeString(clone.resolve("changed"), "failed producer mutation")
-        assertEquals(before, ConsumerFixture.snapshot(repository))
+        try {
+            val receipt = Json.parseToJsonElement(Files.readString(evidence.resolve("clone.command.json"))).jsonObject
+            assertEquals(0, receipt.getValue("exitCode").jsonPrimitive.int)
+            assertEquals("modified", Files.readString(clone.resolve("changed")))
+            assertEquals("new actual source", Files.readString(clone.resolve("new")))
+            assertTrue(Files.isExecutable(clone.resolve("new")))
+            assertTrue(Files.isSymbolicLink(clone.resolve("alias")))
+            assertFalse(Files.exists(clone.resolve("deleted")))
+            assertFalse(Files.exists(clone.resolve("build")))
+            Files.writeString(clone.resolve("changed"), "failed producer mutation")
+            assertEquals(before, ConsumerFixture.snapshot(repository))
+        } finally {
+            clone.parent.toFile().deleteRecursively()
+        }
     }
 }

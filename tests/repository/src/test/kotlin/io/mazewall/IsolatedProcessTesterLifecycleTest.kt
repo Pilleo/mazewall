@@ -1,7 +1,9 @@
 package io.mazewall.enforcer.api
 
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -13,6 +15,9 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class IsolatedProcessTesterLifecycleTest {
+    @TempDir
+    private lateinit var tempDir: Path
+
     @Test
     fun `reflection runner exits zero after real successful invocation`() {
         val result = runnerProcess(RunnerSuccess::class.java.name, "succeed", "argument-receipt")
@@ -87,7 +92,7 @@ class IsolatedProcessTesterLifecycleTest {
         vararg arguments: String,
         mainClass: String = IsolatedTestRunner::class.java.name,
     ): Pair<Int, String> {
-        val output = Files.createTempFile("isolated-runner-contract-", ".log")
+        val output = Files.createTempFile(tempDir, "isolated-runner-contract-", ".log")
         val builder = ProcessBuilder(
             listOf(System.getProperty("java.home") + "/bin/java", "-Xmx128m", "-cp", System.getProperty("java.class.path"), mainClass) + arguments,
         ).redirectErrorStream(true).redirectOutput(output.toFile())
@@ -173,7 +178,7 @@ class IsolatedProcessTesterLifecycleTest {
 
     @Test
     fun `successful parent exit cannot abandon an observed descendant`() {
-        val root = Files.createTempDirectory("isolated-success-descendant-")
+        val root = Files.createTempDirectory(tempDir, "isolated-success-descendant-")
         val observed = AtomicBoolean()
         IsolatedProcessTester.runIsolatedTest(
             IsolatedProcessLifecycleFixture::class.java.name,
@@ -288,7 +293,7 @@ class IsolatedProcessTesterLifecycleTest {
 
     @Test
     fun `invalid timeout is rejected before the child starts`() {
-        val root = Files.createTempDirectory("isolated-invalid-timeout-")
+        val root = Files.createTempDirectory(tempDir, "isolated-invalid-timeout-")
         withTimeoutProperty("invalid") {
             assertIs<IllegalArgumentException>(
                 runCatching {
@@ -306,7 +311,7 @@ class IsolatedProcessTesterLifecycleTest {
 
     @Test
     fun `timeout forcibly reaps the parent and descendants within a bound`() {
-        val root = Files.createTempDirectory("isolated-timeout-")
+        val root = Files.createTempDirectory(tempDir, "isolated-timeout-")
         val started = System.nanoTime()
         withTimeoutProperty("1") {
             assertIs<IllegalStateException>(
@@ -326,7 +331,7 @@ class IsolatedProcessTesterLifecycleTest {
 
     @Test
     fun `interruption reaps the process tree and preserves interrupt status`() {
-        val root = Files.createTempDirectory("isolated-interrupt-")
+        val root = Files.createTempDirectory(tempDir, "isolated-interrupt-")
         val failure = AtomicReference<Throwable>()
         val interrupted = AtomicBoolean()
         val waiter = Thread {

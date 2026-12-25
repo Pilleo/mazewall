@@ -5,11 +5,13 @@
 #include <cstdlib>
 #include <cstring>
 #include <elf.h>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
 #include <vector>
 #include <sys/stat.h>
+#include <unistd.h>
 
 namespace {
 thread_local bool observe_boundary_ownership = false;
@@ -283,8 +285,19 @@ int main(int argc, char** argv) {
         diagnostic_symbols_are_not_exported(argv[2]);
         return 0;
     }
+    struct ScopedTempDir {
+        std::string path;
+        pid_t owner_pid;
+        ~ScopedTempDir() {
+            if (::getpid() == owner_pid && !path.empty()) {
+                std::error_code ec;
+                std::filesystem::remove_all(path, ec);
+            }
+        }
+    };
     char pattern[] = "/tmp/mazewall-open-recorder-XXXXXX";
     const auto* created = ::mkdtemp(pattern); assert(created); directory = created;
+    ScopedTempDir temp_dir{directory, ::getpid()};
     disabled_has_no_effects();
     capacity_never_overwrites();
     entry_without_return();

@@ -116,8 +116,8 @@ class SeccompConnectionStateMatrixTest {
     }
 
     @Test
-    fun `SeccompConnectionMachine never leaks listener descriptors on arbitrary event sequences`() =
-        runBlocking {
+    fun `SeccompConnectionMachine never leaks listener descriptors on arbitrary event sequences`() {
+        runBlocking<Unit> {
             val eventNames = listOf(
                 "ListenerReceived",
                 "RecvFailed",
@@ -142,10 +142,11 @@ class SeccompConnectionStateMatrixTest {
                 }
             }
         }
+    }
 
     @Test
-    fun `UnixListenDaemonMachine remains terminal after reaching Terminated`() =
-        runBlocking {
+    fun `UnixListenDaemonMachine remains terminal after reaching Terminated`() {
+        runBlocking<Unit> {
             val eventNames = listOf("Bound", "ReadyAnnounced", "ShutdownRequested", "AcceptLoopFinished")
             checkAll(200, Arb.list(Arb.element(eventNames), 1..20)) { sequence ->
                 var state: UnixListenDaemonState = UnixListenDaemonState.Uninitialized
@@ -164,6 +165,7 @@ class SeccompConnectionStateMatrixTest {
                 }
             }
         }
+    }
 
     companion object {
         private fun seccompState(name: String): SeccompConnection {

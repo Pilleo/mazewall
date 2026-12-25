@@ -7,14 +7,16 @@ class BuildPolicyTest {
     @Test
     fun `ci environment scales bounded worker, fork, and adaptive heap budgets`() {
         assertEquals(2, BuildPolicy.adaptiveUnitTestForks(isCi = true, cpus = 12, totalMemGiB = 62))
-        assertEquals(2, BuildPolicy.adaptiveUnitTestForks(isCi = true, cpus = 4, totalMemGiB = 12))
-        assertEquals(1, BuildPolicy.adaptiveUnitTestForks(isCi = true, cpus = 3, totalMemGiB = 12))
-        assertEquals(1, BuildPolicy.adaptiveUnitTestForks(isCi = true, cpus = 4, totalMemGiB = 11))
+        assertEquals(2, BuildPolicy.adaptiveUnitTestForks(isCi = true, cpus = 8, totalMemGiB = 16))
+        assertEquals(1, BuildPolicy.adaptiveUnitTestForks(isCi = true, cpus = 7, totalMemGiB = 16))
+        assertEquals(1, BuildPolicy.adaptiveUnitTestForks(isCi = true, cpus = 8, totalMemGiB = 15))
+        assertEquals(1, BuildPolicy.adaptiveUnitTestForks(isCi = true, cpus = 4, totalMemGiB = 12))
         assertEquals("256m", BuildPolicy.adaptiveTestHeap(isCi = true, totalMemGiB = 8))
         assertEquals("768m", BuildPolicy.adaptiveTestHeap(isCi = true, totalMemGiB = 16))
         assertEquals("768m", BuildPolicy.adaptiveTestHeap(isCi = true, totalMemGiB = 62))
         assertEquals(1, BuildPolicy.adaptiveProbeParallelism(isCi = true, cpus = 2))
-        assertEquals(2, BuildPolicy.adaptiveProbeParallelism(isCi = true, cpus = 4))
+        assertEquals(1, BuildPolicy.adaptiveProbeParallelism(isCi = true, cpus = 4))
+        assertEquals(2, BuildPolicy.adaptiveProbeParallelism(isCi = true, cpus = 8))
     }
 
     @Test
