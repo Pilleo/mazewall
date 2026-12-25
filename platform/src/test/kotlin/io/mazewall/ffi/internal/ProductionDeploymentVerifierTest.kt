@@ -324,6 +324,81 @@ class ProductionDeploymentVerifierTest {
         }
     }
 
+    @Test
+    fun `verifyCmdlineJvmArgsMatch enforces exact 1-to-1 JVM arg slice before -cp`() {
+        val vmArgs = listOf("-XX:+UseG1GC", "-Xshare:off", "-Dapp.env=prod")
+        val matching = listOf("/usr/bin/java") + vmArgs + listOf("-cp", "/a.jar:/b.jar", "com.example.Main")
+        ProductionDeploymentVerifier.verifyCmdlineJvmArgsMatch(vmArgs, matching)
+
+        val extraEnvArg = listOf("/usr/bin/java") + vmArgs.dropLast(1) + listOf("-cp", "/a.jar:/b.jar", "com.example.Main")
+        assertFailsWith<UnsupportedOperationException> {
+            ProductionDeploymentVerifier.verifyCmdlineJvmArgsMatch(vmArgs, extraEnvArg)
+        }
+        val extraCmdlineArg = listOf("/usr/bin/java") + vmArgs + listOf("-Dapp.extra=1", "-cp", "/a.jar:/b.jar", "com.example.Main")
+        assertFailsWith<UnsupportedOperationException> {
+            ProductionDeploymentVerifier.verifyCmdlineJvmArgsMatch(vmArgs, extraCmdlineArg)
+        }
+        val altClasspath = listOf("/usr/bin/java") + vmArgs + listOf("-classpath", "/a.jar:/b.jar", "com.example.Main")
+        assertFailsWith<UnsupportedOperationException> {
+            ProductionDeploymentVerifier.verifyCmdlineJvmArgsMatch(vmArgs, altClasspath)
+        }
+    }
+
+    @Test
+    fun `checkNoForbiddenVmArguments rejects dangerous XX and system D flags while allowing production flags`() {
+        ProductionDeploymentVerifier.checkNoForbiddenVmArguments(
+            listOf("-XX:+UseG1GC", "-XX:MaxRAMPercentage=75.0", "-Xlog:gc=info:stdout:time,level,tags", "-Dapp.env=prod"),
+            false,
+            "forbidden",
+        )
+        for (bad in listOf(
+            "-XX:OnError=/bin/sh",
+            "-XX:OnOutOfMemoryError=id",
+            "-XX:+UnlockDiagnosticVMOptions",
+            "-XX:+HeapDumpOnOutOfMemoryError",
+            "-XX:Flags=/tmp/f",
+            "-XX:HeapDumpPath=/tmp",
+            "-XX:CompileCommand=print,*",
+            "-XX:StartFlightRecording=filename=/tmp/r.jfr",
+            "-XX:FlightRecorderOptions=stackdepth=64",
+            "-XX:ReplayDataFile=/tmp/replay",
+            "-Djava.security.policy=/tmp/p",
+            "-Djavax.net.ssl.trustStore=/tmp/t",
+            "-Djdk.module.illegalAccess=permit",
+            "-Dsun.misc.unsafe.memory.access=allow",
+            "-Dcom.sun.management.jmxremote",
+            "-Dmazewall.mode=off",
+            "-Dio.mazewall.bypass=true",
+        )) {
+            assertFailsWith<UnsupportedOperationException>("expected rejection for $bad") {
+                ProductionDeploymentVerifier.checkNoForbiddenVmArguments(listOf(bad), false, "rejected:$bad")
+            }
+        }
+    }
+
+    @Test
+    fun `LiveDeploymentHandles fromProtectedStartup builds handle from checked agent and enforcer jar`(
+        @TempDir dir: Path,
+    ) {
+        val agent = Files.write(dir.resolve("libmazewall_live_stack.so"), byteArrayOf(1)).toRealPath()
+        val enforcerJar = Files.write(dir.resolve("enforcer.jar"), byteArrayOf(2)).toRealPath()
+        val handle = LiveDeploymentHandles.fromProtectedStartup(requiredV2Flags + "-agentpath:$agent=live-stack=only", enforcerJar)
+        assertTrue(handle.isClosedOnlyNoRetransform)
+        assertEquals(listOf(2, 257), handle.routeSubset)
+        assertEquals(agent, handle.agentArtifact)
+        assertEquals(listOf("agent", "enforcer"), handle.artifacts.map { it.role })
+
+        assertFailsWith<UnsupportedOperationException> {
+            LiveDeploymentHandles.fromProtectedStartup(requiredV2Flags, enforcerJar)
+        }
+        assertFailsWith<UnsupportedOperationException> {
+            LiveDeploymentHandles.fromProtectedStartup(requiredV2Flags + "-agentpath:$agent=live-stack=shared", enforcerJar)
+        }
+        assertFailsWith<UnsupportedOperationException> {
+            LiveDeploymentHandles.fromProtectedStartup(requiredV2Flags + "-agentpath:$agent=live-stack=only", agent)
+        }
+    }
+
     private fun env(
         dir: Path,
         runtimeVersion: String = "25.0.0",

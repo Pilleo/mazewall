@@ -29,6 +29,8 @@ public class LiveDeploymentHandle internal constructor(
 
     public val artifacts: List<ArtifactEntry> get() = raw.artifacts().map { ArtifactEntry(it.role(), it.canonicalPath()) }
 
+    public val agentArtifact: Path get() = Path.of(raw.artifacts().single { it.role() == "agent" }.canonicalPath())
+
     public fun isSameRawIdentity(other: LiveDeploymentHandle): Boolean = raw === other.raw
 
     public fun contextsFor(
@@ -54,4 +56,9 @@ public class LiveDeploymentHandle internal constructor(
     override fun equals(other: Any?): Boolean = other is LiveDeploymentHandle && raw == other.raw
 
     override fun hashCode(): Int = raw.hashCode()
+
+    public companion object {
+        @JvmStatic
+        public fun fromProtectedStartup(): LiveDeploymentHandle = LiveDeploymentHandles.fromProtectedStartup()
+    }
 }

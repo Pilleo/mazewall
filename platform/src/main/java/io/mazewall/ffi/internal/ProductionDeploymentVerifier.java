@@ -14,18 +14,22 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.jar.JarFile;
 
 /** Observes the running JVM for Manifest v2; the native startup snapshot remains the authority. */
 final class ProductionDeploymentVerifier {
     private static final long MAX_ARTIFACT_BYTES = 1L << 30;
+    private static final int MAX_CMDLINE_BYTES = 1048576;
+    private static final int MAX_CMDLINE_ARGS = 128;
     private static final String PINNED_OS = "Linux";
     private static final String PINNED_ARCH = "amd64";
 
     private static final List<String> FORBIDDEN_EXACT_ARGS = List.of(
             "-XX:-DisableAttachMechanism", "-XX:+EnableDynamicAgentLoading",
-            "-XX:+EnableJVMCI", "-Xshare:on", "-Xshare:auto", "-p");
+            "-XX:+EnableJVMCI", "-XX:+UnlockDiagnosticVMOptions",
+            "-XX:+HeapDumpOnOutOfMemoryError", "-Xshare:on", "-Xshare:auto", "-p");
 
     private static final List<String> V2_REQUIRED_FLAGS = List.of(
             "-XX:+DisableAttachMechanism", "-XX:-EnableDynamicAgentLoading",
@@ -52,9 +56,29 @@ final class ProductionDeploymentVerifier {
             Path javaHome,
             List<String> vmArguments,
             List<String> classpath,
-            WitnessLookup witnessLookup) {
+            WitnessLookup witnessLookup,
+            Optional<List<String>> processCmdline) {
+        ObservationEnv(
+                String runtimeVersion,
+                String vmName,
+                String vendor,
+                String osName,
+                String osArch,
+                Path javaHome,
+                List<String> vmArguments,
+                List<String> classpath,
+                WitnessLookup witnessLookup) {
+            this(runtimeVersion, vmName, vendor, osName, osArch, javaHome, vmArguments, classpath, witnessLookup, Optional.empty());
+        }
+
         static ObservationEnv current() {
             ClassLoader systemLoader = ClassLoader.getSystemClassLoader();
+            List<String> cmdline;
+            try {
+                cmdline = readSelfCmdline();
+            } catch (IOException failure) {
+                throw new UnsupportedOperationException("live deployment: cmdline unavailable", failure);
+            }
             return new ObservationEnv(
                     System.getProperty("java.runtime.version"),
                     System.getProperty("java.vm.name"),
@@ -64,7 +88,8 @@ final class ProductionDeploymentVerifier {
                     Path.of(System.getProperty("java.home")),
                     ManagementFactory.getRuntimeMXBean().getInputArguments(),
                     List.of(System.getProperty("java.class.path").split(File.pathSeparator, -1)),
-                    name -> Class.forName(name, false, systemLoader));
+                    name -> Class.forName(name, false, systemLoader),
+                    Optional.of(cmdline));
         }
     }
 
@@ -94,10 +119,57 @@ final class ProductionDeploymentVerifier {
                     || (!allowJavaAgent && arg.startsWith("-javaagent:"))
                     || arg.startsWith("-agentlib:") || arg.startsWith("-Xrun")
                     || arg.startsWith("-XX:SharedArchiveFile=") || arg.startsWith("-Djava.system.class.loader=")
+                    || arg.startsWith("-XX:OnError=") || arg.startsWith("-XX:OnOutOfMemoryError=")
+                    || arg.startsWith("-XX:Flags=") || arg.startsWith("-XX:HeapDumpPath=")
+                    || arg.startsWith("-XX:CompileCommand") || arg.startsWith("-XX:StartFlightRecording")
+                    || arg.startsWith("-XX:FlightRecorderOptions") || arg.startsWith("-XX:ReplayDataFile=")
+                    || arg.startsWith("-Djava.") || arg.startsWith("-Djavax.")
+                    || arg.startsWith("-Djdk.") || arg.startsWith("-Dsun.")
+                    || arg.startsWith("-Dcom.sun.") || arg.startsWith("-Dmazewall.")
+                    || arg.startsWith("-Dio.mazewall.")
                     || arg.startsWith("--patch-module") || arg.startsWith("--module-path") || arg.startsWith("-p=")
                     || arg.startsWith("-Xbootclasspath")) {
                 throw new UnsupportedOperationException(message);
             }
+        }
+    }
+
+    static List<String> readSelfCmdline() throws IOException {
+        byte[] raw;
+        try (var input = Files.newInputStream(Path.of("/proc/self/cmdline"))) {
+            raw = input.readNBytes(MAX_CMDLINE_BYTES + 1);
+        }
+        if (raw.length == 0 || raw.length > MAX_CMDLINE_BYTES || raw[raw.length - 1] != 0) {
+            throw new UnsupportedOperationException("live deployment: cmdline unavailable");
+        }
+        var args = new ArrayList<String>();
+        var decoder = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT);
+        int offset = 0;
+        while (offset < raw.length) {
+            int end = offset;
+            while (end < raw.length && raw[end] != 0) end++;
+            if (end == offset || end >= raw.length || args.size() >= MAX_CMDLINE_ARGS) {
+                throw new UnsupportedOperationException("live deployment: cmdline malformed");
+            }
+            args.add(decoder.decode(java.nio.ByteBuffer.wrap(raw, offset, end - offset)).toString());
+            offset = end + 1;
+        }
+        return List.copyOf(args);
+    }
+
+    static void verifyCmdlineJvmArgsMatch(List<String> vmArguments, List<String> cmdlineArgs) {
+        if (cmdlineArgs.size() < vmArguments.size() + 4) {
+            throw new UnsupportedOperationException("live deployment: cmdline jvm args mismatch");
+        }
+        for (int i = 0; i < vmArguments.size(); i++) {
+            if (!cmdlineArgs.get(1 + i).equals(vmArguments.get(i))) {
+                throw new UnsupportedOperationException("live deployment: cmdline jvm args mismatch");
+            }
+        }
+        if (!"-cp".equals(cmdlineArgs.get(1 + vmArguments.size()))) {
+            throw new UnsupportedOperationException("live deployment: cmdline jvm args mismatch");
         }
     }
 
@@ -153,6 +225,9 @@ final class ProductionDeploymentVerifier {
         if (arguments.size() > 128) throw new UnsupportedOperationException("live deployment: too many arguments");
         checkRequiredFlags(arguments, V2_REQUIRED_FLAGS, false);
         checkNoForbiddenVmArguments(arguments, false, "live deployment: launch participant");
+        if (env.processCmdline().isPresent()) {
+            verifyCmdlineJvmArgsMatch(arguments, env.processCmdline().get());
+        }
         var routes = identity.routeSubset();
         if (routes.isEmpty() || routes.stream().distinct().count() != routes.size()
                 || !routes.stream().allMatch(route -> route == 2 || route == 257)) {
@@ -253,9 +328,7 @@ final class ProductionDeploymentVerifier {
                 && isValidLiveDirPath(options.substring(LIVE_ONLY_WITH_DIR_PREFIX.length()));
     }
 
-    static void checkAgentArgument(LiveStackBootstrap.LiveDeploymentIdentity identity, List<String> arguments) throws Exception {
-        var agents = identity.artifacts().stream().filter(artifact -> artifact.role().equals("agent")).toList();
-        if (agents.size() != 1) throw new UnsupportedOperationException("live deployment: requested agent");
+    static Path extractCheckedAgentPath(List<String> arguments) throws IOException {
         var agentArgs = arguments.stream().filter(arg -> arg.startsWith("-agentpath:")).toList();
         if (agentArgs.size() != 1) {
             throw new UnsupportedOperationException("live deployment: agent selection");
@@ -271,8 +344,17 @@ final class ProductionDeploymentVerifier {
             throw new UnsupportedOperationException("live deployment: agent selection");
         }
         var agentPath = Path.of(actualAgent);
-        if (!agentPath.isAbsolute() || !agentPath.toRealPath().equals(agentPath)
-                || !agents.get(0).canonicalPath().equals(actualAgent)) {
+        if (!agentPath.isAbsolute() || !agentPath.toRealPath().equals(agentPath) || !Files.isRegularFile(agentPath)) {
+            throw new UnsupportedOperationException("live deployment: requested agent path");
+        }
+        return agentPath;
+    }
+
+    static void checkAgentArgument(LiveStackBootstrap.LiveDeploymentIdentity identity, List<String> arguments) throws Exception {
+        var agents = identity.artifacts().stream().filter(artifact -> artifact.role().equals("agent")).toList();
+        if (agents.size() != 1) throw new UnsupportedOperationException("live deployment: requested agent");
+        Path agentPath = extractCheckedAgentPath(arguments);
+        if (!agents.get(0).canonicalPath().equals(agentPath.toString())) {
             throw new UnsupportedOperationException("live deployment: requested agent path");
         }
     }

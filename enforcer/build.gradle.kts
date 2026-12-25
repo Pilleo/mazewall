@@ -11,6 +11,10 @@ import org.gradle.api.specs.Specs
 import org.gradle.api.tasks.PathSensitivity
 import java.io.File
 import java.math.BigDecimal
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.util.HexFormat
 
 plugins {
     id("mazewall.quality-conventions")
@@ -242,6 +246,7 @@ val compileConfinedLiveStackNative =
                     languageVersion.set(JavaLanguageVersion.of(io.mazewall.build.BuildPolicy.TOOLCHAIN_VERSION))
                 }.map { it.metadata.installationPath.asFile.absolutePath }
         inputs.dir(nativeRoot.dir("include"))
+        inputs.dir(nativeRoot.dir("src")).withPathSensitivity(PathSensitivity.RELATIVE)
         inputs.file(nativeRoot.file("src/live_stack_agent.cpp"))
         inputs.file(nativeRoot.file("tools/live_manifest_probe.cpp"))
         inputs.files(confinedNativeCoreSources.map { nativeRoot.file(it) })
@@ -273,6 +278,55 @@ val compileConfinedLiveStackNative =
             javaHome.get(),
         )
     }
+
+abstract class StageLiveCorridorNativeTask : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val liveAgent: RegularFileProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val manifestProbe: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun stage() {
+        val out = outputDir.get().asFile
+        out.mkdirs()
+        val files = listOf(liveAgent.get().asFile, manifestProbe.get().asFile)
+        val checksums = StringBuilder()
+        for (src in files) {
+            val dst = out.resolve(src.name)
+            Files.copy(
+                src.toPath(),
+                dst.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+            )
+            val digest = MessageDigest.getInstance("SHA-256")
+            val hash =
+                HexFormat
+                    .of()
+                    .formatHex(digest.digest(Files.readAllBytes(dst.toPath())))
+            checksums
+                .append(hash)
+                .append("  ")
+                .append(src.name)
+                .append('\n')
+        }
+        out.resolve("SHA256SUMS").writeText(checksums.toString())
+    }
+}
+
+tasks.register<StageLiveCorridorNativeTask>("distLiveCorridorNative") {
+    group = "distribution"
+    description = "Builds and stages libmazewall_live_stack.so, libmazewall_manifest_probe.so, and SHA256SUMS for Live Corridor."
+    dependsOn(compileConfinedLiveStackNative)
+    liveAgent.set(confinedLiveAgentFile)
+    manifestProbe.set(confinedManifestProbeFile)
+    outputDir.set(layout.buildDirectory.dir("distributions/live-corridor-native"))
+}
 
 tasks.register<Test>("confinedIntegrationTest") {
     configureEnforcerSuite("confinedIntegrationTest")

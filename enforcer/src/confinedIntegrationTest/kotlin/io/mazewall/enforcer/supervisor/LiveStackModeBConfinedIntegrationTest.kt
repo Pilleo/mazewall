@@ -68,6 +68,10 @@ class LiveStackModeBConfinedIntegrationTest {
                     "-Xshare:off",
                     "-XX:+UnlockExperimentalVMOptions",
                     "-XX:-EnableJVMCI",
+                    "-XX:+UseG1GC",
+                    "-XX:MaxRAMPercentage=75.0",
+                    "-Xlog:gc=info:stdout:time,level,tags",
+                    "-Dapp.env=confined",
                     "--enable-native-access=ALL-UNNAMED",
                 )
 
@@ -181,11 +185,6 @@ class LiveStackModeBConfinedIntegrationTest {
                 add("target_arg=$stagedAgent")
                 add("target_arg=$appDir")
                 add("target_arg=$outsideFile")
-                stagedCp.indices.forEach { idx ->
-                    val role = cpRoles.getOrElse(idx) { "cp_jar_$idx" }
-                    add("cp_role=$idx:$role")
-                }
-                coreWitnesses.forEach { (cls, role) -> add("witness=$cls:$role") }
             }
         Files.write(specConf, specLines)
 

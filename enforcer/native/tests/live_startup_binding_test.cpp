@@ -126,6 +126,84 @@ static void test_v2(const char* manifest_path) {
     bad_heap.process_args[6] = "-Xmx512x";
     require(!supports_protected_launch(bad_heap));
 
+    // Expanded safe production flags accepted
+    {
+        auto m_prod = m;
+        const std::vector<std::string> extra_ok{
+            "-XX:+UseG1GC",
+            "-XX:+UseZGC",
+            "-XX:+AlwaysPreTouch",
+            "-XX:+ExitOnOutOfMemoryError",
+            "-XX:MaxMetaspaceSize=256m",
+            "-XX:MaxDirectMemorySize=128m",
+            "-XX:MaxRAMPercentage=75.0",
+            "-XX:InitialRAMPercentage=25.5",
+            "-XX:MaxGCPauseMillis=100",
+            "-XX:ActiveProcessorCount=4",
+            "-Xss512k",
+            "-Xlog:gc*=info",
+            "-Xlog:gc+heap=info:stdout:time,level,tags",
+            "-Xlog:safepoint=warning:stderr:uptime,pid,tags",
+            "-Dapp.env=prod",
+            "-Dapp.service.name=billing-v2",
+        };
+        m_prod.jvm_args.insert(m_prod.jvm_args.begin(), extra_ok.begin(), extra_ok.end());
+        m_prod.process_args.insert(m_prod.process_args.begin() + 1, extra_ok.begin(), extra_ok.end());
+        require(supports_protected_launch(m_prod));
+    }
+
+    // Forbidden -XX, -Xlog, and -D flags rejected
+    for (const std::string& rejected : {
+            std::string("-XX:OnOutOfMemoryError=id"),
+            std::string("-XX:OnError=/bin/sh"),
+            std::string("-XX:+HeapDumpOnOutOfMemoryError"),
+            std::string("-XX:+UnlockDiagnosticVMOptions"),
+            std::string("-XX:Flags=/tmp/flags"),
+            std::string("-XX:MaxRAMPercentage=101"),
+            std::string("-XX:MaxRAMPercentage=0"),
+            std::string("-XX:MaxGCPauseMillis=0"),
+            std::string("-Xlog:gc*:file=/tmp/gc.log"),
+            std::string("-Xlog:gc*:stdout:time:filesize=1m"),
+            std::string("-Xlog:gc*=bogus"),
+            std::string("-Xlog:class+load=info:file=/tmp/log:extra"),
+            std::string("-Dfoo=bar"),
+            std::string("-Djava.security.policy=/tmp/p"),
+            std::string("-Djavax.net.ssl.trustStore=/tmp/t"),
+            std::string("-Dmazewall.mode=off"),
+            std::string("-Dapp.=x"),
+            std::string("-Dapp..x=1"),
+            std::string("-Dapp.bad key=1")}) {
+        auto m_bad = m;
+        m_bad.jvm_args.insert(m_bad.jvm_args.begin(), rejected);
+        m_bad.process_args.insert(m_bad.process_args.begin() + 1, rejected);
+        require(!supports_protected_launch(m_bad));
+    }
+
+    // Duplicate -Dapp.env rejected
+    {
+        auto m_dup_prop = m;
+        m_dup_prop.jvm_args.insert(m_dup_prop.jvm_args.begin(), "-Dapp.env=prod");
+        m_dup_prop.jvm_args.insert(m_dup_prop.jvm_args.begin(), "-Dapp.env=staging");
+        m_dup_prop.process_args.insert(m_dup_prop.process_args.begin() + 1, "-Dapp.env=prod");
+        m_dup_prop.process_args.insert(m_dup_prop.process_args.begin() + 1, "-Dapp.env=staging");
+        require(!supports_protected_launch(m_dup_prop));
+    }
+
+    // >4 console -Xlog entries rejected
+    {
+        auto m_many_xlog = m;
+        const std::vector<std::string> five_xlogs{
+            "-Xlog:gc=info:stdout",
+            "-Xlog:safepoint=info:stdout",
+            "-Xlog:os=info:stdout",
+            "-Xlog:threads=info:stdout",
+            "-Xlog:modules=info:stdout",
+        };
+        m_many_xlog.jvm_args.insert(m_many_xlog.jvm_args.begin(), five_xlogs.begin(), five_xlogs.end());
+        m_many_xlog.process_args.insert(m_many_xlog.process_args.begin() + 1, five_xlogs.begin(), five_xlogs.end());
+        require(!supports_protected_launch(m_many_xlog));
+    }
+
     // Parser negative matrix
     for (const auto& edit : {
             std::pair{"PROFILE\tCLOSED_V1", "PROFILE\tOPEN"},
