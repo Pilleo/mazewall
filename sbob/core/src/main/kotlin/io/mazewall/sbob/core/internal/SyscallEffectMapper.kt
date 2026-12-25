@@ -69,6 +69,9 @@ internal object SyscallEffectMapper {
             return setOf(JvmEffect.JVM_EFFECT_FS_READ)
         }
         val accMode = flags and O_ACCMODE
+        if (accMode == O_ACCMODE) {
+            return setOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
+        }
         val isTmpFile =
             (flags and O_TMPFILE_X86_64) == O_TMPFILE_X86_64 ||
                 (flags and O_TMPFILE_AARCH64) == O_TMPFILE_AARCH64
@@ -80,6 +83,9 @@ internal object SyscallEffectMapper {
     fun openEffectsFromFlagNames(flagNames: Collection<String>): Set<JvmEffect> {
         if ("O_PATH" in flagNames) {
             return setOf(JvmEffect.JVM_EFFECT_FS_READ)
+        }
+        if ("O_ACCMODE_3" in flagNames) {
+            return setOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
         }
         val hasRdWr = "O_RDWR" in flagNames
         val hasWrOnly = flagNames.any { it in writeOnlyFlagNames }
