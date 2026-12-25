@@ -184,21 +184,65 @@ private fun retireUnreturnedSlot(
     PortalInvocationRetirement.retain(slot.retired, cause)
     val reason = recycleReasonFor(slot.process.isAlive, cause)
     if (reason == RecycleReason.WORKER_FAILURE) {
-        slot.crash.retirementReason = SlotRetirementReason.WORKER_FAILURE
-        slot.crash.awaitGracefulExit = isPeerDeathTransportFailure(cause)
-        if (slot.crash.failureReason == null) {
-            slot.crash.failureReason = (cause.message ?: cause.javaClass.simpleName).take(MAX_CRASH_REASON_CHARS)
+        recordWorkerFailureMetadata(slot, cause)
+        captureCrashAndScheduleRecycle(slot, reason, cause, captureCrashReportNow, scheduleRecycle)
+    } else {
+        if (slot.crash.retirementReason != SlotRetirementReason.WORKER_FAILURE) {
+            slot.crash.retirementReason = SlotRetirementReason.CALLER_TIMEOUT
         }
-        try {
-            captureCrashReportNow(slot)
-        } catch (captureFailure: Exception) {
-            if (captureFailure !== cause) cause.addSuppressed(captureFailure)
-        }
-    } else if (slot.crash.retirementReason != SlotRetirementReason.WORKER_FAILURE) {
-        slot.crash.retirementReason = SlotRetirementReason.CALLER_TIMEOUT
+        scheduleRecycle(slot, reason)
     }
-    scheduleRecycle(slot, reason)
     return slot.crash.report.get()
+}
+
+private fun recordWorkerFailureMetadata(
+    slot: WorkerSlot,
+    cause: Throwable,
+) {
+    slot.crash.retirementReason = SlotRetirementReason.WORKER_FAILURE
+    slot.crash.awaitGracefulExit = isPeerDeathTransportFailure(cause)
+    if (slot.crash.failureReason == null) {
+        slot.crash.failureReason = (cause.message ?: cause.javaClass.simpleName).take(MAX_CRASH_REASON_CHARS)
+    }
+}
+
+@Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Guarantee scheduleRecycle runs even if crash capture throws Error, suppressing secondary failures onto the Error.
+private fun captureCrashAndScheduleRecycle(
+    slot: WorkerSlot,
+    reason: RecycleReason,
+    cause: Throwable,
+    captureCrashReportNow: (WorkerSlot) -> Unit,
+    scheduleRecycle: (WorkerSlot, RecycleReason) -> Unit,
+) {
+    var captureError: Error? = null
+    try {
+        captureCrashReportNow(slot)
+    } catch (captureFailure: Exception) {
+        if (captureFailure !== cause) cause.addSuppressed(captureFailure)
+    } catch (fatal: Error) {
+        captureError = fatal
+    } finally {
+        scheduleRecyclePreservingError(slot, reason, captureError, scheduleRecycle)
+    }
+    captureError?.let { throw it }
+}
+
+@Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Attach any secondary recycle failure onto the unwinding capture Error without masking it.
+private fun scheduleRecyclePreservingError(
+    slot: WorkerSlot,
+    reason: RecycleReason,
+    captureError: Error?,
+    scheduleRecycle: (WorkerSlot, RecycleReason) -> Unit,
+) {
+    if (captureError == null) {
+        scheduleRecycle(slot, reason)
+        return
+    }
+    try {
+        scheduleRecycle(slot, reason)
+    } catch (secondary: Throwable) {
+        if (secondary !== captureError) captureError.addSuppressed(secondary)
+    }
 }
 
 private const val MAX_CRASH_REASON_CHARS = 512
