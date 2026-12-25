@@ -484,6 +484,35 @@ class SbobAgentHardeningTest {
             val poisoned = defaultTrustTransformer.transform(untrusted, "com/acme/orders/OrderApplication", null, null, appBytes)
             assertNotNull(poisoned)
         }
+        verifyNestedCodeSourceUrls(sealedJar, bundle, appBytes, noBangHandler)
+    }
+
+    private fun verifyNestedCodeSourceUrls(
+        sealedJar: Path,
+        bundle: io.mazewall.sbob.core.VerifiedSealBundle,
+        appBytes: ByteArray,
+        handler: java.net.URLStreamHandler,
+    ) {
+        val sealedTransformer =
+            SbobClassFileTransformer(
+                guardEngine = BytecodeGuardEngine(bundle),
+                agentClassLoader = SbobAgent::class.java.classLoader,
+                sealedRootPath = sealedJar,
+                trustedLaunchedLoaderPredicate = { true },
+            )
+        val realPath = sealedJar.toRealPath().toString()
+        val allowedNested = java.net.URL.of(URI.create("nested:$realPath/!BOOT-INF/classes/"), handler)
+        val allowedJarNested = java.net.URL.of(URI.create("jar:nested:$realPath/!BOOT-INF/lib/dep.jar!/"), handler)
+        val outsideNested = java.net.URL.of(URI.create("nested:/tmp/untrusted-outside.jar/!BOOT-INF/classes/"), handler)
+        val outsideJarNested = java.net.URL.of(URI.create("jar:nested:/tmp/untrusted-outside.jar/!BOOT-INF/lib/dep.jar!/"), handler)
+        val emptyOuterNested = java.net.URL.of(URI.create("nested:/!BOOT-INF/classes/"), handler)
+        URLClassLoader(emptyArray(), ClassLoader.getSystemClassLoader()).use { cl ->
+            assertNull(sealedTransformer.transform(cl, "com/acme/orders/OrderApplication", null, ProtectionDomain(CodeSource(allowedNested, emptyArray<Certificate>()), null), appBytes))
+            assertNull(sealedTransformer.transform(cl, "com/acme/orders/OrderApplication", null, ProtectionDomain(CodeSource(allowedJarNested, emptyArray<Certificate>()), null), appBytes))
+            assertNotNull(sealedTransformer.transform(cl, "com/acme/orders/OrderApplication", null, ProtectionDomain(CodeSource(outsideNested, emptyArray<Certificate>()), null), appBytes))
+            assertNotNull(sealedTransformer.transform(cl, "com/acme/orders/OrderApplication", null, ProtectionDomain(CodeSource(outsideJarNested, emptyArray<Certificate>()), null), appBytes))
+            assertNotNull(sealedTransformer.transform(cl, "com/acme/orders/OrderApplication", null, ProtectionDomain(CodeSource(emptyOuterNested, emptyArray<Certificate>()), null), appBytes))
+        }
     }
 
     private fun buildMinimalProxyAllowedJar(target: Path): Path {

@@ -199,19 +199,14 @@ public class SbobClassFileTransformer(
         }
     }
 
-    private fun resolveLocalLocationPath(location: java.net.URL): Path? {
-        val rawUri =
+    private fun resolveLocalLocationPath(location: java.net.URL): Path? =
+        try {
             when (location.protocol) {
-                "file" -> location.toURI()
-                "jar" -> {
-                    val inner = location.file.substringBefore("!/")
-                    if (!inner.startsWith("file:")) return null
-                    java.net.URI(inner)
-                }
-                else -> return null
+                "file" -> toRealOrNormalizedPath(Path.of(location.toURI()))
+                "nested" -> resolveNestedOuterPath(location.toString().removePrefix("nested:"))
+                "jar" -> resolveInnerJarLocationPath(location.file.substringBefore("!/"))
+                else -> null
             }
-        return try {
-            toRealOrNormalizedPath(Path.of(rawUri))
         } catch (_: URISyntaxException) {
             null
         } catch (_: IllegalArgumentException) {
@@ -219,6 +214,57 @@ public class SbobClassFileTransformer(
         } catch (_: FileSystemNotFoundException) {
             null
         }
+
+    private fun resolveInnerJarLocationPath(inner: String): Path? =
+        when {
+            inner.startsWith("file:") -> toRealOrNormalizedPath(Path.of(java.net.URI(inner)))
+            inner.startsWith("nested:") -> resolveNestedOuterPath(inner.removePrefix("nested:"))
+            else -> null
+        }
+
+    private fun resolveNestedOuterPath(rawNestedSpec: String): Path? {
+        val decoded = percentDecodeUtf8(rawNestedSpec)
+        val outer =
+            if (decoded == null) {
+                null
+            } else {
+                val sep = decoded.lastIndexOf("/!")
+                val candidate = if (sep >= 0) decoded.substring(0, sep) else decoded
+                candidate.takeIf { it.isNotBlank() }
+            }
+        return outer?.let { toRealOrNormalizedPath(Path.of(it)) }
+    }
+
+    private fun percentDecodeUtf8(input: String): String? {
+        val out = java.io.ByteArrayOutputStream(input.length)
+        var i = 0
+        while (i < input.length) {
+            val ch = input[i]
+            if (ch == '%') {
+                val decodedByte = decodePercentByte(input, i)
+                if (decodedByte < 0) {
+                    return null
+                }
+                out.write(decodedByte)
+                i += PERCENT_TRIPLE_LEN
+            } else {
+                out.write(ch.toString().toByteArray(java.nio.charset.StandardCharsets.UTF_8))
+                i += 1
+            }
+        }
+        return out.toString(java.nio.charset.StandardCharsets.UTF_8)
+    }
+
+    private fun decodePercentByte(
+        input: String,
+        percentIndex: Int,
+    ): Int {
+        if (percentIndex + 2 >= input.length) {
+            return -1
+        }
+        val hi = Character.digit(input[percentIndex + 1], HEX_RADIX)
+        val lo = Character.digit(input[percentIndex + 2], HEX_RADIX)
+        return if (hi < 0 || lo < 0) -1 else (hi shl NIBBLE_SHIFT) or lo
     }
 
     private fun isFromAgentCodeSource(protectionDomain: ProtectionDomain?): Boolean {
@@ -327,6 +373,9 @@ public class SbobClassFileTransformer(
         private const val PROXY_INIT_DESCRIPTOR = "(Ljava/lang/reflect/InvocationHandler;)V"
         private const val JAVA_LANG_PREFIX = "java/lang/"
         private const val MALFORMED_CLASSFILE_SENTINEL = "<malformed-classfile>"
+        private const val HEX_RADIX = 16
+        private const val NIBBLE_SHIFT = 4
+        private const val PERCENT_TRIPLE_LEN = 3
         private val jdkProxyCallerClasses =
             setOf(
                 "java.lang.reflect.ProxyGenerator",
