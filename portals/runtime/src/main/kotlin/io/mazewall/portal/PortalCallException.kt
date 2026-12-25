@@ -37,8 +37,8 @@ public open class PortalCallException(
 public class PortalRemoteCallException(
     public val remoteType: String,
     public val remoteMessage: String,
-    stackSummary: List<String> = emptyList(),
-    public val declaredIndex: Int = UNDECLARED_INDEX,
+    stackSummary: List<String>,
+    public val declaredIndex: Int,
 ) : PortalCallException(
         formatRemoteMessage(remoteType, remoteMessage, stackSummary),
         PortalInvocationEvidence.COMPLETED,
@@ -49,11 +49,11 @@ public class PortalRemoteCallException(
         remoteMessage: String,
     ) : this(remoteType, remoteMessage, emptyList(), UNDECLARED_INDEX)
 
-    /** Binary- and source-compatible constructor preserving the original 3-argument signature. */
+    /** Binary- and source-compatible constructor preserving the original 3-argument signature and Kotlin default bridge. */
     public constructor(
         remoteType: String,
         remoteMessage: String,
-        stackSummary: List<String>,
+        stackSummary: List<String> = emptyList(),
     ) : this(remoteType, remoteMessage, stackSummary, UNDECLARED_INDEX)
 
     init {

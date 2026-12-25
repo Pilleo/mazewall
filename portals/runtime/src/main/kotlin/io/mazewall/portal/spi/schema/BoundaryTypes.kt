@@ -76,6 +76,13 @@ public object BoundaryTypes {
     private val MAP_KEY_EXCLUDED_SCALARS: Set<Kind.Value> =
         setOf(Kind.BytesT, Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT)
 
+    private val BUILT_IN_CONTAINERS: Set<Class<*>> =
+        setOf(List::class.java, Set::class.java, java.util.Optional::class.java, Map::class.java)
+
+    internal fun isBuiltInScalar(type: Class<*>): Boolean = type in scalarValueKinds
+
+    internal fun isBuiltInContainer(type: Class<*>): Boolean = type in BUILT_IN_CONTAINERS
+
     @MazewallInternal
     public interface NullableInspector {
         public fun isRecordComponentNullable(

@@ -49,6 +49,12 @@ internal object PortalTypeAdapterRegistry {
             require(!ext.isPrimitive && ext != Void.TYPE && ext != Void::class.java && ext != Unit::class.java) {
                 "PortalTypeAdapter '${adapter.id}' cannot adapt primitive or unit type ${ext.name}"
             }
+            require(!BoundaryTypes.isBuiltInScalar(ext)) {
+                "PortalTypeAdapter '${adapter.id}' cannot override built-in scalar type ${ext.name}"
+            }
+            require(!BoundaryTypes.isBuiltInContainer(ext)) {
+                "PortalTypeAdapter '${adapter.id}' cannot override built-in container type ${ext.name}"
+            }
             require(ext.name != BoundaryTypes.READ_FD) {
                 "PortalTypeAdapter '${adapter.id}' cannot adapt capability type ${ext.name}"
             }

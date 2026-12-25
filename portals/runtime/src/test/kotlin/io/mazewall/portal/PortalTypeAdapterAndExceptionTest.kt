@@ -362,6 +362,37 @@ internal class PortalTypeAdapterAndExceptionTest {
         assertThrows(IllegalArgumentException::class.java) {
             RuntimeSchemaCompiler.compile(AdaptedService::class.java, listOf(adapter, adapter))
         }
+        // Built-in scalar and generic container types must be rejected instead of silently shadowed.
+        val shadowedTypes: List<Class<*>> =
+            listOf(
+                String::class.java,
+                java.time.Instant::class.java,
+                List::class.java,
+                Set::class.java,
+                Optional::class.java,
+                Map::class.java,
+            )
+        for (shadowed in shadowedTypes) {
+            @Suppress("UNCHECKED_CAST")
+            val invalid =
+                object : PortalTypeAdapter<Any, WireRecord> {
+                    override val id: String = "shadow-${shadowed.simpleName}"
+                    override val externalType: Class<Any> = shadowed as Class<Any>
+                    override val wireType: Class<WireRecord> = WireRecord::class.java
+
+                    override fun toWire(value: Any): WireRecord = WireRecord(value.toString(), 0)
+
+                    override fun fromWire(wire: WireRecord): Any = wire.token
+                }
+            val rejected =
+                assertThrows(IllegalArgumentException::class.java, {
+                    RuntimeSchemaCompiler.compile(AdaptedService::class.java, listOf(invalid))
+                }, "expected built-in type ${shadowed.name} to be rejected by PortalTypeAdapterRegistry")
+            assertTrue(
+                rejected.message.orEmpty().contains("built-in"),
+                "expected built-in rejection message for ${shadowed.name}, got: ${rejected.message}",
+            )
+        }
     }
 
     private fun <T> runBlockingSimple(block: suspend () -> T): T {
