@@ -1,5 +1,7 @@
 package io.mazewall.profiler.jvmtiebpf.attribution
 
+import io.mazewall.profiler.jvmtiebpf.ringbuf.CapturedOperand
+
 /** Typed process-incarnation identity used to reject PID reuse. */
 @JvmInline
 internal value class ProcessIncarnationId(
@@ -89,6 +91,8 @@ internal class SyscallAttribution private constructor(
     public val kernelTimestampNanos: ULong? = null,
     /** Original host TGID from the ring record; synthetic observations may not have one. */
     public val hostTgid: UInt? = null,
+    /** Optional kernel-captured path, open_how, or sockaddr operand from the 352-byte ring record. */
+    public val operand: CapturedOperand = CapturedOperand.None,
 ) {
     public val args: List<Long> = OwnedLongArguments(ownedArgs)
 
@@ -102,7 +106,8 @@ internal class SyscallAttribution private constructor(
         captureFlags: Int = 0,
         kernelTimestampNanos: ULong? = null,
         hostTgid: UInt? = null,
-    ) : this(task, taskSequence, syscallNumber, args.toLongArray(), invocationId, attributionStatus, captureFlags, kernelTimestampNanos, hostTgid)
+        operand: CapturedOperand = CapturedOperand.None,
+    ) : this(task, taskSequence, syscallNumber, args.toLongArray(), invocationId, attributionStatus, captureFlags, kernelTimestampNanos, hostTgid, operand)
 
     init {
         require(taskSequence > 0) { "task sequence must be positive" }
@@ -119,7 +124,8 @@ internal class SyscallAttribution private constructor(
         captureFlags: Int = this.captureFlags,
         kernelTimestampNanos: ULong? = this.kernelTimestampNanos,
         hostTgid: UInt? = this.hostTgid,
-    ): SyscallAttribution = SyscallAttribution(task, taskSequence, syscallNumber, args, invocationId, attributionStatus, captureFlags, kernelTimestampNanos, hostTgid)
+        operand: CapturedOperand = this.operand,
+    ): SyscallAttribution = SyscallAttribution(task, taskSequence, syscallNumber, args, invocationId, attributionStatus, captureFlags, kernelTimestampNanos, hostTgid, operand)
 
     override fun equals(other: Any?): Boolean =
         other is SyscallAttribution &&
@@ -131,12 +137,13 @@ internal class SyscallAttribution private constructor(
             attributionStatus == other.attributionStatus &&
             captureFlags == other.captureFlags &&
             kernelTimestampNanos == other.kernelTimestampNanos &&
-            hostTgid == other.hostTgid
+            hostTgid == other.hostTgid &&
+            operand == other.operand
 
-    override fun hashCode(): Int = listOf(task, taskSequence, syscallNumber, args, invocationId, attributionStatus, captureFlags, kernelTimestampNanos, hostTgid).hashCode()
+    override fun hashCode(): Int = listOf(task, taskSequence, syscallNumber, args, invocationId, attributionStatus, captureFlags, kernelTimestampNanos, hostTgid, operand).hashCode()
 
     override fun toString(): String =
-        "SyscallAttribution(task=$task, taskSequence=$taskSequence, syscallNumber=$syscallNumber, args=$args, invocationId=${invocationId ?: "none"}, attributionStatus=$attributionStatus, captureFlags=$captureFlags, kernelTimestampNanos=${kernelTimestampNanos ?: "none"}, hostTgid=${hostTgid ?: "none"})"
+        "SyscallAttribution(task=$task, taskSequence=$taskSequence, syscallNumber=$syscallNumber, args=$args, invocationId=${invocationId ?: "none"}, attributionStatus=$attributionStatus, captureFlags=$captureFlags, kernelTimestampNanos=${kernelTimestampNanos ?: "none"}, hostTgid=${hostTgid ?: "none"}, operand=$operand)"
 
     public companion object {
         public const val ARGUMENT_COUNT: Int = 6
@@ -155,6 +162,7 @@ internal class SyscallAttribution private constructor(
             captureFlags: Int = 0,
             kernelTimestampNanos: ULong? = null,
             hostTgid: UInt? = null,
+            operand: CapturedOperand = CapturedOperand.None,
         ): SyscallAttribution {
             require(ownedArgs.size == ARGUMENT_COUNT) { "syscall observations need exactly $ARGUMENT_COUNT arguments" }
             return SyscallAttribution(
@@ -167,6 +175,7 @@ internal class SyscallAttribution private constructor(
                 captureFlags = captureFlags,
                 kernelTimestampNanos = kernelTimestampNanos,
                 hostTgid = hostTgid,
+                operand = operand,
             )
         }
     }

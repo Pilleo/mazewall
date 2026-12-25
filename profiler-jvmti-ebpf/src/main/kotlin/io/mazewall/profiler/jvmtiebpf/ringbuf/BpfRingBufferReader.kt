@@ -16,12 +16,23 @@ internal class BpfRingBufferReader(
     private val native: RawSyscallOperations,
     mapFd: Int,
     private val capacity: Long,
-    private val recordSize: Int,
+    allowedRecordSizes: Set<Int>,
 ) : AutoCloseable {
+    constructor(
+        native: RawSyscallOperations,
+        mapFd: Int,
+        capacity: Long,
+        recordSize: Int,
+    ) : this(native, mapFd, capacity, setOf(recordSize))
+
     private val validatedCapacity = capacity.also {
         require(it > 0 && it.countOneBits() == 1) { "ring-buffer capacity must be a power of two" }
     }
-    private val validatedRecordSize = recordSize.also { require(it > 0) { "record size must be positive" } }
+    private val validatedRecordSizes =
+        allowedRecordSizes
+            .also { sizes ->
+                require(sizes.isNotEmpty() && sizes.all { it > 0 }) { "allowed record sizes must be non-empty and positive" }
+            }.toSet()
     private val pageSize = linuxPageSize()
     private val arena = Arena.ofShared()
     private val producerMappingSize = pageSize + validatedCapacity * 2
@@ -65,7 +76,7 @@ internal class BpfRingBufferReader(
                 break
             }
             val length = lengthWord and LENGTH_MASK
-            check(length == validatedRecordSize) { "unexpected BPF ring record size $length (expected $validatedRecordSize)" }
+            check(length in validatedRecordSizes) { "unexpected BPF ring record size $length (expected one of $validatedRecordSizes)" }
             if (kind == BpfRingBufferRecordKind.READY) {
                 records += producer.asSlice(recordOffset + HEADER_SIZE, length.toLong()).toArray(ValueLayout.JAVA_BYTE)
             }
@@ -91,7 +102,7 @@ internal class BpfRingBufferReader(
                 break
             }
             val length = lengthWord and LENGTH_MASK
-            check(length == validatedRecordSize) { "unexpected BPF ring record size $length (expected $validatedRecordSize)" }
+            check(length in validatedRecordSizes) { "unexpected BPF ring record size $length (expected one of $validatedRecordSizes)" }
             if (kind == BpfRingBufferRecordKind.READY) {
                 records += decode(producer.asSlice(recordOffset + HEADER_SIZE, length.toLong()))
             }

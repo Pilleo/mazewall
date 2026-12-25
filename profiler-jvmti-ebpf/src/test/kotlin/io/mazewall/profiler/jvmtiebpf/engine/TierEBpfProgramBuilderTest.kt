@@ -778,6 +778,48 @@ class TierEBpfProgramBuilderTest {
         )
     }
 
+    @Test
+    fun `captureOperands emits dual ring reserve user reads safe stack offsets and stays fully reachable`() {
+        val options = TierEOptions(captureOperands = true)
+        for ((name, program) in listOf(
+            "typed" to TierEBpfProgramBuilder.buildSysEnterProgram(options),
+            "raw" to TierEBpfProgramBuilder.buildRawTracepointSysEnterProgram(options),
+        )) {
+            val reserves = program.filter { it.code == 0x85 && it.imm == 131 }
+            assertEquals(2, reserves.size, "$name must emit dual constant-size ring reservations")
+            val reserveSizes =
+                program.indices
+                    .filter { program[it].code == 0x85 && program[it].imm == 131 }
+                    .map { idx -> program[idx - 2].imm }
+                    .toSet()
+            assertEquals(
+                setOf(SyscallInvocationEvent.SIZE_BYTES, SyscallInvocationEvent.EXTENDED_SIZE_BYTES),
+                reserveSizes,
+                "$name must reserve 88 and 352 bytes",
+            )
+            assertTrue(program.any { it.code == 0x85 && it.imm == 112 }, "$name must call bpf_probe_read_user")
+            assertTrue(program.any { it.code == 0x85 && it.imm == 114 }, "$name must call bpf_probe_read_user_str")
+            assertTrue(
+                program
+                    .filter { it.code in setOf(0x61, 0x79, 0x63, 0x7b) && (it.src == 10 || it.dst == 10) }
+                    .all { it.off.toInt() in -512..-1 },
+                "$name stack offsets must stay within [-512, -1]",
+            )
+            val firstReserve = program.indexOfFirst { it.code == 0x85 && it.imm == 131 }
+            assertTrue(
+                program.drop(firstReserve).none {
+                    it.code in setOf(0x63, 0x7b) && it.dst == 10 && it.off.toInt() == -88
+                },
+                "$name must not clobber FP-88 audit key during operand capture",
+            )
+            assertEquals(
+                program.indices.toSet(),
+                reachableInstructions(program, 0),
+                "$name captureOperands program must have 100% reachable instructions",
+            )
+        }
+    }
+
     private fun reachableInstructions(
         program: List<TierEbpfEngine.Insn>,
         start: Int,
@@ -793,7 +835,7 @@ class TierEBpfProgramBuilderTest {
             when (instruction.code) {
                 0x95 -> Unit
                 0x05 -> pending += fallthrough + instruction.off
-                0x15, 0x5d -> {
+                0x15, 0x1d, 0x25, 0x35, 0x3d, 0x55, 0x5d, 0xa5, 0xb5, 0xd5 -> {
                     pending += fallthrough
                     pending += fallthrough + instruction.off
                 }
