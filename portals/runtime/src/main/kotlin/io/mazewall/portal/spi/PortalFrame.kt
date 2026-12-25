@@ -110,7 +110,7 @@ public class PortalFrame(
             val reserved22 = buf.get()
             val reserved23 = buf.get()
             require(reserved21 == 0.toByte() && reserved22 == 0.toByte() && reserved23 == 0.toByte()) {
-                "non-zero portal frame trailer reserved bytes"
+                "non-zero portal frame header reserved bytes"
             }
             require(payloadLen in 0..MAX_PAYLOAD) { "payloadLen $payloadLen" }
             require(fdCount in 0..MAX_FDS) { "fdCount $fdCount" }

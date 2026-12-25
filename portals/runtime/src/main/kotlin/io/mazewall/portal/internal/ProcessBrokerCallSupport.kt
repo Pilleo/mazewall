@@ -171,7 +171,7 @@ private fun <T> executeCheckedOutRpc(
     )
 }
 
-@Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Preserve primary RPC failure while letting maintenance retry transient cleanup Exceptions; Errors propagate.
+@Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Preserve primary RPC failure; SlotDestroyer records cleanup Errors on slot.retirementFailure.
 private fun retireUnreturnedSlot(
     returnedToPool: Boolean,
     slot: WorkerSlot,
@@ -190,6 +190,9 @@ private fun retireUnreturnedSlot(
         }
         try {
             val _ = destroySlotNow(slot)
+        } catch (cleanupFailure: Error) {
+            if (cleanupFailure !== cause) cause.addSuppressed(cleanupFailure)
+            return slot.crash.report.get()
         } catch (cleanupFailure: Exception) {
             if (cleanupFailure !== cause) cause.addSuppressed(cleanupFailure)
         }

@@ -103,6 +103,7 @@ internal class WorkerRetirementTracker(
         val endpointRetired: Boolean,
     )
 
+    @Volatile
     private var state = TrackerState(channel, server, process, cgroup, pump, endpointRetired)
 
     val channel: ResourceSlot<ChannelTarget> get() = state.channel
