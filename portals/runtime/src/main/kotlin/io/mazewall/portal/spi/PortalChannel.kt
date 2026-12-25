@@ -61,6 +61,7 @@ public class PortalChannel(
     private val closed = java.util.concurrent.atomic
         .AtomicBoolean()
     private val ioGate = ReentrantLock()
+    private val socketPollLock = Any()
     private var socketRetired = false
     private val received = ArrayList<Capability.ReadFd>(PortalFrame.MAX_FDS)
     private val io: PortalIo =
@@ -215,6 +216,12 @@ public class PortalChannel(
         }
     }
 
+    @MazewallInternal
+    public fun pollPeerDisconnected(): Boolean =
+        synchronized(socketPollLock) {
+            if (closed.get() || socketRetired) false else io.pollPeerDisconnected()
+        }
+
     public override fun retire(): Unit = retire(null)
 
     internal fun retire(deadline: Deadline?) {
@@ -242,12 +249,14 @@ public class PortalChannel(
     }
 
     private fun retireSocket() {
-        try {
-            sockets.close(socket)
-            socketRetired = true
-        } catch (nativeFailure: NativeCloseFailure) {
-            socketRetired = true // A completed native close must never retry a possibly reused integer.
-            throw nativeFailure
+        synchronized(socketPollLock) {
+            try {
+                sockets.close(socket)
+                socketRetired = true
+            } catch (nativeFailure: NativeCloseFailure) {
+                socketRetired = true // A completed native close must never retry a possibly reused integer.
+                throw nativeFailure
+            }
         }
     }
 

@@ -75,6 +75,36 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
         entries[key]?.ready?.let { if (it.isCompletedExceptionally) null else it.getNow(null) }
     }
 
+    /** Retires and removes a single group broker without closing sibling groups. */
+    fun retireGroup(key: String) {
+        val entry = synchronized(lock) {
+            if (ownershipState != OwnershipState.Open) throw PortalRuntimeClosedException()
+            entries[key]
+        } ?: return
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(closeTimeoutMs)
+        val failures = ArrayList<Throwable>()
+        try {
+            if (synchronized(entry) { entry.resource != null }) {
+                retire(entry, failures)
+            }
+            if (!entry.acquired.await((deadline - System.nanoTime()).coerceAtLeast(0L), TimeUnit.NANOSECONDS)) {
+                failures.add(PortalIsolationException("Portal group reset could not join pending broker acquisition"))
+            } else if (synchronized(entry) { entry.resource != null && !entry.retired }) {
+                retire(entry, failures)
+            }
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            failures.add(interrupted)
+        }
+        val primary = failures.fold<Throwable, Throwable?>(null) { acc, next -> CleanupFailures.merge(acc, next) }
+        if (primary != null) throw primary
+        synchronized(lock) {
+            if (ownershipState == OwnershipState.Open && entries[key] === entry) {
+                val _ = entries.remove(key)
+            }
+        }
+    }
+
     fun acquire(
         key: String,
         factory: () -> T,

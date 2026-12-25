@@ -21,6 +21,10 @@ internal sealed interface PortalReplacementDecision {
         val attempts: List<Long>,
     ) : PortalReplacementDecision
 
+    data class CooldownUntil(
+        val untilNanos: Long,
+    ) : PortalReplacementDecision
+
     data object Exhausted : PortalReplacementDecision
 }
 
@@ -30,11 +34,13 @@ internal object PortalReplacementMachine {
         attempts: List<Long>,
         nowNanos: Long,
     ): PortalReplacementDecision {
+        if (budget.maxRestarts == 0) return PortalReplacementDecision.Exhausted
         val inWindow = attempts.dropWhile { nowNanos - it >= budget.windowNanos }
         return if (inWindow.size < budget.maxRestarts) {
             PortalReplacementDecision.Allowed(inWindow + nowNanos)
         } else {
-            PortalReplacementDecision.Exhausted
+            val expiring = inWindow[inWindow.size - budget.maxRestarts]
+            PortalReplacementDecision.CooldownUntil(expiring + budget.windowNanos)
         }
     }
 }

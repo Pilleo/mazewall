@@ -12,11 +12,8 @@ import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.api.installOnSignalIsolatedDedicatedProcess
 import io.mazewall.platform.socket.RealSocketManager
-import io.mazewall.portal.Capability
 import io.mazewall.portal.spi.PortalChannel
 import io.mazewall.portal.spi.PortalFrame
-import io.mazewall.portal.spi.PortalPeerClosedException
-import io.mazewall.portal.spi.PortalReadTimeoutException
 import io.mazewall.portal.spi.PortalWorkerArgs
 import io.mazewall.portal.spi.PortalWorkerReady
 import io.mazewall.portal.wire.PortalMethod
@@ -26,6 +23,7 @@ import java.net.URLClassLoader
 import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.system.exitProcess
 
 /**
@@ -282,6 +280,8 @@ public object PortalWorkerMain {
                 Path.of(raw)
             }
 
+    // SUPPRESSION-RATIONALE: [process-exit-boundary] Any uncaught worker Throwable must map to halt(1) so non-daemon guest threads or hung shutdown hooks cannot keep the worker alive.
+    @Suppress("TooGenericExceptionCaught")
     private fun start(
         args: Array<String>,
         plan: WorkerLaunchPlan,
@@ -291,71 +291,91 @@ public object PortalWorkerMain {
         policyBaselineProvider: () -> String = { PortalWorkerReady.BASELINE },
         installContainment: () -> InstallationReceipt,
     ) {
-        // Idle workers must not exit on quiet periods: timeouts are an idle tick (continue),
-        // while clean peer EOF stops the loop and I/O failures terminate with their cause.
-        // The deadline is injectable so tests can prove
-        // idle-tick survival in milliseconds instead of minutes
-        // (issue-20260824-011654).
-        val maxOpenFiles = PortalWorkerOpenFiles.apply(args)
-        val receiptLifetime = PortalWorkerProcessReceiptLifetime()
-        val sockets = RealSocketManager
-        val connected = sockets.connect(plan.socketPath)
-        val channel =
-            io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
-                action = { PortalChannel(connected, sockets) },
-                rollback = { sockets.close(connected) },
-            )
-        val startupChannel = PortalWorkerStartupChannel(channel)
-        val transport = ChannelWorkerTransport(channel, plan.idleTimeoutMs)
-        var startup: RequiredStartup? = null
-        var rawHandle: RawPortalDispatcherHandle? = null
-        var guestLoader: URLClassLoader? = null
-        io.mazewall.platform.fd.ResourceRetirement.runWithCleanup(
-            action = {
-                runWorker(
-                    transport,
-                    receiptLifetime = receiptLifetime,
-                    authorizeParent = {
-                        startup = authorizeRequiredStartup(
-                            args = args,
-                            group = plan.group,
-                            channel = startupChannel,
-                            maxOpenFiles = maxOpenFiles,
-                            preExecLandlock = preExecLandlock,
-                            rawConfig = plan.rawConfig,
-                            guestClasspath = plan.guestClasspath,
-                        )
-                    },
-                    installContainment = installContainment,
-                    requiredPolicy = requiredPolicy,
-                    requireLandlockSignalScope = requireLandlockSignalScope,
-                    createDispatcher = {
-                        createWorkerDispatcher(
-                            rawConfig = plan.rawConfig,
-                            group = plan.group,
-                            auditCanary = plan.auditCanary,
-                            maxResponseBytes = startup?.maxResponseBytes ?: PortalFrame.MAX_PAYLOAD,
-                            guestClasspath = plan.guestClasspath,
-                            onGuestLoader = { guestLoader = it },
-                        ) { rawHandle = it }
-                    },
-                    publishReady = {
-                        if (plan.parentSession != null) {
-                            val checked = requireNotNull(startup)
-                            channel.sendControl(checked.toReady(policyBaselineProvider()).frame(), checked.deadline)
-                        } else {
-                            println(READY)
-                            System.out.flush()
-                            check(!System.out.checkError()) { "portal worker readiness publication failed" }
-                        }
-                    },
+        var exitCode = 0
+        try {
+            // Idle workers must not exit on quiet periods: timeouts are an idle tick (continue),
+            // while clean peer EOF stops the loop and I/O failures terminate with their cause.
+            // The deadline is injectable so tests can prove
+            // idle-tick survival in milliseconds instead of minutes
+            // (issue-20260824-011654).
+            val maxOpenFiles = PortalWorkerOpenFiles.apply(args)
+            val receiptLifetime = PortalWorkerProcessReceiptLifetime()
+            val sockets = RealSocketManager
+            val connected = sockets.connect(plan.socketPath)
+            val channel =
+                io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
+                    action = { PortalChannel(connected, sockets) },
+                    rollback = { sockets.close(connected) },
                 )
-            },
-            cleanup = {
-                attempt { rawHandle?.closeable?.close() }
-                attempt { guestLoader?.close() }
-            },
-        )
+            val startupChannel = PortalWorkerStartupChannel(channel)
+            val transport = ChannelWorkerTransport(channel, plan.idleTimeoutMs)
+            val watchdogActive = AtomicBoolean(true)
+            var watchdog: Thread? = null
+            var startup: RequiredStartup? = null
+            var rawHandle: RawPortalDispatcherHandle? = null
+            var guestLoader: URLClassLoader? = null
+            io.mazewall.platform.fd.ResourceRetirement.runWithCleanup(
+                action = {
+                    runWorker(
+                        transport,
+                        receiptLifetime = receiptLifetime,
+                        authorizeParent = {
+                            startup = authorizeRequiredStartup(
+                                args = args,
+                                group = plan.group,
+                                channel = startupChannel,
+                                maxOpenFiles = maxOpenFiles,
+                                preExecLandlock = preExecLandlock,
+                                rawConfig = plan.rawConfig,
+                                guestClasspath = plan.guestClasspath,
+                            )
+                        },
+                        installContainment = installContainment,
+                        requiredPolicy = requiredPolicy,
+                        requireLandlockSignalScope = requireLandlockSignalScope,
+                        createDispatcher = {
+                            watchdog = PortalBrokerWatchdog.start(channel, watchdogActive)
+                            createWorkerDispatcher(
+                                rawConfig = plan.rawConfig,
+                                group = plan.group,
+                                auditCanary = plan.auditCanary,
+                                maxResponseBytes = startup?.maxResponseBytes ?: PortalFrame.MAX_PAYLOAD,
+                                guestClasspath = plan.guestClasspath,
+                                onGuestLoader = { guestLoader = it },
+                            ) { rawHandle = it }
+                        },
+                        publishReady = {
+                            if (plan.parentSession != null) {
+                                val checked = requireNotNull(startup)
+                                channel.sendControl(checked.toReady(policyBaselineProvider()).frame(), checked.deadline)
+                            } else {
+                                println(READY)
+                                System.out.flush()
+                                check(!System.out.checkError()) { "portal worker readiness publication failed" }
+                            }
+                        },
+                    )
+                },
+                cleanup = {
+                    watchdogActive.set(false)
+                    watchdog?.interrupt()
+                    attempt { rawHandle?.closeable?.close() }
+                    attempt { guestLoader?.close() }
+                },
+            )
+        } catch (failure: Throwable) {
+            exitCode = 1
+            try {
+                System.err.println(
+                    "portal worker failed: ${failure.message?.take(MAX_REJECTION_MESSAGE_CHARS) ?: failure.javaClass.simpleName}",
+                )
+                System.err.flush()
+            } catch (_: Throwable) {
+                // Best-effort diagnostic only before halting the worker process.
+            }
+        } finally {
+            Runtime.getRuntime().halt(exitCode)
+        }
     }
 
     internal fun createWorkerDispatcher(
@@ -726,55 +746,3 @@ public object PortalWorkerMain {
         return actual
     }
 }
-
-private class PortalWorkerStartupChannel(
-    private val channel: PortalChannel,
-) : PortalWorkerMain.WorkerStartupChannel {
-    override fun receiveControl(deadline: io.mazewall.platform.lifecycle.Deadline): PortalFrame = channel.receiveControl(deadline)
-
-    override fun configureTransportBounds(
-        sendPayloadLimit: Int,
-        receivePayloadLimit: Int,
-        capabilityLimit: Int,
-    ) {
-        channel.configureTransportBounds(sendPayloadLimit, receivePayloadLimit, capabilityLimit)
-    }
-
-    override fun checkStartupDescriptors(launch: io.mazewall.portal.spi.PortalLaunchContract) {
-        channel.checkStartupDescriptors(launch)
-    }
-
-    override fun sendControl(
-        frame: PortalFrame,
-        deadline: io.mazewall.platform.lifecycle.Deadline,
-    ) {
-        channel.sendControl(frame, deadline)
-    }
-}
-
-private class ChannelWorkerTransport(
-    private val channel: PortalChannel,
-    private val idleTimeoutMs: Long,
-) : PortalWorkerTransport {
-    override fun receive(): PortalWorkerReceive = receiveWorkerFrame { channel.receive(idleTimeoutMs) }
-
-    override fun send(frame: io.mazewall.portal.spi.PortalFrame) {
-        channel.send(frame)
-    }
-
-    override fun retire() {
-        channel.retire()
-    }
-}
-
-internal fun receiveWorkerFrame(read: () -> Pair<PortalFrame, List<Capability.ReadFd>>): PortalWorkerReceive =
-    try {
-        val (frame, fds) = read()
-        PortalWorkerReceive.Frame(frame, fds)
-    } catch (_: PortalReadTimeoutException) {
-        PortalWorkerReceive.Idle
-    } catch (closed: PortalPeerClosedException) {
-        if (closed.suppressed.isEmpty()) PortalWorkerReceive.PeerClosed else PortalWorkerReceive.Failure(closed)
-    } catch (failure: java.io.IOException) {
-        PortalWorkerReceive.Failure(failure)
-    }

@@ -1,5 +1,8 @@
 package io.mazewall.portal.spi
+import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.PollFdSegment
 import io.mazewall.ffi.networking.SupervisorSocketUtils
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
@@ -83,6 +86,24 @@ internal class PortalIo(
             await(deadline, NativeConstants.POLLIN, false)
         } ?: throw IOException("portal expected descriptor role=$role")
 
+    fun pollPeerDisconnected(): Boolean =
+        NativeArena.ofConfined().use { arena ->
+            val pfd = PollFdSegment.of(arena.allocate(Layouts.POLLFD))
+            pfd.setFd(socket.value)
+            pfd.setEvents(0)
+            pfd.setRevents(0)
+            when (val result = engine.raw.poll(pfd.managed, 1, 0)) {
+                is LinuxNative.SyscallResult.Error -> result.errno != NativeConstants.EINTR
+                is LinuxNative.SyscallResult.Success -> {
+                    if (result.value <= 0L) {
+                        false
+                    } else {
+                        (pfd.getRevents().toInt() and PEER_DISCONNECT_EVENTS) != 0
+                    }
+                }
+            }
+        }
+
     private fun await(
         deadline: Deadline,
         events: Short,
@@ -108,5 +129,7 @@ internal class PortalIo(
 
     private companion object {
         const val POLL_SLICE_MS = 50
+        val PEER_DISCONNECT_EVENTS: Int =
+            NativeConstants.POLLHUP.toInt() or NativeConstants.POLLERR.toInt() or NativeConstants.POLLNVAL.toInt()
     }
 }

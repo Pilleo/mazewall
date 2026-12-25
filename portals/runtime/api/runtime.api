@@ -500,6 +500,7 @@ public final class io/mazewall/portal/PortalRuntime : java/lang/AutoCloseable {
 	public final fun openReadOnly-cGTYops (Ljava/lang/String;Lio/mazewall/portal/PortalReadRoot;Ljava/lang/String;)Lio/mazewall/portal/PortalReadGrant;
 	public final fun prepare (Ljava/lang/Class;Lio/mazewall/portal/PortalServiceId;Lio/mazewall/portal/PortalOperationCall;)Lio/mazewall/portal/PreparedPortalOperation;
 	public final fun prepare-RaYIMPY (Ljava/lang/Class;Ljava/lang/String;Lio/mazewall/portal/PortalOperationCall;)Lio/mazewall/portal/PreparedPortalOperation;
+	public final fun resetStatefulGroup (Ljava/lang/String;)V
 	public final fun warmUp ()Ljava/util/List;
 	public final fun warmUp (Ljava/util/Collection;)Ljava/util/List;
 }

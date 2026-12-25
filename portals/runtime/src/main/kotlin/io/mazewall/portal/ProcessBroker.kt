@@ -91,6 +91,8 @@ internal class PortalBrokerHandle(
     fun health(baseline: PortalServiceHealth): PortalServiceHealth = delegate.health(baseline)
 
     fun diagnostics(): ExecutionDiagnostics = delegate.diagnostics()
+
+    fun currentDeadline(): Deadline? = PortalInvocationRetirement.deadline(delegate)
 }
 
 /**

@@ -8,8 +8,10 @@ import io.mazewall.portal.PortalRemoteCallException
 import io.mazewall.portal.ProcessBroker
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalGrantTransfer
+import io.mazewall.portal.spi.PortalIncompleteFrameException
 import io.mazewall.portal.spi.PortalKind
 import io.mazewall.portal.spi.PortalPayload
+import io.mazewall.portal.spi.PortalReadTimeoutException
 import io.mazewall.portal.spi.PortalRemoteFailure
 import io.mazewall.portal.spi.PortalRemoteFailureCodec
 import io.mazewall.portal.wire.PortalMethod
@@ -37,7 +39,7 @@ internal class BrokerCallContext(
     val nextId: AtomicInteger,
     val checkoutWorker: (Deadline) -> WorkerSlot,
     val returnToPoolOrDestroy: (WorkerSlot) -> Unit,
-    val scheduleRecycle: (WorkerSlot) -> Unit,
+    val scheduleRecycle: (WorkerSlot, RecycleReason) -> Unit,
     val destroySlotNow: (WorkerSlot) -> Boolean,
     val recordTiming: (PortalInvocationTiming) -> Unit,
 )
@@ -103,12 +105,12 @@ private fun ensureAuditCoverage(
     policy: PortalBrokerPolicy,
     slot: WorkerSlot,
     returnToPoolOrDestroy: (WorkerSlot) -> Unit,
-    scheduleRecycle: (WorkerSlot) -> Unit,
+    scheduleRecycle: (WorkerSlot, RecycleReason) -> Unit,
 ) {
     try {
         policy.audit?.requireCoverage(slot.direct?.audit?.workerInstanceId)
     } catch (unavailable: PortalCallException) {
-        if (slot.process.isAlive) returnToPoolOrDestroy(slot) else scheduleRecycle(slot)
+        if (slot.process.isAlive) returnToPoolOrDestroy(slot) else scheduleRecycle(slot, RecycleReason.WORKER_FAILURE)
         raiseBrokerFailure(unavailable)
     }
 }
@@ -154,19 +156,29 @@ private fun retireUnreturnedSlot(
     returnedToPool: Boolean,
     slot: WorkerSlot,
     cause: Throwable,
-    scheduleRecycle: (WorkerSlot) -> Unit,
+    scheduleRecycle: (WorkerSlot, RecycleReason) -> Unit,
 ) {
     if (returnedToPool) return
     PortalInvocationRetirement.retain(slot.retired, cause)
-    scheduleRecycle(slot)
+    scheduleRecycle(slot, recycleReasonFor(slot, cause))
 }
+
+private fun recycleReasonFor(
+    slot: WorkerSlot,
+    cause: Throwable,
+): RecycleReason =
+    if (slot.process.isAlive && (cause is PortalReadTimeoutException || cause is PortalIncompleteFrameException)) {
+        RecycleReason.CALLER_TIMEOUT
+    } else {
+        RecycleReason.WORKER_FAILURE
+    }
 
 private fun retireFatalUnreturnedSlot(
     returnedToPool: Boolean,
     slot: WorkerSlot,
     fatal: Error,
     destroySlotNow: (WorkerSlot) -> Boolean,
-    scheduleRecycle: (WorkerSlot) -> Unit,
+    scheduleRecycle: (WorkerSlot, RecycleReason) -> Unit,
 ): Nothing {
     if (returnedToPool) raiseBrokerFailure(fatal)
     PortalInvocationRetirement.retain(slot.retired, fatal)
@@ -174,7 +186,7 @@ private fun retireFatalUnreturnedSlot(
         .ResourceRetirement()
     retirement.record(fatal)
     retirement.attempt { val _ = destroySlotNow(slot) }
-    retirement.attempt { scheduleRecycle(slot) }
+    retirement.attempt { scheduleRecycle(slot, RecycleReason.WORKER_FAILURE) }
     retirement.finish()
     raiseBrokerFailure(fatal)
 }

@@ -3,6 +3,7 @@
 package io.mazewall.portal
 
 import io.mazewall.platform.fd.FailureBoundary
+import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.portal.internal.Portal
 import io.mazewall.portal.internal.PortalAuditMonitor
 import io.mazewall.portal.internal.PortalBrokerOwnership
@@ -97,7 +98,7 @@ public class PortalRuntime private constructor(
         return PreparedPortalOperation({ arguments, timeout ->
             broker.replies.submit(operation, arguments, timeout) { call ->
                 ensureOpen()
-                statefulGate.invoke(manifest) { transfer.run(call) }
+                statefulGate.invoke(manifest, broker.currentDeadline()) { transfer.run(call) }
             }
         }, broker::diagnostics)
     }
@@ -187,7 +188,7 @@ public class PortalRuntime private constructor(
                     method.name == "hashCode" && method.parameterCount == 0 -> System.identityHashCode(proxy)
                     method.name == "toString" && method.parameterCount == 0 -> "PortalProxy(${manifest.serviceId.value})"
                     else ->
-                        statefulGate.invoke(manifest) {
+                        statefulGate.invoke(manifest, Deadline.afterMillis(config.limits.callTimeoutMs)) {
                             ensureOpen()
                             val transfer =
                                 transfers.computeIfAbsent(method) {
@@ -213,6 +214,17 @@ public class PortalRuntime private constructor(
                 }
             },
         )
+    }
+
+    /** Retires the broker for a stateful isolation group and resets its gate without closing sibling groups. */
+    public fun resetStatefulGroup(groupId: String) {
+        ensureOpen()
+        val groupManifests = config.manifests.filter { it.isolationGroup == groupId }
+        require(groupManifests.isNotEmpty()) { "unknown portal isolation group: $groupId" }
+        require(groupManifests.all { it.instanceMode == PortalInstanceMode.STATEFUL_SINGLETON }) {
+            "portal isolation group is not stateful: $groupId"
+        }
+        statefulGate.reset(groupId) { brokers.retireGroup(groupId) }
     }
 
     /** Starts every configured isolation group and returns local health after readiness. */
