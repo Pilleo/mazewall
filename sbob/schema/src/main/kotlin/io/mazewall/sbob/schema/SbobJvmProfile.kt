@@ -9,7 +9,9 @@ import io.mazewall.sbob.schema.internal.optionalMapList
 import io.mazewall.sbob.schema.internal.optionalString
 import io.mazewall.sbob.schema.internal.optionalStringList
 import io.mazewall.sbob.schema.internal.optionalStringMap
+import io.mazewall.sbob.schema.internal.requireAllowedKeys
 import io.mazewall.sbob.schema.internal.requireString
+import io.mazewall.sbob.schema.internal.requireStringList
 import kotlinx.serialization.Serializable
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
@@ -17,7 +19,6 @@ import kotlinx.serialization.Serializable
 /**
  * Mazewall JVM & native companion behavioral enforcement contract (`META-INF/sbob/sbob-jvm.yaml`).
  */
-@Serializable
 public data class SbobJvmProfile(
     public val schemaVersion: String = SCHEMA_VERSION,
     public val runtimeKind: RuntimeKind = RuntimeKind.HOTSPOT_AOT,
@@ -31,8 +32,13 @@ public data class SbobJvmProfile(
     public val scopedEntrypoints: List<ScopedEntrypoint> = emptyList(),
     public val audit: Audit = Audit(),
 ) {
+    init {
+        if (schemaVersion != SCHEMA_VERSION) {
+            throw invalidConfig("Unsupported sbob-jvm.yaml schemaVersion '$schemaVersion' (expected '$SCHEMA_VERSION')")
+        }
+    }
+
     /** Analyzed subject artifact identity and primary entrypoint. */
-    @Serializable
     public data class Subject(
         public val jarName: String,
         public val containerJarPath: String? = null,
@@ -45,7 +51,6 @@ public data class SbobJvmProfile(
     )
 
     /** JDK toolchain metadata used to compute module closure and bytecode analysis. */
-    @Serializable
     public data class AnalysisJdk(
         public val version: String,
         public val os: String,
@@ -53,7 +58,6 @@ public data class SbobJvmProfile(
     )
 
     /** Runtime startup flags and packaging invariants verified before allowing execution. */
-    @Serializable
     public data class RuntimeInvariants(
         public val requiredRuntimeProperties: Map<String, String> = emptyMap(),
         public val runtimePropertiesResourcePaths: List<String> = emptyList(),
@@ -98,7 +102,6 @@ public data class SbobJvmProfile(
     }
 
     /** Closed class, loader, proxy, and hidden-class allowlists linked by SHA-256. */
-    @Serializable
     public data class ClassUniverse(
         public val loaderDigestPath: String = "META-INF/sbob/sbob-loader.sha256",
         public val loaderDigestSha256: String,
@@ -112,14 +115,12 @@ public data class SbobJvmProfile(
     )
 
     /** Minimal JDK module sets for bytecode imports and stripped `jlink` images. */
-    @Serializable
     public data class JdkModules(
         public val appJdkModules: List<String>,
         public val jlinkModules: List<String>,
     )
 
     /** Bundled JNI shared library digest allowlist and scratch unpack behavior. */
-    @Serializable
     public data class NativeLibraries(
         public val startupScratchUnpack: Boolean = false,
         public val bundledLoadAllowed: List<BundledLibrary> = emptyList(),
@@ -134,12 +135,22 @@ public data class SbobJvmProfile(
     )
 
     /** Whole-process, denied, and steady-state-droppable effect ceilings. */
-    @Serializable
     public data class ProcessEffects(
         public val required: List<JvmEffect>,
         public val absentAndDenied: List<JvmEffect>,
         public val steadyStatePostStartupDrop: List<JvmEffect>,
     ) {
+        init {
+            val requiredDeniedOverlap = required.intersect(absentAndDenied.toSet())
+            if (requiredDeniedOverlap.isNotEmpty()) {
+                throw invalidConfig("processEffects.required overlaps absentAndDenied: $requiredDeniedOverlap")
+            }
+            val deniedDropOverlap = absentAndDenied.intersect(steadyStatePostStartupDrop.toSet())
+            if (deniedDropOverlap.isNotEmpty()) {
+                throw invalidConfig("processEffects.absentAndDenied overlaps steadyStatePostStartupDrop: $deniedDropOverlap")
+            }
+        }
+
         /** Derives the active Landlock/Seccomp write profile from filesystem mutation reachability. */
         public val writeProfile: WriteProfile
             get() =
@@ -153,7 +164,6 @@ public data class SbobJvmProfile(
     }
 
     /** Per-handler capability enclave computed via bean-scoped local RTA. */
-    @Serializable
     public data class ScopedEntrypoint(
         public val id: String,
         public val triggerType: TriggerType,
@@ -161,10 +171,20 @@ public data class SbobJvmProfile(
         public val handlerEffects: List<JvmEffect>,
         public val envelopeEffects: List<JvmEffect>,
         public val deniedEffects: List<JvmEffect>,
-    )
+    ) {
+        init {
+            val handlerDeniedOverlap = handlerEffects.intersect(deniedEffects.toSet())
+            if (handlerDeniedOverlap.isNotEmpty()) {
+                throw invalidConfig("scopedEntrypoint '$id' handlerEffects overlaps deniedEffects: $handlerDeniedOverlap")
+            }
+            val envelopeDeniedOverlap = envelopeEffects.intersect(deniedEffects.toSet())
+            if (envelopeDeniedOverlap.isNotEmpty()) {
+                throw invalidConfig("scopedEntrypoint '$id' envelopeEffects overlaps deniedEffects: $envelopeDeniedOverlap")
+            }
+        }
+    }
 
     /** Signed audit metadata for active escape waivers and optional evaluation date. */
-    @Serializable
     public data class Audit(
         public val appliedWaivers: List<AppliedWaiver> = emptyList(),
         public val referenceDateUtc: String? = null,
@@ -173,7 +193,6 @@ public data class SbobJvmProfile(
     )
 
     /** Summary of an applied build-time waiver committed inside `sbob-jvm.yaml`. */
-    @Serializable
     public data class AppliedWaiver(
         public val id: String,
         public val sha256: String,
@@ -183,7 +202,6 @@ public data class SbobJvmProfile(
     )
 
     /** Audit record of a coordinate-matched library capability summary applied during static analysis. */
-    @Serializable
     public data class AppliedLibrarySummary(
         public val id: String,
         public val module: String,
@@ -218,10 +236,106 @@ public data class SbobJvmProfile(
 }
 
 internal object SbobJvmProfileCodec {
+    private val ROOT_KEYS =
+        setOf(
+            "schemaVersion",
+            "runtimeKind",
+            "subject",
+            "runtimeInvariants",
+            "classUniverse",
+            "jdkModules",
+            "nativeLibraries",
+            "processEffects",
+            "environmentContract",
+            "scopedEntrypoints",
+            "audit",
+        )
+    private val SUBJECT_KEYS =
+        setOf(
+            "jarName",
+            "containerJarPath",
+            "nativeBinaryPath",
+            "unsealedArchiveSha256",
+            "canonicalContentSha256",
+            "entryClass",
+            "frameworkMetadata",
+            "analysisJdk",
+        )
+    private val ANALYSIS_JDK_KEYS = setOf("version", "os", "arch")
+    private val INVARIANTS_KEYS =
+        setOf(
+            "requiredRuntimeProperties",
+            "runtimePropertiesResourcePaths",
+            "forbidJvmAotAndAppCdsCache",
+            "allowedPackagingLayouts",
+            "requireReadOnlyAppRootMount",
+            "landlockTsyncPolicy",
+            "requirePerfDataDisabled",
+            "profilePolicy",
+            "compiledActiveProfiles",
+            "forbidExternalLoaderPath",
+            "forbidFileLoggingOverride",
+            "minClassfileMajor",
+            "maxClassfileMajor",
+            "requiresPreviewFeatures",
+            "requiresNativeAccess",
+            "forbidImplicitJvmEnvOptions",
+        )
+    private val ENV_KEYS =
+        setOf(
+            "appEnvVars",
+            "libraryEnvVars",
+            "hasUnresolvedEnvLookup",
+            "readsFullEnvironmentMap",
+            "appSystemProperties",
+            "librarySystemProperties",
+            "hasUnresolvedSystemPropertyLookup",
+            "readsFullSystemProperties",
+        )
+    private val CLASS_UNIVERSE_KEYS =
+        setOf(
+            "loaderDigestPath",
+            "loaderDigestSha256",
+            "allowlistPath",
+            "allowlistSha256",
+            "proxyAllowlistPath",
+            "proxyAllowlistSha256",
+            "phase0PreInitClasses",
+            "hiddenClassLambdaHosts",
+            "allowedJdkHiddenClassCallers",
+        )
+    private val JDK_MODULES_KEYS = setOf("appJdkModules", "jlinkModules")
+    private val NATIVE_LIBS_KEYS = setOf("startupScratchUnpack", "bundledLoadAllowed")
+    private val BUNDLED_LIB_KEYS = setOf("entryPath", "sha256", "jniSummaryCatalogId")
+    private val PROCESS_EFFECTS_KEYS = setOf("required", "absentAndDenied", "steadyStatePostStartupDrop")
+    private val SCOPED_KEYS =
+        setOf(
+            "id",
+            "triggerType",
+            "executionModel",
+            "handlerEffects",
+            "envelopeEffects",
+            "deniedEffects",
+        )
+    private val AUDIT_KEYS = setOf("appliedWaivers", "referenceDateUtc", "boundedLibraryEscapes", "appliedLibrarySummaries")
+    private val APPLIED_WAIVER_KEYS = setOf("id", "sha256", "expiresOnUtc", "coveredMethods")
+    private val APPLIED_SUMMARY_KEYS =
+        setOf(
+            "id",
+            "module",
+            "matchedJar",
+            "matchedVersion",
+            "ceilingEffects",
+            "steadyStateEffects",
+            "cappedEffects",
+            "sha256",
+        )
+
     fun toYaml(profile: SbobJvmProfile): String = YamlSupport.dumpYaml(encodeRoot(profile))
 
     fun fromYaml(yaml: String): SbobJvmProfile {
         val root = YamlSupport.loadRootMap(yaml, "sbob-jvm.yaml")
+        root.requireAllowedKeys(ROOT_KEYS, "sbob-jvm.yaml")
         return SbobJvmProfile(
             schemaVersion = root.requireString("schemaVersion", "sbob-jvm.yaml"),
             runtimeKind = enumValue(root.requireString("runtimeKind", "sbob-jvm.yaml")),
@@ -327,6 +441,7 @@ internal object SbobJvmProfileCodec {
         if (map == null) {
             return SbobJvmProfile.EnvironmentContract()
         }
+        map.requireAllowedKeys(ENV_KEYS, "environmentContract")
         return SbobJvmProfile.EnvironmentContract(
             appEnvVars = map.optionalStringList("appEnvVars"),
             libraryEnvVars = map.optionalStringList("libraryEnvVars"),
@@ -350,6 +465,7 @@ internal object SbobJvmProfileCodec {
 
     internal fun decodeBundledLibraries(entries: List<Map<String, Any?>>): List<SbobJvmProfile.BundledLibrary> =
         entries.map { entry ->
+            entry.requireAllowedKeys(BUNDLED_LIB_KEYS, "bundledLoadAllowed")
             SbobJvmProfile.BundledLibrary(
                 entryPath = entry.requireString("entryPath", "bundledLoadAllowed"),
                 sha256 = requireValidHash(entry.requireString("sha256", "bundledLoadAllowed"), "bundledLoadAllowed.sha256"),
@@ -437,8 +553,10 @@ internal object SbobJvmProfileCodec {
     }
 
     private fun decodeSubject(map: Map<String, Any?>): SbobJvmProfile.Subject {
+        map.requireAllowedKeys(SUBJECT_KEYS, "subject")
         val jdkMap = map.optionalMap("analysisJdk")
             ?: throw invalidConfig("Missing 'analysisJdk' in sbob-jvm.yaml")
+        jdkMap.requireAllowedKeys(ANALYSIS_JDK_KEYS, "analysisJdk")
         return SbobJvmProfile.Subject(
             jarName = map.requireString("jarName", "subject"),
             containerJarPath = map.optionalString("containerJarPath"),
@@ -459,6 +577,7 @@ internal object SbobJvmProfileCodec {
         if (map == null) {
             return SbobJvmProfile.RuntimeInvariants()
         }
+        map.requireAllowedKeys(INVARIANTS_KEYS, "runtimeInvariants")
         val layouts =
             if ("allowedPackagingLayouts" in map && map["allowedPackagingLayouts"] != null) {
                 map.optionalStringList("allowedPackagingLayouts").map { enumValue<PackagingLayout>(it) }
@@ -494,8 +613,9 @@ internal object SbobJvmProfileCodec {
         default: Boolean,
     ): Boolean = optionalBoolean(key) ?: default
 
-    private fun decodeClassUniverse(map: Map<String, Any?>): SbobJvmProfile.ClassUniverse =
-        SbobJvmProfile.ClassUniverse(
+    private fun decodeClassUniverse(map: Map<String, Any?>): SbobJvmProfile.ClassUniverse {
+        map.requireAllowedKeys(CLASS_UNIVERSE_KEYS, "classUniverse")
+        return SbobJvmProfile.ClassUniverse(
             loaderDigestPath = map.optionalString("loaderDigestPath") ?: "META-INF/sbob/sbob-loader.sha256",
             loaderDigestSha256 = requireValidHash(map.requireString("loaderDigestSha256", "classUniverse"), "loaderDigestSha256"),
             allowlistPath = map.optionalString("allowlistPath") ?: "META-INF/sbob/sbob-classes.allow",
@@ -511,32 +631,39 @@ internal object SbobJvmProfileCodec {
                     SbobJvmProfile.DEFAULT_HIDDEN_CLASS_CALLERS
                 },
         )
+    }
 
-    private fun decodeJdkModules(map: Map<String, Any?>): SbobJvmProfile.JdkModules =
-        SbobJvmProfile.JdkModules(
+    private fun decodeJdkModules(map: Map<String, Any?>): SbobJvmProfile.JdkModules {
+        map.requireAllowedKeys(JDK_MODULES_KEYS, "jdkModules")
+        return SbobJvmProfile.JdkModules(
             appJdkModules = map.optionalStringList("appJdkModules"),
             jlinkModules = map.optionalStringList("jlinkModules"),
         )
+    }
 
     private fun decodeNativeLibraries(map: Map<String, Any?>?): SbobJvmProfile.NativeLibraries {
         if (map == null) {
             return SbobJvmProfile.NativeLibraries()
         }
+        map.requireAllowedKeys(NATIVE_LIBS_KEYS, "nativeLibraries")
         return SbobJvmProfile.NativeLibraries(
             startupScratchUnpack = map.optionalBoolean("startupScratchUnpack") ?: false,
             bundledLoadAllowed = decodeBundledLibraries(map.optionalMapList("bundledLoadAllowed")),
         )
     }
 
-    private fun decodeProcessEffects(map: Map<String, Any?>): SbobJvmProfile.ProcessEffects =
-        SbobJvmProfile.ProcessEffects(
-            required = map.optionalStringList("required").map { enumValue<JvmEffect>(it) },
-            absentAndDenied = map.optionalStringList("absentAndDenied").map { enumValue<JvmEffect>(it) },
+    private fun decodeProcessEffects(map: Map<String, Any?>): SbobJvmProfile.ProcessEffects {
+        map.requireAllowedKeys(PROCESS_EFFECTS_KEYS, "processEffects")
+        return SbobJvmProfile.ProcessEffects(
+            required = map.requireStringList("required", "processEffects").map { enumValue<JvmEffect>(it) },
+            absentAndDenied = map.requireStringList("absentAndDenied", "processEffects").map { enumValue<JvmEffect>(it) },
             steadyStatePostStartupDrop = map.optionalStringList("steadyStatePostStartupDrop").map { enumValue<JvmEffect>(it) },
         )
+    }
 
-    private fun decodeScoped(map: Map<String, Any?>): SbobJvmProfile.ScopedEntrypoint =
-        SbobJvmProfile.ScopedEntrypoint(
+    private fun decodeScoped(map: Map<String, Any?>): SbobJvmProfile.ScopedEntrypoint {
+        map.requireAllowedKeys(SCOPED_KEYS, "scopedEntrypoints")
+        return SbobJvmProfile.ScopedEntrypoint(
             id = map.requireString("id", "scopedEntrypoints"),
             triggerType = enumValue(map.requireString("triggerType", "scopedEntrypoints")),
             executionModel = enumValue(map.requireString("executionModel", "scopedEntrypoints")),
@@ -544,12 +671,15 @@ internal object SbobJvmProfileCodec {
             envelopeEffects = map.optionalStringList("envelopeEffects").map { enumValue<JvmEffect>(it) },
             deniedEffects = map.optionalStringList("deniedEffects").map { enumValue<JvmEffect>(it) },
         )
+    }
 
     private fun decodeAudit(map: Map<String, Any?>?): SbobJvmProfile.Audit {
         if (map == null) {
             return SbobJvmProfile.Audit()
         }
+        map.requireAllowedKeys(AUDIT_KEYS, "audit")
         val waivers = map.optionalMapList("appliedWaivers").map { entry ->
+            entry.requireAllowedKeys(APPLIED_WAIVER_KEYS, "appliedWaivers")
             SbobJvmProfile.AppliedWaiver(
                 id = entry.requireString("id", "appliedWaivers"),
                 sha256 = requireValidHash(entry.requireString("sha256", "appliedWaivers"), "appliedWaivers.sha256"),
@@ -566,8 +696,9 @@ internal object SbobJvmProfileCodec {
         )
     }
 
-    private fun decodeAppliedLibrarySummary(entry: Map<String, Any?>): SbobJvmProfile.AppliedLibrarySummary =
-        SbobJvmProfile.AppliedLibrarySummary(
+    private fun decodeAppliedLibrarySummary(entry: Map<String, Any?>): SbobJvmProfile.AppliedLibrarySummary {
+        entry.requireAllowedKeys(APPLIED_SUMMARY_KEYS, "appliedLibrarySummaries")
+        return SbobJvmProfile.AppliedLibrarySummary(
             id = entry.requireString("id", "appliedLibrarySummaries"),
             module = entry.requireString("module", "appliedLibrarySummaries"),
             matchedJar = entry.requireString("matchedJar", "appliedLibrarySummaries"),
@@ -577,6 +708,7 @@ internal object SbobJvmProfileCodec {
             cappedEffects = entry.optionalStringList("cappedEffects").map { enumValue<JvmEffect>(it) },
             sha256 = requireValidHash(entry.requireString("sha256", "appliedLibrarySummaries"), "appliedLibrarySummaries.sha256"),
         )
+    }
 
     private fun requireValidHash(
         value: String,

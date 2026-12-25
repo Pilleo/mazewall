@@ -1,6 +1,7 @@
 package io.mazewall.sbob.agent
 
 import io.mazewall.sbob.agent.internal.DryRunKernelBackend
+import io.mazewall.sbob.agent.internal.JdkNativeLoadCalleeTransformer
 import io.mazewall.sbob.agent.internal.RuntimeDiagnosticsProbe
 import io.mazewall.sbob.core.VerifiedSealBundle
 import io.mazewall.sbob.runtime.ArchiveLayoutDetector
@@ -22,17 +23,15 @@ import io.mazewall.sbob.runtime.StartupFlagCheckInput
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.SbobFailureException
 import java.io.IOException
+import java.lang.foreign.SymbolLookup
 import java.lang.instrument.Instrumentation
-import java.net.URISyntaxException
-import java.net.URL
+import java.lang.instrument.UnmodifiableClassException
 import java.nio.charset.StandardCharsets
-import java.nio.file.FileSystemNotFoundException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.Callable
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
-import java.util.jar.JarFile
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
@@ -121,12 +120,7 @@ public object SbobAgent {
         environmentProperties: Map<String, String> = emptyMap(),
         classLoader: ClassLoader? = Thread.currentThread().contextClassLoader,
     ): StageK1Receipt {
-        val state =
-            activeStateRef.get()
-                ?: throw SbobFailureException(
-                    ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
-                    "SbobAgent is not active; cannot engage Stage K1 steady-state confinement",
-                )
+        val state = requireActiveState()
         return try {
             state.getOrEngageStageK1 {
                 val loader = classLoader ?: ClassLoader.getSystemClassLoader()
@@ -147,7 +141,33 @@ public object SbobAgent {
         } catch (ex: SbobFailureException) {
             handleFailure(ex, state.options.haltOnFailure)
             throw ex
+            // SUPPRESSION-RATIONALE: [host-boundary] Fail-closed Stage K1 boundary must catch Errors and unexpected Throwables to halt JVM when haltOnFailure is true.
+        } catch (
+            @Suppress("TooGenericExceptionCaught") ex: Throwable,
+        ) {
+            wrapAndHandleUnexpectedSteadyStateFailure(ex, state.options.haltOnFailure)
         }
+    }
+
+    private fun requireActiveState(): AgentRuntimeState =
+        activeStateRef.get()
+            ?: throw SbobFailureException(
+                ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
+                "SbobAgent is not active; cannot engage Stage K1 steady-state confinement",
+            )
+
+    private fun wrapAndHandleUnexpectedSteadyStateFailure(
+        ex: Throwable,
+        haltOnFailure: Boolean,
+    ): Nothing {
+        val wrapped =
+            SbobFailureException(
+                ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
+                "Unexpected Stage K1 steady-state failure: ${ex.message ?: ex.javaClass.simpleName}",
+                cause = ex,
+            )
+        handleFailure(wrapped, haltOnFailure)
+        throw wrapped
     }
 
     /**
@@ -188,6 +208,8 @@ public object SbobAgent {
         premainLocked.set(false)
     }
 
+    internal fun currentObserveShutdownHookForTesting(): Thread? = observeShutdownHookRef.get()
+
     /** Standard HotSpot `-javaagent` `premain` entry point. */
     @JvmStatic
     public fun premain(
@@ -211,13 +233,14 @@ public object SbobAgent {
                     "SbobAgent is already initialized",
                 )
             }
+            val isBootstrapLoaded = SbobAgent::class.java.classLoader == null
             val state =
                 bootstrapState(
                     options = options,
                     instrumentation = instrumentation,
                     flagInput = earlyInput,
                     backend = null,
-                    installNativeLibraryGuard = true,
+                    installNativeLibraryGuard = isBootstrapLoaded,
                 )
             if (!activeStateRef.compareAndSet(null, state)) {
                 throw SbobFailureException(
@@ -309,13 +332,14 @@ public object SbobAgent {
             )
         }
 
-        appendSelfJarToBootstrap(instrumentation)
+        appendBootstrapJars(instrumentation, strictJarRequirement = installNativeLibraryGuard)
 
         val rawClasspath =
             options.classpathOverride
                 ?: flagInput.systemProperties["java.class.path"]
                 ?: System.getProperty("java.class.path", "")
-        val bundle = ArchiveLayoutDetector.loadAndVerifyFromClasspath(rawClasspath, options.requireReadOnlyMountOverride)
+        val (detectedLayout, detectedRoot) = ArchiveLayoutDetector.detectFromClasspath(rawClasspath)
+        val bundle = ArchiveLayoutDetector.loadAndVerify(detectedLayout, detectedRoot, options.requireReadOnlyMountOverride)
         val observeRecorder =
             if (options.kernelMode == KernelMode.OBSERVE) {
                 System.err.println(
@@ -326,10 +350,7 @@ public object SbobAgent {
                 null
             }
         if (installNativeLibraryGuard) {
-            NativeLibraryLoadGuard.install(
-                NativeLibraryGuardPolicy.fromProfile(bundle.jvmProfile),
-                observeRecorder = observeRecorder,
-            )
+            installAndInstrumentNativeLoadGuard(bundle, observeRecorder, instrumentation)
         }
         val effectiveFlagInput = flagInput.copy(archiveProperties = bundle.archiveRuntimeProperties)
         val effectiveBackend =
@@ -354,8 +375,9 @@ public object SbobAgent {
                 guardEngine = guardEngine,
                 agentClassLoader = SbobAgent::class.java.classLoader,
                 observeRecorder = observeRecorder,
+                sealedRootPath = detectedRoot,
             )
-        instrumentation.addTransformer(transformer, false)
+        instrumentation.addTransformer(transformer, true)
         registerObserveShutdownHook(options.observeReportPath, observeRecorder)
 
         return AgentRuntimeState(
@@ -365,6 +387,34 @@ public object SbobAgent {
             observationRecorder = observeRecorder,
         ).also { state ->
             state.setBackend(effectiveBackend)
+        }
+    }
+
+    private fun installAndInstrumentNativeLoadGuard(
+        bundle: VerifiedSealBundle,
+        observeRecorder: SbobObservationRecorder?,
+        instrumentation: Instrumentation,
+    ) {
+        NativeLibraryLoadGuard.install(
+            NativeLibraryGuardPolicy.fromProfile(bundle.jvmProfile),
+            observeRecorder = observeRecorder,
+        )
+        retransformJdkNativeLoadCallees(instrumentation)
+    }
+
+    internal fun retransformJdkNativeLoadCallees(instrumentation: Instrumentation) {
+        val calleeTransformer = JdkNativeLoadCalleeTransformer()
+        instrumentation.addTransformer(calleeTransformer, true)
+        try {
+            instrumentation.retransformClasses(Runtime::class.java, SymbolLookup::class.java)
+        } catch (ex: UnmodifiableClassException) {
+            throw SbobFailureException(
+                ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
+                "Failed to instrument JDK native library loading callees: ${ex.message.orEmpty()}",
+                cause = ex,
+            )
+        } finally {
+            instrumentation.removeTransformer(calleeTransformer)
         }
     }
 
@@ -417,31 +467,44 @@ public object SbobAgent {
         throw ex
     }
 
-    private fun appendSelfJarToBootstrap(instrumentation: Instrumentation) {
-        SbobAgent::class.java
-            .takeIf { it.classLoader != null }
-            ?.protectionDomain
-            ?.codeSource
-            ?.location
-            ?.takeIf { it.protocol == "file" }
-            ?.let(::toLocalPathOrNull)
-            ?.takeIf { Files.isRegularFile(it) && it.fileName.toString().endsWith(".jar") }
-            ?.let { path ->
-                // SUPPRESSION-RATIONALE: [host-boundary] Instrumentation.appendToBootstrapClassLoaderSearch takes ownership of the JarFile for the JVM lifetime.
-                @Suppress("MissingUseCall")
-                val jarFile = JarFile(path.toFile())
-                instrumentation.appendToBootstrapClassLoaderSearch(jarFile)
-            }
+    private fun appendBootstrapJars(
+        instrumentation: Instrumentation,
+        strictJarRequirement: Boolean,
+    ) {
+        try {
+            SbobPremain.appendRequiredBootstrapJars(instrumentation, strictJarRequirement, "haltOnFailure=false")
+        } catch (ex: IllegalStateException) {
+            throw SbobFailureException(
+                ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
+                ex.message ?: "Failed to append required bootstrap JARs",
+                cause = ex,
+            )
+        }
+        if (strictJarRequirement) {
+            verifyGuardOnBootstrapLoader()
+        }
     }
 
-    private fun toLocalPathOrNull(url: URL): Path? =
-        try {
-            Path.of(url.toURI())
-        } catch (_: URISyntaxException) {
-            null
-        } catch (_: IllegalArgumentException) {
-            null
-        } catch (_: FileSystemNotFoundException) {
-            null
+    internal fun verifyGuardOnBootstrapLoader() {
+        val guardClass =
+            try {
+                Class.forName("io.mazewall.sbob.runtime.NativeLibraryLoadGuard", false, null)
+            } catch (ex: ClassNotFoundException) {
+                throw SbobFailureException(
+                    ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
+                    "NativeLibraryLoadGuard is not visible on the bootstrap classloader",
+                    cause = ex,
+                )
+            }
+        verifyGuardClassLoader(guardClass)
+    }
+
+    internal fun verifyGuardClassLoader(guardClass: Class<*>) {
+        if (guardClass.classLoader != null) {
+            throw SbobFailureException(
+                ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
+                "NativeLibraryLoadGuard loaded by ${guardClass.classLoader} instead of bootstrap classloader",
+            )
         }
+    }
 }

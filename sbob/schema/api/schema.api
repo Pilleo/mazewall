@@ -846,19 +846,7 @@ public final class io/mazewall/sbob/schema/SbobJvmProfile {
 	public final fun toYaml ()Ljava/lang/String;
 }
 
-public final synthetic class io/mazewall/sbob/schema/SbobJvmProfile$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public static final field INSTANCE Lio/mazewall/sbob/schema/SbobJvmProfile$$serializer;
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/mazewall/sbob/schema/SbobJvmProfile;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/mazewall/sbob/schema/SbobJvmProfile;)V
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
-}
-
 public final class io/mazewall/sbob/schema/SbobJvmProfile$AnalysisJdk {
-	public static final field Companion Lio/mazewall/sbob/schema/SbobJvmProfile$AnalysisJdk$Companion;
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Ljava/lang/String;
@@ -873,23 +861,7 @@ public final class io/mazewall/sbob/schema/SbobJvmProfile$AnalysisJdk {
 	public fun toString ()Ljava/lang/String;
 }
 
-public final synthetic class io/mazewall/sbob/schema/SbobJvmProfile$AnalysisJdk$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public static final field INSTANCE Lio/mazewall/sbob/schema/SbobJvmProfile$AnalysisJdk$$serializer;
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/mazewall/sbob/schema/SbobJvmProfile$AnalysisJdk;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/mazewall/sbob/schema/SbobJvmProfile$AnalysisJdk;)V
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
-}
-
-public final class io/mazewall/sbob/schema/SbobJvmProfile$AnalysisJdk$Companion {
-	public final fun serializer ()Lkotlinx/serialization/KSerializer;
-}
-
 public final class io/mazewall/sbob/schema/SbobJvmProfile$AppliedLibrarySummary {
-	public static final field Companion Lio/mazewall/sbob/schema/SbobJvmProfile$AppliedLibrarySummary$Companion;
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/lang/String;)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
@@ -915,23 +887,7 @@ public final class io/mazewall/sbob/schema/SbobJvmProfile$AppliedLibrarySummary 
 	public fun toString ()Ljava/lang/String;
 }
 
-public final synthetic class io/mazewall/sbob/schema/SbobJvmProfile$AppliedLibrarySummary$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public static final field INSTANCE Lio/mazewall/sbob/schema/SbobJvmProfile$AppliedLibrarySummary$$serializer;
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/mazewall/sbob/schema/SbobJvmProfile$AppliedLibrarySummary;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/mazewall/sbob/schema/SbobJvmProfile$AppliedLibrarySummary;)V
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
-}
-
-public final class io/mazewall/sbob/schema/SbobJvmProfile$AppliedLibrarySummary$Companion {
-	public final fun serializer ()Lkotlinx/serialization/KSerializer;
-}
-
 public final class io/mazewall/sbob/schema/SbobJvmProfile$AppliedWaiver {
-	public static final field Companion Lio/mazewall/sbob/schema/SbobJvmProfile$AppliedWaiver$Companion;
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
@@ -949,23 +905,7 @@ public final class io/mazewall/sbob/schema/SbobJvmProfile$AppliedWaiver {
 	public fun toString ()Ljava/lang/String;
 }
 
-public final synthetic class io/mazewall/sbob/schema/SbobJvmProfile$AppliedWaiver$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public static final field INSTANCE Lio/mazewall/sbob/schema/SbobJvmProfile$AppliedWaiver$$serializer;
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/mazewall/sbob/schema/SbobJvmProfile$AppliedWaiver;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/mazewall/sbob/schema/SbobJvmProfile$AppliedWaiver;)V
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
-}
-
-public final class io/mazewall/sbob/schema/SbobJvmProfile$AppliedWaiver$Companion {
-	public final fun serializer ()Lkotlinx/serialization/KSerializer;
-}
-
 public final class io/mazewall/sbob/schema/SbobJvmProfile$Audit {
-	public static final field Companion Lio/mazewall/sbob/schema/SbobJvmProfile$Audit$Companion;
 	public fun <init> ()V
 	public fun <init> (Ljava/util/List;Ljava/lang/String;Ljava/util/List;Ljava/util/List;)V
 	public synthetic fun <init> (Ljava/util/List;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -982,21 +922,6 @@ public final class io/mazewall/sbob/schema/SbobJvmProfile$Audit {
 	public final fun getReferenceDateUtc ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
-}
-
-public final synthetic class io/mazewall/sbob/schema/SbobJvmProfile$Audit$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public static final field INSTANCE Lio/mazewall/sbob/schema/SbobJvmProfile$Audit$$serializer;
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/mazewall/sbob/schema/SbobJvmProfile$Audit;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/mazewall/sbob/schema/SbobJvmProfile$Audit;)V
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
-}
-
-public final class io/mazewall/sbob/schema/SbobJvmProfile$Audit$Companion {
-	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
 public final class io/mazewall/sbob/schema/SbobJvmProfile$BundledLibrary {
@@ -1031,7 +956,6 @@ public final class io/mazewall/sbob/schema/SbobJvmProfile$BundledLibrary$Compani
 }
 
 public final class io/mazewall/sbob/schema/SbobJvmProfile$ClassUniverse {
-	public static final field Companion Lio/mazewall/sbob/schema/SbobJvmProfile$ClassUniverse$Companion;
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/List;)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
@@ -1059,25 +983,9 @@ public final class io/mazewall/sbob/schema/SbobJvmProfile$ClassUniverse {
 	public fun toString ()Ljava/lang/String;
 }
 
-public final synthetic class io/mazewall/sbob/schema/SbobJvmProfile$ClassUniverse$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public static final field INSTANCE Lio/mazewall/sbob/schema/SbobJvmProfile$ClassUniverse$$serializer;
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/mazewall/sbob/schema/SbobJvmProfile$ClassUniverse;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/mazewall/sbob/schema/SbobJvmProfile$ClassUniverse;)V
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
-}
-
-public final class io/mazewall/sbob/schema/SbobJvmProfile$ClassUniverse$Companion {
-	public final fun serializer ()Lkotlinx/serialization/KSerializer;
-}
-
 public final class io/mazewall/sbob/schema/SbobJvmProfile$Companion {
 	public final fun fromYaml (Ljava/lang/String;)Lio/mazewall/sbob/schema/SbobJvmProfile;
 	public final fun getDEFAULT_HIDDEN_CLASS_CALLERS ()Ljava/util/List;
-	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
 public final class io/mazewall/sbob/schema/SbobJvmProfile$EnvironmentContract {
@@ -1125,7 +1033,6 @@ public final class io/mazewall/sbob/schema/SbobJvmProfile$EnvironmentContract$Co
 }
 
 public final class io/mazewall/sbob/schema/SbobJvmProfile$JdkModules {
-	public static final field Companion Lio/mazewall/sbob/schema/SbobJvmProfile$JdkModules$Companion;
 	public fun <init> (Ljava/util/List;Ljava/util/List;)V
 	public final fun component1 ()Ljava/util/List;
 	public final fun component2 ()Ljava/util/List;
@@ -1138,23 +1045,7 @@ public final class io/mazewall/sbob/schema/SbobJvmProfile$JdkModules {
 	public fun toString ()Ljava/lang/String;
 }
 
-public final synthetic class io/mazewall/sbob/schema/SbobJvmProfile$JdkModules$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public static final field INSTANCE Lio/mazewall/sbob/schema/SbobJvmProfile$JdkModules$$serializer;
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/mazewall/sbob/schema/SbobJvmProfile$JdkModules;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/mazewall/sbob/schema/SbobJvmProfile$JdkModules;)V
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
-}
-
-public final class io/mazewall/sbob/schema/SbobJvmProfile$JdkModules$Companion {
-	public final fun serializer ()Lkotlinx/serialization/KSerializer;
-}
-
 public final class io/mazewall/sbob/schema/SbobJvmProfile$NativeLibraries {
-	public static final field Companion Lio/mazewall/sbob/schema/SbobJvmProfile$NativeLibraries$Companion;
 	public fun <init> ()V
 	public fun <init> (ZLjava/util/List;)V
 	public synthetic fun <init> (ZLjava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -1169,23 +1060,7 @@ public final class io/mazewall/sbob/schema/SbobJvmProfile$NativeLibraries {
 	public fun toString ()Ljava/lang/String;
 }
 
-public final synthetic class io/mazewall/sbob/schema/SbobJvmProfile$NativeLibraries$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public static final field INSTANCE Lio/mazewall/sbob/schema/SbobJvmProfile$NativeLibraries$$serializer;
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/mazewall/sbob/schema/SbobJvmProfile$NativeLibraries;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/mazewall/sbob/schema/SbobJvmProfile$NativeLibraries;)V
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
-}
-
-public final class io/mazewall/sbob/schema/SbobJvmProfile$NativeLibraries$Companion {
-	public final fun serializer ()Lkotlinx/serialization/KSerializer;
-}
-
 public final class io/mazewall/sbob/schema/SbobJvmProfile$ProcessEffects {
-	public static final field Companion Lio/mazewall/sbob/schema/SbobJvmProfile$ProcessEffects$Companion;
 	public fun <init> (Ljava/util/List;Ljava/util/List;Ljava/util/List;)V
 	public final fun component1 ()Ljava/util/List;
 	public final fun component2 ()Ljava/util/List;
@@ -1201,23 +1076,7 @@ public final class io/mazewall/sbob/schema/SbobJvmProfile$ProcessEffects {
 	public fun toString ()Ljava/lang/String;
 }
 
-public final synthetic class io/mazewall/sbob/schema/SbobJvmProfile$ProcessEffects$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public static final field INSTANCE Lio/mazewall/sbob/schema/SbobJvmProfile$ProcessEffects$$serializer;
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/mazewall/sbob/schema/SbobJvmProfile$ProcessEffects;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/mazewall/sbob/schema/SbobJvmProfile$ProcessEffects;)V
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
-}
-
-public final class io/mazewall/sbob/schema/SbobJvmProfile$ProcessEffects$Companion {
-	public final fun serializer ()Lkotlinx/serialization/KSerializer;
-}
-
 public final class io/mazewall/sbob/schema/SbobJvmProfile$RuntimeInvariants {
-	public static final field Companion Lio/mazewall/sbob/schema/SbobJvmProfile$RuntimeInvariants$Companion;
 	public fun <init> ()V
 	public fun <init> (Ljava/util/Map;Ljava/util/List;ZLjava/util/List;ZLio/mazewall/sbob/schema/LandlockTsyncPolicy;ZLio/mazewall/sbob/schema/ProfilePolicy;Ljava/util/List;ZZLjava/lang/Integer;Ljava/lang/Integer;ZZZ)V
 	public synthetic fun <init> (Ljava/util/Map;Ljava/util/List;ZLjava/util/List;ZLio/mazewall/sbob/schema/LandlockTsyncPolicy;ZLio/mazewall/sbob/schema/ProfilePolicy;Ljava/util/List;ZZLjava/lang/Integer;Ljava/lang/Integer;ZZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -1260,23 +1119,7 @@ public final class io/mazewall/sbob/schema/SbobJvmProfile$RuntimeInvariants {
 	public fun toString ()Ljava/lang/String;
 }
 
-public final synthetic class io/mazewall/sbob/schema/SbobJvmProfile$RuntimeInvariants$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public static final field INSTANCE Lio/mazewall/sbob/schema/SbobJvmProfile$RuntimeInvariants$$serializer;
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/mazewall/sbob/schema/SbobJvmProfile$RuntimeInvariants;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/mazewall/sbob/schema/SbobJvmProfile$RuntimeInvariants;)V
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
-}
-
-public final class io/mazewall/sbob/schema/SbobJvmProfile$RuntimeInvariants$Companion {
-	public final fun serializer ()Lkotlinx/serialization/KSerializer;
-}
-
 public final class io/mazewall/sbob/schema/SbobJvmProfile$ScopedEntrypoint {
-	public static final field Companion Lio/mazewall/sbob/schema/SbobJvmProfile$ScopedEntrypoint$Companion;
 	public fun <init> (Ljava/lang/String;Lio/mazewall/sbob/schema/TriggerType;Lio/mazewall/sbob/schema/ExecutionModel;Ljava/util/List;Ljava/util/List;Ljava/util/List;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Lio/mazewall/sbob/schema/TriggerType;
@@ -1297,23 +1140,7 @@ public final class io/mazewall/sbob/schema/SbobJvmProfile$ScopedEntrypoint {
 	public fun toString ()Ljava/lang/String;
 }
 
-public final synthetic class io/mazewall/sbob/schema/SbobJvmProfile$ScopedEntrypoint$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public static final field INSTANCE Lio/mazewall/sbob/schema/SbobJvmProfile$ScopedEntrypoint$$serializer;
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/mazewall/sbob/schema/SbobJvmProfile$ScopedEntrypoint;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/mazewall/sbob/schema/SbobJvmProfile$ScopedEntrypoint;)V
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
-}
-
-public final class io/mazewall/sbob/schema/SbobJvmProfile$ScopedEntrypoint$Companion {
-	public final fun serializer ()Lkotlinx/serialization/KSerializer;
-}
-
 public final class io/mazewall/sbob/schema/SbobJvmProfile$Subject {
-	public static final field Companion Lio/mazewall/sbob/schema/SbobJvmProfile$Subject$Companion;
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Lio/mazewall/sbob/schema/SbobJvmProfile$AnalysisJdk;)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Lio/mazewall/sbob/schema/SbobJvmProfile$AnalysisJdk;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
@@ -1337,21 +1164,6 @@ public final class io/mazewall/sbob/schema/SbobJvmProfile$Subject {
 	public final fun getUnsealedArchiveSha256 ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
-}
-
-public final synthetic class io/mazewall/sbob/schema/SbobJvmProfile$Subject$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public static final field INSTANCE Lio/mazewall/sbob/schema/SbobJvmProfile$Subject$$serializer;
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/mazewall/sbob/schema/SbobJvmProfile$Subject;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/mazewall/sbob/schema/SbobJvmProfile$Subject;)V
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
-}
-
-public final class io/mazewall/sbob/schema/SbobJvmProfile$Subject$Companion {
-	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
 public final class io/mazewall/sbob/schema/SbobLibraryManifest {

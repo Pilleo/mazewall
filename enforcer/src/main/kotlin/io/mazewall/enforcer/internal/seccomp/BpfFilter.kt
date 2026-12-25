@@ -73,6 +73,7 @@ public object BpfFilter {
             policy.allowNonThreadClone || profilingMode,
             policy.allowUnsafePrctl,
             profilingMode,
+            policy.allowedSocketDomains,
         )
         return BpfStaticVerifier.verify(unverified)
     }
@@ -122,6 +123,7 @@ public object BpfFilter {
      * options like PR_SET_MM or PR_SET_NAME can point to memory regions that are concurrently mutated by sibling threads
      * after the seccomp check but before kernel execution.
      * @param profilingMode When true, rewrites `ACT_ERRNO` verdicts to `ACT_NOTIFY` for profiling.
+     * @param allowedSocketDomains Allowed Linux socket address families when non-null (empty blocks all).
      */
     internal fun buildFromActions(
         arch: Arch,
@@ -132,6 +134,7 @@ public object BpfFilter {
         allowNonThreadClone: Boolean = false,
         allowUnsafePrctl: Boolean = false,
         profilingMode: Boolean = false,
+        allowedSocketDomains: Set<Int>? = null,
     ): BpfProgram<BpfStatus.Unverified> {
         if (!profilingMode) {
             validateNotifyActions(arch, syscallActions, defaultAction)
@@ -171,6 +174,7 @@ public object BpfFilter {
             allowMmapExec,
             allowNonThreadClone,
             allowUnsafePrctl,
+            allowedSocketDomains,
         )
 
         // Collect and emit all argument-based inspections

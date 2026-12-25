@@ -67,19 +67,52 @@ public class NativeLibraryGuardEvaluator(
 
     private fun verifyAndStagePathStrict(rawPath: String): String {
         requireLoadAllowed(rawPath)
-        if (rawPath.isBlank() || policy.allowedSha256.isEmpty()) {
-            throw SecurityException("Native library path load denied by SBoB policy: '$rawPath'")
+        if (rawPath.isBlank()) {
+            denyPathLoad(rawPath)
         }
         val sourcePath = Path.of(rawPath)
-        val bytes = readAndVerifyRegularFile(sourcePath, rawPath)
-        val sha = Sha256.hex(bytes)
-        if (sha !in policy.allowedSha256) {
-            throw SecurityException(
-                "Unauthorized native library SHA-256 '$sha' for '$rawPath'",
-            )
+        val verifiedJdkPath = verifiedJdkLibraryPathOrNull(sourcePath)
+        if (verifiedJdkPath != null) {
+            return verifiedJdkPath
         }
+        if (policy.allowedSha256.isEmpty()) {
+            denyPathLoad(rawPath)
+        }
+        val bytes = readAndVerifyRegularFile(sourcePath, rawPath)
+        val sha = verifyAuthorizedSha(rawPath, bytes)
         val staged = stager.stageIfAbsent(sourcePath, sha, bytes)
         return staged.toAbsolutePath().toString()
+    }
+
+    private fun denyPathLoad(rawPath: String): Nothing = throw SecurityException("Native library path load denied by SBoB policy: '$rawPath'")
+
+    private fun verifyAuthorizedSha(
+        rawPath: String,
+        bytes: ByteArray,
+    ): String {
+        val sha = Sha256.hex(bytes)
+        if (sha !in policy.allowedSha256) {
+            throw SecurityException("Unauthorized native library SHA-256 '$sha' for '$rawPath'")
+        }
+        return sha
+    }
+
+    internal fun verifiedJdkLibraryPathOrNull(sourcePath: Path): String? {
+        val realJdkLib = resolveRealDirectoryOrNull(javaHome)?.let { resolveRealDirectoryOrNull(it.resolve("lib")) } ?: return null
+        return if (isVerifiedJdkLibraryFile(sourcePath, realJdkLib)) {
+            sourcePath.toRealPath().toString()
+        } else {
+            null
+        }
+    }
+
+    internal fun verifiedJdkLibraryNameOrNull(libName: String): String? {
+        if (libName.isBlank() || libName.contains("..") || libName.contains('/') || libName.contains('\\')) {
+            return null
+        }
+        val realJdkLib = resolveRealDirectoryOrNull(javaHome)?.let { resolveRealDirectoryOrNull(it.resolve("lib")) } ?: return null
+        val candidates = linkedSetOf(System.mapLibraryName(libName), libName)
+        return findVerifiedJdkLibraryPath(candidates, realJdkLib)?.toRealPath()?.toString()
     }
 
     /** Verifies [path] by SHA-256 and returns the immutable `0500` staged [Path]. */
@@ -332,13 +365,56 @@ public object NativeLibraryLoadGuard {
 
     /** Guards a path-based native library load and returns the immutable `0500` staged path. */
     @JvmStatic
-    public fun guardPath(path: String): String = evaluatorRef.get()?.verifyAndStagePath(path) ?: path
+    public fun guardPath(path: String): String = requireEvaluator().verifyAndStagePath(path)
 
     /** Guards a [Path]-based native library load and returns the immutable `0500` staged [Path]. */
     @JvmStatic
-    public fun guardPath(path: Path): Path = evaluatorRef.get()?.verifyAndStagePath(path) ?: path
+    public fun guardPath(path: Path): Path = requireEvaluator().verifyAndStagePath(path)
 
     /** Guards a name-based native library load or `SymbolLookup.libraryLookup(String, Arena)` call. */
     @JvmStatic
-    public fun guardLibraryName(name: String): String = evaluatorRef.get()?.verifyLibraryName(name) ?: name
+    public fun guardLibraryName(name: String): String = requireEvaluator().verifyLibraryName(name)
+
+    /**
+     * Guards `java.lang.Runtime.load0(Class, String)`. Boot-layer JDK classes remain allowed to
+     * load verified non-symlink binaries under `$JAVA_HOME/lib` even after Stage K1; all other
+     * callers and paths pass through full policy and SHA-256 verification.
+     */
+    @JvmStatic
+    public fun guardRuntimeLoad(
+        fromClass: Class<*>?,
+        path: String,
+    ): String {
+        val evaluator = requireEvaluator()
+        if (isBootLayerJdkClass(fromClass) && path.isNotBlank()) {
+            evaluator.verifiedJdkLibraryPathOrNull(Path.of(path))?.let { return it }
+        }
+        return evaluator.verifyAndStagePath(path)
+    }
+
+    /**
+     * Guards `java.lang.Runtime.loadLibrary0(Class, String)`. Boot-layer JDK classes remain allowed
+     * to load verified non-symlink libraries under `$JAVA_HOME/lib` even after Stage K1; all other
+     * callers and names pass through full policy and SHA-256 verification.
+     */
+    @JvmStatic
+    public fun guardRuntimeLoadLibrary(
+        fromClass: Class<*>?,
+        name: String,
+    ): String {
+        val evaluator = requireEvaluator()
+        if (isBootLayerJdkClass(fromClass)) {
+            evaluator.verifiedJdkLibraryNameOrNull(name)?.let { return it }
+        }
+        return evaluator.verifyLibraryName(name)
+    }
+
+    private fun requireEvaluator(): NativeLibraryGuardEvaluator =
+        evaluatorRef.get()
+            ?: throw SecurityException("NativeLibraryLoadGuard is not initialized; native library load denied")
+
+    private fun isBootLayerJdkClass(caller: Class<*>?): Boolean {
+        val module = caller?.module ?: return false
+        return caller.classLoader == null && module.isNamed && module.layer === ModuleLayer.boot()
+    }
 }

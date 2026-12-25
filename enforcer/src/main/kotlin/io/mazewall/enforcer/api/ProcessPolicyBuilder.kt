@@ -61,6 +61,10 @@ public class ProcessPolicyBuilder private constructor(
     @IgnorableReturnValue
     public fun lockIntelCet(): ProcessPolicyBuilder = apply { configuration.lockIntelCet() }
 
+    /** Restricts `socket(domain, ...)` creation to the provided Linux address families (empty blocks all). */
+    @IgnorableReturnValue
+    public fun restrictSocketDomains(domains: Set<Int>): ProcessPolicyBuilder = apply { configuration.restrictSocketDomains(domains) }
+
     @IgnorableReturnValue
     public fun customViolationPhrase(phrase: String): ProcessPolicyBuilder = apply { configuration.customViolationPhrase(phrase) }
 

@@ -390,6 +390,20 @@ class SbobAgentSubprocessTest {
                 byLibName.stdout.contains("lib-$expectedSha/"),
             "Expected System.loadLibrary to route verified java.library.path entry to staged lib-$expectedSha/, stdout=${byLibName.stdout}",
         )
+
+        val reflectiveTampered = runChildAgent(javaBin, agentJar, emptyList(), sealedJar, listOf("--load-reflective-tampered"))
+        assertEquals(0, reflectiveTampered.exitCode, "Reflective tampered load stderr=${reflectiveTampered.stderr}")
+        assertTrue(
+            reflectiveTampered.stdout.contains("REFLECTIVE_SECURITY_BLOCKED:"),
+            "Expected reflective System.load to be blocked by SecurityException, stdout=${reflectiveTampered.stdout}",
+        )
+
+        val mhTampered = runChildAgent(javaBin, agentJar, emptyList(), sealedJar, listOf("--load-methodhandle-tampered"))
+        assertEquals(0, mhTampered.exitCode, "MethodHandle tampered load stderr=${mhTampered.stderr}")
+        assertTrue(
+            mhTampered.stdout.contains("METHODHANDLE_SECURITY_BLOCKED:"),
+            "Expected MethodHandle System.load to be blocked by SecurityException, stdout=${mhTampered.stdout}",
+        )
     }
 
     private fun buildAndSealNativeDriverJar(
@@ -454,6 +468,18 @@ class SbobAgentSubprocessTest {
             sealedJar,
             io.mazewall.sbob.core.GeneratorOptions(
                 frameworkAdapters = listOf(nativeDriverRatchetAdapter()),
+                waivers =
+                    io.mazewall.sbob.schema.SbobWaivers(
+                        waivers =
+                            listOf(
+                                io.mazewall.sbob.schema.SbobWaivers.WaiverEntry(
+                                    id = "test-methodhandle-native-probe",
+                                    caller = "com/acme/orders/OrderApplication#main([Ljava/lang/String;)V",
+                                    escapeKind = io.mazewall.sbob.schema.EscapeKind.DYNAMIC_CLASS_FOR_NAME,
+                                    justification = "Subprocess test probing runtime MethodHandle bypass against NativeLibraryLoadGuard",
+                                ),
+                            ),
+                    ),
             ),
         )
         return sealedJar
@@ -526,6 +552,38 @@ class SbobAgentSubprocessTest {
                 }
                 Path dir = Files.createTempDirectory("driver-extract-");
                 Path soPath = dir.resolve("untrusted-driver.so");
+                if ("--load-reflective-tampered".equals(mode)) {
+                    Files.write(soPath, "TAMPERED-REFLECTIVE".getBytes(StandardCharsets.UTF_8));
+                    try {
+                        java.lang.reflect.Method loadMethod = Class.forName("java.lang.System").getMethod("load", String.class);
+                        loadMethod.invoke(null, soPath.toString());
+                        System.out.println("UNEXPECTED_REFLECTIVE_SUCCESS");
+                    } catch (java.lang.reflect.InvocationTargetException ex) {
+                        if (ex.getCause() instanceof SecurityException) {
+                            System.out.println("REFLECTIVE_SECURITY_BLOCKED:" + ex.getCause().getMessage());
+                        } else {
+                            throw ex;
+                        }
+                    }
+                    return;
+                }
+                if ("--load-methodhandle-tampered".equals(mode)) {
+                    Files.write(soPath, "TAMPERED-METHODHANDLE".getBytes(StandardCharsets.UTF_8));
+                    try {
+                        java.lang.invoke.MethodHandle mh = java.lang.invoke.MethodHandles.lookup().findStatic(
+                            System.class,
+                            "load",
+                            java.lang.invoke.MethodType.methodType(void.class, String.class)
+                        );
+                        mh.invokeExact(soPath.toString());
+                        System.out.println("UNEXPECTED_METHODHANDLE_SUCCESS");
+                    } catch (SecurityException ex) {
+                        System.out.println("METHODHANDLE_SECURITY_BLOCKED:" + ex.getMessage());
+                    } catch (Throwable t) {
+                        throw new RuntimeException(t);
+                    }
+                    return;
+                }
                 if ("--load-tampered".equals(mode)) {
                     Files.write(soPath, "TAMPERED-BYTES".getBytes(StandardCharsets.UTF_8));
                     try {

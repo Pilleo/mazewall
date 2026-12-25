@@ -3,6 +3,7 @@ package io.mazewall.sbob.spring
 import io.mazewall.sbob.runtime.SbobKernelLockdown
 import io.mazewall.sbob.runtime.StageK1Receipt
 import io.mazewall.sbob.runtime.StageK1Request
+import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.SbobFailureException
 import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.ApplicationContext
@@ -57,6 +58,17 @@ public class SbobStageK1RatchetListener(
             }
         } catch (ex: SbobFailureException) {
             handleRatchetFailure(ex)
+            // SUPPRESSION-RATIONALE: [host-boundary] Fail-closed Stage K1 ratchet listener must catch Errors and unexpected Throwables to halt JVM when haltOnFailure is true.
+        } catch (
+            @Suppress("TooGenericExceptionCaught") ex: Throwable,
+        ) {
+            handleRatchetFailure(
+                SbobFailureException(
+                    ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
+                    "Unexpected Stage K1 ratchet failure: ${ex.message ?: ex.javaClass.simpleName}",
+                    cause = ex,
+                ),
+            )
         }
 
     private fun extractLoggingOverrideProperties(environment: Environment): Map<String, String> {
@@ -85,12 +97,10 @@ public class SbobStageK1RatchetListener(
             )
     }
 
-    private fun handleRatchetFailure(ex: Throwable): Nothing {
-        if (ex is SbobFailureException) {
-            System.err.println("[${ex.exitCode.name} (${ex.exitCode.code})] ${ex.message.orEmpty()}")
-            if (runtimeContext.haltOnFailure) {
-                Runtime.getRuntime().halt(ex.exitCode.code)
-            }
+    private fun handleRatchetFailure(ex: SbobFailureException): Nothing {
+        System.err.println("[${ex.exitCode.name} (${ex.exitCode.code})] ${ex.message.orEmpty()}")
+        if (runtimeContext.haltOnFailure) {
+            Runtime.getRuntime().halt(ex.exitCode.code)
         }
         throw ex
     }

@@ -574,6 +574,7 @@ public final class io/mazewall/enforcer/api/PolicyDefinition {
 	public final fun getAllowedFsExecutePaths ()Ljava/util/Set;
 	public final fun getAllowedFsReadPaths ()Ljava/util/Set;
 	public final fun getAllowedFsWritePaths ()Ljava/util/Set;
+	public final fun getAllowedSocketDomains ()Ljava/util/Set;
 	public final fun getArgumentRules ()Lio/mazewall/enforcer/api/PolicyArgumentRules;
 	public final fun getCustomViolationPhrases ()Ljava/util/List;
 	public final fun getCustomViolationRegexes ()Ljava/util/List;
@@ -813,6 +814,7 @@ public final class io/mazewall/enforcer/api/ProcessPolicyBuilder {
 	public static final fun denyList (Lio/mazewall/enforcer/api/RuntimeProfile;)Lio/mazewall/enforcer/api/ProcessPolicyBuilder;
 	public final fun forRuntime (Lio/mazewall/enforcer/api/RuntimeProfile;)Lio/mazewall/enforcer/api/ProcessPolicyBuilder;
 	public final fun lockIntelCet ()Lio/mazewall/enforcer/api/ProcessPolicyBuilder;
+	public final fun restrictSocketDomains (Ljava/util/Set;)Lio/mazewall/enforcer/api/ProcessPolicyBuilder;
 	public final fun unblock ([Lio/mazewall/platform/syscall/Syscall;)Lio/mazewall/enforcer/api/ProcessPolicyBuilder;
 }
 
@@ -1129,6 +1131,10 @@ public final class io/mazewall/enforcer/api/WorkerPolicyBuilder {
 public final class io/mazewall/enforcer/api/WorkerPolicyBuilder$Companion {
 	public final fun allowList (Lio/mazewall/enforcer/api/RuntimeProfile;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
 	public final fun denyList (Lio/mazewall/enforcer/api/RuntimeProfile;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
+}
+
+public final class io/mazewall/enforcer/api/WorkerPolicyBuilderKt {
+	public static final fun restrictSocketDomains (Lio/mazewall/enforcer/api/WorkerPolicyBuilder;Ljava/util/Set;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
 }
 
 public final class io/mazewall/enforcer/api/WorkerPolicyExtensions {

@@ -125,6 +125,12 @@ class PolicyFieldDifferentialWitnessTest {
             mutate = { it.copyExtended(allowIoUringWithKernelRestriction = true) },
             assertCombined = { combined, _ -> assertEquals(false, combined.allowIoUringWithKernelRestriction) },
         ),
+        FieldWitness(
+            fieldName = "allowedSocketDomains",
+            affectsBpf = true,
+            mutate = { it.copyExtended(allowedSocketDomains = setOf(1, 2)) },
+            assertCombined = { combined, _ -> assertEquals(setOf(1, 2), combined.allowedSocketDomains) },
+        ),
     )
 
     private val internalPlumbingFields = setOf("scopeClaim", "extendedState")

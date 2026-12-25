@@ -22,6 +22,18 @@ public data class ObservedNativeLibrary(
 public class SbobObservationRecorder(
     private val maxEntriesPerCategory: Int = DEFAULT_MAX_ENTRIES,
 ) {
+    init {
+        require(maxEntriesPerCategory >= 0) { "maxEntriesPerCategory must be non-negative: $maxEntriesPerCategory" }
+    }
+
+    private data class Snapshot(
+        val missingClasses: List<String>,
+        val missingProxyTuples: List<List<String>>,
+        val unauthorizedHiddenClasses: List<String>,
+        val otherBytecodeViolations: List<String>,
+        val deniedNativeLibraries: List<ObservedNativeLibrary>,
+    )
+
     private val lock = Any()
     private val missingClasses = TreeSet<String>()
     private val missingProxyTuples = TreeSet<String>()
@@ -118,13 +130,25 @@ public class SbobObservationRecorder(
 
     public fun isEmpty(): Boolean = totalFindings() == 0
 
+    private fun takeSnapshot(): Snapshot =
+        synchronized(lock) {
+            Snapshot(
+                missingClasses = missingClasses.toList(),
+                missingProxyTuples = missingProxyTuples.map { raw -> if (raw.isEmpty()) emptyList() else raw.split(',') },
+                unauthorizedHiddenClasses = unauthorizedHiddenClasses.toList(),
+                otherBytecodeViolations = otherBytecodeViolations.toList(),
+                deniedNativeLibraries = deniedNativeLibraries.values.toList(),
+            )
+        }
+
     /** Formats a concise human-readable staging summary. */
     public fun toTextSummary(): String {
-        val classes = missingClasses()
-        val proxies = missingProxyTuples()
-        val hidden = unauthorizedHiddenClasses()
-        val other = otherBytecodeViolations()
-        val natives = deniedNativeLibraries()
+        val snap = takeSnapshot()
+        val classes = snap.missingClasses
+        val proxies = snap.missingProxyTuples
+        val hidden = snap.unauthorizedHiddenClasses
+        val other = snap.otherBytecodeViolations
+        val natives = snap.deniedNativeLibraries
         return buildString {
             appendLine("SBoB Observe-Mode Report (STAGING ONLY - enforcement disabled)")
             appendLine("  missingClasses (${classes.size}): ${if (classes.isEmpty()) "(none)" else classes.joinToString(", ")}")
@@ -144,11 +168,12 @@ public class SbobObservationRecorder(
 
     /** Formats a deterministic JSON report including `suggestedReachabilityMetadata`. */
     public fun toReportJson(): String {
-        val classes = missingClasses()
-        val proxies = missingProxyTuples()
-        val hidden = unauthorizedHiddenClasses()
-        val other = otherBytecodeViolations()
-        val natives = deniedNativeLibraries()
+        val snap = takeSnapshot()
+        val classes = snap.missingClasses
+        val proxies = snap.missingProxyTuples
+        val hidden = snap.unauthorizedHiddenClasses
+        val other = snap.otherBytecodeViolations
+        val natives = snap.deniedNativeLibraries
         return buildString {
             appendLine("{")
             appendLine("  \"mode\": \"observe\",")
