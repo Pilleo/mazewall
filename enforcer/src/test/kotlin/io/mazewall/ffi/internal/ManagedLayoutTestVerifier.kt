@@ -8,9 +8,33 @@ import java.util.jar.JarFile
 /** Test-only verifier for the legacy 5-role managed.fixture.classpath unit tests. */
 internal object ManagedLayoutTestVerifier {
     private val managedRoles = listOf("helper", "enforcer", "kotlin_stdlib", "jetbrains_annotations", "managed_fixture")
+    private val ownedRoles = setOf("helper", "enforcer", "managed_fixture")
     private val baseNativeRoles = listOf("agent", "helper", "java", "release", "modules", "libjvm", "libjava", "libnio", "libc", "loader")
+    private val witnessesByRole =
+        mapOf(
+            "helper" to listOf("io.mazewall.ffi.internal.LiveStackBootstrap", "io.mazewall.ffi.internal.RealNativeStackContexts"),
+            "enforcer" to listOf("io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap", "io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt"),
+            "kotlin_stdlib" to listOf("kotlin.jvm.internal.Intrinsics"),
+            "jetbrains_annotations" to listOf("org.jetbrains.annotations.NotNull"),
+            "managed_fixture" to
+                listOf(
+                    "io.mazewall.ffi.internal.OwnedStackScopingPackagedFixture",
+                    "io.mazewall.ffi.internal.OwnedStackScopingPackagedBridge",
+                    "io.mazewall.ffi.internal.OwnedStackScopingPackagedWorkload",
+                ),
+        )
 
     fun checkManagedLayout(
+        identity: LiveStackBootstrap.LiveDeploymentIdentity,
+        artifacts: Map<String, LiveStackBootstrap.ArtifactIdentity>,
+        classpath: List<String>,
+    ) {
+        checkRoleSetAndOrder(identity, artifacts, classpath)
+        checkArtifactFiles(identity, artifacts)
+        checkWitnessOrigins(artifacts)
+    }
+
+    private fun checkRoleSetAndOrder(
         identity: LiveStackBootstrap.LiveDeploymentIdentity,
         artifacts: Map<String, LiveStackBootstrap.ArtifactIdentity>,
         classpath: List<String>,
@@ -26,16 +50,16 @@ internal object ManagedLayoutTestVerifier {
         if (actualClasspath != classpath) {
             throw UnsupportedOperationException("live deployment: actual managed classpath")
         }
+    }
+
+    private fun checkArtifactFiles(
+        identity: LiveStackBootstrap.LiveDeploymentIdentity,
+        artifacts: Map<String, LiveStackBootstrap.ArtifactIdentity>,
+    ) {
         val files = mutableListOf<Path>()
         for (role in managedRoles) {
             val artifact = artifacts.getValue(role)
-            if (role in listOf("helper", "enforcer", "managed_fixture")) {
-                if (identity.sourceEvidenceId().isBlank() || identity.sourceEvidenceId() != artifact.sourceBuildEvidenceId()) {
-                    throw UnsupportedOperationException("live deployment: managed source association")
-                }
-            } else if (artifact.sourceBuildEvidenceId().isBlank()) {
-                throw UnsupportedOperationException("live deployment: managed external evidence")
-            }
+            checkSourceEvidence(identity, role, artifact)
             val path = Path.of(artifact.canonicalPath())
             if (!path.isAbsolute || path.toRealPath() != path || !Files.isRegularFile(path)) {
                 throw UnsupportedOperationException("live deployment: managed canonical file")
@@ -54,33 +78,37 @@ internal object ManagedLayoutTestVerifier {
                 }
             }
         }
+    }
+
+    private fun checkSourceEvidence(
+        identity: LiveStackBootstrap.LiveDeploymentIdentity,
+        role: String,
+        artifact: LiveStackBootstrap.ArtifactIdentity,
+    ) {
+        if (role in ownedRoles) {
+            if (identity.sourceEvidenceId().isBlank() || identity.sourceEvidenceId() != artifact.sourceBuildEvidenceId()) {
+                throw UnsupportedOperationException("live deployment: managed source association")
+            }
+        } else if (artifact.sourceBuildEvidenceId().isBlank()) {
+            throw UnsupportedOperationException("live deployment: managed external evidence")
+        }
+    }
+
+    private fun checkWitnessOrigins(artifacts: Map<String, LiveStackBootstrap.ArtifactIdentity>) {
         val systemLoader = ClassLoader.getSystemClassLoader()
-        val witnesses =
-            mapOf(
-                "helper" to listOf("io.mazewall.ffi.internal.LiveStackBootstrap", "io.mazewall.ffi.internal.RealNativeStackContexts"),
-                "enforcer" to listOf("io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap", "io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt"),
-                "kotlin_stdlib" to listOf("kotlin.jvm.internal.Intrinsics"),
-                "jetbrains_annotations" to listOf("org.jetbrains.annotations.NotNull"),
-                "managed_fixture" to
-                    listOf(
-                        "io.mazewall.ffi.internal.OwnedStackScopingPackagedFixture",
-                        "io.mazewall.ffi.internal.OwnedStackScopingPackagedBridge",
-                        "io.mazewall.ffi.internal.OwnedStackScopingPackagedWorkload",
-                    ),
-            )
         for (role in managedRoles) {
-            for (name in witnesses.getValue(role)) {
+            val expectedPath = artifacts.getValue(role).canonicalPath()
+            for (name in witnessesByRole.getValue(role)) {
                 val type = Class.forName(name, false, systemLoader)
                 val location = type.protectionDomain.codeSource
                 if (type.classLoader != systemLoader ||
                     type.module != systemLoader.unnamedModule ||
                     location == null ||
-                    Path.of(location.location.toURI()).toRealPath().toString() != artifacts.getValue(role).canonicalPath()
+                    Path.of(location.location.toURI()).toRealPath().toString() != expectedPath
                 ) {
                     throw UnsupportedOperationException("live deployment: managed witness origin")
                 }
             }
         }
-        // Witness lookup succeeded with exact system/unnamed origin above.
     }
 }
