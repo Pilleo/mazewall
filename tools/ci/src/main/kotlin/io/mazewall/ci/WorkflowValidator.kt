@@ -139,6 +139,7 @@ internal object WorkflowValidator {
         validatePublishWiring(ciJobs, publishDoc, violations)
         validateCacheSaveAndCleanup(repoRoot, ciJobs, violations)
         validatePerfReportWorkflow(repoRoot, violations)
+        validateNightlyMutationWorkflow(repoRoot, violations)
         validateDependabotPolicy(dependabotDoc, violations)
         validateSetupJdkGradleAction(setupActionDoc, violations)
         validateRunCiToolActionOutputs(ciJobs, runCiToolDoc, violations)
@@ -165,8 +166,8 @@ internal object WorkflowValidator {
                 return emptyList()
             }
         val lanes = GATE_LANE_ENUM_RE.findAll(laneBlock).map { it.groupValues[1] }.toList()
-        if (lanes.size != 8) {
-            violations.add("Expected 8 lanes in scripts/ci_required_gate.py, found ${lanes.size}: $lanes")
+        if (lanes.size != 7) {
+            violations.add("Expected 7 lanes in scripts/ci_required_gate.py, found ${lanes.size}: $lanes")
         }
         return lanes
     }
@@ -224,7 +225,6 @@ internal object WorkflowValidator {
                 runJvmEnricher = true,
                 runIgEnricher = true,
                 runConfined = true,
-                mutationTasks = emptyList(),
                 baselineKernelTasks = emptyList(),
                 verifyBaselineResults = false,
                 reason = "validator",
@@ -240,7 +240,7 @@ internal object WorkflowValidator {
         } else if ("needs" in coreJob && asStringList(coreJob["needs"]).isNotEmpty()) {
             violations.add("ci.yml: 'core-quality' must start at t=0 without needs dependencies")
         }
-        for (consumerJob in listOf("integrations-and-consumers", "tier-e-quality", "baseline-kernel", "native-and-agentless", "confined-helper-kernel", "mutation-tests", "security-check")) {
+        for (consumerJob in listOf("integrations-and-consumers", "tier-e-quality", "baseline-kernel", "native-and-agentless", "confined-helper-kernel", "security-check")) {
             val job = asStringMap(ciJobs[consumerJob])
             val needs = asStringList(job?.get("needs"))
             if ("prepare-ci-tool" !in needs) {
@@ -507,7 +507,6 @@ internal object WorkflowValidator {
                 runJvmEnricher = true,
                 runIgEnricher = true,
                 runConfined = true,
-                mutationTasks = emptyList(),
                 baselineKernelTasks = emptyList(),
                 verifyBaselineResults = false,
                 reason = "validator",
@@ -856,6 +855,78 @@ internal object WorkflowValidator {
             val run = step["run"] as? String ?: continue
             if (INPUTS_EXPR_RE.containsMatchIn(run)) {
                 violations.add("ci-perf-report.yml: must not interpolate inputs.* directly in run:")
+            }
+        }
+    }
+
+    internal fun validateNightlyMutationWorkflow(
+        repoRoot: Path,
+        violations: MutableList<String>,
+    ) {
+        val workflowPath = repoRoot.resolve(".github/workflows/nightly-mutation.yml")
+        val doc = loadSingleYamlMapping(workflowPath, ".github/workflows/nightly-mutation.yml")
+            .getOrElse {
+                violations.add(it.message ?: "missing nightly-mutation.yml")
+                return
+            }
+        val topPerms = asStringMap(doc["permissions"])
+        if (topPerms == null || topPerms.isNotEmpty()) {
+            violations.add("nightly-mutation.yml: must declare empty top-level permissions: {}")
+        }
+        val onBlock = asStringMap(doc["on"])
+        if (asListOfMaps(onBlock?.get("schedule")).isEmpty()) {
+            violations.add("nightly-mutation.yml: must declare schedule trigger")
+        }
+        if (onBlock?.containsKey("pull_request") == true) {
+            violations.add("nightly-mutation.yml: must not trigger on pull_request")
+        }
+        val jobs = asStringMap(doc["jobs"]) ?: emptyMap()
+        val mutJob = asStringMap(jobs["mutation-tests"])
+        if (mutJob == null) {
+            violations.add("nightly-mutation.yml: missing mutation-tests job")
+        } else {
+            val steps = stepsByName(mutJob)
+            val setupWith = asStringMap(steps["Setup JDK 25 & Gradle"]?.get("with"))
+            val setupUses = steps["Setup JDK 25 & Gradle"]?.get("uses") as? String ?: ""
+            if (setupUses != "./.github/actions/setup-jdk-gradle" ||
+                (setupWith?.get("cache-read-only") != "true" && setupWith?.get("cache-read-only") != true)
+            ) {
+                violations.add("nightly-mutation.yml: mutation-tests must use ./.github/actions/setup-jdk-gradle with cache-read-only: true")
+            }
+            val selectRun = steps["Select Mutation Shard"]?.get("run") as? String ?: ""
+            val requiredTasks = listOf(
+                ":platform:pitest",
+                ":enforcer:pitest",
+                ":profiler:pitest",
+                ":portals:runtime:pitest",
+                ":portals:worker:pitest",
+                ":sbob:schema:pitest",
+                ":sbob:core:pitest",
+                ":sbob:runtime:pitest",
+                ":sbob:agent:pitest",
+            )
+            for (task in requiredTasks) {
+                if (task !in selectRun) {
+                    violations.add("nightly-mutation.yml: Select Mutation Shard missing PIT task $task")
+                }
+            }
+            for (step in asListOfMaps(mutJob["steps"])) {
+                val run = step["run"] as? String ?: continue
+                if (INPUTS_EXPR_RE.containsMatchIn(run)) {
+                    violations.add("nightly-mutation.yml: must not interpolate inputs.* directly in run:")
+                }
+            }
+        }
+        val reportJob = asStringMap(jobs["report-status"])
+        if (reportJob == null) {
+            violations.add("nightly-mutation.yml: missing report-status job")
+        } else {
+            if (asStringList(reportJob["needs"]) != listOf("mutation-tests")) {
+                violations.add("nightly-mutation.yml: report-status must declare needs: [mutation-tests]")
+            }
+            val reportPerms = asStringMap(reportJob["permissions"]) ?: emptyMap()
+            if (reportPerms["issues"] != "write" || "contents" in reportPerms) {
+                violations.add("nightly-mutation.yml: report-status permissions must include issues: write without contents permissions")
             }
         }
     }

@@ -27,8 +27,6 @@ jobs:
             go_run: ${{ steps.plan.outputs.go_run }}
             jvm_enricher_run: ${{ steps.plan.outputs.jvm_enricher_run }}
             ig_enricher_run: ${{ steps.plan.outputs.ig_enricher_run }}
-            mutation_run: ${{ steps.plan.outputs.mutation_run }}
-            mutation_tasks: ${{ steps.plan.outputs.mutation_tasks }}
             confined_run: ${{ steps.plan.outputs.confined_run }}
             baseline_run: ${{ steps.plan.outputs.baseline_run }}
             baseline_tasks: ${{ steps.plan.outputs.baseline_tasks }}
@@ -753,94 +751,6 @@ jobs:
                   path: build/reports/confined-helper-*
                   if-no-files-found: warn
 
-    mutation-tests:
-        name: Mutation Validation (${{ matrix.shard }})
-        needs: [prepare-ci-tool]
-        runs-on: ubuntu-26.04
-        timeout-minutes: 45
-        permissions:
-            contents: read
-        strategy:
-            fail-fast: false
-            matrix:
-                shard: ['core', 'portals', 'sbob']
-        steps:
-            - name: Select Mutation Shard Tasks
-              id: shard_filter
-              if: needs.prepare-ci-tool.outputs.mutation_run == 'true'
-              env:
-                  PIT_TASKS: ${{ needs.prepare-ci-tool.outputs.mutation_tasks }}
-                  SHARD: ${{ matrix.shard }}
-              run: |
-                  set -euo pipefail
-                  read -r -a all_tasks <<< "$PIT_TASKS"
-                  if [[ ${#all_tasks[@]} -eq 0 ]]; then
-                      echo "ERROR: PIT_TASKS resolved empty while mutation_run == 'true'" >&2
-                      exit 1
-                  fi
-                  matched=()
-                  for task in "${all_tasks[@]}"; do
-                      case "$task" in
-                          :platform:pitest|:enforcer:pitest|:profiler:pitest)
-                              [[ "$SHARD" == "core" ]] && matched+=("$task")
-                              ;;
-                          :portals:runtime:pitest|:portals:worker:pitest|:sbob:schema:pitest)
-                              [[ "$SHARD" == "portals" ]] && matched+=("$task")
-                              ;;
-                          :sbob:core:pitest|:sbob:runtime:pitest|:sbob:agent:pitest)
-                              [[ "$SHARD" == "sbob" ]] && matched+=("$task")
-                              ;;
-                          *)
-                              echo "ERROR: Unexpected PIT task token: $task" >&2
-                              exit 1
-                              ;;
-                      esac
-                  done
-                  if [[ ${#matched[@]} -eq 0 ]]; then
-                      printf 'run=false\ntasks=\n' >> "$GITHUB_OUTPUT"
-                  else
-                      printf 'run=true\ntasks=%s\n' "${matched[*]}" >> "$GITHUB_OUTPUT"
-                  fi
-            - name: Checkout Code
-              if: steps.shard_filter.outputs.run == 'true'
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              with:
-                  persist-credentials: false
-            - name: Setup JDK 25 & Gradle
-              if: steps.shard_filter.outputs.run == 'true'
-              uses: ./.github/actions/setup-jdk-gradle
-              with:
-                  cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
-                  cache-read-only: "true"
-            - name: Run PIT Mutation Coverage
-              if: steps.shard_filter.outputs.run == 'true'
-              env:
-                  PIT_TASKS: ${{ steps.shard_filter.outputs.tasks }}
-              run: |
-                  set -euo pipefail
-                  read -r -a tasks <<< "$PIT_TASKS"
-                  if [[ ${#tasks[@]} -eq 0 ]]; then
-                      echo "ERROR: PIT_TASKS resolved empty while shard_filter.outputs.run == 'true'" >&2
-                      exit 1
-                  fi
-                  for task in "${tasks[@]}"; do
-                      case "$task" in
-                          :platform:pitest|:enforcer:pitest|:profiler:pitest|:portals:runtime:pitest|:portals:worker:pitest|:sbob:schema:pitest|:sbob:core:pitest|:sbob:runtime:pitest|:sbob:agent:pitest) ;;
-                          *)
-                              echo "ERROR: Unexpected PIT task token: $task" >&2
-                              exit 1
-                              ;;
-                      esac
-                  done
-                  ./gradlew "${tasks[@]}" -Pmazewall.pitest.threads=4 --max-workers=1 --build-cache --no-configuration-cache --no-daemon --console=plain
-            - name: Upload PIT Reports on Failure
-              if: failure() && steps.shard_filter.outputs.run == 'true'
-              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-              with:
-                  name: mutation-reports-${{ matrix.shard }}
-                  path: '**/build/reports/pitest/**'
-                  if-no-files-found: ignore
-
     security-check:
         name: Security Validation
         needs: [prepare-ci-tool]
@@ -914,7 +824,7 @@ jobs:
 
     build-test-publish:
         name: Build, Test, Security Scan & Publish
-        needs: [core-quality, integrations-and-consumers, tier-e-quality, native-and-agentless, baseline-kernel, confined-helper-kernel, mutation-tests, security-check]
+        needs: [core-quality, integrations-and-consumers, tier-e-quality, native-and-agentless, baseline-kernel, confined-helper-kernel, security-check]
         if: always()
         runs-on: ubuntu-26.04
         permissions:

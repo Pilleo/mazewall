@@ -147,8 +147,6 @@ class PerfReporterTest {
         assertEquals(1, prBaseline.fastSkippedCount)
         assertEquals(360L, prBaseline.activeP50Seconds) // 10s fast-skip excluded from active durations
         assertTrue(report.laneStats.none { "\${{" in it.jobName })
-        assertTrue(report.checks.any { it.name == "Active p90: Mutation Validation (core)" && it.status == MetricStatus.WARN })
-        assertTrue(report.checks.any { it.name == "Active p90: Mutation Validation (sbob)" && it.status == MetricStatus.PASS })
         assertTrue(report.checks.any { it.name == "Active p90: Confined Helper Kernel" && it.status == MetricStatus.PASS })
 
         val md = PerfReporter.renderMarkdown(report)

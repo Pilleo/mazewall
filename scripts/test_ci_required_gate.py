@@ -20,7 +20,6 @@ LANES: Final = (
     "native-and-agentless",
     "baseline-kernel",
     "confined-helper-kernel",
-    "mutation-tests",
     "security-check",
 )
 GATE: Final = Path(__file__).with_name("ci_required_gate.py")

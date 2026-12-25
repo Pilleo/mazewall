@@ -100,6 +100,7 @@ tasks.register("unitCheck") {
                                         "detektTriage",
                                         "detektProfileDiagnostics",
                                         "checkKotlinAbi",
+                                        "verifyPitestTargetInventory",
                                     ) ||
                                     (
                                         it in
