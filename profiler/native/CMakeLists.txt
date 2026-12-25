@@ -50,11 +50,10 @@ target_compile_options(mazewall_live_stack PRIVATE -Wall -Wextra -Werror -fvisib
 target_link_libraries(mazewall_live_stack PRIVATE mazewall_live_core)
 set_target_properties(mazewall_live_stack PROPERTIES OUTPUT_NAME mazewall_live_stack)
 
-# Mode A observational profiler (diagnostic mode + test-only live-stack=shared; refuses live-stack=only).
+# Observational JVMTI-eBPF profiler (diagnostic mode only; refuses all live-stack= options).
 add_library(mazewall_tier_e_profiler SHARED src/agent.cpp)
 target_include_directories(mazewall_tier_e_profiler PRIVATE include src ${JNI_INCLUDE_DIRS})
 target_compile_options(mazewall_tier_e_profiler PRIVATE -Wall -Wextra -Werror)
-target_link_libraries(mazewall_tier_e_profiler PRIVATE mazewall_live_core)
 if(MAZEWALL_ENABLE_TIER_E_USDT)
     target_compile_definitions(mazewall_tier_e_profiler PRIVATE MAZEWALL_ENABLE_TIER_E_USDT)
 endif()
@@ -65,11 +64,6 @@ target_include_directories(mazewall_live_stack_jni_test PRIVATE include src ${JN
 target_compile_definitions(mazewall_live_stack_jni_test PRIVATE MAZEWALL_LIVE_JNI_TEST)
 target_compile_options(mazewall_live_stack_jni_test PRIVATE -Wall -Wextra -Werror)
 
-add_library(mazewall_tier_e_profiler_jni_test SHARED src/agent.cpp ${MAZEWALL_LIVE_CORE_SOURCES})
-target_include_directories(mazewall_tier_e_profiler_jni_test PRIVATE include src ${JNI_INCLUDE_DIRS})
-target_compile_definitions(mazewall_tier_e_profiler_jni_test PRIVATE MAZEWALL_LIVE_JNI_TEST)
-target_compile_options(mazewall_tier_e_profiler_jni_test PRIVATE -Wall -Wextra -Werror)
-
 foreach(probe_fault RANGE 1 2)
     add_library(live_stack_preparation_fault_${probe_fault} SHARED
         src/live_stack_agent.cpp ${MAZEWALL_LIVE_CORE_SOURCES})
@@ -77,13 +71,6 @@ foreach(probe_fault RANGE 1 2)
     target_compile_definitions(live_stack_preparation_fault_${probe_fault} PRIVATE
         MAZEWALL_LIVE_JNI_TEST MAZEWALL_LIVE_PREPARATION_FAULT=${probe_fault})
     target_compile_options(live_stack_preparation_fault_${probe_fault} PRIVATE -Wall -Wextra -Werror)
-
-    add_library(tier_e_profiler_preparation_fault_${probe_fault} SHARED
-        src/agent.cpp ${MAZEWALL_LIVE_CORE_SOURCES})
-    target_include_directories(tier_e_profiler_preparation_fault_${probe_fault} PRIVATE include src ${JNI_INCLUDE_DIRS})
-    target_compile_definitions(tier_e_profiler_preparation_fault_${probe_fault} PRIVATE
-        MAZEWALL_LIVE_JNI_TEST MAZEWALL_LIVE_PREPARATION_FAULT=${probe_fault})
-    target_compile_options(tier_e_profiler_preparation_fault_${probe_fault} PRIVATE -Wall -Wextra -Werror)
 endforeach()
 
 enable_testing()
@@ -116,18 +103,14 @@ target_compile_options(private_sha256_test PRIVATE -Wall -Wextra -Werror)
 add_test(NAME private_sha256_test COMMAND private_sha256_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/private_sha256_vectors.txt")
 set_tests_properties(private_sha256_test PROPERTIES TIMEOUT 60)
 
-add_executable(live_stack_agent_test tests/live_stack_agent_test.cpp src/live_stack_context.cpp src/live_stack_checked_projection.cpp)
-target_compile_definitions(live_stack_agent_test PRIVATE MAZEWALL_LIVE_TEST)
 add_library(live_stack_participant MODULE tests/live_stack_agent_test.cpp)
 target_include_directories(live_stack_participant PRIVATE ${JNI_INCLUDE_DIRS})
 target_compile_definitions(live_stack_participant PRIVATE MAZEWALL_LIVE_PARTICIPANT_TEST)
 target_compile_options(live_stack_participant PRIVATE -Wall -Wextra -Werror)
 add_custom_command(TARGET live_stack_participant POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E copy $<TARGET_FILE:live_stack_participant> "${CMAKE_CURRENT_BINARY_DIR}/renamed-participant.so")
-target_include_directories(live_stack_agent_test PRIVATE include ${JNI_INCLUDE_DIRS})
-target_compile_options(live_stack_agent_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 add_executable(live_stack_preparation_test tests/live_stack_agent_test.cpp src/live_stack_context.cpp src/live_stack_checked_projection.cpp)
-target_include_directories(live_stack_preparation_test PRIVATE include ${JNI_INCLUDE_DIRS})
+target_include_directories(live_stack_preparation_test PRIVATE include src ${JNI_INCLUDE_DIRS})
 target_compile_definitions(live_stack_preparation_test PRIVATE MAZEWALL_LIVE_JNI_TEST MAZEWALL_LIVE_PREPARATION_TEST)
 target_compile_options(live_stack_preparation_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 target_link_libraries(live_stack_preparation_test PRIVATE ${JNI_LIBRARIES})
@@ -136,16 +119,7 @@ foreach(probe_case false true throw pending prepared active dispatch-owner)
         COMMAND live_stack_preparation_test ${probe_case} "${CMAKE_CURRENT_BINARY_DIR}/live-stack-fixture.jar")
     set_tests_properties(live_stack_agent_probe_preparation_${probe_case} PROPERTIES TIMEOUT 90)
 endforeach()
-add_test(NAME live_stack_agent_options COMMAND live_stack_agent_test options)
-add_test(NAME live_stack_agent_bind_exclusion COMMAND live_stack_agent_test bind-exclusion)
-add_test(NAME live_stack_agent_startup COMMAND live_stack_agent_test startup)
-add_test(NAME live_stack_agent_guard COMMAND live_stack_agent_test guard)
-add_test(NAME live_stack_agent_guard_component COMMAND live_stack_agent_test guard-component)
-add_test(NAME live_stack_agent_guard_component_openat0 COMMAND live_stack_agent_test guard-component-openat0)
-add_test(NAME live_stack_agent_capture COMMAND live_stack_agent_test capture)
-add_test(NAME live_stack_agent_capture_component COMMAND live_stack_agent_test capture-component)
-add_test(NAME live_stack_agent_capture_component_openat0 COMMAND live_stack_agent_test capture-component-openat0)
-add_executable(open_boundary_recorder_test tests/open_boundary_recorder_test.cpp src/live_stack_context.cpp src/live_stack_jni.cpp src/live_stack_checked_projection.cpp)
+add_executable(open_boundary_recorder_test tests/open_boundary_recorder_test.cpp)
 target_include_directories(open_boundary_recorder_test PRIVATE include ${JNI_INCLUDE_DIRS})
 target_compile_options(open_boundary_recorder_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 target_link_options(open_boundary_recorder_test PRIVATE -Wl,--wrap=__cxa_thread_atexit
@@ -183,8 +157,7 @@ foreach(live_case shutdown ids serial runtime binding helper hooks
     set_tests_properties(live_stack_context_${live_case}_test PROPERTIES TIMEOUT 60)
 endforeach()
 add_test(NAME live_stack_context_export_test COMMAND live_stack_context_test --exports $<TARGET_FILE:mazewall_live_stack>)
-add_test(NAME live_stack_context_export_profiler_test COMMAND live_stack_context_test --exports $<TARGET_FILE:mazewall_tier_e_profiler>)
-set_tests_properties(live_stack_context_test live_stack_context_export_test live_stack_context_export_profiler_test PROPERTIES TIMEOUT 60)
+set_tests_properties(live_stack_context_test live_stack_context_export_test PROPERTIES TIMEOUT 60)
 
 add_executable(invocation_registry_test tests/invocation_registry_test.cpp)
 target_include_directories(invocation_registry_test PRIVATE include)
@@ -206,23 +179,19 @@ target_include_directories(capture_yield_recorder_test PRIVATE include)
 target_compile_options(capture_yield_recorder_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 add_test(NAME capture_yield_recorder_test COMMAND capture_yield_recorder_test)
 
-add_executable(capture_yield_agent_test tests/capture_yield_agent_test.cpp src/live_stack_context.cpp src/live_stack_jni.cpp src/live_stack_checked_projection.cpp)
+add_executable(capture_yield_agent_test tests/capture_yield_agent_test.cpp)
 target_include_directories(capture_yield_agent_test PRIVATE include ${JNI_INCLUDE_DIRS})
 target_compile_definitions(capture_yield_agent_test PRIVATE MAZEWALL_CAPTURE_YIELD_TEST)
 target_compile_options(capture_yield_agent_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 target_link_options(capture_yield_agent_test PRIVATE -Wl,--wrap=_Znwm)
-add_executable(definition_watermark_test tests/definition_watermark_test.cpp src/live_stack_context.cpp
-    src/live_stack_jni.cpp src/live_stack_checked_projection.cpp)
+add_executable(definition_watermark_test tests/definition_watermark_test.cpp)
 target_include_directories(definition_watermark_test PRIVATE include ${JNI_INCLUDE_DIRS})
 target_compile_options(definition_watermark_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 add_test(NAME definition_watermark_test
     COMMAND definition_watermark_test "${CMAKE_CURRENT_BINARY_DIR}/definition-watermark.mzse")
 set_tests_properties(definition_watermark_test PROPERTIES TIMEOUT 30)
-foreach(verifier_target live_stack_agent_test live_stack_preparation_test
-        open_boundary_recorder_test capture_yield_agent_test definition_watermark_test)
-    target_sources(${verifier_target} PRIVATE src/private_sha256.cpp src/live_startup_binding.cpp
-        src/live_distribution_manifest.cpp src/live_startup_capture.cpp src/live_java_observation.cpp)
-endforeach()
+target_sources(live_stack_preparation_test PRIVATE src/private_sha256.cpp src/live_startup_binding.cpp
+    src/live_distribution_manifest.cpp src/live_startup_capture.cpp src/live_java_observation.cpp)
 foreach(yield_case overlap close-error clean unload hole stale-close stale-full overflow errno last-slot
         disabled zero open-error flush-error rename-error allocation-error)
     add_test(NAME capture_yield_agent_${yield_case} COMMAND capture_yield_agent_test ${yield_case})
@@ -268,6 +237,8 @@ add_test(NAME live_stack_refuses_shared_option
     COMMAND /bin/sh -c "set +e; out=$('${Java_JAVA_EXECUTABLE}' '-agentpath:$<TARGET_FILE:mazewall_live_stack>=live-stack=shared' -version 2>&1); rc=$?; test $rc -ne 0 && printf '%s' \"$out\" | grep -q 'load rejected'")
 add_test(NAME tier_e_profiler_refuses_live_only_option
     COMMAND /bin/sh -c "set +e; out=$('${Java_JAVA_EXECUTABLE}' '-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=live-stack=only' -version 2>&1); rc=$?; test $rc -ne 0 && printf '%s' \"$out\" | grep -q 'load rejected'")
+add_test(NAME tier_e_profiler_refuses_live_shared_option
+    COMMAND /bin/sh -c "set +e; out=$('${Java_JAVA_EXECUTABLE}' '-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=live-stack=shared' -version 2>&1); rc=$?; test $rc -ne 0 && printf '%s' \"$out\" | grep -q 'load rejected'")
 
 add_executable(seccomp_boundary_fixture tests/seccomp_boundary_fixture.cpp)
 target_compile_options(seccomp_boundary_fixture PRIVATE -Wall -Wextra -Werror -UNDEBUG)
@@ -336,32 +307,24 @@ add_custom_command(OUTPUT "${LIVE_TEST_CLASS}" "${LIVE_HELPER_CLASS}" "${LIVE_OB
 add_custom_target(live_stack_test_classes ALL
     DEPENDS "${LIVE_TEST_CLASS}" "${LIVE_HELPER_CLASS}" "${LIVE_OBSERVER_CLASS}")
 add_dependencies(live_stack_test_classes live_retransform_agent_jar)
-foreach(startup_case only shared missing loader mismatch annotated)
-    set(startup_agent_target mazewall_live_stack)
-    if(startup_case STREQUAL "shared")
-        set(startup_agent_target mazewall_tier_e_profiler)
-    endif()
+foreach(startup_case only missing loader mismatch annotated)
     add_test(NAME live_stack_agent_${startup_case}
         COMMAND "${Java_JAVA_EXECUTABLE}" -cp "${AGENT_TEST_CLASSES}"
             io.mazewall.ffi.internal.LiveStackContextWorkload ${startup_case}
-            $<TARGET_FILE:${startup_agent_target}> "${AGENT_TEST_CLASSES}"
+            $<TARGET_FILE:mazewall_live_stack> "${AGENT_TEST_CLASSES}"
             "${CMAKE_CURRENT_BINARY_DIR}/live-startup-${startup_case}")
     set_tests_properties(live_stack_agent_${startup_case} PROPERTIES TIMEOUT 45)
 endforeach()
 set(LIVE_FIXTURE_JAR "${CMAKE_CURRENT_BINARY_DIR}/live-stack-fixture.jar")
-foreach(probe_startup probe_true probe_true_shared probe_throw probe_throw_shared)
+foreach(probe_startup probe_true probe_throw)
     set(probe_fault 1)
     if(probe_startup MATCHES "^probe_throw")
         set(probe_fault 2)
     endif()
-    set(probe_target live_stack_preparation_fault_${probe_fault})
-    if(probe_startup MATCHES "_shared$")
-        set(probe_target tier_e_profiler_preparation_fault_${probe_fault})
-    endif()
     add_test(NAME live_stack_agent_${probe_startup}
         COMMAND "${Java_JAVA_EXECUTABLE}" -cp "${AGENT_TEST_CLASSES}"
             io.mazewall.ffi.internal.LiveStackContextWorkload ${probe_startup}
-            $<TARGET_FILE:${probe_target}> "${AGENT_TEST_CLASSES}"
+            $<TARGET_FILE:live_stack_preparation_fault_${probe_fault}> "${AGENT_TEST_CLASSES}"
             "${CMAKE_CURRENT_BINARY_DIR}/live-startup-${probe_startup}")
     set_tests_properties(live_stack_agent_${probe_startup} PROPERTIES TIMEOUT 45)
 endforeach()
@@ -371,21 +334,15 @@ add_custom_command(OUTPUT "${LIVE_FIXTURE_JAR}"
     DEPENDS "${LIVE_TEST_CLASS}" "${LIVE_HELPER_CLASS}" "${LIVE_OBSERVER_CLASS}" VERBATIM)
 add_custom_target(live_stack_fixture_jar ALL DEPENDS "${LIVE_FIXTURE_JAR}")
 add_dependencies(live_stack_fixture_jar live_stack_test_classes live_stack_participant)
-set(LIVE_PREPARATION_CASES deployment enrollment enrollment_minimum deployment_shared enrollment_shared deployment_negative deployment_absent_binding)
+set(LIVE_PREPARATION_CASES deployment enrollment enrollment_minimum deployment_negative deployment_absent_binding)
 foreach(preparation_case IN LISTS LIVE_PREPARATION_CASES)
-    set(preparation_variant only)
-    set(preparation_target mazewall_live_stack)
-    if(preparation_case MATCHES "_shared$")
-        set(preparation_variant shared)
-        set(preparation_target mazewall_tier_e_profiler)
-    endif()
     add_test(NAME live_stack_agent_${preparation_case}
         COMMAND "${Java_JAVA_EXECUTABLE}" -XX:+DisableAttachMechanism
             -XX:-EnableDynamicAgentLoading -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI
             --enable-native-access=ALL-UNNAMED --add-opens=java.base/sun.nio.fs=ALL-UNNAMED
-            "-agentpath:$<TARGET_FILE:${preparation_target}>=live-stack=${preparation_variant}"
+            "-agentpath:$<TARGET_FILE:mazewall_live_stack>=live-stack=only"
             -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
-            ${preparation_case} $<TARGET_FILE:${preparation_target}>
+            ${preparation_case} $<TARGET_FILE:mazewall_live_stack>
             "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
     set_tests_properties(live_stack_agent_${preparation_case} PROPERTIES TIMEOUT 90 LABELS "host-excluded")
 endforeach()
@@ -416,77 +373,50 @@ foreach(jni_case deployment_projection_dispatch deployment_rebind_check deployme
         set_tests_properties(live_stack_agent_${jni_case} PROPERTIES LABELS "host-excluded")
     endif()
 endforeach()
-foreach(fifo_variant only shared)
-    set(fifo_target mazewall_live_stack_jni_test)
-    if(fifo_variant STREQUAL "shared")
-        set(fifo_target mazewall_tier_e_profiler_jni_test)
-    endif()
-    add_test(NAME live_stack_agent_guard_fifo_${fifo_variant}
-        COMMAND "${Java_JAVA_EXECUTABLE}" -XX:+DisableAttachMechanism -XX:-EnableDynamicAgentLoading
-            -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI
-            --enable-native-access=ALL-UNNAMED --add-opens=java.base/sun.nio.fs=ALL-UNNAMED
-            "-agentpath:$<TARGET_FILE:${fifo_target}>=live-stack=${fifo_variant}"
-            -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
-            guard_fifo_${fifo_variant} $<TARGET_FILE:${fifo_target}>
-            "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
-    set_tests_properties(live_stack_agent_guard_fifo_${fifo_variant} PROPERTIES TIMEOUT 90 LABELS "host-excluded")
-    add_test(NAME live_stack_agent_guard_fifo_openat_${fifo_variant}
-        COMMAND "${Java_JAVA_EXECUTABLE}" -XX:+DisableAttachMechanism -XX:-EnableDynamicAgentLoading
-            -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI
-            --enable-native-access=ALL-UNNAMED --add-opens=java.base/sun.nio.fs=ALL-UNNAMED
-            "-agentpath:$<TARGET_FILE:${fifo_target}>=live-stack=${fifo_variant}"
-            -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
-            guard_fifo_openat_${fifo_variant} $<TARGET_FILE:${fifo_target}>
-            "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
-    set_tests_properties(live_stack_agent_guard_fifo_openat_${fifo_variant} PROPERTIES TIMEOUT 90 LABELS "host-excluded")
-endforeach()
-add_test(NAME live_stack_agent_guard_runtime_shared
+add_test(NAME live_stack_agent_guard_fifo_only
     COMMAND "${Java_JAVA_EXECUTABLE}" -XX:+DisableAttachMechanism -XX:-EnableDynamicAgentLoading
         -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI
         --enable-native-access=ALL-UNNAMED --add-opens=java.base/sun.nio.fs=ALL-UNNAMED
-        "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler_jni_test>=live-stack=shared"
+        "-agentpath:$<TARGET_FILE:mazewall_live_stack_jni_test>=live-stack=only"
         -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
-        guard_runtime_shared $<TARGET_FILE:mazewall_tier_e_profiler_jni_test>
+        guard_fifo_only $<TARGET_FILE:mazewall_live_stack_jni_test>
         "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
-set_tests_properties(live_stack_agent_guard_runtime_shared PROPERTIES TIMEOUT 90 LABELS "host-excluded")
-foreach(retransform_variant only shared)
-    set(retransform_target mazewall_live_stack_jni_test)
-    if(retransform_variant STREQUAL "shared")
-        set(retransform_target mazewall_tier_e_profiler_jni_test)
-    endif()
-    add_test(NAME live_stack_agent_retransform_${retransform_variant}
-        COMMAND "${Java_JAVA_EXECUTABLE}" -XX:+DisableAttachMechanism -XX:-EnableDynamicAgentLoading
-            -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI
-            --enable-native-access=ALL-UNNAMED --add-opens=java.base/sun.nio.fs=ALL-UNNAMED
-            "-agentpath:$<TARGET_FILE:${retransform_target}>=live-stack=${retransform_variant}"
-            "-javaagent:${LIVE_RETRANSFORM_AGENT_JAR}"
-            -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
-            retransform_${retransform_variant} $<TARGET_FILE:${retransform_target}>
-            "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation"
-            "${LIVE_RETRANSFORM_AGENT_JAR}")
-    set_tests_properties(live_stack_agent_retransform_${retransform_variant} PROPERTIES TIMEOUT 90)
-endforeach()
+set_tests_properties(live_stack_agent_guard_fifo_only PROPERTIES TIMEOUT 90 LABELS "host-excluded")
+add_test(NAME live_stack_agent_guard_fifo_openat_only
+    COMMAND "${Java_JAVA_EXECUTABLE}" -XX:+DisableAttachMechanism -XX:-EnableDynamicAgentLoading
+        -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI
+        --enable-native-access=ALL-UNNAMED --add-opens=java.base/sun.nio.fs=ALL-UNNAMED
+        "-agentpath:$<TARGET_FILE:mazewall_live_stack_jni_test>=live-stack=only"
+        -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
+        guard_fifo_openat_only $<TARGET_FILE:mazewall_live_stack_jni_test>
+        "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
+set_tests_properties(live_stack_agent_guard_fifo_openat_only PROPERTIES TIMEOUT 90 LABELS "host-excluded")
+add_test(NAME live_stack_agent_retransform_only
+    COMMAND "${Java_JAVA_EXECUTABLE}" -XX:+DisableAttachMechanism -XX:-EnableDynamicAgentLoading
+        -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI
+        --enable-native-access=ALL-UNNAMED --add-opens=java.base/sun.nio.fs=ALL-UNNAMED
+        "-agentpath:$<TARGET_FILE:mazewall_live_stack_jni_test>=live-stack=only"
+        "-javaagent:${LIVE_RETRANSFORM_AGENT_JAR}"
+        -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
+        retransform_only $<TARGET_FILE:mazewall_live_stack_jni_test>
+        "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation"
+        "${LIVE_RETRANSFORM_AGENT_JAR}")
+set_tests_properties(live_stack_agent_retransform_only PROPERTIES TIMEOUT 90)
 add_test(NAME live_stack_agent_retransform_refusal
     COMMAND "${Java_JAVA_EXECUTABLE}" -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
         retransform_refusal $<TARGET_FILE:mazewall_live_stack_jni_test>
         "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation"
         "${LIVE_RETRANSFORM_AGENT_JAR}")
 set_tests_properties(live_stack_agent_retransform_refusal PROPERTIES TIMEOUT 90)
-foreach(error_variant only shared)
-    set(error_target mazewall_live_stack_jni_test)
-    if(error_variant STREQUAL "shared")
-        set(error_target mazewall_tier_e_profiler_jni_test)
-    endif()
-    add_test(NAME live_stack_agent_guard_error_path_${error_variant}
-        COMMAND "${Java_JAVA_EXECUTABLE}" -XX:+DisableAttachMechanism -XX:-EnableDynamicAgentLoading
-            -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI
-            --enable-native-access=ALL-UNNAMED --add-opens=java.base/sun.nio.fs=ALL-UNNAMED
-            "-agentpath:$<TARGET_FILE:${error_target}>=live-stack=${error_variant}"
-            -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
-            guard_error_path_${error_variant} $<TARGET_FILE:${error_target}>
-            "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
-    set_tests_properties(live_stack_agent_guard_error_path_${error_variant} PROPERTIES TIMEOUT 90 LABELS "host-excluded")
-endforeach()
+add_test(NAME live_stack_agent_guard_error_path_only
+    COMMAND "${Java_JAVA_EXECUTABLE}" -XX:+DisableAttachMechanism -XX:-EnableDynamicAgentLoading
+        -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI
+        --enable-native-access=ALL-UNNAMED --add-opens=java.base/sun.nio.fs=ALL-UNNAMED
+        "-agentpath:$<TARGET_FILE:mazewall_live_stack_jni_test>=live-stack=only"
+        -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
+        guard_error_path_only $<TARGET_FILE:mazewall_live_stack_jni_test>
+        "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
+set_tests_properties(live_stack_agent_guard_error_path_only PROPERTIES TIMEOUT 90 LABELS "host-excluded")
 add_test(NAME live_stack_agent_guard_hiding_only
     COMMAND "${Java_JAVA_EXECUTABLE}" -XX:+DisableAttachMechanism -XX:-EnableDynamicAgentLoading
         -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI
@@ -832,7 +762,6 @@ add_custom_target(mazewall_sanitizer_tests
         live_startup_binding_test
         live_startup_capture_fault_test
         live_stack_context_test
-        live_stack_agent_test
         live_stack_only_agent_test
         open_boundary_recorder_test
         invocation_registry_test
@@ -863,15 +792,6 @@ set(MAZEWALL_SANITIZER_CTESTS
     private_sha256_test
     live_startup_binding_v2_test
     live_startup_capture_fault_v2_test
-    live_stack_agent_options
-    live_stack_agent_bind_exclusion
-    live_stack_agent_startup
-    live_stack_agent_guard
-    live_stack_agent_guard_component
-    live_stack_agent_guard_component_openat0
-    live_stack_agent_capture
-    live_stack_agent_capture_component
-    live_stack_agent_capture_component_openat0
     open_boundary_recorder_test
     open_boundary_export_test
     live_stack_only_options
@@ -900,7 +820,6 @@ set(MAZEWALL_SANITIZER_CTESTS
     live_stack_context_probe-serial_test
     live_stack_context_probe-replacement_test
     live_stack_context_export_test
-    live_stack_context_export_profiler_test
     invocation_registry_test
     binding_manifest_test
     capture_profile_test
