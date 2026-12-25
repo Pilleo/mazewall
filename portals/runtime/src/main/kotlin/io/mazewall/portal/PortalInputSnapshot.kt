@@ -48,9 +48,18 @@ public class PortalInputSnapshot private constructor(
         }
     }
 
+    /**
+     * Configuration for [PortalInputSnapshot.capture].
+     *
+     * Disk spilling via [spillDirectory] is deprecated; prefer [PortalBlob] or
+     * `@PortalInputSnapshotAdapter` streams (which target sealed `memfd` transport on Linux).
+     */
     public data class Options(
         val maximumBytes: Int,
         val inMemoryThreshold: Int = maximumBytes,
+        @Deprecated(
+            message = "Disk-spilling PortalInputSnapshot options are deprecated; prefer PortalBlob or sealed memfd-backed transport.",
+        )
         val spillDirectory: Path? = null,
     ) {
         init {
@@ -132,6 +141,7 @@ public class PortalInputSnapshot private constructor(
             }
         }
 
+        @Suppress("DEPRECATION") // SUPPRESSION-RATIONALE: [legacy-compat] Preserves deprecated disk-spilling option behavior for binary compatibility.
         private fun spillDirectoryIfNeeded(
             output: OutputStream?,
             options: Options,

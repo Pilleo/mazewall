@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <linux/filter.h>
 #include <linux/landlock.h>
+#include <linux/memfd.h>
 #include <linux/openat2.h>
 #include <linux/seccomp.h>
 #include <linux/tcp.h>
@@ -245,7 +246,41 @@ int main(void) {
     OFFSET(stat, st_mode);
     OFFSET(stat, st_size);
     CONST(PROT_READ);
+    CONST(PROT_WRITE);
     CONST(MAP_PRIVATE);
+#ifdef MFD_CLOEXEC
+    CONST(MFD_CLOEXEC);
+#endif
+#ifdef MFD_ALLOW_SEALING
+    CONST(MFD_ALLOW_SEALING);
+#endif
+#ifdef MFD_NOEXEC_SEAL
+    CONST(MFD_NOEXEC_SEAL);
+#endif
+#ifdef F_ADD_SEALS
+    CONST(F_ADD_SEALS);
+#endif
+#ifdef F_GET_SEALS
+    CONST(F_GET_SEALS);
+#endif
+#ifdef F_SEAL_SEAL
+    CONST(F_SEAL_SEAL);
+#endif
+#ifdef F_SEAL_SHRINK
+    CONST(F_SEAL_SHRINK);
+#endif
+#ifdef F_SEAL_GROW
+    CONST(F_SEAL_GROW);
+#endif
+#ifdef F_SEAL_WRITE
+    CONST(F_SEAL_WRITE);
+#endif
+#ifdef F_SEAL_FUTURE_WRITE
+    CONST(F_SEAL_FUTURE_WRITE);
+#endif
+#ifdef F_SEAL_EXEC
+    CONST(F_SEAL_EXEC);
+#endif
     CONST(SECCOMP_IOCTL_NOTIF_ID_VALID);
 #ifdef __NR_fchmodat2
     CONST(__NR_fchmodat2);

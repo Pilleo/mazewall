@@ -34,6 +34,7 @@ class CAbiLayoutOracleTest {
         assertSubprocessOracleContracts(actual)
         assertStage5ProfilerOracleConstants(actual)
         assertScopedTcpInfoAndStatPrefix(actual)
+        assertMemfdAndSealConstants(actual)
         assertOpenFlagsAndHostSyscalls(actual)
     }
 
@@ -235,7 +236,30 @@ class CAbiLayoutOracleTest {
         assertEquals(Layouts.STAT_MODE_OFFSET, actual.getValue("offset.stat.st_mode"))
         assertEquals(Layouts.STAT_SIZE_OFFSET, actual.getValue("offset.stat.st_size"))
         assertEquals(NativeConstants.PROT_READ.toLong(), actual.getValue("const.PROT_READ"))
+        assertEquals(NativeConstants.PROT_WRITE.toLong(), actual.getValue("const.PROT_WRITE"))
         assertEquals(NativeConstants.MAP_PRIVATE.toLong(), actual.getValue("const.MAP_PRIVATE"))
+    }
+
+    private fun assertMemfdAndSealConstants(actual: Map<String, Long>) {
+        val expected =
+            mapOf(
+                "const.MFD_CLOEXEC" to NativeConstants.MFD_CLOEXEC.toLong(),
+                "const.MFD_ALLOW_SEALING" to NativeConstants.MFD_ALLOW_SEALING.toLong(),
+                "const.MFD_NOEXEC_SEAL" to NativeConstants.MFD_NOEXEC_SEAL.toLong(),
+                "const.F_ADD_SEALS" to NativeConstants.F_ADD_SEALS.toLong(),
+                "const.F_GET_SEALS" to NativeConstants.F_GET_SEALS.toLong(),
+                "const.F_SEAL_SEAL" to NativeConstants.F_SEAL_SEAL.toLong(),
+                "const.F_SEAL_SHRINK" to NativeConstants.F_SEAL_SHRINK.toLong(),
+                "const.F_SEAL_GROW" to NativeConstants.F_SEAL_GROW.toLong(),
+                "const.F_SEAL_WRITE" to NativeConstants.F_SEAL_WRITE.toLong(),
+                "const.F_SEAL_FUTURE_WRITE" to NativeConstants.F_SEAL_FUTURE_WRITE.toLong(),
+                "const.F_SEAL_EXEC" to NativeConstants.F_SEAL_EXEC.toLong(),
+            )
+        expected.forEach { (key, value) ->
+            actual[key]?.let { hostValue ->
+                assertEquals(value, hostValue, "C ABI mismatch for $key")
+            }
+        }
     }
 
     private fun assertStage5ProfilerOracleConstants(actual: Map<String, Long>) {

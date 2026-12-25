@@ -79,6 +79,11 @@ public sealed interface FileDescriptorRole {
 
 @MazewallInternal
     public data object Bpf : FileDescriptorRole
+
+    /** An anonymous memory file descriptor from memfd_create(2). */
+
+@MazewallInternal
+    public data object Memfd : FileDescriptorRole
 }
 
 /**
@@ -545,6 +550,11 @@ public class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O :
             value: Int,
             arena: NativeArena? = null,
         ): FileDescriptor<FileDescriptorRole.Granted, FdState.Open, FdOwnership.Unowned> = open(value, arena, FileDescriptorRole.Granted, FdOwnership.Unowned)
+
+        public fun memfd(
+            value: Int,
+            arena: NativeArena? = null,
+        ): FileDescriptor<FileDescriptorRole.Memfd, FdState.Open, FdOwnership.Unowned> = open(value, arena, FileDescriptorRole.Memfd, FdOwnership.Unowned)
 
         @JvmSynthetic
         @MazewallInternal

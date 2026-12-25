@@ -1,5 +1,6 @@
 package io.mazewall.ffi.internal
 
+import io.mazewall.ffi.FcntlCommand
 import io.mazewall.ffi.LayoutValidator
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
@@ -378,6 +379,61 @@ public object RealNativeFileSystem : NativeFileSystem {
             .toLong()
         return RealNativeEngine.invokeValidatedSyscall2(nr, fd.value.toLong(), statBuf.address())
     }
+
+    override fun memfdCreate(
+        name: String,
+        flags: Int,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+        require(name.indexOf('\u0000') < 0) { "memfd name must not contain NUL" }
+        val nr = Arch.current()[Syscall.MEMFD_CREATE].toLong()
+        val initial = invokeMemfdCreate(nr, name, flags)
+        if (
+            initial is LinuxNative.SyscallResult.Error &&
+            initial.errno == NativeConstants.EINVAL &&
+            (flags and NativeConstants.MFD_NOEXEC_SEAL) != 0
+        ) {
+            val fallbackFlags =
+                (flags and NativeConstants.MFD_NOEXEC_SEAL.inv()) or
+                    NativeConstants.MFD_CLOEXEC or
+                    NativeConstants.MFD_ALLOW_SEALING
+            val fallback = invokeMemfdCreate(nr, name, fallbackFlags)
+            if (fallback is LinuxNative.SyscallResult.Success) {
+                val sealResult =
+                    fcntlAddSeals(
+                        FileDescriptor.memfd(fallback.value.toInt()),
+                        NativeConstants.F_SEAL_EXEC,
+                    )
+                if (sealResult is LinuxNative.SyscallResult.Error && sealResult.errno != NativeConstants.EINVAL) {
+                    val _ = fallback.takeDescriptorReceipt().consume(FileDescriptorRole.Memfd).close(this)
+                    return sealResult
+                }
+            }
+            return fallback
+        }
+        return initial
+    }
+
+    private fun invokeMemfdCreate(
+        nr: Long,
+        name: String,
+        flags: Int,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+        NativeArena.ofConfined().use { arena ->
+            val cName = arena.allocateFrom(name)
+            RealNativeEngine.syscall(
+                nr,
+                NativeArg.MemoryArg(cName),
+                NativeArg.LongArg(flags.toUInt().toLong()),
+            )
+        }
+
+    override fun fcntlAddSeals(
+        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        seals: Int,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = RealNativeEngine.fcntl(fd, FcntlCommand.ADD_SEALS.cmd, seals.toLong())
+
+    override fun fcntlGetSeals(fd: FileDescriptor<*, FdState.Open, FdOwnership>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+        RealNativeEngine.fcntl(fd, FcntlCommand.GET_SEALS.cmd, 0L)
 }
 
 @MazewallInternal
