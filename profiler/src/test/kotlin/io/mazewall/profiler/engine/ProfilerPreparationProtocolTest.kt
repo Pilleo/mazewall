@@ -50,6 +50,52 @@ class ProfilerPreparationProtocolTest {
         }
     }
 
+    @Test
+    fun `prepared BIND endpoint survives wire boundaries without polluting connects`() {
+        val bindReq = ProfilerPreparationProtocol.Request(SeccompNotification(200, 456, 0xC000003E.toInt(), 49, longArrayOf(3, 4096, 16, 0, 0, 0)), "BIND")
+        val endpoint = NetworkEndpoint("127.0.0.1", 18080)
+        val event =
+            SyscallEvent.fromEvidence<SyscallEventState.Resolved>(
+                Tid(456),
+                "BIND",
+                bindReq.notification.args.toList(),
+                PathResolution.NotApplicable,
+                ConnectResolution.Resolved(endpoint),
+            )
+        val bytes = ByteArrayOutputStream()
+        ProfilerPreparationProtocol.writeResponse(DataOutputStream(bytes), bindReq, event)
+        val prepared = ProfilerPreparationProtocol.readResponse(DataInputStream(ByteArrayInputStream(bytes.toByteArray())), bindReq)
+        assertEquals(ConnectResolution.Resolved(endpoint), prepared.connectResolution)
+
+        val frame = DataInputStream(
+            ByteArrayInputStream(
+                io.mazewall.profiler.internal.TraceEventEncoder
+            .encode(prepared),
+            ),
+        )
+        assertEquals(456, frame.readInt())
+        val decoded =
+            kotlin.test
+                .assertIs<io.mazewall.profiler.internal.TraceEventDecodeResult.Event>(
+                    io.mazewall.profiler.internal.TraceEventDecoder
+                        .decodeBody(frame, 456),
+                ).event
+        assertEquals(ConnectResolution.Resolved(endpoint), decoded.connectResolution)
+        val obs = kotlin.test.assertIs<ProfileObservation.Syscall>(ProfileObservation.fromTraceEvent(decoded))
+        assertEquals("BIND", obs.name)
+
+        val bob = BillOfBehavior(stackProfile = mapOf(decoded to listOf(arrayOf(StackTraceElement("com.acme.App", "bind", "App.java", 10)))))
+        assertEquals(emptySet<NetworkEndpoint>(), bob.connects)
+        val json = bob.encodeBehaviorJson()
+        org.junit.jupiter.api.Assertions
+            .assertTrue(json.contains("\"bindEndpoint\": \"127.0.0.1:18080\""))
+        org.junit.jupiter.api.Assertions
+            .assertFalse(json.contains("\"connectEndpoint\": \"127.0.0.1:18080\""))
+        val decodedBob = BillOfBehavior.decodeJson(json, requireKnownSyscalls = false)
+        val restored = decodedBob.stackProfile.keys.single()
+        assertEquals(ConnectResolution.Resolved(endpoint), restored.connectResolution)
+    }
+
     private val request = ProfilerPreparationProtocol.Request(SeccompNotification(123, 456, 0xC00000B7.toInt(), 2, LongArray(6)), "OPEN")
 
     @Test

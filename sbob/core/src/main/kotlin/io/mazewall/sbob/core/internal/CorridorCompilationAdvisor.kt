@@ -294,7 +294,7 @@ internal object CorridorCompilationAdvisor {
                 isModeBNioReadOpenSink(ctx.site) &&
                 ctx.scopedWitnesses.all { witness ->
                     witness.rootKind in modeBEligibleRootKinds &&
-                        witness.syscall in modeBOpenSyscalls &&
+                        witness.syscall.lowercase(java.util.Locale.ROOT) in modeBOpenSyscalls &&
                         JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE !in witness.effects
                 }
         val appEligible =

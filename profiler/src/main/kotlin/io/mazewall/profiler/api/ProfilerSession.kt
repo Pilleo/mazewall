@@ -342,7 +342,11 @@ private fun <T> assembleResult(
         drainComplete = drained,
         environment = environment,
     )
-    val failedConnections = events.mapNotNull { (it.connectResolution as? ConnectResolution.Failed)?.detail }.distinct()
+    val failedConnections =
+        events
+            .filter { it.syscallName.equals("CONNECT", ignoreCase = true) }
+            .mapNotNull { (it.connectResolution as? ConnectResolution.Failed)?.detail }
+            .distinct()
     val cutoff = if (executorCutoff) listOf("Profiler collection stopped before accepted executor work ended") else emptyList()
     val coverage = inferred.withWarnings(inferred.warnings + failedConnections + cutoff)
     return ProfilingResult(value, BobCompiler.compileObservations(observations, allowIncompleteOpenFlags = true).withStackProfile(stacks), stacks, coverage, observations)

@@ -317,7 +317,12 @@ internal sealed interface ProfileObservation {
                     Syscall(corr, source, "MMAP", emptyList())
                 is TraceEvent.Generic ->
                     when (val connection = event.connectResolution) {
-                        is ConnectResolution.Resolved -> Connect(corr, source, connection.endpoint)
+                        is ConnectResolution.Resolved ->
+                            if (name.equals("CONNECT", ignoreCase = true)) {
+                                Connect(corr, source, connection.endpoint).withTransportProtocol(event.transportProtocol)
+                            } else {
+                                Syscall(corr, source, name, event.args, event.paths, openFlagsFrom(name, event.args))
+                            }
                         ConnectResolution.NotApplicable, is ConnectResolution.Failed -> Syscall(corr, source, name, event.args, event.paths, openFlagsFrom(name, event.args))
                     }
             }

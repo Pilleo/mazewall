@@ -40,9 +40,13 @@ internal object JdkImplicitPlumbingCatalog {
         )
 
     private val netPropertiesAllowedPaths =
-        setOf("/etc", "/usr", "/usr/lib", "/usr/lib/jvm")
+        setOf("/etc", "/usr", "/usr/lib", "/usr/lib/jvm", "/opt", "/opt/java")
+
+    private val javaHomeParentPaths =
+        setOf("/opt", "/opt/java", "/usr", "/usr/lib", "/usr/lib/jvm")
 
     private val readlinkSyscalls = setOf("readlink", "readlinkat")
+    private val execSyscalls = setOf("execve", "execveat")
 
     private val plumbingFramePrefixes =
         listOf(
@@ -66,6 +70,9 @@ internal object JdkImplicitPlumbingCatalog {
         stackTrace: List<RuntimeStackFrame>,
         syscall: String = "",
     ): String? {
+        if (isJspawnHelperExec(syscall, effects, resources)) {
+            return "jdk-jspawnhelper"
+        }
         if (effects != setOf(JvmEffect.JVM_EFFECT_FS_READ) || resources.isEmpty()) {
             return null
         }
@@ -75,10 +82,20 @@ internal object JdkImplicitPlumbingCatalog {
         return when {
             allPathsAllowed && pathRule != null -> pathRule
             isNetPropertiesRead(syscall, resources, stackTrace) -> "jdk-net-properties"
-            isSecurityOrLoaderRead(resources, stackTrace) -> "jdk-internal-security-or-loader"
+            isSecurityOrLoaderRead(syscall, resources, stackTrace) -> "jdk-internal-security-or-loader"
             else -> null
         }
     }
+
+    private fun isJspawnHelperExec(
+        syscall: String,
+        effects: Set<JvmEffect>,
+        resources: List<String>,
+    ): Boolean =
+        syscall.lowercase(java.util.Locale.ROOT) in execSyscalls &&
+            effects == setOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC) &&
+            resources.isNotEmpty() &&
+            resources.all { it.endsWith("/lib/jspawnhelper") || it.endsWith("/jspawnhelper") }
 
     private fun isNetPropertiesRead(
         syscall: String,
@@ -97,11 +114,16 @@ internal object JdkImplicitPlumbingCatalog {
     }
 
     private fun isSecurityOrLoaderRead(
+        syscall: String,
         resources: List<String>,
         stackTrace: List<RuntimeStackFrame>,
-    ): Boolean =
-        stackTrace.takeWhile(::isJdkFrame).any(::isPlumbingFrame) &&
-            resources.all { it.contains("/lib/security/") || it.endsWith(".jar") }
+    ): Boolean {
+        val hasPlumbingFrame = stackTrace.takeWhile(::isJdkFrame).any(::isPlumbingFrame)
+        val isLoaderReadlink =
+            syscall.lowercase(java.util.Locale.ROOT) in readlinkSyscalls &&
+                resources.all { it in javaHomeParentPaths }
+        return hasPlumbingFrame && (isLoaderReadlink || resources.all { it.contains("/lib/security/") || it.endsWith(".jar") })
+    }
 
     private fun isPlumbingFrame(frame: RuntimeStackFrame): Boolean {
         val norm = frame.className.replace('.', '/')

@@ -103,7 +103,8 @@ internal class SyscallEvent<out S : SyscallEventState>(
             openerExecutable: String? = null,
             openHowFlags: Long? = null,
         ): SyscallEvent<S> {
-            require(syscallName.equals("CONNECT", ignoreCase = true) == (connectResolution != ConnectResolution.NotApplicable)) { "CONNECT evidence operation mismatch" }
+            val supportsSockaddr = syscallName.equals("CONNECT", ignoreCase = true) || syscallName.equals("BIND", ignoreCase = true)
+            require(supportsSockaddr == (connectResolution != ConnectResolution.NotApplicable)) { "CONNECT/BIND evidence operation mismatch" }
             require(openHowFlags == null || syscallName.equals("OPENAT2", ignoreCase = true)) { "open_how.flags evidence is only valid for OPENAT2" }
             return SyscallEvent(
                 tid,

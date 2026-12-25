@@ -16,8 +16,9 @@ internal class ConnectAddressResolver(
         name: String,
         args: List<Long>,
     ): ConnectResolution {
-        if (!name.equals("CONNECT", ignoreCase = true)) return ConnectResolution.NotApplicable
-        return resolveSockaddr(tid, args.getOrNull(1), args.getOrNull(2), "CONNECT")
+        val isConnectOrBind = name.equals("CONNECT", ignoreCase = true) || name.equals("BIND", ignoreCase = true)
+        if (!isConnectOrBind) return ConnectResolution.NotApplicable
+        return resolveSockaddr(tid, args.getOrNull(1), args.getOrNull(2), name.uppercase(java.util.Locale.ROOT))
     }
 
     context(arena: NativeArena)

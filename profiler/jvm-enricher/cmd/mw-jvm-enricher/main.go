@@ -59,7 +59,7 @@ type observationSummary struct {
 	CgroupID         uint64                `json:"cgroup_id"`
 	Syscall          string                `json:"syscall"`
 	DirFD            int32                 `json:"dirfd,omitempty"`
-	OpenFlags        uint64                `json:"open_flags,omitempty"`
+	OpenFlags        *uint64               `json:"open_flags,omitempty"`
 	OpenResolve      uint64                `json:"open_resolve,omitempty"`
 	Path             string                `json:"path,omitempty"`
 	NewPath          string                `json:"new_path,omitempty"`
@@ -638,12 +638,17 @@ func (l *legacyCollector) record(ev otelwire.EnrichedEvent) {
 			p := ev.Event.NetPort
 			portPtr = &p
 		}
+		var openFlagsPtr *uint64
+		if ev.Event.Kind == otelwire.EventOpenat || ev.Event.Kind == otelwire.EventOpenat2 {
+			f := ev.Event.OpenFlags
+			openFlagsPtr = &f
+		}
 		l.obsMap[k] = &observationSummary{
 			PID:               ev.Event.TGID,
 			CgroupID:          ev.Event.CgroupID,
 			Syscall:           ev.Event.LinuxSyscallName(),
 			DirFD:             dirFD,
-			OpenFlags:         ev.Event.OpenFlags,
+			OpenFlags:         openFlagsPtr,
 			OpenResolve:       ev.Event.OpenResolve,
 			Path:              ev.Event.Path,
 			NewPath:           ev.Event.NewPath,

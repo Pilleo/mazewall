@@ -106,7 +106,7 @@ internal object JvmEnricherDocumentParser {
         extraFlagKeys: List<String> = emptyList(),
         extraFrameKeys: List<String> = emptyList(),
     ): RuntimeObservation {
-        val syscall = obj.str("syscall").orEmpty()
+        val syscall = obj.str("syscall").orEmpty().lowercase(Locale.ROOT)
         val openFlagsRaw =
             obj["open_flags"]
                 ?: extraFlagKeys.firstNotNullOfOrNull { key -> obj[key] }
@@ -114,7 +114,7 @@ internal object JvmEnricherDocumentParser {
         val netProto = (obj.str("net_proto") ?: obj.str("proto"))?.lowercase(Locale.ROOT)
         val resources = extractResources(obj, extraPathKeys)
         val frames = extractJavaFrames(obj, extraFrameKeys)
-        val effects = SyscallEffectMapper.deriveEffects(syscall.lowercase(Locale.ROOT), openEffects, netProto)
+        val effects = SyscallEffectMapper.deriveEffects(syscall, openEffects, netProto)
         return RuntimeObservation(
             syscall = syscall,
             effects = effects,
