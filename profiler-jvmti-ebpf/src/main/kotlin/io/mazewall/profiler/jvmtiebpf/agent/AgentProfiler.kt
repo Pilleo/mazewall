@@ -152,18 +152,26 @@ internal data class AgentRunOutcome(
     val collection: AgentCollection,
 )
 
+internal data class AgentFrame(
+    val className: String,
+    val methodName: String,
+    val descriptor: String = "",
+    val bytecodeLocation: Long = -1L,
+    val kind: ManagedFrameKind = ManagedFrameKind.JAVA,
+)
+
 internal data class AgentEvent(
     val syscallNumber: Int,
     val tid: Int,
-    val className: String,
-    val methodName: String,
-    val frames: List<Pair<String, String>> = listOf(className to methodName),
+    val args: List<Long> = emptyList(),
+    val frames: List<AgentFrame>,
 )
 
 internal data class AgentCollection(
     val resolvedSyscalls: Int,
     val events: List<AgentEvent> = emptyList(),
     val agentLosses: Long = 0,
+    val kernelLosses: Long = 0,
 )
 
 internal fun finishCollection(
@@ -171,23 +179,31 @@ internal fun finishCollection(
     definitions: Path,
     producerClosed: Boolean,
 ): AgentCollection {
-    val syscalls = session.finish(definitions, producerClosed).syscalls
+    val result = session.finish(definitions, producerClosed)
     val agentLosses = AgentDefinitionFile.read(definitions).agentLosses
-    val resolved = syscalls.filter { it.resolutionStatus == ResolutionStatus.RESOLVED }
+    val kernelLosses = result.integrity.observedLosses
+    val resolved = result.syscalls.filter { it.resolutionStatus == ResolutionStatus.RESOLVED }
     val events =
         resolved.mapNotNull { syscall ->
             val captured = syscall.stackDefinition?.frames.orEmpty()
-            val frames = captured.filter { it.kind == ManagedFrameKind.JAVA }.ifEmpty { captured }
-            val frame = frames.firstOrNull() ?: return@mapNotNull null
+            if (captured.isEmpty()) return@mapNotNull null
             AgentEvent(
-                syscall.observation.syscallNumber,
-                syscall.observation.task.tid,
-                frame.className,
-                frame.methodName,
-                frames.map { it.className to it.methodName },
+                syscallNumber = syscall.observation.syscallNumber,
+                tid = syscall.observation.task.tid,
+                args = syscall.observation.args.toList(),
+                frames =
+                    captured.map { frame ->
+                        AgentFrame(
+                            className = frame.className,
+                            methodName = frame.methodName,
+                            descriptor = frame.descriptor,
+                            bytecodeLocation = frame.bytecodeLocation,
+                            kind = frame.kind,
+                        )
+                    },
             )
         }
-    return AgentCollection(resolved.size, events, agentLosses)
+    return AgentCollection(resolved.size, events, agentLosses, kernelLosses)
 }
 
 internal interface AgentWorkload {

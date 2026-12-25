@@ -5,17 +5,19 @@ import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.BillOfBehavior
 import io.mazewall.profiler.api.EbpfLoad
-import io.mazewall.profiler.api.IoUringVisibility
-import io.mazewall.profiler.api.PathResolutionQuality
+import io.mazewall.profiler.api.ObservationSource
 import io.mazewall.profiler.api.ProfileEnvironment
 import io.mazewall.profiler.api.ProfileIntegrity
+import io.mazewall.profiler.api.ProfileObservation
 import io.mazewall.profiler.api.ProfileStrategy
 import io.mazewall.profiler.api.ProfilingCoverage
 import io.mazewall.profiler.api.ProfilingResult
 import io.mazewall.profiler.api.StackAttribution
+import io.mazewall.profiler.api.StackFrameDetail
 import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.jvmtiebpf.agent.AgentProfiler
 import io.mazewall.profiler.jvmtiebpf.agent.AgentRunOutcome
+import io.mazewall.profiler.jvmtiebpf.agent.ClassFileLineResolver
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Comparator
@@ -34,7 +36,7 @@ public class JvmtiEbpfProfiler private constructor(
         val library = agentOptions.agentLibrary
         require(library.toString().isNotBlank()) { "AgentOptions.agentLibrary must not be blank" }
         return withOptionalOwnedTempDir(agentOptions.definitions) { definitions ->
-            agentResult(agentRunner.run(library, definitions, command))
+            agentResult(agentRunner.run(library, definitions, command), command)
         }
     }
 
@@ -72,34 +74,81 @@ public class JvmtiEbpfProfiler private constructor(
         }
     }
 
-    private fun agentResult(outcome: AgentRunOutcome): ProfilingResult<Int> {
-        val stackProfile = linkedMapOf<TraceEvent, List<Array<StackTraceElement>>>()
+    private fun agentResult(
+        outcome: AgentRunOutcome,
+        command: List<String>,
+    ): ProfilingResult<Int> {
+        val stackProfile = linkedMapOf<TraceEvent, MutableList<Array<StackTraceElement>>>()
+        val observations = mutableListOf<ProfileObservation>()
         val mapped = mutableSetOf<Syscall>()
-        for (event in outcome.collection.events) {
-            val known = Syscall.entries.find { it.numberFor(Arch.current()) == event.syscallNumber }
-            if (known != null) mapped += known
-            val name = known?.name ?: "syscall_${event.syscallNumber}"
-            val frames = event.frames.ifEmpty { listOf(event.className to event.methodName) }
-            val trace = TraceEvent.Generic(Tid(event.tid), name, emptyList(), emptyList(), frames.map { "${it.first}.${it.second}" })
-            val stackFrames = frames.map { StackTraceElement(it.first, it.second, null, -1) }.toTypedArray()
-            trace.jvmStackTrace = stackFrames
-            stackProfile[trace] = listOf(stackFrames)
+        val resolverPaths = agentOptions.classpathEntries + ClassFileLineResolver.extractClasspathEntries(command)
+        ClassFileLineResolver(resolverPaths).use { resolver ->
+            for (event in outcome.collection.events) {
+                if (event.frames.isEmpty()) continue
+                val known = Syscall.entries.find { it.numberFor(Arch.current()) == event.syscallNumber }
+                if (known != null) mapped += known
+                val name = known?.name ?: "syscall_${event.syscallNumber}"
+                val trace =
+                    TraceEvent.Generic(
+                        Tid(event.tid),
+                        name,
+                        event.args,
+                        emptyList(),
+                        event.frames.map { "${it.className}.${it.methodName}" },
+                    )
+                val stackFrames =
+                    event.frames
+                        .map { frame ->
+                            val location =
+                                resolver.resolve(
+                                    frame.className,
+                                    frame.methodName,
+                                    frame.descriptor,
+                                    frame.bytecodeLocation,
+                                    frame.kind,
+                                )
+                            StackTraceElement(frame.className, frame.methodName, location.fileName, location.lineNumber)
+                        }.toTypedArray()
+                trace.jvmStackTrace = stackFrames
+                trace.stackFrameDetails =
+                    event.frames.map { frame ->
+                        StackFrameDetail(
+                            descriptor = frame.descriptor.ifBlank { null },
+                            bci = frame.bytecodeLocation.takeIf { it >= 0L },
+                        )
+                    }
+                stackProfile.getOrPut(trace) { mutableListOf() }.add(stackFrames)
+                observations += ProfileObservation.fromTraceEvent(trace, ObservationSource.EBPF)
+            }
         }
-        val coverage =
-            ProfilingCoverage(
+        val totalLosses = outcome.collection.agentLosses + outcome.collection.kernelLosses
+        val inferred =
+            ProfilingCoverage.infer(
                 strategy = ProfileStrategy.EBPF,
-                strategyReason = "explicit Tier E agent child-JVM collector",
+                strategyReason = "explicit JVMTI-eBPF agent child-JVM collector",
                 processWide = true,
-                ioUring = IoUringVisibility.UNSEEN,
-                pathResolution = PathResolutionQuality.NONE,
+                observations = observations,
                 stacks = if (stackProfile.isEmpty()) StackAttribution.SKIPPED else StackAttribution.CAPTURED,
-                droppedEvents =
-                    outcome.collection.agentLosses
-                        .coerceAtMost(Int.MAX_VALUE.toLong())
-                        .toInt(),
+                droppedEvents = totalLosses.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
                 drainComplete = false,
                 environment = environment,
-                integrity = ProfileIntegrity(false, listOf("Tier E agent evidence is observational and cannot authorize a policy")),
+            )
+        val coverage =
+            ProfilingCoverage(
+                strategy = inferred.strategy,
+                strategyReason = inferred.strategyReason,
+                processWide = inferred.processWide,
+                ioUring = inferred.ioUring,
+                pathResolution = inferred.pathResolution,
+                stacks = inferred.stacks,
+                droppedEvents = inferred.droppedEvents,
+                drainComplete = false,
+                environment = environment,
+                integrity =
+                    ProfileIntegrity(
+                        complete = false,
+                        warnings = inferred.warnings + "JVMTI-eBPF agent evidence is observational and cannot authorize a policy",
+                    ),
             )
         return ProfilingResult(outcome.exitCode, BillOfBehavior(syscalls = mapped, stackProfile = stackProfile), stackProfile, coverage)
     }
