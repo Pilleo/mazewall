@@ -63,13 +63,16 @@ public object SbobCli {
             """
             Usage: sbob <command> [options]
             Commands:
-              generate           --jar <path> | --extracted-root <dir> | --classes-dir <dir> --entry-class <cls> --output-dir <dir> [--adapter-jar <jar>] [--metadata-repo <dir>] [--library-capabilities <file>] [--no-builtin-library-summaries]
-              explain            --jar <path> | --extracted-root <dir> | --classes-dir <dir> --entry-class <cls> [--adapter-jar <jar>] [--format text|json] [--output <file>] [--sink-sites-out <file>] [--max-witnesses <n>] [--waivers <file>] [--metadata-repo <dir>] [--library-capabilities <file>] [--no-builtin-library-summaries]
-              reconcile          (--jar <path> | --extracted-root <dir> | --classes-dir <dir> --entry-class <cls> | --sink-sites <file>) (--trace <json> | --profile-doc <json>) [--adapter-jar <jar>] [--format text|json] [--output <file>] [--sink-sites-out <file>] [--admission-draft-out <file>] [--fail-on-escape] [--min-coverage <pct>] [--min-steady-state-coverage <pct>]
-              seal-jar           --input-jar <path> --output-jar <path> [--adapter-jar <jar>] [--container-jar-path <path>] [--assert-vendor] [--metadata-repo <dir>] [--library-capabilities <file>] [--no-builtin-library-summaries]
+              generate           --jar <path> | --extracted-root <dir> | --classpath-dir <dir> | --classes-dir <dir> --entry-class <cls> --output-dir <dir> [--adapter-jar <jar>] [--metadata-repo <dir>] [--observe-report <json>] [--library-capabilities <file>] [--no-builtin-library-summaries]
+              explain            --jar <path> | --extracted-root <dir> | --classpath-dir <dir> | --classes-dir <dir> --entry-class <cls> [--adapter-jar <jar>] [--format text|json] [--output <file>] [--sink-sites-out <file>] [--max-witnesses <n>] [--waivers <file>] [--metadata-repo <dir>] [--observe-report <json>] [--library-capabilities <file>] [--no-builtin-library-summaries]
+              reconcile          (--jar <path> | --extracted-root <dir> | --classpath-dir <dir> | --classes-dir <dir> --entry-class <cls> | --sink-sites <file>) (--trace <json> | --profile-doc <json>) [--adapter-jar <jar>] [--format text|json] [--output <file>] [--sink-sites-out <file>] [--admission-draft-out <file>] [--fail-on-escape] [--min-coverage <pct>] [--min-steady-state-coverage <pct>]
+              seal-jar           --input-jar <path> --output-jar <path> [--adapter-jar <jar>] [--container-jar-path <path>] [--assert-vendor] [--metadata-repo <dir>] [--observe-report <json>] [--library-capabilities <file>] [--no-builtin-library-summaries]
+              seal-classpath-dir --input-dir <dir> [--output-dir <dir>] [--entry-class <cls>] [--adapter-jar <jar>] [--metadata-repo <dir>] [--observe-report <json>] [--library-capabilities <file>] [--no-builtin-library-summaries]
               seal-native        --input-binary <elf> (--sbob-dir <dir> | --classes-dir <dir> --entry-class <cls>) (--output-binary <elf> | --detached-seal <file>) [--adapter-jar <jar>] [--objcopy <path>]
+              generate-library   --input-jar <path> --output <yaml> [--module <group:artifact>] [--version <ver>] [--baseline <yaml>] [--fail-on-escalation] [--target-jdk-home <dir>] [--waivers <file>] [--metadata-repo <dir>]
+              seal-library       --input-jar <path> --output-jar <path> [--module <group:artifact>] [--version <ver>] [--target-jdk-home <dir>] [--waivers <file>] [--metadata-repo <dir>]
               attach-signature   --input-jar <path> --sigstore-bundle <file> --output-jar <path>
-              verify-digest      --jar <path> | --extracted-root <dir> [--require-readonly-mount] | --native-binary <elf> [--detached-seal <file>]
+              verify-digest      --jar <path> | --extracted-root <dir> | --classpath-dir <dir> [--require-readonly-mount] | --native-binary <elf> [--detached-seal <file>]
               benchmark-graalvm  --jar <path> | --classes-dir <dir> --entry-class <cls> [--adapter-jar <jar>] [--output-json <file>]
               print-jlink        --jar <path> | --sbob-jvm <file> [--adapter-jar <jar>] [--jlink-output <dir>]
             """.trimIndent(),

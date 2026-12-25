@@ -264,6 +264,13 @@ internal fun Map<String, Any?>.optionalBoolean(key: String): Boolean? =
         else -> throw invalidConfig("Key '$key' must be a boolean")
     }
 
+internal fun Map<String, Any?>.optionalInt(key: String): Int? =
+    when (val value = this[key]) {
+        null -> null
+        is Number -> value.toInt()
+        else -> throw invalidConfig("Key '$key' must be an integer")
+    }
+
 internal fun Map<String, Any?>.optionalStringList(key: String): List<String> {
     val raw = this[key] ?: return emptyList()
     val list = raw as? List<*> ?: throw invalidConfig("Key '$key' must be a list")

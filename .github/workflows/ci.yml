@@ -943,6 +943,7 @@ jobs:
                   :sbob:runtime:publishMavenJavaPublicationToGitHubPackagesRepository
                   :sbob:agent:publishMavenJavaPublicationToGitHubPackagesRepository
                   :sbob:spring-boot:publishMavenJavaPublicationToGitHubPackagesRepository
+                  :sbob:adapters:publishMavenJavaPublicationToGitHubPackagesRepository
                   :enforcer:publishMavenJavaPublicationToGitHubPackagesRepository
                   :profiler:publishMavenJavaPublicationToGitHubPackagesRepository
                   --no-build-cache --no-configuration-cache --no-daemon --console=plain

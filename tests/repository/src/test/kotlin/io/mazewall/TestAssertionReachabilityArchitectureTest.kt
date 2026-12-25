@@ -312,6 +312,7 @@ class TestAssertionReachabilityArchitectureTest {
                 "sbob/runtime/build/classes/kotlin/test",
                 "sbob/agent/build/classes/kotlin/test",
                 "sbob/spring-boot/build/classes/kotlin/test",
+                "sbob/adapters/build/classes/kotlin/test",
             )
 
         val CORE_TEST_SOURCE_ROOTS =
@@ -338,6 +339,7 @@ class TestAssertionReachabilityArchitectureTest {
                 "sbob/runtime/src/test",
                 "sbob/agent/src/test",
                 "sbob/spring-boot/src/test",
+                "sbob/adapters/src/test",
             )
     }
 }

@@ -9,5 +9,6 @@ import kotlinx.serialization.Serializable
 public enum class PackagingLayout {
     FAT_JAR,
     EXTRACTED_LAUNCHER,
+    CLASSPATH_DIR,
     NATIVE_BINARY,
 }

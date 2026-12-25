@@ -125,6 +125,7 @@ tasks.register("unitCheck") {
                                                 ":sbob:runtime",
                                                 ":sbob:agent",
                                                 ":sbob:spring-boot",
+                                                ":sbob:adapters",
                                             )
                                     )
                             }.map { child.tasks.named(it) }
@@ -195,6 +196,7 @@ val verifyGradleReproducibility =
                 "sbob/runtime/gradle.lockfile",
                 "sbob/agent/gradle.lockfile",
                 "sbob/spring-boot/gradle.lockfile",
+                "sbob/adapters/gradle.lockfile",
             ).map(layout.projectDirectory::file) + springLockfiles.filter { it.asFile.isFile }
         lockfiles.from(expectedLockfiles)
         libraryLockfiles.from(
@@ -214,6 +216,7 @@ val verifyGradleReproducibility =
                 "sbob/runtime/gradle.lockfile",
                 "sbob/agent/gradle.lockfile",
                 "sbob/spring-boot/gradle.lockfile",
+                "sbob/adapters/gradle.lockfile",
             ).map(layout.projectDirectory::file) + springLockfiles,
         )
         stampFile.set(layout.buildDirectory.file("verification-stamps/gradle-reproducibility.stamp"))
@@ -287,6 +290,7 @@ val verifySupportedApiSurface =
             ":sbob:runtime:checkKotlinAbi",
             ":sbob:agent:checkKotlinAbi",
             ":sbob:spring-boot:checkKotlinAbi",
+            ":sbob:adapters:checkKotlinAbi",
         )
         dependsOn(SupportedApiSurfacePolicy.PORTAL_ARTIFACTS.map { ":portals:$it:checkKotlinAbi" })
         val snapshotRelPaths = SupportedApiSurfacePolicy.MODULE_FORBIDDEN_SYMBOLS.keys.toList()
@@ -514,6 +518,7 @@ val validateDocRefs =
                 "sbob/runtime/src",
                 "sbob/agent/src",
                 "sbob/spring-boot/src",
+                "sbob/adapters/src",
                 "integrations/spring",
                 "demos",
             )

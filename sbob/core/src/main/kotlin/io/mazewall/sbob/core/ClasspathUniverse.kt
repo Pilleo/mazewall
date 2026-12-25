@@ -66,6 +66,7 @@ internal data class LibraryJarOrigin(
     val mavenCoords: Map<String, Set<String>>,
     val manifestModuleNames: Set<String>,
     val classNames: Set<String>,
+    val embeddedLibraryManifestYaml: String? = null,
 )
 
 internal data class UniverseIndex(
@@ -196,6 +197,9 @@ public object FatJarUniverse {
 public object ExplodedAotUniverse {
     /** Loads an extracted launcher directory rejecting symlinks (`NOFOLLOW_LINKS`). */
     public fun openExtractedLauncher(appRoot: Path): ClasspathUniverse = UniverseScanner.loadExtractedLauncher(appRoot)
+
+    /** Loads a multi-JAR distribution directory (`classes/`, `resources/`, and `lib/` JARs) rejecting symlinks. */
+    public fun openClasspathDir(appRoot: Path): ClasspathUniverse = UniverseScanner.loadClasspathDir(appRoot)
 
     /** Loads exploded main class directories and dependency JARs for pre-native analysis. */
     public fun openPreNativeClasspath(

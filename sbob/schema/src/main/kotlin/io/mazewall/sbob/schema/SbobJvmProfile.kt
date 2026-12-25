@@ -3,6 +3,7 @@ package io.mazewall.sbob.schema
 import io.mazewall.sbob.schema.internal.YamlSupport
 import io.mazewall.sbob.schema.internal.invalidConfig
 import io.mazewall.sbob.schema.internal.optionalBoolean
+import io.mazewall.sbob.schema.internal.optionalInt
 import io.mazewall.sbob.schema.internal.optionalMap
 import io.mazewall.sbob.schema.internal.optionalMapList
 import io.mazewall.sbob.schema.internal.optionalString
@@ -26,6 +27,7 @@ public data class SbobJvmProfile(
     public val jdkModules: JdkModules,
     public val nativeLibraries: NativeLibraries = NativeLibraries(),
     public val processEffects: ProcessEffects,
+    public val environmentContract: EnvironmentContract = EnvironmentContract(),
     public val scopedEntrypoints: List<ScopedEntrypoint> = emptyList(),
     public val audit: Audit = Audit(),
 ) {
@@ -64,7 +66,36 @@ public data class SbobJvmProfile(
         public val compiledActiveProfiles: List<String> = emptyList(),
         public val forbidExternalLoaderPath: Boolean = true,
         public val forbidFileLoggingOverride: Boolean = true,
+        public val minClassfileMajor: Int? = null,
+        public val maxClassfileMajor: Int? = null,
+        public val requiresPreviewFeatures: Boolean = false,
+        public val requiresNativeAccess: Boolean = false,
+        public val forbidImplicitJvmEnvOptions: Boolean = false,
     )
+
+    /** Static inventory of environment variables and system properties read by reachable bytecode. */
+    @Serializable
+    public data class EnvironmentContract(
+        public val appEnvVars: List<String> = emptyList(),
+        public val libraryEnvVars: List<String> = emptyList(),
+        public val hasUnresolvedEnvLookup: Boolean = false,
+        public val readsFullEnvironmentMap: Boolean = false,
+        public val appSystemProperties: List<String> = emptyList(),
+        public val librarySystemProperties: List<String> = emptyList(),
+        public val hasUnresolvedSystemPropertyLookup: Boolean = false,
+        public val readsFullSystemProperties: Boolean = false,
+    ) {
+        /** True when no environment variables, system properties, or map dumps were discovered. */
+        public fun isEmpty(): Boolean =
+            appEnvVars.isEmpty() &&
+                libraryEnvVars.isEmpty() &&
+                !hasUnresolvedEnvLookup &&
+                !readsFullEnvironmentMap &&
+                appSystemProperties.isEmpty() &&
+                librarySystemProperties.isEmpty() &&
+                !hasUnresolvedSystemPropertyLookup &&
+                !readsFullSystemProperties
+    }
 
     /** Closed class, loader, proxy, and hidden-class allowlists linked by SHA-256. */
     @Serializable
@@ -168,7 +199,7 @@ public data class SbobJvmProfile(
     public fun toYaml(): String = SbobJvmProfileCodec.toYaml(this)
 
     public companion object {
-        public const val SCHEMA_VERSION: String = "1.6.0"
+        public const val SCHEMA_VERSION: String = "1.7.0"
 
         public val DEFAULT_HIDDEN_CLASS_CALLERS: List<String> = listOf(
             "java/lang/invoke/InnerClassLambdaMetafactory",
@@ -200,6 +231,7 @@ internal object SbobJvmProfileCodec {
             jdkModules = decodeJdkModules(requireSection(root, "jdkModules")),
             nativeLibraries = decodeNativeLibraries(root.optionalMap("nativeLibraries")),
             processEffects = decodeProcessEffects(requireSection(root, "processEffects")),
+            environmentContract = decodeEnvironmentContract(root.optionalMap("environmentContract")),
             scopedEntrypoints = root.optionalMapList("scopedEntrypoints").map(::decodeScoped),
             audit = decodeAudit(root.optionalMap("audit")),
         )
@@ -220,6 +252,9 @@ internal object SbobJvmProfileCodec {
         out["jdkModules"] = encodeJdkModules(profile.jdkModules)
         out["nativeLibraries"] = encodeNativeLibraries(profile.nativeLibraries)
         out["processEffects"] = encodeProcessEffects(profile.processEffects)
+        if (!profile.environmentContract.isEmpty()) {
+            out["environmentContract"] = encodeEnvironmentContract(profile.environmentContract)
+        }
         out["scopedEntrypoints"] = profile.scopedEntrypoints.map(::encodeScoped)
         out["audit"] = encodeAudit(profile.audit)
         return out
@@ -261,8 +296,66 @@ internal object SbobJvmProfileCodec {
         out["compiledActiveProfiles"] = inv.compiledActiveProfiles
         out["forbidExternalLoaderPath"] = inv.forbidExternalLoaderPath
         out["forbidFileLoggingOverride"] = inv.forbidFileLoggingOverride
+        inv.minClassfileMajor?.let { out["minClassfileMajor"] = it }
+        inv.maxClassfileMajor?.let { out["maxClassfileMajor"] = it }
+        if (inv.requiresPreviewFeatures) {
+            out["requiresPreviewFeatures"] = true
+        }
+        if (inv.requiresNativeAccess) {
+            out["requiresNativeAccess"] = true
+        }
+        if (inv.forbidImplicitJvmEnvOptions) {
+            out["forbidImplicitJvmEnvOptions"] = true
+        }
         return out
     }
+
+    internal fun encodeEnvironmentContract(env: SbobJvmProfile.EnvironmentContract): Map<String, Any?> {
+        val out = linkedMapOf<String, Any?>()
+        if (env.appEnvVars.isNotEmpty()) out["appEnvVars"] = env.appEnvVars.sorted()
+        if (env.libraryEnvVars.isNotEmpty()) out["libraryEnvVars"] = env.libraryEnvVars.sorted()
+        if (env.hasUnresolvedEnvLookup) out["hasUnresolvedEnvLookup"] = true
+        if (env.readsFullEnvironmentMap) out["readsFullEnvironmentMap"] = true
+        if (env.appSystemProperties.isNotEmpty()) out["appSystemProperties"] = env.appSystemProperties.sorted()
+        if (env.librarySystemProperties.isNotEmpty()) out["librarySystemProperties"] = env.librarySystemProperties.sorted()
+        if (env.hasUnresolvedSystemPropertyLookup) out["hasUnresolvedSystemPropertyLookup"] = true
+        if (env.readsFullSystemProperties) out["readsFullSystemProperties"] = true
+        return out
+    }
+
+    internal fun decodeEnvironmentContract(map: Map<String, Any?>?): SbobJvmProfile.EnvironmentContract {
+        if (map == null) {
+            return SbobJvmProfile.EnvironmentContract()
+        }
+        return SbobJvmProfile.EnvironmentContract(
+            appEnvVars = map.optionalStringList("appEnvVars"),
+            libraryEnvVars = map.optionalStringList("libraryEnvVars"),
+            hasUnresolvedEnvLookup = map.optionalBoolean("hasUnresolvedEnvLookup") ?: false,
+            readsFullEnvironmentMap = map.optionalBoolean("readsFullEnvironmentMap") ?: false,
+            appSystemProperties = map.optionalStringList("appSystemProperties"),
+            librarySystemProperties = map.optionalStringList("librarySystemProperties"),
+            hasUnresolvedSystemPropertyLookup = map.optionalBoolean("hasUnresolvedSystemPropertyLookup") ?: false,
+            readsFullSystemProperties = map.optionalBoolean("readsFullSystemProperties") ?: false,
+        )
+    }
+
+    internal fun encodeBundledLibraries(libs: List<SbobJvmProfile.BundledLibrary>): List<Map<String, Any?>> =
+        libs.map { lib ->
+            linkedMapOf(
+                "entryPath" to lib.entryPath,
+                "sha256" to lib.sha256,
+                "jniSummaryCatalogId" to lib.jniSummaryCatalogId,
+            )
+        }
+
+    internal fun decodeBundledLibraries(entries: List<Map<String, Any?>>): List<SbobJvmProfile.BundledLibrary> =
+        entries.map { entry ->
+            SbobJvmProfile.BundledLibrary(
+                entryPath = entry.requireString("entryPath", "bundledLoadAllowed"),
+                sha256 = requireValidHash(entry.requireString("sha256", "bundledLoadAllowed"), "bundledLoadAllowed.sha256"),
+                jniSummaryCatalogId = entry.requireString("jniSummaryCatalogId", "bundledLoadAllowed"),
+            )
+        }
 
     private fun encodeClassUniverse(universe: SbobJvmProfile.ClassUniverse): Map<String, Any?> =
         linkedMapOf(
@@ -286,13 +379,7 @@ internal object SbobJvmProfileCodec {
     private fun encodeNativeLibraries(libs: SbobJvmProfile.NativeLibraries): Map<String, Any?> =
         linkedMapOf(
             "startupScratchUnpack" to libs.startupScratchUnpack,
-            "bundledLoadAllowed" to libs.bundledLoadAllowed.map { lib ->
-                linkedMapOf(
-                    "entryPath" to lib.entryPath,
-                    "sha256" to lib.sha256,
-                    "jniSummaryCatalogId" to lib.jniSummaryCatalogId,
-                )
-            },
+            "bundledLoadAllowed" to encodeBundledLibraries(libs.bundledLoadAllowed),
         )
 
     private fun encodeProcessEffects(effects: SbobJvmProfile.ProcessEffects): Map<String, Any?> =
@@ -385,17 +472,27 @@ internal object SbobJvmProfileCodec {
         return SbobJvmProfile.RuntimeInvariants(
             requiredRuntimeProperties = map.optionalStringMap("requiredRuntimeProperties"),
             runtimePropertiesResourcePaths = map.optionalStringList("runtimePropertiesResourcePaths"),
-            forbidJvmAotAndAppCdsCache = map.optionalBoolean("forbidJvmAotAndAppCdsCache") ?: true,
+            forbidJvmAotAndAppCdsCache = map.boolOr("forbidJvmAotAndAppCdsCache", true),
             allowedPackagingLayouts = layouts,
-            requireReadOnlyAppRootMount = map.optionalBoolean("requireReadOnlyAppRootMount") ?: true,
+            requireReadOnlyAppRootMount = map.boolOr("requireReadOnlyAppRootMount", true),
             landlockTsyncPolicy = tsync,
-            requirePerfDataDisabled = map.optionalBoolean("requirePerfDataDisabled") ?: true,
+            requirePerfDataDisabled = map.boolOr("requirePerfDataDisabled", true),
             profilePolicy = policy,
             compiledActiveProfiles = map.optionalStringList("compiledActiveProfiles"),
-            forbidExternalLoaderPath = map.optionalBoolean("forbidExternalLoaderPath") ?: true,
-            forbidFileLoggingOverride = map.optionalBoolean("forbidFileLoggingOverride") ?: true,
+            forbidExternalLoaderPath = map.boolOr("forbidExternalLoaderPath", true),
+            forbidFileLoggingOverride = map.boolOr("forbidFileLoggingOverride", true),
+            minClassfileMajor = map.optionalInt("minClassfileMajor"),
+            maxClassfileMajor = map.optionalInt("maxClassfileMajor"),
+            requiresPreviewFeatures = map.boolOr("requiresPreviewFeatures", false),
+            requiresNativeAccess = map.boolOr("requiresNativeAccess", false),
+            forbidImplicitJvmEnvOptions = map.boolOr("forbidImplicitJvmEnvOptions", false),
         )
     }
+
+    private fun Map<String, Any?>.boolOr(
+        key: String,
+        default: Boolean,
+    ): Boolean = optionalBoolean(key) ?: default
 
     private fun decodeClassUniverse(map: Map<String, Any?>): SbobJvmProfile.ClassUniverse =
         SbobJvmProfile.ClassUniverse(
@@ -425,16 +522,9 @@ internal object SbobJvmProfileCodec {
         if (map == null) {
             return SbobJvmProfile.NativeLibraries()
         }
-        val bundled = map.optionalMapList("bundledLoadAllowed").map { entry ->
-            SbobJvmProfile.BundledLibrary(
-                entryPath = entry.requireString("entryPath", "bundledLoadAllowed"),
-                sha256 = requireValidHash(entry.requireString("sha256", "bundledLoadAllowed"), "bundledLoadAllowed.sha256"),
-                jniSummaryCatalogId = entry.requireString("jniSummaryCatalogId", "bundledLoadAllowed"),
-            )
-        }
         return SbobJvmProfile.NativeLibraries(
             startupScratchUnpack = map.optionalBoolean("startupScratchUnpack") ?: false,
-            bundledLoadAllowed = bundled,
+            bundledLoadAllowed = decodeBundledLibraries(map.optionalMapList("bundledLoadAllowed")),
         )
     }
 

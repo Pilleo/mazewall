@@ -20,6 +20,7 @@ public data class StartupFlagCheckInput(
     public val archiveProperties: Map<String, String> = emptyMap(),
     public val writableOverridePaths: Set<Path> = emptySet(),
     public val diagnosticFlags: Map<String, String> = emptyMap(),
+    public val envVars: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -36,6 +37,7 @@ public object JvmRuntimeFlagValidator {
         )
 
     private val externalLoaderProperties = setOf("loader.path", "loader.home", "loader.config.location")
+    private val implicitJvmEnvOptionsKeys = setOf("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")
     private val safeAotModes = setOf("-XX:AOTMode=off", "-Xshare:off")
 
     /** Validates Stage K0 startup JVM arguments, system properties, and sealed archive runtime properties. */
@@ -49,6 +51,7 @@ public object JvmRuntimeFlagValidator {
         if (profile.runtimeInvariants.forbidExternalLoaderPath) {
             checkNoExternalLoaderProperties(input.systemProperties)
         }
+        checkNoImplicitJvmEnvOptions(profile, input.envVars)
         if (profile.runtimeInvariants.requiredRuntimeProperties.isNotEmpty() && profile.runtimeKind == RuntimeKind.HOTSPOT_AOT) {
             checkRequiredRuntimeProperties(
                 required = profile.runtimeInvariants.requiredRuntimeProperties,
@@ -80,6 +83,7 @@ public object JvmRuntimeFlagValidator {
                 )
             }
         }
+        checkNoImplicitJvmEnvOptions(profile, envVars)
         val blockFileLogging =
             profile.runtimeInvariants.forbidFileLoggingOverride &&
                 profile.processEffects.writeProfile != WriteProfile.W2 &&
@@ -92,6 +96,22 @@ public object JvmRuntimeFlagValidator {
                     "File logging override '$offendingProp' conflicts with WriteProfile.${profile.processEffects.writeProfile}",
                 )
             }
+        }
+    }
+
+    private fun checkNoImplicitJvmEnvOptions(
+        profile: SbobJvmProfile,
+        envVars: Map<String, String>,
+    ) {
+        if (!profile.runtimeInvariants.forbidImplicitJvmEnvOptions) {
+            return
+        }
+        val offendingEnv = implicitJvmEnvOptionsKeys.firstOrNull { key -> !envVars[key].isNullOrBlank() }
+        if (offendingEnv != null) {
+            throw SbobFailureException(
+                ExitCode.ERR_INVALID_CONFIGURATION,
+                "Implicit JVM environment option '$offendingEnv' is forbidden by sbob-jvm.yaml runtimeInvariants",
+            )
         }
     }
 

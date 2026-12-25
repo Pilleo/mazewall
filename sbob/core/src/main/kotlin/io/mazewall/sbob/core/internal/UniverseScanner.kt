@@ -146,6 +146,68 @@ internal object UniverseScanner {
         return builder.build()
     }
 
+    fun loadClasspathDir(appRoot: Path): ClasspathUniverse {
+        requireExtractedLauncherDir(appRoot)
+        val (entries, hasOuterSig) = collectDirectoryEntries(appRoot, "CLASSPATH_DIR appRoot")
+        val rawHash = computeCanonicalHash(entries)
+        val builder =
+            UniverseBuilder(
+                runtimeKind = RuntimeKind.HOTSPOT_AOT,
+                packagingLayout = PackagingLayout.CLASSPATH_DIR,
+                jarName = appRoot.fileName.toString(),
+                unsealedArchiveSha256 = rawHash,
+                isSignedOuterJar = hasOuterSig,
+                hasNestedRoot = false,
+                canonicalHashOverride = rawHash,
+            )
+        for ((relPath, content) in entries) {
+            ingestClasspathDirEntry(builder, relPath, content)
+        }
+        return builder.build()
+    }
+
+    private fun collectDirectoryEntries(
+        appRoot: Path,
+        label: String,
+    ): Pair<TreeMap<String, ByteArray>, Boolean> {
+        val entries = TreeMap<String, ByteArray>()
+        var hasOuterSig = false
+        Files.walk(appRoot).use { stream ->
+            for (path in stream.toList()) {
+                if (Files.isSymbolicLink(path)) {
+                    throw SbobFailureException(
+                        ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
+                        "Symlink prohibited inside $label: $path",
+                    )
+                }
+                if (Files.isRegularFile(path)) {
+                    val rel = appRoot.relativize(path).invariantSeparatorsPathString
+                    if (ZipHygieneScanner.isSignatureEntry(rel)) {
+                        hasOuterSig = true
+                    }
+                    entries[rel] = Files.readAllBytes(path)
+                }
+            }
+        }
+        return entries to hasOuterSig
+    }
+
+    private fun ingestClasspathDirEntry(
+        builder: UniverseBuilder,
+        relPath: String,
+        content: ByteArray,
+    ) {
+        when {
+            relPath.startsWith(SbobSealManifest.SBOB_PREFIX) -> Unit
+            relPath.startsWith("classes/") -> builder.ingestTopLevelEntry(relPath.removePrefix("classes/"), content)
+            relPath.startsWith("resources/") -> builder.ingestTopLevelEntry(relPath.removePrefix("resources/"), content)
+            isClasspathDirJar(relPath) -> builder.ingestLibraryJar(relPath, content)
+            else -> builder.ingestTopLevelEntry(relPath, content)
+        }
+    }
+
+    private fun isClasspathDirJar(relPath: String): Boolean = relPath.endsWith(".jar") && (relPath.startsWith("lib/") || relPath.startsWith("libs/") || !relPath.contains('/'))
+
     private fun requireExtractedLauncherDir(appRoot: Path) {
         if (Files.isSymbolicLink(appRoot)) {
             throw SbobFailureException(
@@ -251,6 +313,7 @@ internal object UniverseScanner {
         private val hasNestedRoot: Boolean,
         private val manifestMainClass: String? = null,
         initialManifest: Map<String, String> = emptyMap(),
+        private val canonicalHashOverride: String? = null,
     ) {
         private val canonicalEntries = TreeMap<String, ByteArray>()
         private val mainAttributes = linkedMapOf<String, String>().apply { putAll(initialManifest) }
@@ -334,6 +397,8 @@ internal object UniverseScanner {
             val jarCoords = TreeMap<String, MutableSet<String>>()
             val jarManifestModules = sortedSetOf<String>()
             val jarClasses = sortedSetOf<String>()
+            val embeddedManifestYaml =
+                nestedEntries[SbobSealManifest.PATH_LIBRARY_YAML]?.toString(StandardCharsets.UTF_8)
             var multiRelease = false
             for ((entryName, bytes) in nestedEntries) {
                 recordJarMetadata(entryName, bytes, jarCoords, jarManifestModules)
@@ -344,7 +409,7 @@ internal object UniverseScanner {
             if (multiRelease) {
                 mergeVersionedOverlays(versioned, insertedBase, jarName, jarClasses)
             }
-            recordLibraryOrigin(jarName, jarCoords, jarManifestModules, jarClasses)
+            recordLibraryOrigin(jarName, jarCoords, jarManifestModules, jarClasses, embeddedManifestYaml)
         }
 
         private fun ingestLibraryJarEntry(
@@ -416,6 +481,7 @@ internal object UniverseScanner {
             jarCoords: Map<String, Set<String>>,
             jarManifestModules: Set<String>,
             jarClasses: Set<String>,
+            embeddedLibraryManifestYaml: String? = null,
         ) {
             val prev = libraryOriginsByJar[jarName]
             if (prev == null) {
@@ -425,6 +491,7 @@ internal object UniverseScanner {
                         mavenCoords = jarCoords.mapValues { it.value.toSortedSet() },
                         manifestModuleNames = jarManifestModules.toSortedSet(),
                         classNames = jarClasses.toSortedSet(),
+                        embeddedLibraryManifestYaml = embeddedLibraryManifestYaml,
                     )
                 return
             }
@@ -437,6 +504,7 @@ internal object UniverseScanner {
                     mavenCoords = mergedCoords,
                     manifestModuleNames = (prev.manifestModuleNames + jarManifestModules).toSortedSet(),
                     classNames = (prev.classNames + jarClasses).toSortedSet(),
+                    embeddedLibraryManifestYaml = prev.embeddedLibraryManifestYaml ?: embeddedLibraryManifestYaml,
                 )
         }
 
@@ -454,7 +522,7 @@ internal object UniverseScanner {
                         packagingLayout = packagingLayout,
                         jarName = jarName,
                         mainAttributes = mainAttributes.toMap(),
-                        canonicalContentSha256 = computeCanonicalHash(canonicalEntries),
+                        canonicalContentSha256 = canonicalHashOverride ?: computeCanonicalHash(canonicalEntries),
                         unsealedArchiveSha256 = unsealedArchiveSha256,
                         isSignedOuterJar = isSignedOuterJar,
                     ),

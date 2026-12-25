@@ -56,12 +56,14 @@ public data class SbobExplainReport(
     public val unsummarizedLibraries: List<UnsummarizedLibraryReport>,
     public val appliedWaiverIds: List<String>,
     public val boundedLibraryEscapeCount: Int,
+    public val ioSurface: SbobIoSurface = SbobIoSurface(),
 ) {
     /** Renders a human-readable diagnostic report with copy-pasteable summary suggestions. */
     public fun toText(): String =
         buildString {
             appendHeader(this)
             appendProcessEffects(this)
+            ioSurface.appendText(this)
             appendWitnessSection(this, "Startup Effect Witnesses", ExplanationWindow.STARTUP_CEILING)
             appendWitnessSection(this, "Steady-State Retained Witnesses", ExplanationWindow.STEADY_STATE)
             appendAppliedSummaries(this)
@@ -79,6 +81,7 @@ public data class SbobExplainReport(
                 put("absentAndDeniedEffects", effectsJsonArray(absentAndDeniedEffects))
                 put("steadyStateDroppedEffects", effectsJsonArray(steadyStateDroppedEffects))
                 put("steadyStateRetainedEffects", effectsJsonArray(steadyStateRetainedEffects))
+                put("ioSurface", ioSurface.toJsonObject())
                 put("effectWitnesses", witnessesJsonArray())
                 put("appliedLibrarySummaries", appliedSummariesJsonArray())
                 put("unsummarizedLibraries", unsummarizedJsonArray())

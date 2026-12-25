@@ -39,6 +39,7 @@ internal object SbobExplainBuilder {
         logging: LoggingConfigAnalyzer.LoggingAnalysisResult,
         librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries,
         maxWitnessesPerEffect: Int,
+        envAndRuntime: EnvAndRuntimeContractScanner.ScanResult? = null,
     ): SbobExplainReport {
         val snapshot = universe as? SnapshotUniverse
         val classToJar = snapshot?.classToLibraryJar.orEmpty()
@@ -72,8 +73,92 @@ internal object SbobExplainBuilder {
             unsummarizedLibraries = unsummarized,
             appliedWaiverIds = profile.audit.appliedWaivers.map { it.id },
             boundedLibraryEscapeCount = profile.audit.boundedLibraryEscapes.size,
+            ioSurface = buildIoSurface(result, outcome, envAndRuntime),
         )
     }
+
+    private fun buildIoSurface(
+        result: GeneratorResult,
+        outcome: RtaCallGraphEngine.AnalysisOutcome,
+        envAndRuntime: EnvAndRuntimeContractScanner.ScanResult?,
+    ): io.mazewall.sbob.core.SbobIoSurface {
+        val profile = result.jvmProfile
+        val inboundEndpoints =
+            result.baseProfile.spec.endpoints
+                .map { ep -> "${ep.methods.joinToString("|")} ${ep.endpoint}".trim() }
+                .sorted()
+        val inputEffects =
+            setOf(
+                JvmEffect.JVM_EFFECT_FS_READ,
+                JvmEffect.JVM_EFFECT_NET_BIND_LISTEN,
+                JvmEffect.JVM_EFFECT_NET_ACCEPT,
+            )
+        val outputEffects =
+            setOf(
+                JvmEffect.JVM_EFFECT_NET_CONNECT_TCP,
+                JvmEffect.JVM_EFFECT_NET_DATAGRAM,
+                JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET,
+                JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE,
+                JvmEffect.JVM_EFFECT_PROCESS_EXEC,
+                JvmEffect.JVM_EFFECT_FFI_DOWNCALL,
+                JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD,
+                JvmEffect.JVM_EFFECT_IO_URING,
+            )
+        return io.mazewall.sbob.core.SbobIoSurface(
+            inboundEndpoints = inboundEndpoints,
+            environmentReads = envAndRuntime?.environmentReads.orEmpty(),
+            systemPropertyReads = envAndRuntime?.systemPropertyReads.orEmpty(),
+            inputChannels = collectIoChannels(outcome.phaseASinkSites, inputEffects),
+            outputChannels = collectIoChannels(outcome.phaseASinkSites, outputEffects),
+            bundledNativeLibraries = profile.nativeLibraries.bundledLoadAllowed
+                .map { it.entryPath }
+                .sorted(),
+            runtimeSummary =
+                io.mazewall.sbob.core.SbobRuntimeSummary(
+                    minClassfileMajor = envAndRuntime?.minClassfileMajor ?: profile.runtimeInvariants.minClassfileMajor,
+                    maxClassfileMajor = envAndRuntime?.maxClassfileMajor ?: profile.runtimeInvariants.maxClassfileMajor,
+                    requiresPreviewFeatures = envAndRuntime?.requiresPreviewFeatures ?: profile.runtimeInvariants.requiresPreviewFeatures,
+                    requiresNativeAccess = envAndRuntime?.requiresNativeAccess ?: profile.runtimeInvariants.requiresNativeAccess,
+                    appJdkModules = profile.jdkModules.appJdkModules,
+                    jlinkModules = profile.jdkModules.jlinkModules,
+                ),
+        )
+    }
+
+    private fun collectIoChannels(
+        sinkSites: List<RawSinkSite>,
+        domainEffects: Set<JvmEffect>,
+    ): List<io.mazewall.sbob.core.DiscoveredIoChannel> {
+        val literalsByEffect = TreeMap<JvmEffect, TreeSet<String>>()
+        val unresolvedByEffect = TreeMap<JvmEffect, Int>()
+        val callersByEffect = TreeMap<JvmEffect, TreeSet<String>>()
+        for (site in sinkSites) {
+            val matching = site.effectiveEffects.filter { it in domainEffects }
+            for (fx in matching) {
+                val hint = site.argumentHint
+                if (hint is io.mazewall.sbob.core.StaticHoleArgument.StaticLiteral) {
+                    literalsByEffect.computeIfAbsent(fx) { TreeSet() }.add(hint.value)
+                } else {
+                    unresolvedByEffect[fx] = (unresolvedByEffect[fx] ?: 0) + 1
+                }
+                val callers = callersByEffect.computeIfAbsent(fx) { TreeSet() }
+                if (callers.size < MAX_IO_SAMPLE_CALLERS) {
+                    callers.add(site.caller.toString())
+                }
+            }
+        }
+        val allEffects = (literalsByEffect.keys + unresolvedByEffect.keys + callersByEffect.keys).sortedBy { it.ordinal }
+        return allEffects.map { fx ->
+            io.mazewall.sbob.core.DiscoveredIoChannel(
+                effect = fx,
+                literalTargets = literalsByEffect[fx].orEmpty().toList(),
+                unresolvedCallsiteCount = unresolvedByEffect[fx] ?: 0,
+                sampleCallers = callersByEffect[fx].orEmpty().toList(),
+            )
+        }
+    }
+
+    private const val MAX_IO_SAMPLE_CALLERS = 5
 
     private fun collectStartupWitnesses(
         ctx: ExplainContext,
