@@ -6,80 +6,53 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"io.mazewall/enricher-core/overlay"
 )
 
 func setupSyntheticModuleRoot(t *testing.T) string {
 	t.Helper()
-	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "patches", "profiler-additions", "libpf"), 0755); err != nil {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "jvm-enricher")
+	if err := os.MkdirAll(filepath.Join(root, "patches", "profiler-additions", "libpf"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, rel := range otelPatches {
-		if err := os.WriteFile(filepath.Join(root, rel), []byte("patch-"+rel), 0644); err != nil {
+	for _, rel := range profilerSpec.Patches {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("patch-"+rel+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(root, "patches", "profiler-additions", "libpf", "extra.go.txt"), []byte("package libpf\n"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "patches", "profiler-additions", "libpf", "extra.go.txt"), []byte("package libpf\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return root
 }
 
-func TestComputePatchIDDeterministic(t *testing.T) {
+func TestComputePatchIDDeterministicAndIncludesAdditions(t *testing.T) {
 	root := setupSyntheticModuleRoot(t)
-	id1, err := computePatchID(root)
+	id1, err := overlay.ComputePatchID(root, profilerSpec)
 	if err != nil {
-		t.Fatalf("computePatchID failed: %v", err)
+		t.Fatalf("ComputePatchID failed: %v", err)
 	}
-	id2, err := computePatchID(root)
+	id2, err := overlay.ComputePatchID(root, profilerSpec)
 	if err != nil || id1 != id2 || len(id1) != 64 {
 		t.Fatalf("non-deterministic patchID: %q vs %q (err=%v)", id1, id2, err)
 	}
 
-	if err := os.WriteFile(filepath.Join(root, "patches", "profiler-additions", "libpf", "extra.go.txt"), []byte("package libpf // changed\n"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "patches", "profiler-additions", "libpf", "extra.go.txt"), []byte("package libpf // changed\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	id3, err := computePatchID(root)
+	id3, err := overlay.ComputePatchID(root, profilerSpec)
 	if err != nil || id3 == id1 {
 		t.Fatalf("patchID failed to change when addition changed: %q vs %q", id1, id3)
 	}
 }
 
-func TestVerifyDownloadInfoRejectsChecksumMismatch(t *testing.T) {
-	if _, err := verifyDownloadInfo([]byte(`{"Dir":"/tmp/otel","Sum":"h1:bad"}`), pinnedProfilerSum); err == nil {
-		t.Fatal("expected checksum mismatch error")
-	}
-	if _, err := verifyDownloadInfo([]byte(`{"Dir":"","Sum":"`+pinnedProfilerSum+`"}`), pinnedProfilerSum); err == nil {
-		t.Fatal("expected empty dir error")
-	}
-	info, err := verifyDownloadInfo([]byte(`{"Dir":"/tmp/otel","Sum":"`+pinnedProfilerSum+`"}`), pinnedProfilerSum)
-	if err != nil || info.Dir != "/tmp/otel" {
-		t.Fatalf("unexpected error for matching sum: %v", err)
-	}
-}
-
-func TestManifestMatchesDetectsTamper(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, manifestFileName)
-	expected := expectedManifest("abc")
-	if ok, err := manifestMatches(path, expected); err != nil || ok {
-		t.Fatalf("missing manifest should return false, nil; got %v, %v", ok, err)
-	}
-	if err := writeJSON(path, expected); err != nil {
-		t.Fatal(err)
-	}
-	if ok, err := manifestMatches(path, expected); err != nil || !ok {
-		t.Fatalf("matching manifest failed: %v, %v", ok, err)
-	}
-	if err := writeJSON(path, map[string]any{"patch_id": "other"}); err != nil {
-		t.Fatal(err)
-	}
-	if ok, err := manifestMatches(path, expected); err == nil || ok {
-		t.Fatalf("tampered manifest accepted: %v, %v", ok, err)
-	}
-}
-
-func TestRunProfilerDir(t *testing.T) {
+func TestRunProfilerDirAndListPatches(t *testing.T) {
 	root := setupSyntheticModuleRoot(t)
 	var out bytes.Buffer
 	if err := run([]string{"profiler-dir", "-root", root}, &out); err != nil {
@@ -88,5 +61,27 @@ func TestRunProfilerDir(t *testing.T) {
 	got := strings.TrimSpace(out.String())
 	if !strings.HasPrefix(got, "build/deps/profiler-") {
 		t.Fatalf("unexpected profiler-dir output: %q", got)
+	}
+
+	out.Reset()
+	if err := run([]string{"list-patches", "-root", root}, &out); err != nil {
+		t.Fatalf("list-patches failed: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != len(profilerSpec.Patches) {
+		t.Fatalf("list-patches count = %d, want %d", len(lines), len(profilerSpec.Patches))
+	}
+}
+
+func TestRunPrepareRejectsGoModPinDrift(t *testing.T) {
+	root := setupSyntheticModuleRoot(t)
+	drifted := "module io.mazewall/jvm-enricher\n\nreplace go.opentelemetry.io/ebpf-profiler => github.com/inspektor-gadget/opentelemetry-ebpf-profiler v0.0.202699-0.20261225000000-deadbeef\n"
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte(drifted), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	err := run([]string{"prepare", "-root", root}, &out)
+	if err == nil || !strings.Contains(err.Error(), "pin drift") {
+		t.Fatalf("expected pin drift error, got %v", err)
 	}
 }

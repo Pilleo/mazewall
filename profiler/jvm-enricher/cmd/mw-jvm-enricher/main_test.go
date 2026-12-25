@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"io.mazewall/jvm-enricher/internal/allowlist"
-	"io.mazewall/jvm-enricher/internal/discovery"
+	"io.mazewall/enricher-core/allowlist"
+	"io.mazewall/enricher-core/discovery"
 	"io.mazewall/jvm-enricher/internal/otelwire"
-	"io.mazewall/jvm-enricher/internal/preflight"
+	"io.mazewall/enricher-core/preflight"
 )
 
 func TestParsePIDCSVAndFlagValidation(t *testing.T) {

@@ -15,8 +15,8 @@ kotlin {
 }
 
 application {
-    mainClass.set("io.mazewall.profiler.tierE.daemon.TierEKotlinDaemonMain")
-    applicationName = "tier-e-daemon"
+    mainClass.set("io.mazewall.profiler.jvmtiebpf.daemon.TierEKotlinDaemonMain")
+    applicationName = "jvmti-ebpf-daemon"
     applicationDefaultJvmArgs =
         listOf(
             "--enable-native-access=ALL-UNNAMED",
@@ -142,33 +142,33 @@ val triageJars =
 
 val tierEToolingJar =
     tasks.register<Jar>("tierEToolingJar") {
-        archiveBaseName.set("tier-e-tools")
+        archiveBaseName.set("jvmti-ebpf-tools")
         from(toolingSourceSet.output)
         from(containerSupportJars.map { files -> files.map(::zipTree) })
     }
 
 val tierEToolsStartScripts =
     tasks.register<org.gradle.jvm.application.tasks.CreateStartScripts>("tierEToolsStartScripts") {
-        applicationName = "tier-e-tools"
-        mainClass.set("io.mazewall.profiler.tierE.tools.TierEToolsMainKt")
+        applicationName = "jvmti-ebpf-tools"
+        mainClass.set("io.mazewall.profiler.jvmtiebpf.tools.TierEToolsMainKt")
         classpath = files(tierEToolingJar, triageJars, tasks.named("jar"), configurations.runtimeClasspath)
         defaultJvmOpts = application.applicationDefaultJvmArgs
         outputDir =
             layout.buildDirectory
-                .dir("tier-e-tools-scripts")
+                .dir("jvmti-ebpf-tools-scripts")
                 .get()
                 .asFile
     }
 
 val tierETargetHelperStartScripts =
     tasks.register<org.gradle.jvm.application.tasks.CreateStartScripts>("tierETargetHelperStartScripts") {
-        applicationName = "tier-e-target-helper"
-        mainClass.set("io.mazewall.profiler.tierE.daemon.TierETargetHelperKt")
+        applicationName = "jvmti-ebpf-target-helper"
+        mainClass.set("io.mazewall.profiler.jvmtiebpf.daemon.TierETargetHelperKt")
         classpath = files(tasks.named("jar"), configurations.runtimeClasspath)
         defaultJvmOpts = application.applicationDefaultJvmArgs
         outputDir =
             layout.buildDirectory
-                .dir("tier-e-target-helper-scripts")
+                .dir("jvmti-ebpf-target-helper-scripts")
                 .get()
                 .asFile
     }
@@ -315,8 +315,8 @@ tasks.check {
 
 val installedDistributionTestClasses =
     listOf(
-        "io.mazewall.profiler.tierE.tools.TierEInstalledLauncherTest",
-        "io.mazewall.profiler.tierE.daemon.TierETargetHelperTest",
+        "io.mazewall.profiler.jvmtiebpf.tools.TierEInstalledLauncherTest",
+        "io.mazewall.profiler.jvmtiebpf.daemon.TierETargetHelperTest",
     )
 
 tasks.test {
@@ -327,13 +327,13 @@ tasks.test {
 
 val installedDistributionTest =
     tasks.register<Test>("installedDistributionTest") {
-        description = "Runs Tier E tests that exercise the installed tier-e-daemon distribution."
+        description = "Runs Tier E tests that exercise the installed jvmti-ebpf-daemon distribution."
         group = "verification"
         testClassesDirs = sourceSets["test"].output.classesDirs
         classpath = sourceSets["test"].runtimeClasspath
         dependsOn("installDist")
         inputs
-            .dir(layout.buildDirectory.dir("install/tier-e-daemon"))
+            .dir(layout.buildDirectory.dir("install/jvmti-ebpf-daemon"))
             .withPropertyName("installedTierEDistribution")
             .withPathSensitivity(PathSensitivity.RELATIVE)
         useJUnitPlatform()

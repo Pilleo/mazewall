@@ -12,8 +12,8 @@ Auto-generated L1 boundary atlas. Regenerate with `./gradlew updateArchitectureA
 
 | Metric | Count | Details |
 |---|---|---|
-| Published modules | 16 | `812` files, `145017` LOC (`src/main`) |
-| Public `.api` surface | 7962 lines | 394 top-level public concepts (no `$` synthetics) |
+| Published modules | 16 | `812` files, `145139` LOC (`src/main`) |
+| Public `.api` surface | 7963 lines | 394 top-level public concepts (no `$` synthetics) |
 | Production `main()` entrypoints | 10 | Listed in the entrypoint table below |
 | Seccomp BPF composers | 6 | `BpfFilter.kt`, `PortalWorkerSeccompComposer.kt`, `SealedSpawnerSeccompComposer.kt`, `SubprocessSeccompComposer.kt`, `UserNotifDaemonSeccompComposer.kt`, `SubprocessUserNotifFilter.kt` |
 | Landlock appliers | 7 | `ProcessLockdown.kt`, `ConfinedHelperConfinement.kt`, `SocketHelperMain.kt`, `SupervisorDaemon.kt`, `Landlock.kt`, `DaemonSecurityAttestation.kt`, `ProfilerPreparationMain.kt` |
@@ -26,16 +26,16 @@ Auto-generated L1 boundary atlas. Regenerate with `./gradlew updateArchitectureA
 |---|---:|---:|---:|---:|---|---|
 | `:platform` | 116 | 23005 | 480 | 14 | 5 public, 10 qualified | — |
 | `:enforcer` | 260 | 49252 | 1778 | 95 | 3 public, 7 qualified | `:platform` |
-| `:profiler` | 143 | 21623 | 814 | 47 | 1 public | `:enforcer`, `:platform`, `:sbob:schema` |
+| `:profiler` | 143 | 21659 | 814 | 47 | 1 public | `:enforcer`, `:platform`, `:sbob:schema` |
 | `:portals:runtime` | 108 | 14297 | 855 | 66 | 2 public, 1 qualified | `:enforcer`, `:platform` |
 | `:portals:codegen` | 16 | 3483 | 94 | 9 | automatic | `:platform`, `:portals:runtime`, `:portals:worker` |
 | `:portals:worker` | 13 | 1972 | 20 | 3 | 1 public | `:enforcer`, `:platform`, `:portals:runtime` |
 | `:sbob:annotations` | 2 | 60 | — | — | 1 public | — |
 | `:sbob:schema` | 24 | 3045 | 1464 | 24 | 1 public | — |
-| `:sbob:core` | 60 | 16256 | 1247 | 58 | 1 public, 1 qualified | `:sbob:annotations`, `:sbob:schema` |
+| `:sbob:core` | 60 | 16340 | 1247 | 58 | 1 public, 1 qualified | `:sbob:annotations`, `:sbob:schema` |
 | `:sbob:graalvm-feature` | 13 | 1708 | 208 | 13 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:schema` |
 | `:sbob:cli` | 5 | 1027 | 6 | 1 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:schema` |
-| `:sbob:gradle-plugin` | 16 | 1925 | 270 | 15 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:schema` |
+| `:sbob:gradle-plugin` | 16 | 1927 | 271 | 15 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:schema` |
 | `:sbob:runtime` | 17 | 3773 | 515 | 33 | 1 public | `:enforcer`, `:sbob:core`, `:sbob:schema` |
 | `:sbob:agent` | 7 | 1863 | 90 | 6 | 1 public | `:sbob:runtime` |
 | `:sbob:spring-boot` | 9 | 1298 | 91 | 7 | automatic | `:sbob:agent`, `:sbob:runtime` |

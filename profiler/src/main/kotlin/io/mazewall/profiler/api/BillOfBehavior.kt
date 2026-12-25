@@ -438,15 +438,27 @@ public class BillOfBehavior internal constructor(
         val stackEntries = stackProfile.entries.sortedBy { it.key.syscallName }
         return stackEntries.flatMap { (event, tracesList) ->
             val openEvidence = if (includeOpenFlagsEvidence) (event as? TraceEvent.Open)?.openFlagsEvidence else null
+            val genericOpenFlags =
+                if (includeOpenFlagsEvidence && openEvidence == null && event is TraceEvent.Generic) {
+                    when (event.syscallName.uppercase(java.util.Locale.ROOT)) {
+                        "OPEN" -> event.args.getOrNull(1)
+                        "OPENAT" -> event.args.getOrNull(2)
+                        else -> null
+                    }
+                } else {
+                    null
+                }
+            val details = event.stackFrameDetails
             tracesList.map { frames ->
                 StackProfileEntryDto(
                     syscall = event.syscallName,
                     paths = event.paths,
                     args = if (event is TraceEvent.Generic) event.args else emptyList(),
-                    openFlagsEvidenceValue = openEvidence?.value,
+                    openFlagsEvidenceValue = openEvidence?.value ?: genericOpenFlags,
                     openFlagsUnknownSymbols = (openEvidence as? OpenFlagsEvidence.Incomplete)?.unknownSymbols.orEmpty(),
                     connectEndpoint = (event.connectResolution as? ConnectResolution.Resolved)?.endpoint?.toString(),
-                    stackTrace = frames.map { frame ->
+                    stackTrace = frames.mapIndexed { index, frame ->
+                        val detail = details?.takeIf { it.size == frames.size }?.get(index)
                         StackFrameDto(
                             classLoader = frame.classLoaderName,
                             module = frame.moduleName,
@@ -455,6 +467,8 @@ public class BillOfBehavior internal constructor(
                             methodName = frame.methodName,
                             fileName = frame.fileName,
                             lineNumber = frame.lineNumber,
+                            descriptor = detail?.descriptor,
+                            bci = detail?.bci,
                         )
                     },
                 )
@@ -528,6 +542,9 @@ public class BillOfBehavior internal constructor(
             val stackProfile = mutableMapOf<TraceEvent, MutableList<Array<StackTraceElement>>>()
             for (entry in dto.stackProfile) {
                 val event = decodeStackEvent(entry)
+                if (entry.stackTrace.any { it.descriptor != null || it.bci != null }) {
+                    event.stackFrameDetails = entry.stackTrace.map { StackFrameDetail(it.descriptor, it.bci) }
+                }
                 val frames = entry.stackTrace
                     .map { frameDto ->
                     StackTraceElement(

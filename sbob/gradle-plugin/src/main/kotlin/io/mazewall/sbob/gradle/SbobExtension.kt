@@ -35,6 +35,7 @@ public interface SbobExtension {
     public val explainReportFile: RegularFileProperty
     public val sinkSitesReportFile: RegularFileProperty
     public val reconcileTraceFile: RegularFileProperty
+    public val reconcileContainerName: Property<String>
     public val reconcileReportFile: RegularFileProperty
     public val admissionDraftFile: RegularFileProperty
     public val classesDirs: ConfigurableFileCollection

@@ -17,13 +17,13 @@ import (
 	"syscall"
 	"time"
 
-	"io.mazewall/jvm-enricher/internal/aggregate"
-	"io.mazewall/jvm-enricher/internal/allowlist"
-	"io.mazewall/jvm-enricher/internal/discovery"
+	"io.mazewall/enricher-core/aggregate"
+	"io.mazewall/enricher-core/allowlist"
+	"io.mazewall/enricher-core/discovery"
 	"io.mazewall/jvm-enricher/internal/observability"
 	"io.mazewall/jvm-enricher/internal/otelwire"
-	"io.mazewall/jvm-enricher/internal/preflight"
-	"io.mazewall/jvm-enricher/internal/schema"
+	"io.mazewall/enricher-core/preflight"
+	"io.mazewall/enricher-core/schema"
 )
 
 type rejectionRecord struct {
@@ -139,7 +139,7 @@ func run(args []string) error {
 		return err
 	}
 
-	host, err := preflight.Check(otelwire.HookedSymbols())
+	host, err := preflight.CheckWithProbe(otelwire.HookedSymbols(), otelwire.ProbeBPFLoad)
 	if err != nil {
 		return fmt.Errorf("preflight check failed: %w", err)
 	}
@@ -238,7 +238,7 @@ func run(args []string) error {
 				obsErrorStack.Add(1)
 			}
 			if agg != nil {
-				agg.Record(ev, discovery.ParseCgroupContainerMeta(ev.Target.CgroupPath, ev.Target.CgroupID))
+				agg.Record(toObservedEvent(ev), ev.Target, discovery.ParseCgroupContainerMeta(ev.Target.CgroupPath, ev.Target.CgroupID))
 			}
 			if !collectLegacy {
 				return
@@ -678,4 +678,36 @@ func (l *legacyCollector) snapshot() ([]observationSummary, qualitySummary) {
 		obsList = append(obsList, *v)
 	}
 	return obsList, l.q
+}
+
+func toObservedEvent(ev otelwire.EnrichedEvent) schema.ObservedEvent {
+	return schema.ObservedEvent{
+		CaptureBootNS:     ev.Event.CaptureBootNS,
+		ProcessStartTicks: ev.Event.ProcessStartTicks,
+		CgroupID:          ev.Event.CgroupID,
+		TGID:              ev.Event.TGID,
+		TID:               ev.Event.TID,
+		SyscallNR:         ev.Event.SyscallNR,
+		Syscall:           ev.Event.LinuxSyscallName(),
+		EventKind:         uint16(ev.Event.Kind),
+		FlagsBits:         ev.Event.FlagsBits,
+		DirFD:             ev.Event.DirFD,
+		NewDirFD:          ev.Event.NewDirFD,
+		OpenFlags:         ev.Event.OpenFlags,
+		OpenResolve:       ev.Event.OpenResolve,
+		NetFamily:         ev.Event.NetFamily,
+		NetSockType:       ev.Event.NetSockType,
+		NetProtocol:       ev.Event.NetProtocol,
+		NetPort:           ev.Event.NetPort,
+		NetHasPort:        ev.Event.NetHasPort,
+		NetAddr:           ev.Event.NetAddr,
+		NetProto:          ev.Event.NetProto,
+		Path:              ev.Event.Path,
+		NewPath:           ev.Event.NewPath,
+		ExecArgs:          ev.Event.ExecArgs,
+		ExecArgsTruncated: ev.Event.ExecArgsTruncated,
+		CanonicalStackID:  ev.CanonicalStackID,
+		Frames:            ev.Frames,
+		Status:            string(ev.Status),
+	}
 }

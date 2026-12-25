@@ -7,9 +7,15 @@ SOURCE_DATE_EPOCH ?= 1790985600
 BUILDER_PULL ?= missing
 OUTPUT ?= build/mw-ig-enricher
 EMBED_TAR := internal/igrunner/embed/gadget.oci.tar
+IG_HOME := $(CURDIR)/build/ig-home
 OCI_STORE := $(CURDIR)/build/oci-store
 
-.PHONY: deps gadget unit vuln build clean
+OVERLAY_TEST_PACKAGES := \
+	github.com/inspektor-gadget/inspektor-gadget/pkg/symbolizer/otel \
+	go.opentelemetry.io/ebpf-profiler/libpf \
+	go.opentelemetry.io/ebpf-profiler/interpreter/hotspot
+
+.PHONY: deps gadget overlay-unit unit vuln build clean
 
 deps:
 	@$(GO_RUN) run ./cmd/prepare-ig prepare --skip-patch
@@ -37,11 +43,13 @@ deps:
 	@$(GO_RUN) run ./cmd/prepare-ig verify-ebpf
 
 gadget: deps
-	@mkdir -p build/gadget internal/igrunner/embed
-	@if [ ! -s "$(EMBED_TAR)" ] || [ gadgets/mw-jvm-syscalls/program.bpf.c -nt "$(EMBED_TAR)" ] || [ gadgets/mw-jvm-syscalls/gadget.yaml -nt "$(EMBED_TAR)" ]; then \
+	@mkdir -p build/gadget internal/igrunner/embed "$(IG_HOME)"
+	@set -e; if [ ! -s "$(EMBED_TAR)" ] || [ gadgets/mw-jvm-syscalls/program.bpf.c -nt "$(EMBED_TAR)" ] || [ gadgets/mw-jvm-syscalls/gadget.yaml -nt "$(EMBED_TAR)" ] || [ Makefile -nt "$(EMBED_TAR)" ] || [ cmd/prepare-ig/main.go -nt "$(EMBED_TAR)" ]; then \
+		rm -f "$(EMBED_TAR)"; \
 		CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO_RUN) build \
 			-modfile build/ig-enricher.go.mod -trimpath -buildvcs=false \
 			-o build/mw-gadget-build ./cmd/mw-gadget-build; \
+		HOME="$(IG_HOME)" \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
 		DOCKER_HOST=unix:///var/run/docker.sock \
 		./build/mw-gadget-build \
@@ -50,14 +58,17 @@ gadget: deps
 			--output "$(CURDIR)/build/gadget" \
 			--tag mw-jvm-syscalls:v1 \
 			gadgets/mw-jvm-syscalls; \
-		python3 -c 'import json, os, shutil, sys; src=os.path.expanduser("~/.ig/oci-store"); dst=sys.argv[1]; title="mw-jvm-syscalls"; shutil.rmtree(dst, ignore_errors=True); os.makedirs(os.path.join(dst,"blobs","sha256"), exist_ok=True); shutil.copy2(os.path.join(src,"oci-layout"), os.path.join(dst,"oci-layout")); idx=json.load(open(os.path.join(src,"index.json"))); ms=[m for m in idx["manifests"] if m.get("annotations",{}).get("org.opencontainers.image.title")==title]; assert ms, "manifest not found"; seen=set(); q=[m["digest"] for m in ms]; \
+		python3 -c 'import json, os, shutil, sys; src=sys.argv[1]; dst=sys.argv[2]; title="mw-jvm-syscalls"; shutil.rmtree(dst, ignore_errors=True); os.makedirs(os.path.join(dst,"blobs","sha256"), exist_ok=True); shutil.copy2(os.path.join(src,"oci-layout"), os.path.join(dst,"oci-layout")); idx=json.load(open(os.path.join(src,"index.json"))); ms=[m for m in idx["manifests"] if m.get("annotations",{}).get("org.opencontainers.image.title")==title]; assert ms, "manifest not found"; seen=set(); q=[m["digest"] for m in ms]; \
 		exec("while q:\n d=q.pop()\n if d in seen: continue\n seen.add(d)\n h=d.split(\":\",1)[1]\n sp=os.path.join(src,\"blobs\",\"sha256\",h)\n dp=os.path.join(dst,\"blobs\",\"sha256\",h)\n shutil.copy2(sp,dp)\n try:\n  obj=json.load(open(sp))\n except Exception:\n  continue\n if isinstance(obj,dict):\n  for k in (\"manifests\",\"layers\"):\n   for it in obj.get(k,[]) or []:\n    if isinstance(it,dict) and \"digest\" in it: q.append(it[\"digest\"])\n  cfg=obj.get(\"config\")\n  if isinstance(cfg,dict) and \"digest\" in cfg: q.append(cfg[\"digest\"])\n"); \
-		json.dump({"schemaVersion":2,"mediaType":idx["mediaType"],"manifests":[ms[-1]]}, open(os.path.join(dst,"index.json"),"w"))' "$(OCI_STORE)"; \
+		json.dump({"schemaVersion":2,"mediaType":idx["mediaType"],"manifests":[ms[-1]]}, open(os.path.join(dst,"index.json"),"w"))' "$$HOME/.ig/oci-store" "$(OCI_STORE)"; \
 		tar -C "$(OCI_STORE)" -cf "$(EMBED_TAR)" .; \
 	fi
 
-unit: gadget
-	$(GO_RUN) test -race -modfile build/ig-enricher.go.mod ./...
+overlay-unit: deps
+	$(GO_RUN) test -race -modfile build/ig-enricher.go.mod $(OVERLAY_TEST_PACKAGES)
+
+unit: gadget overlay-unit
+	$(GO_RUN) test -race -modfile build/ig-enricher.go.mod io.mazewall/enricher-core/... ./...
 
 vuln: gadget
 	@if ! $(GO_RUN) --exec sh -c 'command -v govulncheck >/dev/null 2>&1'; then \

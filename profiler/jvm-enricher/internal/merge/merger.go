@@ -19,7 +19,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"io.mazewall/jvm-enricher/internal/schema"
+	"io.mazewall/enricher-core/schema"
 )
 
 const (
@@ -48,6 +48,7 @@ type partitionAccum struct {
 	TruncatedCategories map[string]bool                    `json:"truncated_categories,omitempty"`
 	QualityCounts       schema.QualityCounts               `json:"quality_counts"`
 	UnpinnedRejections  []schema.UnpinnedRejection         `json:"unpinned_rejections,omitempty"`
+	Stacks              map[string][]schema.StackFrame     `json:"stacks,omitempty"`
 	Observations        map[string]schema.DeltaObservation `json:"observations"`
 }
 
@@ -457,7 +458,7 @@ func (r *Runner) Reconcile(ctx context.Context) (EnrichmentDocument, error) {
 		return EnrichmentDocument{}, err
 	}
 
-	if err := atomicWriteJSON(r.statePath, st, false); err != nil {
+	if err := atomicWriteJSON(r.statePath, compactMergerStateForDisk(st), false); err != nil {
 		return EnrichmentDocument{}, err
 	}
 
@@ -1079,9 +1080,65 @@ func loadMergerState(path string) (*mergerState, error) {
 		if pa.Observations == nil {
 			pa.Observations = make(map[string]schema.DeltaObservation)
 		}
+		if len(pa.Stacks) > 0 {
+			for k, obs := range pa.Observations {
+				if len(obs.Frames) == 0 && obs.NormalizedStackID != "" {
+					if frames, ok := pa.Stacks[obs.NormalizedStackID]; ok {
+						obs.Frames = frames
+						pa.Observations[k] = obs
+					}
+				}
+			}
+			pa.Stacks = nil
+		}
 		reconcileLoadedPartitionEphemeralPorts(pa)
 	}
 	return &st, nil
+}
+
+// compactMergerStateForDisk deduplicates repeated Frames slices into a per-partition
+// Stacks dictionary keyed by NormalizedStackID so .merger-state.json stays well within
+// the emptyDir budget even at DefaultMaxTotalObservations.
+func compactMergerStateForDisk(st *mergerState) *mergerState {
+	out := &mergerState{
+		SchemaVersion:      st.SchemaVersion,
+		NextOrder:          st.NextOrder,
+		ProcessedFiles:     st.ProcessedFiles,
+		UnpinnedRejections: st.UnpinnedRejections,
+		Partitions:         make(map[string]*partitionAccum, len(st.Partitions)),
+	}
+	for pk, pa := range st.Partitions {
+		cp := &partitionAccum{
+			PartitionKey:        pa.PartitionKey,
+			PodUID:              pa.PodUID,
+			ContainerID:         pa.ContainerID,
+			CgroupID:            pa.CgroupID,
+			JVMLabel:            pa.JVMLabel,
+			JVMBuildID:          pa.JVMBuildID,
+			JVMSHA256:           pa.JVMSHA256,
+			Identity:            pa.Identity,
+			LastSeenOrder:       pa.LastSeenOrder,
+			TruncatedCategories: pa.TruncatedCategories,
+			QualityCounts:       pa.QualityCounts,
+			UnpinnedRejections:  pa.UnpinnedRejections,
+			Stacks:              make(map[string][]schema.StackFrame),
+			Observations:        make(map[string]schema.DeltaObservation, len(pa.Observations)),
+		}
+		for ok, obs := range pa.Observations {
+			if obs.NormalizedStackID != "" && len(obs.Frames) > 0 {
+				if _, exists := cp.Stacks[obs.NormalizedStackID]; !exists {
+					cp.Stacks[obs.NormalizedStackID] = obs.Frames
+				}
+				obs.Frames = nil
+			}
+			cp.Observations[ok] = obs
+		}
+		if len(cp.Stacks) == 0 {
+			cp.Stacks = nil
+		}
+		out.Partitions[pk] = cp
+	}
+	return out
 }
 
 func atomicWriteStream(targetPath string, writeFn func(bw *bufio.Writer) error) error {

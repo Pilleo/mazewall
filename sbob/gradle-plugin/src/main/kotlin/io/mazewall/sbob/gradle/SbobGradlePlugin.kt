@@ -164,6 +164,7 @@ public class SbobGradlePlugin : Plugin<Project> {
             task.description = "Reconciles a runtime trace JSON against a static SinkSiteManifest."
             task.inputJar.set(ext.inputJar)
             task.traceFile.set(ext.reconcileTraceFile)
+            task.containerName.set(ext.reconcileContainerName)
             task.packagingLayout.set(ext.packagingLayout)
             task.containerJarPath.set(ext.containerJarPath)
             task.profileName.set(ext.profileName)

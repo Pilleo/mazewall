@@ -1,7 +1,9 @@
 package io.mazewall.sbob.core
 
+import io.mazewall.sbob.core.internal.SyscallEffectMapper
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.JvmEffect
+import io.mazewall.sbob.schema.RuntimeProfileCodec
 import io.mazewall.sbob.schema.SbobFailureException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -327,6 +329,270 @@ class MultiFormatReconcileParityTest {
         assertEquals("unlink", unlinkObs.syscall)
         assertEquals(setOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE), unlinkObs.effects)
         assertTrue(unlinkObs.stackTrace.any { it.className == "java.nio.file.Files" && it.methodName == "deleteIfExists" })
+    }
+
+    @Test
+    fun `brackets ipv6 endpoints and normalizes collapsed path tokens into admission draft yaml`() {
+        val manifest =
+            SinkSiteManifest(
+                jarName = "net-app.jar",
+                profileName = "net-app",
+                canonicalContentSha256 = "c".repeat(64),
+                sinkSites =
+                    listOf(
+                        SinkSite(
+                            id = "s-connect",
+                            tier = SinkSiteTier.APPLICATION,
+                            callerMethod = "com/acme/net/NetApp#connect()V",
+                            sinkCallee = "java/net/Socket#connect(Ljava/net/SocketAddress;)V",
+                            bytecodeIndex = 1,
+                            originKind = SinkOriginKind.JDK_CATALOG,
+                            originLabel = "test",
+                            phase = SinkReachabilityWindow.PHASE_B_SCOPED,
+                            effects = listOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP),
+                            reachableFromRoots = listOf("r-net"),
+                            witnessChain = listOf("connect"),
+                        ),
+                        SinkSite(
+                            id = "s-open",
+                            tier = SinkSiteTier.APPLICATION,
+                            callerMethod = "com/acme/net/NetApp#openFile()V",
+                            sinkCallee = "java/nio/file/Files#readString(Ljava/nio/file/Path;)Ljava/lang/String;",
+                            bytecodeIndex = 2,
+                            originKind = SinkOriginKind.JDK_CATALOG,
+                            originLabel = "test",
+                            phase = SinkReachabilityWindow.PHASE_B_SCOPED,
+                            effects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                            reachableFromRoots = listOf("r-net"),
+                            witnessChain = listOf("openFile"),
+                        ),
+                        SinkSite(
+                            id = "s-exec",
+                            tier = SinkSiteTier.APPLICATION,
+                            callerMethod = "com/acme/net/NetApp#execHelper()V",
+                            sinkCallee = "java/lang/ProcessBuilder#start()Ljava/lang/Process;",
+                            bytecodeIndex = 3,
+                            originKind = SinkOriginKind.JDK_CATALOG,
+                            originLabel = "test",
+                            phase = SinkReachabilityWindow.PHASE_B_SCOPED,
+                            effects = listOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC),
+                            reachableFromRoots = listOf("r-net"),
+                            witnessChain = listOf("execHelper"),
+                        ),
+                    ),
+                attributionRoots =
+                    listOf(
+                        AttributionRoot(
+                            id = "r-net",
+                            method = "com/acme/net/NetApp#connect()V",
+                            kind = AttributionRootKind.WEB_ENDPOINT,
+                            reachableSinkSiteIds = listOf("s-connect", "s-open", "s-exec"),
+                        ),
+                    ),
+            )
+        val delta =
+            """
+            {
+              "schema_version": 1,
+              "containers": [
+                {
+                  "container_id": "cid-net",
+                  "observations": [
+                    {
+                      "syscall": "connect",
+                      "net_proto": "tcp",
+                      "net_addr": "::1",
+                      "net_port": 5432,
+                      "frames": [
+                        { "frame_type": "jvm", "function_name": "java.net.Socket.connect" },
+                        { "frame_type": "jvm", "function_name": "com.acme.net.NetApp.connect" }
+                      ]
+                    },
+                    {
+                      "syscall": "connect",
+                      "net_proto": "tcp",
+                      "net_addr": "2001:db8::1",
+                      "net_port": 15432,
+                      "frames": [
+                        { "frame_type": "jvm", "function_name": "java.net.Socket.connect" },
+                        { "frame_type": "jvm", "function_name": "com.acme.net.NetApp.connect" }
+                      ]
+                    },
+                    {
+                      "syscall": "openat",
+                      "path": "/var/data/<num>/<uuid>/<hex>/item.json",
+                      "open_flags": ["O_RDONLY"],
+                      "frames": [
+                        { "frame_type": "jvm", "function_name": "java.nio.file.Files.readString" },
+                        { "frame_type": "jvm", "function_name": "com.acme.net.NetApp.openFile" }
+                      ]
+                    },
+                    {
+                      "syscall": "execve",
+                      "path": "/opt/bin/worker-<num>-<hex>",
+                      "frames": [
+                        { "frame_type": "jvm", "function_name": "java.lang.ProcessBuilder.start" },
+                        { "frame_type": "jvm", "function_name": "com.acme.net.NetApp.execHelper" }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+            """.trimIndent()
+
+        val report = SinkSiteReconciler.reconcileTraceJson(manifest, delta)
+        val yaml = SinkSiteReconciler.synthesizeAdmissionDraftYaml(report, "ipv6-draft")
+        val decoded = RuntimeProfileCodec.fromYaml(yaml)
+
+        assertEquals(listOf("/var/data/\u22EF/\u22EF/\u22EF/item.json"), decoded.spec.opens.map { it.path })
+        assertEquals(listOf("/opt/bin/worker-\u22EF-\u22EF"), decoded.spec.execs.map { it.path })
+        val egressByIp = decoded.spec.egress.associateBy { it.ipAddress }
+        val ipv6LoopbackPort = egressByIp.getValue("::1").ports.single()
+        val ipv6DocPort = egressByIp.getValue("2001:db8::1").ports.single()
+        assertEquals(5432, ipv6LoopbackPort.port)
+        assertEquals(15432, ipv6DocPort.port)
+    }
+
+    @Test
+    fun `rejects native symbols and reports empty-stack escape clearly`() {
+        val manifest = parityManifest()
+        val nativeNdjson =
+            """
+            {"schema":"mw-ig-event.v1","container_name":"app","syscall":"execve","path":"/bin/sh","frames":["open64@@GLIBC_2.34","inflate.part.0","foo.cold","std::vector::push_back","libnio.so+0xe98b","0x7fff1234"]}
+            """.trimIndent()
+
+        val parsed = SinkSiteReconciler.parseIgStackEventsJson(nativeNdjson, containerName = "app")
+        assertTrue(parsed.single().stackTrace.isEmpty(), "Expected all native/clone symbols to be rejected: ${parsed.single().stackTrace}")
+
+        val report = SinkSiteReconciler.reconcile(manifest, parsed)
+        val escapeReason = report.outOfModelEscapes.single().reason
+        assertEquals(1, report.outOfModelEscapes.size)
+        assertTrue(escapeReason.startsWith("Unattributed/native-only stack"))
+
+        val lambdaNdjson =
+            """
+            {"schema":"mw-ig-event.v1","container_name":"app","syscall":"openat","open_flags":["O_RDONLY"],"path":"/etc/hosts","frames":["void com.acme.parity.ParityApp${'$'}${'$'}Lambda/0x00000008000c0800.lambda${'$'}main${'$'}0()","java.lang.invoke.LambdaForm${'$'}MH/0x0000000800080400.invoke()"]}
+            """.trimIndent()
+        val lambdaParsed = SinkSiteReconciler.parseIgStackEventsJson(lambdaNdjson, containerName = "app")
+        assertEquals(2, lambdaParsed.single().stackTrace.size)
+        assertEquals("com.acme.parity.ParityApp\$\$Lambda/0x00000008000c0800", lambdaParsed.single().stackTrace[0].className)
+        assertEquals("lambda\$main\$0", lambdaParsed.single().stackTrace[0].methodName)
+        assertEquals("java.lang.invoke.LambdaForm\$MH/0x0000000800080400", lambdaParsed.single().stackTrace[1].className)
+    }
+
+    @Test
+    fun `maps O_ACCMODE 3 conservatively to read and write mutate`() {
+        val expected = setOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
+        assertEquals(expected, SyscallEffectMapper.openEffectsFromBitmask(3L))
+        assertEquals(expected, SyscallEffectMapper.openEffectsFromFlagNames(listOf("O_ACCMODE_3")))
+    }
+
+    @Test
+    fun `classifies unreachable overloaded root as SharedAsyncWitness`() {
+        val manifest =
+            SinkSiteManifest(
+                jarName = "overload.jar",
+                profileName = "overload",
+                canonicalContentSha256 = "d".repeat(64),
+                sinkSites =
+                    listOf(
+                        SinkSite(
+                            id = "s-target",
+                            tier = SinkSiteTier.APPLICATION,
+                            callerMethod = "com/acme/Overload#doRead()V",
+                            sinkCallee = "java/nio/file/Files#readString(Ljava/nio/file/Path;)Ljava/lang/String;",
+                            bytecodeIndex = 1,
+                            originKind = SinkOriginKind.JDK_CATALOG,
+                            originLabel = "test",
+                            phase = SinkReachabilityWindow.PHASE_B_SCOPED,
+                            effects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                            reachableFromRoots = listOf("r-other"),
+                            witnessChain = listOf("doRead"),
+                        ),
+                    ),
+                attributionRoots =
+                    listOf(
+                        AttributionRoot(
+                            id = "r-unrelated",
+                            method = "com/acme/Overload#entry(Ljava/lang/String;)V",
+                            kind = AttributionRootKind.WEB_ENDPOINT,
+                            reachableSinkSiteIds = listOf("s-never-matched"),
+                        ),
+                    ),
+            )
+        val obs =
+            RuntimeObservation(
+                syscall = "openat",
+                effects = setOf(JvmEffect.JVM_EFFECT_FS_READ),
+                resources = listOf("/app/data/input.txt"),
+                stackTrace =
+                    listOf(
+                        RuntimeStackFrame("java.nio.file.Files", "readString"),
+                        RuntimeStackFrame("com.acme.Overload", "doRead"),
+                        RuntimeStackFrame("com.acme.Overload", "entry"),
+                    ),
+            )
+        val report = SinkSiteReconciler.reconcile(manifest, listOf(obs))
+        assertTrue(report.observations.single() is ReconciledObservation.SharedAsyncWitness)
+    }
+
+    @Test
+    fun `fails closed on mixed unattributed ig events and bare runtime json`() {
+        assertEquals(
+            ExitCode.ERR_INVALID_CONFIGURATION,
+            assertThrows(SbobFailureException::class.java) {
+                SinkSiteReconciler.parseRuntimeTraceJson("""{"runtime":"jvm"}""")
+            }.exitCode,
+        )
+
+        val mixedNdjson =
+            """
+            {"schema":"mw-ig-event.v1","syscall":"openat","path":"/etc/a","open_flags":["O_RDONLY"],"frames":[]}
+            {"schema":"mw-ig-event.v1","container_name":"app","syscall":"openat","path":"/etc/b","open_flags":["O_RDONLY"],"frames":[]}
+            """.trimIndent()
+        assertEquals(
+            ExitCode.ERR_INVALID_CONFIGURATION,
+            assertThrows(SbobFailureException::class.java) {
+                SinkSiteReconciler.parseIgStackEventsJson(mixedNdjson)
+            }.exitCode,
+        )
+    }
+
+    @Test
+    fun `disambiguates host_pid_fallback containers in DeltaDocument`() {
+        val delta =
+            """
+            {
+              "schema_version": 1,
+              "containers": [
+                {
+                  "host_pid_fallback": "pid:101",
+                  "cgroup_id": 0,
+                  "observations": [
+                    { "syscall": "openat", "path": "/etc/one", "open_flags": ["O_RDONLY"], "frames": [] }
+                  ]
+                },
+                {
+                  "host_pid_fallback": "pid:202",
+                  "cgroup_id": 0,
+                  "observations": [
+                    { "syscall": "openat", "path": "/etc/two", "open_flags": ["O_RDONLY"], "frames": [] }
+                  ]
+                }
+              ]
+            }
+            """.trimIndent()
+
+        assertEquals(
+            ExitCode.ERR_INVALID_CONFIGURATION,
+            assertThrows(SbobFailureException::class.java) {
+                SinkSiteReconciler.parseJvmEnricherJson(delta)
+            }.exitCode,
+        )
+        val selected = SinkSiteReconciler.parseJvmEnricherJson(delta, containerName = "pid:202")
+        assertEquals(1, selected.size)
+        assertEquals(listOf("/etc/two"), selected.single().resources)
     }
 
     private fun parityManifest(): SinkSiteManifest =

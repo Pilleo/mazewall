@@ -12,15 +12,16 @@ import (
 	"github.com/cilium/ebpf"
 	"golang.org/x/sys/unix"
 
-	"io.mazewall/jvm-enricher/internal/schema"
+	"io.mazewall/enricher-core/schema"
 )
 
 const (
 	correlationTimeout     = 800 * time.Millisecond
 	recoveryTimeout        = 50 * time.Millisecond
+	negativeCacheTTL       = 2 * time.Second
+	maxNegativeEntries     = 1024
 	maxCorrelationEntries  = 16384
 	maxCorrelationWaiters  = 2048
-	maxRecoveryScanEntries = 512
 	upstreamTraceCacheSize = 8 + 3072*8 // u32 pid + u32 tid + u64 frame_data[3072]
 )
 
@@ -107,6 +108,7 @@ type CorrelationStore struct {
 	order          []uint64
 	waiters        map[uint64]*correlationWaiter
 	pruneCandidate map[uint64]bool
+	negCache       map[uint64]time.Time
 }
 
 func NewCorrelationStore() *CorrelationStore {
@@ -117,6 +119,7 @@ func NewCorrelationStore() *CorrelationStore {
 		entries:        make(map[uint64]CorrelatedEntry),
 		waiters:        make(map[uint64]*correlationWaiter),
 		pruneCandidate: make(map[uint64]bool),
+		negCache:       make(map[uint64]time.Time),
 	}
 }
 
@@ -140,6 +143,10 @@ func (s *CorrelationStore) Store(correlationID uint64, pid, tid uint32, frames [
 
 	if prev, exists := s.entries[correlationID]; exists {
 		if prev.PID != pid || prev.TID != tid {
+			if w, ok := s.waiters[correlationID]; ok {
+				close(w.ch)
+				delete(s.waiters, correlationID)
+			}
 			return fmt.Errorf("%w: cached (%d,%d) != incoming (%d,%d)", ErrTaskIdentityMismatch, prev.PID, prev.TID, pid, tid)
 		}
 		s.entries[correlationID] = CorrelatedEntry{PID: pid, TID: tid, Frames: owned}
@@ -153,6 +160,7 @@ func (s *CorrelationStore) Store(correlationID uint64, pid, tid uint32, frames [
 		s.entries[correlationID] = CorrelatedEntry{PID: pid, TID: tid, Frames: owned}
 		s.order = append(s.order, correlationID)
 	}
+	delete(s.negCache, correlationID)
 
 	if w, ok := s.waiters[correlationID]; ok {
 		close(w.ch)
@@ -180,6 +188,13 @@ func (s *CorrelationStore) LookupOrWait(
 	if entry, ok := s.entries[correlationID]; ok {
 		s.mu.Unlock()
 		return validateEntryTask(entry, pid, tid)
+	}
+	if exp, ok := s.negCache[correlationID]; ok {
+		if time.Now().Before(exp) {
+			s.mu.Unlock()
+			return nil, StatusDefinitionTimeout, nil
+		}
+		delete(s.negCache, correlationID)
 	}
 	w, exists := s.waiters[correlationID]
 	if !exists {
@@ -222,6 +237,11 @@ func (s *CorrelationStore) LookupOrWait(
 		return nil, StatusDefinitionTimeout, err
 	}
 	if !ok {
+		s.mu.Lock()
+		if len(s.negCache) < maxNegativeEntries {
+			s.negCache[correlationID] = time.Now().Add(negativeCacheTTL)
+		}
+		s.mu.Unlock()
 		return nil, StatusDefinitionTimeout, nil
 	}
 	return validateEntryTask(entry, pid, tid)
@@ -292,22 +312,16 @@ func (s *CorrelationStore) RecoverReference(ctx context.Context, cache Reference
 	}
 	s.mu.Unlock()
 
-	limit := cache.EntryLimit()
-	if limit > maxRecoveryScanEntries {
-		limit = maxRecoveryScanEntries
-	}
-
 	iter := cache.Iterator()
 	var key, candidate []byte
 	var id uint64
 	var scanned uint32
 	for iter.Next(&key, &id) {
-		if err := rctx.Err(); err != nil {
-			return false, err
-		}
 		scanned++
-		if scanned > limit {
-			break
+		if scanned&63 == 0 {
+			if err := rctx.Err(); err != nil {
+				return false, err
+			}
 		}
 		if len(key) < 8 {
 			continue
