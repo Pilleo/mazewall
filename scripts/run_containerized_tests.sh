@@ -63,6 +63,8 @@ OUTPUT_DIRS=(
     "${PROJECT_ROOT}/sbob/runtime/build"
     "${PROJECT_ROOT}/sbob/agent/build"
     "${PROJECT_ROOT}/sbob/spring-boot/build"
+    "${PROJECT_ROOT}/sbob/adapters/build"
+    "${PROJECT_ROOT}/sbob/micronaut/build"
     "${PROJECT_ROOT}/test-support/containers/build"
     "${PROJECT_ROOT}/test-support/shared/build"
     "${PROJECT_ROOT}/test-support/native-fixtures/build"

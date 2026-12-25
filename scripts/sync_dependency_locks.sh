@@ -52,6 +52,7 @@ MANAGED_LOCKFILES=(
     "sbob/agent/gradle.lockfile"
     "sbob/spring-boot/gradle.lockfile"
     "sbob/adapters/gradle.lockfile"
+    "sbob/micronaut/gradle.lockfile"
     "integrations/spring/mazewall-spring-boot/gradle.lockfile"
     "integrations/spring/mazewall-spring-boot-starter/gradle.lockfile"
 )
@@ -85,6 +86,7 @@ RESOLVE_TASKS=(
     :sbob:agent:resolveVerificationArtifacts
     :sbob:spring-boot:resolveVerificationArtifacts
     :sbob:adapters:resolveVerificationArtifacts
+    :sbob:micronaut:resolveVerificationArtifacts
     :integrations:spring:mazewall-spring-boot:resolveVerificationArtifacts
     :integrations:spring:mazewall-spring-boot-starter:resolveVerificationArtifacts
 )

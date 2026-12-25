@@ -44,6 +44,7 @@ val assertionReachabilityModules =
         ":sbob:agent",
         ":sbob:spring-boot",
         ":sbob:adapters",
+        ":sbob:micronaut",
     )
 
 val sidecarWitnessModules =
@@ -89,7 +90,7 @@ dependencies {
         testRuntimeOnly(project(":$module"))
     }
     sbobRuntimeArchUnit(project(":sbob:runtime"))
-    listOf("sbob:gradle-plugin", "sbob:spring-boot", "sbob:adapters").forEach { module ->
+    listOf("sbob:gradle-plugin", "sbob:spring-boot", "sbob:adapters", "sbob:micronaut").forEach { module ->
         testRuntimeOnly(project(":$module")) {
             isTransitive = false
         }

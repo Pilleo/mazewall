@@ -539,6 +539,11 @@ internal class RtaPassRunner(
         } else {
             dispatchVirtual(owner, callee, caller)
         }
+        when (val callback = JdkCallbackDispatches.resolve(callee, elements, index, hierarchy)) {
+            is JdkCallbackDispatches.DispatchTarget.Exact -> enqueueMethod(callback.method, caller)
+            is JdkCallbackDispatches.DispatchTarget.Virtual -> dispatchVirtual(callback.owner, callback.method, caller)
+            null -> Unit
+        }
     }
 
     private fun dispatchVirtual(

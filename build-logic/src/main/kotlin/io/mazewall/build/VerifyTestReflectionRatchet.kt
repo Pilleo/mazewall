@@ -86,6 +86,7 @@ object TestReflectionRatchetPolicy {
             "sbob/spring-boot/src/test/java",
             "sbob/spring-boot/src/integrationTest/kotlin",
             "sbob/spring-boot/src/integrationTest/java",
+            "sbob/micronaut/src/test/java",
             "tools/ci/src/test/kotlin",
         )
 
