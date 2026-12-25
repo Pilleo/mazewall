@@ -241,7 +241,7 @@ spec:
             sizeLimit: 192Mi
         - name: mw-output
           emptyDir:
-            sizeLimit: 64Mi
+            sizeLimit: 256Mi
         - name: kube-api-access
           projected:
             defaultMode: 288 # 0440 (-r--r-----) for fsGroup 65532

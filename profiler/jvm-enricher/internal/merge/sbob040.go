@@ -14,7 +14,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"io.mazewall/jvm-enricher/internal/schema"
+	"io.mazewall/enricher-core/schema"
 )
 
 const (

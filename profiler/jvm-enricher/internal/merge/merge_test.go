@@ -15,8 +15,8 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"io.mazewall/jvm-enricher/internal/allowlist"
-	"io.mazewall/jvm-enricher/internal/schema"
+	"io.mazewall/enricher-core/allowlist"
+	"io.mazewall/enricher-core/schema"
 )
 
 func uint16Ptr(v uint16) *uint16 { return &v }
@@ -1096,5 +1096,44 @@ spec:
 	}
 	if segmentMatchesPattern("<num>", "self") {
 		t.Fatal("<num> must not match non-numeric 'self'")
+	}
+}
+
+func TestCompactMergerStateDeduplicatesAndHydratesStacks(t *testing.T) {
+	frames := []schema.StackFrame{{FrameType: "hotspot", FunctionName: "App.work"}}
+	st := &mergerState{
+		SchemaVersion:  1,
+		ProcessedFiles: map[string]bool{},
+		Partitions: map[string]*partitionAccum{
+			"p1": {
+				PartitionKey: "p1",
+				Observations: map[string]schema.DeltaObservation{
+					"k1": {BehaviorKey: "open:/a:O_RDONLY", NormalizedStackID: "sid-1", Frames: frames},
+					"k2": {BehaviorKey: "open:/b:O_RDONLY", NormalizedStackID: "sid-1", Frames: frames},
+				},
+			},
+		},
+	}
+	compact := compactMergerStateForDisk(st)
+	if len(compact.Partitions["p1"].Stacks) != 1 {
+		t.Fatalf("expected 1 deduplicated stack entry, got %d", len(compact.Partitions["p1"].Stacks))
+	}
+	for k, o := range compact.Partitions["p1"].Observations {
+		if len(o.Frames) != 0 {
+			t.Fatalf("expected inline Frames stripped on %s, got %+v", k, o.Frames)
+		}
+	}
+	path := filepath.Join(t.TempDir(), ".merger-state.json")
+	if err := atomicWriteJSON(path, compact, false); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := loadMergerState(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, o := range loaded.Partitions["p1"].Observations {
+		if len(o.Frames) != 1 || o.Frames[0].FunctionName != "App.work" {
+			t.Fatalf("expected hydrated Frames on %s, got %+v", k, o.Frames)
+		}
 	}
 }

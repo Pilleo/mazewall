@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"io.mazewall/jvm-enricher/internal/allowlist"
-	"io.mazewall/jvm-enricher/internal/schema"
+	"io.mazewall/enricher-core/allowlist"
+	"io.mazewall/enricher-core/schema"
 )
 
 func freeTCPAddr(t *testing.T) string {

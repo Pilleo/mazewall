@@ -14,8 +14,8 @@ import (
 	"github.com/k8sstormcenter/sbob-go/profile"
 	"go.yaml.in/yaml/v3"
 
-	"io.mazewall/jvm-enricher/internal/allowlist"
-	"io.mazewall/jvm-enricher/internal/schema"
+	"io.mazewall/enricher-core/allowlist"
+	"io.mazewall/enricher-core/schema"
 )
 
 var updateGolden = flag.Bool("update-golden", false, "update golden SBOB 0.4.0 YAML fixtures in testdata/")

@@ -44,7 +44,7 @@ overlay-unit: deps
 	$(GO_RUN) test -race -modfile build/enricher.go.mod $(OVERLAY_TEST_PACKAGES)
 
 unit: deps bpf overlay-unit
-	$(GO_RUN) test -race -modfile build/enricher.go.mod ./...
+	$(GO_RUN) test -race -modfile build/enricher.go.mod io.mazewall/enricher-core/... ./...
 
 vuln: deps bpf
 	@if ! $(GO_RUN) --exec sh -c 'command -v govulncheck >/dev/null 2>&1'; then \
