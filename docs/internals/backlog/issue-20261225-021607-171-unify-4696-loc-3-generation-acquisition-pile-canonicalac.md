@@ -34,7 +34,8 @@ See full blueprint in `docs/plans/EGM_MODULE_DELEGATION_PLAN.md` (Section D2):
 
 ### Module Boundary & Parallel-Agent Guardrails
 - Keep `FrozenStackScoping.Live` (`OwnedStackScopingBootstrap` / `ConfinedHelperRelay`) working intact on the unified `PreparedOperationResources`!
-- Never edit frozen directories (`profiler-tier-e/`, `profiler/jvm-enricher/`, `profiler/hotspot-agentless/`, `sbob/core/`, `sbob/graalvm-feature/`, `sbob/cli/`, `sbob/gradle-plugin/`).
+- **Mandatory Live Corridor Migration Guardrail:** Migrate (never delete) `CheckedBootstrapRequest`, `TrustedHelperSupport`, `newCheckedRuntimeOwner`, and helper-only Landlock isolation (`excludedPaths` keeping the protected application root off the worker thread's `PreparedLandlock` ruleset) onto the unified `PreparedOperationResources`. Verify preservation with `LiveStackModeBConfinedIntegrationTest` and the PR 1b worker-Landlock exclusion test.
+- Never edit frozen directories (`profiler/jvm-enricher/`, `profiler/hotspot-agentless/`, `sbob/core/`, `sbob/graalvm-feature/`, `sbob/cli/`, `sbob/gradle-plugin/`; `profiler-tier-e/` and `profiler/native/` are owned by the Keep & Connect track per `ADR-008`).
 - Follow **Consult -> Build -> Update** on the owning `docs/architecture/*.md` spec and delete (`git rm`) this backlog issue file in the resolving commit.
 
 ### Focused Verification Gate
