@@ -12,13 +12,13 @@ Auto-generated L1 boundary atlas. Regenerate with `./gradlew updateArchitectureA
 
 | Metric | Count | Details |
 |---|---|---|
-| Published modules | 15 | `789` files, `138981` LOC (`src/main`) |
-| Public `.api` surface | 7462 lines | 364 top-level public concepts (no `$` synthetics) |
+| Published modules | 15 | `794` files, `139836` LOC (`src/main`) |
+| Public `.api` surface | 7615 lines | 370 top-level public concepts (no `$` synthetics) |
 | Production `main()` entrypoints | 10 | Listed in the entrypoint table below |
 | Seccomp BPF composers | 6 | `BpfFilter.kt`, `PortalWorkerSeccompComposer.kt`, `SealedSpawnerSeccompComposer.kt`, `SubprocessSeccompComposer.kt`, `UserNotifDaemonSeccompComposer.kt`, `SubprocessUserNotifFilter.kt` |
 | Landlock appliers | 7 | `ProcessLockdown.kt`, `ConfinedHelperConfinement.kt`, `SocketHelperMain.kt`, `SupervisorDaemon.kt`, `Landlock.kt`, `DaemonSecurityAttestation.kt`, `ProfilerPreparationMain.kt` |
 | `*Machine.kt` state machines | 14 | `ConfinedHelperMachine.kt`, `SupervisorNotificationMachine.kt`, `SupervisorSessionMachine.kt`, `TraceeAuthorityDecisionMachine.kt`, `SeccompConnectionMachine.kt`, `UnixListenDaemonMachine.kt`, `SeccompDaemonMachine.kt`, `PortalBrokerCallMachine.kt`, `PortalIsolatedLauncherSessionMachine.kt`, `PortalReplacementMachine.kt`, `PortalWorkerMachine.kt`, `TraceListenerMachine.kt`, `ProfilerSessionMachine.kt`, `HotSpotSessionMachine.kt` |
-| Top 6 package hotspots | 269 files | `io.mazewall.enforcer.internal.supervisor` (66), `io.mazewall.enforcer.api` (55), `io.mazewall.portal.internal` (38), `io.mazewall.profiler.api` (38), `io.mazewall.sbob.core.internal` (37), `io.mazewall.enforcer.internal.execution` (35) |
+| Top 6 package hotspots | 271 files | `io.mazewall.enforcer.internal.supervisor` (66), `io.mazewall.enforcer.api` (55), `io.mazewall.sbob.core.internal` (39), `io.mazewall.portal.internal` (38), `io.mazewall.profiler.api` (38), `io.mazewall.enforcer.internal.execution` (35) |
 
 ## Module Mass, JPMS Exports & Dependencies
 
@@ -31,14 +31,14 @@ Auto-generated L1 boundary atlas. Regenerate with `./gradlew updateArchitectureA
 | `:portals:codegen` | 16 | 3483 | 94 | 9 | automatic | `:platform`, `:portals:runtime`, `:portals:worker` |
 | `:portals:worker` | 13 | 1972 | 20 | 3 | 1 public | `:enforcer`, `:platform`, `:portals:runtime` |
 | `:sbob:annotations` | 2 | 60 | — | — | 1 public | — |
-| `:sbob:schema` | 23 | 2634 | 1509 | 22 | 1 public | — |
-| `:sbob:core` | 49 | 13600 | 860 | 39 | 1 public, 1 qualified | `:sbob:annotations`, `:sbob:schema` |
-| `:sbob:graalvm-feature` | 13 | 1712 | 207 | 13 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:schema` |
-| `:sbob:cli` | 4 | 842 | 6 | 1 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:schema` |
-| `:sbob:gradle-plugin` | 12 | 1297 | 181 | 11 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:schema` |
-| `:sbob:runtime` | 17 | 3527 | 508 | 33 | 1 public | `:enforcer`, `:sbob:core`, `:sbob:schema` |
-| `:sbob:agent` | 6 | 1224 | 81 | 6 | 1 public | `:sbob:runtime` |
-| `:sbob:spring-boot` | 7 | 571 | 75 | 6 | automatic | `:sbob:agent`, `:sbob:runtime` |
+| `:sbob:schema` | 23 | 2646 | 1510 | 22 | 1 public | — |
+| `:sbob:core` | 52 | 13613 | 983 | 44 | 1 public, 1 qualified | `:sbob:annotations`, `:sbob:schema` |
+| `:sbob:graalvm-feature` | 13 | 1708 | 208 | 13 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:schema` |
+| `:sbob:cli` | 4 | 849 | 6 | 1 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:schema` |
+| `:sbob:gradle-plugin` | 12 | 1404 | 191 | 11 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:schema` |
+| `:sbob:runtime` | 17 | 3527 | 510 | 33 | 1 public | `:enforcer`, `:sbob:core`, `:sbob:schema` |
+| `:sbob:agent` | 6 | 1227 | 81 | 6 | 1 public | `:sbob:runtime` |
+| `:sbob:spring-boot` | 9 | 1288 | 91 | 7 | automatic | `:sbob:agent`, `:sbob:runtime` |
 
 ## Module Dependency Graph
 

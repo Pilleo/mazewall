@@ -17,13 +17,13 @@ import java.nio.file.Path
 
 class ScopedAiToolTest {
     @Test
-    fun `slices in-memory Spring AI @Tool denying all 12 effects while keeping process TCP connect`(
+    fun `slices in-memory adapter AI_TOOL denying all 12 effects while keeping process TCP connect`(
         @TempDir tmp: Path,
     ) {
         val jar =
             SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("ai-service.jar")) {
                 appClass("com/acme/orders/ai/MarkdownSanitizer") { cb ->
-                    val toolAnn = SyntheticSpringJarBuilder.annotation("org/springframework/ai/tool/annotation/Tool")
+                    val toolAnn = SyntheticSpringJarBuilder.annotation("com/acme/test/AiTool")
                     SyntheticSpringJarBuilder.addVoidMethod(
                         cb,
                         "clean",
@@ -42,7 +42,7 @@ class ScopedAiToolTest {
                     }
                 }
                 appClass("com/acme/orders/PaymentClient") { cb ->
-                    val getAnn = SyntheticSpringJarBuilder.annotation("org/springframework/web/bind/annotation/GetMapping")
+                    val getAnn = SyntheticSpringJarBuilder.annotation("com/acme/test/GetEndpoint")
                     SyntheticSpringJarBuilder.addVoidMethod(cb, "charge", "()V", visibleAnnotations = listOf(getAnn)) { code ->
                         code.aconst_null()
                         code.aconst_null()
@@ -69,11 +69,28 @@ class ScopedAiToolTest {
                 }
             }
 
-        val res = SbobGenerator.analyze(FatJarUniverse.open(jar))
+        val toolSig = MethodSignature("com/acme/orders/ai/MarkdownSanitizer", "clean", "(Ljava/lang/String;)V")
+        val chargeSig = MethodSignature("com/acme/orders/PaymentClient", "charge", "()V")
+        val adapter =
+            SyntheticSpringJarBuilder.testAdapter(
+                extractFn = { _, _ ->
+                    FrameworkContribution(
+                        entryClassInternal = SyntheticSpringJarBuilder.DEFAULT_START_CLASS,
+                        phaseARootClasses = setOf("com/acme/orders/ai/MarkdownSanitizer", "com/acme/orders/PaymentClient"),
+                        steadyStateRootMethods = setOf(chargeSig),
+                        scopedCandidates =
+                            listOf(
+                                ScopedEntrypointCandidate(toolSig.toString(), toolSig, TriggerType.AI_TOOL, null),
+                            ),
+                    )
+                },
+            )
+
+        val res = SbobGenerator.analyze(FatJarUniverse.open(jar), GeneratorOptions(frameworkAdapters = listOf(adapter)))
         assertTrue(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP in res.processEffects)
         assertTrue("com/acme/orders/ai/MarkdownSanitizer" in res.jvmProfile.classUniverse.hiddenClassLambdaHosts)
 
-        val toolScope = res.jvmProfile.scopedEntrypoints.first { it.triggerType == TriggerType.SPRING_AI_TOOL }
+        val toolScope = res.jvmProfile.scopedEntrypoints.first { it.triggerType == TriggerType.AI_TOOL }
         assertTrue(toolScope.handlerEffects.isEmpty())
         assertTrue(toolScope.envelopeEffects.isEmpty())
         assertEquals(JvmEffect.entries.size, toolScope.deniedEffects.size)

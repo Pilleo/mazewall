@@ -15,7 +15,7 @@ import java.lang.constant.ClassDesc
 internal object BytecodeLookupHelpers {
     private const val CLASS_NAME_LOOKBACK = 8
 
-    private val isolatedTcbAndBuildToolPrefixes = listOf(
+    private val isolatedTcbPrefixes = listOf(
         "io/mazewall/platform/",
         "io/mazewall/enforcer/",
         "io/mazewall/sbob/agent/",
@@ -29,14 +29,7 @@ internal object BytecodeLookupHelpers {
         "java/lang/invoke/SwitchBootstraps",
     )
 
-    val springClassUtilsLookupMethods: Set<String> = setOf(
-        "forName",
-        "isPresent",
-        "resolveClassName",
-    )
-
     private const val LOOKUP_OWNER = "java/lang/invoke/MethodHandles\$Lookup"
-    private const val RATCHET_LISTENER_OWNER = "io/mazewall/sbob/spring/SbobStageK1RatchetListener"
     private val lookupMemberEscapeMethods: Set<String> =
         setOf(
             "findStatic",
@@ -49,12 +42,14 @@ internal object BytecodeLookupHelpers {
             "unreflectConstructor",
         )
 
-    fun isIsolatedTcbOrBuildTool(owner: String): Boolean =
-        isolatedTcbAndBuildToolPrefixes.any { owner.startsWith(it) } ||
-            owner == "org/springframework/boot/SpringApplicationAotProcessor" ||
-            owner.startsWith("org/springframework/boot/SpringApplicationAotProcessor\$") ||
-            owner == "org/springframework/context/aot/AbstractAotProcessor" ||
-            owner.startsWith("org/springframework/context/aot/AbstractAotProcessor\$")
+    fun isIsolatedTcbOrBuildTool(
+        owner: String,
+        buildToolPrefixes: Set<String> = emptySet(),
+    ): Boolean =
+        isolatedTcbPrefixes.any { owner.startsWith(it) } ||
+            buildToolPrefixes.any { prefix ->
+                owner == prefix || owner.startsWith("$prefix\$") || (prefix.endsWith('/') && owner.startsWith(prefix))
+            }
 
     fun prevRealInstruction(
         elements: List<CodeElement>,
@@ -75,13 +70,15 @@ internal object BytecodeLookupHelpers {
         elements: List<CodeElement>,
         callIndex: Int,
         limit: Int,
+        reflectiveLookupWrappers: List<io.mazewall.sbob.core.ReflectiveLookupWrapper> = emptyList(),
     ): List<CodeElement> {
         val jumpTargets = collectJumpTargets(elements)
         val out = ArrayList<CodeElement>(limit)
         var idx = callIndex - 1
         while (idx >= 0 && out.size < limit) {
             val el = elements[idx]
-            if ((el is LabelTarget && el.label() in jumpTargets) || (el !is PseudoInstruction && isStatementBoundary(el))) {
+            val boundary = el !is PseudoInstruction && isStatementBoundary(el, reflectiveLookupWrappers)
+            if ((el is LabelTarget && el.label() in jumpTargets) || boundary) {
                 break
             }
             if (el !is PseudoInstruction) {
@@ -95,8 +92,9 @@ internal object BytecodeLookupHelpers {
     fun findConstantClassNameInArgs(
         elements: List<CodeElement>,
         callIndex: Int,
+        reflectiveLookupWrappers: List<io.mazewall.sbob.core.ReflectiveLookupWrapper> = emptyList(),
     ): String? =
-        linearInstructionsBefore(elements, callIndex, CLASS_NAME_LOOKBACK)
+        linearInstructionsBefore(elements, callIndex, CLASS_NAME_LOOKBACK, reflectiveLookupWrappers)
             .filterIsInstance<ConstantInstruction>()
             .mapNotNull { el ->
                 val rawValue: Any? = el.constantValue()
@@ -136,7 +134,7 @@ internal object BytecodeLookupHelpers {
         BytecodeLookupShared.classifyChannelOpenEffects(
             elements = elements,
             callIndex = callIndex,
-            isStatementBoundary = ::isStatementBoundary,
+            isStatementBoundary = { el -> isStatementBoundary(el, emptyList()) },
             isConfigurableChannelInvoke = ::isConfigurableChannelInvoke,
         )
 
@@ -181,16 +179,22 @@ internal object BytecodeLookupHelpers {
 
     fun descriptorToInternal(desc: String): String = BytecodeLookupShared.descriptorToInternal(desc)
 
-    private fun isStatementBoundary(el: CodeElement): Boolean = BytecodeLookupShared.isBaseStatementBoundary(el) || isLookupInvoke(el)
+    private fun isStatementBoundary(
+        el: CodeElement,
+        reflectiveLookupWrappers: List<io.mazewall.sbob.core.ReflectiveLookupWrapper>,
+    ): Boolean = BytecodeLookupShared.isBaseStatementBoundary(el) || isLookupInvoke(el, reflectiveLookupWrappers)
 
-    private fun isLookupInvoke(el: CodeElement): Boolean {
+    private fun isLookupInvoke(
+        el: CodeElement,
+        reflectiveLookupWrappers: List<io.mazewall.sbob.core.ReflectiveLookupWrapper>,
+    ): Boolean {
         if (el !is InvokeInstruction) {
             return false
         }
         val owner = el.owner().asInternalName()
         val name = el.name().stringValue()
         return (owner == "java/lang/Class" && name == "forName") ||
-            (owner == "org/springframework/util/ClassUtils" && name in springClassUtilsLookupMethods)
+            reflectiveLookupWrappers.any { it.ownerInternal == owner && name in it.lookupMethods }
     }
 
     private fun isPlausibleBinaryClassName(raw: String): Boolean =
@@ -232,20 +236,20 @@ internal object BytecodeLookupHelpers {
     fun classifyMethodHandleEscape(
         caller: MethodSignature,
         target: MethodSignature,
-    ): EscapeCallOutcome? =
-        when {
+        reflectiveLookupWrappers: List<io.mazewall.sbob.core.ReflectiveLookupWrapper> = emptyList(),
+    ): EscapeCallOutcome? {
+        val wrapper = reflectiveLookupWrappers.firstOrNull { it.ownerInternal == target.owner && target.name in it.lookupMethods }
+        return when {
             target.owner == "java/lang/Class" && target.name == "forName" ->
                 EscapeCallOutcome.UnboundEscape(
                     RtaCallGraphEngine.EscapeType.DYNAMIC_CLASS_FOR_NAME,
                     "MethodHandle/method-reference Class.forName in $caller",
                     io.mazewall.sbob.schema.EscapeKind.DYNAMIC_CLASS_FOR_NAME,
                 )
-            target.owner == "org/springframework/util/ClassUtils" &&
-                target.name in springClassUtilsLookupMethods &&
-                target.name != "isPresent" ->
+            wrapper != null && target.name !in wrapper.presenceCheckMethods ->
                 EscapeCallOutcome.UnboundEscape(
                     RtaCallGraphEngine.EscapeType.DYNAMIC_CLASS_FOR_NAME,
-                    "MethodHandle/method-reference ClassUtils.${target.name} in $caller",
+                    "MethodHandle/method-reference ${target.owner}.${target.name} in $caller",
                     io.mazewall.sbob.schema.EscapeKind.DYNAMIC_CLASS_FOR_NAME,
                 )
             target.owner == LOOKUP_OWNER && target.name == "findClass" ->
@@ -262,6 +266,7 @@ internal object BytecodeLookupHelpers {
                 )
             else -> EscapeCallClassifier.classifyUnboundOrFfiEscape(caller, target)
         }
+    }
 
     fun classifyEscapeCallSite(
         caller: MethodSignature,
@@ -269,15 +274,21 @@ internal object BytecodeLookupHelpers {
         index: Int,
         callee: MethodSignature,
         hierarchy: HierarchyIndex,
+        exemptReflectiveBootstrapOwners: Set<String> = emptySet(),
+        reflectiveLookupWrappers: List<io.mazewall.sbob.core.ReflectiveLookupWrapper> = emptyList(),
     ): EscapeCallOutcome? {
-        if (callee.owner == "java/lang/Class" && callee.name == "forName" && isSbobRatchetPhase0ClassInit(caller)) {
+        if (callee.owner == "java/lang/Class" &&
+            callee.name == "forName" &&
+            isExemptReflectiveBootstrapOwner(caller.owner, exemptReflectiveBootstrapOwners)
+        ) {
             return null
         }
+        val wrapper = reflectiveLookupWrappers.firstOrNull { it.ownerInternal == callee.owner && callee.name in it.lookupMethods }
         return when {
             callee.owner == "java/lang/Class" && callee.name == "forName" ->
                 classifyClassForName(caller, elements, index, callee)
-            callee.owner == "org/springframework/util/ClassUtils" && callee.name in springClassUtilsLookupMethods ->
-                classifySpringClassUtils(caller, elements, index, callee, hierarchy)
+            wrapper != null ->
+                classifyReflectiveWrapper(caller, elements, index, callee, wrapper, hierarchy)
             callee.owner == LOOKUP_OWNER && callee.name == "findClass" ->
                 classifyLookupFindClass(caller, elements, index)
             callee.owner == LOOKUP_OWNER && callee.name in lookupMemberEscapeMethods ->
@@ -328,7 +339,10 @@ internal object BytecodeLookupHelpers {
         }
     }
 
-    private fun isSbobRatchetPhase0ClassInit(caller: MethodSignature): Boolean = caller.owner == RATCHET_LISTENER_OWNER || caller.owner.startsWith("$RATCHET_LISTENER_OWNER$")
+    private fun isExemptReflectiveBootstrapOwner(
+        owner: String,
+        exemptOwners: Set<String>,
+    ): Boolean = exemptOwners.any { owner == it || owner.startsWith("$it\$") }
 
     private fun referencesJdkSinkClassConstant(
         elements: List<CodeElement>,
@@ -378,27 +392,29 @@ internal object BytecodeLookupHelpers {
         }
     }
 
-    private fun classifySpringClassUtils(
+    private fun classifyReflectiveWrapper(
         caller: MethodSignature,
         elements: List<CodeElement>,
         index: Int,
         callee: MethodSignature,
+        wrapper: io.mazewall.sbob.core.ReflectiveLookupWrapper,
         hierarchy: HierarchyIndex,
     ): EscapeCallOutcome? {
-        val constantTarget = findConstantClassNameInArgs(elements, index)
+        val constantTarget = findConstantClassNameInArgs(elements, index, listOf(wrapper))
+        val isPresenceCheck = callee.name in wrapper.presenceCheckMethods
         return when {
             constantTarget != null -> {
                 val internalName = constantTarget.replace('.', '/')
-                if (callee.name != "isPresent" || hierarchy.modelOf(internalName) != null) {
+                if (!isPresenceCheck || hierarchy.modelOf(internalName) != null) {
                     EscapeCallOutcome.InstantiateTarget(internalName)
                 } else {
                     null
                 }
             }
-            callee.name != "isPresent" ->
+            !isPresenceCheck ->
                 EscapeCallOutcome.UnboundEscape(
                     RtaCallGraphEngine.EscapeType.DYNAMIC_CLASS_FOR_NAME,
-                    "Non-constant ClassUtils.${callee.name} in $caller",
+                    "Non-constant ${callee.owner}.${callee.name} in $caller",
                     io.mazewall.sbob.schema.EscapeKind.DYNAMIC_CLASS_FOR_NAME,
                 )
             else -> null

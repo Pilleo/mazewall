@@ -19,12 +19,12 @@ public final class io/mazewall/sbob/core/AttributionRoot {
 }
 
 public final class io/mazewall/sbob/core/AttributionRootKind : java/lang/Enum {
+	public static final field AI_TOOL Lio/mazewall/sbob/core/AttributionRootKind;
 	public static final field MESSAGE_LISTENER Lio/mazewall/sbob/core/AttributionRootKind;
 	public static final field PHASE_B_AMBIENT Lio/mazewall/sbob/core/AttributionRootKind;
 	public static final field SBOB_SCOPE Lio/mazewall/sbob/core/AttributionRootKind;
 	public static final field SCHEDULED_TASK Lio/mazewall/sbob/core/AttributionRootKind;
-	public static final field SPRING_AI_TOOL Lio/mazewall/sbob/core/AttributionRootKind;
-	public static final field STARTUP_AOT Lio/mazewall/sbob/core/AttributionRootKind;
+	public static final field STARTUP_ENTRYPOINT Lio/mazewall/sbob/core/AttributionRootKind;
 	public static final field WEB_ENDPOINT Lio/mazewall/sbob/core/AttributionRootKind;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/sbob/core/AttributionRootKind;
@@ -128,6 +128,21 @@ public final class io/mazewall/sbob/core/CorridorEnforcementAdvice {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class io/mazewall/sbob/core/DiscoveredHttpEndpoint {
+	public fun <init> (Ljava/lang/String;Ljava/util/List;Lio/mazewall/sbob/core/MethodSignature;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Lio/mazewall/sbob/core/MethodSignature;
+	public final fun copy (Ljava/lang/String;Ljava/util/List;Lio/mazewall/sbob/core/MethodSignature;)Lio/mazewall/sbob/core/DiscoveredHttpEndpoint;
+	public static synthetic fun copy$default (Lio/mazewall/sbob/core/DiscoveredHttpEndpoint;Ljava/lang/String;Ljava/util/List;Lio/mazewall/sbob/core/MethodSignature;ILjava/lang/Object;)Lio/mazewall/sbob/core/DiscoveredHttpEndpoint;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEndpointPattern ()Ljava/lang/String;
+	public final fun getHandlerMethod ()Lio/mazewall/sbob/core/MethodSignature;
+	public final fun getMethods ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class io/mazewall/sbob/core/EffectWitness {
 	public fun <init> (Lio/mazewall/sbob/schema/JvmEffect;Lio/mazewall/sbob/core/ExplanationWindow;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V
 	public final fun component1 ()Lio/mazewall/sbob/schema/JvmEffect;
@@ -184,8 +199,8 @@ public final class io/mazewall/sbob/core/ExplanationWindow : java/lang/Enum {
 public final class io/mazewall/sbob/core/ExplodedAotUniverse {
 	public static final field INSTANCE Lio/mazewall/sbob/core/ExplodedAotUniverse;
 	public final fun openExtractedLauncher (Ljava/nio/file/Path;)Lio/mazewall/sbob/core/ClasspathUniverse;
-	public final fun openPreNativeClasspath (Ljava/util/List;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/sbob/core/ClasspathUniverse;
-	public static synthetic fun openPreNativeClasspath$default (Lio/mazewall/sbob/core/ExplodedAotUniverse;Ljava/util/List;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/mazewall/sbob/core/ClasspathUniverse;
+	public final fun openPreNativeClasspath (Ljava/util/List;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;)Lio/mazewall/sbob/core/ClasspathUniverse;
+	public static synthetic fun openPreNativeClasspath$default (Lio/mazewall/sbob/core/ExplodedAotUniverse;Ljava/util/List;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;ILjava/lang/Object;)Lio/mazewall/sbob/core/ClasspathUniverse;
 }
 
 public final class io/mazewall/sbob/core/FatJarUniverse {
@@ -194,12 +209,62 @@ public final class io/mazewall/sbob/core/FatJarUniverse {
 	public static synthetic fun open$default (Lio/mazewall/sbob/core/FatJarUniverse;Ljava/nio/file/Path;Lio/mazewall/sbob/schema/PackagingLayout;ILjava/lang/Object;)Lio/mazewall/sbob/core/ClasspathUniverse;
 }
 
+public final class io/mazewall/sbob/core/FrameworkContribution {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljava/util/Map;Ljava/util/List;Ljava/util/List;Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;Ljava/util/List;Ljava/util/Set;Ljava/util/List;Ljava/util/Set;Ljava/util/List;Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;Ljava/util/List;Ljava/util/Set;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljava/util/Map;Ljava/util/List;Ljava/util/List;Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;Ljava/util/List;Ljava/util/Set;Ljava/util/List;Ljava/util/Set;Ljava/util/List;Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;Ljava/util/List;Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component10 ()Ljava/util/Set;
+	public final fun component11 ()Ljava/util/List;
+	public final fun component12 ()Ljava/util/Set;
+	public final fun component13 ()Ljava/util/List;
+	public final fun component14 ()Ljava/util/Set;
+	public final fun component15 ()Ljava/util/List;
+	public final fun component16 ()Ljava/util/Set;
+	public final fun component17 ()Ljava/util/Set;
+	public final fun component18 ()Ljava/util/Set;
+	public final fun component19 ()Ljava/util/List;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component20 ()Ljava/util/Set;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/util/Map;
+	public final fun component5 ()Ljava/util/Map;
+	public final fun component6 ()Ljava/util/List;
+	public final fun component7 ()Ljava/util/List;
+	public final fun component8 ()Ljava/util/Set;
+	public final fun component9 ()Ljava/util/Set;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljava/util/Map;Ljava/util/List;Ljava/util/List;Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;Ljava/util/List;Ljava/util/Set;Ljava/util/List;Ljava/util/Set;Ljava/util/List;Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;Ljava/util/List;Ljava/util/Set;)Lio/mazewall/sbob/core/FrameworkContribution;
+	public static synthetic fun copy$default (Lio/mazewall/sbob/core/FrameworkContribution;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljava/util/Map;Ljava/util/List;Ljava/util/List;Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;Ljava/util/List;Ljava/util/Set;Ljava/util/List;Ljava/util/Set;Ljava/util/List;Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;Ljava/util/List;Ljava/util/Set;ILjava/lang/Object;)Lio/mazewall/sbob/core/FrameworkContribution;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAdditionalEffects ()Ljava/util/Set;
+	public final fun getAdditionalLoggingXmlPaths ()Ljava/util/List;
+	public final fun getDefaultProfileName ()Ljava/lang/String;
+	public final fun getDiscoveredEndpoints ()Ljava/util/List;
+	public final fun getEntryClassInternal ()Ljava/lang/String;
+	public final fun getExemptReflectiveBootstrapOwners ()Ljava/util/Set;
+	public final fun getForbiddenJvmArgs ()Ljava/util/List;
+	public final fun getFrameworkMetadata ()Ljava/util/Map;
+	public final fun getIsolatedBuildToolClassPrefixes ()Ljava/util/Set;
+	public final fun getLauncherMainClass ()Ljava/lang/String;
+	public final fun getPhaseAInstantiatedClasses ()Ljava/util/Set;
+	public final fun getPhaseARootClasses ()Ljava/util/Set;
+	public final fun getReflectiveLookupWrappers ()Ljava/util/List;
+	public final fun getRequiredRuntimeProperties ()Ljava/util/Map;
+	public final fun getRuntimePropertiesResourcePaths ()Ljava/util/List;
+	public final fun getScheduledMethods ()Ljava/util/Set;
+	public final fun getScopedCandidates ()Ljava/util/List;
+	public final fun getSteadyStateRootMethods ()Ljava/util/Set;
+	public final fun getSynthesizedAnnotationInterfaces ()Ljava/util/Set;
+	public final fun getSyntheticGlueClasses ()Ljava/util/Set;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class io/mazewall/sbob/core/GeneratorOptions {
 	public static final field Companion Lio/mazewall/sbob/core/GeneratorOptions$Companion;
 	public static final field DEFAULT_MAX_CLASSFILE_MAJOR I
 	public fun <init> ()V
-	public fun <init> (Lio/mazewall/sbob/schema/PackagingLayout;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ZLio/mazewall/sbob/schema/ProfilePolicy;Ljava/util/List;ILio/mazewall/sbob/schema/LandlockTsyncPolicy;Lio/mazewall/sbob/schema/SbobWaivers;Ljava/time/LocalDate;Ljava/nio/file/Path;ZZLjava/util/List;Lio/mazewall/sbob/schema/LibraryCapabilityPolicy;)V
-	public synthetic fun <init> (Lio/mazewall/sbob/schema/PackagingLayout;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ZLio/mazewall/sbob/schema/ProfilePolicy;Ljava/util/List;ILio/mazewall/sbob/schema/LandlockTsyncPolicy;Lio/mazewall/sbob/schema/SbobWaivers;Ljava/time/LocalDate;Ljava/nio/file/Path;ZZLjava/util/List;Lio/mazewall/sbob/schema/LibraryCapabilityPolicy;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lio/mazewall/sbob/schema/PackagingLayout;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ZLio/mazewall/sbob/schema/ProfilePolicy;Ljava/util/List;ILio/mazewall/sbob/schema/LandlockTsyncPolicy;Lio/mazewall/sbob/schema/SbobWaivers;Ljava/time/LocalDate;Ljava/nio/file/Path;ZZLjava/util/List;Lio/mazewall/sbob/schema/LibraryCapabilityPolicy;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Z)V
+	public synthetic fun <init> (Lio/mazewall/sbob/schema/PackagingLayout;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ZLio/mazewall/sbob/schema/ProfilePolicy;Ljava/util/List;ILio/mazewall/sbob/schema/LandlockTsyncPolicy;Lio/mazewall/sbob/schema/SbobWaivers;Ljava/time/LocalDate;Ljava/nio/file/Path;ZZLjava/util/List;Lio/mazewall/sbob/schema/LibraryCapabilityPolicy;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Lio/mazewall/sbob/schema/PackagingLayout;
 	public final fun component10 ()Lio/mazewall/sbob/schema/LandlockTsyncPolicy;
 	public final fun component11 ()Lio/mazewall/sbob/schema/SbobWaivers;
@@ -209,7 +274,11 @@ public final class io/mazewall/sbob/core/GeneratorOptions {
 	public final fun component15 ()Z
 	public final fun component16 ()Ljava/util/List;
 	public final fun component17 ()Lio/mazewall/sbob/schema/LibraryCapabilityPolicy;
+	public final fun component18 ()Ljava/lang/String;
+	public final fun component19 ()Ljava/util/List;
 	public final fun component2 ()Ljava/lang/String;
+	public final fun component20 ()Ljava/util/List;
+	public final fun component21 ()Z
 	public final fun component3 ()Ljava/lang/String;
 	public final fun component4 ()Ljava/lang/String;
 	public final fun component5 ()Ljava/util/List;
@@ -217,14 +286,18 @@ public final class io/mazewall/sbob/core/GeneratorOptions {
 	public final fun component7 ()Lio/mazewall/sbob/schema/ProfilePolicy;
 	public final fun component8 ()Ljava/util/List;
 	public final fun component9 ()I
-	public final fun copy (Lio/mazewall/sbob/schema/PackagingLayout;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ZLio/mazewall/sbob/schema/ProfilePolicy;Ljava/util/List;ILio/mazewall/sbob/schema/LandlockTsyncPolicy;Lio/mazewall/sbob/schema/SbobWaivers;Ljava/time/LocalDate;Ljava/nio/file/Path;ZZLjava/util/List;Lio/mazewall/sbob/schema/LibraryCapabilityPolicy;)Lio/mazewall/sbob/core/GeneratorOptions;
-	public static synthetic fun copy$default (Lio/mazewall/sbob/core/GeneratorOptions;Lio/mazewall/sbob/schema/PackagingLayout;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ZLio/mazewall/sbob/schema/ProfilePolicy;Ljava/util/List;ILio/mazewall/sbob/schema/LandlockTsyncPolicy;Lio/mazewall/sbob/schema/SbobWaivers;Ljava/time/LocalDate;Ljava/nio/file/Path;ZZLjava/util/List;Lio/mazewall/sbob/schema/LibraryCapabilityPolicy;ILjava/lang/Object;)Lio/mazewall/sbob/core/GeneratorOptions;
+	public final fun copy (Lio/mazewall/sbob/schema/PackagingLayout;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ZLio/mazewall/sbob/schema/ProfilePolicy;Ljava/util/List;ILio/mazewall/sbob/schema/LandlockTsyncPolicy;Lio/mazewall/sbob/schema/SbobWaivers;Ljava/time/LocalDate;Ljava/nio/file/Path;ZZLjava/util/List;Lio/mazewall/sbob/schema/LibraryCapabilityPolicy;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Z)Lio/mazewall/sbob/core/GeneratorOptions;
+	public static synthetic fun copy$default (Lio/mazewall/sbob/core/GeneratorOptions;Lio/mazewall/sbob/schema/PackagingLayout;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ZLio/mazewall/sbob/schema/ProfilePolicy;Ljava/util/List;ILio/mazewall/sbob/schema/LandlockTsyncPolicy;Lio/mazewall/sbob/schema/SbobWaivers;Ljava/time/LocalDate;Ljava/nio/file/Path;ZZLjava/util/List;Lio/mazewall/sbob/schema/LibraryCapabilityPolicy;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ZILjava/lang/Object;)Lio/mazewall/sbob/core/GeneratorOptions;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAdapterJars ()Ljava/util/List;
 	public final fun getArchitectures ()Ljava/util/List;
 	public final fun getAssertVendor ()Z
 	public final fun getCompiledActiveProfiles ()Ljava/util/List;
 	public final fun getContainerJarPath ()Ljava/lang/String;
-	public final fun getEmbedSpringAotProperty ()Z
+	public final fun getDiscoverClasspathAdapters ()Z
+	public final fun getEmbedFrameworkProperties ()Z
+	public final fun getEntryClass ()Ljava/lang/String;
+	public final fun getFrameworkAdapters ()Ljava/util/List;
 	public final fun getLandlockTsyncPolicy ()Lio/mazewall/sbob/schema/LandlockTsyncPolicy;
 	public final fun getLibraryCapabilities ()Lio/mazewall/sbob/schema/LibraryCapabilityPolicy;
 	public final fun getMaxClassfileMajor ()I
@@ -512,6 +585,22 @@ public final class io/mazewall/sbob/core/ReconciledObservation$UnattributedAmbie
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class io/mazewall/sbob/core/ReflectiveLookupWrapper {
+	public fun <init> (Ljava/lang/String;Ljava/util/Set;Ljava/util/Set;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/Set;Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/util/Set;
+	public final fun component3 ()Ljava/util/Set;
+	public final fun copy (Ljava/lang/String;Ljava/util/Set;Ljava/util/Set;)Lio/mazewall/sbob/core/ReflectiveLookupWrapper;
+	public static synthetic fun copy$default (Lio/mazewall/sbob/core/ReflectiveLookupWrapper;Ljava/lang/String;Ljava/util/Set;Ljava/util/Set;ILjava/lang/Object;)Lio/mazewall/sbob/core/ReflectiveLookupWrapper;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLookupMethods ()Ljava/util/Set;
+	public final fun getOwnerInternal ()Ljava/lang/String;
+	public final fun getPresenceCheckMethods ()Ljava/util/Set;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class io/mazewall/sbob/core/RuntimeObservation {
 	public fun <init> (Ljava/lang/String;Ljava/util/Set;Ljava/util/List;Ljava/util/List;)V
 	public final fun component1 ()Ljava/lang/String;
@@ -584,6 +673,21 @@ public final class io/mazewall/sbob/core/SbobExplainReport {
 	public final fun toText ()Ljava/lang/String;
 }
 
+public abstract interface class io/mazewall/sbob/core/SbobFrameworkAdapter {
+	public abstract fun extract (Lio/mazewall/sbob/core/ClasspathUniverse;Lio/mazewall/sbob/core/GeneratorOptions;)Lio/mazewall/sbob/core/FrameworkContribution;
+	public abstract fun getId ()Ljava/lang/String;
+	public fun getPriority ()I
+	public fun isFrameworkGeneratedAppClass (Ljava/lang/String;I[B)Z
+	public abstract fun matches (Lio/mazewall/sbob/core/ClasspathUniverse;Lio/mazewall/sbob/core/GeneratorOptions;)Z
+	public fun preparePreSealEntries (Ljava/util/Map;Lio/mazewall/sbob/core/GeneratorOptions;)V
+}
+
+public final class io/mazewall/sbob/core/SbobFrameworkAdapter$DefaultImpls {
+	public static fun getPriority (Lio/mazewall/sbob/core/SbobFrameworkAdapter;)I
+	public static fun isFrameworkGeneratedAppClass (Lio/mazewall/sbob/core/SbobFrameworkAdapter;Ljava/lang/String;I[B)Z
+	public static fun preparePreSealEntries (Lio/mazewall/sbob/core/SbobFrameworkAdapter;Ljava/util/Map;Lio/mazewall/sbob/core/GeneratorOptions;)V
+}
+
 public final class io/mazewall/sbob/core/SbobGenerator {
 	public static final field DEFAULT_MAX_WITNESSES_PER_EFFECT I
 	public static final field INSTANCE Lio/mazewall/sbob/core/SbobGenerator;
@@ -595,6 +699,24 @@ public final class io/mazewall/sbob/core/SbobGenerator {
 	public static synthetic fun explainWithSinkSites$default (Lio/mazewall/sbob/core/SbobGenerator;Lio/mazewall/sbob/core/ClasspathUniverse;Lio/mazewall/sbob/core/GeneratorOptions;IILjava/lang/Object;)Lkotlin/Pair;
 	public final fun sinkSites (Lio/mazewall/sbob/core/ClasspathUniverse;Lio/mazewall/sbob/core/GeneratorOptions;)Lio/mazewall/sbob/core/SinkSiteManifest;
 	public static synthetic fun sinkSites$default (Lio/mazewall/sbob/core/SbobGenerator;Lio/mazewall/sbob/core/ClasspathUniverse;Lio/mazewall/sbob/core/GeneratorOptions;ILjava/lang/Object;)Lio/mazewall/sbob/core/SinkSiteManifest;
+}
+
+public final class io/mazewall/sbob/core/ScopedEntrypointCandidate {
+	public fun <init> (Ljava/lang/String;Lio/mazewall/sbob/core/MethodSignature;Lio/mazewall/sbob/schema/TriggerType;Ljava/util/Set;)V
+	public synthetic fun <init> (Ljava/lang/String;Lio/mazewall/sbob/core/MethodSignature;Lio/mazewall/sbob/schema/TriggerType;Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lio/mazewall/sbob/core/MethodSignature;
+	public final fun component3 ()Lio/mazewall/sbob/schema/TriggerType;
+	public final fun component4 ()Ljava/util/Set;
+	public final fun copy (Ljava/lang/String;Lio/mazewall/sbob/core/MethodSignature;Lio/mazewall/sbob/schema/TriggerType;Ljava/util/Set;)Lio/mazewall/sbob/core/ScopedEntrypointCandidate;
+	public static synthetic fun copy$default (Lio/mazewall/sbob/core/ScopedEntrypointCandidate;Ljava/lang/String;Lio/mazewall/sbob/core/MethodSignature;Lio/mazewall/sbob/schema/TriggerType;Ljava/util/Set;ILjava/lang/Object;)Lio/mazewall/sbob/core/ScopedEntrypointCandidate;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getExplicitAllowedEffects ()Ljava/util/Set;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getMethod ()Lio/mazewall/sbob/core/MethodSignature;
+	public final fun getTriggerType ()Lio/mazewall/sbob/schema/TriggerType;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class io/mazewall/sbob/core/SealVerifier {
@@ -834,7 +956,8 @@ public final class io/mazewall/sbob/core/UnsummarizedLibraryReport {
 }
 
 public final class io/mazewall/sbob/core/VerifiedSealBundle {
-	public fun <init> (Lio/mazewall/sbob/schema/PackagingLayout;Lio/mazewall/sbob/schema/SbobSealManifest;Lio/mazewall/sbob/schema/RuntimeProfileDocument;Lio/mazewall/sbob/schema/SbobJvmProfile;Ljava/util/Set;Ljava/util/Set;Ljava/util/Map;Ljava/lang/String;)V
+	public fun <init> (Lio/mazewall/sbob/schema/PackagingLayout;Lio/mazewall/sbob/schema/SbobSealManifest;Lio/mazewall/sbob/schema/RuntimeProfileDocument;Lio/mazewall/sbob/schema/SbobJvmProfile;Ljava/util/Set;Ljava/util/Set;Ljava/util/Map;Ljava/util/Map;)V
+	public synthetic fun <init> (Lio/mazewall/sbob/schema/PackagingLayout;Lio/mazewall/sbob/schema/SbobSealManifest;Lio/mazewall/sbob/schema/RuntimeProfileDocument;Lio/mazewall/sbob/schema/SbobJvmProfile;Ljava/util/Set;Ljava/util/Set;Ljava/util/Map;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Lio/mazewall/sbob/schema/PackagingLayout;
 	public final fun component2 ()Lio/mazewall/sbob/schema/SbobSealManifest;
 	public final fun component3 ()Lio/mazewall/sbob/schema/RuntimeProfileDocument;
@@ -842,18 +965,18 @@ public final class io/mazewall/sbob/core/VerifiedSealBundle {
 	public final fun component5 ()Ljava/util/Set;
 	public final fun component6 ()Ljava/util/Set;
 	public final fun component7 ()Ljava/util/Map;
-	public final fun component8 ()Ljava/lang/String;
-	public final fun copy (Lio/mazewall/sbob/schema/PackagingLayout;Lio/mazewall/sbob/schema/SbobSealManifest;Lio/mazewall/sbob/schema/RuntimeProfileDocument;Lio/mazewall/sbob/schema/SbobJvmProfile;Ljava/util/Set;Ljava/util/Set;Ljava/util/Map;Ljava/lang/String;)Lio/mazewall/sbob/core/VerifiedSealBundle;
-	public static synthetic fun copy$default (Lio/mazewall/sbob/core/VerifiedSealBundle;Lio/mazewall/sbob/schema/PackagingLayout;Lio/mazewall/sbob/schema/SbobSealManifest;Lio/mazewall/sbob/schema/RuntimeProfileDocument;Lio/mazewall/sbob/schema/SbobJvmProfile;Ljava/util/Set;Ljava/util/Set;Ljava/util/Map;Ljava/lang/String;ILjava/lang/Object;)Lio/mazewall/sbob/core/VerifiedSealBundle;
+	public final fun component8 ()Ljava/util/Map;
+	public final fun copy (Lio/mazewall/sbob/schema/PackagingLayout;Lio/mazewall/sbob/schema/SbobSealManifest;Lio/mazewall/sbob/schema/RuntimeProfileDocument;Lio/mazewall/sbob/schema/SbobJvmProfile;Ljava/util/Set;Ljava/util/Set;Ljava/util/Map;Ljava/util/Map;)Lio/mazewall/sbob/core/VerifiedSealBundle;
+	public static synthetic fun copy$default (Lio/mazewall/sbob/core/VerifiedSealBundle;Lio/mazewall/sbob/schema/PackagingLayout;Lio/mazewall/sbob/schema/SbobSealManifest;Lio/mazewall/sbob/schema/RuntimeProfileDocument;Lio/mazewall/sbob/schema/SbobJvmProfile;Ljava/util/Set;Ljava/util/Set;Ljava/util/Map;Ljava/util/Map;ILjava/lang/Object;)Lio/mazewall/sbob/core/VerifiedSealBundle;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAllowedClasses ()Ljava/util/Set;
 	public final fun getAllowedProxyTuples ()Ljava/util/Set;
+	public final fun getArchiveRuntimeProperties ()Ljava/util/Map;
 	public final fun getBaseProfile ()Lio/mazewall/sbob/schema/RuntimeProfileDocument;
 	public final fun getJvmProfile ()Lio/mazewall/sbob/schema/SbobJvmProfile;
 	public final fun getLayout ()Lio/mazewall/sbob/schema/PackagingLayout;
 	public final fun getLoaderClassDigests ()Ljava/util/Map;
 	public final fun getSealManifest ()Lio/mazewall/sbob/schema/SbobSealManifest;
-	public final fun getSpringPropertiesContent ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

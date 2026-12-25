@@ -460,15 +460,13 @@ class SbobCliTest {
     }
 
     @Test
-    fun `fails closed on non-AOT JARs tampered seals and invalid invocations`(
+    fun `handles universal JARs without adapters and fails closed on tampered seals and invalid invocations`(
         @TempDir tmp: Path,
     ) {
-        val noAotJar = buildMinimalBoot4AotJar(tmp.resolve("no-aot.jar"), includeAot = false)
-        val (noAotCode, _, noAotErr) = runCli(
-            listOf("generate", "--jar", noAotJar.toString(), "--output-dir", tmp.resolve("out").toString()),
+        val universalNestedJar = buildMinimalBoot4AotJar(tmp.resolve("universal-nested.jar"), includeAot = false)
+        assertCliSuccess(
+            listOf("generate", "--jar", universalNestedJar.toString(), "--output-dir", tmp.resolve("out").toString()),
         )
-        assertEquals(ExitCode.ERR_MISSING_SPRING_AOT.code, noAotCode)
-        assertTrue(noAotErr.contains("ERR_MISSING_SPRING_AOT"))
 
         val rawJar = buildMinimalBoot4AotJar(tmp.resolve("ok.jar"), includeAot = true)
         val sealedJar = tmp.resolve("sealed.jar")
@@ -502,7 +500,7 @@ class SbobCliTest {
         val classesDir = tmp.resolve("pre-native")
         writeExplodedPreNativeClasses(classesDir)
         val waiversFile = tmp.resolve("waivers.yaml")
-        Files.writeString(waiversFile, "schemaVersion: \"1.5.3\"\nwaivers: []\n")
+        Files.writeString(waiversFile, "schemaVersion: \"1.6.0\"\nwaivers: []\n")
 
         val nativeOut = tmp.resolve("native-out")
         assertCliSuccess(
@@ -510,7 +508,7 @@ class SbobCliTest {
                 "generate",
                 "--classes-dir",
                 classesDir.toString(),
-                "--start-class",
+                "--entry-class",
                 "com.acme.orders.OrderApp",
                 "--packaging-layout",
                 "native-binary",
@@ -524,7 +522,7 @@ class SbobCliTest {
                 waiversFile.toString(),
                 "--reference-date",
                 "2026-12-01",
-                "--embed-spring-aot-property=false",
+                "--embed-framework-properties=false",
                 "--output-dir",
                 nativeOut.toString(),
             ),
@@ -575,7 +573,7 @@ class SbobCliTest {
                 "generate",
                 "--classes-dir",
                 classesDir.toString(),
-                "--start-class",
+                "--entry-class",
                 "com.acme.orders.OrderApp",
                 "--packaging-layout",
                 "native-binary",
@@ -615,6 +613,36 @@ class SbobCliTest {
             ),
         )
         assertCliSuccess(listOf("verify-digest", "--native-binary", embeddedFromClasses.toString()))
+
+        val plainJar = tmp.resolve("plain-cli.jar")
+        val cf = java.lang.classfile.ClassFile
+            .of()
+        val mainBytes =
+            cf.build(
+                java.lang.constant.ClassDesc
+                .ofInternalName("com/acme/PlainCliApp"),
+            ) { cb ->
+                cb.withVersion(69, 0)
+                cb.withFlags(java.lang.classfile.ClassFile.ACC_PUBLIC)
+                cb.withSuperclass(java.lang.constant.ConstantDescs.CD_Object)
+                cb.withMethodBody(
+                    "main",
+                    java.lang.constant.MethodTypeDesc
+                        .ofDescriptor("([Ljava/lang/String;)V"),
+                    java.lang.classfile.ClassFile.ACC_PUBLIC or java.lang.classfile.ClassFile.ACC_STATIC,
+                ) { code -> code.return_() }
+            }
+        java.util.jar.JarOutputStream(Files.newOutputStream(plainJar)).use { jos ->
+            putEntry(
+                jos,
+                "META-INF/MANIFEST.MF",
+                "Manifest-Version: 1.0\r\nMain-Class: com.acme.PlainCliApp\r\n\r\n".toByteArray(StandardCharsets.UTF_8),
+            )
+            putEntry(jos, "com/acme/PlainCliApp.class", mainBytes)
+        }
+        val plainSealed = tmp.resolve("plain-cli-sealed.jar")
+        assertCliSuccess(listOf("seal-jar", "--input-jar", plainJar.toString(), "--output-jar", plainSealed.toString()))
+        assertTrue(assertCliSuccess(listOf("verify-digest", "--jar", plainSealed.toString())).contains("VERIFIED plain-cli.jar"))
 
         val autoSidecar = io.mazewall.sbob.core.NativeBinarySealer
             .defaultDetachedSealPath(rawBin)

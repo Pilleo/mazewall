@@ -165,14 +165,14 @@ class SbobExplainTest {
                         },
                     "com/acme/OrderController" to
                         buildClass(cf, "com/acme/OrderController") { cb ->
-                            val getMapping =
-                                RuntimeVisibleAnnotationsAttribute.of(
+                            val scopeAnn =
+                                java.lang.classfile.attribute.RuntimeInvisibleAnnotationsAttribute.of(
                                     java.lang.classfile.Annotation.of(
-                                        ClassDesc.ofInternalName("org/springframework/web/bind/annotation/GetMapping"),
+                                        ClassDesc.ofInternalName("io/mazewall/sbob/annotations/SbobScope"),
                                     ),
                                 )
                             cb.withMethod("handle", ConstantDescs.MTD_void, ClassFile.ACC_PUBLIC) { mb ->
-                                mb.with(getMapping)
+                                mb.with(scopeAnn)
                                 mb.withCode { code ->
                                     code.invokestatic(ClassDesc.ofInternalName("org/acme/exec/Runner"), "exec", ConstantDescs.MTD_void)
                                     code.return_()

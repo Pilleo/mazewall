@@ -52,6 +52,12 @@ public class BytecodeGuardEngine(
     private val allowedHiddenHosts: Set<String> = bundle.jvmProfile.classUniverse.hiddenClassLambdaHosts
         .toSet()
 
+    /** Returns `true` when the sealed archive records a nested launcher classloader digest set. */
+    public fun hasNestedLoader(): Boolean = bundle.loaderClassDigests.isNotEmpty()
+
+    /** Returns `true` when [internalName] is a sealed nested launcher class recorded in `sbob-loader.sha256`. */
+    public fun isRecordedLoaderClass(internalName: String?): Boolean = internalName != null && internalName in bundle.loaderClassDigests
+
     /** Validates a single JVM class-load event and returns [ClassLoadDecision]. */
     public fun evaluate(request: ClassLoadRequest): ClassLoadDecision {
         val rawName = request.internalClassName ?: "io/mazewall/sbob/poison/UnnamedClass"
@@ -90,9 +96,12 @@ public class BytecodeGuardEngine(
         request: ClassLoadRequest,
         internalName: String,
     ): ClassLoadDecision {
+        if (bundle.loaderClassDigests.isEmpty()) {
+            return evaluateLaunchedClassLoader(request, internalName)
+        }
         val proxyIfaces = request.proxyInterfaces
         return when {
-            internalName.startsWith(BOOT_LOADER_PREFIX) -> verifyLoaderClassDigest(internalName, request.classfileBytes)
+            internalName in bundle.loaderClassDigests -> verifyLoaderClassDigest(internalName, request.classfileBytes)
             proxyIfaces != null -> evaluateProxyInterfaces(internalName, proxyIfaces)
             else -> poison(internalName, "Unauthorized non-loader class on AppClassLoader: '$internalName'")
         }
@@ -104,7 +113,7 @@ public class BytecodeGuardEngine(
     ): ClassLoadDecision {
         val expectedSha =
             bundle.loaderClassDigests[internalName]
-                ?: return poison(internalName, "Unexpected Spring Boot loader class not in sbob-loader.sha256: '$internalName'")
+                ?: return poison(internalName, "Unexpected loader class not in sbob-loader.sha256: '$internalName'")
         val actualSha = Sha256.hex(classfileBytes)
         return if (actualSha == expectedSha) {
             ClassLoadDecision.Allow
@@ -170,8 +179,4 @@ public class BytecodeGuardEngine(
             reason = reason,
             poisonBytes = PoisonClassBuilder.buildPoisonClassBytes(internalName, reason),
         )
-
-    private companion object {
-        const val BOOT_LOADER_PREFIX = "org/springframework/boot/loader/"
-    }
 }

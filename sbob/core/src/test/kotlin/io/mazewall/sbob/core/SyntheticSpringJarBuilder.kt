@@ -23,8 +23,8 @@ import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 
 /**
- * Offline test helper synthesizing Spring Boot 4 AOT Fat JARs, nested dependency JARs,
- * and exploded directories using OpenJDK 25 `java.lang.classfile`.
+ * Offline test helper synthesizing plain flat JVM JARs, nested-launcher Fat JARs,
+ * nested dependency JARs, and exploded directories using OpenJDK 25 `java.lang.classfile`.
  */
 object SyntheticSpringJarBuilder {
     const val DEFAULT_START_CLASS = "com/acme/orders/OrderApplication"
@@ -32,14 +32,15 @@ object SyntheticSpringJarBuilder {
 
     class Spec(
         var mainClass: String = JAR_LAUNCHER,
-        var springBootVersion: String = "4.2.0",
+        var springBootVersion: String? = null,
         var startClass: String? = DEFAULT_START_CLASS,
-        var includeAotInitializer: Boolean = true,
+        var includeAotInitializer: Boolean = false,
         var includeLoaderClass: Boolean = true,
     ) {
         val appClasses = linkedMapOf<String, ByteArray>()
         val libJars = linkedMapOf<String, MutableMap<String, ByteArray>>()
         val extraEntries = linkedMapOf<String, ByteArray>()
+        val extraManifestAttributes = linkedMapOf<String, String>()
 
         fun appClass(
             internalName: String,
@@ -87,6 +88,45 @@ object SyntheticSpringJarBuilder {
         ) {
             extraEntries[entryPath] = bytes
         }
+    }
+
+    fun buildPlainJar(
+        outputJar: Path,
+        mainClass: String? = "com.acme.PlainApp",
+        configure: Spec.() -> Unit = {},
+    ): Path {
+        val spec =
+            Spec(
+                mainClass = mainClass.orEmpty(),
+                springBootVersion = null,
+                startClass = mainClass?.replace('.', '/'),
+                includeAotInitializer = false,
+                includeLoaderClass = false,
+            ).apply(configure)
+        if (mainClass != null) {
+            val internal = mainClass.replace('.', '/')
+            if ("$internal.class" !in spec.appClasses) {
+                spec.appClass(internal) { cb ->
+                    addVoidMethod(cb, "main", "([Ljava/lang/String;)V") { code -> code.return_() }
+                }
+            }
+        }
+        val lines =
+            buildList {
+                add("Manifest-Version: 1.0")
+                if (mainClass != null) {
+                    add("Main-Class: $mainClass")
+                }
+                for ((k, v) in spec.extraManifestAttributes) {
+                    add("$k: $v")
+                }
+            }
+        val entries = linkedMapOf<String, ByteArray>()
+        entries["META-INF/MANIFEST.MF"] = lines.joinToString("\r\n", postfix = "\r\n\r\n").toByteArray(StandardCharsets.UTF_8)
+        entries.putAll(spec.appClasses)
+        entries.putAll(spec.extraEntries)
+        writeJar(outputJar, entries)
+        return outputJar
     }
 
     fun buildFatJar(
@@ -273,11 +313,58 @@ object SyntheticSpringJarBuilder {
         val lines = buildList {
             add("Manifest-Version: 1.0")
             add("Main-Class: ${spec.mainClass}")
-            add("Spring-Boot-Version: ${spec.springBootVersion}")
+            spec.springBootVersion?.let { add("Spring-Boot-Version: $it") }
             spec.startClass?.let { add("Start-Class: ${it.replace('/', '.')}") }
+            for ((k, v) in spec.extraManifestAttributes) {
+                add("$k: $v")
+            }
         }
         return lines.joinToString("\r\n", postfix = "\r\n\r\n").toByteArray(StandardCharsets.UTF_8)
     }
+
+    fun testAdapter(
+        id: String = "test-adapter",
+        priority: Int = 10,
+        matchesFn: (ClasspathUniverse, GeneratorOptions) -> Boolean = { _, _ -> true },
+        preSealFn: (MutableMap<String, ByteArray>, GeneratorOptions) -> Unit = { _, _ -> },
+        generatedClassFn: (String, Int, ByteArray) -> Boolean = { _, _, _ -> false },
+        extractFn: (ClasspathUniverse, GeneratorOptions) -> FrameworkContribution = { universe, options ->
+            FrameworkContribution(
+                entryClassInternal =
+                    options.entryClass?.replace('.', '/')
+                        ?: universe.mainAttributes["Start-Class"]?.replace('.', '/')
+                        ?: universe.mainAttributes["Main-Class"]?.replace('.', '/')
+                        ?: DEFAULT_START_CLASS,
+            )
+        },
+    ): SbobFrameworkAdapter =
+        object : SbobFrameworkAdapter {
+            override val id: String = id
+            override val priority: Int = priority
+
+            override fun matches(
+                universe: ClasspathUniverse,
+                options: GeneratorOptions,
+            ): Boolean = matchesFn(universe, options)
+
+            override fun preparePreSealEntries(
+                entries: MutableMap<String, ByteArray>,
+                options: GeneratorOptions,
+            ) {
+                preSealFn(entries, options)
+            }
+
+            override fun isFrameworkGeneratedAppClass(
+                internalName: String,
+                classfileMajor: Int,
+                classBytes: ByteArray,
+            ): Boolean = generatedClassFn(internalName, classfileMajor, classBytes)
+
+            override fun extract(
+                universe: ClasspathUniverse,
+                options: GeneratorOptions,
+            ): FrameworkContribution = extractFn(universe, options)
+        }
 
     private fun buildPlainJarBytes(entries: Map<String, ByteArray>): ByteArray {
         val baos = ByteArrayOutputStream()

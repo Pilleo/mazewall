@@ -22,11 +22,10 @@ public interface SbobExtension {
     public val containerJarPath: Property<String>
     public val nativeBinaryPath: Property<String>
     public val profileName: Property<String>
-    public val startClass: Property<String>
-    public val springBootVersion: Property<String>
+    public val entryClass: Property<String>
     public val waiversFile: RegularFileProperty
     public val assertVendor: Property<Boolean>
-    public val embedSpringAotProperty: Property<Boolean>
+    public val embedFrameworkProperties: Property<Boolean>
     public val strictLibraryClassLoading: Property<Boolean>
     public val referenceDateUtc: Property<String>
     public val jlinkOutputDir: Property<String>
@@ -38,6 +37,7 @@ public interface SbobExtension {
     public val admissionDraftFile: RegularFileProperty
     public val classesDirs: ConfigurableFileCollection
     public val dependencyJars: ConfigurableFileCollection
+    public val adapterClasspath: ConfigurableFileCollection
     public val metadataRepos: ConfigurableFileCollection
 
     @get:Nested

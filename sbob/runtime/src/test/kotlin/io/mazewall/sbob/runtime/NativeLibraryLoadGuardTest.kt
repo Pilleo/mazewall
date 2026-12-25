@@ -29,9 +29,7 @@ class NativeLibraryLoadGuardTest {
                         jarName = "orders.jar",
                         unsealedArchiveSha256 = "0".repeat(SHA_LEN),
                         canonicalContentSha256 = "0".repeat(SHA_LEN),
-                        springBootVersion = "4.2.0",
-                        startClass = "com/acme/App",
-                        aotInitializer = "com/acme/AppInit",
+                        entryClass = "com/acme/App",
                         analysisJdk = SbobJvmProfile.AnalysisJdk("25.0.5", "linux", "amd64"),
                     ),
                 runtimeInvariants =

@@ -30,7 +30,7 @@ class JvmRuntimeFlagValidatorTest {
             profile,
             StartupFlagCheckInput(
                 vmArgs = listOf("-XX:AOTMode=off", "-Xshare:off", "-XX:+UseZGC"),
-                springPropertiesContent = "spring.aot.enabled=true\n",
+                archiveProperties = mapOf("framework.aot.enabled" to "true"),
             ),
         )
 
@@ -41,7 +41,7 @@ class JvmRuntimeFlagValidatorTest {
                         profile,
                         StartupFlagCheckInput(
                             vmArgs = listOf(badFlag),
-                            springPropertiesContent = "spring.aot.enabled=true\n",
+                            archiveProperties = mapOf("framework.aot.enabled" to "true"),
                         ),
                     )
                 }
@@ -50,25 +50,25 @@ class JvmRuntimeFlagValidatorTest {
     }
 
     @Test
-    fun `enforces spring aot precedence and rejects PropertiesLauncher external properties`() {
+    fun `enforces required runtime property precedence and rejects external loader path properties`() {
         val profile = sampleProfile()
         JvmRuntimeFlagValidator.validateStartup(
             profile,
             StartupFlagCheckInput(
                 vmArgs = emptyList(),
-                systemProperties = mapOf("spring.aot.enabled" to "true"),
-                springPropertiesContent = null,
+                systemProperties = mapOf("framework.aot.enabled" to "true"),
+                archiveProperties = emptyMap(),
             ),
         )
 
-        val missingAot =
+        val missingProp =
             assertThrows<SbobFailureException> {
                 JvmRuntimeFlagValidator.validateStartup(
                     profile,
-                    StartupFlagCheckInput(vmArgs = emptyList(), springPropertiesContent = null),
+                    StartupFlagCheckInput(vmArgs = emptyList(), archiveProperties = emptyMap()),
                 )
             }
-        assertEquals(ExitCode.ERR_MISSING_SPRING_AOT, missingAot.exitCode)
+        assertEquals(ExitCode.ERR_MISSING_ENTRYPOINT_CONTRACT, missingProp.exitCode)
 
         val overriddenFalse =
             assertThrows<SbobFailureException> {
@@ -76,12 +76,12 @@ class JvmRuntimeFlagValidatorTest {
                     profile,
                     StartupFlagCheckInput(
                         vmArgs = emptyList(),
-                        systemProperties = mapOf("spring.aot.enabled" to "false"),
-                        springPropertiesContent = "spring.aot.enabled=true\n",
+                        systemProperties = mapOf("framework.aot.enabled" to "false"),
+                        archiveProperties = mapOf("framework.aot.enabled" to "true"),
                     ),
                 )
             }
-        assertEquals(ExitCode.ERR_MISSING_SPRING_AOT, overriddenFalse.exitCode)
+        assertEquals(ExitCode.ERR_MISSING_ENTRYPOINT_CONTRACT, overriddenFalse.exitCode)
 
         val loaderInjected =
             assertThrows<SbobFailureException> {
@@ -90,11 +90,17 @@ class JvmRuntimeFlagValidatorTest {
                     StartupFlagCheckInput(
                         vmArgs = emptyList(),
                         systemProperties = mapOf("loader.path" to "/tmp/plugins"),
-                        springPropertiesContent = "spring.aot.enabled=true\n",
+                        archiveProperties = mapOf("framework.aot.enabled" to "true"),
                     ),
                 )
             }
         assertEquals(ExitCode.ERR_UNSUPPORTED_LAUNCHER, loaderInjected.exitCode)
+
+        val universalProfile = sampleProfile(requiredRuntimeProperties = emptyMap())
+        JvmRuntimeFlagValidator.validateStartup(
+            universalProfile,
+            StartupFlagCheckInput(vmArgs = emptyList(), archiveProperties = emptyMap()),
+        )
     }
 
     @Test
@@ -113,7 +119,7 @@ class JvmRuntimeFlagValidatorTest {
                         "-Xlog:gc*:stderr",
                         "-XX:StartFlightRecording=disk=false",
                     ),
-                springPropertiesContent = "spring.aot.enabled=true\n",
+                archiveProperties = mapOf("framework.aot.enabled" to "true"),
             ),
         )
 
@@ -150,7 +156,7 @@ class JvmRuntimeFlagValidatorTest {
                         profileW1,
                         StartupFlagCheckInput(
                             vmArgs = listOf(writerFlag),
-                            springPropertiesContent = "spring.aot.enabled=true\n",
+                            archiveProperties = mapOf("framework.aot.enabled" to "true"),
                         ),
                     )
                 }
@@ -169,7 +175,7 @@ class JvmRuntimeFlagValidatorTest {
                         profileW1,
                         StartupFlagCheckInput(
                             vmArgs = emptyList(),
-                            springPropertiesContent = "spring.aot.enabled=true\n",
+                            archiveProperties = mapOf("framework.aot.enabled" to "true"),
                             diagnosticFlags = diagMap,
                         ),
                     )
@@ -181,14 +187,14 @@ class JvmRuntimeFlagValidatorTest {
             sampleProfile(writeProfile = WriteProfile.W2),
             StartupFlagCheckInput(
                 vmArgs = listOf("-Xlog:gc*:file=/var/log/app/gc.log", "-XX:+HeapDumpOnOutOfMemoryError"),
-                springPropertiesContent = "spring.aot.enabled=true\n",
+                archiveProperties = mapOf("framework.aot.enabled" to "true"),
             ),
         )
         JvmRuntimeFlagValidator.validateStartup(
             profileW1,
             StartupFlagCheckInput(
                 vmArgs = listOf("-XX:HeapDumpPath=/var/dumps/app.hprof"),
-                springPropertiesContent = "spring.aot.enabled=true\n",
+                archiveProperties = mapOf("framework.aot.enabled" to "true"),
                 writableOverridePaths = setOf(Path.of("/var/dumps")),
             ),
         )
@@ -226,6 +232,7 @@ class JvmRuntimeFlagValidatorTest {
         writeProfile: WriteProfile = WriteProfile.W1,
         profilePolicy: ProfilePolicy = ProfilePolicy.CONFIG_ONLY,
         compiledProfiles: List<String> = emptyList(),
+        requiredRuntimeProperties: Map<String, String> = mapOf("framework.aot.enabled" to "true"),
     ): SbobJvmProfile {
         val (absent, drops) =
             when (writeProfile) {
@@ -243,13 +250,12 @@ class JvmRuntimeFlagValidatorTest {
                     jarName = "orders.jar",
                     unsealedArchiveSha256 = zeroSha,
                     canonicalContentSha256 = zeroSha,
-                    springBootVersion = "4.2.0",
-                    startClass = "com/acme/orders/OrderApplication",
-                    aotInitializer = "com/acme/orders/OrderApplication__ApplicationContextInitializer",
+                    entryClass = "com/acme/orders/OrderApplication",
                     analysisJdk = SbobJvmProfile.AnalysisJdk("25.0.5", "linux", "amd64"),
                 ),
             runtimeInvariants =
                 SbobJvmProfile.RuntimeInvariants(
+                    requiredRuntimeProperties = requiredRuntimeProperties,
                     profilePolicy = profilePolicy,
                     compiledActiveProfiles = compiledProfiles,
                 ),

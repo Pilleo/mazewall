@@ -24,13 +24,15 @@ internal object TaskOptionsMapper {
         val profileName: String? = null,
         val waiversFile: File? = null,
         val assertVendor: Boolean = false,
-        val embedSpringAotProperty: Boolean = true,
+        val embedFrameworkProperties: Boolean = true,
         val strictLibraryClassLoading: Boolean = false,
         val referenceDateRaw: String? = null,
         val metadataRepos: List<Path> = emptyList(),
         val useBuiltinLibrarySummaries: Boolean = true,
         val libraryCapabilitiesFile: File? = null,
         val libraryCapabilityOverrides: List<String> = emptyList(),
+        val entryClass: String? = null,
+        val adapterJars: List<Path> = emptyList(),
     )
 
     fun buildOptions(request: OptionsRequest): GeneratorOptions {
@@ -54,10 +56,12 @@ internal object TaskOptionsMapper {
             assertVendor = request.assertVendor,
             waivers = waivers,
             referenceDateUtc = refDate,
-            embedSpringAotProperty = request.embedSpringAotProperty,
+            embedFrameworkProperties = request.embedFrameworkProperties,
             strictLibraryClassLoading = request.strictLibraryClassLoading,
             metadataRepos = request.metadataRepos,
             libraryCapabilities = buildLibraryPolicy(request),
+            entryClass = request.entryClass,
+            adapterJars = request.adapterJars,
         )
     }
 

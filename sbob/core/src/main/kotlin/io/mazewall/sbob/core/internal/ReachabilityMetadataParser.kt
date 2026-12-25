@@ -16,7 +16,7 @@ import java.nio.file.Path
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
 /**
- * Parses unified GraalVM / Spring Boot `reachability-metadata.json` files
+ * Parses unified GraalVM `reachability-metadata.json` files
  * supporting both `condition.typeReached` and legacy `condition.typeReachable`.
  */
 internal object ReachabilityMetadataParser {

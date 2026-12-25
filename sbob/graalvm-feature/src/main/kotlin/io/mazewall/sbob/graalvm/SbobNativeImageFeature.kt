@@ -61,16 +61,16 @@ public class SbobNativeImageFeature : Feature {
                 "Property '$PROP_CLASSES_DIRS' must contain at least one directory path",
             )
         }
-        val startClass =
-            System.getProperty(PROP_START_CLASS)?.takeIf { it.isNotBlank() }
+        val entryClass =
+            (System.getProperty(PROP_ENTRY_CLASS) ?: System.getProperty(PROP_START_CLASS))?.takeIf { it.isNotBlank() }
                 ?: throw SbobFailureException(
                     ExitCode.ERR_INVALID_CONFIGURATION,
-                    "Property '$PROP_START_CLASS' is required when '$PROP_CLASSES_DIRS' is configured",
+                    "Property '$PROP_ENTRY_CLASS' is required when '$PROP_CLASSES_DIRS' is configured",
                 )
         return ExplodedAotUniverse.openPreNativeClasspath(
             classesDirs = classDirs,
             dependencyJars = emptyList(),
-            startClass = startClass,
+            entryClass = entryClass,
         )
     }
 
@@ -78,6 +78,7 @@ public class SbobNativeImageFeature : Feature {
         public const val PROP_OUTPUT_DIR: String = "sbob.graalvm.outputDir"
         public const val PROP_CLASSES_DIRS: String = "sbob.graalvm.classesDirs"
         public const val PROP_NATIVE_BINARY_PATH: String = "sbob.graalvm.binaryPath"
+        public const val PROP_ENTRY_CLASS: String = "sbob.graalvm.entryClass"
         public const val PROP_START_CLASS: String = "sbob.graalvm.startClass"
         public const val PROP_PROFILE_NAME: String = "sbob.graalvm.profileName"
 

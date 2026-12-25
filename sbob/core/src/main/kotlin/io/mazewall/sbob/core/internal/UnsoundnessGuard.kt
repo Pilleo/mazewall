@@ -25,7 +25,7 @@ internal object UnsoundnessGuard {
     )
 
     private data class VerifyContext(
-        val aotGraph: AotBeanGraphExtractor.ExtractedAotGraph,
+        val appGraph: UniversalEntrypointExtractor.ExtractedApplicationGraph,
         val reachability: ReachabilityMetadataParser.ParsedMetadata,
         val callGraph: RtaCallGraphEngine.RtaCallGraphView,
         val waivers: SbobWaivers,
@@ -36,7 +36,7 @@ internal object UnsoundnessGuard {
 
     fun verify(
         findings: List<EscapeFinding>,
-        aotGraph: AotBeanGraphExtractor.ExtractedAotGraph,
+        appGraph: UniversalEntrypointExtractor.ExtractedApplicationGraph,
         reachability: ReachabilityMetadataParser.ParsedMetadata,
         callGraph: RtaCallGraphEngine.RtaCallGraphView,
         waivers: SbobWaivers,
@@ -48,7 +48,7 @@ internal object UnsoundnessGuard {
 
         val ctx =
             VerifyContext(
-                aotGraph = aotGraph,
+                appGraph = appGraph,
                 reachability = reachability,
                 callGraph = callGraph,
                 waivers = waivers,
@@ -105,10 +105,10 @@ internal object UnsoundnessGuard {
         ctx: VerifyContext,
     ) {
         if (finding.isApplicationCode || ctx.strictLibraryClassLoading || finding.targetsJdkSinkClass) {
-            verifyReflectionFinding(finding, ctx.aotGraph, ctx.reachability, ctx.callGraph, ctx.waivers, ctx.applied)
+            verifyReflectionFinding(finding, ctx.appGraph, ctx.reachability, ctx.callGraph, ctx.waivers, ctx.applied)
             return
         }
-        val annotatedTargets = ctx.aotGraph.reflectiveCallerBindings[finding.caller]
+        val annotatedTargets = ctx.appGraph.reflectiveCallerBindings[finding.caller]
         if (annotatedTargets != null &&
             annotatedTargets.isNotEmpty() &&
             annotatedTargets.all { it in ctx.reachability.allRegisteredReflectionTargets }
@@ -131,10 +131,10 @@ internal object UnsoundnessGuard {
         ctx: VerifyContext,
     ) {
         if (finding.isApplicationCode || ctx.strictLibraryClassLoading) {
-            verifyReflectionFinding(finding, ctx.aotGraph, ctx.reachability, ctx.callGraph, ctx.waivers, ctx.applied)
+            verifyReflectionFinding(finding, ctx.appGraph, ctx.reachability, ctx.callGraph, ctx.waivers, ctx.applied)
             return
         }
-        val annotatedTargets = ctx.aotGraph.reflectiveCallerBindings[finding.caller]
+        val annotatedTargets = ctx.appGraph.reflectiveCallerBindings[finding.caller]
         if (annotatedTargets != null &&
             annotatedTargets.isNotEmpty() &&
             annotatedTargets.all { it in ctx.reachability.allRegisteredReflectionTargets }
@@ -198,13 +198,13 @@ internal object UnsoundnessGuard {
 
     private fun verifyReflectionFinding(
         finding: EscapeFinding,
-        aotGraph: AotBeanGraphExtractor.ExtractedAotGraph,
+        appGraph: UniversalEntrypointExtractor.ExtractedApplicationGraph,
         reachability: ReachabilityMetadataParser.ParsedMetadata,
         callGraph: RtaCallGraphEngine.RtaCallGraphView,
         waivers: SbobWaivers,
         applied: MutableMap<String, SbobJvmProfile.AppliedWaiver>,
     ) {
-        val annotatedTargets = aotGraph.reflectiveCallerBindings[finding.caller]
+        val annotatedTargets = appGraph.reflectiveCallerBindings[finding.caller]
         if (annotatedTargets != null) {
             val missingMetadata = annotatedTargets.filter { it !in reachability.allRegisteredReflectionTargets }
             if (missingMetadata.isEmpty() && annotatedTargets.isNotEmpty()) {

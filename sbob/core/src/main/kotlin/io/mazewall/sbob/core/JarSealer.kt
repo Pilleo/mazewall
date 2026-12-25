@@ -1,16 +1,15 @@
 package io.mazewall.sbob.core
 
+import io.mazewall.sbob.core.internal.FrameworkAdapterRegistry
 import io.mazewall.sbob.core.internal.ZipHygieneScanner
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.RuntimeProfileCodec
 import io.mazewall.sbob.schema.SbobFailureException
 import io.mazewall.sbob.schema.SbobSealManifest
-import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.LocalDateTime
-import java.util.Properties
 import java.util.TreeMap
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
@@ -20,11 +19,10 @@ import java.util.zip.ZipOutputStream
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
 /**
- * Deterministic Spring Boot 4 AOT Fat JAR sealer injecting archive-only `spring.properties`
- * and all six `META-INF/sbob/` artifacts without outer JAR signatures.
+ * Deterministic JVM Fat JAR sealer running optional [SbobFrameworkAdapter.preparePreSealEntries]
+ * hooks and embedding all six `META-INF/sbob/` artifacts without outer JAR signatures.
  */
 public object JarSealer {
-    private const val SPRING_PROPS_PATH = "BOOT-INF/classes/spring.properties"
     private const val META_INF_DIR = "META-INF/"
     private const val MANIFEST_PATH = "META-INF/MANIFEST.MF"
     private const val FIXED_ZIP_YEAR = 2020
@@ -49,26 +47,37 @@ public object JarSealer {
         val directories = sortedSetOf<String>()
         readInputEntries(inputJar, entries, directories)
 
-        if (options.embedSpringAotProperty) {
-            val existing = entries[SPRING_PROPS_PATH]
-            entries[SPRING_PROPS_PATH] = SealedZipEntry(mergeSpringAotProperty(existing?.bytes), existing?.comment)
-        }
-        addAncestorDirectories(entries.keys, directories)
-
-        val tempPreSeal = Files.createTempFile("sbob-preseal-", ".jar")
-        try {
-            writeDeterministicZip(tempPreSeal, entries, directories)
-            val rawUniverse = FatJarUniverse.open(tempPreSeal, options.packagingLayout)
-            val universe = (rawUniverse as? SnapshotUniverse)?.withJarName(inputJar.fileName.toString()) ?: rawUniverse
-            val result = SbobGenerator.analyze(universe, options)
-            putSbobArtifacts(entries, result)
+        FrameworkAdapterRegistry.load(options).use { loaded ->
+            if (options.embedFrameworkProperties && loaded.adapters.isNotEmpty()) {
+                val rawMutable = LinkedHashMap<String, ByteArray>(entries.size)
+                entries.forEach { (k, v) -> rawMutable[k] = v.bytes }
+                for (adapter in loaded.adapters) {
+                    adapter.preparePreSealEntries(rawMutable, options)
+                }
+                for ((k, bytes) in rawMutable) {
+                    val prev = entries[k]
+                    if (prev == null || !prev.bytes.contentEquals(bytes)) {
+                        entries[k] = SealedZipEntry(bytes, prev?.comment)
+                    }
+                }
+            }
             addAncestorDirectories(entries.keys, directories)
 
-            outputJar.parent?.let { Files.createDirectories(it) }
-            writeDeterministicZip(outputJar, entries, directories)
-            return result
-        } finally {
-            Files.deleteIfExists(tempPreSeal)
+            val tempPreSeal = Files.createTempFile("sbob-preseal-", ".jar")
+            try {
+                writeDeterministicZip(tempPreSeal, entries, directories)
+                val rawUniverse = FatJarUniverse.open(tempPreSeal, options.packagingLayout)
+                val universe = (rawUniverse as? SnapshotUniverse)?.withJarName(inputJar.fileName.toString()) ?: rawUniverse
+                val result = SbobGenerator.analyze(universe, options)
+                putSbobArtifacts(entries, result)
+                addAncestorDirectories(entries.keys, directories)
+
+                outputJar.parent?.let { Files.createDirectories(it) }
+                writeDeterministicZip(outputJar, entries, directories)
+                return result
+            } finally {
+                Files.deleteIfExists(tempPreSeal)
+            }
         }
     }
 
@@ -134,22 +143,6 @@ public object JarSealer {
         }
     }
 
-    private fun mergeSpringAotProperty(existing: ByteArray?): ByteArray {
-        val props = Properties()
-        if (existing != null) {
-            props.load(ByteArrayInputStream(existing))
-        }
-        if (props.getProperty("spring.aot.enabled")?.trim()?.lowercase(java.util.Locale.ROOT) == "false") {
-            throw SbobFailureException(
-                ExitCode.ERR_MISSING_SPRING_AOT,
-                "Explicit spring.aot.enabled=false in archive spring.properties conflicts with SBoB sealing",
-            )
-        }
-        props.setProperty("spring.aot.enabled", "true")
-        val sortedLines = props.stringPropertyNames().sorted().map { key -> "$key=${props.getProperty(key)}" }
-        return sortedLines.joinToString("\n", postfix = "\n").toByteArray(StandardCharsets.UTF_8)
-    }
-
     private fun writeDeterministicZip(
         target: Path,
         entries: Map<String, SealedZipEntry>,
@@ -186,20 +179,15 @@ public object JarSealer {
         name: String,
         bytes: ByteArray,
         comment: String?,
-    ): ZipEntry {
-        val entry =
-            ZipEntry(name).apply {
-                timeLocal = fixedLocalTime
-                if (comment != null) {
-                    this.comment = comment
-                }
+    ): ZipEntry =
+        ZipEntry(name).apply {
+            timeLocal = fixedLocalTime
+            comment?.let { this.comment = it }
+            if (name.endsWith("/") || name.endsWith(".jar")) {
+                method = ZipEntry.STORED
+                size = bytes.size.toLong()
+                compressedSize = bytes.size.toLong()
+                crc = CRC32().apply { update(bytes) }.value
             }
-        if (name.endsWith('/') || name.endsWith(".jar")) {
-            entry.method = ZipEntry.STORED
-            entry.size = bytes.size.toLong()
-            entry.compressedSize = bytes.size.toLong()
-            entry.crc = CRC32().apply { update(bytes) }.value
         }
-        return entry
-    }
 }

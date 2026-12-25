@@ -24,13 +24,13 @@ internal object RuntimeDiagnosticsProbe {
     fun captureVmArguments(): List<String> = ManagementFactory.getRuntimeMXBean().inputArguments.toList()
 
     fun captureStartupInput(
-        springPropertiesContent: String?,
+        archiveProperties: Map<String, String> = emptyMap(),
         writableOverridePaths: Set<Path>,
     ): StartupFlagCheckInput =
         StartupFlagCheckInput(
             vmArgs = captureVmArguments(),
             systemProperties = readSystemProperties(),
-            springPropertiesContent = springPropertiesContent,
+            archiveProperties = archiveProperties,
             writableOverridePaths = writableOverridePaths,
             diagnosticFlags = readHotSpotDiagnosticFlags(),
         )

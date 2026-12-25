@@ -31,11 +31,11 @@ public enum class SinkSiteTier {
 /** Category of static attribution root used by [SinkSiteManifest] (separate from enforced `TriggerType`). */
 public enum class AttributionRootKind {
     SBOB_SCOPE,
-    SPRING_AI_TOOL,
+    AI_TOOL,
     WEB_ENDPOINT,
     MESSAGE_LISTENER,
     SCHEDULED_TASK,
-    STARTUP_AOT,
+    STARTUP_ENTRYPOINT,
     PHASE_B_AMBIENT,
 }
 

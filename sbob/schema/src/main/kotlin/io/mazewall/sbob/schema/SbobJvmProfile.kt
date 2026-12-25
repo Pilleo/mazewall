@@ -7,6 +7,7 @@ import io.mazewall.sbob.schema.internal.optionalMap
 import io.mazewall.sbob.schema.internal.optionalMapList
 import io.mazewall.sbob.schema.internal.optionalString
 import io.mazewall.sbob.schema.internal.optionalStringList
+import io.mazewall.sbob.schema.internal.optionalStringMap
 import io.mazewall.sbob.schema.internal.requireString
 import kotlinx.serialization.Serializable
 
@@ -28,7 +29,7 @@ public data class SbobJvmProfile(
     public val scopedEntrypoints: List<ScopedEntrypoint> = emptyList(),
     public val audit: Audit = Audit(),
 ) {
-    /** Analyzed subject artifact identity and AOT entrypoints. */
+    /** Analyzed subject artifact identity and primary entrypoint. */
     @Serializable
     public data class Subject(
         public val jarName: String,
@@ -36,9 +37,8 @@ public data class SbobJvmProfile(
         public val nativeBinaryPath: String? = null,
         public val unsealedArchiveSha256: String,
         public val canonicalContentSha256: String,
-        public val springBootVersion: String,
-        public val startClass: String,
-        public val aotInitializer: String,
+        public val entryClass: String,
+        public val frameworkMetadata: Map<String, String> = emptyMap(),
         public val analysisJdk: AnalysisJdk,
     )
 
@@ -53,7 +53,8 @@ public data class SbobJvmProfile(
     /** Runtime startup flags and packaging invariants verified before allowing execution. */
     @Serializable
     public data class RuntimeInvariants(
-        public val requireSpringAotEnabled: Boolean = true,
+        public val requiredRuntimeProperties: Map<String, String> = emptyMap(),
+        public val runtimePropertiesResourcePaths: List<String> = emptyList(),
         public val forbidJvmAotAndAppCdsCache: Boolean = true,
         public val allowedPackagingLayouts: List<PackagingLayout> = listOf(PackagingLayout.FAT_JAR),
         public val requireReadOnlyAppRootMount: Boolean = true,
@@ -61,8 +62,8 @@ public data class SbobJvmProfile(
         public val requirePerfDataDisabled: Boolean = true,
         public val profilePolicy: ProfilePolicy = ProfilePolicy.CONFIG_ONLY,
         public val compiledActiveProfiles: List<String> = emptyList(),
-        public val forbidPropertiesLauncherExternalPath: Boolean = true,
-        public val forbidFileLoggingEnvOverride: Boolean = true,
+        public val forbidExternalLoaderPath: Boolean = true,
+        public val forbidFileLoggingOverride: Boolean = true,
     )
 
     /** Closed class, loader, proxy, and hidden-class allowlists linked by SHA-256. */
@@ -167,7 +168,7 @@ public data class SbobJvmProfile(
     public fun toYaml(): String = SbobJvmProfileCodec.toYaml(this)
 
     public companion object {
-        public const val SCHEMA_VERSION: String = "1.5.4"
+        public const val SCHEMA_VERSION: String = "1.6.0"
 
         public val DEFAULT_HIDDEN_CLASS_CALLERS: List<String> = listOf(
             "java/lang/invoke/InnerClassLambdaMetafactory",
@@ -231,9 +232,10 @@ internal object SbobJvmProfileCodec {
         subject.nativeBinaryPath?.let { out["nativeBinaryPath"] = it }
         out["unsealedArchiveSha256"] = subject.unsealedArchiveSha256
         out["canonicalContentSha256"] = subject.canonicalContentSha256
-        out["springBootVersion"] = subject.springBootVersion
-        out["startClass"] = subject.startClass
-        out["aotInitializer"] = subject.aotInitializer
+        out["entryClass"] = subject.entryClass
+        if (subject.frameworkMetadata.isNotEmpty()) {
+            out["frameworkMetadata"] = subject.frameworkMetadata.toSortedMap()
+        }
         out["analysisJdk"] = mapOf(
             "version" to subject.analysisJdk.version,
             "os" to subject.analysisJdk.os,
@@ -242,19 +244,25 @@ internal object SbobJvmProfileCodec {
         return out
     }
 
-    private fun encodeInvariants(inv: SbobJvmProfile.RuntimeInvariants): Map<String, Any?> =
-        linkedMapOf(
-            "requireSpringAotEnabled" to inv.requireSpringAotEnabled,
-            "forbidJvmAotAndAppCdsCache" to inv.forbidJvmAotAndAppCdsCache,
-            "allowedPackagingLayouts" to inv.allowedPackagingLayouts.map { it.name },
-            "requireReadOnlyAppRootMount" to inv.requireReadOnlyAppRootMount,
-            "landlockTsyncPolicy" to inv.landlockTsyncPolicy.name,
-            "requirePerfDataDisabled" to inv.requirePerfDataDisabled,
-            "profilePolicy" to inv.profilePolicy.name,
-            "compiledActiveProfiles" to inv.compiledActiveProfiles,
-            "forbidPropertiesLauncherExternalPath" to inv.forbidPropertiesLauncherExternalPath,
-            "forbidFileLoggingEnvOverride" to inv.forbidFileLoggingEnvOverride,
-        )
+    private fun encodeInvariants(inv: SbobJvmProfile.RuntimeInvariants): Map<String, Any?> {
+        val out = linkedMapOf<String, Any?>()
+        if (inv.requiredRuntimeProperties.isNotEmpty()) {
+            out["requiredRuntimeProperties"] = inv.requiredRuntimeProperties.toSortedMap()
+        }
+        if (inv.runtimePropertiesResourcePaths.isNotEmpty()) {
+            out["runtimePropertiesResourcePaths"] = inv.runtimePropertiesResourcePaths
+        }
+        out["forbidJvmAotAndAppCdsCache"] = inv.forbidJvmAotAndAppCdsCache
+        out["allowedPackagingLayouts"] = inv.allowedPackagingLayouts.map { it.name }
+        out["requireReadOnlyAppRootMount"] = inv.requireReadOnlyAppRootMount
+        out["landlockTsyncPolicy"] = inv.landlockTsyncPolicy.name
+        out["requirePerfDataDisabled"] = inv.requirePerfDataDisabled
+        out["profilePolicy"] = inv.profilePolicy.name
+        out["compiledActiveProfiles"] = inv.compiledActiveProfiles
+        out["forbidExternalLoaderPath"] = inv.forbidExternalLoaderPath
+        out["forbidFileLoggingOverride"] = inv.forbidFileLoggingOverride
+        return out
+    }
 
     private fun encodeClassUniverse(universe: SbobJvmProfile.ClassUniverse): Map<String, Any?> =
         linkedMapOf(
@@ -350,9 +358,8 @@ internal object SbobJvmProfileCodec {
             nativeBinaryPath = map.optionalString("nativeBinaryPath"),
             unsealedArchiveSha256 = requireValidHash(map.requireString("unsealedArchiveSha256", "subject"), "unsealedArchiveSha256"),
             canonicalContentSha256 = requireValidHash(map.requireString("canonicalContentSha256", "subject"), "canonicalContentSha256"),
-            springBootVersion = map.requireString("springBootVersion", "subject"),
-            startClass = map.requireString("startClass", "subject"),
-            aotInitializer = map.requireString("aotInitializer", "subject"),
+            entryClass = map.requireString("entryClass", "subject"),
+            frameworkMetadata = map.optionalStringMap("frameworkMetadata"),
             analysisJdk = SbobJvmProfile.AnalysisJdk(
                 version = jdkMap.requireString("version", "analysisJdk"),
                 os = jdkMap.requireString("os", "analysisJdk"),
@@ -376,7 +383,8 @@ internal object SbobJvmProfileCodec {
         val policy = map.optionalString("profilePolicy")?.let { enumValue<ProfilePolicy>(it) }
             ?: ProfilePolicy.CONFIG_ONLY
         return SbobJvmProfile.RuntimeInvariants(
-            requireSpringAotEnabled = map.optionalBoolean("requireSpringAotEnabled") ?: true,
+            requiredRuntimeProperties = map.optionalStringMap("requiredRuntimeProperties"),
+            runtimePropertiesResourcePaths = map.optionalStringList("runtimePropertiesResourcePaths"),
             forbidJvmAotAndAppCdsCache = map.optionalBoolean("forbidJvmAotAndAppCdsCache") ?: true,
             allowedPackagingLayouts = layouts,
             requireReadOnlyAppRootMount = map.optionalBoolean("requireReadOnlyAppRootMount") ?: true,
@@ -384,8 +392,8 @@ internal object SbobJvmProfileCodec {
             requirePerfDataDisabled = map.optionalBoolean("requirePerfDataDisabled") ?: true,
             profilePolicy = policy,
             compiledActiveProfiles = map.optionalStringList("compiledActiveProfiles"),
-            forbidPropertiesLauncherExternalPath = map.optionalBoolean("forbidPropertiesLauncherExternalPath") ?: true,
-            forbidFileLoggingEnvOverride = map.optionalBoolean("forbidFileLoggingEnvOverride") ?: true,
+            forbidExternalLoaderPath = map.optionalBoolean("forbidExternalLoaderPath") ?: true,
+            forbidFileLoggingOverride = map.optionalBoolean("forbidFileLoggingOverride") ?: true,
         )
     }
 

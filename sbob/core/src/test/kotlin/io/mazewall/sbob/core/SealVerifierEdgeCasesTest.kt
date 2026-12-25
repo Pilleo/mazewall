@@ -327,6 +327,26 @@ class SealVerifierEdgeCasesTest {
         val extraRoot = tmp.resolve("extra-loader")
         writeExtracted(extraRoot, extraEntries)
         assertIntegrityFailure { SealVerifier.verifyExtractedLauncher(extraRoot) }
+
+        val smuggledBytes = byteArrayOf(4, 5, 6)
+        val smuggledPath = "com/acme/orders/SmuggledRoot.class"
+        val smuggledEntries = TreeMap(baseEntries)
+        smuggledEntries[smuggledPath] = smuggledBytes
+        rebindHashes(smuggledEntries)
+        val smuggledRoot = tmp.resolve("smuggled-root-ignored")
+        writeExtracted(smuggledRoot, smuggledEntries)
+        val smuggledBundle = SealVerifier.loadVerifiedExtractedLauncher(smuggledRoot)
+        assertTrue(smuggledBundle.loaderClassDigests.keys.none { it == "com/acme/orders/SmuggledRoot" })
+
+        val smuggledListedEntries = TreeMap(smuggledEntries)
+        val smuggledSha = Sha256.hex(smuggledBytes)
+        val baseLoaderText = String(baseEntries.getValue(SbobSealManifest.PATH_LOADER_SHA256), StandardCharsets.UTF_8)
+        smuggledListedEntries[SbobSealManifest.PATH_LOADER_SHA256] =
+            "$baseLoaderText$smuggledSha  $smuggledPath\n".toByteArray(StandardCharsets.UTF_8)
+        rebindHashes(smuggledListedEntries)
+        val smuggledListedRoot = tmp.resolve("smuggled-root-listed")
+        writeExtracted(smuggledListedRoot, smuggledListedEntries)
+        assertIntegrityFailure { SealVerifier.verifyExtractedLauncher(smuggledListedRoot) }
     }
 
     @Test

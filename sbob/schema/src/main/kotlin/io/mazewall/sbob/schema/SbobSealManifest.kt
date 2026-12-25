@@ -72,7 +72,7 @@ public data class SbobSealManifest(
             PATH_JVM_YAML to "sbob-jvm-companion",
             PATH_CLASSES_ALLOW to "jvm-class-allowlist",
             PATH_PROXIES_ALLOW to "jvm-proxy-allowlist",
-            PATH_LOADER_SHA256 to "spring-boot-loader-digests",
+            PATH_LOADER_SHA256 to "jvm-loader-digests",
         )
 
         /** Exact closed set of permitted entries under `META-INF/sbob/`. */

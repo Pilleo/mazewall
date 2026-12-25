@@ -29,10 +29,12 @@ class TaskOptionsMapperTest {
         assertNull(options.nativeBinaryPath)
         assertNull(options.profileName)
         assertFalse(options.assertVendor)
-        assertTrue(options.embedSpringAotProperty)
+        assertTrue(options.embedFrameworkProperties)
         assertFalse(options.strictLibraryClassLoading)
         assertNull(options.referenceDateUtc)
         assertTrue(options.metadataRepos.isEmpty())
+        assertTrue(options.adapterJars.isEmpty())
+        assertNull(options.entryClass)
         assertTrue(options.waivers.waivers.isEmpty())
         assertTrue(options.libraryCapabilities.useBuiltinCatalog)
         assertTrue(options.libraryCapabilities.overrides.isEmpty())
@@ -41,6 +43,7 @@ class TaskOptionsMapperTest {
     @Test
     fun `maps explicit optional paths flags and blank reference date`() {
         val metaRepo = Path.of("build/meta-repo")
+        val adapterJar = Path.of("build/adapter.jar")
         val options =
             TaskOptionsMapper.buildOptions(
                 TaskOptionsMapper.OptionsRequest(
@@ -49,10 +52,12 @@ class TaskOptionsMapperTest {
                     nativeBinaryPath = "/app/service",
                     profileName = "prod-api",
                     assertVendor = true,
-                    embedSpringAotProperty = false,
+                    embedFrameworkProperties = false,
                     strictLibraryClassLoading = true,
                     referenceDateRaw = "   ",
                     metadataRepos = listOf(metaRepo),
+                    entryClass = "com.acme.App",
+                    adapterJars = listOf(adapterJar),
                 ),
             )
 
@@ -61,10 +66,12 @@ class TaskOptionsMapperTest {
         assertEquals("/app/service", options.nativeBinaryPath)
         assertEquals("prod-api", options.profileName)
         assertTrue(options.assertVendor)
-        assertFalse(options.embedSpringAotProperty)
+        assertFalse(options.embedFrameworkProperties)
         assertTrue(options.strictLibraryClassLoading)
         assertNull(options.referenceDateUtc)
         assertEquals(listOf(metaRepo), options.metadataRepos)
+        assertEquals("com.acme.App", options.entryClass)
+        assertEquals(listOf(adapterJar), options.adapterJars)
     }
 
     @Test

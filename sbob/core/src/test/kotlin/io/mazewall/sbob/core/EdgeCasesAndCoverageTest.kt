@@ -22,17 +22,24 @@ import java.nio.file.Path
 
 class EdgeCasesAndCoverageTest {
     @Test
-    fun `rejects Spring Boot 3 with exit code 13 and invalid JDK home with exit code 11`(
+    fun `rejects unsupported framework contract with exit code 13 and invalid JDK home with exit code 11`(
         @TempDir tmp: Path,
     ) {
-        val boot3Jar =
-            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("boot3.jar")) {
-                springBootVersion = "3.4.5"
-            }
-        val exBoot3 = assertThrows(SbobFailureException::class.java) {
-            SbobGenerator.analyze(FatJarUniverse.open(boot3Jar))
+        val sampleJar = SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("framework-v3.jar")) {}
+        val rejectingAdapter =
+            SyntheticSpringJarBuilder.testAdapter(
+                id = "reject-v3",
+                extractFn = { _, _ ->
+                    throw SbobFailureException(ExitCode.ERR_UNSUPPORTED_FRAMEWORK_CONTRACT, "Unsupported framework version")
+                },
+            )
+        val exFramework = assertThrows(SbobFailureException::class.java) {
+            SbobGenerator.analyze(
+                FatJarUniverse.open(sampleJar),
+                GeneratorOptions(frameworkAdapters = listOf(rejectingAdapter)),
+            )
         }
-        assertEquals(ExitCode.ERR_UNSUPPORTED_SPRING_BOOT, exBoot3.exitCode)
+        assertEquals(ExitCode.ERR_UNSUPPORTED_FRAMEWORK_CONTRACT, exFramework.exitCode)
 
         val validJar = SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("valid.jar")) {}
         val exJdk = assertThrows(SbobFailureException::class.java) {
@@ -51,8 +58,8 @@ class EdgeCasesAndCoverageTest {
         val jar =
             SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("listener-tls.jar")) {
                 appClass("com/acme/orders/OrderListener") { cb ->
-                    val kafkaAnn = SyntheticSpringJarBuilder.annotation("org/springframework/kafka/annotation/KafkaListener")
-                    SyntheticSpringJarBuilder.addVoidMethod(cb, "onOrder", "()V", visibleAnnotations = listOf(kafkaAnn)) { code ->
+                    val listenerAnn = SyntheticSpringJarBuilder.annotation("com/acme/test/MessageHandler")
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "onOrder", "()V", visibleAnnotations = listOf(listenerAnn)) { code ->
                         code.aconst_null()
                         code.iconst_1()
                         code.anewarray(ClassDesc.ofInternalName("java/nio/file/OpenOption"))
@@ -81,11 +88,23 @@ class EdgeCasesAndCoverageTest {
                         code.return_()
                     }
                 }
-                resource(
-                    "BOOT-INF/classes/META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports",
-                    "# comment\ncom.acme.orders.OrderListener\n",
-                )
             }
+        val listenerSig = MethodSignature("com/acme/orders/OrderListener", "onOrder", "()V")
+        val adapter =
+            SyntheticSpringJarBuilder.testAdapter(
+                id = "listener-adapter",
+                extractFn = { _, _ ->
+                    FrameworkContribution(
+                        entryClassInternal = SyntheticSpringJarBuilder.DEFAULT_START_CLASS,
+                        phaseARootClasses = setOf("com/acme/orders/OrderListener"),
+                        steadyStateRootMethods = setOf(listenerSig),
+                        scopedCandidates =
+                            listOf(
+                                ScopedEntrypointCandidate(listenerSig.toString(), listenerSig, TriggerType.MESSAGE_LISTENER, null),
+                            ),
+                    )
+                },
+            )
 
         val res =
             SbobGenerator.analyze(
@@ -94,6 +113,7 @@ class EdgeCasesAndCoverageTest {
                     packagingLayout = PackagingLayout.EXTRACTED_LAUNCHER,
                     assertVendor = true,
                     landlockTsyncPolicy = LandlockTsyncPolicy.ALWAYS_REQUIRE_ABI_V8_TSYNC,
+                    frameworkAdapters = listOf(adapter),
                 ),
             )
 
@@ -207,8 +227,8 @@ class EdgeCasesAndCoverageTest {
                 }
                 libEntry(
                     "lib.jar",
-                    "META-INF/spring.factories",
-                    "org.springframework.context.ApplicationListener=\\\n  com.acme.lib.FactoryListener\n".toByteArray(),
+                    "META-INF/services/com.acme.spi.EventListener",
+                    "com.acme.lib.FactoryListener\n".toByteArray(),
                 )
             }
 
@@ -264,7 +284,7 @@ class EdgeCasesAndCoverageTest {
                 libClass("lib.jar", "com/acme/lib/PlainInterface") { cb ->
                     cb.withFlags(ClassFile.ACC_PUBLIC or ClassFile.ACC_INTERFACE or ClassFile.ACC_ABSTRACT)
                 }
-                libClass("lib.jar", "org/springframework/core/annotation/SynthesizedAnnotation") { cb ->
+                libClass("lib.jar", "com/acme/framework/SynthesizedAnnotation") { cb ->
                     cb.withFlags(ClassFile.ACC_PUBLIC or ClassFile.ACC_INTERFACE or ClassFile.ACC_ABSTRACT)
                 }
                 appClass(SyntheticSpringJarBuilder.DEFAULT_START_CLASS) { cb ->
@@ -276,18 +296,28 @@ class EdgeCasesAndCoverageTest {
                     )
                     SyntheticSpringJarBuilder.addVoidMethod(cb, "main", "([Ljava/lang/String;)V") { code ->
                         code.aconst_null()
-                        code.checkcast(ClassDesc.ofInternalName("org/springframework/core/annotation/SynthesizedAnnotation"))
+                        code.checkcast(ClassDesc.ofInternalName("com/acme/framework/SynthesizedAnnotation"))
                         code.pop()
                         code.return_()
                     }
                 }
             }
+        val synthAdapter =
+            SyntheticSpringJarBuilder.testAdapter(
+                id = "synth-ann-adapter",
+                extractFn = { _, _ ->
+                    FrameworkContribution(
+                        entryClassInternal = SyntheticSpringJarBuilder.DEFAULT_START_CLASS,
+                        synthesizedAnnotationInterfaces = setOf("com/acme/framework/SynthesizedAnnotation"),
+                    )
+                },
+            )
 
-        val res = SbobGenerator.analyze(FatJarUniverse.open(jar))
+        val res = SbobGenerator.analyze(FatJarUniverse.open(jar), GeneratorOptions(frameworkAdapters = listOf(synthAdapter)))
         assertTrue(listOf("com/acme/lib/MyAnn") in res.callGraph.dynamicProxyTuples)
         assertTrue("com/acme/lib/MyAnn\n" in res.proxiesAllow || res.proxiesAllow.lines().contains("com/acme/lib/MyAnn"))
         assertTrue(
-            listOf("com/acme/lib/MyAnn", "org/springframework/core/annotation/SynthesizedAnnotation") in
+            listOf("com/acme/framework/SynthesizedAnnotation", "com/acme/lib/MyAnn") in
                 res.callGraph.dynamicProxyTuples,
         )
         assertFalse(listOf("com/acme/lib/PlainInterface") in res.callGraph.dynamicProxyTuples)

@@ -66,6 +66,14 @@ public abstract class ReconcileSbobTask : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     public abstract val waiversFile: RegularFileProperty
 
+    @get:Optional
+    @get:Input
+    public abstract val entryClass: Property<String>
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    public abstract val adapterClasspath: ConfigurableFileCollection
+
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
     public abstract val metadataRepos: ConfigurableFileCollection
@@ -143,13 +151,15 @@ public abstract class ReconcileSbobTask : DefaultTask() {
                     profileName = profileName.orNull,
                     waiversFile = waiversFile.orNull?.asFile,
                     assertVendor = assertVendor.getOrElse(false),
-                    embedSpringAotProperty = true,
+                    embedFrameworkProperties = true,
                     strictLibraryClassLoading = strictLibraryClassLoading.getOrElse(false),
                     referenceDateRaw = referenceDateUtc.orNull,
                     metadataRepos = metadataRepos.files.map(File::toPath).sorted(),
                     useBuiltinLibrarySummaries = libraryCapabilities.useBuiltinCatalog.getOrElse(true),
                     libraryCapabilitiesFile = libraryCapabilities.policyFile.orNull?.asFile,
                     libraryCapabilityOverrides = libraryCapabilities.overrideSpecs.getOrElse(emptyList()),
+                    entryClass = entryClass.orNull,
+                    adapterJars = adapterClasspath.files.map(File::toPath).sorted(),
                 ),
             )
         return SbobGenerator.sinkSites(universe = universe, options = options)

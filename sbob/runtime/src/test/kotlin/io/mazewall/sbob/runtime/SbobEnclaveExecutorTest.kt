@@ -107,7 +107,7 @@ class SbobEnclaveExecutorTest {
         assertEquals(1, dryRun.recordedExecutions().size)
         val record = dryRun.recordedExecutions().single()
         assertEquals("com/acme/ai/SanitizerTool#clean", record.entrypointId)
-        assertEquals(TriggerType.SPRING_AI_TOOL, record.triggerType)
+        assertEquals(TriggerType.AI_TOOL, record.triggerType)
         assertEquals(listOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_PROCESS_EXEC), record.deniedEffects)
     }
 
@@ -120,9 +120,7 @@ class SbobEnclaveExecutorTest {
                     jarName = "orders.jar",
                     unsealedArchiveSha256 = digest,
                     canonicalContentSha256 = digest,
-                    springBootVersion = "4.2.0",
-                    startClass = "com/acme/orders/OrderApplication",
-                    aotInitializer = "com/acme/orders/OrderApplication__ApplicationContextInitializer",
+                    entryClass = "com/acme/orders/OrderApplication",
                     analysisJdk = SbobJvmProfile.AnalysisJdk("25", "linux", "amd64"),
                 ),
             classUniverse =
@@ -142,7 +140,7 @@ class SbobEnclaveExecutorTest {
                 listOf(
                     SbobJvmProfile.ScopedEntrypoint(
                         id = "com/acme/ai/SanitizerTool#clean",
-                        triggerType = TriggerType.SPRING_AI_TOOL,
+                        triggerType = TriggerType.AI_TOOL,
                         executionModel = ExecutionModel.DEDICATED_EPHEMERAL_THREAD_OR_SUBPROCESS,
                         handlerEffects = emptyList(),
                         envelopeEffects = emptyList(),

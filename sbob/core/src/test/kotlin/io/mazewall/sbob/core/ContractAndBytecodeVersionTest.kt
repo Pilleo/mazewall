@@ -19,38 +19,61 @@ import java.util.zip.ZipFile
 
 class ContractAndBytecodeVersionTest {
     @Test
-    fun `rejects non-AOT Fat JAR with exit code 12 and spring aot disabled property with exit code 12`(
+    fun `analyzes and seals plain flat Java 25 JAR without adapter or BOOT-INF`(
         @TempDir tmp: Path,
     ) {
-        val noAotJar =
-            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("no-aot.jar")) {
-                includeAotInitializer = false
-            }
-        val ex1 = assertThrows(SbobFailureException::class.java) {
-            SbobGenerator.analyze(FatJarUniverse.open(noAotJar))
-        }
-        assertEquals(ExitCode.ERR_MISSING_SPRING_AOT, ex1.exitCode)
+        val plainJar = SyntheticSpringJarBuilder.buildPlainJar(tmp.resolve("plain-app.jar"), mainClass = "com.acme.PlainApp")
+        val sealedJar = tmp.resolve("plain-app-sealed.jar")
 
-        val disabledAotJar =
-            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("disabled-aot.jar")) {
-                resource("BOOT-INF/classes/spring.properties", "spring.aot.enabled=false\n")
-            }
-        val ex2 = assertThrows(SbobFailureException::class.java) {
-            SbobGenerator.analyze(FatJarUniverse.open(disabledAotJar))
-        }
-        assertEquals(ExitCode.ERR_MISSING_SPRING_AOT, ex2.exitCode)
+        val analysis = SbobGenerator.analyze(FatJarUniverse.open(plainJar))
+        assertTrue("com/acme/PlainApp" in analysis.callGraph.reachableClasses)
+        assertTrue(analysis.loaderSha256.isEmpty())
+
+        JarSealer.sealFatJar(plainJar, sealedJar)
+        val verified = SealVerifier.loadVerifiedFatJar(sealedJar)
+        assertTrue(verified.loaderClassDigests.isEmpty())
+        assertTrue("com/acme/PlainApp" in verified.allowedClasses)
+        assertTrue(verified.archiveRuntimeProperties.isEmpty())
     }
 
     @Test
-    fun `rejects PropertiesLauncher with exit code 17 and signed outer JAR with exit code 16`(
+    fun `rejects missing Main-Class and adapter contract or launcher failures with exit codes 12 and 17`(
         @TempDir tmp: Path,
     ) {
-        val propLauncherJar =
-            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("props-launcher.jar")) {
-                mainClass = "org.springframework.boot.loader.launch.PropertiesLauncher"
-            }
+        val noMainJar = SyntheticSpringJarBuilder.buildPlainJar(tmp.resolve("no-main.jar"), mainClass = null)
+        val exNoMain = assertThrows(SbobFailureException::class.java) {
+            SbobGenerator.analyze(FatJarUniverse.open(noMainJar))
+        }
+        assertEquals(ExitCode.ERR_MISSING_ENTRYPOINT_CONTRACT, exNoMain.exitCode)
+
+        val nestedJar = SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("contract.jar")) {}
+        val missingContractAdapter =
+            SyntheticSpringJarBuilder.testAdapter(
+                id = "missing-contract",
+                extractFn = { _, _ ->
+                    throw SbobFailureException(ExitCode.ERR_MISSING_ENTRYPOINT_CONTRACT, "Missing adapter entrypoint contract")
+                },
+            )
+        val ex1 = assertThrows(SbobFailureException::class.java) {
+            SbobGenerator.analyze(
+                FatJarUniverse.open(nestedJar),
+                GeneratorOptions(frameworkAdapters = listOf(missingContractAdapter)),
+            )
+        }
+        assertEquals(ExitCode.ERR_MISSING_ENTRYPOINT_CONTRACT, ex1.exitCode)
+
+        val unsupportedLauncherAdapter =
+            SyntheticSpringJarBuilder.testAdapter(
+                id = "bad-launcher",
+                extractFn = { _, _ ->
+                    throw SbobFailureException(ExitCode.ERR_UNSUPPORTED_LAUNCHER, "External launcher rejected")
+                },
+            )
         val exLauncher = assertThrows(SbobFailureException::class.java) {
-            SbobGenerator.analyze(FatJarUniverse.open(propLauncherJar))
+            SbobGenerator.analyze(
+                FatJarUniverse.open(nestedJar),
+                GeneratorOptions(frameworkAdapters = listOf(unsupportedLauncherAdapter)),
+            )
         }
         assertEquals(ExitCode.ERR_UNSUPPORTED_LAUNCHER, exLauncher.exitCode)
 
@@ -87,7 +110,7 @@ class ContractAndBytecodeVersionTest {
     }
 
     @Test
-    fun `allows major 52 Spring AOT CGLIB classes and preserves STORED BOOT-INF classes directories when sealing`(
+    fun `allows major 52 adapter-generated classes and preserves STORED BOOT-INF classes directories when sealing`(
         @TempDir tmp: Path,
     ) {
         val authoredLegacy =
@@ -99,17 +122,20 @@ class ContractAndBytecodeVersionTest {
         }
         assertEquals(ExitCode.ERR_UNSUPPORTED_CLASSFILE_VERSION, exLegacy.exitCode)
 
-        val cglibJar =
-            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("cglib-aot.jar")) {
-                appClass("com/acme/orders/OrderApplication\$\$SpringCGLIB\$\$0", majorVersion = 52)
-                appClass("com/acme/orders/ItemEntity__Accessor_yksmwo", majorVersion = 52)
-                appClass("com/acme/orders/ItemEntity__Instantiator_abc123", majorVersion = 52)
-                appClass("org/hibernate/dialect/SpringDataJpaAotDialect", majorVersion = 52) { cb ->
-                    cb.withInterfaceSymbols(ClassDesc.ofInternalName("org/springframework/cglib/proxy/Factory"))
-                }
+        val generatedAdapter =
+            SyntheticSpringJarBuilder.testAdapter(
+                id = "generated-major52",
+                generatedClassFn = { internalName, major, _ ->
+                    major == 52 && ("__Generated" in internalName || internalName.endsWith("GeneratedProxy"))
+                },
+            )
+        val genJar =
+            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("generated-aot.jar")) {
+                appClass("com/acme/orders/OrderApplication__Generated", majorVersion = 52)
+                appClass("com/acme/orders/ItemEntityGeneratedProxy", majorVersion = 52)
             }
-        val sealedJar = tmp.resolve("cglib-sealed.jar")
-        val res = JarSealer.sealFatJar(cglibJar, sealedJar)
+        val sealedJar = tmp.resolve("generated-sealed.jar")
+        val res = JarSealer.sealFatJar(genJar, sealedJar, GeneratorOptions(frameworkAdapters = listOf(generatedAdapter)))
         assertTrue("com/acme/orders/OrderApplication" in res.callGraph.reachableClasses)
 
         ZipFile(sealedJar.toFile()).use { zip ->
@@ -131,12 +157,8 @@ class ContractAndBytecodeVersionTest {
         val configureSpec: SyntheticSpringJarBuilder.Spec.() -> Unit = {
             val ctrl = "com/acme/orders/OrderController"
             appClass(ctrl, majorVersion = 69) { cb ->
-                val mappingAnn =
-                    SyntheticSpringJarBuilder.annotation(
-                        "org/springframework/web/bind/annotation/GetMapping",
-                        SyntheticSpringJarBuilder.stringArrayElement("value", "/orders"),
-                    )
-                SyntheticSpringJarBuilder.addVoidMethod(cb, "listOrders", "()V", visibleAnnotations = listOf(mappingAnn)) { code ->
+                val scopeAnn = SyntheticSpringJarBuilder.annotation("io/mazewall/sbob/annotations/SbobScope")
+                SyntheticSpringJarBuilder.addVoidMethod(cb, "listOrders", "()V", invisibleAnnotations = listOf(scopeAnn)) { code ->
                     SyntheticSpringJarBuilder.ldcString(code, "/etc/hostname")
                     code.iconst_0()
                     code.anewarray(ClassDesc.ofInternalName("java/lang/String"))
@@ -164,7 +186,7 @@ class ContractAndBytecodeVersionTest {
             ExplodedAotUniverse.openPreNativeClasspath(
                 classesDirs = listOf(classesDir),
                 dependencyJars = depJars,
-                startClass = SyntheticSpringJarBuilder.DEFAULT_START_CLASS,
+                entryClass = SyntheticSpringJarBuilder.DEFAULT_START_CLASS,
             )
         val pathAResult =
             SbobGenerator.analyze(

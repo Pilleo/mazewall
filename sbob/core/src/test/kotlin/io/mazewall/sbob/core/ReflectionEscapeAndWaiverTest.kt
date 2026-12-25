@@ -159,8 +159,8 @@ class ReflectionEscapeAndWaiverTest {
         val jar =
             SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("ffi-waiver.jar")) {
                 appClass("com/acme/orders/NativeController") { cb ->
-                    val mapping = SyntheticSpringJarBuilder.annotation("org/springframework/web/bind/annotation/GetMapping")
-                    SyntheticSpringJarBuilder.addVoidMethod(cb, "callFfi", "()V", visibleAnnotations = listOf(mapping)) { code ->
+                    val scopeAnn = SyntheticSpringJarBuilder.annotation("io/mazewall/sbob/annotations/SbobScope")
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "callFfi", "()V", invisibleAnnotations = listOf(scopeAnn)) { code ->
                         code.aconst_null()
                         code.aconst_null()
                         code.aconst_null()
@@ -274,11 +274,11 @@ class ReflectionEscapeAndWaiverTest {
                         )
                         code.pop()
 
-                        // Spring ClassUtils.isPresent("com.acme.orders.TargetViaClassUtils", null)
+                        // Adapter-registered reflective lookup wrapper ClassLookup.isPresent("com.acme.orders.TargetViaClassUtils", null)
                         SyntheticSpringJarBuilder.ldcString(code, "com.acme.orders.TargetViaClassUtils")
                         code.aconst_null()
                         code.invokestatic(
-                            ClassDesc.ofInternalName("org/springframework/util/ClassUtils"),
+                            ClassDesc.ofInternalName("com/acme/framework/ClassLookup"),
                             "isPresent",
                             MethodTypeDesc.ofDescriptor("(Ljava/lang/String;Ljava/lang/ClassLoader;)Z"),
                         )
@@ -304,7 +304,24 @@ class ReflectionEscapeAndWaiverTest {
                     }
                 }
             }
-        val res = SbobGenerator.analyze(FatJarUniverse.open(jar))
+        val lookupAdapter =
+            SyntheticSpringJarBuilder.testAdapter(
+                id = "lookup-wrapper-adapter",
+                extractFn = { _, _ ->
+                    FrameworkContribution(
+                        entryClassInternal = SyntheticSpringJarBuilder.DEFAULT_START_CLASS,
+                        reflectiveLookupWrappers =
+                            listOf(
+                                ReflectiveLookupWrapper(
+                                    ownerInternal = "com/acme/framework/ClassLookup",
+                                    lookupMethods = setOf("forName", "isPresent"),
+                                    presenceCheckMethods = setOf("isPresent"),
+                                ),
+                            ),
+                    )
+                },
+            )
+        val res = SbobGenerator.analyze(FatJarUniverse.open(jar), GeneratorOptions(frameworkAdapters = listOf(lookupAdapter)))
         assertTrue("com/acme/orders/TargetViaThreeArg" in res.callGraph.reachableClasses)
         assertTrue("com/acme/orders/TargetViaClassUtils" in res.callGraph.reachableClasses)
         assertTrue(SyntheticSpringJarBuilder.DEFAULT_START_CLASS in res.jvmProfile.classUniverse.hiddenClassLambdaHosts)
@@ -397,7 +414,7 @@ class ReflectionEscapeAndWaiverTest {
     }
 
     @Test
-    fun `prunes Mazewall TCB and SpringApplicationAotProcessor bodies while preserving sbob spring listener`(
+    fun `prunes Mazewall TCB and adapter build-tool bodies while preserving exempt bootstrap listener`(
         @TempDir tmp: Path,
     ) {
         val jar =
@@ -405,12 +422,12 @@ class ReflectionEscapeAndWaiverTest {
                 appClass(SyntheticSpringJarBuilder.DEFAULT_START_CLASS) { cb ->
                     SyntheticSpringJarBuilder.addVoidMethod(cb, "main", "([Ljava/lang/String;)V") { code ->
                         code.invokestatic(
-                            ClassDesc.ofInternalName("org/springframework/boot/SpringApplicationAotProcessor"),
+                            ClassDesc.ofInternalName("com/acme/framework/BuildTimeAotProcessor"),
                             "run",
                             MethodTypeDesc.ofDescriptor("()V"),
                         )
                         code.invokestatic(
-                            ClassDesc.ofInternalName("io/mazewall/sbob/spring/SbobStageK1RatchetListener"),
+                            ClassDesc.ofInternalName("com/acme/framework/StageK1BootstrapListener"),
                             "touch",
                             MethodTypeDesc.ofDescriptor("()V"),
                         )
@@ -422,7 +439,7 @@ class ReflectionEscapeAndWaiverTest {
                         code.return_()
                     }
                 }
-                libClass("spring-boot.jar", "org/springframework/boot/SpringApplicationAotProcessor") { cb ->
+                libClass("framework-build.jar", "com/acme/framework/BuildTimeAotProcessor") { cb ->
                     SyntheticSpringJarBuilder.addVoidMethod(cb, "run", "()V") { code ->
                         code.invokestatic(
                             ClassDesc.ofInternalName("com/acme/buildonly/UnreachableBuildTool"),
@@ -432,7 +449,7 @@ class ReflectionEscapeAndWaiverTest {
                         code.return_()
                     }
                 }
-                libClass("spring-boot.jar", "com/acme/buildonly/UnreachableBuildTool") { cb ->
+                libClass("framework-build.jar", "com/acme/buildonly/UnreachableBuildTool") { cb ->
                     SyntheticSpringJarBuilder.addVoidMethod(cb, "execBuild", "()V") { code ->
                         code.aconst_null()
                         code.invokevirtual(
@@ -444,7 +461,7 @@ class ReflectionEscapeAndWaiverTest {
                         code.return_()
                     }
                 }
-                libClass("sbob-spring-boot.jar", "io/mazewall/sbob/spring/SbobStageK1RatchetListener") { cb ->
+                libClass("framework-runtime.jar", "com/acme/framework/StageK1BootstrapListener") { cb ->
                     SyntheticSpringJarBuilder.addVoidMethod(cb, "touch", "()V") { code ->
                         SyntheticSpringJarBuilder.ldcString(code, "unused")
                         code.invokestatic(
@@ -474,9 +491,20 @@ class ReflectionEscapeAndWaiverTest {
                     }
                 }
             }
-        val res = SbobGenerator.analyze(FatJarUniverse.open(jar))
+        val adapter =
+            SyntheticSpringJarBuilder.testAdapter(
+                id = "tcb-adapter",
+                extractFn = { _, _ ->
+                    FrameworkContribution(
+                        entryClassInternal = SyntheticSpringJarBuilder.DEFAULT_START_CLASS,
+                        isolatedBuildToolClassPrefixes = setOf("com/acme/framework/BuildTimeAotProcessor"),
+                        exemptReflectiveBootstrapOwners = setOf("com/acme/framework/StageK1BootstrapListener"),
+                    )
+                },
+            )
+        val res = SbobGenerator.analyze(FatJarUniverse.open(jar), GeneratorOptions(frameworkAdapters = listOf(adapter)))
         val audit = res.jvmProfile.audit
-        assertTrue("io/mazewall/sbob/spring/SbobStageK1RatchetListener" in res.callGraph.reachableClasses)
+        assertTrue("com/acme/framework/StageK1BootstrapListener" in res.callGraph.reachableClasses)
         assertTrue("com/acme/buildonly/UnreachableBuildTool" !in res.callGraph.reachableClasses)
         assertTrue(audit.boundedLibraryEscapes.isEmpty())
         assertTrue(JvmEffect.JVM_EFFECT_PROCESS_EXEC !in res.processEffects)

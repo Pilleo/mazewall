@@ -58,9 +58,9 @@ class SbobAgentSubprocessTest {
         assertTrue(systemBypassRun.stdout.contains("POISON_BLOCKED"), "Expected POISON_BLOCKED for AppClassLoader class, stdout=${systemBypassRun.stdout}")
         assertTrue(systemBypassRun.stderr.contains("POISON_CLASS"), "Expected POISON_CLASS diagnostic for AppClassLoader class, stderr=${systemBypassRun.stderr}")
 
-        val aotDisabled = runChildAgent(javaBin, agentJar, listOf("-Dspring.aot.enabled=false"), sealedJar)
-        assertEquals(ExitCode.ERR_MISSING_SPRING_AOT.code, aotDisabled.exitCode)
-        assertTrue(aotDisabled.stderr.contains("ERR_MISSING_SPRING_AOT"))
+        val contractDisabled = runChildAgent(javaBin, agentJar, listOf("-Dframework.aot.enabled=false"), sealedJar)
+        assertEquals(ExitCode.ERR_MISSING_ENTRYPOINT_CONTRACT.code, contractDisabled.exitCode)
+        assertTrue(contractDisabled.stderr.contains("ERR_MISSING_ENTRYPOINT_CONTRACT"))
 
         val fileWriter = runChildAgent(javaBin, agentJar, listOf("-Xlog:gc*:file=${tmp.resolve("gc.log")}"), sealedJar)
         assertEquals(ExitCode.ERR_UNSUPPORTED_JVM_FILE_WRITER_FLAG.code, fileWriter.exitCode)
@@ -185,9 +185,43 @@ class SbobAgentSubprocessTest {
         val rawJar = tmp.resolve("fixture-raw.jar")
         writeRawFixtureJar(rawJar, outDir)
         val sealedJar = tmp.resolve("fixture-sealed.jar")
-        JarSealer.sealFatJar(rawJar, sealedJar)
+        JarSealer.sealFatJar(
+            rawJar,
+            sealedJar,
+            io.mazewall.sbob.core.GeneratorOptions(
+                frameworkAdapters = listOf(fixtureContractAdapter()),
+            ),
+        )
         return sealedJar
     }
+
+    private fun fixtureContractAdapter(): io.mazewall.sbob.core.SbobFrameworkAdapter =
+        object : io.mazewall.sbob.core.SbobFrameworkAdapter {
+            override val id: String = "test-contract"
+
+            override fun matches(
+                universe: io.mazewall.sbob.core.ClasspathUniverse,
+                options: io.mazewall.sbob.core.GeneratorOptions,
+            ): Boolean = true
+
+            override fun preparePreSealEntries(
+                entries: MutableMap<String, ByteArray>,
+                options: io.mazewall.sbob.core.GeneratorOptions,
+            ) {
+                entries["BOOT-INF/classes/framework.properties"] = "framework.aot.enabled=true\n".toByteArray(StandardCharsets.UTF_8)
+            }
+
+            override fun extract(
+                universe: io.mazewall.sbob.core.ClasspathUniverse,
+                options: io.mazewall.sbob.core.GeneratorOptions,
+            ): io.mazewall.sbob.core.FrameworkContribution =
+                io.mazewall.sbob.core.FrameworkContribution(
+                    entryClassInternal = "com/acme/orders/OrderApplication",
+                    requiredRuntimeProperties = mapOf("framework.aot.enabled" to "true"),
+                    runtimePropertiesResourcePaths = listOf("BOOT-INF/classes/framework.properties"),
+                    forbiddenJvmArgs = listOf("-Dframework.aot.enabled=false"),
+                )
+        }
 
     private fun writeRawFixtureJar(
         rawJar: Path,
@@ -415,9 +449,34 @@ class SbobAgentSubprocessTest {
         }
 
         val sealedJar = tmp.resolve("native-sealed.jar")
-        JarSealer.sealFatJar(rawJar, sealedJar)
+        JarSealer.sealFatJar(
+            rawJar,
+            sealedJar,
+            io.mazewall.sbob.core.GeneratorOptions(
+                frameworkAdapters = listOf(nativeDriverRatchetAdapter()),
+            ),
+        )
         return sealedJar
     }
+
+    private fun nativeDriverRatchetAdapter(): io.mazewall.sbob.core.SbobFrameworkAdapter =
+        object : io.mazewall.sbob.core.SbobFrameworkAdapter {
+            override val id: String = "test-native-ratchet"
+
+            override fun matches(
+                universe: io.mazewall.sbob.core.ClasspathUniverse,
+                options: io.mazewall.sbob.core.GeneratorOptions,
+            ): Boolean = true
+
+            override fun extract(
+                universe: io.mazewall.sbob.core.ClasspathUniverse,
+                options: io.mazewall.sbob.core.GeneratorOptions,
+            ): io.mazewall.sbob.core.FrameworkContribution =
+                io.mazewall.sbob.core.FrameworkContribution(
+                    entryClassInternal = "com/acme/orders/OrderApplication",
+                    steadyStateRootMethods = emptySet(),
+                )
+        }
 
     private fun writeFixtureJava(
         root: Path,

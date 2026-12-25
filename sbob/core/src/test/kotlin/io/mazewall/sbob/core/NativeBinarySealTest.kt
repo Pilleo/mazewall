@@ -59,7 +59,7 @@ class NativeBinarySealTest {
         )
         assertTrue(verified.allowedClasses.contains("com/acme/orders/NativeApp"))
         assertTrue(verified.loaderClassDigests.isEmpty())
-        assertNull(verified.springPropertiesContent)
+        assertTrue(verified.archiveRuntimeProperties.isEmpty())
 
         val sealedFromDir = tmp.resolve("orders-sealed-dir")
         val dirRes = NativeBinarySealer.sealFromArtifactsDir(rawBin, artifactsDir, sealedFromDir)
@@ -341,7 +341,7 @@ class NativeBinarySealTest {
             ExplodedAotUniverse.openPreNativeClasspath(
                 classesDirs = listOf(classesDir),
                 dependencyJars = emptyList(),
-                startClass = "com.acme.orders.NativeApp",
+                entryClass = "com.acme.orders.NativeApp",
             )
         return SbobGenerator.analyze(universe, GeneratorOptions(packagingLayout = PackagingLayout.NATIVE_BINARY))
     }

@@ -44,7 +44,7 @@ class PathBFeatureAndBenchmarkTest {
             ExplodedAotUniverse.openPreNativeClasspath(
                 classesDirs = listOf(classesDir),
                 dependencyJars = emptyList(),
-                startClass = "com/acme/orders/NativeApp",
+                entryClass = "com/acme/orders/NativeApp",
             )
 
         val typeVoid = AnalysisType("V", false, false)
@@ -170,7 +170,7 @@ class PathBFeatureAndBenchmarkTest {
             ExplodedAotUniverse.openPreNativeClasspath(
                 classesDirs = listOf(classesDir),
                 dependencyJars = emptyList(),
-                startClass = "com/acme/orders/NativeApp",
+                entryClass = "com/acme/orders/NativeApp",
             )
 
         val rogueSig = MethodSignature("com/acme/orders/RogueNative", "attach", "()V")

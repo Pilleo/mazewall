@@ -6,10 +6,8 @@ import io.mazewall.sbob.schema.RuntimeKind
 import io.mazewall.sbob.schema.SbobFailureException
 import io.mazewall.sbob.schema.SbobJvmProfile
 import io.mazewall.sbob.schema.WriteProfile
-import java.io.StringReader
 import java.nio.file.Path
 import java.util.Locale
-import java.util.Properties
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
@@ -19,7 +17,7 @@ import java.util.Properties
 public data class StartupFlagCheckInput(
     public val vmArgs: List<String>,
     public val systemProperties: Map<String, String> = emptyMap(),
-    public val springPropertiesContent: String? = null,
+    public val archiveProperties: Map<String, String> = emptyMap(),
     public val writableOverridePaths: Set<Path> = emptySet(),
     public val diagnosticFlags: Map<String, String> = emptyMap(),
 )
@@ -40,7 +38,7 @@ public object JvmRuntimeFlagValidator {
     private val externalLoaderProperties = setOf("loader.path", "loader.home", "loader.config.location")
     private val safeAotModes = setOf("-XX:AOTMode=off", "-Xshare:off")
 
-    /** Validates Stage K0 startup JVM arguments, system properties, and archive `spring.properties`. */
+    /** Validates Stage K0 startup JVM arguments, system properties, and sealed archive runtime properties. */
     public fun validateStartup(
         profile: SbobJvmProfile,
         input: StartupFlagCheckInput,
@@ -48,11 +46,15 @@ public object JvmRuntimeFlagValidator {
         if (profile.runtimeInvariants.forbidJvmAotAndAppCdsCache) {
             checkNoForbiddenCacheFlags(input.vmArgs)
         }
-        if (profile.runtimeInvariants.forbidPropertiesLauncherExternalPath) {
+        if (profile.runtimeInvariants.forbidExternalLoaderPath) {
             checkNoExternalLoaderProperties(input.systemProperties)
         }
-        if (profile.runtimeInvariants.requireSpringAotEnabled && profile.runtimeKind == RuntimeKind.HOTSPOT_AOT) {
-            checkSpringAotEnabled(input.systemProperties, input.springPropertiesContent)
+        if (profile.runtimeInvariants.requiredRuntimeProperties.isNotEmpty() && profile.runtimeKind == RuntimeKind.HOTSPOT_AOT) {
+            checkRequiredRuntimeProperties(
+                required = profile.runtimeInvariants.requiredRuntimeProperties,
+                systemProperties = input.systemProperties,
+                archiveProperties = input.archiveProperties,
+            )
         }
         val writeProfile = profile.processEffects.writeProfile
         if (writeProfile != WriteProfile.W2 && input.writableOverridePaths.isEmpty()) {
@@ -60,7 +62,7 @@ public object JvmRuntimeFlagValidator {
         }
     }
 
-    /** Validates Stage K1 Spring environment properties, file-logging overrides, and profile policy. */
+    /** Validates Stage K1 runtime environment properties, file-logging overrides, and profile policy. */
     public fun validateEnvironment(
         profile: SbobJvmProfile,
         activeProfiles: List<String>,
@@ -74,12 +76,12 @@ public object JvmRuntimeFlagValidator {
             if (unexpected.isNotEmpty()) {
                 throw SbobFailureException(
                     ExitCode.ERR_INVALID_CONFIGURATION,
-                    "Unexpected active Spring profile(s) $unexpected under ProfilePolicy.STRICT (compiled=$compiled)",
+                    "Unexpected active runtime profile(s) $unexpected under ProfilePolicy.STRICT (compiled=$compiled)",
                 )
             }
         }
         val blockFileLogging =
-            profile.runtimeInvariants.forbidFileLoggingEnvOverride &&
+            profile.runtimeInvariants.forbidFileLoggingOverride &&
                 profile.processEffects.writeProfile != WriteProfile.W2 &&
                 writableOverridePaths.isEmpty()
         if (blockFileLogging) {
@@ -127,40 +129,33 @@ public object JvmRuntimeFlagValidator {
             if (!value.isNullOrBlank()) {
                 throw SbobFailureException(
                     ExitCode.ERR_UNSUPPORTED_LAUNCHER,
-                    "External PropertiesLauncher override '$key=$value' is forbidden",
+                    "External launcher path override '$key=$value' is forbidden",
                 )
             }
         }
     }
 
-    private fun checkSpringAotEnabled(
+    private fun checkRequiredRuntimeProperties(
+        required: Map<String, String>,
         systemProperties: Map<String, String>,
-        springPropertiesContent: String?,
+        archiveProperties: Map<String, String>,
     ) {
-        val sysVal = systemProperties["spring.aot.enabled"]?.trim()?.lowercase(Locale.ROOT)
-        if (sysVal == "false") {
-            throw SbobFailureException(
-                ExitCode.ERR_MISSING_SPRING_AOT,
-                "System property 'spring.aot.enabled=false' disables required Spring AOT artifacts",
-            )
+        for ((key, expectedValue) in required) {
+            val sysVal = systemProperties[key]?.trim()
+            if (sysVal != null && !sysVal.equals(expectedValue, ignoreCase = true)) {
+                throw SbobFailureException(
+                    ExitCode.ERR_MISSING_ENTRYPOINT_CONTRACT,
+                    "System property '$key=$sysVal' violates required runtime invariant '$key=$expectedValue'",
+                )
+            }
+            val effective = sysVal ?: archiveProperties[key]?.trim()
+            if (effective == null || !effective.equals(expectedValue, ignoreCase = true)) {
+                throw SbobFailureException(
+                    ExitCode.ERR_MISSING_ENTRYPOINT_CONTRACT,
+                    "Required runtime property '$key=$expectedValue' is missing from system properties and sealed archive properties",
+                )
+            }
         }
-        val archiveVal = parseSpringAotProperty(springPropertiesContent)
-        val effective = sysVal == "true" || (sysVal == null && archiveVal == "true")
-        if (!effective) {
-            throw SbobFailureException(
-                ExitCode.ERR_MISSING_SPRING_AOT,
-                "Spring AOT must be enabled via '-Dspring.aot.enabled=true' or archive BOOT-INF/classes/spring.properties",
-            )
-        }
-    }
-
-    private fun parseSpringAotProperty(content: String?): String? {
-        if (content.isNullOrBlank()) {
-            return null
-        }
-        val props = Properties()
-        props.load(StringReader(content))
-        return props.getProperty("spring.aot.enabled")?.trim()?.lowercase(Locale.ROOT)
     }
 
     private fun checkNoFileWriterFlags(
