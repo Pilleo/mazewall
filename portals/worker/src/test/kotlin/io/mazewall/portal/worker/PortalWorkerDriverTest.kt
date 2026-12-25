@@ -466,6 +466,18 @@ class PortalWorkerDriverTest {
         assertTrue(failingSend.retired.get())
     }
 
+    @Test
+    fun `multiplexed driver fails worker closed when reply frame construction throws`() {
+        val transport = ConcurrentFakeTransport(listOf(PortalWorkerReceive.Frame(request()), PortalWorkerReceive.PeerClosed))
+        val driver = PortalWorkerDriver(transport, { _, _, _ -> ByteArray(PortalFrame.MAX_PAYLOAD + 1) }, maxConcurrency = 2)
+
+        assertThrows(IllegalArgumentException::class.java) { driver.run() }
+
+        assertEquals(0, transport.sent.size)
+        assertTrue(transport.retired.get())
+        assertEquals(PortalWorkerState.Stopped, driver.state)
+    }
+
     private fun request(capabilities: List<Capability.ReadFd> = emptyList()) = PortalFrame(PortalKind.Request, 7, PortalMethod.Echo, PortalPayload(ByteArray(0)), capabilities.size)
 
     private fun openCapability(path: Path): Capability.ReadFd =

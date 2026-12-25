@@ -201,30 +201,40 @@ internal class PortalWorkerDriver(
         return false
     }
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Catch any unexpected Throwable in post-dispatch build/send so the worker fails closed instead of hanging the broker.
+    @Suppress("TooGenericExceptionCaught")
     private fun handleMultiplexedFrame(
         received: PortalWorkerReceive.Frame,
         fatalFailure: AtomicReference<Throwable?>,
     ) {
-        if (fatalFailure.get() != null) {
-            closeCapabilitiesSafely(received.capabilities, fatalFailure)
-            return
+        var capabilitiesClosed = false
+        try {
+            if (fatalFailure.get() != null) {
+                capabilitiesClosed = true
+                closeCapabilitiesSafely(received.capabilities, fatalFailure)
+                return
+            }
+            val outcome =
+                FailureBoundary.runCatchingAll(
+                    action = {
+                        DispatchOutcome.Succeeded(
+                            dispatcher.dispatch(
+                                received.frame.method,
+                                received.frame.payload.unsafeBytes(),
+                                received.capabilities,
+                            ),
+                        )
+                    },
+                    onFailure = { failure -> DispatchOutcome.Failed(unwrapInvocation(failure)) },
+                )
+            val capabilityFailure = closeCapabilitiesOutcome(received.capabilities)
+            capabilitiesClosed = true
+            val replyFrame = buildMultiplexedReply(received.frame, outcome, capabilityFailure, fatalFailure) ?: return
+            sendMultiplexedReply(replyFrame, fatalFailure)
+        } catch (unexpected: Throwable) {
+            if (!capabilitiesClosed) closeCapabilitiesSafely(received.capabilities, fatalFailure)
+            failMultiplexed(fatalFailure, unexpected)
         }
-        val outcome =
-            FailureBoundary.runCatchingAll(
-                action = {
-                    DispatchOutcome.Succeeded(
-                        dispatcher.dispatch(
-                            received.frame.method,
-                            received.frame.payload.unsafeBytes(),
-                            received.capabilities,
-                        ),
-                    )
-                },
-                onFailure = { failure -> DispatchOutcome.Failed(unwrapInvocation(failure)) },
-            )
-        val capabilityFailure = closeCapabilitiesOutcome(received.capabilities)
-        val replyFrame = buildMultiplexedReply(received.frame, outcome, capabilityFailure, fatalFailure) ?: return
-        sendMultiplexedReply(replyFrame, fatalFailure)
     }
 
     private fun buildMultiplexedReply(

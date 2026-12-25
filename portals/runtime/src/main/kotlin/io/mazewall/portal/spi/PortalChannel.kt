@@ -219,15 +219,16 @@ public class PortalChannel(
         }
 
     /** The isolated launcher control channel is a lifetime token; any post-handoff byte is invalid. */
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Release receiveLock before retire() to preserve canonical lock order without ABBA deadlock.
     internal fun awaitPeerClose(
         pollMillis: Long = CONTROL_CLOSE_POLL_MS,
         active: () -> Boolean = { true },
     ) {
         require(pollMillis > 0) { "control close poll must be positive" }
         PortalAdmission.acquire(receiveLock, Deadline.afterMillis(DEFAULT_TIMEOUT_MS), closed::get)
-        try {
-            ResourceRetirement.runWithRollback(
-                action = {
+        ResourceRetirement.runWithFailureRollback(
+            action = {
+                try {
                     while (!closed.get()) {
                         check(active()) { "isolated launcher service is stopping" }
                         try {
@@ -236,15 +237,19 @@ public class PortalChannel(
                         } catch (_: PortalReadTimeoutException) {
                             // A healthy broker holds the channel open without traffic.
                         } catch (_: PortalPeerClosedException) {
-                            return@runWithRollback
+                            return@runWithFailureRollback
                         }
                     }
-                },
-                rollback = { retire() },
-            )
-        } finally {
-            receiveLock.unlock()
-        }
+                } catch (failure: Throwable) {
+                    closed.set(true)
+                    io.cancelWait()
+                    throw failure
+                } finally {
+                    receiveLock.unlock()
+                }
+            },
+            rollback = { attempt { retire() } },
+        )
     }
 
     private fun receiveBounded(

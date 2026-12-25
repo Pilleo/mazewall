@@ -5,7 +5,9 @@ import io.mazewall.portal.spi.PortalServiceManifestCodec
 import io.mazewall.portal.spi.PortalWorkerLaunch
 import io.mazewall.portal.spi.WorkerBundleMaterializer
 import io.mazewall.portal.wire.PortalMethod
+import io.mazewall.testing.awaitCondition
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -134,6 +136,102 @@ class PortalMultiplexingIntegrationTest {
     }
 
     @Test
+    fun `terminal reader error fails all in-flight calls with UNKNOWN_COMPLETION and recycles once`(
+        @TempDir directory: Path,
+    ) {
+        assumeTrue(System.getProperty("os.name").lowercase(Locale.ROOT).contains("linux"))
+        val fixture = muxEchoFixture(directory)
+        val method = PortalMethod.Generated(MUX_METHOD_ID)
+        val inFlightCount = 3
+
+        ProcessBroker(
+            limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 16, callTimeoutMs = 10_000L),
+            workerClasspath = fixture.brokerClasspath,
+            workerProfile = PortalWorkerProfile(maxConcurrencyPerWorker = 4),
+            workerLaunch = fixture.workerLaunch,
+        ).use { broker ->
+            broker.start()
+            val originalPid = broker.workerPids.single().toString()
+            Executors.newVirtualThreadPerTaskExecutor().use { executor ->
+                val failures =
+                    (0 until inFlightCount).map {
+                        executor.submit(
+                            Callable {
+                                assertThrows(PortalCallException::class.java) {
+                                    broker.invokeValidated(method, "crash:$inFlightCount".toByteArray(StandardCharsets.UTF_8)) {
+                                        String(it, StandardCharsets.UTF_8)
+                                    }
+                                }
+                            },
+                        )
+                    }
+                failures.forEach { future ->
+                    val failure = future.get(10, TimeUnit.SECONDS)
+                    assertEquals(PortalInvocationEvidence.UNKNOWN_COMPLETION, failure.evidence)
+                }
+            }
+            awaitCondition(java.time.Duration.ofSeconds(10), "single replacement worker ready after crash") {
+                broker.spawnedWorkers() == 2 && broker.idleSize() == 1
+            }
+            assertEquals(2, broker.spawnedWorkers())
+            val replacementPid = broker.workerPids.single().toString()
+            assertNotEquals(originalPid, replacementPid)
+            val reply = broker.invokeValidated(method, "recovered:0".toByteArray(StandardCharsets.UTF_8)) {
+                String(it, StandardCharsets.UTF_8)
+            }
+            assertEquals("recovered:pid=$replacementPid", reply)
+        }
+    }
+
+    @Test
+    fun `multiplexed slot permit is released before slow decodeReply runs`(
+        @TempDir directory: Path,
+    ) {
+        assumeTrue(System.getProperty("os.name").lowercase(Locale.ROOT).contains("linux"))
+        val fixture = muxEchoFixture(directory)
+        val method = PortalMethod.Generated(MUX_METHOD_ID)
+
+        ProcessBroker(
+            limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 16, callTimeoutMs = 10_000L),
+            workerClasspath = fixture.brokerClasspath,
+            workerProfile = PortalWorkerProfile(maxConcurrencyPerWorker = 2),
+            workerLaunch = fixture.workerLaunch,
+        ).use { broker ->
+            broker.start()
+            val workerPid = broker.workerPids.single().toString()
+            val decodeEntered = CountDownLatch(2)
+            val releaseDecode = CountDownLatch(1)
+            Executors.newVirtualThreadPerTaskExecutor().use { executor ->
+                val slowDecodes =
+                    (0 until 2).map { index ->
+                        executor.submit(
+                            Callable {
+                                broker.invokeValidated(method, "slow-$index:0".toByteArray(StandardCharsets.UTF_8)) { bytes ->
+                                    decodeEntered.countDown()
+                                    check(releaseDecode.await(5, TimeUnit.SECONDS))
+                                    String(bytes, StandardCharsets.UTF_8)
+                                }
+                            },
+                        )
+                    }
+                try {
+                    assertTrue(decodeEntered.await(5, TimeUnit.SECONDS))
+                    val thirdReply =
+                        broker.invokeValidated(method, "third:0".toByteArray(StandardCharsets.UTF_8)) { bytes ->
+                            String(bytes, StandardCharsets.UTF_8)
+                        }
+                    assertEquals("third:pid=$workerPid", thirdReply)
+                } finally {
+                    releaseDecode.countDown()
+                }
+                assertEquals("slow-0:pid=$workerPid", slowDecodes[0].get(10, TimeUnit.SECONDS))
+                assertEquals("slow-1:pid=$workerPid", slowDecodes[1].get(10, TimeUnit.SECONDS))
+            }
+            assertEquals(1, broker.spawnedWorkers())
+        }
+    }
+
+    @Test
     fun `stateful singleton rejects maxConcurrencyPerWorker greater than one`() {
         assertThrows(IllegalArgumentException::class.java) {
             ProcessBroker(
@@ -183,15 +281,32 @@ class PortalMultiplexingIntegrationTest {
             "MuxEchoService.java" to "package fixture; public interface MuxEchoService { String handle(String input); }",
             "MuxEchoImpl.java" to """
                 package fixture;
+                import java.util.concurrent.CountDownLatch;
+                import java.util.concurrent.TimeUnit;
+                import java.util.concurrent.atomic.AtomicInteger;
                 public class MuxEchoImpl implements MuxEchoService {
+                    private static final AtomicInteger CRASH_ARRIVALS = new AtomicInteger();
+                    private static final CountDownLatch CRASH_GATE = new CountDownLatch(1);
                     public MuxEchoImpl() {}
                     public String handle(String input) {
                         int sep = input.indexOf(':');
                         String tag = sep >= 0 ? input.substring(0, sep) : input;
-                        long sleepMs = sep >= 0 ? Long.parseLong(input.substring(sep + 1)) : 0L;
-                        if (sleepMs > 0L) {
+                        long value = sep >= 0 ? Long.parseLong(input.substring(sep + 1)) : 0L;
+                        if ("crash".equals(tag)) {
+                            int arrived = CRASH_ARRIVALS.incrementAndGet();
+                            if (arrived >= value) {
+                                Runtime.getRuntime().halt(42);
+                            }
                             try {
-                                new java.util.concurrent.CountDownLatch(1).await(sleepMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+                                CRASH_GATE.await(10, TimeUnit.SECONDS);
+                            } catch (InterruptedException e) {
+                                Thread.currentThread().interrupt();
+                            }
+                            return "unreachable";
+                        }
+                        if (value > 0L) {
+                            try {
+                                new CountDownLatch(1).await(value, TimeUnit.MILLISECONDS);
                             } catch (InterruptedException e) {
                                 Thread.currentThread().interrupt();
                                 throw new IllegalStateException("interrupted", e);

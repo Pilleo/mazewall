@@ -17,6 +17,7 @@ import io.mazewall.portal.spi.PortalReadTimeoutException
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalReplyBudget
 import java.time.Duration
+import java.util.Collections
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -38,11 +39,19 @@ internal class MultiplexedPool(
     private val scheduleRecycle: (WorkerSlot, RecycleReason) -> Unit,
     private val captureCrashReportNow: (WorkerSlot) -> Unit,
 ) {
+    private sealed interface SlotEntry {
+        data class Active(
+            val mux: SlotMultiplexer,
+        ) : SlotEntry
+
+        data object Retiring : SlotEntry
+    }
+
     private val lock = ReentrantLock()
     private val available = lock.newCondition()
     private var signalVersion = 0L
     private val cursor = AtomicInteger(0)
-    private val slots = ConcurrentHashMap<WorkerSlot, SlotMultiplexer>()
+    private val slots = ConcurrentHashMap<WorkerSlot, SlotEntry>()
 
     @Volatile private var stopped = false
 
@@ -81,7 +90,10 @@ internal class MultiplexedPool(
             stopped = true
             signalVersion++
             available.signalAll()
-            slots.values.toList().also { slots.clear() }
+            slots.values
+                .filterIsInstance<SlotEntry.Active>()
+                .map { it.mux }
+                .also { slots.clear() }
         }
         active.forEach(SlotMultiplexer::stopForDestroy)
     }
@@ -127,34 +139,40 @@ internal class MultiplexedPool(
 
     private fun getOrCreate(slot: WorkerSlot): SlotMultiplexer? {
         if (!isSlotEligible(slot)) return null
-        slots[slot]?.let { existing ->
-            return existing.takeIf { it.isUsable }
+        val existing = slots[slot]
+        if (existing != null) {
+            return (existing as? SlotEntry.Active)?.mux?.takeIf { it.isUsable }
         }
-        return lock.withLock {
-            if (!isSlotEligible(slot) || slot !in trackedSlots) {
-                null
-            } else {
-                slots.getOrPut(slot) {
-                    SlotMultiplexer(
-                        slot = slot,
-                        maxConcurrency = maxConcurrencyPerWorker,
-                        onAvailable = ::signalAvailable,
-                        onTerminalFailure = ::retireFailedSlot,
-                    )
-                }
-            }
-        }
+        return lock.withLock { createSlotMultiplexerLocked(slot) }
     }
 
-    private fun isSlotEligible(slot: WorkerSlot): Boolean = !stopped && slot.process.isAlive && !slot.channel.isClosedForIo()
+    private fun createSlotMultiplexerLocked(slot: WorkerSlot): SlotMultiplexer? {
+        if (!isSlotEligible(slot) || slot !in trackedSlots) return null
+        val entry = slots.computeIfAbsent(slot) {
+            SlotEntry.Active(
+                SlotMultiplexer(
+                    slot = slot,
+                    maxConcurrency = maxConcurrencyPerWorker,
+                    onAvailable = ::signalAvailable,
+                    onTerminalFailure = ::retireFailedSlot,
+                ),
+            )
+        }
+        return (entry as? SlotEntry.Active)?.mux?.takeIf { it.isUsable }
+    }
+
+    private fun isSlotEligible(slot: WorkerSlot): Boolean = !stopped && slots[slot] !== SlotEntry.Retiring && slot.process.isAlive && !slot.channel.isClosedForIo()
 
     private fun retireFailedSlot(
         dead: WorkerSlot,
         reason: RecycleReason,
         cause: Throwable,
     ) {
-        slots.remove(dead)
+        val previous = slots.put(dead, SlotEntry.Retiring)
+        if (previous === SlotEntry.Retiring) return
+        slots.entries.removeIf { (slot, entry) -> entry === SlotEntry.Retiring && slot.fullyRetired }
         idle.remove(dead)
+        trackedSlots.remove(dead)
         val retireError = retireChannelPreservingCause(dead, cause)
         try {
             recordFailureAndScheduleRecycle(dead, reason, cause)
