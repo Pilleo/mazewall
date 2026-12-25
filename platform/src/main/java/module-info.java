@@ -48,5 +48,6 @@ module io.mazewall.platform {
         io.mazewall.profiler;
     exports io.mazewall.platform.subprocess to
         io.mazewall.enforcer,
-        io.mazewall.profiler;
+        io.mazewall.profiler,
+        io.mazewall.portal.runtime;
 }

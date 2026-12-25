@@ -39,6 +39,8 @@ internal class OwnedPortalInvocation<T>(
 
     override fun executionEnd(): CompletionStage<ExecutionEnd> = endView
 
+    fun isEnded(): Boolean = synchronized(lock) { state == State.Ended }
+
     fun setSnapshot(task: Callable<T>) {
         check(action == null)
         action = task

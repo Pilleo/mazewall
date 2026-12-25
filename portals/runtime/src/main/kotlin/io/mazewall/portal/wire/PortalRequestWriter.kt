@@ -34,6 +34,13 @@ public class PortalRequestWriter
     private var growths: Int = 0
     private var peakBytes: Long = 0L
     private var totalElementsVisited: Int = 0
+    private var reserveCapacity: ((targetCapacity: Int) -> Unit)? = null
+
+    internal fun withCapacityReservation(reserve: (targetCapacity: Int) -> Unit): PortalRequestWriter {
+        check(position == 0 && buffer.isEmpty()) { "capacity reservation must be attached before encoding" }
+        reserveCapacity = reserve
+        return this
+    }
 
     public val writtenBytes: Int
         get() = position
@@ -272,6 +279,7 @@ public class PortalRequestWriter
         if (required > buffer.size.toLong()) {
             val doubled = buffer.size.toLong() * 2L
             val target = minOf(maxBytes.toLong(), maxOf(required, maxOf(doubled, DEFAULT_INITIAL_CAPACITY.toLong()))).toInt()
+            reserveCapacity?.invoke(target)
             peakBytes = maxOf(peakBytes, buffer.size.toLong() + target.toLong())
             buffer = if (buffer.isEmpty()) ByteArray(target) else buffer.copyOf(target)
             highWaterCapacity = maxOf(highWaterCapacity, target)

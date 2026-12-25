@@ -132,33 +132,32 @@ class PreparedPortalOperationIntegrationTest {
         val replyWait = CountDownLatch(1)
         val invokingThread = AtomicReference<Thread>()
         LinuxNative.setEngine(object : io.mazewall.platform.engine.NativeEngine by snapshot {
-            override val raw = object : io.mazewall.platform.engine.RawSyscallOperations by snapshot.raw {
-                override fun poll(
-                    fds: io.mazewall.ffi.memory.ManagedSegment,
-                    nfds: Long,
-                    timeout: Int,
+            override val memory = object : io.mazewall.platform.engine.NativeMemory by snapshot.memory {
+                override fun read(
+                    fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                    buf: io.mazewall.ffi.memory.ManagedSegment,
+                    count: Long,
                 ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
-                    snapshot.raw.poll(fds, nfds, timeout).also { result ->
+                    snapshot.memory.read(fd, buf, count).also { result ->
                         if (Thread.currentThread() === invokingThread.get() &&
                             requestProgress.count == 0L &&
-                            result is LinuxNative.SyscallResult.Success &&
-                            result.value == 0L
+                            result is LinuxNative.SyscallResult.Error &&
+                            result.errno == io.mazewall.ffi.NativeConstants.EAGAIN
                         ) {
                             replyWait.countDown()
                         }
                     }
-            }
-            override val memory = object : io.mazewall.platform.engine.NativeMemory by snapshot.memory {
-            override fun write(
-                fd: FileDescriptor<*, FdState.Open, FdOwnership>,
-                buf: io.mazewall.ffi.memory.ManagedSegment,
-                count: Long,
-            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
-                snapshot.memory.write(fd, buf, count).also { result ->
-                    if (Thread.currentThread() === invokingThread.get() && result is LinuxNative.SyscallResult.Success && result.value > 0L) {
-                        requestProgress.countDown()
+
+                override fun write(
+                    fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                    buf: io.mazewall.ffi.memory.ManagedSegment,
+                    count: Long,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+                    snapshot.memory.write(fd, buf, count).also { result ->
+                        if (Thread.currentThread() === invokingThread.get() && result is LinuxNative.SyscallResult.Success && result.value > 0L) {
+                            requestProgress.countDown()
+                        }
                     }
-                }
             }
         })
         try {

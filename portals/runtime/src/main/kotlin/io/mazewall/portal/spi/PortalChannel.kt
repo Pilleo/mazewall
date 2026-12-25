@@ -136,7 +136,12 @@ public class PortalChannel(
         return receiveBounded(deadline, receivePayloadLimit, capabilityLimit)
     }
 
-    internal fun receiveReply(deadline: Deadline): PortalFrame = receiveBounded(deadline, receivePayloadLimit, fdLimit = 0, replyOnly = true).first
+    internal fun receiveReply(
+        deadline: Deadline,
+        onHeader: (PortalFrame.ParsedHeader) -> Unit = {},
+    ): PortalFrame = receiveBounded(deadline, receivePayloadLimit, fdLimit = 0, replyOnly = true, onHeader = onHeader).first
+
+    internal fun isClosedForIo(): Boolean = closed.get()
 
     @MazewallInternal
     public fun sendControl(
@@ -203,11 +208,13 @@ public class PortalChannel(
         payloadLimit: Int,
         fdLimit: Int,
         replyOnly: Boolean = false,
+        onHeader: (PortalFrame.ParsedHeader) -> Unit = {},
     ): Pair<PortalFrame, List<Capability.ReadFd>> {
         return terminalOnFailure(deadline) {
             val header = PortalFrame.parseHeader(io.read(PortalFrame.HEADER_SIZE, deadline, idleAllowed = true))
             require(!replyOnly || header.kind == PortalKind.Response || header.kind == PortalKind.Error) { "expected a Portal worker reply" }
             require(header.payloadLen <= payloadLimit && header.fdCount <= fdLimit) { "Portal response exceeds configured transport bounds" }
+            onHeader(header)
             val payload = io.read(header.payloadLen, deadline, idleAllowed = false)
             repeat(header.fdCount) { received.add(io.receiveDescriptor(deadline)) }
             val delivery = PortalFrame(header.kind, header.requestId, header.method, PortalPayload(payload), header.fdCount) to received.toList()
@@ -225,8 +232,9 @@ public class PortalChannel(
     public override fun retire(): Unit = retire(null)
 
     internal fun retire(deadline: Deadline?) {
-        // Signal first so bounded polling leaves the I/O gate before releasing the integer.
+        // Signal and wake any pending epoll wait before acquiring the I/O gate.
         closed.set(true)
+        io.cancelWait()
         val completed =
             ioGate.withRetirementDeadline(deadline) {
                 val cleanup = CleanupCollector()
@@ -250,13 +258,18 @@ public class PortalChannel(
 
     private fun retireSocket() {
         synchronized(socketPollLock) {
-            try {
-                sockets.close(socket)
-                socketRetired = true
-            } catch (nativeFailure: NativeCloseFailure) {
-                socketRetired = true // A completed native close must never retry a possibly reused integer.
-                throw nativeFailure
+            val cleanup = CleanupCollector()
+            cleanup.attempt("portal channel epoll registration") { io.unregister() }
+            cleanup.attempt("portal channel socket") {
+                try {
+                    sockets.close(socket)
+                    socketRetired = true
+                } catch (nativeFailure: NativeCloseFailure) {
+                    socketRetired = true // A completed native close must never retry a possibly reused integer.
+                    throw nativeFailure
+                }
             }
+            cleanup.outcome().failureOrNull()?.let { throw it }
         }
     }
 

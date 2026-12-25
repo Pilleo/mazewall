@@ -27,7 +27,18 @@ internal class PortalCallAdmission(
 ) {
     private val capacity = Semaphore(limits.maxAdmissions)
 
-    fun <T> withReplyReservation(action: () -> T): T = replies.withReservation(limits.maxResponseBytes, action)
+    fun <T> withReplyLease(
+        raw: Boolean,
+        deadline: Deadline,
+        action: (PortalReplyBudget.ReplyLease) -> T,
+    ): T {
+        val lease = replies.newLease(raw = raw, deadline = deadline, evidence = PortalInvocationEvidence.UNKNOWN_COMPLETION)
+        return try {
+            action(lease)
+        } finally {
+            lease.retire()
+        }
+    }
 
     fun <T> withAdmission(
         payloadBytes: Int,

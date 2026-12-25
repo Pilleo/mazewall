@@ -31,24 +31,23 @@ import java.util.concurrent.ConcurrentHashMap
  */
 public class PortalRuntime private constructor(
     private val config: PortalRuntimeConfig,
-    private val restartBudget: PortalRestartBudget? = null,
-    submissionLimits: PortalSubmissionLimits = PortalSubmissionLimits(),
-    observation: PortalDenialObservation? = null,
+    options: PortalRuntimeOptions = PortalRuntimeOptions(),
 ) : AutoCloseable {
     init {
         config.validateProfiles()
         config.grantRoots.validateRecipients(config.manifests)
     }
 
+    private val restartBudget: PortalRestartBudget? = options.restartBudget
     private val registry = PortalServiceRegistry(config.manifests)
     private val brokers = PortalBrokerOwnership<ProcessBroker>(config.limits.closeTimeoutMs)
     private val proxies = ConcurrentHashMap<PortalServiceId, Any>()
     private val statefulGate = PortalStatefulInvocationGate()
-    private val requestBytes = PortalRequestByteBudget(submissionLimits)
-    private val replyBytes = PortalReplyBudget()
+    private val requestBytes = PortalRequestByteBudget(options.submissionLimits)
+    private val replyBytes = PortalReplyBudget(options.replyGroupBytes, options.replyRuntimeBytes)
     private val grantIssuer = PortalGrantIssuer()
-    public val denials: PortalDenialReader = PortalDenialReader(observation != null)
-    private val audit = observation?.let { PortalAuditMonitor(it, denials) }
+    public val denials: PortalDenialReader = PortalDenialReader(options.observation != null)
+    private val audit = options.observation?.let { PortalAuditMonitor(it, denials) }
 
     /** Binds a host mapping to one generated service and its owned process group. */
     @OptIn(ExperimentalStdlibApi::class)
@@ -324,37 +323,44 @@ public class PortalRuntime private constructor(
     }
 
     public companion object {
+        /** Opens a runtime with composable restart, request, capacity, denial-observation, and reply-byte options. */
+        @JvmStatic
+        public fun open(
+            config: PortalRuntimeConfig,
+            options: PortalRuntimeOptions,
+        ): PortalRuntime {
+            options.capacityBudget?.check(config.capacityPlan())
+            return PortalRuntime(config, options)
+        }
+
         @JvmStatic
         public fun open(
             config: PortalRuntimeConfig,
             observation: PortalDenialObservation,
-        ): PortalRuntime = PortalRuntime(config, observation = observation)
+        ): PortalRuntime = open(config, PortalRuntimeOptions(observation = observation))
 
         @JvmStatic
-        public fun open(config: PortalRuntimeConfig = PortalRuntimeConfig.load()): PortalRuntime = PortalRuntime(config)
+        public fun open(config: PortalRuntimeConfig = PortalRuntimeConfig.load()): PortalRuntime = open(config, PortalRuntimeOptions())
 
         /** Sets the host request-byte limits used across all groups in this runtime. */
         @JvmStatic
         public fun open(
             config: PortalRuntimeConfig,
             submissionLimits: PortalSubmissionLimits,
-        ): PortalRuntime = PortalRuntime(config, submissionLimits = submissionLimits)
+        ): PortalRuntime = open(config, PortalRuntimeOptions(submissionLimits = submissionLimits))
 
         /** Validates the configured capacity of every group before acquiring any broker. */
         @JvmStatic
         public fun open(
             config: PortalRuntimeConfig,
             budget: PortalCapacityBudget,
-        ): PortalRuntime {
-            budget.check(config.capacityPlan())
-            return PortalRuntime(config)
-        }
+        ): PortalRuntime = open(config, PortalRuntimeOptions(capacityBudget = budget))
 
         /** Gives each stateless isolation group an independent replacement budget. */
         @JvmStatic
         public fun open(
             config: PortalRuntimeConfig,
             restartBudget: PortalRestartBudget,
-        ): PortalRuntime = PortalRuntime(config, restartBudget)
+        ): PortalRuntime = open(config, PortalRuntimeOptions(restartBudget = restartBudget))
     }
 }

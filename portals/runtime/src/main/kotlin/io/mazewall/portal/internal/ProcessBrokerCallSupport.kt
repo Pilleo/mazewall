@@ -14,6 +14,7 @@ import io.mazewall.portal.spi.PortalReadTimeoutException
 import io.mazewall.portal.spi.PortalRemoteFailure
 import io.mazewall.portal.spi.PortalRemoteFailureCodec
 import io.mazewall.portal.wire.PortalMethod
+import io.mazewall.portal.wire.PortalReplyBudget
 import java.util.concurrent.atomic.AtomicInteger
 
 internal sealed interface BrokerCallOutcome<out T> {
@@ -51,6 +52,7 @@ internal fun <T> callAdmittedFlow(
     fds: List<Capability.ReadFd>,
     decodeReply: (ByteArray) -> T,
     deadline: Deadline,
+    replyLease: PortalReplyBudget.ReplyLease? = null,
 ): T {
     PortalGrantTransfer.verify(context.policy.grantIssuer, method, fds)
     val admittedAt = System.nanoTime()
@@ -68,12 +70,17 @@ internal fun <T> callAdmittedFlow(
             fds = fds,
             decodeReply = decodeReply,
             deadline = deadline,
-            currentState = { callState },
-            onStateChange = { callState = it },
-        ) {
-            context.returnToPoolOrDestroy(slot)
-            returnedToPool = true
-        }
+            replyLease = replyLease,
+            hooks =
+                CallAttemptHooks(
+                    currentState = { callState },
+                    onStateChange = { callState = it },
+                    releaseWorker = {
+                        context.returnToPoolOrDestroy(slot)
+                        returnedToPool = true
+                    },
+                ),
+        )
     } catch (e: PortalCallException) {
         retireUnreturnedSlot(returnedToPool, slot, e, context.scheduleRecycle)
         raiseBrokerFailure(e)
@@ -114,6 +121,12 @@ private fun ensureAuditCoverage(
     }
 }
 
+private class CallAttemptHooks(
+    val currentState: () -> PortalBrokerCallState,
+    val onStateChange: (PortalBrokerCallState) -> Unit,
+    val releaseWorker: () -> Unit,
+)
+
 private fun <T> executeCheckedOutRpc(
     context: BrokerCallContext,
     slot: WorkerSlot,
@@ -122,30 +135,32 @@ private fun <T> executeCheckedOutRpc(
     fds: List<Capability.ReadFd>,
     decodeReply: (ByteArray) -> T,
     deadline: Deadline,
-    currentState: () -> PortalBrokerCallState,
-    onStateChange: (PortalBrokerCallState) -> Unit,
-    releaseWorker: () -> Unit,
+    replyLease: PortalReplyBudget.ReplyLease?,
+    hooks: CallAttemptHooks,
 ): BrokerCallOutcome<T> {
     val request = PortalFrame(PortalKind.Request, context.nextId.getAndIncrement(), method, PortalPayload(payload), fds.size)
     PortalInvocationRetirement.dispatched(context.broker)
-    onStateChange(PortalBrokerCallMachine.evaluate(PortalBrokerCallState.Idle, PortalBrokerCallEvent.RequestSent(request)).state)
+    hooks.onStateChange(PortalBrokerCallMachine.evaluate(PortalBrokerCallState.Idle, PortalBrokerCallEvent.RequestSent(request)).state)
     slot.channel.sendCapabilities(request, fds, deadline)
-    val reply = slot.channel.receiveReply(deadline)
-    val transition = PortalBrokerCallMachine.evaluate(currentState(), PortalBrokerCallEvent.ReplyReceived(reply))
-    onStateChange(transition.state)
+    val reply = slot.channel.receiveReply(deadline) { header ->
+        replyLease?.acquire(header.payloadLen) { slot.channel.isClosedForIo() }
+    }
+    val transition = PortalBrokerCallMachine.evaluate(hooks.currentState(), PortalBrokerCallEvent.ReplyReceived(reply))
+    hooks.onStateChange(transition.state)
     return dispatchBrokerCallEffect(
         transition.effect,
         onValidatePayload = { payloadBytes ->
             validateCheckedOutReply(
                 payloadBytes = payloadBytes,
                 decodeReply = decodeReply,
-                currentState = currentState,
-                onStateChange = onStateChange,
-                releaseWorker = releaseWorker,
+                replyLease = replyLease,
+                currentState = hooks.currentState,
+                onStateChange = hooks.onStateChange,
+                releaseWorker = hooks.releaseWorker,
             )
         },
         onRemoteError = { failure ->
-            releaseWorker()
+            hooks.releaseWorker()
             throw PortalRemoteCallException(failure.type, failure.message)
         },
     )
@@ -194,12 +209,14 @@ private fun retireFatalUnreturnedSlot(
 private fun <T> validateCheckedOutReply(
     payloadBytes: ByteArray,
     decodeReply: (ByteArray) -> T,
+    replyLease: PortalReplyBudget.ReplyLease?,
     currentState: () -> PortalBrokerCallState,
     onStateChange: (PortalBrokerCallState) -> Unit,
     releaseWorker: () -> Unit,
 ): BrokerCallOutcome<T> {
     val outcome = try {
-        BrokerCallOutcome.Value(decodeReply(payloadBytes))
+        val value = replyLease?.runWithMeter { decodeReply(payloadBytes) } ?: decodeReply(payloadBytes)
+        BrokerCallOutcome.Value(value)
     } catch (protocolFailure: PortalCallException) {
         failReplyValidation(currentState(), protocolFailure.message ?: "malformed portal reply", protocolFailure, onStateChange)
     } catch (interrupted: InterruptedException) {
