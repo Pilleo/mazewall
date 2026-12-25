@@ -348,6 +348,14 @@ internal class PreparedLandlock private constructor(
             environment: InstallationEnvironment,
             retained: PreparedLandlock,
             afterTypedStore: () -> Unit,
+        ): PreparedLandlock? = prepareRetainedWithPostStore(policy, environment, retained, afterTypedStore, emptySet())
+
+        internal fun prepareRetainedWithPostStore(
+            policy: PolicyDefinition<*>,
+            environment: InstallationEnvironment,
+            retained: PreparedLandlock,
+            afterTypedStore: () -> Unit,
+            excludedPaths: Set<java.nio.file.Path>,
         ): PreparedLandlock? {
             retained.requireAcquisitionReady(environment)
             if (!policy.enforceLandlock) return null
@@ -368,7 +376,7 @@ internal class PreparedLandlock private constructor(
                     }
                     val building = LandlockRuleset<RulesetState.Building>(fd, environment.native)
                     retained.ruleset = building
-                    addGrants(building, retained.resources, policy, abi)
+                    addGrants(building, retained.resources, policy, abi, excludedPaths = excludedPaths)
                 }
             }
             retained.validate()
@@ -391,9 +399,17 @@ internal class PreparedLandlock private constructor(
             resources: PreparedResourceSet,
             policy: PolicyDefinition<*>,
             abi: Int,
+            excludedPaths: Set<java.nio.file.Path> = emptySet(),
             beforeGrant: () -> Unit = {},
         ) {
             resources.grants.forEach { grant ->
+                val isExcludedProtectedRoot =
+                    grant.purpose == PreparedResourceSet.GrantPurpose.Explicit &&
+                        grant.read &&
+                        !grant.write &&
+                        grant.path.directory &&
+                        grant.path.resolved in excludedPaths
+                if (isExcludedProtectedRoot) return@forEach
                 beforeGrant()
                 when (val added = Landlock.addRuleToRuleset(ruleset, grant.path.descriptor, grantAccess(grant, abi))) {
                     is Landlock.AddRuleResult.Success -> Unit

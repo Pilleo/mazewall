@@ -1,6 +1,7 @@
 package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.enforcer.api.CanonicalPolicyArtifact
+import io.mazewall.enforcer.api.InstallationEnvironment
 import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.frozenCopy
@@ -14,10 +15,14 @@ import io.mazewall.enforcer.internal.supervisor.ConfinedHelperProtocol.ControlTa
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperProtocol.Frame
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperProtocol.ResultTag
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperProtocol.RootTag
+import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
 import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
+import io.mazewall.ffi.memory.LandlockPathBeneathAttrSegment
 import io.mazewall.ffi.memory.ManagedSegment
+import io.mazewall.ffi.memory.unwrap
 import io.mazewall.ffi.networking.ConfinedHelperChannelTest
+import io.mazewall.landlock.PreparedLandlock
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.NativeFileSystem
@@ -28,6 +33,7 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.lifecycle.Pid
+import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -676,6 +682,81 @@ class PreparedHelperReadPlanTest {
         val inside = Files.writeString(f.application.resolve("runtime.jar"), "reviewed-runtime")
         assertFails { f.capture(support = listOf(f.reviewed.single().copy(path = inside))).retire() }
         f.resources.validate()
+    }
+
+    @Test
+    fun `ancestor directory grant exposing protected application root is refused`() =
+        Fixture().use { f ->
+        val ancestor = f.application.parent
+        val withAncestor = CanonicalPolicyArtifact.worker(
+            RuntimeProfile.HOTSPOT_JIT,
+            WorkerPolicyBuilder
+                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .allowFsWrite(ancestor)
+                .allowFsRead(f.application)
+                .allowFsRead(f.support)
+                .build(),
+        )
+        PreparedResourceSet.capture(withAncestor.definition, f.native).retireAfter { resources ->
+            val binding = f.binding.copy(resourceGeneration = resources.generation, policyDigest = sha(withAncestor.toJson().toByteArray()))
+            val failure = assertFails {
+                PreparedHelperReadPlan.capture(withAncestor, resources, binding, f.reviewed, HelperSupportLifetime.NoWriters, f.native, f.observation.ancestry)
+            }
+            assertTrue(failure.message.orEmpty().contains("Ancestor directory grant"), failure.toString())
+        }
+        f.resources.validate()
+    }
+
+    @Test
+    fun `worker landlock excludes protected application root while keeping runtime support grants`() =
+        Fixture().use { f ->
+        val recordedParentFds = mutableListOf<Int>()
+        val real = LinuxNative.snapshot()
+        val recordingEngine = object : NativeEngine by real {
+            override val raw = object : RawSyscallOperations by real.raw {
+                override fun syscall(
+                    nr: Long,
+                    a1: NativeArg,
+                    a2: NativeArg,
+                    a3: NativeArg,
+                    a4: NativeArg,
+                    a5: NativeArg,
+                    a6: NativeArg,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+                    if (nr == NativeConstants.LANDLOCK_ADD_RULE_NR) {
+                        val attr = LandlockPathBeneathAttrSegment((a3 as NativeArg.MemoryArg).value.unwrap)
+                        recordedParentFds += attr.getParentFd()
+                        LinuxNative.SyscallResult.Success(0L)
+                    } else {
+                        real.raw.syscall(nr, a1, a2, a3, a4, a5, a6)
+                    }
+            }
+        }
+        LinuxNative.setEngine(recordingEngine)
+        try {
+            val env = InstallationEnvironment.capture()
+            PreparedResourceSet.capture(f.policy.definition, recordingEngine).retireAfter { resources ->
+                val appGrant = resources.grants.single { it.purpose == PreparedResourceSet.GrantPurpose.Explicit && it.path.directory }
+                val supportGrant = resources.grants.single { it.purpose == PreparedResourceSet.GrantPurpose.Explicit && !it.path.directory }
+                val shell = PreparedLandlock.allocateRetained(resources, env)
+                val prepared = PreparedLandlock.prepareRetainedWithPostStore(
+                    f.policy.definition,
+                    env,
+                    shell,
+                    afterTypedStore = {},
+                    excludedPaths = setOf(appGrant.path.resolved),
+                )
+                try {
+                    assertTrue(prepared != null)
+                    assertTrue(appGrant.path.descriptor.value !in recordedParentFds, "Protected app root must not be added to worker Landlock")
+                    assertTrue(supportGrant.path.descriptor.value in recordedParentFds, "Runtime support grant must remain in worker Landlock")
+                } finally {
+                    prepared?.retire()
+                }
+            }
+        } finally {
+            LinuxNative.resetToDefault()
+        }
     }
 
     @Test
