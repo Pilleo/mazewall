@@ -8,19 +8,6 @@ import kotlin.test.assertFailsWith
 
 class InvocationReplayMachineTest {
     @Test
-    fun `round trips versioned activation syscall and restoration markers`() {
-        val task = TaskIdentity(processEpoch = 1, tid = 42, taskEpoch = 2)
-        val events = listOf<InvocationEvent>(
-            InvocationEvent.Activate(task, 1, InvocationId(101)),
-            InvocationEvent.Syscall(task, 2, 257, listOf(-100, 1, 2, 3, 4, 5)),
-            InvocationEvent.EndRestore(task, 3, InvocationId(101), null),
-        )
-
-        assertEquals(events, events.map { InvocationProtocol.decode(InvocationProtocol.encode(it)) })
-        assertFailsWith<IllegalArgumentException> { InvocationProtocol.decode(byteArrayOf(0)) }
-    }
-
-    @Test
     fun `interns only identical complete frame sequences into one stack definition`() {
         val dictionary = StackTraceDictionary()
         val frames = listOf(

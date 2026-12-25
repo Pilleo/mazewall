@@ -15,7 +15,7 @@ public class TierETrustworthyContainerOwner(
     private val endpoint: ContainerEndpoint,
     public val runId: String,
     private val output: Path,
-    private val verifyExport: (Path) -> Unit = { TierETrustworthyResultVerifier.verify(it.resolve("results.jsonl")) },
+    private val verifyExport: (Path) -> Unit,
     private val execute: (List<String>, Duration, Path?) -> ContainerCommandResult = { command, timeout, file ->
         runContainerCommand(command, timeout, outputFile = file)
     },
