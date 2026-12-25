@@ -21,4 +21,17 @@ class SyscallEffectMapperParityTest {
             assertTrue(JvmEffect.JVM_EFFECT_FS_READ in SyscallEffectMapper.deriveEffects(name, null))
         }
     }
+
+    @Test
+    fun `flagless open openat and openat2 fail closed to READ and WRITE while explicit flags are preserved`() {
+        val expectedConservative = setOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
+        for (name in listOf("open", "openat", "openat2")) {
+            assertEquals(expectedConservative, SyscallEffectMapper.deriveEffects(name, null))
+            assertEquals(setOf(JvmEffect.JVM_EFFECT_FS_READ), SyscallEffectMapper.deriveEffects(name, setOf(JvmEffect.JVM_EFFECT_FS_READ)))
+            assertEquals(
+                setOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE),
+                SyscallEffectMapper.deriveEffects(name, setOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)),
+            )
+        }
+    }
 }

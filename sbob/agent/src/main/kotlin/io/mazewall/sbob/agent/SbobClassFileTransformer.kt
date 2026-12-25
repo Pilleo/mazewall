@@ -29,11 +29,15 @@ public class SbobClassFileTransformer(
     private val hiddenCallerResolver: () -> String? = Companion::defaultHiddenCallerResolver,
     private val rewriteNativeLoadCalls: Boolean = true,
     private val observeRecorder: SbobObservationRecorder? = null,
+    sealedRootPath: Path? = null,
+    private val proxyCallerValidator: () -> Boolean = Companion::defaultProxyCallerValidator,
+    private val trustedLaunchedLoaderPredicate: ((ClassLoader) -> Boolean)? = null,
 ) : ClassFileTransformer {
     private val platformClassLoader: ClassLoader? = ClassLoader.getPlatformClassLoader()
     private val agentCodeSourcePath: Path? =
         canonicalCodeSourcePath(SbobClassFileTransformer::class.java.protectionDomain)
             ?: canonicalCodeSourcePath(SbobAgent::class.java.protectionDomain)
+    private val canonicalSealedRoot: Path? = sealedRootPath?.let(::toRealOrNormalizedPath)
 
     /** Intercepts module-aware class definition and retransformation events. */
     public override fun transform(
@@ -157,16 +161,111 @@ public class SbobClassFileTransformer(
         when {
             loader == null || loader === platformClassLoader || isBootLayerNamedModule(module) -> LoaderKind.BOOTSTRAP
             loader === agentClassLoader && agentClassLoader !== systemClassLoader -> LoaderKind.AGENT
-            loader === systemClassLoader ->
-                if (guardEngine.isRecordedLoaderClass(className)) {
-                    LoaderKind.APP_CLASSLOADER
-                } else if (loader === agentClassLoader && isFromAgentCodeSource(protectionDomain)) {
-                    LoaderKind.AGENT
-                } else {
-                    LoaderKind.APP_CLASSLOADER
-                }
-            else -> LoaderKind.LAUNCHED_CLASSLOADER
+            loader === systemClassLoader -> classifySystemLoader(className, protectionDomain)
+            isTrustedLaunchedLoader(loader) && isProtectionDomainWithinSealedRoot(protectionDomain) -> LoaderKind.LAUNCHED_CLASSLOADER
+            else -> LoaderKind.UNKNOWN
         }
+
+    private fun classifySystemLoader(
+        className: String?,
+        protectionDomain: ProtectionDomain?,
+    ): LoaderKind =
+        if (guardEngine.isRecordedLoaderClass(className)) {
+            LoaderKind.APP_CLASSLOADER
+        } else if (systemClassLoader === agentClassLoader && isFromAgentCodeSource(protectionDomain)) {
+            LoaderKind.AGENT
+        } else {
+            LoaderKind.APP_CLASSLOADER
+        }
+
+    private fun isTrustedLaunchedLoader(loader: ClassLoader): Boolean {
+        trustedLaunchedLoaderPredicate?.let { return it(loader) }
+        val loaderClass = loader.javaClass
+        val loaderInternal = loaderClass.name.replace('.', '/')
+        val isKnownLauncher =
+            guardEngine.isRecordedLoaderClass(loaderInternal) ||
+                loaderInternal == QUARKUS_RUNNER_LOADER_INTERNAL
+        return isKnownLauncher && loaderClass.classLoader === systemClassLoader
+    }
+
+    private fun isProtectionDomainWithinSealedRoot(protectionDomain: ProtectionDomain?): Boolean {
+        val expectedRoot = canonicalSealedRoot
+        val location = protectionDomain?.codeSource?.location
+        return if (expectedRoot == null || location == null) {
+            true
+        } else {
+            val resolved = resolveLocalLocationPath(location)
+            resolved != null && (resolved == expectedRoot || resolved.startsWith(expectedRoot))
+        }
+    }
+
+    private fun resolveLocalLocationPath(location: java.net.URL): Path? =
+        try {
+            when (location.protocol) {
+                "file" -> toRealOrNormalizedPath(Path.of(location.toURI()))
+                "nested" -> resolveNestedOuterPath(location.toString().removePrefix("nested:"))
+                "jar" -> resolveInnerJarLocationPath(location.file.substringBefore("!/"))
+                else -> null
+            }
+        } catch (_: URISyntaxException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: FileSystemNotFoundException) {
+            null
+        }
+
+    private fun resolveInnerJarLocationPath(inner: String): Path? =
+        when {
+            inner.startsWith("file:") -> toRealOrNormalizedPath(Path.of(java.net.URI(inner)))
+            inner.startsWith("nested:") -> resolveNestedOuterPath(inner.removePrefix("nested:"))
+            else -> null
+        }
+
+    private fun resolveNestedOuterPath(rawNestedSpec: String): Path? {
+        val decoded = percentDecodeUtf8(rawNestedSpec)
+        val outer =
+            if (decoded == null) {
+                null
+            } else {
+                val sep = decoded.lastIndexOf("/!")
+                val candidate = if (sep >= 0) decoded.substring(0, sep) else decoded
+                candidate.takeIf { it.isNotBlank() }
+            }
+        return outer?.let { toRealOrNormalizedPath(Path.of(it)) }
+    }
+
+    private fun percentDecodeUtf8(input: String): String? {
+        val out = java.io.ByteArrayOutputStream(input.length)
+        var i = 0
+        while (i < input.length) {
+            val ch = input[i]
+            if (ch == '%') {
+                val decodedByte = decodePercentByte(input, i)
+                if (decodedByte < 0) {
+                    return null
+                }
+                out.write(decodedByte)
+                i += PERCENT_TRIPLE_LEN
+            } else {
+                out.write(ch.toString().toByteArray(java.nio.charset.StandardCharsets.UTF_8))
+                i += 1
+            }
+        }
+        return out.toString(java.nio.charset.StandardCharsets.UTF_8)
+    }
+
+    private fun decodePercentByte(
+        input: String,
+        percentIndex: Int,
+    ): Int {
+        if (percentIndex + 2 >= input.length) {
+            return -1
+        }
+        val hi = Character.digit(input[percentIndex + 1], HEX_RADIX)
+        val lo = Character.digit(input[percentIndex + 2], HEX_RADIX)
+        return if (hi < 0 || lo < 0) -1 else (hi shl NIBBLE_SHIFT) or lo
+    }
 
     private fun isFromAgentCodeSource(protectionDomain: ProtectionDomain?): Boolean {
         val expected = agentCodeSourcePath ?: return false
@@ -179,12 +278,7 @@ public class SbobClassFileTransformer(
             return null
         }
         return try {
-            val path = Path.of(location.toURI())
-            try {
-                path.toRealPath()
-            } catch (_: IOException) {
-                path.toAbsolutePath().normalize()
-            }
+            toRealOrNormalizedPath(Path.of(location.toURI()))
         } catch (_: URISyntaxException) {
             null
         } catch (_: IllegalArgumentException) {
@@ -193,6 +287,13 @@ public class SbobClassFileTransformer(
             null
         }
     }
+
+    private fun toRealOrNormalizedPath(path: Path): Path =
+        try {
+            path.toRealPath()
+        } catch (_: IOException) {
+            path.toAbsolutePath().normalize()
+        }
 
     private fun isBootLayerNamedModule(module: Module?): Boolean = module != null && module.isNamed && module.layer === ModuleLayer.boot()
 
@@ -204,19 +305,53 @@ public class SbobClassFileTransformer(
                     internalName.contains("/\$Proxy")
             )
 
-    private fun extractProxyInterfaces(bytes: ByteArray): List<String> =
-        try {
+    private fun extractProxyInterfaces(bytes: ByteArray): List<String> {
+        if (!proxyCallerValidator()) {
+            return listOf(MALFORMED_CLASSFILE_SENTINEL)
+        }
+        return try {
             val model = ClassFile.of().parse(bytes)
-            val superName = model.superclass().orElse(null)?.asInternalName()
-            val isFinal = (model.flags().flagsMask() and ClassFile.ACC_FINAL) != 0
-            if (superName != JDK_PROXY_SUPERCLASS || !isFinal) {
-                listOf(MALFORMED_CLASSFILE_SENTINEL)
-            } else {
+            if (isValidProxyClassModel(model)) {
                 model.interfaces().map { it.asInternalName() }
+            } else {
+                listOf(MALFORMED_CLASSFILE_SENTINEL)
             }
         } catch (_: IllegalArgumentException) {
             listOf(MALFORMED_CLASSFILE_SENTINEL)
         }
+    }
+
+    private fun isValidProxyClassModel(model: java.lang.classfile.ClassModel): Boolean {
+        val flags = model.flags().flagsMask()
+        val headerOk =
+            model.superclass().orElse(null)?.asInternalName() == JDK_PROXY_SUPERCLASS &&
+                (flags and ClassFile.ACC_FINAL) != 0 &&
+                (flags and (ClassFile.ACC_INTERFACE or ClassFile.ACC_ABSTRACT)) == 0
+        return headerOk &&
+            model.fields().all(::isValidProxyField) &&
+            model.methods().all(::isValidProxyMethod)
+    }
+
+    private fun isValidProxyField(field: java.lang.classfile.FieldModel): Boolean {
+        val requiredFlags = ClassFile.ACC_PRIVATE or ClassFile.ACC_STATIC or ClassFile.ACC_FINAL
+        return (field.flags().flagsMask() and requiredFlags) == requiredFlags &&
+            field.fieldTypeSymbol().descriptorString() == METHOD_DESCRIPTOR
+    }
+
+    private fun isValidProxyMethod(method: java.lang.classfile.MethodModel): Boolean {
+        val methodName = method.methodName().stringValue()
+        val descOk =
+            methodName != "<init>" || method.methodTypeSymbol().descriptorString() == PROXY_INIT_DESCRIPTOR
+        val codeOk =
+            method
+                .code()
+                .orElse(null)
+                ?.all { element ->
+                    element !is java.lang.classfile.instruction.InvokeInstruction ||
+                        element.owner().asInternalName().startsWith(JAVA_LANG_PREFIX)
+                } ?: true
+        return descOk && codeOk
+    }
 
     private fun extractNestHost(bytes: ByteArray): String? =
         try {
@@ -233,7 +368,20 @@ public class SbobClassFileTransformer(
 
     public companion object {
         private const val JDK_PROXY_SUPERCLASS = "java/lang/reflect/Proxy"
+        private const val QUARKUS_RUNNER_LOADER_INTERNAL = "io/quarkus/bootstrap/runner/RunnerClassLoader"
+        private const val METHOD_DESCRIPTOR = "Ljava/lang/reflect/Method;"
+        private const val PROXY_INIT_DESCRIPTOR = "(Ljava/lang/reflect/InvocationHandler;)V"
+        private const val JAVA_LANG_PREFIX = "java/lang/"
         private const val MALFORMED_CLASSFILE_SENTINEL = "<malformed-classfile>"
+        private const val HEX_RADIX = 16
+        private const val NIBBLE_SHIFT = 4
+        private const val PERCENT_TRIPLE_LEN = 3
+        private val jdkProxyCallerClasses =
+            setOf(
+                "java.lang.reflect.ProxyGenerator",
+                "java.lang.reflect.Proxy",
+                "java.lang.reflect.Proxy\$ProxyBuilder",
+            )
         private val skippedCallerPrefixes =
             listOf(
                 "io/mazewall/sbob/agent/",
@@ -253,5 +401,12 @@ public class SbobClassFileTransformer(
                     .orElse(null)
             }
         }
+
+        private fun defaultProxyCallerValidator(): Boolean =
+            StackWalker
+                .getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE)
+                .walk { stream ->
+                    stream.anyMatch { frame -> frame.declaringClass.name in jdkProxyCallerClasses }
+                }
     }
 }

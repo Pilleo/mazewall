@@ -135,7 +135,7 @@ tasks.register<ConfinedLaneFingerprintTask>("confinedLaneFingerprint") {
         rootProject.file("infra/dev/confined-helper-seccomp.json"),
         rootProject.file("gradle/wrapper/gradle-wrapper.properties"),
         layout.projectDirectory.file("src/confinedIntegrationTest/resources/fixture/Operation.java"),
-        rootProject.fileTree("profiler/native") {
+        rootProject.fileTree("enforcer/native") {
             include("CMakeLists.txt")
             include("include/**")
             include("src/live_*")
@@ -235,7 +235,7 @@ val compileConfinedLiveStackNative =
     tasks.register<Exec>("compileConfinedLiveStackNative") {
         group = "verification"
         description = "Compiles libmazewall_live_stack.so and libmazewall_manifest_probe.so with clang++ for confinedIntegrationTest."
-        val nativeRoot = rootProject.layout.projectDirectory.dir("profiler/native")
+        val nativeRoot = rootProject.layout.projectDirectory.dir("enforcer/native")
         val javaHome =
             javaToolchains
                 .launcherFor {

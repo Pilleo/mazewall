@@ -465,6 +465,77 @@ class SchemaCodecAndModelTest {
         assertEquals(setOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP), summary.steadyStateEffects)
     }
 
+    @Test
+    fun `enforces fail-closed schemaVersion unknown keys mandatory lists disjoint effects and dot quoting`() {
+        val h = "b".repeat(64)
+        val valid = sampleJvmProfile(h, emptyList(), "2026-12-25", frameworkMetadata = mapOf("ratio" to ".50"))
+        val reparsed = SbobJvmProfile.fromYaml(valid.toYaml())
+        assertEquals(".50", reparsed.subject.frameworkMetadata["ratio"])
+
+        val validYaml = valid.toYaml()
+        val badVersionYaml = validYaml.replace("schemaVersion: \"1.7.0\"", "schemaVersion: \"1.6.0\"")
+        assertTrue(badVersionYaml != validYaml)
+        assertEquals(
+            ExitCode.ERR_INVALID_CONFIGURATION,
+            assertThrows(SbobFailureException::class.java) {
+                SbobJvmProfile.fromYaml(badVersionYaml)
+            }.exitCode,
+        )
+        assertEquals(
+            ExitCode.ERR_INVALID_CONFIGURATION,
+            assertThrows(SbobFailureException::class.java) {
+                SbobJvmProfile.fromYaml("$validYaml\nunexpectedTopKey: true\n")
+            }.exitCode,
+        )
+        val missingAbsentYaml = validYaml.replace("  absentAndDenied:\n    - JVM_EFFECT_PROCESS_EXEC\n", "")
+        assertTrue(missingAbsentYaml != validYaml)
+        assertEquals(
+            ExitCode.ERR_INVALID_CONFIGURATION,
+            assertThrows(SbobFailureException::class.java) {
+                SbobJvmProfile.fromYaml(missingAbsentYaml)
+            }.exitCode,
+        )
+        assertEquals(
+            ExitCode.ERR_INVALID_CONFIGURATION,
+            assertThrows(SbobFailureException::class.java) {
+                SbobJvmProfile.ProcessEffects(
+                    required = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                    absentAndDenied = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                    steadyStatePostStartupDrop = emptyList(),
+                )
+            }.exitCode,
+        )
+        assertEquals(
+            ExitCode.ERR_INVALID_CONFIGURATION,
+            assertThrows(SbobFailureException::class.java) {
+                SbobJvmProfile.ScopedEntrypoint(
+                    id = "bad",
+                    triggerType = TriggerType.WEB_ENDPOINT,
+                    executionModel = ExecutionModel.DEDICATED_EPHEMERAL_THREAD_OR_SUBPROCESS,
+                    handlerEffects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                    envelopeEffects = emptyList(),
+                    deniedEffects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                )
+            }.exitCode,
+        )
+        val badRatioYaml = validYaml.replace("ratio: \".50\"", "ratio: true")
+        assertTrue(badRatioYaml != validYaml)
+        assertEquals(
+            ExitCode.ERR_INVALID_CONFIGURATION,
+            assertThrows(SbobFailureException::class.java) {
+                SbobJvmProfile.fromYaml(badRatioYaml)
+            }.exitCode,
+        )
+        val extraSubjectKeyYaml = validYaml.replace("jarName: orders.jar", "jarName: orders.jar\n  extraKey: 1")
+        assertTrue(extraSubjectKeyYaml != validYaml)
+        assertEquals(
+            ExitCode.ERR_INVALID_CONFIGURATION,
+            assertThrows(SbobFailureException::class.java) {
+                SbobJvmProfile.fromYaml(extraSubjectKeyYaml)
+            }.exitCode,
+        )
+    }
+
     private fun sampleJvmProfile(
         hash: String,
         waivers: List<SbobJvmProfile.AppliedWaiver>,

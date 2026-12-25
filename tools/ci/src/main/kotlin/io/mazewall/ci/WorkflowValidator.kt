@@ -240,7 +240,7 @@ internal object WorkflowValidator {
         } else if ("needs" in coreJob && asStringList(coreJob["needs"]).isNotEmpty()) {
             violations.add("ci.yml: 'core-quality' must start at t=0 without needs dependencies")
         }
-        for (consumerJob in listOf("integrations-and-consumers", "tier-e-quality", "baseline-kernel", "native-and-agentless", "confined-helper-kernel", "security-check")) {
+        for (consumerJob in listOf("integrations-and-consumers", "jvmti-ebpf-quality", "baseline-kernel", "native-and-agentless", "confined-helper-kernel", "security-check")) {
             val job = asStringMap(ciJobs[consumerJob])
             val needs = asStringList(job?.get("needs"))
             if ("prepare-ci-tool" !in needs) {

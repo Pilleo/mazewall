@@ -12,6 +12,7 @@ public enum class LoaderKind {
     AGENT,
     APP_CLASSLOADER,
     LAUNCHED_CLASSLOADER,
+    UNKNOWN,
 }
 
 /** Input passed by an instrumentation transformer to evaluate a single class definition or redefinition. */
@@ -89,6 +90,7 @@ public class BytecodeGuardEngine(
             LoaderKind.BOOTSTRAP, LoaderKind.AGENT -> ClassLoadDecision.Allow
             LoaderKind.APP_CLASSLOADER -> evaluateAppClassLoader(request, internalName)
             LoaderKind.LAUNCHED_CLASSLOADER -> evaluateLaunchedClassLoader(request, internalName)
+            LoaderKind.UNKNOWN -> poison(internalName, "Unauthorized custom ClassLoader denied for '$internalName'")
         }
     }
 

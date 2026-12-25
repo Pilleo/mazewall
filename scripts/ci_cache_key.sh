@@ -58,7 +58,7 @@ while IFS= read -r -d '' path; do
         gradlew|gradlew.bat|build-logic/src/main/*|\
         gradle/wrapper/gradle-wrapper.jar|gradle/wrapper/gradle-wrapper.properties|\
         Containerfile|*/Containerfile|infra/dev/*.json|infra/dev/Containerfile*|.github/workflows/ci.yml|\
-        profiler-tier-e/src/main/c/btf/*|\
+        profiler-jvmti-ebpf/src/main/c/btf/*|\
         scripts/ci_cache_key.sh|scripts/run_containerized_tests.sh|scripts/confined_build_lane.sh|scripts/setup_ci_podman.sh) ;;
         *) continue ;;
     esac

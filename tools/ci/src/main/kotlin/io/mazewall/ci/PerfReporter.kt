@@ -144,6 +144,7 @@ internal object PerfReporter {
         "Mutation Validation (sbob)" to setOf("Run PIT Mutation Coverage"),
         "Mutation Validation (sbob-spring)" to setOf("Run PIT Mutation Coverage"),
         "Tier E Host Quality" to setOf("Run Tier E Host Quality Checks"),
+        "JVMTI-eBPF Host Quality" to setOf("Run JVMTI-eBPF Host Quality Checks"),
         "Integrations, Demos & Packaged Consumers" to setOf(
             "Run Build Logic Checks",
             "Run Tools CI Checks",
@@ -154,6 +155,7 @@ internal object PerfReporter {
             "Run Native Stack Agent CMake and CTest",
             "Run HotSpot Agentless Go Unit and Vulnerability Gates",
             "Run JVM Enricher Go and eBPF Unit, Vulnerability, and Build Gates",
+            "Run IG Enricher Go Unit, Vulnerability, and Build Gates",
         ),
     )
 

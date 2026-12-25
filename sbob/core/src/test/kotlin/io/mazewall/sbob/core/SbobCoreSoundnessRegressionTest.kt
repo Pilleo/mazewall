@@ -277,7 +277,7 @@ class SbobCoreSoundnessRegressionTest {
         assertEquals(setOf(JvmEffect.JVM_EFFECT_FS_READ), parsedProfile[0].effects)
         assertEquals(listOf("/data/shared.txt"), parsedProfile[0].resources)
         assertEquals(setOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE), parsedProfile[1].effects)
-        assertEquals(setOf(JvmEffect.JVM_EFFECT_FS_READ), parsedProfile[2].effects)
+        assertEquals(setOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE), parsedProfile[2].effects)
 
         val enricherJson =
             """

@@ -3,7 +3,7 @@ package igrunner
 import (
 	"strings"
 
-	"io.mazewall/ig-enricher/internal/schema"
+	"io.mazewall/enricher-core/schema"
 )
 
 // NormalizeFrames converts Inspektor Gadget ustack frame symbols (which may be
@@ -64,6 +64,14 @@ func ClassifyFrameType(symbol string) string {
 	if sp := strings.LastIndexByte(head, ' '); sp >= 0 && sp+1 < len(head) {
 		head = head[sp+1:]
 	}
+	// Reject native offset, ELF version tag, C++ namespace, hex address, and compiler-clone suffixes.
+	if strings.Contains(s, "+0x") || strings.Contains(head, ".so") || strings.Contains(head, "@") ||
+		strings.Contains(head, "::") || strings.HasPrefix(head, "0x") ||
+		strings.HasSuffix(head, ".cold") || strings.Contains(head, ".part.") ||
+		strings.Contains(head, ".isra.") || strings.Contains(head, ".constprop.") ||
+		strings.Contains(head, ".lto_priv.") {
+		return "native"
+	}
 	// Common HotSpot native/runtime/stub names should stay native.
 	if strings.HasPrefix(head, "__") || strings.HasPrefix(head, "Java_") ||
 		strings.HasPrefix(head, "JVM_") || strings.HasPrefix(head, "os::") ||
@@ -71,8 +79,7 @@ func ClassifyFrameType(symbol string) string {
 		strings.HasPrefix(head, "libc") || strings.HasPrefix(head, "libjvm") {
 		return "native"
 	}
-	if strings.Contains(head, ".") && !strings.Contains(head, "::") && !strings.Contains(head, "@") &&
-		!strings.HasSuffix(head, ".so") && !strings.HasSuffix(head, ".c") {
+	if strings.Contains(head, ".") && !strings.HasSuffix(head, ".c") {
 		return "hotspot"
 	}
 	return "native"

@@ -118,8 +118,15 @@ class SbobAgentUnitTest {
                 backend = FakeBackend(),
             )
         val recorder = checkNotNull(state.observationRecorder)
-        val transformer = inst.transformers.single()
         val launchedLoader = object : ClassLoader(ClassLoader.getPlatformClassLoader()) {}
+        val transformer =
+            SbobClassFileTransformer(
+                guardEngine = BytecodeGuardEngine(state.bundle),
+                agentClassLoader = SbobAgent::class.java.classLoader,
+                observeRecorder = recorder,
+                proxyCallerValidator = { true },
+                trustedLaunchedLoaderPredicate = { it === launchedLoader },
+            )
 
         assertNull(
             transformer.transform(
@@ -194,8 +201,28 @@ class SbobAgentUnitTest {
         val transformer = inst.transformers.single()
         val launchedLoader = object : ClassLoader(ClassLoader.getPlatformClassLoader()) {}
 
-        assertNull(
+        // Untrusted custom ClassLoader spoofing must be poisoned even for allowlisted class names.
+        val spoofedLoaderPoison =
             transformer.transform(
+                null,
+                launchedLoader,
+                "com/acme/orders/OrderApplication",
+                null,
+                null,
+                emptyClass(ClassFile.of(), "com/acme/orders/OrderApplication"),
+            )
+        assertNotNull(spoofedLoaderPoison)
+
+        val trustedTransformer =
+            SbobClassFileTransformer(
+                guardEngine = BytecodeGuardEngine(state.bundle),
+                agentClassLoader = SbobAgent::class.java.classLoader,
+                sealedRootPath = sealedJar,
+                proxyCallerValidator = { true },
+                trustedLaunchedLoaderPredicate = { it === launchedLoader },
+            )
+        assertNull(
+            trustedTransformer.transform(
                 null,
                 launchedLoader,
                 "com/acme/orders/OrderApplication",
@@ -206,7 +233,7 @@ class SbobAgentUnitTest {
         )
 
         val poison =
-            transformer.transform(
+            trustedTransformer.transform(
                 null,
                 launchedLoader,
                 "com/evil/UnauthorizedGadget",
@@ -225,7 +252,7 @@ class SbobAgentUnitTest {
         )
 
         val redefPoison =
-            transformer.transform(
+            trustedTransformer.transform(
                 launchedLoader,
                 "com/acme/orders/OrderApplication",
                 String::class.java,
@@ -267,8 +294,38 @@ class SbobAgentUnitTest {
                 agentClassLoader = SbobAgent::class.java.classLoader,
                 systemClassLoader = ClassLoader.getSystemClassLoader(),
                 hiddenCallerResolver = { "java/lang/invoke/InnerClassLambdaMetafactory" },
+                proxyCallerValidator = { true },
+                trustedLaunchedLoaderPredicate = { it === launchedLoader },
             )
         assertNull(tx.transform(null, launchedLoader, "jdk/proxy9/\$Proxy1", null, null, proxyBytes))
+
+        val noCallerProxyTx =
+            SbobClassFileTransformer(
+                guardEngine = BytecodeGuardEngine(customBundle),
+                agentClassLoader = SbobAgent::class.java.classLoader,
+                systemClassLoader = ClassLoader.getSystemClassLoader(),
+                proxyCallerValidator = { false },
+                trustedLaunchedLoaderPredicate = { it === launchedLoader },
+            )
+        assertNotNull(noCallerProxyTx.transform(null, launchedLoader, "jdk/proxy9/\$Proxy1", null, null, proxyBytes))
+
+        val badInvokeProxyBytes =
+            cf.build(ClassDesc.ofInternalName("jdk/proxy9/\$ProxyEvilInvoke")) { cb ->
+                cb.withVersion(65, 0)
+                cb.withFlags(ClassFile.ACC_PUBLIC or ClassFile.ACC_FINAL)
+                cb.withSuperclass(ClassDesc.ofInternalName("java/lang/reflect/Proxy"))
+                cb.withInterfaceSymbols(ClassDesc.ofInternalName("com/acme/orders/OrderPort"))
+                cb.withMethodBody("<clinit>", MethodTypeDesc.of(ConstantDescs.CD_void), ClassFile.ACC_STATIC) { code ->
+                    code.invokestatic(
+                        ClassDesc.of("java.io.File"),
+                        "listRoots",
+                        MethodTypeDesc.of(ClassDesc.of("java.io.File").arrayType()),
+                    )
+                    code.pop()
+                    code.return_()
+                }
+            }
+        assertNotNull(tx.transform(null, launchedLoader, "jdk/proxy9/\$ProxyEvilInvoke", null, null, badInvokeProxyBytes))
 
         val badProxyBytes =
             cf.build(ClassDesc.ofInternalName("jdk/proxy9/\$Proxy2")) { cb ->
@@ -585,6 +642,7 @@ class SbobAgentUnitTest {
                 agentClassLoader = SbobAgent::class.java.classLoader,
                 systemClassLoader = ClassLoader.getSystemClassLoader(),
                 rewriteNativeLoadCalls = true,
+                trustedLaunchedLoaderPredicate = { it === launchedLoader },
             )
         assertNull(rewritingTx.transform(null, launchedLoader, "com/acme/orders/OrderApplication", null, null, emptyClass(cf, "com/acme/orders/OrderApplication")))
         assertNotNull(rewritingTx.transform(null, launchedLoader, "com/acme/orders/OrderApplication", null, null, callerBytes))
@@ -608,6 +666,7 @@ class SbobAgentUnitTest {
                 agentClassLoader = SbobAgent::class.java.classLoader,
                 systemClassLoader = ClassLoader.getSystemClassLoader(),
                 rewriteNativeLoadCalls = false,
+                trustedLaunchedLoaderPredicate = { it === launchedLoader },
             )
         assertNull(disabledTx.transform(null, launchedLoader, "com/acme/orders/OrderApplication", null, null, callerBytes))
     }

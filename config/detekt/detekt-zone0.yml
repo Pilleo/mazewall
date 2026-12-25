@@ -1,4 +1,4 @@
-# All active production modules (excluding frozen :profiler-tier-e and :demos:*): stricter exception and catch rules layered on config/detekt/detekt.yml.
+# All active production modules (excluding opt-in :profiler-jvmti-ebpf and :demos:*): stricter exception and catch rules layered on config/detekt/detekt.yml.
 empty-blocks:
     EmptyCatchBlock:
         active: true
@@ -36,7 +36,7 @@ style:
               value: "java.util.concurrent.locks.ReentrantReadWriteLock.ReadLock.lock"
             - reason: "Unbounded Lock.lock() on sandboxed/coordinator threads risks uninterruptible deadlocks; use tryLock(timeout, unit) with bounded deadlines, short non-blocking private monitors, or explicit lock-free coordination."
               value: "java.util.concurrent.locks.ReentrantReadWriteLock.WriteLock.lock"
-            # Enforced in all active modules; kept in detekt-zone0.yml so frozen :profiler-tier-e stays unblocked without baseline edits.
+            # Enforced in all active modules; kept in detekt-zone0.yml so opt-in :profiler-jvmti-ebpf stays unblocked without baseline edits.
             - reason: "Default-locale case folding breaks security/protocol checks under locales like tr-TR (I/i). Pass java.util.Locale.ROOT explicitly."
               value: "kotlin.text.lowercase(kotlin.String)"
             - reason: "Default-locale case folding breaks security/protocol checks under locales like tr-TR (I/i). Pass java.util.Locale.ROOT explicitly."

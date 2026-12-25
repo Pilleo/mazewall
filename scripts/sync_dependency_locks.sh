@@ -29,7 +29,7 @@ MANAGED_LOCKFILES=(
     "detekt-rules/gradle.lockfile"
     "enforcer/gradle.lockfile"
     "profiler/gradle.lockfile"
-    "profiler-tier-e/gradle.lockfile"
+    "profiler-jvmti-ebpf/gradle.lockfile"
     "portals/gradle.lockfile"
     "portals/runtime/gradle.lockfile"
     "portals/codegen/gradle.lockfile"
@@ -62,7 +62,7 @@ RESOLVE_TASKS=(
     :detekt-rules:resolveVerificationArtifacts
     :enforcer:resolveVerificationArtifacts
     :profiler:resolveVerificationArtifacts
-    :profiler-tier-e:resolveVerificationArtifacts
+    :profiler-jvmti-ebpf:resolveVerificationArtifacts
     :portals:resolveVerificationArtifacts
     :portals:runtime:resolveVerificationArtifacts
     :portals:codegen:resolveVerificationArtifacts
@@ -132,7 +132,7 @@ rm -f "${MANAGED_LOCKFILES[@]}"
     --write-locks --dependency-verification=off --no-configuration-cache --console=plain
 ./gradlew -p tools/ci -I "$INIT_SCRIPT" resolveVerificationArtifacts \
     --write-locks --dependency-verification=off --no-configuration-cache --console=plain
-./gradlew -I "$INIT_SCRIPT" -PincludeSpringIntegration=true -PincludeTierE=true "${RESOLVE_TASKS[@]}" \
+./gradlew -I "$INIT_SCRIPT" -PincludeSpringIntegration=true -PincludeJvmtiEbpfProfiler=true "${RESOLVE_TASKS[@]}" \
     --write-locks --dependency-verification=off --no-configuration-cache --console=plain
 
 if [[ "$CLEAN_VERIFICATION" == true ]]; then
@@ -145,7 +145,7 @@ fi
     --write-verification-metadata sha256 --refresh-dependencies --max-workers=2 --no-configuration-cache --console=plain
 ./gradlew -p tools/ci -I "$INIT_SCRIPT" resolveVerificationArtifacts check fatJar \
     --write-verification-metadata sha256 --refresh-dependencies --max-workers=2 --no-configuration-cache --console=plain
-./gradlew -I "$INIT_SCRIPT" -PincludeSpringIntegration=true -PincludeTierE=true "${RESOLVE_TASKS[@]}" \
+./gradlew -I "$INIT_SCRIPT" -PincludeSpringIntegration=true -PincludeJvmtiEbpfProfiler=true "${RESOLVE_TASKS[@]}" \
     --write-verification-metadata sha256 --refresh-dependencies --max-workers=2 --no-configuration-cache --console=plain
 
 ./gradlew :verifyGradleReproducibility --console=plain

@@ -8,6 +8,7 @@ require (
 	github.com/opencontainers/go-digest v1.0.0
 	github.com/opencontainers/image-spec v1.1.1
 	golang.org/x/sys v0.51.0
+	io.mazewall/enricher-core v0.0.0
 	oras.land/oras-go/v2 v2.7.0
 )
 
@@ -218,3 +219,5 @@ require (
 replace go.opentelemetry.io/ebpf-profiler => github.com/inspektor-gadget/opentelemetry-ebpf-profiler v0.0.202650-0.20261208150058-69731273afc6
 
 replace github.com/notaryproject/notation-go => github.com/inspektor-gadget/notation-go v1.3.3
+
+replace io.mazewall/enricher-core => ../enricher-core

@@ -566,6 +566,17 @@ class SbobGradlePluginTest {
         )
     }
 
+    @Test
+    fun `wires reconcileContainerName extension property to reconcileSbob task`() {
+        val project = ProjectBuilder.builder().build()
+        project.pluginManager.apply(SbobGradlePlugin::class.java)
+        val ext = project.extensions.getByType(SbobExtension::class.java)
+        ext.reconcileContainerName.set("api-container")
+
+        val task = project.tasks.named("reconcileSbob", ReconcileSbobTask::class.java).get()
+        assertEquals("api-container", task.containerName.get())
+    }
+
     private companion object {
         const val CLASSFILE_MAJOR_25 = 69
     }

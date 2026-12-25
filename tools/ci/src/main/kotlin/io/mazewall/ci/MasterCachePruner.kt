@@ -109,12 +109,14 @@ internal object MasterCachePruner {
         "podman-runner-v2-",
         "confined-image-v1-",
         "mazewall-ci-v1-",
-        "native-ccache-v1-",
+        "native-ccache-v2-",
         "govulncheck-v1-",
         "go-agentless-deps-v1-",
         "go-build-cache-v3-",
         "go-jvm-enricher-deps-v1-",
         "go-jvm-enricher-build-cache-v1-",
+        "go-ig-enricher-deps-v1-",
+        "go-ig-enricher-build-cache-v1-",
     )
 
     private val RETIRED_PREFIXES = listOf(

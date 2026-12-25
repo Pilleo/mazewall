@@ -1,0 +1,285 @@
+package io.mazewall.profiler.jvmtiebpf.tools
+
+import io.mazewall.profiler.api.EbpfCapability
+import io.mazewall.profiler.api.EbpfLoad
+import io.mazewall.profiler.jvmtiebpf.agent.AgentCollection
+import io.mazewall.profiler.jvmtiebpf.agent.AgentCollector
+import io.mazewall.profiler.jvmtiebpf.agent.AgentEvent
+import io.mazewall.profiler.jvmtiebpf.agent.AgentFrame
+import io.mazewall.profiler.jvmtiebpf.agent.AgentProfiler
+import io.mazewall.profiler.jvmtiebpf.agent.AgentWorkload
+import org.junit.jupiter.api.Assertions.assertDoesNotThrow
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+
+class TierEAgentOperatorTest {
+    @TempDir
+    lateinit var directory: Path
+
+    @Test
+    fun `argument uses the existing full-stream contract`() {
+        assertEquals(
+            "-agentpath:/opt/libmazewall_jvmti_ebpf_profiler.so=session=4d5a,session-bound-definitions,definitions=/opt/definitions.mzse,mode=full-stream",
+            AgentProfiler.agentPathArgument(Path.of("/opt/libmazewall_jvmti_ebpf_profiler.so"), Path.of("/opt/definitions.mzse")),
+        )
+    }
+
+    @Test
+    fun `relative comma or percent paths are refused`() {
+        val agent = Path.of("/opt/libmazewall_jvmti_ebpf_profiler.so")
+        assertThrows(IllegalArgumentException::class.java) {
+            AgentProfiler.agentPathArgument(agent, Path.of("definitions.mzse"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AgentProfiler.run(agent, Path.of("/opt/def,initions.mzse"), listOf("java"), { error("started") }, { error("collector") }, { 1 })
+        }
+    }
+
+    @Test
+    fun `run attaches until the workload exits`() {
+        val workload = FakeWorkload()
+        val collector = FakeCollector()
+        var started: List<String>? = null
+        val outcome =
+            AgentProfiler.run(
+                Path.of("/opt/libmazewall_jvmti_ebpf_profiler.so"),
+                Path.of("/opt/definitions.mzse"),
+                listOf("java", "-version"),
+                start = { command ->
+                    started = command
+                    workload
+                },
+                openCollector = { collector },
+                markerOffset = { 0x120 },
+            )
+        assertEquals(0, outcome.exitCode)
+        assertEquals(7, outcome.collection.resolvedSyscalls)
+        assertEquals(
+            1,
+            outcome.collection.events
+                .single()
+                .syscallNumber,
+        )
+        assertEquals("java", started?.first())
+        assertEquals(listOf("attach", "poll", "poll", "finish", "close"), collector.events)
+    }
+
+    @Test
+    fun `attach failure destroys the workload`() {
+        val workload = FakeWorkload()
+        assertThrows(IllegalStateException::class.java) {
+            AgentProfiler.run(
+                Path.of("/opt/libmazewall_jvmti_ebpf_profiler.so"),
+                Path.of("/opt/definitions.mzse"),
+                listOf("java", "-version"),
+                start = { workload },
+                openCollector = { FailingCollector() },
+                markerOffset = { 0x120 },
+            )
+        }
+        assertTrue(workload.destroyed)
+    }
+
+    @Test
+    fun `collector authority accepts only an initial-namespace probe`() {
+        assertDoesNotThrow { AgentProfiler.requireCollectorAuthority(EbpfLoad.Available) }
+        val nested =
+            assertThrows(IllegalArgumentException::class.java) {
+                AgentProfiler.requireCollectorAuthority(EbpfLoad.UserNamespaceRoot)
+            }
+        assertTrue(nested.message!!.contains("user namespace"))
+        val denied =
+            assertThrows(IllegalArgumentException::class.java) {
+                AgentProfiler.requireCollectorAuthority(EbpfLoad.Denied("missing CAP_BPF"))
+            }
+        assertTrue(denied.message!!.contains("missing CAP_BPF"))
+    }
+
+    @Test
+    fun `live run refuses before launch when tracing eBPF is unavailable`() {
+        assumeTrue(EbpfCapability.probe() != EbpfLoad.Available)
+        val agent = Files.writeString(directory.resolve("agent.so"), "not-elf")
+        val failure =
+            assertThrows(IllegalArgumentException::class.java) {
+                AgentProfiler.runLive(agent, directory.resolve("definitions.mzse"), listOf("java", "-version"))
+            }
+        assertTrue(failure.message!!.contains("cannot load tracing eBPF"))
+        assertFalse(Files.exists(directory.resolve("ready")))
+    }
+
+    @Test
+    fun `ready gate is written only after attach`() {
+        val gate = directory.resolve("ready")
+        val collector = GateOrderCollector(gate)
+        AgentProfiler.run(
+            Path.of("/opt/libmazewall_jvmti_ebpf_profiler.so"),
+            directory.resolve("definitions.mzse"),
+            listOf("java", "-version"),
+            start = { FakeWorkload() },
+            openCollector = { collector },
+            markerOffset = { 1 },
+            readyGate = gate,
+        )
+        assertFalse(collector.gateExistedAtAttach)
+        assertTrue(Files.exists(gate))
+        assertEquals(listOf("attach", "poll", "poll", "finish", "close"), collector.events)
+    }
+
+    @Test
+    fun `a child that dies during attach is not finished and does not release main`() {
+        val gate = directory.resolve("ready")
+        val workload = FakeWorkload()
+        val collector = DyingCollector(workload)
+        val failure =
+            assertThrows(IllegalStateException::class.java) {
+                AgentProfiler.run(
+                    Path.of("/opt/libmazewall_jvmti_ebpf_profiler.so"),
+                    directory.resolve("definitions.mzse"),
+                    listOf("java", "-version"),
+                    start = { workload },
+                    openCollector = { collector },
+                    markerOffset = { 1 },
+                    readyGate = gate,
+                )
+            }
+        assertEquals("target exited before attach", failure.message)
+        assertFalse(Files.exists(gate))
+        assertFalse(collector.finished)
+    }
+}
+
+private class FakeWorkload : AgentWorkload {
+    override val pid: Int = 4242
+    private var alive = true
+    var destroyed: Boolean = false
+
+    fun die() {
+        alive = false
+    }
+
+    override fun isAlive(): Boolean = alive
+
+    override fun waitMillis(timeoutMillis: Long) {
+        alive = false
+    }
+
+    override fun exitCode(): Int = 0
+
+    override fun destroy() {
+        destroyed = true
+        alive = false
+    }
+}
+
+private class FakeCollector : AgentCollector {
+    val events = mutableListOf<String>()
+
+    override fun attach(
+        pid: Int,
+        agentLibrary: Path,
+        markerOffset: Long,
+    ) {
+        events += "attach"
+    }
+
+    override fun poll() {
+        events += "poll"
+    }
+
+    override fun finish(
+        definitions: Path,
+        producerClosed: Boolean,
+    ): AgentCollection {
+        check(producerClosed)
+        events += "finish"
+        return AgentCollection(7, listOf(AgentEvent(1, 9, frames = listOf(AgentFrame("Hold", "main")))))
+    }
+
+    override fun close() {
+        events += "close"
+    }
+}
+
+private class GateOrderCollector(
+    private val gate: Path,
+) : AgentCollector {
+    val events = mutableListOf<String>()
+    var gateExistedAtAttach: Boolean = true
+
+    override fun attach(
+        pid: Int,
+        agentLibrary: Path,
+        markerOffset: Long,
+    ) {
+        gateExistedAtAttach = Files.exists(gate)
+        events += "attach"
+    }
+
+    override fun poll() {
+        events += "poll"
+    }
+
+    override fun finish(
+        definitions: Path,
+        producerClosed: Boolean,
+    ): AgentCollection {
+        events += "finish"
+        return AgentCollection(0)
+    }
+
+    override fun close() {
+        events += "close"
+    }
+}
+
+private class DyingCollector(
+    private val workload: FakeWorkload,
+) : AgentCollector {
+    var finished: Boolean = false
+
+    override fun attach(
+        pid: Int,
+        agentLibrary: Path,
+        markerOffset: Long,
+    ) {
+        workload.die()
+    }
+
+    override fun poll() = Unit
+
+    override fun finish(
+        definitions: Path,
+        producerClosed: Boolean,
+    ): AgentCollection {
+        finished = true
+        return AgentCollection(0)
+    }
+
+    override fun close() = Unit
+}
+
+private class FailingCollector : AgentCollector {
+    override fun attach(
+        pid: Int,
+        agentLibrary: Path,
+        markerOffset: Long,
+    ) {
+        error("attach refused")
+    }
+
+    override fun poll() = Unit
+
+    override fun finish(
+        definitions: Path,
+        producerClosed: Boolean,
+    ): AgentCollection = AgentCollection(0)
+
+    override fun close() = Unit
+}

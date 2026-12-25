@@ -100,7 +100,8 @@ internal object AdmissionDraftSynthesizer {
         if (!isRead && !isWrite) return
         for (resource in obs.resources) {
             if (!resource.startsWith('/')) continue
-            val fx = out.computeIfAbsent(resource) { TreeSet(compareBy(JvmEffect::ordinal)) }
+            val normalized = normalizeCollapsedPath(resource)
+            val fx = out.computeIfAbsent(normalized) { TreeSet(compareBy(JvmEffect::ordinal)) }
             if (isRead) fx.add(JvmEffect.JVM_EFFECT_FS_READ)
             if (isWrite) fx.add(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
         }
@@ -113,10 +114,16 @@ internal object AdmissionDraftSynthesizer {
         if (JvmEffect.JVM_EFFECT_PROCESS_EXEC !in obs.effects) return
         for (resource in obs.resources) {
             if (resource.startsWith('/')) {
-                out.add(resource)
+                out.add(normalizeCollapsedPath(resource))
             }
         }
     }
+
+    private fun normalizeCollapsedPath(path: String): String =
+        path
+            .replace("<num>", "\u22EF")
+            .replace("<uuid>", "\u22EF")
+            .replace("<hex>", "\u22EF")
 
     private fun collectEgressEndpoints(
         obs: ReconciledObservation,

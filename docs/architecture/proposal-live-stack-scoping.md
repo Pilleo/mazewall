@@ -1,6 +1,6 @@
 ---
 status: proposal
-owner_packages: ["io.mazewall.enforcer.api.execution", "io.mazewall.profiler.tierE"]
+owner_packages: ["io.mazewall.enforcer.api.execution", "io.mazewall.profiler.jvmtiebpf"]
 last_verified: 2026-12-25
 ---
 
@@ -12,7 +12,7 @@ last_verified: 2026-12-25
 
 ### Manifest v2 sole contract & confined E2E checkpoint (2026-12-25)
 
-`MAZEWALL-MANIFEST 1` (`T4V1`/`T4V2`), workstation-pinned JDK 25.0.5 hashes/GOT offsets, and `managedT4Fixture` are retired (PR #842). **Manifest v2** (`MAZEWALL-MANIFEST 2` / `mazewall-observed-java/2` / native-only `T4V3`) is now the sole contract across `profiler/native/` (`libmazewall_live_stack.so` + `libmazewall_manifest_probe.so`) and `platform/src/main/java/io/mazewall/ffi/internal/{ProductionDeploymentVerifier.java,LiveStackBootstrap.java}`:
+`MAZEWALL-MANIFEST 1` (`T4V1`/`T4V2`), workstation-pinned JDK 25.0.5 hashes/GOT offsets, and `managedT4Fixture` are retired (PR #842). **Manifest v2** (`MAZEWALL-MANIFEST 2` / `mazewall-observed-java/2` / native-only `T4V3`) is now the sole contract across `enforcer/native/` (`libmazewall_live_stack.so` + `libmazewall_manifest_probe.so`) and `platform/src/main/java/io/mazewall/ffi/internal/{ProductionDeploymentVerifier.java,LiveStackBootstrap.java}`:
 
 - Requires `dep_count >= 10` (`>= 4` distinct `libnio` GOT slots, `>= 6` distinct `libjvm` GOT slots), fail-loud `NT_GNU_BUILD_ID` / `dlpi_phdr` verification on mapped executable ELFs, and `offsetof(JNINativeInterface_, ...)` checks in `live_manifest_probe.cpp`.
 - Enforces single-use `(invocation, publication)` consumption in `:enforcer` (`ConfinedHelperControl.LiveAdmission` + `LiveListenerHandler.onReplyResult`) surviving `UserNotifReplyResult.NotificationGone` (`-ENOENT`) retries without mutating worker memory, plus `MAX_DIRECT_QUEUED_READS = 256` in `ConfinedHelperJob.beginDirectRead` even on `Relay`-provisioned jobs (PR #841, PR #843).
@@ -25,7 +25,7 @@ The controller decision (workspace-only artifact: `../../../../.superpowers/sdd/
 
 ### Historical protected startup and verifier slice (2026-11-11)
 
-This update records a bounded implementation slice; it does not qualify the live-stack contract below. The native agent starts in `DiagnosticOnly`. It reads the protected binding only after an explicit live-mode selection. The fixed files are `/etc/mazewall/live/startup-binding.v1` and `/etc/mazewall/live/distribution.v1`; directory traversal refuses symlinks, and final files are opened no-follow/nonblocking and checked as stable regular files. A clean `ENOENT` while resolving the fixed binding path yields `Absent`. A present binding with a missing manifest, bad digest, malformed packet, unsupported launch, or any other read/access/stat/close error is invalid and fails `Agent_OnLoad` before native-bind event setup. A valid protected packet is accepted only with `live-stack=only`; a valid packet with `shared` is refused. Absence leaves the prior diagnostic or explicit-mode behavior in place and creates no protected snapshot. See [startup capture](../../profiler/native/src/live_startup_capture.cpp), [agent mode selection](../../profiler/native/src/agent.cpp), and [packet parser](../../profiler/native/src/live_distribution_manifest.cpp).
+This update records a bounded implementation slice; it does not qualify the live-stack contract below. The native agent starts in `DiagnosticOnly`. It reads the protected binding only after an explicit live-mode selection. The fixed files are `/etc/mazewall/live/startup-binding.v1` and `/etc/mazewall/live/distribution.v1`; directory traversal refuses symlinks, and final files are opened no-follow/nonblocking and checked as stable regular files. A clean `ENOENT` while resolving the fixed binding path yields `Absent`. A present binding with a missing manifest, bad digest, malformed packet, unsupported launch, or any other read/access/stat/close error is invalid and fails `Agent_OnLoad` before native-bind event setup. A valid protected packet is accepted only with `live-stack=only`; a valid packet with `shared` is refused. Absence leaves the prior diagnostic or explicit-mode behavior in place and creates no protected snapshot. See [startup capture](../../enforcer/native/src/live_startup_capture.cpp), [agent mode selection](../../profiler-jvmti-ebpf/native/src/agent.cpp), and [packet parser](../../enforcer/native/src/live_distribution_manifest.cpp).
 
 *(Historical Manifest v1 description — superseded by `MAZEWALL-MANIFEST 2` `2..64` JARs above:)* The original protected launch check used a narrow structural grammar: the captured Java executable, nine ordered JVM arguments, literal `-cp`, seven ordered JAR paths, one syntactically valid ASCII Java main name, and bounded application arguments. It did not hardcode the fixture or any application main class. Extra JVM options/agents, alternate classpath forms, wildcard paths, and loader overrides were refused. The package-private [`ProductionDeploymentVerifier`](../../platform/src/main/java/io/mazewall/ffi/internal/ProductionDeploymentVerifier.java) observes the actual runtime properties and JVM arguments, ordered classpath files and digests, duplicate effective classes, and the system-loader/unnamed-module/CodeSource witnesses. Native code independently checks captured process arguments, artifact hashes, mapped images/build IDs, and actual binding/dependency targets before a checked preparation can reach `Reserve`. A matching manifest or argv alone does not establish trusted deployment custody. The complete launch shape and its boundary are recorded in the protected launch grammar (workspace-only artifact: `../../../../.superpowers/sdd/2026-11-08-tier-e-remaining-work/task2-current-interface-preparation/verifier-launch-grammar-20261111-001.md`).
 
@@ -43,10 +43,10 @@ A synthetic `CLOSED_V1` / private `mazewall-t4/2` fixture exercised the checked 
 
 The native v1 records/three exports, inert fixed-lifetime cells, exact-ID lifecycle,
 enrollment-ownership handoff and translated-token publication/copy core now exist in
-`profiler/native/include/live_stack_context_abi.h`,
-`profiler/native/include/live_stack_context.hpp` and
-`profiler/native/src/live_stack_context.cpp`. The separately compiled
-`profiler/native/tests/live_stack_context_test.cpp` uses explicitly synthetic
+`enforcer/native/include/live_stack_context_abi.h`,
+`enforcer/native/include/live_stack_context.hpp` and
+`enforcer/native/src/live_stack_context.cpp`. The separately compiled
+`enforcer/native/tests/live_stack_context_test.cpp` uses explicitly synthetic
 enrollment owners and test-only deterministic pause/fault controls. It establishes
 core behavior, not JNI/Class identity or actual agent startup/proxy authority.
 
@@ -601,11 +601,11 @@ Issues 335 and 569 remain open pending one combined full gate. Current focused r
 
 This checkpoint records the Phase B-2 (B7) end-to-end qualification on `feat/tier-e-plan-b` (rebased on `origin/master` `ffa8c9e7d`).
 
-- **Manifest v2 & standalone JVMTI probe tool:** Added `MAZEWALL-MANIFEST 2` and runtime-agnostic protected deployment verification (`ProductionDeploymentVerifier.observeV2`), plus the standalone probe `profiler/native/tools/live_manifest_probe.cpp` (`libmazewall_manifest_probe.so`, `live_manifest_probe_v2_test`). `libmazewall_stack_agent.so` exports and `DT_NEEDED` remain unchanged (`open_boundary_export_test`, `live_stack_context_export_test`, `marker_export_test`).
+- **Manifest v2 & standalone JVMTI probe tool:** Added `MAZEWALL-MANIFEST 2` and runtime-agnostic protected deployment verification (`ProductionDeploymentVerifier.observeV2`), plus the standalone probe `enforcer/native/tools/live_manifest_probe.cpp` (`libmazewall_manifest_probe.so`, `live_manifest_probe_v2_test`). `libmazewall_stack_agent.so` exports and `DT_NEEDED` remain unchanged (`open_boundary_export_test`, `live_stack_context_export_test`, `marker_export_test`).
 - **Prerequisite PR #740 (`ffa8c9e7d`):** Moved worker helper readiness verification ahead of `liveWorkers.register` (preventing 194 MiB SHA-256 verification from executing under HotSpot `interp_only_mode`), reduced redundant full-byte SHA-256 passes in `PreparedHelperReadPlan`, and introduced pre-Landlock `UncontainedCoordinator` spawning so coordinator threads never inherit worker Landlock restrictions (preserving `ADR-001` and `ADR-004`).
 - **Controlled guard unlock:** Unlocked Live worker dispatch in `OwnedDomain.kt` (`if (liveHelperContext == null) requireSupportedScopingStart(scoping)`) and `ContainedExecutors.kt` while keeping direct/helperless/unvalidated Live calls fail-closed (`UnsupportedOperationException("Live stack scoping dispatcher is not available")`).
 - **Real-kernel OpenJDK 25 + Kotlin 2.x fixes:**
-  - `effective_open_mode(flags, mode)` in `profiler/native/src/agent.cpp` matches glibc `open64`/`openat64` `__OPEN_NEEDS_MODE(oflag)` (`O_CREAT` / full `O_TMPFILE`): normalizes `mode_bits` to `0` when neither `O_CREAT` nor full `O_TMPFILE` is set so `java.nio.file.Files.*` calls (`UnixFileSystemProvider.newFileChannel` passing `mode = 0666` with `O_RDONLY`) match kernel `openat(..., mode = 0)`, while preserving exact `mode_bits` matching when `O_CREAT` or `O_TMPFILE` is set and keeping `LiveObservationProtocol.parseLiveOpen`'s kernel `rawMode == 0` enforcement unchanged.
+  - `effective_open_mode(flags, mode)` in `enforcer/native/include/open_mode.hpp` (used by `enforcer/native/src/live_stack_agent.cpp`) matches glibc `open64`/`openat64` `__OPEN_NEEDS_MODE(oflag)` (`O_CREAT` / full `O_TMPFILE`): normalizes `mode_bits` to `0` when neither `O_CREAT` nor full `O_TMPFILE` is set so `java.nio.file.Files.*` calls (`UnixFileSystemProvider.newFileChannel` passing `mode = 0666` with `O_RDONLY`) match kernel `openat(..., mode = 0)`, while preserving exact `mode_bits` matching when `O_CREAT` or `O_TMPFILE` is set and keeping `LiveObservationProtocol.parseLiveOpen`'s kernel `rawMode == 0` enforcement unchanged.
   - Eliminated unenrollable hidden `$$Lambda` and synthetic bridge frames on Live worker executor tails: replaced the `ThreadFactory` lambda with `OwnedDomain.WorkerRunnable`, changed `OwnedDomain.runWorker` to unmangled `fun` on the `internal` class (eliminating `access$runWorker`), added `enterInvocation`/`exitInvocation`/`enterLiveTask`/`exitLiveTask` to `RuntimeWorkerContext`, and flattened `OwnedInvocation.deliverLiveTask`.
 - **Verification evidence:**
   - Host native `ctest` (`-LE host-excluded`): **130/130 passed**, including `open_mode_normalization_case` (`open0`/`openat0`), `live_manifest_probe_v2_test`, and all export/`DT_NEEDED` tests.
@@ -615,7 +615,7 @@ This checkpoint records the Phase B-2 (B7) end-to-end qualification on `feat/tie
 
 ## Native Agent Artifact Split (2026-12-21)
 
-The single `libmazewall_stack_agent.so` artifact has been split (no wrapper or alias `.so`) into two distinct shared libraries sharing static `mazewall_live_core` (`-fvisibility=hidden -fvisibility-inlines-hidden`) and `profiler/native/include/open_mode.hpp`:
+The single `libmazewall_stack_agent.so` artifact has been split (no wrapper or alias `.so`) into two distinct shared libraries sharing static `mazewall_live_core` (`-fvisibility=hidden -fvisibility-inlines-hidden`) and `enforcer/native/include/open_mode.hpp`:
 
-- **`libmazewall_live_stack.so`** (`profiler/native/src/live_stack_agent.cpp`): minimal Mode B enforcement TCB accepting only `live-stack=only`, binding only `open0`/`openat0`, containing zero `MZSD`/`MZSE`/USDT/marker code, and exporting only the 6 required dynamic symbols (`Agent_OnLoad`, `Agent_OnUnload`, and the 4 `mazewall_live_*_v1` C ABI functions). This is the sole agent artifact targeted by `MAZEWALL-MANIFEST 2` (`live_manifest_probe_v2_test`).
-- **`libmazewall_tier_e_profiler.so`** (`profiler/native/src/agent.cpp`): Mode A observational profiler and test-only `live-stack=shared`; refuses `live-stack=only` and protected startup bindings.
+- **`libmazewall_live_stack.so`** (`enforcer/native/src/live_stack_agent.cpp`): minimal Mode B enforcement TCB accepting only `live-stack=only`, binding only `open0`/`openat0`, containing zero `MZSD`/`MZSE`/USDT/marker code, and exporting only the 6 required dynamic symbols (`Agent_OnLoad`, `Agent_OnUnload`, and the 4 `mazewall_live_*_v1` C ABI functions). This is the sole agent artifact targeted by `MAZEWALL-MANIFEST 2` (`live_manifest_probe_v2_test`).
+- **`libmazewall_jvmti_ebpf_profiler.so`** (`profiler-jvmti-ebpf/native/src/agent.cpp`): observational JVMTI-eBPF profiler decoupled from `mazewall_live_core`; refuses all `live-stack=` options (`only` and `shared`) and protected startup bindings.

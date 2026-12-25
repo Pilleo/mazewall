@@ -75,7 +75,7 @@ class PathRouterTest {
             "infra/dev/Containerfile",
             "tests/repository/src/test/kotlin/RepoTest.kt",
             "profiler/hotspot-agentless/main.go",
-            "profiler/native/src/agent.cpp",
+            "profiler-jvmti-ebpf/native/src/agent.cpp",
             "scripts/test_ci_required_gate.py",
         )
         val noPit = PathRouter.classifyPaths(noPitPaths)
@@ -90,8 +90,8 @@ class PathRouterTest {
                 "portals/runtime/src/main/kotlin/Codec.kt",
                 "profiler/src/main/kotlin/Daemon.kt",
                 "profiler/hotspot-agentless/main.go",
-                "profiler/native/src/agent.cpp",
-                "profiler-tier-e/src/main/kotlin/io/mazewall/profiler/tierE/TierE.kt",
+                "profiler-jvmti-ebpf/native/src/agent.cpp",
+                "profiler-jvmti-ebpf/src/main/kotlin/io/mazewall/profiler/tierE/TierE.kt",
                 "test-support/containers/build.gradle.kts",
             ),
         )
@@ -99,15 +99,15 @@ class PathRouterTest {
         assertTrue(confinedSkipWithNativeAndGo.runNative)
         assertTrue(confinedSkipWithNativeAndGo.runGo)
 
-        val liveNative = PathRouter.classifyPaths(listOf("profiler/native/src/live_stack_jni.cpp"))
+        val liveNative = PathRouter.classifyPaths(listOf("enforcer/native/src/live_stack_jni.cpp"))
         assertTrue(liveNative.runConfined)
         assertTrue(liveNative.runNative)
 
-        val probeTool = PathRouter.classifyPaths(listOf("profiler/native/tools/live_manifest_probe.cpp"))
+        val probeTool = PathRouter.classifyPaths(listOf("enforcer/native/tools/live_manifest_probe.cpp"))
         assertTrue(probeTool.runConfined)
         assertTrue(probeTool.runNative)
 
-        val modeAOnly = PathRouter.classifyPaths(listOf("profiler/native/src/agent.cpp"))
+        val modeAOnly = PathRouter.classifyPaths(listOf("profiler-jvmti-ebpf/native/src/agent.cpp"))
         assertFalse(modeAOnly.runConfined)
         assertTrue(modeAOnly.runNative)
 
@@ -171,7 +171,7 @@ class PathRouterTest {
             "platform/src/main/kotlin/Foo.kt",
             "test-support/shared/src/main/kotlin/Helper.kt",
             "test-support/native-fixtures/src/main/kotlin/Fixture.kt",
-            "profiler/native/include/live_stack_context_abi.h",
+            "enforcer/native/include/live_stack_context_abi.h",
             "build-logic/src/main/kotlin/mazewall.pitest-conventions.gradle.kts",
             "gradle/libs.versions.toml",
             "build.gradle.kts",
@@ -186,7 +186,7 @@ class PathRouterTest {
             val d = PathRouter.classifyPaths(listOf(path))
             assertTrue(d.runConfined, "Expected confined=true for $path")
         }
-        assertTrue(PathRouter.classifyPaths(listOf("profiler/native/include/abi.h")).runNative)
+        assertTrue(PathRouter.classifyPaths(listOf("enforcer/native/include/abi.h")).runNative)
         assertTrue(PathRouter.classifyPaths(listOf("platform/src/main/java/io/mazewall/ffi/internal/LiveStackBootstrap.java")).runNative)
         assertTrue(PathRouter.classifyPaths(listOf("platform/src/main/java/io/mazewall/ffi/internal/ProductionDeploymentVerifier.java")).runNative)
         assertFalse(PathRouter.classifyPaths(listOf("platform/src/main/kotlin/Foo.kt")).runNative)
@@ -295,7 +295,7 @@ class PathRouterTest {
             "enforcer/AGENTS.md",
             "platform/AGENTS.md",
             "profiler/README.md",
-            "profiler/native/README.md",
+            "profiler-jvmti-ebpf/native/README.md",
             "profiler/hotspot-agentless/README.md",
             "profiler/jvm-enricher/README.md",
             "portals/runtime/AGENTS.md",
@@ -329,8 +329,8 @@ class PathRouterTest {
                 "tests/consumers/kotlin-api/src/main/kotlin/Consumer.kt",
                 "portals/codegen/src/main/kotlin/Gen.kt",
                 "profiler/hotspot-agentless/main.go",
-                "profiler/native/src/agent.cpp",
-                "profiler-tier-e/src/main/kotlin/io/mazewall/profiler/tierE/TierE.kt",
+                "profiler-jvmti-ebpf/native/src/agent.cpp",
+                "profiler-jvmti-ebpf/src/main/kotlin/io/mazewall/profiler/tierE/TierE.kt",
             ),
         )
         assertEquals(emptyList<BaselineKernelTarget>(), safeSkipDecision.baselineKernelTasks)
@@ -349,7 +349,7 @@ class PathRouterTest {
         )
 
         val workloadAndContainers = PathRouter.classifyPaths(
-            listOf("profiler/native/tests/TierEAllTargetWorkload.java", "test-support/containers/Container.kt"),
+            listOf("profiler-jvmti-ebpf/native/tests/TierEAllTargetWorkload.java", "test-support/containers/Container.kt"),
         )
         assertEquals(listOf(BaselineKernelTarget.PROFILER), workloadAndContainers.baselineKernelTasks)
         assertFalse(workloadAndContainers.verifyBaselineResults)
@@ -404,7 +404,7 @@ class PathRouterTest {
             "build-logic/src/main/kotlin/BuildPolicy.kt",
             "gradle/libs.versions.toml",
             "tools/ci/src/main/kotlin/io/mazewall/ci/CiMain.kt",
-            "profiler/native/include/abi.h",
+            "enforcer/native/include/abi.h",
             "unexpected-root.txt",
             "../escape",
         )) {
@@ -428,7 +428,7 @@ class PathRouterTest {
                 "infra/dev/Containerfile",
                 "scripts/ci_cache_key.sh",
                 "profiler/hotspot-agentless/main.go",
-                "profiler-tier-e/README.md",
+                "profiler-jvmti-ebpf/README.md",
                 ".github/workflows/_publish-preview.yml",
             ),
         )
@@ -443,7 +443,7 @@ class PathRouterTest {
             safeSkip.githubOutputPairs(RoutingScope.INTEGRATIONS),
         )
 
-        val tierEOnly = PathRouter.classifyPaths(listOf("profiler-tier-e/src/main/kotlin/io/mazewall/profiler/tierE/TierE.kt"))
+        val tierEOnly = PathRouter.classifyPaths(listOf("profiler-jvmti-ebpf/src/main/kotlin/io/mazewall/profiler/tierE/TierE.kt"))
         assertEquals(
             listOf(
                 "build_logic" to "false",
@@ -457,7 +457,7 @@ class PathRouterTest {
         assertFalse(tierEOnly.runNative || tierEOnly.runGo || tierEOnly.runJvmEnricher || tierEOnly.runConfined)
         assertEquals(emptyList<BaselineKernelTarget>(), tierEOnly.baselineKernelTasks)
 
-        val nativeSrcOnly = PathRouter.classifyPaths(listOf("profiler/native/src/agent.cpp"))
+        val nativeSrcOnly = PathRouter.classifyPaths(listOf("profiler-jvmti-ebpf/native/src/agent.cpp"))
         assertTrue(nativeSrcOnly.runNative && nativeSrcOnly.runTierE)
         assertFalse(nativeSrcOnly.runBuildLogic || nativeSrcOnly.runSpringDemos || nativeSrcOnly.runConsumers || nativeSrcOnly.runConfined)
 
@@ -478,7 +478,7 @@ class PathRouterTest {
             "tests/consumers/kotlin-api/build.gradle",
             "profiler/hotspot-agentless/main.go",
             "profiler/jvm-enricher/cmd/mw-jvm-enricher/main.go",
-            "profiler-tier-e/README.md",
+            "profiler-jvmti-ebpf/README.md",
         )) {
             assertFalse(PathRouter.classifyPaths(listOf(tierESkip)).runTierE, "Expected runTierE=false for $tierESkip")
         }
@@ -537,10 +537,11 @@ class PathRouterTest {
                 "scripts/",
                 "profiler/hotspot-agentless/",
                 "profiler/jvm-enricher/",
-                "profiler-tier-e/",
-                "profiler/native/",
-                "profiler/native/include/",
-                "profiler/native/tests/TierEAllTargetWorkload.java",
+                "profiler-jvmti-ebpf/",
+                "profiler-jvmti-ebpf/native/",
+                "enforcer/native/",
+                "enforcer/native/include/",
+                "profiler-jvmti-ebpf/native/tests/TierEAllTargetWorkload.java",
                 "platform/src/main/java/io/mazewall/ffi/internal/LiveStackBootstrap.java",
                 "platform/src/main/java/io/mazewall/ffi/internal/ProductionDeploymentVerifier.java",
                 "platform/",
@@ -639,6 +640,26 @@ class PathRouterTest {
         assertEquals(
             mapOf("native" to "false", "go" to "false", "jvm_enricher" to "false", "ig_enricher" to "true"),
             igEnricherOnly.githubOutputPairs(RoutingScope.NATIVE_GO).toMap(),
+        )
+
+        val coreOnly = PathRouter.classifyPaths(listOf("profiler/enricher-core/aggregate/aggregator.go"))
+        assertTrue(coreOnly.runJvmEnricher)
+        assertTrue(coreOnly.runIgEnricher)
+        assertFalse(coreOnly.runGo || coreOnly.runNative || coreOnly.runConfined)
+        assertEquals(emptyList<BaselineKernelTarget>(), coreOnly.baselineKernelTasks)
+        assertEquals(
+            mapOf(
+                "build_logic" to "false",
+                "spring_demos" to "false",
+                "consumers" to "false",
+                "tier_e" to "false",
+                "any" to "false",
+            ),
+            coreOnly.githubOutputPairs(RoutingScope.INTEGRATIONS).toMap(),
+        )
+        assertEquals(
+            mapOf("native" to "false", "go" to "false", "jvm_enricher" to "true", "ig_enricher" to "true"),
+            coreOnly.githubOutputPairs(RoutingScope.NATIVE_GO).toMap(),
         )
 
         val ciTrigger = PathRouter.classifyPaths(listOf("tools/ci/src/main/kotlin/io/mazewall/ci/PathRouter.kt"))

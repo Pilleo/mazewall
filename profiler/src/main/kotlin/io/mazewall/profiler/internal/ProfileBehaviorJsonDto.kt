@@ -54,4 +54,6 @@ internal data class StackFrameDto(
     val methodName: String,
     val fileName: String? = null,
     val lineNumber: Int = -1,
+    val descriptor: String? = null,
+    val bci: Long? = null,
 )

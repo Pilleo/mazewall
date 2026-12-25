@@ -1,6 +1,6 @@
 # Guidelines for AI Coding Agents in mazewall-profiler
 
-Welcome, AI Agent. This is the **`:profiler`** subproject of **mazewall**. It contains the developer-only diagnostic, tracing, and auto-rule compilation systems (exporting only `io.mazewall.profiler.api`). Frozen Tier E eBPF/JVMTI code (`TierEAgentProfiler`, daemon, BTF generation, and tooling) lives separately in opt-in `:profiler-tier-e` (`-PincludeTierE=true`), while native C++ sources remain under `profiler/native/` and experiment configs under `profiler/config/tier-e/`.
+Welcome, AI Agent. This is the **`:profiler`** subproject of **mazewall**. It contains the developer-only diagnostic, tracing, and auto-rule compilation systems (exporting only `io.mazewall.profiler.api`). Frozen Tier E eBPF/JVMTI code (`JvmtiEbpfProfiler`, daemon, BTF generation, and tooling) lives separately in opt-in `:profiler-jvmti-ebpf` (`-PincludeJvmtiEbpfProfiler=true`), while native C++ sources remain under `profiler-jvmti-ebpf/native/` and experiment configs under `profiler-jvmti-ebpf/config/`.
 
 Operating these tools requires deep interaction with Linux kernel notification loops, out-of-process process tracing, and virtual file structures. You MUST adhere to these strict limits, rules, and guidelines when modifying files in this subproject.
 

@@ -134,3 +134,7 @@ public class WorkerPolicyBuilder private constructor(
             )
     }
 }
+
+/** Restricts `socket(domain, ...)` creation to the provided Linux address families (empty blocks all). */
+@IgnorableReturnValue
+public fun WorkerPolicyBuilder.restrictSocketDomains(domains: Set<Int>): WorkerPolicyBuilder = apply { configuration.restrictSocketDomains(domains) }
