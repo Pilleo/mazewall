@@ -67,12 +67,18 @@ class ProfilerPreparationProtocolTest {
         val prepared = ProfilerPreparationProtocol.readResponse(DataInputStream(ByteArrayInputStream(bytes.toByteArray())), bindReq)
         assertEquals(ConnectResolution.Resolved(endpoint), prepared.connectResolution)
 
-        val frame = DataInputStream(ByteArrayInputStream(io.mazewall.profiler.internal.TraceEventEncoder.encode(prepared)))
+        val frame = DataInputStream(
+            ByteArrayInputStream(
+                io.mazewall.profiler.internal.TraceEventEncoder
+            .encode(prepared),
+            ),
+        )
         assertEquals(456, frame.readInt())
         val decoded =
             kotlin.test
                 .assertIs<io.mazewall.profiler.internal.TraceEventDecodeResult.Event>(
-                    io.mazewall.profiler.internal.TraceEventDecoder.decodeBody(frame, 456),
+                    io.mazewall.profiler.internal.TraceEventDecoder
+                        .decodeBody(frame, 456),
                 ).event
         assertEquals(ConnectResolution.Resolved(endpoint), decoded.connectResolution)
         val obs = kotlin.test.assertIs<ProfileObservation.Syscall>(ProfileObservation.fromTraceEvent(decoded))
@@ -81,8 +87,10 @@ class ProfilerPreparationProtocolTest {
         val bob = BillOfBehavior(stackProfile = mapOf(decoded to listOf(arrayOf(StackTraceElement("com.acme.App", "bind", "App.java", 10)))))
         assertEquals(emptySet<NetworkEndpoint>(), bob.connects)
         val json = bob.encodeBehaviorJson()
-        org.junit.jupiter.api.Assertions.assertTrue(json.contains("\"bindEndpoint\": \"127.0.0.1:18080\""))
-        org.junit.jupiter.api.Assertions.assertFalse(json.contains("\"connectEndpoint\": \"127.0.0.1:18080\""))
+        org.junit.jupiter.api.Assertions
+            .assertTrue(json.contains("\"bindEndpoint\": \"127.0.0.1:18080\""))
+        org.junit.jupiter.api.Assertions
+            .assertFalse(json.contains("\"connectEndpoint\": \"127.0.0.1:18080\""))
         val decodedBob = BillOfBehavior.decodeJson(json, requireKnownSyscalls = false)
         val restored = decodedBob.stackProfile.keys.single()
         assertEquals(ConnectResolution.Resolved(endpoint), restored.connectResolution)

@@ -56,8 +56,10 @@ class UserNotifParityIntegrationTest {
         val yamaScope =
             try {
                 java.nio.file.Files
-                    .readString(java.nio.file.Path.of("/proc/sys/kernel/yama/ptrace_scope"))
-                    .trim()
+                    .readString(
+                        java.nio.file.Path
+                        .of("/proc/sys/kernel/yama/ptrace_scope"),
+                    ).trim()
                     .toIntOrNull()
             } catch (_: java.io.IOException) {
                 null

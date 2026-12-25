@@ -198,11 +198,21 @@ class CrossProfilerParityTest {
                             binding.siteId to vals
                         },
                     adviceTargets = report.enforcementAdvice.associate { it.siteId to it.target },
-                    opens = doc.spec.opens.map { "${it.path}:${it.flags.sorted()}" }.toSet(),
-                    execs = doc.spec.execs.map { it.path }.toSet(),
-                    egress = doc.spec.egress.map { "${it.ipAddress ?: it.dns}:${it.ports.map { p -> "${p.protocol}:${p.port}" }.sorted()}" }.toSet(),
-                    allowedFsRead = projected.policy.allowedFsReadPaths.map { it.toString() }.toSet(),
-                    allowedFsWrite = projected.policy.allowedFsWritePaths.map { it.toString() }.toSet(),
+                    opens = doc.spec.opens
+                        .map { "${it.path}:${it.flags.sorted()}" }
+                        .toSet(),
+                    execs = doc.spec.execs
+                        .map { it.path }
+                        .toSet(),
+                    egress = doc.spec.egress
+                        .map { "${it.ipAddress ?: it.dns}:${it.ports.map { p -> "${p.protocol}:${p.port}" }.sorted()}" }
+                        .toSet(),
+                    allowedFsRead = projected.policy.allowedFsReadPaths
+                        .map { it.toString() }
+                        .toSet(),
+                    allowedFsWrite = projected.policy.allowedFsWritePaths
+                        .map { it.toString() }
+                        .toSet(),
                 )
             }
 
