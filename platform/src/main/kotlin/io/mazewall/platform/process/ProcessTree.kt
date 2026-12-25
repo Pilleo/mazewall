@@ -6,8 +6,14 @@ package io.mazewall.platform.process
  * iterable.
  */
 public fun Process.destroyForciblyWithDescendants() {
-    toHandle().snapshotDescendants().asReversed().forEach(ProcessHandle::destroyForcibly)
-    destroyForcibly()
+    // Signal via ProcessHandle so OpenJDK's ProcessImpl.destroy() does not close stdout
+    // before callers' output pumps drain buffered exit diagnostics; JDK's process reaper
+    // still drains and closes the underlying OS pipes on exit.
+    val handle = toHandle()
+    handle.snapshotDescendants().asReversed().forEach(ProcessHandle::destroyForcibly)
+    if (!handle.destroyForcibly() && isAlive) {
+        val _ = destroyForcibly()
+    }
 }
 
 public fun ProcessHandle.snapshotDescendants(): List<ProcessHandle> = descendants().use { children -> children.toList() }
