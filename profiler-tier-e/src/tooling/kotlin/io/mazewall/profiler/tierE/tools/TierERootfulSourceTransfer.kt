@@ -15,6 +15,8 @@ public object TierERootfulSourceTransfer {
         "enforcer",
         "platform",
         "profiler",
+        "profiler-tier-e",
+        "sbob",
         "portals",
         "integrations",
         "test-support",
