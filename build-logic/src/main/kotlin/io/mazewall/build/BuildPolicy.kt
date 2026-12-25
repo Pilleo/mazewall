@@ -25,7 +25,7 @@ object BuildPolicy {
         totalMemGiB: Long,
     ): Int =
         if (isCi) {
-            if (cpus >= 4 && totalMemGiB >= 12L) 2 else 1
+            if (cpus >= 8 && totalMemGiB >= 16L) 2 else 1
         } else {
             minOf(cpus / 4, (totalMemGiB / 16L).toInt()).coerceIn(1, 4)
         }
@@ -55,5 +55,5 @@ object BuildPolicy {
     fun adaptiveProbeParallelism(
         isCi: Boolean,
         cpus: Int,
-    ): Int = if (isCi) (cpus / 2).coerceIn(1, 2) else (cpus / 3).coerceIn(2, 4)
+    ): Int = if (isCi) (if (cpus >= 8) 2 else 1) else (cpus / 3).coerceIn(2, 4)
 }

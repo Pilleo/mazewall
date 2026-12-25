@@ -188,20 +188,30 @@ internal class PortalAuditSession(
     private fun collect() {
         var registered = false
         while (enabled) {
-            try {
-                collectConnection(registered) { registered = true }
-            } catch (_: IOException) {
-                // The next connection must verify the same worker binding before publishing evidence.
-            } finally {
-                channel = null
-                bound = false
-                monitor.lost(id)
-            }
+            collectSingleAttempt(registered) { registered = true }
             if (!enabled) return
             try {
                 Thread.sleep(RETRY_INTERVAL_MS)
             } catch (_: InterruptedException) {
                 return
+            }
+        }
+    }
+
+    internal fun collectSingleAttempt(
+        registered: Boolean,
+        onBound: () -> Unit,
+    ) {
+        try {
+            collectConnection(registered, onBound)
+        } catch (_: IOException) {
+            // The next connection must verify the same worker binding before publishing evidence.
+        } finally {
+            channel = null
+            val lostActiveBinding = bound
+            bound = false
+            if (lostActiveBinding) {
+                monitor.lost(id)
             }
         }
     }

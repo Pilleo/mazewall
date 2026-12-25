@@ -789,6 +789,7 @@ internal fun runLegacyInterruptHarness(
     runtime: ManagedRuntime,
     arrived: CountDownLatch,
     release: CountDownLatch,
+    interruptObserved: CountDownLatch,
     manager: AtomicReference<Thread>,
     managerInterrupted: AtomicBoolean,
     rollback: AtomicInteger,
@@ -808,9 +809,11 @@ internal fun runLegacyInterruptHarness(
         check(!caller.isAlive && result.get() is InterruptedException && callerInterrupted.get())
         val pending = runtime.drain(Duration.ZERO)
         check(pending is DrainReport.Incomplete && pending.liveWorkers == 1 && checkNotNull(manager.get()).isAlive)
+        check(interruptObserved.await(5, TimeUnit.SECONDS))
         release.countDown()
         val settled = runtime.drain(Duration.ofSeconds(5))
         check(settled is DrainReport.Incomplete && settled.cleanupFailure === failure && settled.liveWorkers == 0)
+        checkNotNull(manager.get()).join(5000)
         check(managerInterrupted.get() && rollback.get() == 2 && !checkNotNull(manager.get()).isAlive)
     } finally {
         release.countDown()
@@ -826,6 +829,7 @@ internal fun runLegacyCancelHarness(
     runtime: ManagedRuntime,
     arrived: CountDownLatch,
     release: CountDownLatch,
+    interruptObserved: CountDownLatch,
     interrupted: AtomicBoolean,
     stores: AtomicInteger,
     rollback: AtomicInteger,
@@ -842,6 +846,7 @@ internal fun runLegacyCancelHarness(
         inspectAndOfferDuplicate {
             check(first.get(5, TimeUnit.SECONDS) is TimeoutException)
             check(second.get(5, TimeUnit.SECONDS) is TimeoutException)
+            check(interruptObserved.await(5, TimeUnit.SECONDS))
             check(interrupted.get()) { "original running manager must observe cancellation interrupt" }
             check(runtime.drain(Duration.ofMillis(50)) is DrainReport.Incomplete)
             check(checkNotNull(managerThread.get()).isAlive && stores.get() == 1 && rollback.get() == 0)
@@ -850,6 +855,7 @@ internal fun runLegacyCancelHarness(
         val report = runtime.drain(Duration.ofSeconds(5))
         check(report is DrainReport.Incomplete && report.cleanupFailure === failure)
         check(rollback.get() == 2 && stores.get() == 1) { "queued canceled callable must not reacquire" }
+        checkNotNull(managerThread.get()).join(5000)
         check(!checkNotNull(managerThread.get()).isAlive)
     } finally {
         release.countDown()

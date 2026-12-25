@@ -26,6 +26,7 @@ internal class SupervisorSessionHandler internal constructor(
     admission: SupervisorAdmission,
     authorityRoots: List<String>,
     ownership: ControlSocketOwnership,
+    nanoTime: () -> Long = System::nanoTime,
 ) : SeccompNotifHandler,
     Retireable {
     constructor(
@@ -40,7 +41,7 @@ internal class SupervisorSessionHandler internal constructor(
 
     private val terminated = AtomicBoolean(false)
     private val replyGate = Any()
-    private val exchange = JvmVerdictExchange(engine, socketFd, socketManager, ownership)
+    private val exchange = JvmVerdictExchange(engine, socketFd, socketManager, ownership, nanoTime)
     private val replies = SupervisorReplyInterpreter(engine, listenerFd)
     private val routeCompletion = SupervisorRouteCompletion()
     private val authorityFactory = TraceeAuthorityWorkFactory(socketHelpers, authorityRoots, exchange, replies, routeCompletion::reportUncaught)

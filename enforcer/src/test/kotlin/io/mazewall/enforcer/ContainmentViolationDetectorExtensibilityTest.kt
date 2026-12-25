@@ -15,9 +15,11 @@ import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
 import java.net.URLClassLoader
 import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -188,8 +190,10 @@ class ContainmentViolationDetectorExtensibilityTest {
     }
 
     @Test
-    fun `fatal service matcher initialization is not swallowed`() {
-        val services = Files.createTempDirectory("mazewall-fatal-matcher").resolve("META-INF/services")
+    fun `fatal service matcher initialization is not swallowed`(
+        @TempDir tempDir: Path,
+    ) {
+        val services = tempDir.resolve("META-INF/services")
         Files.createDirectories(services)
         Files.writeString(
             services.resolve("io.mazewall.enforcer.diagnostics.ViolationMatcher"),

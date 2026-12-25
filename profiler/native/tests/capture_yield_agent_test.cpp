@@ -8,6 +8,7 @@
 #include <iterator>
 #include <limits>
 #include <sys/wait.h>
+#include <unistd.h>
 
 namespace {
 thread_local bool observe_allocations = false;
@@ -113,9 +114,20 @@ void mazewall::profiler::capture_yield_test::precheck_checkpoint() { checkpoint(
 
 int main(int argc, char** argv) {
     assert(argc == 2 || argc == 3);
+    struct ScopedTempDir {
+        std::string path;
+        pid_t owner_pid;
+        ~ScopedTempDir() {
+            if (::getpid() == owner_pid && !path.empty()) {
+                std::error_code ec;
+                std::filesystem::remove_all(path, ec);
+            }
+        }
+    };
     char path[] = "/tmp/mazewall-yield-002-fixture-XXXXXX";
     const char* directory = ::mkdtemp(path);
     assert(directory != nullptr);
+    ScopedTempDir temp_dir{directory, ::getpid()};
     std::cerr << "retained-fixture=" << directory << '\n';
     capture_yield_path = std::string(directory) + "/capture.mzcy";
     session_tag = 0x1234;

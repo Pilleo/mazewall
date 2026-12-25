@@ -126,7 +126,7 @@ fi
 exec "$real_find" "$@"
 STUB
 chmod +x "$fixture/bin/find"
-for module in portals portals/runtime portals/codegen portals/worker demos/agent-sandbox-demo .gradle build-logic/.gradle; do
+for module in portals portals/runtime portals/codegen portals/worker sbob/agent sbob/spring-boot demos/sbob-demo demos/agent-sandbox-demo profiler-tier-e .gradle build-logic/.gradle; do
     if [[ $module == *.gradle ]]; then
         foreign_output="$checkout/$module"
     else

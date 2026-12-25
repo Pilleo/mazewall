@@ -37,7 +37,7 @@ class SupervisorTerminalFailureTest {
         val name: String,
         val configure: (SupervisorBoundaryFixture) -> Unit,
         val resultType: Class<out JvmExchangeResult>,
-        val expectsControlFailure: Boolean = false,
+        val expectedControlFailureErrno: Int? = null,
     )
 
     private fun unusableExchanges() =
@@ -53,17 +53,23 @@ class SupervisorTerminalFailureTest {
                             poll.setRevents(events)
                             SupervisorBoundaryFixture.success(1)
                         } else {
+                            fixture.nowNanos += TimeUnit.MILLISECONDS.toNanos(60)
                             poll.setRevents(0)
                             SupervisorBoundaryFixture.success(0)
                         }
                     }
                 },
                 JvmExchangeResult.Timeout::class.java,
-                expectsControlFailure = true,
+                expectedControlFailureErrno = NativeConstants.ETIMEDOUT,
             ),
             UnusableExchange("oversized path", { it.pathLength = 4097 }, JvmExchangeResult.Malformed::class.java),
             UnusableExchange("ID mismatch", { it.responseId = 99 }, JvmExchangeResult.Malformed::class.java),
-            UnusableExchange("transport EOF", { it.frameLength = 0 }, JvmExchangeResult.TransportFailed::class.java, expectsControlFailure = true),
+            UnusableExchange(
+                "transport EOF",
+                { it.frameLength = 0 },
+                JvmExchangeResult.TransportFailed::class.java,
+                expectedControlFailureErrno = NativeConstants.EIO,
+            ),
         )
 
     @TestFactory
@@ -92,7 +98,7 @@ class SupervisorTerminalFailureTest {
                 val fixture = SupervisorBoundaryFixture()
                 case.configure(fixture)
                 val closer = ThrowingCloser(fixture.sockets)
-                val handler = fixture.handler(closer)
+                val handler = fixture.handler(closer, nanoTime = { fixture.nowNanos })
                 NativeArena.ofConfined().use { arena ->
                     with(arena) {
                         handler
@@ -101,10 +107,12 @@ class SupervisorTerminalFailureTest {
                                 arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
                                 fixture.listener,
                                 fixture.socket,
-                                Deadline.afterMillis(50),
+                                Deadline.afterMillis(50, fixture.nowNanos),
                             ).retireAfter { work ->
-                                if (case.expectsControlFailure) {
-                                    assertThrows(ControlSocketFailure::class.java) { pollUntilDone(work) }
+                                val expectedErrno = case.expectedControlFailureErrno
+                                if (expectedErrno != null) {
+                                    val failure = assertThrows(ControlSocketFailure::class.java) { pollUntilDone(work) }
+                                    assertEquals(expectedErrno, failure.errno)
                                     assertEquals(0, fixture.replies.size)
                                 } else {
                                     val ready = pollUntilDone(work)
@@ -125,7 +133,7 @@ class SupervisorTerminalFailureTest {
                                 arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
                                 fixture.listener,
                                 fixture.socket,
-                                Deadline.afterMillis(50),
+                                Deadline.afterMillis(50, fixture.nowNanos),
                             )
                         }
                     }

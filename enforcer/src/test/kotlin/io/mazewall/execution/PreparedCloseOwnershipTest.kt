@@ -42,8 +42,6 @@ import io.mazewall.platform.lifecycle.UsesProcessDescriptors
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import org.junit.jupiter.api.parallel.Execution
-import org.junit.jupiter.api.parallel.ExecutionMode
 import org.junit.jupiter.api.util.ReadsSystemProperty
 import java.io.ByteArrayInputStream
 import java.io.InputStream
@@ -61,7 +59,6 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.system.exitProcess
 
-@Execution(ExecutionMode.CONCURRENT)
 @ReadsSystemProperty
 @UsesProcessDescriptors
 class PreparedCloseOwnershipTest {
@@ -481,6 +478,7 @@ internal object PreparedCloseOwnershipProbe {
         val environment = InstallationEnvironment.capture(Platform.FallbackBehavior.FAIL)
         val arrived = CountDownLatch(1)
         val release = CountDownLatch(1)
+        val interruptObserved = CountDownLatch(1)
         val manager = AtomicReference<Thread>()
         val managerInterrupted = AtomicBoolean()
         val failure = AssertionError("interrupted acquisition")
@@ -489,13 +487,16 @@ internal object PreparedCloseOwnershipProbe {
             {
                 manager.set(Thread.currentThread())
                 arrived.countDown()
-                awaitLatchIgnoringInterrupts(release, 5) { managerInterrupted.set(true) }
+                awaitLatchIgnoringInterrupts(release, 5) {
+                    managerInterrupted.set(true)
+                    interruptObserved.countDown()
+                }
                 throw failure
             },
             { if (rollback.incrementAndGet() == 1) throw AssertionError("predispatch") },
         )
         val runtime = newManagedRuntime(environment, effects = effects)
-        runLegacyInterruptHarness(path, runtime, arrived, release, manager, managerInterrupted, rollback, failure)
+        runLegacyInterruptHarness(path, runtime, arrived, release, interruptObserved, manager, managerInterrupted, rollback, failure)
     }
 
     private fun verifyQueuedCancellationTask(
@@ -522,6 +523,7 @@ internal object PreparedCloseOwnershipProbe {
         val environment = InstallationEnvironment.capture(Platform.FallbackBehavior.FAIL)
         val arrived = CountDownLatch(1)
         val release = CountDownLatch(1)
+        val interruptObserved = CountDownLatch(1)
         val interrupted = AtomicBoolean()
         val stores = AtomicInteger()
         val rollback = AtomicInteger()
@@ -532,13 +534,16 @@ internal object PreparedCloseOwnershipProbe {
                 stores.incrementAndGet()
                 managerThread.set(Thread.currentThread())
                 arrived.countDown()
-                awaitLatchIgnoringInterrupts(release, 5) { interrupted.set(true) }
+                awaitLatchIgnoringInterrupts(release, 5) {
+                    interrupted.set(true)
+                    interruptObserved.countDown()
+                }
                 throw failure
             },
             { if (rollback.incrementAndGet() == 1) throw AssertionError("predispatch") },
         )
         val runtime = newManagedRuntime(environment, prepareTimeout = Duration.ofMillis(300), effects = effects)
-        runLegacyCancelHarness(path, native, runtime, arrived, release, interrupted, stores, rollback, managerThread, failure) { waitCallersAndRelease ->
+        runLegacyCancelHarness(path, native, runtime, arrived, release, interruptObserved, interrupted, stores, rollback, managerThread, failure) { waitCallersAndRelease ->
             val executor = readFieldFrom(ManagedRuntime::class.java, runtime, "manager") as ThreadPoolExecutor
             val (queued, shared) = verifyQueuedCancellationTask(runtime, executor, stores)
             waitCallersAndRelease()

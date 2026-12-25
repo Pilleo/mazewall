@@ -110,6 +110,7 @@ tasks.withType<Test>().configureEach {
     systemProperty("mazewall.leakAudit.threads", "true")
     systemProperty("junit.jupiter.execution.timeout.default", "2 m")
     systemProperty("junit.jupiter.execution.timeout.thread.mode.default", "SEPARATE_THREAD")
+    systemProperty("junit.platform.discovery.issue.severity.critical", "WARNING")
     if (isCi) {
         reports.html.required.set(false)
     }
