@@ -12,8 +12,8 @@ Auto-generated L1 boundary atlas. Regenerate with `./gradlew updateArchitectureA
 
 | Metric | Count | Details |
 |---|---|---|
-| Published modules | 16 | `810` files, `144270` LOC (`src/main`) |
-| Public `.api` surface | 7866 lines | 389 top-level public concepts (no `$` synthetics) |
+| Published modules | 16 | `810` files, `144356` LOC (`src/main`) |
+| Public `.api` surface | 7867 lines | 389 top-level public concepts (no `$` synthetics) |
 | Production `main()` entrypoints | 10 | Listed in the entrypoint table below |
 | Seccomp BPF composers | 6 | `BpfFilter.kt`, `PortalWorkerSeccompComposer.kt`, `SealedSpawnerSeccompComposer.kt`, `SubprocessSeccompComposer.kt`, `UserNotifDaemonSeccompComposer.kt`, `SubprocessUserNotifFilter.kt` |
 | Landlock appliers | 7 | `ProcessLockdown.kt`, `ConfinedHelperConfinement.kt`, `SocketHelperMain.kt`, `SupervisorDaemon.kt`, `Landlock.kt`, `DaemonSecurityAttestation.kt`, `ProfilerPreparationMain.kt` |
@@ -32,10 +32,10 @@ Auto-generated L1 boundary atlas. Regenerate with `./gradlew updateArchitectureA
 | `:portals:worker` | 13 | 1972 | 20 | 3 | 1 public | `:enforcer`, `:platform`, `:portals:runtime` |
 | `:sbob:annotations` | 2 | 60 | — | — | 1 public | — |
 | `:sbob:schema` | 24 | 3045 | 1464 | 24 | 1 public | — |
-| `:sbob:core` | 59 | 15644 | 1166 | 54 | 1 public, 1 qualified | `:sbob:annotations`, `:sbob:schema` |
+| `:sbob:core` | 59 | 15728 | 1166 | 54 | 1 public, 1 qualified | `:sbob:annotations`, `:sbob:schema` |
 | `:sbob:graalvm-feature` | 13 | 1708 | 208 | 13 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:schema` |
 | `:sbob:cli` | 5 | 985 | 6 | 1 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:schema` |
-| `:sbob:gradle-plugin` | 15 | 1832 | 255 | 14 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:schema` |
+| `:sbob:gradle-plugin` | 15 | 1834 | 256 | 14 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:schema` |
 | `:sbob:runtime` | 17 | 3773 | 515 | 33 | 1 public | `:enforcer`, `:sbob:core`, `:sbob:schema` |
 | `:sbob:agent` | 7 | 1863 | 90 | 6 | 1 public | `:sbob:runtime` |
 | `:sbob:spring-boot` | 9 | 1298 | 91 | 7 | automatic | `:sbob:agent`, `:sbob:runtime` |
