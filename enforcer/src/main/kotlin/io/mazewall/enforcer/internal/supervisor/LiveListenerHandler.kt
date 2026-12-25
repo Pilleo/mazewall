@@ -9,6 +9,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.NewFdFlags
 import io.mazewall.platform.lifecycle.OpenFlags
@@ -40,7 +41,6 @@ internal interface LiveNotificationAdmission {
         publicationId: Long,
     ): Boolean
 
-    @IgnorableReturnValue
     fun consumeAndFinish(
         serial: Long,
         invocationId: Long,
@@ -177,6 +177,7 @@ private class LiveNotificationWork(
         cleanup.attempt { progress = if (authorizeEffects) advanceAuthorize() else advanceObserve() }
         val problem = cleanup.failure
         if (problem != null) {
+            (phase as? WorkPhase.AwaitHelperRead)?.let(::cancelAndDisposeHelperRead)
             admission.finish(serial, false)
             phase = WorkPhase.Finished(problem)
             if (problem is Error) throw problem
@@ -328,7 +329,11 @@ private class LiveNotificationWork(
         publicationId: Long,
     ): NotificationProgress {
         state.handedOff.compareAndSet(false, true)
-        val postHelper = replies.validatePostRead(state.preHelper)
+        val postHelper =
+            ResourceRetirement.runWithRollback(
+                action = { replies.validatePostRead(state.preHelper) },
+                rollback = { descriptor.retire() },
+            )
         return if (postHelper == null || !admission.admitPublication(serial, invocationId, publicationId)) {
             descriptor.retire()
             val accepted = admission.finish(serial, true)
@@ -345,10 +350,29 @@ private class LiveNotificationWork(
 
     context(arena: NativeArena)
     private fun failHelperRead(): NotificationProgress {
+        (phase as? WorkPhase.AwaitHelperRead)?.let(::cancelAndDisposeHelperRead)
         admission.finish(serial, false)
         observation = LiveObservation.ObservationDenied
         phase = WorkPhase.Finished()
         return terminalError(NativeConstants.EPERM, NotifResult.TERMINATE)
+    }
+
+    private fun cancelAndDisposeHelperRead(
+        state: WorkPhase.AwaitHelperRead,
+        cleanup: SocketCleanup? = null,
+    ) {
+        if (!state.handedOff.compareAndSet(false, true)) return
+        val future = state.exchange.result
+        future.whenComplete { outcome, _ ->
+            if (outcome is SupervisorDescriptorResult.Opened) {
+                if (cleanup != null) {
+                    cleanup.attempt(outcome.descriptor::retire)
+                } else {
+                    outcome.descriptor.retire()
+                }
+            }
+        }
+        val _ = future.cancel(false)
     }
 
     context(arena: NativeArena)
@@ -393,7 +417,10 @@ private class LiveNotificationWork(
                 }
             },
             result = NotifResult.HANDLED,
-            onReply = { outcome -> completeAddFdReply(outcome, addFdSent, invocationId, publicationId) },
+            onReply = { outcome ->
+                val _ = completeAddFdReply(outcome, addFdSent, invocationId, publicationId)
+            },
+            onReplyResult = { outcome -> completeAddFdReply(outcome, addFdSent, invocationId, publicationId) },
         )
     }
 
@@ -402,18 +429,25 @@ private class LiveNotificationWork(
         addFdSent: Boolean,
         invocationId: Long,
         publicationId: Long,
-    ) {
-        if (phase is WorkPhase.Finished) return
+    ): NotifResult {
+        if (phase is WorkPhase.Finished) return NotifResult.TERMINATE
         phase = WorkPhase.Finished()
-        when (outcome) {
+        return when (outcome) {
             UserNotifReplyResult.Sent ->
-                if (addFdSent) {
-                    admission.consumeAndFinish(serial, invocationId, publicationId)
+                if (addFdSent && admission.consumeAndFinish(serial, invocationId, publicationId)) {
+                    NotifResult.HANDLED
                 } else {
-                    admission.finish(serial, false)
+                    if (!addFdSent) {
+                        val _ = admission.finish(serial, false)
+                    }
+                    NotifResult.TERMINATE
                 }
-            UserNotifReplyResult.NotificationGone -> admission.finish(serial, true)
-            is UserNotifReplyResult.Failed -> admission.finish(serial, false)
+            UserNotifReplyResult.NotificationGone ->
+                if (admission.finish(serial, true)) NotifResult.HANDLED else NotifResult.TERMINATE
+            is UserNotifReplyResult.Failed -> {
+                val _ = admission.finish(serial, false)
+                NotifResult.TERMINATE
+            }
         }
     }
 
@@ -424,15 +458,8 @@ private class LiveNotificationWork(
         if (current is WorkPhase.ReadyAddFd) {
             current.descriptor.getAndSet(null)?.let { cleanup.attempt(it::retire) }
         }
-        if (current is WorkPhase.AwaitHelperRead && current.handedOff.compareAndSet(false, true)) {
-            val read = current.exchange
-            val cancelled = read.result.cancel(false)
-            if (!cancelled && !read.result.isCancelled && !read.result.isCompletedExceptionally) {
-                val outcome = read.result.getNow(null)
-                if (outcome is SupervisorDescriptorResult.Opened) {
-                    cleanup.attempt(outcome.descriptor::retire)
-                }
-            }
+        if (current is WorkPhase.AwaitHelperRead) {
+            cancelAndDisposeHelperRead(current, cleanup)
         }
         if (current !is WorkPhase.Finished) {
             cleanup.attempt { admission.finish(serial, false) }

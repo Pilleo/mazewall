@@ -121,6 +121,7 @@ class LiveSingleUsePublicationTest {
             assertEquals(1, interrupted.helperOpens)
             assertEquals(1, interrupted.addFdCalls)
             assertEquals(UserNotifReplyResult.NotificationGone, interrupted.replyOutcome)
+            assertEquals(NotifResult.HANDLED, interrupted.notifResult)
             assertEquals(1, interrupted.closedHelperFds)
 
             val retry = harness.runNotification(notifId = 102L, invocationId = 20L, publicationId = 21L)
@@ -161,6 +162,25 @@ class LiveSingleUsePublicationTest {
             assertEquals(1, retry.addFdCalls)
             assertEquals(UserNotifReplyResult.Sent, retry.replyOutcome)
             assertEquals(NotifResult.HANDLED, retry.notifResult)
+            harness.close()
+        }
+    }
+
+    @Test
+    fun `post-read ID_VALID exception still retires SupervisorOwnedFd via runWithRollback`() {
+        ConfinedHelperControlTest.RelayFixture(directory).use { fixture ->
+            val harness = SingleUseHarness(fixture)
+            val result =
+                runCatching {
+                    harness.runNotification(
+                        notifId = 250L,
+                        invocationId = 35L,
+                        publicationId = 36L,
+                        throwIdValidOnAttempt = 2,
+                    )
+                }
+            assertIs<IllegalStateException>(result.exceptionOrNull())
+            assertEquals(1, harness.lastClosedHelperFds())
             harness.close()
         }
     }
@@ -220,23 +240,33 @@ class LiveSingleUsePublicationTest {
             admission.attach(live.accepted)
         }
 
+        private val lastClosed = AtomicInteger()
+
+        fun lastClosedHelperFds(): Int = lastClosed.get()
+
         fun runNotification(
             notifId: Long,
             invocationId: Long,
             publicationId: Long,
             addFdErrno: Int? = null,
             failIdValidOnAttempt: Int? = null,
+            throwIdValidOnAttempt: Int? = null,
         ): RunOutcome {
-            val state = CallState(real, helperFdCounter.incrementAndGet(), invocationId, publicationId, addFdErrno, failIdValidOnAttempt)
+            val state = CallState(real, helperFdCounter.incrementAndGet(), invocationId, publicationId, addFdErrno, failIdValidOnAttempt, throwIdValidOnAttempt)
             val handler = LiveListenerHandler(listener, state.replies, state.native, delegatingAdmission(state), authorizeEffects = true)
             NativeArena.ofConfined().use { arena ->
                 val notif = arena.allocate(Layouts.SECCOMP_NOTIF)
                 val response = arena.allocate(Layouts.SECCOMP_NOTIF_RESP)
                 populateOpenNotif(notif, notifId)
                 val work = with(arena) { handler.beginNotification(notif, response, listener, live.accepted, Deadline.afterMillis(5000)) }
-                val ready = pollUntilReady(arena, work, state)
+                val ready =
+                    try {
+                        pollUntilReady(arena, work, state)
+                    } finally {
+                        lastClosed.set(state.closedHelperFds.get())
+                    }
                 val outcome = ready.reply()
-                ready.onReply(outcome)
+                val effectiveResult = ready.onReplyResult(outcome)
                 val sendError = response.readInt(Layouts.SECCOMP_NOTIF_RESP_ERROR_OFFSET)
                 val sendFlags = response.readInt(Layouts.SECCOMP_NOTIF_RESP_FLAGS_OFFSET)
                 work.retire()
@@ -247,7 +277,7 @@ class LiveSingleUsePublicationTest {
                     sendError = sendError,
                     sendFlags = sendFlags,
                     replyOutcome = outcome,
-                    notifResult = ready.result,
+                    notifResult = effectiveResult,
                     closedHelperFds = state.closedHelperFds.get(),
                 )
             }
@@ -258,7 +288,7 @@ class LiveSingleUsePublicationTest {
             invocationId: Long,
             publicationId: Long,
         ): PendingWork {
-            val state = CallState(real, helperFdCounter.incrementAndGet(), invocationId, publicationId, null, null)
+            val state = CallState(real, helperFdCounter.incrementAndGet(), invocationId, publicationId, null, null, null)
             val handler = LiveListenerHandler(listener, state.replies, state.native, delegatingAdmission(state), authorizeEffects = true)
             NativeArena.ofConfined().use { arena ->
                 val notif = arena.allocate(Layouts.SECCOMP_NOTIF)
@@ -375,6 +405,7 @@ class LiveSingleUsePublicationTest {
             publicationId: Long,
             addFdErrno: Int?,
             failIdValidOnAttempt: Int?,
+            throwIdValidOnAttempt: Int?,
         ) {
             val helperFd = TestFileDescriptors.replace<FileDescriptorRole.Generic>(helperFdNumber)
             val helperOpens = AtomicInteger()
@@ -473,6 +504,9 @@ class LiveSingleUsePublicationTest {
                     when (code) {
                         IoctlCommand.SECCOMP_IOCTL_NOTIF_ID_VALID.code -> {
                             val attempt = idValidCalls.incrementAndGet()
+                            if (throwIdValidOnAttempt != null && attempt == throwIdValidOnAttempt) {
+                                throw IllegalStateException("injected post-read ID_VALID failure")
+                            }
                             if (failIdValidOnAttempt != null && attempt == failIdValidOnAttempt) {
                                 LinuxNative.SyscallResult.Error(NativeConstants.ENOENT, -1L)
                             } else {

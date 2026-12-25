@@ -458,6 +458,7 @@ Outcome mint_id(uint64_t& id) noexcept {
     if (exhaustion.load()) return exhausted;
     auto previous = last_id.load();
     while (previous < MW_LIVE_MAX_ID) {
+        if (exhaustion.load()) return exhausted;
         if (last_id.compare_exchange_weak(previous, previous + 1)) {
             id = previous + 1;
             return ok;

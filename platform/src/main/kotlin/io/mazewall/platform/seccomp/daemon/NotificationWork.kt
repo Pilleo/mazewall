@@ -41,6 +41,10 @@ public sealed interface NotificationProgress {
         public val reply: () -> UserNotifReplyResult,
         public val result: NotifResult = NotifResult.HANDLED,
         public val onReply: (UserNotifReplyResult) -> Unit = {},
+        public val onReplyResult: (UserNotifReplyResult) -> NotifResult = { outcome ->
+            onReply(outcome)
+            if (outcome == UserNotifReplyResult.Sent) result else NotifResult.TERMINATE
+        },
     ) : NotificationProgress
 }
 

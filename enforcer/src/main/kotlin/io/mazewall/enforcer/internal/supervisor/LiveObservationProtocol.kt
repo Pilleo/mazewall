@@ -47,7 +47,7 @@ internal sealed interface LiveAuthorizationVerdict {
     ) : LiveAuthorizationVerdict {
         init {
             require(invocationId > 0L && publicationId > 0L) { "Invalid Live publication token" }
-            require((openFlags and LiveObservationProtocol.LIVE_ALLOWED_OPEN_FLAGS.inv()) == 0) { "Invalid Live open flags" }
+            require(LiveObservationProtocol.isAllowedOpenFlagsAnySupportedArch(openFlags)) { "Invalid Live open flags" }
             val encoded = try {
                 suffix.encodeToByteArray(throwOnInvalidSequence = true)
             } catch (_: CharacterCodingException) {
@@ -93,6 +93,10 @@ internal object LiveObservationProtocol {
     const val MAX_LIVE_RUNTIME_CAPABILITIES = 64
 
     fun liveAllowedOpenFlags(arch: Arch): Int = NativeConstants.O_CLOEXEC or NativeConstants.openFlagsFor(arch).largefile
+
+    fun isAllowedOpenFlagsAnySupportedArch(openFlags: Int): Boolean =
+        (openFlags and liveAllowedOpenFlags(Arch.AMD64).inv()) == 0 ||
+            (openFlags and liveAllowedOpenFlags(Arch.AARCH64).inv()) == 0
 
     val LIVE_ALLOWED_OPEN_FLAGS: Int = liveAllowedOpenFlags(Arch.current())
 
@@ -349,7 +353,7 @@ internal object LiveObservationProtocol {
         val purpose = requireNotNull(HelperPurpose.entries.find { it.wire == purposeWire }) { "Unknown Live purpose" }
         require(
             openFlags == expectedOpenFlags &&
-                (openFlags and LIVE_ALLOWED_OPEN_FLAGS.inv()) == 0 &&
+                isAllowedOpenFlagsAnySupportedArch(openFlags) &&
                 suffixLength in 1..MAX_LIVE_SUFFIX_BYTES &&
                 invocationId > 0L &&
                 publicationId > 0L,

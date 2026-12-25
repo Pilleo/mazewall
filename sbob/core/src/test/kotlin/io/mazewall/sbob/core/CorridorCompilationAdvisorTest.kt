@@ -119,6 +119,55 @@ class CorridorCompilationAdvisorTest {
     }
 
     @Test
+    fun `routes openat2-only witnesses away from MODE_B_LIVE_CANDIDATE`() {
+        val site =
+            appSite(
+                id = "site-openat2",
+                caller = "com/acme/ConfigController#read()V",
+                callee = "java/nio/file/Files#readString(Ljava/nio/file/Path;)Ljava/lang/String;",
+                effects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                roots = listOf("root-web"),
+                hint = StaticHoleArgument.Unresolved,
+            )
+        val manifest =
+            manifestOf(
+                sites = listOf(site),
+                roots =
+                    listOf(
+                        AttributionRoot(
+                            id = "root-web",
+                            method = "com/acme/ConfigController#read()V",
+                            kind = AttributionRootKind.WEB_ENDPOINT,
+                            reachableSinkSiteIds = listOf("site-openat2"),
+                            witnessesBySinkSiteId =
+                                mapOf(
+                                    "site-openat2" to
+                                        listOf(
+                                            "com/acme/ConfigController#read()V",
+                                            "java/nio/file/Files#readString(Ljava/nio/file/Path;)Ljava/lang/String;",
+                                        ),
+                                ),
+                        ),
+                    ),
+            )
+        val observation =
+            RuntimeObservation(
+                syscall = "openat2",
+                effects = setOf(JvmEffect.JVM_EFFECT_FS_READ),
+                resources = listOf("/etc/app/config.yaml"),
+                stackTrace =
+                    listOf(
+                        RuntimeStackFrame("java.nio.file.Files", "readString"),
+                        RuntimeStackFrame("com.acme.ConfigController", "read"),
+                    ),
+            )
+
+        val report = SinkSiteReconciler.reconcile(manifest, listOf(observation))
+        val advice = report.enforcementAdvice.single { it.siteId == "site-openat2" }
+        assertEquals(EnforcementTargetRecommendation.TIER1_LANDLOCK_ONLY, advice.target)
+    }
+
+    @Test
     fun `routes legacy IO, writes, sockets, AI tools, async witnesses, and native calls to PORTAL_ISOLATION_REQUIRED`() {
         val fisSite =
             appSite(

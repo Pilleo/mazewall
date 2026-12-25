@@ -365,6 +365,7 @@ internal class OwnedStackScopingBootstrap private constructor(
             corridors: List<List<java.lang.reflect.Executable>>,
             scopingPolicy: StacktraceScopingPolicy = DefaultStacktraceScopingPolicy,
         ): LiveSetup<io.mazewall.enforcer.api.execution.PreparedStackScoping> {
+            requireSupportedLiveArchitecture()
             val checked = runtime.checkedOperations
             if (checked != null) {
                 val request = CheckedBootstrapRequest(agentArtifact, identity)
