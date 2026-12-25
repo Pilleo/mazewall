@@ -199,6 +199,8 @@ public enum class Syscall private constructor(
     KEXEC_FILE_LOAD(320, 294),
     QUOTACTL_FD(443, 443),
     FCHROOT(472, 472),
+    SPLICE(275, 76),
+    TEE(276, 77),
     VMSPLICE(278, 75),
     ;
 

@@ -228,6 +228,12 @@ public class PortalChannel(
 
     internal fun isClosedForIo(): Boolean = closed.get()
 
+    /** Lock-free wake of active epoll waits after a protocol violation on an auxiliary descriptor. */
+    internal fun abortForProtocolFailure() {
+        closed.set(true)
+        io.cancelWait()
+    }
+
     @MazewallInternal
     public fun sendControl(
         frame: PortalFrame,

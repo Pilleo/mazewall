@@ -448,9 +448,11 @@ public final class io/mazewall/platform/syscall/Syscall : java/lang/Enum {
 	public static final field SHMGET Lio/mazewall/platform/syscall/Syscall;
 	public static final field SOCKET Lio/mazewall/platform/syscall/Syscall;
 	public static final field SOCKETPAIR Lio/mazewall/platform/syscall/Syscall;
+	public static final field SPLICE Lio/mazewall/platform/syscall/Syscall;
 	public static final field STATX Lio/mazewall/platform/syscall/Syscall;
 	public static final field SYMLINK Lio/mazewall/platform/syscall/Syscall;
 	public static final field SYMLINKAT Lio/mazewall/platform/syscall/Syscall;
+	public static final field TEE Lio/mazewall/platform/syscall/Syscall;
 	public static final field TGKILL Lio/mazewall/platform/syscall/Syscall;
 	public static final field TKILL Lio/mazewall/platform/syscall/Syscall;
 	public static final field TRUNCATE Lio/mazewall/platform/syscall/Syscall;

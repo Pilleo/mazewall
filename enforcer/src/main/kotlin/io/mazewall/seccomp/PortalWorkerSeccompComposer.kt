@@ -73,6 +73,8 @@ internal object PortalWorkerSeccompComposer {
             Syscall.TKILL,
             Syscall.RT_SIGQUEUEINFO,
             Syscall.RT_TGSIGQUEUEINFO,
+            Syscall.SPLICE,
+            Syscall.TEE,
             Syscall.VMSPLICE,
             Syscall.SETSID,
             Syscall.SETPGID,

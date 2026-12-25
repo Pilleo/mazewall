@@ -151,6 +151,8 @@ internal class PortalWorkerSeccompComposerTest {
                 Syscall.EXECVEAT,
                 Syscall.MEMFD_CREATE,
                 Syscall.SENDMSG,
+                Syscall.SPLICE,
+                Syscall.TEE,
                 Syscall.VMSPLICE,
                 Syscall.IO_URING_SETUP,
                 Syscall.SOCKET,
@@ -272,6 +274,8 @@ internal class PortalWorkerSeccompComposerTest {
                 Syscall.SENDMSG,
                 Syscall.SENDMMSG,
                 Syscall.RECVMMSG,
+                Syscall.SPLICE,
+                Syscall.TEE,
                 Syscall.VMSPLICE,
             )
         for (syscall in mustStayDenied) {

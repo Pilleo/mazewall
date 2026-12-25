@@ -35,6 +35,8 @@ import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalIsolatedLaunchIdentity
 import io.mazewall.portal.spi.PortalKind
 import io.mazewall.portal.spi.PortalPayload
+import io.mazewall.portal.spi.PortalRemoteFailure
+import io.mazewall.portal.spi.PortalRemoteFailureCodec
 import io.mazewall.portal.wire.PortalMethod
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
@@ -42,16 +44,19 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 internal class PortalOutboundBulkTest {
@@ -182,6 +187,8 @@ internal class PortalOutboundBulkTest {
                     val (_, caps) = peer.receive(5_000L)
                     try {
                         caps.single().borrow { fd ->
+                            val writeFlags = real.raw.fcntl(fd, NativeConstants.F_GETFL, 0L).getOrThrow("F_GETFL")
+                            assertEquals(0L, writeFlags and NativeConstants.O_NONBLOCK)
                             NativeArena.ofConfined().use { arena ->
                                 val scratch = arena.allocate(payload.size.toLong())
                                 ManagedSegment.copy(payload, 0, scratch, 0L, payload.size)
@@ -253,6 +260,8 @@ internal class PortalOutboundBulkTest {
                     val (_, caps) = peer.receive(5_000L)
                     try {
                         caps.single().borrow { fd ->
+                            val writeFlags = real.raw.fcntl(fd, NativeConstants.F_GETFL, 0L).getOrThrow("F_GETFL")
+                            assertEquals(0L, writeFlags and NativeConstants.O_NONBLOCK)
                             NativeArena.ofConfined().use { arena ->
                                 val scratch = arena.allocate(data.size.toLong())
                                 ManagedSegment.copy(data, 0, scratch, 0L, data.size)
@@ -289,6 +298,8 @@ internal class PortalOutboundBulkTest {
                     val (_, caps) = peer.receive(5_000L)
                     try {
                         caps.single().borrow { fd ->
+                            val writeFlags = real.raw.fcntl(fd, NativeConstants.F_GETFL, 0L).getOrThrow("F_GETFL")
+                            assertEquals(0L, writeFlags and NativeConstants.O_NONBLOCK)
                             NativeArena.ofConfined().use { arena ->
                                 val scratch = arena.allocate(128L)
                                 writeAll(real, fd, scratch, 128)
@@ -380,6 +391,203 @@ internal class PortalOutboundBulkTest {
             }
             worker.join(2_000L)
             assertEquals(RecycleReason.WORKER_FAILURE, recycled.get())
+        }
+    }
+
+    @Test
+    fun `callWithOutboundPipe aborts fast on overflow past pipe buffer and validates before decodeReply and on RemoteError`(
+        @TempDir tempDir: Path,
+    ) {
+        assumeTrue(isLinux)
+        val real = LinuxNative.snapshot()
+
+        // Overflow past maxBytes + 128 KiB (> 64 KiB pipe buffer) with a 30s deadline fails fast as WORKER_FAILURE,
+        // never invoking caller decodeReply.
+        withPairedBrokerContext(tempDir, "pipe-fast-overflow") { context, peer, _, recycled ->
+            val maxBytes = 16 * 1024L
+            val floodSize = (maxBytes + 128 * 1024L).toInt()
+            val decodeCalled = AtomicBoolean(false)
+            val worker =
+                startPeerThread("peer-fast-overflow") {
+                    val (_, caps) = peer.receive(5_000L)
+                    try {
+                        caps.single().borrow { fd ->
+                            val writeFlags = real.raw.fcntl(fd, NativeConstants.F_GETFL, 0L).getOrThrow("F_GETFL")
+                            assertEquals(0L, writeFlags and NativeConstants.O_NONBLOCK)
+                            NativeArena.ofConfined().use { arena ->
+                                val scratch = arena.allocate(floodSize.toLong())
+                                writeAllAllowingEpipe(real, fd, scratch, floodSize)
+                            }
+                        }
+                    } finally {
+                        Capability.closeAll(caps)
+                    }
+                    // Do not send a reply: broker must abort immediately on drain overflow rather than waiting 30s.
+                }
+            val startNanos = System.nanoTime()
+            assertFailsWith<PortalMalformedPayloadException> {
+                callWithOutboundPipe(
+                    context = context,
+                    method = PortalMethod.Echo,
+                    payload = ByteArray(0),
+                    deadline = Deadline.afterMillis(30_000L),
+                    sink = ByteArrayOutputStream(),
+                    maxBytes = maxBytes,
+                    engine = real,
+                ) {
+                    decodeCalled.set(true)
+                    it
+                }
+            }
+            val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
+            worker.join(2_000L)
+            assertFalse(decodeCalled.get(), "decodeReply must not run after outbound pipe overflow")
+            assertTrue(elapsedMs < 5_000L, "Expected fast overflow abort (<5s), took ${elapsedMs}ms")
+            assertEquals(RecycleReason.WORKER_FAILURE, recycled.get())
+        }
+
+        // RemoteError must still validate drain overflow and retire the worker.
+        withPairedBrokerContext(tempDir, "pipe-remote-error-overflow") { context, peer, _, recycled ->
+            val worker =
+                startPeerThread("peer-remote-error-overflow") {
+                    val (_, caps) = peer.receive(5_000L)
+                    try {
+                        caps.single().borrow { fd ->
+                            val writeFlags = real.raw.fcntl(fd, NativeConstants.F_GETFL, 0L).getOrThrow("F_GETFL")
+                            assertEquals(0L, writeFlags and NativeConstants.O_NONBLOCK)
+                            NativeArena.ofConfined().use { arena ->
+                                val scratch = arena.allocate(128L)
+                                writeAll(real, fd, scratch, 128)
+                            }
+                        }
+                    } finally {
+                        Capability.closeAll(caps)
+                    }
+                    val errBytes = PortalRemoteFailureCodec.encode(PortalRemoteFailure("java.lang.IllegalStateException", "boom"))
+                    peer.send(PortalFrame(PortalKind.Error, 1, PortalMethod.Echo, PortalPayload.wrapOwned(errBytes), 0))
+                }
+            assertFailsWith<PortalMalformedPayloadException> {
+                callWithOutboundPipe(
+                    context = context,
+                    method = PortalMethod.Echo,
+                    payload = ByteArray(0),
+                    deadline = Deadline.afterMillis(5_000L),
+                    sink = ByteArrayOutputStream(),
+                    maxBytes = 64L,
+                    engine = real,
+                ) { it }
+            }
+            worker.join(2_000L)
+            assertEquals(RecycleReason.WORKER_FAILURE, recycled.get())
+        }
+    }
+
+    @Test
+    fun `callWithOutboundPipe retries EAGAIN and rethrows fatal Error from reader thread`(
+        @TempDir tempDir: Path,
+    ) {
+        assumeTrue(isLinux)
+        val real = LinuxNative.snapshot()
+
+        // EAGAIN on non-blocking readEnd retries cleanly without failing.
+        val injectedEagain = AtomicBoolean(false)
+        val eagainEngine =
+            object : NativeEngine by real {
+                override val memory: NativeMemory =
+                    object : NativeMemory by real.memory {
+                        override fun read(
+                            fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                            buf: ManagedSegment,
+                            count: Long,
+                        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+                            if (injectedEagain.compareAndSet(false, true)) {
+                                LinuxNative.SyscallResult.Error(NativeConstants.EAGAIN, -1L)
+                            } else {
+                                real.memory.read(fd, buf, count)
+                            }
+                    }
+            }
+        withPairedBrokerContext(tempDir, "pipe-eagain") { context, peer, _, recycled ->
+            val payload = byteArrayOf(1, 2, 3, 4)
+            val worker =
+                startPeerThread("peer-eagain") {
+                    val (_, caps) = peer.receive(5_000L)
+                    try {
+                        caps.single().borrow { fd ->
+                            val writeFlags = real.raw.fcntl(fd, NativeConstants.F_GETFL, 0L).getOrThrow("F_GETFL")
+                            assertEquals(0L, writeFlags and NativeConstants.O_NONBLOCK)
+                            NativeArena.ofConfined().use { arena ->
+                                val scratch = arena.allocate(payload.size.toLong())
+                                ManagedSegment.copy(payload, 0, scratch, 0L, payload.size)
+                                writeAll(real, fd, scratch, payload.size)
+                            }
+                        }
+                    } finally {
+                        Capability.closeAll(caps)
+                    }
+                    peer.send(PortalFrame(PortalKind.Response, 1, PortalMethod.Echo, PortalPayload.wrapOwned(byteArrayOf(7)), 0))
+                }
+            val sink = ByteArrayOutputStream()
+            val outcome =
+                callWithOutboundPipe(
+                    context = context,
+                    method = PortalMethod.Echo,
+                    payload = ByteArray(0),
+                    deadline = Deadline.afterMillis(5_000L),
+                    sink = sink,
+                    maxBytes = 64L,
+                    engine = eagainEngine,
+                ) { it[0] }
+            worker.join(2_000L)
+            assertTrue(injectedEagain.get())
+            assertEquals(7.toByte(), outcome.reply)
+            assertContentEquals(payload, sink.toByteArray())
+            assertEquals(null, recycled.get())
+        }
+
+        // Fatal Error from reader thread rethrows directly (not wrapped in PortalCallException).
+        val fatalSink =
+            object : OutputStream() {
+                override fun write(b: Int): Unit = throw AssertionError("fatal sink failure")
+
+                override fun write(
+                    b: ByteArray,
+                    off: Int,
+                    len: Int,
+                ): Unit = throw AssertionError("fatal sink failure")
+            }
+        withPairedBrokerContext(tempDir, "pipe-fatal-error") { context, peer, _, _ ->
+            val worker =
+                startPeerThread("peer-fatal-error") {
+                    val (_, caps) = peer.receive(5_000L)
+                    try {
+                        caps.single().borrow { fd ->
+                            val writeFlags = real.raw.fcntl(fd, NativeConstants.F_GETFL, 0L).getOrThrow("F_GETFL")
+                            assertEquals(0L, writeFlags and NativeConstants.O_NONBLOCK)
+                            NativeArena.ofConfined().use { arena ->
+                                val scratch = arena.allocate(16L)
+                                writeAll(real, fd, scratch, 16)
+                            }
+                        }
+                    } finally {
+                        Capability.closeAll(caps)
+                    }
+                    peer.send(PortalFrame(PortalKind.Response, 1, PortalMethod.Echo, PortalPayload.wrapOwned(ByteArray(0)), 0))
+                }
+            val thrown =
+                assertFailsWith<AssertionError> {
+                    callWithOutboundPipe(
+                        context = context,
+                        method = PortalMethod.Echo,
+                        payload = ByteArray(0),
+                        deadline = Deadline.afterMillis(5_000L),
+                        sink = fatalSink,
+                        maxBytes = 1024L,
+                        engine = real,
+                    ) { it }
+                }
+            worker.join(2_000L)
+            assertEquals("fatal sink failure", thrown.message)
         }
     }
 
@@ -482,6 +690,28 @@ internal class PortalOutboundBulkTest {
                     .toInt()
             written += count
         }
+    }
+
+    private fun writeAllAllowingEpipe(
+        engine: NativeEngine,
+        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        scratch: ManagedSegment,
+        totalBytes: Int,
+    ): Boolean {
+        var written = 0
+        while (written < totalBytes) {
+            val remaining = (totalBytes - written).toLong()
+            val slice = if (written == 0) scratch else scratch.asSlice(written.toLong(), remaining)
+            when (val result = engine.memory.write(fd, slice, remaining)) {
+                is LinuxNative.SyscallResult.Success -> written += result.value.toInt()
+                is LinuxNative.SyscallResult.Error -> {
+                    if (result.errno == NativeConstants.EPIPE) return false
+                    if (result.errno == NativeConstants.EINTR) continue
+                    result.getOrThrow("write")
+                }
+            }
+        }
+        return true
     }
 
     private object StubLaunchHandle : PortalWorkerLaunchHandle {

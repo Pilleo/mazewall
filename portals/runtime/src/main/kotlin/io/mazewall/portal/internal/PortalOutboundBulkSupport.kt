@@ -28,14 +28,13 @@ import io.mazewall.portal.wire.PortalCodec
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalReplyBudget
 import java.io.OutputStream
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 internal const val DEFAULT_MAX_BULK_OUTPUT_BYTES: Long = 256L * 1024L * 1024L
 private const val PIPE_READ_CHUNK_BYTES = 64 * 1024
 private const val PIPE_POLL_SLICE_MS = 50L
 private const val PIPE_CANCEL_JOIN_MS = 250L
+private const val PIPE_CANCEL_JOIN_ATTEMPTS = 4
 
 private typealias OwnedPipeFd = FileDescriptor<FileDescriptorRole.Pipe, FdState.Open, FdOwnership.Owned>
 
@@ -48,8 +47,8 @@ internal data class PipeStreamOutcome<T>(
  * Broker-side zero-copy outbound `PortalBlob` RPC:
  * 1. Mints an unallocated sealable `memfd` (`masterFd`) and sends a duplicate inbound via `SCM_RIGHTS`.
  * 2. Worker replies with `bytesWritten: Long` (`fdCount == 0` enforced by `PortalChannel.receiveReply`).
- * 3. Inside `decodeReply` (before releasing the worker slot), seals `masterFd` with `F_SEAL_WRITE`
- *    and verifies `fstat(2)` size, retiring the worker immediately on `EBUSY` or any mismatch.
+ * 3. Inside `decodeReply` (before releasing the worker slot or mux permit), seals `masterFd` with
+ *    `F_SEAL_WRITE` and verifies `fstat(2)` size, retiring the worker immediately on `EBUSY` or mismatch.
  */
 @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Closes masterFd or unreturned PortalBlob on any failure without masking the primary Throwable.
 internal fun callWithOutboundMemfd(
@@ -69,7 +68,7 @@ internal fun callWithOutboundMemfd(
     var returned = false
     var primaryFailure: Throwable? = null
     return try {
-        callAdmittedFlow(
+        callAdmittedWithDispatch(
             context = context,
             method = method,
             payload = payload,
@@ -82,7 +81,7 @@ internal fun callWithOutboundMemfd(
             },
             deadline = deadline,
             replyLease = replyLease,
-            auxiliaryFds = listOf(masterFd),
+            dispatch = AuxiliaryDispatch(fds = listOf(masterFd), holdPermitThroughReplyValidation = true),
         ).also { returned = true }
     } catch (failure: Throwable) {
         primaryFailure = failure
@@ -127,11 +126,13 @@ internal fun decodeOutboundBytesWritten(replyBytes: ByteArray): Long {
 
 /**
  * Broker-side outbound `pipe2(O_CLOEXEC)` streaming RPC:
- * mints `(readEnd, writeEnd)`, sends `writeEnd` inbound, closes the broker's local `writeEnd`
- * immediately after dispatch so worker close/crash delivers EOF, drains `readEnd` concurrently
- * on a platform thread under [deadline], and closes both ends deterministically in `finally`.
+ * mints `(readEnd, writeEnd)` with `O_NONBLOCK` on `readEnd` only (keeping `writeEnd` blocking),
+ * sends `writeEnd` inbound, closes the broker's local `writeEnd` immediately after dispatch,
+ * drains `readEnd` concurrently on a platform thread that exclusively owns closing `readEnd`
+ * (aborting the pipe and RPC immediately on overflow/error), validates drain before caller
+ * `decodeReply` and on `RemoteError`, and holds any multiplexed permit across validation.
  */
-@Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Cancels/joins the pipe reader thread and closes both pipe ends in finally without masking the primary Throwable.
+@Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Cancels/joins the pipe reader thread and cleans up pipe ends without masking the primary Throwable.
 internal fun <T> callWithOutboundPipe(
     context: BrokerCallContext,
     method: PortalMethod,
@@ -150,25 +151,31 @@ internal fun <T> callWithOutboundPipe(
     var primaryFailure: Throwable? = null
     return try {
         val reply =
-            callAdmittedFlow(
+            callAdmittedWithDispatch(
                 context = context,
                 method = method,
                 payload = payload,
                 fds = fds,
                 decodeReply = { replyBytes ->
-                    val decoded = decodeReply(replyBytes)
                     session.awaitAndValidateDrain()
-                    decoded
+                    decodeReply(replyBytes)
                 },
                 deadline = deadline,
                 replyLease = replyLease,
-                auxiliaryFds = listOf(writeEnd),
-                onDispatched = session::startDrain,
+                dispatch =
+                    AuxiliaryDispatch(
+                        fds = listOf(writeEnd),
+                        onDispatched = session::startDrain,
+                        beforeReleaseOnRemoteError = session::awaitAndValidateDrain,
+                        bindAbort = session::bindAbort,
+                        holdPermitThroughReplyValidation = true,
+                    ),
             )
         PipeStreamOutcome(reply = reply, bytesStreamed = session.bytesRead())
     } catch (failure: Throwable) {
-        primaryFailure = failure
-        throw failure
+        val effective = session.reconcilePrimaryFailure(failure)
+        primaryFailure = effective
+        throw effective
     } finally {
         session.close(primaryFailure)
     }
@@ -177,13 +184,28 @@ internal fun <T> callWithOutboundPipe(
 private fun mintCloseOnExecPipe(
     engine: NativeEngine,
     label: String,
-): Pair<OwnedPipeFd, OwnedPipeFd> =
-    NativeArena.ofConfined().use { arena ->
-        val fdsOut = arena.allocate(2L * Int.SIZE_BYTES)
-        engine.subprocess
-            .pipe2(fdsOut, NativeConstants.O_CLOEXEC)
-            .getFdPairOrThrow("pipe2($label)", FileDescriptorRole.Pipe, engine.fileSystem)
-    }
+): Pair<OwnedPipeFd, OwnedPipeFd> {
+    val (readEnd, writeEnd) =
+        NativeArena.ofConfined().use { arena ->
+            val fdsOut = arena.allocate(2L * Int.SIZE_BYTES)
+            engine.subprocess
+                .pipe2(fdsOut, NativeConstants.O_CLOEXEC)
+                .getFdPairOrThrow("pipe2($label)", FileDescriptorRole.Pipe, engine.fileSystem)
+        }
+    return ResourceRetirement.runWithFailureRollback(
+        action = {
+            val currentFlags = engine.raw.fcntl(readEnd, NativeConstants.F_GETFL, 0L).getOrThrow("fcntl(F_GETFL) $label readEnd")
+            engine.raw
+                .fcntl(readEnd, NativeConstants.F_SETFL, currentFlags or NativeConstants.O_NONBLOCK)
+                .getOrThrow("fcntl(F_SETFL) $label readEnd")
+            readEnd to writeEnd
+        },
+        rollback = {
+            attempt { readEnd.close(engine.fileSystem) }
+            attempt { writeEnd.close(engine.fileSystem) }
+        },
+    )
+}
 
 private sealed interface PollPipeStep {
     data object Continue : PollPipeStep
@@ -205,53 +227,103 @@ private class PipeDrainSession(
     private val maxBytes: Long,
     private val deadline: Deadline,
 ) {
-    private val cancelled = AtomicBoolean(false)
-    private val bytesCount = AtomicLong(0L)
-    private val drainFailure = AtomicReference<Throwable?>()
-    private var writeEndOpen = true
-    private var readEndOpen = true
-    private var readerThread: Thread? = null
+    private data class DrainState(
+        val cancelled: Boolean = false,
+        val bytesRead: Long = 0L,
+        val failure: Throwable? = null,
+        val closeFailure: Throwable? = null,
+        val abortIo: (() -> Unit)? = null,
+    )
 
-    fun bytesRead(): Long = bytesCount.get()
+    private data class CallerPipeState(
+        val writeEndOpen: Boolean = true,
+        val readEndOwnedByReader: Boolean = false,
+        val readEndClosedByCaller: Boolean = false,
+        val readerThread: Thread? = null,
+    )
+
+    private val drainState = AtomicReference(DrainState())
+    private val callerState = AtomicReference(CallerPipeState())
+
+    fun bytesRead(): Long = drainState.get().bytesRead
+
+    fun bindAbort(abort: () -> Unit) {
+        val _ = drainState.updateAndGet { it.copy(abortIo = abort) }
+    }
 
     fun startDrain() {
         closeWriteEnd()
-        readerThread =
+        val thread =
             Thread
                 .ofPlatform()
                 .daemon(true)
                 .name("portal-outbound-pipe-reader")
                 .inheritInheritableThreadLocals(false)
-                .start(::drainLoop)
+                .unstarted(::drainLoop)
+        val _ = callerState.updateAndGet { it.copy(readEndOwnedByReader = true) }
+        try {
+            thread.start()
+            val _ = callerState.updateAndGet { it.copy(readerThread = thread) }
+        } catch (startFailure: Throwable) {
+            val _ = callerState.updateAndGet { it.copy(readEndOwnedByReader = false) }
+            throw startFailure
+        }
+    }
+
+    fun reconcilePrimaryFailure(rpcFailure: Throwable): Throwable {
+        val recorded = drainState.get().failure ?: return rpcFailure
+        val effective = asPropagatedDrainFailure(recorded)
+        if (rpcFailure is PortalCallException && effective is PortalCallException) {
+            rpcFailure.workerCrash?.let(effective::attachWorkerCrash)
+        }
+        if (effective !== rpcFailure) {
+            effective.addSuppressed(rpcFailure)
+        }
+        return effective
     }
 
     fun awaitAndValidateDrain() {
-        val thread = readerThread ?: return
+        val thread = callerState.get().readerThread ?: return
+        awaitThreadWithinDeadline(thread)
+        val state = drainState.get()
+        val failure = state.failure ?: state.closeFailure ?: return
+        throw asPropagatedDrainFailure(failure)
+    }
+
+    private fun awaitThreadWithinDeadline(thread: Thread) {
         while (thread.isAlive) {
             val remaining = deadline.remainingMillis()
             if (remaining <= 0L) {
-                cancelled.set(true)
+                val _ = drainState.updateAndGet { it.copy(cancelled = true) }
                 throw PortalCallException("outbound pipe did not reach EOF before call deadline", PortalInvocationEvidence.UNKNOWN_COMPLETION)
             }
             thread.join(minOf(remaining.toLong(), PIPE_POLL_SLICE_MS))
         }
-        val failure = drainFailure.get() ?: return
-        throw if (failure is PortalCallException) {
-            failure
-        } else {
-            PortalCallException("outbound pipe drain failed", PortalInvocationEvidence.UNKNOWN_COMPLETION, failure)
-        }
     }
 
+    private fun asPropagatedDrainFailure(failure: Throwable): Throwable =
+        when (failure) {
+            is Error -> failure
+            is PortalCallException -> failure
+            else -> PortalCallException("outbound pipe drain failed", PortalInvocationEvidence.UNKNOWN_COMPLETION, failure)
+        }
+
     fun close(primaryFailure: Throwable?) {
-        cancelled.set(true)
+        val _ = drainState.updateAndGet { it.copy(cancelled = true) }
         val retirement = ResourceRetirement()
-        if (writeEndOpen) {
+        if (callerState.get().writeEndOpen) {
             retirement.attempt(::closeWriteEnd)
         }
         awaitReaderShutdown(retirement)
-        if (readEndOpen) {
-            retirement.attempt(::closeReadEnd)
+        val caller = callerState.get()
+        if (!caller.readEndOwnedByReader && !caller.readEndClosedByCaller) {
+            retirement.attempt(::closeReadEndOnCaller)
+        }
+        val state = drainState.get()
+        state.closeFailure?.let { closeError ->
+            if (closeError !== state.failure) {
+                retirement.record(closeError)
+            }
         }
         if (primaryFailure == null) {
             retirement.finish()
@@ -263,26 +335,51 @@ private class PipeDrainSession(
     }
 
     private fun awaitReaderShutdown(retirement: ResourceRetirement) {
-        val thread = readerThread ?: return
+        val thread = callerState.get().readerThread ?: return
         retirement.attempt {
-            if (thread.isAlive) {
-                thread.join(PIPE_CANCEL_JOIN_MS)
+            var wasInterrupted = Thread.interrupted()
+            try {
+                joinReaderWithInterrupts(thread) { wasInterrupted = true }
+            } finally {
+                if (wasInterrupted) Thread.currentThread().interrupt()
             }
-            if (thread.isAlive) {
-                thread.interrupt()
+        }
+    }
+
+    private fun joinReaderWithInterrupts(
+        thread: Thread,
+        onInterrupted: () -> Unit,
+    ) {
+        var attempts = 0
+        while (thread.isAlive && attempts < PIPE_CANCEL_JOIN_ATTEMPTS) {
+            if (attempts > 0) thread.interrupt()
+            try {
                 thread.join(PIPE_CANCEL_JOIN_MS)
+                attempts++
+            } catch (_: InterruptedException) {
+                onInterrupted()
+                thread.interrupt()
+                attempts++
             }
         }
     }
 
     private fun closeWriteEnd() {
-        writeEndOpen = false
+        val _ = callerState.updateAndGet { it.copy(writeEndOpen = false) }
         writeEnd.close(engine.fileSystem)
     }
 
-    private fun closeReadEnd() {
-        readEndOpen = false
+    private fun closeReadEndOnCaller() {
+        val _ = callerState.updateAndGet { it.copy(readEndClosedByCaller = true) }
         readEnd.close(engine.fileSystem)
+    }
+
+    private fun recordDrainFailure(failure: Throwable) {
+        val _ = drainState.updateAndGet { if (it.failure == null) it.copy(failure = failure) else it }
+    }
+
+    private fun recordCloseFailure(failure: Throwable) {
+        val _ = drainState.updateAndGet { if (it.closeFailure == null) it.copy(closeFailure = failure) else it }
     }
 
     private fun drainLoop() {
@@ -296,7 +393,19 @@ private class PipeDrainSession(
                 pumpUntilEof(pollFd, scratch, buffer)
             }
         } catch (failure: Throwable) {
-            val _ = drainFailure.compareAndSet(null, failure)
+            recordDrainFailure(failure)
+        } finally {
+            // Exclusive owner of readEnd once started: closing here guarantees zero FD reuse inside poll/read
+            // and delivers immediate EPIPE to a worker still flooding after overflow or error.
+            try {
+                readEnd.close(engine.fileSystem)
+            } catch (closeFailure: Throwable) {
+                recordCloseFailure(closeFailure)
+            }
+            val state = drainState.get()
+            if (state.failure != null) {
+                state.abortIo?.invoke()
+            }
         }
     }
 
@@ -305,17 +414,17 @@ private class PipeDrainSession(
         scratch: ManagedSegment,
         buffer: ByteArray,
     ) {
-        while (!cancelled.get()) {
+        while (!drainState.get().cancelled) {
             val remainingMs = deadline.remainingMillis()
             if (remainingMs <= 0L) {
-                val _ = drainFailure.compareAndSet(null, PortalCallException("outbound pipe read exceeded call deadline", PortalInvocationEvidence.UNKNOWN_COMPLETION))
+                recordDrainFailure(PortalCallException("outbound pipe read exceeded call deadline", PortalInvocationEvidence.UNKNOWN_COMPLETION))
                 return
             }
             when (val step = pollPipe(pollFd, minOf(remainingMs.toLong(), PIPE_POLL_SLICE_MS).toInt().coerceAtLeast(1))) {
                 PollPipeStep.Continue -> Unit
                 PollPipeStep.Readable -> if (!readChunk(scratch, buffer)) return
                 is PollPipeStep.Failed -> {
-                    val _ = drainFailure.compareAndSet(null, step.cause)
+                    recordDrainFailure(step.cause)
                     return
                 }
             }
@@ -353,18 +462,17 @@ private class PipeDrainSession(
     private fun readChunk(
         scratch: ManagedSegment,
         buffer: ByteArray,
-    ): Boolean {
-        return when (val read = engine.memory.read(readEnd, scratch, PIPE_READ_CHUNK_BYTES.toLong())) {
+    ): Boolean =
+        when (val read = engine.memory.read(readEnd, scratch, PIPE_READ_CHUNK_BYTES.toLong())) {
             is LinuxNative.SyscallResult.Error ->
-                if (read.errno == NativeConstants.EINTR) {
+                if (read.errno == NativeConstants.EINTR || read.errno == NativeConstants.EAGAIN) {
                     true
                 } else {
-                    val _ = drainFailure.compareAndSet(null, NativeSyscallException(read.errno, message = "read outbound pipe failed (errno=${read.errno})"))
+                    recordDrainFailure(NativeSyscallException(read.errno, message = "read outbound pipe failed (errno=${read.errno})"))
                     false
                 }
             is LinuxNative.SyscallResult.Success -> consumeBytes(scratch, buffer, read.value.toInt())
         }
-    }
 
     private fun consumeBytes(
         scratch: ManagedSegment,
@@ -372,14 +480,14 @@ private class PipeDrainSession(
         count: Int,
     ): Boolean {
         if (count == 0) return false
-        val total = bytesCount.get() + count.toLong()
+        val total = drainState.get().bytesRead + count.toLong()
         if (total < 0L || total > maxBytes) {
-            val _ = drainFailure.compareAndSet(null, PortalMalformedPayloadException("outbound pipe exceeded limit of $maxBytes bytes"))
+            recordDrainFailure(PortalMalformedPayloadException("outbound pipe exceeded limit of $maxBytes bytes"))
             return false
         }
         ManagedSegment.copy(scratch, 0L, buffer, 0, count)
         sink.write(buffer, 0, count)
-        bytesCount.set(total)
+        val _ = drainState.updateAndGet { it.copy(bytesRead = total) }
         return true
     }
 }

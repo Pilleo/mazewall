@@ -220,6 +220,8 @@ class SyscallTest {
             Syscall.SOCKETPAIR to arch[Syscall.SOCKETPAIR],
             Syscall.SETSID to arch[Syscall.SETSID],
             Syscall.SETPGID to arch[Syscall.SETPGID],
+            Syscall.SPLICE to if (arch == Arch.AMD64) 275 else 76,
+            Syscall.TEE to if (arch == Arch.AMD64) 276 else 77,
             Syscall.VMSPLICE to if (arch == Arch.AMD64) 278 else 75,
         )
 

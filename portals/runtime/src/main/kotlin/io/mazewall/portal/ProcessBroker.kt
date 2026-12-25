@@ -257,7 +257,7 @@ public class ProcessBroker internal constructor(
     )
     private val multiplexedPool: MultiplexedPool? =
         MultiplexedPool.createOrNull(workerProfile.maxConcurrencyPerWorker, registries, workerOwnership, slotDestroyer, ::rejectFailedAdmission)
-    internal val callContext =
+    private val callContext =
         newBrokerCallContext(this, policy, nextId, ::checkoutWorker, workerOwnership, slotDestroyer, multiplexedPool) { timing ->
             observationRef.updateAndGet { it.copy(invocation = timing) }
         }

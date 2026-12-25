@@ -531,6 +531,7 @@ internal fun <T> callMultiplexedFlow(
             reply = reply,
             decodeReply = decodeReply,
             replyLease = replyLease,
+            dispatch = dispatch,
             currentState = { callState },
             onStateChange = { callState = it },
             onHealthyOutcome = { healthyOutcome = true },
@@ -572,6 +573,7 @@ private fun <T> evaluateMultiplexedReply(
     reply: PortalFrame,
     decodeReply: (ByteArray) -> T,
     replyLease: PortalReplyBudget.ReplyLease?,
+    dispatch: AuxiliaryDispatch,
     currentState: () -> PortalBrokerCallState,
     onStateChange: (PortalBrokerCallState) -> Unit,
     onHealthyOutcome: () -> Unit,
@@ -591,6 +593,7 @@ private fun <T> evaluateMultiplexedReply(
             )
         },
         onRemoteError = { failure ->
+            dispatch.beforeReleaseOnRemoteError?.invoke()
             onHealthyOutcome()
             throw PortalRemoteCallException(failure.type, failure.message, failure.stackSummary, failure.declaredIndex)
         },
@@ -629,13 +632,16 @@ private fun exchangeMultiplexedFrame(
     try {
         PortalInvocationRetirement.dispatched(context.broker)
         onStateChange(PortalBrokerCallMachine.evaluate(PortalBrokerCallState.Idle, PortalBrokerCallEvent.RequestSent(call.request)).state)
+        dispatch.bindAbort?.invoke(slot.channel::abortForProtocolFailure)
         slot.channel.sendFrameWithAuxiliary(call.request, fds, dispatch.blobs, deadline, dispatch.fds)
         dispatch.onDispatched?.invoke()
         return call.awaitReply(deadline).also { replyReceived = true }
     } finally {
         mux.unregisterCall(call.request.requestId, call)
         if (!replyReceived) call.markCallerFinished()
-        permit.release()
+        if (!dispatch.holdPermitThroughReplyValidation) {
+            permit.release()
+        }
     }
 }
 

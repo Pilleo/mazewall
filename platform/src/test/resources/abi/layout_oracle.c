@@ -177,6 +177,12 @@ int main(void) {
 #ifdef __NR_memfd_create
     CONST(__NR_memfd_create);
 #endif
+#ifdef __NR_splice
+    CONST(__NR_splice);
+#endif
+#ifdef __NR_tee
+    CONST(__NR_tee);
+#endif
 #ifdef __NR_vmsplice
     CONST(__NR_vmsplice);
 #endif
