@@ -61,9 +61,9 @@ bool find_artifact(const Manifest& manifest, std::string_view role_name, std::si
     return false;
 }
 bool compare_java_observation_v2(JNIEnv* env, jobjectArray input, const Manifest& manifest, std::vector<std::string>& expected) {
-    if (manifest.artifacts.size() < 9 || manifest.artifacts.size() > 128
-            || manifest.classpath_indices.size() < 2 || manifest.classpath_indices.size() > 64
-            || manifest.witnesses.size() < 5 || manifest.witnesses.size() > 64
+    if (manifest.artifacts.size() < 9 || manifest.artifacts.size() > 640
+            || manifest.classpath_indices.size() < 2 || manifest.classpath_indices.size() > 512
+            || manifest.witnesses.size() < 5 || manifest.witnesses.size() > 512
             || manifest.jvm_args.size() > 128) return false;
     (void)env;
     (void)input;
@@ -117,7 +117,7 @@ bool compare_java_observation_v2(JNIEnv* env, jobjectArray input, const Manifest
 bool compare_java_observation(JNIEnv* env, jobjectArray input, const Manifest& manifest) {
     if (!env || !input || env->ExceptionCheck()) return false;
     const auto length = env->GetArrayLength(input);
-    if (env->ExceptionCheck() || length < 0 || length > 2048) return false;
+    if (env->ExceptionCheck() || length < 0 || length > 8192) return false;
     std::vector<std::string> expected;
     if (manifest.version != 2 || !compare_java_observation_v2(env, input, manifest, expected)) return false;
     if (expected.size() != static_cast<std::size_t>(length)) return false;
@@ -129,7 +129,7 @@ bool compare_java_observation(JNIEnv* env, jobjectArray input, const Manifest& m
         try { ok = decode(env, value, decoded); }
         catch (...) { if (value) env->DeleteLocalRef(value); throw; }
         if (value) env->DeleteLocalRef(value);
-        if (!ok || decoded != expected[static_cast<std::size_t>(i)] || decoded.size() > 262144 - total) return false;
+        if (!ok || decoded != expected[static_cast<std::size_t>(i)] || decoded.size() > 1048576 - total) return false;
         total += decoded.size();
     }
     return true;
