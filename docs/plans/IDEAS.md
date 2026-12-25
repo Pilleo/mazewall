@@ -34,6 +34,7 @@ Unscheduled enhancements and exploratory R&D ideas live here instead of occupyin
 - **Packaged app adoption & containment cost benchmark** — Measure realistic end-to-end containment overhead once Track 1–2 APIs settle (`issue-805` at `archive/pre-doc-prune`).
 - **Unfamiliar-developer feature tour rehearsal** — Live DX walkthrough of docs, quickstart, and examples after Track 0–2 stabilization (`issue-256` at `archive/pre-doc-prune`).
 - **Subprocess substrate profiling (`SUBPROCESS_USER_NOTIF`)** — Profile static binary dependencies once while passing dynamic session paths explicitly in code, superseding "Agentic Profiler Flavour" path-template inference ([ai-agent-threat-coverage-and-strategy.md](../internals/research/ai-agent-threat-coverage-and-strategy.md)).
+- **Kubescape upstream `StackFrame` symbol enrichment** — Upstream `kubescape/storage` `StackFrame` currently stores only `{FileID, Lineno, FrameType}` without class/method symbols, so SBoB reconciliation cannot read Java call-stack attribution directly from upstream Kubescape `ApplicationProfile`/`ContainerProfile` CRDs and relies on `mw-kubescape-merge` `EnrichmentDocument` or `mw-ig-enricher` / `ig -o json` streams instead.
 
 ## Kotlin API Ergonomics (Long-Term)
 

@@ -740,3 +740,14 @@ artifacts:
 * **Publishing:** All `:sbob:*` modules (including the standalone `io.mazewall:sbob-agent:<version>:agent` classifier bundle and `io.mazewall.sbob` plugin marker) are wired into GitHub Packages / Preview publishing and verified by `tests/consumers/preview`.
 * **Spring stack fixtures:** `SbobRealSpringBootJdbcIntegrationTest` covers Jackson 3 JSON DTO records (`POST`/`GET /api/items`), `application/problem+json` `ProblemDetail`, and `EXTRACTED_LAUNCHER` (`jarmode=tools extract --launcher` + fail-closed `Exit Code 21` on writable mounts). `SbobRealSpringBootStacksIntegrationTest` adds live confined coverage for Spring Security 7.2 (`@EnableMethodSecurity` + `@PreAuthorize`), Spring WebFlux + Reactor Netty 4.2 (Epoll native transport, no Tomcat, `PROCESS_EXEC` denied at ceiling with live `EXEC_BLOCKED`, steady-state `NET_BIND_LISTEN` and `NATIVE_LIB_LOAD` drops via Netty capability summaries), and Spring Data JPA + Hibernate ORM 7.4 + H2 (closed-world `NoOpBytecodeProvider` + offline metadata catalog for Hibernate persisters).
 * **Deferred items:** Automated runtime syscall-set narrowing inside the static capability ceiling, cryptographic Sigstore certificate-chain/signature verification for `META-INF/sbob/sbob-seal.yaml.sigstore.json`, and live Linux 7.0+ verification of per-task `io_uring` `IORING_REGISTER_RESTRICTIONS` remain deferred.
+
+### 5.4 Multi-Format Runtime Trace Ingestion & `--container` Selection
+
+`SinkSiteReconciler` (`:sbob:core`) classifies and parses four runtime trace formats through a closed `RuntimeTraceFormat` enum, failing closed (`ExitCode.ERR_INVALID_CONFIGURATION`) on blank, malformed, empty-array, or unrecognized schemas:
+
+1. **`PROFILE_DOCUMENT_V1`** — `:profiler` `ProfileDocument` v1 JSON (`behavior.stackProfile[]`).
+2. **`JVM_ENRICHER_OBSERVATIONS`** — `mw-jvm-enricher` `DeltaDocument` (`containers[].observations[]`) or single-shot (`observations[]`).
+3. **`KUBESCAPE_MERGED_ENRICHMENT`** — `mw-kubescape-merge` `EnrichmentDocument` (`workloads[].matched_observations[].observation` and `workloads[].unmatched_observations[]`).
+4. **`IG_STACK_EVENTS`** — `mw-ig-enricher` NDJSON (`schema: "mw-ig-event.v1"`) and standard Inspektor Gadget `ig -o json` arrays or NDJSON (`k8s.containerName` / `runtime.containerName`, `fname`/`filename`/`fpath`, `flags`/`flagsRaw`, and `ustack` filtering native `lib+0x...` / non-Java frames).
+
+Multi-container/multi-workload payloads require `--container <name>` (via `SinkSiteReconciler.reconcileTraceJson(manifest, json, containerName)`, CLI `sbob reconcile --container <name>`, or Gradle `reconcileSbob.containerName`) and fail closed when multiple distinct containers exist without a selector or when zero entries match the requested selector. `KubescapeEnrichmentDocumentParser` prefers exact `identity.container_name` matches before falling back to `partition_key`, `container_id`, or `pod_uid`.

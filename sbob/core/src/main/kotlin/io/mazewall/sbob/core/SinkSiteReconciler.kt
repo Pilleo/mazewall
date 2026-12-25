@@ -2,12 +2,17 @@ package io.mazewall.sbob.core
 
 import io.mazewall.sbob.core.internal.AdmissionDraftSynthesizer
 import io.mazewall.sbob.core.internal.CorridorCompilationAdvisor
+import io.mazewall.sbob.core.internal.IgStackEventParser
 import io.mazewall.sbob.core.internal.JdkImplicitPlumbingCatalog
 import io.mazewall.sbob.core.internal.JvmEnricherDocumentParser
+import io.mazewall.sbob.core.internal.KubescapeEnrichmentDocumentParser
 import io.mazewall.sbob.core.internal.ProfileDocumentParser
 import io.mazewall.sbob.core.internal.SinkCatalog
+import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.RuntimeProfileDocument
+import io.mazewall.sbob.schema.SbobFailureException
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -326,14 +331,49 @@ public object SinkSiteReconciler {
     public fun parseProfileDocumentJson(json: String): List<RuntimeObservation> = ProfileDocumentParser.parse(json)
 
     /** Parses `mw-jvm-enricher` (`DeltaDocument` or single-shot) JSON into normalized [RuntimeObservation]s. */
-    public fun parseJvmEnricherJson(json: String): List<RuntimeObservation> = JvmEnricherDocumentParser.parse(json)
+    @JvmOverloads
+    public fun parseJvmEnricherJson(
+        json: String,
+        containerName: String? = null,
+    ): List<RuntimeObservation> = JvmEnricherDocumentParser.parse(json, containerName)
 
-    /** Auto-detects `:profiler` `ProfileDocument` v1 vs. `mw-jvm-enricher` JSON and parses it. */
-    public fun parseRuntimeTraceJson(json: String): List<RuntimeObservation> =
-        if (JvmEnricherDocumentParser.looksLikeJvmEnricher(json)) {
-            JvmEnricherDocumentParser.parse(json)
-        } else {
-            ProfileDocumentParser.parse(json)
+    /** Parses `mw-kubescape-merge` `EnrichmentDocument` JSON into normalized [RuntimeObservation]s. */
+    @JvmOverloads
+    public fun parseKubescapeEnrichmentJson(
+        json: String,
+        containerName: String? = null,
+    ): List<RuntimeObservation> = KubescapeEnrichmentDocumentParser.parse(json, containerName)
+
+    /** Parses `mw-ig-enricher` NDJSON or standard `ig -o json` events into normalized [RuntimeObservation]s. */
+    @JvmOverloads
+    public fun parseIgStackEventsJson(
+        json: String,
+        containerName: String? = null,
+    ): List<RuntimeObservation> = IgStackEventParser.parse(json, containerName)
+
+    /**
+     * Classifies and parses any supported runtime trace payload (`ProfileDocument` v1,
+     * `mw-jvm-enricher`, `mw-kubescape-merge` `EnrichmentDocument`, or `mw-ig-enricher`/`ig -o json`),
+     * failing closed on blank, malformed, unrecognized, or ambiguous multi-container inputs.
+     */
+    @JvmOverloads
+    public fun parseRuntimeTraceJson(
+        json: String,
+        containerName: String? = null,
+    ): List<RuntimeObservation> =
+        when (classifyTraceFormat(json)) {
+            RuntimeTraceFormat.PROFILE_DOCUMENT_V1 -> {
+                if (!containerName.isNullOrBlank()) {
+                    throw SbobFailureException(
+                        ExitCode.ERR_INVALID_CONFIGURATION,
+                        "ProfileDocument v1 payload has no container metadata to match --container '$containerName'",
+                    )
+                }
+                ProfileDocumentParser.parse(json)
+            }
+            RuntimeTraceFormat.JVM_ENRICHER_OBSERVATIONS -> JvmEnricherDocumentParser.parse(json, containerName)
+            RuntimeTraceFormat.KUBESCAPE_MERGED_ENRICHMENT -> KubescapeEnrichmentDocumentParser.parse(json, containerName)
+            RuntimeTraceFormat.IG_STACK_EVENTS -> IgStackEventParser.parse(json, containerName)
         }
 
     /** Reconciles a `:profiler` `ProfileDocument` v1 JSON payload directly against [manifest]. */
@@ -342,11 +382,60 @@ public object SinkSiteReconciler {
         profileDocumentJson: String,
     ): SinkSiteReconciliationReport = reconcile(manifest, parseProfileDocumentJson(profileDocumentJson))
 
-    /** Reconciles a `:profiler` `ProfileDocument` v1 or `mw-jvm-enricher` JSON payload against [manifest]. */
+    /** Reconciles any supported runtime trace JSON/NDJSON payload against [manifest]. */
+    @JvmOverloads
     public fun reconcileTraceJson(
         manifest: SinkSiteManifest,
         traceJson: String,
-    ): SinkSiteReconciliationReport = reconcile(manifest, parseRuntimeTraceJson(traceJson))
+        containerName: String? = null,
+    ): SinkSiteReconciliationReport = reconcile(manifest, parseRuntimeTraceJson(traceJson, containerName))
+
+    private enum class RuntimeTraceFormat {
+        PROFILE_DOCUMENT_V1,
+        JVM_ENRICHER_OBSERVATIONS,
+        KUBESCAPE_MERGED_ENRICHMENT,
+        IG_STACK_EVENTS,
+    }
+
+    private fun classifyTraceFormat(rawJson: String): RuntimeTraceFormat {
+        val trimmed = rawJson.trim()
+        if (trimmed.isEmpty()) {
+            JvmEnricherDocumentParser.invalidConfig("Runtime trace payload is blank")
+        }
+        if (trimmed.startsWith("[")) {
+            val _ = IgStackEventParser.parseEventsOrThrow(trimmed)
+            return RuntimeTraceFormat.IG_STACK_EVENTS
+        }
+        if (!trimmed.startsWith("{")) {
+            JvmEnricherDocumentParser.invalidConfig(
+                "Runtime trace payload must be a JSON object, JSON array, or NDJSON stream",
+            )
+        }
+        val singleElement =
+            try {
+                JvmEnricherDocumentParser.json.parseToJsonElement(trimmed)
+            } catch (_: SerializationException) {
+                // Multi-line NDJSON fails single-document parsing due to trailing tokens.
+                val _ = IgStackEventParser.parseEventsOrThrow(trimmed)
+                return RuntimeTraceFormat.IG_STACK_EVENTS
+            }
+        val obj =
+            singleElement as? JsonObject
+                ?: JvmEnricherDocumentParser.invalidConfig(
+                    "Expected JSON object, JSON array, or NDJSON stream for runtime trace payload",
+                )
+        val hasBehaviorObject = obj["behavior"] is JsonObject
+        return when {
+            obj.containsKey("workloads") -> RuntimeTraceFormat.KUBESCAPE_MERGED_ENRICHMENT
+            obj.containsKey("containers") || obj.containsKey("observations") -> RuntimeTraceFormat.JVM_ENRICHER_OBSERVATIONS
+            hasBehaviorObject -> RuntimeTraceFormat.PROFILE_DOCUMENT_V1
+            IgStackEventParser.looksLikeIgEvent(obj) -> RuntimeTraceFormat.IG_STACK_EVENTS
+            else ->
+                JvmEnricherDocumentParser.invalidConfig(
+                    "Unrecognized runtime trace JSON schema (keys: ${obj.keys.sorted()})",
+                )
+        }
+    }
 
     /** Synthesizes a non-governing SBoB v0.4.0 `admission` fragment draft from observed witnesses in [report]. */
     public fun synthesizeAdmissionDraft(
