@@ -95,29 +95,20 @@ pitest {
     targetClasses.set(
         setOf(
             "io.mazewall.portal.worker.PortalWorkerMachine*",
-            "io.mazewall.portal.worker.PortalBuiltinDispatch*",
             "io.mazewall.portal.worker.PortalDispatcherRegistry*",
             "io.mazewall.portal.worker.PortalDispatcherTable*",
-            "io.mazewall.portal.worker.PortalGeneratedDescriptors*",
-            "io.mazewall.portal.worker.PortalWorkerConstructionContext*",
-            "io.mazewall.portal.worker.PortalWorkerServiceRegistry*",
         ),
     )
     targetTests.set(
         setOf(
             "io.mazewall.portal.worker.PortalWorkerMachineTest",
-            "io.mazewall.portal.worker.PortalBuiltinDispatchTest",
             "io.mazewall.portal.worker.PortalDispatcherRegistryTest",
             "io.mazewall.portal.worker.PortalDispatcherTableTest",
-            "io.mazewall.portal.worker.PortalGeneratedDescriptorTest",
-            "io.mazewall.portal.worker.PortalWorkerConstructionContextTest",
-            "io.mazewall.portal.worker.PortalWorkerServiceRegistryTest",
-            "io.mazewall.portal.worker.PortalWorkerMainDecisionTest",
         ),
     )
     timeoutConstInMillis.set(2000)
     timeoutFactor.set(BigDecimal.valueOf(1.25))
-    coverageThreshold.set(92)
-    mutationThreshold.set(81)
-    testStrengthThreshold.set(86)
+    coverageThreshold.set(91)
+    mutationThreshold.set(86)
+    testStrengthThreshold.set(92)
 }

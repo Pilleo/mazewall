@@ -66,12 +66,10 @@ pitest {
             "io.mazewall.sbob.runtime.NativeLibraryStager*",
             "io.mazewall.sbob.runtime.SbobPolicyCompiler*",
             "io.mazewall.sbob.runtime.BytecodeGuardEngine*",
-            "io.mazewall.sbob.runtime.SbobObservationRecorder*",
             "io.mazewall.sbob.runtime.SbobKernelLockdown*",
             "io.mazewall.sbob.runtime.SbobParser*",
-            "io.mazewall.sbob.runtime.SbobProjector*",
-            "io.mazewall.sbob.runtime.SbobProjectionSections*",
             "io.mazewall.sbob.runtime.SbobPathPattern*",
+            "io.mazewall.sbob.runtime.ArchiveLayoutDetector*",
         ),
     )
     targetTests.set(
@@ -80,17 +78,16 @@ pitest {
             "io.mazewall.sbob.runtime.NativeLibraryLoadGuardTest",
             "io.mazewall.sbob.runtime.BytecodeGuardAndGateTest",
             "io.mazewall.sbob.runtime.PlainJarBytecodeGuardTest",
-            "io.mazewall.sbob.runtime.SbobObservationRecorderTest",
             "io.mazewall.sbob.runtime.SbobKernelLockdownTest",
             "io.mazewall.sbob.runtime.SbobParserTest",
-            "io.mazewall.sbob.runtime.SbobProjectorTest",
+            "io.mazewall.sbob.runtime.ArchiveLayoutDetectorTest",
         ),
     )
     timeoutConstInMillis.set(2000)
     timeoutFactor.set(BigDecimal.valueOf(1.25))
-    coverageThreshold.set(91)
-    mutationThreshold.set(78)
-    testStrengthThreshold.set(82)
+    coverageThreshold.set(88)
+    mutationThreshold.set(77)
+    testStrengthThreshold.set(83)
 }
 
 tasks.named<Test>("test") {

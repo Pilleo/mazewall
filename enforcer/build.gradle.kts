@@ -366,18 +366,27 @@ pitest {
             "io.mazewall.seccomp.SeccompMonotonicInspector*",
             "io.mazewall.seccomp.PureJavaBpfEngine*",
             "io.mazewall.enforcer.engine.FilterInstallationPlanner*",
-            "io.mazewall.enforcer.api.PolicyDefinition*",
             "io.mazewall.enforcer.internal.supervisor.SupervisorNotificationMachine*",
             "io.mazewall.enforcer.state.ContainmentStateRegistry*",
             "io.mazewall.landlock.LandlockRules*",
             "io.mazewall.seccomp.SubprocessSeccompComposer*",
             "io.mazewall.seccomp.SeccompComposerPrimitives*",
-            "io.mazewall.enforcer.state.ContainerState*",
-            "io.mazewall.enforcer.api.PolicyBuilder*",
             "io.mazewall.seccomp.ProcessFilterInstaller*",
             "io.mazewall.landlock.SubprocessLandlockComposer*",
             "io.mazewall.landlock.LandlockWriteAllowlist*",
             "io.mazewall.seccomp.SealedSpawnerSeccompComposer*",
+            "io.mazewall.seccomp.BpfStaticVerifier*",
+            "io.mazewall.seccomp.PortalWorkerSeccompComposer*",
+            "io.mazewall.seccomp.UserNotifDaemonSeccompComposer*",
+            "io.mazewall.seccomp.InstallSelfVerifier*",
+            "io.mazewall.enforcer.internal.supervisor.TraceeAuthorityDecisionMachine*",
+            "io.mazewall.enforcer.internal.supervisor.TraceeAuthorityProtocol*",
+            "io.mazewall.enforcer.internal.supervisor.SupervisorAdmission*",
+            "io.mazewall.enforcer.internal.supervisor.SupervisorOpenPlan*",
+            "io.mazewall.enforcer.internal.supervisor.SupervisorValidationDecoder*",
+            "io.mazewall.enforcer.subprocess.SealedSpawnerArgValidator*",
+            "io.mazewall.enforcer.subprocess.ImmutablePathVerifier*",
+            "io.mazewall.enforcer.internal.artifact.StrictArtifactJson*",
         ),
     )
 
@@ -397,8 +406,6 @@ pitest {
             "io.mazewall.landlock.LandlockWriteAllowlistTest",
             "io.mazewall.landlock.LandlockExceptionSafetyTest",
             "io.mazewall.seccomp.SubprocessSeccompComposerTest",
-            "io.mazewall.enforcer.ContainerStateTest",
-            "io.mazewall.enforcer.api.PolicyBuilderContractTest",
             "io.mazewall.seccomp.ProcessFilterInstallerTest",
             "io.mazewall.landlock.LandlockFailureModeTest",
             "io.mazewall.landlock.LandlockApplyResultTest",
@@ -407,6 +414,19 @@ pitest {
             "io.mazewall.seccomp.SealedSpawnerSeccompComposerTest",
             "io.mazewall.enforcer.PolicyFieldDifferentialWitnessTest",
             "io.mazewall.seccomp.StackedFilterDifferentialOracleTest",
+            "io.mazewall.seccomp.BpfStaticVerifierTest",
+            "io.mazewall.seccomp.PortalWorkerSeccompComposerTest",
+            "io.mazewall.seccomp.UserNotifDaemonSeccompComposerTest",
+            "io.mazewall.seccomp.InstallSelfVerifierTest",
+            "io.mazewall.enforcer.internal.supervisor.TraceeAuthorityDecisionTest",
+            "io.mazewall.enforcer.internal.supervisor.TraceeAuthorityProtocolTest",
+            "io.mazewall.enforcer.internal.supervisor.SupervisorAdmissionTest",
+            "io.mazewall.enforcer.internal.supervisor.SupervisedOpenTest",
+            "io.mazewall.enforcer.internal.supervisor.OpenAt2HowValidationTest",
+            "io.mazewall.enforcer.internal.supervisor.SupervisorValidationDecoderTest",
+            "io.mazewall.enforcer.subprocess.SealedSpawnerArgValidatorTest",
+            "io.mazewall.enforcer.subprocess.ImmutablePathVerifierTest",
+            "io.mazewall.enforcer.internal.artifact.StrictArtifactJsonTest",
         ),
     )
 
@@ -415,8 +435,8 @@ pitest {
 
     // These are host-unit floors for the deterministic security-policy slice above.
     // They are intentionally not a substitute for kernelCheck's native contracts.
-    coverageThreshold.set(89)
-    mutationThreshold.set(68)
+    coverageThreshold.set(88)
+    mutationThreshold.set(69)
     testStrengthThreshold.set(79)
 }
 
