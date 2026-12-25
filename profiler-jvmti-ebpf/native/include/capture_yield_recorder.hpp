@@ -128,6 +128,34 @@ public:
             return 11;
         case BindingKind::net_accept:
             return 12;
+        case BindingKind::unix_unlinkat0:
+            return 13;
+        case BindingKind::unix_mkdir0:
+            return 14;
+        case BindingKind::unix_rmdir0:
+            return 15;
+        case BindingKind::unix_rename0:
+            return 16;
+        case BindingKind::unix_renameat0:
+            return 17;
+        case BindingKind::unix_chmod0:
+            return 18;
+        case BindingKind::unix_stat0:
+            return 19;
+        case BindingKind::unix_lstat0:
+            return 20;
+        case BindingKind::unix_access0:
+            return 21;
+        case BindingKind::net_bind0:
+            return 22;
+        case BindingKind::datagram_send0:
+            return 23;
+        case BindingKind::fis_open0:
+            return 24;
+        case BindingKind::fos_open0:
+            return 25;
+        case BindingKind::process_fork_and_exec:
+            return 26;
         }
         return 0;
     }
