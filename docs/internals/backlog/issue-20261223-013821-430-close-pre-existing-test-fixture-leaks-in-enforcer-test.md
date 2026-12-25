@@ -30,5 +30,19 @@ Remaining findings in `:enforcer:test` (2 executors; executor 742 passed cleanly
 2. Close every remaining leaked `PreparedResourceSet`, `PreparedPath`, `ManagedRuntime`, `SocketHelperPool`, and `SubprocessPipe*` / `SubprocessSocketStreams` stream across `:enforcer:test`, `:enforcer:integrationTest` (458 GC rescues), and `:portals:runtime:integrationTest` (1 GC rescue).
 3. Remove the remaining `systemProperty("mazewall.leakAudit.*", "false")` opt-outs from `enforcer/build.gradle.kts` (`configureEnforcerSuite` and `tasks.named<Test>("test")`) and `portals/runtime/build.gradle.kts` (`gcRescues`), and verify all 6 gates pass hard-fail.
 
+## Multi-Agent Delegation Specification
+
+- **Owning Module Agent:** Agent-Platform (`SubprocessPipeStreams` / `NativeChildHandle`) + Agent-Enforcer-Runtime-API (`:enforcer:test` fixtures & `enforcer/build.gradle.kts`)
+- **Execution Phase:** Phase A (`SubprocessPipeCleaner` root fix in `:platform`) -> Phase B (remove `mazewall.leakAudit.*=false` in `enforcer/build.gradle.kts` & `portals/runtime/build.gradle.kts`)
+- **Master Coordination & Target API Spec:** `docs/plans/EGM_MODULE_DELEGATION_PLAN.md`
+
+### Implementation Blueprint
+1. Record allocating JUnit `currentTestDisplayName` in `FdEpoch.LiveOwnedDescriptor` and `PipeReadinessCoordinator`/`SocketReadinessCoordinator` when `mazewall.leakAudit=true` for exact single-run attribution.
+2. Deterministically close registered child stdio streams on process teardown in `NativeChildHandle.close()` / `RealSubprocessChannel` (eliminating the `458 + 4 + 1` `SubprocessPipeCleaner` GC rescues at the root).
+3. Close/retire `PreparedResourceSet`, `SocketHelperPool` (`supervisor-socket-slot-0`), and `OwnedRuntimeTestBase` fixtures in `:enforcer:test` (greatly simplified once `issue-20261225-021607-171` collapses the 3 acquisition stacks), then delete `mazewall.leakAudit.{threads,fds,gcRescues}=false` from `enforcer/build.gradle.kts:119, 385-387` and `portals/runtime/build.gradle.kts:93, 149`.
+
+### Focused Verification Gate
+- Run `./gradlew :enforcer:test :enforcer:integrationTest :portals:runtime:integrationTest` with all 6 leak gates active and `git rm` this issue file in the resolving commit.
+
 ---
 <!-- id: issue-20261223-013821-430-close-pre-existing-test-fixture-leaks-in-enforcer-test  file: issue-20261223-013821-430-close-pre-existing-test-fixture-leaks-in-enforcer-test.md -->
