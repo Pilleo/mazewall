@@ -11,4 +11,8 @@ module io.mazewall.portal.runtime {
     exports io.mazewall.portal.spi to
         io.mazewall.portal.worker,
         io.mazewall.portal.codegen;
+
+    exports io.mazewall.portal.spi.schema to
+        io.mazewall.portal.worker,
+        io.mazewall.portal.codegen;
 }

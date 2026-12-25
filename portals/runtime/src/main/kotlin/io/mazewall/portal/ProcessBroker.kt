@@ -134,14 +134,12 @@ public class ProcessBroker internal constructor(
         require(launchProfile.isolatedEndpoint == null || policy.audit == null) {
             "isolated portal launch does not support a broker-owned denial collector"
         }
-        val rawLaunch = policy.rawLaunch
-        if (rawLaunch != null) {
-            require(workerLaunch == null) { "raw portal cannot be combined with codegen worker launch" }
-            require(launchProfile.isolatedEndpoint == null) { "raw portal does not support isolated launcher endpoints" }
-            require(launchContract.preparationMode == PortalLaunchPreparationMode.STRICT) { "raw portal requires strict launch profile" }
-            requireNotNull(policy.grantIssuer) { "raw portal requires a dedicated grant issuer" }
-            require(!grantRoots.isScoped) { "raw portal does not support service-scoped grant roots" }
-        }
+        policy.validateLaunchPolicy(
+            hasWorkerLaunch = workerLaunch != null,
+            hasIsolatedEndpoint = launchProfile.isolatedEndpoint != null,
+            isStrictLaunch = launchContract.preparationMode == PortalLaunchPreparationMode.STRICT,
+            hasScopedGrantRoots = grantRoots.isScoped,
+        )
     }
 
     @MazewallInternal
@@ -224,6 +222,7 @@ public class ProcessBroker internal constructor(
         generationCaptures,
         launcher,
         policy.rawLaunch,
+        policy.runtimeLaunch,
     )
     private val spawnContext = BrokerSpawnContext(
         limits = limits,

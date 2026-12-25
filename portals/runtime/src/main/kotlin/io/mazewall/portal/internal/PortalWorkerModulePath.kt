@@ -8,6 +8,9 @@ import io.mazewall.portal.spi.PortalWorkerArgs
 import io.mazewall.portal.spi.PortalWorkerGeneration
 import io.mazewall.portal.spi.PortalWorkerLaunch
 import io.mazewall.portal.spi.RawPortalLaunchSpec
+import io.mazewall.portal.spi.RawPortalProtocol
+import io.mazewall.portal.spi.RuntimePortalLaunchSpec
+import io.mazewall.portal.spi.RuntimePortalProtocol
 import io.mazewall.portal.spi.WorkerBundleMaterializer
 import java.io.File
 import java.lang.module.FindException
@@ -85,6 +88,30 @@ internal object PortalWorkerModulePath {
             emptyList()
         }
 
+    fun launchModeArgs(
+        rawLaunch: RawPortalLaunchSpec?,
+        runtimeLaunch: RuntimePortalLaunchSpec?,
+    ): List<String> =
+        when {
+            rawLaunch != null ->
+                listOf(
+                    RawPortalProtocol.RAW_HANDLER_ARG,
+                    rawLaunch.handlerClassName,
+                    RawPortalProtocol.RAW_CLASSPATH_ARG,
+                    rawLaunch.handlerClasspath.joinToString(File.pathSeparator) { it.toString() },
+                )
+            runtimeLaunch != null ->
+                listOf(
+                    RuntimePortalProtocol.RUNTIME_CONTRACT_ARG,
+                    runtimeLaunch.contractClassName,
+                    RuntimePortalProtocol.RUNTIME_IMPL_ARG,
+                    runtimeLaunch.implementationClassName,
+                    RuntimePortalProtocol.RUNTIME_SCHEMA_FINGERPRINT_ARG,
+                    runtimeLaunch.schemaFingerprint,
+                )
+            else -> emptyList()
+        }
+
     fun measureGeneration(
         classpath: String,
         moduleSplit: WorkerClasspathSplit?,
@@ -92,11 +119,23 @@ internal object PortalWorkerModulePath {
         rawLaunch: RawPortalLaunchSpec?,
         workerLaunch: PortalWorkerLaunch?,
         budget: PortalMeasurementBudget,
+        runtimeLaunch: RuntimePortalLaunchSpec? = null,
     ): PortalWorkerGeneration =
         when {
             rawLaunch != null -> {
                 val attestedRuntime = moduleSplit?.modulePath?.joinToString(File.pathSeparator) ?: classpath
                 PortalWorkerGeneration.captureRaw(attestedRuntime, rawLaunch.handlerClassName, rawLaunch.handlerClasspath, budget)
+            }
+            runtimeLaunch != null -> {
+                val attestedRuntime = moduleSplit?.modulePath?.joinToString(File.pathSeparator) ?: classpath
+                PortalWorkerGeneration.captureRuntime(
+                    attestedRuntime,
+                    runtimeLaunch.contractClassName,
+                    runtimeLaunch.implementationClassName,
+                    runtimeLaunch.schemaFingerprint,
+                    runtimeLaunch.guestClasspath,
+                    budget,
+                )
             }
             moduleSplit != null && (workerLaunch == null || workerLaunch.measurement === PortalGenerationMeasurement.Actual) -> {
                 workerLaunch?.let { WorkerBundleMaterializer.verifyLaunch(it.artifact, classpath, budget) }

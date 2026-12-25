@@ -24,6 +24,7 @@ import com.squareup.kotlinpoet.UNIT
 import com.squareup.kotlinpoet.asClassName
 import com.squareup.kotlinpoet.asTypeName
 import io.mazewall.portal.spi.PortalGeneratedNames
+import io.mazewall.portal.spi.schema.BoundaryTypes.Kind
 import java.io.File
 import java.lang.reflect.Method
 import java.lang.reflect.ParameterizedType
@@ -42,8 +43,6 @@ internal data class PortalGeneratedSources(
 
 @OptIn(DelicateKotlinPoetApi::class)
 internal object PortalStubGenerator {
-    private const val GENERATED_ID_MODULUS = 1_000_000_000
-    private const val GENERATED_ID_OFFSET = 1_000
     private val portalWireBroker = ClassName("io.mazewall.portal.wire", "PortalWireBroker")
     private val portalMethod = ClassName("io.mazewall.portal.wire", "PortalMethod")
     private val generatedPortalMethod = portalMethod.nestedClass("Generated")
@@ -76,10 +75,9 @@ internal object PortalStubGenerator {
     fun methodId(
         service: Class<*>,
         method: Method,
-    ): Int {
-        val key = service.name + "#" + method.name + "#" + method.parameterTypes.joinToString(",") { it.name }
-        return (key.hashCode() and Int.MAX_VALUE) % GENERATED_ID_MODULUS + GENERATED_ID_OFFSET
-    }
+    ): Int =
+        io.mazewall.portal.spi.schema.PortalWireSchema
+        .methodId(service, method)
 
     private fun hostStub(
         schema: PortalServiceSchema,
@@ -112,7 +110,7 @@ internal object PortalStubGenerator {
         schema.methods.forEach { method ->
             companion.addProperty(methodIdProperty(constants.getValue(method.method), method.id))
             type.addFunction(hostMethod(schema.service, method, brokerName, constants.getValue(method.method), companionClass))
-            if (method.request.parameters.none { it.kind is BoundaryTypes.Kind.InputSnapshot }) {
+            if (method.request.parameters.none { it.kind is Kind.InputSnapshot }) {
                 val operationName = constants.getValue(method.method).removeSuffix("_METHOD_ID") + "_OPERATION"
                 companion.addProperty(PortalOperationGenerator.property(schema.service, method, operationName, schemaId, type))
             }
@@ -148,10 +146,10 @@ internal object PortalStubGenerator {
             )
         }
 
-        val encodedParameters = method.request.parameters.filterNot { it.kind is BoundaryTypes.Kind.ReadFd }
+        val encodedParameters = method.request.parameters.filterNot { it.kind is Kind.ReadFd }
         val granted =
             method.request.parameters
-                .filter { it.kind is BoundaryTypes.Kind.ReadFd }
+                .filter { it.kind is Kind.ReadFd }
                 .map { CodeBlock.of("%N", parameterNames.getValue(it)) }
         val invocation = CodeBlock.builder()
         val entry = HostEntryPoint.select(spec, reconstruct = PortalCodecEmitter.containsRecord(method.reply.kind), hasEncodedParameters = encodedParameters.isNotEmpty())
@@ -202,7 +200,7 @@ internal object PortalStubGenerator {
         returnContext: String,
     ) {
         when (val kind = method.reply.kind) {
-            BoundaryTypes.Kind.UnitT -> {
+            Kind.UnitT -> {
                 val block =
                     CodeBlock
                         .builder()
@@ -214,7 +212,7 @@ internal object PortalStubGenerator {
                         .build()
                 spec.addCode(block)
             }
-            is BoundaryTypes.Kind.Value ->
+            is Kind.Value ->
                 if (PortalCodecEmitter.containsRecord(kind)) {
                     val returnTypeName = typeName(method.reply.type, kotlinTypes.returnType, kotlinTypes.bindings)
                         .copy(nullable = method.reply.nullable)
@@ -358,12 +356,12 @@ internal object PortalStubGenerator {
             .mapIndexed { index, parameter ->
             val argumentName = argumentNames.getValue(parameter)
             when (val kind = parameter.kind) {
-                BoundaryTypes.Kind.ReadFd -> {
+                Kind.ReadFd -> {
                     handle.addComment("Capability slot %L: %N", descriptorIndex, argumentName)
                     handle.addStatement("val %N = %N[%L]", argumentName, grantedName, descriptorIndex++)
                     CodeBlock.of("%N", argumentName)
                 }
-                is BoundaryTypes.Kind.InputSnapshot, is BoundaryTypes.Kind.Value ->
+                is Kind.InputSnapshot, is Kind.Value ->
                     if (PortalCodecEmitter.containsRecord(kind)) {
                         val decode = PortalCodecEmitter.decodeDeferred(
                             kind,
@@ -383,7 +381,7 @@ internal object PortalStubGenerator {
             }
         }.joinToCode()
         handle.addStatement("%N.requireExhausted()", readerName)
-        if (method.reply.kind is BoundaryTypes.Kind.UnitT) {
+        if (method.reply.kind is Kind.UnitT) {
             handle.addStatement("%N.%N(%L)", implName, method.method.name, arguments)
             handle.addStatement("return ByteArray(0)")
         } else {

@@ -84,6 +84,44 @@ public data class PortalWorkerGeneration(
             return PortalWorkerGeneration(inputs, manifests, runtimeDigest())
         }
 
+        public fun captureRuntime(
+            workerClasspath: String,
+            contractClassName: String,
+            implementationClassName: String,
+            schemaFingerprint: String,
+            guestClasspath: List<Path>,
+            budget: PortalMeasurementBudget = PortalMeasurementBudget(),
+        ): PortalWorkerGeneration {
+            val attestation =
+                RuntimePortalProtocol.runtimeManifestAttestationRecord(
+                    contractClassName,
+                    implementationClassName,
+                    schemaFingerprint,
+                )
+            require(guestClasspath.isNotEmpty() && guestClasspath.size <= PortalMeasurementBudget.MAX_CLASSPATH_ENTRIES) {
+                "runtime portal requires 1..${PortalMeasurementBudget.MAX_CLASSPATH_ENTRIES} guest jars"
+            }
+            require(resources(workerClasspath, "$RESOURCE_ROOT/services.index", budget).isEmpty()) {
+                "runtime portal worker runtime must not expose generated service manifests"
+            }
+            val inputs = digest(
+                buildString {
+                    appendLine("runtime-inputs-v1")
+                    appendClasspathInputs(this, workerClasspath, budget)
+                    appendLine("--runtime-guest-classpath--")
+                    guestClasspath.forEach { jar ->
+                        budget.entry()
+                        require(Files.isRegularFile(jar, LinkOption.NOFOLLOW_LINKS)) {
+                            "runtime portal guest entry must be a regular file: $jar"
+                        }
+                        appendLine(jar.toAbsolutePath().normalize())
+                        appendLine(fileDigest(jar, budget))
+                    }
+                },
+            )
+            return PortalWorkerGeneration(inputs, digest(attestation), runtimeDigest())
+        }
+
         private fun appendClasspathInputs(
             out: StringBuilder,
             classpath: String,

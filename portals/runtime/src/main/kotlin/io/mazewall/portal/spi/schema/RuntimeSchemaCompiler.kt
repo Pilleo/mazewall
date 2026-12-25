@@ -1,0 +1,221 @@
+@file:Suppress("ForbiddenImport") // SUPPRESSION-RATIONALE: [schema-boundary] Runtime contract compiler resolves inherited Java generic signatures via java.lang.reflect.
+
+package io.mazewall.portal.spi.schema
+
+import io.mazewall.portal.Capability
+import io.mazewall.portal.PortalGrantFrom
+import io.mazewall.portal.PortalGrantRootId
+import io.mazewall.portal.PortalInputSnapshotAdapter
+import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.spi.RuntimePortalProtocol
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
+import java.lang.reflect.Type
+
+internal data class RuntimeServiceSchema(
+    val service: Class<*>,
+    val methods: List<RuntimeMethodSchema>,
+    val descriptor: PortalWireServiceDescriptor,
+    val fingerprint: String,
+)
+
+internal data class RuntimeMethodSchema(
+    val method: Method,
+    val id: Int,
+    val parameters: List<RuntimeParameterSchema>,
+    val replyKind: BoundaryTypes.Kind.Result,
+    val replyType: Type,
+    val replyNullable: Boolean,
+    val capabilityCount: Int,
+)
+
+internal data class RuntimeParameterSchema(
+    val sourceName: String,
+    val type: Type,
+    val kind: BoundaryTypes.Kind.Parameter,
+    val nullable: Boolean,
+    val grantRoot: String?,
+)
+
+internal object RuntimeSchemaCompiler {
+    fun compile(service: Class<*>): RuntimeServiceSchema {
+        validateContractType(service)
+        val effective =
+            service.methods
+                .asSequence()
+                .filterNot { it.isSynthetic || it.isBridge || Modifier.isStatic(it.modifiers) }
+                .filterNot { it.declaringClass == Any::class.java }
+                .groupBy(::signature)
+                .map { (sig, candidates) -> resolveCandidate(service, sig, candidates) }
+                .sortedBy(::signature)
+        require(effective.isNotEmpty()) { "portal service ${service.name} has no callable methods" }
+
+        val seenIds = linkedMapOf<Int, Method>()
+        val methods = effective.map { method -> compileMethod(service, method, seenIds) }
+        val descriptor =
+            PortalWireServiceDescriptor(
+                service = service,
+                methods = methods.map(::toWireMethod),
+            )
+        val fingerprint = PortalWireSchema.fingerprint(descriptor)
+        return RuntimeServiceSchema(
+            service = service,
+            methods = java.util.List.copyOf(methods),
+            descriptor = descriptor,
+            fingerprint = fingerprint,
+        )
+    }
+
+    private fun validateContractType(service: Class<*>) {
+        require(service.isInterface) { "Portals.isolate requires an interface, got ${service.name}" }
+        require(Modifier.isPublic(service.modifiers)) { "Portals.isolate contract must be public: ${service.name}" }
+        require(!service.isLocalClass && !service.isAnonymousClass) {
+            "Portals.isolate contract must be a top-level or static nested interface: ${service.name}"
+        }
+        RuntimePortalProtocol.validateContractClassName(service.name)
+        var enclosing = service.enclosingClass
+        while (enclosing != null) {
+            require(Modifier.isPublic(enclosing.modifiers)) {
+                "Portals.isolate contract enclosing class ${enclosing.name} must be public"
+            }
+            enclosing = enclosing.enclosingClass
+        }
+    }
+
+    private fun resolveCandidate(
+        service: Class<*>,
+        sig: String,
+        candidates: List<Method>,
+    ): Method {
+        val rootDeclarations =
+            candidates.map { candidate ->
+                candidate.parameters.map { parameter -> parameter.getAnnotation(PortalGrantFrom::class.java)?.root }
+            }
+        require(rootDeclarations.distinct().size == 1) { "portal grant roots conflict on ${service.name}.$sig" }
+        return resolveOverride(service, sig, candidates)
+    }
+
+    private fun compileMethod(
+        service: Class<*>,
+        method: Method,
+        seenIds: MutableMap<Int, Method>,
+    ): RuntimeMethodSchema {
+        val resolvedTypes = PortalGenericTypeResolver.resolveMethodTypes(service, method)
+        val id = PortalWireSchema.methodId(service, method)
+        val previous = seenIds.putIfAbsent(id, method)
+        require(previous == null) {
+            "portal method id collision on ${service.name}: ${signature(checkNotNull(previous))} and " +
+                "${signature(method)} both map to $id"
+        }
+        val returnContext = BoundaryTypes.PathContext.returnType(service.name, method.name)
+        val returnKind = BoundaryTypes.kindOfResult(resolvedTypes.returnType, returnContext)
+        val returnNullable = BoundaryTypes.isMethodReturnNullable(method)
+        val parameters = method.parameters.mapIndexed { index, parameter ->
+            compileParameter(service, method, index, parameter, resolvedTypes.parameters[index])
+        }
+        validateScopedReadFdSlots(service, method, parameters)
+        val capabilityCount = parameters.count { it.kind is BoundaryTypes.Kind.ReadFd }
+        require(capabilityCount <= PortalFrame.MAX_FDS) {
+            "portal method ${service.name}.${method.name} declares $capabilityCount ReadFd parameters, " +
+                "exceeding limit ${PortalFrame.MAX_FDS}"
+        }
+        return RuntimeMethodSchema(
+            method = method,
+            id = id,
+            parameters = java.util.List.copyOf(parameters),
+            replyKind = returnKind,
+            replyType = resolvedTypes.returnType,
+            replyNullable = returnNullable,
+            capabilityCount = capabilityCount,
+        )
+    }
+
+    private fun compileParameter(
+        service: Class<*>,
+        method: Method,
+        index: Int,
+        parameter: java.lang.reflect.Parameter,
+        resolvedType: Type,
+    ): RuntimeParameterSchema {
+        val context = BoundaryTypes.PathContext.parameter(service.name, method.name, parameter.name)
+        val snapshot = parameter.getAnnotation(PortalInputSnapshotAdapter::class.java)
+        val kind = BoundaryTypes.kindOfParameter(resolvedType, context, snapshot)
+        val nullable = BoundaryTypes.isMethodParameterNullable(method, index)
+        if (kind is BoundaryTypes.Kind.ReadFd) {
+            require(!nullable) {
+                "portal ReadFd parameter must be non-null: ${service.name}.${method.name}.${parameter.name}"
+            }
+        }
+        val root = parameter.getAnnotation(PortalGrantFrom::class.java)?.root
+        if (root != null) {
+            val _ = PortalGrantRootId(root)
+            require(kind is BoundaryTypes.Kind.ReadFd && parameter.type == Capability.ReadFd::class.java && !nullable) {
+                "portal grant root requires a direct non-null Capability.ReadFd: ${service.name}.${method.name}.${parameter.name}"
+            }
+        }
+        return RuntimeParameterSchema(parameter.name, resolvedType, kind, nullable, root)
+    }
+
+    private fun validateScopedReadFdSlots(
+        service: Class<*>,
+        method: Method,
+        parameters: List<RuntimeParameterSchema>,
+    ) {
+        if (parameters.any { it.grantRoot != null }) {
+            require(
+                parameters.withIndex().all { (index, parameter) ->
+                    parameter.kind !is BoundaryTypes.Kind.ReadFd || method.parameterTypes[index] == Capability.ReadFd::class.java
+                },
+            ) { "scoped Portal methods require directly declared ReadFd slots: ${service.name}.${method.name}" }
+        }
+    }
+
+    private fun toWireMethod(method: RuntimeMethodSchema): PortalWireMethodDescriptor =
+        PortalWireMethodDescriptor(
+            id = method.id,
+            name = method.method.name,
+            parameters =
+                method.parameters.map { p ->
+                    PortalWireParameterDescriptor(p.sourceName, p.kind, p.nullable, p.grantRoot)
+                },
+            reply = PortalWireReplyDescriptor(method.replyKind, method.replyNullable),
+            exceptionTypeNames = method.method.exceptionTypes
+                .map { it.name }
+                .sorted(),
+        )
+
+    private fun resolveOverride(
+        service: Class<*>,
+        sig: String,
+        candidates: List<Method>,
+    ): Method {
+        val mostSpecific =
+            candidates.filter { candidate ->
+                candidates.all { other -> candidate == other || other.declaringClass.isAssignableFrom(candidate.declaringClass) }
+            }
+        val direct = candidates.firstOrNull { it.declaringClass == service }
+        val identicalReturn = candidates.map(Method::getReturnType).distinct().size == 1
+        return when {
+            candidates.size == 1 -> candidates.single()
+            direct != null -> direct
+            mostSpecific.size == 1 -> mostSpecific.single()
+            identicalReturn -> candidates.minWith(compareBy<Method>({ it.declaringClass.name }, Method::toGenericString))
+            else -> resolveCovariantOverride(service, sig, candidates)
+        }
+    }
+
+    private fun resolveCovariantOverride(
+        service: Class<*>,
+        sig: String,
+        candidates: List<Method>,
+    ): Method {
+        val covariant = candidates.filter { candidate -> candidates.all { other -> other.returnType.isAssignableFrom(candidate.returnType) } }
+        require(covariant.size == 1) {
+            "portal service ${service.name} inherits conflicting methods for $sig: " +
+                candidates.map(::signature).sorted().joinToString()
+        }
+        return covariant.single()
+    }
+
+    private fun signature(method: Method): String = method.name + "(" + method.parameterTypes.joinToString(",") { it.name } + ")"
+}

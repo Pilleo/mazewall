@@ -4,6 +4,7 @@ import io.mazewall.portal.PortalInstanceMode
 import io.mazewall.portal.PortalRestartBudget
 import io.mazewall.portal.spi.PortalGrantIssuer
 import io.mazewall.portal.spi.RawPortalLaunchSpec
+import io.mazewall.portal.spi.RuntimePortalLaunchSpec
 import io.mazewall.portal.wire.PortalReplyBudget
 
 internal data class PortalBrokerPolicy(
@@ -14,7 +15,30 @@ internal data class PortalBrokerPolicy(
     val grantIssuer: PortalGrantIssuer? = null,
     val replyBytes: PortalReplyBudget.Group = PortalReplyBudget().group(),
     val rawLaunch: RawPortalLaunchSpec? = null,
-)
+    val runtimeLaunch: RuntimePortalLaunchSpec? = null,
+) {
+    fun validateLaunchPolicy(
+        hasWorkerLaunch: Boolean,
+        hasIsolatedEndpoint: Boolean,
+        isStrictLaunch: Boolean,
+        hasScopedGrantRoots: Boolean,
+    ) {
+        val label =
+            when {
+                rawLaunch != null -> {
+                    require(runtimeLaunch == null) { "raw portal cannot be combined with runtime portal launch" }
+                    "raw portal"
+                }
+                runtimeLaunch != null -> "runtime portal"
+                else -> return
+            }
+        require(!hasWorkerLaunch) { "$label cannot be combined with codegen worker launch" }
+        require(!hasIsolatedEndpoint) { "$label does not support isolated launcher endpoints" }
+        require(isStrictLaunch) { "$label requires strict launch profile" }
+        requireNotNull(grantIssuer) { "$label requires a dedicated grant issuer" }
+        require(!hasScopedGrantRoots) { "$label does not support service-scoped grant roots" }
+    }
+}
 
 internal sealed interface PortalReplacementDecision {
     data class Allowed(

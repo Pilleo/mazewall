@@ -1,6 +1,7 @@
 package io.mazewall.portal.codegen
 
 import io.mazewall.portal.codegen.testapi.SampleGreeter
+import io.mazewall.portal.spi.schema.BoundaryTypes.Kind
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.TestFactory
 import kotlin.test.Test
@@ -50,12 +51,12 @@ class ResolvedPortalContractTest {
     fun `resolved contract retains parameterized list and map shapes`() {
         val method = ResolvedPortalContract.compile(CollectionContract::class.java).methods.single()
 
-        assertIs<BoundaryTypes.Kind.ListT>(
+        assertIs<Kind.ListT>(
             method.request.parameters
             .single()
             .kind,
         )
-        assertIs<BoundaryTypes.Kind.MapT>(method.reply.kind)
+        assertIs<Kind.MapT>(method.reply.kind)
     }
 
     @Test
@@ -73,15 +74,15 @@ class ResolvedPortalContractTest {
     fun `resolved inherited generic contract substitutes concrete boundary types`() {
         val method = ResolvedPortalContract.compile(StringCollectionContract::class.java).methods.single()
 
-        val parameter = assertIs<BoundaryTypes.Kind.ListT>(
+        val parameter = assertIs<Kind.ListT>(
             method.request.parameters
             .single()
             .kind,
         )
-        assertEquals(BoundaryTypes.Kind.StringT, parameter.element)
-        val result = assertIs<BoundaryTypes.Kind.MapT>(method.reply.kind)
-        assertEquals(BoundaryTypes.Kind.StringT, result.key)
-        assertEquals(BoundaryTypes.Kind.StringT, result.value)
+        assertEquals(Kind.StringT, parameter.element)
+        val result = assertIs<Kind.MapT>(method.reply.kind)
+        assertEquals(Kind.StringT, result.key)
+        assertEquals(Kind.StringT, result.value)
     }
 
     @TestFactory
@@ -93,14 +94,14 @@ class ResolvedPortalContractTest {
         ).map { serviceClass ->
             DynamicTest.dynamicTest("${serviceClass.simpleName} retains generic list component element type") {
                 val method = ResolvedPortalContract.compile(serviceClass).methods.single()
-                val recordKind = assertIs<BoundaryTypes.Kind.RecordT>(
+                val recordKind = assertIs<Kind.RecordT>(
                     method.request.parameters
                         .single()
                         .kind,
                 )
                 val component = recordKind.components.single()
-                val listKind = assertIs<BoundaryTypes.Kind.ListT>(component.kind)
-                assertEquals(BoundaryTypes.Kind.StringT, listKind.element)
+                val listKind = assertIs<Kind.ListT>(component.kind)
+                assertEquals(Kind.StringT, listKind.element)
             }
         }
 

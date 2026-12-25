@@ -2,8 +2,12 @@ package io.mazewall.portal.codegen
 
 import com.squareup.kotlinpoet.CodeBlock
 import com.squareup.kotlinpoet.NameAllocator
+import io.mazewall.portal.spi.schema.BoundaryTypes.Kind
+import kotlin.reflect.KClass
+import kotlin.reflect.KParameter
 import kotlin.reflect.KType
 import kotlin.reflect.KTypeParameter
+import kotlin.reflect.full.primaryConstructor
 
 internal object PortalCodecEmitter {
     fun resolveKotlinType(
@@ -26,7 +30,7 @@ internal object PortalCodecEmitter {
     ): Boolean = kotlinType?.toString()?.substringBefore('<')?.removeSuffix("?") == expectedRawName
 
     fun writeEncoded(
-        kind: BoundaryTypes.Kind,
+        kind: Kind,
         writer: CodeBlock,
         expression: CodeBlock,
         nullable: Boolean = false,
@@ -53,33 +57,33 @@ internal object PortalCodecEmitter {
                 .build()
         }
         return when (kind) {
-            BoundaryTypes.Kind.BooleanT,
-            BoundaryTypes.Kind.ByteT,
-            BoundaryTypes.Kind.ShortT,
-            BoundaryTypes.Kind.IntT,
-            BoundaryTypes.Kind.LongT,
-            BoundaryTypes.Kind.FloatT,
-            BoundaryTypes.Kind.DoubleT,
-            BoundaryTypes.Kind.CharT,
-            BoundaryTypes.Kind.StringT,
-            BoundaryTypes.Kind.BytesT,
+            Kind.BooleanT,
+            Kind.ByteT,
+            Kind.ShortT,
+            Kind.IntT,
+            Kind.LongT,
+            Kind.FloatT,
+            Kind.DoubleT,
+            Kind.CharT,
+            Kind.StringT,
+            Kind.BytesT,
             -> writeEncodedScalar(kind, writer, expression)
-            BoundaryTypes.Kind.UuidT,
-            BoundaryTypes.Kind.InstantT,
-            BoundaryTypes.Kind.BigDecimalT,
+            Kind.UuidT,
+            Kind.InstantT,
+            Kind.BigDecimalT,
             -> CodeBlock.of("%L.string(%L.toString())\n", writer, expression)
-            is BoundaryTypes.Kind.EnumT -> CodeBlock.of("%L.string(%L.name)\n", writer, expression)
-            BoundaryTypes.Kind.ReadFd -> error("ReadFd is not encoded in the payload")
-            is BoundaryTypes.Kind.InputSnapshot -> CodeBlock.of("%L.inputSnapshot(%L, %L)\n", writer, expression, kind.maximumBytes)
-            BoundaryTypes.Kind.UnitT -> CodeBlock.of("")
-            is BoundaryTypes.Kind.RecordT -> writeEncodedRecord(kind, writer, expression, names, isLocalVariable)
-            is BoundaryTypes.Kind.ListT -> writeEncodedList(kind, writer, expression, names)
-            is BoundaryTypes.Kind.MapT -> writeEncodedMap(kind, writer, expression, names)
+            is Kind.EnumT -> CodeBlock.of("%L.string(%L.name)\n", writer, expression)
+            Kind.ReadFd -> error("ReadFd is not encoded in the payload")
+            is Kind.InputSnapshot -> CodeBlock.of("%L.inputSnapshot(%L, %L)\n", writer, expression, kind.maximumBytes)
+            Kind.UnitT -> CodeBlock.of("")
+            is Kind.RecordT -> writeEncodedRecord(kind, writer, expression, names, isLocalVariable)
+            is Kind.ListT -> writeEncodedList(kind, writer, expression, names)
+            is Kind.MapT -> writeEncodedMap(kind, writer, expression, names)
         }
     }
 
     private fun writeEncodedRecord(
-        kind: BoundaryTypes.Kind.RecordT,
+        kind: Kind.RecordT,
         writer: CodeBlock,
         expression: CodeBlock,
         names: NameAllocator,
@@ -109,7 +113,7 @@ internal object PortalCodecEmitter {
     }
 
     private fun writeEncodedList(
-        kind: BoundaryTypes.Kind.ListT,
+        kind: Kind.ListT,
         writer: CodeBlock,
         expression: CodeBlock,
         names: NameAllocator,
@@ -134,7 +138,7 @@ internal object PortalCodecEmitter {
     }
 
     private fun writeEncodedMap(
-        kind: BoundaryTypes.Kind.MapT,
+        kind: Kind.MapT,
         writer: CodeBlock,
         expression: CodeBlock,
         names: NameAllocator,
@@ -172,66 +176,66 @@ internal object PortalCodecEmitter {
     }
 
     private fun writeEncodedScalar(
-        kind: BoundaryTypes.Kind,
+        kind: Kind,
         writer: CodeBlock,
         expression: CodeBlock,
     ): CodeBlock =
         when (kind) {
-            BoundaryTypes.Kind.BooleanT -> CodeBlock.of("%L.boolean(%L)\n", writer, expression)
-            BoundaryTypes.Kind.ByteT -> CodeBlock.of("%L.byte(%L)\n", writer, expression)
-            BoundaryTypes.Kind.ShortT -> CodeBlock.of("%L.short(%L)\n", writer, expression)
-            BoundaryTypes.Kind.IntT -> CodeBlock.of("%L.int(%L)\n", writer, expression)
-            BoundaryTypes.Kind.LongT -> CodeBlock.of("%L.long(%L)\n", writer, expression)
-            BoundaryTypes.Kind.FloatT -> CodeBlock.of("%L.float(%L)\n", writer, expression)
-            BoundaryTypes.Kind.DoubleT -> CodeBlock.of("%L.double(%L)\n", writer, expression)
-            BoundaryTypes.Kind.CharT -> CodeBlock.of("%L.char(%L)\n", writer, expression)
-            BoundaryTypes.Kind.StringT -> CodeBlock.of("%L.string(%L)\n", writer, expression)
-            BoundaryTypes.Kind.BytesT -> CodeBlock.of("%L.bytes(%L)\n", writer, expression)
-            is BoundaryTypes.Kind.EnumT,
-            BoundaryTypes.Kind.ReadFd,
-            is BoundaryTypes.Kind.InputSnapshot,
-            BoundaryTypes.Kind.UuidT,
-            BoundaryTypes.Kind.InstantT,
-            BoundaryTypes.Kind.BigDecimalT,
-            BoundaryTypes.Kind.UnitT,
-            is BoundaryTypes.Kind.RecordT,
-            is BoundaryTypes.Kind.ListT,
-            is BoundaryTypes.Kind.MapT,
+            Kind.BooleanT -> CodeBlock.of("%L.boolean(%L)\n", writer, expression)
+            Kind.ByteT -> CodeBlock.of("%L.byte(%L)\n", writer, expression)
+            Kind.ShortT -> CodeBlock.of("%L.short(%L)\n", writer, expression)
+            Kind.IntT -> CodeBlock.of("%L.int(%L)\n", writer, expression)
+            Kind.LongT -> CodeBlock.of("%L.long(%L)\n", writer, expression)
+            Kind.FloatT -> CodeBlock.of("%L.float(%L)\n", writer, expression)
+            Kind.DoubleT -> CodeBlock.of("%L.double(%L)\n", writer, expression)
+            Kind.CharT -> CodeBlock.of("%L.char(%L)\n", writer, expression)
+            Kind.StringT -> CodeBlock.of("%L.string(%L)\n", writer, expression)
+            Kind.BytesT -> CodeBlock.of("%L.bytes(%L)\n", writer, expression)
+            is Kind.EnumT,
+            Kind.ReadFd,
+            is Kind.InputSnapshot,
+            Kind.UuidT,
+            Kind.InstantT,
+            Kind.BigDecimalT,
+            Kind.UnitT,
+            is Kind.RecordT,
+            is Kind.ListT,
+            is Kind.MapT,
             -> error("non-scalar portal boundary kind: $kind")
         }
 
     private fun propertyRead(
         receiver: CodeBlock,
-        component: BoundaryTypes.Kind.Component,
+        component: Kind.Component,
     ): CodeBlock =
         when (component.reader) {
-            is BoundaryTypes.Kind.Reader.KotlinProperty -> CodeBlock.of("%L.%N", receiver, component.reader.name)
-            is BoundaryTypes.Kind.Reader.Field -> CodeBlock.of("%L.%N", receiver, component.reader.name)
-            is BoundaryTypes.Kind.Reader.Method -> CodeBlock.of("%L.%N()", receiver, component.reader.name)
+            is Kind.Reader.KotlinProperty -> CodeBlock.of("%L.%N", receiver, component.reader.name)
+            is Kind.Reader.Field -> CodeBlock.of("%L.%N", receiver, component.reader.name)
+            is Kind.Reader.Method -> CodeBlock.of("%L.%N()", receiver, component.reader.name)
         }
 
-    fun containsRecord(kind: BoundaryTypes.Kind): Boolean =
+    fun containsRecord(kind: Kind): Boolean =
         when (kind) {
-            is BoundaryTypes.Kind.RecordT -> true
-            is BoundaryTypes.Kind.ListT -> containsRecord(kind.element)
-            is BoundaryTypes.Kind.MapT -> containsRecord(kind.key) || containsRecord(kind.value)
-            BoundaryTypes.Kind.BooleanT,
-            BoundaryTypes.Kind.ByteT,
-            BoundaryTypes.Kind.ShortT,
-            BoundaryTypes.Kind.IntT,
-            BoundaryTypes.Kind.LongT,
-            BoundaryTypes.Kind.FloatT,
-            BoundaryTypes.Kind.DoubleT,
-            BoundaryTypes.Kind.CharT,
-            BoundaryTypes.Kind.StringT,
-            BoundaryTypes.Kind.BytesT,
-            BoundaryTypes.Kind.UuidT,
-            BoundaryTypes.Kind.InstantT,
-            BoundaryTypes.Kind.BigDecimalT,
-            is BoundaryTypes.Kind.EnumT,
-            BoundaryTypes.Kind.ReadFd,
-            is BoundaryTypes.Kind.InputSnapshot,
-            BoundaryTypes.Kind.UnitT,
+            is Kind.RecordT -> true
+            is Kind.ListT -> containsRecord(kind.element)
+            is Kind.MapT -> containsRecord(kind.key) || containsRecord(kind.value)
+            Kind.BooleanT,
+            Kind.ByteT,
+            Kind.ShortT,
+            Kind.IntT,
+            Kind.LongT,
+            Kind.FloatT,
+            Kind.DoubleT,
+            Kind.CharT,
+            Kind.StringT,
+            Kind.BytesT,
+            Kind.UuidT,
+            Kind.InstantT,
+            Kind.BigDecimalT,
+            is Kind.EnumT,
+            Kind.ReadFd,
+            is Kind.InputSnapshot,
+            Kind.UnitT,
             -> false
         }
 
@@ -240,7 +244,7 @@ internal object PortalCodecEmitter {
      * the entire message. The broker also releases healthy workers before invoking the closure.
      */
     fun decodeDeferred(
-        kind: BoundaryTypes.Kind,
+        kind: Kind,
         reader: CodeBlock,
         nullable: Boolean = false,
         kotlinType: KType? = null,
@@ -263,8 +267,8 @@ internal object PortalCodecEmitter {
                 .build()
         }
         return when (kind) {
-            is BoundaryTypes.Kind.RecordT -> decodeDeferredRecord(kind, reader, names)
-            is BoundaryTypes.Kind.ListT -> {
+            is Kind.RecordT -> decodeDeferredRecord(kind, reader, resolvedKotlinType, names)
+            is Kind.ListT -> {
                 val elementKotlinType = resolvedKotlinType?.arguments?.singleOrNull()?.type
                 val itemsName = names.newName("items", Any())
                 val itemVar = names.newName("item", Any())
@@ -283,34 +287,36 @@ internal object PortalCodecEmitter {
                     .add("}")
                     .build()
             }
-            is BoundaryTypes.Kind.MapT -> decodeDeferredMap(kind, reader, resolvedKotlinType, bindings, names)
-            BoundaryTypes.Kind.BooleanT,
-            BoundaryTypes.Kind.ByteT,
-            BoundaryTypes.Kind.ShortT,
-            BoundaryTypes.Kind.IntT,
-            BoundaryTypes.Kind.LongT,
-            BoundaryTypes.Kind.FloatT,
-            BoundaryTypes.Kind.DoubleT,
-            BoundaryTypes.Kind.CharT,
-            BoundaryTypes.Kind.StringT,
-            BoundaryTypes.Kind.BytesT,
-            BoundaryTypes.Kind.UuidT,
-            BoundaryTypes.Kind.InstantT,
-            BoundaryTypes.Kind.BigDecimalT,
-            is BoundaryTypes.Kind.EnumT,
-            BoundaryTypes.Kind.ReadFd,
-            is BoundaryTypes.Kind.InputSnapshot,
-            BoundaryTypes.Kind.UnitT,
+            is Kind.MapT -> decodeDeferredMap(kind, reader, resolvedKotlinType, bindings, names)
+            Kind.BooleanT,
+            Kind.ByteT,
+            Kind.ShortT,
+            Kind.IntT,
+            Kind.LongT,
+            Kind.FloatT,
+            Kind.DoubleT,
+            Kind.CharT,
+            Kind.StringT,
+            Kind.BytesT,
+            Kind.UuidT,
+            Kind.InstantT,
+            Kind.BigDecimalT,
+            is Kind.EnumT,
+            Kind.ReadFd,
+            is Kind.InputSnapshot,
+            Kind.UnitT,
             -> error("deferred decode requested for non-record portal boundary kind: $kind")
         }
     }
 
     private fun decodeDeferredRecord(
-        kind: BoundaryTypes.Kind.RecordT,
+        kind: Kind.RecordT,
         reader: CodeBlock,
+        resolvedKotlinType: KType?,
         names: NameAllocator,
     ): CodeBlock {
         val componentVars = kind.components.associateWith { component -> names.newName(component.name) }
+        val compKotlinTypes = resolveComponentKotlinTypes(resolvedKotlinType)
         return CodeBlock
             .builder()
             .add("run {\n")
@@ -318,10 +324,11 @@ internal object PortalCodecEmitter {
             .apply {
                 kind.components.forEach { component ->
                     val compName = componentVars.getValue(component)
+                    val compKotlinType = compKotlinTypes[component.name]
                     val rhs = if (containsRecord(component.kind)) {
-                        decodeDeferred(component.kind, reader, kotlinType = component.kotlinType, names = names)
+                        decodeDeferred(component.kind, reader, kotlinType = compKotlinType, names = names)
                     } else {
-                        decode(component.kind, reader, kotlinType = component.kotlinType)
+                        decode(component.kind, reader, kotlinType = compKotlinType)
                     }
                     add("val %N = %L.inContext(%S) { %L }\n", compName, reader, component.name, rhs)
                 }
@@ -329,7 +336,7 @@ internal object PortalCodecEmitter {
                     val compName = componentVars.getValue(component)
                     if (containsRecord(component.kind)) CodeBlock.of("%N()", compName) else CodeBlock.of("%N", compName)
                 }
-                add("({ %T(", kind.typeName)
+                add("({ %T(", kind.typeName.toKotlinPoetClassName())
                 add(ctorArgs.joinToCode())
                 add(") })\n")
             }.unindent()
@@ -337,8 +344,17 @@ internal object PortalCodecEmitter {
             .build()
     }
 
+    private fun resolveComponentKotlinTypes(resolvedKotlinType: KType?): Map<String, KType> {
+        val kClass = resolvedKotlinType?.classifier as? KClass<*> ?: return emptyMap()
+        val ctor = kClass.primaryConstructor ?: kClass.constructors.singleOrNull { it.parameters.isNotEmpty() } ?: return emptyMap()
+        return ctor.parameters
+            .filter { it.kind == KParameter.Kind.VALUE }
+            .mapNotNull { param -> param.name?.let { it to param.type } }
+            .toMap()
+    }
+
     private fun decodeDeferredMap(
-        kind: BoundaryTypes.Kind.MapT,
+        kind: Kind.MapT,
         reader: CodeBlock,
         resolvedKotlinType: KType?,
         bindings: Map<KTypeParameter, KType>,
@@ -381,7 +397,7 @@ internal object PortalCodecEmitter {
     }
 
     fun decode(
-        kind: BoundaryTypes.Kind,
+        kind: Kind,
         reader: CodeBlock,
         nullable: Boolean = false,
         kotlinType: KType? = null,
@@ -396,26 +412,26 @@ internal object PortalCodecEmitter {
             )
         }
         return when (kind) {
-            BoundaryTypes.Kind.BooleanT,
-            BoundaryTypes.Kind.ByteT,
-            BoundaryTypes.Kind.ShortT,
-            BoundaryTypes.Kind.IntT,
-            BoundaryTypes.Kind.LongT,
-            BoundaryTypes.Kind.FloatT,
-            BoundaryTypes.Kind.DoubleT,
-            BoundaryTypes.Kind.CharT,
-            BoundaryTypes.Kind.StringT,
-            BoundaryTypes.Kind.BytesT,
+            Kind.BooleanT,
+            Kind.ByteT,
+            Kind.ShortT,
+            Kind.IntT,
+            Kind.LongT,
+            Kind.FloatT,
+            Kind.DoubleT,
+            Kind.CharT,
+            Kind.StringT,
+            Kind.BytesT,
             -> decodeScalar(kind, reader)
-            BoundaryTypes.Kind.UuidT -> CodeBlock.of("%L.uuid()", reader)
-            BoundaryTypes.Kind.InstantT -> CodeBlock.of("%L.instant()", reader)
-            BoundaryTypes.Kind.BigDecimalT -> CodeBlock.of("%L.bigDecimal()", reader)
-            is BoundaryTypes.Kind.EnumT -> CodeBlock.of("%L.enumValue(%T::class.java)", reader, kind.typeName)
-            BoundaryTypes.Kind.ReadFd -> error("ReadFd is taken from granted FDs")
-            is BoundaryTypes.Kind.InputSnapshot -> CodeBlock.of("%L.bytes().inputStream()", reader)
-            BoundaryTypes.Kind.UnitT -> CodeBlock.of("Unit")
-            is BoundaryTypes.Kind.RecordT -> error("record decoding requires deferred construction")
-            is BoundaryTypes.Kind.ListT -> {
+            Kind.UuidT -> CodeBlock.of("%L.uuid()", reader)
+            Kind.InstantT -> CodeBlock.of("%L.instant()", reader)
+            Kind.BigDecimalT -> CodeBlock.of("%L.bigDecimal()", reader)
+            is Kind.EnumT -> CodeBlock.of("%L.enumValue(%T::class.java)", reader, kind.typeName.toKotlinPoetClassName())
+            Kind.ReadFd -> error("ReadFd is taken from granted FDs")
+            is Kind.InputSnapshot -> CodeBlock.of("%L.bytes().inputStream()", reader)
+            Kind.UnitT -> CodeBlock.of("Unit")
+            is Kind.RecordT -> error("record decoding requires deferred construction")
+            is Kind.ListT -> {
                 val elementKotlinType = resolvedKotlinType?.arguments?.singleOrNull()?.type
                 val suffix = if (isMutableKotlinCollection(resolvedKotlinType, "kotlin.collections.MutableList")) ".toMutableList()" else ""
                 CodeBlock.of(
@@ -424,7 +440,7 @@ internal object PortalCodecEmitter {
                     decode(kind.element, reader, kotlinType = elementKotlinType, bindings = bindings),
                 )
             }
-            is BoundaryTypes.Kind.MapT -> {
+            is Kind.MapT -> {
                 val keyKotlinType = resolvedKotlinType?.arguments?.getOrNull(0)?.type
                 val valueKotlinType = resolvedKotlinType?.arguments?.getOrNull(1)?.type
                 val method = if (isMutableKotlinCollection(resolvedKotlinType, "kotlin.collections.MutableMap")) "mutableMap" else "map"
@@ -439,30 +455,30 @@ internal object PortalCodecEmitter {
     }
 
     private fun decodeScalar(
-        kind: BoundaryTypes.Kind,
+        kind: Kind,
         reader: CodeBlock,
     ): CodeBlock =
         when (kind) {
-            BoundaryTypes.Kind.BooleanT -> CodeBlock.of("%L.boolean()", reader)
-            BoundaryTypes.Kind.ByteT -> CodeBlock.of("%L.byte()", reader)
-            BoundaryTypes.Kind.ShortT -> CodeBlock.of("%L.short()", reader)
-            BoundaryTypes.Kind.IntT -> CodeBlock.of("%L.int()", reader)
-            BoundaryTypes.Kind.LongT -> CodeBlock.of("%L.long()", reader)
-            BoundaryTypes.Kind.FloatT -> CodeBlock.of("%L.float()", reader)
-            BoundaryTypes.Kind.DoubleT -> CodeBlock.of("%L.double()", reader)
-            BoundaryTypes.Kind.CharT -> CodeBlock.of("%L.char()", reader)
-            BoundaryTypes.Kind.StringT -> CodeBlock.of("%L.string()", reader)
-            BoundaryTypes.Kind.BytesT -> CodeBlock.of("%L.bytes()", reader)
-            is BoundaryTypes.Kind.EnumT,
-            BoundaryTypes.Kind.ReadFd,
-            is BoundaryTypes.Kind.InputSnapshot,
-            BoundaryTypes.Kind.UuidT,
-            BoundaryTypes.Kind.InstantT,
-            BoundaryTypes.Kind.BigDecimalT,
-            BoundaryTypes.Kind.UnitT,
-            is BoundaryTypes.Kind.RecordT,
-            is BoundaryTypes.Kind.ListT,
-            is BoundaryTypes.Kind.MapT,
+            Kind.BooleanT -> CodeBlock.of("%L.boolean()", reader)
+            Kind.ByteT -> CodeBlock.of("%L.byte()", reader)
+            Kind.ShortT -> CodeBlock.of("%L.short()", reader)
+            Kind.IntT -> CodeBlock.of("%L.int()", reader)
+            Kind.LongT -> CodeBlock.of("%L.long()", reader)
+            Kind.FloatT -> CodeBlock.of("%L.float()", reader)
+            Kind.DoubleT -> CodeBlock.of("%L.double()", reader)
+            Kind.CharT -> CodeBlock.of("%L.char()", reader)
+            Kind.StringT -> CodeBlock.of("%L.string()", reader)
+            Kind.BytesT -> CodeBlock.of("%L.bytes()", reader)
+            is Kind.EnumT,
+            Kind.ReadFd,
+            is Kind.InputSnapshot,
+            Kind.UuidT,
+            Kind.InstantT,
+            Kind.BigDecimalT,
+            Kind.UnitT,
+            is Kind.RecordT,
+            is Kind.ListT,
+            is Kind.MapT,
             -> error("non-scalar portal boundary kind: $kind")
         }
 }

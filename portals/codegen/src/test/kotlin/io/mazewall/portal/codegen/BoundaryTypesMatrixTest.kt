@@ -1,8 +1,10 @@
 package io.mazewall.portal.codegen
 
-import com.squareup.kotlinpoet.ClassName
 import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalInputSnapshotAdapter
+import io.mazewall.portal.spi.schema.BoundaryTypeName
+import io.mazewall.portal.spi.schema.BoundaryTypes.Kind
+import io.mazewall.portal.spi.schema.BoundaryTypes.PathContext
 import org.jetbrains.annotations.Nullable
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -156,25 +158,25 @@ class BoundaryTypesMatrixTest {
 
     @Test
     fun `kindOf handles Class and Type overloads for scalars unit ReadFd and enums`() {
-        assertEquals(BoundaryTypes.Kind.UnitT, BoundaryTypes.kindOf(Void.TYPE))
-        assertEquals(BoundaryTypes.Kind.UnitT, BoundaryTypes.kindOf(Void::class.java))
-        assertEquals(BoundaryTypes.Kind.ReadFd, BoundaryTypes.kindOf(Capability.ReadFd::class.java))
-        assertEquals(BoundaryTypes.Kind.StringT, BoundaryTypes.kindOf(String::class.java))
-        assertEquals(BoundaryTypes.Kind.UuidT, BoundaryTypes.kindOf(UUID::class.java))
-        assertEquals(BoundaryTypes.Kind.InstantT, BoundaryTypes.kindOf(Instant::class.java))
-        assertEquals(BoundaryTypes.Kind.BigDecimalT, BoundaryTypes.kindOf(BigDecimal::class.java))
-        assertEquals(BoundaryTypes.Kind.BytesT, BoundaryTypes.kindOf(ByteArray::class.java))
+        assertEquals(Kind.UnitT, BoundaryTypes.kindOf(Void.TYPE))
+        assertEquals(Kind.UnitT, BoundaryTypes.kindOf(Void::class.java))
+        assertEquals(Kind.ReadFd, BoundaryTypes.kindOf(Capability.ReadFd::class.java))
+        assertEquals(Kind.StringT, BoundaryTypes.kindOf(String::class.java))
+        assertEquals(Kind.UuidT, BoundaryTypes.kindOf(UUID::class.java))
+        assertEquals(Kind.InstantT, BoundaryTypes.kindOf(Instant::class.java))
+        assertEquals(Kind.BigDecimalT, BoundaryTypes.kindOf(BigDecimal::class.java))
+        assertEquals(Kind.BytesT, BoundaryTypes.kindOf(ByteArray::class.java))
 
-        val enumKind = assertIs<BoundaryTypes.Kind.EnumT>(BoundaryTypes.kindOf(SampleColor::class.java))
+        val enumKind = assertIs<Kind.EnumT>(BoundaryTypes.kindOf(SampleColor::class.java))
         assertEquals(listOf("BLUE", "RED"), enumKind.wireNames)
 
-        val listKind = assertIs<BoundaryTypes.Kind.ListT>(BoundaryTypes.kindOf(paramType("listOfStrings")))
-        assertEquals(BoundaryTypes.Kind.StringT, listKind.element)
+        val listKind = assertIs<Kind.ListT>(BoundaryTypes.kindOf(paramType("listOfStrings")))
+        assertEquals(Kind.StringT, listKind.element)
     }
 
     @Test
     fun `PathContext formats unspecified return parameter and nested field paths`() {
-        val unspecified = BoundaryTypes.PathContext.unspecified("root")
+        val unspecified = PathContext.unspecified("root")
         assertEquals("root", unspecified.toString())
         assertEquals(
             "root.a.[].{key}.{value}",
@@ -186,25 +188,25 @@ class BoundaryTypesMatrixTest {
             .toString(),
         )
 
-        val param = BoundaryTypes.PathContext.parameter("Svc", "call", "req").field("name")
+        val param = PathContext.parameter("Svc", "call", "req").field("name")
         assertEquals("Svc.call.req.name (Svc.call parameter req field name)", param.toString())
 
-        val ret = BoundaryTypes.PathContext.returnType("Svc", "call")
+        val ret = PathContext.returnType("Svc", "call")
         assertEquals("Svc.call.return (Svc.call return)", ret.toString())
     }
 
     @Test
     fun `validates InputSnapshot and RecordT invariants and non-InputStream snapshot rejection`() {
-        assertFailsWith<IllegalArgumentException> { BoundaryTypes.Kind.InputSnapshot(-1) }
-        assertEquals(0, BoundaryTypes.Kind.InputSnapshot(0).maximumBytes)
+        assertFailsWith<IllegalArgumentException> { Kind.InputSnapshot(-1) }
+        assertEquals(0, Kind.InputSnapshot(0).maximumBytes)
         assertFailsWith<IllegalArgumentException> {
-            BoundaryTypes.Kind.RecordT(ClassName("pkg", "Empty"), emptyList())
+            Kind.RecordT(BoundaryTypeName("pkg", listOf("Empty")), emptyList())
         }
 
-        val ctx = BoundaryTypes.PathContext.parameter("Svc", "upload", "data")
+        val ctx = PathContext.parameter("Svc", "upload", "data")
         val snapshot = PortalInputSnapshotAdapter(64)
         val ok = BoundaryTypes.kindOfParameter(InputStream::class.java, ctx, snapshot)
-        assertEquals(BoundaryTypes.Kind.InputSnapshot(64), ok)
+        assertEquals(Kind.InputSnapshot(64), ok)
 
         val bad = assertFailsWith<IllegalArgumentException> {
             BoundaryTypes.kindOfParameter(String::class.java, ctx, snapshot)
@@ -214,7 +216,7 @@ class BoundaryTypesMatrixTest {
 
     @Test
     fun `rejects schema nesting depth above 32`() {
-        var ctx = BoundaryTypes.PathContext.unspecified("root")
+        var ctx = PathContext.unspecified("root")
         repeat(33) { index -> ctx = ctx.field("f$index") }
         val failure = assertFailsWith<IllegalArgumentException> {
             BoundaryTypes.kindOfValue(String::class.java, ctx)
@@ -293,17 +295,17 @@ class BoundaryTypesMatrixTest {
 
     @Test
     fun `supports public field reader boolean is-prefix accessor and boxed Boolean`() {
-        val fieldRecord = assertIs<BoundaryTypes.Kind.RecordT>(BoundaryTypes.kindOfValue(PublicFieldDto::class.java))
-        assertEquals(BoundaryTypes.Kind.Reader.Field("label"), fieldRecord.components.single().reader)
+        val fieldRecord = assertIs<Kind.RecordT>(BoundaryTypes.kindOfValue(PublicFieldDto::class.java))
+        assertEquals(Kind.Reader.Field("label"), fieldRecord.components.single().reader)
 
-        val boolProp = assertIs<BoundaryTypes.Kind.RecordT>(BoundaryTypes.kindOfValue(BooleanIsPropertyDto::class.java))
-        assertEquals(BoundaryTypes.Kind.Reader.KotlinProperty("isEnabled"), boolProp.components.single().reader)
+        val boolProp = assertIs<Kind.RecordT>(BoundaryTypes.kindOfValue(BooleanIsPropertyDto::class.java))
+        assertEquals(Kind.Reader.KotlinProperty("isEnabled"), boolProp.components.single().reader)
 
-        val boolMethod = assertIs<BoundaryTypes.Kind.RecordT>(BoundaryTypes.kindOfValue(ExplicitBooleanGetterDto::class.java))
-        assertEquals(BoundaryTypes.Kind.Reader.Method("isActive"), boolMethod.components.single().reader)
+        val boolMethod = assertIs<Kind.RecordT>(BoundaryTypes.kindOfValue(ExplicitBooleanGetterDto::class.java))
+        assertEquals(Kind.Reader.Method("isActive"), boolMethod.components.single().reader)
 
-        val boxedBool = assertIs<BoundaryTypes.Kind.RecordT>(BoundaryTypes.kindOfValue(BoxedBooleanDto::class.java))
-        assertEquals(BoundaryTypes.Kind.BooleanT, boxedBool.components.single().kind)
+        val boxedBool = assertIs<Kind.RecordT>(BoundaryTypes.kindOfValue(BoxedBooleanDto::class.java))
+        assertEquals(Kind.BooleanT, boxedBool.components.single().kind)
     }
 
     @Test
