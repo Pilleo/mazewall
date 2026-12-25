@@ -5,6 +5,7 @@ import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalInvocationEvidence
 import io.mazewall.portal.PortalInvocationTiming
 import io.mazewall.portal.PortalRemoteCallException
+import io.mazewall.portal.PortalWorkerCrashReport
 import io.mazewall.portal.ProcessBroker
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalGrantTransfer
@@ -82,18 +83,18 @@ internal fun <T> callAdmittedFlow(
                 ),
         )
     } catch (e: PortalCallException) {
-        retireUnreturnedSlot(returnedToPool, slot, e, context.scheduleRecycle)
+        retireUnreturnedSlot(returnedToPool, slot, e, context.destroySlotNow, context.scheduleRecycle)?.let(e::attachWorkerCrash)
         raiseBrokerFailure(e)
     } catch (interrupted: InterruptedException) {
         handleInterruptedCall(
-            onCleanup = { retireUnreturnedSlot(returnedToPool, slot, interrupted, context.scheduleRecycle) },
+            onCleanup = { val _ = retireUnreturnedSlot(returnedToPool, slot, interrupted, context.destroySlotNow, context.scheduleRecycle) },
             interrupted = interrupted,
         )
     } catch (expectedRpcFailure: Exception) {
         val transportFailure = PortalBrokerCallMachine.evaluate(callState, PortalBrokerCallEvent.TransportFailed)
         check(transportFailure.state == PortalBrokerCallState.Failed)
-        retireUnreturnedSlot(returnedToPool, slot, expectedRpcFailure, context.scheduleRecycle)
-        throw PortalCallException("portal RPC failed", cause = expectedRpcFailure)
+        val crash = retireUnreturnedSlot(returnedToPool, slot, expectedRpcFailure, context.destroySlotNow, context.scheduleRecycle)
+        throw PortalCallException("portal RPC failed", cause = expectedRpcFailure, workerCrash = crash)
     } catch (fatal: Error) {
         retireFatalUnreturnedSlot(returnedToPool, slot, fatal, context.destroySlotNow, context.scheduleRecycle)
     } finally {
@@ -161,21 +162,40 @@ private fun <T> executeCheckedOutRpc(
         },
         onRemoteError = { failure ->
             hooks.releaseWorker()
-            throw PortalRemoteCallException(failure.type, failure.message)
+            throw PortalRemoteCallException(failure.type, failure.message, failure.stackSummary)
         },
     )
 }
 
+@Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Preserve primary RPC failure while letting maintenance retry transient cleanup Exceptions; Errors propagate.
 private fun retireUnreturnedSlot(
     returnedToPool: Boolean,
     slot: WorkerSlot,
     cause: Throwable,
+    destroySlotNow: (WorkerSlot) -> Boolean,
     scheduleRecycle: (WorkerSlot, RecycleReason) -> Unit,
-) {
-    if (returnedToPool) return
+): PortalWorkerCrashReport? {
+    if (returnedToPool) return null
     PortalInvocationRetirement.retain(slot.retired, cause)
-    scheduleRecycle(slot, recycleReasonFor(slot.process.isAlive, cause))
+    val reason = recycleReasonFor(slot.process.isAlive, cause)
+    if (reason == RecycleReason.WORKER_FAILURE) {
+        slot.crash.retirementReason = SlotRetirementReason.WORKER_FAILURE
+        if (slot.crash.failureReason == null) {
+            slot.crash.failureReason = (cause.message ?: cause.javaClass.simpleName).take(MAX_CRASH_REASON_CHARS)
+        }
+        try {
+            val _ = destroySlotNow(slot)
+        } catch (cleanupFailure: Exception) {
+            if (cleanupFailure !== cause) cause.addSuppressed(cleanupFailure)
+        }
+    } else if (slot.crash.retirementReason != SlotRetirementReason.WORKER_FAILURE) {
+        slot.crash.retirementReason = SlotRetirementReason.CALLER_TIMEOUT
+    }
+    scheduleRecycle(slot, reason)
+    return slot.crash.report.get()
 }
+
+private const val MAX_CRASH_REASON_CHARS = 512
 
 internal fun recycleReasonFor(
     processAlive: Boolean,
@@ -195,6 +215,10 @@ private fun retireFatalUnreturnedSlot(
     scheduleRecycle: (WorkerSlot, RecycleReason) -> Unit,
 ): Nothing {
     if (returnedToPool) raiseBrokerFailure(fatal)
+    slot.crash.retirementReason = SlotRetirementReason.WORKER_FAILURE
+    if (slot.crash.failureReason == null) {
+        slot.crash.failureReason = (fatal.message ?: fatal.javaClass.simpleName).take(MAX_CRASH_REASON_CHARS)
+    }
     PortalInvocationRetirement.retain(slot.retired, fatal)
     val retirement = io.mazewall.platform.fd
         .ResourceRetirement()

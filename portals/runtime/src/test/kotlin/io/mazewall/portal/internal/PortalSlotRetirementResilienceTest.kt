@@ -10,6 +10,7 @@ import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
 import io.mazewall.portal.PortalCgroupUnavailableException
+import io.mazewall.portal.PortalCgroupUsage
 import io.mazewall.portal.PortalInstanceMode
 import io.mazewall.portal.PortalRestartBudget
 import io.mazewall.portal.PortalWorkerLifecycle
@@ -316,7 +317,7 @@ class PortalSlotRetirementResilienceTest {
         )
         val lifecycle = AtomicReference<ProcessBrokerLifecycle>(ProcessBrokerLifecycle.Running)
         val logger = Logger.getLogger("PortalSlotRetirementResilienceTest")
-        val destroyer = SlotDestroyer(RealSocketManager, cgroups, registries, logger) {}
+        val destroyer = SlotDestroyer(RealSocketManager, cgroups, registries, logger, onRetiredLifecycle = {})
         lateinit var harness: OwnershipHarness
         val ownership = WorkerOwnership(
             policy = PortalBrokerPolicy(
@@ -383,6 +384,8 @@ class PortalSlotRetirementResilienceTest {
         override val isAlive: Boolean = false
         override val output: InputStream = ByteArrayInputStream(byteArrayOf())
 
+        override fun exitCodeOrNull(): Int? = null
+
         override fun terminate(deadline: Deadline?) = Unit
 
         override fun awaitExit(
@@ -410,7 +413,7 @@ class PortalSlotRetirementResilienceTest {
                 maxTasks: Int,
             ) = error("unused")
 
-            override fun sample(handle: PortalCgroupHandle) = error("unused")
+            override fun sample(handle: PortalCgroupHandle): PortalCgroupUsage = PortalCgroupUsage(handle.directory.toString(), null, emptyMap(), null)
 
             override fun release(handle: PortalCgroupHandle) = onRelease(handle)
         }

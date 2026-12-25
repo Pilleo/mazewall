@@ -187,9 +187,14 @@ public class ProcessBroker internal constructor(
         lifecycleGate = Any(),
     )
     private val startupRetirement = StartupRetirement(sockets, cgroupController, logger)
-    private val slotDestroyer = SlotDestroyer(sockets, cgroupController, registries, logger) { retiredLifecycle ->
-        observationRef.updateAndGet { it.copy(workerLifecycle = retiredLifecycle) }
-    }
+    private val slotDestroyer = SlotDestroyer(
+        sockets,
+        cgroupController,
+        registries,
+        logger,
+        { lifecycle -> observationRef.updateAndGet { it.copy(workerLifecycle = lifecycle, retirementCount = it.retirementCount + 1L) } },
+        { report -> observationRef.updateAndGet { it.copy(crashCount = it.crashCount + 1L, oomKillCount = if (report.oomKilled) it.oomKillCount + 1L else it.oomKillCount, lastCrash = report) } },
+    )
     private val workerOwnership = WorkerOwnership(
         policy = policy,
         registries = registries,
@@ -268,6 +273,10 @@ public class ProcessBroker internal constructor(
         val invocation: PortalInvocationTiming? = null,
         val workerLifecycle: PortalWorkerLifecycle = PortalWorkerLifecycle.notStarted(),
         val generation: ExecutionGeneration = ExecutionGeneration.Unavailable,
+        val retirementCount: Long = 0L,
+        val oomKillCount: Long = 0L,
+        val crashCount: Long = 0L,
+        val lastCrash: PortalWorkerCrashReport? = null,
     )
 
     private data class BrokerRuntimeState(
@@ -459,13 +468,10 @@ public class ProcessBroker internal constructor(
         get() = registries.trackedSlots.mapNotNull { slot -> slot.process.takeIf(PortalWorkerLaunchHandle::isAlive)?.brokerPid }.sorted()
 
     internal fun health(baseline: PortalServiceHealth): PortalServiceHealth {
-        val (workerLifecycle, pids) = synchronized(registries.lifecycleGate) { observationRef.get().workerLifecycle to workerPids }
-        return baseline.copy(
-            cgroupUsage = cgroupUsage,
-            lastWorkerLifecycle = workerLifecycle,
-            workerPids = pids,
-            lastInvocation = observationRef.get().invocation,
-        )
+        val (obs, pids) = synchronized(registries.lifecycleGate) { observationRef.get() to workerPids }
+        return baseline
+            .copy(cgroupUsage = cgroupUsage, lastWorkerLifecycle = obs.workerLifecycle, workerPids = pids, lastInvocation = obs.invocation)
+            .withLifecycleDiagnostics(spawned.get().toLong(), obs.retirementCount, obs.oomKillCount, obs.crashCount, obs.lastCrash)
     }
 
     internal fun asHandle(): PortalBrokerHandle = PortalBrokerHandle(this)

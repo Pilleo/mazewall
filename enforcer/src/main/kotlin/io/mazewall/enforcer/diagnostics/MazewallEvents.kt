@@ -32,6 +32,21 @@ public object MazewallEvents {
         override val timestampMillis: Long = System.currentTimeMillis()
     }
 
+    /** Structured crash diagnostics emitted once when a portal worker dies or fails retirement. */
+    public data class PortalWorkerCrashed(
+        val pid: Long,
+        val exitCode: Int?,
+        val signal: Int?,
+        val oomKilled: Boolean,
+        val memoryPeakBytes: Long?,
+        val reason: String,
+        val lastOutputLines: List<String>,
+        val truncatedLines: Long,
+        val droppedLines: Long,
+    ) : Event {
+        override val timestampMillis: Long = System.currentTimeMillis()
+    }
+
     public data class FallbackEngaged(
         val behaviorName: String,
         val reason: String,

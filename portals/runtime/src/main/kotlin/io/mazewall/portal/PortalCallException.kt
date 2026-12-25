@@ -14,16 +14,40 @@ public open class PortalCallException(
     message: String,
     public val evidence: PortalInvocationEvidence = PortalInvocationEvidence.UNKNOWN_COMPLETION,
     cause: Throwable? = null,
-) : MazewallException(message, cause)
+    workerCrash: PortalWorkerCrashReport? = null,
+) : MazewallException(message, cause) {
+    @Volatile
+    private var attachedCrash: PortalWorkerCrashReport? = workerCrash
+
+    public val workerCrash: PortalWorkerCrashReport? get() = attachedCrash
+
+    internal fun attachWorkerCrash(report: PortalWorkerCrashReport) {
+        if (attachedCrash == null) attachedCrash = report
+    }
+}
 
 /** A worker completed the call by throwing an exception; it is not a transport or containment failure. */
 public class PortalRemoteCallException(
     public val remoteType: String,
     public val remoteMessage: String,
+    stackSummary: List<String> = emptyList(),
 ) : PortalCallException(
-        "portal worker threw $remoteType: $remoteMessage",
+        formatRemoteMessage(remoteType, remoteMessage, stackSummary),
         PortalInvocationEvidence.COMPLETED,
-    )
+    ) {
+    public val stackSummary: List<String> = java.util.List.copyOf(stackSummary)
+}
+
+private fun formatRemoteMessage(
+    remoteType: String,
+    remoteMessage: String,
+    stackSummary: List<String>,
+): String =
+    if (stackSummary.isEmpty()) {
+        "portal worker threw $remoteType: $remoteMessage"
+    } else {
+        "portal worker threw $remoteType: $remoteMessage\n  at ${stackSummary.joinToString("\n  at ")}"
+    }
 
 /**
  * A generated Portal request or reply violated canonical binary wire encoding,

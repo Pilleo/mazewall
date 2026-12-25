@@ -293,6 +293,7 @@ public object PortalWorkerMain {
         installContainment: () -> InstallationReceipt,
     ) {
         var exitCode = 0
+        var activeChannel: PortalChannel? = null
         try {
             // Idle workers must not exit on quiet periods: timeouts are an idle tick (continue),
             // while clean peer EOF stops the loop and I/O failures terminate with their cause.
@@ -304,10 +305,11 @@ public object PortalWorkerMain {
             val sockets = RealSocketManager
             val connected = sockets.connect(plan.socketPath)
             val channel =
-                io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
-                    action = { PortalChannel(connected, sockets) },
-                    rollback = { sockets.close(connected) },
-                )
+                io.mazewall.platform.fd.ResourceRetirement
+                    .runWithRollback(
+                        action = { PortalChannel(connected, sockets) },
+                        rollback = { sockets.close(connected) },
+                    ).also { activeChannel = it }
             val startupChannel = PortalWorkerStartupChannel(channel)
             val transport = ChannelWorkerTransport(channel, plan.idleTimeoutMs)
             val watchdogActive = AtomicBoolean(true)
@@ -373,7 +375,13 @@ public object PortalWorkerMain {
                 // Best-effort diagnostic only before halting the worker process.
             }
         } finally {
-            Runtime.getRuntime().halt(exitCode)
+            try {
+                activeChannel?.stopPollerForHalt()
+            } catch (_: Throwable) {
+                // Proceed directly to halt regardless of poller cleanup state.
+            } finally {
+                Runtime.getRuntime().halt(exitCode)
+            }
         }
     }
 

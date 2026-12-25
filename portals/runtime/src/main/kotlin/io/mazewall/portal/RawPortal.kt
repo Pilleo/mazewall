@@ -1,9 +1,12 @@
 // @ref: docs/architecture/portals.md
 package io.mazewall.portal
 
+import io.mazewall.enforcer.api.execution.ExecutionDiagnostics
+import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.portal.internal.PortalBrokerPolicy
+import io.mazewall.portal.internal.PortalCallDeadline
 import io.mazewall.portal.spi.PortalGrantIssuer
 import io.mazewall.portal.spi.PortalGrantProvenance
 import io.mazewall.portal.spi.PortalGrantTransfer
@@ -14,6 +17,7 @@ import io.mazewall.portal.spi.RawPortalLaunchSpec
 import io.mazewall.portal.spi.RawPortalProtocol
 import java.io.File
 import java.nio.file.Path
+import java.time.Duration
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -25,8 +29,34 @@ public class RawPortal private constructor(
     private val grantIssuer: PortalGrantIssuer,
     private val transfer: PortalGrantTransfer,
     private val limits: PortalRuntimeLimits,
+    private val workerProfile: PortalWorkerProfile,
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
+
+    /** Verifies configured workers are ready and returns local health diagnostics. */
+    public fun warmUp(): PortalServiceHealth {
+        if (closed.get()) throw PortalRuntimeClosedException()
+        val health = health()
+        if (health.workerPids.size != limits.workers) {
+            throw PortalIsolationException("raw portal does not have its configured ready workers")
+        }
+        return health
+    }
+
+    /** Returns local worker health diagnostics without contacting or controlling a worker. */
+    public fun health(): PortalServiceHealth =
+        broker.health(
+            PortalServiceHealth(
+                isolationGroup = RawPortalProtocol.RAW_SERVICE_ID.value,
+                instanceMode = PortalInstanceMode.STATELESS,
+                state = PortalServiceHealthState.AVAILABLE,
+                policyProfile = "raw",
+                workerProfile = workerProfile,
+            ),
+        )
+
+    /** Returns broker execution diagnostics for this raw portal. */
+    public fun diagnostics(): ExecutionDiagnostics = broker.diagnostics()
 
     public fun invoke(
         toolId: String,
@@ -44,6 +74,33 @@ public class RawPortal private constructor(
         return transfer.run {
             broker.replies.rawInvoke(exactWireBytes, capabilities) {
                 RawPortalProtocol.encodeRequest(toolId, payload, limits.maxRequestBytes)
+            }
+        }
+    }
+
+    public fun invoke(
+        toolId: String,
+        payload: ByteArray,
+        timeout: Duration,
+        vararg capabilities: Capability.ReadFd,
+    ): ByteArray = invoke(toolId, payload, timeout, capabilities.asList())
+
+    public fun invoke(
+        toolId: String,
+        payload: ByteArray,
+        timeout: Duration,
+        capabilities: List<Capability.ReadFd>,
+    ): ByteArray {
+        require(!timeout.isZero && !timeout.isNegative) { "raw portal invocation timeout must be positive" }
+        if (closed.get()) throw PortalRuntimeClosedException()
+        val bounded = minOf(timeout, Duration.ofMillis(limits.callTimeoutMs))
+        val deadline = Deadline.afterMillis(bounded.toMillis().coerceAtLeast(1L))
+        val exactWireBytes = RawPortalProtocol.exactRequestWireBytes(toolId, payload, limits.maxRequestBytes)
+        return PortalCallDeadline.withDeadline(deadline) {
+            transfer.run {
+                broker.replies.rawInvoke(exactWireBytes, capabilities) {
+                    RawPortalProtocol.encodeRequest(toolId, payload, limits.maxRequestBytes)
+                }
             }
         }
     }
@@ -151,7 +208,7 @@ public class RawPortal private constructor(
                 rollback = { broker.close() },
             )
             val transfer = PortalGrantTransfer.forRawPortal(issuer, RawPortalProtocol.RAW_SERVICE_ID, PortalInternalMethods.RAW_INVOKE)
-            return RawPortal(broker, issuer, transfer, effectiveLimits)
+            return RawPortal(broker, issuer, transfer, effectiveLimits, workerProfile)
         }
     }
 }

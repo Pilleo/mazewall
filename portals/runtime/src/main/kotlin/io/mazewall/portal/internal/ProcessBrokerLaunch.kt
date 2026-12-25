@@ -68,6 +68,7 @@ internal class WorkerSlot(
 
     // Guarded by retirementLock. A completed retry still owes the original failure to the call.
     var retirementFailure: Throwable? = null
+    val crash = SlotCrashState()
     val retirement = WorkerRetirementTracker(
         channel = ResourceSlot.Live(ChannelTarget.Bound(channel)),
         server = server?.let { ResourceSlot.Live(it) } ?: ResourceSlot.Retired,

@@ -42,6 +42,8 @@ internal interface PortalCgroupController {
     fun release(handle: PortalCgroupHandle)
 
     fun sample(handle: PortalCgroupHandle): PortalCgroupUsage
+
+    fun sampleMemoryPeakBytes(handle: PortalCgroupHandle): Long? = null
 }
 
 /** Required launch setup rejects filesystem imitations before returning a cgroup owner. */
@@ -233,6 +235,13 @@ internal class LocalPortalCgroupController(
         )
     }
 
+    override fun sampleMemoryPeakBytes(handle: PortalCgroupHandle): Long? =
+        try {
+            Files.readString(handle.directory.resolve("memory.peak"), StandardCharsets.UTF_8).trim().toLongOrNull()
+        } catch (_: IOException) {
+            null
+        }
+
     private fun validateRoot(
         root: Path,
         profile: PortalWorkerProfile,
@@ -310,6 +319,8 @@ internal object RealPortalCgroupController : PortalCgroupController {
     override fun release(handle: PortalCgroupHandle) = delegate.release(handle)
 
     override fun sample(handle: PortalCgroupHandle): PortalCgroupUsage = delegate.sample(handle)
+
+    override fun sampleMemoryPeakBytes(handle: PortalCgroupHandle): Long? = delegate.sampleMemoryPeakBytes(handle)
 
     internal fun createConfiguredDirectory(
         directory: Path,

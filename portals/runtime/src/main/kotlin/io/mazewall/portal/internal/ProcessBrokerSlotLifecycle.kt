@@ -12,6 +12,7 @@ import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.SocketManager
 import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalInstanceMode
+import io.mazewall.portal.PortalWorkerCrashReport
 import io.mazewall.portal.PortalWorkerLifecycle
 import io.mazewall.portal.PortalWorkerLifecycleState
 import io.mazewall.portal.spi.CleanupCollector
@@ -293,6 +294,7 @@ internal class SlotDestroyer(
     private val registries: BrokerRegistries,
     private val logger: Logger,
     private val onRetiredLifecycle: (PortalWorkerLifecycle) -> Unit,
+    private val onCrashObserved: (PortalWorkerCrashReport) -> Unit = {},
 ) {
     @IgnorableReturnValue
     fun destroySlot(
@@ -301,6 +303,8 @@ internal class SlotDestroyer(
     ): Boolean =
         slot.retirementLock.withRetirementDeadlineOrInterrupted(deadline) {
             if (slot.fullyRetired) return@withRetirementDeadlineOrInterrupted true
+            // Sample cgroup, exit status, and buffered output strictly before tearing down cgroup or pump.
+            PortalSlotCrashReporter.captureBeforeRetirement(slot, cgroupController, logger, onCrashObserved)
             val cleanup = CleanupCollector()
             slot.retirement.retireChannel(cleanup, "worker RPC channel", sockets, deadline, finalizeAbsent = true)
             slot.retirement.retireServer(cleanup, "worker listener socket", sockets, finalizeAbsent = true)
@@ -397,6 +401,13 @@ internal class WorkerOwnership(
         dead: WorkerSlot,
         reason: RecycleReason = RecycleReason.WORKER_FAILURE,
     ) {
+        if (dead.crash.retirementReason != SlotRetirementReason.WORKER_FAILURE) {
+            dead.crash.retirementReason =
+                when (reason) {
+                    RecycleReason.WORKER_FAILURE -> SlotRetirementReason.WORKER_FAILURE
+                    RecycleReason.CALLER_TIMEOUT -> SlotRetirementReason.CALLER_TIMEOUT
+                }
+        }
         synchronized(registries.lifecycleGate) {
             if (!dead.fullyRetired) {
                 registries.trackedSlots.remove(dead)
