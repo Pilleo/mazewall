@@ -45,6 +45,7 @@ internal data class RoutingDecision(
     val runNative: Boolean,
     val runGo: Boolean,
     val runJvmEnricher: Boolean = false,
+    val runIgEnricher: Boolean = false,
     val runConfined: Boolean,
     val mutationTasks: List<PitModule>,
     val baselineKernelTasks: List<BaselineKernelTarget>,
@@ -61,6 +62,7 @@ internal data class RoutingDecision(
                 "native" to runNative.toString(),
                 "go" to runGo.toString(),
                 "jvm_enricher" to runJvmEnricher.toString(),
+                "ig_enricher" to runIgEnricher.toString(),
             )
             RoutingScope.MUTATION -> listOf(
                 "run" to mutationTasks.isNotEmpty().toString(),
@@ -90,6 +92,7 @@ internal data class RoutingDecision(
                     "native_run" to runNative.toString(),
                     "go_run" to runGo.toString(),
                     "jvm_enricher_run" to runJvmEnricher.toString(),
+                    "ig_enricher_run" to runIgEnricher.toString(),
                     "mutation_run" to mutationTasks.isNotEmpty().toString(),
                     "mutation_tasks" to mutationTasks.joinToString(" ") { it.taskPath },
                     "confined_run" to runConfined.toString(),
@@ -108,7 +111,7 @@ internal data class RoutingDecision(
     fun summaryLine(scope: RoutingScope): String =
         when (scope) {
             RoutingScope.NATIVE_GO ->
-                "Detected native=$runNative, go=$runGo, jvm_enricher=$runJvmEnricher ($reason)"
+                "Detected native=$runNative, go=$runGo, jvm_enricher=$runJvmEnricher, ig_enricher=$runIgEnricher ($reason)"
             RoutingScope.MUTATION -> {
                 val tasksStr = mutationTasks.joinToString(" ") { it.taskPath }.ifEmpty { "<none>" }
                 "Detected mutation targets: run=${mutationTasks.isNotEmpty()}, tasks=$tasksStr ($reason)"
@@ -125,7 +128,7 @@ internal data class RoutingDecision(
             RoutingScope.ALL -> {
                 val baselineStr = normalizedBaselineTasks().joinToString(" ") { it.taskPath }.ifEmpty { "<none>" }
                 val mutationStr = mutationTasks.joinToString(" ") { it.taskPath }.ifEmpty { "<none>" }
-                "CI plan ($reason): native=$runNative, go=$runGo, jvm_enricher=$runJvmEnricher, confined=$runConfined, baseline=[$baselineStr], mutation=[$mutationStr], integrations=(build_logic=$runBuildLogic, spring_demos=$runSpringDemos, consumers=$runConsumers, tier_e=$runTierE)"
+                "CI plan ($reason): native=$runNative, go=$runGo, jvm_enricher=$runJvmEnricher, ig_enricher=$runIgEnricher, confined=$runConfined, baseline=[$baselineStr], mutation=[$mutationStr], integrations=(build_logic=$runBuildLogic, spring_demos=$runSpringDemos, consumers=$runConsumers, tier_e=$runTierE)"
             }
         }
 
@@ -175,6 +178,7 @@ internal object PathRouter {
         "scripts/",
         "profiler/hotspot-agentless/",
         "profiler/jvm-enricher/",
+        "profiler/ig-enricher/",
     )
 
     private val PUBLISH_ONLY_EXACT = setOf(
@@ -193,6 +197,7 @@ internal object PathRouter {
 
     private const val GO_TRIGGER_PREFIX = "profiler/hotspot-agentless/"
     private const val JVM_ENRICHER_TRIGGER_PREFIX = "profiler/jvm-enricher/"
+    private const val IG_ENRICHER_TRIGGER_PREFIX = "profiler/ig-enricher/"
 
     private val MUTATION_ALL_PREFIXES = listOf(
         "platform/",
@@ -233,6 +238,7 @@ internal object PathRouter {
         "tests/",
         "profiler/hotspot-agentless/",
         "profiler/jvm-enricher/",
+        "profiler/ig-enricher/",
         "profiler/native/",
         "profiler-tier-e/",
         "scripts/",
@@ -265,6 +271,7 @@ internal object PathRouter {
         "portals/codegen/",
         "profiler/hotspot-agentless/",
         "profiler/jvm-enricher/",
+        "profiler/ig-enricher/",
         "profiler/native/",
         "profiler-tier-e/",
         "sbob/",
@@ -289,6 +296,7 @@ internal object PathRouter {
                 runNative = true,
                 runGo = true,
                 runJvmEnricher = true,
+                runIgEnricher = true,
                 runConfined = true,
                 mutationTasks = PitModule.entries,
                 baselineKernelTasks = listOf(BaselineKernelTarget.FULL),
@@ -304,6 +312,7 @@ internal object PathRouter {
         var runNative = false
         var runGo = false
         var runJvmEnricher = false
+        var runIgEnricher = false
         var runConfined = false
         var runBuildLogic = false
         var runSpringDemos = false
@@ -318,6 +327,7 @@ internal object PathRouter {
                     runNative = true,
                     runGo = true,
                     runJvmEnricher = true,
+                    runIgEnricher = true,
                     runConfined = true,
                     mutationTasks = PitModule.entries,
                     baselineKernelTasks = listOf(BaselineKernelTarget.FULL),
@@ -334,6 +344,7 @@ internal object PathRouter {
                 runNative = true
                 runGo = true
                 runJvmEnricher = true
+                runIgEnricher = true
                 runConfined = true
                 runBuildLogic = true
                 runSpringDemos = true
@@ -356,6 +367,9 @@ internal object PathRouter {
             }
             if (rawPath.startsWith(JVM_ENRICHER_TRIGGER_PREFIX)) {
                 runJvmEnricher = true
+            }
+            if (rawPath.startsWith(IG_ENRICHER_TRIGGER_PREFIX)) {
+                runIgEnricher = true
             }
 
             pitSet.addAll(classifyMutationPath(rawPath))
@@ -383,6 +397,7 @@ internal object PathRouter {
             runNative = runNative,
             runGo = runGo,
             runJvmEnricher = runJvmEnricher,
+            runIgEnricher = runIgEnricher,
             runConfined = runConfined,
             mutationTasks = orderedMutation,
             baselineKernelTasks = orderedBaseline,
@@ -449,6 +464,7 @@ internal object PathRouter {
         path.startsWith("profiler/") &&
             !path.startsWith(GO_TRIGGER_PREFIX) &&
             !path.startsWith(JVM_ENRICHER_TRIGGER_PREFIX) &&
+            !path.startsWith(IG_ENRICHER_TRIGGER_PREFIX) &&
             !path.startsWith("profiler/native/")
 
     private fun isProfilerKernelPath(path: String): Boolean =

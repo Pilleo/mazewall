@@ -1,0 +1,199 @@
+diff --git a/pkg/symbolizer/otel/otel.go b/pkg/symbolizer/otel/otel.go
+index 86ce95a..69e690c 100644
+--- a/pkg/symbolizer/otel/otel.go
++++ b/pkg/symbolizer/otel/otel.go
+@@ -315,33 +315,32 @@ func (o *otelResolverInstance) Resolve(task symbolizer.Task, stackQueries []symb
+ 	log.Debugf("OtelResolverInstance.Resolve: otel has %d user frames, native stack has %d entries",
+ 		len(userFrames), len(stackResponses))
+ 
+-	// The otel profiler captures the full interpreted stack (e.g., 20 Python
+-	// frames) while bpf_get_stackid only sees the native C stack (e.g., 2
+-	// CPython interpreter frames). When otel has more frames, build a new
+-	// response of the right size and return it as a replacement.
+-	result := stackResponses
+-	if len(userFrames) > len(stackResponses) {
+-		result = make([]symbolizer.StackItemResponse, len(userFrames))
++	hasResolved := false
++	for _, uf := range userFrames {
++		if uf.functionName != "" {
++			hasResolved = true
++			break
++		}
++	}
++	if !hasResolved {
++		return nil, nil
+ 	}
+ 
++	// The otel profiler captures the authoritative unwound stack (e.g.,
++	// interpreted or JITted frames) whose length may be greater than, equal to,
++	// or smaller than the raw native FP stack in stackResponses. Whenever OTel
++	// resolved at least one user frame, return a fresh slice so the orchestrator
++	// replaces stackResponses and skips remaining native resolvers (which could
++	// otherwise overwrite entries or leave trailing garbage native frames).
++	result := make([]symbolizer.StackItemResponse, len(userFrames))
+ 	for i, uf := range userFrames {
+-		if i >= len(result) {
+-			break
+-		}
+ 		if uf.functionName != "" {
+ 			result[i].Symbol = uf.functionName
+ 			result[i].Found = true
+ 			log.Debugf("OtelResolverInstance.Resolve: resolved frame %d: %s", i, uf.functionName)
+ 		}
+ 	}
+-
+-	// Return non-nil replacement only if we built a new, larger slice.
+-	// This signals the orchestrator to use otel's stack and skip remaining
+-	// resolvers (native addresses don't correspond to these frames).
+-	if len(userFrames) > len(stackResponses) {
+-		return result, nil
+-	}
+-	return nil, nil
++	return result, nil
+ }
+ 
+ type traceReporter struct {
+diff --git a/pkg/symbolizer/otel/otel_test.go b/pkg/symbolizer/otel/otel_test.go
+new file mode 100644
+index 0000000..fe188d3
+--- /dev/null
++++ b/pkg/symbolizer/otel/otel_test.go
+@@ -0,0 +1,138 @@
++// Copyright 2026 The Inspektor Gadget authors
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package otel
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	"go.opentelemetry.io/ebpf-profiler/libpf"
++
++	"github.com/inspektor-gadget/inspektor-gadget/pkg/symbolizer"
++)
++
++func TestResolve_LongerOtelStackReplacesNative(t *testing.T) {
++	o := newTestInstance()
++	o.correlationMap[1] = makeFrames("java.App.main", "java.App.work", "java.App.leaf")
++
++	stackResponses := []symbolizer.StackItemResponse{
++		{Found: false, Symbol: "native_placeholder"},
++	}
++
++	got, err := o.Resolve(symbolizer.Task{CorrelationID: 1}, nil, stackResponses)
++	require.NoError(t, err)
++	require.Len(t, got, 3)
++	assert.Equal(t, []symbolizer.StackItemResponse{
++		{Found: true, Symbol: "java.App.main"},
++		{Found: true, Symbol: "java.App.work"},
++		{Found: true, Symbol: "java.App.leaf"},
++	}, got)
++	assert.Equal(t, []symbolizer.StackItemResponse{
++		{Found: false, Symbol: "native_placeholder"},
++	}, stackResponses, "stackResponses must not be mutated")
++}
++
++func TestResolve_ShorterOtelStackReplacesNative(t *testing.T) {
++	o := newTestInstance()
++	o.correlationMap[2] = makeFrames("java.App.main", "java.App.leaf")
++
++	stackResponses := []symbolizer.StackItemResponse{
++		{Found: true, Symbol: "old_native_0"},
++		{Found: true, Symbol: "old_native_1"},
++		{Found: true, Symbol: "trailing_garbage_2"},
++		{Found: true, Symbol: "trailing_garbage_3"},
++	}
++
++	got, err := o.Resolve(symbolizer.Task{CorrelationID: 2}, nil, stackResponses)
++	require.NoError(t, err)
++	require.Len(t, got, 2)
++	assert.Equal(t, []symbolizer.StackItemResponse{
++		{Found: true, Symbol: "java.App.main"},
++		{Found: true, Symbol: "java.App.leaf"},
++	}, got)
++	assert.Equal(t, "old_native_0", stackResponses[0].Symbol, "stackResponses must not be mutated")
++	assert.Equal(t, "trailing_garbage_3", stackResponses[3].Symbol, "stackResponses must not be mutated")
++}
++
++func TestResolve_EqualLengthOtelStackReplacesNative(t *testing.T) {
++	o := newTestInstance()
++	o.correlationMap[3] = makeFrames("java.App.main", "")
++
++	stackResponses := []symbolizer.StackItemResponse{
++		{Found: false, Symbol: "native_0"},
++		{Found: false, Symbol: "native_1"},
++	}
++
++	got, err := o.Resolve(symbolizer.Task{CorrelationID: 3}, nil, stackResponses)
++	require.NoError(t, err)
++	require.Len(t, got, 2)
++	assert.Equal(t, []symbolizer.StackItemResponse{
++		{Found: true, Symbol: "java.App.main"},
++		{Found: false, Symbol: ""},
++	}, got)
++	assert.Equal(t, []symbolizer.StackItemResponse{
++		{Found: false, Symbol: "native_0"},
++		{Found: false, Symbol: "native_1"},
++	}, stackResponses, "stackResponses must not be mutated")
++}
++
++func TestResolve_EmptyOrUnresolvedOtelStackReturnsNil(t *testing.T) {
++	tests := []struct {
++		name   string
++		frames func() libpf.Frames
++	}{
++		{
++			name:   "no user frames",
++			frames: func() libpf.Frames { return nil },
++		},
++		{
++			name:   "only empty function names",
++			frames: func() libpf.Frames { return makeFrames("", "") },
++		},
++		{
++			name: "only kernel frames",
++			frames: func() libpf.Frames {
++				var frames libpf.Frames
++				f := libpf.Frame{
++					Type:         libpf.KernelFrame,
++					FunctionName: libpf.Intern("do_syscall_64"),
++				}
++				frames.Append(&f)
++				return frames
++			},
++		},
++	}
++
++	for _, tc := range tests {
++		t.Run(tc.name, func(t *testing.T) {
++			o := newTestInstance()
++			o.correlationMap[4] = tc.frames()
++
++			stackResponses := []symbolizer.StackItemResponse{
++				{Found: true, Symbol: "native_0"},
++				{Found: false, Symbol: "native_1"},
++			}
++
++			got, err := o.Resolve(symbolizer.Task{CorrelationID: 4}, nil, stackResponses)
++			require.NoError(t, err)
++			assert.Nil(t, got)
++			assert.Equal(t, []symbolizer.StackItemResponse{
++				{Found: true, Symbol: "native_0"},
++				{Found: false, Symbol: "native_1"},
++			}, stackResponses, "stackResponses must not be mutated")
++		})
++	}
++}
