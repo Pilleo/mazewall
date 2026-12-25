@@ -7,6 +7,7 @@ import io.mazewall.profiler.jvmtiebpf.attribution.AgentDefinitionFile
 import io.mazewall.profiler.jvmtiebpf.attribution.ManagedFrameKind
 import io.mazewall.profiler.jvmtiebpf.attribution.ResolutionStatus
 import io.mazewall.profiler.jvmtiebpf.attribution.SessionEpoch
+import io.mazewall.profiler.jvmtiebpf.attribution.TierECaptureProfile
 import io.mazewall.profiler.jvmtiebpf.attribution.TierEOptions
 import io.mazewall.profiler.jvmtiebpf.attribution.TierEProfilerSession
 import io.mazewall.profiler.jvmtiebpf.daemon.ElfSymbolOffset
@@ -41,6 +42,17 @@ internal object AgentProfiler {
         return agentPathArgument(agentLibrary, definitions) + ",ready-gate=$readyGate"
     }
 
+    internal fun agentPathArgument(
+        agentLibrary: Path,
+        definitions: Path,
+        readyGate: Path,
+        captureProfile: TierECaptureProfile,
+    ): String {
+        val base = agentPathArgument(agentLibrary, definitions, readyGate)
+        val option = captureProfile.agentOption
+        return if (option == null) base else "$base,$option"
+    }
+
     internal fun prepareOwnedFiles(parent: Path): OwnedAgentFiles {
         require(Files.isDirectory(parent)) { "agent work directory must exist" }
         return OwnedAgentFiles(parent.resolve("definitions.mzse"), parent.resolve("ready"))
@@ -55,11 +67,18 @@ internal object AgentProfiler {
         openCollector: (Int) -> AgentCollector,
         markerOffset: (Path) -> Long,
         readyGate: Path? = null,
+        captureProfile: TierECaptureProfile = TierECaptureProfile.Full,
     ): AgentRunOutcome {
         require(command.isNotEmpty()) { "agent command must be non-empty" }
         requireTokenPath(agentLibrary, "agent library")
         requireTokenPath(definitions, "definitions")
-        val argument = if (readyGate == null) agentPathArgument(agentLibrary, definitions) else agentPathArgument(agentLibrary, definitions, readyGate)
+        val argument =
+            if (readyGate == null) {
+                val base = agentPathArgument(agentLibrary, definitions)
+                captureProfile.agentOption?.let { "$base,$it" } ?: base
+            } else {
+                agentPathArgument(agentLibrary, definitions, readyGate, captureProfile)
+            }
         val offset = markerOffset(agentLibrary)
         require(offset >= 0) { "marker offset must be non-negative" }
         val workload = start(listOf(command.first(), argument) + command.drop(1))
@@ -87,6 +106,7 @@ internal object AgentProfiler {
         agentLibrary: Path,
         definitions: Path,
         command: List<String>,
+        captureProfile: TierECaptureProfile = TierECaptureProfile.Full,
     ): AgentRunOutcome {
         require(Files.isRegularFile(agentLibrary)) { "agent library must be an existing file" }
         require(definitions.parent != null && Files.isDirectory(definitions.parent)) { "definitions directory must exist" }
@@ -103,6 +123,7 @@ internal object AgentProfiler {
             openCollector = ::openLiveCollector,
             markerOffset = { agent -> ElfSymbolOffset.resolve(agent, "mazewall_stack_marker") },
             readyGate = readyGate,
+            captureProfile = captureProfile,
         )
     }
 

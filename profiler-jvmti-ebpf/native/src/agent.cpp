@@ -1001,6 +1001,20 @@ using CloseIntFd = void(JNICALL*)(JNIEnv*, jclass, jint);
 using NetSocket0 = jint(JNICALL*)(JNIEnv*, jclass, jboolean, jboolean, jboolean, jboolean);
 using NetConnect0 = jint(JNICALL*)(JNIEnv*, jclass, jboolean, jobject, jobject, jint);
 using NetAccept = jint(JNICALL*)(JNIEnv*, jclass, jobject, jobject, jobjectArray);
+using UnixUnlinkAt0 = void(JNICALL*)(JNIEnv*, jclass, jint, jlong, jint);
+using UnixMkdir0 = void(JNICALL*)(JNIEnv*, jclass, jlong, jint);
+using UnixRmdir0 = void(JNICALL*)(JNIEnv*, jclass, jlong);
+using UnixRename0 = void(JNICALL*)(JNIEnv*, jclass, jlong, jlong);
+using UnixRenameAt0 = void(JNICALL*)(JNIEnv*, jclass, jint, jlong, jint, jlong);
+using UnixChmod0 = void(JNICALL*)(JNIEnv*, jclass, jlong, jint);
+using UnixStat0 = jint(JNICALL*)(JNIEnv*, jclass, jlong, jobject);
+using UnixLstat0 = void(JNICALL*)(JNIEnv*, jclass, jlong, jobject);
+using UnixAccess0 = jint(JNICALL*)(JNIEnv*, jclass, jlong, jint);
+using NetBind0 = void(JNICALL*)(JNIEnv*, jclass, jobject, jboolean, jboolean, jobject, jint);
+using DatagramSend0 = jint(JNICALL*)(JNIEnv*, jclass, jobject, jlong, jint, jlong, jint);
+using FisOpen0 = void(JNICALL*)(JNIEnv*, jobject, jstring);
+using FosOpen0 = void(JNICALL*)(JNIEnv*, jobject, jstring, jboolean);
+using ProcessForkAndExec = jint(JNICALL*)(JNIEnv*, jobject, jint, jbyteArray, jbyteArray, jbyteArray, jint, jbyteArray, jint, jbyteArray, jintArray, jboolean);
 
 std::atomic<UnixOpen0> original_unix_open0{nullptr};
 std::atomic<UnixOpenAt0> original_unix_openat0{nullptr};
@@ -1014,6 +1028,20 @@ std::atomic<DispatcherIo0> original_socket_write0{nullptr};
 std::atomic<NetSocket0> original_net_socket0{nullptr};
 std::atomic<NetConnect0> original_net_connect0{nullptr};
 std::atomic<NetAccept> original_net_accept{nullptr};
+std::atomic<UnixUnlinkAt0> original_unix_unlinkat0{nullptr};
+std::atomic<UnixMkdir0> original_unix_mkdir0{nullptr};
+std::atomic<UnixRmdir0> original_unix_rmdir0{nullptr};
+std::atomic<UnixRename0> original_unix_rename0{nullptr};
+std::atomic<UnixRenameAt0> original_unix_renameat0{nullptr};
+std::atomic<UnixChmod0> original_unix_chmod0{nullptr};
+std::atomic<UnixStat0> original_unix_stat0{nullptr};
+std::atomic<UnixLstat0> original_unix_lstat0{nullptr};
+std::atomic<UnixAccess0> original_unix_access0{nullptr};
+std::atomic<NetBind0> original_net_bind0{nullptr};
+std::atomic<DatagramSend0> original_datagram_send0{nullptr};
+std::atomic<FisOpen0> original_fis_open0{nullptr};
+std::atomic<FosOpen0> original_fos_open0{nullptr};
+std::atomic<ProcessForkAndExec> original_process_fork_and_exec{nullptr};
 
 thread_local mazewall::profiler::InvocationRegistry invocation_registry;
 
@@ -1496,6 +1524,196 @@ jint JNICALL proxy_net_connect0(JNIEnv* env, jclass owner, jboolean ipv6, jobjec
 jint JNICALL proxy_net_accept(JNIEnv* env, jclass owner, jobject fd, jobject accepted, jobjectArray addresses) {
     InvocationScope invocation(env, mazewall::profiler::BindingKind::net_accept); return original_net_accept.load()(env, owner, fd, accepted, addresses);
 }
+void JNICALL proxy_unix_unlinkat0(JNIEnv* env, jclass owner, jint dirfd, jlong path, jint flags) {
+    const int entry_errno = errno;
+    int original_errno = entry_errno;
+    {
+        InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_unlinkat0);
+        const auto original = original_unix_unlinkat0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) original(env, owner, dirfd, path, flags);
+        original_errno = errno;
+    }
+    errno = original_errno;
+}
+void JNICALL proxy_unix_mkdir0(JNIEnv* env, jclass owner, jlong path, jint mode) {
+    const int entry_errno = errno;
+    int original_errno = entry_errno;
+    {
+        InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_mkdir0);
+        const auto original = original_unix_mkdir0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) original(env, owner, path, mode);
+        original_errno = errno;
+    }
+    errno = original_errno;
+}
+void JNICALL proxy_unix_rmdir0(JNIEnv* env, jclass owner, jlong path) {
+    const int entry_errno = errno;
+    int original_errno = entry_errno;
+    {
+        InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_rmdir0);
+        const auto original = original_unix_rmdir0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) original(env, owner, path);
+        original_errno = errno;
+    }
+    errno = original_errno;
+}
+void JNICALL proxy_unix_rename0(JNIEnv* env, jclass owner, jlong from, jlong to) {
+    const int entry_errno = errno;
+    int original_errno = entry_errno;
+    {
+        InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_rename0);
+        const auto original = original_unix_rename0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) original(env, owner, from, to);
+        original_errno = errno;
+    }
+    errno = original_errno;
+}
+void JNICALL proxy_unix_renameat0(JNIEnv* env, jclass owner, jint fromdir, jlong from, jint todir, jlong to) {
+    const int entry_errno = errno;
+    int original_errno = entry_errno;
+    {
+        InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_renameat0);
+        const auto original = original_unix_renameat0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) original(env, owner, fromdir, from, todir, to);
+        original_errno = errno;
+    }
+    errno = original_errno;
+}
+void JNICALL proxy_unix_chmod0(JNIEnv* env, jclass owner, jlong path, jint mode) {
+    const int entry_errno = errno;
+    int original_errno = entry_errno;
+    {
+        InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_chmod0);
+        const auto original = original_unix_chmod0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) original(env, owner, path, mode);
+        original_errno = errno;
+    }
+    errno = original_errno;
+}
+jint JNICALL proxy_unix_stat0(JNIEnv* env, jclass owner, jlong path, jobject attrs) {
+    const int entry_errno = errno;
+    jint result = -1;
+    int original_errno = entry_errno;
+    {
+        InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_stat0);
+        const auto original = original_unix_stat0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) result = original(env, owner, path, attrs);
+        original_errno = errno;
+    }
+    errno = original_errno;
+    return result;
+}
+void JNICALL proxy_unix_lstat0(JNIEnv* env, jclass owner, jlong path, jobject attrs) {
+    const int entry_errno = errno;
+    int original_errno = entry_errno;
+    {
+        InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_lstat0);
+        const auto original = original_unix_lstat0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) original(env, owner, path, attrs);
+        original_errno = errno;
+    }
+    errno = original_errno;
+}
+jint JNICALL proxy_unix_access0(JNIEnv* env, jclass owner, jlong path, jint mode) {
+    const int entry_errno = errno;
+    jint result = -1;
+    int original_errno = entry_errno;
+    {
+        InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_access0);
+        const auto original = original_unix_access0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) result = original(env, owner, path, mode);
+        original_errno = errno;
+    }
+    errno = original_errno;
+    return result;
+}
+void JNICALL proxy_net_bind0(JNIEnv* env, jclass owner, jobject fd, jboolean prefer_ipv6, jboolean use_excl_bind, jobject address, jint port) {
+    const int entry_errno = errno;
+    int original_errno = entry_errno;
+    {
+        InvocationScope invocation(env, mazewall::profiler::BindingKind::net_bind0);
+        const auto original = original_net_bind0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) original(env, owner, fd, prefer_ipv6, use_excl_bind, address, port);
+        original_errno = errno;
+    }
+    errno = original_errno;
+}
+jint JNICALL proxy_datagram_send0(JNIEnv* env, jclass owner, jobject fd, jlong address, jint length, jlong target_address, jint target_length) {
+    const int entry_errno = errno;
+    jint result = -1;
+    int original_errno = entry_errno;
+    {
+        InvocationScope invocation(env, mazewall::profiler::BindingKind::datagram_send0);
+        const auto original = original_datagram_send0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) result = original(env, owner, fd, address, length, target_address, target_length);
+        original_errno = errno;
+    }
+    errno = original_errno;
+    return result;
+}
+void JNICALL proxy_fis_open0(JNIEnv* env, jobject self, jstring name) {
+    const int entry_errno = errno;
+    int original_errno = entry_errno;
+    {
+        InvocationScope invocation(env, mazewall::profiler::BindingKind::fis_open0);
+        const auto original = original_fis_open0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) original(env, self, name);
+        original_errno = errno;
+    }
+    errno = original_errno;
+}
+void JNICALL proxy_fos_open0(JNIEnv* env, jobject self, jstring name, jboolean append) {
+    const int entry_errno = errno;
+    int original_errno = entry_errno;
+    {
+        InvocationScope invocation(env, mazewall::profiler::BindingKind::fos_open0);
+        const auto original = original_fos_open0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) original(env, self, name, append);
+        original_errno = errno;
+    }
+    errno = original_errno;
+}
+jint JNICALL proxy_process_fork_and_exec(
+    JNIEnv* env,
+    jobject self,
+    jint mode,
+    jbyteArray helperpath,
+    jbyteArray prog,
+    jbyteArray arg_block,
+    jint argc,
+    jbyteArray env_block,
+    jint envc,
+    jbyteArray dir,
+    jintArray std_fds,
+    jboolean redirect_error_stream) {
+    const int entry_errno = errno;
+    jint result = -1;
+    int original_errno = entry_errno;
+    {
+        InvocationScope invocation(env, mazewall::profiler::BindingKind::process_fork_and_exec);
+        const auto original = original_process_fork_and_exec.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) {
+            result = original(env, self, mode, helperpath, prog, arg_block, argc, env_block, envc, dir, std_fds, redirect_error_stream);
+        }
+        original_errno = errno;
+    }
+    errno = original_errno;
+    return result;
+}
 
 bool replace_binding(
     mazewall::profiler::BindingKind kind,
@@ -1535,6 +1753,34 @@ bool replace_binding(
             original_net_connect0.store(reinterpret_cast<NetConnect0>(address)); *new_address = reinterpret_cast<void*>(proxy_net_connect0); break;
         case BindingKind::net_accept:
             original_net_accept.store(reinterpret_cast<NetAccept>(address)); *new_address = reinterpret_cast<void*>(proxy_net_accept); break;
+        case BindingKind::unix_unlinkat0:
+            original_unix_unlinkat0.store(reinterpret_cast<UnixUnlinkAt0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_unix_unlinkat0); break;
+        case BindingKind::unix_mkdir0:
+            original_unix_mkdir0.store(reinterpret_cast<UnixMkdir0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_unix_mkdir0); break;
+        case BindingKind::unix_rmdir0:
+            original_unix_rmdir0.store(reinterpret_cast<UnixRmdir0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_unix_rmdir0); break;
+        case BindingKind::unix_rename0:
+            original_unix_rename0.store(reinterpret_cast<UnixRename0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_unix_rename0); break;
+        case BindingKind::unix_renameat0:
+            original_unix_renameat0.store(reinterpret_cast<UnixRenameAt0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_unix_renameat0); break;
+        case BindingKind::unix_chmod0:
+            original_unix_chmod0.store(reinterpret_cast<UnixChmod0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_unix_chmod0); break;
+        case BindingKind::unix_stat0:
+            original_unix_stat0.store(reinterpret_cast<UnixStat0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_unix_stat0); break;
+        case BindingKind::unix_lstat0:
+            original_unix_lstat0.store(reinterpret_cast<UnixLstat0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_unix_lstat0); break;
+        case BindingKind::unix_access0:
+            original_unix_access0.store(reinterpret_cast<UnixAccess0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_unix_access0); break;
+        case BindingKind::net_bind0:
+            original_net_bind0.store(reinterpret_cast<NetBind0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_net_bind0); break;
+        case BindingKind::datagram_send0:
+            original_datagram_send0.store(reinterpret_cast<DatagramSend0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_datagram_send0); break;
+        case BindingKind::fis_open0:
+            original_fis_open0.store(reinterpret_cast<FisOpen0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_fis_open0); break;
+        case BindingKind::fos_open0:
+            original_fos_open0.store(reinterpret_cast<FosOpen0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_fos_open0); break;
+        case BindingKind::process_fork_and_exec:
+            original_process_fork_and_exec.store(reinterpret_cast<ProcessForkAndExec>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_process_fork_and_exec); break;
         default:
             return false;
     }
