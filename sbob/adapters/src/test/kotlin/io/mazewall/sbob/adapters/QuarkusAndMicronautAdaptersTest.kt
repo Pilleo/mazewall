@@ -166,4 +166,64 @@ class QuarkusAndMicronautAdaptersTest {
                     .return_()
             }
         }
+
+    @Test
+    fun `discovers Micronaut Exec companions BeanConfiguration and Helidon service registry adapters`(
+        @TempDir tmp: Path,
+    ) {
+        val mnJar = tmp.resolve("micronaut-exec.jar")
+        JarOutputStream(Files.newOutputStream(mnJar)).use { jos ->
+            jos.putNextEntry(JarEntry("META-INF/MANIFEST.MF"))
+            jos.write("Manifest-Version: 1.0\nMain-Class: com.acme.mn.Application\n\n".toByteArray(StandardCharsets.UTF_8))
+            jos.closeEntry()
+            jos.putNextEntry(JarEntry("com/acme/mn/Application.class"))
+            jos.write(buildQuarkusMain("com.acme.mn.Application"))
+            jos.closeEntry()
+            jos.putNextEntry(JarEntry("com/acme/mn/HelloController.class"))
+            jos.write(buildEmptyClass("com.acme.mn.HelloController"))
+            jos.closeEntry()
+            jos.putNextEntry(JarEntry("com/acme/mn/\$HelloController\$Definition.class"))
+            jos.write(buildEmptyClass("com.acme.mn.\$HelloController\$Definition"))
+            jos.closeEntry()
+            jos.putNextEntry(JarEntry("com/acme/mn/\$HelloController\$Definition\$Exec.class"))
+            jos.write(buildFsReadClass("com.acme.mn.\$HelloController\$Definition\$Exec", 52))
+            jos.closeEntry()
+            jos.putNextEntry(JarEntry("com/acme/mn/\$BeanConfiguration.class"))
+            jos.write(buildEmptyClass("com.acme.mn.\$BeanConfiguration"))
+            jos.closeEntry()
+            jos.putNextEntry(JarEntry("META-INF/micronaut/io.micronaut.inject.BeanDefinitionReference/com.acme.mn.\$HelloController\$Definition"))
+            jos.write(ByteArray(0))
+            jos.closeEntry()
+            jos.putNextEntry(JarEntry("META-INF/micronaut/io.micronaut.inject.BeanConfiguration/com.acme.mn.\$BeanConfiguration"))
+            jos.write(ByteArray(0))
+            jos.closeEntry()
+        }
+        val mnRes = SbobGenerator.analyze(FatJarUniverse.open(mnJar), GeneratorOptions())
+        assertEquals("micronaut", mnRes.jvmProfile.subject.frameworkMetadata["framework"])
+        val mnAllowed = mnRes.classesAllow.lines().toSet()
+        assertTrue("com/acme/mn/HelloController" in mnAllowed)
+        assertTrue("com/acme/mn/\$HelloController\$Definition\$Exec" in mnAllowed)
+        assertTrue("com/acme/mn/\$BeanConfiguration" in mnAllowed)
+
+        val helidonJar = tmp.resolve("helidon-app.jar")
+        JarOutputStream(Files.newOutputStream(helidonJar)).use { jos ->
+            jos.putNextEntry(JarEntry("META-INF/MANIFEST.MF"))
+            jos.write("Manifest-Version: 1.0\nMain-Class: com.acme.helidon.Main\n\n".toByteArray(StandardCharsets.UTF_8))
+            jos.closeEntry()
+            jos.putNextEntry(JarEntry("com/acme/helidon/Main.class"))
+            jos.write(buildQuarkusMain("com.acme.helidon.Main"))
+            jos.closeEntry()
+            jos.putNextEntry(JarEntry("com/acme/helidon/Greeting__ServiceDescriptor.class"))
+            jos.write(buildFsReadClass("com.acme.helidon.Greeting__ServiceDescriptor", 52))
+            jos.closeEntry()
+            jos.putNextEntry(JarEntry("META-INF/helidon/service-registry.json"))
+            jos.write("[]".toByteArray(StandardCharsets.UTF_8))
+            jos.closeEntry()
+        }
+        val helidonRes = SbobGenerator.analyze(FatJarUniverse.open(helidonJar), GeneratorOptions())
+        assertEquals("helidon-app", helidonRes.baseProfile.metadata.name)
+        assertEquals("helidon", helidonRes.jvmProfile.subject.frameworkMetadata["framework"])
+        assertTrue(JvmEffect.JVM_EFFECT_FS_READ in helidonRes.jvmProfile.processEffects.required)
+        assertTrue("com/acme/helidon/Greeting__ServiceDescriptor" in helidonRes.classesAllow.lines())
+    }
 }

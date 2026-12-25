@@ -46,7 +46,7 @@ public object SbobGenerator {
         options: GeneratorOptions = GeneratorOptions(),
     ): GeneratorResult =
         JdkRuntimeIndex.open(options.targetJdkHome).use { jdkIndex ->
-            analyzeDetailed(resolveMultiRelease(universe, jdkIndex), options, jdkIndex).result
+            analyzeDetailed(resolveMultiRelease(universe, jdkIndex, options), options, jdkIndex).result
         }
 
     /** Analyzes [universe] and returns an operator-facing [SbobExplainReport] with witness chains and JAR suggestions. */
@@ -57,7 +57,7 @@ public object SbobGenerator {
     ): SbobExplainReport {
         requirePositiveWitnessLimit(maxWitnessesPerEffect)
         return JdkRuntimeIndex.open(options.targetJdkHome).use { jdkIndex ->
-            val detailed = analyzeDetailed(resolveMultiRelease(universe, jdkIndex), options, jdkIndex)
+            val detailed = analyzeDetailed(resolveMultiRelease(universe, jdkIndex, options), options, jdkIndex)
             buildExplainReport(detailed, maxWitnessesPerEffect)
         }
     }
@@ -68,7 +68,7 @@ public object SbobGenerator {
         options: GeneratorOptions = GeneratorOptions(),
     ): SinkSiteManifest =
         JdkRuntimeIndex.open(options.targetJdkHome).use { jdkIndex ->
-            val detailed = analyzeDetailed(resolveMultiRelease(universe, jdkIndex), options, jdkIndex)
+            val detailed = analyzeDetailed(resolveMultiRelease(universe, jdkIndex, options), options, jdkIndex)
             buildSinkSiteManifest(detailed, jdkIndex, options)
         }
 
@@ -83,7 +83,7 @@ public object SbobGenerator {
     ): Pair<SbobExplainReport, SinkSiteManifest> {
         requirePositiveWitnessLimit(maxWitnessesPerEffect)
         return JdkRuntimeIndex.open(options.targetJdkHome).use { jdkIndex ->
-            val detailed = analyzeDetailed(resolveMultiRelease(universe, jdkIndex), options, jdkIndex)
+            val detailed = analyzeDetailed(resolveMultiRelease(universe, jdkIndex, options), options, jdkIndex)
             buildExplainReport(detailed, maxWitnessesPerEffect) to buildSinkSiteManifest(detailed, jdkIndex, options)
         }
     }
@@ -130,7 +130,12 @@ public object SbobGenerator {
     private fun resolveMultiRelease(
         universe: ClasspathUniverse,
         jdkIndex: JdkRuntimeIndex,
-    ): ClasspathUniverse = (universe as? SnapshotUniverse)?.withMultiReleaseTarget(jdkIndex.featureVersion) ?: universe
+        options: GeneratorOptions,
+    ): ClasspathUniverse =
+        (universe as? SnapshotUniverse)
+            ?.withMultiReleaseTarget(jdkIndex.featureVersion)
+            ?.withAppPackagePrefixes(options.appPackagePrefixes, options.entryClass)
+            ?: universe
 
     private fun analyzeDetailed(
         universe: ClasspathUniverse,

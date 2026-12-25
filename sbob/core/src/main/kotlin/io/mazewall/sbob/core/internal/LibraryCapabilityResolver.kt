@@ -303,12 +303,16 @@ internal object LibraryCapabilityResolver {
         packagePrefixes: List<String>,
     ): Boolean {
         val fullPrefix = groupId.replace('.', '/') + "/"
+        val matchesExplicit =
+            packagePrefixes.any { prefix -> origin.classNames.any { it.startsWith(prefix) } } ||
+                origin.manifestModuleNames.any { it == groupId || it.startsWith("$groupId.") } ||
+                origin.classNames.any { it.startsWith(fullPrefix) }
+        if (packagePrefixes.isNotEmpty()) {
+            return matchesExplicit
+        }
         val segments = groupId.split('.')
         val twoSegPrefix = if (segments.size >= MIN_TWO_SEGMENT_GROUP_PARTS) "${segments[0]}/${segments[1]}/" else null
-        return packagePrefixes.any { prefix -> origin.classNames.any { it.startsWith(prefix) } } ||
-            origin.manifestModuleNames.any { it == groupId || it.startsWith("$groupId.") } ||
-            origin.classNames.any { it.startsWith(fullPrefix) } ||
-            (twoSegPrefix != null && origin.classNames.any { it.startsWith(twoSegPrefix) })
+        return matchesExplicit || (twoSegPrefix != null && origin.classNames.any { it.startsWith(twoSegPrefix) })
     }
 
     private fun applyOverrides(

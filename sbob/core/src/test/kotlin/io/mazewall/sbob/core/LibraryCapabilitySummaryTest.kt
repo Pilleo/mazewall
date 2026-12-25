@@ -478,6 +478,132 @@ class LibraryCapabilitySummaryTest {
         assertTrue(JvmEffect.JVM_EFFECT_PROCESS_EXEC in common.cappedEffects)
     }
 
+    @Test
+    fun `extracts Maven coordinates from pom_xml without pom_properties and isolates three-segment wildcards`(
+        @TempDir tmp: Path,
+    ) {
+        val cf = ClassFile.of()
+        val injectJar =
+            nestedJarWithPomXml(
+                pomPath = "META-INF/maven/io.micronaut/micronaut-inject/pom.xml",
+                pomXml =
+                    """
+                    <project>
+                      <parent>
+                        <groupId>io.micronaut</groupId>
+                        <artifactId>micronaut-parent</artifactId>
+                        <version>5.2.30</version>
+                      </parent>
+                      <groupId>io.micronaut</groupId>
+                      <artifactId>micronaut-inject</artifactId>
+                      <!-- <version>9.9.9</version> -->
+                      <dependencies>
+                        <dependency>
+                          <version>1.0.0</version>
+                        </dependency>
+                      </dependencies>
+                    </project>
+                    """.trimIndent(),
+                classes =
+                    mapOf(
+                        "io/micronaut/context/FakeEnvDeducer" to
+                            buildClass(cf, "io/micronaut/context/FakeEnvDeducer") { cb ->
+                                cb.withMethodBody("probe", ConstantDescs.MTD_void, ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) { code ->
+                                    emitProcessStart(code)
+                                    code.return_()
+                                }
+                            },
+                    ),
+            )
+        val unmappedHttpJar =
+            nestedJarWithPomXml(
+                pomPath = "META-INF/maven/io.micronaut/micronaut-http-other/pom.xml",
+                pomXml =
+                    """
+                    <project>
+                      <groupId>io.micronaut</groupId>
+                      <artifactId>micronaut-http-other</artifactId>
+                      <version>5.2.30</version>
+                    </project>
+                    """.trimIndent(),
+                classes =
+                    mapOf(
+                        "io/micronaut/http/other/Helper" to
+                            buildClass(cf, "io/micronaut/http/other/Helper") { cb ->
+                                cb.withMethodBody("noop", ConstantDescs.MTD_void, ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) { code ->
+                                    code.return_()
+                                }
+                            },
+                    ),
+            )
+        val jar =
+            buildFatJar(
+                dest = tmp.resolve("micronaut-pomxml.jar"),
+                mainBody = { code ->
+                    code.invokestatic(ClassDesc.ofInternalName("io/micronaut/context/FakeEnvDeducer"), "probe", ConstantDescs.MTD_void)
+                    code.invokestatic(ClassDesc.ofInternalName("io/micronaut/http/other/Helper"), "noop", ConstantDescs.MTD_void)
+                    code.return_()
+                },
+                nestedJars =
+                    mapOf(
+                        "micronaut-inject-5.2.30.jar" to injectJar,
+                        "micronaut-http-other-5.2.30.jar" to unmappedHttpJar,
+                    ),
+            )
+
+        val res = SbobGenerator.analyze(FatJarUniverse.open(jar))
+        assertTrue(JvmEffect.JVM_EFFECT_PROCESS_EXEC in res.jvmProfile.processEffects.absentAndDenied)
+        val summaries = res.jvmProfile.audit.appliedLibrarySummaries
+        assertEquals(listOf("builtin:io.micronaut:micronaut-inject"), summaries.map { it.id })
+        assertEquals("5.2.30", summaries.single().matchedVersion)
+        assertTrue(JvmEffect.JVM_EFFECT_PROCESS_EXEC in summaries.single().cappedEffects)
+
+        val noCoordHttpJar =
+            nestedJar(
+                coords = emptyList(),
+                classes =
+                    mapOf(
+                        "io/micronaut/http/server/netty/NoCoord" to
+                            buildClass(cf, "io/micronaut/http/server/netty/NoCoord") { cb ->
+                                cb.withMethodBody("noop", ConstantDescs.MTD_void, ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) { code ->
+                                    code.return_()
+                                }
+                            },
+                    ),
+            )
+        val noCoordApp =
+            buildFatJar(
+                dest = tmp.resolve("micronaut-serde-no-crossmatch.jar"),
+                mainBody = { code ->
+                    code.invokestatic(ClassDesc.ofInternalName("io/micronaut/http/server/netty/NoCoord"), "noop", ConstantDescs.MTD_void)
+                    code.return_()
+                },
+                nestedJars = mapOf("micronaut-mystery-5.2.30.jar" to noCoordHttpJar),
+            )
+        val noCrossRes = SbobGenerator.analyze(FatJarUniverse.open(noCoordApp))
+        assertFalse(
+            noCrossRes.jvmProfile.audit.appliedLibrarySummaries
+                .any { it.id == "builtin:io.micronaut.serde:*" },
+            "io.micronaut.serde:* must not cross-match io/micronaut/http/server/netty/* classes",
+        )
+    }
+
+    private fun nestedJarWithPomXml(
+        pomPath: String,
+        pomXml: String,
+        classes: Map<String, ByteArray>,
+    ): ByteArray =
+        ByteArrayOutputStream()
+            .also { baos ->
+                JarOutputStream(baos).use { jos ->
+                    put(jos, "META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\n\r\n".toByteArray(StandardCharsets.UTF_8))
+                    put(jos, pomPath, pomXml.toByteArray(StandardCharsets.UTF_8))
+                    for ((cls, bytes) in classes) {
+                        put(jos, "$cls.class", bytes)
+                    }
+                }
+            }.toByteArray()
+
     private fun List<JvmEffect>.notPresent(): Set<JvmEffect> = JvmEffect.entries.filter { it !in this }.toSet()
 
     private fun emitProcessStart(code: CodeBuilder) {

@@ -42,6 +42,7 @@ public final class io/mazewall/sbob/agent/AgentRuntimeState {
 	public final fun getOptions ()Lio/mazewall/sbob/agent/AgentOptions;
 	public final fun getStageK0Receipt ()Lio/mazewall/sbob/runtime/StageK0Receipt;
 	public fun hashCode ()I
+	public final fun stageK1Receipt ()Lio/mazewall/sbob/runtime/StageK1Receipt;
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -57,9 +58,17 @@ public final class io/mazewall/sbob/agent/KernelMode : java/lang/Enum {
 public final class io/mazewall/sbob/agent/SbobAgent {
 	public static final field INSTANCE Lio/mazewall/sbob/agent/SbobAgent;
 	public final fun activeState ()Lio/mazewall/sbob/agent/AgentRuntimeState;
+	public static final fun engageSteadyState ()Lio/mazewall/sbob/runtime/StageK1Receipt;
+	public static final fun engageSteadyState (Ljava/util/List;)Lio/mazewall/sbob/runtime/StageK1Receipt;
+	public static final fun engageSteadyState (Ljava/util/List;Ljava/util/Map;)Lio/mazewall/sbob/runtime/StageK1Receipt;
+	public static final fun engageSteadyState (Ljava/util/List;Ljava/util/Map;Ljava/lang/ClassLoader;)Lio/mazewall/sbob/runtime/StageK1Receipt;
+	public static synthetic fun engageSteadyState$default (Ljava/util/List;Ljava/util/Map;Ljava/lang/ClassLoader;ILjava/lang/Object;)Lio/mazewall/sbob/runtime/StageK1Receipt;
+	public static final fun enterSteadyState ()Z
+	public static final fun executeEnclave (Ljava/lang/String;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
 	public final fun initializeInProcess (Lio/mazewall/sbob/agent/AgentOptions;Ljava/lang/instrument/Instrumentation;Lio/mazewall/sbob/runtime/StartupFlagCheckInput;Lio/mazewall/sbob/runtime/KernelEnforcementBackend;Z)Lio/mazewall/sbob/agent/AgentRuntimeState;
 	public static synthetic fun initializeInProcess$default (Lio/mazewall/sbob/agent/SbobAgent;Lio/mazewall/sbob/agent/AgentOptions;Ljava/lang/instrument/Instrumentation;Lio/mazewall/sbob/runtime/StartupFlagCheckInput;Lio/mazewall/sbob/runtime/KernelEnforcementBackend;ZILjava/lang/Object;)Lio/mazewall/sbob/agent/AgentRuntimeState;
 	public static final fun premain (Ljava/lang/String;Ljava/lang/instrument/Instrumentation;)V
+	public static final fun stageK1Receipt ()Lio/mazewall/sbob/runtime/StageK1Receipt;
 	public final fun withInProcessState (Lio/mazewall/sbob/agent/AgentOptions;Ljava/lang/instrument/Instrumentation;Lio/mazewall/sbob/runtime/StartupFlagCheckInput;Lio/mazewall/sbob/runtime/KernelEnforcementBackend;ZLkotlin/jvm/functions/Function1;)Ljava/lang/Object;
 	public static synthetic fun withInProcessState$default (Lio/mazewall/sbob/agent/SbobAgent;Lio/mazewall/sbob/agent/AgentOptions;Ljava/lang/instrument/Instrumentation;Lio/mazewall/sbob/runtime/StartupFlagCheckInput;Lio/mazewall/sbob/runtime/KernelEnforcementBackend;ZLkotlin/jvm/functions/Function1;ILjava/lang/Object;)Ljava/lang/Object;
 }

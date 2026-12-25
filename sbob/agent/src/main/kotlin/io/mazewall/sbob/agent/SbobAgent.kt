@@ -5,14 +5,19 @@ import io.mazewall.sbob.agent.internal.RuntimeDiagnosticsProbe
 import io.mazewall.sbob.core.VerifiedSealBundle
 import io.mazewall.sbob.runtime.ArchiveLayoutDetector
 import io.mazewall.sbob.runtime.BytecodeGuardEngine
+import io.mazewall.sbob.runtime.ContainedThreadEnclaveExecutor
+import io.mazewall.sbob.runtime.DryRunEnclaveExecutor
 import io.mazewall.sbob.runtime.JvmRuntimeFlagValidator
 import io.mazewall.sbob.runtime.KernelEnforcementBackend
 import io.mazewall.sbob.runtime.NativeLibraryGuardPolicy
 import io.mazewall.sbob.runtime.NativeLibraryLoadGuard
+import io.mazewall.sbob.runtime.SbobEnclaveRunner
 import io.mazewall.sbob.runtime.SbobKernelLockdown
 import io.mazewall.sbob.runtime.SbobObservationRecorder
 import io.mazewall.sbob.runtime.StageK0Receipt
 import io.mazewall.sbob.runtime.StageK0Request
+import io.mazewall.sbob.runtime.StageK1Receipt
+import io.mazewall.sbob.runtime.StageK1Request
 import io.mazewall.sbob.runtime.StartupFlagCheckInput
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.SbobFailureException
@@ -24,19 +29,69 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.FileSystemNotFoundException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.Callable
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.jar.JarFile
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
-/** Snapshot of verified seal state and Stage K0 receipt held after `premain`. */
+/** Snapshot of verified seal state and Stage K0/K1 receipts held after `premain`. */
 public data class AgentRuntimeState(
     public val bundle: VerifiedSealBundle,
     public val options: AgentOptions,
     public val stageK0Receipt: StageK0Receipt,
     public val observationRecorder: SbobObservationRecorder? = null,
-)
+) {
+    private val backendRef = AtomicReference<KernelEnforcementBackend>(DryRunKernelBackend())
+    private val stageK1ReceiptRef = AtomicReference<StageK1Receipt?>(null)
+    private val stageK1Lock = Any()
+    private val enclaveRunnerRef = AtomicReference<SbobEnclaveRunner?>(null)
+
+    internal fun backend(): KernelEnforcementBackend = backendRef.get()
+
+    internal fun setBackend(effectiveBackend: KernelEnforcementBackend) {
+        backendRef.set(effectiveBackend)
+    }
+
+    /** Returns the completed Stage K1 steady-state receipt, or `null` if Stage K1 has not run. */
+    public fun stageK1Receipt(): StageK1Receipt? = stageK1ReceiptRef.get()
+
+    internal fun getOrEngageStageK1(action: () -> StageK1Receipt): StageK1Receipt {
+        stageK1ReceiptRef.get()?.let { return it }
+        synchronized(stageK1Lock) {
+            stageK1ReceiptRef.get()?.let { return it }
+            val receipt = action()
+            stageK1ReceiptRef.set(receipt)
+            return receipt
+        }
+    }
+
+    internal fun enclaveRunner(): SbobEnclaveRunner {
+        enclaveRunnerRef.get()?.let { return it }
+        val executor =
+            if (options.kernelMode == KernelMode.ENFORCE && backendRef.get() !is DryRunKernelBackend) {
+                ContainedThreadEnclaveExecutor()
+            } else {
+                DryRunEnclaveExecutor()
+            }
+        val created =
+            SbobEnclaveRunner(
+                profile = bundle.jvmProfile,
+                executor = executor,
+                preExecutionCheck = {
+                    if (stageK1Receipt() == null) {
+                        throw SbobFailureException(
+                            ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
+                            "Stage K1 steady-state ratchet has not completed; refusing scoped enclave dispatch",
+                        )
+                    }
+                },
+            )
+        enclaveRunnerRef.compareAndSet(null, created)
+        return checkNotNull(enclaveRunnerRef.get())
+    }
+}
 
 /**
  * HotSpot `-javaagent` entry point verifying Leyden/AppCDS exclusions before bootstrap injection,
@@ -50,6 +105,81 @@ public object SbobAgent {
 
     /** Returns the initialized [AgentRuntimeState], or `null` if the agent is not active. */
     public fun activeState(): AgentRuntimeState? = activeStateRef.get()
+
+    /** Returns the completed Stage K1 steady-state receipt when active, or `null` otherwise. */
+    @JvmStatic
+    public fun stageK1Receipt(): StageK1Receipt? = activeStateRef.get()?.stageK1Receipt()
+
+    /**
+     * Engages the idempotent Stage K1 steady-state kernel ratchet against the active agent state.
+     * Pre-initializes declared Phase-0 classes using [classLoader] prior to locking down Seccomp/Landlock.
+     */
+    @JvmStatic
+    @JvmOverloads
+    public fun engageSteadyState(
+        activeProfiles: List<String> = emptyList(),
+        environmentProperties: Map<String, String> = emptyMap(),
+        classLoader: ClassLoader? = Thread.currentThread().contextClassLoader,
+    ): StageK1Receipt {
+        val state =
+            activeStateRef.get()
+                ?: throw SbobFailureException(
+                    ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
+                    "SbobAgent is not active; cannot engage Stage K1 steady-state confinement",
+                )
+        return try {
+            state.getOrEngageStageK1 {
+                val loader = classLoader ?: ClassLoader.getSystemClassLoader()
+                SbobKernelLockdown.engageStageK1(
+                    StageK1Request(
+                        profile = state.bundle.jvmProfile,
+                        activeProfiles = activeProfiles,
+                        environmentProperties = environmentProperties,
+                        envVars = System.getenv(),
+                        writableOverridePaths = state.options.writableOverridePaths,
+                        phase0ClassInitializer = { internalName ->
+                            Class.forName(internalName.replace('/', '.'), true, loader)
+                        },
+                    ),
+                    state.backend(),
+                )
+            }
+        } catch (ex: SbobFailureException) {
+            handleFailure(ex, state.options.haltOnFailure)
+            throw ex
+        }
+    }
+
+    /**
+     * Best-effort convenience wrapper invoking [engageSteadyState] when [SbobAgent] is active.
+     * Returns `true` if Stage K1 is engaged, or `false` when the agent is inactive.
+     */
+    @JvmStatic
+    public fun enterSteadyState(): Boolean {
+        if (activeStateRef.get() == null) {
+            return false
+        }
+        val _ = engageSteadyState()
+        return true
+    }
+
+    /**
+     * Dispatches [action] inside the thread-local confinement enclave for declared [entrypointId].
+     * Fails closed when [SbobAgent] is inactive, Stage K1 has not completed, or [entrypointId] is undeclared.
+     */
+    @JvmStatic
+    public fun <T> executeEnclave(
+        entrypointId: String,
+        action: Callable<T>,
+    ): T {
+        val state =
+            activeStateRef.get()
+                ?: throw SbobFailureException(
+                    ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
+                    "SbobAgent is not active; cannot dispatch scoped enclave '$entrypointId'",
+                )
+        return state.enclaveRunner().execute(entrypointId, action)
+    }
 
     /** Clears held agent state cleanly for isolated unit testing. */
     internal fun resetForTesting() {
@@ -233,7 +363,9 @@ public object SbobAgent {
             options = options,
             stageK0Receipt = k0Receipt,
             observationRecorder = observeRecorder,
-        )
+        ).also { state ->
+            state.setBackend(effectiveBackend)
+        }
     }
 
     private fun registerObserveShutdownHook(

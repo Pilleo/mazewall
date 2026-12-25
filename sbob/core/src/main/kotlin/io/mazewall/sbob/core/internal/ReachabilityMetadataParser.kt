@@ -63,6 +63,13 @@ internal object ReachabilityMetadataParser {
         val conditionalReflectionMethodsByTrigger: Map<String, Map<String, ReflectiveMethodSpec>> = emptyMap(),
     )
 
+    private enum class NativeConfigKind {
+        UNIFIED,
+        REFLECT,
+        PROXY,
+        JNI,
+    }
+
     private data class ReflectionEntryAttrs(
         val condition: String?,
         val unsafe: Boolean,
@@ -76,26 +83,141 @@ internal object ReachabilityMetadataParser {
         metadataRepos: List<Path> = emptyList(),
     ): ParsedMetadata {
         val state = Accumulator()
-        val metadataFiles = OfflineMetadataRepoResolver.supportedFilenames
-        val metadataPaths = universe
-            .listResources("META-INF/native-image/")
-            .filter { it.substringAfterLast('/') in metadataFiles }
-        for (path in metadataPaths) {
-            val filename = path.substringAfterLast('/')
-            for (rawBytes in universe.readAllResources(path)) {
-                ingestJsonDocument(String(rawBytes, StandardCharsets.UTF_8), path, filename, state)
-            }
-        }
+        val seenResources = HashSet<String>()
+        val allNativeImageResources = universe.listResources("META-INF/native-image/")
+        ingestDirectMetadataResources(universe, allNativeImageResources, seenResources, state)
+        ingestNativeImagePropertiesResources(universe, allNativeImageResources, seenResources, state)
         for (doc in OfflineMetadataRepoResolver.resolve(universe, metadataRepos)) {
-            ingestJsonDocument(doc.content, doc.sourceLabel, doc.filename, state)
+            val kind = kindForFilename(doc.filename) ?: continue
+            ingestJsonDocument(doc.content, doc.sourceLabel, kind, state)
         }
         return state.build()
+    }
+
+    private fun ingestDirectMetadataResources(
+        universe: ClasspathUniverse,
+        allNativeImageResources: List<String>,
+        seenResources: MutableSet<String>,
+        state: Accumulator,
+    ) {
+        val metadataFiles = OfflineMetadataRepoResolver.supportedFilenames
+        for (path in allNativeImageResources.filter { it.substringAfterLast('/') in metadataFiles }) {
+            val kind = kindForFilename(path.substringAfterLast('/')) ?: continue
+            ingestResourceIfUnseen(universe, path, kind, seenResources, state)
+        }
+    }
+
+    private fun ingestNativeImagePropertiesResources(
+        universe: ClasspathUniverse,
+        allNativeImageResources: List<String>,
+        seenResources: MutableSet<String>,
+        state: Accumulator,
+    ) {
+        for (propsPath in allNativeImageResources.filter { it.substringAfterLast('/') == "native-image.properties" }) {
+            val baseDir = propsPath.substringBeforeLast('/', "")
+            for (rawBytes in universe.readAllResources(propsPath)) {
+                for ((resolvedPath, kind) in parseNativeImagePropertiesPointers(rawBytes, baseDir)) {
+                    ingestResourceIfUnseen(universe, resolvedPath, kind, seenResources, state)
+                }
+            }
+        }
+    }
+
+    private fun ingestResourceIfUnseen(
+        universe: ClasspathUniverse,
+        path: String,
+        kind: NativeConfigKind,
+        seenResources: MutableSet<String>,
+        state: Accumulator,
+    ) {
+        if (!seenResources.add("$path|${kind.name}")) {
+            return
+        }
+        for (rawBytes in universe.readAllResources(path)) {
+            ingestJsonDocument(String(rawBytes, StandardCharsets.UTF_8), path, kind, state)
+        }
+    }
+
+    private fun kindForFilename(filename: String): NativeConfigKind? =
+        when (filename) {
+            "reachability-metadata.json" -> NativeConfigKind.UNIFIED
+            "reflect-config.json" -> NativeConfigKind.REFLECT
+            "proxy-config.json" -> NativeConfigKind.PROXY
+            "jni-config.json" -> NativeConfigKind.JNI
+            else -> null
+        }
+
+    private fun parseNativeImagePropertiesPointers(
+        rawBytes: ByteArray,
+        baseDir: String,
+    ): List<Pair<String, NativeConfigKind>> {
+        val argsRaw = loadPropertiesArgs(rawBytes) ?: return emptyList()
+        val out = mutableListOf<Pair<String, NativeConfigKind>>()
+        for (token in argsRaw.split(Regex("\\s+"))) {
+            out.addAll(parseResourceFlagToken(token, baseDir))
+        }
+        return out
+    }
+
+    private fun loadPropertiesArgs(rawBytes: ByteArray): String? {
+        val props = java.util.Properties()
+        val loaded =
+            try {
+                java.io.ByteArrayInputStream(rawBytes).use(props::load)
+                true
+            } catch (_: java.io.IOException) {
+                false
+            } catch (_: IllegalArgumentException) {
+                false
+            }
+        return if (loaded) props.getProperty("Args")?.trim()?.takeIf(String::isNotEmpty) else null
+    }
+
+    private fun parseResourceFlagToken(
+        token: String,
+        baseDir: String,
+    ): List<Pair<String, NativeConfigKind>> {
+        val (prefix, kind) =
+            NATIVE_IMAGE_RESOURCE_FLAGS.firstOrNull { (flag, _) -> token.startsWith(flag) }
+                ?: return emptyList()
+        val rhs = token.removePrefix(prefix).trim()
+        if (rhs.isEmpty()) {
+            return emptyList()
+        }
+        return rhs.split(',').mapNotNull { rawRef ->
+            resolveResourcePointer(rawRef, baseDir)?.let { resolved -> resolved to kind }
+        }
+    }
+
+    private fun resolveResourcePointer(
+        rawRef: String,
+        baseDir: String,
+    ): String? {
+        val trimmed = rawRef.trim()
+        if (trimmed.isEmpty()) {
+            return null
+        }
+        val expanded =
+            if (trimmed.contains("\${.}")) {
+                trimmed.replace("\${.}", baseDir)
+            } else {
+                trimmed
+            }
+        val normalizedSegments = mutableListOf<String>()
+        for (segment in expanded.replace('\\', '/').trimStart('/').split('/')) {
+            when {
+                segment.isEmpty() || segment == "." -> Unit
+                segment == ".." -> if (normalizedSegments.isNotEmpty()) normalizedSegments.removeAt(normalizedSegments.lastIndex)
+                else -> normalizedSegments.add(segment)
+            }
+        }
+        return normalizedSegments.takeIf { it.isNotEmpty() }?.joinToString("/")
     }
 
     private fun ingestJsonDocument(
         rawJson: String,
         path: String,
-        filename: String,
+        kind: NativeConfigKind,
         state: Accumulator,
     ) {
         val rootElement =
@@ -116,18 +238,27 @@ internal object ReachabilityMetadataParser {
                     cause = ex,
                 )
             }
-        when (filename) {
-            "reachability-metadata.json" -> {
-                val root = rootElement as? JsonObject ?: return
-                parseReflectionArray(root["reflection"] as? JsonArray, state)
-                parseProxyArray(root["proxies"] as? JsonArray, state)
-                parseJniArray(root["jni"] as? JsonArray, state)
-            }
-            "reflect-config.json" -> parseReflectionArray(rootElement as? JsonArray, state)
-            "jni-config.json" -> parseJniArray(rootElement as? JsonArray, state)
-            "proxy-config.json" -> parseProxyArray(rootElement as? JsonArray, state)
+        if (rootElement is JsonObject) {
+            parseReflectionArray(rootElement["reflection"] as? JsonArray, state)
+            parseProxyArray(rootElement["proxies"] as? JsonArray, state)
+            parseJniArray(rootElement["jni"] as? JsonArray, state)
+            return
+        }
+        val array = rootElement as? JsonArray ?: return
+        when (kind) {
+            NativeConfigKind.REFLECT -> parseReflectionArray(array, state)
+            NativeConfigKind.PROXY -> parseProxyArray(array, state)
+            NativeConfigKind.JNI -> parseJniArray(array, state)
+            NativeConfigKind.UNIFIED -> Unit
         }
     }
+
+    private val NATIVE_IMAGE_RESOURCE_FLAGS: List<Pair<String, NativeConfigKind>> =
+        listOf(
+            "-H:ReflectionConfigurationResources=" to NativeConfigKind.REFLECT,
+            "-H:DynamicProxyConfigurationResources=" to NativeConfigKind.PROXY,
+            "-H:JNIConfigurationResources=" to NativeConfigKind.JNI,
+        )
 
     private fun parseReflectionArray(
         entries: JsonArray?,

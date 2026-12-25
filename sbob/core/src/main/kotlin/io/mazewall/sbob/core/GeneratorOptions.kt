@@ -40,6 +40,7 @@ public data class GeneratorOptions(
     public val adapterJars: List<Path> = emptyList(),
     public val discoverClasspathAdapters: Boolean = true,
     public val observeReports: List<Path> = emptyList(),
+    public val appPackagePrefixes: Set<String> = emptySet(),
 ) {
     public companion object {
         public const val DEFAULT_MAX_CLASSFILE_MAJOR: Int = 69

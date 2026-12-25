@@ -577,5 +577,135 @@
     "packagePrefixes": ["org/hibernate/"],
     "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_FS_WRITE_MUTATE", "JVM_EFFECT_NET_CONNECT_TCP"],
     "rationale": "Hibernate ORM reads mapping resources and delegates SQL I/O to the JDBC driver"
+  },
+  {
+    "id": "builtin:io.micronaut:micronaut-inject",
+    "module": "io.micronaut:micronaut-inject",
+    "packagePrefixes": ["io/micronaut/context/", "io/micronaut/inject/"],
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_CONNECT_TCP"],
+    "rationale": "Micronaut DI reads config and performs optional cloud metadata reads; excludes dead Windows-only wmic probes in DefaultEnvironmentAndPackageDeducer"
+  },
+  {
+    "id": "builtin:io.micronaut:micronaut-http-netty",
+    "module": "io.micronaut:micronaut-http-netty",
+    "packagePrefixes": ["io/micronaut/http/netty/"],
+    "ceilingEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_FS_WRITE_MUTATE",
+      "JVM_EFFECT_NET_BIND_LISTEN",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_DATAGRAM",
+      "JVM_EFFECT_NET_UNIX_SOCKET"
+    ],
+    "steadyStateEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_FS_WRITE_MUTATE",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_DATAGRAM",
+      "JVM_EFFECT_NET_UNIX_SOCKET"
+    ],
+    "rationale": "Micronaut Netty HTTP binds server sockets during startup and drops NET_BIND_LISTEN in steady state"
+  },
+  {
+    "id": "builtin:io.micronaut:micronaut-http-server-netty",
+    "module": "io.micronaut:micronaut-http-server-netty",
+    "packagePrefixes": ["io/micronaut/http/server/netty/"],
+    "ceilingEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_FS_WRITE_MUTATE",
+      "JVM_EFFECT_NET_BIND_LISTEN",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_UNIX_SOCKET"
+    ],
+    "steadyStateEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_FS_WRITE_MUTATE",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_UNIX_SOCKET"
+    ],
+    "rationale": "Micronaut Netty HTTP server binds listening sockets during startup and drops NET_BIND_LISTEN in steady state"
+  },
+  {
+    "id": "builtin:io.micronaut:micronaut-json-core",
+    "module": "io.micronaut:micronaut-json-core",
+    "packagePrefixes": ["io/micronaut/json/"],
+    "ceilingEffects": [],
+    "rationale": "Micronaut JSON core performs in-memory codec abstractions only"
+  },
+  {
+    "id": "builtin:io.micronaut.serde:*",
+    "module": "io.micronaut.serde:*",
+    "packagePrefixes": ["io/micronaut/serde/"],
+    "ceilingEffects": [],
+    "rationale": "Micronaut Serde performs compile-time generated in-memory serialization and deserialization only"
+  },
+  {
+    "id": "builtin:io.micronaut.sql:micronaut-jdbc",
+    "module": "io.micronaut.sql:micronaut-jdbc",
+    "packagePrefixes": ["io/micronaut/jdbc/"],
+    "ceilingEffects": ["JVM_EFFECT_FS_READ"],
+    "rationale": "Micronaut JDBC delegates database I/O to the backing JDBC driver"
+  },
+  {
+    "id": "builtin:io.micronaut.data:*",
+    "module": "io.micronaut.data:*",
+    "packagePrefixes": ["io/micronaut/data/"],
+    "ceilingEffects": ["JVM_EFFECT_FS_READ"],
+    "rationale": "Micronaut Data delegates database I/O to the backing JDBC or reactive driver"
+  },
+  {
+    "id": "builtin:io.helidon.webserver:*",
+    "module": "io.helidon.webserver:*",
+    "packagePrefixes": ["io/helidon/webserver/"],
+    "ceilingEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_FS_WRITE_MUTATE",
+      "JVM_EFFECT_NET_BIND_LISTEN",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_UNIX_SOCKET"
+    ],
+    "steadyStateEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_FS_WRITE_MUTATE",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_UNIX_SOCKET"
+    ],
+    "rationale": "Helidon WebServer binds listening sockets during startup and drops NET_BIND_LISTEN in steady state"
+  },
+  {
+    "id": "builtin:io.vertx:vertx-core",
+    "module": "io.vertx:vertx-core",
+    "packagePrefixes": ["io/vertx/core/"],
+    "ceilingEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_FS_WRITE_MUTATE",
+      "JVM_EFFECT_NET_BIND_LISTEN",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_DATAGRAM",
+      "JVM_EFFECT_NET_UNIX_SOCKET"
+    ],
+    "steadyStateEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_FS_WRITE_MUTATE",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_DATAGRAM",
+      "JVM_EFFECT_NET_UNIX_SOCKET"
+    ],
+    "rationale": "Vert.x Core binds server sockets during startup and retains steady-state network and filesystem I/O"
+  },
+  {
+    "id": "builtin:org.jboss.logmanager:jboss-logmanager",
+    "module": "org.jboss.logmanager:jboss-logmanager",
+    "packagePrefixes": ["org/jboss/logmanager/"],
+    "ceilingEffects": ["JVM_EFFECT_FS_READ"],
+    "rationale": "JBoss LogManager reads logging configuration; file writes are added by LoggingConfigAnalyzer when configured"
   }
 ]

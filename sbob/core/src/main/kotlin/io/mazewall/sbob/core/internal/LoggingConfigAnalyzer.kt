@@ -34,6 +34,20 @@ internal object LoggingConfigAnalyzer {
         "log4j2.xml",
     )
 
+    private val defaultLogbackTagClasses =
+        mapOf(
+            "encoder" to "ch/qos/logback/classic/encoder/PatternLayoutEncoder",
+            "layout" to "ch/qos/logback/classic/PatternLayout",
+            "discriminator" to "ch/qos/logback/classic/sift/MDCBasedDiscriminator",
+            "ssl" to "ch/qos/logback/core/net/ssl/SSLConfiguration",
+            "parameters" to "ch/qos/logback/core/net/ssl/SSLParametersConfiguration",
+            "keystore" to "ch/qos/logback/core/net/ssl/KeyStoreFactoryBean",
+            "truststore" to "ch/qos/logback/core/net/ssl/KeyStoreFactoryBean",
+            "keymanagerfactory" to "ch/qos/logback/core/net/ssl/KeyManagerFactoryFactoryBean",
+            "trustmanagerfactory" to "ch/qos/logback/core/net/ssl/TrustManagerFactoryFactoryBean",
+            "securerandom" to "ch/qos/logback/core/net/ssl/SecureRandomFactoryBean",
+        )
+
     data class LoggingAnalysisResult(
         val usesFileAppender: Boolean,
         val referencedClassesInternal: Set<String>,
@@ -66,6 +80,7 @@ internal object LoggingConfigAnalyzer {
         val doc = parseXmlDocument(xmlContent, path)
         var usesFile = false
         val referenced = sortedSetOf<String>()
+        val isLogbackXml = path.substringAfterLast('/').lowercase(java.util.Locale.ROOT).startsWith("logback")
         val elements = doc.getElementsByTagName("*")
         for (i in 0 until elements.length) {
             val el = elements.item(i) as? Element ?: continue
@@ -82,6 +97,8 @@ internal object LoggingConfigAnalyzer {
                 if (classAttr in fileAppenderClasses) {
                     usesFile = true
                 }
+            } else if (isLogbackXml) {
+                defaultLogbackTagClasses[tag.lowercase(java.util.Locale.ROOT)]?.let(referenced::add)
             }
         }
         return usesFile to referenced
