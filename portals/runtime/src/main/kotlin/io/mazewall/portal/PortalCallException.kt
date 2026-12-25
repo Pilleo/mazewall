@@ -12,15 +12,15 @@ public enum class PortalInvocationEvidence {
 /** Fail-closed RPC failure. The broker never falls back to in-process guest code. */
 public open class PortalCallException(
     message: String,
-    public val evidence: PortalInvocationEvidence = PortalInvocationEvidence.UNKNOWN_COMPLETION,
-    cause: Throwable? = null,
-    workerCrash: PortalWorkerCrashReport? = null,
+    public val evidence: PortalInvocationEvidence,
+    cause: Throwable?,
+    workerCrash: PortalWorkerCrashReport?,
 ) : MazewallException(message, cause) {
-    /** Binary- and source-compatible constructor preserving the original 3-argument signature. */
+    /** Binary- and source-compatible constructor preserving the original 3-argument signature and Kotlin default bridge. */
     public constructor(
         message: String,
-        evidence: PortalInvocationEvidence,
-        cause: Throwable?,
+        evidence: PortalInvocationEvidence = PortalInvocationEvidence.UNKNOWN_COMPLETION,
+        cause: Throwable? = null,
     ) : this(message, evidence, cause, workerCrash = null)
 
     @Volatile

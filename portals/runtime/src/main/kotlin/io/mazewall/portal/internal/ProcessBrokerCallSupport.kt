@@ -98,7 +98,7 @@ internal fun <T> callAdmittedFlow(
         val transportFailure = PortalBrokerCallMachine.evaluate(callState, PortalBrokerCallEvent.TransportFailed)
         check(transportFailure.state == PortalBrokerCallState.Failed)
         val crash = retireUnreturnedSlot(returnedToPool, slot, expectedRpcFailure, context.destroySlotNow, context.scheduleRecycle)
-        throw PortalCallException("portal RPC failed", cause = expectedRpcFailure, workerCrash = crash)
+        throw PortalCallException("portal RPC failed", PortalInvocationEvidence.UNKNOWN_COMPLETION, expectedRpcFailure, crash)
     } catch (fatal: Error) {
         retireFatalUnreturnedSlot(returnedToPool, slot, fatal, context.destroySlotNow, context.scheduleRecycle)
     } finally {
