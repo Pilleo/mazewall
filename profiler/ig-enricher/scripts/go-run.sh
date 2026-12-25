@@ -3,7 +3,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MODULE_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
-REPO_ROOT="$(cd "${MODULE_DIR}/../.." && pwd)"
+MODULE_NAME="$(basename "${MODULE_DIR}")"
+PROFILER_DIR="$(cd "${MODULE_DIR}/.." && pwd)"
+REPO_ROOT="$(cd "${PROFILER_DIR}/.." && pwd)"
 GO_IMAGE="${GO_IMAGE:-golang@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb}"
 DOCKER_BIN="${DOCKER:-docker}"
 DOCKER_HOST_SOCK="${DOCKER_HOST_SOCK:-unix:///var/run/docker.sock}"
@@ -30,9 +32,9 @@ DOCKER_ARGS=(
   --host "${DOCKER_HOST_SOCK}"
   run --rm
   --user "$(id -u):$(id -g)"
-  -v "${MODULE_DIR}:/work"
+  -v "${PROFILER_DIR}:/profiler"
   -v "${CACHE_ROOT}:/go-cache"
-  -w /work
+  -w "/profiler/${MODULE_NAME}"
   -e HOME=/go-cache/home
   -e GOCACHE=/go-cache/gocache
   -e GOMODCACHE=/go-cache/gomod

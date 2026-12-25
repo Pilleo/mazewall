@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/asm"
 	"github.com/cilium/ebpf/link"
 	"github.com/cilium/ebpf/ringbuf"
 	"go.opentelemetry.io/ebpf-profiler/interpreter"
@@ -24,8 +25,8 @@ import (
 	oteltracer "go.opentelemetry.io/ebpf-profiler/tracer"
 	"golang.org/x/sys/unix"
 
-	"io.mazewall/jvm-enricher/internal/allowlist"
-	"io.mazewall/jvm-enricher/internal/preflight"
+	"io.mazewall/enricher-core/allowlist"
+	"io.mazewall/enricher-core/preflight"
 )
 
 const (
@@ -55,6 +56,27 @@ var hookedKprobes = []struct {
 	{"__x64_sys_clone", "handle_clone"},
 	{"__x64_sys_execve", "handle_execve"},
 	{"__x64_sys_execveat", "handle_execveat"},
+}
+
+// ProbeBPFLoad verifies the current process can load a minimal eBPF program.
+func ProbeBPFLoad() error {
+	spec := &ebpf.ProgramSpec{
+		Name: "mw_preflight_probe",
+		Type: ebpf.SocketFilter,
+		Instructions: asm.Instructions{
+			asm.Mov.Imm(asm.R0, 0),
+			asm.Return(),
+		},
+		License: "Dual BSD/GPL",
+	}
+	prog, err := ebpf.NewProgram(spec)
+	if err != nil {
+		if errors.Is(err, unix.EPERM) || errors.Is(err, unix.EACCES) {
+			return fmt.Errorf("bpf load preflight denied: %w", err)
+		}
+		return fmt.Errorf("bpf load preflight failed: %w", err)
+	}
+	return prog.Close()
 }
 
 // HookedSymbols returns all kernel symbol names attached via kprobe.

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"io.mazewall/jvm-enricher/internal/allowlist"
+	"io.mazewall/enricher-core/allowlist"
 )
 
 func buildTestELF(t *testing.T, buildID []byte, machine elf.Machine) []byte {

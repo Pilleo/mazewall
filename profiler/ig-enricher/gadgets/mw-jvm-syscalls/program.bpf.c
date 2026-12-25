@@ -10,17 +10,26 @@
 #include <gadget/macros.h>
 #include <gadget/user_stack_map.h>
 
+// Note: IG's image builder compiles both amd64 and arm64 objects by default.
+// On non-x86 targets, handlers fail closed with FLAG_ARG_READ_ERR (-EOPNOTSUPP).
+
 const volatile __u32 target_pid = 0;
 GADGET_PARAM(target_pid);
 const volatile __u64 target_start_ticks = 0;
 GADGET_PARAM(target_start_ticks);
 const volatile __u64 target_cgroup_id = 0;
 GADGET_PARAM(target_cgroup_id);
+const volatile __u32 self_tgid = 0;
+GADGET_PARAM(self_tgid);
+const volatile __u64 root_cgroup_id = 0;
+GADGET_PARAM(root_cgroup_id);
+const volatile __u64 self_cgroup_id = 0;
+GADGET_PARAM(self_cgroup_id);
 const volatile __u64 cooldown_ns = 100000000ULL;
 GADGET_PARAM(cooldown_ns);
 const volatile __u32 cooldown_burst = 8;
 GADGET_PARAM(cooldown_burst);
-const volatile bool capture_argv = true;
+const volatile bool capture_argv = false;
 GADGET_PARAM(capture_argv);
 
 #define EVENT_OPENAT  1
@@ -56,6 +65,7 @@ GADGET_PARAM(capture_argv);
 
 #define CLONE_VM          0x00000100ULL
 #define CLONE_VFORK       0x00004000ULL
+#define CLONE_THREAD      0x00010000ULL
 #define CLONE_SPAWN_FLAGS (CLONE_VM | CLONE_VFORK)
 
 #define AT_FDCWD      (-100)
@@ -91,8 +101,7 @@ struct cooldown_key {
 
 struct cooldown_val {
 	__u64 last_ns;
-	__u32 tokens;
-	__u32 pad;
+	__s64 tokens;
 };
 
 struct spawn_ctx {
@@ -164,6 +173,7 @@ struct event {
 	__u8 argc_captured;
 	__u8 pad0[3];
 	__u8 net_addr[16];
+	__u8 unix_path[108];
 	char path[PATH_MAX_LEN];
 	char new_path[PATH_MAX_LEN];
 	char argv[ARGV_BUF_LEN];
@@ -202,6 +212,13 @@ struct {
 	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
 	__uint(max_entries, 1);
 	__type(key, __u32);
+	__type(value, struct spawn_ctx);
+} spawn_scratch SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+	__uint(max_entries, 1);
+	__type(key, __u32);
 	__type(value, __u64);
 } sequences SEC(".maps");
 
@@ -230,6 +247,12 @@ static __always_inline __u64 get_leader_start_ticks(void)
 
 static __always_inline bool is_allowed_target(__u32 tgid, __u64 cgroup_id, __u64 start_ticks)
 {
+	if (self_tgid != 0 && tgid == self_tgid)
+		return false;
+	if (root_cgroup_id != 0 && cgroup_id == root_cgroup_id)
+		return false;
+	if (self_cgroup_id != 0 && cgroup_id == self_cgroup_id)
+		return false;
 	if (target_pid != 0) {
 		if (tgid != target_pid)
 			return false;
@@ -263,7 +286,7 @@ static __always_inline bool allow_cooldown(__u64 cgroup_id, __u32 syscall_nr, __
 	if (!val) {
 		struct cooldown_val fresh = {
 			.last_ns = now_ns,
-			.tokens = cooldown_burst > 1 ? cooldown_burst - 1 : 0,
+			.tokens = cooldown_burst > 1 ? (__s64)(cooldown_burst - 1) : 0,
 		};
 		bpf_map_update_elem(&syscall_cooldown, &key, &fresh, BPF_ANY);
 		return true;
@@ -272,14 +295,19 @@ static __always_inline bool allow_cooldown(__u64 cgroup_id, __u32 syscall_nr, __
 		__u64 elapsed = now_ns - val->last_ns;
 		__u64 refill = elapsed / cooldown_ns;
 		if (refill > 0) {
-			__u64 next = (__u64)val->tokens + refill;
-			val->tokens = next > cooldown_burst ? cooldown_burst : (__u32)next;
+			__s64 cur = val->tokens;
+			if (cur < 0)
+				cur = 0;
+			__u64 next = (__u64)cur + refill;
+			val->tokens = (__s64)(next > cooldown_burst ? cooldown_burst : next);
 			val->last_ns = now_ns;
 		}
 	}
-	if (val->tokens == 0)
+	__s64 prev = __sync_fetch_and_add(&val->tokens, -1);
+	if (prev <= 0) {
+		__sync_fetch_and_add(&val->tokens, 1);
 		return false;
-	val->tokens--;
+	}
 	return true;
 }
 
@@ -384,6 +412,8 @@ static __always_inline void fill_socket_meta(struct event *ev, int fd)
 	struct socket *sock = (struct socket *)BPF_CORE_READ(file, private_data);
 	if (!sock)
 		return;
+	if (BPF_CORE_READ(sock, file) != file)
+		return;
 	ev->net_sock_type = BPF_CORE_READ(sock, type);
 	struct sock *sk = BPF_CORE_READ(sock, sk);
 	if (sk)
@@ -439,14 +469,16 @@ static __always_inline int handle_sockaddr(struct pt_regs *ctx, __u32 syscall_nr
 				const char *sun_path = (const char *)addr_ptr + 2;
 				char first = 0;
 				if (bpf_probe_read_user(&first, 1, sun_path) == 0) {
+					__u32 ulen = copy_len & 0x7F;
+					if (ulen > 108)
+						ulen = 108;
 					if (first == '\0') {
 						ev->flags_bits |= FLAG_ABSTRACT_UNIX;
-						__u32 alen = copy_len & 0x7F;
-						if (alen > 0)
-							bpf_probe_read_user(ev->path, alen, sun_path);
-						ev->unix_path_len = (__u16)alen;
+						if (ulen > 0)
+							bpf_probe_read_user(ev->unix_path, ulen, sun_path);
+						ev->unix_path_len = (__u16)ulen;
 					} else {
-						int n = bpf_probe_read_user_str(ev->path, PATH_MAX_LEN, sun_path);
+						int n = bpf_probe_read_user_str(ev->unix_path, sizeof(ev->unix_path), sun_path);
 						if (n > 0)
 							ev->unix_path_len = (__u16)(n - 1);
 					}
@@ -479,13 +511,20 @@ static __always_inline void read_argv_bounded(struct event *ev, const char *cons
 			ev->flags_bits |= FLAG_ARGV_TRUNCATED;
 		argc++;
 	}
+	if (argc == ARGV_SLOTS) {
+		const char *extra = NULL;
+		if (bpf_probe_read_user(&extra, sizeof(extra), &argv_ptr[ARGV_SLOTS]) == 0 && extra != NULL)
+			ev->flags_bits |= FLAG_ARGV_TRUNCATED;
+	}
 	ev->argv_len = (__u16)(argc * ARGV_SLOT_SZ);
 	ev->argc_captured = argc;
 }
 
 static __always_inline void record_spawn_context(struct pt_regs *ctx, __u64 clone_flags)
 {
-	if (!(clone_flags & CLONE_SPAWN_FLAGS))
+	if ((clone_flags & CLONE_THREAD) != 0)
+		return;
+	if ((clone_flags & CLONE_SPAWN_FLAGS) != CLONE_SPAWN_FLAGS)
 		return;
 	__u64 pid_tgid = bpf_get_current_pid_tgid();
 	__u32 tgid = (__u32)(pid_tgid >> 32);
@@ -495,21 +534,20 @@ static __always_inline void record_spawn_context(struct pt_regs *ctx, __u64 clon
 	if (!is_allowed_target(tgid, cgroup_id, start_ticks))
 		return;
 
-	struct gadget_user_stack tmp_stack = {};
+	__u32 zero = 0;
+	struct spawn_ctx *sc = bpf_map_lookup_elem(&spawn_scratch, &zero);
+	if (!sc)
+		return;
+	__builtin_memset(sc, 0, sizeof(*sc));
 	reset_otel_param();
-	gadget_get_user_stack_from_kprobe(ctx, &tmp_stack);
+	gadget_get_user_stack_from_kprobe(ctx, &sc->parent_ustack);
 
-	struct spawn_ctx sc = {
-		.parent_tgid = tgid,
-		.parent_tid = tid,
-		.cgroup_id = cgroup_id,
-		.correlation_id = tmp_stack.otel_correlation_id,
-		.boot_ns = bpf_ktime_get_boot_ns(),
-		.parent_ustack = tmp_stack,
-	};
-	bpf_map_update_elem(&spawn_inflight, &tid, &sc, BPF_ANY);
-	if (tid != tgid)
-		bpf_map_update_elem(&spawn_inflight, &tgid, &sc, BPF_ANY);
+	sc->parent_tgid = tgid;
+	sc->parent_tid = tid;
+	sc->cgroup_id = cgroup_id;
+	sc->correlation_id = sc->parent_ustack.otel_correlation_id;
+	sc->boot_ns = bpf_ktime_get_boot_ns();
+	bpf_map_update_elem(&spawn_inflight, &tid, sc, BPF_ANY);
 }
 
 SEC("kprobe/__x64_sys_openat")
@@ -563,11 +601,18 @@ int capture_openat2(struct pt_regs *ctx)
 		ev->arg_read_rc = rc;
 	} else {
 		read_path_into(ev, ev->path, path);
-		if (how_ptr && size >= sizeof(struct mw_open_how)) {
+		if (!how_ptr || size < sizeof(struct mw_open_how)) {
+			ev->flags_bits |= FLAG_ARG_READ_ERR;
+			ev->arg_read_rc = -22;
+		} else {
 			struct mw_open_how how = {};
-			if (bpf_probe_read_user(&how, sizeof(how), how_ptr) == 0) {
+			int hrc = bpf_probe_read_user(&how, sizeof(how), how_ptr);
+			if (hrc == 0) {
 				ev->open_flags = how.flags;
 				ev->open_resolve = how.resolve;
+			} else {
+				ev->flags_bits |= FLAG_ARG_READ_ERR;
+				ev->arg_read_rc = hrc;
 			}
 		}
 	}
@@ -864,16 +909,6 @@ static __always_inline bool lookup_spawn_ctx(
 			*out_ctx = *pctx;
 			*out_key = rp_tid;
 			return true;
-		}
-		if (rp_tgid != rp_tid) {
-			struct spawn_ctx *gctx = bpf_map_lookup_elem(&spawn_inflight, &rp_tgid);
-			if (gctx && gctx->parent_tgid == rp_tgid && gctx->cgroup_id == cgroup_id &&
-			    now_ns >= gctx->boot_ns &&
-			    (now_ns - gctx->boot_ns) <= SPAWN_TTL_NS) {
-				*out_ctx = *gctx;
-				*out_key = rp_tgid;
-				return true;
-			}
 		}
 	}
 	return false;
