@@ -218,11 +218,11 @@ internal class PortalIo(
             }
         }
 
-    // SUPPRESSION-RATIONALE: [watchdog-boundary] Invoked only immediately before Runtime.halt(1); ignore dangling-registration IllegalStateException or cleanup errors because the JVM is halting.
+    // SUPPRESSION-RATIONALE: [watchdog-boundary] Invoked only immediately before Runtime.halt(1); closeSharedForHalt bounds join latency and skips FD close/dangling checks, while unexpected errors must not delay halt(1).
     @Suppress("TooGenericExceptionCaught")
     fun stopPollerForHalt() {
         try {
-            SubprocessEpollPoller.closeSharedIfInitialized()
+            SubprocessEpollPoller.closeSharedForHalt()
         } catch (_: Throwable) {
             // Proceed immediately to halt(1).
         }

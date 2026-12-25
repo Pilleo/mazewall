@@ -276,6 +276,19 @@ public class SubprocessEpollPoller public constructor(
         }
     }
 
+    private fun stopForHalt(joinTimeoutMillis: Long) {
+        if (stopped.compareAndSet(false, true)) {
+            signalWakeup()
+        }
+        if (Thread.currentThread() !== pollerThread && pollerThread.isAlive && joinTimeoutMillis > 0L) {
+            try {
+                pollerThread.join(joinTimeoutMillis)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+    }
+
     private fun signalWakeup() {
         if (!wakeupFd.isLiveForIo()) return
         NativeArena.ofConfined().use { arena ->
@@ -314,6 +327,7 @@ public class SubprocessEpollPoller public constructor(
         private const val WAIT_FOREVER = -1
         private const val WAKEUP_COUNTER_BYTES = 8L
         private const val JOIN_TIMEOUT_MILLIS = 5000L
+        private const val HALT_JOIN_TIMEOUT_MILLIS = 50L
 
         private val sharedRef = AtomicReference<SubprocessEpollPoller?>()
 
@@ -338,6 +352,17 @@ public class SubprocessEpollPoller public constructor(
             val dangling = instance.registrations.size
             instance.retire()
             check(dangling == 0) { "SubprocessEpollPoller.shared() closed with $dangling dangling registration(s)" }
+        }
+
+        /**
+         * Stops the shared poller daemon immediately before `Runtime.halt` with a short bounded
+         * join, skipping FD close and dangling-registration checks because the JVM is halting.
+         */
+        @MazewallInternal
+        public fun closeSharedForHalt(joinTimeoutMillis: Long = HALT_JOIN_TIMEOUT_MILLIS) {
+            require(joinTimeoutMillis >= 0L) { "joinTimeoutMillis must be non-negative" }
+            val instance = sharedRef.getAndSet(null) ?: return
+            instance.stopForHalt(joinTimeoutMillis)
         }
 
         private fun openEpoll(engine: NativeEngine): FileDescriptor<FileDescriptorRole.Epoll, FdState.Open, FdOwnership.Owned> =
