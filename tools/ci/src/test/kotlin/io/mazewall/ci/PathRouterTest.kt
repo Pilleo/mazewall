@@ -53,6 +53,7 @@ class PathRouterTest {
                 "baseline_verify" to "false",
                 "integrations_build_logic" to "false",
                 "integrations_spring_demos" to "false",
+                "integrations_demos" to "false",
                 "integrations_consumers" to "false",
                 "integrations_tier_e" to "false",
                 "integrations_any" to "false",
@@ -147,6 +148,7 @@ class PathRouterTest {
         val ciToolSafeSkips = listOf(
             ".github/workflows/cache-cleanup.yml",
             ".github/workflows/ci-perf-report.yml",
+            ".github/workflows/nightly-ecosystem.yml",
             ".github/workflows/nightly-mutation.yml",
             ".github/workflows/security-scanners.yml",
             "tools/ci/src/main/kotlin/io/mazewall/ci/MasterCachePruner.kt",
@@ -209,7 +211,8 @@ class PathRouterTest {
         )
         assertFalse(sbobSchema.verifyBaselineResults)
         assertFalse(sbobSchema.runBuildLogic)
-        assertTrue(sbobSchema.runSpringDemos && sbobSchema.runConsumers)
+        assertTrue(sbobSchema.runSpringDemos)
+        assertFalse(sbobSchema.runDemos || sbobSchema.runConsumers)
 
         val sbobCore = PathRouter.classifyPaths(listOf("sbob/core/src/main/kotlin/Core.kt"))
         assertFalse(sbobCore.runConfined)
@@ -448,6 +451,7 @@ class PathRouterTest {
             listOf(
                 "build_logic" to "false",
                 "spring_demos" to "false",
+                "demos" to "false",
                 "consumers" to "false",
                 "tier_e" to "false",
                 "any" to "false",
@@ -460,6 +464,7 @@ class PathRouterTest {
             listOf(
                 "build_logic" to "false",
                 "spring_demos" to "false",
+                "demos" to "false",
                 "consumers" to "false",
                 "tier_e" to "true",
                 "any" to "false",
@@ -498,31 +503,30 @@ class PathRouterTest {
         assertTrue(PathRouter.classify(PrDiffResult.FailClosed("non-PR")).runTierE)
 
         val consumerOnly = PathRouter.classifyPaths(listOf("tests/consumers/kotlin-api/build.gradle"))
-        assertFalse(consumerOnly.runBuildLogic || consumerOnly.runSpringDemos)
+        assertFalse(consumerOnly.runBuildLogic || consumerOnly.runSpringDemos || consumerOnly.runDemos)
         assertTrue(consumerOnly.runConsumers)
 
         val demosOnly = PathRouter.classifyPaths(listOf("demos/cli-demo/src/main/kotlin/Main.kt"))
-        assertFalse(demosOnly.runBuildLogic || demosOnly.runConsumers)
-        assertTrue(demosOnly.runSpringDemos)
+        assertFalse(demosOnly.runBuildLogic || demosOnly.runSpringDemos || demosOnly.runConsumers)
+        assertTrue(demosOnly.runDemos)
 
         val coreModule = PathRouter.classifyPaths(listOf("enforcer/src/main/kotlin/Policy.kt"))
-        assertFalse(coreModule.runBuildLogic)
-        assertTrue(coreModule.runSpringDemos && coreModule.runConsumers)
+        assertFalse(coreModule.runBuildLogic || coreModule.runDemos || coreModule.runConsumers)
+        assertTrue(coreModule.runSpringDemos)
 
         val buildLogic = PathRouter.classifyPaths(listOf("build-logic/src/main/kotlin/BuildPolicy.kt"))
-        assertTrue(buildLogic.runBuildLogic && buildLogic.runSpringDemos && buildLogic.runConsumers)
+        assertTrue(buildLogic.runBuildLogic && buildLogic.runSpringDemos && buildLogic.runTierE)
+        assertFalse(buildLogic.runDemos || buildLogic.runConsumers)
 
         for (allTrue in listOf(
             "tools/ci/src/main/kotlin/io/mazewall/ci/PathRouter.kt",
             ".github/workflows/ci.yml",
-            "gradle/libs.versions.toml",
-            "gradlew",
             "unexpected-root.txt",
             "../escape",
         )) {
             val d = PathRouter.classifyPaths(listOf(allTrue))
             assertTrue(
-                d.runBuildLogic && d.runSpringDemos && d.runConsumers && d.runTierE,
+                d.runBuildLogic && d.runSpringDemos && d.runDemos && d.runConsumers && d.runTierE,
                 "Expected all integration flags true for $allTrue",
             )
         }
@@ -541,6 +545,7 @@ class PathRouterTest {
                 ".github/workflows/ci.yml",
                 ".github/workflows/cache-cleanup.yml",
                 ".github/workflows/ci-perf-report.yml",
+                ".github/workflows/nightly-ecosystem.yml",
                 ".github/workflows/nightly-mutation.yml",
                 ".github/workflows/_publish-preview.yml",
                 "docs/",
@@ -624,6 +629,7 @@ class PathRouterTest {
             mapOf(
                 "build_logic" to "false",
                 "spring_demos" to "false",
+                "demos" to "false",
                 "consumers" to "false",
                 "tier_e" to "false",
                 "any" to "false",
@@ -643,6 +649,7 @@ class PathRouterTest {
             mapOf(
                 "build_logic" to "false",
                 "spring_demos" to "false",
+                "demos" to "false",
                 "consumers" to "false",
                 "tier_e" to "false",
                 "any" to "false",
@@ -663,6 +670,7 @@ class PathRouterTest {
             mapOf(
                 "build_logic" to "false",
                 "spring_demos" to "false",
+                "demos" to "false",
                 "consumers" to "false",
                 "tier_e" to "false",
                 "any" to "false",

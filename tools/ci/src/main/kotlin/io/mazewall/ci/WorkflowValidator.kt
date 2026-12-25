@@ -140,6 +140,8 @@ internal object WorkflowValidator {
         validateCacheSaveAndCleanup(repoRoot, ciJobs, violations)
         validatePerfReportWorkflow(repoRoot, violations)
         validateNightlyMutationWorkflow(repoRoot, violations)
+        validateSecurityScannersWorkflow(repoRoot, violations)
+        validateNightlyEcosystemWorkflow(repoRoot, violations)
         validateDependabotPolicy(dependabotDoc, violations)
         validateSetupJdkGradleAction(setupActionDoc, violations)
         validateRunCiToolActionOutputs(ciJobs, runCiToolDoc, violations)
@@ -927,6 +929,108 @@ internal object WorkflowValidator {
             val reportPerms = asStringMap(reportJob["permissions"]) ?: emptyMap()
             if (reportPerms["issues"] != "write" || "contents" in reportPerms) {
                 violations.add("nightly-mutation.yml: report-status permissions must include issues: write without contents permissions")
+            }
+        }
+    }
+
+    internal fun validateSecurityScannersWorkflow(
+        repoRoot: Path,
+        violations: MutableList<String>,
+    ) {
+        val workflowPath = repoRoot.resolve(".github/workflows/security-scanners.yml")
+        val doc = loadSingleYamlMapping(workflowPath, ".github/workflows/security-scanners.yml")
+            .getOrElse {
+                violations.add(it.message ?: "missing security-scanners.yml")
+                return
+            }
+        val topPerms = asStringMap(doc["permissions"])
+        if (topPerms == null || topPerms.isNotEmpty()) {
+            violations.add("security-scanners.yml: must declare empty top-level permissions: {}")
+        }
+        val onBlock = asStringMap(doc["on"])
+        if (asListOfMaps(onBlock?.get("schedule")).isEmpty()) {
+            violations.add("security-scanners.yml: must declare schedule trigger")
+        }
+        if (onBlock?.containsKey("pull_request") == true) {
+            violations.add("security-scanners.yml: must not trigger on pull_request")
+        }
+        val codeqlJob = asStringMap(asStringMap(doc["jobs"])?.get("codeql"))
+        if (codeqlJob == null) {
+            violations.add("security-scanners.yml: missing codeql job")
+        } else {
+            val perms = asStringMap(codeqlJob["permissions"]) ?: emptyMap()
+            if (perms["security-events"] != "write") {
+                violations.add("security-scanners.yml: codeql permissions must include security-events: write")
+            }
+            val steps = stepsByName(codeqlJob)
+            val setupWith = asStringMap(steps["Setup JDK 25 & Gradle"]?.get("with"))
+            if (setupWith?.get("cache-read-only") != "true" && setupWith?.get("cache-read-only") != true) {
+                violations.add("security-scanners.yml: Setup JDK 25 & Gradle must set cache-read-only: true")
+            }
+        }
+    }
+
+    internal fun validateNightlyEcosystemWorkflow(
+        repoRoot: Path,
+        violations: MutableList<String>,
+    ) {
+        val workflowPath = repoRoot.resolve(".github/workflows/nightly-ecosystem.yml")
+        val doc = loadSingleYamlMapping(workflowPath, ".github/workflows/nightly-ecosystem.yml")
+            .getOrElse {
+                violations.add(it.message ?: "missing nightly-ecosystem.yml")
+                return
+            }
+        val topPerms = asStringMap(doc["permissions"])
+        if (topPerms == null || topPerms.isNotEmpty()) {
+            violations.add("nightly-ecosystem.yml: must declare empty top-level permissions: {}")
+        }
+        val onBlock = asStringMap(doc["on"])
+        if (asListOfMaps(onBlock?.get("schedule")).isEmpty()) {
+            violations.add("nightly-ecosystem.yml: must declare schedule trigger")
+        }
+        if (onBlock?.containsKey("pull_request") == true) {
+            violations.add("nightly-ecosystem.yml: must not trigger on pull_request")
+        }
+        val jobs = asStringMap(doc["jobs"]) ?: emptyMap()
+        val ecoJob = asStringMap(jobs["ecosystem-checks"])
+        if (ecoJob == null) {
+            violations.add("nightly-ecosystem.yml: missing ecosystem-checks job")
+        } else {
+            val steps = stepsByName(ecoJob)
+            val setupWith = asStringMap(steps["Setup JDK 25 & Gradle"]?.get("with"))
+            val setupUses = steps["Setup JDK 25 & Gradle"]?.get("uses") as? String ?: ""
+            if (setupUses != "./.github/actions/setup-jdk-gradle" ||
+                (setupWith?.get("cache-read-only") != "true" && setupWith?.get("cache-read-only") != true)
+            ) {
+                violations.add("nightly-ecosystem.yml: ecosystem-checks must use ./.github/actions/setup-jdk-gradle with cache-read-only: true")
+            }
+            val demoRun = steps["Run Demo Checks"]?.get("run") as? String ?: ""
+            for (demoTask in listOf(":demos:cli-demo:check", ":demos:agent-sandbox-demo:check", ":demos:vulnerable-web-app:check", ":demos:sbob-demo:check")) {
+                if (demoTask !in demoRun) {
+                    violations.add("nightly-ecosystem.yml: Run Demo Checks missing task $demoTask")
+                }
+            }
+            val consumerRun = steps["Verify Packaged Consumers on JDK 25"]?.get("run") as? String ?: ""
+            if ("consumerCheck" !in consumerRun) {
+                violations.add("nightly-ecosystem.yml: Verify Packaged Consumers on JDK 25 must run consumerCheck")
+            }
+            for (step in asListOfMaps(ecoJob["steps"])) {
+                val run = step["run"] as? String ?: continue
+                if (INPUTS_EXPR_RE.containsMatchIn(run)) {
+                    violations.add("nightly-ecosystem.yml: must not interpolate inputs.* directly in run:")
+                }
+            }
+        }
+        val reportJob = asStringMap(jobs["report-status"])
+        if (reportJob == null) {
+            violations.add("nightly-ecosystem.yml: missing report-status job")
+        } else {
+            if (asStringList(reportJob["needs"]) != listOf("ecosystem-checks")) {
+                violations.add("nightly-ecosystem.yml: report-status must declare needs: [ecosystem-checks]")
+            }
+            val reportPerms = asStringMap(reportJob["permissions"]) ?: emptyMap()
+            if (reportPerms["issues"] != "write" || "contents" in reportPerms) {
+                violations.add("nightly-ecosystem.yml: report-status permissions must include issues: write without contents permissions")
             }
         }
     }

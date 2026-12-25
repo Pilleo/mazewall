@@ -1,0 +1,165 @@
+name: Nightly Ecosystem
+
+on:
+    schedule:
+        - cron: '30 5 * * *'
+    push:
+        tags: ['v*']
+    workflow_dispatch:
+        inputs:
+            target:
+                description: 'Ecosystem target to run (all, demos, or consumers)'
+                required: false
+                default: 'all'
+                type: choice
+                options:
+                    - all
+                    - demos
+                    - consumers
+
+permissions: {}
+
+concurrency:
+    group: nightly-ecosystem-${{ github.event_name }}-${{ github.ref }}
+    cancel-in-progress: false
+
+jobs:
+    ecosystem-checks:
+        name: Demos & Packaged Consumers
+        runs-on: ubuntu-26.04
+        timeout-minutes: 30
+        permissions:
+            contents: read
+        steps:
+            - name: Select Ecosystem Target
+              id: target_filter
+              env:
+                  INPUT_TARGET: ${{ inputs.target || 'all' }}
+              run: |
+                  set -euo pipefail
+                  case "$INPUT_TARGET" in
+                      all)
+                          printf 'run_demos=true\nrun_consumers=true\n' >> "$GITHUB_OUTPUT"
+                          ;;
+                      demos)
+                          printf 'run_demos=true\nrun_consumers=false\n' >> "$GITHUB_OUTPUT"
+                          ;;
+                      consumers)
+                          printf 'run_demos=false\nrun_consumers=true\n' >> "$GITHUB_OUTPUT"
+                          ;;
+                      *)
+                          echo "ERROR: Unexpected target input: $INPUT_TARGET" >&2
+                          exit 1
+                          ;;
+                  esac
+            - name: Checkout Code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - name: Setup JDK 25 & Gradle
+              uses: ./.github/actions/setup-jdk-gradle
+              with:
+                  cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+                  cache-read-only: "true"
+            - name: Run Demo Checks
+              if: steps.target_filter.outputs.run_demos == 'true'
+              run: >-
+                  ./gradlew -PincludeSpringIntegration=true
+                  :demos:cli-demo:check :demos:cli-demo:assemble
+                  :demos:agent-sandbox-demo:check :demos:agent-sandbox-demo:assemble
+                  :demos:vulnerable-web-app:check :demos:vulnerable-web-app:assemble
+                  :demos:sbob-demo:check :demos:sbob-demo:assemble
+                  --max-workers=2 --build-cache --configuration-cache --continue --console=plain
+            - name: Verify Packaged Consumers on JDK 25
+              if: steps.target_filter.outputs.run_consumers == 'true'
+              run: |
+                  set -euo pipefail
+                  ./gradlew -PmazewallPublishVersion=0.1.0-ci -PmazewallStagingRepository="$RUNNER_TEMP/ci-maven" \
+                      :platform:publishMavenJavaPublicationToStagingRepository \
+                      :sbob:schema:publishMavenJavaPublicationToStagingRepository \
+                      :enforcer:publishMavenJavaPublicationToStagingRepository \
+                      :profiler:publishMavenJavaPublicationToStagingRepository \
+                      --build-cache --configuration-cache --console=plain
+                  ./gradlew consumerCheck -PconsumerRepository="$RUNNER_TEMP/ci-maven" -PconsumerVersion=0.1.0-ci -PconsumerWriteLocks=true -PconsumerJdk=25 --build-cache --configuration-cache --console=plain
+                  rm -rf tests/consumers/locks/0.1.0-ci
+            - name: Upload JUnit Results on Failure
+              if: failure()
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: nightly-ecosystem-junit
+                  path: |
+                      **/build/test-results/**/*.xml
+                      **/hs_err_pid*.log
+                  retention-days: 14
+                  if-no-files-found: ignore
+
+    report-status:
+        name: Update Ecosystem Status Issue
+        needs: [ecosystem-checks]
+        if: always() && (github.event_name == 'schedule' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')))
+        runs-on: ubuntu-26.04
+        timeout-minutes: 5
+        permissions:
+            issues: write
+        steps:
+            - name: Sync Ecosystem Alert Issue
+              uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+              env:
+                  ECOSYSTEM_RESULT: ${{ needs.ecosystem-checks.result }}
+                  WORKFLOW_REF: ${{ github.ref }}
+                  WORKFLOW_SHA: ${{ github.sha }}
+              with:
+                  script: |
+                      const TITLE = "[nightly-ecosystem] Demos or packaged consumer verification failure";
+                      const result = process.env.ECOSYSTEM_RESULT || "unknown";
+                      const ref = process.env.WORKFLOW_REF || "unknown";
+                      const sha = process.env.WORKFLOW_SHA || "unknown";
+                      const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+
+                      const { data: issues } = await github.rest.issues.listForRepo({
+                          owner: context.repo.owner,
+                          repo: context.repo.repo,
+                          state: "open",
+                          per_page: 100,
+                      });
+                      const existing = issues.find((i) => !i.pull_request && i.title === TITLE);
+
+                      if (result !== "success") {
+                          const body = [
+                              `Nightly ecosystem verification finished with result \`${result}\`.`,
+                              "",
+                              `- Ref: \`${ref}\``,
+                              `- Commit: \`${sha}\``,
+                              `- Run: ${runUrl}`,
+                          ].join("\n");
+                          if (existing) {
+                              await github.rest.issues.createComment({
+                                  owner: context.repo.owner,
+                                  repo: context.repo.repo,
+                                  issue_number: existing.number,
+                                  body,
+                              });
+                          } else {
+                              await github.rest.issues.create({
+                                  owner: context.repo.owner,
+                                  repo: context.repo.repo,
+                                  title: TITLE,
+                                  body,
+                                  labels: ["ci", "ecosystem"],
+                              });
+                          }
+                      } else if (existing) {
+                          await github.rest.issues.createComment({
+                              owner: context.repo.owner,
+                              repo: context.repo.repo,
+                              issue_number: existing.number,
+                              body: `Nightly ecosystem verification recovered on \`${ref}\` (\`${sha}\`).\n\nRun: ${runUrl}`,
+                          });
+                          await github.rest.issues.update({
+                              owner: context.repo.owner,
+                              repo: context.repo.repo,
+                              issue_number: existing.number,
+                              state: "closed",
+                              state_reason: "completed",
+                          });
+                      }
