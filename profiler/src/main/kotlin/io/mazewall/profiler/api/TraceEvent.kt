@@ -114,6 +114,12 @@ internal value class MmapFileDescriptor(
  * No `MemorySegment` references, slices, or views of off-heap memory may escape or be stored within
  * any [TraceEvent] instance.
  */
+/** Optional JVM bytecode metadata attached to a captured stack frame. */
+internal data class StackFrameDetail(
+    val descriptor: String? = null,
+    val bci: Long? = null,
+)
+
 internal sealed class TraceEvent {
     abstract val tid: Tid
     abstract val syscallName: String
@@ -130,6 +136,8 @@ internal sealed class TraceEvent {
     private var connectEvidence: ConnectResolution? = null
     private var execArgvEvidence: ExecArgvResolution? = null
     private var openerExeEvidence: String? = null
+    @Volatile
+    private var stackFrameDetailsStorage: List<StackFrameDetail>? = null
     internal val connectResolution: ConnectResolution get() = connectEvidence ?: legacyConnectResolution(syscallName)
     internal val execArgvResolution: ExecArgvResolution get() = execArgvEvidence ?: legacyExecArgvResolution(syscallName)
     internal val openerExecutableInternal: String? get() = openerExeEvidence
@@ -148,11 +156,19 @@ internal sealed class TraceEvent {
         }
         if (this is Generic && copy is Generic && copy.syscallName == syscallName && copy.args == args) (copy as TraceEvent).connectEvidence = connectEvidence
         jvmStackTraceStorage?.let { (copy as TraceEvent).jvmStackTraceStorage = it }
+        stackFrameDetailsStorage?.let { (copy as TraceEvent).stackFrameDetailsStorage = it }
         return copy
     }
 
     @Volatile
     private var jvmStackTraceStorage: Array<StackTraceElement>? = null
+
+    /** Optional per-frame JVM descriptor/BCI metadata aligned with [jvmStackTrace]. */
+    internal var stackFrameDetails: List<StackFrameDetail>?
+        get() = stackFrameDetailsStorage
+        set(value) {
+            stackFrameDetailsStorage = value?.let { java.util.List.copyOf(it) }
+        }
 
     /** A defensive snapshot; attribution must not mutate an event after publication. */
     var jvmStackTrace: Array<StackTraceElement>?

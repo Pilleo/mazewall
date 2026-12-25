@@ -9,10 +9,12 @@ import io.mazewall.profiler.api.ProfileDocument
 import io.mazewall.profiler.api.ProfileStrategy
 import io.mazewall.profiler.jvmtiebpf.agent.AgentCollection
 import io.mazewall.profiler.jvmtiebpf.agent.AgentEvent
+import io.mazewall.profiler.jvmtiebpf.agent.AgentFrame
 import io.mazewall.profiler.jvmtiebpf.agent.AgentRunOutcome
 import io.mazewall.profiler.jvmtiebpf.api.AgentCommandRunner
 import io.mazewall.profiler.jvmtiebpf.api.AgentOptions
 import io.mazewall.profiler.jvmtiebpf.api.JvmtiEbpfProfiler
+import io.mazewall.profiler.jvmtiebpf.attribution.ManagedFrameKind
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -38,11 +40,15 @@ class AgentStrategyTest {
                         events =
                             listOf(
                                 AgentEvent(
-                                    1,
-                                    9,
-                                    "java.lang.Object",
-                                    "toString",
-                                    listOf("java.lang.Object" to "toString", "Hold" to "main"),
+                                    syscallNumber = 1,
+                                    tid = 9,
+                                    args = listOf(3L, 0x200L, 0L),
+                                    frames =
+                                        listOf(
+                                            AgentFrame("sun.nio.fs.UnixNativeDispatcher", "openat0", "(IJII)I", 0L, ManagedFrameKind.NATIVE_METHOD),
+                                            AgentFrame("java.lang.Object", "toString", "()Ljava/lang/String;", 12L, ManagedFrameKind.JAVA),
+                                            AgentFrame("Hold", "main", "([Ljava/lang/String;)V", 4L, ManagedFrameKind.JAVA),
+                                        ),
                                 ),
                             ),
                         agentLosses = 4,
@@ -68,11 +74,18 @@ class AgentStrategyTest {
             result.stackProfile.values
                 .single()
                 .single()
-        assertEquals("java.lang.Object", frames[0].className)
-        assertEquals("toString", frames[0].methodName)
-        assertEquals("Hold", frames[1].className)
-        assertEquals("main", frames[1].methodName)
-        assertEquals(-1, frames[1].lineNumber)
+        assertEquals("sun.nio.fs.UnixNativeDispatcher", frames[0].className)
+        assertEquals("openat0", frames[0].methodName)
+        assertEquals(-2, frames[0].lineNumber)
+        assertTrue(frames[0].isNativeMethod)
+        assertEquals("java.lang.Object", frames[1].className)
+        assertEquals("toString", frames[1].methodName)
+        assertEquals("Hold", frames[2].className)
+        assertEquals("main", frames[2].methodName)
+        assertEquals(-1, frames[2].lineNumber)
+        val json = result.toProfileDocumentJson()
+        assertTrue(json.contains("\"descriptor\": \"(IJII)I\""), json)
+        assertTrue(json.contains("\"bci\": 12"), json)
         assertEquals(4, result.coverage.droppedEvents)
         assertEquals(IoUringVisibility.UNSEEN, result.coverage.ioUring)
         assertEquals(PathResolutionQuality.NONE, result.coverage.pathResolution)
