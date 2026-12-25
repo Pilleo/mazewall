@@ -29,16 +29,22 @@ import kotlin.concurrent.withLock
  * Immutable, sealed anonymous `memfd`-backed byte payload for zero-copy inbound portal transport.
  *
  * The backing descriptor is created with `MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_NOEXEC_SEAL`
- * (falling back inside `:platform` only from `MFD_NOEXEC_SEAL` `EINVAL` to
- * `MFD_CLOEXEC | MFD_ALLOW_SEALING` plus `F_SEAL_EXEC`), populated via `write(2)` without any
- * writable mapping, and locked with `F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE`.
+ * (on pre-6.3 kernels lacking `MFD_NOEXEC_SEAL`, `:platform` falls back only to
+ * `MFD_CLOEXEC | MFD_ALLOW_SEALING` without applying `F_SEAL_EXEC` before writes), populated via
+ * `write(2)` without any writable mapping, and locked with
+ * `F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE`. Write/shrink/grow/seal immutability
+ * is never downgraded.
  */
 @MazewallExperimental
-public class PortalBlob private constructor(
+public class PortalBlob internal constructor(
     private val fd: FileDescriptor<FileDescriptorRole.Memfd, FdState.Open, FdOwnership.Owned>,
     public val sizeBytes: Long,
     private val engine: NativeEngine = LinuxNative,
 ) : AutoCloseable {
+    init {
+        require(sizeBytes >= 0L) { "portal blob sizeBytes must not be negative: $sizeBytes" }
+    }
+
     private val lock = ReentrantLock()
     private var closed = false
     private var retired = false
@@ -211,9 +217,14 @@ public class PortalBlob private constructor(
 
         /** Creates a sealed `memfd` blob containing a copy of [bytes]. */
         @JvmStatic
-        public fun fromBytes(bytes: ByteArray): PortalBlob =
-            createSealed(LinuxNative) { engine, fd ->
-                writeAllBytes(engine, fd, bytes)
+        public fun fromBytes(bytes: ByteArray): PortalBlob = fromBytes(bytes, LinuxNative)
+
+        internal fun fromBytes(
+            bytes: ByteArray,
+            engine: NativeEngine,
+        ): PortalBlob =
+            createSealed(engine) { targetEngine, fd ->
+                writeAllBytes(targetEngine, fd, bytes)
             }
 
         /**
@@ -224,10 +235,16 @@ public class PortalBlob private constructor(
         public fun fromStream(
             source: InputStream,
             maxBytes: Long,
+        ): PortalBlob = fromStream(source, maxBytes, LinuxNative)
+
+        internal fun fromStream(
+            source: InputStream,
+            maxBytes: Long,
+            engine: NativeEngine,
         ): PortalBlob {
             require(maxBytes >= 0L) { "portal blob maxBytes must not be negative" }
-            return createSealed(LinuxNative) { engine, fd ->
-                copyStreamBounded(engine, fd, source, maxBytes)
+            return createSealed(engine) { targetEngine, fd ->
+                copyStreamBounded(targetEngine, fd, source, maxBytes)
             }
         }
 

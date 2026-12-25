@@ -57,7 +57,7 @@ public class PortalInputSnapshot private constructor(
     public data class Options(
         val maximumBytes: Int,
         val inMemoryThreshold: Int = maximumBytes,
-        @Deprecated(
+        @property:Deprecated(
             message = "Disk-spilling PortalInputSnapshot options are deprecated; prefer PortalBlob or sealed memfd-backed transport.",
         )
         val spillDirectory: Path? = null,

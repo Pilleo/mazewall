@@ -384,31 +384,30 @@ public object RealNativeFileSystem : NativeFileSystem {
         name: String,
         flags: Int,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-        require(name.indexOf('\u0000') < 0) { "memfd name must not contain NUL" }
         val nr = Arch.current()[Syscall.MEMFD_CREATE].toLong()
-        val initial = invokeMemfdCreate(nr, name, flags)
+        return memfdCreate(name, flags) { syscallName, syscallFlags ->
+            invokeMemfdCreate(nr, syscallName, syscallFlags)
+        }
+    }
+
+    internal fun memfdCreate(
+        name: String,
+        flags: Int,
+        invoke: (name: String, flags: Int) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+        require(name.indexOf('\u0000') < 0) { "memfd name must not contain NUL" }
+        val initial = invoke(name, flags)
         if (
             initial is LinuxNative.SyscallResult.Error &&
             initial.errno == NativeConstants.EINVAL &&
             (flags and NativeConstants.MFD_NOEXEC_SEAL) != 0
         ) {
+            // Do not apply F_SEAL_EXEC here: on Linux 6.3+ it freezes exec bits and implies write seals before writes.
             val fallbackFlags =
                 (flags and NativeConstants.MFD_NOEXEC_SEAL.inv()) or
                     NativeConstants.MFD_CLOEXEC or
                     NativeConstants.MFD_ALLOW_SEALING
-            val fallback = invokeMemfdCreate(nr, name, fallbackFlags)
-            if (fallback is LinuxNative.SyscallResult.Success) {
-                val sealResult =
-                    fcntlAddSeals(
-                        FileDescriptor.memfd(fallback.value.toInt()),
-                        NativeConstants.F_SEAL_EXEC,
-                    )
-                if (sealResult is LinuxNative.SyscallResult.Error && sealResult.errno != NativeConstants.EINVAL) {
-                    val _ = fallback.takeDescriptorReceipt().consume(FileDescriptorRole.Memfd).close(this)
-                    return sealResult
-                }
-            }
-            return fallback
+            return invoke(name, fallbackFlags)
         }
         return initial
     }
@@ -430,7 +429,7 @@ public object RealNativeFileSystem : NativeFileSystem {
     override fun fcntlAddSeals(
         fd: FileDescriptor<*, FdState.Open, FdOwnership>,
         seals: Int,
-    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = RealNativeEngine.fcntl(fd, FcntlCommand.ADD_SEALS.cmd, seals.toLong())
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = RealNativeEngine.fcntl(fd, FcntlCommand.ADD_SEALS.cmd, seals.toUInt().toLong())
 
     override fun fcntlGetSeals(fd: FileDescriptor<*, FdState.Open, FdOwnership>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
         RealNativeEngine.fcntl(fd, FcntlCommand.GET_SEALS.cmd, 0L)

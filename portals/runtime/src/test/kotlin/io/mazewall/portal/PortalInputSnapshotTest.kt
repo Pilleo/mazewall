@@ -48,6 +48,7 @@ class PortalInputSnapshotTest {
         assertEquals(PortalInvocationEvidence.NOT_STARTED, failure.evidence)
     }
 
+    @Suppress("DEPRECATION") // SUPPRESSION-RATIONALE: [legacy-compat] Verifies deprecated disk-spilling option stays intact until removal.
     @Test
     fun `spilled snapshot deletes its owned temporary file on close`() {
         val snapshot =
@@ -64,6 +65,7 @@ class PortalInputSnapshotTest {
         assertEquals(0, Files.list(spillDirectory).use { it.count() })
     }
 
+    @Suppress("DEPRECATION") // SUPPRESSION-RATIONALE: [legacy-compat] Verifies deprecated disk-spilling error handling stays intact until removal.
     @Test
     fun `failed capture retains the original read error and reports spill deletion failure`() {
         val original = IOException("caller read failed")
@@ -91,6 +93,7 @@ class PortalInputSnapshotTest {
         assertTrue(observed.suppressed.singleOrNull() is DirectoryNotEmptyException)
     }
 
+    @Suppress("DEPRECATION") // SUPPRESSION-RATIONALE: [legacy-compat] Verifies deprecated disk-spilling close failure handling stays intact until removal.
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
     fun `spill close failure preserves failure priority and still deletes the spill`(fatal: Boolean) {

@@ -157,8 +157,9 @@ public interface NativeFileSystem {    /** Optional capability; unsupported engi
 
     /**
      * Creates an anonymous memory file descriptor via `memfd_create(2)`.
-     * Implementations may fall back only from `MFD_NOEXEC_SEAL` `EINVAL` to
-     * `MFD_CLOEXEC | MFD_ALLOW_SEALING` plus `F_SEAL_EXEC`, never downgrading
+     * On pre-6.3 kernels where `MFD_NOEXEC_SEAL` fails with `EINVAL`, implementations may fall
+     * back only to `MFD_CLOEXEC | MFD_ALLOW_SEALING` (omitting `MFD_NOEXEC_SEAL` and without
+     * applying `F_SEAL_EXEC` before the caller populates the descriptor), never downgrading
      * write/shrink/grow/seal immutability guarantees.
      */
     public fun memfdCreate(
