@@ -642,6 +642,26 @@ class PathRouterTest {
             igEnricherOnly.githubOutputPairs(RoutingScope.NATIVE_GO).toMap(),
         )
 
+        val coreOnly = PathRouter.classifyPaths(listOf("profiler/enricher-core/aggregate/aggregator.go"))
+        assertTrue(coreOnly.runJvmEnricher)
+        assertTrue(coreOnly.runIgEnricher)
+        assertFalse(coreOnly.runGo || coreOnly.runNative || coreOnly.runConfined)
+        assertEquals(emptyList<BaselineKernelTarget>(), coreOnly.baselineKernelTasks)
+        assertEquals(
+            mapOf(
+                "build_logic" to "false",
+                "spring_demos" to "false",
+                "consumers" to "false",
+                "tier_e" to "false",
+                "any" to "false",
+            ),
+            coreOnly.githubOutputPairs(RoutingScope.INTEGRATIONS).toMap(),
+        )
+        assertEquals(
+            mapOf("native" to "false", "go" to "false", "jvm_enricher" to "true", "ig_enricher" to "true"),
+            coreOnly.githubOutputPairs(RoutingScope.NATIVE_GO).toMap(),
+        )
+
         val ciTrigger = PathRouter.classifyPaths(listOf("tools/ci/src/main/kotlin/io/mazewall/ci/PathRouter.kt"))
         assertTrue(ciTrigger.runIgEnricher && ciTrigger.runJvmEnricher && ciTrigger.runGo && ciTrigger.runNative)
     }
