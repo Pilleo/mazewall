@@ -129,7 +129,7 @@ internal object RawPortalWorkerBootstrap {
                 }
                 Path.of(entry)
             }
-        return RawPortalClasspathValidation.validateHandlerClasspath(paths)
+        return RawPortalClasspathValidation.validateHandlerClasspathForWorker(paths)
     }
 
     private fun loadAndInstantiateHandler(

@@ -65,7 +65,7 @@ internal object RuntimePortalWorkerBootstrap {
         require(guestClasspath.isNotEmpty()) {
             "runtime portal worker requires non-empty ${PortalWorkerArgs.GUEST_CLASSPATH}"
         }
-        val validatedGuests = RawPortalClasspathValidation.validateHandlerClasspath(guestClasspath)
+        val validatedGuests = RawPortalClasspathValidation.validateHandlerClasspathForWorker(guestClasspath)
         return RuntimePortalWorkerConfig(
             contractClassName = contractClassName,
             implementationClassName = implementationClassName,

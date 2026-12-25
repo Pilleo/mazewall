@@ -80,6 +80,7 @@ dependencies {
         "portals:runtime",
         "portals:worker",
         "portals:codegen",
+        "portals:processor",
         "sbob:annotations",
         "sbob:schema",
         "sbob:core",

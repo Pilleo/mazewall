@@ -97,6 +97,45 @@ public final class io/mazewall/portal/PortalCgroupUsage {
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract interface class io/mazewall/portal/PortalContainmentPolicy {
+	public static final field Companion Lio/mazewall/portal/PortalContainmentPolicy$Companion;
+	public static final field REQUIRE_KERNEL_CONTAINMENT_ENV Ljava/lang/String;
+	public abstract fun getOsContainmentActive ()Z
+	public static fun requireAllowed (Lio/mazewall/portal/PortalContainmentPolicy;)V
+	public static fun requireAllowed (Lio/mazewall/portal/PortalContainmentPolicy;Lkotlin/jvm/functions/Function1;)V
+}
+
+public final class io/mazewall/portal/PortalContainmentPolicy$Companion {
+	public static final field REQUIRE_KERNEL_CONTAINMENT_ENV Ljava/lang/String;
+	public final fun requireAllowed (Lio/mazewall/portal/PortalContainmentPolicy;)V
+	public final fun requireAllowed (Lio/mazewall/portal/PortalContainmentPolicy;Lkotlin/jvm/functions/Function1;)V
+	public static synthetic fun requireAllowed$default (Lio/mazewall/portal/PortalContainmentPolicy$Companion;Lio/mazewall/portal/PortalContainmentPolicy;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
+}
+
+public final class io/mazewall/portal/PortalContainmentPolicy$CrossPlatformDevOnly : io/mazewall/portal/PortalContainmentPolicy {
+	public static final field INSTANCE Lio/mazewall/portal/PortalContainmentPolicy$CrossPlatformDevOnly;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getOsContainmentActive ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/portal/PortalContainmentPolicy$LinuxContainerSeccompOnly : io/mazewall/portal/PortalContainmentPolicy {
+	public static final field INSTANCE Lio/mazewall/portal/PortalContainmentPolicy$LinuxContainerSeccompOnly;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getOsContainmentActive ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/portal/PortalContainmentPolicy$LinuxKernelStrict : io/mazewall/portal/PortalContainmentPolicy {
+	public static final field INSTANCE Lio/mazewall/portal/PortalContainmentPolicy$LinuxKernelStrict;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getOsContainmentActive ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class io/mazewall/portal/PortalCpuLimit {
 	public fun <init> (Ljava/time/Duration;Ljava/time/Duration;)V
 	public final fun component1 ()Ljava/time/Duration;
