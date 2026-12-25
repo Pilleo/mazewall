@@ -1,6 +1,11 @@
 package io.mazewall.portal
 
+import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.memory.ManagedSegment
+import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.writeInt
+import io.mazewall.ffi.memory.writeLong
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.NativeFileSystem
@@ -197,6 +202,10 @@ class CapabilityViewsTest {
         val channel = grant.asSeekableByteChannel()
         grant.close()
         assertFalse(channel.isOpen)
+        assertFailsWith<ClosedChannelException> { channel.position() }
+        assertFailsWith<ClosedChannelException> { channel.position(0L) }
+        assertFailsWith<ClosedChannelException> { channel.size() }
+        assertFailsWith<ClosedChannelException> { channel.read(ByteBuffer.allocate(0)) }
         assertFailsWith<ClosedChannelException> { channel.read(ByteBuffer.allocate(4)) }
     }
 
@@ -211,6 +220,7 @@ class CapabilityViewsTest {
         val prevAudit = System.getProperty("mazewall.leakAudit")
         System.setProperty("mazewall.leakAudit", "true")
         val baseline = NativeMapping.snapshotLive().map { it.id }.toSet()
+        val arenaBaseline = NativeArena.snapshotLive().map { it.id }.toSet()
         try {
             val real = LinuxNative.snapshot()
             var mmapCalls = 0
@@ -238,9 +248,11 @@ class CapabilityViewsTest {
                 assertFailsWith<ReadOnlyBufferException> { buffer.put(0) }
             }
 
+            val exportedView: ByteBuffer
             openGrantedRead(dir, "mapped.bin", provenance = null, engine = spyEngine).use { grant ->
                 val first = grant.asReadOnlyByteBuffer()
                 val second = grant.asReadOnlyByteBuffer()
+                exportedView = second
                 assertEquals(1, mmapCalls, "repeated calls should reuse the single NativeMapping")
                 assertTrue(first.isReadOnly)
                 assertTrue(second.isReadOnly)
@@ -253,14 +265,66 @@ class CapabilityViewsTest {
                 assertTrue(NativeMapping.snapshotLive().any { it.id !in baseline })
             }
 
+            assertFailsWith<IllegalStateException>("reading ByteBuffer after ReadFd.close() must fail safely instead of SIGSEGV") {
+                exportedView.get()
+            }
+            assertFailsWith<IllegalStateException> {
+                exportedView.get(ByteArray(1))
+            }
+
             val leaked = NativeMapping.snapshotLive().filter { it.id !in baseline }
             assertEquals(emptyList(), leaked, "closing ReadFd must unmap NativeMapping with zero leaks")
+            val leakedArenas = NativeArena.snapshotLive().filter { it.id !in arenaBaseline }
+            assertEquals(emptyList(), leakedArenas, "closing ReadFd must close view NativeArena with zero leaks")
         } finally {
             if (prevAudit == null) {
                 System.clearProperty("mazewall.leakAudit")
             } else {
                 System.setProperty("mazewall.leakAudit", prevAudit)
             }
+        }
+    }
+
+    @Test
+    fun `asReadOnlyByteBuffer rejects non-regular zero-sized file without calling mmap`(
+        @TempDir dir: Path,
+    ) {
+        Files.write(dir.resolve("placeholder.bin"), ByteArray(0))
+        val real = LinuxNative.snapshot()
+        var reportFifo = false
+        var mmapCalls = 0
+        val spyEngine = object : NativeEngine by real {
+            override val fileSystem = object : NativeFileSystem by real.fileSystem {
+                override fun fstat(
+                    fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                    statBuf: ManagedSegment,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                    val result = real.fileSystem.fstat(fd, statBuf)
+                    if (reportFifo && result is LinuxNative.SyscallResult.Success) {
+                        statBuf.writeInt(Layouts.STAT_MODE_OFFSET, 0x1000 or 0b110_100_100) // S_IFIFO
+                        statBuf.writeLong(Layouts.STAT_SIZE_OFFSET, 0L)
+                    }
+                    return result
+                }
+
+                override fun mmap(
+                    addr: Long,
+                    length: Long,
+                    prot: MmapProt,
+                    flags: MmapFlags,
+                    fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                    offset: Long,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                    mmapCalls++
+                    return real.fileSystem.mmap(addr, length, prot, flags, fd, offset)
+                }
+            }
+        }
+
+        openGrantedRead(dir, "placeholder.bin", provenance = null, engine = spyEngine).use { grant ->
+            reportFifo = true
+            assertFailsWith<IllegalArgumentException> { grant.asReadOnlyByteBuffer() }
+            assertEquals(0, mmapCalls, "non-regular file must fail closed before mmap")
         }
     }
 
@@ -307,8 +371,10 @@ class CapabilityViewsTest {
             try {
                 val grantFdNumber = grant.borrow { it.value }
                 closeAttempts = 0
-                assertEquals(11, grant.asReadOnlyByteBuffer().remaining())
+                val view = grant.asReadOnlyByteBuffer()
+                assertEquals(11, view.remaining())
                 assertFailsWith<RuntimeException> { grant.close() }
+                assertFailsWith<IllegalStateException> { view.get() }
                 assertEquals(1, munmapAttempts)
                 assertEquals(1, closeAttempts, "grant fd $grantFdNumber must close once even if munmap fails")
                 assertFalse(grant.isRetired)

@@ -165,7 +165,7 @@ public class Capability private constructor() {
             borrow { source ->
                 val mapping =
                     readOnlyMapping ?: run {
-                        val size = sizeBytesLocked(source)
+                        val size = sizeBytesLocked(source, requireRegular = true)
                         if (size == 0L) {
                             return@borrow EMPTY_READ_ONLY_BUFFER.duplicate()
                         }
@@ -183,10 +183,19 @@ public class Capability private constructor() {
                 mapping.asReadOnlyByteBuffer()
             }
 
-        private fun sizeBytesLocked(source: FileDescriptor<FileDescriptorRole.Granted, FdState.Open, FdOwnership>): Long =
+        private fun sizeBytesLocked(
+            source: FileDescriptor<FileDescriptorRole.Granted, FdState.Open, FdOwnership>,
+            requireRegular: Boolean = false,
+        ): Long =
             NativeArena.ofConfined().use { arena ->
                 val statBuf = arena.allocate(Layouts.STAT_SIZE, Layouts.OPAQUE_BUFFER_ALIGNMENT)
                 engine.fileSystem.fstat(source, statBuf).getOrThrow("fstat portal grant size")
+                if (requireRegular) {
+                    val fileType = statBuf.readInt(Layouts.STAT_MODE_OFFSET) and NativeConstants.S_IFMT
+                    require(fileType == NativeConstants.S_IFREG) {
+                        "asReadOnlyByteBuffer requires a regular file (file type=0x${fileType.toString(HEX_RADIX)})"
+                    }
+                }
                 val size = statBuf.readLong(Layouts.STAT_SIZE_OFFSET)
                 check(size >= 0L) { "fstat returned negative file size: $size" }
                 size
@@ -324,7 +333,7 @@ public class Capability private constructor() {
             private var open = true
 
             private fun ensureOpenLocked() {
-                if (!open) throw ClosedChannelException()
+                if (!open || owner.isClosed()) throw ClosedChannelException()
             }
 
             override fun isOpen(): Boolean = channelLock.withLock { open && !owner.isClosed() }
@@ -407,6 +416,7 @@ public class Capability private constructor() {
     public companion object {
         private const val MAX_READ_BYTES = 64 * 1024
         private const val BYTE_MASK = 0xFF
+        private const val HEX_RADIX = 16
         private val EMPTY_READ_ONLY_BUFFER: ByteBuffer = ByteBuffer.allocate(0).asReadOnlyBuffer()
         private val isLinuxHost: Boolean =
             System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux")

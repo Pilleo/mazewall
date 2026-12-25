@@ -47,6 +47,19 @@ public sealed interface ManagedSegment {
         ): ManagedSegment = SharedSegment(MemorySegment.ofAddress(address).reinterpret(size))
 
         /**
+         * Wraps a raw native address and size into a [ManagedSegment] bounded by [arena]'s lifetime
+         * so closing [arena] deterministically invalidates derived views before unmapping.
+         */
+        public fun ofAddress(
+            address: Long,
+            size: Long,
+            arena: NativeArena,
+        ): ManagedSegment {
+            val segment = MemorySegment.ofAddress(address).reinterpret(size, arena.arena, null)
+            return if (arena.isShared) SharedSegment(segment) else ConfinedSegment(segment)
+        }
+
+        /**
          * Copies a byte array into a managed segment.
          */
         public fun copy(

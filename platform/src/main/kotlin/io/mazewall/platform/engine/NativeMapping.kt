@@ -1,6 +1,7 @@
 package io.mazewall.platform.engine
 
 import io.mazewall.ffi.memory.ManagedSegment
+import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.asReadOnlyByteBuffer
 import io.mazewall.platform.engine.LinuxNative.SyscallResult
 import io.mazewall.platform.fd.FdOwnership
@@ -32,23 +33,77 @@ public class NativeMapping(
         } else {
             0L
         }
-    private var unmapped = false
 
-    /** Returns a fresh read-only [ByteBuffer] view over this mapping while it remains open. */
+    private sealed interface MappingState {
+        data object Open : MappingState
+
+        class Viewing(
+            private val arena: NativeArena,
+            val segment: ManagedSegment,
+        ) : MappingState,
+            AutoCloseable {
+            override fun close() {
+                arena.close()
+            }
+        }
+
+        data object Closing : MappingState
+
+        data object Unmapped : MappingState
+    }
+
+    private var state: MappingState = MappingState.Open
+
+    /**
+     * Returns a fresh read-only [ByteBuffer] view bound to a closeable shared [NativeArena] owned
+     * by this mapping. [close] closes that arena before calling `munmap(2)` so subsequent buffer
+     * reads throw [IllegalStateException] instead of dereferencing unmapped memory.
+     */
     @Synchronized
     public fun asReadOnlyByteBuffer(): ByteBuffer {
-        check(!unmapped) { "NativeMapping is closed" }
         require(length in 0L..Int.MAX_VALUE.toLong()) { "Mapping length $length exceeds ByteBuffer limit" }
-        return ManagedSegment.ofAddress(address, length).asReadOnlyByteBuffer()
+        val segment =
+            when (val current = state) {
+                is MappingState.Viewing -> current.segment
+                MappingState.Open -> {
+                    // SUPPRESSION-RATIONALE: [cleanup-boundary] Owned by MappingState.Viewing and closed in NativeMapping.close() (or finally on init failure).
+                    @Suppress("MissingUseCall")
+                    val arena = NativeArena.ofShared()
+                    var committed = false
+                    try {
+                        val created = ManagedSegment.ofAddress(address, length, arena)
+
+                        // SUPPRESSION-RATIONALE: [cleanup-boundary] Stored in `state` and closed deterministically in NativeMapping.close().
+                        @Suppress("MissingUseCall")
+                        val viewing = MappingState.Viewing(arena, created)
+                        state = viewing
+                        committed = true
+                        created
+                    } finally {
+                        if (!committed) {
+                            arena.close()
+                        }
+                    }
+                }
+                MappingState.Closing, MappingState.Unmapped -> error("NativeMapping is closed")
+            }
+        return segment.asReadOnlyByteBuffer()
     }
 
     @Synchronized
     override fun close() {
-        if (unmapped) return
+        when (val current = state) {
+            MappingState.Unmapped -> return
+            is MappingState.Viewing -> {
+                state = MappingState.Closing
+                current.close()
+            }
+            MappingState.Open, MappingState.Closing -> state = MappingState.Closing
+        }
         val nr = Syscall.MUNMAP.numberFor(Arch.current()).toLong()
         when (val result = native.syscall(nr, NativeArg.LongArg(address), NativeArg.LongArg(length))) {
             is SyscallResult.Success -> {
-                unmapped = true
+                state = MappingState.Unmapped
                 if (trackingId != 0L) {
                     liveMappings.remove(trackingId)
                 }
