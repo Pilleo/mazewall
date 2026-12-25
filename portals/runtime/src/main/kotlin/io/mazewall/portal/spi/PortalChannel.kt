@@ -67,6 +67,8 @@ public class PortalChannel(
         public const val DEFAULT_TIMEOUT_MS: Long = 30_000L
         public const val MAX_CONTROL_BYTES: Int = 640
         private const val CONTROL_CLOSE_POLL_MS = 1_000L
+        private val REPLY_OR_CALLBACK_YIELD_KINDS =
+            setOf(PortalKind.Response, PortalKind.Error, PortalKind.CallbackYield)
     }
 
     private val closed = java.util.concurrent.atomic
@@ -226,6 +228,19 @@ public class PortalChannel(
         onHeader: (PortalFrame.ParsedHeader) -> Unit = {},
     ): PortalFrame = receiveBounded(deadline, receivePayloadLimit, fdLimit = 0, replyOnly = true, onHeader = onHeader).first
 
+    internal fun receiveReplyOrCallbackYield(
+        deadline: Deadline,
+        onHeader: (PortalFrame.ParsedHeader) -> Unit = {},
+    ): PortalFrame =
+        receiveBounded(
+            deadline = deadline,
+            payloadLimit = receivePayloadLimit,
+            fdLimit = 0,
+            replyOnly = false,
+            allowedKinds = REPLY_OR_CALLBACK_YIELD_KINDS,
+            onHeader = onHeader,
+        ).first
+
     internal fun isClosedForIo(): Boolean = closed.get()
 
     /** Lock-free wake of active epoll waits after a protocol violation on an auxiliary descriptor. */
@@ -304,6 +319,7 @@ public class PortalChannel(
         payloadLimit: Int,
         fdLimit: Int,
         replyOnly: Boolean = false,
+        allowedKinds: Set<PortalKind>? = null,
         onHeader: (PortalFrame.ParsedHeader) -> Unit = {},
     ): Pair<PortalFrame, List<Capability.ReadFd>> {
         return terminalOnFailure(receiveLock, deadline) {
@@ -321,6 +337,9 @@ public class PortalChannel(
                 }
             val header = PortalFrame.parseHeader(headerBytes)
             require(!replyOnly || header.kind == PortalKind.Response || header.kind == PortalKind.Error) { "expected a Portal worker reply" }
+            require(allowedKinds == null || header.kind in allowedKinds) {
+                "unexpected Portal frame kind ${header.kind} during callback exchange"
+            }
             require(header.payloadLen <= payloadLimit && header.fdCount <= fdLimit) { "Portal response exceeds configured transport bounds" }
             require(received.size == header.fdCount) {
                 "portal header declared ${header.fdCount} descriptors but received ${received.size} attached to frame start"

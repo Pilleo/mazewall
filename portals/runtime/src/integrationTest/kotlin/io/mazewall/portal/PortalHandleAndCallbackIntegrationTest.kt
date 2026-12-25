@@ -177,8 +177,10 @@ class PortalHandleAndCallbackIntegrationTest {
                 }
             val uncaughtElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - uncaughtStart)
             assertTrue(uncaughtElapsedMs < 2_000L, "uncaught re-entrancy took ${uncaughtElapsedMs}ms")
-            assertEquals(PortalInvocationEvidence.NOT_STARTED, uncaughtFailure.evidence)
-            assertTrue(uncaughtFailure.message.orEmpty().contains("re-entrant"))
+            assertEquals(PortalInvocationEvidence.UNKNOWN_COMPLETION, uncaughtFailure.evidence)
+            val innerCause = uncaughtFailure.cause as? PortalCallException
+            assertEquals(PortalInvocationEvidence.NOT_STARTED, innerCause?.evidence)
+            assertTrue(innerCause?.message.orEmpty().contains("re-entrant"))
         }
     }
 

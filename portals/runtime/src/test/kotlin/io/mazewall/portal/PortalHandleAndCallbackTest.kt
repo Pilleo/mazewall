@@ -277,19 +277,20 @@ internal class PortalHandleAndCallbackTest {
         assertArrayEquals(byteArrayOf(42), PortalCallbackChannel.withCallback({ byteArrayOf(42) }) { PortalCallbackChannel.invoke(byteArrayOf(1)) })
     }
 
+    private fun headerOf(frame: PortalFrame): PortalFrame.ParsedHeader = PortalFrame.ParsedHeader(frame.kind, frame.requestId, frame.method, frame.payload.size, frame.fdCount)
+
     @Test
     fun `runCallbackExchange serves multi-hop callbacks on caller thread and enforces budget deadline and zero FDs`() {
         val request = PortalFrame(PortalKind.Request, 15, PortalMethod.Echo, ByteArray(0), 0)
         val callerThread = Thread.currentThread()
         val seenThreads = mutableListOf<Thread>()
         val sentReplies = mutableListOf<PortalFrame>()
-        val noFds = emptyList<Capability.ReadFd>()
         val incoming =
             ArrayDeque(
                 listOf(
-                    PortalFrame(PortalKind.CallbackYield, 15, PortalMethod.Echo, "a".toByteArray(StandardCharsets.UTF_8), 0) to noFds,
-                    PortalFrame(PortalKind.CallbackYield, 15, PortalMethod.Echo, "b".toByteArray(StandardCharsets.UTF_8), 0) to noFds,
-                    PortalFrame(PortalKind.Response, 15, PortalMethod.Echo, "done".toByteArray(StandardCharsets.UTF_8), 0) to noFds,
+                    PortalFrame(PortalKind.CallbackYield, 15, PortalMethod.Echo, "a".toByteArray(StandardCharsets.UTF_8), 0),
+                    PortalFrame(PortalKind.CallbackYield, 15, PortalMethod.Echo, "b".toByteArray(StandardCharsets.UTF_8), 0),
+                    PortalFrame(PortalKind.Response, 15, PortalMethod.Echo, "done".toByteArray(StandardCharsets.UTF_8), 0),
                 ),
             )
         var state: PortalBrokerCallState = PortalBrokerCallState.AwaitingReply(request)
@@ -303,7 +304,11 @@ internal class PortalHandleAndCallbackTest {
                     wire =
                         CallbackWire(
                             replyBudget = budget,
-                            receive = { incoming.removeFirst() },
+                            receive = { onHeader ->
+                                val frame = incoming.removeFirst()
+                                onHeader(headerOf(frame))
+                                frame
+                            },
                             sendReply = { sentReplies += it },
                             isChannelClosed = { false },
                         ),
@@ -332,7 +337,6 @@ internal class PortalHandleAndCallbackTest {
     fun `runCallbackExchange enforces remote error cleanup and tight reply budget`() {
         val request = PortalFrame(PortalKind.Request, 15, PortalMethod.Echo, ByteArray(0), 0)
         val budget = PortalReplyBudget(groupLimit = 4L * 1024L * 1024L, runtimeLimit = 4L * 1024L * 1024L).group()
-        val noFds = emptyList<Capability.ReadFd>()
         val errorPayload = PortalRemoteFailureCodec.encode(PortalRemoteFailure("fixture.Boom", "nope"))
         val beforeRelease = AtomicInteger(0)
         val remoteState = AtomicReference<PortalBrokerCallState>(PortalBrokerCallState.AwaitingReply(request))
@@ -343,7 +347,11 @@ internal class PortalHandleAndCallbackTest {
                     wire =
                         CallbackWire(
                             replyBudget = budget,
-                            receive = { PortalFrame(PortalKind.Error, 15, PortalMethod.Echo, errorPayload, 0) to emptyList() },
+                            receive = { onHeader ->
+                                val frame = PortalFrame(PortalKind.Error, 15, PortalMethod.Echo, errorPayload, 0)
+                                onHeader(headerOf(frame))
+                                frame
+                            },
                             sendReply = {},
                             isChannelClosed = { false },
                         ),
@@ -364,8 +372,8 @@ internal class PortalHandleAndCallbackTest {
         val budgetIncoming =
             ArrayDeque(
                 listOf(
-                    PortalFrame(PortalKind.CallbackYield, 15, PortalMethod.Echo, ByteArray(1024), 0) to noFds,
-                    PortalFrame(PortalKind.CallbackYield, 15, PortalMethod.Echo, ByteArray(1024), 0) to noFds,
+                    PortalFrame(PortalKind.CallbackYield, 15, PortalMethod.Echo, ByteArray(1024), 0),
+                    PortalFrame(PortalKind.CallbackYield, 15, PortalMethod.Echo, ByteArray(1024), 0),
                 ),
             )
         val budgetState = AtomicReference<PortalBrokerCallState>(PortalBrokerCallState.AwaitingReply(request))
@@ -376,7 +384,11 @@ internal class PortalHandleAndCallbackTest {
                         wire =
                             CallbackWire(
                                 replyBudget = tightBudget,
-                                receive = { budgetIncoming.removeFirst() },
+                                receive = { onHeader ->
+                                    val frame = budgetIncoming.removeFirst()
+                                    onHeader(headerOf(frame))
+                                    frame
+                                },
                                 sendReply = {},
                                 isChannelClosed = { false },
                             ),
@@ -392,37 +404,71 @@ internal class PortalHandleAndCallbackTest {
             }
         assertEquals(PortalInvocationEvidence.UNKNOWN_COMPLETION, budgetFailure.evidence)
 
-        val temp = Files.createTempFile("portal-cb-fd-", ".txt")
-        try {
-            val cap = openGrantedRead(temp.parent, temp.fileName.toString())
-            val fdState = AtomicReference<PortalBrokerCallState>(PortalBrokerCallState.AwaitingReply(request))
-            val fdFailure =
-                assertThrows(PortalCallException::class.java) {
-                    runCallbackExchange(
-                        CallbackExchange(
-                            wire =
-                                CallbackWire(
-                                    replyBudget = budget,
-                                    receive = { PortalFrame(PortalKind.CallbackYield, 15, PortalMethod.Echo, ByteArray(0), 0) to listOf(cap) },
-                                    sendReply = {},
-                                    isChannelClosed = { false },
-                                ),
-                            request = request,
-                            dispatch = AuxiliaryDispatch(),
-                            decodeReply = { it },
-                            deadline = Deadline.afterMillis(5_000L),
-                            replyLease = null,
-                            hooks = CallAttemptHooks({ fdState.get() }, { fdState.set(it) }, {}),
-                            callbackHandler = PortalCallbackHandler { it },
-                        ),
-                    )
-                }
-            assertEquals(PortalInvocationEvidence.UNKNOWN_COMPLETION, fdFailure.evidence)
-            assertTrue(cap.isRetired)
-        } finally {
-            Files.deleteIfExists(temp)
-        }
+        val unexpectedKindState = AtomicReference<PortalBrokerCallState>(PortalBrokerCallState.AwaitingReply(request))
+        val unexpectedKindFailure =
+            assertThrows(PortalCallException::class.java) {
+                runCallbackExchange(
+                    CallbackExchange(
+                        wire =
+                            CallbackWire(
+                                replyBudget = budget,
+                                receive = { onHeader ->
+                                    val frame = PortalFrame(PortalKind.Request, 15, PortalMethod.Echo, ByteArray(0), 0)
+                                    onHeader(headerOf(frame))
+                                    frame
+                                },
+                                sendReply = {},
+                                isChannelClosed = { false },
+                            ),
+                        request = request,
+                        dispatch = AuxiliaryDispatch(),
+                        decodeReply = { it },
+                        deadline = Deadline.afterMillis(5_000L),
+                        replyLease = null,
+                        hooks = CallAttemptHooks({ unexpectedKindState.get() }, { unexpectedKindState.set(it) }, {}),
+                        callbackHandler = PortalCallbackHandler { it },
+                    ),
+                )
+            }
+        assertEquals(PortalInvocationEvidence.UNKNOWN_COMPLETION, unexpectedKindFailure.evidence)
 
+        val innerErrorState = AtomicReference<PortalBrokerCallState>(PortalBrokerCallState.AwaitingReply(request))
+        val innerErrorFailure =
+            assertThrows(PortalCallException::class.java) {
+                runCallbackExchange(
+                    CallbackExchange(
+                        wire =
+                            CallbackWire(
+                                replyBudget = budget,
+                                receive = { onHeader ->
+                                    val frame = PortalFrame(PortalKind.CallbackYield, 15, PortalMethod.Echo, ByteArray(0), 0)
+                                    onHeader(headerOf(frame))
+                                    frame
+                                },
+                                sendReply = {},
+                                isChannelClosed = { false },
+                            ),
+                        request = request,
+                        dispatch = AuxiliaryDispatch(),
+                        decodeReply = { it },
+                        deadline = Deadline.afterMillis(5_000L),
+                        replyLease = null,
+                        hooks = CallAttemptHooks({ innerErrorState.get() }, { innerErrorState.set(it) }, {}),
+                        callbackHandler =
+                            PortalCallbackHandler {
+                                throw PortalCallException("re-entrant", PortalInvocationEvidence.NOT_STARTED)
+                            },
+                    ),
+                )
+            }
+        assertEquals(PortalInvocationEvidence.UNKNOWN_COMPLETION, innerErrorFailure.evidence)
+        assertEquals(PortalInvocationEvidence.NOT_STARTED, (innerErrorFailure.cause as PortalCallException).evidence)
+    }
+
+    @Test
+    fun `runCallbackExchange rejects expired deadline before callback execution`() {
+        val request = PortalFrame(PortalKind.Request, 15, PortalMethod.Echo, ByteArray(0), 0)
+        val budget = PortalReplyBudget(groupLimit = 4L * 1024L * 1024L, runtimeLimit = 4L * 1024L * 1024L).group()
         val expiredState = AtomicReference<PortalBrokerCallState>(PortalBrokerCallState.AwaitingReply(request))
         val expiredFailure =
             assertThrows(PortalCallException::class.java) {
@@ -431,7 +477,11 @@ internal class PortalHandleAndCallbackTest {
                         wire =
                             CallbackWire(
                                 replyBudget = budget,
-                                receive = { PortalFrame(PortalKind.CallbackYield, 15, PortalMethod.Echo, ByteArray(0), 0) to emptyList() },
+                                receive = { onHeader ->
+                                    val frame = PortalFrame(PortalKind.CallbackYield, 15, PortalMethod.Echo, ByteArray(0), 0)
+                                    onHeader(headerOf(frame))
+                                    frame
+                                },
                                 sendReply = {},
                                 isChannelClosed = { false },
                             ),

@@ -16,6 +16,8 @@ import java.util.Optional
 import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicLong
 
+private const val MAX_CALLBACK_ERROR_PAYLOAD_BYTES = 64 * 1024
+
 /** Caller-thread handler invoked for each `PortalKind.CallbackYield` frame during one RPC. */
 internal data class PortalCallbackHandler(
     val maxCallbackHops: Int = PortalBrokerCallMachine.DEFAULT_MAX_CALLBACK_HOPS,
@@ -60,7 +62,7 @@ internal object PortalCallbackContext {
         action: () -> T,
     ): T {
         requireNotReentering(groupId)
-        val next = if (activeGroups.isBound) activeGroups.get() + groupId else setOf(groupId)
+        val next = Collections.unmodifiableSet(if (activeGroups.isBound) activeGroups.get() + groupId else setOf(groupId))
         return ScopedValue.where(activeGroups, next).call<T, Throwable>(action)
     }
 
@@ -74,7 +76,7 @@ internal object PortalCallbackContext {
 
 internal class CallbackWire(
     val replyBudget: PortalReplyBudget.Group,
-    val receive: () -> Pair<PortalFrame, List<Capability.ReadFd>>,
+    val receive: (onHeader: (PortalFrame.ParsedHeader) -> Unit) -> PortalFrame,
     val sendReply: (PortalFrame) -> Unit,
     val isChannelClosed: () -> Boolean,
 )
@@ -104,7 +106,7 @@ internal fun <T> exchangeWithCallbacks(
     val wire =
         CallbackWire(
             replyBudget = context.policy.replyBytes,
-            receive = { slot.channel.receive(deadline) },
+            receive = { onHeader -> slot.channel.receiveReplyOrCallbackYield(deadline, onHeader) },
             sendReply = { frame -> slot.channel.send(frame, deadline) },
             isChannelClosed = slot.channel::isClosedForIo,
         )
@@ -139,13 +141,15 @@ private fun <T> loopCallbackExchange(
     reservations: MutableList<PortalReplyBudget.Reservation>,
 ): BrokerCallOutcome<T> {
     while (true) {
-        val (reply, receivedFds) = exchange.wire.receive()
-        rejectWorkerDescriptors(receivedFds)
+        val reply =
+            exchange.wire.receive { header ->
+                reserveBeforeRead(exchange, reservations, header)
+            }
         val transition = PortalBrokerCallMachine.evaluate(exchange.hooks.currentState(), PortalBrokerCallEvent.ReplyReceived(reply))
         exchange.hooks.onStateChange(transition.state)
         when (val effect = transition.effect) {
             is PortalBrokerCallEffect.ServiceCallback ->
-                serviceCallbackYield(exchange, reservations, effect.payload)
+                serviceCallbackYield(exchange, effect.payload)
             is PortalBrokerCallEffect.ValidatePayload ->
                 return finishCallbackWithPayload(exchange, effect.payload.unsafeBytes())
             is PortalBrokerCallEffect.RemoteError -> {
@@ -164,39 +168,58 @@ private fun <T> loopCallbackExchange(
     }
 }
 
-private fun rejectWorkerDescriptors(receivedFds: List<Capability.ReadFd>) {
-    if (receivedFds.isEmpty()) return
-    ResourceRetirement.runWithCleanup(
-        action = {
-            throw PortalCallException(
-                "worker→broker FDs are forbidden during callback exchange",
-                PortalInvocationEvidence.UNKNOWN_COMPLETION,
-            )
-        },
-        cleanup = { attempt { Capability.closeAll(receivedFds) } },
-    )
+private fun <T> reserveBeforeRead(
+    exchange: CallbackExchange<T>,
+    reservations: MutableList<PortalReplyBudget.Reservation>,
+    header: PortalFrame.ParsedHeader,
+) {
+    when (header.kind) {
+        PortalKind.CallbackYield -> {
+            if (exchange.deadline.remainingNanos() <= 0L) {
+                throw PortalCallException("portal callback deadline exceeded", PortalInvocationEvidence.UNKNOWN_COMPLETION)
+            }
+            val reservation =
+                exchange.wire.replyBudget.acquire(
+                    payloadBytes = header.payloadLen,
+                    raw = false,
+                    deadline = exchange.deadline,
+                    evidence = PortalInvocationEvidence.UNKNOWN_COMPLETION,
+                    aborted = exchange.wire.isChannelClosed,
+                )
+            reservations.add(reservation)
+        }
+        PortalKind.Response -> {
+            exchange.replyLease?.acquire(header.payloadLen) { exchange.wire.isChannelClosed() }
+        }
+        PortalKind.Error -> {
+            require(header.payloadLen <= MAX_CALLBACK_ERROR_PAYLOAD_BYTES) {
+                "portal error payload exceeds maximum encoded size: ${header.payloadLen}"
+            }
+        }
+        PortalKind.Request,
+        PortalKind.CallbackReply,
+        -> throw PortalCallException(
+            "unexpected frame kind ${header.kind} during callback exchange",
+            PortalInvocationEvidence.UNKNOWN_COMPLETION,
+        )
+    }
 }
 
 private fun <T> serviceCallbackYield(
     exchange: CallbackExchange<T>,
-    reservations: MutableList<PortalReplyBudget.Reservation>,
     payload: PortalPayload,
 ) {
-    if (exchange.deadline.remainingNanos() <= 0L) {
-        throw PortalCallException("portal callback deadline exceeded", PortalInvocationEvidence.UNKNOWN_COMPLETION)
-    }
-    val reservation =
-        exchange.wire.replyBudget.acquire(
-            payloadBytes = payload.size,
-            raw = false,
-            deadline = exchange.deadline,
-            evidence = PortalInvocationEvidence.UNKNOWN_COMPLETION,
-            aborted = exchange.wire.isChannelClosed,
-        )
-    reservations.add(reservation)
     val replyBytes =
-        PortalCallbackContext.withoutHandler {
-            exchange.callbackHandler.handle(payload.unsafeBytes())
+        try {
+            PortalCallbackContext.withoutHandler {
+                exchange.callbackHandler.handle(payload.unsafeBytes())
+            }
+        } catch (failure: PortalCallException) {
+            throw PortalCallException(
+                "portal callback failed: ${failure.message ?: "callback call exception"}",
+                PortalInvocationEvidence.UNKNOWN_COMPLETION,
+                failure,
+            )
         }
     val replyFrame =
         PortalFrame(
@@ -212,9 +235,8 @@ private fun <T> serviceCallbackYield(
 private fun <T> finishCallbackWithPayload(
     exchange: CallbackExchange<T>,
     payloadBytes: ByteArray,
-): BrokerCallOutcome<T> {
-    exchange.replyLease?.acquire(payloadBytes.size) { exchange.wire.isChannelClosed() }
-    return validateCheckedOutReply(
+): BrokerCallOutcome<T> =
+    validateCheckedOutReply(
         payloadBytes = payloadBytes,
         decodeReply = exchange.decodeReply,
         replyLease = exchange.replyLease,
@@ -222,4 +244,3 @@ private fun <T> finishCallbackWithPayload(
         onStateChange = exchange.hooks.onStateChange,
         releaseWorker = exchange.hooks.releaseWorker,
     )
-}

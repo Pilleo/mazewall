@@ -441,13 +441,17 @@ internal class PortalWorkerDriver(
     }
 
     private class CallbackSession(
-        var fatal: Throwable? = null,
+        val dispatchThread: Thread = Thread.currentThread(),
+        @Volatile var fatal: Throwable? = null,
     )
 
     private fun invokeCallback(
         payload: ByteArray,
         session: CallbackSession,
     ): ByteArray {
+        check(Thread.currentThread() === session.dispatchThread) {
+            "portal callbacks must execute on the original dispatch thread"
+        }
         session.fatal?.let(::raiseWorkerFailure)
         sendCallbackYield(payload, session)
         return awaitCallbackReply(session)
@@ -459,13 +463,13 @@ internal class PortalWorkerDriver(
         payload: ByteArray,
         session: CallbackSession,
     ) {
-        val transition = PortalWorkerMachine.evaluate(state, PortalWorkerEvent.CallbackRequested(PortalPayload.wrapOwned(payload), maxCallbackHops))
-        state = transition.state
-        val send = transition as? PortalWorkerTransition.Send ?: failCallback(
-            session,
-            PortalCallException((transition as? PortalWorkerTransition.ProtocolViolation)?.reason ?: "callback protocol violation"),
-        )
         try {
+            val transition = PortalWorkerMachine.evaluate(state, PortalWorkerEvent.CallbackRequested(PortalPayload.wrapOwned(payload), maxCallbackHops))
+            state = transition.state
+            val send = transition as? PortalWorkerTransition.Send ?: failCallback(
+                session,
+                PortalCallException((transition as? PortalWorkerTransition.ProtocolViolation)?.reason ?: "callback protocol violation"),
+            )
             transport.send(send.frame)
         } catch (sendFailure: Throwable) {
             failCallback(session, sendFailure)
