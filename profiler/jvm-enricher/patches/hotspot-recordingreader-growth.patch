@@ -1,0 +1,126 @@
+diff --git a/interpreter/hotspot/recordingreader.go b/interpreter/hotspot/recordingreader.go
+index 6e78777..7c64d4d 100644
+--- a/interpreter/hotspot/recordingreader.go
++++ b/interpreter/hotspot/recordingreader.go
+@@ -4,6 +4,7 @@
+ package hotspot // import "go.opentelemetry.io/ebpf-profiler/interpreter/hotspot"
+ 
+ import (
++	"errors"
+ 	"fmt"
+ 	"io"
+ )
+@@ -28,22 +29,45 @@ type RecordingReader struct {
+ // may buffer. Real JIT line tables are small; this bounds attacker-forced growth.
+ const maxRecordingReaderBuf = 1 * 1024 * 1024
+ 
++var errRecordingReaderLimitExceeded = fmt.Errorf(
++	"recording reader exceeded maximum buffer size of %d bytes",
++	maxRecordingReaderBuf,
++)
++
+ // ReadByte implements io.ByteReader interface to read memory single byte at a time.
+ func (rr *RecordingReader) ReadByte() (byte, error) {
+ 	// Readahead to buffer if needed
+ 	if rr.i >= len(rr.buf) {
+-		if len(rr.buf)+rr.chunk > maxRecordingReaderBuf {
+-			return 0, fmt.Errorf("recording reader exceeded maximum buffer size of %d bytes",
+-				maxRecordingReaderBuf)
++		if rr.chunk <= 0 {
++			return 0, errors.New("invalid recording reader chunk size")
++		}
++		if len(rr.buf) >= maxRecordingReaderBuf {
++			return 0, errRecordingReaderLimitExceeded
+ 		}
+-		buf := make([]byte, len(rr.buf)+rr.chunk)
+-		copy(buf, rr.buf)
+-		_, err := rr.reader.ReadAt(buf[len(rr.buf):], rr.offs)
++		readLen := min(rr.chunk, maxRecordingReaderBuf-len(rr.buf))
++		oldLen := len(rr.buf)
++		needed := oldLen + readLen
++		if needed > cap(rr.buf) {
++			newCap := min(max(cap(rr.buf)*2, needed), maxRecordingReaderBuf)
++			buf := make([]byte, oldLen, newCap)
++			copy(buf, rr.buf)
++			rr.buf = buf
++		}
++		n, err := rr.reader.ReadAt(rr.buf[oldLen:needed], rr.offs)
+ 		if err != nil {
+-			return 0, err
++			if n > 0 && errors.Is(err, io.EOF) {
++				rr.offs += int64(n)
++				rr.buf = rr.buf[:oldLen+n]
++			} else {
++				return 0, err
++			}
++		} else {
++			rr.offs += int64(n)
++			rr.buf = rr.buf[:oldLen+n]
++		}
++		if rr.i >= len(rr.buf) {
++			return 0, io.EOF
+ 		}
+-		rr.offs += int64(rr.chunk)
+-		rr.buf = buf
+ 	}
+ 	// Return byte from buffer
+ 	b := rr.buf[rr.i]
+diff --git a/interpreter/hotspot/recordingreader_test.go b/interpreter/hotspot/recordingreader_test.go
+index 78ca939..99d1262 100644
+--- a/interpreter/hotspot/recordingreader_test.go
++++ b/interpreter/hotspot/recordingreader_test.go
+@@ -5,6 +5,8 @@ package hotspot
+ 
+ import (
+ 	"bytes"
++	"errors"
++	"io"
+ 	"testing"
+ 
+ 	"github.com/stretchr/testify/assert"
+@@ -46,3 +48,45 @@ func TestRecordingReaderMaxBufferSize(t *testing.T) {
+ 	assert.Equal(t, maxRecordingReaderBuf, read)
+ 	assert.Len(t, rr.buf, maxRecordingReaderBuf)
+ }
++
++func TestRecordingReaderGrowthCapAndAllocs(t *testing.T) {
++	// Verify amortized doubling growth and exact cap enforcement.
++	rr := newRecordingReader(endlessReader{}, 0, 256)
++	read := 0
++	var err error
++	for read <= maxRecordingReaderBuf {
++		if _, err = rr.ReadByte(); err != nil {
++			break
++		}
++		read++
++	}
++	require.ErrorIs(t, err, errRecordingReaderLimitExceeded)
++	assert.Equal(t, maxRecordingReaderBuf, read)
++	assert.Len(t, rr.buf, maxRecordingReaderBuf)
++	assert.Equal(t, maxRecordingReaderBuf, cap(rr.buf))
++
++	allocs := testing.AllocsPerRun(5, func() {
++		r := newRecordingReader(endlessReader{}, 0, 256)
++		for {
++			if _, e := r.ReadByte(); e != nil {
++				break
++			}
++		}
++	})
++	assert.LessOrEqual(t, allocs, float64(30), "expected logarithmic capacity growth")
++
++	// Partial read paired with io.EOF must still yield all returned bytes before EOF.
++	data := []byte{0x11, 0x22, 0x33}
++	rr = newRecordingReader(bytes.NewReader(data), 0, 2)
++	var got []byte
++	for {
++		b, readErr := rr.ReadByte()
++		if errors.Is(readErr, io.EOF) {
++			break
++		}
++		require.NoError(t, readErr)
++		got = append(got, b)
++	}
++	assert.Equal(t, data, got)
++	assert.Equal(t, data, rr.GetBuffer())
++}

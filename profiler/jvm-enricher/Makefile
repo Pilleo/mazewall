@@ -19,7 +19,7 @@ deps:
 	@$(GO_RUN) run ./cmd/prepare-otel prepare --skip-patch
 	@set -e; PROF_DIR="$$($(GO_RUN) run ./cmd/prepare-otel profiler-dir)"; \
 	if [ ! -f "$$PROF_DIR/.mw-patched" ]; then \
-		for p in patches/*.patch; do \
+		for p in $$($(GO_RUN) run ./cmd/prepare-otel list-patches); do \
 			patch -d "$$PROF_DIR" --batch --forward --fuzz=0 -p1 -i "$(CURDIR)/$$p"; \
 		done; \
 		touch "$$PROF_DIR/.mw-patched"; \

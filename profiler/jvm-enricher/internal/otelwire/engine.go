@@ -14,12 +14,14 @@ import (
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
 	"github.com/cilium/ebpf/ringbuf"
+	"go.opentelemetry.io/ebpf-profiler/interpreter"
+	"go.opentelemetry.io/ebpf-profiler/interpreter/hotspot"
+	"go.opentelemetry.io/ebpf-profiler/interpreter/interpreterconfig"
 	"go.opentelemetry.io/ebpf-profiler/libpf"
 	otellog "go.opentelemetry.io/ebpf-profiler/log"
 	"go.opentelemetry.io/ebpf-profiler/reporter/samples"
 	oteltimes "go.opentelemetry.io/ebpf-profiler/times"
 	oteltracer "go.opentelemetry.io/ebpf-profiler/tracer"
-	oteltracertypes "go.opentelemetry.io/ebpf-profiler/tracer/types"
 	"golang.org/x/sys/unix"
 
 	"io.mazewall/jvm-enricher/internal/allowlist"
@@ -122,13 +124,42 @@ func (r callbackReporter) ReportTraceEvent(t *libpf.Trace, meta *samples.TraceEv
 	return r.fn(t, meta)
 }
 
+type enricherTrampolineProbe struct {
+	kprobe *oteltracer.CollectTrampolineRef
+}
+
+func (p *enricherTrampolineProbe) Load(_ context.Context, _ oteltracer.ProbeRegistrar, probeCtx *oteltracer.ProbeContext) error {
+	meta := &samples.TypeMetadata{
+		SampleTypes: []samples.SampleType{{
+			Type: "events",
+			Unit: "count",
+		}},
+		AppendValues: samples.AppendFirstContextValue,
+	}
+	ref, err := probeCtx.RegisterCollectTrampoline(meta, oteltracer.ProbeKProbe)
+	if err != nil {
+		return fmt.Errorf("register kprobe trampoline: %w", err)
+	}
+	p.kprobe = ref
+	return nil
+}
+
+func (p *enricherTrampolineProbe) Unload() error {
+	if p.kprobe == nil {
+		return nil
+	}
+	err := p.kprobe.Close()
+	p.kprobe = nil
+	return err
+}
+
 // Engine owns the OTel unwinder tracer, kprobe/tracepoint collection, ringbuf reader, and correlation workers.
 type Engine struct {
 	cfg Config
 
 	otelCancel context.CancelFunc
 	trc        *oteltracer.Tracer
-	consumerWG sync.WaitGroup
+	probe      *enricherTrampolineProbe
 	prunerWG   sync.WaitGroup
 
 	coll      *ebpf.Collection
@@ -162,10 +193,8 @@ func NewEngine(ctx context.Context, cfg Config) (*Engine, error) {
 		otellog.SetLevel(slog.LevelWarn)
 	}
 
-	includeTracers, err := oteltracertypes.Parse("hotspot")
-	if err != nil {
-		return nil, fmt.Errorf("parse hotspot tracer: %w", err)
-	}
+	interpCfg := interpreterconfig.NoInterpreters()
+	interpCfg.Hotspot = hotspot.Config{BaseConfig: interpreter.BaseConfig{}}
 
 	store := NewCorrelationStore()
 	e := &Engine{
@@ -181,22 +210,22 @@ func NewEngine(ctx context.Context, cfg Config) (*Engine, error) {
 	e.otelCancel = otelCancel
 
 	rep := callbackReporter{fn: func(t *libpf.Trace, meta *samples.TraceEventMeta) error {
-		if t == nil || meta == nil || meta.CorrelationID == 0 {
+		if t == nil || meta == nil || len(meta.ContextValues) != 1 || meta.ContextValues[0] == 0 {
 			return nil
 		}
+		cid := meta.ContextValues[0]
 		frames := convertFrames(t.Frames)
-		return store.Store(meta.CorrelationID, uint32(meta.PID), uint32(meta.TID), frames)
+		return store.Store(cid, uint32(meta.PID), uint32(meta.TID), frames)
 	}}
 
 	trc, err := oteltracer.NewTracer(otelCtx, &oteltracer.Config{
-		Intervals:         oteltimes.New(0, 2*time.Second, 0),
-		IncludeTracers:    includeTracers,
-		FilterErrorFrames: true,
-		SamplesPerSecond:  60,
-		MapScaleFactor:    0,
-		LoadProbe:         true,
-		VerboseMode:       cfg.Verbose,
-		TraceReporter:     rep,
+		Intervals:          oteltimes.New(0, 2*time.Second, 0),
+		InterpretersConfig: interpCfg,
+		FilterErrorFrames:  true,
+		SamplesPerSecond:   60,
+		MapScaleFactor:     0,
+		VerboseMode:        cfg.Verbose,
+		TraceReporter:      rep,
 	})
 	if err != nil {
 		otelCancel()
@@ -204,37 +233,23 @@ func NewEngine(ctx context.Context, cfg Config) (*Engine, error) {
 	}
 	e.trc = trc
 
+	probe := &enricherTrampolineProbe{}
+	if err := trc.Enable(otelCtx, probe); err != nil {
+		e.abortStartup()
+		return nil, fmt.Errorf("enable enricher trampoline probe: %w", err)
+	}
+	e.probe = probe
+
 	trc.StartPIDEventProcessor(otelCtx)
 	if err := trc.AttachSchedMonitor(); err != nil {
-		trc.Close()
-		otelCancel()
+		e.abortStartup()
 		return nil, fmt.Errorf("attach OTel sched monitor: %w", err)
 	}
 
-	traceCh := make(chan *libpf.EbpfTrace, 256)
-	if err := trc.StartMapMonitors(otelCtx, traceCh); err != nil {
-		trc.Close()
-		otelCancel()
+	if err := trc.StartMapMonitors(otelCtx); err != nil {
+		e.abortStartup()
 		return nil, fmt.Errorf("start OTel map monitors: %w", err)
 	}
-
-	e.consumerWG.Add(1)
-	go func() {
-		defer e.consumerWG.Done()
-		for {
-			select {
-			case trace, ok := <-traceCh:
-				if !ok {
-					return
-				}
-				if trace != nil {
-					trc.HandleTrace(trace)
-				}
-			case <-otelCtx.Done():
-				return
-			}
-		}
-	}()
 
 	e.prunerWG.Add(1)
 	go func() {
@@ -299,12 +314,11 @@ func NewEngine(ctx context.Context, cfg Config) (*Engine, error) {
 	e.coll = coll
 
 	tcMap := coll.Maps["otel_tc_kprobe"]
-	probeProg := trc.GetProbeEntryEbpfProgram()
-	if tcMap == nil || probeProg == nil {
+	if tcMap == nil || e.probe == nil || e.probe.kprobe == nil {
 		e.abortStartup()
-		return nil, errors.New("missing otel_tc_kprobe map or OTel kprobe entry program")
+		return nil, errors.New("missing otel_tc_kprobe map or OTel kprobe trampoline")
 	}
-	if err := tcMap.Put(uint32(0), uint32(probeProg.FD())); err != nil {
+	if err := e.probe.kprobe.InsertInto(tcMap, 0); err != nil {
 		e.abortStartup()
 		return nil, fmt.Errorf("populate otel_tc_kprobe: %w", err)
 	}
@@ -361,12 +375,14 @@ func (e *Engine) abortStartup() {
 	if e.rb != nil {
 		_ = e.rb.Close()
 	}
+	if e.probe != nil {
+		_ = e.probe.Unload()
+	}
 	if e.coll != nil {
 		e.coll.Close()
 	}
 	e.otelCancel()
 	e.prunerWG.Wait()
-	e.consumerWG.Wait()
 	if e.trc != nil {
 		e.trc.Close()
 	}
@@ -655,8 +671,10 @@ func (e *Engine) Close() (BPFCounts, error) {
 
 		e.otelCancel()
 		e.prunerWG.Wait()
-		e.consumerWG.Wait()
 
+		if e.probe != nil {
+			_ = e.probe.Unload()
+		}
 		if e.trc != nil {
 			e.trc.Close()
 		}
