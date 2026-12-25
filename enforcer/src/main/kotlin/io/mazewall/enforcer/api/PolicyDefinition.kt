@@ -57,6 +57,9 @@ public class PolicyDefinition<out S : PolicyScope>(
     public val tcpBindPolicy: TcpPortPolicy
         get() = extendedState.tcpBindPolicy
 
+    public val allowedSocketDomains: Set<Int>?
+        get() = extendedState.allowedSocketDomains
+
     internal constructor(
         defaultAction: SeccompAction,
         syscallActions: Map<Syscall, SeccompAction>,
@@ -73,6 +76,7 @@ public class PolicyDefinition<out S : PolicyScope>(
         tcpConnectPolicy: TcpPortPolicy,
         tcpBindPolicy: TcpPortPolicy,
         allowIoUringWithKernelRestriction: Boolean = false,
+        allowedSocketDomains: Set<Int>? = null,
     ) : this(
         defaultAction = defaultAction,
         syscallActions = syscallActions,
@@ -92,6 +96,7 @@ public class PolicyDefinition<out S : PolicyScope>(
                 tcpConnectPolicy = tcpConnectPolicy,
                 tcpBindPolicy = tcpBindPolicy,
                 allowIoUringWithKernelRestriction = allowIoUringWithKernelRestriction,
+                allowedSocketDomains = allowedSocketDomains?.let { java.util.Set.copyOf(it) },
             )
     }
 
@@ -100,9 +105,10 @@ public class PolicyDefinition<out S : PolicyScope>(
         val tcpConnectPolicy: TcpPortPolicy,
         val tcpBindPolicy: TcpPortPolicy,
         val allowIoUringWithKernelRestriction: Boolean = false,
+        val allowedSocketDomains: Set<Int>? = null,
     ) {
         companion object {
-            val DEFAULT = ExtendedState(emptySet(), TcpPortPolicy.Unrestricted, TcpPortPolicy.Unrestricted, false)
+            val DEFAULT = ExtendedState(emptySet(), TcpPortPolicy.Unrestricted, TcpPortPolicy.Unrestricted, false, null)
         }
     }
 
@@ -184,6 +190,7 @@ public class PolicyDefinition<out S : PolicyScope>(
         tcpConnectPolicy: TcpPortPolicy = this.tcpConnectPolicy,
         tcpBindPolicy: TcpPortPolicy = this.tcpBindPolicy,
         allowIoUringWithKernelRestriction: Boolean = this.allowIoUringWithKernelRestriction,
+        allowedSocketDomains: Set<Int>? = this.allowedSocketDomains,
     ): PolicyDefinition<S> {
         val copied =
             PolicyDefinition<S>(
@@ -202,6 +209,7 @@ public class PolicyDefinition<out S : PolicyScope>(
                 tcpConnectPolicy = tcpConnectPolicy,
                 tcpBindPolicy = tcpBindPolicy,
                 allowIoUringWithKernelRestriction = allowIoUringWithKernelRestriction,
+                allowedSocketDomains = allowedSocketDomains,
             )
         copied.adoptProcessClaimFrom(this)
         return copied
@@ -238,6 +246,7 @@ public class PolicyDefinition<out S : PolicyScope>(
             allowedFsReadPaths == other.allowedFsReadPaths &&
             allowedFsWritePaths == other.allowedFsWritePaths &&
             allowedFsExecutePaths == other.allowedFsExecutePaths &&
+            allowedSocketDomains == other.allowedSocketDomains &&
             customViolationPhrases == other.customViolationPhrases &&
             regexKeys(customViolationRegexes) == regexKeys(other.customViolationRegexes)
 
@@ -258,6 +267,7 @@ public class PolicyDefinition<out S : PolicyScope>(
             tcpConnectPolicy,
             tcpBindPolicy,
             allowIoUringWithKernelRestriction,
+            allowedSocketDomains,
             customViolationPhrases,
             regexKeys(customViolationRegexes),
         )
@@ -271,6 +281,7 @@ public class PolicyDefinition<out S : PolicyScope>(
             "enforceFilesystemLandlock=$enforceFilesystemLandlock, " +
             "tcpConnectPolicy=$tcpConnectPolicy, tcpBindPolicy=$tcpBindPolicy, " +
             "allowIoUringWithKernelRestriction=$allowIoUringWithKernelRestriction, " +
+            "allowedSocketDomains=${allowedSocketDomains ?: "default"}, " +
             "customViolationPhrases=$customViolationPhrases, " +
             "customViolationRegexes=$customViolationRegexes)"
 
@@ -349,6 +360,10 @@ public class PolicyDefinition<out S : PolicyScope>(
             val enforceFilesystemLandlock = fsLandlockPolicies.isNotEmpty()
             val combinedTcpConnect = policies.map { it.tcpConnectPolicy }.reduce(TcpPortPolicy::intersect)
             val combinedTcpBind = policies.map { it.tcpBindPolicy }.reduce(TcpPortPolicy::intersect)
+            val combinedSocketDomains =
+                policies
+                    .mapNotNull { it.allowedSocketDomains }
+                    .reduceOrNull { acc, next -> acc.intersect(next) }
 
             val combinedPhrases = policies.flatMap { it.customViolationPhrases }.distinct()
             val combinedRegexes = policies.flatMap { it.customViolationRegexes }.distinctBy { it.pattern to it.options }
@@ -379,6 +394,7 @@ public class PolicyDefinition<out S : PolicyScope>(
                 tcpConnectPolicy = combinedTcpConnect,
                 tcpBindPolicy = combinedTcpBind,
                 allowIoUringWithKernelRestriction = allowIoUringRestricted,
+                allowedSocketDomains = combinedSocketDomains,
             ).frozenCopy()
         }
 

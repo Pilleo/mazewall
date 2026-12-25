@@ -42,8 +42,20 @@ internal class MazewallKernelEnforcementBackend(
     }
 
     override fun installProcessSeccomp(policy: Policy<PolicyScope.ProcessWideSafe, Uncompiled>) {
-        val receipt = ContainedExecutors.installOnProcess(policy)
-        val _ = receipt.requireInstalled()
+        try {
+            val receipt = ContainedExecutors.installOnProcess(policy)
+            val _ = receipt.requireInstalled()
+        } catch (ex: UnsupportedKernelFeatureException) {
+            failConfinement("Process Seccomp kernel feature unavailable", ex)
+        } catch (ex: MazewallException) {
+            failConfinement("Process Seccomp confinement failed", ex)
+        } catch (ex: IllegalStateException) {
+            failConfinement("Process Seccomp confinement failed", ex)
+        } catch (ex: IllegalArgumentException) {
+            failConfinement("Process Seccomp policy invalid", ex)
+        } catch (ex: UnsupportedOperationException) {
+            failConfinement("Process Seccomp unsupported on host platform", ex)
+        }
     }
 
     override fun applyProcessLandlockWriteAllowlist(

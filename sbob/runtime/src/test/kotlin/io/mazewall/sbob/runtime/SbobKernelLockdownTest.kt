@@ -609,6 +609,53 @@ class SbobKernelLockdownTest {
         assertEquals(listOf("SECCOMP"), order)
     }
 
+    @Test
+    fun `enforces cumulative outbound network denials allowedSocketDomains and observation bounds`() {
+        val splitOutboundProfile =
+            sampleProfile(
+                required = listOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_NET_CONNECT_TCP),
+                absent =
+                    listOf(
+                        JvmEffect.JVM_EFFECT_PROCESS_EXEC,
+                        JvmEffect.JVM_EFFECT_IO_URING,
+                        JvmEffect.JVM_EFFECT_NET_DATAGRAM,
+                        JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET,
+                        JvmEffect.JVM_EFFECT_NET_BIND_LISTEN,
+                    ),
+                drops = listOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP),
+            )
+        val k0 = SbobPolicyCompiler.compileStageK0(splitOutboundProfile)
+        assertEquals(setOf(2, 10, 16), k0.seccompPolicy.definition.allowedSocketDomains)
+        val k1 = SbobPolicyCompiler.compileStageK1(splitOutboundProfile)
+        assertFalse(k1.seccompPolicy.isSyscallAllowed(Syscall.CONNECT))
+        assertFalse(k1.seccompPolicy.isSyscallAllowed(Syscall.SENDMSG))
+        assertFalse(k1.seccompPolicy.isSyscallAllowed(Syscall.SENDMMSG))
+        assertFalse(k1.seccompPolicy.isSyscallAllowed(Syscall.SOCKET))
+        assertEquals(emptySet<Int>(), k1.seccompPolicy.definition.allowedSocketDomains)
+
+        val enclaveEntry =
+            SbobJvmProfile.ScopedEntrypoint(
+                id = "enclave-inherits-baseline",
+                triggerType = TriggerType.WEB_ENDPOINT,
+                executionModel = ExecutionModel.DEDICATED_EPHEMERAL_THREAD_OR_SUBPROCESS,
+                handlerEffects = emptyList(),
+                envelopeEffects = emptyList(),
+                deniedEffects = listOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP),
+            )
+        val enclavePolicy = SbobPolicyCompiler.compileScopedEntrypointPolicy(splitOutboundProfile, enclaveEntry)
+        assertFalse(enclavePolicy.isSyscallAllowed(Syscall.CONNECT))
+        assertFalse(enclavePolicy.isSyscallAllowed(Syscall.SENDMSG))
+        assertFalse(enclavePolicy.isSyscallAllowed(Syscall.SENDMMSG))
+        assertFalse(enclavePolicy.isSyscallAllowed(Syscall.SOCKET))
+        assertEquals(emptySet<Int>(), enclavePolicy.definition.allowedSocketDomains)
+
+        assertThrows<IllegalArgumentException> { SbobObservationRecorder(maxEntriesPerCategory = -1) }
+        val recorder = SbobObservationRecorder(maxEntriesPerCategory = 4)
+        recorder.recordMissingClass("com/acme/Missing")
+        assertTrue(recorder.toTextSummary().contains("com/acme/Missing"))
+        assertTrue(recorder.toReportJson().contains("com/acme/Missing"))
+    }
+
     private fun sampleProfile(
         runtimeKind: RuntimeKind = RuntimeKind.HOTSPOT_AOT,
         required: List<JvmEffect> = listOf(JvmEffect.JVM_EFFECT_NET_ACCEPT, JvmEffect.JVM_EFFECT_FS_READ),

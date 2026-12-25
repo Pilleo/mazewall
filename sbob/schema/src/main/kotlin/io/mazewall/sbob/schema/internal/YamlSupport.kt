@@ -233,6 +233,7 @@ internal object YamlSupport {
                 '\'',
                 '"',
                 '#',
+                '.',
             )
         }
     }
@@ -247,6 +248,14 @@ internal fun toStringKeyMap(raw: Any?): Map<String, Any?>? {
     return result
 }
 
+internal fun Map<String, Any?>.requireAllowedKeys(
+    allowed: Set<String>,
+    context: String,
+) {
+    val unknown = keys.firstOrNull { it !in allowed } ?: return
+    throw invalidConfig("Unknown key '$unknown' in $context")
+}
+
 internal fun Map<String, Any?>.requireString(
     key: String,
     context: String,
@@ -255,7 +264,12 @@ internal fun Map<String, Any?>.requireString(
     return raw as? String ?: throw invalidConfig("Key '$key' in $context must be a string")
 }
 
-internal fun Map<String, Any?>.optionalString(key: String): String? = this[key]?.toString()
+internal fun Map<String, Any?>.optionalString(key: String): String? =
+    when (val raw = this[key]) {
+        null -> null
+        is String -> raw
+        else -> throw invalidConfig("Key '$key' must be a string")
+    }
 
 internal fun Map<String, Any?>.optionalBoolean(key: String): Boolean? =
     when (val value = this[key]) {
@@ -271,17 +285,37 @@ internal fun Map<String, Any?>.optionalInt(key: String): Int? =
         else -> throw invalidConfig("Key '$key' must be an integer")
     }
 
+internal fun Map<String, Any?>.requireStringList(
+    key: String,
+    context: String,
+): List<String> {
+    if (key !in this || this[key] == null) {
+        throw invalidConfig("Missing required key '$key' in $context")
+    }
+    return optionalStringList(key)
+}
+
 internal fun Map<String, Any?>.optionalStringList(key: String): List<String> {
     val raw = this[key] ?: return emptyList()
     val list = raw as? List<*> ?: throw invalidConfig("Key '$key' must be a list")
-    return list.map { it?.toString().orEmpty() }
+    return list.map { element ->
+        element as? String ?: throw invalidConfig("Elements of '$key' must be strings")
+    }
 }
 
 internal fun Map<String, Any?>.optionalStringMap(key: String): Map<String, String> {
     val raw = this[key] ?: return emptyMap()
     val map = raw as? Map<*, *> ?: throw invalidConfig("Key '$key' must be a map")
-    return map.entries.associate { (k, v) -> k?.toString().orEmpty() to v?.toString().orEmpty() }
+    return map.entries.associate { (k, v) ->
+        requireStringScalar(k, "Keys of '$key' must be strings") to
+            requireStringScalar(v, "Values of '$key' must be strings")
+    }
 }
+
+private fun requireStringScalar(
+    value: Any?,
+    errorMessage: String,
+): String = value as? String ?: throw invalidConfig(errorMessage)
 
 internal fun Map<String, Any?>.optionalMapList(key: String): List<Map<String, Any?>> {
     val raw = this[key] ?: return emptyList()

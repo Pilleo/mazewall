@@ -21,6 +21,7 @@ internal object PolicyCompilationCache {
         val allowNonThreadClone: Boolean,
         val allowUnsafePrctl: Boolean,
         val lockIntelCet: Boolean,
+        val allowedSocketDomains: Set<Int>?,
         val arch: Arch,
     ) {
         constructor(definition: PolicyDefinition<*>, arch: Arch) : this(
@@ -30,6 +31,7 @@ internal object PolicyCompilationCache {
             definition.allowNonThreadClone,
             definition.allowUnsafePrctl,
             definition.lockIntelCet,
+            definition.allowedSocketDomains,
             arch,
         )
     }

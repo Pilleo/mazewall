@@ -100,7 +100,7 @@ internal object SyscallEffectMapper {
         netProto: String? = null,
     ): Set<JvmEffect> =
         when (syscall) {
-            "open", "openat", "openat2" -> openEffects ?: setOf(JvmEffect.JVM_EFFECT_FS_READ)
+            "open", "openat", "openat2" -> openEffects ?: setOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
             "creat" -> setOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
             in fsWriteSyscalls -> setOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
             in fsReadSyscalls -> setOf(JvmEffect.JVM_EFFECT_FS_READ)

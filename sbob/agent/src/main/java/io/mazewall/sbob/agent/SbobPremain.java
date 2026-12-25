@@ -9,7 +9,6 @@ import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.CodeSource;
 import java.util.List;
 import java.util.Locale;
 import java.util.jar.JarFile;
@@ -61,7 +60,9 @@ public final class SbobPremain {
             throw new IllegalStateException(message);
         }
 
-        appendSelfJarToBootstrap(instrumentation);
+        if (!appendRequiredBootstrapJars(instrumentation, agentLoader == null, agentArgs)) {
+            return;
+        }
 
         try {
             Class<?> bootstrapAgentClass = Class.forName("io.mazewall.sbob.agent.SbobAgent", true, agentLoader);
@@ -121,28 +122,120 @@ public final class SbobPremain {
         return halt;
     }
 
-    private static void appendSelfJarToBootstrap(final Instrumentation instrumentation) {
-        CodeSource codeSource = SbobPremain.class.getProtectionDomain().getCodeSource();
-        if (codeSource == null) {
-            return;
+    private static final int EXIT_INTEGRITY_VERIFICATION_FAILED = 21;
+    private static final List<String> REQUIRED_BOOTSTRAP_RESOURCES =
+            List.of(
+                    "io/mazewall/sbob/agent/SbobAgent.class",
+                    "io/mazewall/sbob/runtime/NativeLibraryLoadGuard.class",
+                    "io/mazewall/sbob/schema/Sha256.class",
+                    "kotlin/Unit.class",
+                    "io/mazewall/enforcer/api/PolicyDefinition.class",
+                    "io/mazewall/platform/syscall/Syscall.class");
+
+    static boolean appendRequiredBootstrapJars(
+            final Instrumentation instrumentation,
+            final boolean strictBootstrap,
+            final String agentArgs) {
+        ClassLoader loader = SbobPremain.class.getClassLoader();
+        if (loader == null) {
+            loader = ClassLoader.getSystemClassLoader();
         }
-        URL location = codeSource.getLocation();
-        if (location == null || !"file".equals(location.getProtocol())) {
-            return;
+        return appendRequiredBootstrapJars(instrumentation, loader, strictBootstrap, agentArgs);
+    }
+
+    static boolean appendRequiredBootstrapJars(
+            final Instrumentation instrumentation,
+            final ClassLoader loader,
+            final boolean strictBootstrap,
+            final String agentArgs) {
+        java.util.Set<Path> seenJars = new java.util.LinkedHashSet<>();
+        for (String resource : REQUIRED_BOOTSTRAP_RESOURCES) {
+            Path jarPath = resolveJarPathForResource(loader, resource);
+            if (jarPath == null) {
+                if (strictBootstrap) {
+                    return failBootstrap(
+                            "Unable to locate bootstrap JAR for required agent resource '" + resource + "'",
+                            agentArgs,
+                            null);
+                }
+                continue;
+            }
+            if (seenJars.add(jarPath)) {
+                try {
+                    instrumentation.appendToBootstrapClassLoaderSearch(new JarFile(jarPath.toFile()));
+                } catch (IOException ex) {
+                    if (strictBootstrap) {
+                        return failBootstrap(
+                                "Failed to append agent bootstrap JAR: " + jarPath,
+                                agentArgs,
+                                ex);
+                    }
+                }
+            }
         }
-        Path jarPath;
+        return true;
+    }
+
+    static Path resolveJarPathForResource(
+            final ClassLoader loader,
+            final String resourcePath) {
+        URL url = loader != null ? loader.getResource(resourcePath) : ClassLoader.getSystemResource(resourcePath);
+        if (url == null) {
+            return null;
+        }
+        URL jarUrl = extractJarUrl(url);
+        if (jarUrl == null) {
+            return null;
+        }
+        Path candidate;
         try {
-            jarPath = Path.of(location.toURI());
-        } catch (URISyntaxException ex) {
-            return;
+            candidate = Path.of(jarUrl.toURI());
+        } catch (URISyntaxException | IllegalArgumentException ex) {
+            return null;
         }
-        if (!Files.isRegularFile(jarPath) || !jarPath.getFileName().toString().endsWith(".jar")) {
-            return;
+        if (!Files.isRegularFile(candidate) || !candidate.getFileName().toString().endsWith(".jar")) {
+            return null;
         }
         try {
-            instrumentation.appendToBootstrapClassLoaderSearch(new JarFile(jarPath.toFile()));
+            return candidate.toRealPath();
         } catch (IOException ex) {
-            throw new IllegalStateException("Failed to append agent JAR to bootstrap classloader search: " + jarPath, ex);
+            return candidate.toAbsolutePath().normalize();
         }
+    }
+
+    static URL extractJarUrl(final URL url) {
+        String protocol = url.getProtocol();
+        if ("file".equals(protocol)) {
+            return url;
+        }
+        if ("jar".equals(protocol)) {
+            String inner = url.getFile();
+            int sep = inner.indexOf("!/");
+            if (sep >= 0) {
+                inner = inner.substring(0, sep);
+            }
+            if (!inner.startsWith("file:")) {
+                return null;
+            }
+            try {
+                return java.net.URI.create(inner).toURL();
+            } catch (IOException | IllegalArgumentException ex) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static boolean failBootstrap(
+            final String detail,
+            final String agentArgs,
+            final Throwable cause) {
+        String message = "[ERR_SBOB_INTEGRITY_VERIFICATION_FAILED (" + EXIT_INTEGRITY_VERIFICATION_FAILED + ")] " + detail;
+        System.err.println(message);
+        if (shouldHaltOnFailure(agentArgs)) {
+            Runtime.getRuntime().halt(EXIT_INTEGRITY_VERIFICATION_FAILED);
+            return false;
+        }
+        throw new IllegalStateException(message, cause);
     }
 }
