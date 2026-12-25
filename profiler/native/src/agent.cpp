@@ -183,7 +183,7 @@ constexpr const char* FAIL_ALLOC_METADATA_INSERT = "metadata-insert";
 std::atomic<const char*> fail_alloc_site{nullptr};
 
 [[noreturn]] void throw_alloc_fault(const char* site) {
-    std::fprintf(stderr, "mazewall-stack-agent: fail-alloc=contained site=%s\n", site);
+    std::fprintf(stderr, "mazewall-tier-e-profiler: fail-alloc=contained site=%s\n", site);
     throw std::bad_alloc();
 }
 
@@ -1708,7 +1708,7 @@ void JNICALL on_vm_init(jvmtiEnv* jvmti, JNIEnv* env, jthread) noexcept {
     }
     if (capture_profile.is_full()) return;
     if (!validate_capture_profile(env)) {
-        std::fprintf(stderr, "mazewall-stack-agent: capture profile validation failed after VM initialization\\n");
+        std::fprintf(stderr, "mazewall-tier-e-profiler: capture profile validation failed after VM initialization\n");
         return;
     }
     capture_profile_admitted.store(true, std::memory_order_release);
@@ -1875,7 +1875,7 @@ bool estimate_snapshot_wire_bytes(const DefinitionSnapshot& snapshot, std::size_
             if (invocation.stack_id == 0 || invocation.stack_id > snapshot.stacks.size()) {
                 std::fprintf(
                     stderr,
-                    "mazewall-stack-agent: inline definition references stack id %u with %zu snapshot stacks (failure=%u)\n",
+                    "mazewall-tier-e-profiler: inline definition references stack id %u with %zu snapshot stacks (failure=%u)\n",
                     invocation.stack_id,
                     snapshot.stacks.size(),
                     invocation.failure);
@@ -1921,19 +1921,19 @@ bool write_definitions(bool producer_closed) noexcept {
         const auto temporary_path = definitions_path + ".tmp";
         std::ofstream stream(temporary_path, std::ios::binary | std::ios::trunc);
         if (!stream) {
-            std::fprintf(stderr, "mazewall-stack-agent: definition publication failed opening temporary file\n");
+            std::fprintf(stderr, "mazewall-tier-e-profiler: definition publication failed opening temporary file\n");
             return false;
         }
         std::size_t encoded_capacity = 0;
         if (!estimate_snapshot_wire_bytes(snapshot, encoded_capacity)) {
             std::fprintf(
                 stderr,
-                "mazewall-stack-agent: definition_publication_failure=encoded_snapshot_exceeds_retained_limit\n");
+                "mazewall-tier-e-profiler: definition_publication_failure=encoded_snapshot_exceeds_retained_limit\n");
             return false;
         }
         ScopedNativeReservation encoded_reservation(encoded_capacity);
         if (!encoded_reservation.reserved()) {
-            std::fprintf(stderr, "mazewall-stack-agent: definition publication exhausted retained-state budget\n");
+            std::fprintf(stderr, "mazewall-tier-e-profiler: definition publication exhausted retained-state budget\n");
             return false;
         }
         const auto serialization_started = benchmark_started();
@@ -1999,12 +1999,12 @@ bool write_definitions(bool producer_closed) noexcept {
         stream.write(reinterpret_cast<const char*>(encoded.data()), static_cast<std::streamsize>(encoded.size()));
         stream.flush();
         if (!stream.good()) {
-            std::fprintf(stderr, "mazewall-stack-agent: definition publication failed writing temporary file\n");
+            std::fprintf(stderr, "mazewall-tier-e-profiler: definition publication failed writing temporary file\n");
             return false;
         }
         stream.close();
         if (std::rename(temporary_path.c_str(), definitions_path.c_str()) != 0) {
-            std::fprintf(stderr, "mazewall-stack-agent: definition publication failed replacing snapshot\n");
+            std::fprintf(stderr, "mazewall-tier-e-profiler: definition publication failed replacing snapshot\n");
             return false;
         }
         last_published_generation = snapshot.generation;
@@ -2018,11 +2018,11 @@ bool write_definitions(bool producer_closed) noexcept {
         }
         return true;
     } catch (const std::exception& failure) {
-        std::fprintf(stderr, "mazewall-stack-agent: definition publication threw: %s\n", failure.what());
+        std::fprintf(stderr, "mazewall-tier-e-profiler: definition publication threw: %s\n", failure.what());
         if (benchmark_phases) benchmark_failed_publications.fetch_add(1, std::memory_order_relaxed);
         return false;
     } catch (...) {
-        std::fprintf(stderr, "mazewall-stack-agent: definition publication threw a non-standard exception\n");
+        std::fprintf(stderr, "mazewall-tier-e-profiler: definition publication threw a non-standard exception\n");
         if (benchmark_phases) benchmark_failed_publications.fetch_add(1, std::memory_order_relaxed);
         return false;
     }
@@ -2358,13 +2358,13 @@ extern "C" void mazewall_symbolization_replacement_end() noexcept {
 
 extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM* vm, char* options, void*) {
     if (vm == nullptr) {
-        std::fprintf(stderr, "mazewall-stack-agent: load rejected invalid VM\n");
+        std::fprintf(stderr, "mazewall-tier-e-profiler: load rejected invalid VM\n");
         return JNI_ERR;
     }
 
     auto selected_mode = live_startup_mode;
     if (!select_live_options(options, selected_mode)) {
-        std::fprintf(stderr, "mazewall-stack-agent: load rejected invalid VM or options\\n");
+        std::fprintf(stderr, "mazewall-tier-e-profiler: load rejected invalid VM or options\n");
         return JNI_ERR;
     }
     mazewall::profiler::integrity::StartupSnapshot snapshot;
@@ -2373,11 +2373,11 @@ extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM* vm, char* options, void*)
         try {
             capture = mazewall::profiler::integrity::capture_startup(snapshot);
         } catch (...) {
-            std::fprintf(stderr, "mazewall-stack-agent: protected startup capture failed\n");
+            std::fprintf(stderr, "mazewall-tier-e-profiler: protected startup capture failed\n");
             return JNI_ERR;
         }
         if (capture.disposition == mazewall::profiler::integrity::CaptureDisposition::Invalid) {
-            std::fprintf(stderr, "mazewall-stack-agent: protected startup binding rejected (%d)\n", capture.error);
+            std::fprintf(stderr, "mazewall-tier-e-profiler: protected startup binding rejected (%d)\n", capture.error);
             return JNI_ERR;
         }
         if (capture.disposition == mazewall::profiler::integrity::CaptureDisposition::Ready) {
@@ -2387,45 +2387,37 @@ extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM* vm, char* options, void*)
     }
     live_startup_mode = selected_mode;
     if (!apply_options(options)) {
-        std::fprintf(stderr, "mazewall-stack-agent: load rejected invalid VM or options\\n");
+        std::fprintf(stderr, "mazewall-tier-e-profiler: load rejected invalid VM or options\n");
         return JNI_ERR;
     }
     if (!ready_gate_path.empty() && !wait_for_ready_gate(ready_gate_path)) {
-        std::fprintf(stderr, "mazewall-stack-agent: ready gate timed out\n");
+        std::fprintf(stderr, "mazewall-tier-e-profiler: ready gate timed out\n");
         return JNI_ERR;
-    }
-    if (capture.disposition == mazewall::profiler::integrity::CaptureDisposition::Ready) {
-        try {
-            mazewall::profiler::integrity::install_startup_snapshot(std::move(snapshot));
-        } catch (...) {
-            std::fprintf(stderr, "mazewall-stack-agent: protected startup capture failed\n");
-            return JNI_ERR;
-        }
     }
 
     jvmtiEnv* jvmti = nullptr;
     if (vm->GetEnv(reinterpret_cast<void**>(&jvmti), JVMTI_VERSION_1_2) != JNI_OK || jvmti == nullptr) {
-        std::fprintf(stderr, "mazewall-stack-agent: load rejected missing JVMTI 1.2\\n");
+        std::fprintf(stderr, "mazewall-tier-e-profiler: load rejected missing JVMTI 1.2\n");
         return JNI_ERR;
     }
 
     global_jvmti = jvmti;
     if (!configure_native_bind_events(jvmti)) {
-        std::fprintf(stderr, "mazewall-stack-agent: load rejected native bind configuration\\n");
+        std::fprintf(stderr, "mazewall-tier-e-profiler: load rejected native bind configuration\n");
         return JNI_ERR;
     }
     if (!marker_version_proof_path.empty()) {
         std::ifstream stat_file("/proc/self/stat");
         std::string stat;
         if (!std::getline(stat_file, stat)) {
-            std::fprintf(stderr, "mazewall-stack-agent: cannot read process incarnation for marker-version proof\n");
+            std::fprintf(stderr, "mazewall-tier-e-profiler: cannot read process incarnation for marker-version proof\n");
             return JNI_ERR;
         }
         const auto starttime = mazewall::profiler::marker_proof::process_starttime(stat);
         if (!starttime || !mazewall::profiler::marker_proof::write_atomic(
                 marker_version_proof_path,
                 mazewall::profiler::marker_proof::format(session_tag, *starttime, marker_version_v2.load(std::memory_order_acquire)))) {
-            std::fprintf(stderr, "mazewall-stack-agent: cannot publish selected marker-version proof\n");
+            std::fprintf(stderr, "mazewall-tier-e-profiler: cannot publish selected marker-version proof\n");
             return JNI_ERR;
         }
     }
@@ -2442,7 +2434,7 @@ extern "C" JNIEXPORT void JNICALL Agent_OnUnload(JavaVM* vm) {
     if (open_boundary_recorder != nullptr) {
         const bool written = open_boundary_recorder->write(open_boundary_path, session_tag, true);
         const int write_errno = errno;
-        std::fprintf(stderr, "mazewall-stack-agent: open-boundary=%s errno=%d\n",
+        std::fprintf(stderr, "mazewall-tier-e-profiler: open-boundary=%s errno=%d\n",
                      written ? "written" : "failed", written ? 0 : write_errno);
     }
     const char* const capture_yield_status = capture_yield_path.empty()
@@ -2450,7 +2442,7 @@ extern "C" JNIEXPORT void JNICALL Agent_OnUnload(JavaVM* vm) {
         : (capture_yield_written ? "written" : "failed");
     std::fprintf(
         stderr,
-        "mazewall-stack-agent: native-binds=%llu proxied-binds=%llu stack-captures=%llu stack-failures=%llu scope-failures=%llu definitions=%s capture-yield=%s capture-yield-dropped=%llu\n",
+        "mazewall-tier-e-profiler: native-binds=%llu proxied-binds=%llu stack-captures=%llu stack-failures=%llu scope-failures=%llu definitions=%s capture-yield=%s capture-yield-dropped=%llu\n",
         static_cast<unsigned long long>(native_bind_count.load(std::memory_order_relaxed)),
         static_cast<unsigned long long>(proxied_bind_count.load(std::memory_order_relaxed)),
         static_cast<unsigned long long>(stack_capture_count.load(std::memory_order_relaxed)),
@@ -2460,7 +2452,7 @@ extern "C" JNIEXPORT void JNICALL Agent_OnUnload(JavaVM* vm) {
         capture_yield_status,
         static_cast<unsigned long long>(capture_yield_recorder == nullptr ? 0 : capture_yield_recorder->dropped_count()));
     if (!invocation_fd_path.empty()) {
-        std::fprintf(stderr, "mazewall-stack-agent: invocation-fd=%s invocation-fd-dropped=%llu\n",
+        std::fprintf(stderr, "mazewall-tier-e-profiler: invocation-fd=%s invocation-fd-dropped=%llu\n",
             invocation_fd_written ? "written" : "failed",
             static_cast<unsigned long long>(invocation_fd_recorder->dropped_count()));
     }
@@ -2470,7 +2462,7 @@ extern "C" JNIEXPORT void JNICALL Agent_OnUnload(JavaVM* vm) {
         const auto binding = mazewall::profiler::BindingManifest::supported_bindings[index];
         std::fprintf(
             stderr,
-            "mazewall-stack-agent: capture-profile-binding=%.*s admitted=%llu excluded=%llu\n",
+            "mazewall-tier-e-profiler: capture-profile-binding=%.*s admitted=%llu excluded=%llu\n",
             static_cast<int>(mazewall::profiler::BindingManifest::name(binding).size()),
             mazewall::profiler::BindingManifest::name(binding).data(),
             static_cast<unsigned long long>(capture_profile_admitted_counts[index].load(std::memory_order_relaxed)),

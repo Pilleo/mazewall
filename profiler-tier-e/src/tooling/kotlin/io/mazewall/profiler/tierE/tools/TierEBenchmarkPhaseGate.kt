@@ -53,7 +53,11 @@ public object TierEBenchmarkPhaseGate {
     ): Map<String, Long> {
         require(mode in setOf("full", "unique")) { "Unknown native phase mode" }
         val rows = observations.lineSequence().filter { "tier-e-benchmark:" in it }.toList()
-        val captures = observations.lineSequence().filter { "mazewall-stack-agent:" in it && "stack-captures=" in it }.toList()
+        val captures =
+            observations
+                .lineSequence()
+                .filter { ("mazewall-tier-e-profiler:" in it || "mazewall-stack-agent:" in it) && "stack-captures=" in it }
+                .toList()
         val workloads = observations.lineSequence().filter { "agent-workload: workloadNs=" in it }.toList()
         require(rows.size == 3 && captures.size == 3 && workloads.size == 3) {
             "Comparable phase gate requires three complete native workloads"

@@ -1,12 +1,12 @@
 ---
 status: experimental
 owner_packages: ["io.mazewall.profiler.tierE", "io.mazewall.enforcer", "io.mazewall.platform.lifecycle"]
-last_verified: 2026-12-20
+last_verified: 2026-12-25
 ---
 
 # Tier E Architecture Description
 
-This document gives reviewers a single end-to-end architectural view of **Tier E** in Mazewall as of `2026-12-20`. It covers both Tier E modes, their trust boundaries, native/eBPF/FFM internals, wire formats, security invariants, current verification evidence, and open review questions.
+This document gives reviewers a single end-to-end architectural view of **Tier E** in Mazewall as of `2026-12-25`. It covers both Tier E modes, their trust boundaries, native/eBPF/FFM internals, wire formats, security invariants, current verification evidence, and open review questions.
 
 For historical design rationale and deferred decisions, see [profiler-tier-e.md](profiler-tier-e.md) and [ADR-003](../decisions/ADR-003-loom-virtual-thread-prohibition.md). For the full Live Stack Scoping ABI specification and formal concurrency proofs, see [proposal-live-stack-scoping.md](proposal-live-stack-scoping.md).
 
@@ -25,9 +25,9 @@ For historical design rationale and deferred decisions, see [profiler-tier-e.md]
 | `policy_eligibility` | **`false`** (never feeds policy) | Enforces `open0`/`openat0` corridor inside Tier 2 |
 | Blocking Semantics | Non-blocking (ring buffer drain post-entry) | Synchronous trap; denied calls return `EPERM` |
 | Project Loom (`ADR-003`) | Prohibited (`Thread.isVirtual()` fails closed) | Prohibited (`Thread.isVirtual()` fails closed) |
-| Status (`2026-12-20`) | Frozen; A-0/A-1 passing on `feat/tier-e-plan-a` | B7 real-kernel qualified on `master` (PR #742) |
+| Status (`2026-12-25`) | Frozen; A-0/A-1/A-2 passing; Mode A hygiene synced | B7 qualified + automated confined E2E (`LiveStackModeBConfinedIntegrationTest`) |
 
-This combined document carries `status: experimental` because it spans two modes with distinct lifecycles: **Mode A** is `frozen` (`policy_eligibility = false`), while **Mode B** is `B7 real-kernel qualified` on `master`. Note that `MazewallContext.withContext(ContextId)` in `:platform` (`io.mazewall.platform.lifecycle`) currently remains a pure-JVM `ThreadLocal<ContextId>` scope; no `mazewall:context_switch` USDT probe exists in the repository.
+This combined document carries `status: experimental` because it spans two modes with distinct lifecycles: **Mode A** is `frozen` (`policy_eligibility = false`), while **Mode B** is `B7 real-kernel qualified` and **intentionally `internal`/package-private through `0.1.0-alpha.1`** (`0` public API changes in `platform.api` / `enforcer.api`). Note that `MazewallContext.withContext(ContextId)` in `:platform` (`io.mazewall.platform.lifecycle`) currently remains a pure-JVM `ThreadLocal<ContextId>` scope; no `mazewall:context_switch` USDT probe exists in the repository.
 
 ## 2. System Topology & Module Ownership
 
@@ -175,14 +175,14 @@ sequenceDiagram
 
 Mode B uses the minimal standalone `libmazewall_live_stack.so` (`live-stack=only` only, linked against static `mazewall_live_core` with `-fvisibility=hidden -fvisibility-inlines-hidden`) as a **fail-closed runtime enforcement seam** inside `:enforcer`. It exports only 6 dynamic symbols (`Agent_OnLoad`, `Agent_OnUnload`, and the 4 `mazewall_live_*_v1` functions), contains zero `MZSD`/`MZSE`/USDT/marker code, and shares zero runtime dependency with `:profiler-tier-e`.
 
-1. **Deployment Verification (`MAZEWALL-MANIFEST 2`):** Before enrolling any worker, `ProductionDeploymentVerifier.observeV2` verifies the pinned JDK, `libnio`, and `libmazewall_live_stack.so` hashes/symbols against a manifest produced by the standalone JVMTI probe `libmazewall_manifest_probe.so` ([live_manifest_probe.cpp](../../profiler/native/tools/live_manifest_probe.cpp)).
+1. **Deployment Verification (`MAZEWALL-MANIFEST 2` sole contract):** `MAZEWALL-MANIFEST 1` (`T4V1`/`T4V2`), workstation-pinned JDK 25.0.5 hashes/GOT offsets, and `managedT4Fixture` are retired. Before enrolling any worker, `ProductionDeploymentVerifier.observeV2` verifies the pinned Linux `amd64` JDK, `libnio` (`>= 4` GOT slots), `libjvm` (`>= 6` GOT slots), `/proc/self/map_files` + `NT_GNU_BUILD_ID`, and `libmazewall_live_stack.so` hashes/symbols against a manifest produced by the standalone JVMTI probe `libmazewall_manifest_probe.so` ([live_manifest_probe.cpp](../../profiler/native/tools/live_manifest_probe.cpp)).
 2. **Clean Executor Tails:** Confined platform workers execute through `OwnedDomain.WorkerRunnable` -> unmangled `OwnedDomain.runWorker` -> `RuntimeWorkerContext.{enter,exit}*` -> flattened `OwnedInvocation.deliverLiveTask`, eliminating unenrollable hidden `$$Lambda` and synthetic `access$runWorker` bridge frames.
 3. **Mode Normalization:** `mazewall::live::effective_open_mode(flags, mode)` in [open_mode.hpp](../../profiler/native/include/open_mode.hpp) (shared by both agents) matches glibc `open64`/`openat64` `__OPEN_NEEDS_MODE(oflag)` (`O_CREAT` or full `O_TMPFILE`): non-creating calls like `Files.readString` (OpenJDK 25 passes `mode = 0666` with `O_RDONLY`) normalize `mode_bits` to `0` to match the kernel `openat` syscall argument while preserving exact mode checks when creating files.
 4. **Synchronous Trap & `ADDFD` Injection:**
    - The JNI proxy records enrolled corridor frames and invocation metadata into a lock-free `LiveStackContext` slot.
    - Seccomp `USER_NOTIF` traps `open0`/`openat0` (never `CONTINUE` on path opens).
-   - The supervisor copies the snapshot via `RealNativeStackContexts` (FFM confined arena), validates exact `(pid, startTicks, cookie, installation, worker, tid, task, codeGeneration, invocation, publication, corridor, mode)`, opens the approved regular file via the confined helper (`ConfinedHelperRelay`, which publishes `setupReady = true` before emitting `Frame.Ready`), and injects the FD via `SECCOMP_IOCTL_NOTIF_ADDFD`.
-   - Any `Busy`, `Stale`, `Absent`, `Incomplete`, retransformation/redefinition, or direct/helperless Live call fails closed (`EPERM` or `UnsupportedOperationException`).
+   - The supervisor copies the snapshot via `RealNativeStackContexts` (FFM confined arena), validates exact `(pid, startTicks, cookie, installation, worker, tid, task, codeGeneration, invocation, publication, corridor, mode)`, opens the approved regular file via the confined helper (`ConfinedHelperRelay`, which publishes `setupReady = true` before emitting `Frame.Ready`; `ConfinedHelperJob.beginDirectRead` enforces `MAX_DIRECT_QUEUED_READS = 256` independently of `MAX_RELAY_QUEUED_READS = 2`), and injects the FD via `SECCOMP_IOCTL_NOTIF_ADDFD | SECCOMP_ADDFD_FLAG_SEND`.
+   - Any `Busy`, `Stale`, `Absent`, `Incomplete`, retransformation/redefinition, non-`AMD64` runtime (`requireSupportedLiveArchitecture()`), or direct/helperless Live call fails closed (`EPERM` or `UnsupportedOperationException`).
 
 **In-process memory boundary & single-consumption note:** Because `LiveStackContext` slots live in worker JVM memory, Mode B defends against confused-deputy Java code inside the trusted two-module JVM — **not** arbitrary native memory writes via unrestricted `--enable-native-access` FFM, `sun.misc.Unsafe`, or unvetted JNI (use `:portals:*` OS-process isolation for hostile native/JVM boundaries). `LiveStackContext` reads stay read-only (`copy`/`match_arguments` never mutate worker memory), while the supervisor daemon (`ConfinedHelperControl.LiveAdmission` + `LiveListenerHandler`) enforces monotonic single-use `(invocation, publication)` consumption strictly after atomic `SECCOMP_IOCTL_NOTIF_ADDFD | SECCOMP_ADDFD_FLAG_SEND` returns `Sent`, leaving consumption unadvanced on `-ENOENT` (`NotificationGone`) or pre-`ADDFD` invalidation so `ERESTARTSYS`/`EINTR` retries succeed cleanly while replays fail closed with `-EPERM`.
 
@@ -198,11 +198,10 @@ Mode B uses the minimal standalone `libmazewall_live_stack.so` (`live-stack=only
 
 ## 6. Current Verification State & Open Review Questions
 
-| Scope | Environment / Branch | Result (`2026-12-20`) |
+| Scope | Environment / Branch | Result (`2026-12-25`) |
 |---|---|---|
-| Mode B (Plan B: PR #740 + PR #742) | `master` (`6b39e1cf2`), CI Run `50672396634` | **9/9 CI green**; 130/130 native `ctest`; host B7 qualification passing; confined Docker B7 E2E passing (`B7_REAL_KERNEL_E2E_PASSED`) |
-| Mode A Compile & Host Tests (A-0/A-2) | `feat/tier-e-stage-a2` (`-PincludeTierE=true`) | 6/6 source sets compile; **909/909** `test` (1 skipped); **20/20** `installedDistributionTest`; `ktlintCheck`, `detektMain`, `detektTooling`, `installDist`, `validateDocRefs`, `validateBacklog` pass |
-| Mode A Tooling Static Analysis (A-2) | `feat/tier-e-stage-a2` `:profiler-tier-e:detektTooling` | **PASS (0 errors)** after pruning 55 superseded benchmark/matrix files (+ 43 obsolete tests, 2 Sep-2026 resource dirs) and fixing remaining violations |
+| Mode B (PR #740/#742/#841/#842/#843) | `master` (`f2ad52c94`) | **All CI lanes green**; `MAZEWALL-MANIFEST 1` retired; automated 5th confined suite `LiveStackModeBConfinedIntegrationTest` (`CAP_CHECKPOINT_RESTORE` + `/etc/mazewall/live` `tmpfs` + 4-worker `ADDFD_SEND` + tampered-JAR refusal) passing |
+| Mode A Host & CI (`tier-e-quality`) | `master` (`-PincludeTierE=true`) | Dedicated parallel `tier-e-quality` PR lane; 6/6 source sets compile; **909/909** `test`; **20/20** `installedDistributionTest`; `ktlintCheck`, `detektMain`, `detektTooling` (0 errors) |
 | Mode A Real-Kernel `agent-run` (A-1) | `mazewall-tier-e-rootful:latest` (kernel `7.2.11-x64v3-xanmod1`) | **PASS** (`exit=0`, `stack-captures=19`, `stack-failures=0`, `droppedEvents=0`, `OPENAT`/`READ`/`UNLINK`/`WRITE` with stacks, `complete=false`) |
 | Mode A Rootful Suite (A-1) | `:profiler-tier-e:rootfulContainerTest --rerun` | **26/26 PASS** (0 failed, 0 skipped, 13m35s; no leaked containers) |
 | Mode A `freshJvmTest` (A-1) | `mazewall-tier-e-rootful:latest` (separate JVMs) | **4/4 PASS** (`TierEEndToEndIntegrationTest` 3/3, `TierEDaemonNativeWorkflowIntegrationTest` 1/1; 0 failed, 0 skipped) |

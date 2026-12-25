@@ -12,6 +12,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     unzip \
     build-essential \
     clang \
+    cmake \
+    systemtap-sdt-dev \
     util-linux \
     && rm -rf /var/lib/apt/lists/*
 
