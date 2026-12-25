@@ -22,14 +22,6 @@ public object BoundaryTypes {
     public const val READ_FD: String = "io.mazewall.portal.Capability\$ReadFd"
     private const val MAX_SCHEMA_DEPTH = 32
 
-    private val NULLABLE_ANNOTATION_NAMES: Set<String> =
-        setOf(
-            "org.jetbrains.annotations.Nullable",
-            "org.jspecify.annotations.Nullable",
-            "javax.annotation.Nullable",
-            "jakarta.annotation.Nullable",
-        )
-
     private val BOXED_PRIMITIVES: Map<Class<*>, Class<*>> =
         mapOf(
             java.lang.Boolean.TYPE to Boolean::class.javaObjectType,
@@ -65,8 +57,24 @@ public object BoundaryTypes {
             ByteArray::class.java to Kind.BytesT,
             java.util.UUID::class.java to Kind.UuidT,
             java.time.Instant::class.java to Kind.InstantT,
+            java.time.LocalDate::class.java to Kind.LocalDateT,
+            java.time.LocalTime::class.java to Kind.LocalTimeT,
+            java.time.LocalDateTime::class.java to Kind.LocalDateTimeT,
+            java.time.OffsetDateTime::class.java to Kind.OffsetDateTimeT,
+            java.time.ZonedDateTime::class.java to Kind.ZonedDateTimeT,
+            java.time.Duration::class.java to Kind.DurationT,
+            java.time.Period::class.java to Kind.PeriodT,
+            java.net.URI::class.java to Kind.UriT,
             java.math.BigDecimal::class.java to Kind.BigDecimalT,
+            java.math.BigInteger::class.java to Kind.BigIntegerT,
+            IntArray::class.java to Kind.IntArrayT,
+            LongArray::class.java to Kind.LongArrayT,
+            FloatArray::class.java to Kind.FloatArrayT,
+            DoubleArray::class.java to Kind.DoubleArrayT,
         )
+
+    private val MAP_KEY_EXCLUDED_SCALARS: Set<Kind.Value> =
+        setOf(Kind.BytesT, Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT)
 
     @MazewallInternal
     public interface NullableInspector {
@@ -82,6 +90,13 @@ public object BoundaryTypes {
             parameter: Parameter,
             name: String,
         ): Boolean
+
+        public fun hasUnsupportedNullableTypeArgument(
+            owner: Class<*>,
+            index: Int,
+            component: RecordComponent?,
+            parameter: Parameter?,
+        ): Boolean = false
     }
 
     @MazewallInternal
@@ -92,11 +107,17 @@ public object BoundaryTypes {
             component: RecordComponent,
         ): Boolean {
             val field = owner.declaredFields.firstOrNull { it.name == component.name }
+            val cf = ClassfileNullability.forClass(owner)
+            val ctor = findRecordCanonicalConstructor(owner)
             return hasNullableAnnotation(component.annotations) ||
                 hasNullableAnnotation(component.annotatedType.annotations) ||
                 hasNullableAnnotation(component.accessor.annotations) ||
                 hasNullableAnnotation(component.accessor.annotatedReturnType.annotations) ||
-                (field != null && (hasNullableAnnotation(field.annotations) || hasNullableAnnotation(field.annotatedType.annotations)))
+                (field != null && (hasNullableAnnotation(field.annotations) || hasNullableAnnotation(field.annotatedType.annotations))) ||
+                cf.isRecordComponentNullable(component.name) ||
+                cf.isFieldNullable(component.name) ||
+                cf.isMethodReturnNullable(component.accessor.name, component.accessor.descriptorString()) ||
+                (ctor != null && cf.isMethodParamNullable("<init>", ctor.descriptorString(), index, ctor.parameterCount))
         }
 
         override fun isPojoComponentNullable(
@@ -109,27 +130,37 @@ public object BoundaryTypes {
             val suffix = capitalizeAscii(name)
             val candidateNames = listOf(name, "get$suffix", "is$suffix")
             val getter = owner.methods.firstOrNull { it.name in candidateNames && it.parameterCount == 0 }
+            val cf = ClassfileNullability.forClass(owner)
+            val ctor = parameter.declaringExecutable as? Constructor<*>
             return hasNullableAnnotation(parameter.annotations) ||
                 hasNullableAnnotation(parameter.annotatedType.annotations) ||
                 (field != null && (hasNullableAnnotation(field.annotations) || hasNullableAnnotation(field.annotatedType.annotations))) ||
-                (getter != null && (hasNullableAnnotation(getter.annotations) || hasNullableAnnotation(getter.annotatedReturnType.annotations)))
+                (getter != null && (hasNullableAnnotation(getter.annotations) || hasNullableAnnotation(getter.annotatedReturnType.annotations))) ||
+                cf.isFieldNullable(name) ||
+                (getter != null && cf.isMethodReturnNullable(getter.name, getter.descriptorString())) ||
+                (ctor != null && cf.isMethodParamNullable("<init>", ctor.descriptorString(), index, ctor.parameterCount))
         }
     }
 
-    public fun hasNullableAnnotation(annotations: Array<Annotation>): Boolean = annotations.any { ann -> ann.annotationClass.java.name in NULLABLE_ANNOTATION_NAMES }
+    public fun hasNullableAnnotation(annotations: Array<Annotation>): Boolean = annotations.any { ann -> ann.annotationClass.java.name in ClassfileNullability.NULLABLE_ANNOTATION_NAMES }
 
     public fun isMethodParameterNullable(
         method: Method,
         index: Int,
     ): Boolean {
         val parameter = method.parameters[index]
+        val cf = ClassfileNullability.forClass(method.declaringClass)
         return hasNullableAnnotation(parameter.annotations) ||
-            hasNullableAnnotation(parameter.annotatedType.annotations)
+            hasNullableAnnotation(parameter.annotatedType.annotations) ||
+            cf.isMethodParamNullable(method.name, method.descriptorString(), index, method.parameterCount)
     }
 
-    public fun isMethodReturnNullable(method: Method): Boolean =
-        hasNullableAnnotation(method.annotations) ||
-            hasNullableAnnotation(method.annotatedReturnType.annotations)
+    public fun isMethodReturnNullable(method: Method): Boolean {
+        val cf = ClassfileNullability.forClass(method.declaringClass)
+        return hasNullableAnnotation(method.annotations) ||
+            hasNullableAnnotation(method.annotatedReturnType.annotations) ||
+            cf.isMethodReturnNullable(method.name, method.descriptorString())
+    }
 
     @MazewallInternal
     public sealed interface Kind {
@@ -183,6 +214,96 @@ public object BoundaryTypes {
 
         @MazewallInternal
         public data object BigDecimalT : Value
+
+        @MazewallInternal
+        public data object LocalDateT : Value
+
+        @MazewallInternal
+        public data object LocalTimeT : Value
+
+        @MazewallInternal
+        public data object LocalDateTimeT : Value
+
+        @MazewallInternal
+        public data object OffsetDateTimeT : Value
+
+        @MazewallInternal
+        public data object ZonedDateTimeT : Value
+
+        @MazewallInternal
+        public data object DurationT : Value
+
+        @MazewallInternal
+        public data object PeriodT : Value
+
+        @MazewallInternal
+        public data object UriT : Value
+
+        @MazewallInternal
+        public data object BigIntegerT : Value
+
+        @MazewallInternal
+        public data object IntArrayT : Value
+
+        @MazewallInternal
+        public data object LongArrayT : Value
+
+        @MazewallInternal
+        public data object FloatArrayT : Value
+
+        @MazewallInternal
+        public data object DoubleArrayT : Value
+
+        @MazewallInternal
+        public data class EmptyObjectT(
+            public val typeName: BoundaryTypeName,
+        ) : Value
+
+        @MazewallInternal
+        public data class Subtype(
+            public val tag: Int,
+            public val kind: Value,
+        ) {
+            init {
+                require(tag >= 0) { "sealed subtype tag must not be negative" }
+            }
+        }
+
+        @MazewallInternal
+        public data class SealedT(
+            public val typeName: BoundaryTypeName,
+            public val subtypes: List<Subtype>,
+        ) : Value {
+            init {
+                require(subtypes.isNotEmpty()) { "sealed boundary type must have permitted subtypes" }
+                subtypes.forEachIndexed { index, subtype ->
+                    require(subtype.tag == index) { "sealed boundary subtype tags must be contiguous 0..N-1" }
+                }
+            }
+        }
+
+        @MazewallInternal
+        public data class NullableT(
+            public val element: Value,
+        ) : Value {
+            init {
+                require(element !is NullableT) { "nested NullableT is forbidden" }
+            }
+        }
+
+        @MazewallInternal
+        public data class OptionalT(
+            public val element: Value,
+        ) : Value {
+            init {
+                require(element !is NullableT) { "Optional element cannot be NullableT" }
+            }
+        }
+
+        @MazewallInternal
+        public data class SetT(
+            public val element: Value,
+        ) : Value
 
         @MazewallInternal
         public data class EnumT(
@@ -389,16 +510,21 @@ public object BoundaryTypes {
             "portal boundary ${context.path}: Capability.ReadFd is supported only as a direct inbound parameter"
         }
         scalarValueKinds[type]?.let { return it }
-        return if (type.isEnum) {
-            Kind.EnumT(
-                BoundaryTypeName.fromClass(type),
-                type.declaredFields
-                    .filter { it.isEnumConstant }
-                    .map { it.name }
-                    .sorted(),
-            )
-        } else {
-            structuredKind(type, context, stack, nullableInspector)
+        return when {
+            type.isEnum ->
+                Kind.EnumT(
+                    BoundaryTypeName.fromClass(type),
+                    type.declaredFields
+                        .filter { it.isEnumConstant }
+                        .map { it.name }
+                        .sorted(),
+                )
+            type.isSealed -> describeSealed(type, context, stack, nullableInspector)
+            isEmptyObject(type) -> {
+                BoundaryStructuredDescriptor.validateVisibility(type, context)
+                Kind.EmptyObjectT(BoundaryTypeName.fromClass(type))
+            }
+            else -> structuredKind(type, context, stack, nullableInspector)
         }
     }
 
@@ -417,22 +543,117 @@ public object BoundaryTypes {
                 require(arguments.size == 1) { "portal boundary ${context.path}: list $type must have exactly one element type" }
                 Kind.ListT(kindOfValue(arguments.single(), context.element(), stack, nullableInspector))
             }
+            Set::class.java -> {
+                require(arguments.size == 1) { "portal boundary ${context.path}: set $type must have exactly one element type" }
+                Kind.SetT(kindOfValue(arguments.single(), context.element(), stack, nullableInspector))
+            }
+            java.util.Optional::class.java -> {
+                require(arguments.size == 1) { "portal boundary ${context.path}: Optional $type must have exactly one element type" }
+                Kind.OptionalT(kindOfValue(arguments.single(), context.field("value"), stack, nullableInspector))
+            }
             Map::class.java -> {
                 require(arguments.size == 2) { "portal boundary ${context.path}: map $type must have key and value types" }
-                val key = scalarValueKinds[arguments[0]]
-                require(key != null && key != Kind.BytesT) {
-                    "portal boundary ${context.mapKey().path}: map key ${arguments[0].typeName} requires a built-in value scalar"
-                }
+                val key =
+                    requireNotNull(mapKeyKind(arguments[0])) {
+                        "portal boundary ${context.mapKey().path}: map key ${arguments[0].typeName} requires a built-in value scalar or enum"
+                    }
                 Kind.MapT(
                     key,
                     kindOfValue(arguments[1], context.mapValue(), stack, nullableInspector),
                 )
             }
             else -> throw IllegalArgumentException(
-                "portal boundary ${context.path}: forbids generic type $type; only List<T> and Map<K,V> are supported",
+                "portal boundary ${context.path}: forbids generic type $type; only List<T>, Set<T>, Optional<T>, and Map<K,V> are supported",
             )
         }
     }
+
+    private fun mapKeyKind(type: Type): Kind.Value? {
+        val clazz = type as? Class<*> ?: return null
+        scalarValueKinds[clazz]?.let { scalar ->
+            return if (scalar in MAP_KEY_EXCLUDED_SCALARS) null else scalar
+        }
+        return if (clazz.isEnum) {
+            Kind.EnumT(
+                BoundaryTypeName.fromClass(clazz),
+                clazz.declaredFields
+                    .filter { it.isEnumConstant }
+                    .map { it.name }
+                    .sorted(),
+            )
+        } else {
+            null
+        }
+    }
+
+    private fun isEmptyObject(type: Class<*>): Boolean {
+        if (type.isInterface || type.isEnum || type.isRecord || type.isArray || type.isPrimitive) return false
+        if (!Modifier.isPublic(type.modifiers) || !Modifier.isFinal(type.modifiers)) return false
+        val hasInstance =
+            type.declaredFields.any {
+                it.name == "INSTANCE" &&
+                    Modifier.isPublic(it.modifiers) &&
+                    Modifier.isStatic(it.modifiers) &&
+                    Modifier.isFinal(it.modifiers) &&
+                    it.type == type
+            }
+        return hasInstance && type.declaredFields.all { Modifier.isStatic(it.modifiers) || it.isSynthetic }
+    }
+
+    private fun describeSealed(
+        type: Class<*>,
+        context: PathContext,
+        stack: MutableSet<String>,
+        nullableInspector: NullableInspector,
+    ): Kind.Value {
+        BoundaryStructuredDescriptor.validateVisibility(type, context)
+        require(stack.add(type.name)) { "portal boundary ${context.path}: forbids recursive type ${type.name}" }
+        return try {
+            val permitted = type.permittedSubclasses
+            require(!permitted.isNullOrEmpty()) {
+                "portal boundary ${context.path}: sealed type ${type.name} has no permitted subclasses"
+            }
+            val sorted = permitted.sortedBy { it.name }
+            val seenLeaves = mutableSetOf<String>()
+            val subtypes =
+                sorted.mapIndexed { tag, sub ->
+                    require(sub != type) { "portal boundary ${context.path}: sealed type ${type.name} cannot permit itself" }
+                    require(sub.isSealed || sub.isEnum || Modifier.isFinal(sub.modifiers)) {
+                        "portal boundary ${context.path}: sealed subtype ${sub.name} must be final, enum, or sealed"
+                    }
+                    val subKind = classValueKind(sub, context.field(sub.simpleName), stack, nullableInspector)
+                    require(subKind is Kind.RecordT || subKind is Kind.EmptyObjectT || subKind is Kind.EnumT || subKind is Kind.SealedT) {
+                        "portal boundary ${context.path}: unsupported sealed subtype kind $subKind for ${sub.name}"
+                    }
+                    for (leaf in leafTypeNames(subKind)) {
+                        require(seenLeaves.add(leaf)) {
+                            "portal boundary ${context.path}: sealed type ${type.name} has overlapping subtype $leaf"
+                        }
+                    }
+                    Kind.Subtype(tag, subKind)
+                }
+            Kind.SealedT(BoundaryTypeName.fromClass(type), java.util.List.copyOf(subtypes))
+        } finally {
+            stack.remove(type.name)
+        }
+    }
+
+    private fun leafTypeNames(kind: Kind.Value): List<String> =
+        when (kind) {
+            is Kind.RecordT -> listOf(kind.typeName.binaryName)
+            is Kind.EmptyObjectT -> listOf(kind.typeName.binaryName)
+            is Kind.EnumT -> listOf(kind.typeName.binaryName)
+            is Kind.SealedT -> kind.subtypes.flatMap { leafTypeNames(it.kind) }
+            Kind.BooleanT, Kind.ByteT, Kind.ShortT, Kind.IntT, Kind.LongT,
+            Kind.FloatT, Kind.DoubleT, Kind.CharT, Kind.StringT, Kind.BytesT,
+            Kind.UuidT, Kind.InstantT, Kind.BigDecimalT,
+            Kind.LocalDateT, Kind.LocalTimeT, Kind.LocalDateTimeT,
+            Kind.OffsetDateTimeT, Kind.ZonedDateTimeT, Kind.DurationT, Kind.PeriodT,
+            Kind.UriT, Kind.BigIntegerT,
+            Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT,
+            is Kind.NullableT, is Kind.OptionalT, is Kind.ListT, is Kind.SetT, is Kind.MapT,
+            -> emptyList()
+        }
 
     private fun structuredKind(
         type: Class<*>,
@@ -440,206 +661,22 @@ public object BoundaryTypes {
         stack: MutableSet<String>,
         nullableInspector: NullableInspector,
     ): Kind.Value {
-        validateStructuredType(type, context)
+        BoundaryStructuredDescriptor.validateStructuredType(type, context)
         require(stack.add(type.name)) { "portal boundary ${context.path}: forbids recursive type ${type.name}" }
         return try {
             if (type.isRecord) {
-                describeRecord(type, context, stack, nullableInspector)
+                BoundaryStructuredDescriptor.describeRecord(type, context, stack, nullableInspector)
             } else {
-                describePojo(type, context, stack, nullableInspector)
+                BoundaryStructuredDescriptor.describePojo(type, context, stack, nullableInspector)
             }
         } finally {
             stack.remove(type.name)
         }
     }
 
-    private fun validateStructuredType(
-        type: Class<*>,
-        context: PathContext,
-    ) {
-        require(!type.isArray) { "portal boundary ${context.path}: forbids array type ${type.name}; only byte[] is allowed" }
-        require(!type.isInterface && !type.isPrimitive) { "portal boundary ${context.path}: forbids type ${type.name}" }
-        require(!Modifier.isAbstract(type.modifiers)) { "portal boundary ${context.path}: abstract DTO ${type.name} is not constructible" }
-        require(!isJdkForbidden(type)) {
-            "portal boundary ${context.path}: forbids type ${type.name}; " +
-                "allowed: primitives, String, byte[], records/POJOs of those, Capability.ReadFd"
-        }
-        require(Modifier.isPublic(type.modifiers)) { "portal boundary ${context.path}: type ${type.name} must be public" }
-        require(!type.isLocalClass && !type.isAnonymousClass) {
-            "portal boundary ${context.path}: type ${type.name} must be a top-level or static nested class"
-        }
-        require(!type.isMemberClass || Modifier.isStatic(type.modifiers)) {
-            "portal boundary ${context.path}: member type ${type.name} must be static"
-        }
-        var enclosing = type.enclosingClass
-        while (enclosing != null) {
-            require(Modifier.isPublic(enclosing.modifiers)) {
-                "portal boundary ${context.path}: type ${type.name} enclosing class ${enclosing.name} must be public"
-            }
-            enclosing = enclosing.enclosingClass
-        }
-    }
-
-    private fun isJdkForbidden(type: Class<*>): Boolean {
-        val name = type.name
-        return name.startsWith("java.io.") ||
-            name.startsWith("java.nio.") ||
-            name.startsWith("java.net.") ||
-            name.startsWith("java.util.") ||
-            name.startsWith("javax.") ||
-            name.startsWith("kotlin.jvm.functions.") ||
-            name == "java.lang.Object" ||
-            name == "java.lang.Class"
-    }
-
-    private fun describeRecord(
-        type: Class<*>,
-        context: PathContext,
-        stack: MutableSet<String>,
-        nullableInspector: NullableInspector,
-    ): Kind.Value {
-        val constructor = findRecordCanonicalConstructor(type)
-        require(constructor != null && Modifier.isPublic(constructor.modifiers)) {
-            "portal boundary ${context.path}: record ${type.name} must have a public canonical constructor"
-        }
-        val components =
-            type.recordComponents.mapIndexed { index, component: RecordComponent ->
-                val name = component.name
-                require(name.isNotBlank()) { "record ${type.name} has an unnamed component" }
-                require(Modifier.isPublic(component.accessor.modifiers)) {
-                    "portal boundary ${context.path}: record ${type.name} component $name has no public readable accessor"
-                }
-                val fieldContext = context.field(name)
-                val isNullable = nullableInspector.isRecordComponentNullable(type, index, component)
-                require(!isNullable) {
-                    "portal boundary ${fieldContext.path}: nullable DTO components are not supported"
-                }
-                val reader =
-                    if (type.getAnnotation(Metadata::class.java) != null) {
-                        Kind.Reader.KotlinProperty(name)
-                    } else {
-                        Kind.Reader.Method(component.accessor.name)
-                    }
-                val componentKind = kindOfValue(component.genericType, fieldContext, stack, nullableInspector)
-                Kind.Component(name, componentKind, reader, component.genericType)
-            }
-        require(components.isNotEmpty()) { "record ${type.name} has no components" }
-        return Kind.RecordT(BoundaryTypeName.fromClass(type), java.util.List.copyOf(components))
-    }
-
     public fun findRecordCanonicalConstructor(type: Class<*>): Constructor<*>? {
         val expectedTypes = type.recordComponents.map { it.type }
         return type.declaredConstructors.firstOrNull { it.parameterTypes.toList() == expectedTypes }
-    }
-
-    private fun describePojo(
-        type: Class<*>,
-        context: PathContext,
-        stack: MutableSet<String>,
-        nullableInspector: NullableInspector,
-    ): Kind.Value {
-        val constructors = type.constructors.filter { Modifier.isPublic(it.modifiers) && it.parameterCount > 0 }
-        val constructor =
-            constructors.singleOrNull()
-                ?: throw IllegalArgumentException(
-                    "portal boundary ${context.path}: forbids type ${type.name}: need a java record or a single public all-args constructor",
-                )
-        val genericParamTypes = constructor.genericParameterTypes
-        val components =
-            constructor.parameters.mapIndexed { index, parameter ->
-                val name = parameter.name
-                require(!name.matches(Regex("arg\\d+"))) {
-                    "portal POJO ${type.name} lost constructor parameter names; compile with -parameters or use a record"
-                }
-                val genericType = genericParamTypes[index]
-                val fieldContext = context.field(name)
-                val isNullable = nullableInspector.isPojoComponentNullable(type, index, parameter, name)
-                require(!isNullable) {
-                    "portal boundary ${fieldContext.path}: nullable DTO components are not supported"
-                }
-                if (type.getAnnotation(Metadata::class.java) != null) {
-                    require(
-                        type.declaredFields.any {
-                            it.name == name && !Modifier.isStatic(it.modifiers) && sameGenericBoundaryType(it.genericType, genericType)
-                        },
-                    ) {
-                        "portal boundary ${fieldContext.path}: portal Kotlin component ${type.name}.$name " +
-                            "must be a constructor-backed property; computed and delegated readers cannot reconstruct evidence"
-                    }
-                }
-                val reader = readableAccessor(type, name, genericType)
-                val componentKind = kindOfValue(genericType, fieldContext, stack, nullableInspector)
-                Kind.Component(name, componentKind, reader, genericType)
-            }
-        return Kind.RecordT(BoundaryTypeName.fromClass(type), java.util.List.copyOf(components))
-    }
-
-    private fun isBooleanType(type: Type): Boolean =
-        type == Boolean::class.javaPrimitiveType ||
-            type == Boolean::class.javaObjectType
-
-    private fun candidateMethodNames(
-        component: String,
-        expectedType: Type,
-    ): List<String> {
-        val suffix = capitalizeAscii(component)
-        return if (isBooleanType(expectedType)) {
-            listOf(component, "get$suffix", "is$suffix")
-        } else {
-            listOf(component, "get$suffix")
-        }
-    }
-
-    private fun readableAccessor(
-        type: Class<*>,
-        component: String,
-        expectedType: Type,
-    ): Kind.Reader {
-        val candidateNames = candidateMethodNames(component, expectedType)
-        val methods =
-            type.methods.filter {
-                it.name in candidateNames && it.parameterCount == 0 && Modifier.isPublic(it.modifiers) && !Modifier.isStatic(it.modifiers)
-            }
-        val compatible =
-            candidateNames.firstNotNullOfOrNull { name ->
-                methods.firstOrNull { it.name == name && sameGenericBoundaryType(it.genericReturnType, expectedType) }
-            }
-        if (compatible != null) {
-            return if (isKotlinPropertyAccessor(type, component, expectedType, compatible)) {
-                Kind.Reader.KotlinProperty(component)
-            } else {
-                Kind.Reader.Method(compatible.name)
-            }
-        }
-
-        val fields = type.fields.filter { it.name == component && Modifier.isPublic(it.modifiers) && !Modifier.isStatic(it.modifiers) }
-        val field = fields.firstOrNull { sameGenericBoundaryType(it.genericType, expectedType) }
-        if (field != null) return Kind.Reader.Field(field.name)
-
-        val suffix = capitalizeAscii(component)
-        require(methods.isEmpty() && fields.isEmpty()) {
-            "portal POJO ${type.name} component $component needs a type-compatible reader for ${expectedType.typeName}"
-        }
-        throw IllegalArgumentException(
-            "portal POJO ${type.name} component $component needs a public readable accessor ($component(), get$suffix(), or public field)",
-        )
-    }
-
-    private fun isKotlinPropertyAccessor(
-        type: Class<*>,
-        component: String,
-        expectedType: Type,
-        accessor: Method,
-    ): Boolean {
-        if (type.getAnnotation(Metadata::class.java) == null) return false
-        val hasCompatibleBackingField =
-            type.declaredFields.any {
-                it.name == component && !Modifier.isStatic(it.modifiers) && sameGenericBoundaryType(it.genericType, expectedType)
-            }
-        if (!hasCompatibleBackingField) return false
-        val suffix = capitalizeAscii(component)
-        val booleanIsProperty = isBooleanType(expectedType) && component.startsWith("is") && accessor.name == component
-        return accessor.name == "get$suffix" || booleanIsProperty
     }
 
     public fun sameGenericBoundaryType(
@@ -675,4 +712,46 @@ public object BoundaryTypes {
     public fun boxed(type: Class<*>): Class<*> = if (type.isPrimitive) BOXED_PRIMITIVES[type] ?: type else type
 
     internal fun capitalizeAscii(name: String): String = name.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+
+    public fun containsRecord(kind: Kind): Boolean =
+        when (kind) {
+            is Kind.RecordT -> true
+            is Kind.SealedT -> kind.subtypes.any { containsRecord(it.kind) }
+            is Kind.NullableT -> containsRecord(kind.element)
+            is Kind.OptionalT -> containsRecord(kind.element)
+            is Kind.ListT -> containsRecord(kind.element)
+            is Kind.SetT -> containsRecord(kind.element)
+            is Kind.MapT -> containsRecord(kind.key) || containsRecord(kind.value)
+            Kind.BooleanT, Kind.ByteT, Kind.ShortT, Kind.IntT, Kind.LongT,
+            Kind.FloatT, Kind.DoubleT, Kind.CharT, Kind.StringT, Kind.BytesT,
+            Kind.UuidT, Kind.InstantT, Kind.BigDecimalT,
+            Kind.LocalDateT, Kind.LocalTimeT, Kind.LocalDateTimeT,
+            Kind.OffsetDateTimeT, Kind.ZonedDateTimeT, Kind.DurationT, Kind.PeriodT,
+            Kind.UriT, Kind.BigIntegerT,
+            Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT,
+            is Kind.EmptyObjectT, is Kind.EnumT,
+            Kind.ReadFd, is Kind.InputSnapshot, Kind.UnitT,
+            -> false
+        }
+
+    public fun sealedSubtypeTypeName(kind: Kind.Value): BoundaryTypeName =
+        when (kind) {
+            is Kind.RecordT -> kind.typeName
+            is Kind.EmptyObjectT -> kind.typeName
+            is Kind.EnumT -> kind.typeName
+            is Kind.SealedT -> kind.typeName
+            is Kind.NullableT, is Kind.OptionalT, is Kind.ListT, is Kind.SetT, is Kind.MapT,
+            Kind.BooleanT, Kind.ByteT, Kind.ShortT, Kind.IntT, Kind.LongT,
+            Kind.FloatT, Kind.DoubleT, Kind.CharT, Kind.StringT, Kind.BytesT,
+            Kind.UuidT, Kind.InstantT, Kind.BigDecimalT,
+            Kind.LocalDateT, Kind.LocalTimeT, Kind.LocalDateTimeT,
+            Kind.OffsetDateTimeT, Kind.ZonedDateTimeT, Kind.DurationT, Kind.PeriodT,
+            Kind.UriT, Kind.BigIntegerT,
+            Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT,
+            -> error("unsupported sealed subtype kind: $kind")
+        }
 }
+
+private fun Constructor<*>.descriptorString(): String = parameterTypes.joinToString(prefix = "(", postfix = ")V", separator = "") { it.descriptorString() }
+
+private fun Method.descriptorString(): String = parameterTypes.joinToString(prefix = "(", postfix = ")${returnType.descriptorString()}", separator = "") { it.descriptorString() }

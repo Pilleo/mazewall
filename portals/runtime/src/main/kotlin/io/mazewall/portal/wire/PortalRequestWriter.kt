@@ -3,6 +3,8 @@ import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalInvocationEvidence
 import java.io.InputStream
+import java.math.BigInteger
+import java.util.Optional
 
 /**
  * Bounded single-buffer binary encoder matching [PortalCodec] layouts.
@@ -78,6 +80,19 @@ public class PortalRequestWriter
         position += INT_BYTES
     }
 
+    public fun varint(value: Int) {
+        checkOpen()
+        if (value < 0) {
+            invalidInput("encoded varint cannot be negative: $value")
+        }
+        var remaining = value
+        while ((remaining and VARINT_HIGH_MASK) != 0) {
+            byte(((remaining and VARINT_VALUE_MASK) or VARINT_CONT_BIT).toByte())
+            remaining = remaining ushr VARINT_BYTE_SHIFT
+        }
+        byte(remaining.toByte())
+    }
+
     public fun long(value: Long) {
         ensureCapacity(LONG_BYTES)
         writeIntAt(buffer, position, (value ushr LONG_HIGH_SHIFT).toInt())
@@ -112,6 +127,72 @@ public class PortalRequestWriter
         position += INT_BYTES
         value.copyInto(buffer, position)
         position += value.size
+    }
+
+    public fun bigInteger(value: BigInteger) {
+        checkOpen()
+        val estimatedBytes = value.bitLength() / Byte.SIZE_BITS + 1
+        if (estimatedBytes > PortalCodec.MAX_BIG_INTEGER_BYTES) {
+            limitExceeded("encoded BigInteger requires $estimatedBytes bytes, exceeding limit ${PortalCodec.MAX_BIG_INTEGER_BYTES}")
+        }
+        bytes(value.toByteArray())
+    }
+
+    public fun intArray(value: IntArray) {
+        val count = beginPrimitiveArray(value.size, INT_BYTES.toLong(), "int[]")
+        ensureCapacity(INT_BYTES + count * INT_BYTES)
+        writeIntAt(buffer, position, count)
+        position += INT_BYTES
+        for (element in value) {
+            writeIntAt(buffer, position, element)
+            position += INT_BYTES
+        }
+    }
+
+    public fun longArray(value: LongArray) {
+        val count = beginPrimitiveArray(value.size, LONG_BYTES.toLong(), "long[]")
+        ensureCapacity(INT_BYTES + count * LONG_BYTES)
+        writeIntAt(buffer, position, count)
+        position += INT_BYTES
+        for (element in value) {
+            writeIntAt(buffer, position, (element ushr LONG_HIGH_SHIFT).toInt())
+            writeIntAt(buffer, position + INT_BYTES, element.toInt())
+            position += LONG_BYTES
+        }
+    }
+
+    public fun floatArray(value: FloatArray) {
+        val count = beginPrimitiveArray(value.size, INT_BYTES.toLong(), "float[]")
+        ensureCapacity(INT_BYTES + count * INT_BYTES)
+        writeIntAt(buffer, position, count)
+        position += INT_BYTES
+        for (element in value) {
+            writeIntAt(buffer, position, element.toRawBits())
+            position += INT_BYTES
+        }
+    }
+
+    public fun doubleArray(value: DoubleArray) {
+        val count = beginPrimitiveArray(value.size, LONG_BYTES.toLong(), "double[]")
+        ensureCapacity(INT_BYTES + count * LONG_BYTES)
+        writeIntAt(buffer, position, count)
+        position += INT_BYTES
+        for (element in value) {
+            val bits = element.toRawBits()
+            writeIntAt(buffer, position, (bits ushr LONG_HIGH_SHIFT).toInt())
+            writeIntAt(buffer, position + INT_BYTES, bits.toInt())
+            position += LONG_BYTES
+        }
+    }
+
+    private fun beginPrimitiveArray(
+        size: Int,
+        elementBytes: Long,
+        kindLabel: String,
+    ): Int {
+        val declared = beginCollection(size, minBytesPerElement = elementBytes, kindLabel = kindLabel)
+        totalElementsVisited += declared
+        return declared
     }
 
     public fun string(value: String) {
@@ -180,17 +261,44 @@ public class PortalRequestWriter
         }
     }
 
+    public fun <T : Any> optional(
+        value: Optional<T>,
+        encodeValue: (T) -> Unit,
+    ) {
+        if (value.isPresent) {
+            boolean(true)
+            encodeValue(value.get())
+        } else {
+            boolean(false)
+        }
+    }
+
     public fun <T> list(
         values: List<T>,
         encodeElement: (T) -> Unit,
     ) {
-        val declaredSize = beginCollection(values.size, minBytesPerElement = 1L, kindLabel = "list")
+        writeCollection(values, "list", encodeElement)
+    }
+
+    public fun <T> set(
+        values: Set<T>,
+        encodeElement: (T) -> Unit,
+    ) {
+        writeCollection(values, "set", encodeElement)
+    }
+
+    private fun <T> writeCollection(
+        values: Collection<T>,
+        kindLabel: String,
+        encodeElement: (T) -> Unit,
+    ) {
+        val declaredSize = beginCollection(values.size, minBytesPerElement = 1L, kindLabel = kindLabel)
         int(declaredSize)
         var actual = 0
         val iterator = values.iterator()
         while (iterator.hasNext()) {
             if (actual >= declaredSize) {
-                limitExceeded("list grew past declared size $declaredSize during portal encoding")
+                limitExceeded("$kindLabel grew past declared size $declaredSize during portal encoding")
             }
             if (totalElementsVisited >= maxTotalElements) {
                 limitExceeded("portal aggregate element count exceeds budget $maxTotalElements")
@@ -200,7 +308,7 @@ public class PortalRequestWriter
             encodeElement(iterator.next())
         }
         if (actual != declaredSize) {
-            limitExceeded("list yielded $actual elements, expected declared size $declaredSize")
+            limitExceeded("$kindLabel yielded $actual elements, expected declared size $declaredSize")
         }
     }
 
@@ -322,6 +430,10 @@ public class PortalRequestWriter
 }
 
 private const val BYTE_MASK: Int = 0xff
+private const val VARINT_BYTE_SHIFT: Int = 7
+private const val VARINT_VALUE_MASK: Int = 0x7f
+private const val VARINT_CONT_BIT: Int = 0x80
+private const val VARINT_HIGH_MASK: Int = 0x7f.inv()
 private const val SHORT_HIGH_SHIFT: Int = 8
 private const val INT_SHIFT_24: Int = 24
 private const val INT_SHIFT_16: Int = 16

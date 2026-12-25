@@ -240,8 +240,8 @@ class BoundaryTypesMatrixTest {
         val readFdValue = assertFailsWith<IllegalArgumentException> { BoundaryTypes.kindOfValue(Capability.ReadFd::class.java) }
         assertTrue(readFdValue.message.orEmpty().contains("inbound parameter"))
 
-        val setFailure = assertFailsWith<IllegalArgumentException> { BoundaryTypes.kindOfValue(paramType("setOfStrings")) }
-        assertTrue(setFailure.message.orEmpty().contains("List<T> and Map<K,V>"))
+        val setKind = assertIs<Kind.SetT>(BoundaryTypes.kindOfValue(paramType("setOfStrings")))
+        assertEquals(Kind.StringT, setKind.element)
 
         val mapKeyFailure = assertFailsWith<IllegalArgumentException> { BoundaryTypes.kindOfValue(paramType("mapOfBytes")) }
         assertTrue(mapKeyFailure.message.orEmpty().contains("map key"))
@@ -268,12 +268,17 @@ class BoundaryTypesMatrixTest {
         assertTrue(recursive.message.orEmpty().contains("recursive"))
     }
 
+    @Test
+    fun `accepts URI as UriT`() {
+        assertEquals(Kind.UriT, BoundaryTypes.kindOfValue(URI::class.java))
+    }
+
     @ParameterizedTest
     @ValueSource(
         classes = [
             File::class,
             Path::class,
-            URI::class,
+            java.net.URL::class,
             Date::class,
             SocketFactory::class,
             Any::class,
@@ -309,10 +314,15 @@ class BoundaryTypesMatrixTest {
     }
 
     @Test
-    fun `rejects nullable record and POJO components incompatible accessors missing accessors and non-backing fields`() {
-        assertFailsWith<IllegalArgumentException> { BoundaryTypes.kindOfValue(NullableRecordDto::class.java) }
-        assertFailsWith<IllegalArgumentException> { BoundaryTypes.kindOfValue(NullablePojoFieldDto::class.java) }
-        assertFailsWith<IllegalArgumentException> { BoundaryTypes.kindOfValue(NullablePojoGetterDto::class.java) }
+    fun `wraps nullable record and POJO components and rejects incompatible missing and non-backing accessors`() {
+        val nullableRecord = assertIs<Kind.RecordT>(BoundaryTypes.kindOfValue(NullableRecordDto::class.java))
+        assertEquals(Kind.NullableT(Kind.StringT), nullableRecord.components.single().kind)
+        val annotatedRecord = assertIs<Kind.RecordT>(BoundaryTypes.kindOfValue(AnnotatedNullableRecordDto::class.java))
+        assertEquals(Kind.NullableT(Kind.StringT), annotatedRecord.components.single().kind)
+        val nullableField = assertIs<Kind.RecordT>(BoundaryTypes.kindOfValue(NullablePojoFieldDto::class.java))
+        assertEquals(Kind.NullableT(Kind.StringT), nullableField.components.single().kind)
+        val nullableGetter = assertIs<Kind.RecordT>(BoundaryTypes.kindOfValue(NullablePojoGetterDto::class.java))
+        assertEquals(Kind.NullableT(Kind.StringT), nullableGetter.components.single().kind)
 
         val incompatible = assertFailsWith<IllegalArgumentException> { BoundaryTypes.kindOfValue(IncompatibleAccessorDto::class.java) }
         assertTrue(incompatible.message.orEmpty().contains("type-compatible reader"))

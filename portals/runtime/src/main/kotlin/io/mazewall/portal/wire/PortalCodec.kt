@@ -5,10 +5,11 @@ import java.math.BigDecimal
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.CharacterCodingException
-import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.time.format.DateTimeParseException
+import java.util.Collections
+import java.util.LinkedHashSet
 import java.util.UUID
 import kotlin.math.abs
 
@@ -23,13 +24,33 @@ public object PortalCodec {
     public const val MAX_COLLECTION_ELEMENTS: Int = 16_384
     public const val MAX_DECIMAL_PRECISION: Int = 1_024
     public const val MAX_DECIMAL_SCALE: Int = 4_096
+    public const val MAX_BIG_INTEGER_BYTES: Int = 4_096
     private const val SHORT_BYTES: Int = 2
     private const val INT_BYTES: Int = 4
     private const val LONG_BYTES: Int = 8
+    private const val VARINT_BYTE_SHIFT: Int = 7
+    private const val VARINT_MAX_SHIFT: Int = 28
+    private const val VARINT_VALUE_MASK: Int = 0x7f
+    private const val VARINT_CONT_BIT: Int = 0x80
     private const val NODE_CHARGE = 96L
     private const val COLLECTION_ENTRY_CHARGE = 192L
     private const val STRING_BYTE_CHARGE = 8L
     private const val MAX_DECIMAL_BYTES: Int = 4_096
+
+    @JvmOverloads
+    public fun <T> buildUniqueSet(
+        items: List<() -> T>,
+        context: String? = null,
+    ): Set<T> {
+        val out = LinkedHashSet<T>(items.size)
+        for (item in items) {
+            val value = item()
+            if (!out.add(value)) {
+                throw PortalMalformedPayloadException("duplicate set element", context)
+            }
+        }
+        return Collections.unmodifiableSet(out)
+    }
 
     @JvmOverloads
     public fun requireCapabilityCount(
@@ -149,6 +170,19 @@ public object PortalCodec {
             return v
         }
 
+        public fun varint(): Int {
+            var result = 0
+            var shift = 0
+            while (shift <= VARINT_MAX_SHIFT) {
+                val raw = byte().toInt() and 0xff
+                validateVarintByte(this, shift, raw)
+                result = result or ((raw and VARINT_VALUE_MASK) shl shift)
+                if ((raw and VARINT_CONT_BIT) == 0) return result
+                shift += VARINT_BYTE_SHIFT
+            }
+            throw malformed("varint exceeds maximum length")
+        }
+
         public fun long(): Long {
             requireRemaining(LONG_BYTES)
             val v = ByteBuffer.wrap(buf, pos, LONG_BYTES).order(ByteOrder.BIG_ENDIAN).long
@@ -170,7 +204,7 @@ public object PortalCodec {
 
         public fun bytes(): ByteArray = readBytes(MAX_PAYLOAD_BYTES, PayloadShape.BYTES)
 
-        private fun readBytes(
+        internal fun readBytes(
             maxBytes: Int,
             shape: PayloadShape,
         ): ByteArray {
@@ -215,6 +249,30 @@ public object PortalCodec {
             } catch (invalid: DateTimeParseException) {
                 throw malformed("malformed Instant value", invalid)
             }
+
+        internal fun readPrimitiveArraySlice(elementBytes: Int): Pair<Int, ByteBuffer> {
+            val count = int()
+            val error = validatePrimitiveArrayCount(count, elementBytes, remainingCollectionElements, buf.size - pos)
+            if (error != null) throw malformed(error)
+            val dataBytes = Math.multiplyExact(count.toLong(), elementBytes.toLong())
+            charge(Math.addExact(NODE_CHARGE, dataBytes))
+            remainingCollectionElements -= count
+            val data = ByteBuffer.wrap(buf, pos, dataBytes.toInt()).order(ByteOrder.BIG_ENDIAN)
+            pos += dataBytes.toInt()
+            return count to data
+        }
+
+        public fun <T> set(decodeElement: () -> T): Set<T> = Collections.unmodifiableSet(mutableSet(decodeElement))
+
+        public fun <T> mutableSet(decodeElement: () -> T): MutableSet<T> {
+            val count = collectionCount()
+            val out = LinkedHashSet<T>(count)
+            repeat(count) {
+                val element = decodeElement()
+                if (!out.add(element)) throw malformed("duplicate set element")
+            }
+            return out
+        }
 
         public fun bigDecimal(): BigDecimal {
             val parsed = readString(MAX_DECIMAL_BYTES, PayloadShape.DECIMAL).toBigDecimalOrNull() ?: throw malformed("malformed BigDecimal value")
@@ -288,18 +346,56 @@ public object PortalCodec {
             if (replyMeter?.tryCharge(bytes, work) == false) throw malformed("portal reply decode budget exhausted")
         }
 
-        private fun malformed(
+        internal fun malformed(
             message: String,
             cause: Throwable? = null,
         ): PortalMalformedPayloadException = PortalMalformedPayloadException(message, currentContext, cause)
     }
 
-    private enum class PayloadShape(
+    internal enum class PayloadShape(
         val label: String,
         val bytesPerInputByte: Long,
     ) {
         BYTES("byte array", 1),
         STRING("string", STRING_BYTE_CHARGE),
         DECIMAL("decimal", STRING_BYTE_CHARGE),
+        BIG_INTEGER("BigInteger", STRING_BYTE_CHARGE),
     }
 }
+
+private const val VARINT_MAX_SHIFT_TOP: Int = 28
+private const val VARINT_CONT_BIT_TOP: Int = 0x80
+private const val VARINT_VALUE_MASK_TOP: Int = 0x7f
+private const val VARINT_LAST_BYTE_MAX_TOP: Int = 0x07
+
+private fun validateVarintByte(
+    reader: PortalCodec.Reader,
+    shift: Int,
+    raw: Int,
+) {
+    val reason =
+        when {
+            shift == VARINT_MAX_SHIFT_TOP && (raw and VARINT_CONT_BIT_TOP) != 0 -> "varint exceeds 32-bit unsigned range"
+            shift == VARINT_MAX_SHIFT_TOP && (raw and VARINT_VALUE_MASK_TOP) > VARINT_LAST_BYTE_MAX_TOP -> "varint overflows non-negative Int"
+            shift > 0 && raw == 0 -> "noncanonical overlong varint"
+            else -> null
+        }
+    if (reason != null) throw reader.malformed(reason)
+}
+
+private fun validatePrimitiveArrayCount(
+    count: Int,
+    elementBytes: Int,
+    remainingCollectionElements: Int,
+    availableBytes: Int,
+): String? =
+    when {
+        count !in 0..PortalCodec.MAX_COLLECTION_ELEMENTS ->
+            "portal collection count $count exceeds ${PortalCodec.MAX_COLLECTION_ELEMENTS}"
+        count > remainingCollectionElements ->
+            "portal aggregate collection count exceeds ${PortalRequestWriter.DEFAULT_MAX_TOTAL_ELEMENTS}"
+        Math.multiplyExact(count.toLong(), elementBytes.toLong()) > PortalCodec.MAX_PAYLOAD_BYTES.toLong() ||
+            Math.multiplyExact(count.toLong(), elementBytes.toLong()) > availableBytes.toLong() ->
+            "portal codec underrun"
+        else -> null
+    }

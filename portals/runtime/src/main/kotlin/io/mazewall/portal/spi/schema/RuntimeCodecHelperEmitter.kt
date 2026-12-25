@@ -2,6 +2,8 @@ package io.mazewall.portal.spi.schema
 
 import io.mazewall.portal.spi.schema.BoundaryTypes.Kind
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_ARRAY_LIST
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_BIG_DECIMAL
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_BIG_INTEGER
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_BOOLEAN
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_BYTE
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_BYTE_ARRAY
@@ -10,41 +12,55 @@ import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_CHAR
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_CLASS
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_COLLECTIONS
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_DOUBLE
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_DOUBLE_ARRAY
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_DURATION
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_ENUM
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_FLOAT
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_FLOAT_ARRAY
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_FUNCTION0
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_FUNCTION1
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_INPUT_STREAM
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_INSTANT
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_INT
-import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_ITERATOR
-import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_LINKED_HASH_MAP
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_INT_ARRAY
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_LIST
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_LOCAL_DATE
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_LOCAL_DATE_TIME
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_LOCAL_TIME
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_LONG
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_LONG_ARRAY
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_MALFORMED
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_MAP
-import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_MAP_ENTRY
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_OBJECT
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_OFFSET_DATE_TIME
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_OPTIONAL
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_PERIOD
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_READER
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_RICH_CODEC
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_SET
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_SHORT
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_STRING
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_UNIT
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_URI
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_UUID
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_VOID
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_WRITER
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_ZONED_DATE_TIME
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_FN0_SAM
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_FN1_SAM
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.classDescOf
-import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.containsRecord
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.emitBox
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.emitLambda
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.emitRequireNonNull
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.emitUnboxOrCast
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.methodTypeDescOf
-import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.resolveRecordConstructor
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.resolveRecordReaderMember
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.subtypeTypeName
 import java.lang.classfile.ClassBuilder
 import java.lang.classfile.ClassFile
 import java.lang.classfile.CodeBuilder
 import java.lang.classfile.TypeKind
+import java.lang.classfile.instruction.SwitchCase
 import java.lang.constant.ClassDesc
 import java.lang.constant.ConstantDescs
 import java.lang.constant.MethodTypeDesc
@@ -56,9 +72,23 @@ internal class RuntimeCodecHelperEmitter(
 ) {
     private val counter = AtomicInteger(0)
     private val pending = ArrayList<(ClassBuilder) -> Unit>()
+    private val deferred =
+        RuntimeDeferredCodecEmitter(
+            ownerDesc = ownerDesc,
+            loader = loader,
+            nextName = ::nextName,
+            pending = pending,
+            emitDecodeValue = ::emitDecodeValue,
+            emitThrowBadSealedTag = ::emitThrowBadSealedTag,
+        )
 
     private data class PrimitiveSpec(
         val primitive: Class<*>,
+        val methodName: String,
+        val desc: ClassDesc,
+    )
+
+    private data class RefSpec(
         val methodName: String,
         val desc: ClassDesc,
     )
@@ -76,6 +106,54 @@ internal class RuntimeCodecHelperEmitter(
                 Kind.FloatT to PrimitiveSpec(java.lang.Float.TYPE, "float", CD_FLOAT),
                 Kind.DoubleT to PrimitiveSpec(java.lang.Double.TYPE, "double", CD_DOUBLE),
                 Kind.CharT to PrimitiveSpec(java.lang.Character.TYPE, "char", CD_CHAR),
+            )
+        val REF_WRITE_SPECS: Map<Kind, RefSpec> =
+            mapOf(
+                Kind.StringT to RefSpec("string", CD_STRING),
+                Kind.BytesT to RefSpec("bytes", CD_BYTE_ARRAY),
+                Kind.BigIntegerT to RefSpec("bigInteger", CD_BIG_INTEGER),
+                Kind.IntArrayT to RefSpec("intArray", CD_INT_ARRAY),
+                Kind.LongArrayT to RefSpec("longArray", CD_LONG_ARRAY),
+                Kind.FloatArrayT to RefSpec("floatArray", CD_FLOAT_ARRAY),
+                Kind.DoubleArrayT to RefSpec("doubleArray", CD_DOUBLE_ARRAY),
+            )
+        val TO_STRING_KINDS: Set<Kind> =
+            setOf(
+                Kind.UuidT,
+                Kind.InstantT,
+                Kind.BigDecimalT,
+                Kind.LocalDateT,
+                Kind.LocalTimeT,
+                Kind.LocalDateTimeT,
+                Kind.OffsetDateTimeT,
+                Kind.ZonedDateTimeT,
+                Kind.DurationT,
+                Kind.PeriodT,
+                Kind.UriT,
+            )
+        val READER_REF_SPECS: Map<Kind, RefSpec> =
+            mapOf(
+                Kind.StringT to RefSpec("string", CD_STRING),
+                Kind.BytesT to RefSpec("bytes", CD_BYTE_ARRAY),
+                Kind.UuidT to RefSpec("uuid", CD_UUID),
+                Kind.InstantT to RefSpec("instant", CD_INSTANT),
+                Kind.BigDecimalT to RefSpec("bigDecimal", CD_BIG_DECIMAL),
+            )
+        val RICH_READER_SPECS: Map<Kind, RefSpec> =
+            mapOf(
+                Kind.LocalDateT to RefSpec("localDate", CD_LOCAL_DATE),
+                Kind.LocalTimeT to RefSpec("localTime", CD_LOCAL_TIME),
+                Kind.LocalDateTimeT to RefSpec("localDateTime", CD_LOCAL_DATE_TIME),
+                Kind.OffsetDateTimeT to RefSpec("offsetDateTime", CD_OFFSET_DATE_TIME),
+                Kind.ZonedDateTimeT to RefSpec("zonedDateTime", CD_ZONED_DATE_TIME),
+                Kind.DurationT to RefSpec("duration", CD_DURATION),
+                Kind.PeriodT to RefSpec("period", CD_PERIOD),
+                Kind.UriT to RefSpec("uri", CD_URI),
+                Kind.BigIntegerT to RefSpec("bigInteger", CD_BIG_INTEGER),
+                Kind.IntArrayT to RefSpec("intArray", CD_INT_ARRAY),
+                Kind.LongArrayT to RefSpec("longArray", CD_LONG_ARRAY),
+                Kind.FloatArrayT to RefSpec("floatArray", CD_FLOAT_ARRAY),
+                Kind.DoubleArrayT to RefSpec("doubleArray", CD_DOUBLE_ARRAY),
             )
     }
 
@@ -95,6 +173,10 @@ internal class RuntimeCodecHelperEmitter(
         kind: Kind,
         nullable: Boolean,
     ) {
+        if (!nullable && kind is Kind.NullableT) {
+            emitEncodeValue(cb, writerSlot, valueSlot, kind.element, nullable = true)
+            return
+        }
         if (nullable) {
             val nonNullLabel = cb.newLabel()
             val endLabel = cb.newLabel()
@@ -123,24 +205,42 @@ internal class RuntimeCodecHelperEmitter(
         valueSlot: Int,
         kind: Kind,
     ) {
-        PRIMITIVE_SPECS[kind]?.let { spec ->
-            emitWritePrimitive(cb, writerSlot, valueSlot, spec.primitive, spec.methodName, spec.desc)
-            return
+        when {
+            kind in PRIMITIVE_SPECS -> emitWritePrimitive(cb, writerSlot, valueSlot, PRIMITIVE_SPECS.getValue(kind))
+            kind in REF_WRITE_SPECS -> emitWriteRef(cb, writerSlot, valueSlot, REF_WRITE_SPECS.getValue(kind))
+            kind in TO_STRING_KINDS -> emitWriteToString(cb, writerSlot, valueSlot)
+            else -> emitEncodeStructured(cb, writerSlot, valueSlot, kind)
         }
+    }
+
+    private fun emitEncodeStructured(
+        cb: CodeBuilder,
+        writerSlot: Int,
+        valueSlot: Int,
+        kind: Kind,
+    ) {
         when (kind) {
-            Kind.BooleanT, Kind.ByteT, Kind.ShortT, Kind.IntT,
-            Kind.LongT, Kind.FloatT, Kind.DoubleT, Kind.CharT,
-            -> error("primitive kind missing from PRIMITIVE_SPECS: $kind")
-            Kind.StringT -> emitWriteRef(cb, writerSlot, valueSlot, CD_STRING, "string")
-            Kind.BytesT -> emitWriteRef(cb, writerSlot, valueSlot, CD_BYTE_ARRAY, "bytes")
-            Kind.UuidT, Kind.InstantT, Kind.BigDecimalT -> emitWriteToString(cb, writerSlot, valueSlot)
             is Kind.EnumT -> emitWriteEnum(cb, writerSlot, valueSlot)
+            is Kind.EmptyObjectT -> Unit
             is Kind.InputSnapshot -> emitWriteSnapshot(cb, writerSlot, valueSlot, kind)
             is Kind.RecordT -> emitEncodeRecord(cb, writerSlot, valueSlot, kind)
+            is Kind.SealedT -> emitEncodeSealed(cb, writerSlot, valueSlot, kind)
+            is Kind.NullableT -> emitEncodeValue(cb, writerSlot, valueSlot, kind.element, nullable = true)
+            is Kind.OptionalT -> emitEncodeOptional(cb, writerSlot, valueSlot, kind)
             is Kind.ListT -> emitEncodeList(cb, writerSlot, valueSlot, kind)
+            is Kind.SetT -> emitEncodeSet(cb, writerSlot, valueSlot, kind)
             is Kind.MapT -> emitEncodeMap(cb, writerSlot, valueSlot, kind)
             Kind.ReadFd -> error("ReadFd is not encoded in the payload")
             Kind.UnitT -> Unit
+            Kind.BooleanT, Kind.ByteT, Kind.ShortT, Kind.IntT,
+            Kind.LongT, Kind.FloatT, Kind.DoubleT, Kind.CharT,
+            Kind.StringT, Kind.BytesT, Kind.BigIntegerT,
+            Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT,
+            Kind.UuidT, Kind.InstantT, Kind.BigDecimalT,
+            Kind.LocalDateT, Kind.LocalTimeT, Kind.LocalDateTimeT,
+            Kind.OffsetDateTimeT, Kind.ZonedDateTimeT, Kind.DurationT, Kind.PeriodT,
+            Kind.UriT,
+            -> error("scalar kind missing from encode tables: $kind")
         }
     }
 
@@ -184,27 +284,24 @@ internal class RuntimeCodecHelperEmitter(
         cb: CodeBuilder,
         writerSlot: Int,
         valueSlot: Int,
-        primitive: Class<*>,
-        methodName: String,
-        desc: ClassDesc,
+        spec: PrimitiveSpec,
     ) {
         cb.aload(writerSlot)
         cb.aload(valueSlot)
-        emitUnboxOrCast(cb, primitive)
-        cb.invokevirtual(CD_WRITER, methodName, MethodTypeDesc.of(CD_VOID, desc))
+        emitUnboxOrCast(cb, spec.primitive)
+        cb.invokevirtual(CD_WRITER, spec.methodName, MethodTypeDesc.of(CD_VOID, spec.desc))
     }
 
     private fun emitWriteRef(
         cb: CodeBuilder,
         writerSlot: Int,
         valueSlot: Int,
-        desc: ClassDesc,
-        methodName: String,
+        spec: RefSpec,
     ) {
         cb.aload(writerSlot)
         cb.aload(valueSlot)
-        cb.checkcast(desc)
-        cb.invokevirtual(CD_WRITER, methodName, MethodTypeDesc.of(CD_VOID, desc))
+        cb.checkcast(spec.desc)
+        cb.invokevirtual(CD_WRITER, spec.methodName, MethodTypeDesc.of(CD_VOID, spec.desc))
     }
 
     private fun emitEncodeRecord(
@@ -242,27 +339,108 @@ internal class RuntimeCodecHelperEmitter(
         }
     }
 
-    private fun emitEncodeList(
+    private fun emitEncodeSealed(
         cb: CodeBuilder,
         writerSlot: Int,
         valueSlot: Int,
-        kind: Kind.ListT,
+        kind: Kind.SealedT,
     ) {
-        val elemFn = nextName("encodeElem")
+        val endLabel = cb.newLabel()
+        kind.subtypes.forEach { subtype ->
+            val nextLabel = cb.newLabel()
+            val subDesc = ClassDesc.ofDescriptor(subtypeTypeName(subtype.kind).descriptor)
+            cb.aload(valueSlot)
+            cb.instanceOf(subDesc)
+            cb.ifeq(nextLabel)
+            cb.aload(writerSlot)
+            cb.loadConstant(subtype.tag)
+            cb.invokevirtual(CD_WRITER, "varint", MethodTypeDesc.of(CD_VOID, CD_INT))
+            emitEncodeValue(cb, writerSlot, valueSlot, subtype.kind, nullable = false)
+            cb.goto_(endLabel)
+            cb.labelBinding(nextLabel)
+        }
+        val cdIae = ClassDesc.of("java.lang.IllegalArgumentException")
+        cb.new_(cdIae)
+        cb.dup()
+        cb.ldcString("unexpected sealed subtype for ${kind.typeName.canonicalName}")
+        cb.invokespecial(cdIae, ConstantDescs.INIT_NAME, MethodTypeDesc.of(CD_VOID, CD_STRING))
+        cb.athrow()
+        cb.labelBinding(endLabel)
+    }
+
+    private fun emitEncodeOptional(
+        cb: CodeBuilder,
+        writerSlot: Int,
+        valueSlot: Int,
+        kind: Kind.OptionalT,
+    ) {
+        val presentLabel = cb.newLabel()
+        val endLabel = cb.newLabel()
+        val optSlot = cb.allocateLocal(TypeKind.REFERENCE)
+        val elemSlot = cb.allocateLocal(TypeKind.REFERENCE)
+        cb.aload(valueSlot)
+        cb.checkcast(CD_OPTIONAL)
+        cb.astore(optSlot)
+        cb.aload(optSlot)
+        cb.invokevirtual(CD_OPTIONAL, "isPresent", MethodTypeDesc.of(CD_BOOLEAN))
+        cb.ifne(presentLabel)
+        cb.aload(writerSlot)
+        cb.iconst_0()
+        cb.invokevirtual(CD_WRITER, "boolean", MethodTypeDesc.of(CD_VOID, CD_BOOLEAN))
+        cb.goto_(endLabel)
+        cb.labelBinding(presentLabel)
+        cb.aload(writerSlot)
+        cb.iconst_1()
+        cb.invokevirtual(CD_WRITER, "boolean", MethodTypeDesc.of(CD_VOID, CD_BOOLEAN))
+        cb.aload(optSlot)
+        cb.invokevirtual(CD_OPTIONAL, "get", MethodTypeDesc.of(CD_OBJECT))
+        cb.astore(elemSlot)
+        emitEncodeValue(cb, writerSlot, elemSlot, kind.element, nullable = false)
+        cb.labelBinding(endLabel)
+    }
+
+    private fun emitEncodeCollection(
+        cb: CodeBuilder,
+        writerSlot: Int,
+        valueSlot: Int,
+        prefix: String,
+        collectionDesc: ClassDesc,
+        writerMethod: String,
+        elementKind: Kind,
+    ) {
+        val elemFn = nextName(prefix)
         val elemImplType = MethodTypeDesc.of(CD_OBJECT, CD_WRITER, CD_OBJECT)
         pending.add { clb ->
             clb.withMethodBody(elemFn, elemImplType, ACC_PRIVATE or ACC_STATIC) { ecb ->
-                emitEncodeValue(ecb, ecb.parameterSlot(0), ecb.parameterSlot(1), kind.element, nullable = false)
+                emitEncodeValue(ecb, ecb.parameterSlot(0), ecb.parameterSlot(1), elementKind, nullable = false)
                 ecb.getstatic(CD_UNIT, "INSTANCE", CD_UNIT)
                 ecb.areturn()
             }
         }
         cb.aload(writerSlot)
         cb.aload(valueSlot)
-        cb.checkcast(CD_LIST)
+        cb.checkcast(collectionDesc)
         cb.aload(writerSlot)
         emitLambda(cb, ownerDesc, "invoke", MethodTypeDesc.of(CD_FUNCTION1, CD_WRITER), MTD_FN1_SAM, elemFn, elemImplType)
-        cb.invokevirtual(CD_WRITER, "list", MethodTypeDesc.of(CD_VOID, CD_LIST, CD_FUNCTION1))
+        cb.invokevirtual(CD_WRITER, writerMethod, MethodTypeDesc.of(CD_VOID, collectionDesc, CD_FUNCTION1))
+    }
+
+    private fun emitEncodeSet(
+        cb: CodeBuilder,
+        writerSlot: Int,
+        valueSlot: Int,
+        kind: Kind.SetT,
+    ) {
+        emitEncodeCollection(cb, writerSlot, valueSlot, "encodeSetElem", CD_SET, "set", kind.element)
+    }
+
+    private fun emitEncodeList(
+        cb: CodeBuilder,
+        writerSlot: Int,
+        valueSlot: Int,
+        kind: Kind.ListT,
+    ) {
+        emitEncodeCollection(cb, writerSlot, valueSlot, "encodeElem", CD_LIST, "list", kind.element)
     }
 
     private fun emitEncodeMap(
@@ -301,12 +479,12 @@ internal class RuntimeCodecHelperEmitter(
     fun emitParamReadFn(
         kind: Kind,
         nullable: Boolean,
-        deferred: Boolean,
+        deferredRead: Boolean,
     ): String {
         val name = nextName("readParam")
         pending.add { clb ->
             clb.withMethodBody(name, MethodTypeDesc.of(CD_OBJECT, CD_READER), ACC_PRIVATE or ACC_STATIC) { cb ->
-                if (deferred) {
+                if (deferredRead) {
                     val fnName = emitDecodeDeferredFn(kind, nullable)
                     cb.aload(cb.parameterSlot(0))
                     cb.invokestatic(ownerDesc, fnName, MethodTypeDesc.of(CD_OBJECT, CD_READER))
@@ -319,12 +497,21 @@ internal class RuntimeCodecHelperEmitter(
         return name
     }
 
+    fun emitDecodeDeferredFn(
+        kind: Kind,
+        nullable: Boolean,
+    ): String = deferred.emitDecodeDeferredFn(kind, nullable)
+
     fun emitDecodeValue(
         cb: CodeBuilder,
         readerSlot: Int,
         kind: Kind,
         nullable: Boolean,
     ) {
+        if (!nullable && kind is Kind.NullableT) {
+            emitDecodeValue(cb, readerSlot, kind.element, nullable = true)
+            return
+        }
         if (nullable) {
             val presentLabel = cb.newLabel()
             val endLabel = cb.newLabel()
@@ -346,26 +533,56 @@ internal class RuntimeCodecHelperEmitter(
         readerSlot: Int,
         kind: Kind,
     ) {
-        PRIMITIVE_SPECS[kind]?.let { spec ->
-            emitReadPrimitive(cb, readerSlot, spec.methodName, spec.desc, spec.primitive)
-            return
+        when {
+            kind in PRIMITIVE_SPECS -> {
+                val spec = PRIMITIVE_SPECS.getValue(kind)
+                cb.aload(readerSlot)
+                cb.invokevirtual(CD_READER, spec.methodName, MethodTypeDesc.of(spec.desc))
+                emitBox(cb, spec.primitive)
+            }
+            kind in READER_REF_SPECS -> {
+                val spec = READER_REF_SPECS.getValue(kind)
+                cb.aload(readerSlot)
+                cb.invokevirtual(CD_READER, spec.methodName, MethodTypeDesc.of(spec.desc))
+            }
+            kind in RICH_READER_SPECS -> {
+                val spec = RICH_READER_SPECS.getValue(kind)
+                cb.aload(readerSlot)
+                cb.invokestatic(CD_RICH_CODEC, spec.methodName, MethodTypeDesc.of(spec.desc, CD_READER))
+            }
+            else -> emitDecodeStructured(cb, readerSlot, kind)
         }
+    }
+
+    private fun emitDecodeStructured(
+        cb: CodeBuilder,
+        readerSlot: Int,
+        kind: Kind,
+    ) {
         when (kind) {
-            Kind.BooleanT, Kind.ByteT, Kind.ShortT, Kind.IntT,
-            Kind.LongT, Kind.FloatT, Kind.DoubleT, Kind.CharT,
-            -> error("primitive kind missing from PRIMITIVE_SPECS: $kind")
-            Kind.StringT -> emitReadRef(cb, readerSlot, "string", CD_STRING)
-            Kind.BytesT -> emitReadRef(cb, readerSlot, "bytes", CD_BYTE_ARRAY)
-            Kind.UuidT -> emitReadRef(cb, readerSlot, "uuid", RuntimeClassfileDescs.CD_UUID)
-            Kind.InstantT -> emitReadRef(cb, readerSlot, "instant", RuntimeClassfileDescs.CD_INSTANT)
-            Kind.BigDecimalT -> emitReadRef(cb, readerSlot, "bigDecimal", RuntimeClassfileDescs.CD_BIG_DECIMAL)
             is Kind.EnumT -> emitReadEnum(cb, readerSlot, kind)
+            is Kind.EmptyObjectT -> {
+                val objDesc = ClassDesc.ofDescriptor(kind.typeName.descriptor)
+                cb.getstatic(objDesc, "INSTANCE", objDesc)
+            }
             is Kind.InputSnapshot -> emitReadSnapshot(cb, readerSlot)
+            is Kind.NullableT -> emitDecodeValue(cb, readerSlot, kind.element, nullable = true)
+            is Kind.OptionalT -> emitDecodeOptional(cb, readerSlot, kind)
+            is Kind.SealedT -> emitDecodeSealed(cb, readerSlot, kind)
             is Kind.ListT -> emitDecodeList(cb, readerSlot, kind)
+            is Kind.SetT -> emitDecodeSet(cb, readerSlot, kind)
             is Kind.MapT -> emitDecodeMap(cb, readerSlot, kind)
             is Kind.RecordT -> error("record decoding must use deferred construction")
             Kind.ReadFd -> error("ReadFd is taken from granted FDs")
             Kind.UnitT -> cb.getstatic(CD_UNIT, "INSTANCE", CD_UNIT)
+            Kind.BooleanT, Kind.ByteT, Kind.ShortT, Kind.IntT,
+            Kind.LongT, Kind.FloatT, Kind.DoubleT, Kind.CharT,
+            Kind.StringT, Kind.BytesT, Kind.UuidT, Kind.InstantT, Kind.BigDecimalT,
+            Kind.LocalDateT, Kind.LocalTimeT, Kind.LocalDateTimeT,
+            Kind.OffsetDateTimeT, Kind.ZonedDateTimeT, Kind.DurationT, Kind.PeriodT,
+            Kind.UriT, Kind.BigIntegerT,
+            Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT,
+            -> error("scalar kind missing from decode tables: $kind")
         }
     }
 
@@ -392,26 +609,76 @@ internal class RuntimeCodecHelperEmitter(
         cb.invokespecial(CD_BYTE_ARRAY_INPUT_STREAM, ConstantDescs.INIT_NAME, MethodTypeDesc.of(CD_VOID, CD_BYTE_ARRAY))
     }
 
-    private fun emitReadPrimitive(
+    private fun emitDecodeOptional(
         cb: CodeBuilder,
         readerSlot: Int,
-        name: String,
-        desc: ClassDesc,
-        primitive: Class<*>,
+        kind: Kind.OptionalT,
     ) {
+        val presentLabel = cb.newLabel()
+        val endLabel = cb.newLabel()
         cb.aload(readerSlot)
-        cb.invokevirtual(CD_READER, name, MethodTypeDesc.of(desc))
-        emitBox(cb, primitive)
+        cb.invokevirtual(CD_READER, "boolean", MethodTypeDesc.of(CD_BOOLEAN))
+        cb.ifne(presentLabel)
+        cb.invokestatic(CD_OPTIONAL, "empty", MethodTypeDesc.of(CD_OPTIONAL))
+        cb.goto_(endLabel)
+        cb.labelBinding(presentLabel)
+        emitDecodeValue(cb, readerSlot, kind.element, nullable = false)
+        cb.invokestatic(CD_OPTIONAL, "of", MethodTypeDesc.of(CD_OPTIONAL, CD_OBJECT))
+        cb.labelBinding(endLabel)
     }
 
-    private fun emitReadRef(
+    private fun emitDecodeSealed(
         cb: CodeBuilder,
         readerSlot: Int,
-        name: String,
-        desc: ClassDesc,
+        kind: Kind.SealedT,
     ) {
+        val defaultLabel = cb.newLabel()
+        val endLabel = cb.newLabel()
+        val labels = kind.subtypes.map { cb.newLabel() }
+        val cases = kind.subtypes.map { SwitchCase.of(it.tag, labels[it.tag]) }
         cb.aload(readerSlot)
-        cb.invokevirtual(CD_READER, name, MethodTypeDesc.of(desc))
+        cb.invokevirtual(CD_READER, "varint", MethodTypeDesc.of(CD_INT))
+        cb.tableswitch(0, kind.subtypes.size - 1, defaultLabel, cases)
+        kind.subtypes.forEach { subtype ->
+            cb.labelBinding(labels[subtype.tag])
+            emitDecodeValue(cb, readerSlot, subtype.kind, nullable = false)
+            cb.goto_(endLabel)
+        }
+        cb.labelBinding(defaultLabel)
+        emitThrowBadSealedTag(cb, kind.typeName.canonicalName)
+        cb.labelBinding(endLabel)
+    }
+
+    private fun emitThrowBadSealedTag(
+        cb: CodeBuilder,
+        sealedName: String,
+    ) {
+        cb.new_(CD_MALFORMED)
+        cb.dup()
+        cb.ldcString("sealed subtype tag out of range for $sealedName")
+        cb.aconst_null()
+        cb.aconst_null()
+        cb.invokespecial(CD_MALFORMED, ConstantDescs.INIT_NAME, MethodTypeDesc.of(CD_VOID, CD_STRING, CD_STRING, ConstantDescs.CD_Throwable))
+        cb.athrow()
+    }
+
+    private fun emitDecodeSet(
+        cb: CodeBuilder,
+        readerSlot: Int,
+        kind: Kind.SetT,
+    ) {
+        val elemFn = nextName("decodeSetElem")
+        val fnImplType = MethodTypeDesc.of(CD_OBJECT, CD_READER)
+        pending.add { clb ->
+            clb.withMethodBody(elemFn, fnImplType, ACC_PRIVATE or ACC_STATIC) { ecb ->
+                emitDecodeValue(ecb, ecb.parameterSlot(0), kind.element, nullable = false)
+                ecb.areturn()
+            }
+        }
+        cb.aload(readerSlot)
+        cb.aload(readerSlot)
+        emitLambda(cb, ownerDesc, "invoke", MethodTypeDesc.of(CD_FUNCTION0, CD_READER), MTD_FN0_SAM, elemFn, fnImplType)
+        cb.invokevirtual(CD_READER, "set", MethodTypeDesc.of(CD_SET, CD_FUNCTION0))
     }
 
     private fun emitDecodeList(
@@ -475,305 +742,5 @@ internal class RuntimeCodecHelperEmitter(
         cb.aload(readerSlot)
         emitLambda(cb, ownerDesc, "invoke", MethodTypeDesc.of(CD_FUNCTION0, CD_READER), MTD_FN0_SAM, valFn, fnImplType)
         cb.invokevirtual(CD_READER, "map", MethodTypeDesc.of(CD_MAP, CD_FUNCTION0, CD_FUNCTION0))
-    }
-
-    fun emitDecodeDeferredFn(
-        kind: Kind,
-        nullable: Boolean,
-    ): String {
-        val fnName = nextName("decodeDeferred")
-        pending.add { clb ->
-            clb.withMethodBody(fnName, MethodTypeDesc.of(CD_OBJECT, CD_READER), ACC_PRIVATE or ACC_STATIC) { cb ->
-                val readerSlot = cb.parameterSlot(0)
-                if (nullable) {
-                    val nullFn = emitNullSupplier()
-                    val presentLabel = cb.newLabel()
-                    cb.aload(readerSlot)
-                    cb.invokevirtual(CD_READER, "boolean", MethodTypeDesc.of(CD_BOOLEAN))
-                    cb.ifne(presentLabel)
-                    emitLambda(cb, ownerDesc, "invoke", MethodTypeDesc.of(CD_FUNCTION0), MTD_FN0_SAM, nullFn, MTD_FN0_SAM)
-                    cb.areturn()
-                    cb.labelBinding(presentLabel)
-                }
-                val nonNullFn = emitDecodeDeferredNonNull(kind)
-                cb.aload(readerSlot)
-                cb.invokestatic(ownerDesc, nonNullFn, MethodTypeDesc.of(CD_OBJECT, CD_READER))
-                cb.areturn()
-            }
-        }
-        return fnName
-    }
-
-    private fun emitNullSupplier(): String {
-        val name = nextName("nullSupplier")
-        pending.add { clb ->
-            clb.withMethodBody(name, MTD_FN0_SAM, ACC_PRIVATE or ACC_STATIC) { cb ->
-                cb.aconst_null()
-                cb.areturn()
-            }
-        }
-        return name
-    }
-
-    private fun emitDecodeDeferredNonNull(kind: Kind): String =
-        when (kind) {
-            is Kind.RecordT -> emitDecodeDeferredRecord(kind)
-            is Kind.ListT -> emitDecodeDeferredList(kind)
-            is Kind.MapT -> emitDecodeDeferredMap(kind)
-            Kind.BooleanT, Kind.ByteT, Kind.ShortT, Kind.IntT, Kind.LongT,
-            Kind.FloatT, Kind.DoubleT, Kind.CharT, Kind.StringT, Kind.BytesT,
-            Kind.UuidT, Kind.InstantT, Kind.BigDecimalT, is Kind.EnumT,
-            Kind.ReadFd, is Kind.InputSnapshot, Kind.UnitT,
-            -> error("deferred decode requested for non-record kind: $kind")
-        }
-
-    private fun emitDecodeDeferredRecord(kind: Kind.RecordT): String {
-        val recordClass = Class.forName(kind.typeName.binaryName, false, loader)
-        val recordDesc = classDescOf(recordClass)
-        val ctor = resolveRecordConstructor(recordClass)
-        val ctorDesc = MethodTypeDesc.of(CD_VOID, ctor.parameterTypes.map(::classDescOf))
-        val compReadFns =
-            kind.components.map { component ->
-                val readName = nextName("readComp")
-                val compDeferred = containsRecord(component.kind)
-                pending.add { clb ->
-                    clb.withMethodBody(readName, MethodTypeDesc.of(CD_OBJECT, CD_READER), ACC_PRIVATE or ACC_STATIC) { rcb ->
-                        if (compDeferred) {
-                            val subFn = emitDecodeDeferredFn(component.kind, nullable = false)
-                            rcb.aload(rcb.parameterSlot(0))
-                            rcb.invokestatic(ownerDesc, subFn, MethodTypeDesc.of(CD_OBJECT, CD_READER))
-                        } else {
-                            emitDecodeValue(rcb, rcb.parameterSlot(0), component.kind, nullable = false)
-                        }
-                        rcb.areturn()
-                    }
-                }
-                readName
-            }
-        val buildName = nextName("buildRecord")
-        val buildType = MethodTypeDesc.of(CD_OBJECT, List(kind.components.size) { CD_OBJECT })
-        pending.add { clb ->
-            clb.withMethodBody(buildName, buildType, ACC_PRIVATE or ACC_STATIC) { bcb ->
-                bcb.new_(recordDesc)
-                bcb.dup()
-                kind.components.forEachIndexed { index, component ->
-                    bcb.aload(bcb.parameterSlot(index))
-                    if (containsRecord(component.kind)) {
-                        bcb.checkcast(CD_FUNCTION0)
-                        bcb.invokeinterface(CD_FUNCTION0, "invoke", MTD_FN0_SAM)
-                    }
-                    emitUnboxOrCast(bcb, ctor.parameterTypes[index])
-                }
-                bcb.invokespecial(recordDesc, ConstantDescs.INIT_NAME, ctorDesc)
-                bcb.areturn()
-            }
-        }
-        val decodeName = nextName("decodeDeferredRecord")
-        pending.add { clb ->
-            clb.withMethodBody(decodeName, MethodTypeDesc.of(CD_OBJECT, CD_READER), ACC_PRIVATE or ACC_STATIC) { cb ->
-                val readerSlot = cb.parameterSlot(0)
-                val compSlots = IntArray(kind.components.size)
-                kind.components.forEachIndexed { index, component ->
-                    val slot = cb.allocateLocal(TypeKind.REFERENCE)
-                    compSlots[index] = slot
-                    cb.aload(readerSlot)
-                    cb.ldcString(component.name)
-                    cb.aload(readerSlot)
-                    emitLambda(
-                        cb = cb,
-                        owner = ownerDesc,
-                        interfaceMethodName = "invoke",
-                        factoryType = MethodTypeDesc.of(CD_FUNCTION0, CD_READER),
-                        samMethodType = MTD_FN0_SAM,
-                        implName = compReadFns[index],
-                        implType = MethodTypeDesc.of(CD_OBJECT, CD_READER),
-                    )
-                    cb.invokevirtual(CD_READER, "inContext", MethodTypeDesc.of(CD_OBJECT, CD_STRING, CD_FUNCTION0))
-                    cb.astore(slot)
-                }
-                compSlots.forEach { cb.aload(it) }
-                emitLambda(
-                    cb = cb,
-                    owner = ownerDesc,
-                    interfaceMethodName = "invoke",
-                    factoryType = MethodTypeDesc.of(CD_FUNCTION0, List(compSlots.size) { CD_OBJECT }),
-                    samMethodType = MTD_FN0_SAM,
-                    implName = buildName,
-                    implType = buildType,
-                )
-                cb.areturn()
-            }
-        }
-        return decodeName
-    }
-
-    private fun emitDecodeDeferredList(kind: Kind.ListT): String {
-        val elemFn = emitDecodeDeferredFn(kind.element, nullable = false)
-        val buildName = nextName("buildDeferredList")
-        val buildType = MethodTypeDesc.of(CD_OBJECT, CD_ARRAY_LIST)
-        pending.add { clb ->
-            clb.withMethodBody(buildName, buildType, ACC_PRIVATE or ACC_STATIC) { bcb ->
-                val itemsSlot = bcb.parameterSlot(0)
-                val sizeSlot = bcb.allocateLocal(TypeKind.INT)
-                val outSlot = bcb.allocateLocal(TypeKind.REFERENCE)
-                val idxSlot = bcb.allocateLocal(TypeKind.INT)
-                val loopStart = bcb.newLabel()
-                val loopEnd = bcb.newLabel()
-                bcb.aload(itemsSlot)
-                bcb.invokevirtual(CD_ARRAY_LIST, "size", MethodTypeDesc.of(CD_INT))
-                bcb.istore(sizeSlot)
-                bcb.new_(CD_ARRAY_LIST)
-                bcb.dup()
-                bcb.iload(sizeSlot)
-                bcb.invokespecial(CD_ARRAY_LIST, ConstantDescs.INIT_NAME, MethodTypeDesc.of(CD_VOID, CD_INT))
-                bcb.astore(outSlot)
-                bcb.iconst_0()
-                bcb.istore(idxSlot)
-                bcb.labelBinding(loopStart)
-                bcb.iload(idxSlot)
-                bcb.iload(sizeSlot)
-                bcb.if_icmpge(loopEnd)
-                bcb.aload(outSlot)
-                bcb.aload(itemsSlot)
-                bcb.iload(idxSlot)
-                bcb.invokevirtual(CD_ARRAY_LIST, "get", MethodTypeDesc.of(CD_OBJECT, CD_INT))
-                bcb.checkcast(CD_FUNCTION0)
-                bcb.invokeinterface(CD_FUNCTION0, "invoke", MTD_FN0_SAM)
-                bcb.invokevirtual(CD_ARRAY_LIST, "add", MethodTypeDesc.of(CD_BOOLEAN, CD_OBJECT))
-                bcb.pop()
-                bcb.iinc(idxSlot, 1)
-                bcb.goto_(loopStart)
-                bcb.labelBinding(loopEnd)
-                bcb.aload(outSlot)
-                bcb.invokestatic(CD_COLLECTIONS, "unmodifiableList", MethodTypeDesc.of(CD_LIST, CD_LIST))
-                bcb.areturn()
-            }
-        }
-        val decodeName = nextName("decodeDeferredList")
-        pending.add { clb ->
-            clb.withMethodBody(decodeName, MethodTypeDesc.of(CD_OBJECT, CD_READER), ACC_PRIVATE or ACC_STATIC) { cb ->
-                val readerSlot = cb.parameterSlot(0)
-                val countSlot = cb.allocateLocal(TypeKind.INT)
-                val itemsSlot = cb.allocateLocal(TypeKind.REFERENCE)
-                val idxSlot = cb.allocateLocal(TypeKind.INT)
-                val loopStart = cb.newLabel()
-                val loopEnd = cb.newLabel()
-                cb.aload(readerSlot)
-                cb.invokevirtual(CD_READER, "collectionCount", MethodTypeDesc.of(CD_INT))
-                cb.istore(countSlot)
-                cb.new_(CD_ARRAY_LIST)
-                cb.dup()
-                cb.iload(countSlot)
-                cb.invokespecial(CD_ARRAY_LIST, ConstantDescs.INIT_NAME, MethodTypeDesc.of(CD_VOID, CD_INT))
-                cb.astore(itemsSlot)
-                cb.iconst_0()
-                cb.istore(idxSlot)
-                cb.labelBinding(loopStart)
-                cb.iload(idxSlot)
-                cb.iload(countSlot)
-                cb.if_icmpge(loopEnd)
-                cb.aload(itemsSlot)
-                cb.aload(readerSlot)
-                cb.invokestatic(ownerDesc, elemFn, MethodTypeDesc.of(CD_OBJECT, CD_READER))
-                cb.invokevirtual(CD_ARRAY_LIST, "add", MethodTypeDesc.of(CD_BOOLEAN, CD_OBJECT))
-                cb.pop()
-                cb.iinc(idxSlot, 1)
-                cb.goto_(loopStart)
-                cb.labelBinding(loopEnd)
-                cb.aload(itemsSlot)
-                emitLambda(cb, ownerDesc, "invoke", MethodTypeDesc.of(CD_FUNCTION0, CD_ARRAY_LIST), MTD_FN0_SAM, buildName, buildType)
-                cb.areturn()
-            }
-        }
-        return decodeName
-    }
-
-    private fun emitDecodeDeferredMap(kind: Kind.MapT): String {
-        val keyFn = nextName("decodeDefMapKey")
-        val valFn = nextName("decodeDefMapVal")
-        val fnImplType = MethodTypeDesc.of(CD_OBJECT, CD_READER)
-        val deferValue = containsRecord(kind.value)
-        pending.add { clb ->
-            clb.withMethodBody(keyFn, fnImplType, ACC_PRIVATE or ACC_STATIC) { kcb ->
-                emitDecodeValue(kcb, kcb.parameterSlot(0), kind.key, nullable = false)
-                kcb.areturn()
-            }
-        }
-        pending.add { clb ->
-            clb.withMethodBody(valFn, fnImplType, ACC_PRIVATE or ACC_STATIC) { vcb ->
-                if (deferValue) {
-                    val subFn = emitDecodeDeferredFn(kind.value, nullable = false)
-                    vcb.aload(vcb.parameterSlot(0))
-                    vcb.invokestatic(ownerDesc, subFn, fnImplType)
-                } else {
-                    emitDecodeValue(vcb, vcb.parameterSlot(0), kind.value, nullable = false)
-                }
-                vcb.areturn()
-            }
-        }
-        val buildName = nextName("buildDeferredMap")
-        val buildType = MethodTypeDesc.of(CD_OBJECT, CD_MAP)
-        pending.add { clb ->
-            clb.withMethodBody(buildName, buildType, ACC_PRIVATE or ACC_STATIC) { bcb ->
-                val entriesSlot = bcb.parameterSlot(0)
-                if (!deferValue) {
-                    bcb.aload(entriesSlot)
-                    bcb.areturn()
-                } else {
-                    val outSlot = bcb.allocateLocal(TypeKind.REFERENCE)
-                    val iterSlot = bcb.allocateLocal(TypeKind.REFERENCE)
-                    val entrySlot = bcb.allocateLocal(TypeKind.REFERENCE)
-                    val loopStart = bcb.newLabel()
-                    val loopEnd = bcb.newLabel()
-                    bcb.new_(CD_LINKED_HASH_MAP)
-                    bcb.dup()
-                    bcb.aload(entriesSlot)
-                    bcb.invokeinterface(CD_MAP, "size", MethodTypeDesc.of(CD_INT))
-                    bcb.invokespecial(CD_LINKED_HASH_MAP, ConstantDescs.INIT_NAME, MethodTypeDesc.of(CD_VOID, CD_INT))
-                    bcb.astore(outSlot)
-                    bcb.aload(entriesSlot)
-                    bcb.invokeinterface(CD_MAP, "entrySet", MethodTypeDesc.of(CD_SET))
-                    bcb.invokeinterface(CD_SET, "iterator", MethodTypeDesc.of(CD_ITERATOR))
-                    bcb.astore(iterSlot)
-                    bcb.labelBinding(loopStart)
-                    bcb.aload(iterSlot)
-                    bcb.invokeinterface(CD_ITERATOR, "hasNext", MethodTypeDesc.of(CD_BOOLEAN))
-                    bcb.ifeq(loopEnd)
-                    bcb.aload(iterSlot)
-                    bcb.invokeinterface(CD_ITERATOR, "next", MethodTypeDesc.of(CD_OBJECT))
-                    bcb.checkcast(CD_MAP_ENTRY)
-                    bcb.astore(entrySlot)
-                    bcb.aload(outSlot)
-                    bcb.aload(entrySlot)
-                    bcb.invokeinterface(CD_MAP_ENTRY, "getKey", MethodTypeDesc.of(CD_OBJECT))
-                    bcb.aload(entrySlot)
-                    bcb.invokeinterface(CD_MAP_ENTRY, "getValue", MethodTypeDesc.of(CD_OBJECT))
-                    bcb.checkcast(CD_FUNCTION0)
-                    bcb.invokeinterface(CD_FUNCTION0, "invoke", MTD_FN0_SAM)
-                    bcb.invokeinterface(CD_MAP, "put", MethodTypeDesc.of(CD_OBJECT, CD_OBJECT, CD_OBJECT))
-                    bcb.pop()
-                    bcb.goto_(loopStart)
-                    bcb.labelBinding(loopEnd)
-                    bcb.aload(outSlot)
-                    bcb.invokestatic(CD_COLLECTIONS, "unmodifiableMap", MethodTypeDesc.of(CD_MAP, CD_MAP))
-                    bcb.areturn()
-                }
-            }
-        }
-        val decodeName = nextName("decodeDeferredMap")
-        pending.add { clb ->
-            clb.withMethodBody(decodeName, fnImplType, ACC_PRIVATE or ACC_STATIC) { cb ->
-                val readerSlot = cb.parameterSlot(0)
-                cb.aload(readerSlot)
-                cb.aload(readerSlot)
-                emitLambda(cb, ownerDesc, "invoke", MethodTypeDesc.of(CD_FUNCTION0, CD_READER), MTD_FN0_SAM, keyFn, fnImplType)
-                cb.aload(readerSlot)
-                emitLambda(cb, ownerDesc, "invoke", MethodTypeDesc.of(CD_FUNCTION0, CD_READER), MTD_FN0_SAM, valFn, fnImplType)
-                cb.invokevirtual(CD_READER, "map", MethodTypeDesc.of(CD_MAP, CD_FUNCTION0, CD_FUNCTION0))
-                emitLambda(cb, ownerDesc, "invoke", MethodTypeDesc.of(CD_FUNCTION0, CD_MAP), MTD_FN0_SAM, buildName, buildType)
-                cb.areturn()
-            }
-        }
-        return decodeName
     }
 }

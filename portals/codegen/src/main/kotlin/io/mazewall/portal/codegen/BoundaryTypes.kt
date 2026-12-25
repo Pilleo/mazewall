@@ -27,7 +27,7 @@ internal object KotlinBoundaryNullability : SharedBoundaryTypes.NullableInspecto
         val constructor = SharedBoundaryTypes.findRecordCanonicalConstructor(owner)
         val kParams = constructor?.kotlinFunction?.parameters?.filter { it.kind == KParameter.Kind.VALUE }
         val kParam = kParams?.getOrNull(index)
-        return kParam?.type?.let(::containsNullableType) == true ||
+        return kParam?.type?.isMarkedNullable == true ||
             SharedBoundaryTypes.AnnotationNullableInspector.isRecordComponentNullable(owner, index, component)
     }
 
@@ -43,9 +43,41 @@ internal object KotlinBoundaryNullability : SharedBoundaryTypes.NullableInspecto
         val suffix = name.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
         val candidateNames = listOf(name, "get$suffix", "is$suffix")
         val getter = owner.methods.firstOrNull { it.name in candidateNames && it.parameterCount == 0 }
-        return kParam?.type?.let(::containsNullableType) == true ||
-            getter?.kotlinFunction?.returnType?.let(::containsNullableType) == true ||
+        return kParam?.type?.isMarkedNullable == true ||
+            getter?.kotlinFunction?.returnType?.isMarkedNullable == true ||
             SharedBoundaryTypes.AnnotationNullableInspector.isPojoComponentNullable(owner, index, parameter, name)
+    }
+
+    override fun hasUnsupportedNullableTypeArgument(
+        owner: Class<*>,
+        index: Int,
+        component: RecordComponent?,
+        parameter: Parameter?,
+    ): Boolean {
+        val constructor =
+            if (component != null) {
+                SharedBoundaryTypes.findRecordCanonicalConstructor(owner)
+            } else {
+                owner.constructors.firstOrNull { Modifier.isPublic(it.modifiers) && it.parameterCount > 0 }
+            }
+        val kParams = constructor?.kotlinFunction?.parameters?.filter { it.kind == KParameter.Kind.VALUE }
+        val kParam = kParams?.getOrNull(index)
+        if (kParam?.type?.arguments?.any { it.type?.let(::containsNullableType) == true } == true) return true
+        if (parameter != null) {
+            val name = parameter.name
+            val suffix = name.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+            val candidateNames = listOf(name, "get$suffix", "is$suffix")
+            val getter = owner.methods.firstOrNull { it.name in candidateNames && it.parameterCount == 0 }
+            if (getter
+                    ?.kotlinFunction
+                    ?.returnType
+                    ?.arguments
+                    ?.any { it.type?.let(::containsNullableType) == true } == true
+            ) {
+                return true
+            }
+        }
+        return false
     }
 
     private fun containsNullableType(type: KType): Boolean = type.isMarkedNullable || type.arguments.any { it.type?.let(::containsNullableType) == true }

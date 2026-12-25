@@ -2,6 +2,7 @@
 
 package io.mazewall.portal.spi.schema
 
+import io.mazewall.portal.spi.schema.BoundaryTypes.Kind
 import java.lang.classfile.CodeBuilder
 import java.lang.constant.ClassDesc
 import java.lang.constant.ConstantDescs
@@ -15,6 +16,10 @@ import java.lang.reflect.Modifier
 
 internal object RuntimeClassfileDescs {
     val CD_BYTE_ARRAY: ClassDesc = ClassDesc.ofDescriptor("[B")
+    val CD_INT_ARRAY: ClassDesc = ClassDesc.ofDescriptor("[I")
+    val CD_LONG_ARRAY: ClassDesc = ClassDesc.ofDescriptor("[J")
+    val CD_FLOAT_ARRAY: ClassDesc = ClassDesc.ofDescriptor("[F")
+    val CD_DOUBLE_ARRAY: ClassDesc = ClassDesc.ofDescriptor("[D")
     val CD_STRING: ClassDesc = ConstantDescs.CD_String
     val CD_OBJECT: ClassDesc = ConstantDescs.CD_Object
     val CD_VOID: ClassDesc = ConstantDescs.CD_void
@@ -41,7 +46,17 @@ internal object RuntimeClassfileDescs {
     val CD_BYTE_ARRAY_INPUT_STREAM: ClassDesc = ClassDesc.of("java.io.ByteArrayInputStream")
     val CD_UUID: ClassDesc = ClassDesc.of("java.util.UUID")
     val CD_INSTANT: ClassDesc = ClassDesc.of("java.time.Instant")
+    val CD_LOCAL_DATE: ClassDesc = ClassDesc.of("java.time.LocalDate")
+    val CD_LOCAL_TIME: ClassDesc = ClassDesc.of("java.time.LocalTime")
+    val CD_LOCAL_DATE_TIME: ClassDesc = ClassDesc.of("java.time.LocalDateTime")
+    val CD_OFFSET_DATE_TIME: ClassDesc = ClassDesc.of("java.time.OffsetDateTime")
+    val CD_ZONED_DATE_TIME: ClassDesc = ClassDesc.of("java.time.ZonedDateTime")
+    val CD_DURATION: ClassDesc = ClassDesc.of("java.time.Duration")
+    val CD_PERIOD: ClassDesc = ClassDesc.of("java.time.Period")
+    val CD_URI: ClassDesc = ClassDesc.of("java.net.URI")
     val CD_BIG_DECIMAL: ClassDesc = ClassDesc.of("java.math.BigDecimal")
+    val CD_BIG_INTEGER: ClassDesc = ClassDesc.of("java.math.BigInteger")
+    val CD_OPTIONAL: ClassDesc = ClassDesc.of("java.util.Optional")
     val CD_UNIT: ClassDesc = ClassDesc.of("kotlin.Unit")
     val CD_FUNCTION0: ClassDesc = ClassDesc.of("kotlin.jvm.functions.Function0")
     val CD_FUNCTION1: ClassDesc = ClassDesc.of("kotlin.jvm.functions.Function1")
@@ -49,6 +64,7 @@ internal object RuntimeClassfileDescs {
     val CD_METHOD: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.PortalMethod")
     val CD_GENERATED_METHOD: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.PortalMethod\$Generated")
     val CD_CODEC: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.PortalCodec")
+    val CD_RICH_CODEC: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.PortalRichCodec")
     val CD_READER: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.PortalCodec\$Reader")
     val CD_WRITER: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.PortalRequestWriter")
     val CD_READ_FD: ClassDesc = ClassDesc.of("io.mazewall.portal.Capability\$ReadFd")
@@ -210,30 +226,9 @@ internal object RuntimeClassfileDescs {
             }
         }
 
-    fun containsRecord(kind: BoundaryTypes.Kind): Boolean =
-        when (kind) {
-            is BoundaryTypes.Kind.RecordT -> true
-            is BoundaryTypes.Kind.ListT -> containsRecord(kind.element)
-            is BoundaryTypes.Kind.MapT -> containsRecord(kind.key) || containsRecord(kind.value)
-            BoundaryTypes.Kind.BooleanT,
-            BoundaryTypes.Kind.ByteT,
-            BoundaryTypes.Kind.ShortT,
-            BoundaryTypes.Kind.IntT,
-            BoundaryTypes.Kind.LongT,
-            BoundaryTypes.Kind.FloatT,
-            BoundaryTypes.Kind.DoubleT,
-            BoundaryTypes.Kind.CharT,
-            BoundaryTypes.Kind.StringT,
-            BoundaryTypes.Kind.BytesT,
-            BoundaryTypes.Kind.UuidT,
-            BoundaryTypes.Kind.InstantT,
-            BoundaryTypes.Kind.BigDecimalT,
-            is BoundaryTypes.Kind.EnumT,
-            BoundaryTypes.Kind.ReadFd,
-            is BoundaryTypes.Kind.InputSnapshot,
-            BoundaryTypes.Kind.UnitT,
-            -> false
-        }
+    fun containsRecord(kind: Kind): Boolean = BoundaryTypes.containsRecord(kind)
+
+    fun subtypeTypeName(kind: Kind.Value): BoundaryTypeName = BoundaryTypes.sealedSubtypeTypeName(kind)
 
     fun resolveRecordConstructor(type: Class<*>): java.lang.reflect.Constructor<*> =
         if (type.isRecord) {

@@ -166,13 +166,11 @@ internal class RuntimePortalSchemaAndClassfileTest {
             assertTrue(schema.fingerprint.startsWith("sha256:"))
             assertNotEquals("", PortalWireSchema.describe(schema.descriptor, workerEnabled = true))
 
-            // Annotation nullability rejects @Nullable DTO component
-            assertThrows(IllegalArgumentException::class.java) {
-                BoundaryTypes.kindOfValue(loader.loadClass("unit.val.NullableRecord"))
-            }
-            assertThrows(IllegalArgumentException::class.java) {
-                BoundaryTypes.kindOfValue(loader.loadClass("unit.val.NullablePojo"))
-            }
+            // Nullable DTO components wrap in NullableT
+            val nullableRecord = BoundaryTypes.kindOfValue(loader.loadClass("unit.val.NullableRecord")) as BoundaryTypes.Kind.RecordT
+            assertEquals(BoundaryTypes.Kind.NullableT(BoundaryTypes.Kind.StringT), nullableRecord.components.single().kind)
+            val nullablePojo = BoundaryTypes.kindOfValue(loader.loadClass("unit.val.NullablePojo")) as BoundaryTypes.Kind.RecordT
+            assertEquals(BoundaryTypes.Kind.NullableT(BoundaryTypes.Kind.StringT), nullablePojo.components.single().kind)
             assertThrows(IllegalArgumentException::class.java) {
                 BoundaryTypes.kindOfValue(loader.loadClass("unit.val.RecursiveNode"))
             }
@@ -191,8 +189,9 @@ internal class RuntimePortalSchemaAndClassfileTest {
             assertThrows(IllegalArgumentException::class.java) {
                 BoundaryTypes.kindOfValue(java.io.File::class.java)
             }
+            assertEquals(BoundaryTypes.Kind.IntArrayT, BoundaryTypes.kindOfValue(IntArray::class.java))
             assertThrows(IllegalArgumentException::class.java) {
-                BoundaryTypes.kindOfValue(IntArray::class.java)
+                BoundaryTypes.kindOfValue(Array<String>::class.java)
             }
             assertThrows(IllegalArgumentException::class.java) {
                 BoundaryTypes.kindOfValue(Void.TYPE)

@@ -94,13 +94,30 @@ public object PortalWireSchema {
         when (kind) {
             is Kind.EnumT -> appendLine("$field enum=${kind.typeName.canonicalName}")
             is Kind.InputSnapshot -> appendLine("$field maxBytes=${kind.maximumBytes}")
+            is Kind.EmptyObjectT -> appendLine("$field object=${kind.typeName.canonicalName}")
             is Kind.RecordT -> {
                 appendLine("$field record=${kind.typeName.canonicalName}")
                 kind.components.forEach { component -> describeShape("$path.${component.name}", component.kind) }
             }
+            is Kind.SealedT -> {
+                appendLine("$field sealed=${kind.typeName.canonicalName}")
+                kind.subtypes.forEach { subtype -> describeShape("$path[${subtype.tag}]", subtype.kind) }
+            }
+            is Kind.NullableT -> {
+                appendLine(field)
+                describeShape("$path?", kind.element, nullable = true)
+            }
+            is Kind.OptionalT -> {
+                appendLine(field)
+                describeShape("$path<optional>", kind.element)
+            }
             is Kind.ListT -> {
                 appendLine(field)
                 describeShape("$path[]", kind.element)
+            }
+            is Kind.SetT -> {
+                appendLine(field)
+                describeShape("$path{}", kind.element)
             }
             is Kind.MapT -> {
                 appendLine(field)
@@ -109,7 +126,12 @@ public object PortalWireSchema {
             }
             Kind.BooleanT, Kind.ByteT, Kind.ShortT, Kind.IntT, Kind.LongT,
             Kind.FloatT, Kind.DoubleT, Kind.CharT, Kind.StringT, Kind.BytesT,
-            Kind.UuidT, Kind.InstantT, Kind.BigDecimalT, Kind.ReadFd, Kind.UnitT,
+            Kind.UuidT, Kind.InstantT, Kind.BigDecimalT,
+            Kind.LocalDateT, Kind.LocalTimeT, Kind.LocalDateTimeT,
+            Kind.OffsetDateTimeT, Kind.ZonedDateTimeT, Kind.DurationT, Kind.PeriodT,
+            Kind.UriT, Kind.BigIntegerT,
+            Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT,
+            Kind.ReadFd, Kind.UnitT,
             -> appendLine(field)
         }
     }
@@ -157,6 +179,7 @@ public object PortalWireSchema {
                 kind.wireNames.forEach { token(it) }
             }
             is Kind.InputSnapshot -> token(kind.maximumBytes.toString())
+            is Kind.EmptyObjectT -> token(kind.typeName.canonicalName)
             is Kind.RecordT -> {
                 token(kind.typeName.canonicalName)
                 token(kind.components.size.toString())
@@ -165,14 +188,30 @@ public object PortalWireSchema {
                     shape(component.kind)
                 }
             }
+            is Kind.SealedT -> {
+                token(kind.typeName.canonicalName)
+                token(kind.subtypes.size.toString())
+                kind.subtypes.forEach { subtype ->
+                    token(subtype.tag.toString())
+                    shape(subtype.kind)
+                }
+            }
+            is Kind.NullableT -> shape(kind.element)
+            is Kind.OptionalT -> shape(kind.element)
             is Kind.ListT -> shape(kind.element)
+            is Kind.SetT -> shape(kind.element)
             is Kind.MapT -> {
                 shape(kind.key)
                 shape(kind.value)
             }
             Kind.BooleanT, Kind.ByteT, Kind.ShortT, Kind.IntT, Kind.LongT,
             Kind.FloatT, Kind.DoubleT, Kind.CharT, Kind.StringT, Kind.BytesT,
-            Kind.UuidT, Kind.InstantT, Kind.BigDecimalT, Kind.ReadFd, Kind.UnitT,
+            Kind.UuidT, Kind.InstantT, Kind.BigDecimalT,
+            Kind.LocalDateT, Kind.LocalTimeT, Kind.LocalDateTimeT,
+            Kind.OffsetDateTimeT, Kind.ZonedDateTimeT, Kind.DurationT, Kind.PeriodT,
+            Kind.UriT, Kind.BigIntegerT,
+            Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT,
+            Kind.ReadFd, Kind.UnitT,
             -> Unit
         }
     }

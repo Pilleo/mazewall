@@ -105,6 +105,22 @@ class ResolvedPortalContractTest {
             }
         }
 
+    @Test
+    fun `nullable DTO member wraps component in NullableT`() {
+        val method =
+            ResolvedPortalContract
+                .compile(io.mazewall.portal.codegen.testapi.NullableMemberDtoService::class.java)
+                .methods
+                .single()
+        val recordKind =
+            assertIs<Kind.RecordT>(
+                method.request.parameters
+                    .single()
+                    .kind,
+            )
+        assertEquals(Kind.NullableT(Kind.StringT), recordKind.components.single().kind)
+    }
+
     private fun rejectedDtoCases(): List<RejectedDtoCase> =
         listOf(
             RejectedDtoCase(
@@ -119,15 +135,6 @@ class ResolvedPortalContractTest {
                     "AbstractDtoService.echo parameter dto",
                     "AbstractDtoService.echo.dto",
                     "abstract DTO io.mazewall.portal.codegen.testapi.AbstractDto is not constructible",
-                ),
-            ),
-            RejectedDtoCase(
-                label = "nullable DTO member is rejected during resolution with field path",
-                serviceClass = { io.mazewall.portal.codegen.testapi.NullableMemberDtoService::class.java },
-                expectedMessageParts = listOf(
-                    "NullableMemberDtoService.echo parameter dto field name",
-                    "NullableMemberDtoService.echo.dto.name",
-                    "nullable DTO components are not supported",
                 ),
             ),
             RejectedDtoCase(
