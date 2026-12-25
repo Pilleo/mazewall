@@ -46,8 +46,9 @@ int digit(char c) {
     if (c == '_') return 63;
     return -1;
 }
-bool decode(std::string_view in, std::string& out) {
-    if (in.empty() || in.size() > 5462 || in.size() % 4 == 1) return false;
+bool decode(std::string_view in, std::string& out, std::size_t max_decoded = 4096) {
+    const std::size_t max_encoded = (max_decoded * 4 + 2) / 3;
+    if (in.empty() || in.size() > max_encoded || in.size() % 4 == 1) return false;
     std::uint32_t accumulator = 0;
     unsigned bits = 0;
     std::string decoded;
@@ -59,7 +60,7 @@ bool decode(std::string_view in, std::string& out) {
         bits += 6;
         if (bits >= 8) { bits -= 8; decoded.push_back(static_cast<char>((accumulator >> bits) & 255)); }
     }
-    if ((bits && (accumulator & ((1u << bits) - 1u))) || decoded.size() > 4096 || !utf8(decoded)) return false;
+    if ((bits && (accumulator & ((1u << bits) - 1u))) || decoded.size() > max_decoded || !utf8(decoded)) return false;
     out = std::move(decoded);
     return true;
 }
@@ -179,7 +180,7 @@ bool parse_manifest_v2(const std::vector<std::vector<std::string>>& rows, std::s
         std::size_t count = 0;
         while (pos < rows.size() && rows[pos][0] == tag) {
             const auto* r = row(tag, 3);
-            if (!r || count >= 128 || (*r)[1] != std::to_string(count++) || !decode((*r)[2], value)) return false;
+            if (!r || count >= 128 || (*r)[1] != std::to_string(count++) || !decode((*r)[2], value, 65536)) return false;
             (std::string_view(tag) == "PROCESSARGV" ? parsed.process_args : parsed.jvm_args).push_back(value);
         }
         if (count == 0) return false;
@@ -189,7 +190,7 @@ bool parse_manifest_v2(const std::vector<std::vector<std::string>>& rows, std::s
     std::size_t artifact_count = 0;
     while (pos < rows.size() && rows[pos][0] == "ARTIFACT") {
         const auto* r = row("ARTIFACT", 8);
-        if (!r || artifact_count >= 128 || (*r)[1] != std::to_string(artifact_count)) return false;
+        if (!r || artifact_count >= 640 || (*r)[1] != std::to_string(artifact_count)) return false;
         const std::string& role_name = (*r)[2];
         const std::string& kind = (*r)[3];
         if (!role_name_valid(role_name) || (kind != "elf" && kind != "file")) return false;
@@ -223,7 +224,7 @@ bool parse_manifest_v2(const std::vector<std::vector<std::string>>& rows, std::s
     std::size_t cp_count = 0;
     while (pos < rows.size() && rows[pos][0] == "CLASSPATH") {
         const auto* r = row("CLASSPATH", 3);
-        if (!r || cp_count >= 64 || (*r)[1] != std::to_string(cp_count++)) return false;
+        if (!r || cp_count >= 512 || (*r)[1] != std::to_string(cp_count++)) return false;
         const std::string& role_name = (*r)[2];
         if (role_name == "release" || role_name == "modules") return false;
         const auto it = role_index.find(role_name);
@@ -242,7 +243,7 @@ bool parse_manifest_v2(const std::vector<std::vector<std::string>>& rows, std::s
     std::size_t witness_count = 0;
     while (pos < rows.size() && rows[pos][0] == "WITNESS") {
         const auto* r = row("WITNESS", 4);
-        if (!r || witness_count >= 64 || (*r)[1] != std::to_string(witness_count++)) return false;
+        if (!r || witness_count >= 512 || (*r)[1] != std::to_string(witness_count++)) return false;
         std::string class_name;
         if (!decode((*r)[2], class_name) || !class_name_valid(class_name)) return false;
         const std::string& role_name = (*r)[3];
@@ -332,12 +333,12 @@ bool parse_manifest_v2(const std::vector<std::vector<std::string>>& rows, std::s
 }
 }
 bool parse_manifest(std::string_view bytes, Manifest& result) {
-    if (bytes.empty() || bytes.size() > 262144 || bytes.back() != '\n'
+    if (bytes.empty() || bytes.size() > 1048576 || bytes.back() != '\n'
             || bytes.find('\r') != bytes.npos || bytes.find('\0') != bytes.npos) return false;
     std::vector<std::vector<std::string>> rows;
     while (!bytes.empty()) {
         const auto end = bytes.find('\n');
-        if (end == bytes.npos || end == 0 || end > 8192 || rows.size() >= 1024) return false;
+        if (end == bytes.npos || end == 0 || end > 87552 || rows.size() >= 4096) return false;
         for (char c : bytes.substr(0, end)) if (static_cast<unsigned char>(c) > 0x7f) return false;
         rows.push_back(split(bytes.substr(0, end)));
         bytes.remove_prefix(end + 1);
