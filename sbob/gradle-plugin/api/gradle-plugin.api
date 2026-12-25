@@ -96,6 +96,7 @@ public abstract class io/mazewall/sbob/gradle/ReconcileSbobTask : org/gradle/api
 	public abstract fun getAppPackages ()Lorg/gradle/api/provider/SetProperty;
 	public abstract fun getAssertVendor ()Lorg/gradle/api/provider/Property;
 	public abstract fun getContainerJarPath ()Lorg/gradle/api/provider/Property;
+	public abstract fun getContainerName ()Lorg/gradle/api/provider/Property;
 	public abstract fun getEntryClass ()Lorg/gradle/api/provider/Property;
 	public abstract fun getFailOnEscape ()Lorg/gradle/api/provider/Property;
 	public abstract fun getFormat ()Lorg/gradle/api/provider/Property;

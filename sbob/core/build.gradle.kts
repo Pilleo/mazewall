@@ -106,6 +106,7 @@ pitest {
             "io.mazewall.sbob.core.SbobCoreSoundnessRegressionTest",
             "io.mazewall.sbob.core.CorridorCompilationAdvisorTest",
             "io.mazewall.sbob.core.JvmEnricherReconcileParityTest",
+            "io.mazewall.sbob.core.MultiFormatReconcileParityTest",
             "io.mazewall.sbob.core.SinkSiteManifestAndReconcilerTest",
             "io.mazewall.sbob.core.SbobTamperRejectionTest",
             "io.mazewall.sbob.core.EdgeCasesAndCoverageTest",
