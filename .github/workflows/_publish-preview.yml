@@ -66,6 +66,7 @@ jobs:
                   :sbob:agent:publishMavenJavaPublicationToStagingRepository
                   :sbob:spring-boot:publishMavenJavaPublicationToStagingRepository
                   :sbob:adapters:publishMavenJavaPublicationToStagingRepository
+                  :sbob:micronaut:publishMavenJavaPublicationToStagingRepository
                   :enforcer:publishMavenJavaPublicationToStagingRepository
                   :profiler:publishMavenJavaPublicationToStagingRepository
                   --no-build-cache --no-configuration-cache --no-daemon --console=plain

@@ -92,6 +92,18 @@ val realMicronautCompileSupport: Configuration =
         isTransitive = false
     }
 
+val quarkusFastJarRuntime: Configuration =
+    configurations.create("quarkusFastJarRuntime") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+    }
+
+val helidonSeRuntime: Configuration =
+    configurations.create("helidonSeRuntime") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+    }
+
 abstract class AdaptersAgentBundleArgumentProvider : CommandLineArgumentProvider {
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
@@ -152,9 +164,21 @@ val micronautCompileSupportProvider =
         )
     }
 
+val quarkusFastJarRuntimeProvider =
+    objects.newInstance(AdaptersClasspathArgumentProvider::class.java).apply {
+        propertyName.set("sbob.quarkus.fastJarClasspath")
+        runtimeJars.from(quarkusFastJarRuntime)
+    }
+
+val helidonSeRuntimeProvider =
+    objects.newInstance(AdaptersClasspathArgumentProvider::class.java).apply {
+        propertyName.set("sbob.helidon.seClasspath")
+        runtimeJars.from(helidonSeRuntime)
+    }
+
 tasks.register<Test>("integrationTest") {
     group = "verification"
-    description = "Live kernel E2E tests for real Micronaut + Netty + Serde + binary JDBC under SBoB enforcement."
+    description = "Live kernel E2E tests for real Micronaut, Quarkus fast-jar, Helidon 4 SE, and GraalVM native parity under SBoB enforcement."
     val integrationSourceSet = sourceSets.named("integrationTest")
     testClassesDirs = integrationSourceSet.get().output.classesDirs
     classpath = integrationSourceSet.get().runtimeClasspath
@@ -162,6 +186,7 @@ tasks.register<Test>("integrationTest") {
     dependsOn(agentBundle)
     dependsOn(realMicronautCompileSupport)
     dependsOn(tasks.named("jar"))
+    dependsOn(":sbob:micronaut:jar")
     maxHeapSize = "1536m"
     systemProperty("junit.jupiter.execution.timeout.default", "4 m")
     systemProperty("mazewall.leakAudit.descendants", "false")
@@ -170,6 +195,8 @@ tasks.register<Test>("integrationTest") {
     jvmArgumentProviders.add(micronautProcessorProvider)
     jvmArgumentProviders.add(micronautAppRuntimeProvider)
     jvmArgumentProviders.add(micronautCompileSupportProvider)
+    jvmArgumentProviders.add(quarkusFastJarRuntimeProvider)
+    jvmArgumentProviders.add(helidonSeRuntimeProvider)
 }
 
 dependencies {
@@ -180,6 +207,7 @@ dependencies {
     micronautProcessor(platform(libs.micronaut.bom))
     micronautProcessor("io.micronaut:micronaut-inject-java")
     micronautProcessor("io.micronaut.serde:micronaut-serde-processor")
+    micronautProcessor(project(":sbob:micronaut"))
 
     realMicronautAppRuntime(platform(libs.micronaut.bom))
     realMicronautAppRuntime("io.micronaut:micronaut-http-server-netty")
@@ -187,8 +215,18 @@ dependencies {
     realMicronautAppRuntime("ch.qos.logback:logback-classic")
     realMicronautAppRuntime("org.xerial:sqlite-jdbc:3.55.0.0")
     realMicronautAppRuntime(project(":sbob:annotations"))
+    realMicronautAppRuntime(project(":sbob:micronaut"))
 
     realMicronautCompileSupport(project(":sbob:agent"))
+
+    quarkusFastJarRuntime(platform(libs.micronaut.bom))
+    quarkusFastJarRuntime("io.quarkus:quarkus-bootstrap-runner:3.40.2.1")
+    quarkusFastJarRuntime("io.netty:netty-codec-http")
+    quarkusFastJarRuntime("io.netty:netty-transport")
+    quarkusFastJarRuntime(project(":sbob:annotations"))
+
+    helidonSeRuntime("io.helidon.webserver:helidon-webserver:4.5.8")
+    helidonSeRuntime(project(":sbob:annotations"))
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(project(":test-support:shared"))
@@ -199,6 +237,7 @@ dependencies {
     "integrationTestImplementation"(project(":sbob:core"))
     "integrationTestImplementation"(project(":sbob:runtime"))
     "integrationTestImplementation"(project(":sbob:annotations"))
+    "integrationTestImplementation"("io.quarkus:quarkus-bootstrap-runner:3.40.2.1")
     "integrationTestImplementation"(platform(libs.junit.bom))
     "integrationTestImplementation"(libs.junit.jupiter)
     "integrationTestImplementation"(libs.junit.jupiter.params)

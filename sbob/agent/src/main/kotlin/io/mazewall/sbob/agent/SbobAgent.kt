@@ -332,7 +332,7 @@ public object SbobAgent {
             )
         }
 
-        appendBootstrapJars(instrumentation, strictJarRequirement = installNativeLibraryGuard)
+        appendBootstrapJars(flagInput.vmArgs, instrumentation, strictJarRequirement = installNativeLibraryGuard)
 
         val rawClasspath =
             options.classpathOverride
@@ -468,11 +468,12 @@ public object SbobAgent {
     }
 
     private fun appendBootstrapJars(
+        vmArgs: List<String>,
         instrumentation: Instrumentation,
         strictJarRequirement: Boolean,
     ) {
         try {
-            SbobPremain.appendRequiredBootstrapJars(instrumentation, strictJarRequirement, "haltOnFailure=false")
+            SbobPremain.appendRequiredBootstrapJars(vmArgs, instrumentation, strictJarRequirement, "haltOnFailure=false")
         } catch (ex: IllegalStateException) {
             throw SbobFailureException(
                 ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,

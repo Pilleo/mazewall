@@ -166,9 +166,24 @@
   {
     "id": "builtin:io.netty:netty-common",
     "module": "io.netty:netty-common",
-    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_FS_WRITE_MUTATE", "JVM_EFFECT_NATIVE_LIB_LOAD"],
-    "steadyStateEffects": ["JVM_EFFECT_FS_READ"],
-    "rationale": "Netty common loads native libs at startup; excludes macOS-only NativeLibraryLoader#tryExec and BSD sysctl PROCESS_EXEC"
+    "ceilingEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_FS_WRITE_MUTATE",
+      "JVM_EFFECT_NET_BIND_LISTEN",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_DATAGRAM",
+      "JVM_EFFECT_NET_UNIX_SOCKET",
+      "JVM_EFFECT_NATIVE_LIB_LOAD"
+    ],
+    "steadyStateEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_DATAGRAM",
+      "JVM_EFFECT_NET_UNIX_SOCKET"
+    ],
+    "rationale": "Netty common loads native libs at startup and wraps socket accept/bind/connect/DNS helpers in SocketUtils; excludes macOS-only NativeLibraryLoader#tryExec and BSD sysctl PROCESS_EXEC"
   },
   {
     "id": "builtin:io.netty:netty-buffer",
@@ -707,5 +722,45 @@
     "packagePrefixes": ["org/jboss/logmanager/"],
     "ceilingEffects": ["JVM_EFFECT_FS_READ"],
     "rationale": "JBoss LogManager reads logging configuration; file writes are added by LoggingConfigAnalyzer when configured"
+  },
+  {
+    "id": "builtin:io.quarkus:quarkus-bootstrap-runner",
+    "module": "io.quarkus:quarkus-bootstrap-runner",
+    "packagePrefixes": ["io/quarkus/bootstrap/"],
+    "ceilingEffects": ["JVM_EFFECT_FS_READ"],
+    "rationale": "Quarkus bootstrap runner loads fast-jar bytecode and serialized application metadata from disk without network, exec, or native loading"
+  },
+  {
+    "id": "builtin:io.quarkus:quarkus-classloader-commons",
+    "module": "io.quarkus:quarkus-classloader-commons",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ"],
+    "rationale": "Quarkus classloader commons reads class and resource entries from sealed archives without network, exec, or native loading"
+  },
+  {
+    "id": "builtin:io.smallrye.common:smallrye-common-io",
+    "module": "io.smallrye.common:smallrye-common-io",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_FS_WRITE_MUTATE"],
+    "rationale": "SmallRye Common IO provides local filesystem and archive path helpers without network, exec, or native loading"
+  },
+  {
+    "id": "builtin:io.helidon.common:helidon-common-socket",
+    "module": "io.helidon.common:helidon-common-socket",
+    "packagePrefixes": ["io/helidon/common/socket/"],
+    "ceilingEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_FS_WRITE_MUTATE",
+      "JVM_EFFECT_NET_BIND_LISTEN",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_UNIX_SOCKET"
+    ],
+    "steadyStateEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_FS_WRITE_MUTATE",
+      "JVM_EFFECT_NET_ACCEPT",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_UNIX_SOCKET"
+    ],
+    "rationale": "Helidon common socket layer binds listeners during startup and drops NET_BIND_LISTEN in steady state"
   }
 ]

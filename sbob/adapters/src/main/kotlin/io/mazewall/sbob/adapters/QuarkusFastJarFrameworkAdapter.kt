@@ -40,6 +40,13 @@ public class QuarkusFastJarFrameworkAdapter : SbobFrameworkAdapter {
                     name.startsWith(RUNNER_PREFIX) || isQuarkusGizmoGenerated(name)
                 }
         val launcherMain = universe.mainAttributes["Main-Class"]?.takeIf(String::isNotBlank) ?: entryInternal.replace('/', '.')
+        val launcherInternal = launcherMain.replace('.', '/')
+        val bootstrapRunnerClasses =
+            (universe.appClassNames + universe.libraryClassNames)
+                .filterTo(sortedSetOf()) { name ->
+                    name.startsWith(BOOTSTRAP_RUNNER_PREFIX) || name == launcherInternal
+                }.filterTo(sortedSetOf()) { universe.findClassBytes(it) != null }
+        val phaseARoots = (generatedRoots + bootstrapRunnerClasses).toSortedSet()
         return FrameworkContribution(
             entryClassInternal = entryInternal,
             launcherMainClass = launcherMain,
@@ -49,12 +56,14 @@ public class QuarkusFastJarFrameworkAdapter : SbobFrameworkAdapter {
                     "framework" to "quarkus",
                     "wiringModel" to "gizmo-build-time",
                 ),
-            phaseARootClasses = generatedRoots,
-            phaseAInstantiatedClasses = generatedRoots,
+            phaseARootClasses = phaseARoots,
+            phaseAInstantiatedClasses = phaseARoots,
             exemptReflectiveBootstrapOwners =
                 setOf(
                     APPLICATION_IMPL_INTERNAL,
                     QUARKUS_ENTRY_POINT_INTERNAL,
+                    RUNNER_CLASS_LOADER_INTERNAL,
+                    SERIALIZED_APPLICATION_INTERNAL,
                     SMALLRYE_CONFIG_BUILDER_INTERNAL,
                     ARC_CONTAINER_IMPL_INTERNAL,
                 ),
@@ -98,10 +107,12 @@ public class QuarkusFastJarFrameworkAdapter : SbobFrameworkAdapter {
     private companion object {
         const val ADAPTER_PRIORITY = 90
         const val RUNNER_PREFIX = "io/quarkus/runner/"
-        const val BOOTSTRAP_RUNNER_PREFIX = "io/quarkus/bootstrap/runner/"
+        const val BOOTSTRAP_RUNNER_PREFIX = "io/quarkus/bootstrap/"
         const val GENERATED_MAIN_INTERNAL = "io/quarkus/runner/GeneratedMain"
         const val APPLICATION_IMPL_INTERNAL = "io/quarkus/runner/ApplicationImpl"
         const val QUARKUS_ENTRY_POINT_INTERNAL = "io/quarkus/bootstrap/runner/QuarkusEntryPoint"
+        const val RUNNER_CLASS_LOADER_INTERNAL = "io/quarkus/bootstrap/runner/RunnerClassLoader"
+        const val SERIALIZED_APPLICATION_INTERNAL = "io/quarkus/bootstrap/runner/SerializedApplication"
         const val SMALLRYE_CONFIG_BUILDER_INTERNAL = "io/smallrye/config/SmallRyeConfigBuilder"
         const val ARC_CONTAINER_IMPL_INTERNAL = "io/quarkus/arc/impl/ArcContainerImpl"
         const val QUARKUS_APP_DAT = "quarkus/quarkus-application.dat"

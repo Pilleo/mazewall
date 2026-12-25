@@ -198,6 +198,7 @@ val verifyGradleReproducibility =
                 "sbob/agent/gradle.lockfile",
                 "sbob/spring-boot/gradle.lockfile",
                 "sbob/adapters/gradle.lockfile",
+                "sbob/micronaut/gradle.lockfile",
             ).map(layout.projectDirectory::file) + springLockfiles.filter { it.asFile.isFile }
         lockfiles.from(expectedLockfiles)
         libraryLockfiles.from(
@@ -218,6 +219,7 @@ val verifyGradleReproducibility =
                 "sbob/agent/gradle.lockfile",
                 "sbob/spring-boot/gradle.lockfile",
                 "sbob/adapters/gradle.lockfile",
+                "sbob/micronaut/gradle.lockfile",
             ).map(layout.projectDirectory::file) + springLockfiles,
         )
         stampFile.set(layout.buildDirectory.file("verification-stamps/gradle-reproducibility.stamp"))
@@ -520,6 +522,7 @@ val validateDocRefs =
                 "sbob/agent/src",
                 "sbob/spring-boot/src",
                 "sbob/adapters/src",
+                "sbob/micronaut/src",
                 "integrations/spring",
                 "demos",
             )

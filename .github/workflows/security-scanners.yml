@@ -118,6 +118,7 @@ jobs:
                       :sbob:graalvm-feature:compileJava \
                       :sbob:spring-boot:compileJava \
                       :sbob:adapters:compileKotlin \
+                      :sbob:micronaut:compileJava \
                       --no-daemon --no-build-cache --no-configuration-cache --console=plain
                   ./gradlew -p tools/ci compileKotlin --no-daemon --no-build-cache --no-configuration-cache --console=plain
             - name: Build Native C++ Targets for CodeQL
