@@ -42,12 +42,25 @@ public class NativeMapping(
             val segment: ManagedSegment,
         ) : MappingState,
             AutoCloseable {
+            // SUPPRESSION-RATIONALE: [cleanup-boundary] Ownership transfers to Closing; closed before munmap(2) in NativeMapping.close().
+            @Suppress("MissingUseCall")
+            fun beginClosing(): Closing = Closing(arena)
+
             override fun close() {
                 arena.close()
             }
         }
 
-        data object Closing : MappingState
+        class Closing(
+            private val pendingArena: NativeArena,
+        ) : MappingState,
+            AutoCloseable {
+            override fun close() {
+                pendingArena.close()
+            }
+        }
+
+        data object ClosingReady : MappingState
 
         data object Unmapped : MappingState
     }
@@ -85,7 +98,7 @@ public class NativeMapping(
                         }
                     }
                 }
-                MappingState.Closing, MappingState.Unmapped -> error("NativeMapping is closed")
+                is MappingState.Closing, MappingState.ClosingReady, MappingState.Unmapped -> error("NativeMapping is closed")
             }
         return segment.asReadOnlyByteBuffer()
     }
@@ -95,10 +108,19 @@ public class NativeMapping(
         when (val current = state) {
             MappingState.Unmapped -> return
             is MappingState.Viewing -> {
-                state = MappingState.Closing
-                current.close()
+                // SUPPRESSION-RATIONALE: [cleanup-boundary] Stored in `state` before close() so retries still reject new views and close the arena before munmap(2).
+                @Suppress("MissingUseCall")
+                val closing = current.beginClosing()
+                state = closing
+                closing.close()
+                state = MappingState.ClosingReady
             }
-            MappingState.Open, MappingState.Closing -> state = MappingState.Closing
+            is MappingState.Closing -> {
+                current.close()
+                state = MappingState.ClosingReady
+            }
+            MappingState.Open -> state = MappingState.ClosingReady
+            MappingState.ClosingReady -> Unit
         }
         val nr = Syscall.MUNMAP.numberFor(Arch.current()).toLong()
         when (val result = native.syscall(nr, NativeArg.LongArg(address), NativeArg.LongArg(length))) {
