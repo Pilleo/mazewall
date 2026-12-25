@@ -85,9 +85,11 @@ internal data class PrunePlan(
 
 internal object MasterCachePruner {
     const val DEFAULT_MIN_AGE_MINUTES = 30L
-    const val HIGH_WATER_MARK_BYTES = 6_000_000_000L
+    const val HIGH_WATER_MARK_BYTES = 8_000_000_000L
     const val WARN_THRESHOLD_BYTES = 8_500_000_000L
-    const val OPAQUE_MIN_AGE_HOURS = 1L
+    const val OPAQUE_MIN_AGE_HOURS = 24L
+    const val OPAQUE_REFERENCE_WINDOW_MINUTES = 45L
+    internal val WRITER_GRADLE_HOME_JOBS: Set<String> = setOf("core-quality", "integrations-and-consumers")
 
     private val CONTAINER_BUILD_CACHE_RE =
         Regex("""^container-gradle-build-cache-v2-([^-]+)-([^-]+)-([0-9a-f]{16})-[0-9a-f]+-[0-9a-f]+-[0-9a-f]{40}$""")
@@ -121,13 +123,9 @@ internal object MasterCachePruner {
         "setup-go-",
     )
 
-    internal fun opaqueMinKeep(familyName: String): Int =
-        when (familyName) {
-            "gradle-build-cache-v2",
-            "gradle-transforms-v2",
-            -> 2
-            else -> 1
-        }
+    internal fun opaqueMinKeep(
+        @Suppress("UNUSED_PARAMETER") familyName: String,
+    ): Int = WRITER_GRADLE_HOME_JOBS.size
 
     private val ENTRY_RECENCY_DESC: Comparator<ActionsCacheEntry> =
         compareByDescending<ActionsCacheEntry> { it.createdAt }
@@ -161,12 +159,15 @@ internal object MasterCachePruner {
         }
         GRADLE_HOME_RE.matchEntire(key)?.let { m ->
             val (osArch, job) = m.destructured
+            if (job !in WRITER_GRADLE_HOME_JOBS) {
+                return CacheFamily.Retired(familyName = "gradle-home-v2-readonly")
+            }
             return CacheFamily.Partitioned(
                 familyName = "gradle-home-v2",
                 bucketKey = "$osArch|$job",
                 keepPerBucket = 1,
-                maxBuckets = 4,
-                deadBucketDays = 3L,
+                maxBuckets = WRITER_GRADLE_HOME_JOBS.size,
+                deadBucketDays = 7L,
             )
         }
         CODEQL_TRAP_RE.matchEntire(key)?.let { m ->
@@ -222,14 +223,21 @@ internal object MasterCachePruner {
         decisions.addAll(evaluatePartitioned(classified, now, minAgeMinutes))
 
         val explicitReclaimable = decisions.filter { it.delete }.sumOf { it.entry.sizeInBytes }
-        val bytesAfterExplicit = totalRepoBytesBefore - explicitReclaimable
+        val defaultBytesAfterExplicit = (totalDefaultBytesBefore - explicitReclaimable).coerceAtLeast(0L)
+        val keptHomeWindowStart: Instant? =
+            decisions
+                .asSequence()
+                .filter { !it.delete && it.family.familyName == "gradle-home-v2" }
+                .minOfOrNull { it.entry.createdAt }
+                ?.minus(Duration.ofMinutes(OPAQUE_REFERENCE_WINDOW_MINUTES))
 
         decisions.addAll(
             evaluateOpaqueGradleSubcaches(
                 classified = classified,
                 now = now,
-                bytesAfterExplicit = bytesAfterExplicit,
+                defaultBytesAfterExplicit = defaultBytesAfterExplicit,
                 highWaterMarkBytes = highWaterMarkBytes,
+                keptHomeWindowStart = keptHomeWindowStart,
             ),
         )
 
@@ -381,8 +389,9 @@ internal object MasterCachePruner {
     private fun evaluateOpaqueGradleSubcaches(
         classified: List<Pair<ActionsCacheEntry, CacheFamily>>,
         now: Instant,
-        bytesAfterExplicit: Long,
+        defaultBytesAfterExplicit: Long,
         highWaterMarkBytes: Long,
+        keptHomeWindowStart: Instant?,
     ): List<CacheDecision> {
         val decisions = mutableListOf<CacheDecision>()
         val byFamily =
@@ -399,16 +408,23 @@ internal object MasterCachePruner {
             val sorted = items.sortedWith { a, b -> OPAQUE_RECENCY_DESC.compare(a.first, b.first) }
             for ((idx, pair) in sorted.withIndex()) {
                 val (entry, fam) = pair
-                if (idx < minKeep || !isOlderThan(entry, now, minOpaqueAge)) {
+                val inKeptHomeWindow =
+                    keptHomeWindowStart != null &&
+                        (!entry.createdAt.isBefore(keptHomeWindowStart) || !entry.lastAccessedAt.isBefore(keptHomeWindowStart))
+                if (idx < minKeep || !isOlderThan(entry, now, minOpaqueAge) || inKeptHomeWindow) {
                     protectedKeys.add(entry.id)
+                    val reason =
+                        when {
+                            idx < minKeep -> "top-$minKeep in $familyName"
+                            !isOlderThan(entry, now, minOpaqueAge) -> "< ${OPAQUE_MIN_AGE_HOURS}h age floor in $familyName"
+                            else -> "within kept gradle-home-v2 reference window in $familyName"
+                        }
                     decisions.add(
                         CacheDecision(
                             entry,
                             fam,
                             delete = false,
-                            PruneDecisionReason.KeepLatest(
-                                if (idx < minKeep) "top-$minKeep in $familyName" else "< ${OPAQUE_MIN_AGE_HOURS}h age floor in $familyName",
-                            ),
+                            PruneDecisionReason.KeepLatest(reason),
                         ),
                     )
                 } else {
@@ -417,8 +433,8 @@ internal object MasterCachePruner {
             }
         }
 
-        // Only trim eligible old opaque sub-caches (oldest-accessed first) if still above high-water mark.
-        var projected = bytesAfterExplicit
+        // Only trim eligible old opaque sub-caches (oldest-accessed first) if default-branch bytes remain above high-water mark.
+        var projected = defaultBytesAfterExplicit
         val orderedOverflow =
             overflowCandidates.sortedWith(
                 compareBy<Pair<ActionsCacheEntry, CacheFamily.OpaqueGradleSubcache>> { it.first.lastAccessedAt }
