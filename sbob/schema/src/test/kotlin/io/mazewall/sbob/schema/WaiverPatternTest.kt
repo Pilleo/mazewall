@@ -116,4 +116,135 @@ class WaiverPatternTest {
         assertTrue(Sha256.isValidHex(a.auditDigest()))
         assertNotEquals(a.auditDigest(), a.copy(steadyStateEffects = emptySet()).auditDigest())
     }
+
+    @Test
+    fun `scope waivers require exact signature empty allowedTargets no preInit and non-blank justification`() {
+        val sig = "com/acme/Svc#run(Ljava/lang/String;)Ljava/lang/String;"
+        val validAsync =
+            SbobWaivers.WaiverEntry(
+                id = "W-ASYNC",
+                caller = sig,
+                escapeKind = EscapeKind.SCOPE_ASYNC_ESCAPE,
+                declaredEffects = setOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP),
+                justification = "approved async handoff",
+            )
+        val validHandle =
+            SbobWaivers.WaiverEntry(
+                id = "W-HANDLE",
+                caller = sig,
+                escapeKind = EscapeKind.SCOPE_LIVE_HANDLE_OR_POOL,
+                justification = "approved borrowed stream",
+            )
+        val roundTripped = SbobWaivers.fromYaml(SbobWaivers(waivers = listOf(validAsync, validHandle)).toYaml())
+        assertEquals(listOf(validAsync, validHandle), roundTripped.waivers)
+        assertTrue(validAsync.matchesCaller(sig))
+        assertFalse(validAsync.matchesCaller("com/acme/Svc#other()V"))
+
+        assertInvalid {
+            SbobWaivers.WaiverEntry(
+                id = "W-BAD-WILD-CLS",
+                caller = "com/acme/Svc#*",
+                escapeKind = EscapeKind.SCOPE_ASYNC_ESCAPE,
+                justification = "no wildcards",
+            )
+        }
+        assertInvalid {
+            SbobWaivers.WaiverEntry(
+                id = "W-BAD-WILD-PKG",
+                caller = "com/acme/" + "**",
+                escapeKind = EscapeKind.SCOPE_LIVE_HANDLE_OR_POOL,
+                justification = "no wildcards",
+            )
+        }
+        assertInvalid {
+            SbobWaivers.WaiverEntry(
+                id = "W-BAD-SHORT",
+                caller = "com/acme/Svc#run",
+                escapeKind = EscapeKind.SCOPE_ASYNC_ESCAPE,
+                justification = "missing desc",
+            )
+        }
+        assertInvalid {
+            SbobWaivers.WaiverEntry(
+                id = "W-BAD-NO-HASH",
+                caller = "com/acme/Svc.run()V",
+                escapeKind = EscapeKind.SCOPE_ASYNC_ESCAPE,
+                justification = "missing hash",
+            )
+        }
+        assertInvalid {
+            SbobWaivers.WaiverEntry(
+                id = "W-BAD-EMPTY-OWNER",
+                caller = "#run()V",
+                escapeKind = EscapeKind.SCOPE_ASYNC_ESCAPE,
+                justification = "empty owner",
+            )
+        }
+        assertInvalid {
+            SbobWaivers.WaiverEntry(
+                id = "W-BAD-EMPTY-NAME",
+                caller = "com/acme/Svc#()V",
+                escapeKind = EscapeKind.SCOPE_ASYNC_ESCAPE,
+                justification = "empty name",
+            )
+        }
+        assertInvalid {
+            SbobWaivers.WaiverEntry(
+                id = "W-BAD-EMPTY-RET",
+                caller = "com/acme/Svc#run()",
+                escapeKind = EscapeKind.SCOPE_ASYNC_ESCAPE,
+                justification = "empty return",
+            )
+        }
+        assertInvalid {
+            SbobWaivers.WaiverEntry(
+                id = "W-BAD-NO-CLOSE",
+                caller = "com/acme/Svc#run(V",
+                escapeKind = EscapeKind.SCOPE_ASYNC_ESCAPE,
+                justification = "missing close paren",
+            )
+        }
+        assertInvalid {
+            SbobWaivers.WaiverEntry(
+                id = "W-BAD-STAR",
+                caller = "com/acme/Svc#run*(I)V",
+                escapeKind = EscapeKind.SCOPE_ASYNC_ESCAPE,
+                justification = "wildcard char",
+            )
+        }
+        assertInvalid {
+            SbobWaivers.WaiverEntry(
+                id = "W-BAD-SPACE",
+                caller = "com/acme/Svc#run (I)V",
+                escapeKind = EscapeKind.SCOPE_ASYNC_ESCAPE,
+                justification = "whitespace",
+            )
+        }
+        assertInvalid {
+            SbobWaivers.WaiverEntry(
+                id = "W-BAD-TARGETS",
+                caller = sig,
+                escapeKind = EscapeKind.SCOPE_ASYNC_ESCAPE,
+                allowedTargets = listOf("com/acme/Other"),
+                justification = "targets forbidden",
+            )
+        }
+        assertInvalid {
+            SbobWaivers.WaiverEntry(
+                id = "W-BAD-PREINIT",
+                caller = sig,
+                escapeKind = EscapeKind.SCOPE_LIVE_HANDLE_OR_POOL,
+                justification = "preinit forbidden",
+                phase0PreInitClass = "com/acme/Init",
+            )
+        }
+        assertInvalid {
+            SbobWaivers.WaiverEntry(
+                id = "W-BAD-BLANK-JUST",
+                caller = sig,
+                escapeKind = EscapeKind.SCOPE_ASYNC_ESCAPE,
+                justification = "   ",
+            )
+        }
+    }
 }

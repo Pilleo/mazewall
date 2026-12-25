@@ -34,8 +34,9 @@ internal class RtaPassRunner(
     private val phase0ClinitSkipClasses: Set<String> = emptySet(),
     private val readOnlySummaries: Boolean = false,
     private val recordWitnessParents: Boolean = !steadyStateNativeOnly,
+    private val recordGraphDetails: Boolean = !steadyStateNativeOnly,
+    private val dispatchRootVirtually: Boolean = false,
 ) {
-    private val recordGraphDetails: Boolean = !steadyStateNativeOnly
     private val hierarchy = ctx.hierarchy
     private val jdkIndex = ctx.jdkIndex
     private val reachability = ctx.reachability
@@ -82,7 +83,18 @@ internal class RtaPassRunner(
             }
         }
         for (root in roots) {
-            enqueueMethod(root, null)
+            if (dispatchRootVirtually) {
+                seedVirtualRoot(
+                    root = root,
+                    hierarchy = hierarchy,
+                    recordGraphDetails = recordGraphDetails,
+                    callEdges = callEdges,
+                    enqueue = ::enqueueMethod,
+                    dispatch = ::dispatchVirtual,
+                )
+            } else {
+                enqueueMethod(root, null)
+            }
         }
         while (queue.isNotEmpty()) {
             val method = queue.removeFirst()
@@ -110,7 +122,7 @@ internal class RtaPassRunner(
         caller: MethodSignature?,
     ) {
         initializeClass(sig.owner, caller)
-        if (recordGraphDetails && caller != null) {
+        if (recordGraphDetails && caller != null && caller != sig) {
             callEdges.computeIfAbsent(caller) { LinkedHashSet() }.add(sig)
         }
         if (visited.add(sig)) {

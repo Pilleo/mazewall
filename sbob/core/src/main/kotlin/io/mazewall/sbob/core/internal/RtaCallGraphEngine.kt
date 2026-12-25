@@ -40,6 +40,8 @@ internal object RtaCallGraphEngine {
         val phaseASinkSites: List<RawSinkSite> = emptyList(),
         val phaseBSinkSites: List<RawSinkSite> = emptyList(),
         val appToLibraryEdges: List<AppLibraryBoundaryEdge> = emptyList(),
+        val phase0SplitClasses: Set<String> = emptySet(),
+        val phase0ClinitSkipClasses: Set<String> = emptySet(),
     )
 
     data class RtaCallGraphView(
@@ -147,26 +149,7 @@ internal object RtaCallGraphEngine {
                 .collectPhase0PreInitClasses(passA.reachableClasses, nativeMethods, waivers)
                 .filter { hierarchy.modelOf(it) != null }
                 .toSortedSet()
-        val view =
-            RtaCallGraphView(
-                reachableClasses = passA.reachableClasses,
-                phaseAMethods = passA.visitedMethods,
-                phaseBMethods = passB.visitedMethods,
-                callEdges = passA.callEdges,
-                instantiatedTypes = passA.instantiatedTypes,
-                dynamicProxyTuples =
-                    passA.proxyTuples +
-                        ClassStructureTypeExtractor.collectAnnotationProxyTuples(
-                            passA.reachableClasses,
-                            hierarchy,
-                            appGraph.synthesizedAnnotationInterfaces,
-                        ),
-                lambdaHostClasses = passA.lambdaHosts,
-                phase0PreInitClasses = preInit,
-                methodEffectsMap = passA.methodEffects,
-                witnessParents = passA.witnessParents,
-                nativeMethods = nativeMethods,
-            )
+        val view = buildRtaCallGraphView(passA, passB, nativeMethods, preInit, appGraph, hierarchy)
         return AnalysisOutcome(
             callGraph = view,
             phaseAEffects = phaseAEffects,
@@ -178,8 +161,46 @@ internal object RtaCallGraphEngine {
             phaseASinkSites = passA.rawSinkSites,
             phaseBSinkSites = passB.rawSinkSites,
             appToLibraryEdges = passA.appToLibraryEdges,
+            phase0SplitClasses = phase0SplitClasses,
+            phase0ClinitSkipClasses = phase0ClinitSkipClasses,
         )
     }
+
+    private fun buildRtaCallGraphView(
+        passA: RtaPassOutput,
+        passB: RtaPassOutput,
+        nativeMethods: Set<MethodSignature>,
+        preInit: Set<String>,
+        appGraph: UniversalEntrypointExtractor.ExtractedApplicationGraph,
+        hierarchy: HierarchyIndex,
+    ): RtaCallGraphView =
+        RtaCallGraphView(
+            reachableClasses = passA.reachableClasses,
+            phaseAMethods = passA.visitedMethods,
+            phaseBMethods = passB.visitedMethods,
+            callEdges = passA.callEdges,
+            instantiatedTypes = passA.instantiatedTypes,
+            dynamicProxyTuples =
+                passA.proxyTuples +
+                    ClassStructureTypeExtractor.collectAnnotationProxyTuples(
+                        passA.reachableClasses,
+                        hierarchy,
+                        appGraph.synthesizedAnnotationInterfaces,
+                    ),
+            lambdaHostClasses = passA.lambdaHosts,
+            phase0PreInitClasses = preInit,
+            methodEffectsMap = passA.methodEffects,
+            witnessParents = passA.witnessParents,
+            nativeMethods = nativeMethods,
+        )
+
+    data class SliceOptions(
+        val phase0SkipClasses: Set<String> = emptySet(),
+        val phase0ClinitSkipClasses: Set<String> = emptySet(),
+        val recordLocalCallEdges: Boolean = false,
+        val dispatchRootVirtually: Boolean = false,
+        val appClasses: Set<String> = emptySet(),
+    )
 
     /** Computes bean-scoped local RTA reachable effects starting from a single enclave [entrypoint]. */
     fun sliceLocalSubgraph(
@@ -192,6 +213,7 @@ internal object RtaCallGraphEngine {
         librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries = LibraryCapabilityResolver.ResolvedLibrarySummaries.EMPTY,
         syntheticEdges: Map<MethodSignature, List<String>> = emptyMap(),
         frameworkHooks: FrameworkAnalyzerHooks = FrameworkAnalyzerHooks.EMPTY,
+        options: SliceOptions = SliceOptions(),
     ): Set<JvmEffect> =
         sliceLocalSubgraphDetailed(
             entrypoint = entrypoint,
@@ -203,11 +225,12 @@ internal object RtaCallGraphEngine {
             librarySummaries = librarySummaries,
             syntheticEdges = syntheticEdges,
             frameworkHooks = frameworkHooks,
+            options = options,
         ).effects
 
     /**
-     * Computes an O(V) local subgraph slice returning spanning-tree [LocalSliceOutcome.witnessParents]
-     * and recorded [LocalSliceOutcome.rawSinkSites] without materializing full `callEdges`.
+     * Computes a local subgraph slice returning spanning-tree [LocalSliceOutcome.witnessParents],
+     * recorded [LocalSliceOutcome.rawSinkSites], and optionally full local `callEdges` and method details.
      */
     fun sliceLocalSubgraphDetailed(
         entrypoint: MethodSignature,
@@ -219,6 +242,7 @@ internal object RtaCallGraphEngine {
         librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries = LibraryCapabilityResolver.ResolvedLibrarySummaries.EMPTY,
         syntheticEdges: Map<MethodSignature, List<String>> = emptyMap(),
         frameworkHooks: FrameworkAnalyzerHooks = FrameworkAnalyzerHooks.EMPTY,
+        options: SliceOptions = SliceOptions(),
     ): LocalSliceOutcome {
         val ctx =
             RtaPassContext(
@@ -228,7 +252,7 @@ internal object RtaCallGraphEngine {
                 syntheticEdges = syntheticEdges,
                 waivers = waivers,
                 seeds = RtaPassSeeds.NONE,
-                appClasses = emptySet(),
+                appClasses = options.appClasses,
                 librarySummaries = librarySummaries,
                 isolatedBuildToolClassPrefixes = frameworkHooks.isolatedBuildToolClassPrefixes,
                 exemptReflectiveBootstrapOwners = frameworkHooks.exemptReflectiveBootstrapOwners,
@@ -239,9 +263,22 @@ internal object RtaCallGraphEngine {
                 ctx,
                 initialInstantiated = processInstantiated,
                 steadyStateNativeOnly = true,
+                phase0SkipClasses = options.phase0SkipClasses,
+                phase0ClinitSkipClasses = options.phase0ClinitSkipClasses,
                 readOnlySummaries = true,
                 recordWitnessParents = true,
+                recordGraphDetails = options.recordLocalCallEdges,
+                dispatchRootVirtually = options.dispatchRootVirtually,
             ).run(setOf(entrypoint))
-        return LocalSliceOutcome(out.effects, out.witnessParents, out.rawSinkSites)
+        return LocalSliceOutcome(
+            effects = out.effects,
+            witnessParents = out.witnessParents,
+            rawSinkSites = out.rawSinkSites,
+            visitedMethods = out.visitedMethods,
+            callEdges = out.callEdges,
+            methodEffects = out.methodEffects,
+            nativeMethods = out.nativeMethods,
+            escapeFindings = out.escapeFindings,
+        )
     }
 }

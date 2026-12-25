@@ -62,6 +62,7 @@ public data class SbobWaivers(
     ) {
         init {
             validateCallerPattern()
+            validateScopeWaiverFields()
             val steady = steadyStateEffects
             if (steady != null && !declaredEffects.containsAll(steady)) {
                 throw invalidConfig(
@@ -117,6 +118,24 @@ public data class SbobWaivers(
                 }
             }
         }
+
+        private fun validateScopeWaiverFields() {
+            if (!isScopeEscapeKind(escapeKind)) {
+                return
+            }
+            requireConfig(isExactMethodSignature(caller)) {
+                "Waiver '$id': ${escapeKind.name} caller '$caller' must be an exact method signature (owner#name(desc)ret)"
+            }
+            requireConfig(allowedTargets.isEmpty()) {
+                "Waiver '$id': ${escapeKind.name} must not declare allowedTargets"
+            }
+            requireConfig(phase0PreInitClass == null) {
+                "Waiver '$id': ${escapeKind.name} must not declare phase0PreInitClass"
+            }
+            requireConfig(justification.isNotBlank()) {
+                "Waiver '$id': ${escapeKind.name} requires a non-blank justification"
+            }
+        }
     }
 
     /** Encodes waiver configuration to deterministic YAML. */
@@ -132,6 +151,23 @@ public data class SbobWaivers(
         private const val CLASS_WILDCARD_SUFFIX = "#*"
         private const val PREFIX_WILDCARD_SUFFIX = "/**"
         private const val MIN_PREFIX_SEGMENTS = 2
+
+        private fun isScopeEscapeKind(kind: EscapeKind): Boolean = kind == EscapeKind.SCOPE_ASYNC_ESCAPE || kind == EscapeKind.SCOPE_LIVE_HANDLE_OR_POOL
+
+        private fun isExactMethodSignature(raw: String): Boolean {
+            if (raw.any { it.isWhitespace() || it == '*' }) {
+                return false
+            }
+            val hashIdx = raw.indexOf('#')
+            val openIdx = if (hashIdx >= 0) raw.indexOf('(', hashIdx + 1) else -1
+            val closeIdx = if (openIdx >= 0) raw.indexOf(')', openIdx + 1) else -1
+            val hasValidDelimiters = hashIdx > 0 && openIdx > hashIdx + 1 && closeIdx > openIdx
+            return hasValidDelimiters &&
+                raw.substring(closeIdx + 1).isNotBlank() &&
+                raw.indexOf('#', hashIdx + 1) == -1 &&
+                raw.indexOf('(', openIdx + 1) == -1 &&
+                raw.indexOf(')', closeIdx + 1) == -1
+        }
 
         private fun requireConfig(
             condition: Boolean,

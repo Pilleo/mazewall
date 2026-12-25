@@ -22,12 +22,16 @@ public abstract class io/mazewall/sbob/gradle/ExplainSbobTask : org/gradle/api/D
 	public abstract fun getMaxWitnessesPerEffect ()Lorg/gradle/api/provider/Property;
 	public abstract fun getMetadataRepos ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getObserveReports ()Lorg/gradle/api/file/ConfigurableFileCollection;
+	public abstract fun getOptionTargets ()Lorg/gradle/api/provider/ListProperty;
 	public abstract fun getPackagingLayout ()Lorg/gradle/api/provider/Property;
 	public abstract fun getProfileName ()Lorg/gradle/api/provider/Property;
+	public abstract fun getPropertyTargetSpec ()Lorg/gradle/api/provider/Property;
 	public abstract fun getReferenceDateUtc ()Lorg/gradle/api/provider/Property;
 	public abstract fun getReportFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getStrictLibraryClassLoading ()Lorg/gradle/api/provider/Property;
+	public abstract fun getTargets ()Lorg/gradle/api/provider/SetProperty;
 	public abstract fun getWaiversFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public final fun setTargetOptions (Ljava/util/List;)V
 }
 
 public abstract class io/mazewall/sbob/gradle/GenerateGraalvmSbobTask : org/gradle/api/DefaultTask {
@@ -144,6 +148,7 @@ public abstract interface class io/mazewall/sbob/gradle/SbobExtension {
 	public abstract fun getEmbedFrameworkProperties ()Lorg/gradle/api/provider/Property;
 	public abstract fun getEntryClass ()Lorg/gradle/api/provider/Property;
 	public abstract fun getExplainReportFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getExplainTargets ()Lorg/gradle/api/provider/SetProperty;
 	public abstract fun getFailOnDiffEscalation ()Lorg/gradle/api/provider/Property;
 	public abstract fun getFailOnLibraryEscalation ()Lorg/gradle/api/provider/Property;
 	public abstract fun getInputJar ()Lorg/gradle/api/file/RegularFileProperty;

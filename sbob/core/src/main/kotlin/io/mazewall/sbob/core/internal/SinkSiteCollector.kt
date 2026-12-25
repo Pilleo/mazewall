@@ -35,6 +35,11 @@ internal data class LocalSliceOutcome(
     val effects: Set<JvmEffect>,
     val witnessParents: Map<MethodSignature, MethodSignature?>,
     val rawSinkSites: List<RawSinkSite>,
+    val visitedMethods: Set<MethodSignature> = emptySet(),
+    val callEdges: Map<MethodSignature, Set<MethodSignature>> = emptyMap(),
+    val methodEffects: Map<MethodSignature, Set<JvmEffect>> = emptyMap(),
+    val nativeMethods: Set<MethodSignature> = emptySet(),
+    val escapeFindings: List<RtaCallGraphEngine.EscapeFinding> = emptyList(),
 )
 
 /** Per-method BCI, source line, and call-occurrence cursor during `java.lang.classfile` traversal. */

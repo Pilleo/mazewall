@@ -2,6 +2,7 @@ package io.mazewall.sbob.gradle
 
 import io.mazewall.sbob.core.FatJarUniverse
 import io.mazewall.sbob.core.SbobGenerator
+import io.mazewall.sbob.core.ScopeFindingSeverity
 import io.mazewall.sbob.gradle.internal.TaskOptionsMapper
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.PackagingLayout
@@ -9,6 +10,7 @@ import io.mazewall.sbob.schema.SbobFailureException
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.CacheableTask
@@ -21,11 +23,13 @@ import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
+import org.gradle.api.tasks.options.Option
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
+// @ref: docs/architecture/proposal-sbob-scope-suitability.md
 // @ref: docs/decisions/ADR-006-library-capability-summaries-over-bytecode-heuristics.md
 
 /** Cacheable Gradle task writing an SBoB effect-witness explanation report (`text` or `json`). */
@@ -91,8 +95,29 @@ public abstract class ExplainSbobTask : DefaultTask() {
     @get:Input
     public abstract val maxWitnessesPerEffect: Property<Int>
 
+    @get:Optional
+    @get:Input
+    public abstract val targets: SetProperty<String>
+
+    @get:Optional
+    @get:Input
+    public abstract val propertyTargetSpec: Property<String>
+
+    @get:Optional
+    @get:Input
+    public abstract val optionTargets: ListProperty<String>
+
     @get:OutputFile
     public abstract val reportFile: RegularFileProperty
+
+    /** Adds repeatable `--target` selectors from the Gradle command line. */
+    @Option(
+        option = "target",
+        description = "Target Class#method, Class, pkg.*, pkg.**, or jar:<glob> selector for @SbobScope suitability inspection.",
+    )
+    public fun setTargetOptions(values: List<String>) {
+        optionTargets.set(values)
+    }
 
     @TaskAction
     public fun explain() {
@@ -119,11 +144,20 @@ public abstract class ExplainSbobTask : DefaultTask() {
                     appPackagePrefixes = appPackages.getOrElse(emptySet()),
                 ),
             )
+        val mergedTargets =
+            (
+                targets.getOrElse(emptySet()) +
+                    propertyTargetSpec.orNull.orEmpty().split(',') +
+                    optionTargets.getOrElse(emptyList())
+            ).map(String::trim)
+                .filter(String::isNotEmpty)
+                .distinct()
         val report =
             SbobGenerator.explain(
                 universe = universe,
                 options = options,
                 maxWitnessesPerEffect = maxWitnessesPerEffect.getOrElse(SbobGenerator.DEFAULT_MAX_WITNESSES_PER_EFFECT),
+                targets = mergedTargets,
             )
         val rendered =
             when (val fmt = format.getOrElse("text").lowercase(java.util.Locale.ROOT)) {
@@ -138,6 +172,13 @@ public abstract class ExplainSbobTask : DefaultTask() {
         val dest = reportFile.get().asFile.toPath()
         dest.parent?.let { Files.createDirectories(it) }
         Files.writeString(dest, rendered, StandardCharsets.UTF_8)
+        val hasErrorOrWarning =
+            report.scopeSuitability.any { assessment ->
+                assessment.findings.any { f -> f.severity == ScopeFindingSeverity.ERROR || f.severity == ScopeFindingSeverity.WARNING }
+            }
+        if (report.scopeSuitability.isNotEmpty() && (mergedTargets.isNotEmpty() || hasErrorOrWarning)) {
+            logger.lifecycle("{}", report.renderScopeSuitabilityText())
+        }
         logger.lifecycle("Wrote SBoB explain report to {}", dest)
     }
 }

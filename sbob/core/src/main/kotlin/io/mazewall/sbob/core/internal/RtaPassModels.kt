@@ -58,3 +58,26 @@ internal data class RtaPassOutput(
     val rawSinkSites: List<RawSinkSite> = emptyList(),
     val appToLibraryEdges: List<AppLibraryBoundaryEdge> = emptyList(),
 )
+
+internal fun seedVirtualRoot(
+    root: MethodSignature,
+    hierarchy: HierarchyIndex,
+    recordGraphDetails: Boolean,
+    callEdges: MutableMap<MethodSignature, MutableSet<MethodSignature>>,
+    enqueue: (MethodSignature, MethodSignature?) -> Unit,
+    dispatch: (String, MethodSignature, MethodSignature?) -> Unit,
+) {
+    val resolved = hierarchy.resolveMethodHierarchy(root.owner, root.name, root.descriptor)
+    val flags = hierarchy.findMethod(resolved ?: root)?.flags()?.flagsMask() ?: 0
+    enqueue(resolved ?: root, null)
+    if (resolved != null && resolved != root && recordGraphDetails) {
+        callEdges.computeIfAbsent(root) { LinkedHashSet() }.add(resolved)
+    }
+    val isVirtualCandidate =
+        root.name != "<init>" &&
+            root.name != "<clinit>" &&
+            (flags and (java.lang.classfile.ClassFile.ACC_STATIC or java.lang.classfile.ClassFile.ACC_PRIVATE)) == 0
+    if (isVirtualCandidate) {
+        dispatch(root.owner, root, null)
+    }
+}
