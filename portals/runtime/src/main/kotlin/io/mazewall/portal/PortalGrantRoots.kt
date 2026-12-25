@@ -34,16 +34,23 @@ public data class PortalGrantRecipient(
     val service: PortalServiceId,
 )
 
+internal data class PinnedPortalGrantRoot(
+    val directory: Path,
+    val identity: PortalDescriptorIdentity,
+)
+
 /** Immutable, validated grant authority supplied once at portal runtime startup. */
 public class PortalGrantRoots private constructor(
-    private val directories: Map<PortalGrantRootId, Path>,
+    private val directories: Map<PortalGrantRootId, PinnedPortalGrantRoot>,
     private val recipients: Set<PortalGrantRecipient>?,
 ) {
     internal val isEmpty: Boolean get() = directories.isEmpty()
 
     internal val isScoped: Boolean get() = recipients != null
 
-    internal fun directory(id: PortalGrantRootId): Path = directories[id] ?: throw IllegalArgumentException("unknown portal grant root: ${id.value}")
+    internal fun directory(id: PortalGrantRootId): Path = pinnedRoot(id).directory
+
+    internal fun pinnedRoot(id: PortalGrantRootId): PinnedPortalGrantRoot = directories[id] ?: throw IllegalArgumentException("unknown portal grant root: ${id.value}")
 
     internal fun validateRecipients(manifests: List<PortalServiceManifest>) {
         val configured = recipients ?: return
@@ -76,8 +83,8 @@ public class PortalGrantRoots private constructor(
             return PortalGrantRoots(directories, recipients.toSet())
         }
 
-        private fun validateRoots(roots: List<PortalGrantRoot>): Map<PortalGrantRootId, Path> {
-            val validated = linkedMapOf<PortalGrantRootId, Path>()
+        private fun validateRoots(roots: List<PortalGrantRoot>): Map<PortalGrantRootId, PinnedPortalGrantRoot> {
+            val validated = linkedMapOf<PortalGrantRootId, PinnedPortalGrantRoot>()
             roots.forEach { root ->
                 require(validated.put(root.id, validate(root)) == null) { "duplicate portal grant root: ${root.id.value}" }
             }
@@ -87,9 +94,10 @@ public class PortalGrantRoots private constructor(
         @JvmStatic
         public fun empty(): PortalGrantRoots = PortalGrantRoots(emptyMap(), null)
 
-        private fun validate(root: PortalGrantRoot): Path {
+        private fun validate(root: PortalGrantRoot): PinnedPortalGrantRoot {
             require(Files.isDirectory(root.directory)) { "portal grant root is not a directory: ${root.directory}" }
-            return root.directory.toRealPath()
+            val resolved = root.directory.toRealPath()
+            return PinnedPortalGrantRoot(resolved, PortalDescriptorIdentity.measure(resolved))
         }
     }
 }

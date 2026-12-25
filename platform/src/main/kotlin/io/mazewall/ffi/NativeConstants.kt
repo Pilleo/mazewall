@@ -168,7 +168,9 @@ public object NativeConstants { // Poll events
     /** pidfd_open(2): acquire a pidfd for the exact thread rather than its thread-group leader. */
     public const val PIDFD_THREAD: Int = 0x80
 
-    /** openat2(2) RESOLVE_BENEATH: path must stay under dirfd. */
+    /** openat2(2) resolve flags. */
+    public const val RESOLVE_NO_XDEV: Long = 0x01L
+    public const val RESOLVE_NO_MAGICLINKS: Long = 0x02L
     public const val RESOLVE_NO_SYMLINKS: Long = 0x04L
     public const val RESOLVE_BENEATH: Long = 0x08L
     public const val RESOLVE_IN_ROOT: Long = 0x10L
@@ -184,9 +186,13 @@ public object NativeConstants { // Poll events
     public const val F_SETFD: Int = 2
     public const val F_GETFL: Int = 3
     public const val F_SETFL: Int = 4
+    public const val F_SETLK: Int = 6
+    public const val F_SETLKW: Int = 7
     public const val F_SETOWN: Int = 8
     public const val F_SETSIG: Int = 10
     public const val F_SETOWN_EX: Int = 15
+    public const val F_OFD_SETLK: Int = 37
+    public const val F_OFD_SETLKW: Int = 38
     public const val F_SETLEASE: Int = 1024
     public const val F_NOTIFY: Int = 1026
     public const val FD_CLOEXEC: Int = 1

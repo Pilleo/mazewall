@@ -2,6 +2,8 @@ package io.mazewall.portal.spi
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.readInt
+import io.mazewall.ffi.memory.readLong
 import io.mazewall.ffi.memory.writeLong
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
@@ -20,7 +22,7 @@ import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
 import io.mazewall.portal.Capability
-import java.nio.file.Files
+import io.mazewall.portal.PortalDescriptorIdentity
 import java.nio.file.Path
 import java.util.concurrent.locks.ReentrantLock
 
@@ -289,11 +291,18 @@ public fun openGrantedRead(
     relative: String,
 ): Capability.ReadFd = openGrantedRead(rootDir, relative, null)
 
+private const val OPEN_GRANT_RESOLVE_FLAGS: Long =
+    NativeConstants.RESOLVE_BENEATH or
+        NativeConstants.RESOLVE_NO_SYMLINKS or
+        NativeConstants.RESOLVE_NO_MAGICLINKS or
+        NativeConstants.RESOLVE_NO_XDEV
+
 internal fun openGrantedRead(
     rootDir: Path,
     relative: String,
     provenance: PortalGrantProvenance?,
     engine: NativeEngine = LinuxNative,
+    expectedRootIdentity: PortalDescriptorIdentity? = null,
 ): Capability.ReadFd {
     require(relative.isNotEmpty()) { "relative path required" }
     require(!relative.startsWith("/")) { "absolute paths are not granted; pass a path relative to root" }
@@ -302,7 +311,10 @@ internal fun openGrantedRead(
     NativeArena.ofConfined().use { arena ->
         val rootFlags =
             OpenFlags(
-                NativeConstants.O_RDONLY or NativeConstants.O_DIRECTORY or NativeConstants.O_CLOEXEC,
+                NativeConstants.O_RDONLY or
+                    NativeConstants.O_DIRECTORY or
+                    NativeConstants.O_CLOEXEC or
+                    NativeConstants.O_NOFOLLOW,
             )
         val rootFd =
             engine.fileSystem
@@ -310,13 +322,25 @@ internal fun openGrantedRead(
                 .getFdOrThrow("open grant root")
         var rootClosed = false
         try {
+            if (expectedRootIdentity != null) {
+                val statBuf = arena.allocate(Layouts.STAT_SIZE, Layouts.OPAQUE_BUFFER_ALIGNMENT)
+                engine.fileSystem.fstat(rootFd, statBuf).getOrThrow("fstat grant root")
+                val actualIdentity =
+                    PortalDescriptorIdentity(
+                        device = statBuf.readLong(Layouts.STAT_DEV_OFFSET),
+                        inode = statBuf.readLong(Layouts.STAT_INO_OFFSET),
+                    )
+                check(actualIdentity == expectedRootIdentity) {
+                    "portal grant root identity changed: $rootDir"
+                }
+            }
             val how = arena.allocate(Layouts.OPEN_HOW_SIZE)
             how.writeLong(
                 Layouts.OPEN_HOW_FLAGS_OFFSET,
                 (NativeConstants.O_RDONLY or NativeConstants.O_CLOEXEC).toLong() or NativeConstants.O_NONBLOCK,
             )
             how.writeLong(Layouts.OPEN_HOW_MODE_OFFSET, 0L)
-            how.writeLong(Layouts.OPEN_HOW_RESOLVE_OFFSET, NativeConstants.RESOLVE_BENEATH)
+            how.writeLong(Layouts.OPEN_HOW_RESOLVE_OFFSET, OPEN_GRANT_RESOLVE_FLAGS)
             when (
                 val opened =
                     engine.fileSystem.openat2(
@@ -330,7 +354,7 @@ internal fun openGrantedRead(
                     check(opened.errno != NativeConstants.ENOSYS) {
                         "openat2 is required for granted FDs (fail closed)"
                     }
-                    opened.throwErrno("openat2 RESOLVE_BENEATH $relative")
+                    opened.throwErrno("openat2 $relative")
                 }
 
                 is LinuxNative.SyscallResult.Success -> {
@@ -357,21 +381,26 @@ internal fun openGrantedRead(
 }
 
 /**
- * `openat2` pins the resolved object before this check. Looking it up through the owned
- * descriptor therefore validates that exact object instead of re-resolving the caller path.
+ * `openat2` pins the resolved object before this check. Calling `fstat(2)` on the owned
+ * descriptor validates that exact inode without re-resolving any path or touching `/proc/self/fd`.
  */
 context(engine: NativeEngine)
 private fun Capability.ReadFd.requireRegularFile(relative: String): Capability.ReadFd =
-    io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
+    ResourceRetirement.runWithRollback(
         action = {
             val isRegular =
                 borrow { fd ->
-                    Files.isRegularFile(Path.of("/proc/self/fd/${fd.value}")).also { regular ->
-                        if (regular) {
-                            val currentFlags = engine.raw.fcntl(fd, NativeConstants.F_GETFL, 0L).getOrThrow("fcntl(F_GETFL) $relative")
-                            engine.raw
-                                .fcntl(fd, NativeConstants.F_SETFL, currentFlags and NativeConstants.O_NONBLOCK.inv())
-                                .getOrThrow("fcntl(F_SETFL) $relative")
+                    NativeArena.ofConfined().use { arena ->
+                        val statBuf = arena.allocate(Layouts.STAT_SIZE, Layouts.OPAQUE_BUFFER_ALIGNMENT)
+                        engine.fileSystem.fstat(fd, statBuf).getOrThrow("fstat $relative")
+                        val fileType = statBuf.readInt(Layouts.STAT_MODE_OFFSET) and NativeConstants.S_IFMT
+                        (fileType == NativeConstants.S_IFREG).also { regular ->
+                            if (regular) {
+                                val currentFlags = engine.raw.fcntl(fd, NativeConstants.F_GETFL, 0L).getOrThrow("fcntl(F_GETFL) $relative")
+                                engine.raw
+                                    .fcntl(fd, NativeConstants.F_SETFL, currentFlags and NativeConstants.O_NONBLOCK.inv())
+                                    .getOrThrow("fcntl(F_SETFL) $relative")
+                            }
                         }
                     }
                 }

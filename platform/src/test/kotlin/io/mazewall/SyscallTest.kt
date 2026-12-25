@@ -97,6 +97,7 @@ class SyscallTest {
         Syscall.PREAD64 to arch[Syscall.PREAD64],
         Syscall.PWRITE64 to arch[Syscall.PWRITE64],
         Syscall.FCNTL to arch[Syscall.FCNTL],
+        Syscall.FLOCK to if (arch == Arch.AMD64) 73 else 32,
         Syscall.FSYNC to arch[Syscall.FSYNC],
         Syscall.FDATASYNC to arch[Syscall.FDATASYNC],
     )

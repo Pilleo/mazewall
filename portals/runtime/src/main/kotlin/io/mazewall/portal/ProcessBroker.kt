@@ -450,11 +450,11 @@ public class ProcessBroker internal constructor(
         relative: String,
         provenance: PortalGrantProvenance?,
     ): Capability.ReadFd {
-        val root = grantRoots.directory(rootId)
+        val root = grantRoots.pinnedRoot(rootId)
         check(runtimeState.lifecycle == ProcessBrokerLifecycle.New || runtimeState.lifecycle == ProcessBrokerLifecycle.Running) {
             "broker is not accepting grants: ${runtimeState.lifecycle}"
         }
-        return openGrantedRead(root, relative, provenance)
+        return openGrantedRead(root.directory, relative, provenance, expectedRootIdentity = root.identity)
     }
 
     internal fun sleep(millis: Int) {

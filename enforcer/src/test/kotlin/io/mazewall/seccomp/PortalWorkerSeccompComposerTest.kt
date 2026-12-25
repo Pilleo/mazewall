@@ -77,17 +77,34 @@ internal class PortalWorkerSeccompComposerTest {
             assertEquals(eperm(), it)
         }
 
-        // fcntl: safe commands allowed, async signal ownership/async flags denied
+        // fcntl: safe commands allowed, async signal ownership, file locking, and F_SETFL denied
         assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.FCNTL, 3L, NativeConstants.F_GETFL.toLong(), 0L))
-        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.FCNTL, 3L, NativeConstants.F_SETFL.toLong(), NativeConstants.O_NONBLOCK))
         assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.FCNTL, 3L, NativeConstants.F_SETFD.toLong(), NativeConstants.FD_CLOEXEC.toLong()))
-        for (deniedCmd in listOf(NativeConstants.F_SETOWN, NativeConstants.F_SETSIG, NativeConstants.F_SETOWN_EX, NativeConstants.F_SETLEASE, NativeConstants.F_NOTIFY)) {
-            assertEquals(eperm(), simulate(insns, arch, Syscall.FCNTL, 3L, deniedCmd.toLong(), selfPid.toLong()))
+        for (deniedCmd in listOf(
+            NativeConstants.F_SETOWN,
+            NativeConstants.F_SETSIG,
+            NativeConstants.F_SETOWN_EX,
+            NativeConstants.F_SETLEASE,
+            NativeConstants.F_NOTIFY,
+            NativeConstants.F_SETLK,
+            NativeConstants.F_SETLKW,
+            NativeConstants.F_OFD_SETLK,
+            NativeConstants.F_OFD_SETLKW,
+            NativeConstants.F_SETFL,
+        )) {
+            assertEquals(eperm(), simulate(insns, arch, Syscall.FCNTL, 3L, deniedCmd.toLong(), selfPid.toLong()), "fcntl cmd=$deniedCmd must be denied")
+            assertEquals(
+                eperm(),
+                simulate(insns, arch, Syscall.FCNTL, 3L, (1L shl 32) or deniedCmd.toLong(), selfPid.toLong()),
+                "fcntl cmd=$deniedCmd with upper bits must be denied",
+            )
         }
+        assertEquals(eperm(), simulate(insns, arch, Syscall.FCNTL, 3L, NativeConstants.F_SETFL.toLong(), NativeConstants.O_NONBLOCK))
         assertEquals(
             eperm(),
             simulate(insns, arch, Syscall.FCNTL, 3L, NativeConstants.F_SETFL.toLong(), NativeConstants.O_ASYNC.toLong() or NativeConstants.O_NONBLOCK),
         )
+        assertEquals(eperm(), simulate(insns, arch, Syscall.FLOCK, 3L, 2L))
 
         // ioctl: strict allowlist allows safe terminal/socket queries and blocks FIOSETOWN/SIOCSPGRP/FIOASYNC/unknown
         for (allowedReq in listOf(NativeConstants.TCGETS, NativeConstants.FIONREAD, NativeConstants.FIONBIO, NativeConstants.FIOCLEX)) {

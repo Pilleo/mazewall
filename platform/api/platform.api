@@ -313,6 +313,7 @@ public final class io/mazewall/platform/syscall/Syscall : java/lang/Enum {
 	public static final field FDATASYNC Lio/mazewall/platform/syscall/Syscall;
 	public static final field FILE_SETATTR Lio/mazewall/platform/syscall/Syscall;
 	public static final field FINIT_MODULE Lio/mazewall/platform/syscall/Syscall;
+	public static final field FLOCK Lio/mazewall/platform/syscall/Syscall;
 	public static final field FORK Lio/mazewall/platform/syscall/Syscall;
 	public static final field FREMOVEXATTR Lio/mazewall/platform/syscall/Syscall;
 	public static final field FSCONFIG Lio/mazewall/platform/syscall/Syscall;
