@@ -8,9 +8,9 @@ import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.SbobFailureException
 import io.mazewall.sbob.schema.Sha256
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -22,9 +22,9 @@ import java.lang.constant.MethodTypeDesc
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
-import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
 class BytecodeGuardAndGateTest {
@@ -32,9 +32,10 @@ class BytecodeGuardAndGateTest {
     fun `detects FAT_JAR and EXTRACTED_LAUNCHER cleanly while rejecting multi-entry and flat classpaths`(
         @TempDir tmp: Path,
     ) {
-        val rawJar = buildBoot4AotJar(tmp.resolve("orders-raw.jar"))
+        val rawJar = tmp.resolve("orders-raw.jar")
+        Files.copy(sharedRawJar, rawJar, StandardCopyOption.REPLACE_EXISTING)
         val sealedJar = tmp.resolve("orders-sealed.jar")
-        JarSealer.sealFatJar(rawJar, sealedJar, GeneratorOptions(containerJarPath = "/app/orders.jar"))
+        Files.copy(sharedContainerSealedFatJar, sealedJar, StandardCopyOption.REPLACE_EXISTING)
 
         val bundle = ArchiveLayoutDetector.loadAndVerifyFromClasspath(sealedJar.toString())
         assertEquals(PackagingLayout.FAT_JAR, bundle.layout)
@@ -52,11 +53,7 @@ class BytecodeGuardAndGateTest {
         assertEquals(ExitCode.ERR_UNSUPPORTED_PACKAGING_LAYOUT, layoutMismatch.exitCode)
 
         val extractedSealJar = tmp.resolve("orders-extracted-sealed.jar")
-        JarSealer.sealFatJar(
-            rawJar,
-            extractedSealJar,
-            GeneratorOptions(packagingLayout = PackagingLayout.EXTRACTED_LAUNCHER, containerJarPath = "/app/orders.jar"),
-        )
+        Files.copy(sharedExtractedSealedJar, extractedSealJar, StandardCopyOption.REPLACE_EXISTING)
         val extracted = tmp.resolve("extracted")
         unzipToDir(extractedSealJar, extracted)
         val extractedBundle =
@@ -99,9 +96,8 @@ class BytecodeGuardAndGateTest {
     fun `enforces allowlist, loader SHA-256, proxy tuples, redefinition ban, re-entrancy, and loadable poison bytecode`(
         @TempDir tmp: Path,
     ) {
-        val rawJar = buildBoot4AotJar(tmp.resolve("guard-raw.jar"))
         val sealedJar = tmp.resolve("guard-sealed.jar")
-        JarSealer.sealFatJar(rawJar, sealedJar)
+        Files.copy(sharedDefaultSealedFatJar, sealedJar, StandardCopyOption.REPLACE_EXISTING)
 
         val baseBundle = ArchiveLayoutDetector.loadAndVerifyFromClasspath(sealedJar.toString())
         val updatedUniverse =
@@ -264,9 +260,8 @@ class BytecodeGuardAndGateTest {
     fun `allows BOOTSTRAP JDK internal hidden classes while rejecting non-JDK hosts or non-bootstrap null hosts`(
         @TempDir tmp: Path,
     ) {
-        val rawJar = buildBoot4AotJar(tmp.resolve("hidden-raw.jar"))
         val sealedJar = tmp.resolve("hidden-sealed.jar")
-        JarSealer.sealFatJar(rawJar, sealedJar)
+        Files.copy(sharedDefaultSealedFatJar, sealedJar, StandardCopyOption.REPLACE_EXISTING)
         val engine = BytecodeGuardEngine(SealVerifier.loadVerifiedFatJar(sealedJar))
         val validCaller = "java/lang/invoke/InnerClassLambdaMetafactory"
 
@@ -345,58 +340,6 @@ class BytecodeGuardAndGateTest {
         override fun findClass(name: String): Class<*> = if (name == targetName) defineClass(name, bytes, 0, bytes.size) else super.findClass(name)
     }
 
-    private fun buildBoot4AotJar(dest: Path): Path {
-        val cf = ClassFile.of()
-        val manifest =
-            listOf(
-                "Manifest-Version: 1.0",
-                "Main-Class: org.springframework.boot.loader.launch.JarLauncher",
-                "Spring-Boot-Version: 4.2.0",
-                "Start-Class: com.acme.orders.OrderApplication",
-            ).joinToString("\r\n", postfix = "\r\n\r\n").toByteArray(StandardCharsets.UTF_8)
-        JarOutputStream(Files.newOutputStream(dest)).use { jos ->
-            putEntry(jos, "META-INF/MANIFEST.MF", manifest)
-            putEntry(jos, "org/springframework/boot/loader/launch/JarLauncher.class", emptyClass(cf, "org/springframework/boot/loader/launch/JarLauncher"))
-            putEntry(jos, "BOOT-INF/classes/com/acme/orders/OrderApplication.class", emptyClass(cf, "com/acme/orders/OrderApplication"))
-            putEntry(
-                jos,
-                "BOOT-INF/classes/com/acme/orders/OrderApplication__ApplicationContextInitializer.class",
-                emptyClass(cf, "com/acme/orders/OrderApplication__ApplicationContextInitializer"),
-            )
-        }
-        return dest
-    }
-
-    private fun emptyClass(
-        cf: ClassFile,
-        internalName: String,
-    ): ByteArray =
-        cf.build(ClassDesc.ofInternalName(internalName)) { cb ->
-            cb.withVersion(69, 0)
-            cb.withFlags(ClassFile.ACC_PUBLIC)
-            cb.withSuperclass(ConstantDescs.CD_Object)
-            cb.withMethodBody("<init>", ConstantDescs.MTD_void, ClassFile.ACC_PUBLIC) { code ->
-                code.aload(0)
-                code.invokespecial(ConstantDescs.CD_Object, "<init>", ConstantDescs.MTD_void)
-                code.return_()
-            }
-            if (internalName.endsWith("OrderApplication")) {
-                cb.withMethodBody("main", MethodTypeDesc.ofDescriptor("([Ljava/lang/String;)V"), ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) {
-                    it.return_()
-                }
-            }
-        }
-
-    private fun putEntry(
-        jos: JarOutputStream,
-        path: String,
-        bytes: ByteArray,
-    ) {
-        jos.putNextEntry(JarEntry(path))
-        jos.write(bytes)
-        jos.closeEntry()
-    }
-
     private fun rewriteSealWithWritableAppRoot(extractedDir: Path) {
         val jvmPath = extractedDir.resolve(io.mazewall.sbob.schema.SbobSealManifest.PATH_JVM_YAML)
         val updatedProfile =
@@ -452,6 +395,89 @@ class BytecodeGuardAndGateTest {
                     zf.getInputStream(e).use { Files.copy(it, target) }
                 }
             }
+        }
+    }
+
+    companion object {
+        @JvmStatic
+        @TempDir
+        lateinit var sharedTmp: Path
+
+        private lateinit var sharedRawJar: Path
+        private lateinit var sharedDefaultSealedFatJar: Path
+        private lateinit var sharedContainerSealedFatJar: Path
+        private lateinit var sharedExtractedSealedJar: Path
+
+        @JvmStatic
+        @BeforeAll
+        fun setUpSharedFixtures() {
+            sharedRawJar = buildBoot4AotJar(sharedTmp.resolve("shared-raw.jar"))
+            sharedDefaultSealedFatJar = sharedTmp.resolve("shared-default-sealed.jar")
+            JarSealer.sealFatJar(sharedRawJar, sharedDefaultSealedFatJar)
+            sharedContainerSealedFatJar = sharedTmp.resolve("shared-container-sealed.jar")
+            JarSealer.sealFatJar(
+                sharedRawJar,
+                sharedContainerSealedFatJar,
+                GeneratorOptions(containerJarPath = "/app/orders.jar"),
+            )
+            sharedExtractedSealedJar = sharedTmp.resolve("shared-extracted-sealed.jar")
+            JarSealer.sealFatJar(
+                sharedRawJar,
+                sharedExtractedSealedJar,
+                GeneratorOptions(packagingLayout = PackagingLayout.EXTRACTED_LAUNCHER, containerJarPath = "/app/orders.jar"),
+            )
+        }
+
+        private fun buildBoot4AotJar(dest: Path): Path {
+            val cf = ClassFile.of()
+            val manifest =
+                listOf(
+                    "Manifest-Version: 1.0",
+                    "Main-Class: org.springframework.boot.loader.launch.JarLauncher",
+                    "Spring-Boot-Version: 4.2.0",
+                    "Start-Class: com.acme.orders.OrderApplication",
+                ).joinToString("\r\n", postfix = "\r\n\r\n").toByteArray(StandardCharsets.UTF_8)
+            JarOutputStream(Files.newOutputStream(dest)).use { jos ->
+                putEntry(jos, "META-INF/MANIFEST.MF", manifest)
+                putEntry(jos, "org/springframework/boot/loader/launch/JarLauncher.class", emptyClass(cf, "org/springframework/boot/loader/launch/JarLauncher"))
+                putEntry(jos, "BOOT-INF/classes/com/acme/orders/OrderApplication.class", emptyClass(cf, "com/acme/orders/OrderApplication"))
+                putEntry(
+                    jos,
+                    "BOOT-INF/classes/com/acme/orders/OrderApplication__ApplicationContextInitializer.class",
+                    emptyClass(cf, "com/acme/orders/OrderApplication__ApplicationContextInitializer"),
+                )
+            }
+            return dest
+        }
+
+        private fun emptyClass(
+            cf: ClassFile,
+            internalName: String,
+        ): ByteArray =
+            cf.build(ClassDesc.ofInternalName(internalName)) { cb ->
+                cb.withVersion(69, 0)
+                cb.withFlags(ClassFile.ACC_PUBLIC)
+                cb.withSuperclass(ConstantDescs.CD_Object)
+                cb.withMethodBody("<init>", ConstantDescs.MTD_void, ClassFile.ACC_PUBLIC) { code ->
+                    code.aload(0)
+                    code.invokespecial(ConstantDescs.CD_Object, "<init>", ConstantDescs.MTD_void)
+                    code.return_()
+                }
+                if (internalName.endsWith("OrderApplication")) {
+                    cb.withMethodBody("main", MethodTypeDesc.ofDescriptor("([Ljava/lang/String;)V"), ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) {
+                        it.return_()
+                    }
+                }
+            }
+
+        private fun putEntry(
+            jos: JarOutputStream,
+            path: String,
+            bytes: ByteArray,
+        ) {
+            jos.putNextEntry(JarEntry(path))
+            jos.write(bytes)
+            jos.closeEntry()
         }
     }
 }

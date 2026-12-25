@@ -28,6 +28,10 @@ internal sealed interface CacheFamily {
         override val familyName: String,
     ) : CacheFamily
 
+    data class Retired(
+        override val familyName: String,
+    ) : CacheFamily
+
     data class Unclassified(
         override val familyName: String = "unclassified",
     ) : CacheFamily
@@ -83,23 +87,23 @@ internal object MasterCachePruner {
     const val DEFAULT_MIN_AGE_MINUTES = 30L
     const val HIGH_WATER_MARK_BYTES = 6_000_000_000L
     const val WARN_THRESHOLD_BYTES = 8_500_000_000L
-    const val OPAQUE_MIN_KEEP = 3
     const val OPAQUE_MIN_AGE_HOURS = 1L
 
     private val CONTAINER_BUILD_CACHE_RE =
         Regex("""^container-gradle-build-cache-v2-([^-]+)-([^-]+)-([0-9a-f]{16})-[0-9a-f]+-[0-9a-f]+-[0-9a-f]{40}$""")
     private val CONFINED_TASK_OUTPUTS_RE =
         Regex("""^confined-task-outputs-v3-([^-]+)-([^-]+)-(sha256:[0-9a-f]{64})-([0-9a-f]{16})-[0-9a-f]+-[0-9a-f]{40}$""")
-    private val CONFINED_CC_RE =
-        Regex("""^confined-cc-v1-([^-]+)-([^-]+)-(sha256:[0-9a-f]{64})-([0-9a-f]{16})-([^-]+)-[0-9a-f]+$""")
     private val GRADLE_HOME_RE =
         Regex("""^gradle-home-v2\|([^|]+)\|([^\[]+)\[[0-9a-f]+]-[0-9a-f]{40}$""")
+    private val CODEQL_TRAP_RE =
+        Regex("""^codeql-trap-(.*)$""")
+    private val CODEQL_LANGUAGE_TOKENS = listOf("java-kotlin", "java", "cpp", "go")
     private val OPAQUE_GRADLE_RE =
         Regex("""^(gradle-(?:build-cache|transforms|dependencies|generated-gradle-jars|instrumented-jars|kotlin-dsl|groovy-dsl|wrapper-zips)-v2)-[0-9a-f]{32}$""")
 
     private val SINGLE_ACTIVE_PREFIXES = listOf(
         "container-gradle-deps-v3-",
-        "confined-dependencies-v4-",
+        "confined-dependencies-v5-",
         "podman-runner-v2-",
         "confined-image-v1-",
         "mazewall-ci-v1-",
@@ -109,8 +113,21 @@ internal object MasterCachePruner {
         "go-build-cache-v3-",
         "go-jvm-enricher-deps-v1-",
         "go-jvm-enricher-build-cache-v1-",
+    )
+
+    private val RETIRED_PREFIXES = listOf(
+        "confined-dependencies-v4-",
+        "confined-cc-v1-",
         "setup-go-",
     )
+
+    internal fun opaqueMinKeep(familyName: String): Int =
+        when (familyName) {
+            "gradle-build-cache-v2",
+            "gradle-transforms-v2",
+            -> 2
+            else -> 1
+        }
 
     private val ENTRY_RECENCY_DESC: Comparator<ActionsCacheEntry> =
         compareByDescending<ActionsCacheEntry> { it.createdAt }
@@ -142,28 +159,37 @@ internal object MasterCachePruner {
                 deadBucketDays = 7L,
             )
         }
-        CONFINED_CC_RE.matchEntire(key)?.let { m ->
-            val (os, arch, imageId, kernel, ccMode) = m.destructured
-            return CacheFamily.Partitioned(
-                familyName = "confined-cc-v1",
-                bucketKey = "$os-$arch-$imageId-$kernel-$ccMode",
-                keepPerBucket = 1,
-                maxBuckets = 4,
-                deadBucketDays = 7L,
-            )
-        }
         GRADLE_HOME_RE.matchEntire(key)?.let { m ->
             val (osArch, job) = m.destructured
             return CacheFamily.Partitioned(
                 familyName = "gradle-home-v2",
                 bucketKey = "$osArch|$job",
                 keepPerBucket = 1,
-                maxBuckets = null,
-                deadBucketDays = null,
+                maxBuckets = 4,
+                deadBucketDays = 3L,
+            )
+        }
+        CODEQL_TRAP_RE.matchEntire(key)?.let { m ->
+            val suffix = m.groupValues[1]
+            val language =
+                CODEQL_LANGUAGE_TOKENS.firstOrNull { token ->
+                    Regex("""(^|[-_])${Regex.escape(token)}([-_]|$)""").containsMatchIn(suffix)
+                } ?: "unknown"
+            return CacheFamily.Partitioned(
+                familyName = "codeql-trap",
+                bucketKey = language,
+                keepPerBucket = if (language == "unknown") 2 else 1,
+                maxBuckets = 4,
+                deadBucketDays = 7L,
             )
         }
         OPAQUE_GRADLE_RE.matchEntire(key)?.let { m ->
             return CacheFamily.OpaqueGradleSubcache(familyName = m.groupValues[1])
+        }
+        for (prefix in RETIRED_PREFIXES) {
+            if (key.startsWith(prefix)) {
+                return CacheFamily.Retired(familyName = prefix.removeSuffix("-"))
+            }
         }
         for (prefix in SINGLE_ACTIVE_PREFIXES) {
             if (key.startsWith(prefix)) {
@@ -191,6 +217,7 @@ internal object MasterCachePruner {
         val decisions = mutableListOf<CacheDecision>()
 
         decisions.addAll(evaluateUnclassified(classified))
+        decisions.addAll(evaluateRetired(classified, now, minAgeMinutes))
         decisions.addAll(evaluateSingleActive(classified, now, minAgeMinutes))
         decisions.addAll(evaluatePartitioned(classified, now, minAgeMinutes))
 
@@ -235,6 +262,17 @@ internal object MasterCachePruner {
                     delete = false,
                     reason = PruneDecisionReason.UnclassifiedKey("fail-closed: unrecognized key"),
                 )
+            }
+
+    private fun evaluateRetired(
+        classified: List<Pair<ActionsCacheEntry, CacheFamily>>,
+        now: Instant,
+        minAgeMinutes: Long,
+    ): List<CacheDecision> =
+        classified
+            .filter { it.second is CacheFamily.Retired }
+            .map { (entry, family) ->
+                graceCheckedDeletion(entry, family, now, minAgeMinutes, "retired ${family.familyName}")
             }
 
     private fun evaluateSingleActive(
@@ -357,10 +395,11 @@ internal object MasterCachePruner {
         val minOpaqueAge = Duration.ofHours(OPAQUE_MIN_AGE_HOURS)
 
         for ((familyName, items) in byFamily) {
+            val minKeep = opaqueMinKeep(familyName)
             val sorted = items.sortedWith { a, b -> OPAQUE_RECENCY_DESC.compare(a.first, b.first) }
             for ((idx, pair) in sorted.withIndex()) {
                 val (entry, fam) = pair
-                if (idx < OPAQUE_MIN_KEEP || !isOlderThan(entry, now, minOpaqueAge)) {
+                if (idx < minKeep || !isOlderThan(entry, now, minOpaqueAge)) {
                     protectedKeys.add(entry.id)
                     decisions.add(
                         CacheDecision(
@@ -368,7 +407,7 @@ internal object MasterCachePruner {
                             fam,
                             delete = false,
                             PruneDecisionReason.KeepLatest(
-                                if (idx < OPAQUE_MIN_KEEP) "top-$OPAQUE_MIN_KEEP in $familyName" else "< ${OPAQUE_MIN_AGE_HOURS}h age floor in $familyName",
+                                if (idx < minKeep) "top-$minKeep in $familyName" else "< ${OPAQUE_MIN_AGE_HOURS}h age floor in $familyName",
                             ),
                         ),
                     )
@@ -420,7 +459,7 @@ internal object MasterCachePruner {
         reasonText: String,
     ): CacheDecision {
         val grace = Duration.ofMinutes(minAgeMinutes)
-        return if (isOlderThan(entry, now, grace)) {
+        return if (isCreatedOlderThan(entry, now, grace)) {
             CacheDecision(entry, family, delete = true, reason = PruneDecisionReason.DeleteSuperseded(reasonText))
         } else {
             CacheDecision(
@@ -430,6 +469,15 @@ internal object MasterCachePruner {
                 reason = PruneDecisionReason.SkipGraceWindow("< ${minAgeMinutes}m grace window ($reasonText)"),
             )
         }
+    }
+
+    private fun isCreatedOlderThan(
+        entry: ActionsCacheEntry,
+        now: Instant,
+        minAge: Duration,
+    ): Boolean {
+        val cutoff = now.minus(minAge)
+        return !entry.createdAt.isAfter(cutoff)
     }
 
     private fun isOlderThan(

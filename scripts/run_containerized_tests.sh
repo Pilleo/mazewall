@@ -208,6 +208,7 @@ mkdir -p "${CACHE_HOME}"
 }
 verify_caller_owned_caches preflight || exit 1
 prune_stale_container_gradle_caches "${CACHE_HOME%/*}" "${TOOLCHAIN_KEY}"
+install_container_cache_retention "${PROJECT_ROOT}" "${CACHE_HOME}"
 
 USER_NAMESPACE=host
 if [[ "${CONTAINER_ENGINE}" == podman ]]; then

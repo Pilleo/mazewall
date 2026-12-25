@@ -590,7 +590,7 @@ GRADLE
   header="$(head -n 1 "$hist_file")"
   [[ "$header" == "$expected_header" ]] || fail "unexpected header: $header"
   last_row="$(tail -n 1 "$hist_file")"
-  awk -F'\t' '{ exit (NF == 13 && $2 == "main" && $3 == "pass" && $4 == "none" && $5 == "1" && $10 == "pre-push" ? 0 : 1) }' <<< "$last_row" \
+  awk -F'\t' '{ exit (NF == 13 && $2 == "main" && $3 == "pass" && $4 == "none" && $5 == "1" && $10 == "deferred" ? 0 : 1) }' <<< "$last_row" \
     || fail "unexpected pass timing row: $last_row"
 
   # 2. Gradle failure records outcome=fail, failed_stage=gradle.
@@ -641,6 +641,85 @@ GRADLE
   echo "PASS: pre-commit timing history telemetry and rotation"
 }
 
+run_prepush_skip_cases() {
+  local case_dir="$FIXTURE/prepush-skip" hist_file expected_header last_row
+  mkdir -p "$case_dir/hooks" "$case_dir/repo/scripts" "$case_dir/repo/docs" "$case_dir/repo/.agents" "$case_dir/repo/src"
+  cp "$CONFINED_BUILD_LANE" "$case_dir/repo/scripts/"
+  git init -q --initial-branch=main "$case_dir/repo"
+  printf 'include(":enforcer")\ninclude(":portals:runtime")\n' > "$case_dir/repo/settings.gradle.kts"
+  cat > "$case_dir/repo/gradlew" <<'GRADLE'
+#!/usr/bin/env bash
+set -euo pipefail
+touch "$CASE_DIR/gradle-invoked"
+printf '%s\n' "$@" > "$CASE_DIR/gradle-args"
+exit 0
+GRADLE
+  chmod +x "$case_dir/repo/gradlew"
+  printf 'baseline\n' > "$case_dir/repo/README.md"
+  git -C "$case_dir/repo" add -- settings.gradle.kts gradlew scripts/confined_build_lane.sh README.md
+  git -C "$case_dir/repo" commit -qm baseline
+
+  git init -q --bare "$case_dir/remote.git"
+  git -C "$case_dir/repo" push -q "$case_dir/remote.git" main
+
+  cp "$PRE_PUSH_HOOK" "$case_dir/hooks/pre-push"
+  chmod +x "$case_dir/hooks/pre-push"
+  hist_file="$case_dir/prepush-history.tsv"
+  expected_header=$'timestamp_utc\tbranch\toutcome\tmode\ttotal_s'
+  export CASE_DIR="$case_dir"
+
+  # 1. Pure-doc push (docs/, .agents/, root *.md) skips kernelCheck/CONFINED and records docs-skip.
+  printf 'guide v1\n' > "$case_dir/repo/docs/guide.md"
+  printf 'note v1\n' > "$case_dir/repo/.agents/note.md"
+  printf 'readme v2\n' > "$case_dir/repo/README.md"
+  git -C "$case_dir/repo" add -- docs/guide.md .agents/note.md README.md
+  git -C "$case_dir/repo" commit -qm "docs only"
+  rm -f "$case_dir/gradle-invoked" "$case_dir/gradle-args"
+  MAZEWALL_PREPUSH_HISTORY_FILE="$hist_file" \
+    git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" push "$case_dir/remote.git" main > "$case_dir/push.log" 2>&1
+  [[ ! -e "$case_dir/gradle-invoked" ]] || fail "pre-push ran gradlew on pure-doc push"
+  grep -Fq 'Pure-doc push' "$case_dir/push.log" || fail "missing pure-doc skip log"
+  [[ "$(head -n 1 "$hist_file")" == "$expected_header" ]] || fail "unexpected pre-push history header"
+  last_row="$(tail -n 1 "$hist_file")"
+  awk -F'\t' '{ exit (NF == 5 && $2 == "main" && $3 == "pass" && $4 == "docs-skip" ? 0 : 1) }' <<< "$last_row" \
+    || fail "unexpected docs-skip timing row: $last_row"
+
+  # 2. Mixed push (doc + non-doc) fails closed and runs gradlew.
+  printf 'guide v2\n' > "$case_dir/repo/docs/guide.md"
+  printf 'fun main() {}\n' > "$case_dir/repo/src/App.kt"
+  git -C "$case_dir/repo" add -- docs/guide.md src/App.kt
+  git -C "$case_dir/repo" commit -qm "mixed change"
+  rm -f "$case_dir/gradle-invoked" "$case_dir/gradle-args"
+  MAZEWALL_PREPUSH_HISTORY_FILE="$hist_file" \
+    git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" push "$case_dir/remote.git" main > "$case_dir/push.log" 2>&1
+  [[ -e "$case_dir/gradle-invoked" ]] || fail "pre-push skipped gradlew on mixed doc/code push"
+  last_row="$(tail -n 1 "$hist_file")"
+  awk -F'\t' '{ exit (NF == 5 && $2 == "main" && $3 == "pass" && $4 == "full" ? 0 : 1) }' <<< "$last_row" \
+    || fail "unexpected full timing row: $last_row"
+
+  # 3. New branch push (all-zero remote_sha) fails closed and runs gradlew.
+  git -C "$case_dir/repo" checkout -qb docs-branch
+  printf 'branch doc\n' > "$case_dir/repo/docs/branch.md"
+  git -C "$case_dir/repo" add -- docs/branch.md
+  git -C "$case_dir/repo" commit -qm "new branch doc"
+  rm -f "$case_dir/gradle-invoked" "$case_dir/gradle-args"
+  MAZEWALL_PREPUSH_HISTORY_FILE="$hist_file" \
+    git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" push "$case_dir/remote.git" docs-branch > "$case_dir/push.log" 2>&1
+  [[ -e "$case_dir/gradle-invoked" ]] || fail "pre-push skipped gradlew on new branch push (zero remote_sha)"
+
+  # 4. Branch deletion push (all-zero local_sha) exits 0 and skips gradlew.
+  rm -f "$case_dir/gradle-invoked" "$case_dir/gradle-args"
+  MAZEWALL_PREPUSH_HISTORY_FILE="$hist_file" \
+    git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" push "$case_dir/remote.git" --delete docs-branch > "$case_dir/push.log" 2>&1
+  [[ ! -e "$case_dir/gradle-invoked" ]] || fail "pre-push ran gradlew on branch deletion push"
+  grep -Fq 'Only branch deletion(s) pushed' "$case_dir/push.log" || fail "missing branch-deletion skip log"
+  last_row="$(tail -n 1 "$hist_file")"
+  awk -F'\t' '{ exit (NF == 5 && $3 == "pass" && $4 == "delete-skip" ? 0 : 1) }' <<< "$last_row" \
+    || fail "unexpected delete-skip timing row: $last_row"
+
+  echo "PASS: pre-push docs-only skip, fail-closed mixed/new-branch, and branch-deletion skip"
+}
+
 run_case portal-success included 0 allow
 run_case build-verification-failure included 23 allow
 run_case excluded-portal excluded 0 allow
@@ -651,6 +730,7 @@ run_fixture_identity_cases
 run_banned_path_cases
 run_conditional_build_ci_cases
 run_timing_history_cases
+run_prepush_skip_cases
 cap_eff=$(awk '/^CapEff:/ {print $2}' /proc/self/status 2>/dev/null || true)
 if [[ -n "$cap_eff" ]] && (( (16#$cap_eff & (1 << 40)) == 0 )); then
   run_confined_case enforcer-confined-unavailable unavailable 0

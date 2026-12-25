@@ -16,13 +16,6 @@ internal object WorkflowValidator {
     private val STEP_OUTPUT_REF_RE = Regex("""steps\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)""")
     private val PREPARE_OUTPUT_REF_RE = Regex("""needs\.prepare-ci-tool\.outputs\.([A-Za-z0-9_-]+)""")
     private val INPUTS_EXPR_RE = Regex("""\$\{\{\s*inputs\.""")
-    private val DEPENDABOT_EXPECTED_IGNORES = setOf(
-        "org.apache.logging.log4j:*",
-        "com.thoughtworks.xstream:*",
-        "org.yaml:snakeyaml",
-        "dev.langchain4j:*",
-        "org.springframework.boot:org.springframework.boot.gradle.plugin",
-    )
 
     fun discoverFiles(repoRoot: Path): List<Path> {
         val found = sortedSetOf<Path>()
@@ -272,14 +265,21 @@ internal object WorkflowValidator {
 
         val baselineSteps = stepsByName(ciJobs["baseline-kernel"])
         val baselineDepsHash = asStringMap(baselineSteps["Compute Container Gradle Cache Key"]?.get("env"))?.get("DEPS_HASH") as? String ?: ""
-        if ("'sbob/schema/gradle.lockfile'" !in baselineDepsHash) {
-            violations.add("ci.yml: baseline-kernel DEPS_HASH must include 'sbob/schema/gradle.lockfile'")
+        if ("'**/gradle.lockfile'" !in baselineDepsHash) {
+            violations.add("ci.yml: baseline-kernel DEPS_HASH must include '**/gradle.lockfile'")
         }
 
         val confinedSteps = stepsByName(ciJobs["confined-helper-kernel"])
         val confinedDepInputs = asStringMap(confinedSteps["Identify Confined Gradle Inputs"]?.get("env"))?.get("DEPENDENCY_INPUTS") as? String ?: ""
-        if ("'sbob/schema/gradle.lockfile'" !in confinedDepInputs) {
-            violations.add("ci.yml: confined-helper-kernel DEPENDENCY_INPUTS must include 'sbob/schema/gradle.lockfile'")
+        if ("'sbob/schema/gradle.lockfile'" in confinedDepInputs) {
+            violations.add("ci.yml: confined-helper-kernel DEPENDENCY_INPUTS must not include 'sbob/schema/gradle.lockfile'")
+        }
+        val restoreConfinedDeps = asStringMap(confinedSteps["Restore Confined Gradle Dependencies"]?.get("with"))
+        val saveConfinedDeps = asStringMap(confinedSteps["Save Confined Gradle Dependencies"]?.get("with"))
+        val restoreConfinedDepsKey = restoreConfinedDeps?.get("key") as? String ?: ""
+        val saveConfinedDepsKey = saveConfinedDeps?.get("key") as? String ?: ""
+        if (!restoreConfinedDepsKey.startsWith("confined-dependencies-v5-") || restoreConfinedDepsKey != saveConfinedDepsKey) {
+            violations.add("ci.yml: confined-helper-kernel Restore/Save Confined Gradle Dependencies keys must match confined-dependencies-v5-*")
         }
         val buildInputs = asStringMap(confinedSteps["Identify Confined Gradle Inputs"]?.get("env"))?.get("BUILD_INPUTS") as? String ?: ""
         if ("!tools/ci/**" !in buildInputs || "!**/build/**" !in buildInputs || "!**/.gradle/**" !in buildInputs) {
@@ -317,22 +317,9 @@ internal object WorkflowValidator {
                 "ci.yml: confined-helper-kernel Restore Confined Gradle Task Outputs must keep image-scoped fallback '$expectedConfinedFallback' without cross-image fallback",
             )
         }
-        val restoreConfinedCc = asStringMap(confinedSteps["Restore Confined Configuration Cache"]?.get("with"))
-        val saveConfinedCc = asStringMap(confinedSteps["Save Confined Configuration Cache"]?.get("with"))
-        val restoreCcKey = restoreConfinedCc?.get("key") as? String ?: ""
-        val saveCcKey = saveConfinedCc?.get("key") as? String ?: ""
-        val ccImageIdx = restoreCcKey.indexOf(imageExpr)
-        val ccKernelIdx = restoreCcKey.indexOf(kernelExpr)
-        if (!restoreCcKey.startsWith("confined-cc-v1-") ||
-            ccImageIdx < 0 ||
-            ccKernelIdx < 0 ||
-            ccImageIdx >= ccKernelIdx ||
-            "steps.confined_gradle_key.outputs.cc_mode" !in restoreCcKey ||
-            "restore-keys" in (restoreConfinedCc ?: emptyMap()) ||
-            restoreCcKey != saveCcKey
-        ) {
+        if ("Restore Confined Configuration Cache" in confinedSteps || "Save Confined Configuration Cache" in confinedSteps) {
             violations.add(
-                "ci.yml: confined-helper-kernel Restore/Save Confined Configuration Cache must use exact key confined-cc-v1-* with image ID before host kernel ID and cc_mode",
+                "ci.yml: confined-helper-kernel must not contain Restore/Save Confined Configuration Cache steps",
             )
         }
         val confinedTestEnv = asStringMap(confinedSteps["Run Fresh Confined Helper Kernel Tests"]?.get("env"))
@@ -381,6 +368,10 @@ internal object WorkflowValidator {
         if (setupWith?.get("cache-read-only") != "true" && setupWith?.get("cache-read-only") != true) {
             violations.add("ci.yml: publish job must use cache-read-only: true")
         }
+        val publishPkgRun = snapshotSteps["Publish to GitHub Packages"]?.get("run") as? String ?: ""
+        if ("--no-build-cache" !in publishPkgRun) {
+            violations.add("ci.yml: publish 'Publish to GitHub Packages' must pass --no-build-cache")
+        }
 
         val previewCaller = asStringMap(ciJobs["publish-preview"])
         if (previewCaller == null) {
@@ -419,6 +410,10 @@ internal object WorkflowValidator {
         if (asIntOrNull(asStringMap(checkout?.get("with"))?.get("fetch-depth")) != 0) {
             violations.add("_publish-preview.yml: publish-preview checkout must keep fetch-depth: 0")
         }
+        val stagePreviewRun = pubSteps["Stage Preview Publications"]?.get("run") as? String ?: ""
+        if ("--no-build-cache" !in stagePreviewRun) {
+            violations.add("_publish-preview.yml: 'Stage Preview Publications' must pass --no-build-cache")
+        }
         val verifyPkg = asStringMap(subJobs["verify-preview-packages"])
         if (asStringMap(verifyPkg?.get("permissions"))?.get("packages") != "read") {
             violations.add("_publish-preview.yml: verify-preview-packages must restrict permissions to packages: read")
@@ -443,23 +438,8 @@ internal object WorkflowValidator {
         if (updates.any { asIntOrNull(it["open-pull-requests-limit"]) != 1 }) {
             violations.add(".github/dependabot.yml: every ecosystem must set open-pull-requests-limit: 1")
         }
-        val gradleRoot = updates.firstOrNull { it["package-ecosystem"] == "gradle" && it["directory"] == "/" }
-        if (gradleRoot == null) {
-            violations.add(".github/dependabot.yml: missing root gradle ecosystem entry")
-            return
-        }
-        val excludes = asStringList(gradleRoot["exclude-paths"])
-        if ("demos/**" !in excludes || "tests/consumers/**" !in excludes) {
-            violations.add(".github/dependabot.yml: root gradle must exclude demos/** and tests/consumers/**")
-        }
-        if (asStringMap(gradleRoot["groups"])?.containsKey("gradle-dependencies") != true) {
-            violations.add(".github/dependabot.yml: root gradle must group gradle-dependencies")
-        }
-        val ignoredNames = asListOfMaps(gradleRoot["ignore"]).mapNotNull { it["dependency-name"] as? String }.toSet()
-        for (expected in DEPENDABOT_EXPECTED_IGNORES) {
-            if (expected !in ignoredNames) {
-                violations.add(".github/dependabot.yml: missing ignored vulnerable/demo dependency '$expected'")
-            }
+        if (updates.any { it["package-ecosystem"] == "gradle" }) {
+            violations.add(".github/dependabot.yml: must not declare package-ecosystem: gradle entries")
         }
     }
 
@@ -473,21 +453,21 @@ internal object WorkflowValidator {
         val readOnlyExpr = setupWith?.get("cache-read-only") as? String ?: ""
         if ("github.event.repository.default_branch" !in readOnlyExpr ||
             "inputs.cache-read-only == 'true'" !in readOnlyExpr ||
-            "!github.event.pull_request.head.repo.fork" !in readOnlyExpr ||
-            "dependabot[bot]" !in readOnlyExpr
+            "pull_request" in readOnlyExpr ||
+            "dependabot[bot]" in readOnlyExpr
         ) {
             violations.add(
-                ".github/actions/setup-jdk-gradle/action.yml: Setup Gradle cache-read-only must allow writes only on default-branch pushes and non-fork, non-Dependabot PRs",
+                ".github/actions/setup-jdk-gradle/action.yml: Setup Gradle cache-read-only must allow writes only on default-branch pushes",
             )
         }
         val strictMatchExpr = setupWith?.get("gradle-home-cache-strict-match") as? String ?: ""
         if ("inputs.cache-read-only != 'true'" !in strictMatchExpr ||
             "github.event.repository.default_branch" !in strictMatchExpr ||
-            "!github.event.pull_request.head.repo.fork" !in strictMatchExpr ||
-            "dependabot[bot]" !in strictMatchExpr
+            "pull_request" in strictMatchExpr ||
+            "dependabot[bot]" in strictMatchExpr
         ) {
             violations.add(
-                ".github/actions/setup-jdk-gradle/action.yml: Setup Gradle gradle-home-cache-strict-match must mirror writable branch/PR predicate when cache-read-only != 'true'",
+                ".github/actions/setup-jdk-gradle/action.yml: Setup Gradle gradle-home-cache-strict-match must allow writes only on default-branch pushes when cache-read-only != 'true'",
             )
         }
         val excludes = (setupWith?.get("gradle-home-cache-excludes") as? String)
@@ -751,21 +731,12 @@ internal object WorkflowValidator {
                 if (!uses.startsWith("actions/cache/save@")) continue
                 val stepName = step["name"] as? String ?: "<unnamed>"
                 val cond = step["if"] as? String ?: ""
-                if (stepName in setOf("Save Cached Podman Image", "Save Confined Runner Image")) {
-                    if ("github.event_name == 'push'" !in cond ||
-                        "github.ref_type == 'branch'" !in cond ||
-                        "github.event.repository.default_branch" !in cond ||
-                        "pull_request" in cond
-                    ) {
-                        violations.add("ci.yml: $jobId '$stepName' must remain default-branch push only")
-                    }
-                } else if ("github.event.repository.default_branch" !in cond ||
-                    "!github.event.pull_request.head.repo.fork" !in cond ||
-                    "dependabot[bot]" !in cond
+                if ("github.event_name == 'push'" !in cond ||
+                    "github.ref_type == 'branch'" !in cond ||
+                    "github.event.repository.default_branch" !in cond ||
+                    "pull_request" in cond
                 ) {
-                    violations.add(
-                        "ci.yml: $jobId '$stepName' must restrict cache saves to default branch or non-fork, non-Dependabot PRs",
-                    )
+                    violations.add("ci.yml: $jobId '$stepName' must remain default-branch push only")
                 }
             }
         }
@@ -805,8 +776,12 @@ internal object WorkflowValidator {
             return
         }
         val pruneIf = pruneJob["if"] as? String ?: ""
-        if ("github.event_name == 'schedule'" !in pruneIf || "github.event_name == 'workflow_dispatch'" !in pruneIf) {
-            violations.add("cache-cleanup.yml: prune-default-branch must trigger only on schedule or workflow_dispatch")
+        val hasAllowedTrigger =
+            "github.event_name == 'schedule'" in pruneIf ||
+                "github.event_name == 'workflow_dispatch'" in pruneIf ||
+                "github.event_name == 'workflow_run'" in pruneIf
+        if (!hasAllowedTrigger || "pull_request" in pruneIf) {
+            violations.add("cache-cleanup.yml: prune-default-branch must trigger only on schedule, workflow_dispatch, or workflow_run")
         }
         val pruneConcurrency = asStringMap(pruneJob["concurrency"])
         if (pruneConcurrency?.get("cancel-in-progress") != false) {

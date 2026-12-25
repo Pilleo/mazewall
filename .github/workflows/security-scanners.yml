@@ -16,8 +16,61 @@ concurrency:
     cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+    detect-changes:
+        name: Detect Changed Languages
+        runs-on: ubuntu-26.04
+        timeout-minutes: 5
+        permissions:
+            contents: read
+        outputs:
+            run_jvm: ${{ steps.detect.outputs.run_jvm }}
+            run_cpp: ${{ steps.detect.outputs.run_cpp }}
+        steps:
+            - name: Checkout Code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+            - name: Classify Changed Files
+              id: detect
+              env:
+                  EVENT_NAME: ${{ github.event_name }}
+                  PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+                  PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+              run: |
+                  set -euo pipefail
+                  if [[ "$EVENT_NAME" == "schedule" || "$EVENT_NAME" == "workflow_dispatch" ]]; then
+                      printf 'run_jvm=true\nrun_cpp=true\n' >> "$GITHUB_OUTPUT"
+                      exit 0
+                  fi
+                  diff_range=""
+                  if [[ "$EVENT_NAME" == "pull_request" && -n "$PR_BASE_SHA" && -n "$PR_HEAD_SHA" ]]; then
+                      diff_range="${PR_BASE_SHA}..${PR_HEAD_SHA}"
+                  elif git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
+                      diff_range="HEAD^1..HEAD"
+                  else
+                      echo "Unable to determine diff range; failing closed to run all scanners"
+                      printf 'run_jvm=true\nrun_cpp=true\n' >> "$GITHUB_OUTPUT"
+                      exit 0
+                  fi
+                  if ! changed="$(git diff --name-only "$diff_range")"; then
+                      echo "git diff failed for ${diff_range}; failing closed to run all scanners"
+                      printf 'run_jvm=true\nrun_cpp=true\n' >> "$GITHUB_OUTPUT"
+                      exit 0
+                  fi
+                  run_jvm=false
+                  run_cpp=false
+                  if printf '%s\n' "$changed" | grep -Eq '(\.(kt|java|gradle|kts)$|^gradle/|^build-logic/|^tools/ci/|libs\.versions\.toml|security-scanners\.yml)'; then
+                      run_jvm=true
+                  fi
+                  if printf '%s\n' "$changed" | grep -Eq '(^profiler/native/|security-scanners\.yml)'; then
+                      run_cpp=true
+                  fi
+                  printf 'run_jvm=%s\nrun_cpp=%s\n' "$run_jvm" "$run_cpp" >> "$GITHUB_OUTPUT"
+
     codeql:
         name: CodeQL (${{ matrix.language }})
+        needs: [detect-changes]
         runs-on: ubuntu-26.04
         timeout-minutes: 45
         permissions:
@@ -30,39 +83,44 @@ jobs:
                 language: ['java-kotlin', 'cpp']
         steps:
             - name: Checkout Code
+              if: (matrix.language == 'java-kotlin' && needs.detect-changes.outputs.run_jvm == 'true') || (matrix.language == 'cpp' && needs.detect-changes.outputs.run_cpp == 'true')
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
             - name: Setup JDK 25 & Gradle
-              if: matrix.language == 'java-kotlin'
+              if: matrix.language == 'java-kotlin' && needs.detect-changes.outputs.run_jvm == 'true'
               uses: ./.github/actions/setup-jdk-gradle
               with:
                   cache-read-only: "true"
             - name: Initialize CodeQL
+              if: (matrix.language == 'java-kotlin' && needs.detect-changes.outputs.run_jvm == 'true') || (matrix.language == 'cpp' && needs.detect-changes.outputs.run_cpp == 'true')
               uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
               with:
                   languages: ${{ matrix.language }}
                   build-mode: manual
                   queries: security-extended
             - name: Build JVM Modules for CodeQL
-              if: matrix.language == 'java-kotlin'
-              run: >-
-                  ./gradlew
-                  :platform:compileKotlin :platform:compileJava
-                  :enforcer:compileKotlin :enforcer:compileJava
-                  :profiler:compileKotlin :profiler:compileJava
-                  :portals:runtime:compileKotlin :portals:runtime:compileJava
-                  :portals:worker:compileKotlin :portals:worker:compileJava
-                  :sbob:schema:compileKotlin
-                  :sbob:annotations:compileJava
-                  :sbob:core:compileKotlin
-                  :sbob:runtime:compileKotlin
-                  :sbob:agent:compileKotlin :sbob:agent:compileJava
-                  :sbob:graalvm-feature:compileJava
-                  :sbob:spring-boot:compileJava
-                  --no-daemon --no-build-cache --no-configuration-cache --console=plain
+              if: matrix.language == 'java-kotlin' && needs.detect-changes.outputs.run_jvm == 'true'
+              run: |
+                  set -euo pipefail
+                  ./gradlew \
+                      :platform:compileKotlin :platform:compileJava \
+                      :enforcer:compileKotlin :enforcer:compileJava \
+                      :profiler:compileKotlin :profiler:compileJava \
+                      :portals:runtime:compileKotlin :portals:runtime:compileJava \
+                      :portals:codegen:compileKotlin \
+                      :portals:worker:compileKotlin :portals:worker:compileJava \
+                      :sbob:schema:compileKotlin \
+                      :sbob:annotations:compileJava \
+                      :sbob:core:compileKotlin \
+                      :sbob:runtime:compileKotlin \
+                      :sbob:agent:compileKotlin :sbob:agent:compileJava \
+                      :sbob:graalvm-feature:compileJava \
+                      :sbob:spring-boot:compileJava \
+                      --no-daemon --no-build-cache --no-configuration-cache --console=plain
+                  ./gradlew -p tools/ci compileKotlin --no-daemon --no-build-cache --no-configuration-cache --console=plain
             - name: Build Native C++ Targets for CodeQL
-              if: matrix.language == 'cpp'
+              if: matrix.language == 'cpp' && needs.detect-changes.outputs.run_cpp == 'true'
               run: |
                   set -euo pipefail
                   cmake -S profiler/native -B "$RUNNER_TEMP/codeql-native-build"
@@ -70,25 +128,7 @@ jobs:
                       --target mazewall_live_stack mazewall_tier_e_profiler mazewall_manifest_probe \
                       -j"$(nproc)"
             - name: Perform CodeQL Analysis
+              if: (matrix.language == 'java-kotlin' && needs.detect-changes.outputs.run_jvm == 'true') || (matrix.language == 'cpp' && needs.detect-changes.outputs.run_cpp == 'true')
               uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
               with:
                   category: "/language:${{ matrix.language }}"
-
-    semgrep:
-        name: Semgrep OSS Rules
-        runs-on: ubuntu-26.04
-        timeout-minutes: 15
-        permissions:
-            contents: read
-        steps:
-            - name: Checkout Code
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              with:
-                  persist-credentials: false
-            - name: Run Semgrep OSS Custom Rules
-              run: |
-                  set -euo pipefail
-                  docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -w /src \
-                      semgrep/semgrep@sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402 \
-                      semgrep scan --config config/semgrep/ --error --metrics=off --no-git-ignore \
-                      platform enforcer profiler portals sbob

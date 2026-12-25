@@ -40,7 +40,7 @@ class PitchExamplesAcceptanceTest {
             val manifest = Manifest().apply {
                 mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0"
                 mainAttributes.putValue("Main-Class", "org.springframework.boot.loader.launch.JarLauncher")
-                mainAttributes.putValue("Spring-Boot-Version", "4.1.1")
+                mainAttributes.putValue("Spring-Boot-Version", "4.2.1")
             }
             JarOutputStream(Files.newOutputStream(jar), manifest).use { out ->
                 for (module in modules.filterNot { missing && it == "enforcer" }) {
@@ -151,7 +151,7 @@ internal object PitchExamplesAcceptance {
     ) {
         JarFile(jar.toFile()).use { archive ->
             check(archive.manifest.mainAttributes.getValue("Main-Class") == "org.springframework.boot.loader.launch.JarLauncher")
-            check(archive.manifest.mainAttributes.getValue("Spring-Boot-Version") == "4.1.1")
+            check(archive.manifest.mainAttributes.getValue("Spring-Boot-Version") == "4.2.1")
             val names = archive
                 .entries()
                 .asSequence()

@@ -50,7 +50,6 @@ internal data class RoutingDecision(
     val baselineKernelTasks: List<BaselineKernelTarget>,
     val verifyBaselineResults: Boolean,
     val runBuildLogic: Boolean = true,
-    val runToolsCi: Boolean = true,
     val runSpringDemos: Boolean = true,
     val runConsumers: Boolean = true,
     val runTierE: Boolean = true,
@@ -80,11 +79,10 @@ internal data class RoutingDecision(
             }
             RoutingScope.INTEGRATIONS -> listOf(
                 "build_logic" to runBuildLogic.toString(),
-                "tools_ci" to runToolsCi.toString(),
                 "spring_demos" to runSpringDemos.toString(),
                 "consumers" to runConsumers.toString(),
                 "tier_e" to runTierE.toString(),
-                "any" to (runBuildLogic || runToolsCi || runSpringDemos || runConsumers).toString(),
+                "any" to (runBuildLogic || runSpringDemos || runConsumers).toString(),
             )
             RoutingScope.ALL -> {
                 val baselineNormalized = normalizedBaselineTasks()
@@ -99,11 +97,10 @@ internal data class RoutingDecision(
                     "baseline_tasks" to baselineNormalized.joinToString(" ") { it.taskPath },
                     "baseline_verify" to verifyBaselineResults.toString(),
                     "integrations_build_logic" to runBuildLogic.toString(),
-                    "integrations_tools_ci" to runToolsCi.toString(),
                     "integrations_spring_demos" to runSpringDemos.toString(),
                     "integrations_consumers" to runConsumers.toString(),
                     "integrations_tier_e" to runTierE.toString(),
-                    "integrations_any" to (runBuildLogic || runToolsCi || runSpringDemos || runConsumers).toString(),
+                    "integrations_any" to (runBuildLogic || runSpringDemos || runConsumers).toString(),
                 )
             }
         }
@@ -124,11 +121,11 @@ internal data class RoutingDecision(
                 "Detected baseline kernel targets: run=${normalized.isNotEmpty()}, tasks=$tasksStr, verify_baseline=$verifyBaselineResults ($reason)"
             }
             RoutingScope.INTEGRATIONS ->
-                "Detected integration targets: build_logic=$runBuildLogic, tools_ci=$runToolsCi, spring_demos=$runSpringDemos, consumers=$runConsumers, tier_e=$runTierE ($reason)"
+                "Detected integration targets: build_logic=$runBuildLogic, spring_demos=$runSpringDemos, consumers=$runConsumers, tier_e=$runTierE ($reason)"
             RoutingScope.ALL -> {
                 val baselineStr = normalizedBaselineTasks().joinToString(" ") { it.taskPath }.ifEmpty { "<none>" }
                 val mutationStr = mutationTasks.joinToString(" ") { it.taskPath }.ifEmpty { "<none>" }
-                "CI plan ($reason): native=$runNative, go=$runGo, jvm_enricher=$runJvmEnricher, confined=$runConfined, baseline=[$baselineStr], mutation=[$mutationStr], integrations=(build_logic=$runBuildLogic, tools_ci=$runToolsCi, spring_demos=$runSpringDemos, consumers=$runConsumers, tier_e=$runTierE)"
+                "CI plan ($reason): native=$runNative, go=$runGo, jvm_enricher=$runJvmEnricher, confined=$runConfined, baseline=[$baselineStr], mutation=[$mutationStr], integrations=(build_logic=$runBuildLogic, spring_demos=$runSpringDemos, consumers=$runConsumers, tier_e=$runTierE)"
             }
         }
 
@@ -142,14 +139,33 @@ internal data class RoutingDecision(
 
 internal object PathRouter {
     private val CI_TOOLING_TRIGGER_PREFIXES = listOf(
-        "tools/ci/",
         ".github/actions/",
+        "tools/ci/gradle/",
     )
 
     private val CI_TOOLING_TRIGGER_EXACT = setOf(
         ".github/workflows/ci.yml",
+        "tools/ci/src/main/kotlin/io/mazewall/ci/CiMain.kt",
+        "tools/ci/src/main/kotlin/io/mazewall/ci/GitDiff.kt",
+        "tools/ci/src/main/kotlin/io/mazewall/ci/GitProcess.kt",
+        "tools/ci/src/main/kotlin/io/mazewall/ci/PathRouter.kt",
+        "tools/ci/build.gradle.kts",
+        "tools/ci/settings.gradle.kts",
+    )
+
+    private val CI_TOOL_SAFE_SKIP_PREFIXES = listOf(
+        "tools/ci/src/test/",
+    )
+
+    private val CI_TOOL_SAFE_SKIP_EXACT = setOf(
         ".github/workflows/cache-cleanup.yml",
         ".github/workflows/ci-perf-report.yml",
+        ".github/workflows/security-scanners.yml",
+        "tools/ci/src/main/kotlin/io/mazewall/ci/MasterCachePruner.kt",
+        "tools/ci/src/main/kotlin/io/mazewall/ci/PerfReporter.kt",
+        "tools/ci/src/main/kotlin/io/mazewall/ci/SecurityCheck.kt",
+        "tools/ci/src/main/kotlin/io/mazewall/ci/WorkflowValidator.kt",
+        "tools/ci/src/main/kotlin/io/mazewall/ci/GhClient.kt",
     )
 
     private val INTEGRATIONS_SAFE_SKIP_PREFIXES = listOf(
@@ -198,7 +214,6 @@ internal object PathRouter {
 
     private val ENFORCER_PREFIXES = listOf(
         "enforcer/",
-        "sbob/schema/",
         "test-support/enforcer-fixtures/",
     )
 
@@ -290,7 +305,6 @@ internal object PathRouter {
         var runJvmEnricher = false
         var runConfined = false
         var runBuildLogic = false
-        var runToolsCi = false
         var runSpringDemos = false
         var runConsumers = false
         var runTierE = false
@@ -308,7 +322,6 @@ internal object PathRouter {
                     baselineKernelTasks = listOf(BaselineKernelTarget.FULL),
                     verifyBaselineResults = true,
                     runBuildLogic = true,
-                    runToolsCi = true,
                     runSpringDemos = true,
                     runConsumers = true,
                     runTierE = true,
@@ -322,7 +335,6 @@ internal object PathRouter {
                 runJvmEnricher = true
                 runConfined = true
                 runBuildLogic = true
-                runToolsCi = true
                 runSpringDemos = true
                 runConsumers = true
                 runTierE = true
@@ -331,7 +343,7 @@ internal object PathRouter {
                 continue
             }
 
-            if (rawPath in PUBLISH_ONLY_EXACT || isNonSourceMarkdown(rawPath)) {
+            if (rawPath in PUBLISH_ONLY_EXACT || isCiToolSafeSkip(rawPath) || isNonSourceMarkdown(rawPath)) {
                 continue
             }
 
@@ -349,7 +361,6 @@ internal object PathRouter {
             baselineSet.addAll(classifyBaselineKernelPath(rawPath))
             val integrationsFlags = classifyIntegrationsPath(rawPath)
             runBuildLogic = runBuildLogic || integrationsFlags.buildLogic
-            runToolsCi = runToolsCi || integrationsFlags.toolsCi
             runSpringDemos = runSpringDemos || integrationsFlags.springDemos
             runConsumers = runConsumers || integrationsFlags.consumers
             runTierE = runTierE || integrationsFlags.tierE
@@ -376,7 +387,6 @@ internal object PathRouter {
             baselineKernelTasks = orderedBaseline,
             verifyBaselineResults = BaselineKernelTarget.FULL in orderedBaseline,
             runBuildLogic = runBuildLogic,
-            runToolsCi = runToolsCi,
             runSpringDemos = runSpringDemos,
             runConsumers = runConsumers,
             runTierE = runTierE,
@@ -386,7 +396,6 @@ internal object PathRouter {
 
     private data class IntegrationsFlags(
         val buildLogic: Boolean,
-        val toolsCi: Boolean,
         val springDemos: Boolean,
         val consumers: Boolean,
         val tierE: Boolean,
@@ -394,10 +403,13 @@ internal object PathRouter {
 
     private fun classifyIntegrationsPath(path: String): IntegrationsFlags {
         if (path == "gradlew" || path == "gradlew.bat" || path.startsWith("gradle/")) {
-            return IntegrationsFlags(buildLogic = true, toolsCi = true, springDemos = true, consumers = true, tierE = true)
+            return IntegrationsFlags(buildLogic = true, springDemos = true, consumers = true, tierE = true)
         }
         if (path.startsWith("build-logic/")) {
-            return IntegrationsFlags(buildLogic = true, toolsCi = false, springDemos = true, consumers = true, tierE = true)
+            return IntegrationsFlags(buildLogic = true, springDemos = true, consumers = true, tierE = true)
+        }
+        if (path.startsWith("sbob/schema/")) {
+            return IntegrationsFlags(buildLogic = false, springDemos = true, consumers = true, tierE = false)
         }
         if (
             path in MUTATION_ALL_EXACT ||
@@ -409,27 +421,27 @@ internal object PathRouter {
             path.startsWith("test-support/") ||
             isKotlinProfilerPath(path)
         ) {
-            return IntegrationsFlags(buildLogic = false, toolsCi = false, springDemos = true, consumers = true, tierE = true)
+            return IntegrationsFlags(buildLogic = false, springDemos = true, consumers = true, tierE = true)
         }
         if (path.startsWith("profiler-tier-e/") || path.startsWith("profiler/native/")) {
-            return IntegrationsFlags(buildLogic = false, toolsCi = false, springDemos = false, consumers = false, tierE = true)
+            return IntegrationsFlags(buildLogic = false, springDemos = false, consumers = false, tierE = true)
         }
         if (path.startsWith("portals/") || path.startsWith("integrations/spring/") || path.startsWith("demos/") || path.startsWith("sbob/")) {
-            return IntegrationsFlags(buildLogic = false, toolsCi = false, springDemos = true, consumers = false, tierE = false)
+            return IntegrationsFlags(buildLogic = false, springDemos = true, consumers = false, tierE = false)
         }
         if (path.startsWith("tests/consumers/sbob-plugin/")) {
-            return IntegrationsFlags(buildLogic = false, toolsCi = false, springDemos = true, consumers = false, tierE = false)
+            return IntegrationsFlags(buildLogic = false, springDemos = true, consumers = false, tierE = false)
         }
         if (path.startsWith("tests/consumers/") || path.startsWith("tests/repository/")) {
-            return IntegrationsFlags(buildLogic = false, toolsCi = false, springDemos = false, consumers = true, tierE = false)
+            return IntegrationsFlags(buildLogic = false, springDemos = false, consumers = true, tierE = false)
         }
         if (
             path in SAFE_SKIP_EXACT ||
             INTEGRATIONS_SAFE_SKIP_PREFIXES.any(path::startsWith)
         ) {
-            return IntegrationsFlags(buildLogic = false, toolsCi = false, springDemos = false, consumers = false, tierE = false)
+            return IntegrationsFlags(buildLogic = false, springDemos = false, consumers = false, tierE = false)
         }
-        return IntegrationsFlags(buildLogic = true, toolsCi = true, springDemos = true, consumers = true, tierE = true)
+        return IntegrationsFlags(buildLogic = true, springDemos = true, consumers = true, tierE = true)
     }
 
     private fun isKotlinProfilerPath(path: String): Boolean =
@@ -465,6 +477,13 @@ internal object PathRouter {
         ) {
             return listOf(BaselineKernelTarget.FULL)
         }
+        if (path.startsWith("sbob/schema/")) {
+            return listOf(
+                BaselineKernelTarget.PROFILER,
+                BaselineKernelTarget.SBOB_AGENT,
+                BaselineKernelTarget.SBOB_SPRING_BOOT,
+            )
+        }
         if (isProfilerKernelPath(path)) {
             return listOf(BaselineKernelTarget.PROFILER)
         }
@@ -480,7 +499,15 @@ internal object PathRouter {
         return listOf(BaselineKernelTarget.FULL)
     }
 
-    private fun isCiToolingTrigger(path: String): Boolean = path in CI_TOOLING_TRIGGER_EXACT || CI_TOOLING_TRIGGER_PREFIXES.any(path::startsWith)
+    private fun isCiToolingTrigger(path: String): Boolean {
+        if (path in CI_TOOLING_TRIGGER_EXACT || CI_TOOLING_TRIGGER_PREFIXES.any(path::startsWith)) {
+            return true
+        }
+        val underToolsCi = path.removePrefix("tools/ci/")
+        return underToolsCi != path && "/" !in underToolsCi && underToolsCi.endsWith(".lockfile")
+    }
+
+    private fun isCiToolSafeSkip(path: String): Boolean = path in CI_TOOL_SAFE_SKIP_EXACT || CI_TOOL_SAFE_SKIP_PREFIXES.any(path::startsWith)
 
     private fun isNonSourceMarkdown(path: String): Boolean = path.endsWith(".md") && "/src/" !in "/$path"
 
@@ -490,20 +517,28 @@ internal object PathRouter {
         }
         if (path.startsWith("sbob/schema/")) {
             return listOf(
-                PitModule.ENFORCER,
+                PitModule.PROFILER,
                 PitModule.SBOB_SCHEMA,
                 PitModule.SBOB_CORE,
                 PitModule.SBOB_RUNTIME,
+                PitModule.SBOB_AGENT,
             )
         }
         if (ENFORCER_PREFIXES.any(path::startsWith)) {
-            return listOf(PitModule.ENFORCER)
+            return listOf(
+                PitModule.ENFORCER,
+                PitModule.PROFILER,
+                PitModule.PORTALS_RUNTIME,
+                PitModule.PORTALS_WORKER,
+                PitModule.SBOB_RUNTIME,
+                PitModule.SBOB_AGENT,
+            )
         }
         if (path.startsWith("sbob/annotations/")) {
             return listOf(PitModule.SBOB_CORE, PitModule.SBOB_RUNTIME, PitModule.SBOB_AGENT)
         }
         if (path.startsWith("sbob/core/")) {
-            return listOf(PitModule.SBOB_CORE)
+            return listOf(PitModule.SBOB_CORE, PitModule.SBOB_RUNTIME, PitModule.SBOB_AGENT)
         }
         if (path.startsWith("sbob/graalvm-feature/") ||
             path.startsWith("sbob/cli/") ||
@@ -515,7 +550,7 @@ internal object PathRouter {
             return emptyList()
         }
         if (path.startsWith("sbob/runtime/")) {
-            return listOf(PitModule.SBOB_RUNTIME)
+            return listOf(PitModule.SBOB_RUNTIME, PitModule.SBOB_AGENT)
         }
         if (path.startsWith("sbob/agent/")) {
             return listOf(PitModule.SBOB_AGENT)
@@ -528,7 +563,7 @@ internal object PathRouter {
             return listOf(PitModule.PROFILER)
         }
         if (path.startsWith("portals/runtime/") || path in PORTALS_RUNTIME_EXACT) {
-            return listOf(PitModule.PORTALS_RUNTIME)
+            return listOf(PitModule.PORTALS_RUNTIME, PitModule.PORTALS_WORKER)
         }
         if (path.startsWith("portals/worker/")) {
             return listOf(PitModule.PORTALS_WORKER)

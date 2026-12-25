@@ -56,7 +56,6 @@ class PathRouterTest {
                 "baseline_tasks" to "",
                 "baseline_verify" to "false",
                 "integrations_build_logic" to "false",
-                "integrations_tools_ci" to "false",
                 "integrations_spring_demos" to "false",
                 "integrations_consumers" to "false",
                 "integrations_tier_e" to "false",
@@ -105,7 +104,7 @@ class PathRouterTest {
         assertTrue(confinedSkipWithNativeAndGo.runNative)
         assertTrue(confinedSkipWithNativeAndGo.runGo)
         assertEquals(
-            listOf(PitModule.PROFILER, PitModule.PORTALS_RUNTIME),
+            listOf(PitModule.PROFILER, PitModule.PORTALS_RUNTIME, PitModule.PORTALS_WORKER),
             confinedSkipWithNativeAndGo.mutationTasks,
         )
     }
@@ -114,9 +113,15 @@ class PathRouterTest {
     fun `global ci and malformed paths fail closed across all three scopes`() {
         val failClosedEverywhere = listOf(
             "tools/ci/src/main/kotlin/io/mazewall/ci/CiMain.kt",
+            "tools/ci/src/main/kotlin/io/mazewall/ci/GitDiff.kt",
+            "tools/ci/src/main/kotlin/io/mazewall/ci/GitProcess.kt",
+            "tools/ci/src/main/kotlin/io/mazewall/ci/PathRouter.kt",
+            "tools/ci/build.gradle.kts",
+            "tools/ci/settings.gradle.kts",
+            "tools/ci/gradle/libs.versions.toml",
+            "tools/ci/gradle.lockfile",
             ".github/actions/setup-jdk-gradle/action.yml",
             ".github/workflows/ci.yml",
-            ".github/workflows/ci-perf-report.yml",
             "docs/../enforcer/Foo.kt",
             "docs/../enforcer/README.md",
             "../escape",
@@ -130,6 +135,28 @@ class PathRouterTest {
             assertTrue(d.runJvmEnricher, "Expected jvm_enricher=true for $path")
             assertTrue(d.runConfined, "Expected confined=true for $path")
             assertEquals(PitModule.entries, d.mutationTasks, "Expected all PIT tasks for $path")
+        }
+
+        val ciToolSafeSkips = listOf(
+            ".github/workflows/cache-cleanup.yml",
+            ".github/workflows/ci-perf-report.yml",
+            ".github/workflows/security-scanners.yml",
+            "tools/ci/src/main/kotlin/io/mazewall/ci/MasterCachePruner.kt",
+            "tools/ci/src/main/kotlin/io/mazewall/ci/PerfReporter.kt",
+            "tools/ci/src/main/kotlin/io/mazewall/ci/SecurityCheck.kt",
+            "tools/ci/src/main/kotlin/io/mazewall/ci/WorkflowValidator.kt",
+            "tools/ci/src/main/kotlin/io/mazewall/ci/GhClient.kt",
+            "tools/ci/src/test/kotlin/io/mazewall/ci/PathRouterTest.kt",
+        )
+        for (path in ciToolSafeSkips) {
+            val d = PathRouter.classifyPaths(listOf(path))
+            assertFalse(d.runNative, "Expected native=false for $path")
+            assertFalse(d.runGo, "Expected go=false for $path")
+            assertFalse(d.runJvmEnricher, "Expected jvm_enricher=false for $path")
+            assertFalse(d.runConfined, "Expected confined=false for $path")
+            assertEquals(emptyList<PitModule>(), d.mutationTasks, "Expected no PIT tasks for $path")
+            assertEquals(emptyList<BaselineKernelTarget>(), d.baselineKernelTasks, "Expected no baseline kernel tasks for $path")
+            assertFalse(d.runBuildLogic || d.runSpringDemos || d.runConsumers || d.runTierE, "Expected no integration flags for $path")
         }
 
         val platformAndGlobal = listOf(
@@ -160,29 +187,44 @@ class PathRouterTest {
 
     @Test
     fun `enforcer profiler and portals runtime closures preserve canonical ordering`() {
-        val enforcerExpected = listOf(PitModule.ENFORCER)
-        val sbobSchemaExpected = listOf(
+        val enforcerExpected = listOf(
             PitModule.ENFORCER,
+            PitModule.PROFILER,
+            PitModule.PORTALS_RUNTIME,
+            PitModule.PORTALS_WORKER,
+            PitModule.SBOB_RUNTIME,
+            PitModule.SBOB_AGENT,
+        )
+        val sbobSchemaExpected = listOf(
+            PitModule.PROFILER,
             PitModule.SBOB_SCHEMA,
             PitModule.SBOB_CORE,
             PitModule.SBOB_RUNTIME,
+            PitModule.SBOB_AGENT,
         )
         assertEquals(enforcerExpected, PathRouter.classifyPaths(listOf("enforcer/src/main/kotlin/Policy.kt")).mutationTasks)
         assertEquals(enforcerExpected, PathRouter.classifyPaths(listOf("test-support/enforcer-fixtures/src/main/kotlin/F.kt")).mutationTasks)
         assertTrue(PathRouter.classifyPaths(listOf("enforcer/src/confinedIntegrationTest/kotlin/ConfinedTest.kt")).runConfined)
 
         val sbobSchema = PathRouter.classifyPaths(listOf("sbob/schema/src/main/kotlin/Schema.kt"))
-        assertTrue(sbobSchema.runConfined)
+        assertFalse(sbobSchema.runConfined)
         assertEquals(sbobSchemaExpected, sbobSchema.mutationTasks)
-        assertEquals(listOf(BaselineKernelTarget.FULL), sbobSchema.baselineKernelTasks)
-        assertTrue(sbobSchema.verifyBaselineResults)
-        assertFalse(sbobSchema.runBuildLogic || sbobSchema.runToolsCi)
+        assertEquals(
+            listOf(
+                BaselineKernelTarget.PROFILER,
+                BaselineKernelTarget.SBOB_AGENT,
+                BaselineKernelTarget.SBOB_SPRING_BOOT,
+            ),
+            sbobSchema.baselineKernelTasks,
+        )
+        assertFalse(sbobSchema.verifyBaselineResults)
+        assertFalse(sbobSchema.runBuildLogic)
         assertTrue(sbobSchema.runSpringDemos && sbobSchema.runConsumers)
 
         val sbobCore = PathRouter.classifyPaths(listOf("sbob/core/src/main/kotlin/Core.kt"))
         assertFalse(sbobCore.runConfined)
         assertEquals(
-            listOf(PitModule.SBOB_CORE),
+            listOf(PitModule.SBOB_CORE, PitModule.SBOB_RUNTIME, PitModule.SBOB_AGENT),
             sbobCore.mutationTasks,
         )
         assertEquals(
@@ -190,7 +232,7 @@ class PathRouterTest {
             sbobCore.baselineKernelTasks,
         )
         assertFalse(sbobCore.verifyBaselineResults)
-        assertFalse(sbobCore.runBuildLogic || sbobCore.runToolsCi || sbobCore.runConsumers)
+        assertFalse(sbobCore.runBuildLogic || sbobCore.runConsumers)
         assertTrue(sbobCore.runSpringDemos)
 
         assertEquals(
@@ -198,7 +240,7 @@ class PathRouterTest {
             PathRouter.classifyPaths(listOf("sbob/annotations/src/main/java/io/mazewall/sbob/annotations/SbobScope.java")).mutationTasks,
         )
         assertEquals(
-            listOf(PitModule.SBOB_RUNTIME),
+            listOf(PitModule.SBOB_RUNTIME, PitModule.SBOB_AGENT),
             PathRouter.classifyPaths(listOf("sbob/runtime/src/main/kotlin/Runtime.kt")).mutationTasks,
         )
         assertEquals(
@@ -220,11 +262,11 @@ class PathRouterTest {
 
         val sbobConsumer = PathRouter.classifyPaths(listOf("tests/consumers/sbob-plugin/build.gradle"))
         assertTrue(sbobConsumer.runSpringDemos)
-        assertFalse(sbobConsumer.runBuildLogic || sbobConsumer.runToolsCi || sbobConsumer.runConsumers)
+        assertFalse(sbobConsumer.runBuildLogic || sbobConsumer.runConsumers)
 
         val d = PathRouter.classifyPaths(listOf("portals/runtime/Codec.kt", "profiler/src/main/kotlin/Profiler.kt"))
         assertEquals(
-            listOf(PitModule.PROFILER, PitModule.PORTALS_RUNTIME),
+            listOf(PitModule.PROFILER, PitModule.PORTALS_RUNTIME, PitModule.PORTALS_WORKER),
             d.mutationTasks,
         )
         assertFalse(d.runConfined)
@@ -270,13 +312,13 @@ class PathRouterTest {
         }
         repo.mergeNoFf("pr-docs")
 
-        // Docs + portals/runtime verified merge skips confined, native, go, triggers only :portals:runtime:pitest.
+        // Docs + portals/runtime verified merge skips confined, native, go, triggers :portals:runtime:pitest and :portals:worker:pitest.
         val docsDecision = PathRouter.classify(GitDiff.resolvePrMergeDiff("pull_request", prHeadDocs, repo.root))
         assertFalse(docsDecision.runConfined)
         assertFalse(docsDecision.runNative)
         assertFalse(docsDecision.runGo)
         assertEquals(
-            listOf(PitModule.PORTALS_RUNTIME),
+            listOf(PitModule.PORTALS_RUNTIME, PitModule.PORTALS_WORKER),
             docsDecision.mutationTasks,
         )
 
@@ -311,7 +353,14 @@ class PathRouterTest {
         val renameDecision = PathRouter.classify(GitDiff.resolvePrMergeDiff("pull_request", renamePrHead, repo.root))
         assertTrue(renameDecision.runConfined)
         assertEquals(
-            listOf(PitModule.ENFORCER),
+            listOf(
+                PitModule.ENFORCER,
+                PitModule.PROFILER,
+                PitModule.PORTALS_RUNTIME,
+                PitModule.PORTALS_WORKER,
+                PitModule.SBOB_RUNTIME,
+                PitModule.SBOB_AGENT,
+            ),
             renameDecision.mutationTasks,
         )
 
@@ -343,7 +392,14 @@ class PathRouterTest {
         val enforcerSrcMd = PathRouter.classifyPaths(listOf("enforcer/src/test/resources/fixture.md"))
         assertTrue(enforcerSrcMd.runConfined)
         assertEquals(
-            listOf(PitModule.ENFORCER),
+            listOf(
+                PitModule.ENFORCER,
+                PitModule.PROFILER,
+                PitModule.PORTALS_RUNTIME,
+                PitModule.PORTALS_WORKER,
+                PitModule.SBOB_RUNTIME,
+                PitModule.SBOB_AGENT,
+            ),
             enforcerSrcMd.mutationTasks,
         )
 
@@ -418,9 +474,9 @@ class PathRouterTest {
                     sbobKernelPath.startsWith("sbob/annotations/") ->
                         listOf(PitModule.SBOB_CORE, PitModule.SBOB_RUNTIME, PitModule.SBOB_AGENT)
                     sbobKernelPath.startsWith("sbob/core/") ->
-                        listOf(PitModule.SBOB_CORE)
+                        listOf(PitModule.SBOB_CORE, PitModule.SBOB_RUNTIME, PitModule.SBOB_AGENT)
                     sbobKernelPath.startsWith("sbob/runtime/") ->
-                        listOf(PitModule.SBOB_RUNTIME)
+                        listOf(PitModule.SBOB_RUNTIME, PitModule.SBOB_AGENT)
                     sbobKernelPath.startsWith("sbob/agent/") ->
                         listOf(PitModule.SBOB_AGENT)
                     else -> emptyList()
@@ -465,11 +521,11 @@ class PathRouterTest {
         val failClosed = PathRouter.classify(PrDiffResult.FailClosed("non-PR"))
         assertEquals(listOf(BaselineKernelTarget.FULL), failClosed.baselineKernelTasks)
         assertTrue(failClosed.verifyBaselineResults)
-        assertTrue(failClosed.runBuildLogic && failClosed.runToolsCi && failClosed.runSpringDemos && failClosed.runConsumers)
+        assertTrue(failClosed.runBuildLogic && failClosed.runSpringDemos && failClosed.runConsumers)
     }
 
     @Test
-    fun `integrations scope routes build-logic, tools-ci, spring-demos, consumers, and safe-skips fail-closed`() {
+    fun `integrations scope routes build-logic, spring-demos, consumers, and safe-skips fail-closed`() {
         val safeSkip = PathRouter.classifyPaths(
             listOf(
                 "docs/architecture/testing-strategy.md",
@@ -484,7 +540,6 @@ class PathRouterTest {
         assertEquals(
             listOf(
                 "build_logic" to "false",
-                "tools_ci" to "false",
                 "spring_demos" to "false",
                 "consumers" to "false",
                 "tier_e" to "false",
@@ -497,7 +552,6 @@ class PathRouterTest {
         assertEquals(
             listOf(
                 "build_logic" to "false",
-                "tools_ci" to "false",
                 "spring_demos" to "false",
                 "consumers" to "false",
                 "tier_e" to "true",
@@ -511,7 +565,7 @@ class PathRouterTest {
 
         val nativeSrcOnly = PathRouter.classifyPaths(listOf("profiler/native/src/agent.cpp"))
         assertTrue(nativeSrcOnly.runNative && nativeSrcOnly.runTierE)
-        assertFalse(nativeSrcOnly.runBuildLogic || nativeSrcOnly.runToolsCi || nativeSrcOnly.runSpringDemos || nativeSrcOnly.runConsumers || nativeSrcOnly.runConfined)
+        assertFalse(nativeSrcOnly.runBuildLogic || nativeSrcOnly.runSpringDemos || nativeSrcOnly.runConsumers || nativeSrcOnly.runConfined)
 
         for (tierETrigger in listOf(
             "platform/src/main/kotlin/Native.kt",
@@ -538,26 +592,23 @@ class PathRouterTest {
         assertTrue(PathRouter.classify(PrDiffResult.FailClosed("non-PR")).runTierE)
 
         val consumerOnly = PathRouter.classifyPaths(listOf("tests/consumers/kotlin-api/build.gradle"))
-        assertFalse(consumerOnly.runBuildLogic || consumerOnly.runToolsCi || consumerOnly.runSpringDemos)
+        assertFalse(consumerOnly.runBuildLogic || consumerOnly.runSpringDemos)
         assertTrue(consumerOnly.runConsumers)
 
         val demosOnly = PathRouter.classifyPaths(listOf("demos/cli-demo/src/main/kotlin/Main.kt"))
-        assertFalse(demosOnly.runBuildLogic || demosOnly.runToolsCi || demosOnly.runConsumers)
+        assertFalse(demosOnly.runBuildLogic || demosOnly.runConsumers)
         assertTrue(demosOnly.runSpringDemos)
 
         val coreModule = PathRouter.classifyPaths(listOf("enforcer/src/main/kotlin/Policy.kt"))
-        assertFalse(coreModule.runBuildLogic || coreModule.runToolsCi)
+        assertFalse(coreModule.runBuildLogic)
         assertTrue(coreModule.runSpringDemos && coreModule.runConsumers)
 
         val buildLogic = PathRouter.classifyPaths(listOf("build-logic/src/main/kotlin/BuildPolicy.kt"))
         assertTrue(buildLogic.runBuildLogic && buildLogic.runSpringDemos && buildLogic.runConsumers)
-        assertFalse(buildLogic.runToolsCi)
 
         for (allTrue in listOf(
             "tools/ci/src/main/kotlin/io/mazewall/ci/PathRouter.kt",
             ".github/workflows/ci.yml",
-            ".github/workflows/cache-cleanup.yml",
-            ".github/workflows/ci-perf-report.yml",
             "gradle/libs.versions.toml",
             "gradlew",
             "unexpected-root.txt",
@@ -565,7 +616,7 @@ class PathRouterTest {
         )) {
             val d = PathRouter.classifyPaths(listOf(allTrue))
             assertTrue(
-                d.runBuildLogic && d.runToolsCi && d.runSpringDemos && d.runConsumers && d.runTierE,
+                d.runBuildLogic && d.runSpringDemos && d.runConsumers && d.runTierE,
                 "Expected all integration flags true for $allTrue",
             )
         }
@@ -665,7 +716,6 @@ class PathRouterTest {
         assertEquals(
             mapOf(
                 "build_logic" to "false",
-                "tools_ci" to "false",
                 "spring_demos" to "false",
                 "consumers" to "false",
                 "tier_e" to "false",
