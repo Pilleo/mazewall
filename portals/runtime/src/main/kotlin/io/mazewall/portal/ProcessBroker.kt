@@ -30,6 +30,7 @@ import io.mazewall.portal.internal.MultiplexedPool
 import io.mazewall.portal.internal.PortalBrokerPolicy
 import io.mazewall.portal.internal.PortalCallAdmission
 import io.mazewall.portal.internal.PortalCgroupController
+import io.mazewall.portal.internal.PortalElasticScaler
 import io.mazewall.portal.internal.PortalInvocationRetirement
 import io.mazewall.portal.internal.PortalOperationOwner
 import io.mazewall.portal.internal.PortalRecycleCoordinator
@@ -138,6 +139,7 @@ public class ProcessBroker internal constructor(
         require(policy.instanceMode != PortalInstanceMode.STATEFUL_SINGLETON || workerProfile.maxConcurrencyPerWorker == 1) { "stateful Portal groups do not support maxConcurrencyPerWorker > 1" }
         require(policy.instanceMode != PortalInstanceMode.STATEFUL_SINGLETON || limits.recyclePolicy is PortalRecyclePolicy.Reuse) { "stateful Portal groups do not support non-Reuse recyclePolicy" }
         require(policy.instanceMode != PortalInstanceMode.STATEFUL_SINGLETON || limits.standbyWorkers == 0) { "stateful Portal groups do not support standbyWorkers > 0" }
+        require(policy.instanceMode != PortalInstanceMode.STATEFUL_SINGLETON || limits.minWorkers > 0) { "stateful Portal groups do not support minWorkers == 0" }
         require(workerProfile.maxConcurrencyPerWorker == 1 || limits.recyclePolicy is PortalRecyclePolicy.Reuse) { "maxConcurrencyPerWorker > 1 does not support non-Reuse recyclePolicy" }
         require(!workerProfile.requiresCgroup || cgroupRoot != null || launchProfile.isolatedEndpoint != null) {
             "limited portal worker profile requires a delegated cgroup root"
@@ -266,6 +268,8 @@ public class ProcessBroker internal constructor(
     )
     private val recycleCoordinator = PortalRecycleCoordinator(limits, registries, workerOwnership, ::rejectFailedAdmission, { spawnWorker() }, { runtimeState.lifecycle }, logger)
         .also(workerOwnership::attachRecycleCoordinator)
+    private val elasticScaler = PortalElasticScaler(limits, registries, workerOwnership, recycleCoordinator)
+        .also(recycleCoordinator::attachElasticScaler)
     private val multiplexedPool: MultiplexedPool? =
         MultiplexedPool.createOrNull(workerProfile.maxConcurrencyPerWorker, registries, workerOwnership, slotDestroyer, ::rejectFailedAdmission)
     private val callContext =
@@ -325,11 +329,11 @@ public class ProcessBroker internal constructor(
             runtimeState = BrokerRuntimeState(nextLifecycle, BrokerTransition.Starting(CountDownLatch(1)))
         }
         val deadline = Deadline.afterMillis(limits.startupTimeoutMs)
-        val acquired = ArrayList<AcquiredWorker>(limits.workers)
+        val acquired = ArrayList<AcquiredWorker>(limits.minWorkers)
         try {
             io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
                 action = {
-                    repeat(limits.workers) {
+                    repeat(limits.minWorkers) {
                         check(runtimeState.lifecycle == ProcessBrokerLifecycle.Starting && !isStartupCancelled) { "broker startup cancelled" }
                         val worker = spawnWorker(deadline) { runtimeState.lifecycle == ProcessBrokerLifecycle.Starting && !isStartupCancelled }
                         acquired += worker
@@ -345,6 +349,7 @@ public class ProcessBroker internal constructor(
                         )
                     }
                     recycleCoordinator.refillStandby()
+                    elasticScaler.start()
                 },
                 rollback = { failure ->
                     attempt { multiplexedPool?.stopAll() }
@@ -735,6 +740,7 @@ public class ProcessBroker internal constructor(
         deadline: Deadline,
     ): Boolean {
         cleanup.attempt("operation dispatch shutdown") { operations.stop() }
+        cleanup.attempt("elastic scaler shutdown") { elasticScaler.stop() }
         cleanup.attempt("maintenance shutdown") { workerOwnership.maintenance.shutdownNow() }
         generationCaptures.cancel()
         val maintenanceStopped = awaitMaintenance(workerOwnership.maintenance, logger, deadline)

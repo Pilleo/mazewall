@@ -27,6 +27,7 @@ internal data class SlotLeaseState(
     val callsCompleted: Int = 0,
     val tenantId: String? = null,
     val lastUsedNanos: Long = createdAtNanos,
+    val lastReturnedToIdleNanos: Long = createdAtNanos,
 )
 
 /**
@@ -50,8 +51,31 @@ internal class PortalRecycleCoordinator(
     private val slotStates = ConcurrentHashMap<WorkerSlot, SlotLeaseState>()
     private val refillScheduled = AtomicBoolean(false)
 
+    @Volatile private var elasticScaler: PortalElasticScaler? = null
+
+    fun attachElasticScaler(scaler: PortalElasticScaler) {
+        elasticScaler = scaler
+    }
+
     fun onSlotPublished(slot: WorkerSlot) {
-        slotStates.putIfAbsent(slot, SlotLeaseState(createdAtNanos = nanoClock()))
+        val now = nanoClock()
+        slotStates.putIfAbsent(slot, SlotLeaseState(createdAtNanos = now, lastReturnedToIdleNanos = now))
+    }
+
+    fun isIdleExpired(
+        slot: WorkerSlot,
+        nowNanos: Long,
+        keepAliveNanos: Long,
+    ): Boolean {
+        val state = slotStates[slot] ?: return false
+        return nowNanos - state.lastReturnedToIdleNanos >= keepAliveNanos
+    }
+
+    private fun markReturnedToIdle(slot: WorkerSlot) {
+        val now = nanoClock()
+        slotStates.compute(slot) { _, existing ->
+            (existing ?: SlotLeaseState(createdAtNanos = now)).copy(lastReturnedToIdleNanos = now)
+        }
     }
 
     fun onSlotRetired(slot: WorkerSlot) {
@@ -194,7 +218,7 @@ internal class PortalRecycleCoordinator(
         remainingMs: Long,
     ): WorkerSlot? {
         if (policy is PortalRecyclePolicy.Reuse && standby == null) {
-            return registries.idle.poll(minOf(remainingMs, BROKER_POLL_SLICE_MS.toLong()), TimeUnit.MILLISECONDS)
+            return pollReuseOrScaleOut(remainingMs)
         }
         val nowNanos = nanoClock()
         val picked = drainAndPick(requestedTenant, nowNanos)
@@ -207,7 +231,15 @@ internal class PortalRecycleCoordinator(
             bindOnCheckout(picked.chosen, requestedTenant, nowNanos)
             return picked.chosen
         }
+        elasticScaler?.maybeScaleOut()
         return awaitNextIdleSlot(requestedTenant, remainingMs)
+    }
+
+    private fun pollReuseOrScaleOut(remainingMs: Long): WorkerSlot? {
+        val immediate = registries.idle.poll()
+        if (immediate != null) return immediate
+        elasticScaler?.maybeScaleOut()
+        return registries.idle.poll(minOf(remainingMs, BROKER_POLL_SLICE_MS.toLong()), TimeUnit.MILLISECONDS)
     }
 
     private fun drainAndPick(
@@ -392,7 +424,10 @@ internal class PortalRecycleCoordinator(
     fun releaseAfterCall(slot: WorkerSlot) {
         val decision = onCallCompleted(slot)
         when (decision) {
-            RecycleDecision.ReturnToPool -> ownership.returnToPoolOrDestroy(slot)
+            RecycleDecision.ReturnToPool -> {
+                markReturnedToIdle(slot)
+                ownership.returnToPoolOrDestroy(slot)
+            }
             RecycleDecision.Recycle -> {
                 slotStates.remove(slot)
                 ownership.scheduleRecycle(slot, RecycleReason.DETERMINISTIC_RECYCLE)
@@ -427,11 +462,11 @@ internal class PortalRecycleCoordinator(
                 if (nowNanos - state.createdAtNanos >= policy.maxUptime.toNanosSaturated()) RecycleDecision.Recycle else RecycleDecision.ReturnToPool
             is PortalRecyclePolicy.TenantLease -> RecycleDecision.ReturnToPool
         }
-
-    private fun Duration.toNanosSaturated(): Long =
-        try {
-            toNanos()
-        } catch (_: ArithmeticException) {
-            Long.MAX_VALUE
-        }
 }
+
+internal fun Duration.toNanosSaturated(): Long =
+    try {
+        toNanos()
+    } catch (_: ArithmeticException) {
+        Long.MAX_VALUE
+    }

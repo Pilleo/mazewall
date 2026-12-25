@@ -778,16 +778,20 @@ public final class io/mazewall/portal/PortalRuntimeLimits {
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getCallTimeoutMs ()J
 	public final fun getCloseTimeoutMs ()J
+	public final fun getIdleKeepAlive ()Ljava/time/Duration;
 	public final fun getMaxAdmissions ()I
 	public final fun getMaxCapabilities ()I
 	public final fun getMaxRequestBytes ()I
 	public final fun getMaxResponseBytes ()I
+	public final fun getMinWorkers ()I
 	public final fun getRecyclePolicy ()Lio/mazewall/portal/PortalRecyclePolicy;
 	public final fun getStandbyWorkers ()I
 	public final fun getStartupTimeoutMs ()J
 	public final fun getWorkers ()I
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+	public final fun withIdleKeepAlive (Ljava/time/Duration;)Lio/mazewall/portal/PortalRuntimeLimits;
+	public final fun withMinWorkers (I)Lio/mazewall/portal/PortalRuntimeLimits;
 	public final fun withRecyclePolicy (Lio/mazewall/portal/PortalRecyclePolicy;)Lio/mazewall/portal/PortalRuntimeLimits;
 	public final fun withStandbyWorkers (I)Lio/mazewall/portal/PortalRuntimeLimits;
 }

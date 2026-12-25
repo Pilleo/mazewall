@@ -391,12 +391,12 @@ internal enum class RecycleReason { CALLER_TIMEOUT, WORKER_FAILURE, DETERMINISTI
 internal class WorkerOwnership(
     private val policy: PortalBrokerPolicy,
     private val registries: BrokerRegistries,
-    private val destroyer: SlotDestroyer,
+    internal val destroyer: SlotDestroyer,
     private val spawnWorkerFn: () -> AcquiredWorker,
     private val getLifecycle: () -> ProcessBrokerLifecycle,
     private val setLifecycle: (ProcessBrokerLifecycle) -> Unit,
     private val onStartedLifecycle: (PortalWorkerLifecycle) -> Unit,
-    private val logger: Logger,
+    internal val logger: Logger,
 ) {
     private sealed interface ReplacementGateResult {
         data object Proceed : ReplacementGateResult
@@ -424,6 +424,10 @@ internal class WorkerOwnership(
     }
 
     fun notifyWorkerStarted(lifecycle: PortalWorkerLifecycle) = onStartedLifecycle(lifecycle)
+
+    fun lifecycle(): ProcessBrokerLifecycle = getLifecycle()
+
+    fun spawnWorker(): AcquiredWorker = spawnWorkerFn()
 
     // SUPPRESSION-RATIONALE: [cleanup-boundary] Log shutdown-fallback slot destroy Exception without masking caller RPC failure while letting fatal Errors propagate; broker.close retries.
     @Suppress("TooGenericExceptionCaught")
@@ -661,7 +665,7 @@ internal class WorkerOwnership(
         }
     }
 
-    private fun stopAdmissionAfterWorkerLoss(reason: String) {
+    internal fun stopAdmissionAfterWorkerLoss(reason: String) {
         synchronized(registries.lifecycleGate) {
             cooldownUntilNanos = null
             val current = getLifecycle()
