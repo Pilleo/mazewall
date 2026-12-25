@@ -84,7 +84,10 @@ internal object RtaCallGraphEngine {
         val jniUpcallTypes = reachability.jniTypes.filter { hierarchy.modelOf(it) != null }.toSortedSet()
         val seeds =
             RtaPassSeeds(
-                instantiated = (appGraph.serviceProviderClasses + jniUpcallTypes).filter { hierarchy.modelOf(it) != null }.toSortedSet(),
+                instantiated =
+                    (appGraph.serviceProviderClasses + jniUpcallTypes + logging.referencedClassesInternal)
+                        .filter { hierarchy.modelOf(it) != null }
+                        .toSortedSet(),
                 rootClasses = jniUpcallTypes,
             )
         val ctx =

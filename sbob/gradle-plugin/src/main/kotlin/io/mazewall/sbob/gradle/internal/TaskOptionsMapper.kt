@@ -34,6 +34,7 @@ internal object TaskOptionsMapper {
         val entryClass: String? = null,
         val adapterJars: List<Path> = emptyList(),
         val observeReports: List<Path> = emptyList(),
+        val appPackagePrefixes: Set<String> = emptySet(),
     )
 
     fun buildOptions(request: OptionsRequest): GeneratorOptions {
@@ -64,6 +65,7 @@ internal object TaskOptionsMapper {
             libraryCapabilities = buildLibraryPolicy(request),
             entryClass = request.entryClass,
             adapterJars = request.adapterJars,
+            appPackagePrefixes = request.appPackagePrefixes,
         )
     }
 

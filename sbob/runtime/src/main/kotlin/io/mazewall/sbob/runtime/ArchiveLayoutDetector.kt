@@ -18,7 +18,7 @@ import java.nio.file.Path
 public object ArchiveLayoutDetector {
     private const val BOOT_INF_DIR = "BOOT-INF"
     private const val SEAL_REL_PATH = "META-INF/sbob/sbob-seal.yaml"
-    private const val MAX_ANCESTOR_HOPS = 2
+    private const val MAX_ANCESTOR_HOPS = 3
 
     /** Detects packaging layout from a raw classpath string, supporting `FAT_JAR`, `EXTRACTED_LAUNCHER`, and sealed `CLASSPATH_DIR`. */
     public fun detectFromClasspath(classpath: String): Pair<PackagingLayout, Path> {

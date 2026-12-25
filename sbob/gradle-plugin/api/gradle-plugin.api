@@ -2,6 +2,7 @@ public abstract class io/mazewall/sbob/gradle/ExplainSbobTask : org/gradle/api/D
 	public fun <init> ()V
 	public final fun explain ()V
 	public abstract fun getAdapterClasspath ()Lorg/gradle/api/file/ConfigurableFileCollection;
+	public abstract fun getAppPackages ()Lorg/gradle/api/provider/SetProperty;
 	public abstract fun getAssertVendor ()Lorg/gradle/api/provider/Property;
 	public abstract fun getContainerJarPath ()Lorg/gradle/api/provider/Property;
 	public abstract fun getEntryClass ()Lorg/gradle/api/provider/Property;
@@ -54,6 +55,7 @@ public abstract class io/mazewall/sbob/gradle/GenerateSbobTask : org/gradle/api/
 	public fun <init> ()V
 	public final fun generate ()V
 	public abstract fun getAdapterClasspath ()Lorg/gradle/api/file/ConfigurableFileCollection;
+	public abstract fun getAppPackages ()Lorg/gradle/api/provider/SetProperty;
 	public abstract fun getAssertVendor ()Lorg/gradle/api/provider/Property;
 	public abstract fun getContainerJarPath ()Lorg/gradle/api/provider/Property;
 	public abstract fun getEntryClass ()Lorg/gradle/api/provider/Property;
@@ -91,6 +93,7 @@ public abstract class io/mazewall/sbob/gradle/ReconcileSbobTask : org/gradle/api
 	public fun <init> ()V
 	public abstract fun getAdapterClasspath ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getAdmissionDraftFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getAppPackages ()Lorg/gradle/api/provider/SetProperty;
 	public abstract fun getAssertVendor ()Lorg/gradle/api/provider/Property;
 	public abstract fun getContainerJarPath ()Lorg/gradle/api/provider/Property;
 	public abstract fun getContainerName ()Lorg/gradle/api/provider/Property;
@@ -117,6 +120,7 @@ public abstract class io/mazewall/sbob/gradle/ReconcileSbobTask : org/gradle/api
 public abstract interface class io/mazewall/sbob/gradle/SbobExtension {
 	public abstract fun getAdapterClasspath ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getAdmissionDraftFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getAppPackages ()Lorg/gradle/api/provider/SetProperty;
 	public abstract fun getAssertVendor ()Lorg/gradle/api/provider/Property;
 	public abstract fun getClassesDirs ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getClasspathDir ()Lorg/gradle/api/file/DirectoryProperty;
@@ -170,6 +174,7 @@ public final class io/mazewall/sbob/gradle/SbobGradlePlugin : org/gradle/api/Plu
 public abstract class io/mazewall/sbob/gradle/SealClasspathDirTask : org/gradle/api/DefaultTask {
 	public fun <init> ()V
 	public abstract fun getAdapterClasspath ()Lorg/gradle/api/file/ConfigurableFileCollection;
+	public abstract fun getAppPackages ()Lorg/gradle/api/provider/SetProperty;
 	public abstract fun getAssertVendor ()Lorg/gradle/api/provider/Property;
 	public abstract fun getEntryClass ()Lorg/gradle/api/provider/Property;
 	public abstract fun getInputDir ()Lorg/gradle/api/file/DirectoryProperty;
@@ -209,6 +214,7 @@ public abstract class io/mazewall/sbob/gradle/SealNativeSbobTask : org/gradle/ap
 public abstract class io/mazewall/sbob/gradle/SealSbobTask : org/gradle/api/DefaultTask {
 	public fun <init> ()V
 	public abstract fun getAdapterClasspath ()Lorg/gradle/api/file/ConfigurableFileCollection;
+	public abstract fun getAppPackages ()Lorg/gradle/api/provider/SetProperty;
 	public abstract fun getAssertVendor ()Lorg/gradle/api/provider/Property;
 	public abstract fun getContainerJarPath ()Lorg/gradle/api/provider/Property;
 	public abstract fun getEmbedFrameworkProperties ()Lorg/gradle/api/provider/Property;
@@ -230,6 +236,7 @@ public abstract class io/mazewall/sbob/gradle/SinkSitesSbobTask : org/gradle/api
 	public fun <init> ()V
 	public final fun emitSinkSites ()V
 	public abstract fun getAdapterClasspath ()Lorg/gradle/api/file/ConfigurableFileCollection;
+	public abstract fun getAppPackages ()Lorg/gradle/api/provider/SetProperty;
 	public abstract fun getAssertVendor ()Lorg/gradle/api/provider/Property;
 	public abstract fun getContainerJarPath ()Lorg/gradle/api/provider/Property;
 	public abstract fun getEntryClass ()Lorg/gradle/api/provider/Property;

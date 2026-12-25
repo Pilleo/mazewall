@@ -612,7 +612,10 @@ class SbobAgentUnitTest {
         assertNull(disabledTx.transform(null, launchedLoader, "com/acme/orders/OrderApplication", null, null, callerBytes))
     }
 
-    private fun buildMinimalAotJar(dest: Path): Path {
+    private fun buildMinimalAotJar(
+        dest: Path,
+        includeScopedMethod: Boolean = false,
+    ): Path {
         val cf = ClassFile.of()
         val manifest =
             listOf(
@@ -624,7 +627,11 @@ class SbobAgentUnitTest {
         JarOutputStream(Files.newOutputStream(dest)).use { jos ->
             putEntry(jos, "META-INF/MANIFEST.MF", manifest)
             putEntry(jos, "org/springframework/boot/loader/launch/JarLauncher.class", emptyClass(cf, "org/springframework/boot/loader/launch/JarLauncher"))
-            putEntry(jos, "BOOT-INF/classes/com/acme/orders/OrderApplication.class", emptyClass(cf, "com/acme/orders/OrderApplication"))
+            putEntry(
+                jos,
+                "BOOT-INF/classes/com/acme/orders/OrderApplication.class",
+                emptyClass(cf, "com/acme/orders/OrderApplication", includeScopedMethod = includeScopedMethod),
+            )
             putEntry(
                 jos,
                 "BOOT-INF/classes/com/acme/orders/OrderApplication__ApplicationContextInitializer.class",
@@ -637,6 +644,7 @@ class SbobAgentUnitTest {
     private fun emptyClass(
         cf: ClassFile,
         internalName: String,
+        includeScopedMethod: Boolean = false,
     ): ByteArray =
         cf.build(ClassDesc.ofInternalName(internalName)) { cb ->
             cb.withVersion(69, 0)
@@ -650,6 +658,20 @@ class SbobAgentUnitTest {
             if (internalName.endsWith("OrderApplication")) {
                 cb.withMethodBody("main", MethodTypeDesc.ofDescriptor("([Ljava/lang/String;)V"), ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) {
                     it.return_()
+                }
+                if (includeScopedMethod) {
+                    val scopeAnn =
+                        java.lang.classfile.attribute.RuntimeInvisibleAnnotationsAttribute.of(
+                            java.lang.classfile.Annotation.of(
+                                ClassDesc.ofInternalName("io/mazewall/sbob/annotations/SbobScope"),
+                                java.lang.classfile.AnnotationElement
+                                    .ofString("id", "unit-enclave"),
+                            ),
+                        )
+                    cb.withMethod("runScoped", ConstantDescs.MTD_void, ClassFile.ACC_PUBLIC) { mb ->
+                        mb.with(scopeAnn)
+                        mb.withCode { code -> code.return_() }
+                    }
                 }
             }
         }
@@ -725,6 +747,56 @@ class SbobAgentUnitTest {
                 )
             }
         assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, secondInit.exitCode)
+    }
+
+    @Test
+    fun `exposes idempotent Stage K1 ratchet and gates executeEnclave on Stage K1 completion`(
+        @TempDir tmp: Path,
+    ) {
+        assertFalse(SbobAgent.enterSteadyState())
+        assertNull(SbobAgent.stageK1Receipt())
+        val inactiveErr =
+            assertThrows<SbobFailureException> {
+                SbobAgent.executeEnclave<Unit>("unit-enclave") { error("should not execute") }
+            }
+        assertEquals(ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE, inactiveErr.exitCode)
+
+        val rawJar = buildMinimalAotJar(tmp.resolve("k1-raw.jar"), includeScopedMethod = true)
+        val sealedJar = tmp.resolve("k1-sealed.jar")
+        JarSealer.sealFatJar(rawJar, sealedJar)
+        val backend = FakeBackend()
+        val options = AgentOptions(kernelMode = KernelMode.DRY_RUN, classpathOverride = sealedJar.toString(), haltOnFailure = false)
+
+        SbobAgent.withInProcessState(
+            options = options,
+            instrumentation = FakeInstrumentation(),
+            flagInput = StartupFlagCheckInput(emptyList(), systemProperties = emptyMap()),
+            backend = backend,
+        ) { state ->
+            assertNull(SbobAgent.stageK1Receipt())
+            val preK1Err =
+                assertThrows<SbobFailureException> {
+                    SbobAgent.executeEnclave<Unit>("unit-enclave") { error("should not execute") }
+                }
+            assertEquals(ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE, preK1Err.exitCode)
+
+            val eventsBeforeK1 = backend.events.size
+            assertTrue(SbobAgent.enterSteadyState())
+            val firstReceipt = checkNotNull(SbobAgent.stageK1Receipt())
+            val secondReceipt = SbobAgent.engageSteadyState()
+            assertEquals(firstReceipt, secondReceipt)
+            assertEquals(firstReceipt, state.stageK1Receipt())
+            assertTrue(backend.events.size > eventsBeforeK1)
+
+            val value = SbobAgent.executeEnclave("unit-enclave") { "enclave-ok" }
+            assertEquals("enclave-ok", value)
+
+            val unknownErr =
+                assertThrows<SbobFailureException> {
+                    SbobAgent.executeEnclave<Unit>("missing-enclave") { error("should not execute") }
+                }
+            assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, unknownErr.exitCode)
+        }
     }
 
     private class FakeBackend : KernelEnforcementBackend {

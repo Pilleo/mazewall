@@ -10,6 +10,7 @@ import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.Property
+import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFile
@@ -50,6 +51,10 @@ public abstract class GenerateSbobTask : DefaultTask() {
     @get:Optional
     @get:Input
     public abstract val entryClass: Property<String>
+
+    @get:Optional
+    @get:Input
+    public abstract val appPackages: SetProperty<String>
 
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
@@ -102,6 +107,7 @@ public abstract class GenerateSbobTask : DefaultTask() {
                     entryClass = entryClass.orNull,
                     adapterJars = adapterClasspath.files.map(File::toPath).sorted(),
                     observeReports = observeReports.files.map(File::toPath).sorted(),
+                    appPackagePrefixes = appPackages.getOrElse(emptySet()),
                 ),
             )
         val result = SbobGenerator.analyze(universe, options)

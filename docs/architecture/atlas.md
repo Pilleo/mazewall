@@ -12,8 +12,8 @@ Auto-generated L1 boundary atlas. Regenerate with `./gradlew updateArchitectureA
 
 | Metric | Count | Details |
 |---|---|---|
-| Published modules | 16 | `808` files, `142675` LOC (`src/main`) |
-| Public `.api` surface | 8017 lines | 387 top-level public concepts (no `$` synthetics) |
+| Published modules | 16 | `809` files, `143347` LOC (`src/main`) |
+| Public `.api` surface | 8045 lines | 388 top-level public concepts (no `$` synthetics) |
 | Production `main()` entrypoints | 10 | Listed in the entrypoint table below |
 | Seccomp BPF composers | 6 | `BpfFilter.kt`, `PortalWorkerSeccompComposer.kt`, `SealedSpawnerSeccompComposer.kt`, `SubprocessSeccompComposer.kt`, `UserNotifDaemonSeccompComposer.kt`, `SubprocessUserNotifFilter.kt` |
 | Landlock appliers | 7 | `ProcessLockdown.kt`, `ConfinedHelperConfinement.kt`, `SocketHelperMain.kt`, `SupervisorDaemon.kt`, `Landlock.kt`, `DaemonSecurityAttestation.kt`, `ProfilerPreparationMain.kt` |
@@ -32,14 +32,14 @@ Auto-generated L1 boundary atlas. Regenerate with `./gradlew updateArchitectureA
 | `:portals:worker` | 13 | 1972 | 20 | 3 | 1 public | `:enforcer`, `:platform`, `:portals:runtime` |
 | `:sbob:annotations` | 2 | 60 | — | — | 1 public | — |
 | `:sbob:schema` | 24 | 2879 | 1652 | 24 | 1 public | — |
-| `:sbob:core` | 59 | 15322 | 1164 | 54 | 1 public, 1 qualified | `:sbob:annotations`, `:sbob:schema` |
+| `:sbob:core` | 59 | 15644 | 1166 | 54 | 1 public, 1 qualified | `:sbob:annotations`, `:sbob:schema` |
 | `:sbob:graalvm-feature` | 13 | 1708 | 208 | 13 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:schema` |
-| `:sbob:cli` | 5 | 984 | 6 | 1 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:schema` |
-| `:sbob:gradle-plugin` | 15 | 1785 | 248 | 14 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:schema` |
+| `:sbob:cli` | 5 | 985 | 6 | 1 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:schema` |
+| `:sbob:gradle-plugin` | 15 | 1832 | 255 | 14 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:schema` |
 | `:sbob:runtime` | 17 | 3641 | 512 | 33 | 1 public | `:enforcer`, `:sbob:core`, `:sbob:schema` |
-| `:sbob:agent` | 6 | 1228 | 81 | 6 | 1 public | `:sbob:runtime` |
+| `:sbob:agent` | 6 | 1360 | 90 | 6 | 1 public | `:sbob:runtime` |
 | `:sbob:spring-boot` | 9 | 1288 | 91 | 7 | automatic | `:sbob:agent`, `:sbob:runtime` |
-| `:sbob:adapters` | 2 | 260 | 20 | 2 | automatic | `:sbob:core` |
+| `:sbob:adapters` | 3 | 430 | 30 | 3 | automatic | `:sbob:core` |
 
 ## Module Dependency Graph
 

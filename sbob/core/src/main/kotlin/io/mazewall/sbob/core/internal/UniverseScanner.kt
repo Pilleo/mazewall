@@ -201,12 +201,32 @@ internal object UniverseScanner {
             relPath.startsWith(SbobSealManifest.SBOB_PREFIX) -> Unit
             relPath.startsWith("classes/") -> builder.ingestTopLevelEntry(relPath.removePrefix("classes/"), content)
             relPath.startsWith("resources/") -> builder.ingestTopLevelEntry(relPath.removePrefix("resources/"), content)
-            isClasspathDirJar(relPath) -> builder.ingestLibraryJar(relPath, content)
+            relPath.endsWith(".jar") && (relPath.startsWith("app/") || relPath.startsWith("quarkus/")) ->
+                builder.ingestAppJar(relPath, content)
+            relPath.endsWith(".jar") && (relPath.startsWith("lib/") || relPath.startsWith("libs/")) ->
+                builder.ingestLibraryJar(relPath, content)
+            relPath.endsWith(".jar") && !relPath.contains('/') ->
+                ingestRootClasspathJar(builder, relPath, content)
             else -> builder.ingestTopLevelEntry(relPath, content)
         }
     }
 
-    private fun isClasspathDirJar(relPath: String): Boolean = relPath.endsWith(".jar") && (relPath.startsWith("lib/") || relPath.startsWith("libs/") || !relPath.contains('/'))
+    private fun ingestRootClasspathJar(
+        builder: UniverseBuilder,
+        relPath: String,
+        content: ByteArray,
+    ) {
+        val (_, nestedEntries) = ZipHygieneScanner.readVerifiedEntries(content, relPath, allowDuplicateDirectories = true)
+        val mc = extractMainClass(nestedEntries[JAR_MANIFEST])
+        if (mc != null) {
+            builder.putManifestAttributeIfAbsent("Main-Class", mc)
+        }
+        if (relPath == "quarkus-run.jar" || mc == null) {
+            builder.ingestLibraryJar(relPath, content)
+        } else {
+            builder.ingestAppJar(relPath, content)
+        }
+    }
 
     private fun requireExtractedLauncherDir(appRoot: Path) {
         if (Files.isSymbolicLink(appRoot)) {
@@ -384,6 +404,39 @@ internal object UniverseScanner {
             }
         }
 
+        fun putManifestAttributeIfAbsent(
+            key: String,
+            value: String,
+        ) {
+            if (value.isNotBlank()) {
+                mainAttributes.putIfAbsent(key, value)
+            }
+        }
+
+        fun ingestAppJar(
+            jarEntryPath: String,
+            jarBytes: ByteArray,
+        ) {
+            canonicalEntries.putIfAbsent(jarEntryPath, jarBytes)
+            val (_, nestedEntries) = ZipHygieneScanner.readVerifiedEntries(jarBytes, jarEntryPath, allowDuplicateDirectories = true)
+            nestedEntries[JAR_MANIFEST]?.let { manifestBytes ->
+                val attrs = Manifest(ByteArrayInputStream(manifestBytes)).mainAttributes
+                attrs.getValue("Main-Class")?.trim()?.let { putManifestAttributeIfAbsent("Main-Class", it) }
+                attrs.getValue("Start-Class")?.trim()?.let { putManifestAttributeIfAbsent("Start-Class", it) }
+            }
+            for ((entryName, bytes) in nestedEntries) {
+                when {
+                    entryName == JAR_MANIFEST -> Unit
+                    !entryName.startsWith(META_INF_PREFIX) && entryName.endsWith(CLASS_SUFFIX) && entryName != MODULE_INFO_CLASS -> {
+                        val internal = entryName.removeSuffix(CLASS_SUFFIX)
+                        appClasses.add(internal)
+                        classBytesByName[internal] = bytes
+                    }
+                    else -> ingestGenericResourceOrNative(entryName, bytes)
+                }
+            }
+        }
+
         fun ingestLibraryJar(
             jarEntryPath: String,
             jarBytes: ByteArray,
@@ -471,6 +524,10 @@ internal object UniverseScanner {
                 ClasspathCoordinateIndex.extractManifestModuleNames(bytes, jarManifestModules)
             } else if (entryName.startsWith("META-INF/maven/") && entryName.endsWith("/pom.properties")) {
                 ClasspathCoordinateIndex.parsePomProperties(bytes)?.let { (coord, ver) ->
+                    jarCoords.computeIfAbsent(coord) { sortedSetOf() }.add(ver)
+                }
+            } else if (entryName.startsWith("META-INF/maven/") && entryName.endsWith("/pom.xml")) {
+                ClasspathCoordinateIndex.parsePomXmlCoordinate(entryName, bytes)?.let { (coord, ver) ->
                     jarCoords.computeIfAbsent(coord) { sortedSetOf() }.add(ver)
                 }
             }
