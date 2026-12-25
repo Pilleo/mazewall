@@ -236,7 +236,7 @@ add_test(
     NAME agent_capture_timing_diagnostic_full
     COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=benchmark-phases,capture-timing-diagnostic,mode=full-stream" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 100
 )
-set_tests_properties(agent_capture_timing_diagnostic_full PROPERTIES PASS_REGULAR_EXPRESSION "capture-timing-diagnostic: attempted=514 completed=514 invalid=0 .*clock_pair_ns=[1-9][0-9]*")
+set_tests_properties(agent_capture_timing_diagnostic_full PROPERTIES PASS_REGULAR_EXPRESSION "capture-timing-diagnostic: attempted=520 completed=520 invalid=0 .*clock_pair_ns=[1-9][0-9]*")
 
 add_test(
     NAME agent_capture_profile_jdk25_openat
@@ -304,7 +304,7 @@ add_test(
     NAME agent_capture_timing_diagnostic_unique
     COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=benchmark-phases,capture-timing-diagnostic,mode=unique-stack-syscall" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 100
 )
-set_tests_properties(agent_capture_timing_diagnostic_unique PROPERTIES PASS_REGULAR_EXPRESSION "capture-timing-diagnostic: attempted=514 completed=514 invalid=0 .*clock_pair_ns=[1-9][0-9]*")
+set_tests_properties(agent_capture_timing_diagnostic_unique PROPERTIES PASS_REGULAR_EXPRESSION "capture-timing-diagnostic: attempted=520 completed=520 invalid=0 .*clock_pair_ns=[1-9][0-9]*")
 
 add_test(
     NAME agent_phase_benchmark_full_disabled

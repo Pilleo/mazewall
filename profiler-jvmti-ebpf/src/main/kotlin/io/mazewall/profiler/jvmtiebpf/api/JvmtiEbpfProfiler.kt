@@ -27,6 +27,7 @@ import io.mazewall.profiler.internal.SockaddrDecoder
 import io.mazewall.profiler.jvmtiebpf.agent.AgentProfiler
 import io.mazewall.profiler.jvmtiebpf.agent.AgentRunOutcome
 import io.mazewall.profiler.jvmtiebpf.agent.ClassFileLineResolver
+import io.mazewall.profiler.jvmtiebpf.attribution.TierECaptureProfile
 import io.mazewall.profiler.jvmtiebpf.ringbuf.CapturedOperand
 import java.nio.file.Files
 import java.nio.file.Path
@@ -45,8 +46,9 @@ public class JvmtiEbpfProfiler private constructor(
         check(!closed) { "JvmtiEbpfProfiler is closed" }
         val library = agentOptions.agentLibrary
         require(library.toString().isNotBlank()) { "AgentOptions.agentLibrary must not be blank" }
+        val profile = TierECaptureProfile.fromProperty(agentOptions.captureProfile)
         return withOptionalOwnedTempDir(agentOptions.definitions) { definitions ->
-            agentResult(agentRunner.run(library, definitions, command), command)
+            agentResult(agentRunner.run(library, definitions, command, profile), command)
         }
     }
 
@@ -354,6 +356,13 @@ internal fun interface AgentCommandRunner {
         definitions: Path,
         command: List<String>,
     ): AgentRunOutcome
+
+    fun run(
+        agentLibrary: Path,
+        definitions: Path,
+        command: List<String>,
+        captureProfile: TierECaptureProfile,
+    ): AgentRunOutcome = run(agentLibrary, definitions, command)
 }
 
 internal object LiveAgentCommandRunner : AgentCommandRunner {
@@ -362,4 +371,11 @@ internal object LiveAgentCommandRunner : AgentCommandRunner {
         definitions: Path,
         command: List<String>,
     ): AgentRunOutcome = AgentProfiler.runLive(agentLibrary, definitions, command)
+
+    override fun run(
+        agentLibrary: Path,
+        definitions: Path,
+        command: List<String>,
+        captureProfile: TierECaptureProfile,
+    ): AgentRunOutcome = AgentProfiler.runLive(agentLibrary, definitions, command, captureProfile)
 }
