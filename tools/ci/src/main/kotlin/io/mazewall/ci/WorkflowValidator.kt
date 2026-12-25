@@ -470,6 +470,13 @@ internal object WorkflowValidator {
                 ".github/actions/setup-jdk-gradle/action.yml: Setup Gradle gradle-home-cache-strict-match must allow writes only on default-branch pushes when cache-read-only != 'true'",
             )
         }
+        val setupEnv = asStringMap(setupStep?.get("env"))
+        val cacheKeyJobExpr = setupEnv?.get("GRADLE_BUILD_ACTION_CACHE_KEY_JOB") as? String ?: ""
+        if ("inputs.cache-read-only == 'true'" !in cacheKeyJobExpr || "'core-quality'" !in cacheKeyJobExpr) {
+            violations.add(
+                ".github/actions/setup-jdk-gradle/action.yml: Setup Gradle env.GRADLE_BUILD_ACTION_CACHE_KEY_JOB must fall back to 'core-quality' only when inputs.cache-read-only == 'true'",
+            )
+        }
         val excludes = (setupWith?.get("gradle-home-cache-excludes") as? String)
             ?.lineSequence()
             ?.map(String::trim)
@@ -725,9 +732,18 @@ internal object WorkflowValidator {
         violations: MutableList<String>,
     ) {
         validateCacheRestoreSavePairs(ciJobs, violations)
+        val writerJobs = linkedSetOf<String>()
         for ((jobId, rawJob) in ciJobs) {
             for (step in stepsByName(rawJob).values) {
                 val uses = step["uses"] as? String ?: continue
+                if (uses == "./.github/actions/setup-jdk-gradle") {
+                    val readOnly = asStringMap(step["with"])?.get("cache-read-only")
+                    if (readOnly == "false" || readOnly == false) {
+                        violations.add("ci.yml: $jobId must not pass cache-read-only: false to setup-jdk-gradle")
+                    } else if (readOnly != "true" && readOnly != true) {
+                        writerJobs.add(jobId)
+                    }
+                }
                 if (!uses.startsWith("actions/cache/save@")) continue
                 val stepName = step["name"] as? String ?: "<unnamed>"
                 val cond = step["if"] as? String ?: ""
@@ -739,6 +755,11 @@ internal object WorkflowValidator {
                     violations.add("ci.yml: $jobId '$stepName' must remain default-branch push only")
                 }
             }
+        }
+        if (writerJobs != MasterCachePruner.WRITER_GRADLE_HOME_JOBS) {
+            violations.add(
+                "ci.yml: setup-jdk-gradle writer jobs $writerJobs != MasterCachePruner.WRITER_GRADLE_HOME_JOBS ${MasterCachePruner.WRITER_GRADLE_HOME_JOBS}",
+            )
         }
 
         val cleanupPath = repoRoot.resolve(".github/workflows/cache-cleanup.yml")
