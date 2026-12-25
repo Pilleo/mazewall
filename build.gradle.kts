@@ -43,6 +43,7 @@ val assertionReachabilityModules =
         ":sbob:runtime",
         ":sbob:agent",
         ":sbob:spring-boot",
+        ":sbob:adapters",
     )
 
 val sidecarWitnessModules =
@@ -88,7 +89,7 @@ dependencies {
         testRuntimeOnly(project(":$module"))
     }
     sbobRuntimeArchUnit(project(":sbob:runtime"))
-    listOf("sbob:gradle-plugin", "sbob:spring-boot").forEach { module ->
+    listOf("sbob:gradle-plugin", "sbob:spring-boot", "sbob:adapters").forEach { module ->
         testRuntimeOnly(project(":$module")) {
             isTransitive = false
         }
@@ -114,6 +115,7 @@ val cpdSourceDirs =
         "sbob/runtime/src/main/kotlin",
         "sbob/agent/src/main/kotlin",
         "sbob/spring-boot/src/main/kotlin",
+        "sbob/adapters/src/main/kotlin",
     ).map { layout.projectDirectory.dir(it).asFile }.filter { it.isDirectory }
 val cpdReportFile = layout.buildDirectory.file("reports/cpd/kotlin-cpd.txt")
 

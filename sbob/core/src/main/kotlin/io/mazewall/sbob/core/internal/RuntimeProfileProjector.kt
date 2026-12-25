@@ -19,6 +19,11 @@ import java.nio.charset.StandardCharsets
  * (`sbob.base.yaml`, `sbob-jvm.yaml`, allowlists, loader digests, and `sbob-seal.yaml`).
  */
 internal object RuntimeProfileProjector {
+    internal data class ProjectionExtras(
+        val appliedLibrarySummaries: List<SbobJvmProfile.AppliedLibrarySummary> = emptyList(),
+        val envAndRuntime: EnvAndRuntimeContractScanner.ScanResult? = null,
+    )
+
     private data class CompanionDigests(
         val loaderDigestSha256: String,
         val allowlistSha256: String,
@@ -35,7 +40,7 @@ internal object RuntimeProfileProjector {
         audit: UnsoundnessGuard.VerifiedAudit,
         scopedEntrypoints: List<SbobJvmProfile.ScopedEntrypoint>,
         jdkModules: SbobJvmProfile.JdkModules,
-        appliedLibrarySummaries: List<SbobJvmProfile.AppliedLibrarySummary> = emptyList(),
+        extras: ProjectionExtras = ProjectionExtras(),
     ): GeneratorResult {
         val classesAllow = ProfileProjectionShared.formatSortedLines(outcome.callGraph.reachableClasses)
         val proxiesAllow = ProfileProjectionShared.formatProxyTuples(outcome.callGraph.dynamicProxyTuples)
@@ -62,7 +67,7 @@ internal object RuntimeProfileProjector {
                 scopedEntrypoints = scopedEntrypoints,
                 jdkModules = jdkModules,
                 digests = digests,
-                appliedLibrarySummaries = appliedLibrarySummaries,
+                extras = extras,
             )
         val jvmBytes = jvmProfile.toYaml().toByteArray(StandardCharsets.UTF_8)
         val jvmProfileSha256 = Sha256.hex(jvmBytes)
@@ -115,8 +120,10 @@ internal object RuntimeProfileProjector {
         scopedEntrypoints: List<SbobJvmProfile.ScopedEntrypoint>,
         jdkModules: SbobJvmProfile.JdkModules,
         digests: CompanionDigests,
-        appliedLibrarySummaries: List<SbobJvmProfile.AppliedLibrarySummary>,
+        extras: ProjectionExtras,
     ): SbobJvmProfile {
+        val appliedLibrarySummaries = extras.appliedLibrarySummaries
+        val envAndRuntime = extras.envAndRuntime
         val required = outcome.phaseAEffects.sortedBy { it.ordinal }
         val absent = JvmEffect.entries.filter { it !in outcome.phaseAEffects }
         val drops = outcome.phaseAEffects.filter { it !in outcome.phaseBEffects }.sortedBy { it.ordinal }
@@ -155,6 +162,10 @@ internal object RuntimeProfileProjector {
                     landlockTsyncPolicy = options.landlockTsyncPolicy,
                     profilePolicy = options.profilePolicy,
                     compiledActiveProfiles = options.compiledActiveProfiles.sorted(),
+                    minClassfileMajor = envAndRuntime?.minClassfileMajor,
+                    maxClassfileMajor = envAndRuntime?.maxClassfileMajor,
+                    requiresPreviewFeatures = envAndRuntime?.requiresPreviewFeatures ?: false,
+                    requiresNativeAccess = envAndRuntime?.requiresNativeAccess ?: false,
                 ),
             classUniverse =
                 SbobJvmProfile.ClassUniverse(
@@ -177,6 +188,7 @@ internal object RuntimeProfileProjector {
                     absentAndDenied = absent,
                     steadyStatePostStartupDrop = drops,
                 ),
+            environmentContract = envAndRuntime?.environmentContract ?: SbobJvmProfile.EnvironmentContract(),
             scopedEntrypoints = scopedEntrypoints,
             audit =
                 SbobJvmProfile.Audit(

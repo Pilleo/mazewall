@@ -112,6 +112,8 @@ pitest {
             "io.mazewall.sbob.core.SealVerifierEdgeCasesTest",
             "io.mazewall.sbob.core.StaticProxyTupleExtractorMatrixTest",
             "io.mazewall.sbob.core.ReachabilityMetadataParserMatrixTest",
+            "io.mazewall.sbob.core.SbobIoSurfaceAndEnvContractTest",
+            "io.mazewall.sbob.core.ClasspathDirAndObserveIngestTest",
         ),
     )
     timeoutConstInMillis.set(2000)

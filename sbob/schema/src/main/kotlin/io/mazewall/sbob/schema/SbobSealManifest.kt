@@ -66,6 +66,7 @@ public data class SbobSealManifest(
         public const val PATH_LOADER_SHA256: String = "META-INF/sbob/sbob-loader.sha256"
         public const val PATH_SEAL_YAML: String = "META-INF/sbob/sbob-seal.yaml"
         public const val PATH_SEAL_SIGNATURE: String = "META-INF/sbob/sbob-seal.yaml.sigstore.json"
+        public const val PATH_LIBRARY_YAML: String = "META-INF/sbob/sbob-library.yaml"
 
         public val ROLE_BY_PATH: Map<String, String> = linkedMapOf(
             PATH_BASE_YAML to "sbob-runtime-profile-base",

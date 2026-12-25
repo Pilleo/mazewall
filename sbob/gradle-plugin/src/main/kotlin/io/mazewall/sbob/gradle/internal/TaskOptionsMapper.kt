@@ -33,6 +33,7 @@ internal object TaskOptionsMapper {
         val libraryCapabilityOverrides: List<String> = emptyList(),
         val entryClass: String? = null,
         val adapterJars: List<Path> = emptyList(),
+        val observeReports: List<Path> = emptyList(),
     )
 
     fun buildOptions(request: OptionsRequest): GeneratorOptions {
@@ -59,6 +60,7 @@ internal object TaskOptionsMapper {
             embedFrameworkProperties = request.embedFrameworkProperties,
             strictLibraryClassLoading = request.strictLibraryClassLoading,
             metadataRepos = request.metadataRepos,
+            observeReports = request.observeReports,
             libraryCapabilities = buildLibraryPolicy(request),
             entryClass = request.entryClass,
             adapterJars = request.adapterJars,

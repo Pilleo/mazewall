@@ -12,13 +12,13 @@ Auto-generated L1 boundary atlas. Regenerate with `./gradlew updateArchitectureA
 
 | Metric | Count | Details |
 |---|---|---|
-| Published modules | 15 | `794` files, `139836` LOC (`src/main`) |
-| Public `.api` surface | 7615 lines | 370 top-level public concepts (no `$` synthetics) |
+| Published modules | 16 | `806` files, `142194` LOC (`src/main`) |
+| Public `.api` surface | 8004 lines | 387 top-level public concepts (no `$` synthetics) |
 | Production `main()` entrypoints | 10 | Listed in the entrypoint table below |
 | Seccomp BPF composers | 6 | `BpfFilter.kt`, `PortalWorkerSeccompComposer.kt`, `SealedSpawnerSeccompComposer.kt`, `SubprocessSeccompComposer.kt`, `UserNotifDaemonSeccompComposer.kt`, `SubprocessUserNotifFilter.kt` |
 | Landlock appliers | 7 | `ProcessLockdown.kt`, `ConfinedHelperConfinement.kt`, `SocketHelperMain.kt`, `SupervisorDaemon.kt`, `Landlock.kt`, `DaemonSecurityAttestation.kt`, `ProfilerPreparationMain.kt` |
 | `*Machine.kt` state machines | 14 | `ConfinedHelperMachine.kt`, `SupervisorNotificationMachine.kt`, `SupervisorSessionMachine.kt`, `TraceeAuthorityDecisionMachine.kt`, `SeccompConnectionMachine.kt`, `UnixListenDaemonMachine.kt`, `SeccompDaemonMachine.kt`, `PortalBrokerCallMachine.kt`, `PortalIsolatedLauncherSessionMachine.kt`, `PortalReplacementMachine.kt`, `PortalWorkerMachine.kt`, `TraceListenerMachine.kt`, `ProfilerSessionMachine.kt`, `HotSpotSessionMachine.kt` |
-| Top 6 package hotspots | 271 files | `io.mazewall.enforcer.internal.supervisor` (66), `io.mazewall.enforcer.api` (55), `io.mazewall.sbob.core.internal` (39), `io.mazewall.portal.internal` (38), `io.mazewall.profiler.api` (38), `io.mazewall.enforcer.internal.execution` (35) |
+| Top 6 package hotspots | 273 files | `io.mazewall.enforcer.internal.supervisor` (66), `io.mazewall.enforcer.api` (55), `io.mazewall.sbob.core.internal` (41), `io.mazewall.portal.internal` (38), `io.mazewall.profiler.api` (38), `io.mazewall.enforcer.internal.execution` (35) |
 
 ## Module Mass, JPMS Exports & Dependencies
 
@@ -31,14 +31,15 @@ Auto-generated L1 boundary atlas. Regenerate with `./gradlew updateArchitectureA
 | `:portals:codegen` | 16 | 3483 | 94 | 9 | automatic | `:platform`, `:portals:runtime`, `:portals:worker` |
 | `:portals:worker` | 13 | 1972 | 20 | 3 | 1 public | `:enforcer`, `:platform`, `:portals:runtime` |
 | `:sbob:annotations` | 2 | 60 | — | — | 1 public | — |
-| `:sbob:schema` | 23 | 2646 | 1510 | 22 | 1 public | — |
-| `:sbob:core` | 52 | 13613 | 983 | 44 | 1 public, 1 qualified | `:sbob:annotations`, `:sbob:schema` |
+| `:sbob:schema` | 24 | 2879 | 1652 | 24 | 1 public | — |
+| `:sbob:core` | 57 | 14857 | 1152 | 54 | 1 public, 1 qualified | `:sbob:annotations`, `:sbob:schema` |
 | `:sbob:graalvm-feature` | 13 | 1708 | 208 | 13 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:schema` |
-| `:sbob:cli` | 4 | 849 | 6 | 1 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:schema` |
-| `:sbob:gradle-plugin` | 12 | 1404 | 191 | 11 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:schema` |
-| `:sbob:runtime` | 17 | 3527 | 510 | 33 | 1 public | `:enforcer`, `:sbob:core`, `:sbob:schema` |
-| `:sbob:agent` | 6 | 1227 | 81 | 6 | 1 public | `:sbob:runtime` |
+| `:sbob:cli` | 5 | 979 | 6 | 1 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:schema` |
+| `:sbob:gradle-plugin` | 15 | 1780 | 247 | 14 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:schema` |
+| `:sbob:runtime` | 17 | 3641 | 512 | 33 | 1 public | `:enforcer`, `:sbob:core`, `:sbob:schema` |
+| `:sbob:agent` | 6 | 1228 | 81 | 6 | 1 public | `:sbob:runtime` |
 | `:sbob:spring-boot` | 9 | 1288 | 91 | 7 | automatic | `:sbob:agent`, `:sbob:runtime` |
+| `:sbob:adapters` | 2 | 260 | 20 | 2 | automatic | `:sbob:core` |
 
 ## Module Dependency Graph
 
@@ -59,6 +60,7 @@ flowchart LR
     sbob_runtime[":sbob:runtime"]
     sbob_agent[":sbob:agent"]
     sbob_spring_boot[":sbob:spring-boot"]
+    sbob_adapters[":sbob:adapters"]
     enforcer --> platform
     profiler --> enforcer
     profiler --> platform
@@ -90,6 +92,7 @@ flowchart LR
     sbob_agent --> sbob_runtime
     sbob_spring_boot --> sbob_agent
     sbob_spring_boot --> sbob_runtime
+    sbob_adapters --> sbob_core
 ```
 
 ## Production `main()` Entrypoints

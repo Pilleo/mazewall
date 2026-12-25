@@ -1,0 +1,2 @@
+io.mazewall.sbob.adapters.QuarkusFastJarFrameworkAdapter
+io.mazewall.sbob.adapters.MicronautAotFrameworkAdapter

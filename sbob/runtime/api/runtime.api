@@ -489,18 +489,20 @@ public final class io/mazewall/sbob/runtime/StageK1Request {
 }
 
 public final class io/mazewall/sbob/runtime/StartupFlagCheckInput {
-	public fun <init> (Ljava/util/List;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/Map;)V
-	public synthetic fun <init> (Ljava/util/List;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/util/List;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/Map;Ljava/util/Map;)V
+	public synthetic fun <init> (Ljava/util/List;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/Map;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/util/List;
 	public final fun component2 ()Ljava/util/Map;
 	public final fun component3 ()Ljava/util/Map;
 	public final fun component4 ()Ljava/util/Set;
 	public final fun component5 ()Ljava/util/Map;
-	public final fun copy (Ljava/util/List;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/Map;)Lio/mazewall/sbob/runtime/StartupFlagCheckInput;
-	public static synthetic fun copy$default (Lio/mazewall/sbob/runtime/StartupFlagCheckInput;Ljava/util/List;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/Map;ILjava/lang/Object;)Lio/mazewall/sbob/runtime/StartupFlagCheckInput;
+	public final fun component6 ()Ljava/util/Map;
+	public final fun copy (Ljava/util/List;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/Map;Ljava/util/Map;)Lio/mazewall/sbob/runtime/StartupFlagCheckInput;
+	public static synthetic fun copy$default (Lio/mazewall/sbob/runtime/StartupFlagCheckInput;Ljava/util/List;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/Map;Ljava/util/Map;ILjava/lang/Object;)Lio/mazewall/sbob/runtime/StartupFlagCheckInput;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getArchiveProperties ()Ljava/util/Map;
 	public final fun getDiagnosticFlags ()Ljava/util/Map;
+	public final fun getEnvVars ()Ljava/util/Map;
 	public final fun getSystemProperties ()Ljava/util/Map;
 	public final fun getVmArgs ()Ljava/util/List;
 	public final fun getWritableOverridePaths ()Ljava/util/Set;

@@ -98,6 +98,33 @@ public object SealVerifier {
         return verifyAndParseEntries(PackagingLayout.EXTRACTED_LAUNCHER, entries)
     }
 
+    /** Verifies a sealed `CLASSPATH_DIR` multi-JAR directory [appRoot], rejecting symlinks and tampered entries. */
+    public fun verifyClasspathDir(
+        appRoot: Path,
+        requireReadOnlyMount: Boolean = false,
+    ): SbobSealManifest = loadVerifiedClasspathDir(appRoot, requireReadOnlyMount).sealManifest
+
+    /** Single-pass verified bundle loader for a `CLASSPATH_DIR` distribution root at [appRoot]. */
+    public fun loadVerifiedClasspathDir(
+        appRoot: Path,
+        requireReadOnlyMount: Boolean = false,
+    ): VerifiedSealBundle {
+        if (Files.isSymbolicLink(appRoot) || !Files.isDirectory(appRoot, LinkOption.NOFOLLOW_LINKS)) {
+            throw SbobFailureException(
+                ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
+                "CLASSPATH_DIR root is missing, a symbolic link, or not a directory: $appRoot",
+            )
+        }
+        if (requireReadOnlyMount && !Files.getFileStore(appRoot).isReadOnly) {
+            throw SbobFailureException(
+                ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
+                "CLASSPATH_DIR requires a read-only mount under ST_RDONLY: $appRoot",
+            )
+        }
+        val entries = collectSafeExtractedEntries(appRoot)
+        return verifyAndParseEntries(PackagingLayout.CLASSPATH_DIR, entries)
+    }
+
     /**
      * Verifies a sealed ELF64 executable at [binaryPath] against its embedded `.note.sbob` section or
      * detached [detachedSealPath] sidecar (falling back to `<binaryPath>.sbob-seal` when unembedded).
@@ -221,7 +248,7 @@ public object SealVerifier {
             entries = entries,
             canonicalActual = UniverseScanner.computeCanonicalHash(entries),
         ) { jvm, loaderBytes ->
-            val loaderDigests = verifyAndParseLoaderDigests(loaderBytes, entries)
+            val loaderDigests = verifyAndParseLoaderDigests(layout, loaderBytes, entries)
             val archiveProps = readArchiveRuntimeProperties(jvm, entries)
             loaderDigests to archiveProps
         }
@@ -398,6 +425,7 @@ public object SealVerifier {
     }
 
     private fun verifyAndParseLoaderDigests(
+        layout: PackagingLayout,
         loaderManifestBytes: ByteArray,
         entries: Map<String, ByteArray>,
     ): Map<String, String> {
@@ -418,12 +446,11 @@ public object SealVerifier {
             requireEq(expectedSha, Sha256.hex(actualBytes), "loader digest for $entryPath")
             digestsByInternalName[entryPath.removeSuffix(".class")] = expectedSha
         }
-        val hasNestedRoot = UniverseScanner.hasNestedClassesRoot(entries.keys)
-        val manifestMainClass = UniverseScanner.extractMainClass(entries["META-INF/MANIFEST.MF"])
         val expectedLoaderPaths =
-            if (!hasNestedRoot) {
+            if (layout == PackagingLayout.CLASSPATH_DIR || !UniverseScanner.hasNestedClassesRoot(entries.keys)) {
                 emptySet()
             } else {
+                val manifestMainClass = UniverseScanner.extractMainClass(entries["META-INF/MANIFEST.MF"])
                 entries.keys.filter { UniverseScanner.isNestedLoaderClassPath(it, manifestMainClass) }.toSet()
             }
         if (listedPaths != expectedLoaderPaths) {

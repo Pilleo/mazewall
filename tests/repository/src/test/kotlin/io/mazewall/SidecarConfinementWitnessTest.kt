@@ -47,6 +47,7 @@ internal class SidecarConfinementWitnessTest {
                 "sbob/runtime",
                 "sbob/agent",
                 "sbob/spring-boot",
+                "sbob/adapters",
             )
 
         const val MAIN_DESCRIPTOR = "([Ljava/lang/String;)V"

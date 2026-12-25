@@ -45,7 +45,15 @@ internal object CliCommandExecutor {
             "explain" -> executeExplain(parsed, out)
             "reconcile" -> executeReconcile(parsed, out)
             "seal-jar" -> executeSealJar(parsed, out)
+            "seal-classpath-dir" ->
+                CliLibraryCommands.executeSealClasspathDir(
+                    parsed = parsed,
+                    out = out,
+                    options = parseGeneratorOptions(parsed, PackagingLayout.CLASSPATH_DIR),
+                )
             "seal-native" -> executeSealNative(parsed, out)
+            "generate-library" -> CliLibraryCommands.executeGenerateLibrary(parsed, out)
+            "seal-library" -> CliLibraryCommands.executeSealLibrary(parsed, out)
             "attach-signature" -> executeAttachSignature(parsed, out)
             "verify-digest" -> executeVerifyDigest(parsed, out)
             "benchmark-graalvm" -> executeBenchmarkGraalvm(parsed, out)
@@ -315,9 +323,10 @@ internal object CliCommandExecutor {
     ) {
         val jar = parsed.optionalSingle("jar")
         val extractedRoot = parsed.optionalSingle("extracted-root")
+        val classpathDir = parsed.optionalSingle("classpath-dir")
         val nativeBinary = parsed.optionalSingle("native-binary")
-        require(listOfNotNull(jar, extractedRoot, nativeBinary).size == 1) {
-            "verify-digest requires exactly one of --jar, --extracted-root, or --native-binary"
+        require(listOfNotNull(jar, extractedRoot, classpathDir, nativeBinary).size == 1) {
+            "verify-digest requires exactly one of --jar, --extracted-root, --classpath-dir, or --native-binary"
         }
         val seal =
             when {
@@ -325,6 +334,11 @@ internal object CliCommandExecutor {
                 extractedRoot != null ->
                     SealVerifier.verifyExtractedLauncher(
                         Path.of(extractedRoot),
+                        requireReadOnlyMount = parsed.hasFlag("require-readonly-mount"),
+                    )
+                classpathDir != null ->
+                    SealVerifier.verifyClasspathDir(
+                        Path.of(classpathDir),
                         requireReadOnlyMount = parsed.hasFlag("require-readonly-mount"),
                     )
                 else ->
@@ -424,10 +438,12 @@ internal object CliCommandExecutor {
     private fun resolveUniverse(parsed: ParsedCliArgs): Pair<ClasspathUniverse, PackagingLayout> {
         val jar = parsed.optionalSingle("jar")
         val extracted = parsed.optionalSingle("extracted-root")
+        val classpathDir = parsed.optionalSingle("classpath-dir")
         val classDirs = parsed.multi("classes-dir")
         return when {
             jar != null -> FatJarUniverse.open(Path.of(jar), parseLayout(parsed, PackagingLayout.FAT_JAR)) to PackagingLayout.FAT_JAR
             extracted != null -> ExplodedAotUniverse.openExtractedLauncher(Path.of(extracted)) to PackagingLayout.EXTRACTED_LAUNCHER
+            classpathDir != null -> ExplodedAotUniverse.openClasspathDir(Path.of(classpathDir)) to PackagingLayout.CLASSPATH_DIR
             classDirs.isNotEmpty() -> {
                 val entryClass = resolveEntryClassFlag(parsed)
                 val depJars = parsed.multi("dependency-jar").map { Path.of(it) }
@@ -437,7 +453,7 @@ internal object CliCommandExecutor {
                     entryClass = entryClass,
                 ) to PackagingLayout.NATIVE_BINARY
             }
-            else -> throw IllegalArgumentException("Expected --jar, --extracted-root, or --classes-dir + --entry-class")
+            else -> throw IllegalArgumentException("Expected --jar, --extracted-root, --classpath-dir, or --classes-dir + --entry-class")
         }
     }
 
@@ -480,6 +496,7 @@ internal object CliCommandExecutor {
             targetJdkHome = parsed.optionalSingle("target-jdk-home")?.let { Path.of(it) },
             embedFrameworkProperties = embedProps,
             metadataRepos = parsed.multi("metadata-repo").map { Path.of(it) },
+            observeReports = parsed.multi("observe-report").map(Path::of),
             libraryCapabilities = libraryCapabilities,
             entryClass = parsed.optionalSingle("entry-class") ?: parsed.optionalSingle("start-class"),
             adapterJars = parsed.multi("adapter-jar").map(Path::of),
@@ -506,6 +523,7 @@ internal object CliCommandExecutor {
         return when (raw.lowercase(Locale.ROOT)) {
             "fat-jar", "fat_jar" -> PackagingLayout.FAT_JAR
             "extracted-launcher", "extracted_launcher" -> PackagingLayout.EXTRACTED_LAUNCHER
+            "classpath-dir", "classpath_dir" -> PackagingLayout.CLASSPATH_DIR
             "native-binary", "native_binary" -> PackagingLayout.NATIVE_BINARY
             else -> throw IllegalArgumentException("Unsupported --packaging-layout '$raw'")
         }

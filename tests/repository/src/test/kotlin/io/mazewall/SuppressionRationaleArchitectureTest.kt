@@ -275,6 +275,7 @@ class SuppressionRationaleArchitectureTest {
                 "sbob/graalvm-feature/src/main",
                 "sbob/gradle-plugin/src/main",
                 "sbob/spring-boot/src/main",
+                "sbob/adapters/src/main",
                 "demos/vulnerable-web-app/src/main",
                 "test-support/shared/src/main",
             )

@@ -34,8 +34,9 @@ internal object LibraryCapabilityResolver {
     const val BUILTIN_CATALOG_RESOURCE: String = "/io/mazewall/sbob/core/library-capability-catalog.json"
 
     private const val SOURCE_PRIORITY_BUILTIN = 1
-    private const val SOURCE_PRIORITY_REPO = 2
-    private const val SOURCE_PRIORITY_CUSTOM = 3
+    private const val SOURCE_PRIORITY_EMBEDDED_LIBRARY = 2
+    private const val SOURCE_PRIORITY_REPO = 3
+    private const val SOURCE_PRIORITY_CUSTOM = 4
     private const val MIN_TWO_SEGMENT_GROUP_PARTS = 3
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -155,8 +156,9 @@ internal object LibraryCapabilityResolver {
         val snapshot = universe as? SnapshotUniverse ?: return ResolvedLibrarySummaries.EMPTY
         val repoDocs = OfflineMetadataRepoResolver.resolveCapabilitySummaries(universe, metadataRepos)
         val candidates = collectCandidates(policy, repoDocs)
+        val hasEmbedded = snapshot.libraryOriginsByJar.values.any { it.embeddedLibraryManifestYaml != null }
         val effectiveByJar =
-            if (candidates.isEmpty() || snapshot.libraryOriginsByJar.isEmpty()) {
+            if ((candidates.isEmpty() && !hasEmbedded) || snapshot.libraryOriginsByJar.isEmpty()) {
                 emptyMap()
             } else {
                 resolveEffectiveByJar(snapshot.libraryOriginsByJar, candidates, policy.overrides)
@@ -198,7 +200,23 @@ internal object LibraryCapabilityResolver {
         val result = LinkedHashMap<String, EffectiveLibrarySummary>()
         for (jarName in originsByJar.keys.sorted()) {
             val origin = originsByJar.getValue(jarName)
-            val match = selectBestMatch(origin, candidates) ?: continue
+            val embeddedManifest =
+                origin.embeddedLibraryManifestYaml?.let { yaml ->
+                    io.mazewall.sbob.schema.SbobLibraryManifest
+                        .fromYaml(yaml)
+                }
+            val jarCandidates =
+                if (embeddedManifest != null) {
+                    candidates + PrioritizedSummary(embeddedManifest.toCapabilitySummary(), SOURCE_PRIORITY_EMBEDDED_LIBRARY)
+                } else {
+                    candidates
+                }
+            val match =
+                selectBestMatch(origin, jarCandidates)
+                    ?: embeddedManifest?.let {
+                        JarSummaryMatch(it.toCapabilitySummary(), it.module, it.version)
+                    }
+                    ?: continue
             val effective = applyOverrides(match, origin.jarName, overrides) ?: continue
             result[jarName] = effective
         }

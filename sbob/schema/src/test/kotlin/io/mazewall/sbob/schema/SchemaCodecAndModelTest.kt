@@ -400,6 +400,71 @@ class SchemaCodecAndModelTest {
         )
     }
 
+    @Test
+    fun `round trips v1_7 environmentContract runtime completeness invariants CLASSPATH_DIR and library manifest`() {
+        val h = "a".repeat(64)
+        val profile =
+            sampleJvmProfile(h, emptyList(), "2026-12-25").copy(
+                runtimeInvariants =
+                    SbobJvmProfile.RuntimeInvariants(
+                        allowedPackagingLayouts = listOf(PackagingLayout.CLASSPATH_DIR),
+                        minClassfileMajor = 52,
+                        maxClassfileMajor = 69,
+                        requiresPreviewFeatures = true,
+                        requiresNativeAccess = true,
+                        forbidImplicitJvmEnvOptions = true,
+                    ),
+                environmentContract =
+                    SbobJvmProfile.EnvironmentContract(
+                        appEnvVars = listOf("DB_HOST"),
+                        libraryEnvVars = listOf("HOME"),
+                        hasUnresolvedEnvLookup = true,
+                        readsFullEnvironmentMap = true,
+                        appSystemProperties = listOf("app.mode"),
+                        librarySystemProperties = listOf("user.dir"),
+                        hasUnresolvedSystemPropertyLookup = false,
+                        readsFullSystemProperties = false,
+                    ),
+            )
+        val reparsedProfile = SbobJvmProfile.fromYaml(profile.toYaml())
+        assertEquals("1.7.0", reparsedProfile.schemaVersion)
+        assertEquals(listOf(PackagingLayout.CLASSPATH_DIR), reparsedProfile.runtimeInvariants.allowedPackagingLayouts)
+        assertEquals(52, reparsedProfile.runtimeInvariants.minClassfileMajor)
+        assertEquals(69, reparsedProfile.runtimeInvariants.maxClassfileMajor)
+        assertTrue(reparsedProfile.runtimeInvariants.requiresPreviewFeatures)
+        assertTrue(reparsedProfile.runtimeInvariants.requiresNativeAccess)
+        assertTrue(reparsedProfile.runtimeInvariants.forbidImplicitJvmEnvOptions)
+        assertEquals(profile.environmentContract, reparsedProfile.environmentContract)
+
+        val libManifest =
+            SbobLibraryManifest(
+                module = "com.example:demo-lib",
+                version = "1.2.3",
+                jarName = "demo-lib-1.2.3.jar",
+                canonicalContentSha256 = h,
+                exportedPackages = listOf("com/example/lib/api"),
+                ceilingEffects = listOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_NET_CONNECT_TCP),
+                steadyStateEffects = listOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP),
+                environmentContract = SbobJvmProfile.EnvironmentContract(libraryEnvVars = listOf("DEMO_TOKEN")),
+                requiresNativeAccess = true,
+                bundledNativeLibraries = listOf(SbobJvmProfile.BundledLibrary("META-INF/native/libdemo.so", h, "demo-id")),
+                reflectiveEscapes = listOf("DYNAMIC_CLASS_FOR_NAME:com/example/lib/api/Loader#load()V"),
+                entrypointEffects =
+                    listOf(
+                        LibraryEntrypointEffects(
+                            method = "com/example/lib/api/Client#fetch()V",
+                            effects = listOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP),
+                        ),
+                    ),
+            )
+        val reparsedLib = SbobLibraryManifest.fromYaml(libManifest.toYaml())
+        assertEquals(libManifest, reparsedLib)
+        val summary = reparsedLib.toCapabilitySummary()
+        assertEquals("com.example:demo-lib", summary.module)
+        assertEquals(setOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_NET_CONNECT_TCP), summary.ceilingEffects)
+        assertEquals(setOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP), summary.steadyStateEffects)
+    }
+
     private fun sampleJvmProfile(
         hash: String,
         waivers: List<SbobJvmProfile.AppliedWaiver>,

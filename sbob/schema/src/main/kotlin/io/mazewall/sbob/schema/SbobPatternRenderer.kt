@@ -95,7 +95,7 @@ public object SbobPatternRenderer {
     ): List<RuntimeProfileDocument.ExecCall> =
         when (layout) {
             PackagingLayout.FAT_JAR -> renderFatJarExecs(jarName, containerJarPath)
-            PackagingLayout.EXTRACTED_LAUNCHER -> renderExtractedLauncherExecs(launcherMainClass)
+            PackagingLayout.EXTRACTED_LAUNCHER, PackagingLayout.CLASSPATH_DIR -> renderExtractedLauncherExecs(launcherMainClass)
             PackagingLayout.NATIVE_BINARY -> renderNativeExecs(jarName, nativeBinaryPath)
         }
 

@@ -56,6 +56,11 @@ public abstract class SealSbobTask : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     public abstract val metadataRepos: ConfigurableFileCollection
 
+    @get:Optional
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    public abstract val observeReports: ConfigurableFileCollection
+
     @get:Nested
     public abstract val libraryCapabilities: LibraryCapabilitiesSpec
 
@@ -94,6 +99,7 @@ public abstract class SealSbobTask : DefaultTask() {
                     libraryCapabilityOverrides = libraryCapabilities.overrideSpecs.getOrElse(emptyList()),
                     entryClass = entryClass.orNull,
                     adapterJars = adapterClasspath.files.map(File::toPath).sorted(),
+                    observeReports = observeReports.files.map(File::toPath).sorted(),
                 ),
             )
         val _ = JarSealer.sealFatJar(

@@ -228,6 +228,48 @@ class JvmRuntimeFlagValidatorTest {
         assertEquals(ExitCode.ERR_UNSUPPORTED_JVM_FILE_WRITER_FLAG, logEnvFail.exitCode)
     }
 
+    @Test
+    fun `rejects implicit JVM environment options in both validateStartup and validateEnvironment`() {
+        val strictEnvProfile =
+            sampleProfile(requiredRuntimeProperties = emptyMap()).copy(
+                runtimeInvariants =
+                    SbobJvmProfile.RuntimeInvariants(
+                        forbidImplicitJvmEnvOptions = true,
+                    ),
+            )
+        for (envKey in listOf("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")) {
+            val startupEx =
+                assertThrows<SbobFailureException> {
+                    JvmRuntimeFlagValidator.validateStartup(
+                        strictEnvProfile,
+                        StartupFlagCheckInput(
+                            vmArgs = emptyList(),
+                            envVars = mapOf(envKey to "-javaagent:/tmp/evil.jar"),
+                        ),
+                    )
+                }
+            assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, startupEx.exitCode)
+
+            val envEx =
+                assertThrows<SbobFailureException> {
+                    JvmRuntimeFlagValidator.validateEnvironment(
+                        profile = strictEnvProfile,
+                        activeProfiles = emptyList(),
+                        envVars = mapOf(envKey to "-Xmx1g"),
+                    )
+                }
+            assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, envEx.exitCode)
+        }
+        val allowedProfile =
+            strictEnvProfile.copy(
+                runtimeInvariants = strictEnvProfile.runtimeInvariants.copy(forbidImplicitJvmEnvOptions = false),
+            )
+        JvmRuntimeFlagValidator.validateStartup(
+            allowedProfile,
+            StartupFlagCheckInput(vmArgs = emptyList(), envVars = mapOf("JAVA_TOOL_OPTIONS" to "-Xmx1g")),
+        )
+    }
+
     private fun sampleProfile(
         writeProfile: WriteProfile = WriteProfile.W1,
         profilePolicy: ProfilePolicy = ProfilePolicy.CONFIG_ONLY,
