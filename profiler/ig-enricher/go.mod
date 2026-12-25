@@ -4,12 +4,12 @@ go 1.27.5
 
 require (
 	github.com/cilium/ebpf v0.22.0
-	github.com/inspektor-gadget/inspektor-gadget v0.58.1-0.20261223162438-7eb6e346efda
+	github.com/inspektor-gadget/inspektor-gadget v0.59.1
 	github.com/opencontainers/go-digest v1.0.0
 	github.com/opencontainers/image-spec v1.1.1
 	golang.org/x/sys v0.51.0
 	io.mazewall/enricher-core v0.0.0
-	oras.land/oras-go/v2 v2.7.0
+	oras.land/oras-go/v2 v2.7.1
 )
 
 require (
