@@ -252,6 +252,7 @@ public class ProcessBroker internal constructor(
         returnToPoolOrDestroy = workerOwnership::returnToPoolOrDestroy,
         scheduleRecycle = workerOwnership::scheduleRecycle,
         destroySlotNow = { slot -> slotDestroyer.destroySlot(slot) },
+        captureCrashReportNow = { slot -> slotDestroyer.captureCrashReport(slot) },
         recordTiming = { timing -> observationRef.updateAndGet { it.copy(invocation = timing) } },
     )
 

@@ -50,7 +50,16 @@ public class PortalChannel(
     @Volatile private var sendPayloadLimit: Int = PortalFrame.MAX_PAYLOAD,
     @Volatile private var receivePayloadLimit: Int = PortalFrame.MAX_PAYLOAD,
     @Volatile private var capabilityLimit: Int = PortalFrame.MAX_FDS,
+    private val useEpollWait: Boolean = true,
 ) : Retireable {
+    public constructor(
+        socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        sockets: SocketManager,
+        sendPayloadLimit: Int,
+        receivePayloadLimit: Int,
+        capabilityLimit: Int,
+    ) : this(socket, sockets, sendPayloadLimit, receivePayloadLimit, capabilityLimit, useEpollWait = true)
+
     @MazewallInternal
     public companion object {
         public const val DEFAULT_TIMEOUT_MS: Long = 30_000L
@@ -69,7 +78,7 @@ public class PortalChannel(
             action = {
                 require(sendPayloadLimit in 1..PortalFrame.MAX_PAYLOAD && receivePayloadLimit in 1..PortalFrame.MAX_PAYLOAD)
                 require(capabilityLimit in 0..PortalFrame.MAX_FDS)
-                PortalIo(socket, closing = { closed.get() })
+                PortalIo(socket, closing = { closed.get() }, useEpollWait = useEpollWait)
             },
             rollback = {
                 attempt { sockets.close(socket) }

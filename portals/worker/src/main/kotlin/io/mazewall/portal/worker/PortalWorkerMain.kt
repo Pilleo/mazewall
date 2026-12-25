@@ -307,7 +307,7 @@ public object PortalWorkerMain {
             val channel =
                 io.mazewall.platform.fd.ResourceRetirement
                     .runWithRollback(
-                        action = { PortalChannel(connected, sockets) },
+                        action = { PortalChannel(connected, sockets, useEpollWait = false) },
                         rollback = { sockets.close(connected) },
                     ).also { activeChannel = it }
             val startupChannel = PortalWorkerStartupChannel(channel)

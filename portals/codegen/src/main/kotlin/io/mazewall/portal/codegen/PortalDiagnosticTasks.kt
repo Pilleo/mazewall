@@ -16,6 +16,7 @@ import org.gradle.api.tasks.TaskAction
 import org.gradle.work.DisableCachingByDefault
 import java.net.URLClassLoader
 import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
 
 /** Validates configured service bindings against the same bundle used at launch. */
 @DisableCachingByDefault(because = "The task reports validation failures and has no reusable outputs.")
@@ -54,7 +55,11 @@ public open class PortalCheckTask : DefaultTask() {
         }
         check(missing.isEmpty()) { "portalCheck requires bundle inputs: ${missing.joinToString()}" }
         val digest = readWorkerBundleDigest(checkNotNull(digestFile).asFile.toPath())
-        val scratch = Files.createTempDirectory(temporaryDir.toPath(), "preflight-")
+        val scratch =
+            Files.createTempDirectory(
+                "mazewall-portal-preflight-",
+                PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")),
+            )
         AutoCloseable { check(scratch.toFile().deleteRecursively()) { "failed to retire portal preflight directory $scratch" } }.use { _ ->
             val bundle = WorkerBundleMaterializer.materialize(PortalWorkerArtifact(checkNotNull(archive).asFile.toPath(), digest), scratch)
             val classpath = bundle.classpath.map { it.toUri().toURL() }.toTypedArray()

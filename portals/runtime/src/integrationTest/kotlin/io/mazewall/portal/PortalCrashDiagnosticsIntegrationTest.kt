@@ -74,7 +74,7 @@ internal class PortalCrashDiagnosticsIntegrationTest {
             workerArtifacts = mapOf("worker" to artifact),
             workerBundleCache = Files.createTempDirectory(directory, "crash-cache-"),
             workerProfiles = mapOf("restricted" to PortalWorkerProfile()),
-            limits = PortalRuntimeLimits(callTimeoutMs = 5_000L),
+            limits = PortalRuntimeLimits(callTimeoutMs = 10_000L),
         )
         PortalRuntime.open(config, PortalRestartBudget(maxRestarts = 5, window = Duration.ofMinutes(1))).use { runtime ->
             val service = runtime.get(CrashDiagService::class.java, manifest.serviceId)
@@ -117,8 +117,8 @@ internal class PortalCrashDiagnosticsIntegrationTest {
             val entered = CountDownLatch(1)
             val killer =
                 Thread.ofPlatform().daemon().start {
-                    entered.await(2L, TimeUnit.SECONDS)
-                    CountDownLatch(1).await(100L, TimeUnit.MILLISECONDS)
+                    assertTrue(entered.await(5L, TimeUnit.SECONDS), "caller did not enter await-sigsys within 5s")
+                    CountDownLatch(1).await(250L, TimeUnit.MILLISECONDS)
                     val killResult = LinuxNative.process.kill(replacementPid1.toInt(), SIGSYS_SIGNAL)
                     assertTrue(killResult is LinuxNative.SyscallResult.Success, "expected kill(SIGSYS) to succeed: $killResult")
                 }
@@ -292,8 +292,10 @@ internal class PortalCrashDiagnosticsIntegrationTest {
                             return "primed";
                         }
                         if ("await-sigsys".equals(mode)) {
+                            System.err.println("await-sigsys-entered");
+                            System.err.flush();
                             try {
-                                new CountDownLatch(1).await(5L, TimeUnit.SECONDS);
+                                new CountDownLatch(1).await(10L, TimeUnit.SECONDS);
                             } catch (InterruptedException ignored) {
                                 Thread.currentThread().interrupt();
                             }

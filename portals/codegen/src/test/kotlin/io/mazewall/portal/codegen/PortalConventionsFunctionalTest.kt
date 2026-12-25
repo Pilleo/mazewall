@@ -21,6 +21,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import java.util.zip.ZipFile
@@ -110,6 +111,10 @@ class PortalConventionsFunctionalTest {
         worker: Path,
         check: (PortalRuntime, Class<*>) -> T,
     ): T {
+        val cacheDir = projectDir.resolve("worker-cache")
+        val privatePermissions = PosixFilePermissions.fromString("rwx------")
+        Files.setPosixFilePermissions(projectDir, privatePermissions)
+        Files.createDirectories(cacheDir, PosixFilePermissions.asFileAttribute(privatePermissions))
         val hostJars = listOf("consumer.jar", "consumer-portal-api.jar").map { host.resolve(it).toUri().toURL() }
         URLClassLoader(hostJars.toTypedArray(), javaClass.classLoader).use { loader ->
             val manifests = PortalServiceManifestCatalog.load(loader)
@@ -121,7 +126,7 @@ class PortalConventionsFunctionalTest {
             val config = PortalRuntimeConfig(
                 manifests = manifests,
                 workerArtifacts = mapOf(manifest.workerArtifact to artifact),
-                workerBundleCache = projectDir.resolve("worker-cache"),
+                workerBundleCache = cacheDir,
                 workerProfiles = mapOf(manifest.policyProfile to PortalWorkerProfile()),
                 limits = PortalRuntimeLimits(workers = 1),
             )
@@ -427,7 +432,11 @@ class PortalConventionsFunctionalTest {
         }
         runner("portalCheck").build()
         val digest = bundle.resolveSibling("${bundle.fileName}.sha256").readText().trim()
-        val materialized = WorkerBundleMaterializer.materialize(PortalWorkerArtifact(bundle, digest), projectDir.resolve("cache"))
+        val privatePermissions = PosixFilePermissions.fromString("rwx------")
+        Files.setPosixFilePermissions(projectDir, privatePermissions)
+        val cacheDir = projectDir.resolve("cache")
+        Files.createDirectories(cacheDir, PosixFilePermissions.asFileAttribute(privatePermissions))
+        val materialized = WorkerBundleMaterializer.materialize(PortalWorkerArtifact(bundle, digest), cacheDir)
         assertEquals(256, materialized.classpath.size)
 
         writeJar(inputs, fillerCount + 1)

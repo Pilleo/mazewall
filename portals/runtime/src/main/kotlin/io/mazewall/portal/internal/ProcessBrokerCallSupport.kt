@@ -46,6 +46,7 @@ internal class BrokerCallContext(
     val returnToPoolOrDestroy: (WorkerSlot) -> Unit,
     val scheduleRecycle: (WorkerSlot, RecycleReason) -> Unit,
     val destroySlotNow: (WorkerSlot) -> Boolean,
+    val captureCrashReportNow: (WorkerSlot) -> Unit,
     val recordTiming: (PortalInvocationTiming) -> Unit,
 )
 
@@ -87,17 +88,17 @@ internal fun <T> callAdmittedFlow(
                 ),
         )
     } catch (e: PortalCallException) {
-        retireUnreturnedSlot(returnedToPool, slot, e, context.destroySlotNow, context.scheduleRecycle)?.let(e::attachWorkerCrash)
+        retireUnreturnedSlot(returnedToPool, slot, e, context.captureCrashReportNow, context.scheduleRecycle)?.let(e::attachWorkerCrash)
         raiseBrokerFailure(e)
     } catch (interrupted: InterruptedException) {
         handleInterruptedCall(
-            onCleanup = { val _ = retireUnreturnedSlot(returnedToPool, slot, interrupted, context.destroySlotNow, context.scheduleRecycle) },
+            onCleanup = { val _ = retireUnreturnedSlot(returnedToPool, slot, interrupted, context.captureCrashReportNow, context.scheduleRecycle) },
             interrupted = interrupted,
         )
     } catch (expectedRpcFailure: Exception) {
         val transportFailure = PortalBrokerCallMachine.evaluate(callState, PortalBrokerCallEvent.TransportFailed)
         check(transportFailure.state == PortalBrokerCallState.Failed)
-        val crash = retireUnreturnedSlot(returnedToPool, slot, expectedRpcFailure, context.destroySlotNow, context.scheduleRecycle)
+        val crash = retireUnreturnedSlot(returnedToPool, slot, expectedRpcFailure, context.captureCrashReportNow, context.scheduleRecycle)
         throw PortalCallException("portal RPC failed", PortalInvocationEvidence.UNKNOWN_COMPLETION, expectedRpcFailure, crash)
     } catch (fatal: Error) {
         retireFatalUnreturnedSlot(returnedToPool, slot, fatal, context.destroySlotNow, context.scheduleRecycle)
@@ -171,12 +172,12 @@ private fun <T> executeCheckedOutRpc(
     )
 }
 
-@Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Preserve primary RPC failure; SlotDestroyer records cleanup Errors on slot.retirementFailure.
+@Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Preserve primary RPC failure while capturing crash diagnostics before async retirement.
 private fun retireUnreturnedSlot(
     returnedToPool: Boolean,
     slot: WorkerSlot,
     cause: Throwable,
-    destroySlotNow: (WorkerSlot) -> Boolean,
+    captureCrashReportNow: (WorkerSlot) -> Unit,
     scheduleRecycle: (WorkerSlot, RecycleReason) -> Unit,
 ): PortalWorkerCrashReport? {
     if (returnedToPool) return null
@@ -189,12 +190,9 @@ private fun retireUnreturnedSlot(
             slot.crash.failureReason = (cause.message ?: cause.javaClass.simpleName).take(MAX_CRASH_REASON_CHARS)
         }
         try {
-            val _ = destroySlotNow(slot)
-        } catch (cleanupFailure: Error) {
-            if (cleanupFailure !== cause) cause.addSuppressed(cleanupFailure)
-            return slot.crash.report.get()
-        } catch (cleanupFailure: Exception) {
-            if (cleanupFailure !== cause) cause.addSuppressed(cleanupFailure)
+            captureCrashReportNow(slot)
+        } catch (captureFailure: Exception) {
+            if (captureFailure !== cause) cause.addSuppressed(captureFailure)
         }
     } else if (slot.crash.retirementReason != SlotRetirementReason.WORKER_FAILURE) {
         slot.crash.retirementReason = SlotRetirementReason.CALLER_TIMEOUT

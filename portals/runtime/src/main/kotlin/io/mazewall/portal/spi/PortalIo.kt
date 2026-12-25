@@ -28,16 +28,21 @@ import java.util.concurrent.TimeoutException
 /**
  * Exclusively owned portal sockets are nonblocking.
  *
- * Readiness waits register lazily on [SubprocessEpollPoller.shared] only after `EAGAIN`,
- * keeping worker `/proc/self/fd` startup checks clean and parking virtual threads in Java
- * without pinning carrier threads. Callers must invoke [unregister] before closing [socket].
+ * When [useEpollWait] is `true`, readiness waits register lazily on [SubprocessEpollPoller.shared]
+ * only after `EAGAIN`, keeping worker `/proc/self/fd` startup checks clean and parking virtual
+ * threads in Java without pinning carrier threads. When `false` (used inside worker JVMs), waits
+ * use plain `poll(2)` via [NonblockingUnixStream] and never initialize or register on the shared
+ * epoll poller. Callers must invoke [unregister] before closing [socket].
  */
 internal class PortalIo(
     private val socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
     private val closing: () -> Boolean,
     private val engine: NativeEngine = LinuxNative,
+    private val useEpollWait: Boolean = true,
 ) {
     private val sockets = RealSocketManager.capture(engine)
+    private val pollStream: NonblockingUnixStream? =
+        if (useEpollWait) null else NonblockingUnixStream(engine.raw, engine.memory, socket, POLL_SLICE_MS)
     private val epollLock = Any()
     private var epollState: EpollState = EpollState.Idle
 
@@ -221,6 +226,7 @@ internal class PortalIo(
     // SUPPRESSION-RATIONALE: [watchdog-boundary] Invoked only immediately before Runtime.halt(1); closeSharedForHalt bounds join latency and skips FD close/dangling checks, while unexpected errors must not delay halt(1).
     @Suppress("TooGenericExceptionCaught")
     fun stopPollerForHalt() {
+        if (!useEpollWait) return
         try {
             SubprocessEpollPoller.closeSharedForHalt()
         } catch (_: Throwable) {
@@ -260,6 +266,19 @@ internal class PortalIo(
         idleAllowed: Boolean,
     ) {
         checkActive()
+        val plainPoll = pollStream
+        if (plainPoll != null) {
+            val pollEvent =
+                if ((events and NativeConstants.EPOLLOUT) != 0) NativeConstants.POLLOUT else NativeConstants.POLLIN
+            plainPoll.awaitReady(
+                event = pollEvent,
+                deadline = deadline,
+                checkAbort = ::checkActive,
+                onTimeout = { timeout(idleAllowed) },
+                onPollFailure = ::failIo,
+            )
+            return
+        }
         val waiter = armWait(events)
         try {
             val revents = awaitWaiter(waiter, deadline, idleAllowed)
