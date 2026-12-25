@@ -14,10 +14,12 @@ import com.squareup.kotlinpoet.LambdaTypeName
 import com.squareup.kotlinpoet.MAP
 import com.squareup.kotlinpoet.MUTABLE_LIST
 import com.squareup.kotlinpoet.MUTABLE_MAP
+import com.squareup.kotlinpoet.MUTABLE_SET
 import com.squareup.kotlinpoet.NameAllocator
 import com.squareup.kotlinpoet.ParameterSpec
 import com.squareup.kotlinpoet.ParameterizedTypeName.Companion.parameterizedBy
 import com.squareup.kotlinpoet.PropertySpec
+import com.squareup.kotlinpoet.SET
 import com.squareup.kotlinpoet.TypeName
 import com.squareup.kotlinpoet.TypeSpec
 import com.squareup.kotlinpoet.UNIT
@@ -449,6 +451,11 @@ internal object PortalStubGenerator {
                 val collectionType = if (PortalCodecEmitter.isMutableKotlinCollection(kotlinType, "kotlin.collections.MutableList")) MUTABLE_LIST else LIST
                 collectionType.parameterizedBy(renderedArguments)
             }
+            Set::class.java -> {
+                val collectionType = if (PortalCodecEmitter.isMutableKotlinCollection(kotlinType, "kotlin.collections.MutableSet")) MUTABLE_SET else SET
+                collectionType.parameterizedBy(renderedArguments)
+            }
+            java.util.Optional::class.java -> java.util.Optional::class.asClassName().parameterizedBy(renderedArguments)
             Map::class.java -> {
                 val mapType = if (PortalCodecEmitter.isMutableKotlinCollection(kotlinType, "kotlin.collections.MutableMap")) MUTABLE_MAP else MAP
                 mapType.parameterizedBy(renderedArguments)
