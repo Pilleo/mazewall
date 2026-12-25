@@ -20,16 +20,19 @@ import (
 const (
 	pinnedProfilerModule      = "go.opentelemetry.io/ebpf-profiler"
 	pinnedProfilerReplacement = "github.com/inspektor-gadget/opentelemetry-ebpf-profiler"
-	pinnedProfilerVersion     = "v0.0.202611-0.20260715114040-ef6cf29492c8"
-	pinnedProfilerRevision    = "ef6cf29492c8a980f889052903fa2dd0c0765cc0"
-	pinnedProfilerSum         = "h1:uAAxfhFJY2k26LvrHwdZdy7gTRo3ZFSTeSrWSPKjirk="
+	pinnedProfilerVersion     = "v0.0.202650-0.20261208150058-69731273afc6"
+	pinnedProfilerRevision    = "69731273afc6bb35552f510f9be7ac59a1ca1dd2"
+	pinnedProfilerSum         = "h1:G3exAnQZkIEqK4FLu91+D8R2INZBuiwH3lsrI6XZPrM="
 	manifestFileName          = ".mw-manifest.json"
 	ebpfStampFileName         = ".mw-ebpf-stamp.json"
 )
 
 var otelPatches = []string{
-	"patches/otel-correlation-ids.patch",
-	"patches/otel-quality-identity-bounds.patch",
+	"patches/pr-2251-hotspot-ptrcheck.patch",
+	"patches/ig-generic-params-ringbuf-drop.patch",
+	"patches/hotspot-recordingreader-growth.patch",
+	"patches/hotspot-pcdesc-stride.patch",
+	"patches/otel-quality-strict-bounds.patch",
 }
 
 type modDownloadInfo struct {
@@ -85,12 +88,19 @@ func run(args []string, stdout io.Writer) error {
 		}
 		_, err = fmt.Fprintf(stdout, "Prepared OTel profiler dir: %s\n", dir)
 		return err
+	case "list-patches":
+		for _, p := range otelPatches {
+			if _, err := fmt.Fprintln(stdout, p); err != nil {
+				return err
+			}
+		}
+		return nil
 	case "stamp-ebpf":
 		return stampEBPF(root)
 	case "verify-ebpf":
 		return verifyEBPF(root)
 	default:
-		return fmt.Errorf("unknown subcommand %q (expected prepare|patch-id|profiler-dir|stamp-ebpf|verify-ebpf)", sub)
+		return fmt.Errorf("unknown subcommand %q (expected prepare|patch-id|profiler-dir|list-patches|stamp-ebpf|verify-ebpf)", sub)
 	}
 }
 
