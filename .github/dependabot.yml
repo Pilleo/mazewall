@@ -13,12 +13,30 @@ updates:
           - "*"
 
   - package-ecosystem: "gomod"
+    directory: "/profiler/enricher-core"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 1
+    groups:
+      enricher-core-go:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "gomod"
     directory: "/profiler/jvm-enricher"
     schedule:
       interval: "weekly"
     cooldown:
       default-days: 7
     open-pull-requests-limit: 1
+    ignore:
+      - dependency-name: "github.com/inspektor-gadget/inspektor-gadget"
+      - dependency-name: "go.opentelemetry.io/ebpf-profiler"
+      - dependency-name: "github.com/inspektor-gadget/opentelemetry-ebpf-profiler"
+      - dependency-name: "github.com/notaryproject/notation-go"
+      - dependency-name: "github.com/inspektor-gadget/notation-go"
     groups:
       jvm-enricher-go:
         patterns:
@@ -31,6 +49,12 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 1
+    ignore:
+      - dependency-name: "github.com/inspektor-gadget/inspektor-gadget"
+      - dependency-name: "go.opentelemetry.io/ebpf-profiler"
+      - dependency-name: "github.com/inspektor-gadget/opentelemetry-ebpf-profiler"
+      - dependency-name: "github.com/notaryproject/notation-go"
+      - dependency-name: "github.com/inspektor-gadget/notation-go"
     groups:
       ig-enricher-go:
         patterns:
@@ -43,6 +67,12 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 1
+    ignore:
+      - dependency-name: "github.com/inspektor-gadget/inspektor-gadget"
+      - dependency-name: "go.opentelemetry.io/ebpf-profiler"
+      - dependency-name: "github.com/inspektor-gadget/opentelemetry-ebpf-profiler"
+      - dependency-name: "github.com/notaryproject/notation-go"
+      - dependency-name: "github.com/inspektor-gadget/notation-go"
     groups:
       hotspot-agentless-go:
         patterns:
