@@ -4,11 +4,14 @@ import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.readByte
 import io.mazewall.ffi.memory.readInt
 import io.mazewall.ffi.memory.readLong
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.NativeMapping
 import io.mazewall.platform.engine.getFdOrThrow
+import io.mazewall.platform.engine.mapMemory
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
@@ -16,12 +19,22 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.MazewallInternal
+import io.mazewall.platform.lifecycle.MmapFlags
+import io.mazewall.platform.lifecycle.MmapProt
 import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.portal.spi.CleanupCollector
 import io.mazewall.portal.spi.CleanupFailure
 import io.mazewall.portal.spi.CleanupOutcome
 import io.mazewall.portal.spi.PortalAdmission
 import io.mazewall.portal.spi.PortalGrantProvenance
+import java.io.IOException
+import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.ReadOnlyBufferException
+import java.nio.channels.ClosedChannelException
+import java.nio.channels.NonWritableChannelException
+import java.nio.channels.SeekableByteChannel
+import java.util.Objects
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -46,7 +59,8 @@ public class Capability private constructor() {
         private val lock = ReentrantLock()
         private var closed = false
         private var retired = false
-        internal val isRetired: Boolean get() = lock.withLock { retired }
+        private var readOnlyMapping: NativeMapping? = null
+        internal val isRetired: Boolean get() = lock.withLock { retired && readOnlyMapping == null }
 
         /** The descriptor must not escape this borrow. Close waits until the action returns. */
         @MazewallInternal
@@ -126,17 +140,89 @@ public class Capability private constructor() {
             }
         }
 
+        /** Returns the current file size in bytes via `fstat(2)` without altering the file offset. */
+        public fun sizeBytes(): Long = borrow { source -> sizeBytesLocked(source) }
+
+        /**
+         * Returns a non-owning [InputStream] view over the shared descriptor offset.
+         * Closing the returned stream closes only the view; [ReadFd.close] still owns the descriptor.
+         */
+        public fun asInputStream(): InputStream = ReadFdInputStream(this)
+
+        /**
+         * Returns a non-owning read-only [SeekableByteChannel] backed by `pread64(2)` with an
+         * independent cursor so seeks and reads never mutate the shared descriptor offset.
+         * Closing the returned channel closes only the view; [ReadFd.close] still owns the descriptor.
+         */
+        public fun asSeekableByteChannel(): SeekableByteChannel = ReadFdSeekableByteChannel(this)
+
+        /**
+         * Returns a read-only [ByteBuffer] view over a private `PROT_READ` mapping owned by this
+         * [ReadFd] and unmapped deterministically by [close]. Empty files return a zero-length
+         * read-only buffer without calling `mmap(2)`. Buffers become invalid after [close].
+         */
+        public fun asReadOnlyByteBuffer(): ByteBuffer =
+            borrow { source ->
+                val mapping =
+                    readOnlyMapping ?: run {
+                        val size = sizeBytesLocked(source)
+                        if (size == 0L) {
+                            return@borrow EMPTY_READ_ONLY_BUFFER.duplicate()
+                        }
+                        require(size <= Int.MAX_VALUE.toLong()) {
+                            "capability size $size exceeds ByteBuffer limit (${Int.MAX_VALUE})"
+                        }
+                        engine
+                            .mapMemory(
+                                length = size,
+                                prot = MmapProt(NativeConstants.PROT_READ),
+                                flags = MmapFlags(NativeConstants.MAP_PRIVATE),
+                                fd = source,
+                            ).also { readOnlyMapping = it }
+                    }
+                mapping.asReadOnlyByteBuffer()
+            }
+
+        private fun sizeBytesLocked(source: FileDescriptor<FileDescriptorRole.Granted, FdState.Open, FdOwnership>): Long =
+            NativeArena.ofConfined().use { arena ->
+                val statBuf = arena.allocate(Layouts.STAT_SIZE, Layouts.OPAQUE_BUFFER_ALIGNMENT)
+                engine.fileSystem.fstat(source, statBuf).getOrThrow("fstat portal grant size")
+                val size = statBuf.readLong(Layouts.STAT_SIZE_OFFSET)
+                check(size >= 0L) { "fstat returned negative file size: $size" }
+                size
+            }
+
+        private fun isClosed(): Boolean = lock.withLock { closed }
+
+        private fun <T> borrowForChannel(action: (FileDescriptor<FileDescriptorRole.Granted, FdState.Open, FdOwnership>) -> T): T =
+            lock.withLock {
+                if (closed) throw ClosedChannelException()
+                action(fd)
+            }
+
         private fun readWithRetry(
             source: FileDescriptor<FileDescriptorRole.Granted, FdState.Open, FdOwnership>,
             scratch: ManagedSegment,
             length: Long,
+        ): Int = retryOnEintr("read portal grant") { engine.memory.read(source, scratch, length) }
+
+        private fun preadWithRetry(
+            source: FileDescriptor<FileDescriptorRole.Granted, FdState.Open, FdOwnership>,
+            scratch: ManagedSegment,
+            length: Long,
+            offset: Long,
+        ): Int = retryOnEintr("pread portal grant") { engine.memory.pread(source, scratch, length, offset) }
+
+        private fun retryOnEintr(
+            context: String,
+            call: () -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>,
         ): Int {
             while (true) {
-                when (val result = engine.memory.read(source, scratch, length)) {
+                when (val result = call()) {
                     is LinuxNative.SyscallResult.Success -> return result.value.toInt()
                     is LinuxNative.SyscallResult.Error -> {
                         if (result.errno == NativeConstants.EINTR) continue
-                        result.getOrThrow("read portal grant")
+                        result.getOrThrow(context)
                     }
                 }
             }
@@ -144,13 +230,175 @@ public class Capability private constructor() {
 
         public override fun close(): Unit =
             lock.withLock {
-            check(lock.holdCount == 1) { "cannot close capability from its active borrow" }
-            if (!retired) {
+                check(lock.holdCount == 1) { "cannot close capability from its active borrow" }
+                if (retired && readOnlyMapping == null) return@withLock
                 closed = true
-                val result = engine.fileSystem
-                    .close(fd)
-                retired = true // Native result is terminal, even errno: its integer may already be reused.
-                result.getOrThrow("close portal capability")
+                val retirement = ResourceRetirement()
+                readOnlyMapping?.let { mapping ->
+                    retirement.attempt {
+                        mapping.close()
+                        readOnlyMapping = null
+                    }
+                }
+                if (!retired) {
+                    val result = engine.fileSystem.close(fd)
+                    retired = true // Native result is terminal, even errno: its integer may already be reused.
+                    retirement.attempt { result.getOrThrow("close portal capability") }
+                }
+                retirement.finish()
+            }
+
+        private class ReadFdInputStream(
+            private val owner: ReadFd,
+        ) : InputStream() {
+            @Volatile
+            private var closed = false
+
+            private fun ensureOpen() {
+                if (closed) throw IOException("capability stream is closed")
+            }
+
+            override fun read(): Int {
+                ensureOpen()
+                return owner.borrow { source ->
+                    NativeArena.ofConfined().use { arena ->
+                        val scratch = arena.allocate(1L)
+                        val count = owner.readWithRetry(source, scratch, 1L)
+                        if (count == 0) -1 else scratch.readByte(0L).toInt() and BYTE_MASK
+                    }
+                }
+            }
+
+            override fun read(
+                b: ByteArray,
+                off: Int,
+                len: Int,
+            ): Int {
+                Objects.checkFromIndexSize(off, len, b.size)
+                if (len == 0) return 0
+                ensureOpen()
+                val chunkSize = minOf(len, MAX_READ_BYTES)
+                val count =
+                    owner.borrow { source ->
+                        NativeArena.ofConfined().use { arena ->
+                            val scratch = arena.allocate(chunkSize.toLong())
+                            val readCount = owner.readWithRetry(source, scratch, chunkSize.toLong())
+                            if (readCount > 0) {
+                                ManagedSegment.copy(scratch, 0L, b, off, readCount)
+                            }
+                            readCount
+                        }
+                    }
+                return if (count == 0) -1 else count
+            }
+
+            override fun skip(n: Long): Long {
+                if (n <= 0L) return 0L
+                ensureOpen()
+                val scratchSize = minOf(n, MAX_READ_BYTES.toLong())
+                var remaining = n
+                owner.borrow { source ->
+                    NativeArena.ofConfined().use { arena ->
+                        val scratch = arena.allocate(scratchSize)
+                        while (remaining > 0L) {
+                            val toRead = minOf(remaining, scratchSize)
+                            val count = owner.readWithRetry(source, scratch, toRead)
+                            if (count == 0) break
+                            remaining -= count
+                        }
+                    }
+                }
+                return n - remaining
+            }
+
+            override fun close() {
+                closed = true
+            }
+        }
+
+        private class ReadFdSeekableByteChannel(
+            private val owner: ReadFd,
+        ) : SeekableByteChannel {
+            private val channelLock = ReentrantLock()
+            private var position = 0L
+            private var open = true
+
+            private fun ensureOpenLocked() {
+                if (!open) throw ClosedChannelException()
+            }
+
+            override fun isOpen(): Boolean = channelLock.withLock { open && !owner.isClosed() }
+
+            override fun position(): Long =
+                channelLock.withLock {
+                    ensureOpenLocked()
+                    position
+                }
+
+            override fun position(newPosition: Long): SeekableByteChannel {
+                require(newPosition >= 0L) { "position must be non-negative: $newPosition" }
+                return channelLock.withLock {
+                    ensureOpenLocked()
+                    position = newPosition
+                    this
+                }
+            }
+
+            override fun size(): Long =
+                channelLock.withLock {
+                    ensureOpenLocked()
+                    owner.borrowForChannel { source -> owner.sizeBytesLocked(source) }
+                }
+
+            override fun read(dst: ByteBuffer): Int {
+                if (dst.isReadOnly) throw ReadOnlyBufferException()
+                return channelLock.withLock {
+                    ensureOpenLocked()
+                    val requested = dst.remaining()
+                    if (requested == 0) return@withLock 0
+                    val totalRead = owner.borrowForChannel { source -> readChunks(source, dst, requested, position) }
+                    if (totalRead == 0) {
+                        -1
+                    } else {
+                        position += totalRead
+                        totalRead
+                    }
+                }
+            }
+
+            private fun readChunks(
+                source: FileDescriptor<FileDescriptorRole.Granted, FdState.Open, FdOwnership>,
+                dst: ByteBuffer,
+                requested: Int,
+                startPosition: Long,
+            ): Int {
+                val chunkCap = minOf(requested, MAX_READ_BYTES)
+                val temp = ByteArray(chunkCap)
+                var totalRead = 0
+                NativeArena.ofConfined().use { arena ->
+                    val scratch = arena.allocate(chunkCap.toLong())
+                    while (totalRead < requested) {
+                        if (totalRead.toLong() > Long.MAX_VALUE - startPosition) {
+                            throw IOException("file offset overflow")
+                        }
+                        val toRead = minOf(requested - totalRead, chunkCap)
+                        val count = owner.preadWithRetry(source, scratch, toRead.toLong(), startPosition + totalRead)
+                        if (count == 0) break
+                        ManagedSegment.copy(scratch, 0L, temp, 0, count)
+                        dst.put(temp, 0, count)
+                        totalRead += count
+                        if (count < toRead) break
+                    }
+                }
+                return totalRead
+            }
+
+            override fun write(src: ByteBuffer): Int = throw NonWritableChannelException()
+
+            override fun truncate(size: Long): SeekableByteChannel = throw NonWritableChannelException()
+
+            override fun close() {
+                channelLock.withLock { open = false }
             }
         }
     }
@@ -158,6 +406,8 @@ public class Capability private constructor() {
     @MazewallInternal
     public companion object {
         private const val MAX_READ_BYTES = 64 * 1024
+        private const val BYTE_MASK = 0xFF
+        private val EMPTY_READ_ONLY_BUFFER: ByteBuffer = ByteBuffer.allocate(0).asReadOnlyBuffer()
         private val isLinuxHost: Boolean =
             System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux")
 

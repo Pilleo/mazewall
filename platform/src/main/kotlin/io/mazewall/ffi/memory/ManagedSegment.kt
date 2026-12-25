@@ -3,6 +3,7 @@ package io.mazewall.ffi.memory
 import io.mazewall.platform.lifecycle.MazewallInternal
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
+import java.nio.ByteBuffer
 
 /**
  * Models ownership and confinement of a native memory segment.
@@ -185,3 +186,7 @@ public val ManagedSegment.unwrap: java.lang.foreign.MemorySegment get() = this.n
 
 @MazewallInternal
 public fun ManagedSegment.readString(offset: Long): String = this.native.getString(offset)
+
+/** Returns a read-only [ByteBuffer] view over this segment without exposing FFM types. */
+@MazewallInternal
+public fun ManagedSegment.asReadOnlyByteBuffer(): ByteBuffer = this.native.asReadOnly().asByteBuffer()

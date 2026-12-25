@@ -169,6 +169,7 @@ public object LayoutValidator {
             assertOffset("st_dev", OFFSET_ZERO)
             assertOffset("st_ino", STAT_INO_OFFSET)
             assertOffset("st_mode", STAT_X86_64_MODE_OFFSET)
+            assertOffset("st_size", STAT_SIZE_OFFSET)
         }
 
         validateLayout(
@@ -179,6 +180,7 @@ public object LayoutValidator {
             assertOffset("st_dev", OFFSET_ZERO)
             assertOffset("st_ino", STAT_INO_OFFSET)
             assertOffset("st_mode", STAT_AARCH64_MODE_OFFSET)
+            assertOffset("st_size", STAT_SIZE_OFFSET)
         }
     }
 
@@ -206,6 +208,7 @@ public object LayoutValidator {
     private const val STAT_INO_OFFSET: Long = 8L
     private const val STAT_X86_64_MODE_OFFSET: Long = 24L
     private const val STAT_AARCH64_MODE_OFFSET: Long = 16L
+    private const val STAT_SIZE_OFFSET: Long = 48L
 
     public fun validateLayout(
         layout: StructLayout,

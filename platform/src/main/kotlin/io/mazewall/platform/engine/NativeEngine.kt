@@ -336,6 +336,14 @@ public interface NativeMemory {    public fun processVmReadv(
         count: Long,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
+    public fun pread(
+        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        buf: ManagedSegment,
+        count: Long,
+        offset: Long,
+    ): SyscallResult<Long, SyscallHandledState.Unhandled> =
+        SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
+
     public fun write(
         fd: FileDescriptor<*, FdState.Open, FdOwnership>,
         buf: ManagedSegment,

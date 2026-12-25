@@ -13,6 +13,7 @@
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/pidfd.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
@@ -242,6 +243,9 @@ int main(void) {
     OFFSET(stat, st_dev);
     OFFSET(stat, st_ino);
     OFFSET(stat, st_mode);
+    OFFSET(stat, st_size);
+    CONST(PROT_READ);
+    CONST(MAP_PRIVATE);
     CONST(SECCOMP_IOCTL_NOTIF_ID_VALID);
 #ifdef __NR_fchmodat2
     CONST(__NR_fchmodat2);

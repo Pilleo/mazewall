@@ -14,6 +14,9 @@ import io.mazewall.platform.fd.ebadfUnlessLive
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.seccomp.BpfInstruction
+import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.NativeArg
+import io.mazewall.platform.syscall.Syscall
 import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.Linker
 import java.lang.foreign.MemorySegment
@@ -162,6 +165,25 @@ public object RealNativeMemory : NativeMemory {
         NativeTransfer.bytes(buf, count, writable = true)
         fd.ebadfUnlessLive()?.let { return it }
         return MemorySyscallInvoker.read(READ, fd.value, buf.native, count)
+    }
+
+    override fun pread(
+        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        buf: ManagedSegment,
+        count: Long,
+        offset: Long,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+        NativeTransfer.bytes(buf, count, writable = true)
+        require(offset >= 0L) { "pread offset must be non-negative: $offset" }
+        fd.ebadfUnlessLive()?.let { return it }
+        val nr = Arch.current()[Syscall.PREAD64].toLong()
+        return RealNativeEngine.syscall4(
+            nr,
+            NativeArg.FdArg(fd),
+            NativeArg.MemoryArg(buf),
+            NativeArg.LongArg(count),
+            NativeArg.LongArg(offset),
+        )
     }
 
     override fun write(

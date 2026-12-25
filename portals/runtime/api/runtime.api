@@ -2,8 +2,12 @@ public final class io/mazewall/portal/Capability {
 }
 
 public final class io/mazewall/portal/Capability$ReadFd : java/lang/AutoCloseable {
+	public final fun asInputStream ()Ljava/io/InputStream;
+	public final fun asReadOnlyByteBuffer ()Ljava/nio/ByteBuffer;
+	public final fun asSeekableByteChannel ()Ljava/nio/channels/SeekableByteChannel;
 	public fun close ()V
 	public final fun read ([B)I
+	public final fun sizeBytes ()J
 }
 
 public final class io/mazewall/portal/IsolatedPortal : java/lang/AutoCloseable {

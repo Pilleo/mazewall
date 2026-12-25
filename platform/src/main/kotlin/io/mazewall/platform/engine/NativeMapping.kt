@@ -1,5 +1,7 @@
 package io.mazewall.platform.engine
 
+import io.mazewall.ffi.memory.ManagedSegment
+import io.mazewall.ffi.memory.asReadOnlyByteBuffer
 import io.mazewall.platform.engine.LinuxNative.SyscallResult
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
@@ -11,6 +13,7 @@ import io.mazewall.platform.lifecycle.MmapProt
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.Syscall
+import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
@@ -30,6 +33,14 @@ public class NativeMapping(
             0L
         }
     private var unmapped = false
+
+    /** Returns a fresh read-only [ByteBuffer] view over this mapping while it remains open. */
+    @Synchronized
+    public fun asReadOnlyByteBuffer(): ByteBuffer {
+        check(!unmapped) { "NativeMapping is closed" }
+        require(length in 0L..Int.MAX_VALUE.toLong()) { "Mapping length $length exceeds ByteBuffer limit" }
+        return ManagedSegment.ofAddress(address, length).asReadOnlyByteBuffer()
+    }
 
     @Synchronized
     override fun close() {
