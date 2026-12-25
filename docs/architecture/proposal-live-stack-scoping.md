@@ -16,7 +16,7 @@ last_verified: 2026-12-25
 
 - Requires `dep_count >= 10` (`>= 4` distinct `libnio` GOT slots, `>= 6` distinct `libjvm` GOT slots), fail-loud `NT_GNU_BUILD_ID` / `dlpi_phdr` verification on mapped executable ELFs, and `offsetof(JNINativeInterface_, ...)` checks in `live_manifest_probe.cpp`.
 - Enforces single-use `(invocation, publication)` consumption in `:enforcer` (`ConfinedHelperControl.LiveAdmission` + `LiveListenerHandler.onReplyResult`) surviving `UserNotifReplyResult.NotificationGone` (`-ENOENT`) retries without mutating worker memory, plus `MAX_DIRECT_QUEUED_READS = 256` in `ConfinedHelperJob.beginDirectRead` even on `Relay`-provisioned jobs (PR #841, PR #843).
-- Verified end-to-end on real kernels in `confined-helper-kernel` via `LiveStackModeBConfinedIntegrationTest` (5th confined suite, `/etc/mazewall/live` `tmpfs`, `CAP_CHECKPOINT_RESTORE`, 4 concurrent `ADDFD_SEND` workers, tampered-JAR refusal, and `OPENAT0_DFD_DENIED`/`UNENROLLED_DENIED`/`OUTSIDE_DENIED`/`SYMLINK_DENIED`).
+- Verified end-to-end on real kernels in `confined-helper-kernel` via `LiveStackModeBConfinedIntegrationTest` (5th confined suite, `/etc/mazewall/live` `tmpfs` with `mode=0755,uid=$uid,gid=$gid`, configurable `live-stack=only[,live-dir=<abs>]` with owner/mode/no-symlink/initial-userns checks, `CAP_CHECKPOINT_RESTORE`, 4 concurrent `ADDFD_SEND` workers, tampered-JAR refusal, and `OPENAT0_DFD_DENIED`/`UNENROLLED_DENIED`/`OUTSIDE_DENIED`/`SYMLINK_DENIED`).
 - `FrozenStackScoping.Live` remains intentionally `internal`/package-private through `0.1.0-alpha.1` (`0` lines in `platform.api` / `enforcer.api`).
 
 ### Latest bounded main-producer checkpoint (2026-11-11)

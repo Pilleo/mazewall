@@ -219,15 +219,57 @@ final class ProductionDeploymentVerifier {
         }
     }
 
+    private static final String LIVE_ONLY_OPTION = "live-stack=only";
+    private static final String LIVE_ONLY_WITH_DIR_PREFIX = "live-stack=only,live-dir=";
+
+    static boolean isValidLiveDirPath(String path) {
+        if (path == null || path.length() < 2 || path.length() > 4000
+                || path.charAt(0) != '/' || path.charAt(path.length() - 1) == '/'
+                || path.contains("//")) {
+            return false;
+        }
+        int start = 1;
+        while (start < path.length()) {
+            int end = path.indexOf('/', start);
+            if (end < 0) end = path.length();
+            String part = path.substring(start, end);
+            if (part.isEmpty() || part.length() > 255 || part.equals(".") || part.equals("..")) {
+                return false;
+            }
+            for (int i = 0; i < part.length(); i++) {
+                char c = part.charAt(i);
+                boolean allowed = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                        || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.' || c == '+';
+                if (!allowed) return false;
+            }
+            start = end + 1;
+        }
+        return true;
+    }
+
+    static boolean isValidLiveOnlyOptions(String options) {
+        if (LIVE_ONLY_OPTION.equals(options)) return true;
+        return options.startsWith(LIVE_ONLY_WITH_DIR_PREFIX)
+                && isValidLiveDirPath(options.substring(LIVE_ONLY_WITH_DIR_PREFIX.length()));
+    }
+
     static void checkAgentArgument(LiveStackBootstrap.LiveDeploymentIdentity identity, List<String> arguments) throws Exception {
         var agents = identity.artifacts().stream().filter(artifact -> artifact.role().equals("agent")).toList();
         if (agents.size() != 1) throw new UnsupportedOperationException("live deployment: requested agent");
-        if (arguments.stream().filter(arg -> arg.startsWith("-agentpath:")).count() != 1
-                || arguments.stream().noneMatch(arg -> arg.startsWith("-agentpath:") && arg.endsWith("=live-stack=only"))) {
+        var agentArgs = arguments.stream().filter(arg -> arg.startsWith("-agentpath:")).toList();
+        if (agentArgs.size() != 1) {
             throw new UnsupportedOperationException("live deployment: agent selection");
         }
-        String agentArgument = arguments.stream().filter(arg -> arg.startsWith("-agentpath:")).findFirst().orElseThrow();
-        String actualAgent = agentArgument.substring("-agentpath:".length(), agentArgument.length() - "=live-stack=only".length());
+        String body = agentArgs.get(0).substring("-agentpath:".length());
+        int eq = body.indexOf('=');
+        if (eq <= 0) {
+            throw new UnsupportedOperationException("live deployment: agent selection");
+        }
+        String actualAgent = body.substring(0, eq);
+        String options = body.substring(eq + 1);
+        if (!isValidLiveOnlyOptions(options)) {
+            throw new UnsupportedOperationException("live deployment: agent selection");
+        }
         var agentPath = Path.of(actualAgent);
         if (!agentPath.isAbsolute() || !agentPath.toRealPath().equals(agentPath)
                 || !agents.get(0).canonicalPath().equals(actualAgent)) {

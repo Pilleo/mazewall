@@ -26,7 +26,7 @@ def check_state(state: dict) -> None:
         raise ValueError("container did not retire successfully")
 
 
-def check_host(config: dict, policy: dict) -> None:
+def check_host(config: dict, policy: dict, uid: int, gid: int) -> None:
     caps = {"CAP_CHECKPOINT_RESTORE", "CAP_SETUID", "CAP_SETGID", "CAP_SETPCAP"}
     if set(config.get("CapAdd") or []) != caps or set(config.get("CapDrop") or []) != {"ALL"}:
         raise ValueError("unexpected container capabilities")
@@ -45,7 +45,7 @@ def check_host(config: dict, policy: dict) -> None:
     if (config.get("UsernsMode") != "host" or config.get("NetworkMode") != "bridge" or
             config.get("ReadonlyRootfs") is not True or
             config.get("Memory") != 8589934592 or config.get("PidsLimit") != 1024 or
-            config.get("Tmpfs") != {"/tmp": "rw,nosuid,nodev,exec,size=1g", "/etc/mazewall/live": "rw,nosuid,nodev,noexec,size=4m,mode=1777"} or
+            config.get("Tmpfs") != {"/tmp": "rw,nosuid,nodev,exec,size=1g", "/etc/mazewall/live": f"rw,nosuid,nodev,noexec,size=4m,mode=0755,uid={uid},gid={gid}"} or
             config.get("Ulimits") != [{"Name": "core", "Hard": 0, "Soft": 0}]):
         raise ValueError("unexpected container isolation or resources")
 
@@ -211,7 +211,9 @@ def main() -> int:
                 raise ValueError("results path required")
             verify(args.mode, args.results, args.since_ns, args.copy_to)
         elif args.mode == "host":
-            check_host(json.loads(args.input.read_text()), json.loads(args.policy.read_text()))
+            if args.uid is None or args.gid is None:
+                raise ValueError("host mode requires --uid and --gid")
+            check_host(json.loads(args.input.read_text()), json.loads(args.policy.read_text()), args.uid, args.gid)
         elif args.mode == "state":
             check_state(json.loads(args.input.read_text()))
         elif args.mode == "identity":

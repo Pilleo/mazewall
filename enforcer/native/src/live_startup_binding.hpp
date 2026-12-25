@@ -7,7 +7,11 @@
 #include <vector>
 
 namespace mazewall::profiler::integrity {
-struct Binding final { std::string manifest_sha256; };
+inline constexpr std::string_view kDefaultLiveDir = "/etc/mazewall/live";
+struct Binding final {
+    std::string manifest_sha256;
+    std::string manifest_path;
+};
 enum class ArtifactRole {
     Agent, Java, Libjvm, Libjava, Libnio, Libc, Loader, Libstdcpp, Libgcc, Libm, Libdl, Libpthread, Librt,
     Libnet, Libjli, Libjimage, Libmanagement, LibmanagementExt, Libsyslookup, Libzip, Libsimdsort,
@@ -68,14 +72,25 @@ struct Manifest final {
 struct StartupSnapshot final { Binding binding; Manifest manifest; };
 enum class CaptureDisposition { Absent, Invalid, Ready };
 struct CaptureResult final { CaptureDisposition disposition; int error; };
-CaptureResult capture_startup(StartupSnapshot& result);
+bool valid_live_dir_path(std::string_view path) noexcept;
+std::string base64url_encode_canonical(std::string_view input);
+CaptureResult capture_startup(
+    StartupSnapshot& result,
+    std::string_view live_dir = kDefaultLiveDir,
+    bool explicit_live_dir = false);
 void install_startup_snapshot(StartupSnapshot&& snapshot);
 const StartupSnapshot* startup_snapshot() noexcept;
 struct FileIdentity final { std::uint64_t device; std::uint64_t inode; };
-bool supports_protected_launch(const Manifest& manifest);
+bool supports_protected_launch(
+    const Manifest& manifest,
+    std::string_view live_dir = kDefaultLiveDir,
+    bool explicit_live_dir = false);
 bool artifact_size_allowed(std::int64_t size) noexcept;
 bool verify_artifacts(const Manifest& manifest, std::vector<FileIdentity>& identities);
 bool parse_manifest(std::string_view bytes, Manifest& result);
 // Results are assigned only after the complete canonical input is valid.
-bool parse_binding(std::string_view bytes, Binding& result);
+bool parse_binding(
+    std::string_view bytes,
+    Binding& result,
+    std::string_view expected_live_dir = kDefaultLiveDir);
 }

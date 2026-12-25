@@ -41,10 +41,33 @@ struct Spec {
     std::string source = "probe:local";
     std::string dump_class = "LiveManifestProbeDriver";
     std::string target_main;
+    std::string live_dir = "/etc/mazewall/live";
+    bool has_live_dir = false;
     std::vector<std::string> target_args;
     std::vector<std::pair<std::string, std::string>> witnesses;
     std::map<std::size_t, std::string> cp_roles;
 };
+
+bool valid_live_dir_path(std::string_view path) noexcept {
+    if (path.size() < 2 || path.size() > 4000 || path.front() != '/' || path.back() == '/'
+            || path.find("//") != std::string_view::npos) {
+        return false;
+    }
+    std::size_t start = 1;
+    while (start < path.size()) {
+        auto end = path.find('/', start);
+        if (end == std::string_view::npos) end = path.size();
+        const auto part = path.substr(start, end - start);
+        if (part.empty() || part.size() > 255 || part == "." || part == "..") return false;
+        for (char c : part) {
+            const bool allowed = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.' || c == '+';
+            if (!allowed) return false;
+        }
+        start = end + 1;
+    }
+    return true;
+}
 
 struct MappedElf {
     std::string role;
@@ -385,6 +408,17 @@ bool parse_spec(const std::string& path, Spec& spec, std::string& err) {
             spec.dump_class = val;
         } else if (key == "target_main") {
             spec.target_main = val;
+        } else if (key == "live_dir") {
+            if (spec.has_live_dir) {
+                err = "duplicate live_dir spec key";
+                return false;
+            }
+            if (!valid_live_dir_path(val)) {
+                err = "invalid live_dir path: " + val;
+                return false;
+            }
+            spec.live_dir = val;
+            spec.has_live_dir = true;
         } else if (key == "target_arg") {
             spec.target_args.push_back(val);
         } else if (key == "witness") {
@@ -507,10 +541,12 @@ bool read_cmdline(std::vector<std::string>& out) {
     return !out.empty();
 }
 
-std::string rewrite_agent_arg(const std::string& arg, const std::string& target_agent) {
+std::string rewrite_agent_arg(const std::string& arg, const Spec& spec) {
     const std::string probe_prefix = "-agentpath:" + g_self_path + "=";
     if (arg.starts_with(probe_prefix)) {
-        return "-agentpath:" + target_agent + "=live-stack=only";
+        return spec.has_live_dir
+            ? "-agentpath:" + spec.target_agent + "=live-stack=only,live-dir=" + spec.live_dir
+            : "-agentpath:" + spec.target_agent + "=live-stack=only";
     }
     return arg;
 }
@@ -622,8 +658,8 @@ bool dump_manifest(JNIEnv* env, std::string& err) {
         err = "cannot read cmdline or JVM input arguments";
         return false;
     }
-    for (auto& a : proc_args) a = rewrite_agent_arg(a, spec.target_agent);
-    for (auto& a : jvm_args) a = rewrite_agent_arg(a, spec.target_agent);
+    for (auto& a : proc_args) a = rewrite_agent_arg(a, spec);
+    for (auto& a : jvm_args) a = rewrite_agent_arg(a, spec);
     if (!spec.target_main.empty()) {
         std::size_t cp_idx = proc_args.size();
         for (std::size_t i = 1; i + 1 < proc_args.size(); ++i) {
@@ -876,8 +912,9 @@ bool dump_manifest(JNIEnv* env, std::string& err) {
 
     const std::string manifest = out.str();
     const std::string manifest_sha = sha256_bytes(manifest);
+    const std::string manifest_path = spec.live_dir + "/distribution.v1";
     const std::string binding =
-        "MAZEWALL-BINDING\t1\nMANIFEST\tL2V0Yy9tYXpld2FsbC9saXZlL2Rpc3RyaWJ1dGlvbi52MQ\t"
+        "MAZEWALL-BINDING\t1\nMANIFEST\t" + base64url_encode(manifest_path) + "\t"
         + manifest_sha + "\nEND\n";
 
     if (!write_file_all(spec.out_dir + "/distribution.v1", manifest)

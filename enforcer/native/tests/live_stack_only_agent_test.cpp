@@ -40,7 +40,13 @@ void unready() {
 }
 
 void options() {
-    assert(parse_live_only_options("live-stack=only"));
+    LiveOnlyOptions parsed;
+    assert(parse_live_only_options("live-stack=only", parsed));
+    assert(!parsed.explicit_live_dir && parsed.live_dir == "/etc/mazewall/live");
+    assert(parse_live_only_options("live-stack=only,live-dir=/opt/mazewall/live", parsed));
+    assert(parsed.explicit_live_dir && parsed.live_dir == "/opt/mazewall/live");
+    assert(parse_live_only_options("live-stack=only,live-dir=/tmp/app_1.2+test/live", parsed));
+    assert(parsed.explicit_live_dir && parsed.live_dir == "/tmp/app_1.2+test/live");
     for (const auto* rejected : {
             static_cast<const char*>(nullptr),
             "",
@@ -50,8 +56,19 @@ void options() {
             "benchmark-phases",
             "live-stack=only,benchmark-phases",
             "definitions=/tmp/x,live-stack=only",
-            "capture-profile=jdk25-unix-openat0"}) {
-        assert(!parse_live_only_options(rejected));
+            "capture-profile=jdk25-unix-openat0",
+            "live-stack=only,live-dir=",
+            "live-stack=only,live-dir=/",
+            "live-stack=only,live-dir=/opt/live/",
+            "live-stack=only,live-dir=relative/live",
+            "live-stack=only,live-dir=/opt//live",
+            "live-stack=only,live-dir=/opt/../etc",
+            "live-stack=only,live-dir=/opt/./live",
+            "live-stack=only,live-dir=/opt/live,live-dir=/other",
+            "live-stack=only,live-dir=/opt/live,benchmark-phases",
+            "live-stack=only,live-dir=/opt/bad space",
+            "live-dir=/opt/live"}) {
+        assert(!parse_live_only_options(rejected, parsed));
     }
     unready();
 }

@@ -449,7 +449,7 @@ elif cmd == "inspect":
             "IpcMode": "private",
             "LxcConf": None,
             "Init": True,
-            "Tmpfs": {{"/tmp": "rw,nosuid,nodev,exec,size=1g", "/etc/mazewall/live": "rw,nosuid,nodev,noexec,size=4m,mode=1777"}},
+            "Tmpfs": {{"/tmp": "rw,nosuid,nodev,exec,size=1g", "/etc/mazewall/live": f"rw,nosuid,nodev,noexec,size=4m,mode=0755,uid={{uid}},gid={{gid}}"}},
             "Ulimits": [{{"Name": "core", "Hard": 0, "Soft": 0}}],
         }}))
     elif fmt == "{{{{json .Config.User}}}}":
@@ -675,21 +675,24 @@ class SecurityReceiptTest(unittest.TestCase):
                   "UsernsMode": "host", "NetworkMode": "bridge", "ReadonlyRootfs": True,
                   "NanoCpus": 2000000000, "Memory": 8589934592, "PidsLimit": 1024,
                   "Privileged": False, "Devices": [], "DeviceRequests": None, "PidMode": "", "IpcMode": "private", "LxcConf": None, "Init": True,
-                  "Tmpfs": {"/tmp": "rw,nosuid,nodev,exec,size=1g", "/etc/mazewall/live": "rw,nosuid,nodev,noexec,size=4m,mode=1777"},
+                  "Tmpfs": {"/tmp": "rw,nosuid,nodev,exec,size=1g", "/etc/mazewall/live": "rw,nosuid,nodev,noexec,size=4m,mode=0755,uid=1000,gid=1001"},
                   "Ulimits": [{"Name": "core", "Hard": 0, "Soft": 0}]}
-        results.check_host(config, policy)
-        results.check_host({**config, "NanoCpus": 4_000_000_000}, policy)
+        results.check_host(config, policy, 1000, 1001)
+        results.check_host({**config, "NanoCpus": 4_000_000_000}, policy, 1000, 1001)
         for bad in ({**config, "CapAdd": config["CapAdd"] + ["CAP_SYS_ADMIN"]},
                     {**config, "SecurityOpt": ["no-new-privileges", "seccomp={}"]},
                     {**config, "ReadonlyRootfs": False}, {**config, "Privileged": True},
                     {**config, "Devices": ["unexpected"]}, {**config, "DeviceRequests": ["unexpected"]},
                     {**config, "PidMode": "host"}, {**config, "IpcMode": "host"},
                     {**config, "LxcConf": ["unexpected"]}, {**config, "Init": False},
+                    {**config, "Tmpfs": {"/tmp": "rw,nosuid,nodev,exec,size=1g", "/etc/mazewall/live": "rw,nosuid,nodev,noexec,size=4m,mode=1777"}},
+                    {**config, "Tmpfs": {"/tmp": "rw,nosuid,nodev,exec,size=1g", "/etc/mazewall/live": "rw,nosuid,nodev,noexec,size=4m,mode=0755,uid=0,gid=1001"}},
+                    {**config, "Tmpfs": {"/tmp": "rw,nosuid,nodev,exec,size=1g", "/etc/mazewall/live": "rw,nosuid,nodev,noexec,size=4m,mode=0755,uid=1000,gid=0"}},
                     {**config, "NanoCpus": 0}, {**config, "NanoCpus": 5_000_000_000},
                     {**config, "NanoCpus": 1_500_000_000}, {**config, "NanoCpus": None},
                     {**config, "NanoCpus": True}):
             with self.assertRaises(ValueError):
-                results.check_host(bad, policy)
+                results.check_host(bad, policy, 1000, 1001)
         mounts = [{"Type": "bind", "Source": "/src", "Destination": "/src", "RW": True},
                   {"Type": "bind", "Source": "/cache", "Destination": "/container-gradle-home", "RW": True}]
         results.check_mounts(mounts, "/src", "/cache")
