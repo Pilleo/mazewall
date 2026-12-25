@@ -25,7 +25,6 @@ import java.io.InputStream
 import java.nio.file.Path
 import java.util.Collections
 import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
@@ -379,6 +378,7 @@ internal class WorkerOwnership(
         data object Proceed : ReplacementGateResult
 
         data class Cooldown(
+            val untilNanos: Long,
             val delayNanos: Long,
         ) : ReplacementGateResult
 
@@ -389,6 +389,7 @@ internal class WorkerOwnership(
         Thread.ofVirtual().name("portal-broker-maintenance", 0).factory(),
     )
     private var replacementAttempts = emptyList<Long>() // Owned by the serial maintenance executor.
+    private var cooldownUntilNanos: Long? = null // Guarded by registries.lifecycleGate.
 
     // SUPPRESSION-RATIONALE: [cleanup-boundary] Log shutdown-fallback slot destroy Exception without masking caller RPC failure while letting fatal Errors propagate; broker.close retries.
     @Suppress("TooGenericExceptionCaught")
@@ -475,7 +476,7 @@ internal class WorkerOwnership(
             when (val gate = consumeReplacementAttempt(reason)) {
                 ReplacementGateResult.Proceed -> Unit
                 is ReplacementGateResult.Cooldown -> {
-                    scheduleAfterCooldown(gate.delayNanos)
+                    enterCooldown(gate.untilNanos, gate.delayNanos)
                     return
                 }
                 ReplacementGateResult.Stop -> return
@@ -488,18 +489,73 @@ internal class WorkerOwnership(
             logger.log(Level.WARNING, "failed to replenish portal worker", refused)
         } catch (failure: Exception) {
             logger.log(Level.WARNING, "failed to replenish portal worker", failure)
-            synchronized(registries.lifecycleGate) {
-                if (getLifecycle() == ProcessBrokerLifecycle.Running &&
+            val depleted = synchronized(registries.lifecycleGate) {
+                getLifecycle() == ProcessBrokerLifecycle.Running &&
                     registries.trackedSlots.isEmpty() &&
                     registries.provisionalSlots.isEmpty()
-                ) {
-                    stopAdmissionAfterWorkerLoss(
-                        "portal worker pool depleted after replenishment failure: ${failure.message ?: failure.javaClass.simpleName}",
-                    )
-                }
             }
+            if (depleted) handleDepletedReplenishmentFailure(failure)
         }
     }
+
+    private fun handleDepletedReplenishmentFailure(failure: Exception) {
+        val reason = "portal worker pool depleted after replenishment failure: ${failure.message ?: failure.javaClass.simpleName}"
+        val budget = policy.restartBudget
+        if (budget == null) {
+            stopAdmissionAfterWorkerLoss(reason)
+            return
+        }
+        val nowNanos = System.nanoTime()
+        when (val decision = PortalReplacementMachine.request(budget, replacementAttempts, nowNanos)) {
+            is PortalReplacementDecision.CooldownUntil ->
+                enterCooldown(decision.untilNanos, (decision.untilNanos - nowNanos).coerceAtLeast(1L))
+            PortalReplacementDecision.Exhausted ->
+                stopAdmissionAfterWorkerLoss("Portal worker restart budget exhausted")
+            is PortalReplacementDecision.Allowed ->
+                stopAdmissionAfterWorkerLoss(reason)
+        }
+    }
+
+    private fun enterCooldown(
+        untilNanos: Long,
+        delayNanos: Long,
+    ) {
+        val shouldSchedule = synchronized(registries.lifecycleGate) {
+            if (getLifecycle() != ProcessBrokerLifecycle.Running) return
+            val previous = cooldownUntilNanos
+            cooldownUntilNanos = untilNanos
+            previous != untilNanos
+        }
+        if (shouldSchedule) scheduleAfterCooldown(delayNanos)
+    }
+
+    fun isRestartCooldownActive(nowNanos: Long = System.nanoTime()): Boolean =
+        synchronized(registries.lifecycleGate) {
+            val until = cooldownUntilNanos ?: return false
+            if (until - nowNanos > 0L) {
+                true
+            } else {
+                cooldownUntilNanos = null
+                false
+            }
+        }
+
+    fun isPoolDepletedInCooldown(
+        deadline: Deadline,
+        nowNanos: Long = System.nanoTime(),
+    ): Boolean =
+        synchronized(registries.lifecycleGate) {
+            if (getLifecycle() != ProcessBrokerLifecycle.Running) return false
+            if (!registries.idle.isEmpty() || registries.trackedSlots.isNotEmpty() || registries.provisionalSlots.isNotEmpty()) {
+                return false
+            }
+            val until = cooldownUntilNanos ?: return false
+            if (until - nowNanos <= 0L) {
+                cooldownUntilNanos = null
+                return false
+            }
+            until - deadline.nanoTime >= 0L
+        }
 
     private fun scheduleAfterCooldown(delayNanos: Long) {
         try {
@@ -516,10 +572,11 @@ internal class WorkerOwnership(
         return when (val decision = PortalReplacementMachine.request(budget, replacementAttempts, nowNanos)) {
             is PortalReplacementDecision.Allowed -> {
                 replacementAttempts = decision.attempts
+                synchronized(registries.lifecycleGate) { cooldownUntilNanos = null }
                 ReplacementGateResult.Proceed
             }
             is PortalReplacementDecision.CooldownUntil -> {
-                ReplacementGateResult.Cooldown((decision.untilNanos - nowNanos).coerceAtLeast(1L))
+                ReplacementGateResult.Cooldown(decision.untilNanos, (decision.untilNanos - nowNanos).coerceAtLeast(1L))
             }
             PortalReplacementDecision.Exhausted -> {
                 stopAdmissionAfterWorkerLoss("Portal worker restart budget exhausted")
@@ -530,6 +587,7 @@ internal class WorkerOwnership(
 
     private fun stopAdmissionAfterWorkerLoss(reason: String) {
         synchronized(registries.lifecycleGate) {
+            cooldownUntilNanos = null
             val current = getLifecycle()
             if (current == ProcessBrokerLifecycle.Running) {
                 setLifecycle(ProcessBrokerLifecycleMachine.evaluate(current, ProcessBrokerLifecycleEvent.WorkerLost(reason)).state)
@@ -539,6 +597,7 @@ internal class WorkerOwnership(
 
     /** Moves a ready slot into the live pool while the caller holds the lifecycle gate. */
     fun publishSlot(acquired: AcquiredWorker) {
+        cooldownUntilNanos = null
         registries.trackedSlots.add(acquired.slot)
         check(registries.provisionalSlots.remove(acquired.slot)) { "portal worker was not registered before publication" }
         acquired.slot.direct
@@ -598,56 +657,6 @@ internal class WorkerOwnership(
             registries.acceptedHandoffs.isEmpty() &&
             cleanup.outcome().complete
 }
-
-/**
- * [ProcessBroker.close] could not prove that every process, channel, endpoint, and maintenance
- * action reached a terminal state. Individual resource failures are retained for diagnostics.
- */
-internal class IncompleteBrokerCleanupException(
-    message: String,
-    public val failures: List<BrokerCleanupFailure>,
-) : IllegalStateException(message)
-
-/** A named resource cleanup failure retained by [IncompleteBrokerCleanupException]. */
-internal data class BrokerCleanupFailure(
-    val resource: String,
-    val cause: Throwable,
-)
-
-internal data class CloseOperation(
-    val deadline: Deadline,
-    val result: CompletableFuture<BrokerCloseResult>,
-)
-
-internal sealed interface ClosePreparation {
-    data object AlreadyClosed : ClosePreparation
-
-    data class Wait(
-        val operation: CloseOperation,
-    ) : ClosePreparation
-
-    data class Execute(
-        val operation: CloseOperation,
-        val startupToJoin: CountDownLatch?,
-    ) : ClosePreparation
-}
-
-internal sealed interface BrokerCloseResult {
-    data object Succeeded : BrokerCloseResult
-
-    data class Failed(
-        val failure: Throwable,
-    ) : BrokerCloseResult
-
-    fun raiseIfFailed() {
-        when (this) {
-            Succeeded -> Unit
-            is Failed -> raiseBrokerFailure(failure)
-        }
-    }
-}
-
-internal fun raiseBrokerFailure(failure: Throwable): Nothing = throw failure
 
 internal fun awaitOutputPump(
     pump: Thread,

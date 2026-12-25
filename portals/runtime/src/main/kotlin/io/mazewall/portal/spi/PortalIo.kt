@@ -218,6 +218,16 @@ internal class PortalIo(
             }
         }
 
+    // SUPPRESSION-RATIONALE: [watchdog-boundary] Invoked only immediately before Runtime.halt(1); ignore dangling-registration IllegalStateException or cleanup errors because the JVM is halting.
+    @Suppress("TooGenericExceptionCaught")
+    fun stopPollerForHalt() {
+        try {
+            SubprocessEpollPoller.closeSharedIfInitialized()
+        } catch (_: Throwable) {
+            // Proceed immediately to halt(1).
+        }
+    }
+
     fun cancelWait() {
         val waiter = synchronized(epollLock) {
             val current = epollState

@@ -190,7 +190,9 @@ class ProcessBrokerIntegrationTest {
             val child = ProcessHandle.of(broker.workerPids.single()).orElseThrow()
             val failed = assertThrows(PortalCallException::class.java) { broker.sleep(10_000) }
             assertEquals(PortalInvocationEvidence.UNKNOWN_COMPLETION, failed.evidence)
-            awaitCondition(java.time.Duration.ofSeconds(5), "stateful worker retirement") { broker.trackedWorkers() == 0 }
+            awaitCondition(java.time.Duration.ofSeconds(5), "stateful worker retirement") {
+                broker.trackedWorkers() == 0 && !child.isAlive && broker.lifecycleState() is ProcessBrokerLifecycle.Failed
+            }
             assertFalse(child.isAlive)
             assertTrue(broker.lifecycleState() is ProcessBrokerLifecycle.Failed)
             assertThrows(IllegalStateException::class.java) { broker.echo("must-not-recreate") }
@@ -257,9 +259,11 @@ class ProcessBrokerIntegrationTest {
             broker.crashIdleWorkerProcess()
             val triggeringCall = assertThrows(PortalCallException::class.java) { broker.echo("second crash") }
             assertEquals(PortalInvocationEvidence.UNKNOWN_COMPLETION, triggeringCall.evidence)
-            awaitCondition(description = "restart budget exhaustion stops admission") {
-                broker.lifecycleState() is ProcessBrokerLifecycle.Failed
+            awaitCondition(description = "restart budget cooldown activates after reaping last worker") {
+                broker.isRestartCooldownActive() && receipts.children.none(Process::isAlive)
             }
+            assertEquals(ProcessBrokerLifecycle.Running, broker.lifecycleState())
+            assertEquals(0, broker.idleSize())
             val refused = assertThrows(PortalCallException::class.java) { broker.echo("no worker") }
             assertEquals(PortalInvocationEvidence.NOT_STARTED, refused.evidence)
             assertTrue(refused.message.orEmpty().contains("restart budget"))
@@ -312,9 +316,10 @@ class ProcessBrokerIntegrationTest {
                 releaseReplacement.countDown()
             }
 
-            awaitCondition(description = "second retired worker cannot exceed the consumed restart budget") {
-                broker.lifecycleState() is ProcessBrokerLifecycle.Failed
+            awaitCondition(description = "second retired worker enters cooldown without exceeding the consumed restart budget") {
+                broker.isRestartCooldownActive() && broker.provisionalWorkers() == 0 && receipts.children.none(Process::isAlive)
             }
+            assertEquals(ProcessBrokerLifecycle.Running, broker.lifecycleState())
             val refused = assertThrows(PortalCallException::class.java) { broker.echo("no worker") }
             assertEquals(PortalInvocationEvidence.NOT_STARTED, refused.evidence)
             assertTrue(refused.message.orEmpty().contains("restart budget"))

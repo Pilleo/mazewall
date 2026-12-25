@@ -229,6 +229,15 @@ public class PortalChannel(
             if (closed.get() || socketRetired) false else io.pollPeerDisconnected()
         }
 
+    /**
+     * Stops the shared epoll poller daemon immediately before `Runtime.halt` so HotSpot's
+     * `VM_Exit::wait_for_threads_in_native_to_block` does not stall ~300ms on `epoll_wait`.
+     */
+    @MazewallInternal
+    public fun stopPollerForHalt() {
+        io.stopPollerForHalt()
+    }
+
     public override fun retire(): Unit = retire(null)
 
     internal fun retire(deadline: Deadline?) {

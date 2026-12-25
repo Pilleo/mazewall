@@ -75,26 +75,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.logging.Logger
 
-/** Non-owning borrowed view of a [ProcessBroker]; prevents callers from calling `close()`. */
-internal class PortalBrokerHandle(
-    private val delegate: ProcessBroker,
-) {
-    val operations: PortalOperationOwner get() = delegate.operations
-    val replies: ProcessBroker.ReplyCalls get() = delegate.replies
-
-    fun openReadOnly(
-        rootId: PortalGrantRootId,
-        relative: String,
-        provenance: PortalGrantProvenance?,
-    ): Capability.ReadFd = delegate.openReadOnly(rootId, relative, provenance)
-
-    fun health(baseline: PortalServiceHealth): PortalServiceHealth = delegate.health(baseline)
-
-    fun diagnostics(): ExecutionDiagnostics = delegate.diagnostics()
-
-    fun currentDeadline(): Deadline? = PortalInvocationRetirement.deadline(delegate)
-}
-
 /**
  * Placement: pooled worker JVMs plus capability FDs. Not a USER_NOTIF supervisor.
  * Owns a pool of portal worker JVMs and Unix RPC sockets.
@@ -370,6 +350,8 @@ public class ProcessBroker internal constructor(
     public fun lifecycleState(): ProcessBrokerLifecycle = runtimeState.lifecycle
 
     internal fun provisionalWorkers(): Int = registries.provisionalSlots.size + registries.provisionalAttempts.size
+
+    internal fun isRestartCooldownActive(): Boolean = workerOwnership.isRestartCooldownActive()
 
     public fun echo(text: String): String {
         val payload = text.toByteArray(StandardCharsets.UTF_8)
@@ -689,6 +671,9 @@ public class ProcessBroker internal constructor(
             var remaining = deadline.remainingMillis()
             while (acquired == null && remaining > 0) {
                 rejectFailedAdmission()
+                if (workerOwnership.isPoolDepletedInCooldown(deadline)) {
+                    throw PortalCallException("Portal worker restart budget cooldown active", PortalInvocationEvidence.NOT_STARTED)
+                }
                 acquired = idle.poll(minOf(remaining.toLong(), BROKER_POLL_SLICE_MS.toLong()), TimeUnit.MILLISECONDS)
                 remaining = deadline.remainingMillis()
             }

@@ -35,6 +35,7 @@ import kotlin.system.exitProcess
 public object PortalWorkerMain {
     public const val READY: String = "MAZEWALL_PORTAL_WORKER_READY"
     private const val MAX_REJECTION_MESSAGE_CHARS = 1024
+    private const val MAX_CAUSE_CHAIN_DEPTH = 4
 
     @JvmStatic
     public fun main(args: Array<String>) {
@@ -366,9 +367,7 @@ public object PortalWorkerMain {
         } catch (failure: Throwable) {
             exitCode = 1
             try {
-                System.err.println(
-                    "portal worker failed: ${failure.message?.take(MAX_REJECTION_MESSAGE_CHARS) ?: failure.javaClass.simpleName}",
-                )
+                System.err.println("portal worker failed: ${formatFailureMessage(failure)}")
                 System.err.flush()
             } catch (_: Throwable) {
                 // Best-effort diagnostic only before halting the worker process.
@@ -376,6 +375,18 @@ public object PortalWorkerMain {
         } finally {
             Runtime.getRuntime().halt(exitCode)
         }
+    }
+
+    private fun formatFailureMessage(failure: Throwable): String {
+        val parts = mutableListOf<String>()
+        val visited = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Throwable, Boolean>())
+        var current: Throwable? = failure
+        while (current != null && parts.size < MAX_CAUSE_CHAIN_DEPTH && visited.add(current)) {
+            val detail = current.message?.takeIf(String::isNotBlank)
+            parts += if (detail == null) current.javaClass.name else "${current.javaClass.name}: $detail"
+            current = current.cause
+        }
+        return parts.joinToString(" -> ").take(MAX_REJECTION_MESSAGE_CHARS)
     }
 
     internal fun createWorkerDispatcher(

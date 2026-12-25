@@ -122,6 +122,9 @@ internal class OwnedPortalInvocation<T>(
             synchronized(lock) {
                 transition(PortalInvocationEvent.BODY_ENDED, State.Retiring)
             }
+            // Clear a cancellation interrupt from the mapping body so retirement waits for physical worker teardown;
+            // State.Retiring ignores further cancellation interrupts, while a fresh interrupt during awaitRetirement still breaks out.
+            Thread.interrupted()
             retirement.awaitRetirement()?.let { cleanup ->
                 failure = CleanupFailures.merge(failure, cleanup)
             }

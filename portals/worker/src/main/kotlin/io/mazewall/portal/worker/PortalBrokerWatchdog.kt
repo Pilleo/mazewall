@@ -4,7 +4,7 @@ import io.mazewall.portal.spi.PortalChannel
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal object PortalBrokerWatchdog {
-    private const val POLL_INTERVAL_MS = 50L
+    private const val POLL_INTERVAL_MS = 20L
     private const val THREAD_NAME = "portal-broker-watchdog"
 
     fun start(
@@ -18,11 +18,23 @@ internal object PortalBrokerWatchdog {
             .start {
                 while (active.get() && !Thread.currentThread().isInterrupted) {
                     if (pollDisconnected(channel, active) && active.get()) {
-                        Runtime.getRuntime().halt(1)
+                        haltAfterBrokerDisconnect(channel)
                     }
                     if (!awaitNextTick(active)) return@start
                 }
             }
+
+    // SUPPRESSION-RATIONALE: [watchdog-boundary] Stop the shared epoll daemon before Runtime.halt(1) so HotSpot does not wait ~300ms on epoll_wait in _thread_in_native; always halt even if cleanup fails.
+    @Suppress("TooGenericExceptionCaught")
+    private fun haltAfterBrokerDisconnect(channel: PortalChannel) {
+        try {
+            channel.stopPollerForHalt()
+        } catch (_: Throwable) {
+            // Proceed immediately to halt(1) regardless of cleanup state.
+        } finally {
+            Runtime.getRuntime().halt(1)
+        }
+    }
 
     // SUPPRESSION-RATIONALE: [watchdog-boundary] Any unexpected poll error while active must fail closed via Runtime.halt(1) rather than leaving an orphaned worker alive.
     @Suppress("TooGenericExceptionCaught")
