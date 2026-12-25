@@ -17,10 +17,10 @@ This versioned playbook captures the complete output of **two consecutive 5-agen
 1. **Frozen Directories (NEVER edit):**
    - `profiler/jvm-enricher/`, `profiler/hotspot-agentless/`
    - `sbob/core/`, `sbob/graalvm-feature/`, `sbob/cli/`, `sbob/gradle-plugin/`
-   - *(Unfrozen for Keep & Connect track per [ADR-008](../decisions/ADR-008-observational-seeding-of-live-corridor-plans.md)):* `profiler-tier-e/` (to be renamed `profiler-jvmti-ebpf/`) and `profiler/native/` (to be split into `enforcer/native/` + `profiler-jvmti-ebpf/native/`). Do not edit these outside the Keep & Connect track.
+   - *(Unfrozen for Keep & Connect track per [ADR-008](../decisions/ADR-008-observational-seeding-of-live-corridor-plans.md)):* `profiler-jvmti-ebpf/` (formerly `profiler-tier-e/`), `enforcer/native/`, and `profiler-jvmti-ebpf/native/` (split from `profiler/native/`). Do not edit these outside the Keep & Connect track.
 2. **Pre-Release Breaking-API Authorization (`D1`):**
    - Mazewall has zero external users and has not been formally released. Delete backward-compatibility shims, duplicate types, trap setters, and `public data class` ABI traps outright rather than maintaining deprecated wrappers.
-   - Exception for frozen friend compilation: `:profiler-tier-e` uses `grantFriendAccess(":platform", ":enforcer", ":profiler")`; narrow legacy symbols referenced by `profiler-tier-e` (such as `io.mazewall.profiler.api.Profiler`) from `public` to `internal` rather than deleting them so `-PincludeTierE=true` compiles with zero edits to `profiler-tier-e/`.
+   - Exception for frozen friend compilation: `:profiler-jvmti-ebpf` uses `grantFriendAccess(":platform", ":enforcer", ":profiler")`; narrow legacy symbols referenced by `profiler-jvmti-ebpf` (such as `io.mazewall.profiler.api.Profiler`) from `public` to `internal` rather than deleting them so `-PincludeJvmtiEbpfProfiler=true` compiles with zero edits to `profiler-jvmti-ebpf/`.
 3. **Git, Worktree & Backlog Discipline:**
    - Never push directly to `master`; use scoped PRs per module wave.
    - Do not create Git worktrees unless explicitly instructed by the operator; preserve any pre-existing uncommitted user files untouched.
@@ -157,7 +157,7 @@ This versioned playbook captures the complete output of **two consecutive 5-agen
 ---
 
 ### Track 6 — `Agent-Profiler` (`:profiler` Owner — 5 Issues)
-**Owned Paths:** `profiler/src/**`, `profiler/api/profiler.api`, `profiler/build.gradle.kts` *(0 edits to `profiler/jvm-enricher/`, `profiler/hotspot-agentless/`, `profiler/native/`, `profiler-tier-e/`)*
+**Owned Paths:** `profiler/src/**`, `profiler/api/profiler.api`, `profiler/build.gradle.kts` *(0 edits to `profiler/jvm-enricher/`, `profiler/hotspot-agentless/`, `enforcer/native/`, `profiler-jvmti-ebpf/native/`, `profiler-jvmti-ebpf/`)*
 
 | Phase | Issue File | Severity | Summary |
 |---|---|---|---|

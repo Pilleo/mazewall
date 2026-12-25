@@ -66,7 +66,7 @@ state, descriptors, or protocol types.
 Active repository implementation modules share internals through JPMS qualified
 exports and `@MazewallInternal` public declarations (excluded from published
 Kotlin ABI snapshots), rather than Kotlin friend access (`-Xfriend-paths`).
-Only the frozen `:profiler-tier-e` module retains legacy friend access.
+Only the frozen `:profiler-jvmti-ebpf` module retains legacy friend access.
 Published consumers never receive internal visibility. Enforcer, Profiler, and
 Portal Runtime expose `platform` on the consumer compile classpath because
 supported signatures refer to its value types. The supported platform types are

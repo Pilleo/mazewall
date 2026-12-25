@@ -18,11 +18,11 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
         }
         if (name == "compileKotlin") {
             allWarningsAsErrors.set(true)
-            // Frozen opt-in Tier E module is maintained separately.
-            if (project.path != ":profiler-tier-e") {
+            // Opt-in JVMTI-eBPF profiler module is maintained separately.
+            if (project.path != ":profiler-jvmti-ebpf") {
                 freeCompilerArgs.add("-Xreturn-value-checker=full")
             }
-        } else if (name == "compileTestKotlin" && project.path != ":profiler-tier-e") {
+        } else if (name == "compileTestKotlin" && project.path != ":profiler-jvmti-ebpf") {
             freeCompilerArgs.add("-Xwarning-level=DEPRECATION:disabled")
             allWarningsAsErrors.set(true)
         }
