@@ -138,10 +138,17 @@ internal object PortalWorkerModulePath {
                 )
             }
             moduleSplit != null && (workerLaunch == null || workerLaunch.measurement === PortalGenerationMeasurement.Actual) -> {
-                workerLaunch?.let { WorkerBundleMaterializer.verifyLaunch(it.artifact, classpath, budget) }
+                val receipt = workerLaunch?.let { WorkerBundleMaterializer.verifyLaunch(it.artifact, classpath, budget) }
                 val attestedClasspath = (moduleSplit.modulePath + guestClasspath).joinToString(File.pathSeparator)
                 val manifests = workerLaunch?.manifests ?: PortalWorkerGeneration.readManifests(attestedClasspath, budget)
-                PortalWorkerGeneration.capture(attestedClasspath, workerLaunch?.artifact?.path, manifests, workerLaunch?.artifact?.sha256, budget)
+                PortalWorkerGeneration.capture(
+                    classpath = attestedClasspath,
+                    bundle = workerLaunch?.artifact?.path,
+                    manifests = manifests,
+                    expectedArtifactDigest = workerLaunch?.artifact?.sha256,
+                    budget = budget,
+                    verifiedReceipt = receipt,
+                )
             }
             else -> (workerLaunch?.measurement ?: PortalGenerationMeasurement.Actual).measure(classpath, workerLaunch, budget)
         }

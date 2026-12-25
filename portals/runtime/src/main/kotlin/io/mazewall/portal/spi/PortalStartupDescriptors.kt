@@ -38,10 +38,11 @@ internal object PortalStartupDescriptors {
         pid: Long,
         workerClasspath: String,
         workerBundle: Path? = null,
+        aotCache: Path? = null,
     ) {
         val fdDir = Path.of("/proc/$pid/fd")
         val fdInfoDir = Path.of("/proc/$pid/fdinfo")
-        val bootstrapFiles = bootstrapFiles(workerClasspath, workerBundle)
+        val bootstrapFiles = bootstrapFiles(workerClasspath, workerBundle, aotCache)
         val numbers = Files.newDirectoryStream(fdDir).use { entries -> entries.map { it.fileName.toString().toInt() } }
         var socketCount = 0
         for (number in numbers) {
@@ -68,6 +69,7 @@ internal object PortalStartupDescriptors {
     private fun bootstrapFiles(
         classpathString: String,
         workerBundle: Path? = null,
+        aotCache: Path? = null,
     ): MutableSet<PortalDescriptorIdentity> {
         val runtimeImage = Path.of(System.getProperty("java.home"), "lib", "modules")
         val classpath = classpathString
@@ -76,7 +78,8 @@ internal object PortalStartupDescriptors {
             .map(Path::of)
         val entropy = listOf(Path.of("/dev/random"), Path.of("/dev/urandom")).filter(::isCharacterDevice)
         val bundleFiles = workerBundle?.takeIf(Files::isRegularFile)?.let(::listOf).orEmpty()
-        val files = listOf(runtimeImage) + classpath.filter(Files::isRegularFile) + bundleFiles + entropy
+        val aotFiles = aotCache?.takeIf(Files::isRegularFile)?.let(::listOf).orEmpty()
+        val files = listOf(runtimeImage) + classpath.filter(Files::isRegularFile) + bundleFiles + aotFiles + entropy
         return files.mapTo(mutableSetOf(), PortalDescriptorIdentity::measure)
     }
 

@@ -320,6 +320,7 @@ internal data class PreExecLaunchMetadata(
     val policyBaseline: String,
     val resolvedClasspath: String,
     val workerBundle: Path?,
+    val aotCache: Path? = null,
 )
 
 internal data class AuditRegistration(
@@ -569,6 +570,7 @@ internal class WorkerLaunchPreparer(
         scratchDir: Path?,
         deadline: Deadline,
         active: () -> Boolean,
+        verifiedAotCache: VerifiedAotCache? = null,
     ): Pair<PortalWorkerLaunchHandle, PreExecLaunchMetadata> {
         val workerBundle = workerLaunch?.artifact?.path
         var launchResult: PreExecLandlockLaunchResult? = null
@@ -583,6 +585,7 @@ internal class WorkerLaunchPreparer(
                         logNewExec = hasAudit,
                         extraReadOnlyPaths = guestClasspath + rawLaunch?.handlerClasspath.orEmpty(),
                         scratchDir = scratchDir,
+                        verifiedAotCache = verifiedAotCache,
                     ).also { launchResult = it }
                     .process
             }
@@ -593,6 +596,7 @@ internal class WorkerLaunchPreparer(
                 policyBaseline = PortalWorkerReady.preExecBaselineForAbi(resolvedLaunch.landlockAbi, allowScratchFsWrites = scratchDir != null),
                 resolvedClasspath = moduleSplit.modulePath.joinToString(File.pathSeparator) { it.toString() },
                 workerBundle = workerBundle,
+                aotCache = verifiedAotCache?.path,
             )
         return DirectPortalWorkerLaunch(launchedProcess) to metadata
     }
@@ -664,7 +668,12 @@ internal class StartupHandshake(
         }
         if (preExec != null) {
             if (launchContract.requiresStrictDescriptors) {
-                PortalStartupDescriptors.checkBrokerObserved(process.brokerPid, preExec.resolvedClasspath, preExec.workerBundle)
+                PortalStartupDescriptors.checkBrokerObserved(
+                    process.brokerPid,
+                    preExec.resolvedClasspath,
+                    preExec.workerBundle,
+                    preExec.aotCache,
+                )
             }
             return PortalParentResources.measureBrokerPreExec(
                 process.brokerPid,

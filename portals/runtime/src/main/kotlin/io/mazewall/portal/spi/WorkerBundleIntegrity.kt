@@ -1,18 +1,54 @@
 package io.mazewall.portal.spi
 import java.io.InputStream
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.zip.ZipFile
 
+/** `(st_dev, st_ino)` identity snapshot taken without following symbolic links. */
+internal data class FileIdentity(
+    val dev: Long,
+    val ino: Long,
+) {
+    companion object {
+        fun read(path: Path): FileIdentity? =
+            try {
+                val attrs = Files.readAttributes(path, "unix:dev,ino", NOFOLLOW_LINKS)
+                FileIdentity(
+                    dev = (attrs.getValue("dev") as Number).toLong(),
+                    ino = (attrs.getValue("ino") as Number).toLong(),
+                )
+            } catch (_: NoSuchFileException) {
+                null
+            }
+    }
+}
+
+/** Single-pass verification receipt allowing generation capture to skip redundant SHA-256 reads. */
+internal data class VerifiedBundleReceipt(
+    val sourcePath: Path,
+    val sourceDev: Long,
+    val sourceIno: Long,
+    val sourceSha256: String,
+    val entryDigestsByPath: Map<Path, String>,
+    val entryIdentitiesByPath: Map<Path, FileIdentity> = emptyMap(),
+)
+
 /** Associates the complete stable cache file set/content with entries of the verified ZIP. */
 internal object WorkerBundleIntegrity {
+    internal data class VerifiedEntries(
+        val digestsByPath: Map<Path, String>,
+        val identitiesByPath: Map<Path, FileIdentity>,
+    )
+
     fun verify(
         source: Path,
         directory: Path,
         classpath: List<Path>,
         budget: PortalMeasurementBudget,
-    ) {
+    ): VerifiedEntries {
         val expected = linkedMapOf<Path, String>()
         var expanded = 0L
         budget.check()
@@ -33,6 +69,8 @@ internal object WorkerBundleIntegrity {
             }
         }
         val actual = linkedSetOf<Path>()
+        val digestsByPath = linkedMapOf<Path, String>()
+        val identitiesByPath = linkedMapOf<Path, FileIdentity>()
         Files.walk(directory, PortalMeasurementBudget.MAX_DEPTH).use { files ->
             val iterator = files.iterator()
             while (iterator.hasNext()) {
@@ -47,7 +85,14 @@ internal object WorkerBundleIntegrity {
                 if (relative.toString() == ".mazewall-worker-bundle") continue
                 require(Files.isRegularFile(path)) { "nonregular worker cache entry" }
                 val expectedDigest = requireNotNull(expected[relative]) { "unexpected worker cache entry: $relative" }
-                require(expectedDigest == budget.file(path) { hash(it, budget) }) { "worker cache entry changed: $relative" }
+                val identityBefore = requireNotNull(FileIdentity.read(path)) { "worker cache entry disappeared: $relative" }
+                val actualDigest = budget.file(path) { hash(it, budget) }
+                val identityAfter = FileIdentity.read(path)
+                require(identityAfter == identityBefore) { "worker cache entry replaced during verification: $relative" }
+                require(expectedDigest == actualDigest) { "worker cache entry changed: $relative" }
+                val normalized = path.toAbsolutePath().normalize()
+                digestsByPath[normalized] = actualDigest
+                identitiesByPath[normalized] = identityBefore
                 actual.add(relative)
             }
         }
@@ -57,6 +102,7 @@ internal object WorkerBundleIntegrity {
             .sorted()
             .map(directory::resolve)
         require(classpath == expectedClasspath && classpath.isNotEmpty()) { "worker classpath differs from verified archive entries" }
+        return VerifiedEntries(digestsByPath, identitiesByPath)
     }
 
     private fun archivePath(entry: java.util.zip.ZipEntry): Path {

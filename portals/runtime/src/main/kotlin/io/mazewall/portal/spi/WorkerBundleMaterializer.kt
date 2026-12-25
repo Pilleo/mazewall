@@ -85,13 +85,27 @@ public object WorkerBundleMaterializer {
     internal fun verifiedArtifact(
         artifact: PortalWorkerArtifact,
         budget: PortalMeasurementBudget = PortalMeasurementBudget(),
-    ): Path {
+    ): Path = verifiedArtifactSource(artifact, budget).path
+
+    private data class VerifiedArtifactSource(
+        val path: Path,
+        val identity: FileIdentity,
+        val sha256: String,
+    )
+
+    private fun failArtifactUnavailable(source: Path): Nothing = throw PortalWorkerArtifactUnavailableException(PortalServiceId("worker"), source.toString())
+
+    private fun verifiedArtifactSource(
+        artifact: PortalWorkerArtifact,
+        budget: PortalMeasurementBudget,
+    ): VerifiedArtifactSource {
         val source = artifact.path.toAbsolutePath().normalize()
         budget.check()
         if (Files.isSymbolicLink(source) || !Files.isRegularFile(source) || !Files.isReadable(source)) {
-            throw PortalWorkerArtifactUnavailableException(PortalServiceId("worker"), source.toString())
+            failArtifactUnavailable(source)
         }
         PortalWorkerBundleFormat.requireCompressedSize(Files.size(source))
+        val identityBefore = FileIdentity.read(source) ?: failArtifactUnavailable(source)
         val digest = MessageDigest.getInstance("SHA-256")
         budget.file(source) { stream ->
             val buffer = ByteArray(8_192)
@@ -101,24 +115,27 @@ public object WorkerBundleMaterializer {
                 if (read > 0) digest.update(buffer, 0, read)
             }
         }
+        val identityAfter = FileIdentity.read(source)
+        if (identityAfter != identityBefore) failArtifactUnavailable(source)
         val encoded = digest.digest().joinToString("") { "%02x".format(Locale.ROOT, it) }
-        if (!encoded.equals(artifact.sha256, ignoreCase = true)) {
-            throw PortalWorkerArtifactUnavailableException(PortalServiceId("worker"), source.toString())
-        }
-        return source
+        if (!encoded.equals(artifact.sha256, ignoreCase = true)) failArtifactUnavailable(source)
+        return VerifiedArtifactSource(source, identityBefore, encoded)
     }
 
     private fun verifiedMaterialization(
         source: Path,
         destination: Path,
         digest: String,
-    ): MaterializedWorkerBundle = materializedBundle(destination, digest).also { WorkerBundleIntegrity.verify(source, it.directory, it.classpath, PortalMeasurementBudget()) }
+    ): MaterializedWorkerBundle =
+        materializedBundle(destination, digest).also {
+            val _ = WorkerBundleIntegrity.verify(source, it.directory, it.classpath, PortalMeasurementBudget())
+        }
 
     internal fun verifyLaunch(
         artifact: PortalWorkerArtifact,
         classpath: String,
         budget: PortalMeasurementBudget,
-    ) {
+    ): VerifiedBundleReceipt {
         budget.check()
         require(classpath.length <= PortalMeasurementBudget.MAX_CLASSPATH_CHARS) { "worker classpath exceeds character bound" }
         val paths = classpath.split(java.io.File.pathSeparator).map(Path::of)
@@ -126,7 +143,16 @@ public object WorkerBundleMaterializer {
         val parentDir = requireNotNull(paths.first().parent) { "worker classpath has no cache root" }
         val directory = requireNotNull(parentDir.parent) { "worker classpath has no cache root" }
         val _ = verifiedPublishedBundle(directory, artifact.sha256, budget)
-        WorkerBundleIntegrity.verify(verifiedArtifact(artifact, budget), directory, paths, budget)
+        val verifiedSource = verifiedArtifactSource(artifact, budget)
+        val verifiedEntries = WorkerBundleIntegrity.verify(verifiedSource.path, directory, paths, budget)
+        return VerifiedBundleReceipt(
+            sourcePath = verifiedSource.path,
+            sourceDev = verifiedSource.identity.dev,
+            sourceIno = verifiedSource.identity.ino,
+            sourceSha256 = verifiedSource.sha256,
+            entryDigestsByPath = verifiedEntries.digestsByPath,
+            entryIdentitiesByPath = verifiedEntries.identitiesByPath,
+        )
     }
 
     private fun verifiedCacheDirectory(cacheDirectory: Path): Path = VerifiedWorkerCache.directory(cacheDirectory)
