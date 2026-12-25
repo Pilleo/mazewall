@@ -4,6 +4,8 @@ import io.mazewall.platform.lifecycle.Deadline
 import java.util.concurrent.Callable
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /** Lexical host dispatch context, never evidence of protection of host mapping code. */
 internal class PortalInvocationRetirement(
@@ -21,22 +23,34 @@ internal class PortalInvocationRetirement(
         return ScopedValue.where(current, this).call<T, Exception> { action.call() }
     }
 
-    fun awaitRetirement(): Throwable? {
+    fun awaitRetirement(timeoutMillis: Long = DEFAULT_RETIREMENT_WAIT_MS): Throwable? {
+        require(timeoutMillis >= 0L) { "retirement timeout must be non-negative" }
+        val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
         var interrupted = false
         var cleanupFailure: Throwable? = null
-        retirements.forEach { retirement ->
-            var done = false
-            while (!done) {
+        val iterator = retirements.iterator()
+        var stop = false
+        while (iterator.hasNext() && !stop) {
+            val retirement = iterator.next()
+            val remainingNanos = deadlineNanos - System.nanoTime()
+            if (remainingNanos <= 0L) {
+                val timedOut = TimeoutException("portal invocation retirement timed out after $timeoutMillis ms")
+                cleanupFailure = CleanupFailures.merge(cleanupFailure, timedOut)
+                stop = true
+            } else {
+                val remainingMs = TimeUnit.NANOSECONDS.toMillis(remainingNanos).coerceAtLeast(1L)
                 try {
-                    retirement.get()
-                    done = true
+                    retirement.get(remainingMs, TimeUnit.MILLISECONDS)
                 } catch (cancelled: InterruptedException) {
-                    interrupted = true // Cancellation does not abandon the physical owner.
+                    interrupted = true
                     cleanupFailure = CleanupFailures.merge(cleanupFailure, cancelled)
+                    stop = true
+                } catch (timedOut: TimeoutException) {
+                    cleanupFailure = CleanupFailures.merge(cleanupFailure, timedOut)
+                    stop = true
                 } catch (failed: ExecutionException) {
                     val next = failed.cause ?: failed
                     cleanupFailure = CleanupFailures.merge(cleanupFailure, next)
-                    done = true
                 }
             }
         }
@@ -45,6 +59,7 @@ internal class PortalInvocationRetirement(
     }
 
     companion object {
+        internal const val DEFAULT_RETIREMENT_WAIT_MS: Long = 10_000L
         private val current: ScopedValue<PortalInvocationRetirement> = ScopedValue.newInstance()
 
         private fun activeOrNull(): PortalInvocationRetirement? = if (current.isBound) current.get() else null

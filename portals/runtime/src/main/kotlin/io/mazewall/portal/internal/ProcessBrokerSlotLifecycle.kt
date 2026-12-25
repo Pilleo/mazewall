@@ -24,8 +24,10 @@ import io.mazewall.portal.spi.withRetirementDeadline
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Collections
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
@@ -40,6 +42,8 @@ import java.util.logging.Logger
 internal const val BROKER_POLL_SLICE_MS = 50
 internal const val WORKER_REAP_TIMEOUT_MS = 2_000L
 private const val OUTPUT_PUMP_JOIN_TIMEOUT_MS = 1_000L
+private const val MAX_RETIREMENT_ATTEMPTS = 3
+private const val RETIREMENT_RETRY_DELAY_MS = 25L
 
 private typealias UnixSocketFd = FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>
 
@@ -225,7 +229,12 @@ internal class WorkerRetirementTracker(
     ) {
         when (val current = pump) {
             ResourceSlot.Retired -> Unit
-            ResourceSlot.Pending -> if (finalizeAbsent) state = state.copy(pump = ResourceSlot.Retired)
+            ResourceSlot.Pending -> {
+                if (finalizeAbsent) {
+                    output?.let { stream -> cleanup.attempt("$label stream") { stream.close() } }
+                    state = state.copy(pump = ResourceSlot.Retired)
+                }
+            }
             is ResourceSlot.Live ->
                 WorkerResourceRetirement.retirePump(
                     cleanup = cleanup,
@@ -276,6 +285,7 @@ internal class BrokerRegistries(
     val provisionalAttempts: MutableSet<StartupAttempt>,
     val acceptedHandoffs: MutableSet<AcceptedSocketHandoff>,
     val lifecycleGate: Any,
+    val retiringSlots: MutableSet<WorkerSlot> = Collections.newSetFromMap(ConcurrentHashMap()),
 )
 
 internal class SlotDestroyer(
@@ -342,6 +352,7 @@ internal class SlotDestroyer(
         synchronized(registries.lifecycleGate) {
             onRetiredLifecycle(retiredLifecycle)
             registries.trackedSlots.remove(slot)
+            registries.retiringSlots.remove(slot)
             registries.provisionalSlots.remove(slot)
         }
         val retirementFailure = slot.retirementFailure
@@ -367,6 +378,12 @@ internal class WorkerOwnership(
     // SUPPRESSION-RATIONALE: [cleanup-boundary] Log shutdown-fallback slot destroy Exception without masking caller RPC failure while letting fatal Errors propagate; broker.close retries.
     @Suppress("TooGenericExceptionCaught")
     fun scheduleRecycle(dead: WorkerSlot) {
+        synchronized(registries.lifecycleGate) {
+            if (!dead.fullyRetired) {
+                registries.trackedSlots.remove(dead)
+                registries.retiringSlots.add(dead)
+            }
+        }
         if (policy.instanceMode == PortalInstanceMode.STATEFUL_SINGLETON) {
             stopAdmissionAfterWorkerLoss("stateful portal worker lost; guest state cannot be recreated")
         }
@@ -382,11 +399,49 @@ internal class WorkerOwnership(
         }
     }
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Bounded retry logs transient cleanup Exceptions without suppressing replacement while letting fatal Errors propagate; broker.close retries retiringSlots.
+    @Suppress("TooGenericExceptionCaught")
+    private fun retireWithBoundedRetry(dead: WorkerSlot): Boolean {
+        var retired = false
+        var stop = false
+        var lastFailure: Exception? = null
+        var attempt = 0
+        while (!retired && !stop && attempt < MAX_RETIREMENT_ATTEMPTS) {
+            attempt++
+            try {
+                retired = destroyer.destroySlot(dead)
+            } catch (failure: Exception) {
+                lastFailure = failure
+                logger.log(Level.WARNING, "failed to retire dead portal worker (attempt $attempt/$MAX_RETIREMENT_ATTEMPTS)", failure)
+            }
+            val current = getLifecycle()
+            if (!retired && attempt < MAX_RETIREMENT_ATTEMPTS && !Thread.currentThread().isInterrupted &&
+                current != ProcessBrokerLifecycle.Closing &&
+                current != ProcessBrokerLifecycle.Closed
+            ) {
+                try {
+                    Thread.sleep(RETIREMENT_RETRY_DELAY_MS)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    stop = true
+                }
+            } else {
+                stop = true
+            }
+        }
+        if (!retired && lastFailure != null) {
+            logger.log(Level.WARNING, "dead portal worker left in retiringSlots for broker close retry", lastFailure)
+        }
+        return retired
+    }
+
     // SUPPRESSION-RATIONALE: [worker-boundary] Serial maintenance executor logs replenishment Exceptions instead of terminating the pool while letting fatal Errors propagate.
     @Suppress("TooGenericExceptionCaught")
     private fun replenishWorker(dead: WorkerSlot) {
+        if (!retireWithBoundedRetry(dead)) {
+            logger.log(Level.WARNING, "proceeding with worker replacement while dead slot awaits close retirement")
+        }
         try {
-            check(destroyer.destroySlot(dead)) { "failed to retire dead portal worker" }
             if (getLifecycle() != ProcessBrokerLifecycle.Running || !consumeReplacementAttempt()) return
             val fresh = spawnWorkerFn()
             synchronized(registries.lifecycleGate) { if (getLifecycle() == ProcessBrokerLifecycle.Running) publishSlot(fresh) }
@@ -478,6 +533,7 @@ internal class WorkerOwnership(
         // Destroy checked-out slots too: a worker mid-call belongs to a broker that is gone.
         synchronized(registries.lifecycleGate) {
             leftover.addAll(registries.trackedSlots)
+            leftover.addAll(registries.retiringSlots)
             leftover.addAll(registries.provisionalSlots)
         }
         leftover.distinct().forEach { slot -> cleanup.attempt("worker") { destroyer.destroySlot(slot, deadline) } }
@@ -485,6 +541,7 @@ internal class WorkerOwnership(
 
     fun allOwnedResourcesRetired(cleanup: CleanupCollector): Boolean =
         registries.trackedSlots.isEmpty() &&
+            registries.retiringSlots.isEmpty() &&
             registries.idle.isEmpty() &&
             registries.provisionalSlots.isEmpty() &&
             registries.provisionalAttempts.isEmpty() &&

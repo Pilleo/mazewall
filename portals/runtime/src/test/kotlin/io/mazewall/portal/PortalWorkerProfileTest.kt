@@ -84,7 +84,29 @@ class PortalWorkerProfileTest {
         )
 
         assertTrue(profile.requiresCgroup)
-        assertTrue(checkNotNull(profile.jvmMaxHeapArgument()).contains("67108864"))
+        assertEquals(64L * MIB, profile.maxHeapBytes)
+    }
+
+    @Test
+    fun `heap-only profile succeeds without requiring cgroup delegation`() {
+        val profile = PortalWorkerProfile(maxHeapBytes = 128L * MIB)
+
+        assertTrue(!profile.requiresCgroup)
+        assertEquals(128L * MIB, profile.maxHeapBytes)
+        assertEquals(null, profile.memoryMaxBytes)
+    }
+
+    @Test
+    fun `maxHeapBytes must be at least 2 MiB and 1024-byte aligned`() {
+        assertEquals(2L * MIB, PortalWorkerProfile(maxHeapBytes = 2L * MIB).maxHeapBytes)
+        for (invalid in listOf(-1024L, 0L, 1L, 2L * MIB - 1024L, 2L * MIB + 1L, 128L * MIB + 512L)) {
+            assertFailsWith<IllegalArgumentException> { PortalWorkerProfile(maxHeapBytes = invalid) }
+        }
+    }
+
+    @Test
+    fun `memoryMaxBytes without maxHeapBytes fails at construction`() {
+        assertFailsWith<IllegalArgumentException> { PortalWorkerProfile(memoryMaxBytes = 128L * MIB) }
     }
 
     @Test

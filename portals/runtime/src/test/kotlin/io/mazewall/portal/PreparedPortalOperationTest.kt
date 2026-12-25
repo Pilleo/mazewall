@@ -252,10 +252,13 @@ class PreparedPortalOperationTest {
         val awaitingRetirement = CountDownLatch(1)
         val retirementInterrupted = AtomicBoolean()
         val retirement = object : CompletableFuture<Unit>() {
-            override fun get() {
+            override fun get(
+                timeout: Long,
+                unit: TimeUnit,
+            ) {
                 awaitingRetirement.countDown()
                 try {
-                    super.get()
+                    super.get(timeout, unit)
                 } catch (failure: InterruptedException) {
                     retirementInterrupted.set(true)
                     throw failure

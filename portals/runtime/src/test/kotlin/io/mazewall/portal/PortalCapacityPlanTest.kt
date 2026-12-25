@@ -41,7 +41,7 @@ class PortalCapacityPlanTest {
         assertFailsWith<IllegalArgumentException> { PortalCapacityBudget(0) }
         assertFailsWith<IllegalArgumentException> { PortalCapacityBudget(1, 0) }
         for ((bytes, group) in listOf(Long.MAX_VALUE to "pool", Long.MAX_VALUE / 2 to "singleton")) {
-            val oversized = PortalWorkerProfile(maxHeapBytes = 1, memoryMaxBytes = bytes)
+            val oversized = PortalWorkerProfile(maxHeapBytes = 2L * MIB, memoryMaxBytes = bytes)
             val failure = assertFailsWith<IllegalArgumentException> { configuration(oversized).capacityPlan() }
             assertTrue(failure.message.orEmpty().contains(group))
         }
