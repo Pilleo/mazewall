@@ -19,7 +19,6 @@ class Lane(Enum):
     NATIVE_AGENTLESS = "native-and-agentless"
     BASELINE_KERNEL = "baseline-kernel"
     CONFINED_HELPER = "confined-helper-kernel"
-    MUTATION = "mutation-tests"
     SECURITY = "security-check"
 
 

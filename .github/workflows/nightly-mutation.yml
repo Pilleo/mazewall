@@ -1,0 +1,188 @@
+name: Nightly Mutation
+
+on:
+    schedule:
+        - cron: '0 4 * * *'
+    push:
+        tags: ['v*']
+    workflow_dispatch:
+        inputs:
+            shard:
+                description: 'Mutation shard to run (all, core, portals, or sbob)'
+                required: false
+                default: 'all'
+                type: choice
+                options:
+                    - all
+                    - core
+                    - portals
+                    - sbob
+
+permissions: {}
+
+concurrency:
+    group: nightly-mutation-${{ github.event_name }}-${{ github.ref }}
+    cancel-in-progress: false
+
+jobs:
+    mutation-tests:
+        name: Mutation Validation (${{ matrix.shard }})
+        runs-on: ubuntu-26.04
+        timeout-minutes: 30
+        permissions:
+            contents: read
+        strategy:
+            fail-fast: false
+            matrix:
+                shard: ['core', 'portals', 'sbob']
+        steps:
+            - name: Select Mutation Shard
+              id: shard_filter
+              env:
+                  SHARD: ${{ matrix.shard }}
+                  INPUT_SHARD: ${{ inputs.shard || 'all' }}
+              run: |
+                  set -euo pipefail
+                  case "$INPUT_SHARD" in
+                      all|core|portals|sbob) ;;
+                      *)
+                          echo "ERROR: Unexpected shard input: $INPUT_SHARD" >&2
+                          exit 1
+                          ;;
+                  esac
+                  if [[ "$INPUT_SHARD" != "all" && "$INPUT_SHARD" != "$SHARD" ]]; then
+                      printf 'run=false\ntasks=\n' >> "$GITHUB_OUTPUT"
+                      exit 0
+                  fi
+                  case "$SHARD" in
+                      core)
+                          tasks=":platform:pitest :enforcer:pitest :profiler:pitest"
+                          ;;
+                      portals)
+                          tasks=":portals:runtime:pitest :portals:worker:pitest :sbob:schema:pitest"
+                          ;;
+                      sbob)
+                          tasks=":sbob:core:pitest :sbob:runtime:pitest :sbob:agent:pitest"
+                          ;;
+                      *)
+                          echo "ERROR: Unexpected matrix shard: $SHARD" >&2
+                          exit 1
+                          ;;
+                  esac
+                  printf 'run=true\ntasks=%s\n' "$tasks" >> "$GITHUB_OUTPUT"
+            - name: Checkout Code
+              if: steps.shard_filter.outputs.run == 'true'
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - name: Setup JDK 25 & Gradle
+              if: steps.shard_filter.outputs.run == 'true'
+              uses: ./.github/actions/setup-jdk-gradle
+              with:
+                  cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+                  cache-read-only: "true"
+            - name: Run PIT Mutation Coverage
+              if: steps.shard_filter.outputs.run == 'true'
+              env:
+                  PIT_TASKS: ${{ steps.shard_filter.outputs.tasks }}
+              run: |
+                  set -euo pipefail
+                  read -r -a tasks <<< "$PIT_TASKS"
+                  if [[ ${#tasks[@]} -eq 0 ]]; then
+                      echo "ERROR: PIT_TASKS resolved empty while shard_filter.outputs.run == 'true'" >&2
+                      exit 1
+                  fi
+                  for task in "${tasks[@]}"; do
+                      case "$task" in
+                          :platform:pitest|:enforcer:pitest|:profiler:pitest|:portals:runtime:pitest|:portals:worker:pitest|:sbob:schema:pitest|:sbob:core:pitest|:sbob:runtime:pitest|:sbob:agent:pitest) ;;
+                          *)
+                              echo "ERROR: Unexpected PIT task token: $task" >&2
+                              exit 1
+                              ;;
+                      esac
+                  done
+                  ./gradlew "${tasks[@]}" -Pmazewall.pitest.threads=4 --max-workers=1 --build-cache --no-configuration-cache --no-daemon --console=plain
+            - name: Upload PIT Reports on Failure
+              if: failure() && steps.shard_filter.outputs.run == 'true'
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: mutation-reports-${{ matrix.shard }}
+                  path: '**/build/reports/pitest/**'
+                  retention-days: 14
+                  if-no-files-found: ignore
+
+    report-status:
+        name: Update Mutation Status Issue
+        needs: [mutation-tests]
+        if: always() && (github.event_name == 'schedule' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')))
+        runs-on: ubuntu-26.04
+        timeout-minutes: 5
+        permissions:
+            issues: write
+        steps:
+            - name: Sync Mutation Alert Issue
+              uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+              env:
+                  MUTATION_RESULT: ${{ needs.mutation-tests.result }}
+                  WORKFLOW_REF: ${{ github.ref }}
+                  WORKFLOW_SHA: ${{ github.sha }}
+              with:
+                  script: |
+                      const TITLE = "[nightly-mutation] PIT mutation testing failure";
+                      const result = process.env.MUTATION_RESULT || "unknown";
+                      const ref = process.env.WORKFLOW_REF || "unknown";
+                      const sha = process.env.WORKFLOW_SHA || "unknown";
+                      const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+
+                      const { data: issues } = await github.rest.issues.listForRepo({
+                          owner: context.repo.owner,
+                          repo: context.repo.repo,
+                          state: "open",
+                          per_page: 100,
+                      });
+                      const existing = issues.find((i) => !i.pull_request && i.title === TITLE);
+
+                      if (result !== "success") {
+                          const body = [
+                              `Nightly PIT mutation testing finished with result \`${result}\`.`,
+                              "",
+                              `- Ref: \`${ref}\``,
+                              `- Commit: \`${sha}\``,
+                              `- Run: ${runUrl}`,
+                              "",
+                              "Reproduce locally:",
+                              "```bash",
+                              "./gradlew :platform:pitest :enforcer:pitest :profiler:pitest :portals:runtime:pitest :portals:worker:pitest :sbob:schema:pitest :sbob:core:pitest :sbob:runtime:pitest :sbob:agent:pitest",
+                              "```",
+                          ].join("\n");
+                          if (existing) {
+                              await github.rest.issues.createComment({
+                                  owner: context.repo.owner,
+                                  repo: context.repo.repo,
+                                  issue_number: existing.number,
+                                  body,
+                              });
+                          } else {
+                              await github.rest.issues.create({
+                                  owner: context.repo.owner,
+                                  repo: context.repo.repo,
+                                  title: TITLE,
+                                  body,
+                                  labels: ["security", "mutation"],
+                              });
+                          }
+                      } else if (existing) {
+                          await github.rest.issues.createComment({
+                              owner: context.repo.owner,
+                              repo: context.repo.repo,
+                              issue_number: existing.number,
+                              body: `Nightly PIT mutation testing recovered on \`${ref}\` (\`${sha}\`).\n\nRun: ${runUrl}`,
+                          });
+                          await github.rest.issues.update({
+                              owner: context.repo.owner,
+                              repo: context.repo.repo,
+                              issue_number: existing.number,
+                              state: "closed",
+                              state_reason: "completed",
+                          });
+                      }

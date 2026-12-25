@@ -343,6 +343,50 @@ class WorkflowValidatorTest {
         assertTrue(violations.any { "inputs.*" in it })
     }
 
+    @Test
+    fun `nightly-mutation policy rejects missing pitest task, writable cache, pull_request trigger, and wrong report-status permissions`(
+        @TempDir tempDir: Path,
+    ) {
+        Files.createDirectories(tempDir.resolve(".github/workflows"))
+        Files.writeString(
+            tempDir.resolve(".github/workflows/nightly-mutation.yml"),
+            """
+            name: Bad Nightly Mutation
+            on:
+              pull_request: {}
+            permissions:
+              contents: write
+            jobs:
+              mutation-tests:
+                runs-on: ubuntu-26.04
+                steps:
+                  - name: Select Mutation Shard
+                    run: echo ${'$'}{{ inputs.shard }} :platform:pitest
+                  - name: Setup JDK 25 & Gradle
+                    uses: ./.github/actions/setup-jdk-gradle
+                    with:
+                      cache-read-only: "false"
+              report-status:
+                needs: [core-quality]
+                runs-on: ubuntu-26.04
+                permissions:
+                  contents: write
+                steps:
+                  - run: echo hi
+            """.trimIndent(),
+        )
+        val violations = mutableListOf<String>()
+        WorkflowValidator.validateNightlyMutationWorkflow(tempDir, violations)
+        assertTrue(violations.any { "top-level permissions" in it })
+        assertTrue(violations.any { "schedule trigger" in it })
+        assertTrue(violations.any { "must not trigger on pull_request" in it })
+        assertTrue(violations.any { "cache-read-only: true" in it })
+        assertTrue(violations.any { "missing PIT task :enforcer:pitest" in it })
+        assertTrue(violations.any { "inputs.*" in it })
+        assertTrue(violations.any { "needs: [mutation-tests]" in it })
+        assertTrue(violations.any { "issues: write without contents permissions" in it })
+    }
+
     private fun findRepoRoot(): Path {
         var current = Path.of(".").toAbsolutePath().normalize()
         while (!Files.exists(current.resolve(".git"))) {

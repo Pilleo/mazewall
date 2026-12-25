@@ -6,7 +6,7 @@ inputs:
         description: Subcommand to execute (route or security-check)
         required: true
     scope:
-        description: Routing scope when command is route (native-go, mutation, confined, baseline-kernel, or integrations)
+        description: Routing scope when command is route (native-go, confined, baseline-kernel, or integrations)
         required: false
         default: ""
     expected-sha256:
@@ -15,10 +15,10 @@ inputs:
 
 outputs:
     run:
-        description: Whether the gated job should execute (mutation, confined, or baseline-kernel)
+        description: Whether the gated job should execute (confined or baseline-kernel)
         value: ${{ steps.exec.outputs.run }}
     tasks:
-        description: Space-separated Gradle tasks when command is route --scope mutation|baseline-kernel
+        description: Space-separated Gradle tasks when command is route --scope baseline-kernel
         value: ${{ steps.exec.outputs.tasks }}
     verify-baseline:
         description: Whether baseline-kernel must run verify_confined_helper_results.py baseline

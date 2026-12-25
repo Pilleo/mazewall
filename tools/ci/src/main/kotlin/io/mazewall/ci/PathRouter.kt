@@ -4,7 +4,6 @@ internal enum class RoutingScope(
     val cliValue: String,
 ) {
     NATIVE_GO("native-go"),
-    MUTATION("mutation"),
     CONFINED("confined"),
     BASELINE_KERNEL("baseline-kernel"),
     INTEGRATIONS("integrations"),
@@ -14,20 +13,6 @@ internal enum class RoutingScope(
     companion object {
         fun fromCliValue(raw: String): RoutingScope? = entries.firstOrNull { it.cliValue == raw }
     }
-}
-
-internal enum class PitModule(
-    val taskPath: String,
-) {
-    PLATFORM(":platform:pitest"),
-    ENFORCER(":enforcer:pitest"),
-    PROFILER(":profiler:pitest"),
-    PORTALS_RUNTIME(":portals:runtime:pitest"),
-    PORTALS_WORKER(":portals:worker:pitest"),
-    SBOB_SCHEMA(":sbob:schema:pitest"),
-    SBOB_CORE(":sbob:core:pitest"),
-    SBOB_RUNTIME(":sbob:runtime:pitest"),
-    SBOB_AGENT(":sbob:agent:pitest"),
 }
 
 internal enum class BaselineKernelTarget(
@@ -47,7 +32,6 @@ internal data class RoutingDecision(
     val runJvmEnricher: Boolean = false,
     val runIgEnricher: Boolean = false,
     val runConfined: Boolean,
-    val mutationTasks: List<PitModule>,
     val baselineKernelTasks: List<BaselineKernelTarget>,
     val verifyBaselineResults: Boolean,
     val runBuildLogic: Boolean = true,
@@ -63,10 +47,6 @@ internal data class RoutingDecision(
                 "go" to runGo.toString(),
                 "jvm_enricher" to runJvmEnricher.toString(),
                 "ig_enricher" to runIgEnricher.toString(),
-            )
-            RoutingScope.MUTATION -> listOf(
-                "run" to mutationTasks.isNotEmpty().toString(),
-                "tasks" to mutationTasks.joinToString(" ") { it.taskPath },
             )
             RoutingScope.CONFINED -> listOf(
                 "run" to runConfined.toString(),
@@ -93,8 +73,6 @@ internal data class RoutingDecision(
                     "go_run" to runGo.toString(),
                     "jvm_enricher_run" to runJvmEnricher.toString(),
                     "ig_enricher_run" to runIgEnricher.toString(),
-                    "mutation_run" to mutationTasks.isNotEmpty().toString(),
-                    "mutation_tasks" to mutationTasks.joinToString(" ") { it.taskPath },
                     "confined_run" to runConfined.toString(),
                     "baseline_run" to baselineNormalized.isNotEmpty().toString(),
                     "baseline_tasks" to baselineNormalized.joinToString(" ") { it.taskPath },
@@ -112,10 +90,6 @@ internal data class RoutingDecision(
         when (scope) {
             RoutingScope.NATIVE_GO ->
                 "Detected native=$runNative, go=$runGo, jvm_enricher=$runJvmEnricher, ig_enricher=$runIgEnricher ($reason)"
-            RoutingScope.MUTATION -> {
-                val tasksStr = mutationTasks.joinToString(" ") { it.taskPath }.ifEmpty { "<none>" }
-                "Detected mutation targets: run=${mutationTasks.isNotEmpty()}, tasks=$tasksStr ($reason)"
-            }
             RoutingScope.CONFINED ->
                 "Detected confined helper target state: run=$runConfined ($reason)"
             RoutingScope.BASELINE_KERNEL -> {
@@ -127,8 +101,7 @@ internal data class RoutingDecision(
                 "Detected integration targets: build_logic=$runBuildLogic, spring_demos=$runSpringDemos, consumers=$runConsumers, tier_e=$runTierE ($reason)"
             RoutingScope.ALL -> {
                 val baselineStr = normalizedBaselineTasks().joinToString(" ") { it.taskPath }.ifEmpty { "<none>" }
-                val mutationStr = mutationTasks.joinToString(" ") { it.taskPath }.ifEmpty { "<none>" }
-                "CI plan ($reason): native=$runNative, go=$runGo, jvm_enricher=$runJvmEnricher, ig_enricher=$runIgEnricher, confined=$runConfined, baseline=[$baselineStr], mutation=[$mutationStr], integrations=(build_logic=$runBuildLogic, spring_demos=$runSpringDemos, consumers=$runConsumers, tier_e=$runTierE)"
+                "CI plan ($reason): native=$runNative, go=$runGo, jvm_enricher=$runJvmEnricher, ig_enricher=$runIgEnricher, confined=$runConfined, baseline=[$baselineStr], integrations=(build_logic=$runBuildLogic, spring_demos=$runSpringDemos, consumers=$runConsumers, tier_e=$runTierE)"
             }
         }
 
@@ -163,6 +136,7 @@ internal object PathRouter {
     private val CI_TOOL_SAFE_SKIP_EXACT = setOf(
         ".github/workflows/cache-cleanup.yml",
         ".github/workflows/ci-perf-report.yml",
+        ".github/workflows/nightly-mutation.yml",
         ".github/workflows/security-scanners.yml",
         "tools/ci/src/main/kotlin/io/mazewall/ci/MasterCachePruner.kt",
         "tools/ci/src/main/kotlin/io/mazewall/ci/PerfReporter.kt",
@@ -199,7 +173,7 @@ internal object PathRouter {
     private const val JVM_ENRICHER_TRIGGER_PREFIX = "profiler/jvm-enricher/"
     private const val IG_ENRICHER_TRIGGER_PREFIX = "profiler/ig-enricher/"
 
-    private val MUTATION_ALL_PREFIXES = listOf(
+    private val SHARED_CORE_PREFIXES = listOf(
         "platform/",
         "test-support/shared/",
         "test-support/native-fixtures/",
@@ -208,7 +182,7 @@ internal object PathRouter {
         "gradle/",
     )
 
-    private val MUTATION_ALL_EXACT = setOf(
+    private val ROOT_BUILD_FILES_EXACT = setOf(
         "build.gradle.kts",
         "settings.gradle.kts",
         "gradle.properties",
@@ -226,23 +200,6 @@ internal object PathRouter {
     private val PORTALS_RUNTIME_EXACT = setOf(
         "portals/build.gradle.kts",
         "portals/gradle.lockfile",
-    )
-
-    private val MUTATION_SAFE_SKIP_PREFIXES = listOf(
-        "docs/",
-        ".agents/",
-        "demos/",
-        "detekt-rules/",
-        "config/",
-        "infra/",
-        "tests/",
-        "profiler/hotspot-agentless/",
-        "profiler/jvm-enricher/",
-        "profiler/ig-enricher/",
-        "profiler/native/",
-        "profiler-tier-e/",
-        "scripts/",
-        "sbob/",
     )
 
     private val CONFINED_SAFE_SKIP_PREFIXES = listOf(
@@ -298,7 +255,6 @@ internal object PathRouter {
                 runJvmEnricher = true,
                 runIgEnricher = true,
                 runConfined = true,
-                mutationTasks = PitModule.entries,
                 baselineKernelTasks = listOf(BaselineKernelTarget.FULL),
                 verifyBaselineResults = true,
                 reason = diff.reason,
@@ -318,7 +274,6 @@ internal object PathRouter {
         var runSpringDemos = false
         var runConsumers = false
         var runTierE = false
-        val pitSet = linkedSetOf<PitModule>()
         val baselineSet = linkedSetOf<BaselineKernelTarget>()
 
         for (rawPath in paths) {
@@ -329,7 +284,6 @@ internal object PathRouter {
                     runJvmEnricher = true,
                     runIgEnricher = true,
                     runConfined = true,
-                    mutationTasks = PitModule.entries,
                     baselineKernelTasks = listOf(BaselineKernelTarget.FULL),
                     verifyBaselineResults = true,
                     runBuildLogic = true,
@@ -350,7 +304,6 @@ internal object PathRouter {
                 runSpringDemos = true
                 runConsumers = true
                 runTierE = true
-                pitSet.addAll(PitModule.entries)
                 baselineSet.add(BaselineKernelTarget.FULL)
                 continue
             }
@@ -372,7 +325,6 @@ internal object PathRouter {
                 runIgEnricher = true
             }
 
-            pitSet.addAll(classifyMutationPath(rawPath))
             baselineSet.addAll(classifyBaselineKernelPath(rawPath))
             val integrationsFlags = classifyIntegrationsPath(rawPath)
             runBuildLogic = runBuildLogic || integrationsFlags.buildLogic
@@ -385,7 +337,6 @@ internal object PathRouter {
             }
         }
 
-        val orderedMutation = PitModule.entries.filter { it in pitSet }
         val orderedBaseline =
             if (BaselineKernelTarget.FULL in baselineSet) {
                 listOf(BaselineKernelTarget.FULL)
@@ -399,7 +350,6 @@ internal object PathRouter {
             runJvmEnricher = runJvmEnricher,
             runIgEnricher = runIgEnricher,
             runConfined = runConfined,
-            mutationTasks = orderedMutation,
             baselineKernelTasks = orderedBaseline,
             verifyBaselineResults = BaselineKernelTarget.FULL in orderedBaseline,
             runBuildLogic = runBuildLogic,
@@ -428,7 +378,7 @@ internal object PathRouter {
             return IntegrationsFlags(buildLogic = false, springDemos = true, consumers = true, tierE = false)
         }
         if (
-            path in MUTATION_ALL_EXACT ||
+            path in ROOT_BUILD_FILES_EXACT ||
             path.startsWith("detekt-rules/") ||
             path.startsWith("config/") ||
             path.startsWith("profiler/native/include/") ||
@@ -486,8 +436,8 @@ internal object PathRouter {
 
     private fun classifyBaselineKernelPath(path: String): Collection<BaselineKernelTarget> {
         if (
-            path in MUTATION_ALL_EXACT ||
-            MUTATION_ALL_PREFIXES.any(path::startsWith) ||
+            path in ROOT_BUILD_FILES_EXACT ||
+            SHARED_CORE_PREFIXES.any(path::startsWith) ||
             ENFORCER_PREFIXES.any(path::startsWith) ||
             path.startsWith("infra/dev/") ||
             path.startsWith("scripts/")
@@ -527,69 +477,6 @@ internal object PathRouter {
     private fun isCiToolSafeSkip(path: String): Boolean = path in CI_TOOL_SAFE_SKIP_EXACT || CI_TOOL_SAFE_SKIP_PREFIXES.any(path::startsWith)
 
     private fun isNonSourceMarkdown(path: String): Boolean = path.endsWith(".md") && "/src/" !in "/$path"
-
-    private fun classifyMutationPath(path: String): Collection<PitModule> {
-        if (path in MUTATION_ALL_EXACT || MUTATION_ALL_PREFIXES.any(path::startsWith)) {
-            return PitModule.entries
-        }
-        if (path.startsWith("sbob/schema/")) {
-            return listOf(
-                PitModule.PROFILER,
-                PitModule.SBOB_SCHEMA,
-                PitModule.SBOB_CORE,
-                PitModule.SBOB_RUNTIME,
-                PitModule.SBOB_AGENT,
-            )
-        }
-        if (ENFORCER_PREFIXES.any(path::startsWith)) {
-            return listOf(
-                PitModule.ENFORCER,
-                PitModule.PROFILER,
-                PitModule.PORTALS_RUNTIME,
-                PitModule.PORTALS_WORKER,
-                PitModule.SBOB_RUNTIME,
-                PitModule.SBOB_AGENT,
-            )
-        }
-        if (path.startsWith("sbob/annotations/")) {
-            return listOf(PitModule.SBOB_CORE, PitModule.SBOB_RUNTIME, PitModule.SBOB_AGENT)
-        }
-        if (path.startsWith("sbob/core/")) {
-            return listOf(PitModule.SBOB_CORE, PitModule.SBOB_RUNTIME, PitModule.SBOB_AGENT)
-        }
-        if (path.startsWith("sbob/graalvm-feature/") ||
-            path.startsWith("sbob/cli/") ||
-            path.startsWith("sbob/gradle-plugin/") ||
-            path.startsWith("sbob/spring-boot/") ||
-            path.startsWith("integrations/spring/") ||
-            path.startsWith("portals/codegen/")
-        ) {
-            return emptyList()
-        }
-        if (path.startsWith("sbob/runtime/")) {
-            return listOf(PitModule.SBOB_RUNTIME, PitModule.SBOB_AGENT)
-        }
-        if (path.startsWith("sbob/agent/")) {
-            return listOf(PitModule.SBOB_AGENT)
-        }
-        if (
-            path == "profiler/native/tests/TierEAllTargetWorkload.java" ||
-            path.startsWith("test-support/containers/") ||
-            isKotlinProfilerPath(path)
-        ) {
-            return listOf(PitModule.PROFILER)
-        }
-        if (path.startsWith("portals/runtime/") || path in PORTALS_RUNTIME_EXACT) {
-            return listOf(PitModule.PORTALS_RUNTIME, PitModule.PORTALS_WORKER)
-        }
-        if (path.startsWith("portals/worker/")) {
-            return listOf(PitModule.PORTALS_WORKER)
-        }
-        if (path in SAFE_SKIP_EXACT || MUTATION_SAFE_SKIP_PREFIXES.any(path::startsWith)) {
-            return emptyList()
-        }
-        return PitModule.entries
-    }
 
     private fun triggersConfined(path: String): Boolean {
         if (path == "profiler/native/CMakeLists.txt" ||

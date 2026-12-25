@@ -333,9 +333,6 @@ internal object PerfReporter {
         addLaneP90Check(checks, laneStats, "Baseline Privileged Kernel", thresholds.baselineKernelP90WarnSeconds)
         addLaneP90Check(checks, laneStats, "Core Host Quality", thresholds.coreQualityP90WarnSeconds)
         addLaneP90Check(checks, laneStats, "Integrations, Demos & Packaged Consumers", thresholds.integrationsP90WarnSeconds)
-        addLaneP90Check(checks, laneStats, "Mutation Validation (core)", 600L)
-        addLaneP90Check(checks, laneStats, "Mutation Validation (portals)", 600L)
-        addLaneP90Check(checks, laneStats, "Mutation Validation (sbob)", 600L)
         addLaneP90Check(checks, laneStats, "Confined Helper Kernel", 600L)
 
         if (preCommitStats != null) {
