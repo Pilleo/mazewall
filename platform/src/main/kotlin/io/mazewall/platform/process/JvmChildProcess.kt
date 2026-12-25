@@ -2,7 +2,9 @@ package io.mazewall.platform.process
 
 import io.mazewall.platform.lifecycle.MazewallInternal
 import java.io.BufferedReader
+import java.io.File
 import java.io.IOException
+import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -37,7 +39,17 @@ public data class JvmChildSpec(
      * taken from the broker runtime.
      */
     val classpath: String? = null,
-    val modulePath: String? = null,
+    /**
+     * Optional JPMS `--module-path` entries for launching modular children via
+     * `-m <mainModule>/<mainClass>`. When non-empty, [classpath] must be `null`.
+     */
+    val modulePath: List<Path> = emptyList(),
+    /**
+     * Optional explicit module names passed to `--enable-native-access=<names>`.
+     * Replaces `ALL-UNNAMED` and emits `--illegal-native-access=deny`.
+     */
+    val nativeAccessModules: List<String> = emptyList(),
+    /** Optional JPMS module name used with [modulePath] to emit `-m <mainModule>/<mainClass>`. */
     val mainModule: String? = null,
 )
 
@@ -64,40 +76,33 @@ public object JvmChildProcess {
         )
 
     public fun commandLine(spec: JvmChildSpec): List<String> {
+        require(spec.modulePath.isEmpty() || spec.classpath == null) {
+            "JvmChildSpec cannot specify both modulePath and classpath"
+        }
+        require(spec.mainModule == null || spec.modulePath.isNotEmpty()) {
+            "JvmChildSpec.mainModule requires a non-empty modulePath"
+        }
+        require(spec.enableNativeAccess || spec.nativeAccessModules.isEmpty()) {
+            "JvmChildSpec.nativeAccessModules requires enableNativeAccess = true"
+        }
+        require(spec.nativeAccessModules.all { it.isNotBlank() && ',' !in it }) {
+            "JvmChildSpec.nativeAccessModules entries must be non-blank module names without commas"
+        }
         val javaBin = System.getProperty("java.home") + "/bin/java"
         val args = mutableListOf<String>()
         args.add(javaBin)
-        if (spec.mainModule != null) {
-            val mp =
-                requireNotNull(spec.modulePath ?: System.getProperty("jdk.module.path")?.takeIf { it.isNotBlank() }) {
-                    "mainModule requires modulePath"
-                }
-            if (spec.enableNativeAccess) {
-                args.add("--enable-native-access=io.mazewall.platform")
-                args.add("--illegal-native-access=deny")
-                args.add("--sun-misc-unsafe-memory-access=deny")
-            }
-            args.add("-Xmx" + spec.maxHeap.removePrefix("-Xmx"))
-            if (spec.disableJvmci) {
-                args.add("-XX:+UnlockExperimentalVMOptions")
-                args.add("-XX:-EnableJVMCI")
-                args.add("-XX:-UseJVMCICompiler")
-            }
-            args.addAll(selectedJavaAgents(spec.javaAgents))
-            args.addAll(spec.extraJvmArgs)
-            args.add("--module-path=$mp")
-            if (!spec.classpath.isNullOrBlank()) {
-                args.add("-cp")
-                args.add(spec.classpath)
-            }
-            args.add("-m")
-            args.add("${spec.mainModule}/${spec.mainClass}")
-            args.addAll(spec.mainArgs)
-            return args
-        }
-        val classpath = spec.classpath ?: System.getProperty("java.class.path")
         if (spec.enableNativeAccess) {
-            args.add("--enable-native-access=ALL-UNNAMED")
+            if (spec.nativeAccessModules.isNotEmpty()) {
+                args.add("--enable-native-access=" + spec.nativeAccessModules.joinToString(","))
+                args.add("--illegal-native-access=deny")
+                if (spec.mainModule == "io.mazewall.enforcer") {
+                    args.add("--sun-misc-unsafe-memory-access=deny")
+                }
+            } else if (spec.modulePath.isEmpty()) {
+                args.add("--enable-native-access=ALL-UNNAMED")
+            } else {
+                args.add("--illegal-native-access=deny")
+            }
         }
         args.add("-Xmx" + spec.maxHeap.removePrefix("-Xmx"))
         if (spec.disableJvmci) {
@@ -111,12 +116,37 @@ public object JvmChildProcess {
         }
         args.addAll(selectedJavaAgents(spec.javaAgents))
         args.addAll(spec.extraJvmArgs)
-        args.add("-cp")
-        args.add(classpath)
-        args.add(spec.mainClass)
+        if (spec.modulePath.isNotEmpty()) {
+            val mp = spec.modulePath.joinToString(File.pathSeparator) { it.toString() }
+            if (spec.mainModule == "io.mazewall.enforcer") {
+                args.add("--module-path=$mp")
+            } else {
+                args.add("--module-path")
+                args.add(mp)
+            }
+            args.add("-m")
+            args.add(resolveModuleEntry(spec))
+        } else {
+            val classpath = spec.classpath ?: System.getProperty("java.class.path")
+            args.add("-cp")
+            args.add(classpath)
+            args.add(spec.mainClass)
+        }
         args.addAll(spec.mainArgs)
         return args
     }
+
+    private fun resolveModuleEntry(spec: JvmChildSpec): String =
+        when {
+            spec.mainModule != null -> {
+                require(spec.mainModule.isNotBlank() && '/' !in spec.mainModule) {
+                    "invalid JvmChildSpec.mainModule: ${spec.mainModule}"
+                }
+                "${spec.mainModule}/${spec.mainClass}"
+            }
+            '/' in spec.mainClass -> spec.mainClass
+            else -> throw IllegalArgumentException("JvmChildSpec.modulePath requires mainModule or 'module/mainClass'")
+        }
 
     public fun start(
         launcher: ProcessLauncher,

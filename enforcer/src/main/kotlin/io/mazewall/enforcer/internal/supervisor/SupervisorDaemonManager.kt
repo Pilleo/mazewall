@@ -425,8 +425,9 @@ internal class SupervisorDaemonManager
             },
             maxHeap = "64m",
             javaAgents = JavaAgentSelection.JacocoOnly,
-            classpath = if (enforcerModule != null) "" else null,
-            modulePath = modulePath,
+            classpath = null,
+            modulePath = modulePath?.split(java.io.File.pathSeparator)?.filter(String::isNotBlank)?.map(java.nio.file.Path::of).orEmpty(),
+            nativeAccessModules = if (enforcerModule != null) listOf("io.mazewall.platform") else emptyList(),
             mainModule = enforcerModule,
             extraJvmArgs = JvmChildProcess.HARDENED_DAEMON_JVM_ARGS + SupervisorPrewarmBudget.childArguments(System.getProperty(SupervisorPrewarmBudget.PROPERTY)),
         )

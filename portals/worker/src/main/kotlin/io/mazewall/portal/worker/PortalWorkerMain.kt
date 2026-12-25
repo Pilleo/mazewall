@@ -21,6 +21,8 @@ import io.mazewall.portal.spi.PortalWorkerArgs
 import io.mazewall.portal.spi.PortalWorkerReady
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalRequestWriter
+import java.io.File
+import java.net.URLClassLoader
 import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -98,6 +100,7 @@ public object PortalWorkerMain {
         val bundle: Path?,
         val expectedGeneration: String?,
         val auditCanary: Path?,
+        val guestClasspath: List<Path> = emptyList(),
     )
 
     internal interface WorkerStartupChannel {
@@ -128,6 +131,10 @@ public object PortalWorkerMain {
         val preExec = parsePreExecArgs(args)
         val idleTimeoutMs = parseIdleTimeoutMs(property("io.mazewall.portal.worker.idleTimeoutMs"))
         val rawConfig = RawPortalWorkerBootstrap.parse(args, property("io.mazewall.portal.worker.dispatchers"))
+        val guestClasspath = PortalWorkerGuestClasspath.parse(args)
+        require(guestClasspath.isEmpty() || rawConfig == null) {
+            "raw portal worker cannot be combined with ${PortalWorkerArgs.GUEST_CLASSPATH}"
+        }
         val parentSession =
             PortalWorkerArgs.optionalValue(
                 args = args,
@@ -152,6 +159,7 @@ public object PortalWorkerMain {
                 bundle = bundle,
                 expectedGeneration = parent.expectedGeneration,
                 auditCanary = parseAuditCanary(args),
+                guestClasspath = guestClasspath,
             ),
         )
     }
@@ -301,13 +309,22 @@ public object PortalWorkerMain {
         val transport = ChannelWorkerTransport(channel, plan.idleTimeoutMs)
         var startup: RequiredStartup? = null
         var rawHandle: RawPortalDispatcherHandle? = null
+        var guestLoader: URLClassLoader? = null
         io.mazewall.platform.fd.ResourceRetirement.runWithCleanup(
             action = {
                 runWorker(
                     transport,
                     receiptLifetime = receiptLifetime,
                     authorizeParent = {
-                        startup = authorizeRequiredStartup(args, plan.group, startupChannel, maxOpenFiles, preExecLandlock, plan.rawConfig)
+                        startup = authorizeRequiredStartup(
+                            args = args,
+                            group = plan.group,
+                            channel = startupChannel,
+                            maxOpenFiles = maxOpenFiles,
+                            preExecLandlock = preExecLandlock,
+                            rawConfig = plan.rawConfig,
+                            guestClasspath = plan.guestClasspath,
+                        )
                     },
                     installContainment = installContainment,
                     requiredPolicy = requiredPolicy,
@@ -318,6 +335,8 @@ public object PortalWorkerMain {
                             group = plan.group,
                             auditCanary = plan.auditCanary,
                             maxResponseBytes = startup?.maxResponseBytes ?: PortalFrame.MAX_PAYLOAD,
+                            guestClasspath = plan.guestClasspath,
+                            onGuestLoader = { guestLoader = it },
                         ) { rawHandle = it }
                     },
                     publishReady = {
@@ -334,6 +353,7 @@ public object PortalWorkerMain {
             },
             cleanup = {
                 attempt { rawHandle?.closeable?.close() }
+                attempt { guestLoader?.close() }
             },
         )
     }
@@ -343,23 +363,38 @@ public object PortalWorkerMain {
         group: String?,
         auditCanary: Path?,
         maxResponseBytes: Int,
+        guestClasspath: List<Path> = emptyList(),
+        onGuestLoader: (URLClassLoader) -> Unit = {},
         onRawHandle: (RawPortalDispatcherHandle) -> Unit,
     ): PortalWorkerDispatcher {
         auditCanary?.let(::verifyAuditCanary)
         if (rawConfig != null) {
+            require(guestClasspath.isEmpty()) {
+                "raw portal worker cannot be combined with ${PortalWorkerArgs.GUEST_CLASSPATH}"
+            }
             return RawPortalWorkerBootstrap
                 .createDispatcher(rawConfig, PortalWorkerMain::class.java.classLoader, maxResponseBytes)
                 .also(onRawHandle)
                 .dispatcher
         }
-        val builder = PortalDispatcherTable.Builder()
-        val _ = bootstrapWorkerDispatchers(
-            builder,
-            System.getProperty("io.mazewall.portal.worker.dispatchers"),
-            PortalWorkerMain::class.java.classLoader,
-            group,
-        )
-        val dispatcherTable = builder.build()
+        val parentLoader = PortalWorkerMain::class.java.classLoader
+        val dispatcherTable =
+            if (guestClasspath.isEmpty()) {
+                buildDispatcherTable(parentLoader, group)
+            } else {
+                val urls = guestClasspath.map { it.toUri().toURL() }.toTypedArray()
+
+                // SUPPRESSION-RATIONALE: [ownership-transfer] Rolled back on failure or transferred to caller via onGuestLoader for cleanup.
+                @Suppress("MissingUseCall")
+                val childLoader = URLClassLoader(urls, parentLoader)
+                io.mazewall.platform.fd.ResourceRetirement
+                    .runWithRollback(
+                        action = {
+                            buildDispatcherTable(childLoader, group)
+                        },
+                        rollback = { childLoader.close() },
+                    ).also { onGuestLoader(childLoader) }
+            }
         return PortalWorkerDispatcher { method, payload, fds ->
             PortalRequestWriter.withReplyLimit(maxResponseBytes) {
                 when (method) {
@@ -371,6 +406,20 @@ public object PortalWorkerMain {
                 }
             }
         }
+    }
+
+    private fun buildDispatcherTable(
+        loader: ClassLoader,
+        group: String?,
+    ): PortalDispatcherTable {
+        val builder = PortalDispatcherTable.Builder()
+        val _ = bootstrapWorkerDispatchers(
+            builder,
+            System.getProperty("io.mazewall.portal.worker.dispatchers"),
+            loader,
+            group,
+        )
+        return builder.build()
     }
 
     internal fun verifyAuditCanary(path: Path) {
@@ -410,7 +459,7 @@ public object PortalWorkerMain {
         val checkLaunch: (io.mazewall.portal.spi.PortalLaunchContract, Long, Boolean) -> Unit = ::verifyLaunchContract,
         val measureResources: (Long, Boolean, Int?, Boolean) -> String = ::measureStartupResources,
         val captureGeneration: (Array<String>, String?, RawPortalWorkerConfig?) -> io.mazewall.portal.spi.PortalWorkerGeneration = { a, g, r ->
-            captureRequiredGeneration(a, g, r)
+            captureRequiredGeneration(a, g, r, guestClasspath = PortalWorkerGuestClasspath.parse(a))
         },
     )
 
@@ -422,7 +471,11 @@ public object PortalWorkerMain {
         preExecLandlock: Boolean,
         rawConfig: RawPortalWorkerConfig?,
         hooks: StartupHooks = StartupHooks(),
+        guestClasspath: List<Path> = emptyList(),
     ): RequiredStartup? {
+        require(guestClasspath.isEmpty() || rawConfig == null) {
+            "raw portal worker cannot be combined with ${PortalWorkerArgs.GUEST_CLASSPATH}"
+        }
         val session =
             PortalWorkerArgs.optionalValue(
                 args = args,
@@ -633,7 +686,7 @@ public object PortalWorkerMain {
         args: Array<String>,
         group: String?,
         rawConfig: RawPortalWorkerConfig?,
-        classpath: String = System.getProperty("java.class.path"),
+        classpath: String = PortalWorkerGuestClasspath.combineWithBootPath(emptyList()),
         classLoader: ClassLoader = PortalWorkerMain::class.java.classLoader,
         loadManifests: (ClassLoader) -> List<io.mazewall.portal.PortalServiceManifest> =
             io.mazewall.portal.spi.PortalServiceManifestCatalog::load,
@@ -641,15 +694,31 @@ public object PortalWorkerMain {
             RawPortalWorkerBootstrap::captureGeneration,
         captureStandard: (String, Path?, List<io.mazewall.portal.PortalServiceManifest>) -> io.mazewall.portal.spi.PortalWorkerGeneration =
             io.mazewall.portal.spi.PortalWorkerGeneration::capture,
+        guestClasspath: List<Path> = emptyList(),
+        readGuestManifests: (String) -> List<io.mazewall.portal.PortalServiceManifest> =
+            io.mazewall.portal.spi.PortalWorkerGeneration::readManifests,
     ): io.mazewall.portal.spi.PortalWorkerGeneration {
+        val effectiveClasspath =
+            if (guestClasspath.isEmpty() || classpath != PortalWorkerGuestClasspath.combineWithBootPath(emptyList())) {
+                classpath
+            } else {
+                PortalWorkerGuestClasspath.combineWithBootPath(guestClasspath)
+            }
         val actual =
             if (rawConfig != null) {
-                captureRaw(classpath, rawConfig, classLoader)
+                captureRaw(effectiveClasspath, rawConfig, classLoader)
             } else {
                 val (_, bundle) = parseGenerationSelectors(args, rawConfig = null, enforceStrict = true)
-                val manifests = loadManifests(classLoader).filter { group == null || it.isolationGroup == group }
+                val manifests =
+                    (
+                        if (guestClasspath.isNotEmpty()) {
+                            readGuestManifests(guestClasspath.joinToString(File.pathSeparator) { it.toString() })
+                        } else {
+                            loadManifests(classLoader)
+                        }
+                    ).filter { group == null || it.isolationGroup == group }
                 require(group == null || manifests.isNotEmpty()) { "required worker group has no real manifest" }
-                captureStandard(classpath, bundle, manifests)
+                captureStandard(effectiveClasspath, bundle, manifests)
             }
         val expectedGeneration =
             PortalWorkerArgs.requiredValue(args, PortalWorkerArgs.WORKER_GENERATION, "missing or duplicate required worker generation")

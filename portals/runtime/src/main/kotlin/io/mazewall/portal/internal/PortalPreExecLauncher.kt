@@ -65,6 +65,8 @@ internal object PortalPreExecLauncher {
             "-XX:OnError=",
             "-XX:OnOutOfMemoryError=",
             "--patch-module",
+            "--enable-native-access",
+            "--illegal-native-access",
             "-XX:+EnableJVMCI",
             "-XX:+UseJVMCICompiler",
             "--class-path=",
@@ -168,10 +170,16 @@ internal object PortalPreExecLauncher {
         logNewExec: Boolean,
         extraReadOnlyPaths: Collection<Path> = emptyList(),
     ): PreExecLandlockLaunchResult {
-        val classpath = requireNotNull(spec.classpath) { "pre-exec worker requires curated classpath" }
+        require(spec.modulePath.isNotEmpty()) {
+            "pre-exec worker requires a valid JPMS modulePath"
+        }
+        require(spec.nativeAccessModules.none { it == "ALL-UNNAMED" }) {
+            "pre-exec worker must not grant native access to ALL-UNNAMED"
+        }
+        val modulePath = spec.modulePath.joinToString(File.pathSeparator) { it.toString() }
         val hardenedSpec = spec.copy(extraJvmArgs = buildPreExecJvmArgs(spec.extraJvmArgs))
         val initialCommand = JvmChildProcess.commandLine(hardenedSpec)
-        val readOnlyPaths = resolvePreExecReadOnlyPaths(classpath, workerBundle, extraReadOnlyPaths)
+        val readOnlyPaths = resolvePreExecReadOnlyPaths(modulePath, workerBundle, extraReadOnlyPaths)
         val context = materializeLaunchContext(initialCommand, preparation)
         return PreExecLandlockLauncher.start(
             PreExecLandlockLaunchRequest(

@@ -1,0 +1,146 @@
+package io.mazewall.portal.internal
+
+import io.mazewall.platform.process.JavaAgentSelection
+import io.mazewall.platform.process.JvmChildSpec
+import io.mazewall.portal.spi.PortalGenerationMeasurement
+import io.mazewall.portal.spi.PortalMeasurementBudget
+import io.mazewall.portal.spi.PortalWorkerArgs
+import io.mazewall.portal.spi.PortalWorkerGeneration
+import io.mazewall.portal.spi.PortalWorkerLaunch
+import io.mazewall.portal.spi.RawPortalLaunchSpec
+import io.mazewall.portal.spi.WorkerBundleMaterializer
+import java.io.File
+import java.lang.module.FindException
+import java.lang.module.ModuleFinder
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+
+internal data class WorkerClasspathSplit(
+    val modulePath: List<Path>,
+    val guestClasspath: List<Path>,
+)
+
+/**
+ * Separates the 5 trusted named Mazewall runtime modules (`--module-path`) from all other
+ * JARs/entries (`--guest-classpath`), preserving original entry order in each partition.
+ */
+internal object PortalWorkerModulePath {
+    const val WORKER_MODULE: String = "io.mazewall.portal.worker"
+    const val WORKER_MAIN_CLASS: String = "io.mazewall.portal.worker.PortalWorkerMain"
+
+    val NATIVE_ACCESS_MODULES: List<String> =
+        listOf(
+            "io.mazewall.platform",
+            "io.mazewall.enforcer",
+        )
+
+    val REQUIRED_MODULES: Set<String> =
+        setOf(
+            "io.mazewall.platform",
+            "io.mazewall.enforcer",
+            "io.mazewall.portal.runtime",
+            WORKER_MODULE,
+            "kotlin.stdlib",
+        )
+
+    /**
+     * Returns `null` when [entries] do not contain all 5 trusted named modules.
+     * Throws [IllegalArgumentException] if a trusted module name appears more than once.
+     */
+    fun partitionOrNull(entries: List<Path>): WorkerClasspathSplit? {
+        val seenTrusted = LinkedHashMap<String, Path>()
+        val moduleEntries = ArrayList<Path>()
+        val guestEntries = ArrayList<Path>()
+        for (entry in entries) {
+            val moduleName = readExplicitModuleName(entry)
+            if (moduleName != null && moduleName in REQUIRED_MODULES) {
+                require(seenTrusted.put(moduleName, entry) == null) {
+                    "duplicate trusted Mazewall runtime module '$moduleName': $entry"
+                }
+                moduleEntries.add(entry)
+            } else {
+                guestEntries.add(entry)
+            }
+        }
+        return if (seenTrusted.keys == REQUIRED_MODULES) {
+            WorkerClasspathSplit(moduleEntries, guestEntries)
+        } else {
+            null
+        }
+    }
+
+    fun requireModuleSplit(classpath: String): WorkerClasspathSplit {
+        val entries = classpath.split(File.pathSeparatorChar).filter(String::isNotBlank).map(Path::of)
+        return requireNotNull(partitionOrNull(entries)) {
+            "pre-exec portal worker launch requires a valid JPMS module path containing: " +
+                REQUIRED_MODULES.joinToString()
+        }
+    }
+
+    fun guestClasspathArgs(guestClasspath: List<Path>): List<String> =
+        if (guestClasspath.isNotEmpty()) {
+            listOf(PortalWorkerArgs.GUEST_CLASSPATH, guestClasspath.joinToString(File.pathSeparator) { it.toString() })
+        } else {
+            emptyList()
+        }
+
+    fun measureGeneration(
+        classpath: String,
+        moduleSplit: WorkerClasspathSplit?,
+        guestClasspath: List<Path>,
+        rawLaunch: RawPortalLaunchSpec?,
+        workerLaunch: PortalWorkerLaunch?,
+        budget: PortalMeasurementBudget,
+    ): PortalWorkerGeneration =
+        when {
+            rawLaunch != null -> {
+                val attestedRuntime = moduleSplit?.modulePath?.joinToString(File.pathSeparator) ?: classpath
+                PortalWorkerGeneration.captureRaw(attestedRuntime, rawLaunch.handlerClassName, rawLaunch.handlerClasspath, budget)
+            }
+            moduleSplit != null && (workerLaunch == null || workerLaunch.measurement === PortalGenerationMeasurement.Actual) -> {
+                workerLaunch?.let { WorkerBundleMaterializer.verifyLaunch(it.artifact, classpath, budget) }
+                val attestedClasspath = (moduleSplit.modulePath + guestClasspath).joinToString(File.pathSeparator)
+                val manifests = workerLaunch?.manifests ?: PortalWorkerGeneration.readManifests(attestedClasspath, budget)
+                PortalWorkerGeneration.capture(attestedClasspath, workerLaunch?.artifact?.path, manifests, workerLaunch?.artifact?.sha256, budget)
+            }
+            else -> (workerLaunch?.measurement ?: PortalGenerationMeasurement.Actual).measure(classpath, workerLaunch, budget)
+        }
+
+    fun childSpec(
+        mainArgs: List<String>,
+        maxHeap: String,
+        classpath: String,
+        moduleSplit: WorkerClasspathSplit?,
+        extraJvmArgs: List<String>,
+    ): JvmChildSpec =
+        JvmChildSpec(
+            mainClass = WORKER_MAIN_CLASS,
+            mainArgs = mainArgs,
+            maxHeap = maxHeap,
+            javaAgents = JavaAgentSelection.None,
+            classpath = if (moduleSplit == null) classpath else null,
+            modulePath = moduleSplit?.modulePath.orEmpty(),
+            nativeAccessModules = if (moduleSplit != null) NATIVE_ACCESS_MODULES else emptyList(),
+            mainModule = if (moduleSplit != null) WORKER_MODULE else null,
+            extraJvmArgs = extraJvmArgs,
+        )
+
+    private fun readExplicitModuleName(entry: Path): String? {
+        val isJar =
+            Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS) &&
+                entry.fileName.toString().endsWith(".jar", ignoreCase = true)
+        if (!isJar) return null
+        return try {
+            val descriptor =
+                ModuleFinder
+                    .of(entry)
+                    .findAll()
+                    .singleOrNull()
+                    ?.descriptor()
+            descriptor?.takeUnless { it.isAutomatic }?.name()
+        } catch (_: FindException) {
+            null
+        }
+    }
+}

@@ -8,7 +8,6 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Deadline
-import io.mazewall.platform.process.JavaAgentSelection
 import io.mazewall.platform.process.JvmChildProcess
 import io.mazewall.platform.process.JvmChildSpec
 import io.mazewall.platform.process.JvmLaunchPreparation
@@ -24,7 +23,6 @@ import io.mazewall.portal.PortalWorkerProfile
 import io.mazewall.portal.spi.CleanupCollector
 import io.mazewall.portal.spi.PortalChannel
 import io.mazewall.portal.spi.PortalGenerationCaptures
-import io.mazewall.portal.spi.PortalGenerationMeasurement
 import io.mazewall.portal.spi.PortalLaunchContract
 import io.mazewall.portal.spi.PortalMeasurementBudget
 import io.mazewall.portal.spi.PortalParentAuthorization
@@ -37,6 +35,7 @@ import io.mazewall.portal.spi.PortalWorkerLaunch
 import io.mazewall.portal.spi.PortalWorkerReady
 import io.mazewall.portal.spi.RawPortalLaunchSpec
 import io.mazewall.portal.spi.RawPortalProtocol
+import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
@@ -317,12 +316,10 @@ internal class WorkerLaunchPreparer(
         active: () -> Boolean,
     ): PreparedWorkerLaunch {
         val classpath = requireWorkerClasspath(workerClasspath)
+        val moduleSplit = if (canaries.landlock != null) PortalWorkerModulePath.requireModuleSplit(classpath) else null
+        val guestClasspath = if (moduleSplit != null && rawLaunch == null) moduleSplit.guestClasspath else emptyList()
         val generation = generationCaptures.measure(deadline, active) { budget ->
-            if (rawLaunch != null) {
-                PortalWorkerGeneration.captureRaw(classpath, rawLaunch.handlerClassName, rawLaunch.handlerClasspath, budget)
-            } else {
-                (workerLaunch?.measurement ?: PortalGenerationMeasurement.Actual).measure(classpath, workerLaunch, budget)
-            }
+            PortalWorkerModulePath.measureGeneration(classpath, moduleSplit, guestClasspath, rawLaunch, workerLaunch, budget)
         }
         val group = workerLaunch?.manifests?.firstOrNull()?.isolationGroup
         val mode: LaunchMode
@@ -337,6 +334,8 @@ internal class WorkerLaunchPreparer(
             val (process, preExec) = startDirectWorker(
                 checkNotNull(endpoint),
                 classpath,
+                moduleSplit,
+                guestClasspath,
                 generation,
                 group,
                 canaries,
@@ -388,6 +387,8 @@ internal class WorkerLaunchPreparer(
     private fun startDirectWorker(
         endpoint: PrivateUnixEndpoint,
         classpath: String,
+        moduleSplit: WorkerClasspathSplit?,
+        guestClasspath: List<Path>,
         generation: PortalWorkerGeneration,
         group: String?,
         canaries: WorkerCanaries,
@@ -396,6 +397,7 @@ internal class WorkerLaunchPreparer(
         active: () -> Boolean,
     ): Pair<PortalWorkerLaunchHandle, PreExecLaunchMetadata?> {
         val preExecArgs = canaries.landlock?.let { listOf("--pre-exec-landlock", "--landlock-canary", it.toString()) }.orEmpty()
+        val guestArgs = PortalWorkerModulePath.guestClasspathArgs(guestClasspath)
         val rawArgs =
             rawLaunch
                 ?.let { raw ->
@@ -403,7 +405,7 @@ internal class WorkerLaunchPreparer(
                     RawPortalProtocol.RAW_HANDLER_ARG,
                     raw.handlerClassName,
                     RawPortalProtocol.RAW_CLASSPATH_ARG,
-                    raw.handlerClasspath.joinToString(java.io.File.pathSeparator) { it.toString() },
+                    raw.handlerClasspath.joinToString(File.pathSeparator) { it.toString() },
                 )
             }.orEmpty()
         val generationArgs = listOf("--worker-generation", "${generation.inputs}:${generation.manifests}:${generation.runtime}") +
@@ -413,22 +415,31 @@ internal class WorkerLaunchPreparer(
                 ?.path
                 ?.let { listOf("--worker-bundle", it.toString()) }
                 .orEmpty()
-        val spec = JvmChildSpec(
-            mainClass = "io.mazewall.portal.worker.PortalWorkerMain",
-            mainArgs = listOf(endpoint.path) +
-                workerProfile.resourceArguments() +
-                listOf("--parent-session", parentSession, "--parent-timeout-ms", limits.startupTimeoutMs.toString(), "--launch-contract", launchContract.argument()) +
-                generationArgs +
-                canaries.audit?.let { listOf("--audit-canary", it.toString()) }.orEmpty() +
-                preExecArgs +
-                rawArgs,
-            maxHeap = workerProfile.maxHeapBytes?.toString() ?: "64m",
-            javaAgents = JavaAgentSelection.None,
-            classpath = classpath,
-            extraJvmArgs = launchProfile.jvmArgs,
-        )
+        val spec =
+            PortalWorkerModulePath.childSpec(
+                mainArgs = listOf(endpoint.path) +
+                    workerProfile.resourceArguments() +
+                    listOf("--parent-session", parentSession, "--parent-timeout-ms", limits.startupTimeoutMs.toString(), "--launch-contract", launchContract.argument()) +
+                    generationArgs +
+                    canaries.audit?.let { listOf("--audit-canary", it.toString()) }.orEmpty() +
+                    preExecArgs +
+                    guestArgs +
+                    rawArgs,
+                maxHeap = workerProfile.maxHeapBytes?.toString() ?: "64m",
+                classpath = classpath,
+                moduleSplit = moduleSplit,
+                extraJvmArgs = launchProfile.jvmArgs,
+            )
         val landlockCanary = canaries.landlock ?: return launchLegacyWorker(spec, deadline, active) to null
-        return launchPreExecWorker(spec, classpath, landlockCanary, hasAudit = canaries.audit != null, deadline, active)
+        return launchPreExecWorker(
+            spec = spec,
+            moduleSplit = checkNotNull(moduleSplit),
+            guestClasspath = guestClasspath,
+            landlockCanary = landlockCanary,
+            hasAudit = canaries.audit != null,
+            deadline = deadline,
+            active = active,
+        )
     }
 
     private fun launchLegacyWorker(
@@ -445,7 +456,8 @@ internal class WorkerLaunchPreparer(
 
     private fun launchPreExecWorker(
         spec: JvmChildSpec,
-        classpath: String,
+        moduleSplit: WorkerClasspathSplit,
+        guestClasspath: List<Path>,
         landlockCanary: Path,
         hasAudit: Boolean,
         deadline: Deadline,
@@ -462,7 +474,7 @@ internal class WorkerLaunchPreparer(
                         preparation = launchProfile.preparation,
                         workerBundle = workerBundle,
                         logNewExec = hasAudit,
-                        extraReadOnlyPaths = rawLaunch?.handlerClasspath.orEmpty(),
+                        extraReadOnlyPaths = guestClasspath + rawLaunch?.handlerClasspath.orEmpty(),
                     ).also { launchResult = it }
                     .process
             }
@@ -471,7 +483,7 @@ internal class WorkerLaunchPreparer(
             PreExecLaunchMetadata(
                 landlockCanary = landlockCanary,
                 policyBaseline = PortalWorkerReady.preExecBaselineForAbi(resolvedLaunch.landlockAbi),
-                resolvedClasspath = classpath,
+                resolvedClasspath = moduleSplit.modulePath.joinToString(File.pathSeparator) { it.toString() },
                 workerBundle = workerBundle,
             )
         return DirectPortalWorkerLaunch(launchedProcess) to metadata

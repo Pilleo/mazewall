@@ -17,6 +17,7 @@ public object PortalWorkerArgs {
     public const val WORKER_GROUP: String = "--worker-group"
     public const val WORKER_BUNDLE: String = "--worker-bundle"
     public const val WORKER_GENERATION: String = "--worker-generation"
+    public const val GUEST_CLASSPATH: String = "--guest-classpath"
     public const val AUDIT_CANARY: String = "--audit-canary"
     public const val WORKER_MAX_OPEN_FILES: String = PortalOpenFileLimit.ARGUMENT
 

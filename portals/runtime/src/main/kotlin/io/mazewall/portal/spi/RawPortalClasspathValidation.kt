@@ -76,7 +76,7 @@ public object RawPortalClasspathValidation {
         return entry.toAbsolutePath().normalize()
     }
 
-    internal fun requireNoSymlinkChain(path: Path) {
+    public fun requireNoSymlinkChain(path: Path) {
         var component: Path? = path
         while (component != null) {
             require(!Files.isSymbolicLink(component)) {

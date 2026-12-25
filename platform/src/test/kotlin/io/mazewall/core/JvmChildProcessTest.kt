@@ -10,6 +10,7 @@ import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
@@ -65,8 +66,8 @@ class JvmChildProcessTest {
                 mainClass = "io.mazewall.enforcer.internal.supervisor.SupervisorDaemon",
                 mainArgs = listOf("/tmp/sock", "--confined-read-v1"),
                 javaAgents = JavaAgentSelection.None,
-                classpath = "",
-                modulePath = "/opt/platform.jar:/opt/enforcer.jar",
+                modulePath = listOf(Path.of("/opt/platform.jar"), Path.of("/opt/enforcer.jar")),
+                nativeAccessModules = listOf("io.mazewall.platform"),
                 mainModule = "io.mazewall.enforcer",
             )
         val cmd = JvmChildProcess.commandLine(spec)
@@ -80,6 +81,39 @@ class JvmChildProcessTest {
         assertTrue(mIndex >= 0)
         assertEquals("io.mazewall.enforcer/io.mazewall.enforcer.internal.supervisor.SupervisorDaemon", cmd[mIndex + 1])
         assertEquals(listOf("/tmp/sock", "--confined-read-v1"), cmd.subList(mIndex + 2, cmd.size))
+    }
+
+    @Test
+    fun `commandLine uses modulePath and scoped native access without ALL-UNNAMED or classpath`() {
+        val spec =
+            JvmChildSpec(
+                mainClass = "io.mazewall.portal.worker.PortalWorkerMain",
+                mainModule = "io.mazewall.portal.worker",
+                modulePath = listOf(Path.of("/opt/platform.jar"), Path.of("/opt/worker.jar")),
+                nativeAccessModules = listOf("io.mazewall.platform", "io.mazewall.enforcer"),
+                javaAgents = JavaAgentSelection.None,
+            )
+        val cmd = JvmChildProcess.commandLine(spec)
+        assertTrue(cmd.contains("--enable-native-access=io.mazewall.platform,io.mazewall.enforcer"))
+        assertTrue(cmd.contains("--illegal-native-access=deny"))
+        assertFalse(cmd.any { it.contains("ALL-UNNAMED") })
+        assertFalse(cmd.contains("-cp"))
+        val mpIndex = cmd.indexOf("--module-path")
+        assertTrue(mpIndex >= 0)
+        assertEquals("/opt/platform.jar:/opt/worker.jar", cmd[mpIndex + 1])
+        val mIndex = cmd.indexOf("-m")
+        assertTrue(mIndex >= 0)
+        assertEquals("io.mazewall.portal.worker/io.mazewall.portal.worker.PortalWorkerMain", cmd[mIndex + 1])
+
+        assertThrows(IllegalArgumentException::class.java) {
+            JvmChildProcess.commandLine(spec.copy(classpath = "/opt/legacy.jar"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            JvmChildProcess.commandLine(JvmChildSpec("pkg.Main", mainModule = "pkg.mod"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            JvmChildProcess.commandLine(spec.copy(enableNativeAccess = false))
+        }
     }
 
     @Test
