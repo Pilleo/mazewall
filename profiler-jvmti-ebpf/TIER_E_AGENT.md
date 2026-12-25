@@ -1,10 +1,10 @@
 # Tier E agent profiler
 
-This uses `TierEAgentProfiler` in opt-in module `:profiler-jvmti-ebpf` (`-PincludeJvmtiEbpfProfiler=true`). It is not `EBPF` and not `HOTSPOT_AGENTLESS`. `AUTO` on core `MazewallProfiler` stays `USER_NOTIF`.
+This uses `JvmtiEbpfProfiler` in opt-in module `:profiler-jvmti-ebpf` (`-PincludeJvmtiEbpfProfiler=true`). It is not `EBPF` and not `HOTSPOT_AGENTLESS`. `AUTO` on core `MazewallProfiler` stays `USER_NOTIF`.
 
 ```kotlin
-TierEAgentProfiler.open(
-    AgentOptions(Path.of("/absolute/libmazewall_tier_e_profiler.so")),
+JvmtiEbpfProfiler.open(
+    AgentOptions(Path.of("/absolute/libmazewall_jvmti_ebpf_profiler.so")),
 ).use { profiler ->
     val result = profiler.profileCommand(listOf("java", "-cp", "/absolute/app.jar", "com.example.Main"))
     check(!result.coverage.complete)
@@ -18,7 +18,7 @@ Build the agent, then install the tool:
 
 ```text
 cmake -S profiler-jvmti-ebpf/native -B profiler-jvmti-ebpf/native/build
-cmake --build profiler-jvmti-ebpf/native/build --target mazewall_tier_e_profiler
+cmake --build profiler-jvmti-ebpf/native/build --target mazewall_jvmti_ebpf_profiler
 ./gradlew -PincludeJvmtiEbpfProfiler=true :profiler-jvmti-ebpf:installDist
 ```
 
@@ -27,11 +27,11 @@ Run it in the initial user namespace with `CAP_BPF`, `CAP_PERFMON`, or `CAP_SYS_
 ```text
 env -u DOCKER_HOST -u DOCKER_CONTEXT docker --host unix:///var/run/docker.sock run --rm \
   --privileged --pid=host --entrypoint bash \
-  -v "$PWD/profiler-jvmti-ebpf/native/build/libmazewall_tier_e_profiler.so:/agent/libmazewall_tier_e_profiler.so:ro" \
-  -v "$PWD/profiler-jvmti-ebpf/build/install/tier-e-daemon:/opt/tier-e:ro" \
+  -v "$PWD/profiler-jvmti-ebpf/native/build/libmazewall_jvmti_ebpf_profiler.so:/agent/libmazewall_jvmti_ebpf_profiler.so:ro" \
+  -v "$PWD/profiler-jvmti-ebpf/build/install/jvmti-ebpf-daemon:/opt/tier-e:ro" \
   mazewall-tier-e-rootful:latest -lc \
-  '/opt/tier-e/bin/tier-e-tools agent-run \
-    --agent /agent/libmazewall_tier_e_profiler.so \
+  '/opt/tier-e/bin/jvmti-ebpf-tools agent-run \
+    --agent /agent/libmazewall_jvmti_ebpf_profiler.so \
     --out /tmp/report.json \
     -- java -cp /absolute/app.jar com.example.Main'
 ```
@@ -39,7 +39,7 @@ env -u DOCKER_HOST -u DOCKER_CONTEXT docker --host unix:///var/run/docker.sock r
 The command must be a JVM invocation. The tool inserts this as the first JVM argument:
 
 ```text
--agentpath:/absolute/libmazewall_tier_e_profiler.so=session=4d5a,session-bound-definitions,definitions=/absolute/definitions.mzse,mode=full-stream,ready-gate=/absolute/ready
+-agentpath:/absolute/libmazewall_jvmti_ebpf_profiler.so=session=4d5a,session-bound-definitions,definitions=/absolute/definitions.mzse,mode=full-stream,ready-gate=/absolute/ready
 ```
 
 Collection needs the same privilege as the existing Tier E daemon. A missing agent, a refused attach, or a target that exits before attach fails the command and does not leave a report. The workload is destroyed if it is still alive after a collection failure.

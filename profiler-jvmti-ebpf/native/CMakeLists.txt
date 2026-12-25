@@ -27,13 +27,13 @@ if(MAZEWALL_ENABLE_SANITIZERS)
 endif()
 
 # Observational JVMTI-eBPF profiler (diagnostic mode only; refuses all live-stack= options).
-add_library(mazewall_tier_e_profiler SHARED src/agent.cpp)
-target_include_directories(mazewall_tier_e_profiler PRIVATE include src ${JNI_INCLUDE_DIRS})
-target_compile_options(mazewall_tier_e_profiler PRIVATE -Wall -Wextra -Werror)
+add_library(mazewall_jvmti_ebpf_profiler SHARED src/agent.cpp)
+target_include_directories(mazewall_jvmti_ebpf_profiler PRIVATE include src ${JNI_INCLUDE_DIRS})
+target_compile_options(mazewall_jvmti_ebpf_profiler PRIVATE -Wall -Wextra -Werror)
 if(MAZEWALL_ENABLE_TIER_E_USDT)
-    target_compile_definitions(mazewall_tier_e_profiler PRIVATE MAZEWALL_ENABLE_TIER_E_USDT)
+    target_compile_definitions(mazewall_jvmti_ebpf_profiler PRIVATE MAZEWALL_ENABLE_TIER_E_USDT)
 endif()
-set_target_properties(mazewall_tier_e_profiler PROPERTIES OUTPUT_NAME mazewall_tier_e_profiler)
+set_target_properties(mazewall_jvmti_ebpf_profiler PROPERTIES OUTPUT_NAME mazewall_jvmti_ebpf_profiler)
 
 enable_testing()
 
@@ -43,7 +43,7 @@ target_compile_options(open_boundary_recorder_test PRIVATE -Wall -Wextra -Werror
 target_link_options(open_boundary_recorder_test PRIVATE -Wl,--wrap=__cxa_thread_atexit
     -Wl,--wrap=_Znwm -Wl,--wrap=_ZnwmRKSt9nothrow_t)
 add_test(NAME open_boundary_recorder_test COMMAND open_boundary_recorder_test)
-add_test(NAME open_boundary_export_test COMMAND open_boundary_recorder_test --exports $<TARGET_FILE:mazewall_tier_e_profiler>)
+add_test(NAME open_boundary_export_test COMMAND open_boundary_recorder_test --exports $<TARGET_FILE:mazewall_jvmti_ebpf_profiler>)
 
 add_executable(invocation_registry_test tests/invocation_registry_test.cpp)
 target_include_directories(invocation_registry_test PRIVATE include)
@@ -102,7 +102,7 @@ target_compile_options(session_bound_definition_file_test PRIVATE -Wall -Wextra 
 add_executable(marker_export_test tests/marker_export_test.cpp)
 target_compile_options(marker_export_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 target_link_libraries(marker_export_test PRIVATE ${CMAKE_DL_LIBS})
-add_test(NAME marker_export_test COMMAND marker_export_test $<TARGET_FILE:mazewall_tier_e_profiler>)
+add_test(NAME marker_export_test COMMAND marker_export_test $<TARGET_FILE:mazewall_jvmti_ebpf_profiler>)
 
 add_executable(marker_version_proof_test tests/marker_version_proof_test.cpp)
 target_include_directories(marker_version_proof_test PRIVATE include)
@@ -116,12 +116,12 @@ if(MAZEWALL_ENABLE_TIER_E_USDT)
 else()
     set(USDT_MARKER_EXPECTED disabled)
 endif()
-add_test(NAME usdt_marker_note_test COMMAND usdt_marker_note_test $<TARGET_FILE:mazewall_tier_e_profiler> ${USDT_MARKER_EXPECTED})
+add_test(NAME usdt_marker_note_test COMMAND usdt_marker_note_test $<TARGET_FILE:mazewall_jvmti_ebpf_profiler> ${USDT_MARKER_EXPECTED})
 
 add_test(NAME tier_e_profiler_refuses_live_only_option
-    COMMAND /bin/sh -c "set +e; out=$('${Java_JAVA_EXECUTABLE}' '-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=live-stack=only' -version 2>&1); rc=$?; test $rc -ne 0 && printf '%s' \"$out\" | grep -q 'load rejected'")
+    COMMAND /bin/sh -c "set +e; out=$('${Java_JAVA_EXECUTABLE}' '-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=live-stack=only' -version 2>&1); rc=$?; test $rc -ne 0 && printf '%s' \"$out\" | grep -q 'load rejected'")
 add_test(NAME tier_e_profiler_refuses_live_shared_option
-    COMMAND /bin/sh -c "set +e; out=$('${Java_JAVA_EXECUTABLE}' '-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=live-stack=shared' -version 2>&1); rc=$?; test $rc -ne 0 && printf '%s' \"$out\" | grep -q 'load rejected'")
+    COMMAND /bin/sh -c "set +e; out=$('${Java_JAVA_EXECUTABLE}' '-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=live-stack=shared' -version 2>&1); rc=$?; test $rc -ne 0 && printf '%s' \"$out\" | grep -q 'load rejected'")
 
 add_executable(seccomp_boundary_fixture tests/seccomp_boundary_fixture.cpp)
 target_compile_options(seccomp_boundary_fixture PRIVATE -Wall -Wextra -Werror -UNDEBUG)
@@ -186,13 +186,13 @@ add_custom_target(agent_workload_test_classes ALL DEPENDS "${AGENT_TEST_CLASSES}
 foreach(boundary_mode enabled disabled)
     add_test(NAME agent_open_boundary_${boundary_mode}
         COMMAND "${Java_JAVA_EXECUTABLE}" -cp "${AGENT_TEST_CLASSES}" OpenBoundaryWorkload
-            ${boundary_mode} $<TARGET_FILE:mazewall_tier_e_profiler>)
+            ${boundary_mode} $<TARGET_FILE:mazewall_jvmti_ebpf_profiler>)
 endforeach()
 
 add_test(
     NAME agent_native_outcome_preservation
     COMMAND "${Java_JAVA_EXECUTABLE}" "--add-opens=java.base/sun.nio.fs=ALL-UNNAMED"
-        "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=benchmark-phases,capture-profile=jdk25-unix-openat0,force-capture-failure-once"
+        "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=benchmark-phases,capture-profile=jdk25-unix-openat0,force-capture-failure-once"
         -cp "${AGENT_TEST_CLASSES}" NativeOutcomeWorkload
 )
 set_tests_properties(agent_native_outcome_preservation PROPERTIES
@@ -202,7 +202,7 @@ add_test(
     NAME agent_checked_jni_native_outcome
     COMMAND "${Java_JAVA_EXECUTABLE}" -Xcheck:jni "--add-opens=java.base/sun.nio.fs=ALL-UNNAMED"
         "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED" --enable-native-access=ALL-UNNAMED
-        "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=benchmark-phases"
+        "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=benchmark-phases"
         -cp "${AGENT_TEST_CLASSES}" NativeOutcomeWorkload checked
 )
 set_tests_properties(agent_checked_jni_native_outcome PROPERTIES
@@ -212,7 +212,7 @@ set_tests_properties(agent_checked_jni_native_outcome PROPERTIES
 
 add_test(
     NAME agent_smoke_test
-    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>" -cp "${AGENT_TEST_CLASSES}" AgentWorkload
+    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>" -cp "${AGENT_TEST_CLASSES}" AgentWorkload
 )
 set_tests_properties(
     agent_smoke_test
@@ -221,32 +221,32 @@ set_tests_properties(
 
 add_test(
     NAME agent_phase_benchmark_full
-    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=benchmark-phases,mode=full-stream,definitions=${CMAKE_CURRENT_BINARY_DIR}/tier-e-benchmark-dictionary-full.mzsd" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 100
+    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=benchmark-phases,mode=full-stream,definitions=${CMAKE_CURRENT_BINARY_DIR}/tier-e-benchmark-dictionary-full.mzsd" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 100
 )
 set_tests_properties(agent_phase_benchmark_full PROPERTIES PASS_REGULAR_EXPRESSION "tier-e-benchmark: stack_transport=dictionary get_stack_trace_ns=[1-9][0-9]* raw_key_ns=[1-9][0-9]* raw_hash_ns=[1-9][0-9]* raw_equality_ns=[1-9][0-9]* generation_validation_ns=[1-9][0-9]* guard_validation_ns=[1-9][0-9]* canonical_cache_lock_wait_ns=[1-9][0-9]* logical_metadata_ns=[1-9][0-9]* .*serialization_ns=[1-9][0-9]* publication_bytes=[1-9][0-9]*")
 
 add_test(
     NAME agent_phase_comparable_full
-    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=benchmark-phases,mode=full-stream,definitions=${CMAKE_CURRENT_BINARY_DIR}/tier-e-comparable-full.mzsd" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 100
+    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=benchmark-phases,mode=full-stream,definitions=${CMAKE_CURRENT_BINARY_DIR}/tier-e-comparable-full.mzsd" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 100
 )
 set_tests_properties(agent_phase_comparable_full PROPERTIES PASS_REGULAR_EXPRESSION "canonical_cache_lookup_ns=[1-9][0-9]*")
 set_tests_properties(agent_phase_comparable_full PROPERTIES FAIL_REGULAR_EXPRESSION "capture-timing-diagnostic:")
 
 add_test(
     NAME agent_capture_timing_diagnostic_full
-    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=benchmark-phases,capture-timing-diagnostic,mode=full-stream" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 100
+    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=benchmark-phases,capture-timing-diagnostic,mode=full-stream" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 100
 )
 set_tests_properties(agent_capture_timing_diagnostic_full PROPERTIES PASS_REGULAR_EXPRESSION "capture-timing-diagnostic: attempted=514 completed=514 invalid=0 .*clock_pair_ns=[1-9][0-9]*")
 
 add_test(
     NAME agent_capture_profile_jdk25_openat
-    COMMAND "${Java_JAVA_EXECUTABLE}" "--add-opens=java.base/sun.nio.fs=ALL-UNNAMED" "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=benchmark-phases,capture-profile=jdk25-unix-openat0" -cp "${AGENT_TEST_CLASSES}" OpenatProfileWorkload
+    COMMAND "${Java_JAVA_EXECUTABLE}" "--add-opens=java.base/sun.nio.fs=ALL-UNNAMED" "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=benchmark-phases,capture-profile=jdk25-unix-openat0" -cp "${AGENT_TEST_CLASSES}" OpenatProfileWorkload
 )
-set_tests_properties(agent_capture_profile_jdk25_openat PROPERTIES PASS_REGULAR_EXPRESSION "mazewall-tier-e-profiler:.*stack-captures=[1-9][0-9]*")
+set_tests_properties(agent_capture_profile_jdk25_openat PROPERTIES PASS_REGULAR_EXPRESSION "mazewall-jvmti-ebpf-profiler:.*stack-captures=[1-9][0-9]*")
 
 add_test(
     NAME agent_capture_profile_openat_bind_exclusion
-    COMMAND "${Java_JAVA_EXECUTABLE}" "--add-opens=java.base/sun.nio.fs=ALL-UNNAMED" "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=benchmark-phases,capture-profile=jdk25-unix-openat0" -cp "${AGENT_TEST_CLASSES}" OpenatProfileWorkload
+    COMMAND "${Java_JAVA_EXECUTABLE}" "--add-opens=java.base/sun.nio.fs=ALL-UNNAMED" "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=benchmark-phases,capture-profile=jdk25-unix-openat0" -cp "${AGENT_TEST_CLASSES}" OpenatProfileWorkload
 )
 set_tests_properties(agent_capture_profile_openat_bind_exclusion PROPERTIES
     PASS_REGULAR_EXPRESSION "proxied-binds=1 stack-captures=10 stack-failures=0.*marker_admission_clear_count=10 marker_exact_set_count=10 marker_exit_clear_count=10"
@@ -255,7 +255,7 @@ set_tests_properties(agent_capture_profile_openat_bind_exclusion PROPERTIES
 
 add_test(
     NAME agent_capture_bindings_file_io_exclusion
-    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=benchmark-phases,capture-bindings=unix-open0" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 5
+    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=benchmark-phases,capture-bindings=unix-open0" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 5
 )
 set_tests_properties(agent_capture_bindings_file_io_exclusion PROPERTIES
     PASS_REGULAR_EXPRESSION "proxied-binds=1 stack-captures=[1-9][0-9]* stack-failures=0"
@@ -264,7 +264,7 @@ set_tests_properties(agent_capture_bindings_file_io_exclusion PROPERTIES
 
 add_test(
     NAME agent_capture_yield_sidecar
-    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=benchmark-phases,capture-yield=${CMAKE_CURRENT_BINARY_DIR}/tier-e-capture-yield.mzcy" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 10
+    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=benchmark-phases,capture-yield=${CMAKE_CURRENT_BINARY_DIR}/tier-e-capture-yield.mzcy" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 10
 )
 set_tests_properties(agent_capture_yield_sidecar PROPERTIES PASS_REGULAR_EXPRESSION "capture-yield=written")
 add_test(
@@ -276,7 +276,7 @@ set_tests_properties(capture_yield_file_test PROPERTIES DEPENDS agent_capture_yi
 add_test(
     NAME agent_invocation_fd_sidecar
     COMMAND "${Java_JAVA_EXECUTABLE}" "--add-opens=java.base/sun.nio.fs=ALL-UNNAMED"
-        "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=benchmark-phases,session=4d5a,capture-profile=jdk25-unix-openat0,invocation-fd=${CMAKE_CURRENT_BINARY_DIR}/tier-e-invocation-fd.mzif"
+        "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=benchmark-phases,session=4d5a,capture-profile=jdk25-unix-openat0,invocation-fd=${CMAKE_CURRENT_BINARY_DIR}/tier-e-invocation-fd.mzif"
         -cp "${AGENT_TEST_CLASSES}" InvocationFdWorkload
 )
 set_tests_properties(agent_invocation_fd_sidecar PROPERTIES PASS_REGULAR_EXPRESSION "invocation-fd=written")
@@ -289,44 +289,44 @@ set_tests_properties(invocation_fd_file_test PROPERTIES DEPENDS agent_invocation
 
 add_test(
     NAME agent_phase_benchmark_unique
-    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=benchmark-phases,mode=unique-stack-syscall,definitions=${CMAKE_CURRENT_BINARY_DIR}/tier-e-benchmark-dictionary-unique.mzsd" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 100
+    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=benchmark-phases,mode=unique-stack-syscall,definitions=${CMAKE_CURRENT_BINARY_DIR}/tier-e-benchmark-dictionary-unique.mzsd" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 100
 )
 set_tests_properties(agent_phase_benchmark_unique PROPERTIES PASS_REGULAR_EXPRESSION "tier-e-benchmark: stack_transport=dictionary get_stack_trace_ns=[1-9][0-9]* raw_key_ns=[1-9][0-9]* raw_hash_ns=[1-9][0-9]* raw_equality_ns=[1-9][0-9]* generation_validation_ns=[1-9][0-9]* guard_validation_ns=[1-9][0-9]* canonical_cache_lock_wait_ns=[1-9][0-9]* logical_metadata_ns=[1-9][0-9]* .*serialization_ns=[1-9][0-9]* publication_bytes=[1-9][0-9]*")
 
 add_test(
     NAME agent_phase_comparable_unique
-    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=benchmark-phases,mode=unique-stack-syscall,definitions=${CMAKE_CURRENT_BINARY_DIR}/tier-e-comparable-unique.mzsd" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 100
+    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=benchmark-phases,mode=unique-stack-syscall,definitions=${CMAKE_CURRENT_BINARY_DIR}/tier-e-comparable-unique.mzsd" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 100
 )
 set_tests_properties(agent_phase_comparable_unique PROPERTIES PASS_REGULAR_EXPRESSION "canonical_cache_lookup_ns=[1-9][0-9]*")
 set_tests_properties(agent_phase_comparable_unique PROPERTIES FAIL_REGULAR_EXPRESSION "capture-timing-diagnostic:")
 
 add_test(
     NAME agent_capture_timing_diagnostic_unique
-    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=benchmark-phases,capture-timing-diagnostic,mode=unique-stack-syscall" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 100
+    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=benchmark-phases,capture-timing-diagnostic,mode=unique-stack-syscall" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 100
 )
 set_tests_properties(agent_capture_timing_diagnostic_unique PROPERTIES PASS_REGULAR_EXPRESSION "capture-timing-diagnostic: attempted=514 completed=514 invalid=0 .*clock_pair_ns=[1-9][0-9]*")
 
 add_test(
     NAME agent_phase_benchmark_full_disabled
-    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=benchmark-phases,mode=full-stream" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 100
+    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=benchmark-phases,mode=full-stream" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 100
 )
 set_tests_properties(agent_phase_benchmark_full_disabled PROPERTIES PASS_REGULAR_EXPRESSION "tier-e-benchmark: stack_transport=dictionary get_stack_trace_ns=[1-9][0-9]* raw_key_ns=[1-9][0-9]* raw_hash_ns=[1-9][0-9]* raw_equality_ns=[1-9][0-9]* generation_validation_ns=[1-9][0-9]* guard_validation_ns=[1-9][0-9]* canonical_cache_lock_wait_ns=[1-9][0-9]* logical_metadata_ns=[1-9][0-9]*")
 
 add_test(
     NAME agent_phase_benchmark_unique_disabled
-    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=benchmark-phases,mode=unique-stack-syscall" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 100
+    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=benchmark-phases,mode=unique-stack-syscall" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 100
 )
 set_tests_properties(agent_phase_benchmark_unique_disabled PROPERTIES PASS_REGULAR_EXPRESSION "tier-e-benchmark: stack_transport=dictionary get_stack_trace_ns=[1-9][0-9]* raw_key_ns=[1-9][0-9]* raw_hash_ns=[1-9][0-9]* raw_equality_ns=[1-9][0-9]* generation_validation_ns=[1-9][0-9]* guard_validation_ns=[1-9][0-9]* canonical_cache_lock_wait_ns=[1-9][0-9]* logical_metadata_ns=[1-9][0-9]*")
 
 add_test(
     NAME agent_phase_benchmark_full_live
-    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=benchmark-phases,mode=full-stream,live-definitions,definitions=${CMAKE_CURRENT_BINARY_DIR}/tier-e-benchmark-dictionary-full-live.mzsd" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 100
+    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=benchmark-phases,mode=full-stream,live-definitions,definitions=${CMAKE_CURRENT_BINARY_DIR}/tier-e-benchmark-dictionary-full-live.mzsd" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 100
 )
 set_tests_properties(agent_phase_benchmark_full_live PROPERTIES PASS_REGULAR_EXPRESSION "tier-e-benchmark: stack_transport=dictionary get_stack_trace_ns=[1-9][0-9]* raw_key_ns=[1-9][0-9]* raw_hash_ns=[1-9][0-9]* raw_equality_ns=[1-9][0-9]* generation_validation_ns=[1-9][0-9]* guard_validation_ns=[1-9][0-9]* canonical_cache_lock_wait_ns=[1-9][0-9]* logical_metadata_ns=[1-9][0-9]* .*serialization_ns=[1-9][0-9]* publication_bytes=[1-9][0-9]*")
 
 add_test(
     NAME agent_session_bound_definitions
-    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=benchmark-phases,session=2a,session-bound-definitions,definitions=${CMAKE_CURRENT_BINARY_DIR}/tier-e-session-bound.mzse" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 10
+    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=benchmark-phases,session=2a,session-bound-definitions,definitions=${CMAKE_CURRENT_BINARY_DIR}/tier-e-session-bound.mzse" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 10
 )
 set_tests_properties(agent_session_bound_definitions PROPERTIES PASS_REGULAR_EXPRESSION "tier-e-benchmark: stack_transport=dictionary")
 add_test(
@@ -337,13 +337,13 @@ set_tests_properties(session_bound_definition_file_test PROPERTIES DEPENDS agent
 
 add_test(
     NAME agent_phase_benchmark_unique_live
-    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=benchmark-phases,mode=unique-stack-syscall,live-definitions,definitions=${CMAKE_CURRENT_BINARY_DIR}/tier-e-benchmark-dictionary-unique-live.mzsd" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 100
+    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=benchmark-phases,mode=unique-stack-syscall,live-definitions,definitions=${CMAKE_CURRENT_BINARY_DIR}/tier-e-benchmark-dictionary-unique-live.mzsd" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 100
 )
 set_tests_properties(agent_phase_benchmark_unique_live PROPERTIES PASS_REGULAR_EXPRESSION "tier-e-benchmark: stack_transport=dictionary get_stack_trace_ns=[1-9][0-9]* raw_key_ns=[1-9][0-9]* raw_hash_ns=[1-9][0-9]* raw_equality_ns=[1-9][0-9]* generation_validation_ns=[1-9][0-9]* guard_validation_ns=[1-9][0-9]* canonical_cache_lock_wait_ns=[1-9][0-9]* logical_metadata_ns=[1-9][0-9]* .*serialization_ns=[1-9][0-9]* publication_bytes=[1-9][0-9]*")
 
 add_test(
     NAME agent_live_publication_coalescing
-    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=benchmark-phases,mode=full-stream,live-definitions,definitions=${CMAKE_CURRENT_BINARY_DIR}/tier-e-live-coalescing.mzsd" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 3000
+    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=benchmark-phases,mode=full-stream,live-definitions,definitions=${CMAKE_CURRENT_BINARY_DIR}/tier-e-live-coalescing.mzsd" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 3000
 )
 set_tests_properties(agent_live_publication_coalescing PROPERTIES PASS_REGULAR_EXPRESSION "publication_count=[1-9][0-9]* coalesced_publications=[1-9][0-9]* failed_publications=0")
 
@@ -355,49 +355,49 @@ set_tests_properties(agent_matched_benchmark_none PROPERTIES PASS_REGULAR_EXPRES
 
 add_test(
     NAME agent_matched_benchmark_dictionary_full
-    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=benchmark-phases,mode=full-stream,definitions=${CMAKE_CURRENT_BINARY_DIR}/tier-e-matched-dictionary-full.mzsd" -cp "${AGENT_TEST_CLASSES}" AgentWorkload benchmark 3 10 100
+    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=benchmark-phases,mode=full-stream,definitions=${CMAKE_CURRENT_BINARY_DIR}/tier-e-matched-dictionary-full.mzsd" -cp "${AGENT_TEST_CLASSES}" AgentWorkload benchmark 3 10 100
 )
 set_tests_properties(agent_matched_benchmark_dictionary_full PROPERTIES PASS_REGULAR_EXPRESSION "agent-workload-batch: index=10 durationNs=[1-9][0-9]*")
 
 add_test(
     NAME agent_matched_benchmark_dictionary_unique
-    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=benchmark-phases,mode=unique-stack-syscall,definitions=${CMAKE_CURRENT_BINARY_DIR}/tier-e-matched-dictionary-unique.mzsd" -cp "${AGENT_TEST_CLASSES}" AgentWorkload benchmark 3 10 100
+    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=benchmark-phases,mode=unique-stack-syscall,definitions=${CMAKE_CURRENT_BINARY_DIR}/tier-e-matched-dictionary-unique.mzsd" -cp "${AGENT_TEST_CLASSES}" AgentWorkload benchmark 3 10 100
 )
 set_tests_properties(agent_matched_benchmark_dictionary_unique PROPERTIES PASS_REGULAR_EXPRESSION "agent-workload-batch: index=10 durationNs=[1-9][0-9]*")
 
 add_test(
     NAME agent_matched_benchmark_inline_full
-    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=benchmark-phases,mode=full-stream,stack-transport=inline-per-invocation,definitions=${CMAKE_CURRENT_BINARY_DIR}/tier-e-matched-inline-full.mzsd" -cp "${AGENT_TEST_CLASSES}" AgentWorkload benchmark 3 10 100
+    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=benchmark-phases,mode=full-stream,stack-transport=inline-per-invocation,definitions=${CMAKE_CURRENT_BINARY_DIR}/tier-e-matched-inline-full.mzsd" -cp "${AGENT_TEST_CLASSES}" AgentWorkload benchmark 3 10 100
 )
 set_tests_properties(agent_matched_benchmark_inline_full PROPERTIES PASS_REGULAR_EXPRESSION "agent-workload-batch: index=10 durationNs=[1-9][0-9]*")
 
 add_test(
     NAME agent_matched_benchmark_inline_unique
-    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=benchmark-phases,mode=unique-stack-syscall,stack-transport=inline-per-invocation,definitions=${CMAKE_CURRENT_BINARY_DIR}/tier-e-matched-inline-unique.mzsd" -cp "${AGENT_TEST_CLASSES}" AgentWorkload benchmark 3 10 100
+    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=benchmark-phases,mode=unique-stack-syscall,stack-transport=inline-per-invocation,definitions=${CMAKE_CURRENT_BINARY_DIR}/tier-e-matched-inline-unique.mzsd" -cp "${AGENT_TEST_CLASSES}" AgentWorkload benchmark 3 10 100
 )
 set_tests_properties(agent_matched_benchmark_inline_unique PROPERTIES PASS_REGULAR_EXPRESSION "agent-workload-batch: index=10 durationNs=[1-9][0-9]*")
 
 add_test(
     NAME agent_native_retention_exhaustion
-    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=benchmark-phases,retained-budget-bytes=1,definitions=${CMAKE_CURRENT_BINARY_DIR}/tier-e-retention-exhaustion.mzsd" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 1
+    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=benchmark-phases,retained-budget-bytes=1,definitions=${CMAKE_CURRENT_BINARY_DIR}/tier-e-retention-exhaustion.mzsd" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 1
 )
 set_tests_properties(agent_native_retention_exhaustion PROPERTIES PASS_REGULAR_EXPRESSION "native_retention_exhaustions=[1-9][0-9]*")
 
 add_test(
     NAME agent_phase_benchmark_inline_full
-    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=benchmark-phases,mode=full-stream,stack-transport=inline-per-invocation,definitions=${CMAKE_CURRENT_BINARY_DIR}/tier-e-benchmark-inline-full.mzsd" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 100
+    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=benchmark-phases,mode=full-stream,stack-transport=inline-per-invocation,definitions=${CMAKE_CURRENT_BINARY_DIR}/tier-e-benchmark-inline-full.mzsd" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 100
 )
 set_tests_properties(agent_phase_benchmark_inline_full PROPERTIES PASS_REGULAR_EXPRESSION "tier-e-benchmark: stack_transport=inline-per-invocation get_stack_trace_ns=[1-9][0-9]* raw_key_ns=[1-9][0-9]* raw_hash_ns=[1-9][0-9]* raw_equality_ns=[1-9][0-9]* generation_validation_ns=[1-9][0-9]* guard_validation_ns=[1-9][0-9]* canonical_cache_lock_wait_ns=[1-9][0-9]* logical_metadata_ns=[1-9][0-9]* .*serialization_ns=[1-9][0-9]* publication_bytes=[1-9][0-9]*")
 
 add_test(
     NAME agent_phase_benchmark_inline_unique
-    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=benchmark-phases,mode=unique-stack-syscall,stack-transport=inline-per-invocation,definitions=${CMAKE_CURRENT_BINARY_DIR}/tier-e-benchmark-inline-unique.mzsd" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 100
+    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=benchmark-phases,mode=unique-stack-syscall,stack-transport=inline-per-invocation,definitions=${CMAKE_CURRENT_BINARY_DIR}/tier-e-benchmark-inline-unique.mzsd" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 platform 100
 )
 set_tests_properties(agent_phase_benchmark_inline_unique PROPERTIES PASS_REGULAR_EXPRESSION "tier-e-benchmark: stack_transport=inline-per-invocation get_stack_trace_ns=[1-9][0-9]* raw_key_ns=[1-9][0-9]* raw_hash_ns=[1-9][0-9]* raw_equality_ns=[1-9][0-9]* generation_validation_ns=[1-9][0-9]* guard_validation_ns=[1-9][0-9]* canonical_cache_lock_wait_ns=[1-9][0-9]* logical_metadata_ns=[1-9][0-9]* .*serialization_ns=[1-9][0-9]* publication_bytes=[1-9][0-9]*")
 
 add_test(
     NAME agent_redefinition_smoke_test
-    COMMAND "${Java_JAVA_EXECUTABLE}" "-javaagent:${AGENT_TEST_CLASSES}/redefinition-agent.jar" "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>" -cp "${AGENT_TEST_CLASSES}" RedefinitionWorkload
+    COMMAND "${Java_JAVA_EXECUTABLE}" "-javaagent:${AGENT_TEST_CLASSES}/redefinition-agent.jar" "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>" -cp "${AGENT_TEST_CLASSES}" RedefinitionWorkload
 )
 set_tests_properties(agent_redefinition_smoke_test PROPERTIES PASS_REGULAR_EXPRESSION "redefinition-fixture: status=PASS")
 
@@ -405,7 +405,7 @@ set_tests_properties(agent_redefinition_smoke_test PROPERTIES PASS_REGULAR_EXPRE
 add_test(
     NAME agent_alloc_failure_contained
     COMMAND "${Java_JAVA_EXECUTABLE}"
-        "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=fail-alloc=stack-publish,session=4d5a,session-bound-definitions,definitions=${AGENT_TEST_CLASSES}/alloc-fail.mzse,mode=full-stream"
+        "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=fail-alloc=stack-publish,session=4d5a,session-bound-definitions,definitions=${AGENT_TEST_CLASSES}/alloc-fail.mzse,mode=full-stream"
         -cp "${AGENT_TEST_CLASSES}"
         AgentWorkload 0 platform 1)
 set_tests_properties(agent_alloc_failure_contained PROPERTIES
@@ -416,7 +416,7 @@ foreach(site frame-reserve execution-insert invocation-publish canonical-insert 
     add_test(
         NAME agent_alloc_failure_${site}
         COMMAND "${Java_JAVA_EXECUTABLE}"
-            "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>=fail-alloc=${site},session=4d5a,session-bound-definitions,definitions=${AGENT_TEST_CLASSES}/alloc-fail-${site}.mzse,mode=full-stream"
+            "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=fail-alloc=${site},session=4d5a,session-bound-definitions,definitions=${AGENT_TEST_CLASSES}/alloc-fail-${site}.mzse,mode=full-stream"
             -cp "${AGENT_TEST_CLASSES}"
             AgentWorkload 0 platform 1)
     set_tests_properties(agent_alloc_failure_${site} PROPERTIES
@@ -426,7 +426,7 @@ endforeach()
 
 add_test(
     NAME agent_virtual_smoke_test
-    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_tier_e_profiler>" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 virtual 20
+    COMMAND "${Java_JAVA_EXECUTABLE}" "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>" -cp "${AGENT_TEST_CLASSES}" AgentWorkload 0 virtual 20
 )
 set_tests_properties(
     agent_virtual_smoke_test
@@ -467,7 +467,7 @@ add_custom_target(mazewall_sanitizer_tests
         lifecycle_identity_fixture
         lifecycle_identity_stress_fixture
         lifecycle_barrier_test
-        mazewall_tier_e_profiler)
+        mazewall_jvmti_ebpf_profiler)
 
 set(MAZEWALL_SANITIZER_CTESTS
     open_boundary_recorder_test

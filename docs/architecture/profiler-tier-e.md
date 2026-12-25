@@ -1,6 +1,6 @@
 ---
 status: frozen
-owner_packages: ["io.mazewall.profiler.tierE", "io.mazewall.platform.lifecycle"]
+owner_packages: ["io.mazewall.profiler.jvmtiebpf", "io.mazewall.platform.lifecycle"]
 last_verified: 2026-12-25
 ---
 
@@ -14,7 +14,7 @@ For a consolidated peer-review overview covering both the observational profiler
 
 Tier E attributes Linux kernel `raw_tp/sys_enter` syscall events back to Java call stacks without blocking threads like `SECCOMP_RET_USER_NOTIF`:
 
-- **Target JVM (`UNTRUSTED`)**: Loads `libmazewall_tier_e_profiler.so` (JVMTI), intercepts 12 allowlisted HotSpot NIO bindings via `NativeMethodBind`, emits `mazewall_stack_marker` / `mazewall_stack_marker_v2` USDT/uprobe transitions (`MAZEWALL_TIER_E_USDT_MARKER`), and writes symbol/stack dictionaries (`MZSE v2` wrapping raw `MZSD`). `MazewallContext.withContext(ContextId)` in `:platform` (`io.mazewall.platform.lifecycle`) currently remains a pure-JVM JDK 25 `ScopedValue<ContextId>` scope; no `mazewall:context_switch` native probe exists in the repository.
+- **Target JVM (`UNTRUSTED`)**: Loads `libmazewall_jvmti_ebpf_profiler.so` (JVMTI), intercepts 12 allowlisted HotSpot NIO bindings via `NativeMethodBind`, emits `mazewall_stack_marker` / `mazewall_stack_marker_v2` USDT/uprobe transitions (`MAZEWALL_TIER_E_USDT_MARKER`), and writes symbol/stack dictionaries (`MZSE v2` wrapping raw `MZSD`). `MazewallContext.withContext(ContextId)` in `:platform` (`io.mazewall.platform.lifecycle`) currently remains a pure-JVM JDK 25 `ScopedValue<ContextId>` scope; no `mazewall:context_switch` native probe exists in the repository.
 - **Privileged Collector**: Attaches eBPF probes to the registered target PID, stores `invocation_id` in BPF `task_storage`, captures syscalls into an eBPF ring buffer, drains/joins dictionaries, and writes terminal attribution artifacts.
 - **Default `x86_64` Marker**: Validated ELF `.note.stapsdt` USDT probes (`AUTO` selects USDT on `x86_64`, retaining plain symbol uprobe explicitly/fallback). Non-`x86_64` ABIs remain unqualified.
 
@@ -28,4 +28,4 @@ Tier E attributes Linux kernel `raw_tp/sys_enter` syscall events back to Java ca
 
 ## Ownership & Kotlin CLI Tooling
 
-All Tier E Kotlin code (`TierEAgentProfiler`, daemon, collector/attribution internals), BTF generation (`invocation_state.c`), operational test harnesses, experiment runners, benchmark verifiers, and Tier E test suites live in the opt-in unpublished `:profiler-jvmti-ebpf` module (`-PincludeJvmtiEbpfProfiler=true`; builds `tier-e-daemon` / `tier-e-tools`), while JSON experiment configs and the native C++ agent remain in `profiler-jvmti-ebpf/config/` and `profiler-jvmti-ebpf/native/`. Core `:profiler` stays decoupled from Tier E. `TierESourceFingerprint` isolates child `git` invocations (`GIT_*` stripped, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CEILING_DIRECTORIES`) to prevent ambient hook/worktree leakage. Historical Python/Node harness scripts remain archived only in earlier Git history (`07dcdb22`).
+All Tier E Kotlin code (`JvmtiEbpfProfiler`, daemon, collector/attribution internals), BTF generation (`invocation_state.c`), operational test harnesses, experiment runners, benchmark verifiers, and Tier E test suites live in the opt-in unpublished `:profiler-jvmti-ebpf` module (`-PincludeJvmtiEbpfProfiler=true`; builds `jvmti-ebpf-daemon` / `jvmti-ebpf-tools`), while JSON experiment configs and the native C++ agent remain in `profiler-jvmti-ebpf/config/` and `profiler-jvmti-ebpf/native/`. Core `:profiler` stays decoupled from Tier E. `TierESourceFingerprint` isolates child `git` invocations (`GIT_*` stripped, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CEILING_DIRECTORIES`) to prevent ambient hook/worktree leakage. Historical Python/Node harness scripts remain archived only in earlier Git history (`07dcdb22`).
