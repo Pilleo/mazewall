@@ -43,6 +43,10 @@ public class SbobGradlePlugin : Plugin<Project> {
         ext.libraryManifestFile.convention(target.layout.buildDirectory.file("generated/sbob/sbob-library.yaml"))
         ext.sealedLibraryOutputJar.convention(target.layout.buildDirectory.file("libs/lib-sbob-sealed.jar"))
         ext.failOnLibraryEscalation.convention(false)
+        ext.diffCandidateFile.convention(ext.outputDir.file(SbobSealManifest.PATH_JVM_YAML))
+        ext.diffFormat.convention("markdown")
+        ext.diffReportFile.convention(target.layout.buildDirectory.file("reports/sbob/sbob-diff.md"))
+        ext.failOnDiffEscalation.convention(false)
         ext.packagingLayout.convention(PackagingLayout.FAT_JAR)
         ext.assertVendor.convention(false)
         ext.embedFrameworkProperties.convention(true)
@@ -288,6 +292,16 @@ public class SbobGradlePlugin : Plugin<Project> {
             task.strictLibraryClassLoading.set(ext.strictLibraryClassLoading)
             task.referenceDateUtc.set(ext.referenceDateUtc)
             task.outputDir.set(ext.sealedClasspathOutputDir)
+        }
+
+        target.tasks.register("diffSbob", DiffSbobTask::class.java) { task ->
+            task.group = TASK_GROUP
+            task.description = "Diffs baseline and candidate SBoB profiles into text, json, markdown, or SARIF 2.1.0."
+            task.baselineFile.set(ext.diffBaselineFile)
+            task.candidateFile.set(ext.diffCandidateFile)
+            task.format.set(ext.diffFormat)
+            task.failOnEscalation.set(ext.failOnDiffEscalation)
+            task.reportFile.set(ext.diffReportFile)
         }
     }
 

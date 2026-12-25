@@ -33,7 +33,7 @@ internal object CliArgsParser {
 
     fun parse(args: List<String>): ParsedCliArgs {
         require(args.isNotEmpty()) {
-            "Expected subcommand: generate | explain | reconcile | seal-jar | seal-classpath-dir | seal-native | " +
+            "Expected subcommand: generate | explain | diff | reconcile | seal-jar | seal-classpath-dir | seal-native | " +
                 "generate-library | seal-library | attach-signature | verify-digest | benchmark-graalvm | print-jlink"
         }
         val subcommand = args.first()

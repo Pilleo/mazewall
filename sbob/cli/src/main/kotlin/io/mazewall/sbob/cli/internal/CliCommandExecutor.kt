@@ -8,7 +8,9 @@ import io.mazewall.sbob.core.JarSealer
 import io.mazewall.sbob.core.MethodSignature
 import io.mazewall.sbob.core.NativeBinarySealer
 import io.mazewall.sbob.core.NativeSealMode
+import io.mazewall.sbob.core.SbobDiffFormat
 import io.mazewall.sbob.core.SbobGenerator
+import io.mazewall.sbob.core.SbobProfileDiffer
 import io.mazewall.sbob.core.SealVerifier
 import io.mazewall.sbob.core.SinkSiteManifest
 import io.mazewall.sbob.core.SinkSiteReconciler
@@ -43,6 +45,7 @@ internal object CliCommandExecutor {
         when (parsed.subcommand) {
             "generate" -> executeGenerate(parsed, out)
             "explain" -> executeExplain(parsed, out)
+            "diff" -> executeDiff(parsed, out)
             "reconcile" -> executeReconcile(parsed, out)
             "seal-jar" -> executeSealJar(parsed, out)
             "seal-classpath-dir" ->
@@ -122,6 +125,44 @@ internal object CliCommandExecutor {
         out.print(rendered)
         if (!rendered.endsWith("\n")) {
             out.println()
+        }
+    }
+
+    private fun executeDiff(
+        parsed: ParsedCliArgs,
+        out: PrintWriter,
+    ) {
+        val baselinePath = Path.of(parsed.requiredSingle("baseline"))
+        val candidatePath = Path.of(parsed.requiredSingle("candidate"))
+        val formatRaw = (parsed.optionalSingle("format") ?: "text").lowercase(Locale.ROOT)
+        val format =
+            when (formatRaw) {
+                "text" -> SbobDiffFormat.TEXT
+                "json" -> SbobDiffFormat.JSON
+                "markdown", "md" -> SbobDiffFormat.MARKDOWN
+                "sarif" -> SbobDiffFormat.SARIF
+                else ->
+                    throw SbobFailureException(
+                        ExitCode.ERR_INVALID_CONFIGURATION,
+                        "Unsupported --format '$formatRaw'; expected text | json | markdown | sarif",
+                    )
+            }
+        val diff = SbobProfileDiffer.diffPaths(baselinePath, candidatePath)
+        val rendered = diff.render(format)
+        parsed.optionalSingle("output")?.let { outputRaw ->
+            val dest = Path.of(outputRaw)
+            dest.parent?.let { Files.createDirectories(it) }
+            Files.writeString(dest, rendered, StandardCharsets.UTF_8)
+        }
+        out.print(rendered)
+        if (!rendered.endsWith("\n")) {
+            out.println()
+        }
+        if (parsed.hasFlag("fail-on-escalation") && diff.hasEscalation) {
+            throw SbobFailureException(
+                ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE,
+                "SBoB capability escalation detected between '${diff.baselineProfileName}' and '${diff.candidateProfileName}'",
+            )
         }
     }
 
