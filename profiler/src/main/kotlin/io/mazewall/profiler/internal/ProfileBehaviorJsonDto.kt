@@ -43,6 +43,8 @@ internal class StackProfileEntryDto(
     val openFlagsEvidenceValue: Long? = null,
     val openFlagsUnknownSymbols: Set<String> = emptySet(),
     val connectEndpoint: String? = null,
+    val bindEndpoint: String? = null,
+    val transportProtocol: String? = null,
 )
 
 @Serializable

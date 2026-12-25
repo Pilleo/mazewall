@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -83,5 +84,34 @@ func TestCollectSchemaRejections(t *testing.T) {
 	got := collectSchemaRejections(explicit, sc)
 	if len(got) != 1 || got[0].PID != 10 || got[0].Reason != "unpinned_jvm" {
 		t.Fatalf("unexpected schema rejections: %+v", got)
+	}
+}
+
+func TestLegacyCollectorEmitsZeroOpenFlagsForReadOnlyOpenat(t *testing.T) {
+	c := newLegacyCollector()
+	c.record(otelwire.EnrichedEvent{
+		Status:           otelwire.StatusResolved,
+		CanonicalStackID: "stack-ro",
+		Frames:           []otelwire.StackFrame{{FrameType: "hotspot", FunctionName: "com.acme.App.read"}},
+		Event: otelwire.Event{
+			TGID:          42,
+			CgroupID:      99,
+			SyscallNR:     257,
+			Kind:          otelwire.EventOpenat,
+			OpenFlags:     0,
+			Path:          "/app/config/service.conf",
+			CaptureBootNS: 2000,
+		},
+	})
+	obs, _ := c.snapshot()
+	if len(obs) != 1 {
+		t.Fatalf("expected 1 observation, got %d", len(obs))
+	}
+	raw, err := json.Marshal(obs[0])
+	if err != nil {
+		t.Fatalf("json.Marshal failed: %v", err)
+	}
+	if !strings.Contains(string(raw), `"open_flags":0`) {
+		t.Fatalf("expected JSON to preserve open_flags=0 for O_RDONLY, got: %s", raw)
 	}
 }

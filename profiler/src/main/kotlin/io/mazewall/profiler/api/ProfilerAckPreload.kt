@@ -35,6 +35,10 @@ import java.util.logging.Logger
 internal object ProfilerAckPreload {
     private const val WARMUP_PORT = 53
 
+    @Volatile
+    internal var hostExecutablePath: String? = null
+        private set
+
     internal val requiredBinaryNames: List<String> =
         listOf(
             ProfilingResult::class.java.name,
@@ -48,6 +52,31 @@ internal object ProfilerAckPreload {
             TraceEvent.Socket::class.java.name,
             TraceEvent.FsMutation::class.java.name,
             ProfilerTraceListener::class.java.name,
+            io.mazewall.profiler.internal.TraceAttributionHelpers::class.java.name,
+            io.mazewall.profiler.internal.engine.SubprocessSocketInspector::class.java.name,
+            "io.mazewall.profiler.internal.engine.SubprocessSocketInspectorKt",
+            io.mazewall.profiler.internal.engine.SocketKind::class.java.name,
+            io.mazewall.profiler.internal.engine.SocketKind.Tcp::class.java.name,
+            io.mazewall.profiler.internal.engine.SocketKind.Udp::class.java.name,
+            io.mazewall.profiler.internal.engine.SocketKind.Sctp::class.java.name,
+            io.mazewall.profiler.internal.engine.SocketKind.Raw::class.java.name,
+            io.mazewall.profiler.internal.engine.SocketKind.LocalOrNetlink::class.java.name,
+            io.mazewall.profiler.internal.engine.SocketKind.Unknown::class.java.name,
+            io.mazewall.ffi.DecodedSocketType::class.java.name,
+            io.mazewall.ffi.SocketSemantics::class.java.name,
+            io.mazewall.ffi.SocketSemantics.Stream::class.java.name,
+            io.mazewall.ffi.SocketSemantics.Datagram::class.java.name,
+            io.mazewall.ffi.SocketSemantics.Raw::class.java.name,
+            io.mazewall.ffi.SocketSemantics.Seqpacket::class.java.name,
+            io.mazewall.ffi.SocketSemantics.Unknown::class.java.name,
+            io.mazewall.profiler.internal.SocketCloseState::class.java.name,
+            io.mazewall.profiler.internal.SocketCloseState.Open::class.java.name,
+            io.mazewall.profiler.internal.SocketCloseState.Closed::class.java.name,
+            io.mazewall.profiler.internal.SocketCloseState.FailedRetryable::class.java.name,
+            io.mazewall.profiler.internal.ArenaCloseState::class.java.name,
+            io.mazewall.profiler.internal.ArenaCloseState.Open::class.java.name,
+            io.mazewall.profiler.internal.ArenaCloseState.Closing::class.java.name,
+            io.mazewall.profiler.internal.ArenaCloseState.Closed::class.java.name,
             io.mazewall.profiler.internal.BoundedSessionEvidence::class.java.name,
             io.mazewall.profiler.internal.ProfilerRetentionLimits::class.java.name,
             TraceListenerState::class.java.name,
@@ -171,7 +200,20 @@ internal object ProfilerAckPreload {
             io.mazewall.profiler.internal.TraceCommandWriteResult.Threw::class.java.name,
         )
 
+    // SUPPRESSION-RATIONALE: [observer-boundary] /proc/self/exe may be unavailable in restricted sandboxes or non-Linux unit tests.
+    @Suppress("TooGenericExceptionCaught")
     fun ensureLoaded() {
+        if (hostExecutablePath == null) {
+            hostExecutablePath =
+                try {
+                    java.nio.file.Path
+                        .of("/proc/self/exe")
+                        .toRealPath()
+                        .toString()
+                } catch (_: Exception) {
+                    null
+                }
+        }
         val cl = ProfilerAckPreload::class.java.classLoader
         for (name in requiredBinaryNames) {
             Class.forName(name, true, cl)

@@ -434,43 +434,73 @@ public class BillOfBehavior internal constructor(
         return SbobObservationEvidenceDto(openDetails, execDetails, connectProtocols)
     }
 
+    private fun formatBindEndpoint(resolvedEndpoint: NetworkEndpoint?): String? {
+        if (resolvedEndpoint == null) return null
+        return when (EndpointClassifier.classify(resolvedEndpoint)) {
+            is io.mazewall.profiler.compiler.ClassifiedEndpoint.Inet,
+            is io.mazewall.profiler.compiler.ClassifiedEndpoint.UnixPath,
+            -> resolvedEndpoint.toString()
+            is io.mazewall.profiler.compiler.ClassifiedEndpoint.UnixAbstract,
+            is io.mazewall.profiler.compiler.ClassifiedEndpoint.Netlink,
+            -> null
+        }
+    }
+
+    private fun genericOpenFlags(
+        event: TraceEvent,
+        includeOpenFlagsEvidence: Boolean,
+        openEvidence: OpenFlagsEvidence?,
+    ): Long? {
+        if (!includeOpenFlagsEvidence || openEvidence != null || event !is TraceEvent.Generic) return null
+        return when (event.syscallName.uppercase(java.util.Locale.ROOT)) {
+            "OPEN" -> event.args.getOrNull(1)
+            "OPENAT" -> event.args.getOrNull(2)
+            else -> null
+        }
+    }
+
+    private fun toStackFrameDtos(
+        frames: Array<StackTraceElement>,
+        details: List<StackFrameDetail>?,
+    ): List<StackFrameDto> {
+        val aligned = details?.takeIf { it.size == frames.size }
+        return frames.mapIndexed { index, frame ->
+            val detail = aligned?.get(index)
+            StackFrameDto(
+                classLoader = frame.classLoaderName,
+                module = frame.moduleName,
+                moduleVersion = frame.moduleVersion,
+                className = frame.className,
+                methodName = frame.methodName,
+                fileName = frame.fileName,
+                lineNumber = frame.lineNumber,
+                descriptor = detail?.descriptor,
+                bci = detail?.bci,
+            )
+        }
+    }
+
     private fun stackProfileDtos(includeOpenFlagsEvidence: Boolean): List<StackProfileEntryDto> {
         val stackEntries = stackProfile.entries.sortedBy { it.key.syscallName }
         return stackEntries.flatMap { (event, tracesList) ->
             val openEvidence = if (includeOpenFlagsEvidence) (event as? TraceEvent.Open)?.openFlagsEvidence else null
-            val genericOpenFlags =
-                if (includeOpenFlagsEvidence && openEvidence == null && event is TraceEvent.Generic) {
-                    when (event.syscallName.uppercase(java.util.Locale.ROOT)) {
-                        "OPEN" -> event.args.getOrNull(1)
-                        "OPENAT" -> event.args.getOrNull(2)
-                        else -> null
-                    }
-                } else {
-                    null
-                }
-            val details = event.stackFrameDetails
+            val flagValue = openEvidence?.value ?: genericOpenFlags(event, includeOpenFlagsEvidence, openEvidence)
+            val unknownFlags = (openEvidence as? OpenFlagsEvidence.Incomplete)?.unknownSymbols.orEmpty()
+            val resolvedEndpoint = (event.connectResolution as? ConnectResolution.Resolved)?.endpoint
+            val isBind = event.syscallName.equals("BIND", ignoreCase = true)
+            val bindEndpointStr = if (isBind) formatBindEndpoint(resolvedEndpoint) else null
+            val connectEndpointStr = if (isBind) null else resolvedEndpoint?.toString()
             tracesList.map { frames ->
                 StackProfileEntryDto(
                     syscall = event.syscallName,
                     paths = event.paths,
                     args = if (event is TraceEvent.Generic) event.args else emptyList(),
-                    openFlagsEvidenceValue = openEvidence?.value ?: genericOpenFlags,
-                    openFlagsUnknownSymbols = (openEvidence as? OpenFlagsEvidence.Incomplete)?.unknownSymbols.orEmpty(),
-                    connectEndpoint = (event.connectResolution as? ConnectResolution.Resolved)?.endpoint?.toString(),
-                    stackTrace = frames.mapIndexed { index, frame ->
-                        val detail = details?.takeIf { it.size == frames.size }?.get(index)
-                        StackFrameDto(
-                            classLoader = frame.classLoaderName,
-                            module = frame.moduleName,
-                            moduleVersion = frame.moduleVersion,
-                            className = frame.className,
-                            methodName = frame.methodName,
-                            fileName = frame.fileName,
-                            lineNumber = frame.lineNumber,
-                            descriptor = detail?.descriptor,
-                            bci = detail?.bci,
-                        )
-                    },
+                    openFlagsEvidenceValue = flagValue,
+                    openFlagsUnknownSymbols = unknownFlags,
+                    connectEndpoint = connectEndpointStr,
+                    bindEndpoint = bindEndpointStr,
+                    transportProtocol = event.transportProtocol?.name,
+                    stackTrace = toStackFrameDtos(frames, event.stackFrameDetails),
                 )
             }
         }
@@ -625,8 +655,12 @@ public class BillOfBehavior internal constructor(
                     },
                 )
             }
-            if (legacy is TraceEvent.Generic && !entry.connectEndpoint.isNullOrBlank()) {
-                legacy.attachConnectEvidence(ConnectResolution.Resolved(parseEndpoint(entry.connectEndpoint)))
+            val endpoint = entry.connectEndpoint?.takeIf { it.isNotBlank() } ?: entry.bindEndpoint?.takeIf { it.isNotBlank() }
+            if (legacy is TraceEvent.Generic && endpoint != null) {
+                legacy.attachConnectEvidence(ConnectResolution.Resolved(parseEndpoint(endpoint)))
+            }
+            if (!entry.transportProtocol.isNullOrBlank()) {
+                legacy.transportProtocol = ObservedTransportProtocol.entries.firstOrNull { it.name == entry.transportProtocol }
             }
             return legacy
         }

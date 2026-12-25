@@ -80,7 +80,8 @@ internal object ConnectResolutionWire {
         name: String,
         resolution: ConnectResolution,
     ) {
-        require(name.equals("CONNECT", ignoreCase = true) == (resolution != ConnectResolution.NotApplicable)) { "CONNECT evidence operation mismatch" }
+        val supportsSockaddr = name.equals("CONNECT", ignoreCase = true) || name.equals("BIND", ignoreCase = true)
+        require(supportsSockaddr == (resolution != ConnectResolution.NotApplicable)) { "CONNECT/BIND evidence operation mismatch" }
     }
 
     private fun writeString(

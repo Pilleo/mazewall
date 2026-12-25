@@ -13,6 +13,7 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
+import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.api.profilerCleanupOutcome
 import io.mazewall.profiler.api.throwIfIncomplete
@@ -685,7 +686,13 @@ internal class ProfilerTraceListener(
         }
 
         val stackStarted = System.nanoTime()
-         event.jvmStackTrace = captureStackTrace(event)
+        if (event is TraceEvent.Generic &&
+            (event.syscallName.equals("CONNECT", ignoreCase = true) || event.syscallName.equals("BIND", ignoreCase = true)) &&
+            event.connectResolution is ConnectResolution.Resolved
+        ) {
+            event.transportProtocol = TraceAttributionHelpers.inspectLocalConnectProtocol(native, event.args.getOrNull(0)?.toInt())
+        }
+        event.jvmStackTrace = captureStackTrace(event)
          val stackCaptureNanos = System.nanoTime() - stackStarted
          val queueStarted = System.nanoTime()
          val _ = eventQueue.offer(event)
@@ -715,12 +722,21 @@ internal class ProfilerTraceListener(
 
     private fun captureStackTrace(event: TraceEvent): Array<StackTraceElement>? {
         val captureEnabled = if (evidence != null) evidence.captureStackTraces else stackTracesMap != null
-        if (!captureEnabled || event.tid.value == 0) return null
-        val threadToProfile = threadFor(event.tid)
-        return if (threadToProfile != null) {
-            threadToProfile.stackTrace
+        return if (!captureEnabled || event.tid.value == 0) {
+            null
         } else {
-            arrayOf(StackTraceElement("<untracked_descendant_thread>", "run", null, -1))
+            val tracked = threadFor(event.tid)
+            when {
+                tracked != null -> tracked.stackTrace
+                event is TraceEvent.Exec ->
+                    TraceAttributionHelpers.findProcessForkAndExecStack()
+                        ?: arrayOf(StackTraceElement("<untracked_descendant_thread>", "run", null, -1))
+                event.openerExecutableInternal != null &&
+                    io.mazewall.profiler.api.ProfilerAckPreload.hostExecutablePath != null &&
+                    event.openerExecutableInternal != io.mazewall.profiler.api.ProfilerAckPreload.hostExecutablePath
+                -> null
+                else -> arrayOf(StackTraceElement("<untracked_descendant_thread>", "run", null, -1))
+            }
         }
     }
 }

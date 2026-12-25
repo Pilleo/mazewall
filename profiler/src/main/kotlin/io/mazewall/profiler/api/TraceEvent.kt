@@ -136,12 +136,18 @@ internal sealed class TraceEvent {
     private var connectEvidence: ConnectResolution? = null
     private var execArgvEvidence: ExecArgvResolution? = null
     private var openerExeEvidence: String? = null
+    private var transportProtocolEvidence: io.mazewall.profiler.compiler.ObservedTransportProtocol? = null
 
     @Volatile
     private var stackFrameDetailsStorage: List<StackFrameDetail>? = null
     internal val connectResolution: ConnectResolution get() = connectEvidence ?: legacyConnectResolution(syscallName)
     internal val execArgvResolution: ExecArgvResolution get() = execArgvEvidence ?: legacyExecArgvResolution(syscallName)
     internal val openerExecutableInternal: String? get() = openerExeEvidence
+    internal var transportProtocol: io.mazewall.profiler.compiler.ObservedTransportProtocol?
+        get() = transportProtocolEvidence
+        set(value) {
+            transportProtocolEvidence = value
+        }
 
     /** Typed collector evidence, or the explicitly lossy legacy-constructor projection. */
     val pathResolution: PathResolution get() = resolutionEvidence ?: legacyPathResolution(syscallName, paths)
@@ -155,7 +161,10 @@ internal sealed class TraceEvent {
         if (this is Exec && copy is Exec && copy.syscallName == syscallName && copy.path == path) {
             (copy as TraceEvent).execArgvEvidence = execArgvEvidence
         }
-        if (this is Generic && copy is Generic && copy.syscallName == syscallName && copy.args == args) (copy as TraceEvent).connectEvidence = connectEvidence
+        if (this is Generic && copy is Generic && copy.syscallName == syscallName && copy.args == args) {
+            (copy as TraceEvent).connectEvidence = connectEvidence
+            copy.transportProtocolEvidence = transportProtocolEvidence
+        }
         jvmStackTraceStorage?.let { (copy as TraceEvent).jvmStackTraceStorage = it }
         stackFrameDetailsStorage?.let { (copy as TraceEvent).stackFrameDetailsStorage = it }
         return copy
