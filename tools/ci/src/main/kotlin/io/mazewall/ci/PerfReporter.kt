@@ -148,6 +148,8 @@ internal object PerfReporter {
         "Integrations, Demos & Packaged Consumers" to setOf(
             "Run Build Logic Checks",
             "Run Tools CI Checks",
+            "Run Plugin and Spring Integration Checks",
+            "Run Demo Checks",
             "Run Spring Integration and Demo Checks",
             "Verify Packaged Consumers on JDK 25",
         ),

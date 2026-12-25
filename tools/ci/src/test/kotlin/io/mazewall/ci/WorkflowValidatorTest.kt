@@ -224,6 +224,7 @@ class WorkflowValidatorTest {
                 "verify_baseline",
                 "build_logic",
                 "spring_demos",
+                "demos",
                 "consumers",
                 "tier_e",
                 "any",
@@ -385,6 +386,81 @@ class WorkflowValidatorTest {
         assertTrue(violations.any { "inputs.*" in it })
         assertTrue(violations.any { "needs: [mutation-tests]" in it })
         assertTrue(violations.any { "issues: write without contents permissions" in it })
+    }
+
+    @Test
+    fun `security-scanners and nightly-ecosystem policies enforce schedule-only triggers and least privilege`(
+        @TempDir tempDir: Path,
+    ) {
+        Files.createDirectories(tempDir.resolve(".github/workflows"))
+        Files.writeString(
+            tempDir.resolve(".github/workflows/security-scanners.yml"),
+            """
+            name: Bad Security Scanners
+            on:
+              pull_request: {}
+            permissions:
+              contents: write
+            jobs:
+              codeql:
+                runs-on: ubuntu-26.04
+                permissions:
+                  contents: read
+                steps:
+                  - name: Setup JDK 25 & Gradle
+                    uses: ./.github/actions/setup-jdk-gradle
+                    with:
+                      cache-read-only: "false"
+            """.trimIndent(),
+        )
+        val secViolations = mutableListOf<String>()
+        WorkflowValidator.validateSecurityScannersWorkflow(tempDir, secViolations)
+        assertTrue(secViolations.any { "top-level permissions" in it })
+        assertTrue(secViolations.any { "schedule trigger" in it })
+        assertTrue(secViolations.any { "must not trigger on pull_request" in it })
+        assertTrue(secViolations.any { "security-events: write" in it })
+        assertTrue(secViolations.any { "cache-read-only: true" in it })
+
+        Files.writeString(
+            tempDir.resolve(".github/workflows/nightly-ecosystem.yml"),
+            """
+            name: Bad Nightly Ecosystem
+            on:
+              pull_request: {}
+            permissions:
+              contents: write
+            jobs:
+              ecosystem-checks:
+                runs-on: ubuntu-26.04
+                steps:
+                  - name: Setup JDK 25 & Gradle
+                    uses: ./.github/actions/setup-jdk-gradle
+                    with:
+                      cache-read-only: "false"
+                  - name: Run Demo Checks
+                    run: echo ${'$'}{{ inputs.target }}
+                  - name: Verify Packaged Consumers on JDK 25
+                    run: echo nope
+              report-status:
+                needs: [other]
+                runs-on: ubuntu-26.04
+                permissions:
+                  contents: write
+                steps:
+                  - run: echo hi
+            """.trimIndent(),
+        )
+        val ecoViolations = mutableListOf<String>()
+        WorkflowValidator.validateNightlyEcosystemWorkflow(tempDir, ecoViolations)
+        assertTrue(ecoViolations.any { "top-level permissions" in it })
+        assertTrue(ecoViolations.any { "schedule trigger" in it })
+        assertTrue(ecoViolations.any { "must not trigger on pull_request" in it })
+        assertTrue(ecoViolations.any { "cache-read-only: true" in it })
+        assertTrue(ecoViolations.any { "missing task :demos:cli-demo:check" in it })
+        assertTrue(ecoViolations.any { "consumerCheck" in it })
+        assertTrue(ecoViolations.any { "inputs.*" in it })
+        assertTrue(ecoViolations.any { "needs: [ecosystem-checks]" in it })
+        assertTrue(ecoViolations.any { "issues: write without contents permissions" in it })
     }
 
     private fun findRepoRoot(): Path {

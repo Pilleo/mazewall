@@ -39,8 +39,11 @@ outputs:
         description: Whether build-logic checks should run
         value: ${{ steps.exec.outputs.build_logic }}
     spring_demos:
-        description: Whether Spring integration and demo checks should run
+        description: Whether plugin and Spring integration checks should run
         value: ${{ steps.exec.outputs.spring_demos }}
+    demos:
+        description: Whether demo checks should run
+        value: ${{ steps.exec.outputs.demos }}
     consumers:
         description: Whether packaged consumer checks should run
         value: ${{ steps.exec.outputs.consumers }}

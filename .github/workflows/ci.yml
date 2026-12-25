@@ -33,6 +33,7 @@ jobs:
             baseline_verify: ${{ steps.plan.outputs.baseline_verify }}
             integrations_build_logic: ${{ steps.plan.outputs.integrations_build_logic }}
             integrations_spring_demos: ${{ steps.plan.outputs.integrations_spring_demos }}
+            integrations_demos: ${{ steps.plan.outputs.integrations_demos }}
             integrations_consumers: ${{ steps.plan.outputs.integrations_consumers }}
             integrations_tier_e: ${{ steps.plan.outputs.integrations_tier_e }}
             integrations_any: ${{ steps.plan.outputs.integrations_any }}
@@ -143,7 +144,7 @@ jobs:
             - name: Run Build Logic Checks
               if: needs.prepare-ci-tool.outputs.integrations_build_logic == 'true'
               run: ./gradlew -p build-logic check --build-cache --no-configuration-cache --no-daemon --console=plain
-            - name: Run Spring Integration and Demo Checks
+            - name: Run Plugin and Spring Integration Checks
               if: needs.prepare-ci-tool.outputs.integrations_spring_demos == 'true'
               run: >-
                   ./gradlew -PincludeSpringIntegration=true
@@ -153,13 +154,18 @@ jobs:
                   :integrations:spring:mazewall-spring-boot:jar
                   :integrations:spring:mazewall-spring-boot-starter:check
                   :integrations:spring:mazewall-spring-boot-starter:jar
+                  --max-workers=2 --build-cache --configuration-cache --continue --console=plain
+            - name: Run Demo Checks
+              if: github.event_name == 'pull_request' && needs.prepare-ci-tool.outputs.integrations_demos == 'true'
+              run: >-
+                  ./gradlew -PincludeSpringIntegration=true
                   :demos:cli-demo:check :demos:cli-demo:assemble
                   :demos:agent-sandbox-demo:check :demos:agent-sandbox-demo:assemble
                   :demos:vulnerable-web-app:check :demos:vulnerable-web-app:assemble
                   :demos:sbob-demo:check :demos:sbob-demo:assemble
                   --max-workers=2 --build-cache --configuration-cache --continue --console=plain
             - name: Verify Packaged Consumers on JDK 25
-              if: needs.prepare-ci-tool.outputs.integrations_consumers == 'true'
+              if: github.event_name == 'pull_request' && needs.prepare-ci-tool.outputs.integrations_consumers == 'true'
               run: |
                   ./gradlew -PmazewallPublishVersion=0.1.0-ci -PmazewallStagingRepository="$RUNNER_TEMP/ci-maven" \
                       :platform:publishMavenJavaPublicationToStagingRepository \
