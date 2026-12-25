@@ -116,6 +116,8 @@ internal class RuntimeCodecHelperEmitter(
             mapOf(
                 Kind.StringT to RefSpec("string", CD_STRING),
                 Kind.BytesT to RefSpec("bytes", CD_BYTE_ARRAY),
+                Kind.UuidT to RefSpec("uuid", CD_UUID),
+                Kind.InstantT to RefSpec("instant", CD_INSTANT),
                 Kind.BigIntegerT to RefSpec("bigInteger", CD_BIG_INTEGER),
                 Kind.IntArrayT to RefSpec("intArray", CD_INT_ARRAY),
                 Kind.LongArrayT to RefSpec("longArray", CD_LONG_ARRAY),
@@ -124,8 +126,6 @@ internal class RuntimeCodecHelperEmitter(
             )
         val TO_STRING_KINDS: Set<Kind> =
             setOf(
-                Kind.UuidT,
-                Kind.InstantT,
                 Kind.BigDecimalT,
                 Kind.LocalDateT,
                 Kind.LocalTimeT,
@@ -738,8 +738,7 @@ private fun emitWriteEnum(
     cb.aload(writerSlot)
     cb.aload(valueSlot)
     cb.checkcast(CD_ENUM)
-    cb.invokevirtual(CD_ENUM, "name", MethodTypeDesc.of(CD_STRING))
-    cb.invokevirtual(CD_WRITER, "string", MethodTypeDesc.of(CD_VOID, CD_STRING))
+    cb.invokevirtual(CD_WRITER, "enumValue", MethodTypeDesc.of(CD_VOID, CD_ENUM))
 }
 
 private fun emitWriteSnapshot(

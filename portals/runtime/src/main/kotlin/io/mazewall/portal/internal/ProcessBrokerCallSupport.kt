@@ -144,7 +144,7 @@ private fun <T> executeCheckedOutRpc(
     replyLease: PortalReplyBudget.ReplyLease?,
     hooks: CallAttemptHooks,
 ): BrokerCallOutcome<T> {
-    val request = PortalFrame(PortalKind.Request, context.nextId.getAndIncrement(), method, PortalPayload(payload), fds.size)
+    val request = PortalFrame(PortalKind.Request, context.nextId.getAndIncrement(), method, PortalPayload.wrapOwned(payload), fds.size)
     PortalInvocationRetirement.dispatched(context.broker)
     hooks.onStateChange(PortalBrokerCallMachine.evaluate(PortalBrokerCallState.Idle, PortalBrokerCallEvent.RequestSent(request)).state)
     slot.channel.sendCapabilities(request, fds, deadline)
@@ -334,8 +334,8 @@ private fun <T> dispatchBrokerCallEffect(
     onRemoteError: (PortalRemoteFailure) -> Nothing,
 ): BrokerCallOutcome<T> =
     when (effect) {
-        is PortalBrokerCallEffect.ValidatePayload -> onValidatePayload(effect.payload.copyToByteArray())
-        is PortalBrokerCallEffect.RemoteError -> onRemoteError(decodeRemoteError(effect.payload.copyToByteArray()))
+        is PortalBrokerCallEffect.ValidatePayload -> onValidatePayload(effect.payload.unsafeBytes())
+        is PortalBrokerCallEffect.RemoteError -> onRemoteError(decodeRemoteError(effect.payload.unsafeBytes()))
         PortalBrokerCallEffect.ReleaseWorker,
         is PortalBrokerCallEffect.RecycleWorker,
         is PortalBrokerCallEffect.ProtocolViolation,

@@ -228,14 +228,14 @@ class PortalRetirementAdmissionTest {
             val enteredWait = CountDownLatch(1)
             val runtime = LinuxNative.snapshot()
             LinuxNative.setEngine(object : NativeEngine by runtime {
-                override val memory = object : NativeMemory by runtime.memory {
-                    override fun read(
-                        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
-                        buf: ManagedSegment,
-                        count: Long,
+                override val networking = object : io.mazewall.platform.engine.NativeNetworking by runtime.networking {
+                    override fun recvmsg(
+                        sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                        msg: ManagedSegment,
+                        flags: Int,
                     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
-                        runtime.memory.read(fd, buf, count).also { result ->
-                            if (fd.value == socket.value && result is LinuxNative.SyscallResult.Error && result.errno == NativeConstants.EAGAIN) {
+                        runtime.networking.recvmsg(sockfd, msg, flags).also { result ->
+                            if (sockfd.value == socket.value && result is LinuxNative.SyscallResult.Error && result.errno == NativeConstants.EAGAIN) {
                                 enteredWait.countDown()
                             }
                         }
@@ -277,12 +277,26 @@ class PortalRetirementAdmissionTest {
                     }
                     }
                     assertTrue(enteredBorrow.await(2, TimeUnit.SECONDS))
+                    val senderThread =
+                        java.util.concurrent.atomic
+                            .AtomicReference<Thread>()
+                    val senderEntered = CountDownLatch(1)
                     val sender = executor.submit {
+                        senderThread.set(Thread.currentThread())
+                        senderEntered.countDown()
                         assertThrows(IOException::class.java) {
                             channel.sendCapabilities(PortalFrame(PortalKind.Request, 1, PortalMethod.Checksum, PortalPayload(ByteArray(0)), 1), listOf(capability), Deadline.afterMillis(30_000))
                         }
                     }
-                    readHeader(peer) // Proves sender entered the channel and reached the held capability.
+                    assertTrue(senderEntered.await(2, TimeUnit.SECONDS))
+                    // Coalesced sendmsg borrows all capabilities before writing any frame header bytes.
+                    val waitLimit = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+                    while (System.nanoTime() < waitLimit) {
+                        val state = senderThread.get()?.state
+                        if (state == Thread.State.WAITING || state == Thread.State.TIMED_WAITING) break
+                        Thread.yield()
+                    }
+                    assertTrue(senderThread.get()?.state == Thread.State.WAITING || senderThread.get()?.state == Thread.State.TIMED_WAITING)
                     val closed = executor.submit { channel.retire() }
                     closed.get(1, TimeUnit.SECONDS)
                     sender.get(1, TimeUnit.SECONDS)

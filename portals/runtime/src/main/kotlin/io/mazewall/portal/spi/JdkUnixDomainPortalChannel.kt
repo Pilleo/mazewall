@@ -36,7 +36,7 @@ public class JdkUnixDomainPortalChannel(
         }
         check(!closed.get()) { "portal channel is closed" }
         val header = ByteBuffer.wrap(frame.headerBytes())
-        val payload = ByteBuffer.wrap(frame.payload.copyToByteArray())
+        val payload = ByteBuffer.wrap(frame.payload.unsafeBytes())
         synchronized(writeLock) {
             check(!closed.get()) { "portal channel is closed" }
             writeFully(header)
@@ -55,7 +55,7 @@ public class JdkUnixDomainPortalChannel(
                 "SCM_RIGHTS capability descriptors are not supported on JdkUnixDomainPortalChannel (CrossPlatformDevOnly)"
             }
             val payloadBytes = readFully(header.payloadLen, allowCleanEof = false)
-            return PortalFrame(header.kind, header.requestId, header.method, PortalPayload(payloadBytes), fdCount = 0)
+            return PortalFrame(header.kind, header.requestId, header.method, PortalPayload.wrapOwned(payloadBytes), fdCount = 0)
         }
     }
 

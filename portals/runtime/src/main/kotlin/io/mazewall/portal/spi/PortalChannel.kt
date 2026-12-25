@@ -134,8 +134,30 @@ public class PortalChannel(
         require(capabilities.size == frame.fdCount)
         require(frame.payload.size <= sendPayloadLimit && frame.fdCount <= capabilityLimit) { "Portal frame exceeds configured send bounds" }
         terminalOnFailure(deadline) {
-            writeFrame(frame, deadline)
-            capabilities.forEach { capability -> capability.borrowUntil(deadline, closed::get) { io.sendDescriptor(it, deadline) } }
+            if (capabilities.isEmpty()) {
+                writeFrame(frame, deadline)
+            } else {
+                borrowAllCapabilities(capabilities, 0, deadline, ArrayList(capabilities.size)) { fds ->
+                    io.sendFrameWithDescriptors(frame.headerBytes(), frame.payload.unsafeBytes(), fds, deadline)
+                }
+            }
+        }
+    }
+
+    private fun borrowAllCapabilities(
+        capabilities: List<Capability.ReadFd>,
+        index: Int,
+        deadline: Deadline,
+        fds: MutableList<FileDescriptor<*, FdState.Open, FdOwnership>>,
+        block: (List<FileDescriptor<*, FdState.Open, FdOwnership>>) -> Unit,
+    ) {
+        if (index == capabilities.size) {
+            block(fds)
+            return
+        }
+        capabilities[index].borrowUntil(deadline, closed::get) { fd ->
+            fds.add(fd)
+            borrowAllCapabilities(capabilities, index + 1, deadline, fds, block)
         }
     }
 
@@ -220,16 +242,62 @@ public class PortalChannel(
         onHeader: (PortalFrame.ParsedHeader) -> Unit = {},
     ): Pair<PortalFrame, List<Capability.ReadFd>> {
         return terminalOnFailure(deadline) {
-            val header = PortalFrame.parseHeader(io.read(PortalFrame.HEADER_SIZE, deadline, idleAllowed = true))
+            val headerBytes =
+                if (fdLimit > 0) {
+                    io.readHeaderWithDescriptors(
+                        size = PortalFrame.HEADER_SIZE,
+                        maxFds = fdLimit,
+                        deadline = deadline,
+                        idleAllowed = true,
+                        onAdoptDescriptors = ::adoptReceivedDescriptors,
+                    )
+                } else {
+                    io.read(PortalFrame.HEADER_SIZE, deadline, idleAllowed = true)
+                }
+            val header = PortalFrame.parseHeader(headerBytes)
             require(!replyOnly || header.kind == PortalKind.Response || header.kind == PortalKind.Error) { "expected a Portal worker reply" }
             require(header.payloadLen <= payloadLimit && header.fdCount <= fdLimit) { "Portal response exceeds configured transport bounds" }
+            require(received.isEmpty() || received.size == header.fdCount) {
+                "portal header declared ${header.fdCount} descriptors but received ${received.size} attached to frame start"
+            }
             onHeader(header)
             val payload = io.read(header.payloadLen, deadline, idleAllowed = false)
-            repeat(header.fdCount) { received.add(io.receiveDescriptor(deadline)) }
-            val delivery = PortalFrame(header.kind, header.requestId, header.method, PortalPayload(payload), header.fdCount) to received.toList()
+            // Preserve compatibility with peers that send header bytes separately followed by 1-byte SCM_RIGHTS bursts.
+            if (received.isEmpty() && header.fdCount > 0) {
+                repeat(header.fdCount) { received.add(io.receiveDescriptor(deadline)) }
+            }
+            val delivery = PortalFrame(header.kind, header.requestId, header.method, PortalPayload.wrapOwned(payload), header.fdCount) to received.toList()
             received.clear() // Transfer ownership only after every allocation for delivery succeeded.
             delivery
         }
+    }
+
+    private fun adoptReceivedDescriptors(rawFds: List<Int>) {
+        var index = 0
+        ResourceRetirement.runWithFailureRollback(
+            action = {
+                while (index < rawFds.size) {
+                    val fd = FileDescriptor.acquired(rawFds[index], FileDescriptorRole.Granted)
+                    index++
+                    val capability =
+                        ResourceRetirement.runWithFailureRollback(
+                            action = { Capability.readFd(fd) },
+                            rollback = { attempt { sockets.close(fd) } },
+                        )
+                    val _ =
+                        ResourceRetirement.runWithFailureRollback(
+                            action = { received.add(capability) },
+                            rollback = { attempt { capability.close() } },
+                        )
+                }
+            },
+            rollback = {
+                val remaining = rawFds.subList(index, rawFds.size)
+                if (remaining.isNotEmpty()) {
+                    attempt { io.closeRejectedDescriptors(remaining) }
+                }
+            },
+        )
     }
 
     @MazewallInternal
@@ -295,8 +363,7 @@ public class PortalChannel(
         frame: PortalFrame,
         deadline: Deadline,
     ) {
-        io.write(frame.headerBytes(), deadline)
-        io.write(frame.payload.copyToByteArray(), deadline)
+        io.writeFrame(frame.headerBytes(), frame.payload.unsafeBytes(), deadline)
     }
 
     private fun <T> terminalOnFailure(

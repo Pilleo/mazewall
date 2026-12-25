@@ -29,6 +29,8 @@ internal object PortalCodecEmitter {
             Kind.CharT to "char",
             Kind.StringT to "string",
             Kind.BytesT to "bytes",
+            Kind.UuidT to "uuid",
+            Kind.InstantT to "instant",
             Kind.BigIntegerT to "bigInteger",
             Kind.IntArrayT to "intArray",
             Kind.LongArrayT to "longArray",
@@ -123,13 +125,14 @@ internal object PortalCodecEmitter {
         when (kind) {
             Kind.BooleanT, Kind.ByteT, Kind.ShortT, Kind.IntT, Kind.LongT,
             Kind.FloatT, Kind.DoubleT, Kind.CharT, Kind.StringT, Kind.BytesT,
+            Kind.UuidT, Kind.InstantT,
             Kind.BigIntegerT, Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT,
             -> CodeBlock.of("%L.${SCALAR_WRITE_METHODS.getValue(kind)}(%L)\n", writer, expression)
-            Kind.UuidT, Kind.InstantT, Kind.BigDecimalT,
+            Kind.BigDecimalT,
             Kind.LocalDateT, Kind.LocalTimeT, Kind.LocalDateTimeT,
             Kind.OffsetDateTimeT, Kind.ZonedDateTimeT, Kind.DurationT, Kind.PeriodT, Kind.UriT,
             -> CodeBlock.of("%L.string(%L.toString())\n", writer, expression)
-            is Kind.EnumT -> CodeBlock.of("%L.string(%L.name)\n", writer, expression)
+            is Kind.EnumT -> CodeBlock.of("%L.enumValue(%L)\n", writer, expression)
             is Kind.EmptyObjectT, Kind.UnitT -> CodeBlock.of("")
             Kind.ReadFd -> error("ReadFd is not encoded in the payload")
             is Kind.InputSnapshot -> CodeBlock.of("%L.inputSnapshot(%L, %L)\n", writer, expression, kind.maximumBytes)

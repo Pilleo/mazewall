@@ -60,6 +60,13 @@ public object MemorySyscallInvoker {
         buf: MemorySegment,
         count: Long,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = longCall { handle.invokeExact(it, fd, buf, count) as Long }
+
+    public fun writev(
+        handle: MethodHandle,
+        fd: Int,
+        iov: MemorySegment,
+        iovcnt: Int,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = longCall { handle.invokeExact(it, fd, iov, iovcnt) as Long }
 }
 
 @MazewallInternal
@@ -111,6 +118,17 @@ public object RealNativeMemory : NativeMemory {
                 ValueLayout.JAVA_INT,
                 ValueLayout.ADDRESS,
                 ValueLayout.JAVA_LONG,
+            ),
+            Linker.Option.captureCallState("errno"),
+        )
+    private val WRITEV: MethodHandle =
+        RealNativeHelper.downcall(
+            "writev",
+            FunctionDescriptor.of(
+                ValueLayout.JAVA_LONG,
+                ValueLayout.JAVA_INT,
+                ValueLayout.ADDRESS,
+                ValueLayout.JAVA_INT,
             ),
             Linker.Option.captureCallState("errno"),
         )
@@ -194,6 +212,17 @@ public object RealNativeMemory : NativeMemory {
         NativeTransfer.bytes(buf, count)
         fd.ebadfUnlessLive()?.let { return it }
         return MemorySyscallInvoker.write(WRITE, fd.value, buf.native, count)
+    }
+
+    override fun writev(
+        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        iov: ManagedSegment,
+        iovcnt: Int,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+        require(iovcnt >= 0) { "writev iovcnt must be non-negative: $iovcnt" }
+        NativeTransfer.elements(iov, iovcnt.toLong(), Layouts.IOVEC.byteSize())
+        fd.ebadfUnlessLive()?.let { return it }
+        return MemorySyscallInvoker.writev(WRITEV, fd.value, iov.native, iovcnt)
     }
 
     context(arena: NativeArena)

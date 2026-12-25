@@ -159,19 +159,23 @@ class PortalCodecTest {
     @Test
     fun `reader rejects invalid typed scalars without echoing raw values and checks capabilities`() {
         val secretInput = "secret-token-value"
-        val badUuid = PortalCodec.Reader(PortalCodec.encodeString(secretInput), "Service.id")
+        val badUuid = PortalCodec.Reader(ByteArray(15), "Service.id")
         val uuidFailure = assertThrows(PortalMalformedPayloadException::class.java) { badUuid.uuid() }
         assertFalse(uuidFailure.message!!.contains(secretInput), uuidFailure.message)
 
-        val badInstant = PortalCodec.Reader(PortalCodec.encodeString(secretInput), "Service.at")
-        val instantFailure = assertThrows(PortalMalformedPayloadException::class.java) { badInstant.instant() }
+        val badInstantTrunc = PortalCodec.Reader(ByteArray(11), "Service.at")
+        val instantTruncFailure = assertThrows(PortalMalformedPayloadException::class.java) { badInstantTrunc.instant() }
+        assertFalse(instantTruncFailure.message!!.contains(secretInput), instantTruncFailure.message)
+
+        val badInstantNano = PortalCodec.Reader(PortalCodec.encodeLong(0L) + PortalCodec.encodeInt(1_000_000_000), "Service.at")
+        val instantFailure = assertThrows(PortalMalformedPayloadException::class.java) { badInstantNano.instant() }
         assertFalse(instantFailure.message!!.contains(secretInput), instantFailure.message)
 
         val badDecimal = PortalCodec.Reader(PortalCodec.encodeString(secretInput), "Service.amount")
         val decimalFailure = assertThrows(PortalMalformedPayloadException::class.java) { badDecimal.bigDecimal() }
         assertFalse(decimalFailure.message!!.contains(secretInput), decimalFailure.message)
 
-        val badEnum = PortalCodec.Reader(PortalCodec.encodeString(secretInput), "Service.kind")
+        val badEnum = PortalCodec.Reader(byteArrayOf(CodecSampleKind.entries.size.toByte()), "Service.kind")
         val enumFailure = assertThrows(PortalMalformedPayloadException::class.java) { badEnum.enumValue(CodecSampleKind::class.java) }
         assertFalse(enumFailure.message!!.contains(secretInput), enumFailure.message)
 

@@ -92,7 +92,7 @@ internal class PortalWorkerDriver(
                     DispatchOutcome.Succeeded(
                         dispatcher.dispatch(
                             dispatch.request.method,
-                            dispatch.request.payload.copyToByteArray(),
+                            dispatch.request.payload.unsafeBytes(),
                             received.capabilities,
                         ),
                     )
@@ -109,7 +109,7 @@ internal class PortalWorkerDriver(
                         state = PortalWorkerMachine.evaluate(state, PortalWorkerEvent.FatalDispatchFailed).state
                         raiseWorkerFailure(capabilityFailure)
                     }
-                    PortalWorkerEvent.DispatchSucceeded(PortalPayload(outcome.payload))
+                    PortalWorkerEvent.DispatchSucceeded(PortalPayload.wrapOwned(outcome.payload))
                 }
                 is DispatchOutcome.Failed -> failedDispatchEvent(outcome.cause, capabilityFailure)
             }
@@ -158,7 +158,7 @@ internal class PortalWorkerDriver(
                 sanitizeStackSummary(actualFailure),
                 declaredFailure?.declaredIndex ?: PortalRemoteFailureCodec.UNDECLARED_INDEX,
             )
-        return PortalWorkerEvent.DispatchFailed(PortalPayload(PortalRemoteFailureCodec.encode(failure)))
+        return PortalWorkerEvent.DispatchFailed(PortalPayload.wrapOwned(PortalRemoteFailureCodec.encode(failure)))
     }
 
     private fun unwrapInvocation(

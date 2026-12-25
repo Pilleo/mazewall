@@ -147,8 +147,8 @@ public class ProcessBroker internal constructor(
 
     @MazewallInternal
     public companion object {
-        // The encoded value, immutable frame storage, write copy and native write buffer.
-        private const val OWNED_WIRE_COPIES = 4L
+        // The encoded value (zero-copy wrapped in PortalPayload) and the native write buffer.
+        private const val OWNED_WIRE_COPIES = 2L
         private const val INT_BYTES = 4
         private const val BYTE_MASK = 0xff
         private const val BYTE_INDEX_3 = 3

@@ -79,31 +79,127 @@ internal class PortalIo(
         NonblockingUnixStream.setNonblocking(engine.raw, socket).getOrThrow("portal O_NONBLOCK")
     }
 
-    fun write(
-        bytes: ByteArray,
+    fun writeFrame(
+        header: ByteArray,
+        payload: ByteArray,
         deadline: Deadline,
     ) {
-        if (bytes.isEmpty()) return
+        writeVectored(header, payload, startOffset = 0, deadline = deadline)
+    }
+
+    private fun writeVectored(
+        header: ByteArray,
+        payload: ByteArray,
+        startOffset: Int,
+        deadline: Deadline,
+    ) {
+        val slice = NonblockingUnixStream.vectoredSlice(header, payload, startOffset)
+        if (slice.remainingTotal == 0) return
         NativeArena.ofConfined().use { arena ->
-            val buffer = arena.allocate(bytes.size.toLong())
-            ManagedSegment.copy(bytes, 0, buffer, 0L, bytes.size)
+            val hSeg = NonblockingUnixStream.copyRangeOrNull(arena, header, slice.headerStart, slice.headerLen)
+            val pSeg = NonblockingUnixStream.copyRangeOrNull(arena, payload, slice.payloadStart, slice.payloadLen)
+            val iovSeg = arena.allocate(SupervisorSocketUtils.IOVEC_BYTE_SIZE * slice.maxIov)
             var position = 0
-            while (position < bytes.size) {
+            while (position < slice.remainingTotal) {
                 checkActive()
                 if (deadline.isExpired()) timeout(idleAllowed = false)
-                val remaining = bytes.size - position
-                val slice = buffer.asSlice(position.toLong(), remaining.toLong())
-                when (val result = engine.memory.write(socket, slice, slice.byteSize())) {
-                    is LinuxNative.SyscallResult.Success -> position += validateTransfer(result.value, remaining)
-                    is LinuxNative.SyscallResult.Error -> {
-                        when (result.errno) {
-                            NativeConstants.EINTR -> continue
-                            NativeConstants.EAGAIN -> awaitReady(WRITE_EVENTS, deadline, idleAllowed = false)
-                            else -> failIo("portal transfer errno=${result.errno}")
-                        }
-                    }
-                }
+                val iovcnt = SupervisorSocketUtils.populateWriteIov(iovSeg, hSeg, slice.headerLen, pSeg, slice.payloadLen, position)
+                position += writevOnce(iovSeg, iovcnt, slice.remainingTotal - position, deadline)
             }
+        }
+    }
+
+    private fun writevOnce(
+        iovSeg: ManagedSegment,
+        iovcnt: Int,
+        remaining: Int,
+        deadline: Deadline,
+    ): Int =
+        when (val result = engine.memory.writev(socket, iovSeg, iovcnt)) {
+            is LinuxNative.SyscallResult.Success -> validateTransfer(result.value, remaining)
+            is LinuxNative.SyscallResult.Error -> handleRetryableError(result.errno, WRITE_EVENTS, deadline, idleAllowed = false)
+        }
+
+    fun sendFrameWithDescriptors(
+        header: ByteArray,
+        payload: ByteArray,
+        descriptors: List<FileDescriptor<*, FdState.Open, FdOwnership>>,
+        deadline: Deadline,
+    ) {
+        val total = header.size + payload.size
+        while (true) {
+            checkActive()
+            if (deadline.isExpired()) timeout(idleAllowed = false)
+            val result =
+                SupervisorSocketUtils.sendFrameWithDescriptors(
+                    socketFd = socket,
+                    header = header,
+                    payload = payload,
+                    descriptors = descriptors,
+                    networking = engine.networking,
+                ) ?: failIo("portal channel or capability closed before SCM_RIGHTS send")
+            when (result) {
+                is LinuxNative.SyscallResult.Success -> {
+                    val sent = validateTransfer(result.value, total)
+                    if (sent < total) {
+                        writeVectored(header, payload, startOffset = sent, deadline = deadline)
+                    }
+                    return
+                }
+                is LinuxNative.SyscallResult.Error ->
+                    when (result.errno) {
+                        NativeConstants.EINTR -> continue
+                        NativeConstants.EAGAIN -> awaitReady(WRITE_EVENTS, deadline, idleAllowed = false)
+                        else -> failIo("portal SCM_RIGHTS send errno=${result.errno}")
+                    }
+            }
+        }
+    }
+
+    fun readHeaderWithDescriptors(
+        size: Int,
+        maxFds: Int,
+        deadline: Deadline,
+        idleAllowed: Boolean,
+        onAdoptDescriptors: (List<Int>) -> Unit,
+    ): ByteArray {
+        require(size > 0 && maxFds > 0)
+        val bytes = ByteArray(size)
+        NativeArena.ofConfined().use { arena ->
+            val buffer = arena.allocate(size.toLong())
+            var position = 0
+            while (position < size) {
+                val allowedFds = if (position == 0) maxFds else 0
+                val beforeFrame = idleAllowed && position == 0
+                position += readHeaderStep(buffer, position, size - position, allowedFds, deadline, beforeFrame, onAdoptDescriptors)
+            }
+            ManagedSegment.copy(buffer, 0L, bytes, 0, size)
+        }
+        return bytes
+    }
+
+    private fun readHeaderStep(
+        buffer: ManagedSegment,
+        position: Int,
+        remaining: Int,
+        allowedFds: Int,
+        deadline: Deadline,
+        beforeFrame: Boolean,
+        onAdoptDescriptors: (List<Int>) -> Unit,
+    ): Int {
+        checkActive()
+        if (deadline.isExpired()) timeout(beforeFrame)
+        val slice = buffer.asSlice(position.toLong(), remaining.toLong())
+        return when (
+            val result =
+                SupervisorSocketUtils.recvStreamWithDescriptors(socket, slice, allowedFds, engine.networking, engine.fileSystem)
+        ) {
+            is SupervisorSocketUtils.StreamRecvResult.Received -> {
+                if (result.descriptors.isNotEmpty()) onAdoptDescriptors(result.descriptors)
+                if (result.bytesRead == 0L && beforeFrame) throw PortalPeerClosedException()
+                validateTransfer(result.bytesRead, remaining)
+            }
+            is SupervisorSocketUtils.StreamRecvResult.Error -> handleRetryableError(result.errno, READ_EVENTS, deadline, beforeFrame)
         }
     }
 
@@ -158,6 +254,10 @@ internal class PortalIo(
             else -> failIo("portal transfer errno=$errno")
         }
         return 0
+    }
+
+    fun closeRejectedDescriptors(rawFds: List<Int>) {
+        SupervisorSocketUtils.closeRejectedDescriptors(rawFds, FileDescriptorRole.Granted, engine.fileSystem)
     }
 
     fun sendDescriptor(

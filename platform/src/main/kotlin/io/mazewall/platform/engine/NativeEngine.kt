@@ -350,6 +350,13 @@ public interface NativeMemory {    public fun processVmReadv(
         count: Long,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
 
+    public fun writev(
+        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        iov: ManagedSegment,
+        iovcnt: Int,
+    ): SyscallResult<Long, SyscallHandledState.Unhandled> =
+        SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
+
     public context(arena: NativeArena)
     fun newSockFProg(
         filters: List<BpfInstruction>,

@@ -41,8 +41,23 @@ public object SupervisorSocketUtils {
     public const val MSG_CONTROL_BUF_SIZE: Long = 24L
     public const val SOL_SOCKET: Int = 1
     public const val SCM_RIGHTS: Int = NativeConstants.SCM_RIGHTS
+    public val IOVEC_BYTE_SIZE: Long = Layouts.IOVEC.byteSize()
     private const val SUN_PATH_MAX_BYTES = 108
     private const val MSG_DONTWAIT = NativeConstants.MSG_DONTWAIT
+    private const val MAX_CONTROL_EXTRA_BYTES = 128L
+
+    /** Result of a single nonblocking `recvmsg` attempt on an `AF_UNIX` `SOCK_STREAM` socket. */
+    @MazewallInternal
+    public sealed interface StreamRecvResult {
+        public data class Received(
+            public val bytesRead: Long,
+            public val descriptors: List<Int>,
+        ) : StreamRecvResult
+
+        public data class Error(
+            public val errno: Int,
+        ) : StreamRecvResult
+    }
 
     public fun setupSockAddrUn(
         arena: io.mazewall.ffi.memory.NativeArena,
@@ -128,6 +143,182 @@ public object SupervisorSocketUtils {
             Thread.currentThread().interrupt()
             throw IllegalStateException("Interrupted while waiting to retry socket connection for $socketPath", e)
         }
+    }
+
+    /**
+     * Populates 1 or 2 `struct iovec` entries in [iov] covering the remaining unread bytes of
+     * [first] and [second] starting at combined offset [position].
+     */
+    public fun populateWriteIov(
+        iov: ManagedSegment,
+        first: ManagedSegment?,
+        firstLen: Int,
+        second: ManagedSegment?,
+        secondLen: Int,
+        position: Int,
+    ): Int {
+        var count = 0
+        if (first != null && position < firstLen) {
+            val slice = first.asSlice(position.toLong(), (firstLen - position).toLong())
+            IovecSegment(iov.unwrap.asSlice(0L, IOVEC_BYTE_SIZE)).apply {
+                setIovBase(slice.unwrap)
+                setIovLen(slice.byteSize())
+            }
+            count++
+            if (second != null && secondLen > 0) {
+                IovecSegment(iov.unwrap.asSlice(IOVEC_BYTE_SIZE, IOVEC_BYTE_SIZE)).apply {
+                    setIovBase(second.unwrap)
+                    setIovLen(secondLen.toLong())
+                }
+                count++
+            }
+        } else if (second != null && secondLen > 0) {
+            val secondPos = position - firstLen
+            val slice = second.asSlice(secondPos.toLong(), (secondLen - secondPos).toLong())
+            IovecSegment(iov.unwrap.asSlice(0L, IOVEC_BYTE_SIZE)).apply {
+                setIovBase(slice.unwrap)
+                setIovLen(slice.byteSize())
+            }
+            count++
+        }
+        return count
+    }
+
+    /**
+     * Performs a single coalesced `sendmsg(2)` carrying [header], optional [payload], and batched
+     * `SCM_RIGHTS` [descriptors] attached to byte 0 of the stream.
+     *
+     * On partial `SOCK_STREAM` writes (`0 < result < header.size + payload.size`), the kernel has
+     * already queued the ancillary descriptors; callers MUST drain the remainder with `writev(2)`
+     * rather than retrying `sendmsg(2)`.
+     */
+    public fun sendFrameWithDescriptors(
+        socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership>,
+        header: ByteArray,
+        payload: ByteArray,
+        descriptors: List<FileDescriptor<*, FdState.Open, FdOwnership>>,
+        networking: NativeNetworking,
+        flags: Int = NativeConstants.MSG_NOSIGNAL or MSG_DONTWAIT,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>? {
+        require(header.isNotEmpty()) { "frame header must not be empty" }
+        require(descriptors.isNotEmpty()) { "batched sendmsg requires at least one descriptor" }
+        io.mazewall.ffi.memory.NativeArena.ofConfined().use { nativeArena ->
+            val arena = nativeArena.arena
+            val headerSeg = arena.allocate(header.size.toLong()).also {
+                MemorySegment.copy(header, 0, it, ValueLayout.JAVA_BYTE, 0L, header.size)
+            }
+            val hasPayload = payload.isNotEmpty()
+            val payloadSeg =
+                if (hasPayload) {
+                    arena.allocate(payload.size.toLong()).also {
+                        MemorySegment.copy(payload, 0, it, ValueLayout.JAVA_BYTE, 0L, payload.size)
+                    }
+                } else {
+                    null
+                }
+            val iovSize = Layouts.IOVEC.byteSize()
+            val iovcnt = if (hasPayload) 2 else 1
+            val iovBase = arena.allocate(iovSize * iovcnt)
+            IovecSegment(iovBase.asSlice(0L, iovSize)).apply {
+                setIovBase(headerSeg)
+                setIovLen(header.size.toLong())
+            }
+            if (payloadSeg != null) {
+                IovecSegment(iovBase.asSlice(iovSize, iovSize)).apply {
+                    setIovBase(payloadSeg)
+                    setIovLen(payload.size.toLong())
+                }
+            }
+            val controlLen = CmsghdrSegment.cmsgLen(descriptors.size)
+            val controlBuf = arena.allocate(CmsghdrSegment.cmsgSpace(descriptors.size)).also { buf ->
+                buf.fill(0)
+                CmsghdrSegment(buf).apply {
+                    setCmsgLen(controlLen)
+                    setCmsgLevel(SOL_SOCKET)
+                    setCmsgType(SCM_RIGHTS)
+                }
+            }
+            val msg = MsghdrSegment(arena.allocate(Layouts.MSGHDR)).apply {
+                setMsgIov(iovBase)
+                setMsgIovlen(iovcnt.toLong())
+                setMsgControl(controlBuf)
+                setMsgControllen(controlLen)
+                setMsgFlags(0)
+            }
+            val cmsg = CmsghdrSegment(controlBuf)
+            val pinned = ArrayList<FileDescriptor<*, FdState.Open, FdOwnership>>(descriptors.size + 1).apply {
+                addAll(descriptors)
+                add(socketFd)
+            }
+            return FdEpoch.withLiveDescriptors(pinned) {
+                descriptors.forEachIndexed { index, fd -> cmsg.setDataFd(index, fd.value) }
+                networking.sendmsg(socketFd, ConfinedSegment(msg.segment), flags)
+            }
+        }
+    }
+
+    /**
+     * Performs a single `recvmsg(2)` into [buf] with `MSG_CMSG_CLOEXEC`, decoding up to [maxFds]
+     * batched `SCM_RIGHTS` descriptors attached to byte 0. Closes all decoded descriptors and throws
+     * `IOException` fail-closed on truncation, non-`SCM_RIGHTS` ancillary headers, EOF with FDs,
+     * or descriptor counts exceeding [maxFds].
+     */
+    public fun recvStreamWithDescriptors(
+        socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership>,
+        buf: ManagedSegment,
+        maxFds: Int,
+        networking: NativeNetworking,
+        fileSystem: NativeFileSystem,
+        flags: Int = NativeConstants.MSG_CMSG_CLOEXEC or MSG_DONTWAIT,
+    ): StreamRecvResult {
+        require(maxFds >= 0) { "maxFds must be non-negative: $maxFds" }
+        val controlCapacity = CmsghdrSegment.cmsgSpace(maxOf(maxFds, 1)) + MAX_CONTROL_EXTRA_BYTES
+        io.mazewall.ffi.memory.NativeArena.ofConfined().use { nativeArena ->
+            val arena = nativeArena.arena
+            val controlBuf = arena.allocate(controlCapacity).also { it.fill(0) }
+            val iov = IovecSegment(arena.allocate(Layouts.IOVEC)).apply {
+                setIovBase(buf.unwrap)
+                setIovLen(buf.byteSize())
+            }
+            val msg = MsghdrSegment(arena.allocate(Layouts.MSGHDR)).apply {
+                setMsgIov(iov.segment)
+                setMsgIovlen(1L)
+                setMsgControl(controlBuf)
+                setMsgControllen(controlCapacity)
+                setMsgFlags(0)
+            }
+            return when (val res = networking.recvmsg(socketFd, ConfinedSegment(msg.segment), flags)) {
+                is LinuxNative.SyscallResult.Error -> StreamRecvResult.Error(res.errno)
+                is LinuxNative.SyscallResult.Success -> validateStreamRecv(res.value, msg, controlBuf, maxFds, fileSystem)
+            }
+        }
+    }
+
+    private fun validateStreamRecv(
+        bytesRead: Long,
+        msg: MsghdrSegment,
+        controlBuf: MemorySegment,
+        maxFds: Int,
+        fileSystem: NativeFileSystem,
+    ): StreamRecvResult {
+        val controlLength = msg.getMsgControllen()
+        val msgFlags = msg.getMsgFlags()
+        val decodedFds = decodeAllDescriptors(controlBuf, controlLength)
+        val truncated = (msgFlags and (NativeConstants.MSG_TRUNC or NativeConstants.MSG_CTRUNC)) != 0
+        val rejection =
+            when {
+                truncated -> "stream message or control buffer truncated"
+                bytesRead == 0L && decodedFds.isNotEmpty() -> "unexpected SCM_RIGHTS descriptors on EOF"
+                controlLength > 0L && !hasOnlyRightsHeaders(controlBuf, controlLength) ->
+                    "unexpected non-SCM_RIGHTS control header on stream channel"
+                decodedFds.size > maxFds -> "too many SCM_RIGHTS descriptors received: ${decodedFds.size} > $maxFds"
+                else -> null
+            }
+        if (rejection != null) {
+            closeRejectedDescriptors(decodedFds, FileDescriptorRole.Granted, fileSystem)
+            throw java.io.IOException(rejection)
+        }
+        return StreamRecvResult.Received(bytesRead, decodedFds)
     }
 
     public fun sendDescriptor(
