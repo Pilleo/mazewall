@@ -10,12 +10,12 @@ import io.mazewall.sbob.schema.SbobWaivers
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
 /**
- * Computes Bean-Scoped Local RTA (`T_alloc_scope`) enclaves for Spring AI `@Tool`, `@SbobScope`,
- * `@RequestMapping`, and message-listener entrypoints.
+ * Computes scoped local RTA (`T_alloc_scope`) enclaves for `@SbobScope` and
+ * adapter-contributed handler entrypoints.
  */
 internal object ScopedEntrypointAnalyzer {
     fun analyze(
-        aotGraph: AotBeanGraphExtractor.ExtractedAotGraph,
+        appGraph: UniversalEntrypointExtractor.ExtractedApplicationGraph,
         outcome: RtaCallGraphEngine.AnalysisOutcome,
         jdkIndex: JdkRuntimeIndex,
         reachability: ReachabilityMetadataParser.ParsedMetadata,
@@ -23,11 +23,11 @@ internal object ScopedEntrypointAnalyzer {
         librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries = LibraryCapabilityResolver.ResolvedLibrarySummaries.EMPTY,
     ): List<SbobJvmProfile.ScopedEntrypoint> {
         val reachable = outcome.callGraph.reachableClasses
-        val syntheticReflectiveEdges = AotBeanGraphExtractor.buildSyntheticReflectionMap(aotGraph, waivers)
+        val syntheticReflectiveEdges = UniversalEntrypointExtractor.buildSyntheticReflectionMap(appGraph, waivers)
         val seenIds = HashSet<String>()
         val result = mutableListOf<SbobJvmProfile.ScopedEntrypoint>()
 
-        for (candidate in aotGraph.scopedCandidates) {
+        for (candidate in appGraph.scopedCandidates) {
             if (candidate.method.owner !in reachable) {
                 continue
             }
@@ -37,15 +37,21 @@ internal object ScopedEntrypointAnalyzer {
             val handlerEffects =
                 RtaCallGraphEngine
                     .sliceLocalSubgraph(
-                    entrypoint = candidate.method,
-                    hierarchy = outcome.classHierarchy,
-                    jdkIndex = jdkIndex,
-                    reachability = reachability,
-                    processInstantiated = outcome.callGraph.instantiatedTypes,
-                    waivers = waivers,
-                    librarySummaries = librarySummaries,
-                    syntheticEdges = syntheticReflectiveEdges,
-                ).sortedBy { it.ordinal }
+                        entrypoint = candidate.method,
+                        hierarchy = outcome.classHierarchy,
+                        jdkIndex = jdkIndex,
+                        reachability = reachability,
+                        processInstantiated = outcome.callGraph.instantiatedTypes,
+                        waivers = waivers,
+                        librarySummaries = librarySummaries,
+                        syntheticEdges = syntheticReflectiveEdges,
+                        frameworkHooks =
+                            FrameworkAnalyzerHooks(
+                                isolatedBuildToolClassPrefixes = appGraph.isolatedBuildToolClassPrefixes,
+                                exemptReflectiveBootstrapOwners = appGraph.exemptReflectiveBootstrapOwners,
+                                reflectiveLookupWrappers = appGraph.reflectiveLookupWrappers,
+                            ),
+                    ).sortedBy { it.ordinal }
 
             val envelope =
                 resolveEnvelope(candidate.id, handlerEffects, candidate.explicitAllowedEffects)

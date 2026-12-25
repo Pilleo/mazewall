@@ -35,13 +35,11 @@ tasks.register('verifySealedConsumerJar') {
                     throw new GradleException("Missing required SBoB entry '${entryName}' in ${jarFile}")
                 }
             }
-            def springProps = zip.getEntry('BOOT-INF/classes/spring.properties')
-            if (springProps == null) {
-                throw new GradleException("Missing BOOT-INF/classes/spring.properties in ${jarFile}")
+            if (zip.getEntry('com/acme/orders/SampleApp.class') == null) {
+                throw new GradleException("Missing com/acme/orders/SampleApp.class in ${jarFile}")
             }
-            def propsText = new String(zip.getInputStream(springProps).readAllBytes(), StandardCharsets.UTF_8)
-            if (!propsText.contains('spring.aot.enabled=true')) {
-                throw new GradleException("Expected spring.aot.enabled=true in BOOT-INF/classes/spring.properties")
+            if (zip.getEntry('BOOT-INF/classes/spring.properties') != null) {
+                throw new GradleException("Unexpected BOOT-INF/classes/spring.properties in plain JAR ${jarFile}")
             }
         }
         println 'SBOB_PACKAGED_CONSUMER_OK'

@@ -253,7 +253,7 @@ internal object CliCommandExecutor {
         val sbobDir = parsed.optionalSingle("sbob-dir")
         val classDirs = parsed.multi("classes-dir")
         require((sbobDir != null) xor classDirs.isNotEmpty()) {
-            "seal-native requires exactly one of --sbob-dir or --classes-dir + --start-class"
+            "seal-native requires exactly one of --sbob-dir or --classes-dir + --entry-class"
         }
         val outputBinary = parsed.optionalSingle("output-binary")
         val detachedSeal = parsed.optionalSingle("detached-seal")
@@ -277,13 +277,13 @@ internal object CliCommandExecutor {
                     objcopyExecutable = objcopy,
                 )
             } else {
-                val startClass = parsed.requiredSingle("start-class")
+                val entryClass = resolveEntryClassFlag(parsed)
                 val depJars = parsed.multi("dependency-jar").map { Path.of(it) }
                 val universe =
                     ExplodedAotUniverse.openPreNativeClasspath(
                         classesDirs = classDirs.map { Path.of(it) },
                         dependencyJars = depJars,
-                        startClass = startClass,
+                        entryClass = entryClass,
                     )
                 val options = parseGeneratorOptions(parsed, PackagingLayout.NATIVE_BINARY)
                 val analysis = SbobGenerator.analyze(universe, options)
@@ -429,17 +429,22 @@ internal object CliCommandExecutor {
             jar != null -> FatJarUniverse.open(Path.of(jar), parseLayout(parsed, PackagingLayout.FAT_JAR)) to PackagingLayout.FAT_JAR
             extracted != null -> ExplodedAotUniverse.openExtractedLauncher(Path.of(extracted)) to PackagingLayout.EXTRACTED_LAUNCHER
             classDirs.isNotEmpty() -> {
-                val startClass = parsed.requiredSingle("start-class")
+                val entryClass = resolveEntryClassFlag(parsed)
                 val depJars = parsed.multi("dependency-jar").map { Path.of(it) }
                 ExplodedAotUniverse.openPreNativeClasspath(
                     classesDirs = classDirs.map { Path.of(it) },
                     dependencyJars = depJars,
-                    startClass = startClass,
+                    entryClass = entryClass,
                 ) to PackagingLayout.NATIVE_BINARY
             }
-            else -> throw IllegalArgumentException("Expected --jar, --extracted-root, or --classes-dir + --start-class")
+            else -> throw IllegalArgumentException("Expected --jar, --extracted-root, or --classes-dir + --entry-class")
         }
     }
+
+    private fun resolveEntryClassFlag(parsed: ParsedCliArgs): String =
+        parsed.optionalSingle("entry-class")
+            ?: parsed.optionalSingle("start-class")
+            ?: throw IllegalArgumentException("Missing required flag '--entry-class' for command '${parsed.subcommand}'")
 
     private fun parseGeneratorOptions(
         parsed: ParsedCliArgs,
@@ -462,7 +467,7 @@ internal object CliCommandExecutor {
                         .toLocalDate()
                 }
         val libraryCapabilities = parseLibraryCapabilities(parsed)
-        val embedProps = parsed.optionalSingle("embed-spring-aot-property")?.equals("false", ignoreCase = true) != true
+        val embedProps = parsed.optionalSingle("embed-framework-properties")?.equals("false", ignoreCase = true) != true
         return GeneratorOptions(
             packagingLayout = parseLayout(parsed, defaultLayout),
             containerJarPath = parsed.optionalSingle("container-jar-path"),
@@ -473,9 +478,11 @@ internal object CliCommandExecutor {
             waivers = waivers,
             referenceDateUtc = refDate,
             targetJdkHome = parsed.optionalSingle("target-jdk-home")?.let { Path.of(it) },
-            embedSpringAotProperty = embedProps,
+            embedFrameworkProperties = embedProps,
             metadataRepos = parsed.multi("metadata-repo").map { Path.of(it) },
             libraryCapabilities = libraryCapabilities,
+            entryClass = parsed.optionalSingle("entry-class") ?: parsed.optionalSingle("start-class"),
+            adapterJars = parsed.multi("adapter-jar").map(Path::of),
         )
     }
 

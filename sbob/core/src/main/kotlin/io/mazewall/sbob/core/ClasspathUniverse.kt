@@ -12,8 +12,8 @@ import java.nio.file.Path
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
 /**
- * Abstract representation of a Spring Boot AOT application universe across HotSpot Fat JARs,
- * extracted `--launcher` directories, and GraalVM Path A pre-native AOT classpaths.
+ * Abstract representation of a JVM application universe across Fat JARs (plain, shaded, or
+ * nested-launcher), extracted launcher directories, and exploded pre-native AOT classpaths.
  */
 public interface ClasspathUniverse {
     public val runtimeKind: RuntimeKind
@@ -35,7 +35,7 @@ public interface ClasspathUniverse {
     /** Reads the first matching resource at archive/classpath path [path], or null if absent. */
     public fun readResource(path: String): ByteArray?
 
-    /** Reads all matching resources such as merged Spring imports or reachability metadata. */
+    /** Reads all matching resources such as merged service descriptors or reachability metadata. */
     public fun readAllResources(path: String): List<ByteArray>
 
     /** Lists all unique resource paths matching prefix [prefix]. */
@@ -96,8 +96,10 @@ internal data class UniverseIndex(
         for ((internal, byVersion) in versionedClassBytes) {
             val selected = byVersion.filterKeys { it <= targetFeature }.maxByOrNull { it.key } ?: continue
             bytes[internal] = selected.value
-            libs.add(internal)
-            versionedClassJar[internal]?.let { jar -> classJars.putIfAbsent(internal, jar) }
+            if (internal !in appClassNames) {
+                libs.add(internal)
+                versionedClassJar[internal]?.let { jar -> classJars.putIfAbsent(internal, jar) }
+            }
         }
         return copy(
             classBytesByName = bytes,
@@ -170,10 +172,10 @@ internal class SnapshotUniverse(
 }
 
 /**
- * Loader for sealed or unsealed Spring Boot 4 AOT Fat JARs.
+ * Loader for sealed or unsealed JVM Fat JARs (plain, shaded, or nested-launcher).
  */
 public object FatJarUniverse {
-    /** Opens and validates a Spring Boot AOT Fat JAR from [jarPath]. */
+    /** Opens and validates a JVM Fat JAR from [jarPath]. */
     public fun open(
         jarPath: Path,
         layout: PackagingLayout = PackagingLayout.FAT_JAR,
@@ -188,26 +190,26 @@ public object FatJarUniverse {
 }
 
 /**
- * Loader for `jarmode=tools extract --launcher` directories (`EXTRACTED_LAUNCHER`)
- * and GraalVM Path A exploded pre-native AOT classpaths (`NATIVE_BINARY`).
+ * Loader for extracted nested-launcher directories (`EXTRACTED_LAUNCHER`)
+ * and exploded pre-native AOT classpaths (`NATIVE_BINARY`).
  */
 public object ExplodedAotUniverse {
-    /** Loads an extracted `--launcher` directory rejecting symlinks (`NOFOLLOW_LINKS`). */
+    /** Loads an extracted launcher directory rejecting symlinks (`NOFOLLOW_LINKS`). */
     public fun openExtractedLauncher(appRoot: Path): ClasspathUniverse = UniverseScanner.loadExtractedLauncher(appRoot)
 
-    /** Loads exploded main + AOT class directories and dependency JARs for GraalVM Path A analysis. */
+    /** Loads exploded main class directories and dependency JARs for pre-native analysis. */
     public fun openPreNativeClasspath(
         classesDirs: List<Path>,
         dependencyJars: List<Path>,
-        startClass: String,
-        springBootVersion: String = "4.2.0",
-        artifactName: String = startClass.substringAfterLast('.'),
+        entryClass: String,
+        artifactName: String = entryClass.substringAfterLast('.'),
+        manifestAttributes: Map<String, String> = emptyMap(),
     ): ClasspathUniverse =
         UniverseScanner.loadPreNativeClasspath(
             classesDirs = classesDirs,
             dependencyJars = dependencyJars,
-            startClass = startClass,
-            springBootVersion = springBootVersion,
+            entryClass = entryClass,
             artifactName = artifactName,
+            manifestAttributes = manifestAttributes,
         )
 }

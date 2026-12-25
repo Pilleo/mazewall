@@ -218,8 +218,8 @@ class SteadyStateDropAndIoUringTest {
                     }
                 }
                 appClass("com/acme/orders/ProbeController") { cb ->
-                    val mapping = SyntheticSpringJarBuilder.annotation("org/springframework/web/bind/annotation/GetMapping")
-                    SyntheticSpringJarBuilder.addVoidMethod(cb, "handle", "()V", visibleAnnotations = listOf(mapping)) { code ->
+                    val scopeAnn = SyntheticSpringJarBuilder.annotation("io/mazewall/sbob/annotations/SbobScope")
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "handle", "()V", invisibleAnnotations = listOf(scopeAnn)) { code ->
                         SyntheticSpringJarBuilder.ldcString(code, "io.netty.channel.uring.IoUring")
                         code.invokestatic(
                             ClassDesc.ofInternalName("java/lang/Class"),
@@ -331,7 +331,17 @@ class SteadyStateDropAndIoUringTest {
                 }
             }
 
-        val res = SbobGenerator.analyze(FatJarUniverse.open(jar))
+        val steadyStateAdapter =
+            SyntheticSpringJarBuilder.testAdapter(
+                id = "steady-state-adapter",
+                extractFn = { _, _ ->
+                    FrameworkContribution(
+                        entryClassInternal = SyntheticSpringJarBuilder.DEFAULT_START_CLASS,
+                        steadyStateRootMethods = emptySet(),
+                    )
+                },
+            )
+        val res = SbobGenerator.analyze(FatJarUniverse.open(jar), GeneratorOptions(frameworkAdapters = listOf(steadyStateAdapter)))
         val effects = res.jvmProfile.processEffects
         assertTrue(JvmEffect.JVM_EFFECT_PROCESS_EXEC in effects.required)
         assertTrue(JvmEffect.JVM_EFFECT_PROCESS_EXEC in effects.steadyStatePostStartupDrop)

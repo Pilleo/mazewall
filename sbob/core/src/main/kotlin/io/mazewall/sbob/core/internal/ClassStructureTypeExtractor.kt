@@ -23,7 +23,6 @@ import java.util.Optional
  * and field/method/signature metadata on initialized classes.
  */
 internal object ClassStructureTypeExtractor {
-    private const val SYNTHESIZED_ANNOTATION = "org/springframework/core/annotation/SynthesizedAnnotation"
     private val genericSignatureTypeRegex = Regex("""L([a-zA-Z0-9_/$]+)[<;]""")
 
     fun stripArrayComponent(raw: String): String? =
@@ -250,15 +249,16 @@ internal object ClassStructureTypeExtractor {
     fun collectAnnotationProxyTuples(
         reachableClasses: Set<String>,
         hierarchy: HierarchyIndex,
+        synthesizedAnnotationInterfaces: Set<String> = emptySet(),
     ): Set<List<String>> {
-        val includeSynthesized = SYNTHESIZED_ANNOTATION in reachableClasses
+        val activeSynthesized = synthesizedAnnotationInterfaces.filter { it in reachableClasses }
         val tuples = LinkedHashSet<List<String>>()
         for (cls in reachableClasses) {
             val model = hierarchy.modelOf(cls) ?: continue
             if ((model.flags().flagsMask() and ClassFile.ACC_ANNOTATION) != 0) {
                 tuples.add(listOf(cls))
-                if (includeSynthesized) {
-                    tuples.add(listOf(cls, SYNTHESIZED_ANNOTATION).sorted())
+                for (synth in activeSynthesized) {
+                    tuples.add(listOf(cls, synth).sorted())
                 }
             }
         }

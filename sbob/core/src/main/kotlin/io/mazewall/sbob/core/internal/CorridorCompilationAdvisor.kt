@@ -288,7 +288,7 @@ internal object CorridorCompilationAdvisor {
         }
 
     private fun classifyScopedObserved(ctx: SiteContext): Decision {
-        val hasAiTool = ctx.scopedWitnesses.any { it.rootKind == AttributionRootKind.SPRING_AI_TOOL }
+        val hasAiTool = ctx.scopedWitnesses.any { it.rootKind == AttributionRootKind.AI_TOOL }
         val modeBEligible =
             ctx.site.tier == SinkSiteTier.APPLICATION &&
                 isModeBNioReadOpenSink(ctx.site) &&

@@ -35,8 +35,8 @@ class DeadGadgetAndReproducibilityTest {
                 }
                 val ctrl = "com/acme/orders/ReadOnlyController"
                 appClass(ctrl) { cb ->
-                    val ann = SyntheticSpringJarBuilder.annotation("org/springframework/web/bind/annotation/GetMapping")
-                    SyntheticSpringJarBuilder.addVoidMethod(cb, "readChannel", "()V", visibleAnnotations = listOf(ann)) { code ->
+                    val ann = SyntheticSpringJarBuilder.annotation("io/mazewall/sbob/annotations/SbobScope")
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "readChannel", "()V", invisibleAnnotations = listOf(ann)) { code ->
                         code.aconst_null()
                         code.iconst_1()
                         code.anewarray(ClassDesc.ofInternalName("java/nio/file/OpenOption"))
@@ -75,7 +75,7 @@ class DeadGadgetAndReproducibilityTest {
         val inputJar =
             SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("deterministic-in.jar")) {
                 resource(
-                    "BOOT-INF/classes/logback-spring.xml",
+                    "BOOT-INF/classes/logback.xml",
                     "<configuration><appender name=\"FILE\" class=\"ch.qos.logback.core.FileAppender\"/></configuration>",
                 )
             }

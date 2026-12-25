@@ -477,7 +477,7 @@ class SbobSpringBootRatchetTest {
                     listOf(
                         SbobJvmProfile.ScopedEntrypoint(
                             id = "com/acme/orders/MarkdownTool#sanitize",
-                            triggerType = TriggerType.SPRING_AI_TOOL,
+                            triggerType = TriggerType.AI_TOOL,
                             executionModel = ExecutionModel.DEDICATED_EPHEMERAL_THREAD_OR_SUBPROCESS,
                             handlerEffects = emptyList(),
                             envelopeEffects = emptyList(),
@@ -556,7 +556,7 @@ class SbobSpringBootRatchetTest {
             ExplodedAotUniverse.openPreNativeClasspath(
                 classesDirs = listOf(classesDir),
                 dependencyJars = emptyList(),
-                startClass = "com.acme.orders.NativeApp",
+                entryClass = "com.acme.orders.NativeApp",
             )
         return SbobGenerator.analyze(universe, GeneratorOptions(packagingLayout = PackagingLayout.NATIVE_BINARY))
     }
@@ -617,9 +617,7 @@ class SbobSpringBootRatchetTest {
                     jarName = "orders.jar",
                     unsealedArchiveSha256 = digest,
                     canonicalContentSha256 = digest,
-                    springBootVersion = "4.2.0",
-                    startClass = "com/acme/OrderApplication",
-                    aotInitializer = "com/acme/OrderApplication__ApplicationContextInitializer",
+                    entryClass = "com/acme/OrderApplication",
                     analysisJdk = SbobJvmProfile.AnalysisJdk("25", "linux", "amd64"),
                 ),
             classUniverse =

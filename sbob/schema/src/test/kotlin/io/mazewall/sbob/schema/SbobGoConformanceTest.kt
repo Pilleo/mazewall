@@ -52,8 +52,9 @@ class SbobGoConformanceTest {
                     deniedExecs = listOf(
                         ExecVector("/bin/sh", listOf("-c", "curl https://evil.test")),
                         ExecVector("/opt/jdk25/bin/java", listOf("-javaagent:/tmp/evil.jar", "-jar", "/app/app.jar")),
-                        ExecVector("/opt/jdk25/bin/java", listOf("-Dspring.aot.enabled=false", "-jar", "/app/app.jar")),
+                        ExecVector("/opt/jdk25/bin/java", listOf("-Dexample.mode=unsafe", "-jar", "/app/app.jar")),
                     ),
+                    forbiddenJvmArgs = listOf("-Dexample.mode=unsafe"),
                     deniedExecPaths = listOf(ExecVector("/bin/sh"), ExecVector("/usr/bin/curl")),
                     deniedOpens = listOf(OpenVector("/etc/shadow"), OpenVector("/app/app.jar"), OpenVector("/workspace/BOOT-INF/classes/App.class")),
                 ),
@@ -133,6 +134,7 @@ class SbobGoConformanceTest {
         deniedExecPaths: List<ExecVector> = emptyList(),
         allowedOpens: List<OpenVector> = emptyList(),
         deniedOpens: List<OpenVector> = emptyList(),
+        forbiddenJvmArgs: List<String> = emptyList(),
     ): ConformanceCase {
         val sampleDigest = Sha256.hexUtf8(name)
         val doc =
@@ -175,7 +177,12 @@ class SbobGoConformanceTest {
                                     direction = "inbound",
                                 ),
                             ),
-                        subtract = SbobPatternRenderer.defaultSubtract(layout, ioUringAbsent = ioUringAbsent),
+                        subtract =
+                            SbobPatternRenderer.defaultSubtract(
+                                layout = layout,
+                                ioUringAbsent = ioUringAbsent,
+                                forbiddenJvmArgs = forbiddenJvmArgs,
+                            ),
                     ),
             )
         val roundTripped = RuntimeProfileCodec.fromYaml(RuntimeProfileCodec.toYaml(doc))

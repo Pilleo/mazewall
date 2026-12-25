@@ -289,7 +289,7 @@ object SbobFiveActRunner {
         sealResult: GeneratorResult,
     ): Act5Summary {
         val aiTool =
-            sealResult.jvmProfile.scopedEntrypoints.first { it.triggerType == TriggerType.SPRING_AI_TOOL }
+            sealResult.jvmProfile.scopedEntrypoints.first { it.triggerType == TriggerType.AI_TOOL }
         val retainsTcp = JvmEffect.JVM_EFFECT_NET_CONNECT_TCP in sealResult.processEffects
 
         val nativeClassesDir = dir.resolve("native-classes")
@@ -298,7 +298,7 @@ object SbobFiveActRunner {
             ExplodedAotUniverse.openPreNativeClasspath(
                 classesDirs = listOf(nativeClassesDir),
                 dependencyJars = emptyList(),
-                startClass = "com/acme/nativeapp/NativeOrderApp",
+                entryClass = "com/acme/nativeapp/NativeOrderApp",
             )
         val pointsToData =
             PointsToUniverseData(

@@ -9,6 +9,6 @@ import kotlinx.serialization.Serializable
 public enum class TriggerType {
     WEB_ENDPOINT,
     MESSAGE_LISTENER,
-    SPRING_AI_TOOL,
+    AI_TOOL,
     SBOB_SCOPE,
 }

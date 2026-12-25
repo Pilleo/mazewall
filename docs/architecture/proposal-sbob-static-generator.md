@@ -1,22 +1,22 @@
 ---
 status: proposal
 owner_packages: ["io.mazewall.sbob.schema", "io.mazewall.sbob.core", "io.mazewall.sbob.agent", "io.mazewall.enforcer.api", "io.mazewall.spring"]
-last_verified: 2026-12-18
+last_verified: 2026-12-25
 ---
 
 # SBoB Static Generator — Architecture & Implementation Specification
 
 * **Document ID:** `docs/architecture/proposal-sbob-static-generator.md`
-* **Specification Version:** `1.5.4` (Reconciled with Mazewall & SBoB `0.4.0`)
+* **Specification Version:** `1.6.0` (Universal JVM Core + `SbobFrameworkAdapter` SPI; Reconciled with Mazewall & SBoB `0.4.0`)
 * **Target SBoB Standard:** `k8sstormcenter/sbob-spec` **v0.4.0** (`apiVersion: profiles.sbob/v1beta1`, `kind: RuntimeProfile`, Document Producer conformance class, pinned to `sbob-spec@725ca01` & `sbob-go@eadb9fc`)
-* **Components:** `:sbob:annotations` (`sbob-annotations`), `:sbob:schema` (`schema`), `:sbob:core` (`sbob-core`), `:sbob:graalvm-feature` (`sbob-graalvm-feature`), `:sbob:runtime` (`sbob-runtime`), `:sbob:agent` (`sbob-agent`), `:sbob:spring-boot` (`sbob-spring-boot`), `:sbob:cli` (`sbob-cli`), `:sbob:gradle-plugin` (`sbob-gradle-plugin`) (plus shared confinement primitives in `:enforcer` and `:platform`)
-* **Supported Deployment Layouts:** `FAT_JAR` (`java -jar`), `EXTRACTED_LAUNCHER` (`jarmode=tools extract [--layers] --launcher` / Paketo `JarLauncher`), and `GRAALVM_NATIVE` (`NATIVE_BINARY`, see [proposal-sbob-graalvm-native.md](proposal-sbob-graalvm-native.md))
+* **Components:** `:sbob:annotations` (`sbob-annotations`), `:sbob:schema` (`schema`), `:sbob:core` (`sbob-core`), `:sbob:graalvm-feature` (`sbob-graalvm-feature`), `:sbob:runtime` (`sbob-runtime`), `:sbob:agent` (`sbob-agent`), `:sbob:spring-boot` (`sbob-spring-boot` — ships `SpringBootAotFrameworkAdapter`), `:sbob:cli` (`sbob-cli`), `:sbob:gradle-plugin` (`sbob-gradle-plugin`) (plus shared confinement primitives in `:enforcer` and `:platform`)
+* **Supported Deployment Layouts:** Plain/shaded/Multi-Release and nested-launcher `FAT_JAR` (`java -jar`), `EXTRACTED_LAUNCHER` (`jarmode=tools extract [--layers] --launcher` / Paketo `JarLauncher`), and `GRAALVM_NATIVE` (`NATIVE_BINARY`, see [proposal-sbob-graalvm-native.md](proposal-sbob-graalvm-native.md))
 * **Sealed Output Set (`META-INF/sbob/`):**
   1. `sbob.base.yaml` — Standard SBoB v0.4.0 vendor `base` fragment
-  2. `sbob-jvm.yaml` — Companion JVM & Mazewall behavioral enforcement contract
+  2. `sbob-jvm.yaml` — Companion JVM & Mazewall behavioral enforcement contract (`schemaVersion: "1.6.0"`)
   3. `sbob-classes.allow` — Sorted UTF-8 internal class-name allowlist (`C_AOT`)
   4. `sbob-proxies.allow` — Sorted UTF-8 allowed JDK dynamic proxy interface tuples
-  5. `sbob-loader.sha256` — Sorted SHA-256 manifest of `org/springframework/boot/loader/**` bytecode
+  5. `sbob-loader.sha256` — Sorted SHA-256 manifest of nested launcher bytecode (empty for plain/shaded JARs where `APP_CLASSLOADER` executes application classes directly)
   6. `sbob-seal.yaml` — Companion JAR integrity & digest manifest for detached signing (alongside optional SBoB v0.4.0 Chapter 5 `bundle-manifest.json` `{root, leaves[]}`)
   7. `sbob-seal.yaml.sigstore.json` *(optional post-signing attachment)* — Detached Sigstore/Cosign signature bundle
 * **Design Posture:** **Fail-Closed ("No Contract, No SBoB")** — non-compliant archives, unsupported JVM caches, flags, or packaging layouts, insufficient kernel synchronization primitives, unmodeled native methods, tampered metadata, or unwaived dynamic escape hatches abort with disjoint non-zero exit codes (`10`–`25`).
@@ -25,12 +25,12 @@ last_verified: 2026-12-18
 
 ## 1. System Boundary & Core Responsibilities
 
-`:sbob:core` is an offline, deterministic, cross-platform static analysis engine with zero runtime Linux kernel or FFM dependencies. Given a compliant Spring Boot 4 AOT Fat JAR or exploded AOT classpath ([ExplodedAotUniverse](proposal-sbob-graalvm-native.md)) and a target JDK runtime image, it computes a static over-approximation of five behavioral surfaces:
+`:sbob:core` is an offline, deterministic, cross-platform, **framework-agnostic** static analysis engine with zero runtime Linux kernel, FFM, or framework dependencies. Plain, shaded, Multi-Release, and nested-launcher JVM JARs analyze, seal, and enforce on `APP_CLASSLOADER` out of the box using only `META-INF/MANIFEST.MF` (`Main-Class`), `META-INF/services/*`, standard `logback.xml`/`log4j2.xml`, and universal `:sbob:annotations` (`@SbobScope`, `@SbobReflectiveCaller`). Framework-specific contracts, entrypoints, annotations, logging descriptors, and pre-seal property injection are plugged in via the `ServiceLoader`-discovered **`SbobFrameworkAdapter`** SPI (`--adapter-jar` in `:sbob:cli`, `sbobAdapter` configuration and lazy `runtimeClasspath` auto-discovery in `:sbob:gradle-plugin`), starting with `SpringBootAotFrameworkAdapter` in `:sbob:spring-boot`. Given a JVM archive or exploded classpath ([ExplodedAotUniverse](proposal-sbob-graalvm-native.md)) and a target JDK runtime image, it computes a static over-approximation of five behavioral surfaces:
 
-1. **Reachable Class Universe (`C_AOT`):** Application and third-party internal class names reachable from Spring Boot's AOT-generated wiring, resource-driven factory descriptors, static logging configurations, and declared reachability metadata (Virtual Dead Code Elimination).
-2. **Process-Wide & Steady-State Effect Ceilings (`JVM_EFFECT_*`):** Which OS-facing JDK and modeled JNI effect domains are reachable across the full process (`Pass A`), which remain reachable in steady state after startup (`Pass B`), which are unreachable from startup (`absentAndDenied`, enforced at Stage K0), and which drop at `ApplicationReadyEvent` (`steadyStatePostStartupDrop`, enforced at Stage K1).
+1. **Reachable Class Universe (`C_AOT`):** Application and third-party internal class names reachable from the entrypoint (`Main-Class` or `SbobFrameworkAdapter` contribution), `META-INF/services/*`, static logging configurations, and declared reachability metadata (Virtual Dead Code Elimination).
+2. **Process-Wide & Steady-State Effect Ceilings (`JVM_EFFECT_*`):** Which OS-facing JDK and modeled JNI effect domains are reachable across the full process (`Pass A`), which remain reachable in steady state after startup (`Pass B` — defaulting to `Pass A` roots + `@SbobScope` when no adapter supplies separate steady-state roots), which are unreachable from startup (`absentAndDenied`, enforced at Stage K0), and which drop at the steady-state ratchet (`steadyStatePostStartupDrop`, enforced at Stage K1).
 3. **Standard SBoB v0.4.0 `RuntimeProfile` Fragment (`sbob.base.yaml`):** Workload-level container assertions (`architectures`, `capabilities`, `execs`, `opens`, `egress`, `endpoints`, and `spec.subtract`) conforming to `k8sstormcenter/sbob-spec` v0.4.0 (`spec/sbob-v0.4.0.md`) and validated directly against `k8sstormcenter/sbob-go`.
-4. **Scoped Entrypoint Subgraphs (`scopedEntrypoints`):** Per-handler effect ceilings (covering Spring AI `@Tool` methods, `@SbobScope` enclaves, `@RequestMapping` / WebFlux handlers, and message listeners) computed via Bean-Scoped Local Rapid Type Analysis (`T_alloc_scope`).
+4. **Scoped Entrypoint Subgraphs (`scopedEntrypoints`):** Per-handler effect ceilings (covering universal `@SbobScope` enclaves plus adapter-contributed `AI_TOOL`, `WEB_ENDPOINT`, and `MESSAGE_LISTENER` triggers) computed via Bean-Scoped Local Rapid Type Analysis (`T_alloc_scope`).
 5. **Minimal JDK Module Closure (`appJdkModules` & `jlinkModules`):** Bytecode-referenced `java.*` / `jdk.*` modules plus required `ServiceLoader` provider modules to produce a stripped `jlink` runtime omitting unused gadget modules (`java.naming`, `java.rmi`, `java.scripting`, `jdk.attach`, `java.management.rmi`, `jdk.management.agent`).
 
 **Explicit Out-of-Scope Boundary:** HotSpot-internal background syscalls—including GC virtual-memory mappings (such as Generational ZGC `memfd_create` / `fallocate` / `ftruncate`), C1/C2 JIT code-cache `mprotect`, safepoint `futex` traffic, NUMA memory policies (`get_mempolicy`, `set_mempolicy`, `mbind`), HugePages (`madvise(MADV_HUGEPAGE)`, `mmap(MAP_HUGETLB)`), `rseq`, and CET `arch_prctl`—are intentionally excluded from JAR bytecode analysis and permitted by the downstream runtime enforcer's base JVM floor profile.
@@ -557,23 +557,27 @@ spec:
 #### `META-INF/sbob/sbob-jvm.yaml`
 
 ```yaml
-schemaVersion: "1.5.4"
+schemaVersion: "1.6.0"
 runtimeKind: "HOTSPOT_AOT"
 subject:
   jarName: "order-service-1.4.0.jar"
   containerJarPath: "/app/app.jar"
   unsealedArchiveSha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   canonicalContentSha256: "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4"
-  springBootVersion: "4.2.0"
-  startClass: "com/acme/orders/OrderApplication"
-  aotInitializer: "com/acme/orders/OrderApplication__ApplicationContextInitializer"
+  entryClass: "com/acme/orders/OrderApplication"
+  frameworkMetadata:
+    framework: "spring-boot-aot"
+    frameworkVersion: "4.2.0"
+    aotInitializer: "com/acme/orders/OrderApplication__ApplicationContextInitializer"
   analysisJdk:
     version: "25.0.5"
     os: "linux"
     arch: "amd64"
 
 runtimeInvariants:
-  requireSpringAotEnabled: true
+  requiredRuntimeProperties:
+    spring.aot.enabled: "true"
+  runtimePropertiesResourcePaths: ["BOOT-INF/classes/spring.properties", "spring.properties"]
   forbidJvmAotAndAppCdsCache: true
   allowedPackagingLayouts: ["FAT_JAR"]
   requireReadOnlyAppRootMount: true
@@ -581,8 +585,8 @@ runtimeInvariants:
   requirePerfDataDisabled: true
   profilePolicy: "CONFIG_ONLY"
   compiledActiveProfiles: []
-  forbidPropertiesLauncherExternalPath: true
-  forbidFileLoggingEnvOverride: true
+  forbidExternalLoaderPath: true
+  forbidFileLoggingOverride: true
 
 classUniverse:
   loaderDigestPath: "META-INF/sbob/sbob-loader.sha256"
@@ -699,14 +703,14 @@ artifacts:
 ### 5.1 Gradle Module Layout (Kotlin `2.4.21` / Gradle `9.9.4` / JDK `25`)
 
 * `:sbob:annotations` (`io.mazewall:sbob-annotations`) — Zero-dependency `CLASS`-retention Java annotations (`@SbobReflectiveCaller`, `@SbobScope`) with compiled `module-info.java` (`io.mazewall.sbob.annotations`).
-* `:sbob:schema` (`io.mazewall:schema`) — Kotlin data models, deterministic SBoB `0.4.0` YAML/JSON codecs (`snakeyaml-engine 3.2`), `Sha256` (`^[0-9a-f]{64}$`), `SbobPatternRenderer` (Appendix A), `RuntimeProfileDocument`, `SbobJvmProfile`, `SbobSealManifest`, optional Chapter 5 `SbobBundleManifest`, `SbobWaivers`, `JvmEffect` (`12`), `ExitCode` (`10`–`25`), Go `sbob-go` conformance harness, and compiled `module-info.java` (`io.mazewall.sbob.schema`).
-* `:sbob:core` (`io.mazewall:sbob-core`) — Offline 5-stage static engine (`ClasspathUniverse` with `FatJarUniverse` + `ExplodedAotUniverse` [Path A], `CallGraphView`, `ContractValidator`, `JdkRuntimeIndex`, `ReachabilityMetadataParser`, `ClassStructureTypeExtractor`, `AotBeanGraphExtractor`, `LoggingConfigAnalyzer`, `RtaCallGraphEngine`, `UnsoundnessGuard`, `SinkCatalog`, `JniLibraryCatalog`, `CapabilityProjector`, `JarSealer`, `NativeBinarySealer`, `SealVerifier`) with compiled `module-info.java` (`io.mazewall.sbob.core`).
+* `:sbob:schema` (`io.mazewall:schema`) — Kotlin data models (`schemaVersion: "1.6.0"`, universal `Subject.{entryClass, frameworkMetadata}`, `RuntimeInvariants.{requiredRuntimeProperties, runtimePropertiesResourcePaths, forbidExternalLoaderPath, forbidFileLoggingOverride}`, `TriggerType.AI_TOOL`), deterministic SBoB `0.4.0` YAML/JSON codecs (`snakeyaml-engine 3.2`), `Sha256` (`^[0-9a-f]{64}$`), `SbobPatternRenderer` (Appendix A), `RuntimeProfileDocument`, `SbobJvmProfile`, `SbobSealManifest`, optional Chapter 5 `SbobBundleManifest`, `SbobWaivers`, `JvmEffect` (`12`), `ExitCode` (`10`–`25`, including `ERR_MISSING_ENTRYPOINT_CONTRACT` and `ERR_UNSUPPORTED_FRAMEWORK_CONTRACT`), Go `sbob-go` conformance harness, and compiled `module-info.java` (`io.mazewall.sbob.schema`).
+* `:sbob:core` (`io.mazewall:sbob-core`) — Framework-agnostic offline 5-stage static engine (`ClasspathUniverse` with `FatJarUniverse` [plain, shaded, Multi-Release, and nested-launcher JARs] + `ExplodedAotUniverse` [Path A], `SbobFrameworkAdapter` SPI + `FrameworkAdapterRegistry` via `ServiceLoader`, `UniversalEntrypointExtractor`, `CallGraphView`, `ContractValidator`, `JdkRuntimeIndex`, `ReachabilityMetadataParser`, `ClassStructureTypeExtractor`, `LoggingConfigAnalyzer` [`logback.xml` / `log4j2.xml`], `RtaCallGraphEngine`, `UnsoundnessGuard`, `SinkCatalog`, `JniLibraryCatalog`, `CapabilityProjector`, `JarSealer`, `NativeBinarySealer`, `SealVerifier` with `archiveRuntimeProperties`) with compiled `module-info.java` (`io.mazewall.sbob.core`, declaring `uses io.mazewall.sbob.core.SbobFrameworkAdapter;`).
 * `:sbob:graalvm-feature` (`io.mazewall:sbob-graalvm-feature`) — GraalVM Path B `Feature.afterAnalysis` (`SbobNativeImageFeature`, `SvmCFunctionSinkCatalog`, `MazewallForeignAccessFeature`, `RtaVsPointsToBenchmark`) — see [proposal-sbob-graalvm-native.md](proposal-sbob-graalvm-native.md).
-* `:sbob:runtime` (`io.mazewall:sbob-runtime`) — Runtime lockdown coordinator (`SbobPolicyCompiler`, `SbobKernelLockdown`, `ArchiveLayoutDetector`, `BytecodeGuardEngine`, `NativeLibraryLoadGuard`, `JvmRuntimeFlagValidator`, `SbobEnclaveRunner`, `ContainedThreadEnclaveExecutor`, `DryRunEnclaveExecutor`) with compiled `module-info.java` (`io.mazewall.sbob.runtime`).
+* `:sbob:runtime` (`io.mazewall:sbob-runtime`) — Runtime lockdown coordinator (`SbobPolicyCompiler`, `SbobKernelLockdown`, `ArchiveLayoutDetector`, `BytecodeGuardEngine` [evaluates `APP_CLASSLOADER` directly against `allowedClasses` / `allowedProxyTuples` when `loaderClassDigests` is empty, or enforces recorded loader SHA-256 digests when nested], `NativeLibraryLoadGuard`, `JvmRuntimeFlagValidator` [universal `requiredRuntimeProperties`], `SbobEnclaveRunner`, `ContainedThreadEnclaveExecutor`, `DryRunEnclaveExecutor`) with compiled `module-info.java` (`io.mazewall.sbob.runtime`).
 * `:sbob:agent` (`io.mazewall:sbob-agent`) — HotSpot `-javaagent` bootstrap, ASM `ClassFile` guard, and `System.load` call-site rewriter (`SbobPremain`, `SbobAgent`, `SbobClassFileTransformer`) plus live kernel `:sbob:agent:kernelCheck` (`SbobLiveKernelEnforcementIntegrationTest`), with compiled `module-info.java` (`io.mazewall.sbob.agent`).
-* `:sbob:spring-boot` (`io.mazewall:sbob-spring-boot`) — Spring Boot 4 Stage K1 ratchet (`SbobStageK1AutoConfiguration`, `SbobAgentApplicationContextInitializer` via `META-INF/spring.factories` for AOT apps processed without `-javaagent`, `SbobStageK1RatchetListener` on `ApplicationReadyEvent` at `Ordered.HIGHEST_PRECEDENCE`, `SbobEnclaveDispatcher`, `SbobNativeBootstrap.engageFromSelfExecutable` / `SbobNativeApplicationContextInitializer`) plus live real Spring Boot 4.2 AOT + Tomcat + HikariCP + `org.xerial:sqlite-jdbc` `:sbob:spring-boot:kernelCheck` (`SbobRealSpringBootJdbcIntegrationTest`).
-* `:sbob:cli` (`io.mazewall:sbob-cli`) — Standalone CLI (`generate`, `seal-jar`, `seal-native`, `attach-signature`, `verify-digest`, `benchmark-graalvm`).
-* `:sbob:gradle-plugin` (`io.mazewall:sbob-gradle-plugin`) — Gradle plugin `io.mazewall.sbob` auto-wiring `bootJar` into `generateSbob`, `sealSbob`, `sealNativeSbob`, `generateGraalvmSbob`, and `printJlinkCommand`.
+* `:sbob:spring-boot` (`io.mazewall:sbob-spring-boot`) — `ServiceLoader`-registered `SpringBootAotFrameworkAdapter` (+ `SpringLoggingConfigAnalyzer` for `logback-spring.xml`, `log4j2-spring.xml`, and multi-document `application*.{properties,yml,yaml}`), Spring Boot 4 Stage K1 ratchet (`SbobStageK1AutoConfiguration`, `SbobAgentApplicationContextInitializer` via `META-INF/spring.factories` for AOT apps processed without `-javaagent`, `SbobStageK1RatchetListener` on `ApplicationReadyEvent` at `Ordered.HIGHEST_PRECEDENCE`, `SbobEnclaveDispatcher`, `SbobNativeBootstrap.engageFromSelfExecutable` / `SbobNativeApplicationContextInitializer`) plus live real Spring Boot 4.2 AOT + Tomcat + HikariCP + `org.xerial:sqlite-jdbc` `:sbob:spring-boot:integrationTest` (`SbobRealSpringBootJdbcIntegrationTest`).
+* `:sbob:cli` (`io.mazewall:sbob-cli`) — Standalone universal CLI (`generate`, `explain`, `reconcile`, `seal-jar`, `seal-native`, `attach-signature`, `verify-digest`, `benchmark-graalvm`, `print-jlink`) supporting `--entry-class` (with `--start-class` alias), `--embed-framework-properties`, and repeatable `--adapter-jar <jar>`.
+* `:sbob:gradle-plugin` (`io.mazewall:sbob-gradle-plugin`) — Gradle plugin `io.mazewall.sbob` wiring `java` `jar` by default (overridden by `bootJar` when `org.springframework.boot` is applied), exposing `entryClass`, `embedFrameworkProperties`, and `adapterClasspath` (backed by `sbobAdapter` configuration + lazy `runtimeClasspath` discovery of `META-INF/services/io.mazewall.sbob.core.SbobFrameworkAdapter`), into `generateSbob`, `explainSbob`, `sinkSitesSbob`, `reconcileSbob`, `sealSbob`, `sealNativeSbob`, `generateGraalvmSbob`, and `printJlinkCommand`.
 
 ### 5.2 Mandatory Definition-of-Done Acceptance Fixtures (`1`–`12`)
 

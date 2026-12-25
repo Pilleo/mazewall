@@ -648,6 +648,5 @@ public object SinkSiteReconciler {
     private fun normalizeClass(raw: String): String =
         raw
             .replace('.', '/')
-            .substringBefore("\$\$Lambda")
-            .substringBefore("\$\$SpringCGLIB\$\$")
+            .substringBefore("\$\$")
 }

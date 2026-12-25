@@ -31,10 +31,14 @@ public data class GeneratorOptions(
     public val waivers: SbobWaivers = SbobWaivers(),
     public val referenceDateUtc: LocalDate? = null,
     public val targetJdkHome: Path? = null,
-    public val embedSpringAotProperty: Boolean = true,
+    public val embedFrameworkProperties: Boolean = true,
     public val strictLibraryClassLoading: Boolean = false,
     public val metadataRepos: List<Path> = emptyList(),
     public val libraryCapabilities: LibraryCapabilityPolicy = LibraryCapabilityPolicy(),
+    public val entryClass: String? = null,
+    public val frameworkAdapters: List<SbobFrameworkAdapter> = emptyList(),
+    public val adapterJars: List<Path> = emptyList(),
+    public val discoverClasspathAdapters: Boolean = true,
 ) {
     public companion object {
         public const val DEFAULT_MAX_CLASSFILE_MAJOR: Int = 69

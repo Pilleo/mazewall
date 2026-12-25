@@ -6,7 +6,6 @@ import io.mazewall.sbob.core.MethodSignature
 import io.mazewall.sbob.core.SinkOriginKind
 import io.mazewall.sbob.core.StaticHoleArgument
 import io.mazewall.sbob.schema.JvmEffect
-import io.mazewall.sbob.schema.SbobWaivers
 import java.lang.classfile.ClassFile
 import java.lang.classfile.CodeElement
 import java.lang.classfile.Instruction
@@ -27,44 +26,6 @@ import java.lang.constant.MethodTypeDesc
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
-/** Types instantiated and classes whose methods are enqueued at the start of every pass. */
-internal data class RtaPassSeeds(
-    val instantiated: Set<String>,
-    val rootClasses: Set<String>,
-    val seedUnconditionalReflection: Boolean = true,
-) {
-    companion object {
-        val NONE = RtaPassSeeds(emptySet(), emptySet(), seedUnconditionalReflection = false)
-    }
-}
-
-internal data class RtaPassContext(
-    val hierarchy: HierarchyIndex,
-    val jdkIndex: JdkRuntimeIndex,
-    val reachability: ReachabilityMetadataParser.ParsedMetadata,
-    val syntheticEdges: Map<MethodSignature, List<String>>,
-    val waivers: SbobWaivers,
-    val seeds: RtaPassSeeds,
-    val appClasses: Set<String>,
-    val librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries = LibraryCapabilityResolver.ResolvedLibrarySummaries.EMPTY,
-)
-
-internal data class RtaPassOutput(
-    val reachableClasses: Set<String>,
-    val visitedMethods: Set<MethodSignature>,
-    val instantiatedTypes: Set<String>,
-    val callEdges: Map<MethodSignature, Set<MethodSignature>>,
-    val proxyTuples: Set<List<String>>,
-    val lambdaHosts: Set<String>,
-    val effects: Set<JvmEffect>,
-    val methodEffects: Map<MethodSignature, Set<JvmEffect>>,
-    val escapeFindings: List<RtaCallGraphEngine.EscapeFinding>,
-    val witnessParents: Map<MethodSignature, MethodSignature?>,
-    val nativeMethods: Set<MethodSignature>,
-    val rawSinkSites: List<RawSinkSite> = emptyList(),
-    val appToLibraryEdges: List<AppLibraryBoundaryEdge> = emptyList(),
-)
-
 internal class RtaPassRunner(
     ctx: RtaPassContext,
     initialInstantiated: Set<String>,
@@ -83,6 +44,9 @@ internal class RtaPassRunner(
     private val seeds = ctx.seeds
     private val appClasses = ctx.appClasses
     private val librarySummaries = ctx.librarySummaries
+    private val isolatedBuildToolClassPrefixes = ctx.isolatedBuildToolClassPrefixes
+    private val exemptReflectiveBootstrapOwners = ctx.exemptReflectiveBootstrapOwners
+    private val reflectiveLookupWrappers = ctx.reflectiveLookupWrappers
     private val visited = HashSet<MethodSignature>()
     private val queue = ArrayDeque<MethodSignature>()
     private val witnessParents = LinkedHashMap<MethodSignature, MethodSignature?>()
@@ -168,7 +132,7 @@ internal class RtaPassRunner(
         val model = hierarchy.modelOf(internalName)
         if (model != null) {
             allowRefs(ClassStructureTypeExtractor.extractDefineTimeTypes(model), caller)
-            if (!steadyStateNativeOnly && !BytecodeLookupHelpers.isIsolatedTcbOrBuildTool(internalName)) {
+            if (!steadyStateNativeOnly && !BytecodeLookupHelpers.isIsolatedTcbOrBuildTool(internalName, isolatedBuildToolClassPrefixes)) {
                 initializePresentClasses(ClassStructureTypeExtractor.extractDefineTimeAnnotationEnums(model), caller)
             }
         }
@@ -296,7 +260,7 @@ internal class RtaPassRunner(
         allowClass(internalName, caller)
         if (!clinitDone.add(internalName)) return
         val model = hierarchy.modelOf(internalName)
-        if (!steadyStateNativeOnly && !BytecodeLookupHelpers.isIsolatedTcbOrBuildTool(internalName)) {
+        if (!steadyStateNativeOnly && !BytecodeLookupHelpers.isIsolatedTcbOrBuildTool(internalName, isolatedBuildToolClassPrefixes)) {
             model?.let {
                 allowRefs(ClassStructureTypeExtractor.extractLinkTimeTypes(it), caller)
                 initializePresentClasses(ClassStructureTypeExtractor.extractAnnotationEnumTypes(it), caller)
@@ -358,7 +322,12 @@ internal class RtaPassRunner(
     }
 
     private fun analyzeMethod(sig: MethodSignature) {
-        val model = if (BytecodeLookupHelpers.isIsolatedTcbOrBuildTool(sig.owner)) null else hierarchy.findMethod(sig)
+        val model =
+            if (BytecodeLookupHelpers.isIsolatedTcbOrBuildTool(sig.owner, isolatedBuildToolClassPrefixes)) {
+                null
+            } else {
+                hierarchy.findMethod(sig)
+            }
         if (model == null) return
         val isNative = (model.flags().flagsMask() and ClassFile.ACC_NATIVE) != 0
         if (isNative && !jdkIndex.classExists(sig.owner)) handleNativeMethod(sig)
@@ -532,7 +501,7 @@ internal class RtaPassRunner(
                 lineNumber = line,
             )
         }
-        BytecodeLookupHelpers.classifyMethodHandleEscape(caller, target)?.let { outcome ->
+        BytecodeLookupHelpers.classifyMethodHandleEscape(caller, target, reflectiveLookupWrappers)?.let { outcome ->
             applyEscapeOutcome(caller, outcome, target)
         }
     }
@@ -689,7 +658,16 @@ internal class RtaPassRunner(
         index: Int,
         callee: MethodSignature,
     ) {
-        val outcome = BytecodeLookupHelpers.classifyEscapeCallSite(caller, elements, index, callee, hierarchy) ?: return
+        val outcome =
+            BytecodeLookupHelpers.classifyEscapeCallSite(
+                caller = caller,
+                elements = elements,
+                index = index,
+                callee = callee,
+                hierarchy = hierarchy,
+                exemptReflectiveBootstrapOwners = exemptReflectiveBootstrapOwners,
+                reflectiveLookupWrappers = reflectiveLookupWrappers,
+            ) ?: return
         applyEscapeOutcome(caller, outcome, callee)
     }
 

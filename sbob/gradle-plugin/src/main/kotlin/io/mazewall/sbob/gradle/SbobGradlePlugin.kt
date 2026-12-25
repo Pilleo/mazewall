@@ -6,6 +6,9 @@ import io.mazewall.sbob.schema.SbobSealManifest
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
+import java.io.File
+import java.io.IOException
+import java.util.zip.ZipFile
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
@@ -26,12 +29,17 @@ public class SbobGradlePlugin : Plugin<Project> {
         target: Project,
         ext: SbobExtension,
     ) {
+        val adapterConfig =
+            target.configurations.create(ADAPTER_CONFIGURATION_NAME) { cfg ->
+                cfg.isCanBeConsumed = false
+                cfg.isCanBeResolved = true
+            }
+        ext.adapterClasspath.from(adapterConfig)
         ext.outputDir.convention(target.layout.buildDirectory.dir("generated/sbob"))
         ext.sealedOutputJar.convention(target.layout.buildDirectory.file("libs/app-sbob-sealed.jar"))
         ext.packagingLayout.convention(PackagingLayout.FAT_JAR)
-        ext.springBootVersion.convention("4.2.0")
         ext.assertVendor.convention(false)
-        ext.embedSpringAotProperty.convention(true)
+        ext.embedFrameworkProperties.convention(true)
         ext.strictLibraryClassLoading.convention(false)
         ext.jlinkOutputDir.convention("/opt/jre-minimal")
         ext.jlinkCommandFile.convention(target.layout.buildDirectory.file("sbob/jlink-command.txt"))
@@ -46,6 +54,19 @@ public class SbobGradlePlugin : Plugin<Project> {
         ext.libraryCapabilities.useBuiltinCatalog.convention(true)
         ext.libraryCapabilities.overrideSpecs.convention(emptyList())
 
+        target.plugins.withId("java") { _ ->
+            ext.inputJar.convention(
+                target.tasks
+                    .named("jar", AbstractArchiveTask::class.java)
+                    .flatMap { jarTask -> jarTask.archiveFile },
+            )
+            ext.adapterClasspath.from(
+                target.configurations
+                    .named("runtimeClasspath")
+                    .flatMap { cfg -> cfg.elements }
+                    .map { elems -> elems.map { loc -> loc.asFile }.filter(::containsSbobFrameworkAdapterService) },
+            )
+        }
         target.plugins.withId("org.springframework.boot") { _ ->
             ext.inputJar.convention(
                 target.tasks
@@ -61,12 +82,14 @@ public class SbobGradlePlugin : Plugin<Project> {
     ) {
         target.tasks.register("generateSbob", GenerateSbobTask::class.java) { task ->
             task.group = TASK_GROUP
-            task.description = "Generates SBoB v0.4.0 artifacts from a Spring Boot 4 AOT Fat JAR."
+            task.description = "Generates SBoB v1.6.0 artifacts from a JVM JAR."
             task.inputJar.set(ext.inputJar)
             task.packagingLayout.set(ext.packagingLayout)
             task.containerJarPath.set(ext.containerJarPath)
             task.profileName.set(ext.profileName)
             task.waiversFile.set(ext.waiversFile)
+            task.entryClass.set(ext.entryClass)
+            task.adapterClasspath.from(ext.adapterClasspath)
             task.metadataRepos.from(ext.metadataRepos)
             wireLibraryCapabilities(task.libraryCapabilities, ext.libraryCapabilities)
             task.assertVendor.set(ext.assertVendor)
@@ -83,6 +106,8 @@ public class SbobGradlePlugin : Plugin<Project> {
             task.containerJarPath.set(ext.containerJarPath)
             task.profileName.set(ext.profileName)
             task.waiversFile.set(ext.waiversFile)
+            task.entryClass.set(ext.entryClass)
+            task.adapterClasspath.from(ext.adapterClasspath)
             task.metadataRepos.from(ext.metadataRepos)
             wireLibraryCapabilities(task.libraryCapabilities, ext.libraryCapabilities)
             task.assertVendor.set(ext.assertVendor)
@@ -101,6 +126,8 @@ public class SbobGradlePlugin : Plugin<Project> {
             task.containerJarPath.set(ext.containerJarPath)
             task.profileName.set(ext.profileName)
             task.waiversFile.set(ext.waiversFile)
+            task.entryClass.set(ext.entryClass)
+            task.adapterClasspath.from(ext.adapterClasspath)
             task.metadataRepos.from(ext.metadataRepos)
             wireLibraryCapabilities(task.libraryCapabilities, ext.libraryCapabilities)
             task.assertVendor.set(ext.assertVendor)
@@ -119,6 +146,8 @@ public class SbobGradlePlugin : Plugin<Project> {
             task.containerJarPath.set(ext.containerJarPath)
             task.profileName.set(ext.profileName)
             task.waiversFile.set(ext.waiversFile)
+            task.entryClass.set(ext.entryClass)
+            task.adapterClasspath.from(ext.adapterClasspath)
             task.metadataRepos.from(ext.metadataRepos)
             wireLibraryCapabilities(task.libraryCapabilities, ext.libraryCapabilities)
             task.assertVendor.set(ext.assertVendor)
@@ -132,16 +161,18 @@ public class SbobGradlePlugin : Plugin<Project> {
 
         target.tasks.register("sealSbob", SealSbobTask::class.java) { task ->
             task.group = TASK_GROUP
-            task.description = "Seals a Spring Boot 4 AOT Fat JAR with META-INF/sbob/ and archive-only spring.properties."
+            task.description = "Seals a JVM JAR with META-INF/sbob/ and optional framework adapter pre-seal entries."
             task.inputJar.set(ext.inputJar)
             task.packagingLayout.set(ext.packagingLayout)
             task.containerJarPath.set(ext.containerJarPath)
             task.profileName.set(ext.profileName)
             task.waiversFile.set(ext.waiversFile)
+            task.entryClass.set(ext.entryClass)
+            task.adapterClasspath.from(ext.adapterClasspath)
             task.metadataRepos.from(ext.metadataRepos)
             wireLibraryCapabilities(task.libraryCapabilities, ext.libraryCapabilities)
             task.assertVendor.set(ext.assertVendor)
-            task.embedSpringAotProperty.set(ext.embedSpringAotProperty)
+            task.embedFrameworkProperties.set(ext.embedFrameworkProperties)
             task.strictLibraryClassLoading.set(ext.strictLibraryClassLoading)
             task.referenceDateUtc.set(ext.referenceDateUtc)
             task.sealedOutputJar.set(ext.sealedOutputJar)
@@ -157,8 +188,8 @@ public class SbobGradlePlugin : Plugin<Project> {
             task.description = "Generates GraalVM Path A SBoB artifacts and foreign FFM metadata."
             task.classesDirs.from(ext.classesDirs)
             task.dependencyJars.from(ext.dependencyJars)
-            task.startClass.set(ext.startClass)
-            task.springBootVersion.set(ext.springBootVersion)
+            task.entryClass.set(ext.entryClass)
+            task.adapterClasspath.from(ext.adapterClasspath)
             task.nativeBinaryPath.set(ext.nativeBinaryPath)
             task.profileName.set(ext.profileName)
             task.waiversFile.set(ext.waiversFile)
@@ -198,7 +229,27 @@ public class SbobGradlePlugin : Plugin<Project> {
         targetSpec.overrideSpecs.set(sourceSpec.overrideSpecs)
     }
 
+    private fun containsSbobFrameworkAdapterService(file: File): Boolean {
+        if (file.isDirectory) {
+            return file
+                .toPath()
+                .resolve(ADAPTER_SERVICE_RESOURCE)
+                .toFile()
+                .isFile
+        }
+        if (!file.isFile || !file.name.endsWith(".jar")) {
+            return false
+        }
+        return try {
+            ZipFile(file).use { zip -> zip.getEntry(ADAPTER_SERVICE_RESOURCE) != null }
+        } catch (_: IOException) {
+            false
+        }
+    }
+
     private companion object {
         const val TASK_GROUP = "verification"
+        const val ADAPTER_CONFIGURATION_NAME = "sbobAdapter"
+        const val ADAPTER_SERVICE_RESOURCE = "META-INF/services/io.mazewall.sbob.core.SbobFrameworkAdapter"
     }
 }

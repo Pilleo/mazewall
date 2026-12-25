@@ -1,24 +1,23 @@
 package io.mazewall.sbob.core.internal
 
 import io.mazewall.sbob.core.ClasspathUniverse
+import io.mazewall.sbob.core.FrameworkContribution
 import io.mazewall.sbob.core.GeneratorOptions
+import io.mazewall.sbob.core.SbobFrameworkAdapter
 import io.mazewall.sbob.schema.ExitCode
-import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.SbobFailureException
-import java.io.ByteArrayInputStream
-import java.lang.classfile.ClassFile
-import java.util.Properties
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
 /**
- * Stage 0 fail-closed contract verifier ("No Contract, No SBoB").
+ * Stage 0 fail-closed universal JVM contract verifier ("No Contract, No SBoB").
+ * Delegates framework-specific checks and root discovery to a matching [SbobFrameworkAdapter]
+ * when present, or validates plain JVM `Main-Class` / `entryClass` archives directly.
  */
 internal object ContractValidator {
     private const val MIN_APP_CLASSFILE_MAJOR = 65
-    private const val MIN_CGLIB_CLASSFILE_MAJOR = 52
+    private const val MIN_FRAMEWORK_GENERATED_MAJOR = 52
     private const val MIN_LIB_CLASSFILE_MAJOR = 45
-    private const val MIN_SPRING_BOOT_MAJOR = 4
     private const val MIN_CLASSFILE_HEADER_BYTES = 8
     private const val MAJOR_MAGIC_B3_INDEX = 3
     private const val MAJOR_HI_INDEX = 6
@@ -29,146 +28,61 @@ internal object ContractValidator {
     private const val CLASS_MAGIC_1 = 0xFE.toByte()
     private const val CLASS_MAGIC_2 = 0xBA.toByte()
     private const val CLASS_MAGIC_3 = 0xBE.toByte()
-    private const val SPRING_CGLIB_FACTORY = "org/springframework/cglib/proxy/Factory"
-    private const val PROPERTIES_LAUNCHER = "org.springframework.boot.loader.launch.PropertiesLauncher"
-    private const val LEGACY_PROPERTIES_LAUNCHER = "org.springframework.boot.loader.PropertiesLauncher"
-    private val allowedLaunchers = setOf(
-        "org.springframework.boot.loader.launch.JarLauncher",
-        "org.springframework.boot.loader.launch.WarLauncher",
-    )
 
-    data class ValidatedContract(
-        val startClassInternal: String,
-        val aotInitializerInternal: String,
-        val springBootVersion: String,
-        val launcherMainClass: String,
-    )
-
-    fun validate(
+    fun validateAndExtract(
         universe: ClasspathUniverse,
         options: GeneratorOptions,
         jdkIndex: JdkRuntimeIndex,
-    ): ValidatedContract {
+        adapter: SbobFrameworkAdapter?,
+    ): FrameworkContribution {
         universe.validateHygiene()
-        val (launcherMain, bootVersion) = validatePackagingAndManifest(universe, options)
-        val startClassInternal = resolveStartClass(universe)
-        val aotInitializerInternal = resolveAotInitializer(universe, startClassInternal)
-        checkSpringPropertiesFlag(universe)
-        verifySplitClassfileVersions(universe, options.maxClassfileMajor)
+        val contribution =
+            adapter?.extract(universe, options)
+                ?: extractUniversalContribution(universe, options)
+        verifySplitClassfileVersions(universe, options.maxClassfileMajor, adapter)
         if (!jdkIndex.classExists("java/lang/Object")) {
             throw SbobFailureException(ExitCode.ERR_INVALID_JDK_IMAGE, "Target JDK missing java/lang/Object")
         }
-        return ValidatedContract(
-            startClassInternal = startClassInternal,
-            aotInitializerInternal = aotInitializerInternal,
-            springBootVersion = bootVersion,
-            launcherMainClass = launcherMain,
-        )
+        return contribution
     }
 
-    private fun validatePackagingAndManifest(
+    private fun extractUniversalContribution(
         universe: ClasspathUniverse,
         options: GeneratorOptions,
-    ): Pair<String, String> {
-        if (options.packagingLayout == PackagingLayout.NATIVE_BINARY) {
-            val ver = universe.mainAttributes["Spring-Boot-Version"] ?: "4.2.0"
-            return "native" to validateSpringBootVersion(ver)
-        }
-        val mainClass = universe.mainAttributes["Main-Class"]
-            ?: throw SbobFailureException(ExitCode.ERR_UNSUPPORTED_LAUNCHER, "Missing Main-Class in META-INF/MANIFEST.MF")
-        validateLauncherClass(mainClass)
-        val bootVersion = universe.mainAttributes["Spring-Boot-Version"]
-            ?: throw SbobFailureException(
-                ExitCode.ERR_UNSUPPORTED_SPRING_BOOT,
-                "Missing Spring-Boot-Version in META-INF/MANIFEST.MF",
-            )
-        return mainClass to validateSpringBootVersion(bootVersion)
-    }
-
-    private fun validateLauncherClass(mainClass: String) {
-        if (mainClass == PROPERTIES_LAUNCHER || mainClass == LEGACY_PROPERTIES_LAUNCHER) {
+    ): FrameworkContribution {
+        val rawEntry =
+            options.entryClass?.takeIf(String::isNotBlank)
+                ?: universe.mainAttributes["Start-Class"]?.takeIf(String::isNotBlank)
+                ?: universe.mainAttributes["Main-Class"]?.takeIf(String::isNotBlank)
+                ?: throw SbobFailureException(
+                    ExitCode.ERR_MISSING_ENTRYPOINT_CONTRACT,
+                    "Missing Main-Class in META-INF/MANIFEST.MF (and no --entry-class provided)",
+                )
+        val entryInternal = rawEntry.replace('.', '/')
+        if (universe.findClassBytes(entryInternal) == null) {
             throw SbobFailureException(
-                ExitCode.ERR_UNSUPPORTED_LAUNCHER,
-                "PropertiesLauncher is rejected because -Dloader.path allows external classpath injection",
+                ExitCode.ERR_MISSING_ENTRYPOINT_CONTRACT,
+                "Entrypoint class bytecode not found in archive: $entryInternal",
             )
         }
-        if (mainClass !in allowedLaunchers) {
-            throw SbobFailureException(
-                ExitCode.ERR_UNSUPPORTED_LAUNCHER,
-                "Unsupported Main-Class '$mainClass'; expected JarLauncher or WarLauncher",
-            )
-        }
-    }
-
-    private fun validateSpringBootVersion(rawVersion: String): String {
-        val majorToken = rawVersion.substringBefore('.').trim()
-        val major = majorToken.toIntOrNull()
-            ?: throw SbobFailureException(
-                ExitCode.ERR_UNSUPPORTED_SPRING_BOOT,
-                "Unparseable Spring-Boot-Version '$rawVersion'",
-            )
-        if (major < MIN_SPRING_BOOT_MAJOR) {
-            throw SbobFailureException(
-                ExitCode.ERR_UNSUPPORTED_SPRING_BOOT,
-                "Spring Boot $rawVersion is unsupported; minimum required is 4.0.0",
-            )
-        }
-        return rawVersion
-    }
-
-    private fun resolveStartClass(universe: ClasspathUniverse): String {
-        val dotName = universe.mainAttributes["Start-Class"]
-            ?: throw SbobFailureException(
-                ExitCode.ERR_MISSING_SPRING_AOT,
-                "Missing Start-Class manifest attribute",
-            )
-        val internal = dotName.replace('.', '/')
-        if (universe.findClassBytes(internal) == null) {
-            throw SbobFailureException(
-                ExitCode.ERR_MISSING_SPRING_AOT,
-                "Start-Class bytecode not found in archive: $internal",
-            )
-        }
-        return internal
-    }
-
-    private fun resolveAotInitializer(
-        universe: ClasspathUniverse,
-        startClassInternal: String,
-    ): String {
-        val aotName = "${startClassInternal}__ApplicationContextInitializer"
-        if (universe.findClassBytes(aotName) == null) {
-            throw SbobFailureException(
-                ExitCode.ERR_MISSING_SPRING_AOT,
-                "Spring AOT artifact missing ($aotName). Run processAot / process-aot before SBoB generation.",
-            )
-        }
-        return aotName
-    }
-
-    private fun checkSpringPropertiesFlag(universe: ClasspathUniverse) {
-        val bytes =
-            universe.readResource("BOOT-INF/classes/spring.properties")
-                ?: universe.readResource("spring.properties")
-                ?: return
-        val props = Properties().apply { load(ByteArrayInputStream(bytes)) }
-        val raw = props.getProperty("spring.aot.enabled")?.trim()?.lowercase(java.util.Locale.ROOT)
-        if (raw == "false") {
-            throw SbobFailureException(
-                ExitCode.ERR_MISSING_SPRING_AOT,
-                "spring.aot.enabled=false is forbidden inside SBoB artifacts",
-            )
-        }
+        val launcherMain = universe.mainAttributes["Main-Class"]?.takeIf(String::isNotBlank) ?: rawEntry
+        return FrameworkContribution(
+            entryClassInternal = entryInternal,
+            launcherMainClass = launcherMain,
+            defaultProfileName = "jvm-app",
+        )
     }
 
     private fun verifySplitClassfileVersions(
         universe: ClasspathUniverse,
         maxMajor: Int,
+        adapter: SbobFrameworkAdapter?,
     ) {
         for (appClass in universe.appClassNames) {
             val bytes = universe.findClassBytes(appClass) ?: continue
             val major = readClassMajor(appClass, bytes)
-            val minMajor = if (isSpringAotGeneratedClass(appClass, major, bytes)) MIN_CGLIB_CLASSFILE_MAJOR else MIN_APP_CLASSFILE_MAJOR
+            val isGenerated = adapter?.isFrameworkGeneratedAppClass(appClass, major, bytes) == true
+            val minMajor = if (isGenerated) MIN_FRAMEWORK_GENERATED_MAJOR else MIN_APP_CLASSFILE_MAJOR
             if (major < minMajor || major > maxMajor) {
                 throw SbobFailureException(
                     ExitCode.ERR_UNSUPPORTED_CLASSFILE_VERSION,
@@ -187,33 +101,6 @@ internal object ContractValidator {
                         "(expected $MIN_LIB_CLASSFILE_MAJOR..$maxMajor)",
                 )
             }
-        }
-    }
-
-    private fun isSpringAotGeneratedClass(
-        internalName: String,
-        major: Int,
-        bytes: ByteArray,
-    ): Boolean {
-        val hasGeneratedMarker =
-            "\$\$SpringCGLIB\$\$" in internalName ||
-                "\$\$FastClassBySpringCGLIB\$\$" in internalName ||
-                "__Accessor_" in internalName ||
-                "__Instantiator_" in internalName
-        if (hasGeneratedMarker) {
-            return true
-        }
-        if (major !in MIN_CGLIB_CLASSFILE_MAJOR until MIN_APP_CLASSFILE_MAJOR) {
-            return false
-        }
-        return try {
-            ClassFile
-                .of()
-                .parse(bytes)
-                .interfaces()
-                .any { it.asInternalName() == SPRING_CGLIB_FACTORY }
-        } catch (_: IllegalArgumentException) {
-            false
         }
     }
 

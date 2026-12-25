@@ -42,10 +42,11 @@ public abstract class GenerateGraalvmSbobTask : DefaultTask() {
     public abstract val dependencyJars: ConfigurableFileCollection
 
     @get:Input
-    public abstract val startClass: Property<String>
+    public abstract val entryClass: Property<String>
 
-    @get:Input
-    public abstract val springBootVersion: Property<String>
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    public abstract val adapterClasspath: ConfigurableFileCollection
 
     @get:Optional
     @get:Input
@@ -83,8 +84,7 @@ public abstract class GenerateGraalvmSbobTask : DefaultTask() {
             ExplodedAotUniverse.openPreNativeClasspath(
                 classesDirs = classesDirs.files.map(File::toPath),
                 dependencyJars = dependencyJars.files.map(File::toPath),
-                startClass = startClass.get(),
-                springBootVersion = springBootVersion.getOrElse("4.2.0"),
+                entryClass = entryClass.get(),
             )
         val options =
             TaskOptionsMapper.buildOptions(
@@ -94,12 +94,14 @@ public abstract class GenerateGraalvmSbobTask : DefaultTask() {
                     profileName = profileName.orNull,
                     waiversFile = waiversFile.orNull?.asFile,
                     assertVendor = assertVendor.getOrElse(false),
-                    embedSpringAotProperty = false,
+                    embedFrameworkProperties = false,
                     referenceDateRaw = referenceDateUtc.orNull,
                     metadataRepos = metadataRepos.files.map(File::toPath).sorted(),
                     useBuiltinLibrarySummaries = libraryCapabilities.useBuiltinCatalog.getOrElse(true),
                     libraryCapabilitiesFile = libraryCapabilities.policyFile.orNull?.asFile,
                     libraryCapabilityOverrides = libraryCapabilities.overrideSpecs.getOrElse(emptyList()),
+                    entryClass = entryClass.get(),
+                    adapterJars = adapterClasspath.files.map(File::toPath).sorted(),
                 ),
             )
         val result = SbobGenerator.analyze(universe, options)

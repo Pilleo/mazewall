@@ -45,8 +45,8 @@ class BinaryDriverWaiverTest {
                 }
                 libEntry("acme-jdbc.jar", "META-INF/services/java.sql.Driver", "com.drv.AcmeDriver\n".encodeToByteArray())
                 appClass("com/acme/orders/DbController") { cb ->
-                    val mapping = SyntheticSpringJarBuilder.annotation("org/springframework/web/bind/annotation/GetMapping")
-                    SyntheticSpringJarBuilder.addVoidMethod(cb, "query", "()V", visibleAnnotations = listOf(mapping)) { code ->
+                    val scopeAnn = SyntheticSpringJarBuilder.annotation("io/mazewall/sbob/annotations/SbobScope")
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "query", "()V", invisibleAnnotations = listOf(scopeAnn)) { code ->
                         code.aconst_null()
                         code.aconst_null()
                         code.aconst_null()
@@ -188,8 +188,8 @@ class BinaryDriverWaiverTest {
                     }
                 }
                 appClass("com/acme/orders/DbController") { cb ->
-                    val mapping = SyntheticSpringJarBuilder.annotation("org/springframework/web/bind/annotation/GetMapping")
-                    SyntheticSpringJarBuilder.addVoidMethod(cb, "query", "()V", visibleAnnotations = listOf(mapping)) { code ->
+                    val scopeAnn = SyntheticSpringJarBuilder.annotation("io/mazewall/sbob/annotations/SbobScope")
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "query", "()V", invisibleAnnotations = listOf(scopeAnn)) { code ->
                         code.invokestatic(ClassDesc.ofInternalName(driverNative), "connect", MethodTypeDesc.ofDescriptor("()V"))
                         code.return_()
                     }
@@ -258,7 +258,7 @@ class BinaryDriverWaiverTest {
         phase0PreInitClass = preInit,
     )
 
-    /** App whose `main` (Pass A) and `@GetMapping` handler (Pass B) both call native `[owner].open()V`. */
+    /** App whose `main` (Pass A) and `@SbobScope` handler (Pass B) both call native `[owner].open()V`. */
     private fun buildNativeDriverApp(
         path: Path,
         owner: String,
@@ -266,8 +266,8 @@ class BinaryDriverWaiverTest {
         SyntheticSpringJarBuilder.buildFatJar(path) {
             libClass("driver.jar", owner) { cb -> SyntheticSpringJarBuilder.addNativeMethod(cb, "open", "()V") }
             appClass("com/acme/orders/DbController") { cb ->
-                val mapping = SyntheticSpringJarBuilder.annotation("org/springframework/web/bind/annotation/GetMapping")
-                SyntheticSpringJarBuilder.addVoidMethod(cb, "query", "()V", visibleAnnotations = listOf(mapping)) { code ->
+                val scopeAnn = SyntheticSpringJarBuilder.annotation("io/mazewall/sbob/annotations/SbobScope")
+                SyntheticSpringJarBuilder.addVoidMethod(cb, "query", "()V", invisibleAnnotations = listOf(scopeAnn)) { code ->
                     code.invokestatic(ClassDesc.ofInternalName(owner), "open", MethodTypeDesc.ofDescriptor("()V"))
                     code.return_()
                 }

@@ -201,8 +201,6 @@ class SbobLiveKernelEnforcementIntegrationTest {
         val sources =
             listOf(
                 writeJavaSource(srcDir, "org/springframework/boot/loader/launch/JarLauncher.java", jarLauncherJava()),
-                writeJavaSource(srcDir, "org/springframework/web/bind/annotation/RestController.java", restControllerStubJava()),
-                writeJavaSource(srcDir, "org/springframework/web/bind/annotation/GetMapping.java", getMappingStubJava()),
                 writeJavaSource(srcDir, "com/acme/orders/OrderController.java", orderControllerJava()),
                 writeJavaSource(srcDir, "com/acme/orders/DriverLoader.java", driverLoaderJava()),
                 writeJavaSource(srcDir, "com/acme/orders/EnclaveWorker.java", enclaveWorkerJava()),
@@ -218,9 +216,43 @@ class SbobLiveKernelEnforcementIntegrationTest {
         val rawJar = tmp.resolve("live-raw.jar")
         packageFatJar(rawJar, outDir, nativeBytes)
         val sealedJar = tmp.resolve("live-sealed.jar")
-        JarSealer.sealFatJar(rawJar, sealedJar)
+        JarSealer.sealFatJar(
+            rawJar,
+            sealedJar,
+            io.mazewall.sbob.core.GeneratorOptions(
+                frameworkAdapters = listOf(liveFixtureAdapter()),
+            ),
+        )
         return sealedJar
     }
+
+    private fun liveFixtureAdapter(): io.mazewall.sbob.core.SbobFrameworkAdapter =
+        object : io.mazewall.sbob.core.SbobFrameworkAdapter {
+            override val id: String = "test-live-kernel"
+
+            override fun matches(
+                universe: io.mazewall.sbob.core.ClasspathUniverse,
+                options: io.mazewall.sbob.core.GeneratorOptions,
+            ): Boolean = true
+
+            override fun extract(
+                universe: io.mazewall.sbob.core.ClasspathUniverse,
+                options: io.mazewall.sbob.core.GeneratorOptions,
+            ): io.mazewall.sbob.core.FrameworkContribution =
+                io.mazewall.sbob.core.FrameworkContribution(
+                    entryClassInternal = "com/acme/orders/OrderApplication",
+                    phaseARootClasses = setOf("com/acme/orders/OrderController"),
+                    phaseAInstantiatedClasses = setOf("com/acme/orders/OrderController"),
+                    steadyStateRootMethods =
+                        setOf(
+                            io.mazewall.sbob.core.MethodSignature(
+                                "com/acme/orders/OrderController",
+                                "readOrder",
+                                "(Ljava/lang/String;)Ljava/lang/String;",
+                            ),
+                        ),
+                )
+        }
 
     private fun compileJavaSources(
         sources: List<Path>,
@@ -298,24 +330,6 @@ class SbobLiveKernelEnforcementIntegrationTest {
             "Missing integration test resource: fixtures/MiniLaunchedClassLoader.java.txt"
         }.use { it.readBytes().toString(StandardCharsets.UTF_8) }
 
-    private fun restControllerStubJava(): String =
-        """
-        package org.springframework.web.bind.annotation;
-        import java.lang.annotation.Retention;
-        import java.lang.annotation.RetentionPolicy;
-        @Retention(RetentionPolicy.RUNTIME)
-        public @interface RestController {}
-        """.trimIndent()
-
-    private fun getMappingStubJava(): String =
-        """
-        package org.springframework.web.bind.annotation;
-        import java.lang.annotation.Retention;
-        import java.lang.annotation.RetentionPolicy;
-        @Retention(RetentionPolicy.RUNTIME)
-        public @interface GetMapping { String[] value() default {}; }
-        """.trimIndent()
-
     private fun orderControllerJava(): String =
         """
         package com.acme.orders;
@@ -323,12 +337,8 @@ class SbobLiveKernelEnforcementIntegrationTest {
         import java.io.IOException;
         import java.nio.file.Files;
         import java.nio.file.Path;
-        import org.springframework.web.bind.annotation.GetMapping;
-        import org.springframework.web.bind.annotation.RestController;
 
-        @RestController
         public final class OrderController {
-            @GetMapping("/orders")
             public String readOrder(String filePath) throws IOException {
                 return Files.readString(Path.of(filePath));
             }

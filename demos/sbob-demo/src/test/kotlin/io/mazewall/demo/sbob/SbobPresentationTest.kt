@@ -36,7 +36,7 @@ class SbobPresentationTest {
 
         assertEquals(0, report.act3.normalLaunchExitCode)
         assertTrue(report.act3.poisonClassBlocked)
-        assertEquals(ExitCode.ERR_MISSING_SPRING_AOT.code, report.act3.aotDisabledExitCode)
+        assertEquals(ExitCode.ERR_MISSING_ENTRYPOINT_CONTRACT.code, report.act3.aotDisabledExitCode)
         assertEquals(ExitCode.ERR_UNSUPPORTED_JVM_FILE_WRITER_FLAG.code, report.act3.fileWriterFlagExitCode)
         assertEquals(ExitCode.ERR_FORBIDDEN_JVM_CACHE_FLAG.code, report.act3.aotCacheFlagExitCode)
 

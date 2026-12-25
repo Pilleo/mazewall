@@ -475,23 +475,17 @@ class SbobCoreSoundnessRegressionTest {
             }.exitCode,
         )
 
-        val multiDocYaml =
+        val log4j2Xml =
             """
-            spring:
-              application:
-                name: demo
-            ---
-            spring:
-              config:
-                activate:
-                  on-profile: prod
-            logging:
-              file:
-                name: /var/log/demo.log
+            <Configuration>
+              <Appenders>
+                <RollingFile name="File" fileName="/var/log/demo.log"/>
+              </Appenders>
+            </Configuration>
             """.trimIndent()
         val jar =
-            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("multi-doc.jar")) {
-                resource("BOOT-INF/classes/application.yml", multiDocYaml)
+            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("log4j2-file.jar")) {
+                resource("BOOT-INF/classes/log4j2.xml", log4j2Xml)
                 appClass(SyntheticSpringJarBuilder.DEFAULT_START_CLASS) { cb ->
                     SyntheticSpringJarBuilder.addVoidMethod(cb, "main", "([Ljava/lang/String;)V") { it.return_() }
                 }

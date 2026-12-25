@@ -22,18 +22,31 @@ class SbobTamperRejectionTest {
     ) {
         val inputJar = SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("tamper-base.jar")) {}
         val sealedJar = tmp.resolve("sealed.jar")
-        val genResult = JarSealer.sealFatJar(inputJar, sealedJar)
+        val adapter =
+            SyntheticSpringJarBuilder.testAdapter(
+                preSealFn = { entries, _ ->
+                    entries["BOOT-INF/classes/framework.properties"] = "framework.aot.enabled=true\n".toByteArray(StandardCharsets.UTF_8)
+                },
+                extractFn = { _, _ ->
+                    FrameworkContribution(
+                        entryClassInternal = SyntheticSpringJarBuilder.DEFAULT_START_CLASS,
+                        requiredRuntimeProperties = mapOf("framework.aot.enabled" to "true"),
+                        runtimePropertiesResourcePaths = listOf("BOOT-INF/classes/framework.properties"),
+                    )
+                },
+            )
+        val genResult = JarSealer.sealFatJar(inputJar, sealedJar, GeneratorOptions(frameworkAdapters = listOf(adapter)))
 
         val verifiedBundle = SealVerifier.loadVerifiedFatJar(sealedJar)
         assertEquals(genResult.canonicalContentSha256, verifiedBundle.sealManifest.subject.canonicalContentSha256)
         assertEquals(io.mazewall.sbob.schema.PackagingLayout.FAT_JAR, verifiedBundle.layout)
         assertTrue(verifiedBundle.allowedClasses.contains("com/acme/orders/OrderApplication"))
         assertTrue(verifiedBundle.loaderClassDigests.containsKey("org/springframework/boot/loader/launch/JarLauncher"))
-        assertTrue(verifiedBundle.springPropertiesContent?.contains("spring.aot.enabled=true") == true)
+        assertEquals("true", verifiedBundle.archiveRuntimeProperties["framework.aot.enabled"])
 
         val extractedDir = tmp.resolve("extracted")
         extractZip(sealedJar, extractedDir)
-        assertTrue(Files.isRegularFile(extractedDir.resolve("BOOT-INF/classes/spring.properties")))
+        assertTrue(Files.isRegularFile(extractedDir.resolve("BOOT-INF/classes/framework.properties")))
         val verifiedExtracted = SealVerifier.loadVerifiedExtractedLauncher(extractedDir, requireReadOnlyMount = false)
         assertEquals(io.mazewall.sbob.schema.PackagingLayout.EXTRACTED_LAUNCHER, verifiedExtracted.layout)
         assertEquals(verifiedBundle.sealManifest.subject.canonicalContentSha256, verifiedExtracted.sealManifest.subject.canonicalContentSha256)

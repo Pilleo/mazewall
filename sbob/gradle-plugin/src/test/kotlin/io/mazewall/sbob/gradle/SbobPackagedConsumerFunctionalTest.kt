@@ -22,7 +22,7 @@ import java.util.jar.JarOutputStream
 @Tag("sbob-consumer")
 class SbobPackagedConsumerFunctionalTest {
     @Test
-    fun `applies published io_mazewall_sbob plugin offline and verifies sealed Boot 4_2 AOT Fat JAR`(
+    fun `applies published io_mazewall_sbob plugin offline and verifies sealed plain Java 25 JAR`(
         @TempDir tmp: Path,
     ) {
         val repo = requiredProperty("sbob.consumer.repo")
@@ -37,7 +37,7 @@ class SbobPackagedConsumerFunctionalTest {
 
         val consumerDir = tmp.resolve("sbob-plugin-consumer")
         copyDirectory(consumerTemplateDir, consumerDir)
-        val sampleJar = buildSyntheticBoot4AotJar(tmp.resolve("sample-raw.jar"))
+        val sampleJar = buildSyntheticPlainJvmJar(tmp.resolve("sample-raw.jar"))
 
         val command =
             listOf(
@@ -77,8 +77,9 @@ class SbobPackagedConsumerFunctionalTest {
             "User",
             verified.baseProfile.metadata.annotations[RuntimeProfileDocument.ANNOTATION_MANAGED_BY],
         )
-        val springProps = verified.springPropertiesContent ?: ""
-        assertTrue(springProps.contains("spring.aot.enabled=true"), "Missing spring.aot.enabled=true in sealed JAR")
+        assertTrue(verified.loaderClassDigests.isEmpty(), "Expected empty loaderClassDigests for plain JAR")
+        assertTrue(verified.archiveRuntimeProperties.isEmpty(), "Expected empty archiveRuntimeProperties without adapter")
+        assertTrue("com/acme/orders/SampleApp" in verified.allowedClasses, "Expected SampleApp in allowedClasses")
     }
 
     private fun requiredProperty(name: String): String =
@@ -104,25 +105,19 @@ class SbobPackagedConsumerFunctionalTest {
         }
     }
 
-    private fun buildSyntheticBoot4AotJar(dest: Path): Path {
+    private fun buildSyntheticPlainJvmJar(dest: Path): Path {
         val cf = ClassFile.of()
         val appBytes = buildSimpleClass(cf, "com/acme/orders/SampleApp", withMain = true)
-        val aotBytes = buildSimpleClass(cf, "com/acme/orders/SampleApp__ApplicationContextInitializer", withMain = false)
-        val launcherBytes = buildSimpleClass(cf, "org/springframework/boot/loader/launch/JarLauncher", withMain = false)
         val manifest =
             listOf(
                 "Manifest-Version: 1.0",
-                "Main-Class: org.springframework.boot.loader.launch.JarLauncher",
-                "Spring-Boot-Version: 4.2.0",
-                "Start-Class: com.acme.orders.SampleApp",
+                "Main-Class: com.acme.orders.SampleApp",
             ).joinToString("\r\n", postfix = "\r\n\r\n").toByteArray(StandardCharsets.UTF_8)
 
         JarOutputStream(Files.newOutputStream(dest)).use { jos ->
             listOf(
                 "META-INF/MANIFEST.MF" to manifest,
-                "org/springframework/boot/loader/launch/JarLauncher.class" to launcherBytes,
-                "BOOT-INF/classes/com/acme/orders/SampleApp.class" to appBytes,
-                "BOOT-INF/classes/com/acme/orders/SampleApp__ApplicationContextInitializer.class" to aotBytes,
+                "com/acme/orders/SampleApp.class" to appBytes,
             ).forEach { (path, bytes) ->
                 jos.putNextEntry(JarEntry(path))
                 jos.write(bytes)

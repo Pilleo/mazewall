@@ -147,6 +147,30 @@ class SchemaCodecAndModelTest {
         val boundedYaml = bounded.toYaml()
         assertTrue(boundedYaml.contains("boundedLibraryEscapes"))
         assertEquals(bounded, SbobJvmProfile.fromYaml(boundedYaml))
+
+        assertFalse(yaml.contains("frameworkMetadata"))
+        assertFalse(yaml.contains("requiredRuntimeProperties"))
+        assertFalse(yaml.contains("runtimePropertiesResourcePaths"))
+        val withMeta =
+            sampleJvmProfile(
+                sampleHash,
+                waivers = emptyList(),
+                referenceDateUtc = null,
+                frameworkMetadata = mapOf("framework" to "demo", "frameworkVersion" to "1.0"),
+            ).let {
+                it.copy(
+                    runtimeInvariants =
+                        it.runtimeInvariants.copy(
+                            requiredRuntimeProperties = mapOf("app.strict" to "true"),
+                            runtimePropertiesResourcePaths = listOf("app.properties"),
+                        ),
+                )
+            }
+        val metaYaml = withMeta.toYaml()
+        assertTrue(metaYaml.contains("frameworkMetadata"))
+        assertTrue(metaYaml.contains("requiredRuntimeProperties"))
+        assertTrue(metaYaml.contains("runtimePropertiesResourcePaths"))
+        assertEquals(withMeta, SbobJvmProfile.fromYaml(metaYaml))
     }
 
     @Test
@@ -380,6 +404,7 @@ class SchemaCodecAndModelTest {
         hash: String,
         waivers: List<SbobJvmProfile.AppliedWaiver>,
         referenceDateUtc: String?,
+        frameworkMetadata: Map<String, String> = emptyMap(),
     ): SbobJvmProfile =
         SbobJvmProfile(
             subject =
@@ -388,9 +413,8 @@ class SchemaCodecAndModelTest {
                     containerJarPath = "/app/app.jar",
                     unsealedArchiveSha256 = hash,
                     canonicalContentSha256 = hash,
-                    springBootVersion = "4.2.0",
-                    startClass = "com/acme/App",
-                    aotInitializer = "com/acme/App__ApplicationContextInitializer",
+                    entryClass = "com/acme/App",
+                    frameworkMetadata = frameworkMetadata,
                     analysisJdk = SbobJvmProfile.AnalysisJdk("25.0.5", "linux", "amd64"),
                 ),
             classUniverse =

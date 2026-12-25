@@ -39,7 +39,7 @@ class BytecodeGuardAndGateTest {
 
         val bundle = ArchiveLayoutDetector.loadAndVerifyFromClasspath(sealedJar.toString())
         assertEquals(PackagingLayout.FAT_JAR, bundle.layout)
-        assertTrue(bundle.springPropertiesContent?.contains("spring.aot.enabled=true") == true)
+        assertTrue(bundle.archiveRuntimeProperties.isEmpty())
 
         val extractedMismatch = tmp.resolve("extracted-fat")
         unzipToDir(sealedJar, extractedMismatch)

@@ -226,7 +226,7 @@ class CorridorCompilationAdvisorTest {
                         root("root-fis", "com/acme/LegacyReader#open()V", AttributionRootKind.WEB_ENDPOINT, "site-fis"),
                         root("root-write", "com/acme/Writer#save()V", AttributionRootKind.WEB_ENDPOINT, "site-write"),
                         root("root-socket", "com/acme/HttpCaller#call()V", AttributionRootKind.SBOB_SCOPE, "site-socket"),
-                        root("root-ai", "com/acme/AiReaderTool#read()V", AttributionRootKind.SPRING_AI_TOOL, "site-ai"),
+                        root("root-ai", "com/acme/AiReaderTool#read()V", AttributionRootKind.AI_TOOL, "site-ai"),
                         root("root-async-scope", "com/acme/Entry#trigger()V", AttributionRootKind.WEB_ENDPOINT, "site-async"),
                         root("root-jni", "com/acme/NativeDb#open()V", AttributionRootKind.WEB_ENDPOINT, "site-jni"),
                     ),
@@ -317,7 +317,7 @@ class CorridorCompilationAdvisorTest {
                 roots =
                     listOf(
                         root("root-stat", "com/acme/Probe#exists()Z", AttributionRootKind.WEB_ENDPOINT, "site-stat"),
-                        root("root-boot", "com/acme/Boot#init()V", AttributionRootKind.STARTUP_AOT, "site-startup-obs"),
+                        root("root-boot", "com/acme/Boot#init()V", AttributionRootKind.STARTUP_ENTRYPOINT, "site-startup-obs"),
                     ),
             )
         val observations =

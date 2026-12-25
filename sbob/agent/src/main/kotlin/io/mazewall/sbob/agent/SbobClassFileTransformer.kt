@@ -138,7 +138,11 @@ public class SbobClassFileTransformer(
                 )
             request.proxyInterfaces != null ->
                 recorder.recordMissingProxyTuple(checkNotNull(request.proxyInterfaces))
-            request.loaderKind == LoaderKind.LAUNCHED_CLASSLOADER && request.internalClassName != null ->
+            (
+                request.loaderKind == LoaderKind.LAUNCHED_CLASSLOADER ||
+                    (request.loaderKind == LoaderKind.APP_CLASSLOADER && !guardEngine.hasNestedLoader())
+            ) &&
+                request.internalClassName != null ->
                 recorder.recordMissingClass(checkNotNull(request.internalClassName))
             else -> recorder.recordBytecodeViolation(reason)
         }
@@ -154,7 +158,7 @@ public class SbobClassFileTransformer(
             loader == null || loader === platformClassLoader || isBootLayerNamedModule(module) -> LoaderKind.BOOTSTRAP
             loader === agentClassLoader && agentClassLoader !== systemClassLoader -> LoaderKind.AGENT
             loader === systemClassLoader ->
-                if (className != null && className.startsWith(BOOT_LOADER_PREFIX)) {
+                if (guardEngine.isRecordedLoaderClass(className)) {
                     LoaderKind.APP_CLASSLOADER
                 } else if (loader === agentClassLoader && isFromAgentCodeSource(protectionDomain)) {
                     LoaderKind.AGENT
@@ -228,7 +232,6 @@ public class SbobClassFileTransformer(
         }
 
     public companion object {
-        private const val BOOT_LOADER_PREFIX = "org/springframework/boot/loader/"
         private const val JDK_PROXY_SUPERCLASS = "java/lang/reflect/Proxy"
         private const val MALFORMED_CLASSFILE_SENTINEL = "<malformed-classfile>"
         private val skippedCallerPrefixes =

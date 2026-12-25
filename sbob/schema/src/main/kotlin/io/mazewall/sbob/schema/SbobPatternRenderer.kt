@@ -18,8 +18,6 @@ public object SbobPatternRenderer {
     /** Leading JVM binary pattern matched across JDK installation prefixes. */
     public const val JAVA_EXECUTABLE_PATTERN: String = "/*/bin/java"
 
-    private const val DEFAULT_LAUNCHER_MAIN = "org.springframework.boot.loader.launch.JarLauncher"
-
     private val deniedToolBinaries = listOf(
         "/*/sh",
         "/*/bash",
@@ -92,7 +90,7 @@ public object SbobPatternRenderer {
         layout: PackagingLayout,
         jarName: String,
         containerJarPath: String? = null,
-        launcherMainClass: String = DEFAULT_LAUNCHER_MAIN,
+        launcherMainClass: String = ARGV_WILDCARD,
         nativeBinaryPath: String? = null,
     ): List<RuntimeProfileDocument.ExecCall> =
         when (layout) {
@@ -105,8 +103,9 @@ public object SbobPatternRenderer {
     public fun defaultSubtract(
         layout: PackagingLayout,
         ioUringAbsent: Boolean,
+        forbiddenJvmArgs: List<String> = emptyList(),
     ): RuntimeProfileDocument.Subtract {
-        val execs = buildDeniedExecs(includeJvmHardening = layout != PackagingLayout.NATIVE_BINARY)
+        val execs = buildDeniedExecs(includeJvmHardening = layout != PackagingLayout.NATIVE_BINARY, forbiddenJvmArgs = forbiddenJvmArgs)
         val opens = buildDeniedOpens()
         val syscalls = if (ioUringAbsent) baseDeniedSyscalls + ioUringSyscalls else baseDeniedSyscalls
         return RuntimeProfileDocument.Subtract(
@@ -168,7 +167,10 @@ public object SbobPatternRenderer {
         )
     }
 
-    private fun buildDeniedExecs(includeJvmHardening: Boolean): List<RuntimeProfileDocument.ExecCall> {
+    private fun buildDeniedExecs(
+        includeJvmHardening: Boolean,
+        forbiddenJvmArgs: List<String>,
+    ): List<RuntimeProfileDocument.ExecCall> {
         val entries = mutableListOf<RuntimeProfileDocument.ExecCall>()
         for (tool in deniedToolBinaries) {
             entries.add(RuntimeProfileDocument.ExecCall(path = tool))
@@ -200,12 +202,14 @@ public object SbobPatternRenderer {
                     args = listOf(ARGV_WILDCARD, "--source", ARGV_WILDCARD),
                 ),
             )
-            entries.add(
-                RuntimeProfileDocument.ExecCall(
-                    path = JAVA_EXECUTABLE_PATTERN,
-                    args = listOf(ARGV_WILDCARD, "-Dspring.aot.enabled=false", ARGV_WILDCARD),
-                ),
-            )
+            for (arg in forbiddenJvmArgs.distinct().sorted()) {
+                entries.add(
+                    RuntimeProfileDocument.ExecCall(
+                        path = JAVA_EXECUTABLE_PATTERN,
+                        args = listOf(ARGV_WILDCARD, arg, ARGV_WILDCARD),
+                    ),
+                )
+            }
         }
         return entries
     }

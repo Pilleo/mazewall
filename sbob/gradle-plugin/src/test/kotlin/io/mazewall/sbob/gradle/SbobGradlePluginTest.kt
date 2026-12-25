@@ -183,7 +183,7 @@ class SbobGradlePluginTest {
         ext.inputJar.set(inputJar.toFile())
         ext.containerJarPath.set("/app/sample.jar")
         ext.assertVendor.set(true)
-        ext.startClass.set("com.acme.orders.SampleApp")
+        ext.entryClass.set("com.acme.orders.SampleApp")
         ext.nativeBinaryPath.set("/app/sample-native")
         ext.classesDirs.from(preNativeClasses.toFile())
         ext.metadataRepos.from(metadataRepo.toFile())
@@ -208,12 +208,8 @@ class SbobGradlePluginTest {
         val seal = SealVerifier.verifyFatJar(sealedJar)
         assertEquals("sample-raw.jar", seal.subject.jarName)
         ZipFile(sealedJar.toFile()).use { zf ->
-            val props = zf.getEntry("BOOT-INF/classes/spring.properties")
-            assertTrue(props != null)
-            assertTrue(
-                String(zf.getInputStream(props).readAllBytes(), StandardCharsets.UTF_8)
-                    .contains("spring.aot.enabled=true"),
-            )
+            assertTrue(zf.getEntry("META-INF/sbob/sbob-seal.yaml") != null)
+            assertTrue(zf.getEntry("BOOT-INF/classes/spring.properties") == null)
         }
         assertFalse(Files.exists(projectDir.resolve("build/resources/main/spring.properties")))
 
@@ -496,6 +492,50 @@ class SbobGradlePluginTest {
         assertTrue(
             draftYaml.contains("name: orders-app-1-0-admission-draft"),
             "Expected DNS-1123 sanitized draft name, got:\n$draftYaml",
+        )
+    }
+
+    @Test
+    fun `discovers SbobFrameworkAdapter providers from runtimeClasspath while ignoring non-adapters`(
+        @TempDir tmp: Path,
+    ) {
+        val serviceRel = "META-INF/services/io.mazewall.sbob.core.SbobFrameworkAdapter"
+        val adapterDir = Files.createDirectories(tmp.resolve("adapter-dir"))
+        val adapterServiceFile = adapterDir.resolve(serviceRel)
+        Files.createDirectories(adapterServiceFile.parent)
+        Files.writeString(adapterServiceFile, "com.example.Adapter\n", StandardCharsets.UTF_8)
+
+        val plainDir = Files.createDirectories(tmp.resolve("plain-dir"))
+
+        val adapterJar = tmp.resolve("adapter.jar")
+        JarOutputStream(Files.newOutputStream(adapterJar)).use { jos ->
+            jos.putNextEntry(JarEntry(serviceRel))
+            jos.write("com.example.JarAdapter\n".toByteArray(StandardCharsets.UTF_8))
+            jos.closeEntry()
+        }
+
+        val plainJar = tmp.resolve("plain.jar")
+        JarOutputStream(Files.newOutputStream(plainJar)).use { jos ->
+            jos.putNextEntry(JarEntry("com/example/Helper.class"))
+            jos.write(byteArrayOf(1, 2, 3))
+            jos.closeEntry()
+        }
+
+        val corruptJar = Files.writeString(tmp.resolve("corrupt.jar"), "not-a-zip", StandardCharsets.UTF_8)
+        val nonJarFile = Files.writeString(tmp.resolve("notes.txt"), "hello", StandardCharsets.UTF_8)
+
+        val project = ProjectBuilder.builder().withProjectDir(tmp.resolve("proj").toFile()).build()
+        project.pluginManager.apply("java")
+        project.pluginManager.apply("io.mazewall.sbob")
+        project.dependencies.add(
+            "implementation",
+            project.files(adapterDir.toFile(), plainDir.toFile(), adapterJar.toFile(), plainJar.toFile(), corruptJar.toFile(), nonJarFile.toFile()),
+        )
+
+        val ext = project.extensions.getByType(SbobExtension::class.java)
+        assertEquals(
+            setOf(adapterDir.toFile(), adapterJar.toFile()),
+            ext.adapterClasspath.files,
         )
     }
 

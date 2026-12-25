@@ -12,10 +12,12 @@ import io.mazewall.sbob.schema.SbobFailureException
 import io.mazewall.sbob.schema.SbobJvmProfile
 import io.mazewall.sbob.schema.SbobSealManifest
 import io.mazewall.sbob.schema.Sha256
+import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.util.Properties
 import java.util.TreeMap
 import kotlin.io.path.invariantSeparatorsPathString
 
@@ -33,7 +35,7 @@ public data class VerifiedSealBundle(
     public val allowedClasses: Set<String>,
     public val allowedProxyTuples: Set<List<String>>,
     public val loaderClassDigests: Map<String, String>,
-    public val springPropertiesContent: String?,
+    public val archiveRuntimeProperties: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -41,7 +43,6 @@ public data class VerifiedSealBundle(
  * and sealed ELF64 `NATIVE_BINARY` executables.
  */
 public object SealVerifier {
-    private const val SPRING_PROPERTIES_PATH = "BOOT-INF/classes/spring.properties"
     private val requiredCorePaths = listOf(
         SbobSealManifest.PATH_SEAL_YAML,
         SbobSealManifest.PATH_BASE_YAML,
@@ -128,7 +129,7 @@ public object SealVerifier {
                 if (String(loaderBytes, StandardCharsets.UTF_8).isNotBlank()) {
                     failIntegrity("Native binary seal must have empty sbob-loader.sha256: $binaryPath")
                 }
-                emptyMap<String, String>() to null
+                emptyMap<String, String>() to emptyMap()
             }
         return bundle
     }
@@ -219,18 +220,38 @@ public object SealVerifier {
             layout = layout,
             entries = entries,
             canonicalActual = UniverseScanner.computeCanonicalHash(entries),
-        ) { _, loaderBytes ->
+        ) { jvm, loaderBytes ->
             val loaderDigests = verifyAndParseLoaderDigests(loaderBytes, entries)
-            val springProps = entries[SPRING_PROPERTIES_PATH]?.let { String(it, StandardCharsets.UTF_8) }
-            loaderDigests to springProps
+            val archiveProps = readArchiveRuntimeProperties(jvm, entries)
+            loaderDigests to archiveProps
         }
+    }
+
+    private fun readArchiveRuntimeProperties(
+        jvm: SbobJvmProfile,
+        entries: Map<String, ByteArray>,
+    ): Map<String, String> {
+        val paths = jvm.runtimeInvariants.runtimePropertiesResourcePaths
+        if (paths.isEmpty()) {
+            return emptyMap()
+        }
+        val merged = linkedMapOf<String, String>()
+        for (path in paths) {
+            val raw = entries[path] ?: continue
+            val props = Properties()
+            props.load(ByteArrayInputStream(raw))
+            for (name in props.stringPropertyNames().sorted()) {
+                merged.putIfAbsent(name, props.getProperty(name).orEmpty())
+            }
+        }
+        return merged
     }
 
     private fun verifyBundleWithCanonical(
         layout: PackagingLayout,
         entries: Map<String, ByteArray>,
         canonicalActual: String,
-        extraVerifier: (SbobJvmProfile, ByteArray) -> Pair<Map<String, String>, String?>,
+        extraVerifier: (SbobJvmProfile, ByteArray) -> Pair<Map<String, String>, Map<String, String>>,
     ): VerifiedSealBundle {
         verifyRequiredEntriesPresent(entries)
 
@@ -263,7 +284,7 @@ public object SealVerifier {
 
         verifySealArtifacts(seal, actualHashes, actualSizes)
         verifyHashLinks(seal, base, jvm, canonicalActual, actualHashes)
-        val (loaderDigests, springProps) = extraVerifier(jvm, loaderBytes)
+        val (loaderDigests, archiveProps) = extraVerifier(jvm, loaderBytes)
         val allowedClasses = parseAllowedClasses(classesBytes)
         val allowedProxies = parseAllowedProxies(proxiesBytes)
         return VerifiedSealBundle(
@@ -274,7 +295,7 @@ public object SealVerifier {
             allowedClasses = allowedClasses,
             allowedProxyTuples = allowedProxies,
             loaderClassDigests = loaderDigests,
-            springPropertiesContent = springProps,
+            archiveRuntimeProperties = archiveProps,
         )
     }
 
@@ -397,10 +418,14 @@ public object SealVerifier {
             requireEq(expectedSha, Sha256.hex(actualBytes), "loader digest for $entryPath")
             digestsByInternalName[entryPath.removeSuffix(".class")] = expectedSha
         }
+        val hasNestedRoot = UniverseScanner.hasNestedClassesRoot(entries.keys)
+        val manifestMainClass = UniverseScanner.extractMainClass(entries["META-INF/MANIFEST.MF"])
         val expectedLoaderPaths =
-            entries.keys
-                .filter { it.startsWith("org/springframework/boot/loader/") && it.endsWith(".class") }
-                .toSet()
+            if (!hasNestedRoot) {
+                emptySet()
+            } else {
+                entries.keys.filter { UniverseScanner.isNestedLoaderClassPath(it, manifestMainClass) }.toSet()
+            }
         if (listedPaths != expectedLoaderPaths) {
             failIntegrity(
                 "sbob-loader.sha256 set mismatch against archive loader classes: " +

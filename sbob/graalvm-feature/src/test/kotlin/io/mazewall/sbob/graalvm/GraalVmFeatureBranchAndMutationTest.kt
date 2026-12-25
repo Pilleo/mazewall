@@ -201,7 +201,7 @@ class GraalVmFeatureBranchAndMutationTest {
             ExplodedAotUniverse.openPreNativeClasspath(
                 classesDirs = listOf(classesDir),
                 dependencyJars = emptyList(),
-                startClass = "",
+                entryClass = "",
             )
 
         val root = MethodSignature("com/acme/PlainEntry", "main", "([Ljava/lang/String;)V")
@@ -236,7 +236,7 @@ class GraalVmFeatureBranchAndMutationTest {
 
         assertEquals(RuntimeKind.GRAALVM_NATIVE, res.jvmProfile.runtimeKind)
         assertEquals(listOf(PackagingLayout.NATIVE_BINARY), res.jvmProfile.runtimeInvariants.allowedPackagingLayouts)
-        assertEquals("", res.jvmProfile.subject.startClass)
+        assertEquals("", res.jvmProfile.subject.entryClass)
         assertEquals("/opt/bin/plain", res.jvmProfile.subject.nativeBinaryPath)
         assertEquals("arm64", res.jvmProfile.subject.analysisJdk.arch)
         assertEquals("2026-01-15", res.jvmProfile.audit.referenceDateUtc)

@@ -9,4 +9,6 @@ module io.mazewall.sbob.core {
 
     exports io.mazewall.sbob.core;
     exports io.mazewall.sbob.core.internal to io.mazewall.sbob.graalvm;
+
+    uses io.mazewall.sbob.core.SbobFrameworkAdapter;
 }

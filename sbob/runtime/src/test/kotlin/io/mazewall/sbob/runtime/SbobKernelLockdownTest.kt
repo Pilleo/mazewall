@@ -52,7 +52,7 @@ class SbobKernelLockdownTest {
             SbobKernelLockdown.engageStageK0(
                 StageK0Request(
                     profile = profile,
-                    flagInput = StartupFlagCheckInput(emptyList(), springPropertiesContent = "spring.aot.enabled=true\n"),
+                    flagInput = StartupFlagCheckInput(emptyList(), archiveProperties = emptyMap()),
                 ),
                 backend,
             )
@@ -244,7 +244,7 @@ class SbobKernelLockdownTest {
         val entrypoint =
             SbobJvmProfile.ScopedEntrypoint(
                 id = "com/acme/orders/MarkdownTool#clean()V",
-                triggerType = TriggerType.SPRING_AI_TOOL,
+                triggerType = TriggerType.AI_TOOL,
                 executionModel = ExecutionModel.DEDICATED_EPHEMERAL_THREAD_OR_SUBPROCESS,
                 handlerEffects = emptyList(),
                 envelopeEffects = emptyList(),
@@ -317,7 +317,7 @@ class SbobKernelLockdownTest {
         SbobKernelLockdown.engageStageK0(
             StageK0Request(
                 profile = profile,
-                flagInput = StartupFlagCheckInput(emptyList(), springPropertiesContent = "spring.aot.enabled=true\n"),
+                flagInput = StartupFlagCheckInput(emptyList(), archiveProperties = emptyMap()),
             ),
             backend,
         )
@@ -406,7 +406,7 @@ class SbobKernelLockdownTest {
         val exNoLandlock =
             assertThrows<SbobFailureException> {
                 SbobKernelLockdown.engageStageK0(
-                    StageK0Request(w1Profile, StartupFlagCheckInput(emptyList(), springPropertiesContent = "spring.aot.enabled=true\n")),
+                    StageK0Request(w1Profile, StartupFlagCheckInput(emptyList(), archiveProperties = emptyMap())),
                     noLandlock,
                 )
             }
@@ -426,7 +426,7 @@ class SbobKernelLockdownTest {
         val exAbiZero =
             assertThrows<SbobFailureException> {
                 SbobKernelLockdown.engageStageK0(
-                    StageK0Request(w1Profile, StartupFlagCheckInput(emptyList(), springPropertiesContent = "spring.aot.enabled=true\n")),
+                    StageK0Request(w1Profile, StartupFlagCheckInput(emptyList(), archiveProperties = emptyMap())),
                     abiZero,
                 )
             }
@@ -435,7 +435,7 @@ class SbobKernelLockdownTest {
         val w2NoOverride = sampleProfile(overridesW2 = true, absent = listOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC, JvmEffect.JVM_EFFECT_IO_URING))
         val k0W2 =
             SbobKernelLockdown.engageStageK0(
-                StageK0Request(w2NoOverride, StartupFlagCheckInput(emptyList(), springPropertiesContent = "spring.aot.enabled=true\n")),
+                StageK0Request(w2NoOverride, StartupFlagCheckInput(emptyList(), archiveProperties = emptyMap())),
                 noLandlock,
             )
         assertFalse(k0W2.landlockApplied)
@@ -469,7 +469,7 @@ class SbobKernelLockdownTest {
         val udpDeniedOnly =
             SbobJvmProfile.ScopedEntrypoint(
                 id = "tcp-only",
-                triggerType = TriggerType.SPRING_AI_TOOL,
+                triggerType = TriggerType.AI_TOOL,
                 executionModel = ExecutionModel.DEDICATED_EPHEMERAL_THREAD_OR_SUBPROCESS,
                 handlerEffects = listOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP),
                 envelopeEffects = listOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP),
@@ -551,7 +551,7 @@ class SbobKernelLockdownTest {
         SbobKernelLockdown.engageStageK0(
             StageK0Request(
                 profile = zeroNetNoWriteProfile,
-                flagInput = StartupFlagCheckInput(emptyList(), springPropertiesContent = "spring.aot.enabled=true\n"),
+                flagInput = StartupFlagCheckInput(emptyList(), archiveProperties = emptyMap()),
             ),
             abi5Backend,
         )
@@ -633,9 +633,7 @@ class SbobKernelLockdownTest {
                     jarName = "orders.jar",
                     unsealedArchiveSha256 = zeroSha,
                     canonicalContentSha256 = zeroSha,
-                    springBootVersion = "4.2.0",
-                    startClass = "com/acme/orders/OrderApplication",
-                    aotInitializer = "com/acme/orders/OrderApplication__ApplicationContextInitializer",
+                    entryClass = "com/acme/orders/OrderApplication",
                     analysisJdk = SbobJvmProfile.AnalysisJdk("25.0.5", "linux", "amd64"),
                 ),
             runtimeInvariants =

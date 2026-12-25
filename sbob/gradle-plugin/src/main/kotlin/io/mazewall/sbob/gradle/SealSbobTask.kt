@@ -21,7 +21,7 @@ import java.io.File
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
-/** Cacheable Gradle task deterministically sealing [inputJar] into [sealedOutputJar] with archive-only `spring.properties`. */
+/** Cacheable Gradle task deterministically sealing [inputJar] into [sealedOutputJar] with `META-INF/sbob/`. */
 @CacheableTask
 public abstract class SealSbobTask : DefaultTask() {
     @get:InputFile
@@ -44,6 +44,14 @@ public abstract class SealSbobTask : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     public abstract val waiversFile: RegularFileProperty
 
+    @get:Optional
+    @get:Input
+    public abstract val entryClass: Property<String>
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    public abstract val adapterClasspath: ConfigurableFileCollection
+
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
     public abstract val metadataRepos: ConfigurableFileCollection
@@ -55,7 +63,7 @@ public abstract class SealSbobTask : DefaultTask() {
     public abstract val assertVendor: Property<Boolean>
 
     @get:Input
-    public abstract val embedSpringAotProperty: Property<Boolean>
+    public abstract val embedFrameworkProperties: Property<Boolean>
 
     @get:Input
     public abstract val strictLibraryClassLoading: Property<Boolean>
@@ -77,13 +85,15 @@ public abstract class SealSbobTask : DefaultTask() {
                     profileName = profileName.orNull,
                     waiversFile = waiversFile.orNull?.asFile,
                     assertVendor = assertVendor.getOrElse(false),
-                    embedSpringAotProperty = embedSpringAotProperty.getOrElse(true),
+                    embedFrameworkProperties = embedFrameworkProperties.getOrElse(true),
                     strictLibraryClassLoading = strictLibraryClassLoading.getOrElse(false),
                     referenceDateRaw = referenceDateUtc.orNull,
                     metadataRepos = metadataRepos.files.map(File::toPath).sorted(),
                     useBuiltinLibrarySummaries = libraryCapabilities.useBuiltinCatalog.getOrElse(true),
                     libraryCapabilitiesFile = libraryCapabilities.policyFile.orNull?.asFile,
                     libraryCapabilityOverrides = libraryCapabilities.overrideSpecs.getOrElse(emptyList()),
+                    entryClass = entryClass.orNull,
+                    adapterJars = adapterClasspath.files.map(File::toPath).sorted(),
                 ),
             )
         val _ = JarSealer.sealFatJar(

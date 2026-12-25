@@ -28,12 +28,13 @@ internal object NativeProfileGenerator {
     ): GeneratorResult {
         val evalDate = GraalBytecodeSinkLookup.validateWaiverDates(options.waivers, options.referenceDateUtc)
         val nativeOptions = options.copy(packagingLayout = PackagingLayout.NATIVE_BINARY)
-        val startClass =
-            classpathUniverse.mainAttributes["Start-Class"]?.replace('.', '/')
-                ?: classpathUniverse.appClassNames.firstOrNull { it.endsWith("Application") }
+        val entryClass =
+            nativeOptions.entryClass?.replace('.', '/')
+                ?: classpathUniverse.mainAttributes["Start-Class"]?.replace('.', '/')
+                ?: classpathUniverse.mainAttributes["Main-Class"]?.replace('.', '/')
+                ?: classpathUniverse.appClassNames.firstOrNull { it.endsWith("Application") || it.endsWith("Main") }
+                ?: classpathUniverse.appClassNames.firstOrNull()
                 ?: "com/acme/NativeApplication"
-        val aotInit = "${startClass}__ApplicationContextInitializer"
-        val bootVersion = classpathUniverse.mainAttributes["Spring-Boot-Version"] ?: "4.2.0"
 
         val processEffects = snapshot.processEffects
         val steadyEffects = snapshot.steadyStateEffects
@@ -55,9 +56,7 @@ internal object NativeProfileGenerator {
                 snapshot = snapshot,
                 processEffects = processEffects,
                 steadyEffects = steadyEffects,
-                startClass = startClass,
-                aotInit = aotInit,
-                bootVersion = bootVersion,
+                entryClass = entryClass,
                 jdkVersion = jdkVersion,
                 allowSha = Sha256.hex(classesBytes),
                 proxySha = Sha256.hex(proxiesBytes),
@@ -108,9 +107,7 @@ internal object NativeProfileGenerator {
         val snapshot: PointsToGraphSnapshot,
         val processEffects: Set<JvmEffect>,
         val steadyEffects: Set<JvmEffect>,
-        val startClass: String,
-        val aotInit: String,
-        val bootVersion: String,
+        val entryClass: String,
         val jdkVersion: String,
         val allowSha: String,
         val proxySha: String,
@@ -130,9 +127,7 @@ internal object NativeProfileGenerator {
                     nativeBinaryPath = ctx.options.nativeBinaryPath ?: "/app/${ctx.classpathUniverse.jarName}",
                     unsealedArchiveSha256 = ctx.classpathUniverse.unsealedArchiveSha256,
                     canonicalContentSha256 = ctx.classpathUniverse.canonicalContentSha256,
-                    springBootVersion = ctx.bootVersion,
-                    startClass = ctx.startClass,
-                    aotInitializer = ctx.aotInit,
+                    entryClass = ctx.entryClass,
                     analysisJdk =
                         SbobJvmProfile.AnalysisJdk(
                             ctx.jdkVersion,
@@ -183,7 +178,7 @@ internal object NativeProfileGenerator {
                 provenance = "graalvm-native-aot",
                 waiverCount = waiverCount,
                 jvmProfileSha256 = jvmProfileSha256,
-                defaultProfileName = "spring-native-app",
+                defaultProfileName = "native-jvm-app",
                 containerJarPath = null,
                 ioUringAbsent = JvmEffect.JVM_EFFECT_IO_URING !in processEffects,
             ),

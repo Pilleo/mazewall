@@ -109,14 +109,14 @@ class LibraryCapabilitySummaryTest {
                     mapOf(
                         "com/acme/NettyController" to
                             buildClass(cf, "com/acme/NettyController") { cb ->
-                                val getMapping =
-                                    java.lang.classfile.attribute.RuntimeVisibleAnnotationsAttribute.of(
+                                val scopeAnn =
+                                    java.lang.classfile.attribute.RuntimeInvisibleAnnotationsAttribute.of(
                                         java.lang.classfile.Annotation.of(
-                                            ClassDesc.ofInternalName("org/springframework/web/bind/annotation/GetMapping"),
+                                            ClassDesc.ofInternalName("io/mazewall/sbob/annotations/SbobScope"),
                                         ),
                                     )
                                 cb.withMethod("handle", ConstantDescs.MTD_void, ClassFile.ACC_PUBLIC) { mb ->
-                                    mb.with(getMapping)
+                                    mb.with(scopeAnn)
                                     mb.withCode { code ->
                                         code.invokestatic(
                                             ClassDesc.ofInternalName("io/netty/channel/FakeServer"),

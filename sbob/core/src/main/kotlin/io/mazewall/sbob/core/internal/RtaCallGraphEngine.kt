@@ -73,18 +73,18 @@ internal object RtaCallGraphEngine {
     fun analyze(
         universe: ClasspathUniverse,
         jdkIndex: JdkRuntimeIndex,
-        aotGraph: AotBeanGraphExtractor.ExtractedAotGraph,
+        appGraph: UniversalEntrypointExtractor.ExtractedApplicationGraph,
         reachability: ReachabilityMetadataParser.ParsedMetadata,
         logging: LoggingConfigAnalyzer.LoggingAnalysisResult,
         waivers: SbobWaivers,
         librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries = LibraryCapabilityResolver.ResolvedLibrarySummaries.EMPTY,
     ): AnalysisOutcome {
         val hierarchy = HierarchyIndex(universe, jdkIndex)
-        val syntheticReflectiveEdges = AotBeanGraphExtractor.buildSyntheticReflectionMap(aotGraph, waivers)
+        val syntheticReflectiveEdges = UniversalEntrypointExtractor.buildSyntheticReflectionMap(appGraph, waivers)
         val jniUpcallTypes = reachability.jniTypes.filter { hierarchy.modelOf(it) != null }.toSortedSet()
         val seeds =
             RtaPassSeeds(
-                instantiated = (aotGraph.serviceProviderClasses + jniUpcallTypes).filter { hierarchy.modelOf(it) != null }.toSortedSet(),
+                instantiated = (appGraph.serviceProviderClasses + jniUpcallTypes).filter { hierarchy.modelOf(it) != null }.toSortedSet(),
                 rootClasses = jniUpcallTypes,
             )
         val ctx =
@@ -97,13 +97,16 @@ internal object RtaCallGraphEngine {
                 seeds = seeds,
                 appClasses = universe.appClassNames,
                 librarySummaries = librarySummaries,
+                isolatedBuildToolClassPrefixes = appGraph.isolatedBuildToolClassPrefixes,
+                exemptReflectiveBootstrapOwners = appGraph.exemptReflectiveBootstrapOwners,
+                reflectiveLookupWrappers = appGraph.reflectiveLookupWrappers,
             )
 
-        val phaseARoots = AotBeanGraphExtractor.collectPhaseARoots(aotGraph, logging, hierarchy)
+        val phaseARoots = UniversalEntrypointExtractor.collectPhaseARoots(appGraph, logging, hierarchy)
         val passA =
             RtaPassRunner(
                 ctx,
-                initialInstantiated = aotGraph.phaseAInstantiatedClasses,
+                initialInstantiated = appGraph.phaseAInstantiatedClasses,
                 steadyStateNativeOnly = false,
             ).run(phaseARoots)
 
@@ -116,7 +119,7 @@ internal object RtaCallGraphEngine {
             JniLibraryCatalog.phase0ClinitPreInitClasses
                 .filter { it in passA.reachableClasses && hierarchy.modelOf(it) != null }
                 .toSet()
-        val phaseBRoots = AotBeanGraphExtractor.collectPhaseBRoots(aotGraph)
+        val phaseBRoots = UniversalEntrypointExtractor.collectPhaseBRoots(appGraph, phaseARoots)
         val passB =
             RtaPassRunner(
                 ctx,
@@ -128,6 +131,8 @@ internal object RtaCallGraphEngine {
 
         val phaseAEffects = passA.effects.toMutableSet()
         val phaseBEffects = passB.effects.toMutableSet()
+        phaseAEffects.addAll(appGraph.additionalEffects)
+        phaseBEffects.addAll(appGraph.additionalEffects)
         phaseBEffects.addAll(JniLibraryCatalog.collectNettySteadyStateEffects(passA.reachableClasses, phaseAEffects, hierarchy))
         if (logging.usesFileAppender) {
             phaseAEffects.add(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
@@ -146,7 +151,13 @@ internal object RtaCallGraphEngine {
                 phaseBMethods = passB.visitedMethods,
                 callEdges = passA.callEdges,
                 instantiatedTypes = passA.instantiatedTypes,
-                dynamicProxyTuples = passA.proxyTuples + ClassStructureTypeExtractor.collectAnnotationProxyTuples(passA.reachableClasses, hierarchy),
+                dynamicProxyTuples =
+                    passA.proxyTuples +
+                        ClassStructureTypeExtractor.collectAnnotationProxyTuples(
+                            passA.reachableClasses,
+                            hierarchy,
+                            appGraph.synthesizedAnnotationInterfaces,
+                        ),
                 lambdaHostClasses = passA.lambdaHosts,
                 phase0PreInitClasses = preInit,
                 methodEffectsMap = passA.methodEffects,
@@ -177,6 +188,7 @@ internal object RtaCallGraphEngine {
         waivers: SbobWaivers,
         librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries = LibraryCapabilityResolver.ResolvedLibrarySummaries.EMPTY,
         syntheticEdges: Map<MethodSignature, List<String>> = emptyMap(),
+        frameworkHooks: FrameworkAnalyzerHooks = FrameworkAnalyzerHooks.EMPTY,
     ): Set<JvmEffect> =
         sliceLocalSubgraphDetailed(
             entrypoint = entrypoint,
@@ -187,6 +199,7 @@ internal object RtaCallGraphEngine {
             waivers = waivers,
             librarySummaries = librarySummaries,
             syntheticEdges = syntheticEdges,
+            frameworkHooks = frameworkHooks,
         ).effects
 
     /**
@@ -202,6 +215,7 @@ internal object RtaCallGraphEngine {
         waivers: SbobWaivers,
         librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries = LibraryCapabilityResolver.ResolvedLibrarySummaries.EMPTY,
         syntheticEdges: Map<MethodSignature, List<String>> = emptyMap(),
+        frameworkHooks: FrameworkAnalyzerHooks = FrameworkAnalyzerHooks.EMPTY,
     ): LocalSliceOutcome {
         val ctx =
             RtaPassContext(
@@ -213,6 +227,9 @@ internal object RtaCallGraphEngine {
                 seeds = RtaPassSeeds.NONE,
                 appClasses = emptySet(),
                 librarySummaries = librarySummaries,
+                isolatedBuildToolClassPrefixes = frameworkHooks.isolatedBuildToolClassPrefixes,
+                exemptReflectiveBootstrapOwners = frameworkHooks.exemptReflectiveBootstrapOwners,
+                reflectiveLookupWrappers = frameworkHooks.reflectiveLookupWrappers,
             )
         val out =
             RtaPassRunner(

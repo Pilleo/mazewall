@@ -200,7 +200,7 @@ public object SbobAgent {
                 observeRecorder = observeRecorder,
             )
         }
-        val effectiveFlagInput = flagInput.copy(springPropertiesContent = bundle.springPropertiesContent)
+        val effectiveFlagInput = flagInput.copy(archiveProperties = bundle.archiveRuntimeProperties)
         val effectiveBackend =
             backend
                 ?: when (options.kernelMode) {

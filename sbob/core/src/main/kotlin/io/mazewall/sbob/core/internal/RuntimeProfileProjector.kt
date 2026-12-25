@@ -1,6 +1,7 @@
 package io.mazewall.sbob.core.internal
 
 import io.mazewall.sbob.core.ClasspathUniverse
+import io.mazewall.sbob.core.FrameworkContribution
 import io.mazewall.sbob.core.GeneratorOptions
 import io.mazewall.sbob.core.GeneratorResult
 import io.mazewall.sbob.schema.JvmEffect
@@ -27,9 +28,9 @@ internal object RuntimeProfileProjector {
     fun project(
         universe: ClasspathUniverse,
         options: GeneratorOptions,
-        contract: ContractValidator.ValidatedContract,
+        contribution: FrameworkContribution,
         jdkIndex: JdkRuntimeIndex,
-        aotGraph: AotBeanGraphExtractor.ExtractedAotGraph,
+        appGraph: UniversalEntrypointExtractor.ExtractedApplicationGraph,
         outcome: RtaCallGraphEngine.AnalysisOutcome,
         audit: UnsoundnessGuard.VerifiedAudit,
         scopedEntrypoints: List<SbobJvmProfile.ScopedEntrypoint>,
@@ -54,7 +55,7 @@ internal object RuntimeProfileProjector {
             buildJvmProfile(
                 universe = universe,
                 options = options,
-                contract = contract,
+                contribution = contribution,
                 jdkIndex = jdkIndex,
                 outcome = outcome,
                 audit = audit,
@@ -70,8 +71,8 @@ internal object RuntimeProfileProjector {
             buildBaseProfile(
                 universe = universe,
                 options = options,
-                contract = contract,
-                aotGraph = aotGraph,
+                contribution = contribution,
+                appGraph = appGraph,
                 outcome = outcome,
                 waiverCount = audit.appliedWaivers.size,
                 jvmProfileSha256 = jvmProfileSha256,
@@ -107,7 +108,7 @@ internal object RuntimeProfileProjector {
     private fun buildJvmProfile(
         universe: ClasspathUniverse,
         options: GeneratorOptions,
-        contract: ContractValidator.ValidatedContract,
+        contribution: FrameworkContribution,
         jdkIndex: JdkRuntimeIndex,
         outcome: RtaCallGraphEngine.AnalysisOutcome,
         audit: UnsoundnessGuard.VerifiedAudit,
@@ -137,9 +138,8 @@ internal object RuntimeProfileProjector {
                     nativeBinaryPath = options.nativeBinaryPath,
                     unsealedArchiveSha256 = universe.unsealedArchiveSha256,
                     canonicalContentSha256 = universe.canonicalContentSha256,
-                    springBootVersion = contract.springBootVersion,
-                    startClass = contract.startClassInternal,
-                    aotInitializer = contract.aotInitializerInternal,
+                    entryClass = contribution.entryClassInternal,
+                    frameworkMetadata = contribution.frameworkMetadata,
                     analysisJdk =
                         SbobJvmProfile.AnalysisJdk(
                             version = jdkIndex.jdkVersion,
@@ -149,6 +149,8 @@ internal object RuntimeProfileProjector {
                 ),
             runtimeInvariants =
                 SbobJvmProfile.RuntimeInvariants(
+                    requiredRuntimeProperties = contribution.requiredRuntimeProperties,
+                    runtimePropertiesResourcePaths = contribution.runtimePropertiesResourcePaths,
                     allowedPackagingLayouts = listOf(options.packagingLayout),
                     landlockTsyncPolicy = options.landlockTsyncPolicy,
                     profilePolicy = options.profilePolicy,
@@ -189,14 +191,14 @@ internal object RuntimeProfileProjector {
     private fun buildBaseProfile(
         universe: ClasspathUniverse,
         options: GeneratorOptions,
-        contract: ContractValidator.ValidatedContract,
-        aotGraph: AotBeanGraphExtractor.ExtractedAotGraph,
+        contribution: FrameworkContribution,
+        appGraph: UniversalEntrypointExtractor.ExtractedApplicationGraph,
         outcome: RtaCallGraphEngine.AnalysisOutcome,
         waiverCount: Int,
         jvmProfileSha256: String,
     ): RuntimeProfileDocument {
         val endpoints =
-            aotGraph.httpEndpoints
+            appGraph.httpEndpoints
                 .filter { it.handlerMethod.owner in outcome.callGraph.reachableClasses }
                 .groupBy { it.endpointPattern }
                 .entries
@@ -217,10 +219,11 @@ internal object RuntimeProfileProjector {
                 provenance = if (universe.runtimeKind == RuntimeKind.GRAALVM_NATIVE) "graalvm-native-aot" else "static-aot-rta",
                 waiverCount = waiverCount,
                 jvmProfileSha256 = jvmProfileSha256,
-                defaultProfileName = "spring-boot-app",
-                launcherMainClass = contract.launcherMainClass,
+                defaultProfileName = contribution.defaultProfileName,
+                launcherMainClass = contribution.launcherMainClass,
                 endpoints = endpoints,
                 ioUringAbsent = JvmEffect.JVM_EFFECT_IO_URING !in outcome.phaseAEffects,
+                forbiddenJvmArgs = contribution.forbiddenJvmArgs,
             ),
         )
     }

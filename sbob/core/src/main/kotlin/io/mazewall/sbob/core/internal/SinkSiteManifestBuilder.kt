@@ -37,7 +37,7 @@ internal object SinkSiteManifestBuilder {
     fun build(
         universe: ClasspathUniverse,
         result: GeneratorResult,
-        aotGraph: AotBeanGraphExtractor.ExtractedAotGraph,
+        appGraph: UniversalEntrypointExtractor.ExtractedApplicationGraph,
         outcome: RtaCallGraphEngine.AnalysisOutcome,
         jdkIndex: JdkRuntimeIndex,
         reachability: ReachabilityMetadataParser.ParsedMetadata,
@@ -46,8 +46,8 @@ internal object SinkSiteManifestBuilder {
     ): SinkSiteManifest {
         val snapshot = universe as? SnapshotUniverse
         val classToJar = snapshot?.classToLibraryJar.orEmpty()
-        val syntheticEdges = AotBeanGraphExtractor.buildSyntheticReflectionMap(aotGraph, waivers)
-        val rootSpecs = collectRootSpecs(aotGraph, outcome.callGraph.reachableClasses)
+        val syntheticEdges = UniversalEntrypointExtractor.buildSyntheticReflectionMap(appGraph, waivers)
+        val rootSpecs = collectRootSpecs(appGraph, outcome.callGraph.reachableClasses)
 
         val phaseBSiteKeys =
             outcome.phaseBSinkSites
@@ -65,6 +65,7 @@ internal object SinkSiteManifestBuilder {
                 librarySummaries = librarySummaries,
                 syntheticEdges = syntheticEdges,
                 appClasses = universe.appClassNames,
+                appGraph = appGraph,
             )
 
         val allRawByKey = LinkedHashMap<String, RawSinkSite>()
@@ -123,6 +124,7 @@ internal object SinkSiteManifestBuilder {
                 phaseBMethods = outcome.callGraph.phaseBMethods,
                 classToJar = classToJar,
                 librarySummaries = librarySummaries,
+                syntheticGlueClasses = appGraph.syntheticGlueClasses,
             )
 
         val allSites = (appSites + boundarySites + libSites).sortedWith(compareBy({ it.tier.ordinal }, { it.callerMethod }, { it.bytecodeIndex }, { it.sinkCallee }))
@@ -148,24 +150,24 @@ internal object SinkSiteManifestBuilder {
     )
 
     private fun collectRootSpecs(
-        aotGraph: AotBeanGraphExtractor.ExtractedAotGraph,
+        appGraph: UniversalEntrypointExtractor.ExtractedApplicationGraph,
         reachableClasses: Set<String>,
     ): List<RootSpec> {
         val seen = HashSet<String>()
         val out = mutableListOf<RootSpec>()
-        for (candidate in aotGraph.scopedCandidates) {
+        for (candidate in appGraph.scopedCandidates) {
             if (candidate.method.owner in reachableClasses && seen.add(candidate.id)) {
                 val kind =
                     when (candidate.triggerType) {
                         TriggerType.SBOB_SCOPE -> AttributionRootKind.SBOB_SCOPE
-                        TriggerType.SPRING_AI_TOOL -> AttributionRootKind.SPRING_AI_TOOL
+                        TriggerType.AI_TOOL -> AttributionRootKind.AI_TOOL
                         TriggerType.WEB_ENDPOINT -> AttributionRootKind.WEB_ENDPOINT
                         TriggerType.MESSAGE_LISTENER -> AttributionRootKind.MESSAGE_LISTENER
                     }
                 out.add(RootSpec(candidate.id, candidate.method, kind))
             }
         }
-        for (scheduled in aotGraph.scheduledMethods) {
+        for (scheduled in appGraph.scheduledMethods) {
             val id = scheduled.toString()
             if (scheduled.owner in reachableClasses && seen.add(id)) {
                 out.add(RootSpec(id, scheduled, AttributionRootKind.SCHEDULED_TASK))
@@ -183,6 +185,7 @@ internal object SinkSiteManifestBuilder {
         librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries,
         syntheticEdges: Map<MethodSignature, List<String>>,
         appClasses: Set<String>,
+        appGraph: UniversalEntrypointExtractor.ExtractedApplicationGraph,
     ): RootComputation {
         val rootsByRawKey = HashMap<String, MutableSet<String>>()
         val rootsByAppCaller = HashMap<MethodSignature, MutableSet<String>>()
@@ -200,6 +203,12 @@ internal object SinkSiteManifestBuilder {
                     waivers = waivers,
                     librarySummaries = librarySummaries,
                     syntheticEdges = syntheticEdges,
+                    frameworkHooks =
+                        FrameworkAnalyzerHooks(
+                            isolatedBuildToolClassPrefixes = appGraph.isolatedBuildToolClassPrefixes,
+                            exemptReflectiveBootstrapOwners = appGraph.exemptReflectiveBootstrapOwners,
+                            reflectiveLookupWrappers = appGraph.reflectiveLookupWrappers,
+                        ),
                 )
             val siteSet = sitesByRootId.computeIfAbsent(spec.id) { sortedSetOf() }
             val witnessMap = witnessesByRootId.computeIfAbsent(spec.id) { linkedMapOf() }
@@ -229,13 +238,14 @@ internal object SinkSiteManifestBuilder {
         phaseBMethods: Set<MethodSignature>,
         classToJar: Map<String, String>,
         librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries,
+        syntheticGlueClasses: Set<String>,
     ): List<SinkSite> {
         val memo = HashMap<MethodSignature, Set<JvmEffect>>()
         val seenKeys = HashSet<String>()
         val out = mutableListOf<SinkSite>()
         for (edge in edges) {
             val dedupKey = rawKey(edge.appCaller, edge.libraryCallee, edge.bytecodeIndex, edge.occurrenceOrdinal)
-            if (seenKeys.add(dedupKey) && !isSpringAotGeneratedOwner(edge.appCaller.owner)) {
+            if (seenKeys.add(dedupKey) && edge.appCaller.owner !in syntheticGlueClasses) {
                 val reached = reachableLibraryEffects(edge.libraryCallee, callGraph.callEdges, libEffectsByMethod, memo)
                 if (reached.isNotEmpty()) {
                     val jar = classToJar[edge.libraryCallee.owner]
@@ -371,13 +381,6 @@ internal object SinkSiteManifestBuilder {
             hasScopedRoot -> SinkReachabilityWindow.PHASE_B_SCOPED
             else -> SinkReachabilityWindow.PHASE_B_AMBIENT
         }
-
-    private fun isSpringAotGeneratedOwner(owner: String): Boolean =
-        owner.contains("__BeanDefinitions") ||
-            owner.contains("__Autowiring") ||
-            owner.contains("__BeanFactoryRegistrations") ||
-            owner.contains("__ApplicationContextInitializer") ||
-            owner.contains("\$\$SpringCGLIB\$\$")
 
     private fun originLabel(
         owner: String,

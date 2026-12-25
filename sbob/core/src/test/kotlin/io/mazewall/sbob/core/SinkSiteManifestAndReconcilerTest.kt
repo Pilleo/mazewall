@@ -22,7 +22,7 @@ class SinkSiteManifestAndReconcilerTest {
     ) {
         val jar = buildShowcaseJar(tmp.resolve("showcase.jar"))
         val res = SbobGenerator.analyze(FatJarUniverse.open(jar))
-        val manifest = SbobGenerator.sinkSites(FatJarUniverse.open(jar))
+        val manifest = SbobGenerator.sinkSites(FatJarUniverse.open(jar), showcaseOptions())
 
         // @Scheduled appears in manifest attributionRoots but never alters sealed TriggerType/sbob-jvm.yaml
         assertTrue(manifest.attributionRoots.any { it.kind == AttributionRootKind.SCHEDULED_TASK && it.id.contains("BackupJob#upload") })
@@ -56,7 +56,7 @@ class SinkSiteManifestAndReconcilerTest {
         @TempDir tmp: Path,
     ) {
         val jar = buildShowcaseJar(tmp.resolve("reconcile-showcase.jar"))
-        val manifest = SbobGenerator.sinkSites(FatJarUniverse.open(jar))
+        val manifest = SbobGenerator.sinkSites(FatJarUniverse.open(jar), showcaseOptions())
 
         val profileDocJson =
             """
@@ -161,7 +161,7 @@ class SinkSiteManifestAndReconcilerTest {
         @TempDir tmp: Path,
     ) {
         val jar = buildShowcaseJar(tmp.resolve("enricher-reconcile.jar"))
-        val manifest = SbobGenerator.sinkSites(FatJarUniverse.open(jar))
+        val manifest = SbobGenerator.sinkSites(FatJarUniverse.open(jar), showcaseOptions())
 
         val deltaJson =
             """
@@ -264,7 +264,7 @@ class SinkSiteManifestAndReconcilerTest {
                 }
             }
             appClass("com/acme/orders/ReportController") { cb ->
-                val getAnn = SyntheticSpringJarBuilder.annotation("org/springframework/web/bind/annotation/GetMapping")
+                val getAnn = SyntheticSpringJarBuilder.annotation("com/acme/test/Endpoint")
                 SyntheticSpringJarBuilder.addVoidMethod(cb, "load", "()V", visibleAnnotations = listOf(getAnn)) { code ->
                     val bsm =
                         MethodHandleDesc.ofMethod(
@@ -299,7 +299,7 @@ class SinkSiteManifestAndReconcilerTest {
                 }
             }
             appClass("com/acme/orders/BackupJob") { cb ->
-                val schedAnn = SyntheticSpringJarBuilder.annotation("org/springframework/scheduling/annotation/Scheduled")
+                val schedAnn = SyntheticSpringJarBuilder.annotation("com/acme/test/Cron")
                 SyntheticSpringJarBuilder.addVoidMethod(cb, "upload", "()V", visibleAnnotations = listOf(schedAnn)) { code ->
                     code.aconst_null()
                     code.aconst_null()
@@ -331,12 +331,51 @@ class SinkSiteManifestAndReconcilerTest {
             }
         }
 
+    private fun showcaseOptions(): GeneratorOptions {
+        val loadSig = MethodSignature("com/acme/orders/ReportController", "load", "()V")
+        val uploadSig = MethodSignature("com/acme/orders/BackupJob", "upload", "()V")
+        return GeneratorOptions(
+            frameworkAdapters =
+                listOf(
+                    SyntheticSpringJarBuilder.testAdapter(
+                        id = "showcase-adapter",
+                        extractFn = { _, _ ->
+                            FrameworkContribution(
+                                entryClassInternal = SyntheticSpringJarBuilder.DEFAULT_START_CLASS,
+                                phaseARootClasses = setOf("com/acme/orders/ReportController", "com/acme/orders/BackupJob"),
+                                steadyStateRootMethods = setOf(loadSig, uploadSig),
+                                scopedCandidates =
+                                    listOf(
+                                        ScopedEntrypointCandidate(
+                                            loadSig.toString(),
+                                            loadSig,
+                                            io.mazewall.sbob.schema.TriggerType.WEB_ENDPOINT,
+                                            null,
+                                        ),
+                                    ),
+                                scheduledMethods = setOf(uploadSig),
+                                discoveredEndpoints =
+                                    listOf(
+                                        DiscoveredHttpEndpoint(
+                                            io.mazewall.sbob.schema.SbobPatternRenderer
+                                                .formatHttpEndpoint(0, "/report"),
+                                            listOf("GET"),
+                                            loadSig,
+                                        ),
+                                    ),
+                            )
+                        },
+                    ),
+                ),
+        )
+    }
+
     @Test
     fun `parses connectEndpoint, computes steady-state coverage, and synthesizes non-governing admission draft`(
         @TempDir tmp: Path,
     ) {
         val jar = buildShowcaseJar(tmp.resolve("admission.jar"))
-        val manifest = SbobGenerator.sinkSites(FatJarUniverse.open(jar))
+        val manifest = SbobGenerator.sinkSites(FatJarUniverse.open(jar), showcaseOptions())
         val profileJson =
             """
             {

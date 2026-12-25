@@ -69,6 +69,7 @@ public object ProfileProjectionShared {
         val launcherMainClass: String? = null,
         val endpoints: List<RuntimeProfileDocument.Endpoint> = emptyList(),
         val ioUringAbsent: Boolean,
+        val forbiddenJvmArgs: List<String> = emptyList(),
     )
 
     public fun buildBaseProfile(request: BaseProfileRequest): RuntimeProfileDocument {
@@ -121,6 +122,7 @@ public object ProfileProjectionShared {
                         SbobPatternRenderer.defaultSubtract(
                             layout = request.options.packagingLayout,
                             ioUringAbsent = request.ioUringAbsent,
+                            forbiddenJvmArgs = request.forbiddenJvmArgs,
                         ),
                 ),
         )

@@ -1,7 +1,7 @@
 package io.mazewall.sbob.core
 
-import io.mazewall.sbob.core.internal.AotBeanGraphExtractor
 import io.mazewall.sbob.core.internal.ContractValidator
+import io.mazewall.sbob.core.internal.FrameworkAdapterRegistry
 import io.mazewall.sbob.core.internal.JdkModuleClosure
 import io.mazewall.sbob.core.internal.JdkRuntimeIndex
 import io.mazewall.sbob.core.internal.LibraryCapabilityResolver
@@ -12,6 +12,7 @@ import io.mazewall.sbob.core.internal.RuntimeProfileProjector
 import io.mazewall.sbob.core.internal.SbobExplainBuilder
 import io.mazewall.sbob.core.internal.ScopedEntrypointAnalyzer
 import io.mazewall.sbob.core.internal.SinkSiteManifestBuilder
+import io.mazewall.sbob.core.internal.UniversalEntrypointExtractor
 import io.mazewall.sbob.core.internal.UnsoundnessGuard
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.SbobFailureException
@@ -21,7 +22,7 @@ import io.mazewall.sbob.schema.SbobFailureException
 
 /**
  * Public entry point orchestrating Stages 0–5 of offline SBoB static analysis
- * across Fat JARs, extracted launchers, and GraalVM Path A classpaths.
+ * across plain/shaded/nested-launcher Fat JARs, extracted launchers, and exploded AOT classpaths.
  */
 public object SbobGenerator {
     public const val DEFAULT_MAX_WITNESSES_PER_EFFECT: Int = 3
@@ -29,7 +30,7 @@ public object SbobGenerator {
     private data class DetailedAnalysis(
         val resolvedUniverse: ClasspathUniverse,
         val result: GeneratorResult,
-        val aotGraph: AotBeanGraphExtractor.ExtractedAotGraph,
+        val appGraph: UniversalEntrypointExtractor.ExtractedApplicationGraph,
         val reachability: ReachabilityMetadataParser.ParsedMetadata,
         val outcome: RtaCallGraphEngine.AnalysisOutcome,
         val logging: LoggingConfigAnalyzer.LoggingAnalysisResult,
@@ -114,7 +115,7 @@ public object SbobGenerator {
         SinkSiteManifestBuilder.build(
             universe = detailed.resolvedUniverse,
             result = detailed.result,
-            aotGraph = detailed.aotGraph,
+            appGraph = detailed.appGraph,
             outcome = detailed.outcome,
             jdkIndex = jdkIndex,
             reachability = detailed.reachability,
@@ -131,66 +132,68 @@ public object SbobGenerator {
         universe: ClasspathUniverse,
         options: GeneratorOptions,
         jdkIndex: JdkRuntimeIndex,
-    ): DetailedAnalysis {
-        val contract = ContractValidator.validate(universe, options, jdkIndex)
-        val reachability = ReachabilityMetadataParser.parse(universe, options.metadataRepos)
-        val librarySummaries = LibraryCapabilityResolver.resolve(universe, options.metadataRepos, options.libraryCapabilities)
-        val aotGraph = AotBeanGraphExtractor.extract(universe, contract)
-        val logging = LoggingConfigAnalyzer.analyze(universe)
+    ): DetailedAnalysis =
+        FrameworkAdapterRegistry.load(options).use { loaded ->
+            val adapter = loaded.matchingAdapter(universe, options)
+            val contribution = ContractValidator.validateAndExtract(universe, options, jdkIndex, adapter)
+            val reachability = ReachabilityMetadataParser.parse(universe, options.metadataRepos)
+            val librarySummaries = LibraryCapabilityResolver.resolve(universe, options.metadataRepos, options.libraryCapabilities)
+            val appGraph = UniversalEntrypointExtractor.extract(universe, contribution)
+            val logging = LoggingConfigAnalyzer.analyze(universe, contribution.additionalLoggingXmlPaths)
 
-        val rtaOutcome =
-            RtaCallGraphEngine.analyze(
-                universe = universe,
-                jdkIndex = jdkIndex,
-                aotGraph = aotGraph,
-                reachability = reachability,
-                logging = logging,
-                waivers = options.waivers,
-                librarySummaries = librarySummaries,
-            )
+            val rtaOutcome =
+                RtaCallGraphEngine.analyze(
+                    universe = universe,
+                    jdkIndex = jdkIndex,
+                    appGraph = appGraph,
+                    reachability = reachability,
+                    logging = logging,
+                    waivers = options.waivers,
+                    librarySummaries = librarySummaries,
+                )
 
-        val verifiedAudit =
-            UnsoundnessGuard.verify(
-                findings = rtaOutcome.escapeFindings,
-                aotGraph = aotGraph,
-                reachability = reachability,
-                callGraph = rtaOutcome.callGraph,
-                waivers = options.waivers,
-                explicitReferenceDate = options.referenceDateUtc,
-                strictLibraryClassLoading = options.strictLibraryClassLoading,
-            )
+            val verifiedAudit =
+                UnsoundnessGuard.verify(
+                    findings = rtaOutcome.escapeFindings,
+                    appGraph = appGraph,
+                    reachability = reachability,
+                    callGraph = rtaOutcome.callGraph,
+                    waivers = options.waivers,
+                    explicitReferenceDate = options.referenceDateUtc,
+                    strictLibraryClassLoading = options.strictLibraryClassLoading,
+                )
 
-        val scopedEntrypoints =
-            ScopedEntrypointAnalyzer.analyze(
-                aotGraph = aotGraph,
-                outcome = rtaOutcome,
-                jdkIndex = jdkIndex,
-                reachability = reachability,
-                waivers = options.waivers,
-                librarySummaries = librarySummaries,
-            )
+            val scopedEntrypoints =
+                ScopedEntrypointAnalyzer.analyze(
+                    appGraph = appGraph,
+                    outcome = rtaOutcome,
+                    jdkIndex = jdkIndex,
+                    reachability = reachability,
+                    waivers = options.waivers,
+                    librarySummaries = librarySummaries,
+                )
 
-        val jdkModules =
-            JdkModuleClosure.compute(
-                reachableClasses = rtaOutcome.callGraph.reachableClasses,
-                hierarchy = rtaOutcome.classHierarchy,
-                jdkIndex = jdkIndex,
-                layout = options.packagingLayout,
-            )
+            val jdkModules =
+                JdkModuleClosure.compute(
+                    reachableClasses = rtaOutcome.callGraph.reachableClasses,
+                    hierarchy = rtaOutcome.classHierarchy,
+                    jdkIndex = jdkIndex,
+                    layout = options.packagingLayout,
+                )
 
-        val result =
-            RuntimeProfileProjector.project(
-                universe = universe,
-                options = options,
-                contract = contract,
-                jdkIndex = jdkIndex,
-                aotGraph = aotGraph,
-                outcome = rtaOutcome,
-                audit = verifiedAudit,
-                scopedEntrypoints = scopedEntrypoints,
-                jdkModules = jdkModules,
-                appliedLibrarySummaries = librarySummaries.toAppliedAuditList(),
-            )
-        return DetailedAnalysis(universe, result, aotGraph, reachability, rtaOutcome, logging, librarySummaries)
-    }
+            val result =
+                RuntimeProfileProjector.project(
+                    universe = universe,
+                    options = options,
+                    contribution = contribution,
+                    jdkIndex = jdkIndex,
+                    appGraph = appGraph,
+                    outcome = rtaOutcome,
+                    audit = verifiedAudit,
+                    scopedEntrypoints = scopedEntrypoints,
+                    jdkModules = jdkModules,
+                    appliedLibrarySummaries = librarySummaries.toAppliedAuditList(),
+                )
+            DetailedAnalysis(universe, result, appGraph, reachability, rtaOutcome, logging, librarySummaries)
+        }
 }
