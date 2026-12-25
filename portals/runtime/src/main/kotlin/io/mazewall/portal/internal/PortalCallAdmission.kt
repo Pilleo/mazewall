@@ -7,6 +7,18 @@ import io.mazewall.portal.wire.PortalReplyBudget
 import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** Carries a single non-resetting call deadline across stateful lock waits into direct broker RPCs. */
+internal object PortalCallDeadline {
+    private val current: ScopedValue<Deadline> = ScopedValue.newInstance()
+
+    fun currentOrNull(): Deadline? = if (current.isBound) current.get() else null
+
+    fun <T> withDeadline(
+        deadline: Deadline,
+        action: () -> T,
+    ): T = ScopedValue.where(current, deadline).call<T, Throwable>(action)
+}
+
 /** Logical admission spans checkout and RPC delivery; physical worker retirement stays broker-owned. */
 internal class PortalCallAdmission(
     private val limits: PortalRuntimeLimits,
@@ -23,7 +35,7 @@ internal class PortalCallAdmission(
         ownedDeadline: Deadline?,
         action: (Deadline) -> T,
     ): T {
-        val deadline = ownedDeadline ?: Deadline.afterMillis(limits.callTimeoutMs)
+        val deadline = ownedDeadline ?: PortalCallDeadline.currentOrNull() ?: Deadline.afterMillis(limits.callTimeoutMs)
         checkBroker()
         return if (ownedDeadline == null) {
             enter(payloadBytes, capabilities).use { action(deadline) }

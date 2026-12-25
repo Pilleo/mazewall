@@ -1,5 +1,6 @@
 package io.mazewall.portal.internal
 
+import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalInstanceMode
 import io.mazewall.portal.PortalInvocationEvidence
@@ -197,6 +198,74 @@ class PortalStatefulQueueingTest {
                     assertEquals("done:busy", active.get(5, TimeUnit.SECONDS))
                 } finally {
                     release.countDown()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `queued stateful proxy call propagates single remaining deadline into broker admission`() {
+        val manifest = statefulManifest()
+        val callTimeoutMs = 5_000L
+        val config = PortalRuntimeConfig(
+            manifests = listOf(manifest),
+            workerProfiles = mapOf("restricted" to PortalWorkerProfile()),
+            limits = PortalRuntimeLimits(callTimeoutMs = callTimeoutMs),
+        )
+        PortalRuntime.open(config).use { runtime ->
+            val enteredFirst = CountDownLatch(1)
+            val releaseFirst = CountDownLatch(1)
+            val waiterRemainingMs = AtomicReference<Long>()
+            val waiterDeadlineRef = AtomicReference<Deadline>()
+            val admittedDeadlineRef = AtomicReference<Deadline>()
+            val nestedAdmissionRejected = AtomicReference<PortalCallException>()
+            val admission = PortalCallAdmission(PortalRuntimeLimits(maxAdmissions = 1, callTimeoutMs = callTimeoutMs))
+            val delegate = object : StatefulWorkService {
+                override fun execute(label: String): String {
+                    if (label == "holder") {
+                        enteredFirst.countDown()
+                        check(releaseFirst.await(5, TimeUnit.SECONDS)) { "holder call was not released" }
+                        return "ok:holder"
+                    }
+                    val propagated = requireNotNull(PortalCallDeadline.currentOrNull()) {
+                        "proxy must bind PortalCallDeadline for downstream broker RPC"
+                    }
+                    waiterDeadlineRef.set(propagated)
+                    waiterRemainingMs.set(propagated.remainingMillis().toLong())
+                    admission.withAdmission(0, 0, null) { effective ->
+                        admittedDeadlineRef.set(effective)
+                        nestedAdmissionRejected.set(
+                            assertFailsWith<PortalCallException> {
+                                admission.enter(0, 0).close()
+                            },
+                        )
+                    }
+                    return "ok:$label"
+                }
+            }
+            val proxy = runtime.createServiceProxy(StatefulWorkService::class.java, manifest, delegate)
+            Executors.newFixedThreadPool(2).use { pool ->
+                try {
+                    val holder = pool.submit<String> { proxy.execute("holder") }
+                    assertTrue(enteredFirst.await(5, TimeUnit.SECONDS))
+                    val waiterThread = AtomicReference<Thread>()
+                    val waiter = pool.submit<String> {
+                        waiterThread.set(Thread.currentThread())
+                        proxy.execute("waiter")
+                    }
+                    awaitWaitingState(waiterThread)
+                    val waitPause = CountDownLatch(1)
+                    if (waitPause.await(150L, TimeUnit.MILLISECONDS)) error("unexpected countdown")
+                    releaseFirst.countDown()
+
+                    assertEquals("ok:holder", holder.get(5, TimeUnit.SECONDS))
+                    assertEquals("ok:waiter", waiter.get(5, TimeUnit.SECONDS))
+                    assertEquals(waiterDeadlineRef.get(), admittedDeadlineRef.get())
+                    assertEquals(PortalInvocationEvidence.NOT_STARTED, nestedAdmissionRejected.get()?.evidence)
+                    val remaining = requireNotNull(waiterRemainingMs.get())
+                    assertTrue(remaining < callTimeoutMs - 100L, "expected deadline reduced by lock wait, got ${remaining}ms")
+                } finally {
+                    releaseFirst.countDown()
                 }
             }
         }

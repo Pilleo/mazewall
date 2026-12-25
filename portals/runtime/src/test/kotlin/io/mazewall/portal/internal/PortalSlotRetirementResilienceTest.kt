@@ -16,6 +16,8 @@ import io.mazewall.portal.PortalWorkerLifecycle
 import io.mazewall.portal.PortalWorkerProfile
 import io.mazewall.portal.spi.CleanupCollector
 import io.mazewall.portal.spi.PortalChannel
+import io.mazewall.portal.spi.PortalIncompleteFrameException
+import io.mazewall.portal.spi.PortalReadTimeoutException
 import io.mazewall.portal.spi.ProcessBrokerLifecycle
 import io.mazewall.portal.wire.PortalReplyBudget
 import org.junit.jupiter.api.Test
@@ -289,6 +291,14 @@ class PortalSlotRetirementResilienceTest {
         } finally {
             harness.close(*extraSlots.toTypedArray())
         }
+    }
+
+    @Test
+    fun `recycleReasonFor exempts only alive read timeouts and not incomplete frames`() {
+        assertEquals(RecycleReason.CALLER_TIMEOUT, recycleReasonFor(processAlive = true, PortalReadTimeoutException()))
+        assertEquals(RecycleReason.WORKER_FAILURE, recycleReasonFor(processAlive = true, PortalIncompleteFrameException()))
+        assertEquals(RecycleReason.WORKER_FAILURE, recycleReasonFor(processAlive = false, PortalReadTimeoutException()))
+        assertEquals(RecycleReason.WORKER_FAILURE, recycleReasonFor(processAlive = true, java.io.IOException("transport")))
     }
 
     private fun ownershipHarness(

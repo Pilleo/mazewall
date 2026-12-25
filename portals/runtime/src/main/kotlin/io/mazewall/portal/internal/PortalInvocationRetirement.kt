@@ -64,6 +64,8 @@ internal class PortalInvocationRetirement(
 
         private fun activeOrNull(): PortalInvocationRetirement? = if (current.isBound) current.get() else null
 
+        fun activeDeadlineOrNull(): Deadline? = activeOrNull()?.deadline
+
         fun deadline(identity: Any): Deadline? =
             activeOrNull()
                 ?.also {

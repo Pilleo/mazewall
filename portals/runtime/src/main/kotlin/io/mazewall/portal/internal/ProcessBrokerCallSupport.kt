@@ -8,7 +8,6 @@ import io.mazewall.portal.PortalRemoteCallException
 import io.mazewall.portal.ProcessBroker
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalGrantTransfer
-import io.mazewall.portal.spi.PortalIncompleteFrameException
 import io.mazewall.portal.spi.PortalKind
 import io.mazewall.portal.spi.PortalPayload
 import io.mazewall.portal.spi.PortalReadTimeoutException
@@ -160,14 +159,14 @@ private fun retireUnreturnedSlot(
 ) {
     if (returnedToPool) return
     PortalInvocationRetirement.retain(slot.retired, cause)
-    scheduleRecycle(slot, recycleReasonFor(slot, cause))
+    scheduleRecycle(slot, recycleReasonFor(slot.process.isAlive, cause))
 }
 
-private fun recycleReasonFor(
-    slot: WorkerSlot,
+internal fun recycleReasonFor(
+    processAlive: Boolean,
     cause: Throwable,
 ): RecycleReason =
-    if (slot.process.isAlive && (cause is PortalReadTimeoutException || cause is PortalIncompleteFrameException)) {
+    if (processAlive && cause is PortalReadTimeoutException) {
         RecycleReason.CALLER_TIMEOUT
     } else {
         RecycleReason.WORKER_FAILURE
