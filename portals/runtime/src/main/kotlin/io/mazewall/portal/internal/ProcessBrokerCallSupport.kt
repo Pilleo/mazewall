@@ -48,6 +48,7 @@ internal class BrokerCallContext(
     val destroySlotNow: (WorkerSlot) -> Boolean,
     val captureCrashReportNow: (WorkerSlot) -> Unit,
     val recordTiming: (PortalInvocationTiming) -> Unit,
+    val multiplexedPool: MultiplexedPool? = null,
 )
 
 @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Checked-out RPC synchronously destroys worker on Error and wraps transport Exceptions in PortalCallException.
@@ -60,6 +61,10 @@ internal fun <T> callAdmittedFlow(
     deadline: Deadline,
     replyLease: PortalReplyBudget.ReplyLease? = null,
 ): T {
+    val muxPool = context.multiplexedPool
+    if (muxPool != null) {
+        return callMultiplexedFlow(context, muxPool, method, payload, fds, decodeReply, deadline, replyLease)
+    }
     PortalGrantTransfer.verify(context.policy.grantIssuer, method, fds)
     val admittedAt = System.nanoTime()
     val slot = context.checkoutWorker(deadline)
@@ -195,7 +200,7 @@ private fun retireUnreturnedSlot(
     return slot.crash.report.get()
 }
 
-private fun recordWorkerFailureMetadata(
+internal fun recordWorkerFailureMetadata(
     slot: WorkerSlot,
     cause: Throwable,
 ) {
@@ -207,7 +212,7 @@ private fun recordWorkerFailureMetadata(
 }
 
 @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Guarantee scheduleRecycle runs even if crash capture throws Error, suppressing secondary failures onto the Error.
-private fun captureCrashAndScheduleRecycle(
+internal fun captureCrashAndScheduleRecycle(
     slot: WorkerSlot,
     reason: RecycleReason,
     cause: Throwable,
@@ -245,7 +250,7 @@ private fun scheduleRecyclePreservingError(
     }
 }
 
-private const val MAX_CRASH_REASON_CHARS = 512
+internal const val MAX_CRASH_REASON_CHARS = 512
 
 internal fun isPeerDeathTransportFailure(cause: Throwable): Boolean =
     cause is PortalPeerClosedException ||
@@ -285,7 +290,7 @@ private fun retireFatalUnreturnedSlot(
 }
 
 @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [host-boundary] Isolate host decodeReply Exceptions so healthy workers return to pool while protocol/fatal failures retire them.
-private fun <T> validateCheckedOutReply(
+internal fun <T> validateCheckedOutReply(
     payloadBytes: ByteArray,
     decodeReply: (ByteArray) -> T,
     replyLease: PortalReplyBudget.ReplyLease?,
@@ -328,7 +333,7 @@ private fun failReplyValidation(
     raiseBrokerFailure(failure)
 }
 
-private fun <T> dispatchBrokerCallEffect(
+internal fun <T> dispatchBrokerCallEffect(
     effect: PortalBrokerCallEffect,
     onValidatePayload: (ByteArray) -> BrokerCallOutcome<T>,
     onRemoteError: (PortalRemoteFailure) -> Nothing,
@@ -363,7 +368,7 @@ private fun unexpectedEffectMessage(effect: PortalBrokerCallEffect): String =
         -> error("handled effect $effect")
     }
 
-private fun handleInterruptedCall(
+internal fun handleInterruptedCall(
     onCleanup: () -> Unit,
     interrupted: InterruptedException,
 ): Nothing {

@@ -1,16 +1,25 @@
 package io.mazewall.portal.worker
 
+import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.fd.FailureBoundary
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.Retireable
 import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalMalformedPayloadException
 import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.spi.PortalKind
 import io.mazewall.portal.spi.PortalPayload
 import io.mazewall.portal.spi.PortalRemoteFailure
 import io.mazewall.portal.spi.PortalRemoteFailureCodec
 import io.mazewall.portal.wire.PortalDeclaredExceptionMapper
 import io.mazewall.portal.wire.PortalMethod
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 internal sealed interface PortalWorkerReceive {
     data class Frame(
@@ -41,17 +50,31 @@ internal fun interface PortalWorkerDispatcher {
     ): ByteArray
 }
 
-/** Authoritative one-request-at-a-time worker loop with injected I/O and dispatch boundaries. */
+/** Authoritative worker loop supporting sequential (`maxConcurrency == 1`) and opt-in multiplexed dispatch. */
 internal class PortalWorkerDriver(
     private val transport: PortalWorkerTransport,
     private val dispatcher: PortalWorkerDispatcher,
+    private val maxConcurrency: Int = 1,
 ) {
+    init {
+        require(maxConcurrency >= 1) { "portal worker maxConcurrency must be at least 1" }
+    }
+
+    constructor(
+        transport: PortalWorkerTransport,
+        dispatcher: PortalWorkerDispatcher,
+    ) : this(transport, dispatcher, maxConcurrency = 1)
+
+    @Volatile
     var state: PortalWorkerState = PortalWorkerState.AwaitingRequest
         private set
 
+    private val sendLock = ReentrantLock()
+    private val stateLock = Any()
+
     fun run() {
         ResourceRetirement.runWithCleanup(
-            action = ::serve,
+            action = { if (maxConcurrency == 1) serve() else serveMultiplexed() },
             cleanup = { attempt(transport::retire) },
         )
     }
@@ -76,6 +99,237 @@ internal class PortalWorkerDriver(
             if (state != PortalWorkerState.Stopped) {
                 state = PortalWorkerMachine.evaluate(state, PortalWorkerEvent.FatalFailure).state
             }
+        }
+    }
+
+    private fun serveMultiplexed() {
+        val executor = Executors.newThreadPerTaskExecutor(
+            Thread
+                .ofPlatform()
+                .daemon(true)
+                .name("portal-worker-dispatch-", 0)
+                .inheritInheritableThreadLocals(false)
+                .factory(),
+        )
+        val permits = Semaphore(maxConcurrency, true)
+        val fatalFailure = AtomicReference<Throwable?>()
+        try {
+            serveMultiplexedLoop(executor, permits, fatalFailure)
+        } finally {
+            executor.shutdown()
+            awaitMultiplexedShutdown(executor, forceCancel = fatalFailure.get() != null)
+            stopMultiplexed()
+        }
+        fatalFailure.get()?.let(::raiseWorkerFailure)
+    }
+
+    private fun serveMultiplexedLoop(
+        executor: ExecutorService,
+        permits: Semaphore,
+        fatalFailure: AtomicReference<Throwable?>,
+    ) {
+        var keepServing = true
+        while (keepServing && state != PortalWorkerState.Stopped && fatalFailure.get() == null) {
+            keepServing = processMultiplexedReceive(transport.receive(), executor, permits, fatalFailure)
+        }
+    }
+
+    private fun processMultiplexedReceive(
+        received: PortalWorkerReceive,
+        executor: ExecutorService,
+        permits: Semaphore,
+        fatalFailure: AtomicReference<Throwable?>,
+    ): Boolean =
+        when (received) {
+            PortalWorkerReceive.Idle -> true
+            PortalWorkerReceive.PeerClosed -> false
+            is PortalWorkerReceive.Failure -> {
+                failMultiplexed(fatalFailure, received.cause)
+                false
+            }
+            is PortalWorkerReceive.Frame -> dispatchMultiplexedFrame(received, executor, permits, fatalFailure)
+        }
+
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Capture rejection Throwables so received capabilities always close and transport retires cleanly.
+    @Suppress("TooGenericExceptionCaught")
+    private fun dispatchMultiplexedFrame(
+        received: PortalWorkerReceive.Frame,
+        executor: ExecutorService,
+        permits: Semaphore,
+        fatalFailure: AtomicReference<Throwable?>,
+    ): Boolean {
+        if (received.frame.kind != PortalKind.Request) {
+            closeCapabilitiesSafely(received.capabilities, fatalFailure)
+            return false
+        }
+        if (!acquireDispatchPermitOrStop(permits, received.capabilities, fatalFailure)) {
+            return false
+        }
+        return try {
+            executor.execute {
+                try {
+                    handleMultiplexedFrame(received, fatalFailure)
+                } finally {
+                    permits.release()
+                }
+            }
+            true
+        } catch (rejected: Throwable) {
+            permits.release()
+            closeCapabilitiesSafely(received.capabilities, fatalFailure)
+            failMultiplexed(fatalFailure, rejected)
+            false
+        }
+    }
+
+    private fun acquireDispatchPermitOrStop(
+        permits: Semaphore,
+        capabilities: List<Capability.ReadFd>,
+        fatalFailure: AtomicReference<Throwable?>,
+    ): Boolean {
+        while (state != PortalWorkerState.Stopped && fatalFailure.get() == null) {
+            try {
+                if (permits.tryAcquire(PERMIT_POLL_MS, TimeUnit.MILLISECONDS)) return true
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                closeCapabilitiesSafely(capabilities, fatalFailure)
+                failMultiplexed(fatalFailure, interrupted)
+                return false
+            }
+        }
+        closeCapabilitiesSafely(capabilities, fatalFailure)
+        return false
+    }
+
+    private fun handleMultiplexedFrame(
+        received: PortalWorkerReceive.Frame,
+        fatalFailure: AtomicReference<Throwable?>,
+    ) {
+        if (fatalFailure.get() != null) {
+            closeCapabilitiesSafely(received.capabilities, fatalFailure)
+            return
+        }
+        val outcome =
+            FailureBoundary.runCatchingAll(
+                action = {
+                    DispatchOutcome.Succeeded(
+                        dispatcher.dispatch(
+                            received.frame.method,
+                            received.frame.payload.unsafeBytes(),
+                            received.capabilities,
+                        ),
+                    )
+                },
+                onFailure = { failure -> DispatchOutcome.Failed(unwrapInvocation(failure)) },
+            )
+        val capabilityFailure = closeCapabilitiesOutcome(received.capabilities)
+        val replyFrame = buildMultiplexedReply(received.frame, outcome, capabilityFailure, fatalFailure) ?: return
+        sendMultiplexedReply(replyFrame, fatalFailure)
+    }
+
+    private fun buildMultiplexedReply(
+        request: PortalFrame,
+        outcome: DispatchOutcome,
+        capabilityFailure: Throwable?,
+        fatalFailure: AtomicReference<Throwable?>,
+    ): PortalFrame? =
+        when (outcome) {
+            is DispatchOutcome.Succeeded -> {
+                if (capabilityFailure != null) {
+                    failMultiplexed(fatalFailure, capabilityFailure)
+                    null
+                } else {
+                    PortalFrame(PortalKind.Response, request.requestId, request.method, PortalPayload.wrapOwned(outcome.payload), 0)
+                }
+            }
+            is DispatchOutcome.Failed -> {
+                buildErrorPayload(outcome.cause, capabilityFailure) { fatal ->
+                    failMultiplexed(fatalFailure, fatal)
+                    null
+                }?.let { encoded ->
+                    PortalFrame(PortalKind.Error, request.requestId, request.method, encoded, 0)
+                }
+            }
+        }
+
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Any reply transport Throwable must escalate as fatal and wake the receive loop via transport.retire().
+    @Suppress("TooGenericExceptionCaught")
+    private fun sendMultiplexedReply(
+        replyFrame: PortalFrame,
+        fatalFailure: AtomicReference<Throwable?>,
+    ) {
+        try {
+            sendLock.withLock {
+                if (fatalFailure.get() == null) {
+                    transport.send(replyFrame)
+                }
+            }
+        } catch (sendFailure: Throwable) {
+            failMultiplexed(fatalFailure, sendFailure)
+        }
+    }
+
+    private fun closeCapabilitiesOutcome(capabilities: List<Capability.ReadFd>): Throwable? {
+        if (capabilities.isEmpty()) return null
+        val retirement = ResourceRetirement()
+        retirement.attempt { Capability.closeAll(capabilities) }
+        return retirement.finishFailure()
+    }
+
+    private fun closeCapabilitiesSafely(
+        capabilities: List<Capability.ReadFd>,
+        fatalFailure: AtomicReference<Throwable?>,
+    ) {
+        closeCapabilitiesOutcome(capabilities)?.let { failure ->
+            failMultiplexed(fatalFailure, failure)
+        }
+    }
+
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Record transport retirement failure without masking the primary fatal error that triggered worker stop.
+    @Suppress("TooGenericExceptionCaught")
+    private fun failMultiplexed(
+        fatalFailure: AtomicReference<Throwable?>,
+        failure: Throwable,
+    ) {
+        synchronized(stateLock) {
+            state = PortalWorkerState.Stopped
+            val current = fatalFailure.get()
+            fatalFailure.set(if (current == null) failure else CleanupFailures.merge(current, failure))
+        }
+        try {
+            transport.retire()
+        } catch (cleanup: Throwable) {
+            synchronized(stateLock) {
+                val current = fatalFailure.get()
+                fatalFailure.set(if (current == null) cleanup else CleanupFailures.merge(current, cleanup))
+            }
+        }
+    }
+
+    private fun stopMultiplexed() {
+        synchronized(stateLock) {
+            state = PortalWorkerState.Stopped
+        }
+    }
+
+    private fun awaitMultiplexedShutdown(
+        executor: ExecutorService,
+        forceCancel: Boolean,
+    ) {
+        var interrupted = false
+        try {
+            if (forceCancel) {
+                val _ = executor.shutdownNow()
+            }
+            if (!executor.awaitTermination(SHUTDOWN_GRACE_MS, TimeUnit.MILLISECONDS)) {
+                val _ = executor.shutdownNow()
+                val _ = executor.awaitTermination(SHUTDOWN_GRACE_MS, TimeUnit.MILLISECONDS)
+            }
+        } catch (_: InterruptedException) {
+            interrupted = true
+            val _ = executor.shutdownNow()
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
         }
     }
 
@@ -137,18 +391,30 @@ internal class PortalWorkerDriver(
     private fun failedDispatchEvent(
         rawFailure: Throwable,
         capabilityFailure: Throwable?,
-    ): PortalWorkerEvent.DispatchFailed {
+    ): PortalWorkerEvent.DispatchFailed =
+        PortalWorkerEvent.DispatchFailed(
+            requireNotNull(
+                buildErrorPayload(rawFailure, capabilityFailure) { fatal ->
+                    state = PortalWorkerMachine.evaluate(state, PortalWorkerEvent.FatalDispatchFailed).state
+                    raiseWorkerFailure(fatal)
+                },
+            ),
+        )
+
+    private fun buildErrorPayload(
+        rawFailure: Throwable,
+        capabilityFailure: Throwable?,
+        onFatal: (Throwable) -> PortalPayload?,
+    ): PortalPayload? {
         val declaredFailure = rawFailure as? PortalDeclaredExceptionMapper.DeclaredFailure
         val actualFailure = declaredFailure?.cause ?: rawFailure
         if (actualFailure !is Exception || actualFailure is PortalMalformedPayloadException) {
-            state = PortalWorkerMachine.evaluate(state, PortalWorkerEvent.FatalDispatchFailed).state
             capabilityFailure?.takeIf { it !== actualFailure }?.let(actualFailure::addSuppressed)
-            raiseWorkerFailure(actualFailure)
+            return onFatal(actualFailure)
         }
         if (capabilityFailure != null) {
-            state = PortalWorkerMachine.evaluate(state, PortalWorkerEvent.FatalDispatchFailed).state
             if (actualFailure !== capabilityFailure) capabilityFailure.addSuppressed(actualFailure)
-            raiseWorkerFailure(capabilityFailure)
+            return onFatal(capabilityFailure)
         }
         val rawMessage = actualFailure.message ?: actualFailure::class.java.simpleName
         val failure =
@@ -158,7 +424,7 @@ internal class PortalWorkerDriver(
                 sanitizeStackSummary(actualFailure),
                 declaredFailure?.declaredIndex ?: PortalRemoteFailureCodec.UNDECLARED_INDEX,
             )
-        return PortalWorkerEvent.DispatchFailed(PortalPayload.wrapOwned(PortalRemoteFailureCodec.encode(failure)))
+        return PortalPayload.wrapOwned(PortalRemoteFailureCodec.encode(failure))
     }
 
     private fun unwrapInvocation(
@@ -207,6 +473,8 @@ internal class PortalWorkerDriver(
     private companion object {
         const val MAX_UNWRAP_DEPTH = 16
         const val MAX_ERROR_MESSAGE_LENGTH = 4096
+        const val PERMIT_POLL_MS = 50L
+        const val SHUTDOWN_GRACE_MS = 1_000L
     }
 }
 

@@ -23,6 +23,7 @@ import io.mazewall.portal.internal.BrokerSpawnState
 import io.mazewall.portal.internal.CloseOperation
 import io.mazewall.portal.internal.ClosePreparation
 import io.mazewall.portal.internal.IncompleteBrokerCleanupException
+import io.mazewall.portal.internal.MultiplexedPool
 import io.mazewall.portal.internal.PortalBrokerPolicy
 import io.mazewall.portal.internal.PortalCallAdmission
 import io.mazewall.portal.internal.PortalCgroupController
@@ -41,6 +42,7 @@ import io.mazewall.portal.internal.awaitBrokerCloseOperation
 import io.mazewall.portal.internal.awaitBrokerStartup
 import io.mazewall.portal.internal.awaitMaintenance
 import io.mazewall.portal.internal.callAdmittedFlow
+import io.mazewall.portal.internal.newBrokerCallContext
 import io.mazewall.portal.internal.raiseBrokerFailure
 import io.mazewall.portal.internal.spawnWorkerFlow
 import io.mazewall.portal.spi.CleanupCollector
@@ -128,6 +130,7 @@ public class ProcessBroker internal constructor(
 
     init {
         require(policy.instanceMode != PortalInstanceMode.STATEFUL_SINGLETON || limits.workers == 1) { "stateful Portal groups require exactly one worker" }
+        require(policy.instanceMode != PortalInstanceMode.STATEFUL_SINGLETON || workerProfile.maxConcurrencyPerWorker == 1) { "stateful Portal groups do not support maxConcurrencyPerWorker > 1" }
         require(!workerProfile.requiresCgroup || cgroupRoot != null || launchProfile.isolatedEndpoint != null) {
             "limited portal worker profile requires a delegated cgroup root"
         }
@@ -174,7 +177,7 @@ public class ProcessBroker internal constructor(
         rejectFailedAdmission()
         check(runtimeState.lifecycle == ProcessBrokerLifecycle.Running) { "broker not running: ${runtimeState.lifecycle}" }
     }
-    internal val operations = PortalOperationOwner(this, limits, admission, ::rejectFailedAdmission)
+    internal val operations = PortalOperationOwner(this, limits, admission, ::rejectFailedAdmission, workerProfile.maxConcurrencyPerWorker)
     internal val replies = ReplyCalls()
     private val spawned = AtomicInteger(0)
 
@@ -203,7 +206,10 @@ public class ProcessBroker internal constructor(
         spawnWorkerFn = { spawnWorker() },
         getLifecycle = { runtimeState.lifecycle },
         setLifecycle = { next -> runtimeState = runtimeState.copy(lifecycle = next) },
-        onStartedLifecycle = { started -> observationRef.updateAndGet { it.copy(workerLifecycle = started) } },
+        onStartedLifecycle = { started ->
+            observationRef.updateAndGet { it.copy(workerLifecycle = started) }
+            multiplexedPool?.signalAvailable()
+        },
         logger = logger,
     )
     private val startupHandshake = StartupHandshake(
@@ -246,17 +252,12 @@ public class ProcessBroker internal constructor(
         onGeneration = { gen -> observationRef.updateAndGet { it.copy(generation = gen) } },
         onFailedLifecycle = { failed -> observationRef.updateAndGet { it.copy(workerLifecycle = failed) } },
     )
-    private val callContext = BrokerCallContext(
-        broker = this,
-        policy = policy,
-        nextId = nextId,
-        checkoutWorker = ::checkoutWorker,
-        returnToPoolOrDestroy = workerOwnership::returnToPoolOrDestroy,
-        scheduleRecycle = workerOwnership::scheduleRecycle,
-        destroySlotNow = { slot -> slotDestroyer.destroySlot(slot) },
-        captureCrashReportNow = { slot -> slotDestroyer.captureCrashReport(slot) },
-        recordTiming = { timing -> observationRef.updateAndGet { it.copy(invocation = timing) } },
-    )
+    private val multiplexedPool: MultiplexedPool? =
+        MultiplexedPool.createOrNull(workerProfile.maxConcurrencyPerWorker, registries, workerOwnership, slotDestroyer, ::rejectFailedAdmission)
+    private val callContext =
+        newBrokerCallContext(this, policy, nextId, ::checkoutWorker, workerOwnership, slotDestroyer, multiplexedPool) { timing ->
+            observationRef.updateAndGet { it.copy(invocation = timing) }
+        }
 
     private sealed interface BrokerTransition {
         data object Idle : BrokerTransition
@@ -324,6 +325,7 @@ public class ProcessBroker internal constructor(
                         val current = runtimeState
                         check(current.lifecycle == ProcessBrokerLifecycle.Starting) { "broker closed during startup" }
                         acquired.forEach(workerOwnership::publishSlot)
+                        acquired.forEach { worker -> multiplexedPool?.register(worker.slot) }
                         runtimeState = current.copy(
                             lifecycle = ProcessBrokerLifecycleMachine.evaluate(current.lifecycle, ProcessBrokerLifecycleEvent.StartupSucceeded).state,
                         )
@@ -746,6 +748,7 @@ public class ProcessBroker internal constructor(
         cleanup.attempt("maintenance shutdown") { workerOwnership.maintenance.shutdownNow() }
         generationCaptures.cancel()
         val maintenanceStopped = awaitMaintenance(workerOwnership.maintenance, logger, deadline)
+        multiplexedPool?.stopAll()
         workerOwnership.retireHandoffs(cleanup)
         if (startupToJoin?.count == 1L) {
             registries.provisionalSlots.toList().forEach { slot -> cleanup.attempt("provisional worker") { slotDestroyer.destroySlot(slot, deadline) } }

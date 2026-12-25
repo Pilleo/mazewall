@@ -443,10 +443,17 @@ internal class WorkerLaunchPreparer(
                 ?.path
                 ?.let { listOf("--worker-bundle", it.toString()) }
                 .orEmpty()
+        val concurrencyArgs =
+            if (workerProfile.maxConcurrencyPerWorker > 1) {
+                listOf(PortalWorkerArgs.WORKER_MAX_CONCURRENCY, workerProfile.maxConcurrencyPerWorker.toString())
+            } else {
+                emptyList()
+            }
         val spec =
             PortalWorkerModulePath.childSpec(
                 mainArgs = listOf(endpoint.path) +
                     workerProfile.resourceArguments() +
+                    concurrencyArgs +
                     listOf("--parent-session", parentSession, "--parent-timeout-ms", limits.startupTimeoutMs.toString(), "--launch-contract", launchContract.argument()) +
                     generationArgs +
                     canaries.audit?.let { listOf("--audit-canary", it.toString()) }.orEmpty() +

@@ -21,6 +21,7 @@ public object PortalWorkerArgs {
     public const val GUEST_CLASSPATH: String = "--guest-classpath"
     public const val AUDIT_CANARY: String = "--audit-canary"
     public const val WORKER_MAX_OPEN_FILES: String = PortalOpenFileLimit.ARGUMENT
+    public const val WORKER_MAX_CONCURRENCY: String = "--worker-max-concurrency"
 
     private const val OPEN_FILE_LIMIT_PREFIX_INDEX = 1
 
@@ -66,5 +67,17 @@ public object PortalWorkerArgs {
         val raw = args.getOrNull(OPEN_FILE_LIMIT_PREFIX_INDEX + 1)
         return raw?.toIntOrNull()?.takeIf { it > 0 && it.toString() == raw }
             ?: throw IllegalArgumentException("invalid required worker open-file limit")
+    }
+
+    public fun parseMaxConcurrency(args: Array<String>): Int {
+        val raw =
+            optionalValue(
+                args = args,
+                flag = WORKER_MAX_CONCURRENCY,
+                duplicateMessage = "duplicate $WORKER_MAX_CONCURRENCY flag",
+                missingMessage = "missing value for $WORKER_MAX_CONCURRENCY",
+            ) ?: return 1
+        val parsed = raw.toIntOrNull()?.takeIf { it >= 1 && it.toString() == raw }
+        return requireNotNull(parsed) { "invalid $WORKER_MAX_CONCURRENCY value: $raw" }
     }
 }

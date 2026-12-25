@@ -106,6 +106,7 @@ public object PortalWorkerMain {
         val auditCanary: Path?,
         val guestClasspath: List<Path> = emptyList(),
         val runtimeConfig: RuntimePortalWorkerConfig? = null,
+        val maxConcurrency: Int = 1,
     )
 
     internal interface WorkerStartupChannel {
@@ -141,12 +142,7 @@ public object PortalWorkerMain {
         require(guestClasspath.isEmpty() || rawConfig == null) { "raw portal worker cannot be combined with ${PortalWorkerArgs.GUEST_CLASSPATH}" }
         require(rawConfig == null || runtimeConfig == null) { "raw portal worker cannot be combined with runtime portal worker" }
         val parentSession =
-            PortalWorkerArgs.optionalValue(
-                args = args,
-                flag = PortalWorkerArgs.PARENT_SESSION,
-                duplicateMessage = "duplicate required parent startup session",
-                missingMessage = "missing required parent session",
-            )
+            PortalWorkerArgs.optionalValue(args, PortalWorkerArgs.PARENT_SESSION, "duplicate required parent startup session", "missing required parent session")
         val parent = parseParentLaunchOptions(args, parentSession)
         val (group, bundle) = parseGenerationSelectors(args, rawConfig, enforceStrict = parentSession != null && runtimeConfig == null)
         return WorkerLaunchDecision.Ready(
@@ -166,6 +162,7 @@ public object PortalWorkerMain {
                 auditCanary = parseAuditCanary(args),
                 guestClasspath = guestClasspath,
                 runtimeConfig = runtimeConfig,
+                maxConcurrency = parseMaxConcurrency(args),
             ),
         )
     }
@@ -282,16 +279,13 @@ public object PortalWorkerMain {
         return timeout
     }
 
+    internal fun parseMaxConcurrency(args: Array<String>): Int = PortalWorkerArgs.parseMaxConcurrency(args)
+
     internal fun parseAuditCanary(args: Array<String>): Path? =
-        PortalWorkerArgs
-            .optionalValue(
-                args = args,
-                flag = PortalWorkerArgs.AUDIT_CANARY,
-                missingMessage = "missing --audit-canary path",
-            )?.let { raw ->
-                require(raw.isNotEmpty() && !raw.startsWith("--")) { "invalid --audit-canary path" }
-                Path.of(raw)
-            }
+        PortalWorkerArgs.optionalValue(args, PortalWorkerArgs.AUDIT_CANARY, missingMessage = "missing --audit-canary path")?.let { raw ->
+            require(raw.isNotEmpty() && !raw.startsWith("--")) { "invalid --audit-canary path" }
+            Path.of(raw)
+        }
 
     // SUPPRESSION-RATIONALE: [process-exit-boundary] Any uncaught worker Throwable must map to halt(1) so non-daemon guest threads or hung shutdown hooks cannot keep the worker alive.
     @Suppress("TooGenericExceptionCaught")
@@ -362,6 +356,7 @@ public object PortalWorkerMain {
                                 runtimeConfig = plan.runtimeConfig,
                             ) { rawHandle = it }
                         },
+                        maxConcurrency = plan.maxConcurrency,
                         publishReady = {
                             if (plan.parentSession != null) {
                                 val checked = requireNotNull(startup)
@@ -650,6 +645,7 @@ public object PortalWorkerMain {
         requiredPolicy: () -> io.mazewall.enforcer.api.PolicyDefinition<*>? = { null },
         receiptLifetime: PortalWorkerReceiptLifetime = PortalWorkerReceiptLifetime.Execution,
         requireLandlockSignalScope: Boolean = true,
+        maxConcurrency: Int = 1,
     ) {
         var receipt: InstallationReceipt? = null
         val (driver, installed) =
@@ -678,7 +674,7 @@ public object PortalWorkerMain {
                             val _ = current.requireProcessWideSignalIsolation()
                         }
                     }
-                    val initialized = PortalWorkerDriver(transport, createDispatcher())
+                    val initialized = PortalWorkerDriver(transport, createDispatcher(), maxConcurrency = maxConcurrency)
                     publishReady(current)
                     initialized to current
                 },

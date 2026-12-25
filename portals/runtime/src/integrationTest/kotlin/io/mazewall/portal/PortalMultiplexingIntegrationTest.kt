@@ -1,0 +1,270 @@
+package io.mazewall.portal
+
+import io.mazewall.portal.internal.PortalBrokerPolicy
+import io.mazewall.portal.spi.PortalServiceManifestCodec
+import io.mazewall.portal.spi.PortalWorkerLaunch
+import io.mazewall.portal.spi.WorkerBundleMaterializer
+import io.mazewall.portal.wire.PortalMethod
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.api.parallel.Execution
+import org.junit.jupiter.api.parallel.ExecutionMode
+import java.io.File
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.Locale
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
+import java.util.zip.ZipOutputStream
+import javax.tools.ToolProvider
+
+@Execution(ExecutionMode.SAME_THREAD)
+class PortalMultiplexingIntegrationTest {
+    @Test
+    fun `eight concurrent 100ms calls execute concurrently on one worker JVM with exact requestId correlation`(
+        @TempDir directory: Path,
+    ) {
+        assumeTrue(System.getProperty("os.name").lowercase(Locale.ROOT).contains("linux"))
+        val fixture = muxEchoFixture(directory)
+        val method = PortalMethod.Generated(MUX_METHOD_ID)
+        val concurrency = 8
+
+        ProcessBroker(
+            limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 16, callTimeoutMs = 10_000L),
+            workerClasspath = fixture.brokerClasspath,
+            workerProfile = PortalWorkerProfile(maxConcurrencyPerWorker = concurrency),
+            workerLaunch = fixture.workerLaunch,
+        ).use { broker ->
+            broker.start()
+            val warmupReply = broker.invokeValidated(method, "warmup:0".toByteArray(StandardCharsets.UTF_8)) {
+                String(it, StandardCharsets.UTF_8)
+            }
+            val workerPid = warmupReply.substringAfter(":pid=")
+            assertEquals(1, broker.spawnedWorkers())
+
+            val ready = CountDownLatch(concurrency)
+            val start = CountDownLatch(1)
+            Executors.newVirtualThreadPerTaskExecutor().use { executor ->
+                val futures =
+                    (0 until concurrency).map { index ->
+                        val tag = "call-$index"
+                        executor.submit(
+                            Callable {
+                                ready.countDown()
+                                check(start.await(5, TimeUnit.SECONDS))
+                                val reply =
+                                    broker.invokeValidated(method, "$tag:100".toByteArray(StandardCharsets.UTF_8)) {
+                                        String(it, StandardCharsets.UTF_8)
+                                    }
+                                tag to reply
+                            },
+                        )
+                    }
+                assertTrue(ready.await(5, TimeUnit.SECONDS))
+                val startedAt = System.nanoTime()
+                start.countDown()
+                val results = futures.map { it.get(10, TimeUnit.SECONDS) }
+                val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
+
+                assertEquals(1, broker.spawnedWorkers())
+                assertTrue(elapsedMs < 300L, "expected 8 concurrent 100ms calls in < 300ms on 1 worker JVM, took ${elapsedMs}ms")
+                results.forEach { (tag, reply) ->
+                    assertEquals("$tag:pid=$workerPid", reply)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `remote error on one multiplexed call preserves sibling calls and keeps worker alive`(
+        @TempDir directory: Path,
+    ) {
+        assumeTrue(System.getProperty("os.name").lowercase(Locale.ROOT).contains("linux"))
+        val fixture = muxEchoFixture(directory)
+        val method = PortalMethod.Generated(MUX_METHOD_ID)
+
+        ProcessBroker(
+            limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 16, callTimeoutMs = 10_000L),
+            workerClasspath = fixture.brokerClasspath,
+            workerProfile = PortalWorkerProfile(maxConcurrencyPerWorker = 4),
+            workerLaunch = fixture.workerLaunch,
+        ).use { broker ->
+            broker.start()
+            val workerPid = broker.workerPids.single().toString()
+            Executors.newVirtualThreadPerTaskExecutor().use { executor ->
+                val failing = executor.submit(
+                    Callable {
+                        assertThrows(PortalRemoteCallException::class.java) {
+                            broker.invokeValidated(method, "error:50".toByteArray(StandardCharsets.UTF_8)) {
+                                String(it, StandardCharsets.UTF_8)
+                            }
+                        }
+                    },
+                )
+                val siblings = (0 until 3).map { index ->
+                    val tag = "ok-$index"
+                    executor.submit(
+                        Callable {
+                            tag to broker.invokeValidated(method, "$tag:100".toByteArray(StandardCharsets.UTF_8)) {
+                                String(it, StandardCharsets.UTF_8)
+                            }
+                        },
+                    )
+                }
+                val remoteError = failing.get(10, TimeUnit.SECONDS)
+                assertEquals(PortalInvocationEvidence.COMPLETED, remoteError.evidence)
+                siblings.forEach { future ->
+                    val (tag, reply) = future.get(10, TimeUnit.SECONDS)
+                    assertEquals("$tag:pid=$workerPid", reply)
+                }
+            }
+            assertEquals(1, broker.spawnedWorkers())
+            assertEquals("after:pid=$workerPid", broker.invokeValidated(method, "after:0".toByteArray(StandardCharsets.UTF_8)) { String(it, StandardCharsets.UTF_8) })
+        }
+    }
+
+    @Test
+    fun `stateful singleton rejects maxConcurrencyPerWorker greater than one`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            ProcessBroker(
+                limits = PortalRuntimeLimits(workers = 1),
+                workerProfile = PortalWorkerProfile(maxConcurrencyPerWorker = 2),
+                policy = PortalBrokerPolicy(instanceMode = PortalInstanceMode.STATEFUL_SINGLETON),
+            ).close()
+        }
+    }
+
+    @Test
+    fun `worker profile validates maxConcurrencyPerWorker and preserves it across legacy copy overloads`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            PortalWorkerProfile(maxConcurrencyPerWorker = 0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PortalWorkerProfile(maxConcurrencyPerWorker = -1)
+        }
+        val base = PortalWorkerProfile(maxConcurrencyPerWorker = 8)
+        assertEquals(8, base.maxConcurrencyPerWorker)
+        assertEquals(8, base.copy(maxHeapBytes = null, memoryMaxBytes = null, cpuLimit = null).maxConcurrencyPerWorker)
+        assertEquals(8, base.copy(maxTasks = 64).maxConcurrencyPerWorker)
+        assertEquals(8, base.copy(resources = PortalWorkerResourceLimits.of(maxOpenFiles = 256)).maxConcurrencyPerWorker)
+    }
+
+    private data class MuxFixture(
+        val brokerClasspath: String,
+        val workerLaunch: PortalWorkerLaunch,
+    )
+
+    private fun muxEchoFixture(directory: Path): MuxFixture {
+        val manifest = PortalServiceManifest(
+            PortalServiceId("mux-echo"),
+            "fixture.MuxEchoService",
+            "fixture.MuxEchoImpl",
+            "fixture.MuxEchoPortalDispatcher",
+            "mux-echo-fixture",
+            "mux-echo",
+            PortalInstanceMode.STATELESS,
+            "restricted",
+            "worker",
+        )
+        val work = Files.createTempDirectory(directory, "mux-echo-")
+        val source = Files.createDirectory(work.resolve("fixture-source"))
+        val classes = Files.createDirectory(work.resolve("fixture-classes"))
+        val sources = mapOf(
+            "MuxEchoService.java" to "package fixture; public interface MuxEchoService { String handle(String input); }",
+            "MuxEchoImpl.java" to """
+                package fixture;
+                public class MuxEchoImpl implements MuxEchoService {
+                    public MuxEchoImpl() {}
+                    public String handle(String input) {
+                        int sep = input.indexOf(':');
+                        String tag = sep >= 0 ? input.substring(0, sep) : input;
+                        long sleepMs = sep >= 0 ? Long.parseLong(input.substring(sep + 1)) : 0L;
+                        if (sleepMs > 0L) {
+                            try {
+                                new java.util.concurrent.CountDownLatch(1).await(sleepMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+                            } catch (InterruptedException e) {
+                                Thread.currentThread().interrupt();
+                                throw new IllegalStateException("interrupted", e);
+                            }
+                        }
+                        if ("error".equals(tag)) {
+                            throw new IllegalArgumentException("simulated mux error");
+                        }
+                        return tag + ":pid=" + ProcessHandle.current().pid();
+                    }
+                }
+            """.trimIndent(),
+            "MuxEchoPortalDispatcher.java" to """
+                package fixture;
+                import java.nio.charset.StandardCharsets;
+                @io.mazewall.portal.wire.PortalGeneratedContract(schemaId = "${manifest.schemaId}")
+                public class MuxEchoPortalDispatcher {
+                    public static final MuxEchoPortalDispatcher INSTANCE = new MuxEchoPortalDispatcher();
+                    public int[] getMETHOD_IDS() { return new int[] {$MUX_METHOD_ID}; }
+                    public byte[] handle(Object service, Object method, byte[] payload, java.util.List<?> capabilities) {
+                        String input = new String(payload, StandardCharsets.UTF_8);
+                        return ((MuxEchoService) service).handle(input).getBytes(StandardCharsets.UTF_8);
+                    }
+                }
+            """.trimIndent(),
+        )
+        val sourceFiles = sources.map { (name, text) -> source.resolve(name).also { Files.writeString(it, text) } }
+        val arguments = listOf("-cp", System.getProperty("java.class.path"), "-d", classes.toString()) + sourceFiles.map(Path::toString)
+        check(ToolProvider.getSystemJavaCompiler().run(null, null, null, *arguments.toTypedArray()) == 0) {
+            "mux echo fixture Java compilation failed"
+        }
+        val jar = work.resolve("mux-echo-fixture.jar")
+        JarOutputStream(Files.newOutputStream(jar)).use { output ->
+            Files.walk(classes).use { paths ->
+                paths.filter { Files.isRegularFile(it) }.sorted().forEach { file ->
+                    output.putNextEntry(JarEntry(classes.relativize(file).toString()))
+                    Files.copy(file, output)
+                    output.closeEntry()
+                }
+            }
+            mapOf(
+                "META-INF/mazewall/portal/services.index" to "${manifest.serviceId.value}\n",
+                "META-INF/mazewall/portal/services/${manifest.serviceId.value}" to PortalServiceManifestCodec.encode(manifest),
+                "META-INF/mazewall/portal/${manifest.contractName}" to "${manifest.dispatcherName}\n",
+            ).forEach { (name, text) ->
+                output.putNextEntry(JarEntry(name))
+                output.write(text.toByteArray(StandardCharsets.UTF_8))
+                output.closeEntry()
+            }
+        }
+        val bundle = work.resolve("worker.zip")
+        ZipOutputStream(Files.newOutputStream(bundle)).use { zip ->
+            System.getProperty("io.mazewall.portal.worker.classpath").split(File.pathSeparator).forEachIndexed { index, file ->
+                val path = Path.of(file)
+                check(Files.isRegularFile(path) && file.endsWith(".jar")) { "integration worker classpath must contain packaged JARs" }
+                zip.putNextEntry(JarEntry("lib/$index-${path.fileName}"))
+                Files.copy(path, zip)
+                zip.closeEntry()
+            }
+            zip.putNextEntry(JarEntry("lib/mux-echo-fixture.jar"))
+            Files.copy(jar, zip)
+            zip.closeEntry()
+        }
+        val digest = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(bundle)).joinToString("") { "%02x".format(Locale.ROOT, it) }
+        val artifact = PortalWorkerArtifact(bundle, digest)
+        val materialized = WorkerBundleMaterializer.materialize(artifact, Files.createTempDirectory(directory, "portal-cache-"))
+        return MuxFixture(
+            brokerClasspath = WorkerBundleMaterializer.classpath(materialized.directory),
+            workerLaunch = PortalWorkerLaunch(listOf(manifest), artifact),
+        )
+    }
+
+    private companion object {
+        const val MUX_METHOD_ID = 4242
+    }
+}

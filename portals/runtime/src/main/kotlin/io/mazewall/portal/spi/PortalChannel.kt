@@ -69,7 +69,10 @@ public class PortalChannel(
 
     private val closed = java.util.concurrent.atomic
         .AtomicBoolean()
-    private val ioGate = ReentrantLock()
+
+    // Canonical lock order: sendLock -> receiveLock -> socketPollLock.
+    private val sendLock = ReentrantLock()
+    private val receiveLock = ReentrantLock()
     private val socketPollLock = Any()
     private var socketRetired = false
     private val received = ArrayList<Capability.ReadFd>(PortalFrame.MAX_FDS)
@@ -93,14 +96,20 @@ public class PortalChannel(
     ) {
         require(sendPayloadLimit in 1..PortalFrame.MAX_PAYLOAD && receivePayloadLimit in 1..PortalFrame.MAX_PAYLOAD)
         require(capabilityLimit in 0..PortalFrame.MAX_FDS)
-        PortalAdmission.acquire(ioGate, Deadline.afterMillis(DEFAULT_TIMEOUT_MS), closed::get)
+        val deadline = Deadline.afterMillis(DEFAULT_TIMEOUT_MS)
+        PortalAdmission.acquire(sendLock, deadline, closed::get)
         try {
-            check(!closed.get()) { "portal channel is closed" }
-            this.sendPayloadLimit = sendPayloadLimit
-            this.receivePayloadLimit = receivePayloadLimit
-            this.capabilityLimit = capabilityLimit
+            PortalAdmission.acquire(receiveLock, deadline, closed::get)
+            try {
+                check(!closed.get()) { "portal channel is closed" }
+                this.sendPayloadLimit = sendPayloadLimit
+                this.receivePayloadLimit = receivePayloadLimit
+                this.capabilityLimit = capabilityLimit
+            } finally {
+                receiveLock.unlock()
+            }
         } finally {
-            ioGate.unlock()
+            sendLock.unlock()
         }
     }
 
@@ -121,7 +130,7 @@ public class PortalChannel(
             "portal frames with file descriptors must use sendCapabilities (broker → worker only)"
         }
         require(frame.payload.size <= sendPayloadLimit) { "Portal frame exceeds configured send payload bound" }
-        terminalOnFailure(deadline) {
+        terminalOnFailure(sendLock, deadline) {
             writeFrame(frame, deadline)
         }
     }
@@ -133,7 +142,7 @@ public class PortalChannel(
     ) {
         require(capabilities.size == frame.fdCount)
         require(frame.payload.size <= sendPayloadLimit && frame.fdCount <= capabilityLimit) { "Portal frame exceeds configured send bounds" }
-        terminalOnFailure(deadline) {
+        terminalOnFailure(sendLock, deadline) {
             if (capabilities.isEmpty()) {
                 writeFrame(frame, deadline)
             } else {
@@ -186,7 +195,7 @@ public class PortalChannel(
         require(frame.method in listOf(PortalParentAuthorization.METHOD, PortalWorkerReady.METHOD) && frame.requestId == 0 && frame.fdCount == 0 && frame.payload.size <= MAX_CONTROL_BYTES) {
             "invalid startup control frame"
         }
-        terminalOnFailure(deadline) { writeFrame(frame, deadline) }
+        terminalOnFailure(sendLock, deadline) { writeFrame(frame, deadline) }
     }
 
     @MazewallInternal
@@ -196,7 +205,7 @@ public class PortalChannel(
         fd: FileDescriptor<*, FdState.Open, FdOwnership>,
         deadline: Deadline,
     ) {
-        terminalOnFailure(deadline) {
+        terminalOnFailure(sendLock, deadline) {
             io.sendDescriptor(fd, deadline)
         }
     }
@@ -205,7 +214,7 @@ public class PortalChannel(
         role: R,
         deadline: Deadline,
     ): FileDescriptor<R, FdState.Open, FdOwnership.Owned> =
-        terminalOnFailure(deadline) {
+        terminalOnFailure(receiveLock, deadline) {
             io.receiveDescriptor(role, deadline)
         }
 
@@ -215,7 +224,7 @@ public class PortalChannel(
         active: () -> Boolean = { true },
     ) {
         require(pollMillis > 0) { "control close poll must be positive" }
-        PortalAdmission.acquire(ioGate, Deadline.afterMillis(DEFAULT_TIMEOUT_MS), closed::get)
+        PortalAdmission.acquire(receiveLock, Deadline.afterMillis(DEFAULT_TIMEOUT_MS), closed::get)
         try {
             ResourceRetirement.runWithRollback(
                 action = {
@@ -234,7 +243,7 @@ public class PortalChannel(
                 rollback = { retire() },
             )
         } finally {
-            ioGate.unlock()
+            receiveLock.unlock()
         }
     }
 
@@ -245,7 +254,7 @@ public class PortalChannel(
         replyOnly: Boolean = false,
         onHeader: (PortalFrame.ParsedHeader) -> Unit = {},
     ): Pair<PortalFrame, List<Capability.ReadFd>> {
-        return terminalOnFailure(deadline) {
+        return terminalOnFailure(receiveLock, deadline) {
             val headerBytes =
                 if (fdLimit > 0) {
                     io.readHeaderWithDescriptors(
@@ -318,26 +327,28 @@ public class PortalChannel(
     public override fun retire(): Unit = retire(null)
 
     internal fun retire(deadline: Deadline?) {
-        // Signal and wake any pending epoll wait before acquiring the I/O gate.
+        // Signal and wake any pending epoll waits before acquiring the I/O gates.
         closed.set(true)
         io.cancelWait()
         val completed =
-            ioGate.withRetirementDeadline(deadline) {
-                val cleanup = CleanupCollector()
-                cleanup.attempt("portal channel received capabilities") {
-                    try {
-                        Capability.closeAll(received)
-                    } finally {
-                        received.removeAll { it.isRetired }
+            sendLock.withRetirementDeadline(deadline) {
+                receiveLock.withRetirementDeadline(deadline) {
+                    val cleanup = CleanupCollector()
+                    cleanup.attempt("portal channel received capabilities") {
+                        try {
+                            Capability.closeAll(received)
+                        } finally {
+                            received.removeAll { it.isRetired }
+                        }
                     }
-                }
-                if (!socketRetired) {
-                    cleanup.attempt("portal channel socket") { retireSocket() }
-                }
-                cleanup.outcome().failureOrNull()?.let { throw it }
-                Unit
+                    if (!socketRetired) {
+                        cleanup.attempt("portal channel socket") { retireSocket() }
+                    }
+                    cleanup.outcome().failureOrNull()?.let { throw it }
+                    true
+                } ?: false
             }
-        if (completed == null) {
+        if (completed != true) {
             throw java.util.concurrent.TimeoutException("Portal channel I/O did not release before broker close deadline")
         }
     }
@@ -366,29 +377,34 @@ public class PortalChannel(
         io.writeFrame(frame.headerBytes(), frame.payload.unsafeBytes(), deadline)
     }
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Signal shutdown before releasing lock so retire() runs unlocked in canonical lock order without ABBA deadlock.
+    @Suppress("TooGenericExceptionCaught")
     private fun <T> terminalOnFailure(
+        lock: ReentrantLock,
         deadline: Deadline,
         action: () -> T,
     ): T {
         check(!closed.get()) { "portal channel is closed" }
-        PortalAdmission.acquire(ioGate, deadline, closed::get)
+        PortalAdmission.acquire(lock, deadline, closed::get)
         var idleTimeout = false
-        return try {
-            ResourceRetirement.runWithRollback(
-                action = {
+        return ResourceRetirement.runWithFailureRollback(
+            action = {
+                try {
                     check(!closed.get()) { "portal channel is closed" }
-                    try {
-                        action()
-                    } catch (idle: PortalReadTimeoutException) {
-                        idleTimeout = true
-                        throw idle
-                    }
-                },
-                rollback = { if (!idleTimeout) retire() },
-            )
-        } finally {
-            ioGate.unlock()
-        }
+                    action()
+                } catch (idle: PortalReadTimeoutException) {
+                    idleTimeout = true
+                    throw idle
+                } catch (failure: Throwable) {
+                    closed.set(true)
+                    io.cancelWait()
+                    throw failure
+                } finally {
+                    lock.unlock()
+                }
+            },
+            rollback = { if (!idleTimeout) attempt { retire() } },
+        )
     }
 }
 

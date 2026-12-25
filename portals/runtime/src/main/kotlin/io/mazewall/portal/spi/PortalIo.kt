@@ -52,27 +52,39 @@ internal class PortalIo(
         data class Registered(
             val poller: SubprocessEpollPoller,
             val token: Long,
-            val pendingWait: PendingWait? = null,
+            val pendingRead: PendingWait? = null,
+            val pendingWrite: PendingWait? = null,
         ) : EpollState
 
         data object Retired : EpollState
     }
 
-    private class PendingWait(
-        val ready: CompletableFuture<Int> = CompletableFuture(),
-    )
-
     private val registration = PollerRegistration.Socket { revents ->
-        val waiter = synchronized(epollLock) {
+        var readWaiter: PendingWait? = null
+        var writeWaiter: PendingWait? = null
+        var failedRead: PendingWait? = null
+        var failedWrite: PendingWait? = null
+        synchronized(epollLock) {
             val current = epollState
-            if (current is EpollState.Registered && current.pendingWait != null) {
-                epollState = current.copy(pendingWait = null)
-                current.pendingWait
-            } else {
-                null
+            if (current is EpollState.Registered) {
+                val wakeRead = current.pendingRead != null && (revents and (READ_EVENTS or ERROR_HUP_EVENTS)) != 0
+                val wakeWrite = current.pendingWrite != null && (revents and (WRITE_EVENTS or ERROR_HUP_EVENTS)) != 0
+                readWaiter = if (wakeRead) current.pendingRead else null
+                writeWaiter = if (wakeWrite) current.pendingWrite else null
+                val nextRead = if (wakeRead) null else current.pendingRead
+                val nextWrite = if (wakeWrite) null else current.pendingWrite
+                epollState = current.copy(pendingRead = nextRead, pendingWrite = nextWrite)
+                val rearmMask = combinedMask(nextRead, nextWrite)
+                if (rearmMask != 0 && !current.poller.tryRearm(current.token, socket, rearmMask)) {
+                    failedRead = nextRead
+                    failedWrite = nextWrite
+                    epollState = current.copy(pendingRead = null, pendingWrite = null)
+                }
             }
         }
-        waiter?.ready?.complete(revents)
+        readWaiter?.ready?.complete(revents)
+        writeWaiter?.ready?.complete(revents)
+        failOrphanedWaiters(failedRead, failedWrite)
     }
 
     init {
@@ -354,16 +366,17 @@ internal class PortalIo(
     }
 
     fun cancelWait() {
-        val waiter = synchronized(epollLock) {
+        val (readWaiter, writeWaiter) = synchronized(epollLock) {
             val current = epollState
-            if (current is EpollState.Registered && current.pendingWait != null) {
-                epollState = current.copy(pendingWait = null)
-                current.pendingWait
+            if (current is EpollState.Registered && (current.pendingRead != null || current.pendingWrite != null)) {
+                epollState = current.copy(pendingRead = null, pendingWrite = null)
+                current.pendingRead to current.pendingWrite
             } else {
-                null
+                null to null
             }
         }
-        waiter?.ready?.cancel(false)
+        readWaiter?.ready?.cancel(false)
+        writeWaiter?.ready?.cancel(false)
     }
 
     fun unregister() {
@@ -373,7 +386,8 @@ internal class PortalIo(
         when (previous) {
             EpollState.Idle, EpollState.Retired -> Unit
             is EpollState.Registered -> {
-                previous.pendingWait?.ready?.cancel(false)
+                previous.pendingRead?.ready?.cancel(false)
+                previous.pendingWrite?.ready?.cancel(false)
                 previous.poller.unregister(previous.token, socket)
             }
         }
@@ -398,62 +412,117 @@ internal class PortalIo(
             )
             return
         }
-        val waiter = armWait(events)
+        val isWrite = (events and NativeConstants.EPOLLOUT) != 0
+        val waiter = armWait(events, isWrite)
         try {
             val revents = awaitWaiter(waiter, deadline, idleAllowed)
             checkActive()
             if (deadline.isExpired()) timeout(idleAllowed)
             validateReadyEvents(revents, events)
         } finally {
-            synchronized(epollLock) {
-                val current = epollState
-                if (current is EpollState.Registered && current.pendingWait === waiter) {
-                    epollState = current.copy(pendingWait = null)
-                }
-            }
+            clearWaiter(waiter, isWrite)
         }
     }
 
-    private fun armWait(events: Int): PendingWait {
+    private fun armWait(
+        events: Int,
+        isWrite: Boolean,
+    ): PendingWait {
         val waiter = PendingWait()
-        val mask = events or NativeConstants.EPOLLONESHOT
-        val existingPoller = synchronized(epollLock) {
-            when (val current = epollState) {
-                EpollState.Retired -> failIo("portal channel is closing")
-                EpollState.Idle -> {
-                    if (closing()) failIo("portal channel is closing")
-                    null
-                }
-                is EpollState.Registered -> {
-                    if (closing()) failIo("portal channel is closing")
-                    current.poller
-                }
-            }
-        }
-        val resolvedPoller = existingPoller ?: SubprocessEpollPoller.shared()
+        val initialMask = events or NativeConstants.EPOLLONESHOT
+        val resolvedPoller = resolveActivePoller() ?: SubprocessEpollPoller.shared()
         synchronized(epollLock) {
             if (closing()) failIo("portal channel is closing")
             when (val current = epollState) {
                 EpollState.Retired -> failIo("portal channel is closing")
-                EpollState.Idle -> {
-                    val token = resolvedPoller.allocateToken()
-                    epollState = EpollState.Registered(resolvedPoller, token, waiter)
-                    ResourceRetirement.runWithRollback(
-                        action = { resolvedPoller.register(token, socket, mask, registration) },
-                        rollback = { epollState = EpollState.Idle },
-                    )
-                }
-                is EpollState.Registered -> {
-                    val previous = current.pendingWait
-                    epollState = current.copy(pendingWait = waiter)
-                    ResourceRetirement.runWithRollback(
-                        action = { current.poller.rearm(current.token, socket, mask) },
-                        rollback = { epollState = current.copy(pendingWait = previous) },
-                    )
-                }
+                EpollState.Idle -> registerIdleWaiter(resolvedPoller, initialMask, waiter, isWrite)
+                is EpollState.Registered -> rearmRegisteredWaiter(current, waiter, isWrite)
             }
         }
         return waiter
+    }
+
+    private fun resolveActivePoller(): SubprocessEpollPoller? =
+        synchronized(epollLock) {
+            if (closing()) failIo("portal channel is closing")
+            when (val current = epollState) {
+                EpollState.Retired -> failIo("portal channel is closing")
+                EpollState.Idle -> null
+                is EpollState.Registered -> current.poller
+            }
+        }
+
+    private fun registerIdleWaiter(
+        poller: SubprocessEpollPoller,
+        initialMask: Int,
+        waiter: PendingWait,
+        isWrite: Boolean,
+    ) {
+        val token = poller.allocateToken()
+        epollState =
+            if (isWrite) {
+                EpollState.Registered(poller, token, pendingWrite = waiter)
+            } else {
+                EpollState.Registered(poller, token, pendingRead = waiter)
+            }
+        ResourceRetirement.runWithRollback(
+            action = { poller.register(token, socket, initialMask, registration) },
+            rollback = { epollState = EpollState.Idle },
+        )
+    }
+
+    private fun rearmRegisteredWaiter(
+        current: EpollState.Registered,
+        waiter: PendingWait,
+        isWrite: Boolean,
+    ) {
+        val nextRead = if (isWrite) current.pendingRead else waiter
+        val nextWrite = if (isWrite) waiter else current.pendingWrite
+        val mask = combinedMask(nextRead, nextWrite)
+        epollState = current.copy(pendingRead = nextRead, pendingWrite = nextWrite)
+        ResourceRetirement.runWithRollback(
+            action = { current.poller.rearm(current.token, socket, mask) },
+            rollback = { epollState = current },
+        )
+    }
+
+    private fun clearWaiter(
+        waiter: PendingWait,
+        isWrite: Boolean,
+    ) {
+        var failedRead: PendingWait? = null
+        var failedWrite: PendingWait? = null
+        synchronized(epollLock) {
+            val current = epollState as? EpollState.Registered
+            val updated = current?.let { removeMatchingWaiter(it, waiter, isWrite) }
+            if (updated != null) {
+                val (orphanedRead, orphanedWrite) = applyWaiterRemoval(updated)
+                failedRead = orphanedRead
+                failedWrite = orphanedWrite
+            }
+        }
+        failOrphanedWaiters(failedRead, failedWrite)
+    }
+
+    private fun removeMatchingWaiter(
+        current: EpollState.Registered,
+        waiter: PendingWait,
+        isWrite: Boolean,
+    ): EpollState.Registered? =
+        when {
+            isWrite && current.pendingWrite === waiter -> current.copy(pendingWrite = null)
+            !isWrite && current.pendingRead === waiter -> current.copy(pendingRead = null)
+            else -> null
+        }
+
+    private fun applyWaiterRemoval(updated: EpollState.Registered): Pair<PendingWait?, PendingWait?> {
+        val remainingMask = combinedMask(updated.pendingRead, updated.pendingWrite)
+        if (remainingMask != 0 && !updated.poller.tryRearm(updated.token, socket, remainingMask)) {
+            epollState = updated.copy(pendingRead = null, pendingWrite = null)
+            return updated.pendingRead to updated.pendingWrite
+        }
+        epollState = updated
+        return null to null
     }
 
     private fun awaitWaiter(
@@ -481,45 +550,71 @@ internal class PortalIo(
         }
     }
 
-    private fun validateReadyEvents(
-        revents: Int,
-        expectedEvents: Int,
-    ) {
-        val expectingWrite = (expectedEvents and NativeConstants.EPOLLOUT) != 0
-        if (expectingWrite) {
-            if ((revents and NativeConstants.EPOLLOUT) != 0) return
-            if ((revents and (NativeConstants.EPOLLERR or NativeConstants.EPOLLHUP)) != 0) {
-                failIo("portal epoll write closed revents=$revents")
-            }
-            failIo("portal epoll unexpected revents=$revents")
-        }
-        if ((revents and (READ_EVENTS or NativeConstants.EPOLLERR or NativeConstants.EPOLLHUP)) == 0) {
-            failIo("portal epoll unexpected revents=$revents")
-        }
-    }
-
-    private fun validateTransfer(
-        count: Long,
-        remaining: Int,
-    ): Int {
-        if (count <= 0L || count > remaining.toLong()) failIo("portal transfer count=$count remaining=$remaining")
-        return count.toInt()
-    }
-
     private fun checkActive() {
         if (Thread.currentThread().isInterrupted) throw InterruptedException("portal I/O interrupted")
         if (closing()) failIo("portal channel is closing")
     }
 
-    private fun failIo(message: String): Nothing = throw IOException(message)
-
-    private fun timeout(idleAllowed: Boolean): Nothing = if (idleAllowed) throw PortalReadTimeoutException() else throw PortalIncompleteFrameException()
-
     private companion object {
         const val POLL_SLICE_MS = 50
-        const val READ_EVENTS: Int = NativeConstants.EPOLLIN or NativeConstants.EPOLLRDHUP
-        const val WRITE_EVENTS: Int = NativeConstants.EPOLLOUT
         val PEER_DISCONNECT_EVENTS: Int =
             NativeConstants.POLLHUP.toInt() or NativeConstants.POLLERR.toInt() or NativeConstants.POLLNVAL.toInt()
     }
 }
+
+private const val READ_EVENTS: Int = NativeConstants.EPOLLIN or NativeConstants.EPOLLRDHUP
+private const val WRITE_EVENTS: Int = NativeConstants.EPOLLOUT
+private const val ERROR_HUP_EVENTS: Int = NativeConstants.EPOLLERR or NativeConstants.EPOLLHUP
+
+private class PendingWait(
+    val ready: CompletableFuture<Int> = CompletableFuture(),
+)
+
+private fun combinedMask(
+    pendingRead: PendingWait?,
+    pendingWrite: PendingWait?,
+): Int {
+    var mask = 0
+    if (pendingRead != null) mask = mask or READ_EVENTS
+    if (pendingWrite != null) mask = mask or WRITE_EVENTS
+    return if (mask == 0) 0 else mask or NativeConstants.EPOLLONESHOT
+}
+
+private fun failOrphanedWaiters(
+    failedRead: PendingWait?,
+    failedWrite: PendingWait?,
+) {
+    if (failedRead == null && failedWrite == null) return
+    val error = IOException("portal epoll rearm failed")
+    failedRead?.ready?.completeExceptionally(error)
+    failedWrite?.ready?.completeExceptionally(error)
+}
+
+private fun validateReadyEvents(
+    revents: Int,
+    expectedEvents: Int,
+) {
+    val expectingWrite = (expectedEvents and NativeConstants.EPOLLOUT) != 0
+    if (expectingWrite) {
+        if ((revents and NativeConstants.EPOLLOUT) != 0) return
+        if ((revents and (NativeConstants.EPOLLERR or NativeConstants.EPOLLHUP)) != 0) {
+            failIo("portal epoll write closed revents=$revents")
+        }
+        failIo("portal epoll unexpected revents=$revents")
+    }
+    if ((revents and (READ_EVENTS or NativeConstants.EPOLLERR or NativeConstants.EPOLLHUP)) == 0) {
+        failIo("portal epoll unexpected revents=$revents")
+    }
+}
+
+private fun validateTransfer(
+    count: Long,
+    remaining: Int,
+): Int {
+    if (count <= 0L || count > remaining.toLong()) failIo("portal transfer count=$count remaining=$remaining")
+    return count.toInt()
+}
+
+private fun failIo(message: String): Nothing = throw IOException(message)
+
+private fun timeout(idleAllowed: Boolean): Nothing = if (idleAllowed) throw PortalReadTimeoutException() else throw PortalIncompleteFrameException()
