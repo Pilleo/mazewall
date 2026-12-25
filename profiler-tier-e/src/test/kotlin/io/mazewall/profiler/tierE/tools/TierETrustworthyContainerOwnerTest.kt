@@ -18,6 +18,7 @@ class TierETrustworthyContainerOwnerTest {
                 ContainerEndpoint(ContainerEngine.DOCKER, "unix:///var/run/docker.sock"),
                 "tier-e-interrupted",
                 output,
+                verifyExport = {},
             ) { command, _, _ ->
                 if ("stop" in command) stopWasUninterrupted = !Thread.currentThread().isInterrupted
                 ContainerCommandResult(0, "ok")
@@ -42,6 +43,7 @@ class TierETrustworthyContainerOwnerTest {
                 ContainerEndpoint(ContainerEngine.DOCKER, "unix:///var/run/docker.sock"),
                 "tier-e-post-export",
                 output,
+                verifyExport = {},
             ) { command, _, _ ->
                 commands += command
                 if ("cp" in command) {
@@ -111,6 +113,7 @@ class TierETrustworthyContainerOwnerTest {
                 ContainerEndpoint(ContainerEngine.DOCKER, "unix:///var/run/docker.sock"),
                 "tier-e-prelaunch",
                 output,
+                verifyExport = {},
             ) { command, _, _ ->
                 calls += command
                 ContainerCommandResult(0, "removed")
@@ -132,6 +135,7 @@ class TierETrustworthyContainerOwnerTest {
                 ContainerEndpoint(ContainerEngine.DOCKER, "unix:///var/run/docker.sock"),
                 "tier-e-owned-test",
                 output,
+                verifyExport = {},
             ) { command, _, _ ->
                 calls += command
                 if ("cp" in command) ContainerCommandResult(1, "copy failed") else ContainerCommandResult(0, "ok")
